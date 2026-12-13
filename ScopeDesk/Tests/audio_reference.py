@@ -83,8 +83,17 @@ def serial(client, root):
     report = client.call('decode', **pins, limit=1)
     assert report['total'] == count * 4 and report['errorCount'] == 0
     assert report['events'][0]['first'] == 3
+    scan = client.call('detect', frameId=bus['frameId'])
+    assert scan.get('protocol') == 'tdm', scan
+    best = scan['candidates'][0]
+    assert best['evidence']['edgeSource'] == 'dataTransitions'
+    assert best['evidence']['polaritySource'] == 'shortPulse'
+    assert best['evidence']['delaySource'] == best['evidence']['widthSource'] == 'paddingCandidate'
+    assert best['evidence']['ambiguity'] == 'slotLayout' and '4x32' in best['evidence']['possibleLayouts']
+    inferred = best['decode']
+    assert all(inferred[key] == pins[key] for key in pins if key != 'slotBits'), inferred
     selected = [3, 0, 2]
-    pcm = client.call('pcm', **pins, slotIndices=selected)
+    pcm = client.call('pcm', **inferred, slotIndices=selected)
     assert pcm['channels'] == [f'PCM{i}' for i in selected] and pcm['count'] == count
     raw = client.call('samples', frameId=pcm['frameId'], mode='raw')
     for slot in selected:

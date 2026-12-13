@@ -268,15 +268,22 @@ struct DeskLogicControls: View {
                     .id(desk.page.id.uuidString + bus.rawValue + String(slots))
             }
         }
-        let evidence = desk.recentDetection?.candidates.first { $0.options.bus == bus }?.evidence
+        let evidence = desk.recentDetection?.candidates.first { $0.options == desk.logic }?.evidence
+        if evidence != nil {
+            let edge = desk.logic.fallingClock == true ? "下降沿" : "上升沿"
+            let pole = desk.logic.frameActiveLow == true ? "低" : "高"
+            let sync = bus == .tdm ? "FS \(pole)有效 · 延迟 \(desk.logic.bitDelay ?? 1) 拍" : "请核对 WS 左右声道"
+            DeskHint("识别建议 · \(edge) · \(sync)")
+        }
         if let choices = fields["possibleLayouts"] ?? evidence?["possibleLayouts"] {
             DeskHint("时隙数 × 槽宽有多种可能，请核对 " + choices.replacingOccurrences(of: ",", with: "、"))
         } else if fields["ambiguity"] == "lj,rj" {
             DeskHint("字长等于槽宽时，LJ 和 RJ 的时序相同。")
-        } else if evidence?["ambiguity"] == "wordPrecision" {
-            DeskHint("字长按填充位推荐，低电平也可能属于样本。请核对设备格式。")
         } else if fields["reason"] != nil {
             DeskHint("缺少完整同步或时隙参数不匹配，请核对采样沿、时隙数、槽宽与字长。")
+        }
+        if evidence?["widthSource"] == "paddingCandidate" {
+            DeskHint("字长按填充位推荐，低电平也可能属于样本。请核对设备格式。")
         }
     }
 

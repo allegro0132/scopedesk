@@ -120,7 +120,7 @@ args = ["--shared"]
 
 ## 数字音频与单音分析
 
-`scope_pcm` 接收 I²S、LJ、RJ、TDM 的解码参数，使用完整选区，无需读取协议事件页。先确认位序、字长、槽数、极性和同步延迟。复用 `scope_open` 或 `scope_detect` 返回的 `decode` 时，请去掉分页的 `offset` 和 `limit`。下例假定前两次返回的 ID 分别是 f1、f2，实际调用应替换成服务返回的 ID。
+`scope_pcm` 接收 I²S、LJ、RJ、TDM 的解码参数，使用完整选区，无需读取协议事件页。先确认位序、字长、槽数、极性和同步延迟。`scope_detect` 的 `evidence` 提供 `edgeSource`、`polaritySource`、`widthSource` 及 TDM 的 `delaySource`。这些参数可能来自默认值、波形时序或填充位候选。若存在 `possibleLayouts`，请按设备格式核对时隙分配，再复用 `decode`。传入 `scope_open` 或 `scope_detect` 返回的 `decode` 时，请去掉分页的 `offset` 和 `limit`。下例假定前两次返回的 ID 分别是 f1、f2，实际调用应替换成服务返回的 ID。
 
 ```json
 {"name":"scope_open","arguments":{"source":"demo","protocol":"tdm"}}

@@ -91,6 +91,29 @@ private final class EventCollector: LogicEventConsumer, @unchecked Sendable {
                 if sub.report.events.first?.first != first { failures.append(bus.rawValue + " origin") }
             }
         }
+        // The launch edge and the short FS pulse can both be inverted.
+        // Verify sampled words, not just the protocol label, with a
+        // nonstandard wiring order and no demo metadata.
+        for mode in [LogicBus.i2s, .lj, .rj, .tdm] {
+            let original = try ScopeFrame.logicExample(mode, count: 64 * (mode == .tdm ? 256 : 192), tone: true)
+            let setup = mode.options(channels: original.channels, example: true, tone: true)
+            let ref = try LogicAnalysis(frame: original, range: 0..<original.count, options: setup, limit: 256).report
+            let ws = original.values["B0"]!
+            let lines = ["P": original.values["A1"]!.map { 3.3 - $0 },
+                         "Q": mode == .tdm ? ws.map { 3.3 - $0 } : ws, "R": original.values["A0"]!]
+            let changed = try ScopeFrame(channels: ["P", "Q", "R"], values: lines, unit: "V", startS: 0,
+                                         intervalS: original.intervalS, source: "anonymous audio",
+                                         metadata: .init(format: "csv", origin: "file", totalSamples: original.count))
+            let scan = try evaluate(changed, expected: mode)
+            guard let best = scan.identified else { continue }
+            precondition(best.options.fallingClock == true && best.evidence["edgeSource"] == "dataTransitions")
+            if mode == .tdm {
+                precondition(best.options.frameActiveLow == true && best.evidence["polaritySource"] == "shortPulse")
+                precondition(best.evidence["delaySource"] == "default" && best.evidence["ambiguity"] == "slotLayout")
+            }
+            let result = try LogicAnalysis(frame: changed, range: 0..<changed.count, options: best.options, limit: 256).report
+            precondition(result.errorCount == 0 && result.events == ref.events, mode.rawValue)
+        }
         let analog = try ScopeFrame.simulate()
         _ = try evaluate(analog, expected: nil)
         // Clock-like waveforms and independent digital lines can form

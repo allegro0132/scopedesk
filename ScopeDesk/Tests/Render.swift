@@ -200,6 +200,10 @@ enum Render {
                 model.returnToLogic()
                 pump(0.5)
                 precondition(model.plot == .logic && model.selectedLogicIndex == 9 && model.busView == view)
+                model.identifyBus()
+                for _ in 0..<240 where model.detecting { pump(0.05) }
+                try render("tdm-detect", 1130, 735)
+                precondition(model.recentDetection?.identified?.options.bus == .tdm && model.logic.slots == 4)
             }
         }
         let wav = directory.appendingPathComponent("eight.wav")

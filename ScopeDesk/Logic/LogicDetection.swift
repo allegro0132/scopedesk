@@ -52,7 +52,7 @@ struct LogicDetection: Sendable {
                  "idcodes", "captureIRMatches", "syncs", "modeSwitches", "stimulusPackets", "validTransactions",
                  "pairedReads", "repeatedReads", "knownCommands", "engineeringValues",
                  "slotBits", "slots", "bitDelay", "possibleLayouts", "widthSource", "syncPulseBits",
-                 "leadingZeros", "trailingZeros", "frameActiveLow",
+                 "leadingZeros", "trailingZeros", "frameActiveLow", "edgeSource", "polaritySource", "delaySource",
                  "validWords", "messages", "input", "polarity", "channelA", "channelB"].contains(key)
             }
             if options.bus == .spi, options.secondary != nil {
@@ -92,6 +92,34 @@ struct LogicDetection: Sendable {
                     guard let preview = try? input.decode(candidate, offset: 0, limit: 0) else { return }
                     out = preview
                     out.details["possibleLayouts"] = choices
+                }
+                let layouts = out.details["possibleLayouts"]
+                // A zero-delay bus sampled one bit late shifts the following
+                // slot's sign bit into the padding. Compare both common
+                // alignments, but require positive evidence to change either
+                // the default delay or the full-slot word width.
+                if let width = out.details["slotBits"].flatMap(Int.init),
+                   out.total >= 8, out.confidence >= 0.70 {
+                    for delay in [1, 0] {
+                        var trial = candidate
+                        trial.bitDelay = delay
+                        guard let raw = delay == 1 ? out : try? input.decode(trial, offset: 0, limit: 0),
+                              let quiet = raw.details["trailingZeros"].flatMap(Int.init), quiet >= 2,
+                              [8, 16, 20, 24].contains(width - quiet) else { continue }
+                        trial.wordBits = width - quiet
+                        guard let preview = try? input.decode(trial, offset: 0, limit: 0),
+                              preview.confidence + 0.01 >= out.confidence else { continue }
+                        candidate = trial
+                        out = preview
+                        out.details["trailingZeros"] = String(quiet)
+                        out.details["widthSource"] = "paddingCandidate"
+                        out.details["delaySource"] = "paddingCandidate"
+                        break
+                    }
+                }
+                if out.details["delaySource"] == nil { out.details["delaySource"] = "default" }
+                if let layouts {
+                    out.details["possibleLayouts"] = layouts
                     if out.details["ambiguity"] == nil { out.details["ambiguity"] = "slotLayout" }
                 }
             } else if let width = out.details["slotBits"].flatMap(Int.init), out.total >= 8 {
@@ -110,6 +138,8 @@ struct LogicDetection: Sendable {
                     out.details["ambiguity"] = "alignment"
                 }
             }
+            out.details["edgeSource"] = candidate.fallingClock == nil ? "default" : "dataTransitions"
+            out.details["polaritySource"] = candidate.frameActiveLow == nil ? "default" : "shortPulse"
             probe(candidate, measured: out)
         }
         // Both polarities can have valid odd parity. Try the original source
@@ -161,13 +191,16 @@ struct LogicDetection: Sendable {
                 debug.clock = clock
                 probe(debug)
                 for pin in others {
-                    guard let selector = input.signals[pin], selector.edges.count * 8 <= line.edges.count else { continue }
+                    guard let selector = input.signals[pin], let sd = input.signals[data],
+                          selector.edges.count * 8 <= line.edges.count else { continue }
                     var audio = configuration(.i2s, data)
                     audio.clock = clock
                     audio.select = pin
                     audio.wordBits = 0
+                    audio.fallingClock = Self.audioEdge(sd, clock: line)
                     for format in [LogicBus.i2s, .lj, .rj, .tdm] {
                         audio.bus = format
+                        audio.frameActiveLow = format == .tdm ? Self.shortPulseLow(selector) : nil
                         probeAudio(audio)
                     }
                 }
@@ -248,6 +281,40 @@ struct LogicDetection: Sendable {
             $0.confidence == $1.confidence ? $0.options.bus.rawValue < $1.options.bus.rawValue :
                 $0.confidence > $1.confidence
         }
+    }
+
+    /// Data usually changes at the launch edge. Compare each sampled
+    /// transition with its nearest clock edge, including small rounding
+    /// offsets. A midpoint tie carries no information about the sampling edge.
+    private static func audioEdge(_ data: LogicSignal, clock: LogicSignal) -> Bool? {
+        var rising = 0, falling = 0, k = 0
+        for t in data.edges.prefix(2048) {
+            while k < clock.edges.count && clock.edges[k] < t { k += 1 }
+            guard k < clock.edges.count else { break }
+            let right = clock.edges[k]
+            let left = k > 0 ? clock.edges[k - 1] : nil
+            guard let left else { continue }
+            let before = t - left, after = right - t
+            if before == after { continue }
+            if clock[before < after ? left : right] { rising += 1 } else { falling += 1 }
+        }
+        if rising >= 3 && rising > 3 * falling { return true }
+        if falling >= 3 && falling > 3 * rising { return false }
+        return nil
+    }
+
+    /// TDM often has a narrow FS pulse. Use complete runs only and never
+    /// infer the left/right convention of a stereo WS from its duty cycle.
+    private static func shortPulseLow(_ sync: LogicSignal) -> Bool? {
+        var high = [Int](), low = [Int]()
+        for (a, b) in zip(sync.edges, sync.edges.dropFirst()).prefix(64) {
+            if sync[a] { high.append(b - a) } else { low.append(b - a) }
+        }
+        guard min(high.count, low.count) >= 2 else { return nil }
+        let h = high.sorted()[high.count / 2], l = low.sorted()[low.count / 2]
+        if h >= 3 * l { return true }
+        if l >= 3 * h { return false }
+        return nil
     }
 
     /// Keep the full span for sparse captures, including slow IR links. On
