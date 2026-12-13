@@ -1,0 +1,323 @@
+import SwiftUI
+
+struct PlotGeometry {
+    let width: CGFloat
+    let height: CGFloat
+    let left: CGFloat = 56
+    let top: CGFloat = 16
+
+    init(_ size: CGSize) {
+        width = max(1, size.width - 76)
+        height = max(1, size.height - 44)
+    }
+    var rect: CGRect { CGRect(x: left, y: top, width: width, height: height) }
+    func x(_ fraction: Double) -> CGFloat { left + width * fraction }
+    func y(_ fraction: Double) -> CGFloat { top + height * fraction }
+    func fraction(_ point: CGPoint) -> Double { min(1, max(0, (point.x - left) / width)) }
+
+    func grid(_ context: inout GraphicsContext, rows: Int = 8, columns: Int = 10) {
+        var major = Path(), minor = Path()
+        for k in 0...columns {
+            let u = Double(k) / Double(columns)
+            major.move(to: CGPoint(x: x(u), y: top))
+            major.addLine(to: CGPoint(x: x(u), y: y(1)))
+            if k < columns {
+                for j in 1..<5 {
+                    let p = x(u + Double(j) / Double(5 * columns))
+                    minor.move(to: CGPoint(x: p, y: y(1)))
+                    minor.addLine(to: CGPoint(x: p, y: y(1) - 4))
+                }
+            }
+        }
+        for k in 0...rows {
+            let v = Double(k) / Double(rows)
+            major.move(to: CGPoint(x: left, y: y(v)))
+            major.addLine(to: CGPoint(x: x(1), y: y(v)))
+        }
+        context.stroke(major, with: .color(.white.opacity(0.10)), lineWidth: 0.75)
+        context.stroke(minor, with: .color(.white.opacity(0.32)), lineWidth: 1)
+    }
+
+    func label(_ value: String, _ x: CGFloat, _ y: CGFloat, _ context: inout GraphicsContext,
+               anchor: UnitPoint = .center, color: Color = DeskColor.muted,
+               size: CGFloat = 10, weight: Font.Weight = .regular) {
+        let text = Text(value).font(mono(size, weight)).foregroundColor(color)
+        context.draw(text, at: CGPoint(x: x, y: y), anchor: anchor)
+    }
+
+    func rule(_ u: CGFloat, color: Color, _ context: inout GraphicsContext, dashed: Bool = false) {
+        var path = Path()
+        path.move(to: CGPoint(x: u, y: top))
+        path.addLine(to: CGPoint(x: u, y: y(1)))
+        context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 1, dash: dashed ? [4, 4] : []))
+    }
+}
+
+struct Lane {
+    let name: String
+    let index: PeakIndex
+    let color: Color
+    let center: Double
+    let division: Double
+    let position: Double
+    let height: Double
+    let divisions: Int
+    let shift: Double
+
+    func y(_ value: Double) -> Double {
+        let scale = max(division * Double(divisions), 1e-280)
+        let displacement = min(10_000, max(-10_000, (center - value) / scale))
+        return position + height * (displacement - shift * 0.5)
+    }
+
+    @MainActor static func make(_ desk: DeskModel) -> [Lane] {
+        let names = desk.visible
+        let rows = desk.stacked ? max(1, names.count) : 1
+        let divisions = rows == 1 ? 8 : rows == 2 ? 4 : 2
+        let overlayPeak = names.compactMap { desk.page.metrics[$0] }
+            .map { max(abs($0.minimum), abs($0.maximum)) }.max() ?? 1
+        return names.enumerated().compactMap { k, name in
+            guard let index = desk.page.index(name), let m = desk.page.metrics[name] else { return nil }
+            let center = desk.stacked ? m.midLevel : 0
+            let span = desk.stacked ? m.peakToPeak : 2 * overlayPeak
+            let fallback = desk.frame.unit == "V" ? 0.02 : 2.0
+            let desired = (span > 0 ? span : fallback) * 1.20 / Double(divisions)
+            let style = desk.vertical[name] ?? .init()
+            let base = pow(10.0, floor(log10(max(1e-280, desired))))
+            let step = [1.0, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].first { $0 * base >= desired } ?? 10
+            return Lane(name: name, index: index, color: DeskColor.trace(name), center: center,
+                        division: base * step / style.gain,
+                        position: (Double(desk.stacked ? k : 0) + 0.5) / Double(rows),
+                        height: 1 / Double(rows), divisions: divisions, shift: style.shift)
+        }
+    }
+
+    func path(_ range: Range<Int>, _ rect: CGRect) -> Path {
+        var p = Path()
+        let n = CGFloat(max(1, range.count - 1))
+        let pixels = max(1, Int(rect.width))
+        func point(_ i: Int) -> CGPoint {
+            CGPoint(x: rect.minX + CGFloat(i - range.lowerBound) * rect.width / n,
+                    y: rect.minY + rect.height * y(index.samples[i]))
+        }
+        p.move(to: point(range.lowerBound))
+        if range.count == 1 {
+            p.addLine(to: CGPoint(x: rect.maxX, y: point(range.lowerBound).y))
+        } else if range.count <= pixels * 2 {
+            for i in range.dropFirst() { p.addLine(to: point(i)) }
+        } else {
+            for pair in index.envelope(range, bins: pixels) {
+                p.addLine(to: point(pair.first))
+                if pair.first != pair.last { p.addLine(to: point(pair.last)) }
+            }
+            p.addLine(to: point(range.upperBound - 1))
+        }
+        return p
+    }
+}
+
+extension DeskModel {
+    func xValue(_ index: Int) -> String {
+        if let interval = frame.intervalS, let event = match {
+            return compact(Double(index - event.index) * interval, "s", digits: 5)
+        }
+        if let t = frame.time(index) { return compact(t, "s", digits: 5) }
+        return "#" + String(frame.first + index)
+    }
+
+    func duration(_ steps: Int, per divisions: Int = 1) -> String {
+        let points = Double(steps) / Double(divisions)
+        if let dt = frame.intervalS { return compact(points * dt, "s") }
+        return compact(points) + " 点"
+    }
+}
+
+struct TimePlot: View {
+    @ObservedObject var desk: DeskModel
+    @State private var hover: Double?
+    @State private var dragStart: ScopeViewport?
+    @State private var cursorA: Bool?
+    @State private var magnification = 1.0
+
+    var body: some View {
+        let lanes = Lane.make(desk)
+        let view = desk.viewport
+        let selected = hover.map { view.index(at: $0) }
+        VStack(spacing: 0) {
+            GeometryReader { geometry in
+                let grid = PlotGeometry(geometry.size)
+                Canvas { context, _ in
+                    draw(&context, grid, view, lanes, selected)
+                }
+                .contentShape(Rectangle())
+                .onContinuousHover { phase in
+                    if case .active(let point) = phase, grid.rect.contains(point) { hover = grid.fraction(point) }
+                    else { hover = nil }
+                }
+                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                    let first = view.index(at: grid.fraction(value.startLocation))
+                    if desk.cursors {
+                        if cursorA == nil { cursorA = abs(first - desk.a) <= abs(first - desk.b) }
+                        let target = view.index(at: grid.fraction(value.location))
+                        if cursorA == true { desk.a = target } else { desk.b = target }
+                    } else {
+                        let origin = dragStart ?? view
+                        dragStart = origin
+                        let delta = Int((value.translation.width / grid.width * Double(origin.range.count)).rounded())
+                        desk.viewport.set(first: origin.range.lowerBound - delta, count: origin.range.count)
+                    }
+                }.onEnded { _ in dragStart = nil; cursorA = nil })
+                .simultaneousGesture(MagnificationGesture().onChanged { scale in
+                    desk.viewport.magnify(scale / magnification, anchor: hover ?? 0.5)
+                    magnification = scale
+                }.onEnded { _ in magnification = 1 })
+                .accessibilityLabel("时域波形，\(view.range.count) 个样点")
+            }
+            readout(selected, lanes)
+            Overview(desk: desk, lanes: lanes).frame(height: 38).padding(.horizontal, 15).padding(.bottom, 12)
+        }
+    }
+
+    private func draw(_ context: inout GraphicsContext, _ g: PlotGeometry,
+                      _ view: ScopeViewport, _ lanes: [Lane], _ selected: Int?) {
+        let range = view.range
+        let rows = desk.stacked ? (lanes.first?.divisions ?? 2) * lanes.count : 8
+        g.grid(&context, rows: max(1, rows))
+        let count = max(1, range.count - 1)
+        func x(_ i: Int) -> CGFloat { g.x(Double(i - range.lowerBound) / Double(count)) }
+        let ticks = min(5, range.count - 1)
+        for k in 0...ticks {
+            let i = view.index(at: Double(k) / Double(max(1, ticks)))
+            g.label(desk.xValue(i), x(i), g.y(1) + 14, &context,
+                    anchor: k == ticks && k > 0 ? .trailing : k == 0 ? .leading : .center)
+        }
+        if desk.cursors {
+            let left = max(g.left, x(min(desk.a, desk.b))), right = min(g.x(1), x(max(desk.a, desk.b)))
+            if right > left {
+                context.fill(Path(CGRect(x: left, y: g.top, width: right - left, height: g.height)),
+                             with: .color(DeskColor.blue.opacity(0.07)))
+            }
+        }
+        for lane in lanes {
+            if desk.stacked || lane.name == desk.primary {
+                let middle = g.y(lane.position)
+                g.label(lane.name, g.left - 8, middle - 8, &context, anchor: .trailing,
+                        color: lane.color, size: 11, weight: .bold)
+                let offset = lane.center - lane.shift * 0.5 * lane.division * Double(lane.divisions)
+                g.label(compact(offset, digits: 3), g.left - 8, middle + 8, &context, anchor: .trailing, size: 9)
+                var axis = Path()
+                axis.move(to: CGPoint(x: g.left, y: middle))
+                axis.addLine(to: CGPoint(x: g.x(1), y: middle))
+                context.stroke(axis, with: .color(lane.color.opacity(0.21)), style: StrokeStyle(lineWidth: 1, dash: [2, 5]))
+            }
+            let path = lane.path(range, g.rect)
+            var trace = context
+            let clip = CGRect(x: g.left, y: g.y(lane.position - lane.height / 2),
+                              width: g.width, height: g.height * lane.height)
+            trace.clip(to: Path(clip))
+            if desk.inspector == 1 && lane.name == desk.triggerChannel {
+                let y = g.y(lane.y(desk.trigger.level))
+                var line = Path()
+                line.move(to: CGPoint(x: g.left, y: y))
+                line.addLine(to: CGPoint(x: g.x(1), y: y))
+                trace.stroke(line, with: .color(DeskColor.amber.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
+            }
+            trace.stroke(path, with: .color(lane.color.opacity(0.10)), lineWidth: 3.5)
+            trace.stroke(path, with: .color(lane.color), lineWidth: lane.name == desk.primary ? 1.55 : 1.25)
+            if range.count <= 64 {
+                for i in range {
+                    let y = g.y(lane.y(lane.index.samples[i]))
+                    trace.fill(Path(ellipseIn: CGRect(x: x(i) - 2, y: y - 2, width: 4, height: 4)), with: .color(lane.color))
+                }
+            }
+        }
+        if let event = desk.match, range.contains(event.index) {
+            g.rule(x(event.index), color: DeskColor.amber, &context, dashed: true)
+            g.label("T", x(event.index), 8, &context, color: DeskColor.amber, weight: .bold)
+        }
+        if desk.cursors {
+            for (label, i) in [("A", desk.a), ("B", desk.b)] where range.contains(i) {
+                g.rule(x(i), color: DeskColor.blue, &context)
+                g.label(label, x(i), 8, &context, color: DeskColor.blue, weight: .bold)
+            }
+        }
+        if let selected {
+            g.rule(x(selected), color: DeskColor.ink.opacity(0.65), &context, dashed: true)
+            for lane in lanes {
+                let v = lane.y(lane.index.samples[selected])
+                if abs(v - lane.position) > lane.height / 2 { continue }
+                context.fill(Path(ellipseIn: CGRect(x: x(selected) - 3, y: g.y(v) - 3, width: 6, height: 6)),
+                             with: .color(lane.color))
+            }
+        }
+    }
+
+    private func readout(_ i: Int?, _ lanes: [Lane]) -> some View {
+        HStack(spacing: 15) {
+            if let i {
+                Text(desk.xValue(i))
+                ForEach(lanes, id: \.name) { lane in
+                    Text(lane.name + " " + compact(lane.index.samples[i], desk.page.unit(lane.name)))
+                        .foregroundStyle(lane.color)
+                }
+            } else if desk.cursors {
+                let delta = desk.b - desk.a
+                Text("A " + desk.xValue(desk.a))
+                Text("B " + desk.xValue(desk.b))
+                Text("Δ " + desk.duration(delta)).foregroundStyle(DeskColor.blue)
+                if let dt = desk.frame.intervalS, delta != 0 {
+                    Text("1/|Δ| " + compact(1 / (dt * Double(abs(delta))), "Hz"))
+                }
+                if let column = desk.page.index(desk.primary)?.samples {
+                    Text("Δ" + desk.primary + " " + compact(column[desk.b] - column[desk.a], desk.page.unit(desk.primary)))
+                        .foregroundStyle(DeskColor.trace(desk.primary))
+                }
+            } else {
+                Text(desk.viewport.range.count == 1 ? "单点" : desk.duration(desk.viewport.range.count - 1, per: 10) + "/div")
+                ForEach(lanes, id: \.name) { lane in
+                    Text(lane.name + " " + compact(lane.division, desk.page.unit(lane.name)) + "/div")
+                        .foregroundStyle(lane.color)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .lineLimit(1).minimumScaleFactor(0.75).font(mono(11)).padding(.horizontal, 16).frame(height: 34)
+    }
+}
+
+struct Overview: View {
+    @ObservedObject var desk: DeskModel
+    let lanes: [Lane]
+
+    var body: some View {
+        let view = desk.viewport
+        GeometryReader { geo in
+            Canvas { context, size in
+                let rect = CGRect(origin: .zero, size: size).insetBy(dx: 0, dy: 2)
+                if let lane = lanes.first(where: { $0.name == desk.primary }) ?? lanes.first {
+                    let source = lane.index.samples
+                    let ext = lane.index.extrema(view.bounds)
+                    let mini = Lane(name: lane.name, index: lane.index, color: lane.color,
+                                    center: (source[ext.low] + source[ext.high]) * 0.5,
+                                    division: max(1e-280, source[ext.high] - source[ext.low]) * 1.2,
+                                    position: 0.5, height: 1, divisions: 1, shift: 0)
+                    context.stroke(mini.path(view.bounds, rect), with: .color(lane.color.opacity(0.52)), lineWidth: 1)
+                }
+                let step = size.width / CGFloat(view.bounds.count)
+                let first = CGFloat(view.range.lowerBound - view.bounds.lowerBound) * step
+                let box = CGRect(x: first, y: 0, width: max(3, step * CGFloat(view.range.count)), height: size.height)
+                context.fill(Path(box), with: .color(DeskColor.accent.opacity(0.09)))
+                context.stroke(Path(box.insetBy(dx: 0.5, dy: 0.5)), with: .color(DeskColor.accent.opacity(0.72)), lineWidth: 1)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                let fraction = min(1, max(0, value.location.x / max(1, geo.size.width)))
+                let first = Int((fraction * CGFloat(view.bounds.count)).rounded()) - view.range.count / 2
+                desk.viewport.set(first: view.bounds.lowerBound + first, count: view.range.count)
+            })
+        }
+        .background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 3))
+        .clipShape(RoundedRectangle(cornerRadius: 3))
+        .help("拖动概览，定位当前视窗")
+    }
+}

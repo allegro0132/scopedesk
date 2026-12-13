@@ -1,0 +1,256 @@
+import SwiftUI
+
+struct DeskWorkspace: View {
+    @ObservedObject var desk: DeskModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            toolbar
+            DeskDivider()
+            HStack(spacing: 0) {
+                VStack(spacing: 12) {
+                    HStack(spacing: 10) {
+                        sourceInfo
+                        Spacer(minLength: 8)
+                        historyMenu
+                    }.frame(height: 25)
+                    VStack(spacing: 0) {
+                        channelBar
+                        DeskDivider()
+                        if desk.plot == .time { TimePlot(desk: desk) }
+                        else { AnalysisPlot(desk: desk) }
+                    }
+                    .background(DeskColor.well)
+                    .clipShape(RoundedRectangle(cornerRadius: 9))
+                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(DeskColor.line))
+                    MeasurementsTable(desk: desk)
+                }.padding(.horizontal, 17).padding(.vertical, 14)
+                DeskDivider(vertical: true)
+                DeskInspector(desk: desk).frame(width: 322).background(DeskColor.panel)
+            }
+            DeskDivider()
+            footer
+        }
+        .foregroundStyle(DeskColor.ink).background(DeskColor.background)
+        .tint(DeskColor.accent)
+        .frame(minWidth: 1130, minHeight: 735)
+        .preferredColorScheme(.dark)
+        .task(id: desk.key) { if !desk.running { await desk.refreshAnalysis() } }
+        .onChange(of: desk.running) { running in
+            if !running, desk.current == nil { Task { await desk.refreshAnalysis() } }
+        }
+        .onOpenURL { url in if url.isFileURL { desk.open(url) } }
+        .onDisappear { desk.stop() }
+        .alert("ScopeDesk", isPresented: Binding(get: { desk.error != nil }, set: { if !$0 { desk.error = nil } })) {
+            Button("好") { desk.error = nil }
+        } message: { Text(desk.error ?? "") }
+        .alert("采集 \(desk.request.card) 卡下一帧？", isPresented: $desk.confirmSingle) {
+            Button("取消", role: .cancel) {}
+            Button("已断开，采集一次") { desk.scan(single: true) }
+        } message: {
+            Text("请确认两卡的 BNC、探头、外部时钟和触发线均已断开。宿主将武装一次 FIFO，必要时发送完成脉冲，并替换目标卡的正常记录缓存。")
+        }
+    }
+
+    private var toolbar: some View {
+        HStack(spacing: 14) {
+            PulseMark().frame(width: 32, height: 24)
+            Text("ScopeDesk").font(.system(size: 19, weight: .semibold))
+            Text("PXIe-5160").font(mono(11)).foregroundStyle(DeskColor.muted)
+            Spacer()
+            HStack(spacing: 3) {
+                ForEach(DeskPlot.allCases, id: \.self) { plot in
+                    Button {
+                        desk.plot = plot
+                        if plot != .time { desk.inspector = 2 }
+                    } label: { Label(plot.rawValue, systemImage: plot.icon) }
+                    .buttonStyle(Chip(color: DeskColor.accent, active: desk.plot == plot))
+                    .disabled((plot == .spectrum && desk.frame.intervalS == nil) || (plot == .xy && desk.channels.count < 2))
+                }
+            }
+            .padding(3).background(DeskColor.background, in: RoundedRectangle(cornerRadius: 8))
+            Spacer()
+            Button { desk.choose() } label: { Label("打开", systemImage: "folder") }
+                .buttonStyle(.plain).keyboardShortcut("o").disabled(desk.locked)
+            Menu {
+                Button("导出测量区 CSV…") { desk.export(snapshot: false) }.keyboardShortcut("e")
+                Button("另存测量区快照…") { desk.export(snapshot: true) }
+                if desk.page.math != nil {
+                    Divider()
+                    Toggle("仅导出数学通道", isOn: $desk.exportMath)
+                }
+            } label: { Label("导出", systemImage: "square.and.arrow.up") }
+                .menuStyle(.borderlessButton).fixedSize().disabled(desk.locked)
+            DeskDivider(vertical: true).frame(height: 21)
+            Button {
+                desk.acquire()
+            } label: {
+                Label(desk.request.source == .device ? "读缓存" : "单次", systemImage: "forward.end.fill")
+                    .font(.system(size: 12, weight: .medium)).padding(.horizontal, 10).frame(height: 30)
+                    .background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 6))
+            }.buttonStyle(.plain).disabled(desk.locked).keyboardShortcut("r", modifiers: [.command, .shift])
+            Button { if desk.running { desk.stop() } else { desk.acquire(loop: true) } } label: {
+                Label(desk.running ? "停止" : desk.request.source == .file ? "回放" : "运行",
+                      systemImage: desk.running ? "stop.fill" : "play.fill")
+                    .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(DeskColor.well)
+                    .frame(width: 84, height: 31)
+                    .background(desk.running ? DeskColor.amber : DeskColor.accent, in: RoundedRectangle(cornerRadius: 6))
+            }
+            .buttonStyle(.plain).keyboardShortcut("r")
+            .disabled(desk.busy || desk.request.source == .device)
+            .opacity(desk.request.source == .device ? 0.36 : 1)
+        }
+        .padding(.horizontal, 18).frame(height: 60).background(DeskColor.panel)
+    }
+
+    @ViewBuilder private var sourceInfo: some View {
+        let frame = desk.frame
+        let origin = frame.metadata.origin
+        HStack(spacing: 9) {
+            Circle().fill(desk.running ? DeskColor.accent : DeskColor.muted).frame(width: 7, height: 7)
+            Text(desk.running ? "运行中" : "已冻结").font(.system(size: 12, weight: .semibold))
+            Text(frame.source).lineLimit(1).truncationMode(.middle).foregroundStyle(DeskColor.muted)
+            if origin == "fixture" || origin == "simulation" {
+                Text(origin == "fixture" ? "合成档案" : "SIM").font(mono(10, .semibold))
+                    .padding(.horizontal, 6).padding(.vertical, 2).foregroundStyle(DeskColor.blue)
+                    .background(DeskColor.blue.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
+            }
+            if frame.metadata.format == "pxcap" {
+                Text("段 \(frame.metadata.record)/\(frame.metadata.records)").font(mono(11))
+            }
+            DeskDivider(vertical: true).frame(height: 13)
+            Text("\(frame.count) 点").font(mono())
+            Text(frame.intervalS.map { compact(1 / $0, "S/s") } ?? "时基未知").font(mono())
+            if desk.match != nil {
+                Text("触发 \(desk.matchIndex + 1)/\(desk.matches.count)").foregroundStyle(DeskColor.amber)
+            }
+        }.lineLimit(1).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var historyMenu: some View {
+        Menu {
+            ForEach(desk.history) { saved in
+                let frame = saved.frame
+                Button("#\(saved.serial)   \(frame.source)   ·   \(frame.count) 点   ·   起点 \(frame.first)") {
+                    desk.restore(saved)
+                }
+            }
+        } label: { Label("历史 \(desk.history.count)", systemImage: "clock.arrow.circlepath") }
+            .fixedSize().menuStyle(.borderlessButton).disabled(desk.locked)
+    }
+
+    private var channelBar: some View {
+        HStack(spacing: 10) {
+            ForEach(desk.channels, id: \.self) { name in
+                let color = DeskColor.trace(name)
+                let visible = !desk.hidden.contains(name)
+                HStack(spacing: 5) {
+                    Button { desk.toggle(name) } label: {
+                        Image(systemName: visible ? "eye" : "eye.slash").font(.system(size: 11))
+                    }
+                    .help("显示或隐藏 \(name)")
+                    Button { desk.select(name) } label: { Text(name).font(mono(12, .semibold)) }
+                        .help("将 \(name) 设为测量主通道")
+                }
+                .buttonStyle(.plain).foregroundStyle(color).opacity(visible ? 1 : 0.46)
+                .padding(.horizontal, 9).frame(height: 26)
+                .background(color.opacity(desk.primary == name ? 0.13 : 0.04), in: RoundedRectangle(cornerRadius: 5))
+                .overlay(RoundedRectangle(cornerRadius: 5).stroke(color.opacity(desk.primary == name ? 0.41 : 0.10)))
+            }
+            Spacer(minLength: 0)
+            if desk.plot == .time {
+                Button { desk.stacked.toggle() } label: {
+                    Label(desk.stacked ? "分轨" : "叠加", systemImage: desk.stacked ? "square.stack.3d.up" : "square.on.square")
+                }.buttonStyle(.plain).help("切换分轨和叠加")
+                DeskDivider(vertical: true).frame(height: 16)
+                Button { desk.toggleCursor() } label: { Label("游标", systemImage: "arrow.left.and.right") }
+                    .buttonStyle(Chip(color: DeskColor.blue, active: desk.cursors)).keyboardShortcut("k")
+                Button { desk.viewport.magnify(0.5) } label: { Image(systemName: "minus.magnifyingglass") }
+                    .disabled(desk.viewport.travel == 0)
+                Text(compact(desk.viewport.zoom, digits: 3) + "×").font(mono(11)).frame(minWidth: 31)
+                Button { desk.viewport.magnify(2) } label: { Image(systemName: "plus.magnifyingglass") }
+                    .disabled(desk.viewport.range.count == 1)
+                Button {
+                    desk.viewport = ScopeViewport(desk.recordRange)
+                    desk.placeCursors()
+                } label: { Image(systemName: "arrow.counterclockwise") }.help("复位水平视窗").keyboardShortcut("0")
+            } else {
+                Text(desk.plot.rawValue + "  /  " + desk.primary).foregroundStyle(DeskColor.trace(desk.primary))
+                Text("·  \(desk.gateRange.count) 点").foregroundStyle(DeskColor.muted)
+            }
+        }.buttonStyle(.plain).font(.system(size: 12)).padding(.horizontal, 14).frame(height: 46)
+            .background(DeskColor.panel)
+    }
+
+    private var footer: some View {
+        HStack(spacing: 9) {
+            if desk.busy { ProgressView().controlSize(.mini) }
+            else { Image(systemName: "waveform.path").foregroundStyle(DeskColor.accent) }
+            Text(desk.status).lineLimit(1)
+            Spacer()
+            if desk.frame.intervalS == nil {
+                Text("未确认时基与 BNC 映射 · 仅按点号分析").foregroundStyle(DeskColor.amber)
+            } else {
+                Text("源起点 \(desk.frame.first)   ·   " + desk.duration(desk.frame.count - 1))
+            }
+            DeskDivider(vertical: true).frame(height: 13)
+            Button { desk.inspector = 3 } label: {
+                Label(desk.shared ? "MCP 已发布" : "MCP 未共享", systemImage: "point.3.connected.trianglepath.dotted")
+                    .foregroundStyle(desk.shared ? DeskColor.accent : DeskColor.muted)
+            }.buttonStyle(.plain)
+        }.foregroundStyle(DeskColor.muted).font(.system(size: 11.5)).padding(.horizontal, 18).frame(height: 32)
+    }
+}
+
+private struct MeasurementsTable: View {
+    @ObservedObject var desk: DeskModel
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "ruler").foregroundStyle(DeskColor.muted)
+                Text("自动测量").font(.headline)
+                Text("\(desk.gateRange.count) 点").font(mono(11)).foregroundStyle(DeskColor.muted)
+                Spacer()
+                Text("测量与导出范围").foregroundStyle(DeskColor.muted).font(.caption)
+                Picker("测量与导出范围", selection: Binding(get: { desk.gate }, set: desk.setGate)) {
+                    ForEach(DeskGate.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }
+                .labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 174)
+            }.frame(height: 26)
+            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
+                GridRow {
+                    ForEach(["通道", "最小值", "最大值", "峰峰值", "均值", "有效值", "频率", "占空比"], id: \.self) { title in
+                        Text(title).foregroundStyle(DeskColor.muted).font(.system(size: 11))
+                            .frame(maxWidth: title == "通道" ? 52 : .infinity, alignment: .leading)
+                    }
+                }
+                DeskDivider()
+                ForEach(desk.channels, id: \.self) { name in
+                    let m = desk.stats[name]
+                    let unit = desk.page.unit(name)
+                    let timed = desk.frame.intervalS != nil
+                    GridRow {
+                        Button { desk.select(name) } label: {
+                            Text(name).foregroundStyle(DeskColor.trace(name)).font(mono(12, .semibold))
+                        }.buttonStyle(.plain).gridColumnAlignment(.leading)
+                        cell(m?.minimum, unit)
+                        cell(m?.maximum, unit)
+                        cell(m?.peakToPeak, unit)
+                        cell(m?.mean, unit)
+                        cell(m?.rms, unit)
+                        cell(timed ? m?.frequencyHz : nil, "Hz")
+                        cell(timed ? m?.dutyCycle.map { $0 * 100 } : nil, "%")
+                    }
+                }
+            }
+            .lineLimit(1).minimumScaleFactor(0.72)
+        }.padding(.horizontal, 15).padding(.vertical, 11)
+        .background(DeskColor.panel, in: RoundedRectangle(cornerRadius: 9))
+        .overlay(RoundedRectangle(cornerRadius: 9).stroke(DeskColor.line))
+    }
+
+    private func cell(_ value: Double?, _ unit: String) -> some View {
+        Text(compact(value, unit)).font(mono(11.8)).gridColumnAlignment(.leading)
+            .help(compact(value, unit, digits: 10))
+    }
+}

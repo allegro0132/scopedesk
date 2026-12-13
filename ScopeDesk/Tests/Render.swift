@@ -1,0 +1,78 @@
+import AppKit
+import SwiftUI
+
+/// Render only our own off-screen window, never the desktop or other apps.
+@main @MainActor
+enum Render {
+    static func main() throws {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        app.finishLaunching()
+        let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        let model = DeskModel()
+        precondition(compact(0.3, "V²") == "0.3 V²")
+        precondition(compact(65535, "word") == "65535 word")
+        let host = NSHostingView(rootView: DeskWorkspace(desk: model))
+        let window = NSWindow(contentRect: NSRect(x: -7000, y: -7000, width: 1350, height: 842),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: .darkAqua)
+        window.contentView = host
+        window.orderFrontRegardless()
+        func pump(_ seconds: TimeInterval) {
+            RunLoop.main.run(until: Date().addingTimeInterval(seconds))
+        }
+        func render(_ name: String, _ w: Int = 1350, _ h: Int = 842) throws {
+            window.setContentSize(NSSize(width: w, height: h))
+            pump(0.4)
+            host.layoutSubtreeIfNeeded()
+            host.displayIfNeeded()
+            guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
+                throw ScopeError("Cannot create bitmap")
+            }
+            host.cacheDisplay(in: host.bounds, to: rep)
+            guard let data = rep.representation(using: .png, properties: [:]) else { throw ScopeError("Cannot encode PNG") }
+            try data.write(to: directory.appendingPathComponent(name + ".png"))
+            print(name, rep.pixelsWide, rep.pixelsHigh)
+        }
+        try render("time")
+        model.inspector = 1
+        model.search()
+        pump(0.2)
+        model.toggleCursor()
+        try render("trigger", 1130, 735)
+        model.clearTrigger()
+        model.inspector = 2
+        model.plot = .spectrum
+        model.logarithmic = true
+        try render("spectrum")
+        model.plot = .histogram
+        model.compare = true
+        try render("histogram", 1130, 735)
+        model.plot = .xy
+        try render("xy")
+        model.plot = .time
+        model.stacked = false
+        model.cursors = false
+        model.apply(.init(operation: .multiply))
+        pump(0.2)
+        model.inspector = 3
+        try render("mcp", 1130, 735)
+        model.inspector = 0
+        model.request.source = .device
+        try render("device")
+        model.request.source = .file
+        let file = directory.appendingPathComponent("raw.csv")
+        try Data("sample,FIFO_code\n91,420\n92,515\n93,512\n94,490\n95,475\n".utf8).write(to: file)
+        model.open(file)
+        try render("raw", 1130, 735)
+        let single = directory.appendingPathComponent("point.scope")
+        try ScopeSnapshot.write(model.frame.slice(3..<4), to: single)
+        model.open(single)
+        model.inspector = 1
+        model.stacked = true
+        try render("single", 1130, 735)
+        precondition(model.frame.count == 1 && model.error == nil)
+        precondition(model.viewport.range == 0..<1 && model.frame.first == 94)
+        window.orderOut(nil)
+    }
+}

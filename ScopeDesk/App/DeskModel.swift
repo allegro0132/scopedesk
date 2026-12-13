@@ -151,6 +151,7 @@ final class DeskModel: ObservableObject {
     }
 
     func clearTrigger() {
+        if !matches.isEmpty { status = "显示完整波形" }
         matches = []
         matchIndex = 0
         totalMatches = 0
@@ -257,6 +258,7 @@ final class DeskModel: ObservableObject {
                     hidden.remove("M")
                     if primary == "M" { select(frame.channels[0]) }
                     if secondary == "M" { secondary = channels.first { $0 != primary } ?? primary }
+                    if channels.count == 1 && plot == .xy { plot = .time }
                 }
                 status = math == nil ? "数学通道已关闭" : "数学通道已更新"
             } catch { self.error = error.localizedDescription }

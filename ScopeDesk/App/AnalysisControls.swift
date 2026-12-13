@@ -1,0 +1,116 @@
+import SwiftUI
+
+struct DeskAnalysisControls: View {
+    @ObservedObject var desk: DeskModel
+
+    var body: some View {
+        Group {
+            DeskSection("分析选区", "scope") {
+                Picker("主通道", selection: Binding(get: { desk.primary }, set: desk.select)) {
+                    ForEach(desk.channels, id: \.self) { Text($0).tag($0) }
+                }
+                if desk.channels.count > 1 {
+                    Picker("第二通道", selection: $desk.secondary) {
+                        ForEach(desk.channels.filter { $0 != desk.primary }, id: \.self) { Text($0).tag($0) }
+                    }
+                }
+                if desk.plot == .spectrum {
+                    Picker("窗函数", selection: $desk.window) {
+                        ForEach(FFTWindow.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                    }
+                    Picker("FFT 上限", selection: $desk.fftLimit) {
+                        ForEach([1024, 4096, 16384, 65536, 262144, 1048576], id: \.self) { Text(String($0)).tag($0) }
+                    }
+                    Toggle("去直流", isOn: $desk.removeDC)
+                    Toggle("对数幅度（dB）", isOn: $desk.logarithmic)
+                } else if desk.plot == .histogram {
+                    Picker("分箱数", selection: $desk.bins) {
+                        ForEach([16, 32, 64, 128, 256, 512], id: \.self) { Text(String($0)).tag($0) }
+                    }
+                }
+                if desk.channels.count > 1 {
+                    Toggle("通道相关与延迟", isOn: $desk.compare)
+                    if desk.compare {
+                        if desk.page.unit(desk.primary) != desk.page.unit(desk.secondary) {
+                            DeskHint("请选两个同单位通道进行比较。")
+                        } else {
+                            integer("最大时移", $desk.maxLag)
+                            if let item = desk.current?.comparison {
+                                row("相关系数", compact(item.correlation))
+                                row("最佳相关", compact(item.bestCorrelation))
+                                row("时移", item.lagSamples.map { desk.duration($0) } ?? "—")
+                                row("差值有效值", compact(item.rmsDifference, desk.page.unit(desk.primary)))
+                                DeskHint("正时移表示第二通道滞后。")
+                            }
+                        }
+                    }
+                }
+            }
+            DeskDivider()
+            if !desk.frame.channels.contains("M") {
+                math
+                DeskDivider()
+            }
+            if let m = desk.stats[desk.primary] {
+                DeskSection("测量详情 · " + desk.primary, "ruler") {
+                    row("交流有效值", compact(m.acRMS, desk.page.unit(desk.primary)))
+                    row("峰值因数", compact(m.crestFactor))
+                    row("上升沿 / 下降沿", "\(m.risingEdges) / \(m.fallingEdges)")
+                    if desk.frame.intervalS != nil {
+                        row("周期", compact(m.periodS, "s"))
+                        row("周期抖动 RMS", compact(m.jitterRmsS, "s"))
+                        row("上升时间 10–90%", compact(m.riseTimeS, "s"))
+                        row("下降时间 90–10%", compact(m.fallTimeS, "s"))
+                        row("正脉宽", compact(m.positiveWidthS, "s"))
+                        row("负脉宽", compact(m.negativeWidthS, "s"))
+                        row("面积", compact(m.area, desk.page.unit(desk.primary) + "·s"))
+                    }
+                }
+            }
+            if let error = desk.analysisError {
+                Text(error).foregroundStyle(DeskColor.amber).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private func row(_ title: String, _ value: String) -> some View {
+        HStack {
+            Text(title).foregroundStyle(DeskColor.muted)
+            Spacer()
+            Text(value).font(mono(11))
+        }
+    }
+
+    private var math: some View {
+        DeskSection("数学通道 M", "function") {
+            Picker("运算", selection: $desk.formula.operation) {
+                ForEach(TraceMath.allCases, id: \.self) { op in
+                    Text(op.label).tag(op).disabled(op.needsClock && desk.frame.intervalS == nil)
+                }
+            }
+            Picker("输入 X", selection: $desk.formula.primary) {
+                ForEach(desk.frame.channels, id: \.self) { Text($0).tag($0) }
+            }
+            if desk.formula.operation.needsSecond {
+                Picker("输入 Y", selection: $desk.formula.secondary) {
+                    ForEach(desk.frame.channels, id: \.self) { Text($0).tag($0) }
+                }
+            }
+            if desk.formula.operation == .movingAverage { integer("窗宽", $desk.formula.width) }
+            if [.lowPass, .highPass].contains(desk.formula.operation) {
+                number("截止频率", $desk.formula.cutoffHz, "Hz")
+            }
+            HStack {
+                Button(desk.appliedMath == nil ? "添加通道" : "更新通道") { desk.apply(desk.formula) }
+                    .disabled(desk.formula.operation.needsClock && desk.frame.intervalS == nil)
+                Button("移除") { desk.apply(nil) }.disabled(desk.appliedMath == nil)
+            }.controlSize(.regular)
+            if let active = desk.appliedMath {
+                Text("M  ·  " + active.operation.label + "   " + active.primary +
+                     (active.operation.needsSecond ? " / " + active.secondary : ""))
+                    .foregroundStyle(DeskColor.trace("M"))
+            }
+            DeskHint("对整页逐点计算，再按选区测量。滤波器和积分器在每页起点初始化。")
+        }.disabled(desk.locked)
+    }
+}
