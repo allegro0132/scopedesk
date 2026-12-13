@@ -134,7 +134,9 @@ struct RadioTable: View {
 
     @ViewBuilder private func peaks(_ r: RFReport) -> some View {
         let u = r.levelUnit
-        cells(["排名", "频率", "谱线 " + u, "相对主峰", "单点 RMS", "密度 " + u + "/Hz", "最大保持 " + u], header: true)
+        let held = data?.rfPreview?.hold?.traces
+        let column = (held == nil ? "最大保持 " : "跨页最大 ") + u
+        cells(["排名", "频率", "谱线 " + u, "相对主峰", "单点 RMS", "密度 " + u + "/Hz", column], header: true)
         DeskDivider()
         if r.peaks.isEmpty {
             Spacer()
@@ -155,7 +157,7 @@ struct RadioTable: View {
                             cells(["\(k + 1)  " + badge, compact(p.frequencyHz + desk.radioCenter, "Hz", digits: 8),
                                    radioDB(level, ""), radioDB(difference, "dBc"), compact(p.rms, r.unit, digits: 5),
                                    radioDB(r.level(p.power, scale: .psd), ""),
-                                   radioDB(r.level(r.maxPower[p.bin], scale: .tone), "")],
+                                   radioDB(r.level((held?.maxPower ?? r.maxPower)[p.bin], scale: .tone), "")],
                                   active: a || b, alternate: k % 2 == 1, tint: a ? DeskColor.amber : DeskColor.blue)
                         }.buttonStyle(.plain)
                     }

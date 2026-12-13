@@ -285,6 +285,8 @@ struct DeskPage {
         var audio: AudioSettings?
         var rf: RFSettings?
         var complexRF = false
+        var rfHoldID: UUID?
+        var rfHoldGate: DeskGate?
         var iq: IQSettings?
         var vsa: VSASettings?
         var signalOffset = 0
@@ -318,7 +320,7 @@ struct DeskPage {
         var referenceComparison: TraceComparison?
     }
 
-    func analyze(_ key: Key) throws -> Analysis {
+    func analyze(_ key: Key, priorHold: DeskRFHold? = nil) throws -> Analysis {
         let range = key.range
         let dt = frame.intervalS ?? 1
         var result = Analysis(key: key, metrics: metrics)
@@ -346,7 +348,10 @@ struct DeskPage {
             let report = try RFReport(x, quadrature: key.complexRF ? quadrature() : nil, unit: unit(key.channel),
                                       intervalS: frame.clock(), settings: key.rf ?? .init())
             result.rf = report
-            result.rfPreview = RFPreview(report)
+            let hold = try key.rfHoldID.map {
+                try DeskRFHold($0, report: report, frame: sourceFrame(key.channel), key: key, prior: priorHold)
+            }
+            result.rfPreview = RFPreview(report, hold: hold)
         case .iq:
             let report = try IQReport(x, quadrature(), unit: unit(key.channel), intervalS: frame.intervalS,
                                       settings: key.iq ?? .init())

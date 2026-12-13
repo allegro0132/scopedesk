@@ -213,6 +213,18 @@ def verify(client, root):
             t = series['firstTimeS'] + i * series['stepS']
             assert math.isclose(float(row['relative_s']), t)
             assert math.isclose(float(row['time_s']), page['startS'] + t)
+    second, held_report, fields = exported('rfhold')
+    replay = suggested(page, 'rf', holdFrameIds=[second['frameId']], traces=traces, binCount=1024)
+    held = replay['hold']
+    assert held['frames'] == 2 and held['segments'] == 62
+    assert 'hold' not in suggested(second, 'rf')
+    assert held_report['rf'] == suggested(second, 'rf')['rf']
+    for key, value in held_report['hold'].items():
+        assert held[key] == value, (key, held, value)
+    for i, row in enumerate(fields):
+        assert int(row['holdFrames']) == 2 and int(row['holdSegments']) == 62
+        for column, name in zip(('holdMeanPower', 'holdMaxPower', 'holdMinPower', 'holdPSD'), traces):
+            assert float(row[column]) == held['traces'][name][i]
 
     for kind, records, fields in [
         ('iq', 'points', ['magnitude', 'phaseDeg', 'cyclesPerSample', 'frequencyHz']),
@@ -302,4 +314,4 @@ if __name__ == '__main__':
         finally:
             client.close()
     print('Workbench to MCP passed: trigger, cursors, FFT, math, PWM, eye, meters, audio, WAV, PCM, '
-          'RF, waterfall, zero-span, IQ, DDC source map, VSA, SigMF and every decoder')
+          'RF, waterfall, zero-span, multi-frame hold, IQ, DDC source map, VSA, SigMF and every decoder')

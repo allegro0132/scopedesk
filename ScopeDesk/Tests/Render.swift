@@ -83,6 +83,14 @@ enum Render {
             model.locateSegment()
             precondition(model.a == 12 * 2048 && model.b == model.a + 4095)
             model.restoreSignalView()
+            model.radio.display = .both
+            model.radio.setHold(true)
+            model.radio.showHeldMean = true
+            try settled()
+            model.acquire()
+            try settled()
+            precondition(model.current?.rfPreview?.hold?.traces.frames == 2)
+            try render("rf-hold", 1130, 735)
             model.showRadioDemo(.iq)
             try settled()
             try render("iq", 1130, 735)

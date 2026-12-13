@@ -86,7 +86,10 @@ struct RadioBar: View {
                     .buttonStyle(Chip(color: DeskColor.amber, active: desk.radio.showMax, inset: 6))
                 Button("MIN") { desk.radio.showMin.toggle() }
                     .buttonStyle(Chip(color: DeskColor.blue, active: desk.radio.showMin, inset: 6))
-            }.help("当前测量范围内所有 FFT 段的平均、最大和最小功率")
+                Button("HOLD") { desk.radio.setHold(desk.radio.holdID == nil) }
+                    .buttonStyle(Chip(color: DeskColor.amber, active: desk.radio.holdID != nil, inset: 6))
+                    .help("连续保留各页的 MAX 和 MIN。AVG 仍代表当前页，右侧可叠加跨页平均。")
+            }
         }
         Picker("图表", selection: Binding(get: { desk.radio.display }, set: { desk.radio.switchDisplay($0) })) {
             ForEach(RFDisplay.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -123,6 +126,10 @@ struct RadioControls: View {
                 .help("恢复当前示例或输入的默认分析参数")
         }
         if desk.plot == .rf {
+            if desk.radio.holdID != nil {
+                held
+                DeskDivider()
+            }
             if desk.radio.display == .zero {
                 zeroSpan
                 DeskDivider()
@@ -143,6 +150,36 @@ struct RadioControls: View {
         if desk.frame.metadata.format == "ddc" {
             DeskDivider()
             conversion
+        }
+    }
+
+    private var held: some View {
+        DeskSection("跨页保持", "square.stack.3d.up") {
+            if let data = desk.current, let report = data.rf, let hold = data.rfPreview?.hold {
+                let values = hold.traces
+                read("已累计", "\(values.frames) 页 · \(values.segments) 段")
+                if let peak = hold.peakBin {
+                    read("带内保持峰值", radioDB(report.level(values.maxPower[peak], scale: desk.radio.scale),
+                                             desk.radio.levelUnit(report)), color: DeskColor.amber)
+                    read("峰值位置", compact(report.frequencyHz(peak) + desk.radioCenter, "Hz", digits: 10))
+                }
+                Toggle("叠加跨页平均", isOn: $desk.radio.showHeldMean)
+                    .foregroundStyle(DeskColor.holdMean)
+                HStack {
+                    Button("标记保持峰值") {
+                        if let peak = hold.peakBin {
+                            desk.radio.markerA = report.frequencyHz(peak)
+                            if !desk.radio.range(report).contains(peak) { desk.radio.zoom = nil }
+                            desk.radio.switchDisplay(.trace)
+                        }
+                    }.disabled(hold.peakBin == nil)
+                    Button("重新累计") { desk.radio.setHold(true) }
+                    Button("关闭") { desk.radio.setHold(false) }
+                }
+                DeskHint("MAX、MIN 跨页保持，紫线按完整 FFT 段数平均。绿线、标记电平、瀑布和零扫宽仍取当前页。")
+            } else {
+                Button("关闭跨页保持") { desk.radio.setHold(false) }
+            }
         }
     }
 

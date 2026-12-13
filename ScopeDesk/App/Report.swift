@@ -198,7 +198,20 @@ struct DeskSelection {
             result["sourceMap"] = ["sourceFirst": origin.sourceFirst, "sourceStride": origin.sourceStride,
                                    "sourceDelaySamples": origin.sourceDelaySamples]
             if key.complexRF || key.plot.needsPair { result["quadrature"] = key.other }
-            if let rf = analysis.rf { result["rf"] = try encodedObject(rf) }
+            if let rf = analysis.rf {
+                result["rf"] = try encodedObject(rf)
+                if let hold = analysis.rfPreview?.hold {
+                    var info: [String: Any] = ["frames": hold.traces.frames, "segments": hold.traces.segments]
+                    if let bin = hold.peakBin {
+                        let power = hold.traces.maxPower[bin]
+                        info["peakBin"] = bin
+                        info["peakPower"] = power
+                        info["peakHz"] = rf.frequencyHz(bin)
+                        info["peakDBm"] = rf.dBm(power)
+                    }
+                    result["hold"] = info
+                }
+            }
             if let iq = analysis.iq { result["iq"] = try encodedObject(iq) }
             if let vsa = analysis.vsa { result["vsa"] = try encodedObject(vsa) }
         }

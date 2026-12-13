@@ -20,12 +20,17 @@ enum DeskRadioCSV {
         switch type {
         case .rfTrace:
             guard let r = data.rf else { throw ScopeError("请先计算频谱") }
-            let header = "bin,frequency_Hz,tuned_Hz,unit,meanPower,minPower,maxPower,psd,binRMS,toneRMS,bin_dBm,tone_dBm"
+            let held = data.rfPreview?.hold?.traces
+            let header = "bin,frequency_Hz,tuned_Hz,unit,meanPower,minPower,maxPower,psd,binRMS,toneRMS,bin_dBm,tone_dBm" +
+                (held == nil ? "" : ",holdFrames,holdSegments,holdMeanPower,holdMinPower,holdMaxPower,holdPSD")
             let unit = DeskCSV.quoted(r.unit)
             try rows(header, r.binCount) { i in
                 let f = r.frequencyHz(i), p = r.meanPower[i], tone = p * r.enbwBins
                 let first = "\(i),\(f),\(num(center.map { $0 + f })),\(unit),\(p),\(r.minPower[i]),\(r.maxPower[i])"
-                return "\(first),\(p / r.binHz),\(sqrt(p)),\(sqrt(tone)),\(num(r.dBm(p))),\(num(r.dBm(tone)))"
+                let line = "\(first),\(p / r.binHz),\(sqrt(p)),\(sqrt(tone)),\(num(r.dBm(p))),\(num(r.dBm(tone)))"
+                guard let held else { return line }
+                let mean = held.meanPower[i]
+                return line + ",\(held.frames),\(held.segments),\(mean),\(held.minPower[i]),\(held.maxPower[i]),\(mean / r.binHz)"
             }
         case .rfTrend:
             guard let r = data.rf, let t0 = frame.time(data.key.range.lowerBound) else {

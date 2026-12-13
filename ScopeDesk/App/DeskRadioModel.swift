@@ -120,6 +120,8 @@ struct DeskRadio {
     var display = RFDisplay.both
     var scale = RFScale.tone
     var showMax = true, showMin = false
+    var holdID: UUID?
+    var showHeldMean = false
     var tuned = false
     var referenceDB: Double?
     var spanDB = 100.0
@@ -137,6 +139,11 @@ struct DeskRadio {
     var iqIndex, symbolIndex: Int?
     var showTrajectory = false
     var errorPlane = false
+
+    mutating func setHold(_ active: Bool) {
+        holdID = active ? UUID() : nil
+        if active { showMax = true }
+    }
 
     mutating func switchDisplay(_ next: RFDisplay) {
         if rf.waterfallRows == 0 && (next == .both || next == .waterfall) {

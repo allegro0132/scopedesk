@@ -48,7 +48,10 @@ private struct RFLayout {
         maxHold = options.showMax
         minHold = options.showMin
         let index = maxHold ? preview.high : preview.mean
-        let maximum = index.samples[index.extrema(range).high]
+        var maximum = index.samples[index.extrema(range).high]
+        if !maxHold, options.showHeldMean, let mean = preview.heldMean {
+            maximum = max(maximum, mean.samples[mean.extrema(range).high])
+        }
         let high = report.level(maximum, scale: options.scale) ?? -20
         let auto = ceil((high + 0.08 * options.spanDB) / 5) * 5
         top = options.referenceDB.flatMap { $0.isFinite ? min(1e5, max(-1e5, $0)) : nil } ?? auto
@@ -187,6 +190,9 @@ struct RFPlot: View {
                         }
                         if layout.minHold { layout.curve(preview.low, color: DeskColor.blue.opacity(0.66), primary: false, &c) }
                         if layout.maxHold { layout.curve(preview.high, color: DeskColor.amber.opacity(0.78), primary: false, &c) }
+                        if desk.radio.showHeldMean, let held = preview.heldMean {
+                            layout.curve(held, color: DeskColor.holdMean, primary: false, &c)
+                        }
                         layout.curve(preview.mean, color: DeskColor.accent, primary: true, &c)
                     }
                     if !layout.water.isEmpty, let image = preview.image { waterfall(image, layout, &c) }
@@ -239,7 +245,11 @@ struct RFPlot: View {
     private var readouts: some View {
         HStack(spacing: 10) {
             RadioMetric("分辨率带宽", compact(report.rbwHz, "Hz", digits: 5))
-            RadioMetric("分段平均", "\(report.segmentCount) 帧")
+            if let hold = preview.hold {
+                RadioMetric("跨页保持", "\(hold.traces.frames) 页", DeskColor.amber)
+            } else {
+                RadioMetric("分段平均", "\(report.segmentCount) 帧")
+            }
             if let channel = report.channel {
                 RadioMetric("信道功率", radioDB(report.level(channel.main.power), report.levelUnit), DeskColor.accent)
                 RadioMetric("下邻道", radioDB(channel.lowerDBc, "dBc"))
@@ -310,7 +320,14 @@ struct RFPlot: View {
                 } else {
                     Text(radioDB(report.level(report.meanPower[cursor], scale: desk.radio.scale), unit))
                         .foregroundStyle(DeskColor.accent)
-                    Text("Δf " + compact(report.binHz, "Hz")).foregroundStyle(DeskColor.muted)
+                    if let hold = preview.hold {
+                        Text("MAX " + radioDB(report.level(hold.traces.maxPower[cursor], scale: desk.radio.scale), unit))
+                            .foregroundStyle(DeskColor.amber)
+                        Text("跨页 " + radioDB(report.level(hold.traces.meanPower[cursor], scale: desk.radio.scale), unit))
+                            .foregroundStyle(DeskColor.holdMean)
+                    } else {
+                        Text("Δf " + compact(report.binHz, "Hz")).foregroundStyle(DeskColor.muted)
+                    }
                 }
             } else {
                 Text(unit).foregroundStyle(DeskColor.muted)

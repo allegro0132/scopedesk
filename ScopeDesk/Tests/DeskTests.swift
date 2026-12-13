@@ -601,12 +601,45 @@ struct DeskTests {
         precondition(desk.plot == .time && desk.a == 4 * 2048 && desk.b == desk.a + 4095)
         desk.restoreSignalView()
         precondition(desk.radio.display == .zero && desk.radio.trendIndex == 4)
+        desk.radio.setHold(true)
+        let held = try await ready()
+        precondition(held.rfPreview?.hold?.traces.frames == 1)
+        desk.radio.showHeldMean = true
+        desk.radio.zoom = nil
+        let redisplayed = try await ready()
+        precondition(redisplayed.rfPreview?.hold?.traces.frames == 1)
         desk.radio.rf.fftSize = 2048
         precondition(desk.radio.trendIndex == nil && desk.radio.waterfallRow == nil)
         precondition(desk.current == nil)
         desk.acquire()
         let next = try await ready()
         precondition(next.rf?.fftSize == 2048 && desk.frame.first == RFDemo.multitone.length)
+        precondition(next.rfPreview?.hold?.traces.frames == 1)
+        desk.acquire()
+        let accumulated = try await ready()
+        let history = accumulated.rfPreview!.hold!.traces
+        precondition(history.frames == 2 && history.segments == 2 * next.rf!.segmentCount)
+        for i in history.maxPower.indices {
+            precondition(history.maxPower[i] == max(next.rf!.maxPower[i], accumulated.rf!.maxPower[i]))
+            precondition(history.minPower[i] == min(next.rf!.minPower[i], accumulated.rf!.minPower[i]))
+        }
+        desk.radio.setHold(true)
+        let restarted = try await ready()
+        precondition(restarted.rfPreview?.hold?.traces.frames == 1)
+        desk.acquire(loop: true)
+        try await wait { (desk.current?.rfPreview?.hold?.traces.frames ?? 0) >= 3 || desk.error != nil }
+        desk.stop()
+        let live = try await ready()
+        let count = live.rfPreview!.hold!.traces.frames
+        precondition(count >= 3 && live.rfPreview!.hold!.traces.segments == count * live.rf!.segmentCount)
+        desk.plot = .time
+        _ = try await ready()
+        desk.plot = .rf
+        let returned = try await ready()
+        precondition(returned.rfPreview?.hold?.traces.frames == count)
+        desk.radio.setHold(false)
+        let off = try await ready()
+        precondition(off.rfPreview?.hold == nil && off.rf?.meanPower == live.rf?.meanPower)
         desk.radio.ddc.centerHz = 0
         let id = desk.page.id
         guard case .failure = desk.ddcPreview else { fatalError("real DC preview must fail") }
@@ -981,6 +1014,7 @@ struct DeskTests {
                 desk.radio.rf.waterfallRows = 5
                 desk.radio.rf.waterfallColumns = 49
                 desk.radio.rf.fftSize = 1024
+                desk.radio.setHold(true)
             }
             if demo == .iq { desk.radio.iq = .init(removeDC: true, conjugate: true) }
             await desk.refreshAnalysis()
@@ -989,6 +1023,12 @@ struct DeskTests {
                 try export("rf", rows: .rfTrace)
                 try desk.selection.write(.waterfall, to: folder.appendingPathComponent("waterfall.csv"), analysis: desk.current)
                 try desk.selection.write(.rfTrend, to: folder.appendingPathComponent("zero.csv"), analysis: desk.current)
+                desk.acquire()
+                try await wait { !desk.locked }
+                precondition(desk.gateRange == 83..<16_467)
+                await desk.refreshAnalysis()
+                precondition(desk.current?.rfPreview?.hold?.traces.frames == 2)
+                try export("rfhold", rows: .rfTrace)
             case .iq: try export("iq", rows: .iq)
             case .qamIF:
                 try export("vsa", rows: .symbols)

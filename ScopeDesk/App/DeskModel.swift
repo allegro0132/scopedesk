@@ -40,7 +40,10 @@ final class DeskModel: ObservableObject {
             }
         }
     }
-    @Published var radio = DeskRadio()
+    @Published var radio = DeskRadio() {
+        didSet { if radio.holdID != oldValue.holdID { lastRFHold = nil } }
+    }
+    private var lastRFHold: DeskRFHold?
     @Published var xyDensity = false
     @Published var audio = AudioSettings() {
         didSet { if audio != oldValue { audioZoom = nil; audioHarmonic = nil } }
@@ -169,6 +172,8 @@ final class DeskModel: ObservableObject {
                      dmm: plot == .dmm ? dmm : nil, counter: plot == .counter ? counter : nil,
                      audio: plot == .audio ? audio : nil,
                      rf: plot == .rf ? radio.rf : nil, complexRF: plot == .rf && radio.complex,
+                     rfHoldID: plot == .rf ? radio.holdID : nil,
+                     rfHoldGate: plot == .rf && radio.holdID != nil ? gate : nil,
                      iq: plot == .iq ? radio.iq : nil, vsa: plot == .vsa ? radio.vsa : nil,
                      signalOffset: plot.signal || plot.meter ? signalOffset : 0)
     }
@@ -197,13 +202,15 @@ final class DeskModel: ObservableObject {
             do { try await Task.sleep(nanoseconds: 35_000_000) } catch { return }
         }
         guard !Task.isCancelled, key == query else { return }
+        let prior = query.rfHoldID == nil ? nil : lastRFHold
         let result: Result<DeskPage.Analysis, Error> = await withCheckedContinuation { resume in
-            processor.async { resume.resume(returning: Result { try original.analyze(query) }) }
+            processor.async { resume.resume(returning: Result { try original.analyze(query, priorHold: prior) }) }
         }
         guard !Task.isCancelled, key == query else { return }
         switch result {
         case .success(let data):
             analysis = data
+            if query.plot == .rf { lastRFHold = data.rfPreview?.hold }
             if query.plot.meter { meterLog.append(data, frame: original.sourceFrame(query.channel), serial: serial) }
             if let report = data.logic?.report, report.options.bus.audio,
                logicView == nil || logicView?.bounds != gateRange {
@@ -571,7 +578,9 @@ final class DeskModel: ObservableObject {
                     for (k, parent) in update.parents.enumerated() {
                         parents[k].replaceInput(parent, request: k == 0 ? input : nil)
                     }
-                    install(result, hits: update.hits, applied: applied, remember: !converted, preserve: loop && pages > 0,
+                    let keepGate = sameInputs && reuseDDC && plot == .rf && radio.holdID != nil
+                    install(result, hits: update.hits, applied: applied, remember: !converted,
+                            preserve: keepGate || loop && pages > 0,
                             resetRadio: (!sameInputs || !reuseDDC) && pages == 0)
                     if !reuseDDC, !loop, input.source == .file, input.file?.pathExtension.lowercased() == "scope" {
                         restoreRadioHint()

@@ -11,6 +11,7 @@ enum DeskColor {
     static let accent = Color(red: 0.31, green: 0.87, blue: 0.76)
     static let blue = Color(red: 0.43, green: 0.70, blue: 1)
     static let amber = Color(red: 1, green: 0.66, blue: 0.32)
+    static let holdMean = Color(red: 0.80, green: 0.65, blue: 1)
     static func trace(_ name: String) -> Color {
         switch name {
         case "A0", "L0", "PCM0": return Color(red: 1, green: 0.82, blue: 0.30)

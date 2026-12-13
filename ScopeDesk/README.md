@@ -46,7 +46,7 @@ open build/ScopeDesk/ScopeDesk.app
 ## 采集与分析
 
 - [采集、输入格式与录制](Docs/Acquisition.md)支持模拟源、CSV、JSON、PXCAP、RAW、WAV、[SigMF](Docs/SigMF.md) 和无损快照。峰值检测保留每组极值和位置，平均采集合并 2…256 帧，Roll 滚动显示最近最多 200 万点。文件可逐页回放或跟随更新。
-- [频谱仪](Docs/RFSpectrum.md)提供平均与峰值保持、瀑布图、零扫宽、A/B 标记、RBW、功率谱密度、占用带宽和邻道功率比。只有单位为 V 且指定负载阻抗后才显示 dBm。请核实输入电压标定与实际负载。
+- [频谱仪](Docs/RFSpectrum.md)提供分段平均、跨页 HOLD、瀑布图、零扫宽、A/B 标记、RBW、功率谱密度、占用带宽和邻道功率比。只有单位为 V 且指定负载阻抗后才显示 dBm。请核实输入电压标定与实际负载。
 - [数字下变频](Docs/DDC.md)对实中频或复基带进行混频、低通与抽取。[I/Q](Docs/IQ.md)可查看复平面轨迹、包络和相位。[VSA](Docs/VSA.md)对已知符号率的 BPSK、QPSK、8-PSK、16/64/256-QAM 进行定时和载波恢复，提供星座、误差矢量、EVM 与 MER。用判决点作为参考，不能由 EVM 推断比特正确性。
 - [测量口径、滤波、相关与 FFT](Docs/Analysis.md)和 [XY 李萨如图](Docs/XY.md)介绍时域、频域和双通道比较的算法、适用条件与单位。
 - [WAV 输入与导出](Docs/WaveAudio.md)支持 1…8 路 PCM 或浮点声道。导出当前测量范围的 Float64 WAV，浮点幅度超过满量程时保留原值。

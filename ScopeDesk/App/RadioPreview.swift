@@ -1,18 +1,60 @@
 import CoreGraphics
 import Foundation
 
+/// Only analyzed pages from one input and one hold session contribute.
+/// A refresh of the same page (e.g. comparison or gate control) never
+/// adds a second copy. Rolling records may grow with partial first pages.
+struct DeskRFHold: Sendable {
+    private struct Input: Equatable, Sendable {
+        let session: UUID
+        let channel: String
+        let quadrature: String?
+        let source: String
+        let format, origin: String
+        let fields: [String?]
+        let gate: DeskGate?
+        let fixed: Range<Int>?
+    }
+    private let input: Input
+    private let pageID: UUID
+    let traces: RFHold
+    let peakBin: Int?
+
+    init(_ session: UUID, report: RFReport, frame: ScopeFrame, key: DeskPage.Key, prior: DeskRFHold?) throws {
+        let tags = ["card", "registryID", "layout", "encoding", "source", "operation", "channel", "other",
+                    "width", "cutoffHz", "acquisition", "averages", "rfDemo", "bus"]
+        input = Input(session: session, channel: key.channel, quadrature: key.complexRF ? key.other : nil,
+                      source: frame.source, format: frame.metadata.format, origin: frame.metadata.origin,
+                      fields: tags.map { frame.metadata.details[$0] }, gate: key.rfHoldGate,
+                      fixed: key.rfHoldGate == .record && key.range == 0..<frame.count ? nil : key.range)
+        pageID = key.id
+        if let prior, input == prior.input, prior.traces.matches(report, frame: frame) {
+            var next = prior.traces
+            if pageID != prior.pageID { try next.include(report, frame: frame) }
+            traces = next
+        } else {
+            traces = try RFHold(report, frame: frame)
+        }
+        peakBin = traces.peakBin
+    }
+}
+
 /// Indices and image are prepared on the analysis queue. Dragging a marker
 /// or changing the visible frequency span never reruns the FFT.
 struct RFPreview {
     let mean, high, low, powerTrend: PeakIndex
+    let hold: DeskRFHold?
+    let heldMean: PeakIndex?
     let image: CGImage?
     let peak: Double
     static let depth = 90.0
 
-    init(_ report: RFReport) {
+    init(_ report: RFReport, hold: DeskRFHold? = nil) {
+        self.hold = hold
+        heldMean = hold.map { PeakIndex($0.traces.meanPower) }
         mean = PeakIndex(report.meanPower)
-        high = PeakIndex(report.maxPower)
-        low = PeakIndex(report.minPower)
+        high = PeakIndex(hold?.traces.maxPower ?? report.maxPower)
+        low = PeakIndex(hold?.traces.minPower ?? report.minPower)
         powerTrend = PeakIndex(report.trend.power)
         let grid = report.waterfall
         peak = grid.power.max() ?? 0
