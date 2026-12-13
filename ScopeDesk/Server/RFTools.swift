@@ -212,7 +212,7 @@ struct RFTools {
         guard let cache else { throw ScopeError("射频分析不可用") }
         var result: JSONObject = [label: Self.selected(cache.summary, args)]
         result["quadrature"] = quadrature
-        if frame.metadata.format == "ddc" { result["sourceMap"] = origin.object }
+        if frame.hasDDCSource { result["sourceMap"] = origin.object }
         if let center = frame.metadata.details["centerHz"].flatMap(Double.init), center.isFinite {
             result["centerHz"] = center
         }

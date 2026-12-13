@@ -79,6 +79,17 @@ extension ScopeFrame {
         let result = try ScopeDSP.math(operation, x, y, intervalS: intervalS ?? 1,
                                        width: width, cutoffHz: cutoffHz)
         var info = metadata
+        if let source = try ddcMapping(in: range) {
+            // M is a new real-valued signal on the primary input's grid.
+            // The old complex phase, mixer gain and passband no longer apply.
+            info.details = ["ddcProjection": "real", "trimLeft": "0", "trimRight": "0"]
+            info.details["centerHz"] = metadata.details["centerHz"]
+            info.details["sourceIntervalS"] = metadata.details["sourceIntervalS"]
+            DDCMapping(sourceFirst: source.sourceFirst, sourceStride: source.sourceStride,
+                       sourceDelaySamples: source.sourceDelaySamples, inputFirst: range.lowerBound,
+                       inputSourceFirst: first + range.lowerBound, inputStride: 1,
+                       rangeFirst: range.lowerBound, rangeCount: range.count).store(in: &info)
+        }
         info.details["inputFormat"] = info.format
         info.format = "math"
         info.details["operation"] = operation.rawValue
@@ -92,8 +103,9 @@ extension ScopeFrame {
         info.details["cutoffHz"] = cutoffHz.map { String($0) }
         let unit = operation.unit(unit)
         guard unit.utf8.count <= 32 else { throw ScopeError("派生通道单位过长") }
+        let time = shiftedStart(range.lowerBound, into: &info)
         return try ScopeFrame(channels: ["M"], values: ["M": result], unit: unit,
-                              startS: time(range.lowerBound), intervalS: intervalS, source: source,
+                              startS: time, intervalS: intervalS, source: source,
                               first: first + range.lowerBound, metadata: info)
     }
 }

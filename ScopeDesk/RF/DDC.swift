@@ -52,19 +52,20 @@ struct DDCResult: Sendable {
         }
         var edge = min(rate * 0.5, hz * 0.5 - abs(lo))
         if y == nil { edge = min(edge, abs(lo)) }
-        var stride = 1, previousRadius = 0
+        let mapping = try input.ddcMapping()
+        let stride = mapping?.sourceStride ?? 1
+        let previousRadius = mapping?.sourceDelaySamples ?? 0
         var phase = settings.phaseDegrees.remainder(dividingBy: 360)
         if input.metadata.format == "ddc" {
             guard channel == "I", quadrature == "Q", let b = prior["bandwidthHz"].flatMap(Double.init),
-                  b > 0, b <= hz, let step = prior["sourceStride"].flatMap(Int.init), step > 0,
-                  let radius = Int(prior["sourceDelaySamples"] ?? "0"), radius >= 0,
+                  b > 0, b <= hz,
                   let angle = Double(prior["totalPhaseDegrees"] ?? prior["phaseDegrees"] ?? "0"), angle.isFinite else {
                 throw ScopeError("级联下变频需要前一级完整的 I、Q、有效带宽及源点步长")
             }
             edge = min(edge, b * 0.5 - abs(lo))
-            stride = step
-            previousRadius = radius
             phase = (phase + angle.remainder(dividingBy: 360)).remainder(dividingBy: 360)
+        } else if mapping != nil {
+            guard channel == "M", y == nil else { throw ScopeError("数学投影 M 须按实数输入下变频") }
         }
         guard edge > 0 else {
             throw ScopeError("实输入须选择非零中频，复输入的本振须落在前一级有效通带内")
@@ -124,6 +125,9 @@ struct DDCResult: Sendable {
             "sourceIntervalS": String(dt / Double(stride)), "mixerGain": y == nil ? "2" : "1"
         ]
         fields["quadrature"] = quadrature
+        if (mapping != nil && input.metadata.format == "math") || prior["phaseReference"] == "realProjection" {
+            fields["phaseReference"] = "realProjection"
+        }
         var metadata = ScopeFrame.Metadata(format: "ddc", origin: input.metadata.origin,
                                            record: input.metadata.record, records: input.metadata.records,
                                            totalSamples: 1 + (input.metadata.totalSamples - 1) / d, details: fields)

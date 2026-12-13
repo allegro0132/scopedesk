@@ -1,4 +1,6 @@
 """Offline stdio tests for RF reports, DDC handles and indexed I/Q or symbol pages."""
+from copy import deepcopy
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -225,6 +227,105 @@ def conversion(c):
     c.call("ddc", frameId=next_frame["frameId"], channel="I", quadrature="Q", centerHz=60000, error=True)
 
 
+def write_snapshot(path, header, columns):
+    # Recompute the digest even for bad metadata so the mapping validation
+    # is exercised independently of snapshot integrity checks.
+    data = json.dumps(header, ensure_ascii=False, separators=(",", ":")).encode()
+    body = b"SDSCOPE1" + struct.pack("<Q", len(data)) + data
+    for name in header["channels"]:
+        body += struct.pack(f"<{header['count']}d", *columns[name])
+    path.write_bytes(body + hashlib.sha256(body).digest())
+
+
+def math_projection(c, root):
+    source = c.call("open", source="demo", rf="qamIF", count=8192)
+    base = suggested(c, source, "ddc")
+    assert base["sourceMap"]["sourceFirst"] == 40
+    m = c.call("math", frameId=base["frameId"], channel="I", op="invert", first=10)
+    link = m["sourceMap"]
+    assert m["channels"] == ["M"] and m["sourceFirst"] == 20 and m["parentFirst"] == 10
+    assert link["sourceFirst"] == 80 and link["sourceStride"] == 4 and link["sourceDelaySamples"] == 39
+    assert link["inputFirst"] == 10 and link["inputStride"] == 1 and link["parentFrameId"] == base["frameId"]
+    assert c.call("rf", frameId=m["frameId"], channel="M", first=7)["sourceMap"] == link
+    details = m["metadata"]["details"]
+    assert details["ddcProjection"] == "real" and details["inputFormat"] == "ddc"
+    assert not ({"totalPhaseDegrees", "phaseDegrees", "bandwidthHz", "filterTaps", "mixerGain"} & set(details))
+    query = dict(channel="M", centerHz=50000, bandwidthHz=20000, decimation=2)
+    c.call("ddc", frameId=m["frameId"], channel="M", error=True)
+    next_frame = c.call("ddc", frameId=m["frameId"], **query)
+    s = next_frame["sourceMap"]
+    assert s["inputFirst"] == 84 and s["sourceFirst"] == 416 and s["sourceStride"] == 8
+    assert s["sourceDelaySamples"] == 375 and next_frame["centerHz"] == 1050000
+    assert next_frame["metadata"]["details"]["phaseReference"] == "realProjection"
+    phased = suggested(c, source, "ddc", phaseDegrees=31)
+    combined = c.call("math", frameId=phased["frameId"], channel="Q", op="add", other="I",
+                      otherFrameId=base["frameId"], first=13, otherFirst=700, count=512)
+    assert combined["sourceMap"]["sourceFirst"] == 40 + 13 * 4
+    absolute = c.call("math", frameId=combined["frameId"], channel="M", op="absolute", first=5)
+    assert absolute["sourceMap"]["sourceFirst"] == 40 + 18 * 4
+    restarted = c.call("ddc", frameId=absolute["frameId"], channel="M", centerHz=210000,
+                       bandwidthHz=50000, phaseDegrees=-13)
+    assert float(restarted["metadata"]["details"]["totalPhaseDegrees"]) == -13
+    assert restarted["sourceMap"]["sourceStride"] == 4
+
+    def capture(frame, file):
+        header = {k: frame[k] for k in ("channels", "count", "unit", "intervalS", "startS", "source", "metadata")}
+        header.update(first=frame["sourceFirst"], publishedAt=1.0)
+        values = c.call("samples", frameId=frame["frameId"], mode="raw")["samples"]
+        write_snapshot(root / file, header, values)
+        return header, values
+
+    capture(base, "base.scope")
+    header, values = capture(m, "real.scope")
+    for file, start, stride in [("base.scope", 40, 4), ("real.scope", 80, 1)]:
+        page = c.call("open", source="file", file=file, first=7, count=1024)
+        assert page["sourceMap"]["sourceFirst"] == start + 7 * 4
+        assert "parentFrameId" not in page["sourceMap"]
+        fields = page["metadata"]["details"]
+        assert int(fields["inputFirst"]) == (40 if stride == 4 else 10) + 7 * stride
+        assert int(fields["sourceFirst"]) == page["sourceMap"]["sourceFirst"]
+        again = c.call("math", frameId=page["frameId"], channel=page["channels"][0], op="invert", first=9)
+        assert again["sourceMap"]["sourceFirst"] == start + 16 * 4
+        derived = c.call("ddc", frameId=again["frameId"], **query)
+        assert derived["sourceMap"]["sourceFirst"] == start + 16 * 4 + derived["ddc"]["inputFirst"] * 4
+
+    # Older real projections retained the previous DDC fields unshifted.
+    old = deepcopy(header)
+    old["metadata"]["details"] = dict(base["metadata"]["details"], inputFormat="ddc", operation="invert", channel="I")
+    write_snapshot(root / "legacy.scope", old, values)
+    legacy = c.call("open", source="file", file="legacy.scope")
+    assert legacy["sourceMap"]["sourceFirst"] == 80
+    assert c.call("ddc", frameId=legacy["frameId"], **query)["sourceMap"]["sourceFirst"] == 416
+
+    # A large epoch makes a one-sample shift in Double visibly inaccurate.
+    # Two inversions on shifted selections must reproduce a direct mix.
+    epoch = deepcopy(header)
+    epoch["startS"] = 2 ** 32
+    epoch["metadata"].pop("startCorrection", None)
+    write_snapshot(root / "epoch.scope", epoch, values)
+    original = c.call("open", source="file", file="epoch.scope")
+    a = c.call("math", frameId=original["frameId"], channel="M", op="invert", first=7)
+    b = c.call("math", frameId=a["frameId"], channel="M", op="invert", first=12, count=1024)
+    assert abs(b["metadata"]["startCorrection"]["residualS"]) > 1e-9
+    tune = dict(channel="M", centerHz=125000, bandwidthHz=100000, decimation=2)
+    direct = c.call("ddc", frameId=original["frameId"], first=19, count=1024, **tune)
+    repeated = c.call("ddc", frameId=b["frameId"], **tune)
+    assert direct["sourceMap"]["sourceFirst"] == repeated["sourceMap"]["sourceFirst"]
+    x, y = [c.call("samples", frameId=h["frameId"], mode="raw")["samples"] for h in [direct, repeated]]
+    for name in ("I", "Q"):
+        assert len(x[name]) == len(y[name]) and max(abs(i-j) for i, j in zip(x[name], y[name])) < 2e-10
+
+    for key, bad in [("sourceStride", "0"), ("sourceStride", str(2**63-1)), ("sourceDelaySamples", "-1"),
+                     ("sourceDelaySamples", "81"), ("sourceFirst", "79"), ("inputFirst", str(2**63-1)),
+                     ("inputStride", "2"), ("rangeCount", "0"), ("sourceIntervalS", "nan"),
+                     ("sourceIntervalS", "1"), ("ddcProjection", "iq")]:
+        broken = deepcopy(header)
+        broken["metadata"]["details"][key] = bad
+        write_snapshot(root / "broken.scope", broken, values)
+        c.call("open", source="file", file="broken.scope", error=True)
+        c.call("open", source="file", file="broken.scope", first=3, count=101, error=True)
+
+
 def sigmf():
     with tempfile.TemporaryDirectory() as folder:
         root = Path(folder)
@@ -304,5 +405,11 @@ if __name__ == "__main__":
             large(client)
     finally:
         client.close()
+    with tempfile.TemporaryDirectory() as directory:
+        client = Client("--root", directory)
+        try:
+            math_projection(client, Path(directory))
+        finally:
+            client.close()
     sigmf()
     print("RF MCP passed: Welch pages, waterfall tiles, IQ, VSA peak locations, DDC maps and SigMF")

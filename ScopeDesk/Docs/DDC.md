@@ -59,4 +59,25 @@ DDC 从选区提取一段频带，返回同一时刻采样的 `I`、`Q` 两列�
 
 对 DDC 输出切片或分页读取 `.scope` 时，`sourceFirst` 始终等于当前 `frame.first × sourceStride`。`inputFirst` 和 `inputSourceFirst` 按本级步长更新。`rangeFirst` 和 `rangeCount` 变为可复现当前切片的等价父选区，原有 `trimLeft`、`trimRight` 不变。例如级联 5 倍、3 倍抽取后，若从结果中跳过 11 点，父帧索引增加 33，原始记录点号增加 165。
 
+## 数学投影后继续下变频
+
+对 DDC 结果做数学运算会得到单路实信号 `M`，元数据标记 `ddcProjection=real`。每个输出点对应主输入的一个样点，直接父步长 `inputStride` 为 1，`inputFirst` 为本次数学选区的起点。即使另一运算数来自不同帧或不同起点，源坐标也沿用主输入。后续切片、再次运算及 `.scope` 分页都会更新源点号并保留首点时间残差。
+
+原始点间距和之前的 DDC 滤波半宽仍然有效。`sourceDelaySamples` 只累计 DDC 的 FIR 半宽，不能用它推算移动平均、积分等数学运算所需的全部历史。`centerHz` 仅作频轴参考。只取 I 或 Q 会合并镜像，绝对值等非线性操作还会产生新频率，因此无法从投影恢复原始复相位或确认原始边带。`M` 不继承上级复信号的有效通带或混频增益。
+
+若 `M` 的单位仍为 V、FS、code 或 word，可按实输入选择非零本振再次下变频。输出标记 `phaseReference=realProjection`，`totalPhaseDegrees` 从投影后的第一级本振开始累计。之后继续用成对 I、Q 下变频时，新一级的有效通带约束照常适用。
+
+以下 MCP 示例假定每次创建帧依次返回 `f1`、`f2`、`f3`、`f4`。
+
+```jsonl
+{"name":"scope_open","arguments":{"source":"demo","rf":"qamIF","count":8192}}
+{"name":"scope_ddc","arguments":{"frameId":"f1","channel":"A0","centerHz":1000000,"bandwidthHz":300000,"decimation":4}}
+{"name":"scope_math","arguments":{"frameId":"f2","channel":"I","op":"invert","first":10}}
+{"name":"scope_ddc","arguments":{"frameId":"f3","channel":"M","centerHz":50000,"bandwidthHz":20000,"decimation":2}}
+```
+
+第一次 DDC 的首点是原始第 40 点，步长 4，滤波半宽 39 点。数学选区跳过 10 点，`M` 的首点移至原始第 80 点。第二次 DDC 的第一个滤波中心为 `M` 的第 84 点。其 `sourceMap` 应为 `sourceFirst=80+84×4=416`、`sourceStride=4×2=8`、`sourceDelaySamples=39+84×4=375`。顶层 `sourceFirst` 仍为当前帧在自身抽取网格中的序号，此例为 52。
+
 [DDCTests](../Tests/DDCTests.swift) 覆盖有符号频率、镜像与混叠抑制、大时间戳下的绝对相位、跨选区重合、级联坐标、切片写入 `.scope` 再分页读取、损坏的映射和时间残差、卷积块交界的脉冲及频率响应，并比较直接滤波与 FFT 结果。`--large` 增加 200 万点记录和 4,096、65,536 倍抽取。
+
+[MCP 回归测试](../Tests/rf_session.py) 验证上例、双输入异起点、多次数学投影及直接混频的相位一致性，并检查新旧数学快照和损坏的源点映射。

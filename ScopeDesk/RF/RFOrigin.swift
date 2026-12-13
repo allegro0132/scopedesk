@@ -8,26 +8,15 @@ struct RFOrigin: Sendable {
     let parentFrameId: String?
 
     init(_ frame: ScopeFrame, parentFrameId: String? = nil) throws {
-        let details = frame.metadata.details
+        let mapping = try frame.ddcMapping()
         self.parentFrameId = parentFrameId
-        if frame.metadata.format == "ddc" {
-            guard let stride = details["sourceStride"].flatMap(Int.init), stride > 0,
-                  frame.first + frame.count - 1 <= Int.max / stride,
-                  let delay = Int(details["sourceDelaySamples"] ?? "0"), delay >= 0 else {
-                throw ScopeError("无效的下变频源点映射")
-            }
-            sourceFirst = frame.first * stride
-            sourceStride = stride
-            sourceDelaySamples = delay
-        } else {
-            sourceFirst = frame.first
-            sourceStride = 1
-            sourceDelaySamples = 0
-        }
+        sourceFirst = mapping?.sourceFirst ?? frame.first
+        sourceStride = mapping?.sourceStride ?? 1
+        sourceDelaySamples = mapping?.sourceDelaySamples ?? 0
         // A loaded snapshot has no parent in this process. Its stored
         // inputFirst may refer to the unsliced frame in a different session.
-        inputFirst = parentFrameId == nil ? nil : details["inputFirst"].flatMap(Int.init)
-        inputStride = parentFrameId == nil ? nil : details["inputStride"].flatMap(Int.init)
+        inputFirst = parentFrameId == nil ? nil : mapping?.inputFirst
+        inputStride = parentFrameId == nil ? nil : mapping?.inputStride
     }
 
     func sourceSample(_ sample: Double) -> Double {

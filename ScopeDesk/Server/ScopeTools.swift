@@ -35,12 +35,12 @@ final class ScopeTools {
         var meters = MeterTools()
         var audio = AudioTools()
         var rf = RFTools()
-        let ddcParent: String?
+        let mappedParent: String?
 
-        init(_ id: String, _ data: IndexedFrame, ddcParent: String?) {
+        init(_ id: String, _ data: IndexedFrame, mappedParent: String?) {
             self.id = id
             self.data = data
-            self.ddcParent = ddcParent
+            self.mappedParent = mappedParent
         }
 
         func measurement(_ channel: String, range: Range<Int>) throws -> TraceMetrics {
@@ -89,7 +89,7 @@ final class ScopeTools {
         return result
     }
 
-    private func retain(_ frame: ScopeFrame, ddcParent: String? = nil) throws -> JSONObject {
+    private func retain(_ frame: ScopeFrame, mappedParent: String? = nil) throws -> JSONObject {
         guard frame.channels.count * frame.count <= 16_000_000 else {
             throw ScopeError("波形超出缓存容量，请缩短读取范围或减少声道")
         }
@@ -99,14 +99,14 @@ final class ScopeTools {
         var result = info(id, frame)
         result["metadata"] = try encodedObject(frame.metadata)
         result["analysis"] = suggestion(id, frame)
-        if frame.metadata.format == "ddc" {
-            result["sourceMap"] = try RFOrigin(frame, parentFrameId: ddcParent).object
+        if frame.hasDDCSource {
+            result["sourceMap"] = try RFOrigin(frame, parentFrameId: mappedParent).object
         }
         var evicted = [String]()
         while handles.count >= 8 || handles.reduce(value.sampleCost, { $0 + $1.data.sampleCost }) > 16_000_000 {
             evicted.append(handles.removeFirst().id)
         }
-        handles.append(Handle(id, value, ddcParent: ddcParent))
+        handles.append(Handle(id, value, mappedParent: mappedParent))
         if !evicted.isEmpty { result["evicted"] = evicted }
         return result
     }
@@ -424,11 +424,11 @@ final class ScopeTools {
         case "scope_rf", "scope_iq", "scope_vsa":
             defer { trimRF() }
             let page = try handle.rf.analyze(name, args: args, x: x, channel: channel, frame: frame,
-                                             parentFrameId: handle.ddcParent)
+                                             parentFrameId: handle.mappedParent)
             result.merge(page) { _, new in new }
         case "scope_ddc":
             let output = try RFTools.downconvert(args, channel: channel, frame: frame, range: range)
-            result = try retain(output.frame, ddcParent: id)
+            result = try retain(output.frame, mappedParent: id)
             result["ddc"] = output.summary
             result["centerHz"] = output.centerHz
             result["parentFrameId"] = id
@@ -484,8 +484,12 @@ final class ScopeTools {
             let next = try frame.math(op, on: channel, with: args["other"] as? String, range: range,
                                       width: args["width"] as? Int ?? 5, cutoffHz: args["cutoffHz"] as? Double,
                                       reference: op.needsSecond ? partner() : nil, otherFirst: args["otherFirst"] as? Int)
-            result = try retain(next)
+            result = try retain(next, mappedParent: next.hasDDCSource ? id : nil)
             result["parentFrameId"] = id
+            if next.hasDDCSource {
+                result["parentFirst"] = first
+                result["parentCount"] = count
+            }
             if op.needsSecond {
                 result["otherFrameId"] = otherID
                 result["otherFirst"] = otherFirst

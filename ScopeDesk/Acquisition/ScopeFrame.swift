@@ -128,9 +128,37 @@ struct ScopeFrame: Sendable {
         return time
     }
 
-    /// Rebase the direct parent and original-record coordinates together.
-    /// Validate persisted integers before any products or offsets.
-    private func shiftDDC(_ range: Range<Int>, into info: inout Metadata) throws {
+    /// A real projection keeps the DDC sample grid even after another math
+    /// operation. Older math snapshots copied the source fields verbatim.
+    var hasDDCSource: Bool {
+        let fields = metadata.details
+        return metadata.format == "ddc" || (metadata.format == "math" &&
+            (fields["ddcProjection"] != nil || fields["inputFormat"] == "ddc" ||
+             fields["sourceStride"] != nil || fields["sourceDelaySamples"] != nil))
+    }
+
+    struct DDCMapping {
+        let sourceFirst, sourceStride, sourceDelaySamples: Int
+        let inputFirst, inputSourceFirst, inputStride: Int
+        let rangeFirst, rangeCount: Int
+
+        func store(in info: inout Metadata) {
+            info.details["sourceFirst"] = String(sourceFirst)
+            info.details["sourceStride"] = String(sourceStride)
+            info.details["sourceDelaySamples"] = String(sourceDelaySamples)
+            info.details["inputFirst"] = String(inputFirst)
+            info.details["inputSourceFirst"] = String(inputSourceFirst)
+            info.details["inputStride"] = String(inputStride)
+            info.details["rangeFirst"] = String(rangeFirst)
+            info.details["rangeCount"] = String(rangeCount)
+        }
+    }
+
+    /// Rebase direct-parent and original-record coordinates together. Check
+    /// persisted values before multiplication, including on unsliced frames.
+    func ddcMapping(in selection: Range<Int>? = nil) throws -> DDCMapping? {
+        guard hasDDCSource else { return nil }
+        let range = selection ?? 0..<count
         let fields = metadata.details
         let invalid = ScopeError("下变频源点或父选区映射无效")
         func index(_ key: String) throws -> Int {
@@ -141,21 +169,29 @@ struct ScopeFrame: Sendable {
         let radius = try index("sourceDelaySamples")
         let local = try index("inputFirst"), absolute = try index("inputSourceFirst")
         let left = try index("trimLeft"), right = try index("trimRight")
-        guard (1...65_536).contains(step), stride > 0, stride.isMultiple(of: step),
+        guard range.lowerBound >= 0, !range.isEmpty, range.upperBound <= count,
+              (1...65_536).contains(step), stride > 0, stride.isMultiple(of: step),
               first + count - 1 <= (Int.max - radius) / stride, first * stride >= radius,
               absolute <= first * step, absolute.isMultiple(of: step), local <= absolute,
               try index("sourceFirst") == (absolute / step) * stride,
-              left <= Waveform.maxSamples, right <= Waveform.maxSamples else { throw invalid }
+              left <= Waveform.maxSamples, right <= Waveform.maxSamples,
+              let intervalS, let sourceInterval = fields["sourceIntervalS"].flatMap(Double.init),
+              sourceInterval.isFinite, sourceInterval > 0, intervalS / Double(stride) > 0,
+              abs(intervalS / Double(stride) - sourceInterval) <= 8 * sourceInterval.ulp else { throw invalid }
+        if let projection = fields["ddcProjection"] {
+            guard metadata.format == "math", projection == "real", step == 1, left == 0, right == 0,
+                  absolute == first, try index("rangeFirst") == local, try index("rangeCount") == count else {
+                throw invalid
+            }
+        }
         // Older slices may still refer to their unsliced parent's first point.
         let grid = first + range.lowerBound
         let parent = grid * step - (absolute - local)
         let size = left + 1 + (range.count - 1) * step + right
         guard parent >= left, parent - left <= Waveform.maxSamples - size else { throw invalid }
-        info.details["sourceFirst"] = String(grid * stride)
-        info.details["inputSourceFirst"] = String(grid * step)
-        info.details["inputFirst"] = String(parent)
-        info.details["rangeFirst"] = String(parent - left)
-        info.details["rangeCount"] = String(size)
+        return DDCMapping(sourceFirst: grid * stride, sourceStride: stride, sourceDelaySamples: radius,
+                          inputFirst: parent, inputSourceFirst: grid * step, inputStride: step,
+                          rangeFirst: parent - left, rangeCount: size)
     }
 
     func slice(_ range: Range<Int>, channels selection: [String]? = nil) throws -> ScopeFrame {
@@ -171,7 +207,7 @@ struct ScopeFrame: Sendable {
             if let column = values[name] { columns[name] = full ? column : Array(column[range]) }
         }
         var info = metadata
-        if metadata.format == "ddc", !full { try shiftDDC(range, into: &info) }
+        if !full { try ddcMapping(in: range)?.store(in: &info) }
         let time = shiftedStart(range.lowerBound, into: &info)
         return try ScopeFrame(channels: names, values: columns, unit: unit, startS: time,
                               intervalS: intervalS, source: source, first: first + range.lowerBound,
