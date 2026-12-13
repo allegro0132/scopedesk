@@ -1,0 +1,108 @@
+import Foundation
+
+@main @MainActor
+struct DeskTests {
+    static func wait(_ condition: () -> Bool) async throws {
+        for _ in 0..<500 {
+            if condition() { return }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        throw ScopeError("ScopeDesk operation timed out")
+    }
+
+    static func main() async throws {
+        let model = DeskModel()
+        precondition(model.frame.channels == ScopeSettings.names && model.frame.first == 0)
+        model.toggle("A0")
+        precondition(model.primary == "A1" && model.visible.count == 3)
+        model.select("A0")
+        model.request.simulation.samples = 4096
+        model.acquire()
+        try await wait { !model.locked }
+        precondition(model.frame.count == 4096 && model.frame.first == 0)
+        let original = model.history[0]
+        model.acquire()
+        try await wait { !model.locked }
+        precondition(model.frame.first == 4096)
+        model.restore(original)
+        try await wait { !model.locked }
+        precondition(model.frame.first == 0 && model.frame.values == original.frame.values)
+
+        model.trigger = TriggerSearch(hysteresis: 0.01, pretrigger: 20, length: 400)
+        model.search()
+        try await wait { !model.locked }
+        precondition(model.matches.count == 3 && model.viewport.range == 980..<1380)
+        model.show(1)
+        precondition(model.viewport.range == 1980..<2380)
+        model.setGate(.cursors)
+        model.a = 2000
+        model.b = 2020
+        await model.refreshAnalysis()
+        precondition(model.stats["A0"]?.count == 21)
+        model.zoomCursors()
+        model.setGate(.visible)
+        await model.refreshAnalysis()
+        precondition(model.stats["A1"]?.count == 21)
+        model.toggleCursor()
+        model.clearTrigger()
+        precondition(model.viewport.range == 0..<4096)
+
+        model.plot = .spectrum
+        await model.refreshAnalysis()
+        precondition(model.current?.spectrum?.fftSize == 4096)
+        model.plot = .histogram
+        await model.refreshAnalysis()
+        precondition(model.current?.histogram?.counts.reduce(0, +) == 4096)
+        model.compare = true
+        model.maxLag = 250
+        model.plot = .xy
+        await model.refreshAnalysis()
+        precondition(model.current?.comparison?.lagSamples == -167)
+        model.apply(.init(operation: .subtract))
+        try await wait { !model.locked }
+        precondition(model.channels.last == "M" && model.primary == "M")
+        model.apply(nil)
+        try await wait { !model.locked }
+        precondition(model.channels == model.frame.channels && model.visible.contains(model.primary))
+
+        model.fps = 20
+        model.acquire(loop: true)
+        try await wait { model.running && model.frame.first >= 8192 }
+        model.stop()
+        try await wait { !model.locked }
+        let saved = model.frame
+        precondition(model.error == nil && model.status == "已停止")
+        model.request.simulation.rateHz = 10
+        model.acquire()
+        try await wait { !model.locked }
+        precondition(model.error != nil && model.frame.values == saved.values)
+        model.error = nil
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appendingPathComponent("trace.scope")
+        try ScopeSnapshot.write(saved, to: file)
+        model.request.limit = 1500
+        model.open(file)
+        try await wait { !model.locked }
+        precondition(model.frame.first == saved.first && model.frame.count == 1500)
+        model.acquire(loop: true)
+        try await wait { !model.locked }
+        precondition(model.frame.first == saved.first + 3000 && model.frame.count == 1096)
+        precondition(model.error == nil && model.status.contains("回放结束"))
+        let raw = root.appendingPathComponent("sample.csv")
+        try Data("sample,A0_code\n310,88\n311,77\n312,33\n".utf8).write(to: raw)
+        model.request.limit = 2
+        model.open(raw)
+        try await wait { !model.locked }
+        model.acquire(loop: true)
+        try await wait { !model.locked }
+        precondition(model.frame.first == 312 && model.frame.count == 1 && model.plot == .time)
+        precondition(model.gateRange == 0..<1 && model.frame.intervalS == nil)
+        model.request.source = .device
+        model.acquire(loop: true)
+        precondition(!model.running && !model.busy)
+        print("Desk model: acquisitions, replay, trigger gates, math, history, error recovery and stop passed")
+    }
+}

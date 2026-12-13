@@ -1,0 +1,160 @@
+import Foundation
+
+enum DeskPlot: String, CaseIterable, Codable {
+    case time = "时域"
+    case spectrum = "频谱"
+    case xy = "XY"
+    case histogram = "分布"
+}
+
+enum DeskSource: String, CaseIterable, Codable {
+    case simulation = "模拟源"
+    case file = "文件"
+    case device = "实卡"
+}
+
+enum DeskGate: String, CaseIterable, Codable {
+    case record = "记录"
+    case visible = "视窗"
+    case cursors = "游标间"
+}
+
+struct DeskMath: Equatable, Codable {
+    var operation = TraceMath.subtract
+    var primary = "A0"
+    var secondary = "A1"
+    var width = 21
+    var cutoffHz = 5_000.0
+
+    func apply(_ frame: ScopeFrame) throws -> ScopeFrame {
+        let filter = operation == .lowPass || operation == .highPass
+        guard !frame.channels.contains("M") else { throw ScopeError("当前已是数学通道，请选择原始波形") }
+        return try frame.math(operation, on: primary, with: operation.needsSecond ? secondary : nil,
+                              range: 0..<frame.count, width: width, cutoffHz: filter ? cutoffHz : nil)
+    }
+}
+
+/// The capture cursor always addresses source data. Plot pan, trigger and
+/// measurement gates are separate, so changing them never drops input samples.
+struct DeskRequest: Equatable {
+    var source = DeskSource.simulation
+    var simulation = ScopeSimulation()
+    var file: URL?
+    var record = 1
+    var offset = 0
+    var limit = Waveform.maxSamples
+    var raw = false
+    var card = "A"
+    var cache = ScopeCacheKind.normal
+
+    func acquire() throws -> ScopeFrame {
+        switch source {
+        case .simulation: return try .simulate(simulation, first: offset)
+        case .file:
+            guard let file else { throw ScopeError("请先打开波形文件") }
+            return try .open(file, record: record, first: offset, limit: limit, raw: raw)
+        case .device:
+            return try .cached(card: card, kind: cache, raw: raw)
+        }
+    }
+
+    func next(after frame: ScopeFrame) -> Self? {
+        var next = self
+        switch source {
+        case .device: return nil
+        case .simulation:
+            next.offset = frame.first + frame.count
+        case .file:
+            if file?.pathExtension.lowercased() == "scope" {
+                guard let size = Int(frame.metadata.details["snapshotCount"] ?? ""),
+                      offset + frame.count < size else { return nil }
+                next.offset += frame.count
+                return next
+            }
+            if frame.first + frame.count < frame.metadata.totalSamples {
+                next.offset += frame.count
+            } else if record < frame.metadata.records {
+                next.offset = 0
+                next.record += 1
+            } else { return nil }
+        }
+        return next
+    }
+}
+
+struct DeskPage {
+    let id = UUID()
+    let input: IndexedFrame
+    let math: IndexedFrame?
+    let metrics: [String: TraceMetrics]
+    var frame: ScopeFrame { input.frame }
+    var channels: [String] { frame.channels + (math == nil ? [] : ["M"]) }
+
+    init(_ frame: ScopeFrame, math: DeskMath? = nil) throws {
+        input = IndexedFrame(frame)
+        self.math = try math.map { IndexedFrame(try $0.apply(frame)) }
+        var stats = try frame.values.mapValues { try ScopeDSP.measure($0[...], intervalS: frame.intervalS ?? 1) }
+        if let values = self.math?.frame.values["M"] {
+            stats["M"] = try ScopeDSP.measure(values[...], intervalS: frame.intervalS ?? 1)
+        }
+        metrics = stats
+    }
+
+    func index(_ name: String) -> PeakIndex? { input.indices[name] ?? math?.indices[name] }
+
+    func unit(_ name: String) -> String {
+        if name == "M", let math { return math.frame.unit }
+        return frame.unit
+    }
+
+    func values(_ name: String, _ range: Range<Int>) throws -> ArraySlice<Double> {
+        if name == "M", let math { return try math.frame.samples(name, range) }
+        return try frame.samples(name, range)
+    }
+
+    struct Key: Equatable {
+        let id: UUID
+        let range: Range<Int>
+        let plot: DeskPlot
+        let channel: String
+        let other: String
+        let window: FFTWindow
+        let removeDC: Bool
+        let fftLimit: Int
+        let bins: Int
+        let compare: Bool
+        let lag: Int
+    }
+
+    struct Analysis {
+        let key: Key
+        var metrics: [String: TraceMetrics]
+        var spectrum: TraceSpectrum?
+        var histogram: TraceHistogram?
+        var comparison: TraceComparison?
+    }
+
+    func analyze(_ key: Key) throws -> Analysis {
+        let range = key.range
+        let dt = frame.intervalS ?? 1
+        var result = Analysis(key: key, metrics: metrics)
+        if range != 0..<frame.count {
+            for name in channels {
+                result.metrics[name] = try ScopeDSP.measure(values(name, range), intervalS: dt)
+            }
+        }
+        let x = try values(key.channel, range)
+        switch key.plot {
+        case .histogram:
+            result.histogram = try ScopeDSP.histogram(x, bins: key.bins)
+        case .spectrum:
+            result.spectrum = try ScopeDSP.spectrum(x, intervalS: frame.clock(), window: key.window,
+                                                    removeDC: key.removeDC, maxFFT: key.fftLimit)
+        case .time, .xy: break
+        }
+        if key.compare && channels.contains(key.other) && unit(key.channel) == unit(key.other) {
+            result.comparison = try ScopeDSP.compare(x, values(key.other, range), intervalS: dt, maxLag: key.lag)
+        }
+        return result
+    }
+}

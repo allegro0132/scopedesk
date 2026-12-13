@@ -102,6 +102,7 @@ enum ScopeSnapshot {
         guard try file.read(upToCount: 33) == hash else { throw ScopeError("快照 SHA-256 校验失败") }
         var metadata = header.metadata
         metadata.details["publishedAt"] = String(header.publishedAt)
+        metadata.details["snapshotCount"] = String(header.count)
         metadata.details["snapshotSHA256"] = hash.map { String(format: "%02x", $0) }.joined()
         return try ScopeFrame(channels: header.channels, values: values, unit: header.unit, startS: header.startS,
                               intervalS: header.intervalS, source: header.source, first: header.first, metadata: metadata)
