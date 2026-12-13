@@ -7,6 +7,7 @@ check() {
     "${compiler[@]}" "${base[@]}" "$@" "ScopeDesk/Tests/${suite}Tests.swift" -o "$out/test-$suite"
     "$out/test-$suite"
 }
+check Localization
 check Index ScopeDesk/Core/SampleIndex.swift ScopeDesk/Core/TriggerSearch.swift
 check Protocol ScopeDesk/Protocol/*.swift
 check Analysis ScopeDesk/Analysis/*.swift

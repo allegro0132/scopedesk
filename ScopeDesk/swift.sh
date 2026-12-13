@@ -7,7 +7,10 @@ out="$PWD/build/ScopeDesk"
 mkdir -p "$out/modules"
 compiler=(xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -swift-version 5
           -warnings-as-errors -module-cache-path "$out/modules")
-base=(Scope.swift Acquisition.swift Waveform.swift CaptureQueue.swift CaptureArchive.swift)
+catalog="$out/Derived/ScopeCatalog.swift"
+python3 -B ScopeDesk/Localization/catalog.py "$catalog"
+base=(Scope.swift Acquisition.swift Waveform.swift CaptureQueue.swift CaptureArchive.swift
+      ScopeDesk/Localization/Localization.swift "$catalog")
 logic=(ScopeDesk/Logic/{LogicTypes,LogicInput,LogicAnalysis,LogicDetection,Serial,Industrial,Synchronous,CAN,CANFD,Peripheral,SerialAudio,LogicPCM,PulseCodes,USB,PowerDelivery,DebugPort,TracePort,SPIFlash,Management,FlexRay,MIL1553,ARINC429}.swift)
 rf=(ScopeDesk/RF/*.swift)
 core=("${base[@]}" ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift "${logic[@]}" "${rf[@]}")

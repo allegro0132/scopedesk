@@ -1,0 +1,11 @@
+{
+  "Language": "语言",
+  "System Default": "跟随系统",
+  "Simplified Chinese": "简体中文",
+  "Settings": "设置",
+  "Interface Language": "界面语言",
+  "System Default ({0})": "跟随系统（{0}）",
+  "English": "英文",
+  "Language changed to {0}.": "界面语言已切换为{0}。",
+  "Changes take effect immediately. Capture and analysis settings stay in place.": "切换后立即生效，采集和分析设置保持不变。"
+}
