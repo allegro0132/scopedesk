@@ -22,6 +22,7 @@ check Peripheral ScopeDesk/Logic/{LogicTypes,Peripheral}.swift
 check USB ScopeDesk/Logic/{LogicTypes,USB}.swift
 check LogicAnalysis ScopeDesk/Acquisition/{ScopeFrame,ScopeSimulation}.swift "${logic[@]}"
 check Acquisition ScopeDesk/Acquisition/*.swift
+check ArchiveReplay ScopeDesk/Acquisition/*.swift
 check CaptureMode ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift
 check Instrument ScopeDesk/Acquisition/*.swift ScopeDesk/App/Instrument.swift
 bash ScopeDesk/Tests/test-server.sh

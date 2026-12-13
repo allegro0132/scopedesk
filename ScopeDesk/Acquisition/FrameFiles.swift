@@ -73,6 +73,15 @@ extension ScopeFrame {
 
     private static func archive(_ url: URL, record: Int, first: Int, limit: Int, raw: Bool) throws -> ScopeFrame {
         let selected = try CaptureArchive.raw(url, record: record, first: UInt64(first), limit: limit)
+        return try archivePage(url, record: record, selected: selected, ticks: selected.summary.selectedTrigger?.ticks ?? [:], raw: raw)
+    }
+
+    /// Single reads and indexed playback share calibration, axis and metadata.
+    /// A replay index reuses the verified summary but supplies this segment's
+    /// own board ticks instead of the trigger from the initial validation.
+    static func archivePage(_ url: URL, record: Int, selected: CaptureCodes,
+                            ticks: [String: UInt64], raw: Bool) throws -> ScopeFrame {
+        guard let first = Int(exactly: selected.first) else { throw ScopeError("段内点号超出可寻址范围") }
         let summary = selected.summary
         let header = summary.header
         let settings = header.settings
@@ -81,9 +90,10 @@ extension ScopeFrame {
         var details = ["sha256": summary.sha256, "epoch": String(header.epoch.id),
                        "mode": settings.mode.rawValue, "hasScale": String(header.scales != nil),
                        "ticksPerSecond": String(header.epoch.ticksPerSecond)]
-        if let trigger = summary.selectedTrigger {
-            for (card, tick) in trigger.ticks { details["triggerTick" + card] = String(tick) }
-            if let skew = trigger.correctedSkewTicks { details["correctedSkewTicks"] = String(skew) }
+        for (card, tick) in ticks { details["triggerTick" + card] = String(tick) }
+        if let a = ticks["A"], let b = ticks["B"],
+           let x = header.epoch.correctedTick(a, board: "A"), let y = header.epoch.correctedTick(b, board: "B") {
+            details["correctedSkewTicks"] = String(max(x, y) - min(x, y))
         }
         let metadata = Metadata(format: "pxcap", origin: header.origin.rawValue, record: record,
                                 records: summary.records, totalSamples: total, details: details)

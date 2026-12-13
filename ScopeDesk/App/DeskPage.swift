@@ -138,6 +138,7 @@ struct DeskRequest: Equatable {
 /// A new playback run always starts with a new reader. Follow mode bypasses it.
 actor DeskReplay {
     private let file: URL
+    private let archive: ArchiveReplay?
     private let limit: Int
     private let raw: Bool
     private let lanes: Bool
@@ -147,6 +148,7 @@ actor DeskReplay {
     init?(_ request: DeskRequest) {
         guard request.source == .file, let url = request.file, !request.followLatest else { return nil }
         file = url
+        archive = url.pathExtension.lowercased() == "pxcap" ? ArchiveReplay(url) : nil
         limit = request.limit
         raw = request.raw
         lanes = request.splitLanes
@@ -169,7 +171,8 @@ actor DeskReplay {
         let capacity = file.pathExtension.lowercased() == "pxcap"
             ? Waveform.maxSamples / limit * limit : Waveform.maxSamples
         buffer = nil
-        let chunk = try ScopeFrame.open(file, record: record, first: offset, limit: capacity, raw: raw)
+        let chunk = try archive?.page(record: record, first: offset, limit: capacity, raw: raw)
+            ?? ScopeFrame.open(file, record: record, first: offset, limit: capacity, raw: raw)
         guard before == ScopeSnapshot.revision(of: file) else { throw ScopeError("回放读取期间文件发生变化") }
         revision = before
         buffer = (record, offset, chunk)
