@@ -4,7 +4,7 @@ import Foundation
 /// of the digitizer's range and decimation table.
 struct ScopeSimulation: Codable, Equatable, Sendable {
     enum Shape: String, Codable, CaseIterable, Sendable {
-        case sine, square, triangle, sawtooth, pulse, sweep, noise, dc
+        case sine, square, triangle, sawtooth, pulse, pwm, nrz, sweep, noise, dc
     }
 
     struct Signal: Codable, Equatable, Sendable {
@@ -37,15 +37,19 @@ struct ScopeSimulation: Codable, Equatable, Sendable {
         }
         let limit = sqrt(Double.greatestFiniteMagnitude / Double(samples) / 2)
         for (name, s) in channels {
+            let peak = s.amplitudeV * (s.shape == .nrz ? 1 + Self.ringing : 1)
             guard [s.amplitudeV, s.offsetV, s.phaseDeg, s.duty, s.noiseV, s.frequencyHz,
                    s.endHz, s.sweepS].allSatisfy(\.isFinite),
-                  s.amplitudeV >= 0, s.noiseV >= 0, s.amplitudeV + abs(s.offsetV) + s.noiseV <= limit else {
+                  s.amplitudeV >= 0, s.noiseV >= 0, peak + abs(s.offsetV) + s.noiseV <= limit else {
                 throw ScopeError("\(name) 模拟参数须为有限值，幅值与噪声峰值须非负且在数值范围内")
             }
             if ![.noise, .dc].contains(s.shape), !(s.frequencyHz > 0 && s.frequencyHz < rateHz / 2) {
                 throw ScopeError("\(name) 频率须大于零且小于采样率的一半")
             }
-            if s.shape == .pulse, !(s.duty > 0 && s.duty < 1) {
+            if s.shape == .nrz, s.frequencyHz > rateHz / 4 {
+                throw ScopeError("\(name) NRZ 码率每位至少需要 4 个采样点")
+            }
+            if s.shape == .pulse || s.shape == .pwm, !(s.duty > 0 && s.duty < 1) {
                 throw ScopeError("\(name) 脉冲占空比须在 0 和 1 之间")
             }
             if s.shape == .sweep {
@@ -67,8 +71,46 @@ struct ScopeSimulation: Codable, Equatable, Sendable {
         return Double(x >> 11) * 0x1p-52 - 1
     }
 
-    fileprivate func column(_ s: Signal, channel: Int, first: Int) -> [Double] {
-        let phase = s.phaseDeg.truncatingRemainder(dividingBy: 360) / 360
+    private static let modulation = (0..<32).map { sin(2 * Double.pi * Double($0) / 32) }
+    private static let ringing = 0.06
+
+    /// PRBS7, x^7 + x^6 + 1. Emit the oldest bit first. Indexing a complete
+    /// period avoids advancing an LFSR from sample zero on every seek.
+    private static let symbols: [(level: Double, jitter: Double)] = {
+        var state = 0x7f
+        return (0..<127).map { i in
+            let level = state & 64 == 0 ? -1.0 : 1.0
+            let feedback = ((state >> 6) ^ (state >> 5)) & 1
+            state = ((state << 1) & 127) | feedback
+            return (level, 0.02 * sin(2 * Double.pi * 11 * Double(i) / 127))
+        }
+    }()
+
+    /// Evaluate the nearest bit boundary. Both the rising and falling
+    /// response settle before the midpoint of a UI, even at peak jitter.
+    private static func nrz(_ symbol: Int, _ fraction: Double) -> Double {
+        let edge = fraction < 0.5 ? symbol : (symbol + 1) % symbols.count
+        let current = symbols[edge]
+        let old = symbols[edge == 0 ? symbols.count - 1 : edge - 1].level
+        if old == current.level { return old }
+        let t = (fraction < 0.5 ? fraction : fraction - 1) - current.jitter
+        if t <= -0.165 { return old }
+        if t < 0.165 {
+            // A 0.33 UI cubic transition has a 10–90% time of 0.201 UI.
+            let x = (t + 0.165) / 0.33
+            return old + (current.level - old) * x * x * (3 - 2 * x)
+        }
+        if t >= 0.465 { return current.level }
+        let x = (t - 0.165) / 0.3
+        return current.level * (1 + ringing * (1 - x) * (1 - x) * sin(4 * .pi * x))
+    }
+
+    fileprivate func column(_ s: Signal, channel: Int, first: Int) throws -> [Double] {
+        let units = s.shape == .pwm ? Self.modulation.count : s.shape == .nrz ? Self.symbols.count : 1
+        let phase = s.phaseDeg.truncatingRemainder(dividingBy: 360 * Double(units)) / 360
+        let unitSamples = units > 1 ? rateHz / s.frequencyHz : 1
+        let repeatSamples = unitSamples * Double(units)
+        let depth = 0.6 * min(s.duty, 1 - s.duty)
         let start = s.frequencyHz / rateHz
         let stop = s.endHz / rateHz
         let period = s.sweepS * rateHz
@@ -93,6 +135,28 @@ struct ScopeSimulation: Codable, Equatable, Sendable {
             case .sine:
                 let cycles = t * start
                 v = sin(2 * .pi * (cycles - floor(cycles) + phase))
+            case .pwm, .nrz:
+                // Reduce the absolute sample before adding phase so a large
+                // seek cannot erase the fractional phase of the waveform.
+                let local = t.truncatingRemainder(dividingBy: repeatSamples)
+                let cycles = local / unitSamples + phase
+                let whole = floor(cycles)
+                guard let index = Int(exactly: whole), (-units...2 * units).contains(index) else {
+                    throw ScopeError("模拟信号相位超出有效范围")
+                }
+                let cell = (index + units) % units
+                if s.shape == .nrz {
+                    v = Self.nrz(cell, cycles - whole)
+                } else {
+                    let modulated = s.duty + depth * Self.modulation[cell]
+                    let width = min(Double(1).nextDown, max(Double.leastNonzeroMagnitude, modulated))
+                    // Compare in sample units to avoid cancellation at the
+                    // falling edge of integer-width pulses.
+                    let high = unitSamples.isFinite
+                        ? local.addingProduct(phase - whole, unitSamples) < width * unitSamples
+                        : cycles - whole < width
+                    v = high ? 1 : 0
+                }
             case .square, .triangle, .sawtooth, .pulse:
                 let cycles = t * start + phase
                 let position = cycles - floor(cycles)
@@ -118,7 +182,7 @@ extension ScopeFrame {
         var details = ["seed": String(settings.seed)]
         for (channel, name) in ScopeSettings.names.enumerated() {
             guard let signal = settings.channels[name] else { continue }
-            columns[name] = settings.column(signal, channel: channel, first: first)
+            columns[name] = try settings.column(signal, channel: channel, first: first)
             details[name] = signal.shape.rawValue
         }
         return try ScopeFrame(channels: columns.keys.sorted(), values: columns, unit: "V",

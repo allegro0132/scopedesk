@@ -59,6 +59,8 @@ extension ScopeSimulation.Shape {
         case .triangle: return "三角波"
         case .sawtooth: return "锯齿波"
         case .pulse: return "脉冲"
+        case .pwm: return "PWM 调制"
+        case .nrz: return "NRZ · PRBS7"
         case .sweep: return "线性扫频"
         case .noise: return "均匀噪声"
         case .dc: return "直流"

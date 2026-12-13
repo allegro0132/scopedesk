@@ -153,7 +153,8 @@ struct DeskInspector: View {
                     }
                     let shape = signal.wrappedValue.shape
                     if ![.noise, .dc].contains(shape) {
-                        number("频率", signal.frequencyHz, "Hz")
+                        number(shape == .nrz ? "码率" : shape == .pwm ? "载波频率" : "频率",
+                               signal.frequencyHz, shape == .nrz ? "bit/s" : "Hz")
                         if shape == .sweep {
                             number("终止频率", signal.endHz, "Hz")
                             number("扫频周期", signal.sweepS, "s")
@@ -161,6 +162,13 @@ struct DeskInspector: View {
                         number("初相位", signal.phaseDeg, "°")
                     }
                     if shape == .pulse { number("占空比", signal.duty, "0–1") }
+                    if shape == .pwm {
+                        number("中心占空比", signal.duty, "0–1")
+                        DeskHint("占空比每 32 个载波周期按正弦变化。中心设为 0.5 可覆盖 20% 到 80%。")
+                    }
+                    if shape == .nrz {
+                        DeskHint("127 位周期码型，带有限边沿时间、振铃和确定性抖动。建议每位采集至少 20 点。")
+                    }
                     if shape != .dc { number("峰值", signal.amplitudeV, "V") }
                     number("偏置", signal.offsetV, "V")
                     number("噪声峰值", signal.noiseV, "V")

@@ -167,6 +167,11 @@ final class ScopeTools {
                 }
                 settings.rateHz = rate
             }
+            if let name = args["shape"] as? String, let shape = ScopeSimulation.Shape(rawValue: name) {
+                if shape == .pwm || shape == .nrz {
+                    settings.channels["A0"] = ScopeSimulation.signalPreset(shape, rateHz: settings.rateHz)
+                } else { settings.channels["A0"]?.shape = shape }
+            }
             if let frequency = args["frequencyHz"] as? Double { settings.channels["A0"]?.frequencyHz = frequency }
             if let v = args["amplitudeV"] as? Double { settings.channels["A0"]?.amplitudeV = v }
             if let v = args["noiseV"] as? Double { settings.channels["A0"]?.noiseV = v }
@@ -175,9 +180,6 @@ final class ScopeTools {
             if let v = args["duty"] as? Double { settings.channels["A0"]?.duty = v }
             if let v = args["endHz"] as? Double { settings.channels["A0"]?.endHz = v }
             if let v = args["sweepS"] as? Double { settings.channels["A0"]?.sweepS = v }
-            if let name = args["shape"] as? String, let shape = ScopeSimulation.Shape(rawValue: name) {
-                settings.channels["A0"]?.shape = shape
-            }
             return try retain(.simulate(settings, first: first))
         case "file":
             try allow(["file", "record", "first", "count", "raw", "lanes"])

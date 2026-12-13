@@ -88,7 +88,8 @@ enum AcquisitionTests {
             let tail = try ScopeFrame.simulate(config, first: 1_597)
             try check(tail.values["B1"] == Array(full.values["B1"]!.suffix(147)))
             try check(tail.startS == 1_597 / 2_048.0 && tail.first == 1_597 && tail.metadata.totalSamples == 1_744)
-            try check(tail.values["B1"]!.allSatisfy { abs($0) <= 0.81 })
+            let peak = shape == .nrz ? 0.8 * 1.06 + 0.01 : 0.81
+            try check(tail.values["B1"]!.allSatisfy { abs($0) <= peak })
             config.seed = .max
             try check(try ScopeFrame.simulate(config, first: 1_597).values != tail.values)
         }
@@ -102,9 +103,117 @@ enum AcquisitionTests {
         let invalid: [ScopeSimulation.Signal] = [
             .init(frequencyHz: 0), .init(frequencyHz: 500_000), .init(amplitudeV: -1), .init(noiseV: -1),
             .init(phaseDeg: .infinity), .init(shape: .pulse, duty: 1), .init(shape: .pulse, duty: 0),
+            .init(shape: .pwm, duty: 0), .init(shape: .pwm, duty: 1), .init(shape: .pwm, duty: .nan),
+            .init(shape: .nrz, frequencyHz: 250_000.01), .init(shape: .nrz, frequencyHz: 0),
             .init(shape: .sweep, endHz: 500_000), .init(shape: .sweep, sweepS: 1e-7)
         ]
         for signal in invalid { try rejects(ScopeSimulation(channels: ["B0": signal]).validate()) }
+    }
+
+    static func modulatedSignals() throws {
+        let pwm = ScopeSimulation.Signal(shape: .pwm, frequencyHz: 10_000, amplitudeV: 3.3, duty: 0.5)
+        let nrz = ScopeSimulation.Signal(shape: .nrz, frequencyHz: 25_000, amplitudeV: 1.65, offsetV: 1.65)
+        let config = ScopeSimulation(channels: ["A0": pwm, "A1": nrz])
+        let frame = try ScopeFrame.simulate(config)
+        let pulses = frame.values["A0"]!, data = frame.values["A1"]!
+        try check(frame.metadata.details["A0"] == "pwm" && frame.metadata.details["A1"] == "nrz")
+        try check(try JSONDecoder().decode(ScopeSimulation.self, from: json(config)) == config)
+        try check(pulses.allSatisfy { $0 == 0 || $0 == 3.3 })
+        try check(pulses.prefix(3200).elementsEqual(pulses[3200..<6400]))
+        func widths(_ values: [Double]) -> [Int] {
+            (0..<32).map { i in values[(100 * i)..<(100 * i + 100)].prefix { $0 > 0 }.count }
+        }
+        let duty = widths(pulses)
+        try check(duty[0] == 50 && duty[8] == 80 && duty[16] == 50 && duty[24] == 20)
+        for i in 0..<32 {
+            let expected = 50 + 30 * sin(2 * .pi * Double(i) / 32)
+            try check(abs(Double(duty[i]) - expected) <= 1)
+        }
+        var settings = config
+        settings.channels["A0"]?.duty = 0.15
+        let narrow = widths(try ScopeFrame.simulate(settings).values["A0"]!)
+        try check(narrow[0] == 15 && narrow.min() == 6 && narrow.max() == 24)
+
+        // Independent serial recurrence and complete PRBS7 state coverage.
+        try check(data.dropFirst(5080).elementsEqual(data.prefix(data.count - 5080)))
+        let bits = (0..<127).map { data[40 * $0 + 20] == 3.3 ? 1 : 0 }
+        try check(bits.reduce(0, +) == 64)
+        try check(bits.prefix(32).map(String.init).joined() == "11111110000001000001100001010001")
+        var patterns = Set<Int>()
+        for i in 0..<127 {
+            try check(bits[(i + 7) % 127] == bits[i] ^ bits[(i + 1) % 127])
+            let state = (0..<7).reduce(0) { $0 * 2 + bits[(i + $1) % 127] }
+            patterns.insert(state)
+            try check(data[40 * i + 20] == Double(bits[i]) * 3.3)
+        }
+        try check(patterns.count == 127 && !patterns.contains(0))
+        try check(data.allSatisfy { abs($0 - 1.65) <= 1.65 * 1.06 })
+        try check(data.min()! < -0.04 && data.max()! > 3.34)
+        var jitter = [Double]()
+        for i in 1..<127 where bits[i - 1] != bits[i] {
+            let boundary = i * 40
+            func crossing(_ fraction: Double) throws -> Double {
+                let threshold = (bits[i] == 1 ? fraction : 1 - fraction) * 3.3
+                for j in (boundary - 10)..<(boundary + 10) {
+                    let a = data[j], b = data[j + 1]
+                    if a != b && (a - threshold) * (b - threshold) <= 0 {
+                        return (Double(j - boundary) + (threshold - a) / (b - a)) / 40
+                    }
+                }
+                throw ScopeError("No NRZ transition near sample \(boundary)")
+            }
+            let edge = try crossing(0.9) - crossing(0.1)
+            try check((0.196...0.206).contains(edge))
+            jitter.append(try crossing(0.5))
+        }
+        try check(jitter.min()! < -0.019 && jitter.max()! > 0.019 && jitter.allSatisfy { abs($0) < 0.021 })
+
+        settings = config
+        settings.channels["A0"]?.phaseDeg = -90
+        settings.channels["A1"]?.phaseDeg = -90
+        let delayed = try ScopeFrame.simulate(settings)
+        try check(delayed.values["A0"]!.dropFirst(25).elementsEqual(pulses.dropLast(25)))
+        let shifted = zip(delayed.values["A1"]!.dropFirst(10), data.dropLast(10))
+        try check(shifted.allSatisfy { abs($0 - $1) < 1e-12 })
+        settings.seed = .max
+        try check(try ScopeFrame.simulate(settings).values == delayed.values)
+
+        // A switch of page size, seed or requested channels cannot reset the
+        // pattern. Noise varies by seed, and averaging preserves the clean eye.
+        settings.channels["A1"]?.noiseV = 0.04
+        let noisy = try ScopeFrame.simulate(settings)
+        let clean = delayed.values["A1"]!
+        let raw = noisy.values["A1"]!
+        try check(raw != clean && zip(raw, clean).allSatisfy { abs($0 - $1) <= 0.04 })
+        var mean = [Double](repeating: 0, count: clean.count)
+        for shot in 0..<8 {
+            settings.seed = UInt64(shot)
+            let samples = try ScopeFrame.simulate(settings).values["A1"]!
+            for j in samples.indices { mean[j] += samples[j] / 8 }
+        }
+        func error(_ values: [Double]) -> Double {
+            zip(values, clean).reduce(0) { $0 + ($1.0 - $1.1) * ($1.0 - $1.1) }
+        }
+        try check(error(mean) < error(raw) / 4)
+        settings.seed = .max
+        for range in [0..<573, 573..<5080, 5080..<8192] {
+            settings.samples = range.count
+            let page = try ScopeFrame.simulate(settings, first: range.lowerBound)
+            try check(try page.values == noisy.slice(range).values)
+        }
+        settings = config
+        settings.samples = 81
+        let far = (1 << 50) + 73
+        let record = try ScopeFrame.simulate(settings, first: far)
+        try check(try record.values["A0"] == ScopeFrame.simulate(settings, first: far % 3200).values["A0"])
+        try check(try record.values["A1"] == ScopeFrame.simulate(settings, first: far % 5080).values["A1"])
+        settings.channels["A1"]?.frequencyHz = 250_000
+        settings.channels["A1"]?.phaseDeg = -.greatestFiniteMagnitude
+        settings.channels["A0"]?.duty = Double(1).nextDown
+        _ = try ScopeFrame.simulate(settings)
+        settings.channels["A0"]?.frequencyHz = .leastNonzeroMagnitude
+        settings.channels["A1"]?.frequencyHz = .leastNonzeroMagnitude
+        _ = try ScopeFrame.simulate(settings)
     }
 
     static func files(_ dir: URL) throws {
@@ -459,6 +568,7 @@ enum AcquisitionTests {
         defer { try? fm.removeItem(at: root) }
         try frames()
         try simulation()
+        try modulatedSignals()
         try files(root)
         try exportedCSV(root)
         try archives(root)

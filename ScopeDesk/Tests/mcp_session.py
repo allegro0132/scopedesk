@@ -126,6 +126,29 @@ def demo():
     c.close()
 
 
+def signal_sources():
+    c = Client()
+    for shape in ('pwm', 'nrz'):
+        source = dict(source='demo', shape=shape, rateHz=2_000_000)
+        f = c.call('open', **source)
+        assert f['metadata']['details']['A0'] == shape
+        whole = c.call('samples', frameId=f['frameId'], mode='raw', channels=['A0'], count=4000)['samples']['A0']
+        part = c.call('open', **source, first=1553, count=128)
+        section = c.call('samples', frameId=part['frameId'], mode='raw', channels=['A0'])['samples']['A0']
+        assert whole[1553:1681] == section
+        if shape == 'pwm':
+            assert set(whole) == {0, 3.3}
+            assert min(sum(x > 0 for x in whole[i:i+100]) for i in range(0, 4000, 100)) == 20
+        else:
+            assert min(whole) < 0 and max(whole) > 3.3
+            clean = c.call('open', **source, noiseV=0, amplitudeV=1, offsetV=0, frequencyHz=50000)
+            values = c.call('samples', frameId=clean['frameId'], mode='raw', channels=['A0'], count=600)['samples']['A0']
+            assert set(values[20::40]) == {-1, 1}
+    c.call('open', source='demo', shape='pwm', duty=1, error=True)
+    c.call('open', source='demo', shape='nrz', frequencyHz=260000, error=True)
+    c.close()
+
+
 def extended_logic(c, frame, scan):
     """Replay the detector's actual arguments, including lower-layer candidates."""
     fid, protocol = frame['frameId'], frame['decode']['protocol']
@@ -446,6 +469,7 @@ def large():
 
 if __name__ == '__main__':
     demo()
+    signal_sources()
     logic()
     averaging()
     reference()

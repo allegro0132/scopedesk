@@ -123,6 +123,8 @@ struct ScopeTool {
             ScopeTool("scope_list", listDescription, list),
             ScopeTool("scope_open", """
                 Load once and reuse frameId. demo: four synthetic channels, optional A0 parameters. \
+                For shape=pwm, frequencyHz is the carrier and duty is its center fraction. \
+                For shape=nrz, frequencyHz is the PRBS7 bit rate (default rateHz/40). \
                 Alternatively set protocol on demo for a logic example and suggested decode arguments. \
                 file: basename, record (1-based), optional raw. shared: pass last revision as ifChanged to skip unchanged data. \
                 cache: card and kind, read only. For file/demo/shared first is a zero-based offset. \
