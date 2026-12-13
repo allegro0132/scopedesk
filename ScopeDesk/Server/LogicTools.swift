@@ -54,11 +54,21 @@ extension ScopeTool {
 /// through it never retains the full-size digitized traces or re-reads files.
 struct LogicTools {
     private var cached: (range: Range<Int>, report: LogicReport)?
+    private struct ScanKey: Equatable {
+        let range: Range<Int>
+        let pins: [String]
+        let settings: LogicOptions
+    }
+    private var lastScan: (key: ScanKey, scan: LogicDetection)?
 
-    func detect(_ args: JSONObject, frame: ScopeFrame, range: Range<Int>, channels: [String]) throws -> JSONObject {
+    mutating func detect(_ args: JSONObject, frame: ScopeFrame, range: Range<Int>, channels: [String]) throws -> JSONObject {
         var settings = LogicOptions()
         configureInput(args, &settings)
-        let scan = try LogicDetection(frame: frame, range: range, channels: channels, settings: settings)
+        let key = ScanKey(range: range, pins: frame.channels.filter(channels.contains), settings: settings)
+        if lastScan?.key != key {
+            lastScan = (key, try LogicDetection(frame: frame, range: range, channels: key.pins, settings: settings))
+        }
+        guard let scan = lastScan?.scan else { throw ScopeError("未生成协议候选") }
         let candidates = scan.candidates.map { choice -> JSONObject in
             var item: JSONObject = ["protocol": choice.options.bus.rawValue, "confidence": choice.confidence,
                                     "total": choice.total, "errorCount": choice.errorCount, "evidence": choice.evidence,
@@ -232,6 +242,14 @@ struct LogicTools {
             throw ScopeError("Select distinct pins from this frame's channels")
         }
         return options
+    }
+
+    func pcm(_ args: JSONObject, frame: ScopeFrame, range: Range<Int>) throws -> ScopeFrame {
+        let decodeArgs = args.filter { $0.key != "slotIndices" && $0.key != "nominalRateHz" }
+        let setup = try options(decodeArgs, frame: frame)
+        let input = try LogicInput(frame: frame, range: range, channels: setup.names, options: setup)
+        return try input.pcm(frame: frame, options: setup, slotIndices: args["slotIndices"] as? [Int],
+                             nominalRateHz: args["nominalRateHz"] as? Double)
     }
 
     mutating func decode(_ args: JSONObject, frame: ScopeFrame, range: Range<Int>) throws -> JSONObject {

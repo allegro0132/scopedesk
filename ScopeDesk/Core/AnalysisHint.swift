@@ -11,6 +11,7 @@ struct AnalysisHint: Codable, Sendable {
         case spectrum(channel: String, window: FFTWindow, removeDC: Bool, maximum: Int,
                       lowHz: Double?, highHz: Double?)
         case decode(LogicOptions)
+        case audio(channel: String, settings: AudioSettings)
         case pwm(channel: String, settings: PWMSettings)
         case integrity(channel: String, settings: IntegritySettings, timing: Bool)
         case dmm(channel: String, settings: DMMSettings)

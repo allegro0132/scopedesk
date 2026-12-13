@@ -118,6 +118,23 @@ args = ["--shared"]
 {"name":"scope_decode","arguments":{"frameId":"f1","protocol":"i2c","limit":0}}
 ```
 
+## 数字音频与单音分析
+
+`scope_pcm` 接收 I²S、LJ、RJ、TDM 的解码参数，使用完整选区，无需读取协议事件页。先确认位序、字长、槽数、极性和同步延迟。复用 `scope_open` 或 `scope_detect` 返回的 `decode` 时，请去掉分页的 `offset` 和 `limit`。下例假定前两次返回的 ID 分别是 f1、f2，实际调用应替换成服务返回的 ID。
+
+```json
+{"name":"scope_open","arguments":{"source":"demo","protocol":"tdm"}}
+{"name":"scope_pcm","arguments":{"frameId":"f1","protocol":"tdm","data":"A0","clock":"A1","select":"B0","wordBits":16,"slots":4,"slotIndices":[3,0]}}
+{"name":"scope_audio","arguments":{"frameId":"f2","channel":"PCM3","fields":["fundamentalHz","dBFS","thdPercent","thdnPercent","snrDB","sinadDB"]}}
+{"name":"scope_samples","arguments":{"frameId":"f2","channels":["PCM0"],"mode":"raw","first":0,"count":8}}
+```
+
+- `slotIndices` 从 0 开始，保留传入顺序和原槽编号，默认提取全部。超过 8 个时隙时请分批选择，每次 1…8 个。双声道的 0 和 1 分别是左和右。每个补码样值除以 2 的「有效位数减一」次方，单位为 FS。
+- 返回的 `frameId` 是独立 PCM 帧，`parentFrameId`、`parentFirst`、`parentCount` 指向本次总线解码的输入页与范围。`metadata.details.inputFirst` 是首帧第 0 槽有效数据最高位的起点，`inputLast` 是末帧最后一槽有效数据最低位的位置。两个点号相对于父帧。对应的 `sourceFirst` 与 `sourceLast` 记录绝对源点号。各 PCM 声道按同时采样处理，时间以第 0 槽为参考。新帧的样点号重新从零开始。
+- 采样率根据同步信号估计。已知标称频率时可指定 `nominalRateHz`，与测得值的相对误差不得超过 5%。程序会保留两个频率。这个设置只改变 PCM 样点的时间间隔，不会重采样或更改总线时基。首尾不完整帧会被丢弃，中途缺帧、时序或采样错误会阻止提取。
+- `scope_audio` 也可分析电压、WAV、已知时基的原始码与数学通道。按 `fields` 筛选指标，`warnings` 与实际选区信息保留。不发送频谱长数组。若需与界面一致的频点，用同一通道、范围和 FFT 上限调用 `scope_spectrum`，指定 `window:"blackman"` 和 `removeDC:true`。详情见 [单音分析参数和定义](Audio.md)。
+- 模拟源支持 `{"source":"demo","shape":"audio"}`。默认采样率 48 kHz、32768 点，A0 基波 1 kHz、峰值 1 V，叠加 1% 二次、0.5% 三次谐波和峰值 100 µV 均匀噪声。`noiseV:0` 时理论 THD 约 1.118034%。
+
 ## 数字万用表与频率计数器
 
 `scope_dmm` 与 `scope_counter` 需要 `frameId` 和 `channel`。可选 `first`、`count` 限定范围，`gateS` 或 `gateSamples` 划分窗口。计频器按采样间隔计数，N 个间隔共 N+1 个点。返回 `dmm` 或 `counter` 中的 `plan`、`latest`、`statistics` 和告警。默认不传逐窗列表。可传 `bins`、`fields`、`offset`、`limit` 提取趋势和需要的读数。见[仪表模式、示例与外部参数说明](Meters.md)。
@@ -152,7 +169,7 @@ args = ["--shared"]
 {"name":"scope_integrity","arguments":{"frameId":"f1","channel":"A0","bitRateHz":25000,"maskWidthUI":0.4,"maskHeight":0.4,"eventType":"tie"}}
 ```
 
-建议只描述当前帧的测量、直方图、XY、频谱、协议解码、数字万用表、计频器、PWM 或完整性分析。服务重新绑定帧 ID，检查工具参数和通道，不自动调用。协议设置保留引脚、阈值、极性、速率和格式。Agent 可按需增减返回字段、分箱或事件页大小。未指定的自动测量参数会在已发布数据上重新估计。
+建议只描述当前帧的测量、直方图、XY、频谱、协议解码、单音分析、数字万用表、计频器、PWM 或完整性分析。服务重新绑定帧 ID，检查工具参数和通道，不自动调用。协议设置保留引脚、阈值、极性、速率和格式。Agent 可按需增减返回字段、分箱或事件页大小。未指定的自动测量参数会在已发布数据上重新估计。
 
 手动发布的帧只包含选区。运行时共享的帧包含整个输入页，建议中的 `first`、`count` 标识原测量范围。分析尚未就绪、只发布了与分析无关的通道、另选快照的一部分或更改通道布局时，建议可能缺失。此时仍可自行选择工具，例如用 `scope_detect` 检查协议。旧快照可继续打开。
 

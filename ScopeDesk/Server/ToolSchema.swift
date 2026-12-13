@@ -12,6 +12,7 @@ enum ToolField {
     case channelList(Int)
     static var names: ToolField { .channelList(8) }
     case frameIDs
+    case slotIndices
     case selection([String])
     static var metrics: ToolField { .selection(measures) }
     private static let measures = ["count", "minimum", "maximum", "peakToPeak", "mean", "rms", "acRMS",
@@ -34,6 +35,9 @@ enum ToolField {
         case .frameIDs:
             return ["type": "array", "items": ["type": "string", "minLength": 1, "maxLength": 32],
                     "minItems": 2, "maxItems": 8, "uniqueItems": true]
+        case .slotIndices:
+            return ["type": "array", "items": ToolField.integer(0, 31).schema,
+                    "minItems": 1, "maxItems": 8, "uniqueItems": true]
         case .channelList(let cap):
             return ["type": "array", "items": ["type": "string", "minLength": 1, "maxLength": 32],
                     "minItems": 1, "maxItems": cap, "uniqueItems": true]
@@ -58,6 +62,10 @@ enum ToolField {
         case .frameIDs:
             guard let ids = value as? [String], (2...8).contains(ids.count) else { return false }
             return ids.count == Set(ids).count && ids.allSatisfy { (1...32).contains($0.count) }
+        case .slotIndices:
+            guard let indices = value as? [Any], (1...8).contains(indices.count),
+                  indices.allSatisfy(ToolField.integer(0, 31).accepts), let ids = value as? [Int] else { return false }
+            return ids.count == Set(ids).count
         case .channelList(let cap):
             guard let names = value as? [String] else { return false }
             return (1...cap).contains(names.count) && Set(names).count == names.count &&
@@ -128,6 +136,7 @@ struct ScopeTool {
                 Load once and reuse frameId. demo: four synthetic channels, optional A0 parameters. \
                 For shape=pwm, frequencyHz is the carrier and duty is its center fraction. \
                 For shape=nrz, frequencyHz is the PRBS7 bit rate (default rateHz/40). \
+                shape=audio defaults to 48 kHz, 32768 points, 1 kHz, 1% H2, 0.5% H3 and 100 µV peak noise. \
                 Alternatively set protocol on demo for a logic example and suggested decode arguments. \
                 Use protocol=i2s with tone=true for a 1024-frame 48 kHz example instead of the short framing test. \
                 file: basename, record (1-based), optional raw. WAV uses PCM0...PCM7 in FS, no raw. \
@@ -188,6 +197,6 @@ struct ScopeTool {
                              "maximumWidth": points, "length": points, "pretrigger": offset, "delay": offset,
                              "offset": offset, "limit": .integer(1, 256)]), ["frameId", "channel", "level"]),
             ScopeTool("scope_close", "Release a frame handle from this session's cache.", ["frameId": frame], ["frameId"])
-        ] + logicTools(bounds) + signalTools(bounds) + meterTools(bounds)
+        ] + logicTools(bounds) + signalTools(bounds) + meterTools(bounds) + audioTools(bounds)
     }
 }

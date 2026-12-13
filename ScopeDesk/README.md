@@ -63,7 +63,7 @@ open build/ScopeDesk/ScopeDesk.app
 2. 复制 Codex TOML 或 JSON 启动配置，合并到所用客户端。默认复制的配置开启 `--shared`，读取本机最近一次发布的快照。没有启动参数时，独立服务只提供模拟源。专用文件目录和设备缓存分别需要 `--root`、`--cache`。
 3. 可向 Agent 提出这样的任务：“使用 scopedesk 打开最近的共享快照。先比较 A0 和 A1 的频率与有效值，定位第一个上升沿，只返回该点附近 32 个样点。若没有已知时基，仅报告点号与原始单位。”
 
-开启“下次运行时共享最新显示帧”后，服务可用 `ifChanged` 轮询发布版本。每个帧 ID 绑定不可变的一页。完整快照可带当前测量区和建议调用，详情见[复用工作台的分析设置](Docs/MCP.md#复用工作台的分析设置)。下面列出 18 个工具。
+开启“下次运行时共享最新显示帧”后，服务可用 `ifChanged` 轮询发布版本。每个帧 ID 绑定不可变的一页。完整快照可带当前测量区和建议调用，详情见[复用工作台的分析设置](Docs/MCP.md#复用工作台的分析设置)。下面列出 20 个工具。
 
 | 工具 | 适用任务 |
 | --- | --- |
@@ -73,6 +73,7 @@ open build/ScopeDesk/ScopeDesk.app
 | `scope_compare`、`scope_math` | 同帧或跨帧比较，生成可复用的数学通道 |
 | `scope_spectrum`、`scope_histogram`、`scope_xy` | 返回谱峰、频带 RMS、FFT 分箱、幅度分布、XY 密度或相位 |
 | `scope_detect`、`scope_decode` | 识别协议与引脚，返回解码参数，读取统计、首错位置及分页事件 |
+| `scope_pcm`、`scope_audio` | 将指定音频时隙转为可复用的 PCM 帧，按需读取基波、谐波、THD、THD+N、SNR 和 SINAD |
 | `scope_dmm`、`scope_counter` | 读取末窗、统计与趋势，设置量程、偏差或第二通道，按页取指定列并回查原始样点 |
 | `scope_pwm`、`scope_integrity` | 读取周期限值、抖动、眼图和掩模统计，按需提取趋势、异常周期、TIE 或越界区间 |
 
@@ -89,6 +90,7 @@ build/ScopeDesk/test-LogicAnalysis --large
 build/ScopeDesk/test-FlexRay --extended
 build/ScopeDesk/test-MIL1553 --large
 build/ScopeDesk/test-WaveAudio --large
+build/ScopeDesk/test-Audio --large
 build/ScopeDesk/test-PWM --large
 build/ScopeDesk/test-Integrity --large
 build/ScopeDesk/test-SignalExport --large

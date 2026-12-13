@@ -57,7 +57,7 @@ class Client:
 def demo():
     c = Client()
     catalog = c.rpc('tools/list')['tools']
-    assert len(catalog) == len({t['name'] for t in catalog}) == 18
+    assert len(catalog) == len({t['name'] for t in catalog}) == 20
     assert all(t['inputSchema']['additionalProperties'] is False for t in catalog)
     assert c.call('list')['sources'] == ['demo']
     for source in ['cache', 'shared', 'file']:
@@ -210,6 +210,56 @@ def meters():
                     dict(mode='period', method='direct'), dict(hysteresis=-1), dict(mode='deviation'),
                     dict(mode='rpm', pulsesPerRevolution=0), dict(otherFalling=True), dict(tolerancePPM=1)]:
         c.call('counter', **query, error=True, **invalid)
+    c.close()
+
+
+def audio_analysis():
+    c = Client()
+    f = c.call('open', source='demo', shape='audio', first=71, noiseV=0)
+    assert f['count'] == 32768 and f['intervalS'] == 1 / 48000
+    args = dict(frameId=f['frameId'], channel='A0', first=37, count=25331,
+                fullScale=2, harmonics=8, fundamentalHz=999)
+    result = c.call('audio', **args)
+    a = result['audio']
+    assert result['sourceFirst'] == 108 and a['samplesUsed'] == 25331
+    assert abs(a['fundamentalHz'] - 1000) < 1e-6 and abs(a['fundamentalRMS'] - 2**-0.5) < 1e-9
+    assert abs(a['thdPercent'] - math.hypot(1, .5)) < 1e-6
+    assert abs(a['thdnPercent'] - math.sqrt(1.25 / 1.000125)) < 1e-6
+    assert abs(a['sinadDB'] + 10 * math.log10(.000125)) < 1e-6
+    assert abs(a['dBFS'] + 20 * math.log10(2)) < 1e-6 and abs(a['dBV'] + 10 * math.log10(2)) < 1e-6
+    assert len(a['harmonics']) == 7 and abs(a['harmonics'][0]['dBc'] + 40) < 1e-6
+    lite = c.call('audio', **args, fields=['thdPercent', 'dBFS'])['audio']
+    assert lite['thdPercent'] == a['thdPercent'] and 'harmonics' not in lite and c.last_bytes < 1500
+    assert c.call('audio', **args)['audio'] == a and 'spectrum' not in a
+    for change in [dict(fundamentalHz=0), dict(lowHz=17000, highHz=8000), dict(highHz=48000),
+                   dict(harmonics=33), dict(maxFFT=7), dict(fullScale=-1), dict(fields=['fake'])]:
+        c.call('audio', **dict(args, **change), error=True)
+    c.call('open', source='demo', shape='audio', frequencyHz=8000, error=True)
+    quiet = c.call('open', source='demo', shape='dc', offsetV=1, count=512)
+    status = c.call('audio', frameId=quiet['frameId'], channel='A0', fullScale=1)['audio']
+    assert 'fundamentalHz' not in status and status['clippedSamples'] == 512 and status['warnings']
+    for protocol in ['i2s', 'lj', 'rj', 'tdm']:
+        raw = c.call('open', source='demo', protocol=protocol, **({'tone': True} if protocol == 'i2s' else {}))
+        selected = [3, 1] if protocol == 'tdm' else [1, 0]
+        pcm = c.call('pcm', **raw['decode'], slotIndices=selected)
+        assert pcm['channels'] == ['PCM' + str(i) for i in selected] and pcm['unit'] == 'FS'
+        assert pcm['count'] == 1024 and math.isclose(pcm['intervalS'], 1 / 48000)
+        assert pcm['parentFrameId'] == raw['frameId'] and pcm['parentCount'] == raw['count']
+        assert pcm['analysis']['name'] == 'scope_audio'
+        a = c.call('audio', **pcm['analysis']['arguments'])['audio']
+        assert abs(a['fundamentalHz'] - 750 * (selected[0] + 1)) < .01 and 'dBV' not in a
+        assert abs(a['dBFS'] - 20 * math.log10((24000 - selected[0] * 4000) / 32768)) < .01
+        if protocol == 'tdm':
+            for bad in [[], [True], [1, 1], [4], [1.5], [-1]]:
+                c.call('pcm', error=True, **raw['decode'], slotIndices=bad)
+            c.call('pcm', error=True, **raw['decode'], nominalRateHz=44100)
+            c.call('pcm', error=True, **raw['decode'], offset=1)
+            part = c.call('pcm', **raw['decode'], first=256, count=256 * 100, nominalRateHz=48000)
+            assert part['count'] == 100 and part['metadata']['details']['inputFirst'] == '258'
+            assert c.call('samples', frameId=part['frameId'], mode='raw', count=1)['samples']['PCM0'] == [2352 / 32768]
+        c.call('close', frameId=raw['frameId'])
+        assert c.call('samples', frameId=pcm['frameId'], count=3, mode='raw')['count'] == 3
+        c.call('close', frameId=pcm['frameId'])
     c.close()
 
 
@@ -647,6 +697,7 @@ def files(root):
     metrics = c.call('measure', frameId=uid)['measurements']['DMA']
     assert metrics['minimum'] == 22 and metrics['maximum'] == 121 and 'area' not in metrics
     c.call('spectrum', error=True, frameId=uid, channel='DMA')
+    c.call('audio', error=True, frameId=uid, channel='DMA')
     (root / 'rect.raw').write_bytes(struct.pack('<512H', *((i // 8) % 2 for i in range(512))))
     rect = c.call('open', source='file', file='rect.raw')['frameId']
     for name in ('dmm', 'counter'):
@@ -771,6 +822,10 @@ def large():
     envelope = measure('64 bins per channel', 'samples', frameId=fid, bins=64)
     assert len(envelope['envelope']['B0']) == 64
     measure('32 exact samples', 'samples', frameId=fid, mode='raw', count=32, channels=['A0'])
+    tone = measure('2M single-tone', 'audio', frameId=fid, channel='A0', maxFFT=262144)
+    assert abs(tone['audio']['fundamentalHz'] - 1000) < 1e-6
+    lite = measure('cached THD + SNR', 'audio', frameId=fid, channel='A0', maxFFT=262144, fields=['thdDB', 'snrDB'])
+    assert 'harmonics' not in lite['audio']
     meter = measure('2M DMM AC', 'dmm', frameId=fid, channel='A0', mode='ac', gateSamples=1000)
     assert meter['dmm']['total'] == 2000 and math.isclose(meter['dmm']['latest']['value'], 2 ** -0.5)
     measure('cached DMM gates', 'dmm', frameId=fid, channel='A0', mode='ac', gateSamples=1000,
@@ -790,6 +845,14 @@ def large():
     worst = measure('2M worst TIE', 'integrity', frameId=n, channel='A0', fields=['timing'])
     assert worst['integrity']['timing']['worst']['count'] == 2
     measure('cached TIE page', 'integrity', frameId=n, channel='A0', fields=['timing'], offset=28, limit=4)
+    tdm = measure('TDM demo', 'open', source='demo', protocol='tdm')
+    measure('identify TDM', 'detect', frameId=tdm['frameId'])
+    measure('cached TDM scan', 'detect', frameId=tdm['frameId'])
+    pcm = measure('4 x 1024 PCM', 'pcm', **tdm['decode'])
+    assert pcm['count'] == 1024
+    probe = measure('PCM3 audio levels', 'audio', frameId=pcm['frameId'], channel='PCM3',
+                    fields=['dBFS', 'fundamentalHz', 'thdnPercent'])
+    assert abs(probe['audio']['fundamentalHz'] - 3000) < .01
     c.close()
 
 
@@ -797,6 +860,7 @@ if __name__ == '__main__':
     demo()
     signal_sources()
     meters()
+    audio_analysis()
     signal_analysis()
     logic()
     averaging()

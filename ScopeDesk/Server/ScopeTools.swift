@@ -33,6 +33,7 @@ final class ScopeTools {
         var logic = LogicTools()
         var signals = SignalTools()
         var meters = MeterTools()
+        var audio = AudioTools()
 
         init(_ id: String, _ data: IndexedFrame) {
             self.id = id
@@ -83,6 +84,9 @@ final class ScopeTools {
     }
 
     private func retain(_ frame: ScopeFrame) throws -> JSONObject {
+        guard frame.channels.count * frame.count <= 16_000_000 else {
+            throw ScopeError("波形超出缓存容量，请缩短读取范围或减少声道")
+        }
         let value = IndexedFrame(frame)
         serial += 1
         let id = "f" + String(serial)
@@ -114,6 +118,12 @@ final class ScopeTools {
         let name: String
         let names: [String]
         switch hint.action {
+        case .audio(let channel, let settings):
+            guard let dt = frame.intervalS, hint.count >= 8,
+                  (try? settings.validate(unit: frame.unit, intervalS: dt)) != nil,
+                  let values = try? encodedObject(settings) else { return nil }
+            name = "scope_audio"; names = [channel]
+            args.merge(values) { prior, _ in prior }
         case .measure(let channel):
             name = "scope_measure"; names = [channel]; args["channels"] = names
         case .histogram(let channel, let bins):
@@ -222,8 +232,9 @@ final class ScopeTools {
                        "offsetV", "phaseDeg", "duty", "endHz", "sweepS", "seed"])
             var settings = ScopeSimulation()
             if let seed = args["seed"] as? Int { settings.seed = UInt64(seed) }
-            settings.samples = count ?? settings.samples
-            if let rate = args["rateHz"] as? Double {
+            let audio = args["shape"] as? String == "audio"
+            settings.samples = count ?? (audio ? 32_768 : settings.samples)
+            if let rate = args["rateHz"] as? Double ?? (audio ? 48_000 : nil) {
                 // Keep the default waveforms below Nyquist at audio rates too.
                 let scale = min(1, rate / settings.rateHz)
                 settings.channels = settings.channels.mapValues {
@@ -236,7 +247,7 @@ final class ScopeTools {
                 settings.rateHz = rate
             }
             if let name = args["shape"] as? String, let shape = ScopeSimulation.Shape(rawValue: name) {
-                if shape == .pwm || shape == .nrz {
+                if shape == .pwm || shape == .nrz || shape == .audio {
                     settings.channels["A0"] = ScopeSimulation.signalPreset(shape, rateHz: settings.rateHz)
                 } else { settings.channels["A0"]?.shape = shape }
             }
@@ -330,6 +341,18 @@ final class ScopeTools {
             let page = try handle.logic.decode(args, frame: frame, range: range)
             return result.merging(page) { _, b in b }
         }
+        if name == "scope_pcm" {
+            var pcm = try handle.logic.pcm(args, frame: frame, range: range)
+            if pcm.count >= 64, let channel = pcm.channels.first {
+                let action = AnalysisHint.Action.audio(channel: channel, settings: AudioSettings())
+                pcm.analysisHint = try JSONEncoder().encode(AnalysisHint(first: 0, count: pcm.count, action: action))
+            }
+            var page = try retain(pcm)
+            page["parentFrameId"] = id
+            page["parentFirst"] = first
+            page["parentCount"] = count
+            return page
+        }
         if name == "scope_samples" {
             return try samples(handle.data, args, names, range, base: result)
         }
@@ -360,6 +383,8 @@ final class ScopeTools {
             return other.data.frame
         }
         switch name {
+        case "scope_audio":
+            result["audio"] = try handle.audio.analyze(args, x: x, channel: channel, frame: frame)
         case "scope_dmm":
             result["dmm"] = try handle.meters.dmm(args, x, channel: channel, frame: frame)
         case "scope_counter":
