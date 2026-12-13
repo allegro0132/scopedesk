@@ -9,3 +9,4 @@ check() {
 }
 check Index ScopeDesk/Core/SampleIndex.swift ScopeDesk/Core/TriggerSearch.swift
 check Protocol ScopeDesk/Protocol/*.swift
+check Analysis ScopeDesk/Analysis/*.swift

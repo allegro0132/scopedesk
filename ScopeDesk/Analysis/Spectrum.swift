@@ -1,0 +1,118 @@
+import Accelerate
+import Foundation
+
+enum FFTWindow: String, Codable, CaseIterable, Sendable {
+    case rectangular, hann, hamming, blackman
+
+    /// Periodic windows. The window ends at the last actual sample, before
+    /// any padding. Coherent gain is calculated from the actual weights.
+    fileprivate func weight(_ index: Int, count: Int) -> Double {
+        let phase = 2 * Double.pi * Double(index) / Double(count)
+        switch self {
+        case .rectangular: return 1
+        case .hann: return 0.5 - 0.5 * cos(phase)
+        case .hamming: return 0.54 - 0.46 * cos(phase)
+        case .blackman: return max(0, 0.42 - 0.5 * cos(phase) + 0.08 * cos(2 * phase))
+        }
+    }
+}
+
+struct SpectrumPeak: Encodable, Sendable {
+    let bin: Int
+    let frequencyHz, amplitude: Double
+}
+
+struct TraceSpectrum: Encodable, Sendable {
+    let sampleCount, fftSize: Int
+    let window: FFTWindow
+    let removeDC: Bool
+    let binHz: Double
+    let amplitudes: [Double]
+    let peaks: [SpectrumPeak]
+}
+
+extension ScopeDSP {
+    /// 2^20 for display; comparison needs at most 2^21 for a zero-padded
+    /// record. Use unscaled, double-precision complex transforms for both.
+    struct FFT {
+        var real, imag: [Double]
+
+        init(atLeast n: Int) {
+            var size = 8
+            while size < n { size *= 2 }
+            real = [Double](repeating: 0, count: size)
+            imag = [Double](repeating: 0, count: size)
+        }
+
+        mutating func transform(inverse: Bool = false) throws {
+            let exponent = vDSP_Length(real.count.trailingZeroBitCount)
+            guard let setup = vDSP_create_fftsetupD(exponent, FFTRadix(kFFTRadix2)) else {
+                throw ScopeError("无法分配 FFT 工作区")
+            }
+            defer { vDSP_destroy_fftsetupD(setup) }
+            real.withUnsafeMutableBufferPointer { r in
+                imag.withUnsafeMutableBufferPointer { i in
+                    var z = DSPDoubleSplitComplex(realp: r.baseAddress!, imagp: i.baseAddress!)
+                    let direction = inverse ? kFFTDirection_Inverse : kFFTDirection_Forward
+                    vDSP_fft_zipD(setup, &z, 1, exponent, FFTDirection(direction))
+                }
+            }
+        }
+    }
+
+    static func spectrum(_ x: ArraySlice<Double>, intervalS: Double, window: FFTWindow = .hann,
+                         removeDC: Bool = true, maxFFT: Int = 65_536, peakCount: Int = 8) throws -> TraceSpectrum {
+        guard (8...Waveform.maxSamples).contains(x.count),
+              (8...1_048_576).contains(maxFFT), (0...64).contains(peakCount) else {
+            throw ScopeError("FFT 需要至少 8 点，变换上限 8…1048576，峰数 0…64")
+        }
+        let capacity = 1 << (Int.bitWidth - 1 - maxFFT.leadingZeroBitCount)
+        let selected = x.prefix(capacity)
+        let bounds = try Bounds(selected, intervalS: intervalS)
+        let center = removeDC ? Center(selected, bounds) : nil
+        let scale = removeDC ? bounds.span : bounds.peak
+        var fft = FFT(atLeast: selected.count)
+        let size = fft.real.count
+        let binHz = (1 / intervalS) / Double(size)
+        var amplitudes = [Double](repeating: 0, count: size / 2 + 1)
+        if scale > 0 {
+            var gain = Sum()
+            for (i, sample) in selected.enumerated() {
+                let weight = window.weight(i, count: selected.count)
+                fft.real[i] = (center?.residual(sample) ?? sample) / scale * weight
+                gain.add(weight)
+            }
+            try fft.transform()
+            for k in amplitudes.indices {
+                let factor: Double = (k == 0 || k == size / 2) ? 1 : 2
+                amplitudes[k] = hypot(fft.real[k], fft.imag[k]) * (factor / gain.value) * scale
+            }
+        }
+        return TraceSpectrum(sampleCount: selected.count, fftSize: size, window: window, removeDC: removeDC,
+                             binHz: binHz, amplitudes: amplitudes,
+                             peaks: localPeaks(amplitudes, binHz, peakCount, removeDC))
+    }
+
+    private static func localPeaks(_ levels: [Double], _ binHz: Double, _ limit: Int,
+                                   _ removeDC: Bool) -> [SpectrumPeak] {
+        guard limit > 0 else { return [] }
+        let floor = (levels.max() ?? 0) * 1e-12
+        let last = levels.count - 1
+        // Compare adjacent DFT magnitudes before the one-sided doubling.
+        // A Hann-windowed Nyquist tone would otherwise tie the bin next to it.
+        func magnitude(_ i: Int) -> Double {
+            (i == 0 || i == last) ? levels[i] * 2 : levels[i]
+        }
+        var result = [SpectrumPeak]()
+        for k in (removeDC ? 1 : 0)...last {
+            let v = levels[k]
+            guard v > floor, result.count < limit || v > result[limit - 1].amplitude,
+                  (k == 0 || magnitude(k) > magnitude(k - 1)),
+                  (k == last || magnitude(k) >= magnitude(k + 1)) else { continue }
+            let at = result.firstIndex(where: { $0.amplitude < v }) ?? result.count
+            result.insert(SpectrumPeak(bin: k, frequencyHz: Double(k) * binHz, amplitude: v), at: at)
+            if result.count > limit { result.removeLast() }
+        }
+        return result
+    }
+}
