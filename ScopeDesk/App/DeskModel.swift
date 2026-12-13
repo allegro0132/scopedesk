@@ -78,7 +78,8 @@ final class DeskModel: ObservableObject {
     @Published var analysis: DeskPage.Analysis?
     @Published var analysisError: String?
     @Published var shareRun = false
-    @Published var shared = FileManager.default.fileExists(atPath: ScopeSnapshot.sharedURL.path)
+    @Published var shared: Bool
+    private let sharedURL: URL
     @Published var exportMath = false
 
     private var work: Task<Void, Never>?
@@ -86,7 +87,9 @@ final class DeskModel: ObservableObject {
     private var liveQuery: DeskPage.Key?
     private let processor = DispatchQueue(label: "ScopeDesk.analysis", qos: .userInitiated)
 
-    init() {
+    init(sharedURL: URL = ScopeSnapshot.sharedURL) {
+        self.sharedURL = sharedURL
+        shared = FileManager.default.fileExists(atPath: sharedURL.path)
         // The built-in demo has no external inputs and never accesses the host.
         let frame = try! ScopeFrame.simulate()
         page = try! DeskPage(frame)
@@ -209,12 +212,12 @@ final class DeskModel: ObservableObject {
         placeCursors()
     }
 
-    private func updateMatches(_ hits: TriggerSearch.Result?) {
+    private func updateMatches(_ hits: TriggerSearch.Result?, applied: (TriggerSearch, String)?) {
         matches = hits?.matches ?? []
         totalMatches = hits?.total ?? 0
         if matches.isEmpty { clearTrigger() }
         else {
-            matchedSettings = (trigger, triggerChannel)
+            matchedSettings = applied
             show(0)
         }
     }
@@ -229,13 +232,14 @@ final class DeskModel: ObservableObject {
                 let hits = try await Task.detached {
                     try settings.find(source.samples(name, 0..<source.count), limit: 4096)
                 }.value
-                updateMatches(hits)
+                updateMatches(hits, applied: (settings, name))
                 status = hits.total == 0 ? "未找到完整触发记录" : "找到 \(hits.total) 条记录"
             } catch { self.error = error.localizedDescription }
         }
     }
 
-    private func install(_ next: DeskPage, hits: TriggerSearch.Result? = nil, remember: Bool = true,
+    private func install(_ next: DeskPage, hits: TriggerSearch.Result? = nil, applied: (TriggerSearch, String)? = nil,
+                         remember: Bool = true,
                          preserve: Bool = false) {
         let previous = page
         let keep = preserve && previous.frame.count == next.frame.count && previous.frame.channels == next.frame.channels
@@ -262,8 +266,8 @@ final class DeskModel: ObservableObject {
             }
         }
         if frame.intervalS == nil && plot == .spectrum || names.count < 2 && plot == .xy { plot = .time }
-        if !keep || hits != nil || !matches.isEmpty { updateMatches(hits) }
-        if trigger.length > frame.count && hits == nil {
+        if !keep || hits != nil || !matches.isEmpty { updateMatches(hits, applied: applied) }
+        if trigger.length > frame.count && hits == nil && !preserve && frame.metadata.details["acquisition"] != "roll" {
             trigger.length = max(1, frame.count / 4)
             trigger.pretrigger = trigger.length / 4
         }
@@ -367,7 +371,7 @@ final class DeskModel: ObservableObject {
         viewport = ScopeViewport(recordRange)
         viewport.set(first: scale.range.lowerBound, count: scale.range.count)
         placeCursors()
-        if frame.channels.contains(primary) {
+        if !locked && frame.channels.contains(primary) {
             triggerChannel = primary
             trigger.level = scale.level
             trigger.hysteresis = scale.hysteresis
@@ -389,14 +393,16 @@ final class DeskModel: ObservableObject {
         let sharing = loop && shareRun && initial.source != .device
         let follow = loop && initial.source == .file && initial.followLatest
         let monitor = loop && initial.source == .device
-        if follow, sharing, initial.file?.resolvingSymlinksInPath() == ScopeSnapshot.sharedURL.resolvingSymlinksInPath() {
+        let destination = sharedURL
+        if follow, sharing, initial.file?.resolvingSymlinksInPath() == destination.resolvingSymlinksInPath() {
             error = "不能同时跟随并覆盖 MCP 共享快照"
             return
         }
         let stream: DeskCapture
+        let applied = armed ? (trigger, triggerChannel) : nil
         do {
             stream = try DeskCapture(initial, settings: settings, loop: loop, recording: recording, math: useMath,
-                                     search: armed ? trigger : nil, triggerChannel: triggerChannel)
+                                     search: applied?.0, triggerChannel: triggerChannel)
         } catch { self.error = error.localizedDescription; return }
         if let recording {
             recordingFolder = recording.folder
@@ -409,10 +415,19 @@ final class DeskModel: ObservableObject {
             defer { running = false; busy = false; work = nil; if loop { shareRun = false } }
             var pages = 0
             var lastShare: TimeInterval = -.infinity
+            var pending: ScopeFrame?
+            @MainActor func publish(force: Bool = false) async throws {
+                guard let next = pending, force || ProcessInfo.processInfo.systemUptime - lastShare >= 0.5 else { return }
+                pending = nil
+                try await Task.detached { try ScopeSnapshot.write(next, to: destination) }.value
+                shared = true
+                lastShare = ProcessInfo.processInfo.systemUptime
+            }
             do {
                 while !Task.isCancelled {
                     let pause: UInt64 = monitor ? 500_000_000 : 1_000_000_000 / UInt64(max(1, fps))
                     guard let update = try await stream.next() else {
+                        try await publish()
                         try await Task.sleep(nanoseconds: pause)
                         continue
                     }
@@ -435,7 +450,8 @@ final class DeskModel: ObservableObject {
                     request = input
                     lastRequest = input
                     appliedMath = useMath
-                    install(result, hits: update.hits, preserve: loop && pages > 0)
+                    install(result, hits: update.hits, applied: applied, preserve: loop && pages > 0)
+                    if sharing { pending = result.frame }
                     pages += 1
                     if loop {
                         liveQuery = key
@@ -443,12 +459,7 @@ final class DeskModel: ObservableObject {
                         liveQuery = nil
                         try Task.checkCancellation()
                     }
-                    let now = ProcessInfo.processInfo.systemUptime
-                    if sharing && now - lastShare >= 0.5 {
-                        try await Task.detached { try ScopeSnapshot.write(result.frame) }.value
-                        shared = true
-                        lastShare = now
-                    }
+                    try await publish()
                     if let recording { status = "已录制 \(recorded) / \(recording.limit) 帧" }
                     else if update.hits?.total == 0 { status = "未找到完整触发，显示整页" }
                     else if monitor { status = "只读监看缓存 · 已更新 \(pages) 次" }
@@ -464,6 +475,11 @@ final class DeskModel: ObservableObject {
                 if Task.isCancelled { status = "已停止" }
             } catch is CancellationError { status = "已停止" }
             catch { status = "采集停止，保留上一帧"; self.error = error.localizedDescription }
+            if recording != nil { recorded = await stream.ordinal }
+            // A short replay can finish or an input can go idle before the
+            // next half-second tick. Always flush the last displayed frame.
+            do { try await publish(force: true) }
+            catch { status = "最后一帧共享失败"; self.error = error.localizedDescription }
         }
     }
 
@@ -531,7 +547,7 @@ final class DeskModel: ObservableObject {
         guard !locked else { return }
         let target = selection, analysis = current
         let url: URL
-        if publish { url = ScopeSnapshot.sharedURL }
+        if publish { url = sharedURL }
         else {
             let panel = NSSavePanel()
             let ext = type.ext
@@ -554,7 +570,7 @@ final class DeskModel: ObservableObject {
     func revoke() {
         guard !locked else { return }
         do {
-            let url = ScopeSnapshot.sharedURL
+            let url = sharedURL
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
             shared = false
             status = "已撤回快照，已读入的帧仍由客户端保留"

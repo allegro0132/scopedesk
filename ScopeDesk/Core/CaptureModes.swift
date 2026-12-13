@@ -24,6 +24,14 @@ struct ScopeCaptureSettings: Equatable, Sendable {
 }
 
 extension ScopeFrame {
+    func sameStream(as other: ScopeFrame) -> Bool {
+        source == other.source && metadata.format == other.metadata.format &&
+        metadata.origin == other.metadata.origin && metadata.record == other.metadata.record &&
+        ["registryID", "card", "source", "layout", "encoding", "bus", "operation"].allSatisfy {
+            metadata.details[$0] == other.metadata.details[$0]
+        }
+    }
+
     var peakWidth: Int? {
         guard metadata.details["acquisition"] == "peak", let width = Int(metadata.details["peakWidth"] ?? ""),
               (2...Waveform.maxSamples).contains(width) else { return nil }
@@ -63,9 +71,12 @@ struct ScopeAverage: Sendable {
     private var lastFirst = 0
     private var lastRecord = 0
 
-    mutating func include(_ frame: ScopeFrame) throws {
+    mutating func include(_ frame: ScopeFrame, requireSameStream: Bool = false) throws {
         guard count < 256 else { throw ScopeError("一次最多平均 256 帧") }
         if let initial = template {
+            guard !requireSameStream || initial.sameStream(as: frame) else {
+                throw ScopeError("跟随文件的波形来源已改变，已停止本组平均")
+            }
             guard initial.channels == frame.channels, initial.count == frame.count,
                   initial.matchesGrid(of: frame) else {
                 throw ScopeError("平均采集需要等长、同通道、同单位和同采样间隔的输入帧")
@@ -116,13 +127,10 @@ struct ScopeRoll: Sendable {
 
     private func continues(_ next: ScopeFrame, after previous: ScopeFrame) -> Bool {
         guard previous.matchesGrid(of: next), previous.channels == next.channels,
-              previous.metadata.record == next.metadata.record,
-              previous.metadata.origin == next.metadata.origin,
-              previous.metadata.format == next.metadata.format,
-              previous.source == next.source else { return false }
+              previous.sameStream(as: next) else { return false }
         let contiguous = previous.first + previous.count == next.first
         if let dt = next.intervalS, let before = previous.startS, let now = next.startS {
-            let expected = before + Double(previous.count) * dt
+            let expected = before + Double(previous.count) * (previous.intervalS ?? dt)
             // An atomically replaced time-column CSV starts its row count at
             // zero even when its time axis continues the preceding window.
             let numbered = contiguous || (next.first == 0 && next.metadata.format == "csv")
@@ -162,9 +170,16 @@ struct ScopeRoll: Sendable {
         info.details["rollResets"] = String(resets)
         info.details["latestSourceFirst"] = String(next.first)
         info.details["peakWidth"] = nil
-        let t = next.startS.map { $0 + Double(next.count - take - keep) * (next.intervalS ?? 0) }
+        var dt = next.intervalS
+        var t = next.startS.map { $0 + Double(next.count - take - keep) * (next.intervalS ?? 0) }
+        if keep > 0, next.metadata.format == "csv", let old = previous, let base = old.startS,
+           let step = old.intervalS, let last = next.startS, let interval = next.intervalS {
+            let origin = base + Double(old.count - keep) * step
+            t = origin
+            dt = (last + Double(next.count - 1) * interval - origin) / Double(keep + take - 1)
+        }
         let record = try ScopeFrame(channels: next.channels, values: values, unit: next.unit, startS: t,
-                                    intervalS: next.intervalS, source: next.source, first: start, metadata: info)
+                                    intervalS: dt, source: next.source, first: start, metadata: info)
         tail = record
         return record
     }
@@ -198,7 +213,10 @@ struct ScopeAutoScale {
         let hi = min(bounds.upperBound, center + radius + 1)
         let threshold = level
         let crossing = (lo..<hi).first { index.samples[$0 - 1] < threshold && index.samples[$0] >= threshold }
-        let start = min(bounds.upperBound - n, max(bounds.lowerBound, (crossing ?? center) - n / 2))
+        // A burst can be entirely off-center. Keep the rarer excursion
+        // inside the view instead of centering on a long idle section.
+        let anchor = crossing ?? (metrics.mean < level ? pair.high : pair.low)
+        let start = min(bounds.upperBound - n, max(bounds.lowerBound, anchor - n / 2))
         range = start..<(start + n)
     }
 

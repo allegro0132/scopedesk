@@ -362,9 +362,9 @@ struct DeskInspector: View {
                 Button("发布当前范围") { desk.export(.snapshot, publish: true) }
                 Button("撤回") { desk.revoke() }.disabled(!desk.shared)
             }.disabled(desk.locked).controlSize(.regular)
-            Toggle("下次运行时共享最新原始输入", isOn: $desk.shareRun)
+            Toggle("下次运行时共享最新显示帧", isOn: $desk.shareRun)
                 .disabled(desk.locked || desk.request.source == .device)
-            DeskHint("每秒最多发布两次，停止时关闭自动共享。快照在本机保留至撤回或替换。已读入客户端的数据无法追回。")
+            DeskHint("运行期间每 0.5 秒至多更新一次，结束时补发末帧并关闭共享。包含平均或滚动处理，不含数学通道和视窗裁剪。快照保留至撤回或替换。")
         }
         DeskDivider()
         DeskSection("MCP · stdio", "terminal") {

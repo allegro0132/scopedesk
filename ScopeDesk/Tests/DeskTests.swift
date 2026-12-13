@@ -53,12 +53,14 @@ struct DeskTests {
         precondition(desk.status == "已停止" && desk.serial == before)
 
         desk.capture = ScopeCaptureSettings(mode: .roll, rollDepth: 128)
+        let configured = desk.trigger
         desk.armed = true
         let run = try DeskRecording(parent: root, limit: 10)
         desk.fps = 20
         desk.acquire(loop: true, recording: run)
         try await wait { !desk.locked }
         precondition(!desk.armed && desk.error == nil && desk.request.simulation.samples == 1024)
+        precondition(desk.trigger == configured)
         precondition(desk.frame.count == 128 && desk.frame.first == 2080 && desk.frame.metadata.details["rollResets"] == "0")
         let first = try ScopeSnapshot.read(run.folder.appendingPathComponent("000001.scope"))
         precondition(first.count == 16 && first.first == 2048 && first.metadata.details["acquisition"] == nil)
@@ -77,6 +79,7 @@ struct DeskTests {
         let average = try DeskCapture(input, settings: pair, loop: false)
         let part = try await average.next(), result = try await average.next()
         precondition(part?.pending == 1 && result?.more == false)
+        precondition(result?.input.offset == 0)
         precondition(result?.page?.frame.count == 64 && result?.page?.frame.first == whole.first)
         let x = whole.values["A0"]!
         precondition(abs(result!.page!.frame.values["A0"]![42] - (x[42] + x[106]) / 2) < 1e-12)
@@ -88,12 +91,70 @@ struct DeskTests {
         try ScopeSnapshot.write(whole, to: file)
         let two = try await stream.next()
         precondition(two?.page?.frame.metadata.details["averages"] == "2")
+        try ScopeSnapshot.write(whole, to: file)
+        _ = try await stream.next()
+        let alien = try ScopeFrame(channels: whole.channels, values: whole.values, unit: whole.unit,
+                                   startS: whole.startS, intervalS: whole.intervalS, source: "unrelated",
+                                   first: whole.first, metadata: whole.metadata)
+        try ScopeSnapshot.write(alien, to: file)
+        do { _ = try await stream.next(); fatalError("mixed streams") } catch is ScopeError {}
         input.source = .device
         input.monitorCache = true
         let monitor = try DeskCapture(input, settings: .init(), loop: true, read: { _ in whole })
         let seen = try await monitor.next(), same = try await monitor.next()
         precondition(seen?.page != nil && same == nil)
         do { _ = try DeskCapture(input, settings: pair, loop: true); fatalError("cached average") } catch is ScopeError {}
+    }
+
+    static func sharedStream(_ root: URL) async throws {
+        let file = root.appendingPathComponent("live.scope")
+        let shared = root.appendingPathComponent("temporary-publication.scope")
+        let desk = DeskModel(sharedURL: shared)
+        var sim = ScopeSimulation()
+        sim.samples = 1100
+        try ScopeSnapshot.write(.simulate(sim), to: file)
+        desk.request.limit = 512
+        desk.fps = 20
+        desk.open(file)
+        try await wait { !desk.locked }
+        desk.trigger = TriggerSearch(pretrigger: 50, length: 256)
+        desk.armed = true
+        desk.shareRun = true
+        desk.acquire(loop: true)
+        try await wait { !desk.locked }
+        let last = try ScopeSnapshot.read(shared)
+        precondition(desk.error == nil && desk.trigger.length == 256 && desk.frame.count == 76)
+        precondition(last.first == 1024 && last.count == 76 && !desk.shareRun)
+
+        desk.request.offset = 0
+        desk.request.followLatest = true
+        desk.shareRun = true
+        let before = desk.serial
+        desk.acquire(loop: true)
+        try await wait { desk.serial > before }
+        desk.select("A1")
+        desk.autoScale()
+        precondition(desk.triggerChannel == "A0")
+        try ScopeSnapshot.write(.simulate(sim, first: 750), to: file)
+        try await wait { desk.serial >= before + 2 }
+        precondition(desk.selection.event?.channel == "A0")
+        try await wait { (try? ScopeSnapshot.read(shared).first) == 750 }
+        desk.stop()
+        try await wait { !desk.locked }
+        precondition(desk.error == nil && !desk.shareRun)
+
+        let recording = try DeskRecording(parent: root, limit: 10)
+        sim.samples = 768
+        try ScopeSnapshot.write(.simulate(sim), to: file)
+        desk.armed = false
+        desk.request.followLatest = false
+        desk.request.limit = 256
+        desk.capture = ScopeCaptureSettings(mode: .average, averages: 2)
+        desk.acquire(loop: true, recording: recording)
+        try await wait { !desk.locked }
+        let names = try FileManager.default.contentsOfDirectory(atPath: recording.folder.path)
+        precondition(desk.recorded == names.count && desk.recorded == 3 && desk.error != nil)
+        precondition(desk.frame.metadata.details["averages"] == "2" && desk.request.offset == 0)
     }
 
     static func logicWorkspace() async throws {
@@ -437,6 +498,7 @@ struct DeskTests {
         precondition(!model.running && !model.busy)
         try await reference()
         try await captureModes(root)
+        try await sharedStream(root)
         try await logicWorkspace()
         print("Desk model: acquisitions, replay, trigger gates, math, reference, history, error recovery and stop passed")
     }

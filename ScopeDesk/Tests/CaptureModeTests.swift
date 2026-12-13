@@ -75,6 +75,25 @@ import Foundation
                                           metrics: ScopeDSP.measure(inputWithNoise[...], intervalS: 1e-6),
                                           intervalS: 1e-6, bounds: 0..<wave.count)
         precondition((2900...3100).contains(adjusted.range.count))
+        var burst = [Double](repeating: 0, count: 10_000)
+        for i in 1...6 { for j in 0..<20 { burst[100 * i + j] = 1 } }
+        let burstView = try ScopeAutoScale(index: PeakIndex(burst),
+                                           metrics: ScopeDSP.measure(burst[...], intervalS: 1),
+                                           intervalS: nil, bounds: burst.indices)
+        precondition(burst[burstView.range].max() == 1 && burst[burstView.range].min() == 0)
+        var precise = try ScopeRoll(capacity: 512)
+        var repeats = ScopeAverage()
+        for page in 0..<10 {
+            var text = "time_s,A0\n"
+            for i in (page * 100)..<(page * 100 + 100) { text += "\(100 + Double(i) * 1e-6),\(i)\n" }
+            try Data(text.utf8).write(to: file)
+            let block = try ScopeFrame.load(file)
+            let joined = try precise.append(block)
+            try repeats.include(block)
+            precondition(precise.resets == 0 && joined.count == min((page + 1) * 100, 512))
+        }
+        let repeatingMean = try repeats.result()
+        precondition(repeatingMean.values["A0"]?.first == 450)
         let flat: [Double] = [4,4,4,4]
         let steady = try ScopeAutoScale(index: PeakIndex(flat), metrics: ScopeDSP.measure(flat[...], intervalS: 1),
                                         intervalS: nil, bounds: 1..<3)

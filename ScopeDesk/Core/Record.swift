@@ -28,7 +28,18 @@ extension ScopeFrame {
     func matchesGrid(of other: ScopeFrame) -> Bool {
         guard unit == other.unit else { return false }
         if let a = intervalS, let b = other.intervalS {
-            return abs(a - b) <= 1e-12 * max(a, b)
+            let base = 1e-12 * max(a, b)
+            if abs(a - b) <= base { return true }
+            // Decimal CSV timestamps are converted to Double before deriving
+            // the interval from the two endpoints. Large time origins can
+            // round adjacent pages in opposite directions.
+            func uncertainty(_ frame: ScopeFrame) -> Double {
+                guard frame.metadata.format == "csv", let start = frame.startS, let dt = frame.intervalS else { return 0 }
+                let steps = Double(max(1, frame.count - 1))
+                return 2 * max(start.ulp, (start + steps * dt).ulp) / steps
+            }
+            let driftLimit = min(a, b) * min(1e-5, 0.125 / Double(max(count, other.count)))
+            return abs(a - b) <= min(driftLimit, uncertainty(self) + uncertainty(other))
         }
         return intervalS == nil && other.intervalS == nil
     }

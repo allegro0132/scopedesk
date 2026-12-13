@@ -24,10 +24,11 @@ actor DeskCapture {
     private let triggerChannel: String
     private let read: @Sendable (DeskRequest) throws -> ScopeFrame
     private var average = ScopeAverage()
+    private var averageStart: DeskRequest?
     private var roll: ScopeRoll?
     private var revision: String?
     private var previousCache: ScopeFrame?
-    private var ordinal = 0
+    private(set) var ordinal = 0
 
     init(_ request: DeskRequest, settings: ScopeCaptureSettings, loop: Bool,
          recording: DeskRecording? = nil, math: DeskMath? = nil, search: TriggerSearch? = nil,
@@ -117,6 +118,7 @@ actor DeskCapture {
             else { next = nil }
         } else { next = input.next(after: raw) }
         let frame: ScopeFrame
+        var displayInput = input
         switch settings.mode {
         case .sample: frame = raw
         case .peak: frame = try raw.peakDetected(width: settings.peakWidth)
@@ -125,7 +127,8 @@ actor DeskCapture {
             frame = try buffer.append(raw)
             roll = buffer
         case .average:
-            try average.include(raw)
+            if average.count == 0 { averageStart = input }
+            try average.include(raw, requireSameStream: follow)
             guard average.count == settings.averages else {
                 if input.source != .simulation && !atLimit {
                     guard let next else {
@@ -137,13 +140,21 @@ actor DeskCapture {
                               pending: average.count, more: !atLimit)
             }
             frame = try average.result()
+            displayInput = averageStart ?? input
             average = ScopeAverage()
+            averageStart = nil
         }
         try Task.checkCancellation()
         let page = try DeskPage(frame, math: math)
-        let hits = try search.map { try $0.find(frame.samples(triggerChannel, 0..<frame.count), limit: 4096) }
+        let hits = try search.map { trigger -> TriggerSearch.Result in
+            if frame.count < trigger.length {
+                try trigger.validate(count: Waveform.maxSamples)
+                return .init(total: 0, matches: [])
+            }
+            return try trigger.find(frame.samples(triggerChannel, 0..<frame.count), limit: 4096)
+        }
         if let next { cursor = next }
-        return Update(input: input, page: page, hits: hits, ordinal: ordinal,
+        return Update(input: displayInput, page: page, hits: hits, ordinal: ordinal,
                       pending: 0, more: !atLimit && next != nil)
     }
 }
