@@ -11,7 +11,8 @@ enum ToolField {
     case flag
     case names
     case frameIDs
-    case metrics
+    case selection([String])
+    static var metrics: ToolField { .selection(measures) }
     private static let measures = ["count", "minimum", "maximum", "peakToPeak", "mean", "rms", "acRMS",
                                    "midLevel", "risingEdges", "fallingEdges", "periodS", "frequencyHz",
                                    "positiveWidthS", "negativeWidthS", "dutyCycle", "riseTimeS", "fallTimeS",
@@ -26,9 +27,9 @@ enum ToolField {
             return ["type": "integer", "minimum": lo, "maximum": hi]
         case .number: return ["type": "number"]
         case .flag: return ["type": "boolean"]
-        case .metrics:
-            return ["type": "array", "items": ["type": "string", "enum": Self.measures],
-                    "minItems": 1, "maxItems": Self.measures.count, "uniqueItems": true]
+        case .selection(let choices):
+            return ["type": "array", "items": ["type": "string", "enum": choices],
+                    "minItems": 1, "maxItems": choices.count, "uniqueItems": true]
         case .frameIDs:
             return ["type": "array", "items": ["type": "string", "minLength": 1, "maxLength": 32],
                     "minItems": 2, "maxItems": 8, "uniqueItems": true]
@@ -50,9 +51,9 @@ enum ToolField {
             return (lo...hi).contains(i)
         case .number: return !boolean && n?.doubleValue.isFinite == true
         case .flag: return boolean
-        case .metrics:
+        case .selection(let choices):
             guard let names = value as? [String], !names.isEmpty else { return false }
-            return names.count == Set(names).count && Set(names).isSubset(of: Self.measures)
+            return names.count == Set(names).count && Set(names).isSubset(of: choices)
         case .frameIDs:
             guard let ids = value as? [String], (2...8).contains(ids.count) else { return false }
             return ids.count == Set(ids).count && ids.allSatisfy { (1...32).contains($0.count) }
@@ -182,6 +183,6 @@ struct ScopeTool {
                              "maximumWidth": points, "length": points, "pretrigger": offset, "delay": offset,
                              "offset": offset, "limit": .integer(1, 256)]), ["frameId", "channel", "level"]),
             ScopeTool("scope_close", "Release a frame handle from this session's cache.", ["frameId": frame], ["frameId"])
-        ] + logicTools(bounds)
+        ] + logicTools(bounds) + signalTools(bounds)
     }
 }

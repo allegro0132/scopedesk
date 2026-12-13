@@ -55,7 +55,7 @@ class Client:
 def demo():
     c = Client()
     catalog = c.rpc('tools/list')['tools']
-    assert len(catalog) == len({t['name'] for t in catalog}) == 14
+    assert len(catalog) == len({t['name'] for t in catalog}) == 16
     assert all(t['inputSchema']['additionalProperties'] is False for t in catalog)
     assert c.call('list')['sources'] == ['demo']
     for source in ['cache', 'shared', 'file']:
@@ -146,6 +146,73 @@ def signal_sources():
             assert set(values[20::40]) == {-1, 1}
     c.call('open', source='demo', shape='pwm', duty=1, error=True)
     c.call('open', source='demo', shape='nrz', frequencyHz=260000, error=True)
+    c.close()
+
+
+def signal_analysis():
+    c = Client()
+    f = c.call('open', source='demo', shape='pwm', first=3200, count=40200)
+    p = dict(frameId=f['frameId'], channel='A0', minDutyPercent=25, maxDutyPercent=75, nominalHz=10000)
+    result = c.call('pwm', **p)
+    assert result['sourceFirst'] == 3200 and 'next' not in result['pwm']
+    summary = result['pwm']
+    assert summary['total'] == 400 and summary['matches'] == 400 and not summary['cycles']
+    assert summary['dutyPercent']['minimum'] == 20 and summary['dutyPercent']['maximum'] == 80
+    assert math.isclose(summary['frequencyHz']['mean'], 1e4) and 0 < summary['issueCount'] < 400
+    reduced = c.call('pwm', **p, fields=['dutyPercent'])['pwm']
+    assert reduced['dutyPercent'] == summary['dutyPercent'] and 'levels' not in reduced and c.last_bytes < 1536
+    for start in (0, 128, 253, 396, 400, 1):
+        page = c.call('pwm', **p, offset=start, limit=12)['pwm']
+        assert [v['index'] for v in page['cycles']] == list(range(start, min(start + 12, 400)))
+        assert page.get('next') == (start + 12 if start + 12 < 400 else None)
+        assert page['issueCount'] == summary['issueCount']
+    issues = c.call('pwm', **p, bins=32, limit=3, issuesOnly=True)['pwm']
+    assert sum(v['cycles'] for v in issues['trend']) == 400
+    assert issues['matches'] == summary['issueCount'] == sum(v['issues'] for v in issues['trend'])
+    assert all(v['issues'] for v in issues['cycles']) and issues['cycles'][0]['index'] == summary['firstIssue']
+    cycle = c.call('pwm', **p, first=601, count=500, limit=1)['pwm']['cycles'][0]
+    assert cycle['first'] == 699 and cycle['count'] == 102
+    raw = c.call('samples', frameId=f['frameId'], first=cycle['first'], count=cycle['count'],
+                 channels=['A0'], mode='raw')
+    assert raw['sourceFirst'] == 3899 and raw['samples']['A0'][:2] == [0, 3.3]
+    for bad in [dict(offset=-1), dict(limit=129), dict(minDutyPercent=70, maxDutyPercent=69),
+                dict(hysteresis=-1), dict(activeLow=1), dict(nominalHz=None), dict(tolerancePercent=5),
+                dict(threshold=4), dict(bins=0), dict(fields=['eye'])]:
+        c.call('pwm', frameId=f['frameId'], channel='A0', error=True, **bad)
+    f = c.call('open', source='demo', shape='nrz', first=110, count=35000)
+    q = dict(frameId=f['frameId'], channel='A0', first=101)
+    default = c.call('integrity', **q)
+    assert default['sourceFirst'] == 211 and default['count'] == 34899
+    stats = default['integrity']
+    assert 'eyeDensity' not in stats and stats['eye']['maskHits'] == 0 and stats['eye']['automatic']
+    assert abs(stats['eye']['bitRateHz'] - 25000) < 5 and stats['eye']['eyeHeight'] > 3
+    assert stats['rising']['durationSamples']['count'] > 100 and stats['falling']['durationS']['sigma'] > 0
+    reduced = c.call('integrity', **q, fields=['overshootPercent', 'undershootPercent'])['integrity']
+    assert 'eye' not in reduced and reduced['overshootPercent'] == stats['overshootPercent']
+    assert c.last_bytes < 1024
+    density = c.call('integrity', **q, uiSamples=40, low=0, high=3.3, side=16)['integrity']['eyeDensity']
+    assert density['width'] == 32 and density['height'] == 16 and sum(density['density']) == 2 * 34899
+    assert len(density['density']) == 512 and density['subdivisions'] == 1
+    test = dict(**q, maskWidthUI=1, maskHeight=0.85, bitRateHz=25000)
+    mask = c.call('integrity', **test)['integrity']['eye']
+    assert not mask['automatic'] and mask['maskEvents'] > 128 and mask['maskHits'] > mask['maskEvents']
+    assert mask['violations'] == [] and 'next' not in mask
+    for start in (0, 102, 126, 0, mask['maskEvents'] - 1):
+        eye = c.call('integrity', **test, offset=start, limit=4)['integrity']['eye']
+        assert eye['offset'] == start and eye.get('next') == (start + 4 if start + 4 < mask['maskEvents'] else None)
+        v = eye['violations'][0]
+        assert v['first'] >= q['first'] and v['count'] >= 1
+        if start == 0:
+            assert v['first'] == mask['firstMaskSample']
+        samples = c.call('samples', frameId=f['frameId'], channels=['A0'], first=v['first'],
+                         count=v['count'], mode='raw')['samples']['A0']
+        assert min(samples) == v['minimum'] and max(samples) == v['maximum']
+    insufficient = c.call('integrity', **q, count=50)['integrity']
+    assert 'eye' not in insufficient and insufficient['warnings']
+    for bad in [dict(uiSamples=10, bitRateHz=100), dict(maskWidthUI=0), dict(maskHeight=1.1),
+                dict(uiSamples=0), dict(low=0), dict(low=3, high=0), dict(side=65),
+                dict(limit=1, fields=['swing']), dict(fields=['threshold'])]:
+        c.call('integrity', **q, error=True, **bad)
     c.close()
 
 
@@ -410,6 +477,15 @@ def files(root):
     metrics = c.call('measure', frameId=uid)['measurements']['DMA']
     assert metrics['minimum'] == 22 and metrics['maximum'] == 121 and 'area' not in metrics
     c.call('spectrum', error=True, frameId=uid, channel='DMA')
+    (root / 'rect.raw').write_bytes(struct.pack('<512H', *((i // 8) % 2 for i in range(512))))
+    rect = c.call('open', source='file', file='rect.raw')['frameId']
+    pwm = c.call('pwm', frameId=rect, channel='DMA', limit=1)['pwm']
+    assert pwm['periodSamples']['mean'] == 16 and pwm['cycles'][0]['dutyPercent'] == 50
+    assert 'frequencyHz' not in pwm and 'periodS' not in pwm['cycles'][0]
+    eye = c.call('integrity', frameId=rect, channel='DMA', uiSamples=8)['integrity']['eye']
+    assert 'bitRateHz' not in eye and 'tieS' not in eye and eye['uiSamples'] == 8
+    c.call('integrity', frameId=rect, channel='DMA', bitRateHz=1000, error=True)
+    c.call('pwm', frameId=rect, channel='DMA', nominalHz=1000, error=True)
     c.call('math', error=True, frameId=uid, channel='DMA', op='derivative')
     (root / 'long.raw').write_bytes(struct.pack('<2048H', *range(2048)))
     tail = c.call('open', source='file', file='long.raw', first=2040)
@@ -464,12 +540,21 @@ def large():
     envelope = measure('64 bins per channel', 'samples', frameId=fid, bins=64)
     assert len(envelope['envelope']['B0']) == 64
     measure('32 exact samples', 'samples', frameId=fid, mode='raw', count=32, channels=['A0'])
+    p = c.call('open', source='demo', shape='pwm', count=2_000_000)['frameId']
+    status = measure('2M PWM duty', 'pwm', frameId=p, channel='A0', fields=['dutyPercent'])
+    assert status['pwm']['total'] == 19998
+    measure('cached PWM cycles', 'pwm', frameId=p, channel='A0', fields=['dutyPercent'], offset=10, limit=4)
+    n = c.call('open', source='demo', shape='nrz', count=2_000_000)['frameId']
+    status = measure('2M NRZ eye', 'integrity', frameId=n, channel='A0')
+    assert status['integrity']['eye']['maskHits'] == 0
+    measure('cached SI rise', 'integrity', frameId=n, channel='A0', fields=['rising'])
     c.close()
 
 
 if __name__ == '__main__':
     demo()
     signal_sources()
+    signal_analysis()
     logic()
     averaging()
     reference()

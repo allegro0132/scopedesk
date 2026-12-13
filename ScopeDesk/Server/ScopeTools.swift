@@ -31,6 +31,7 @@ final class ScopeTools {
         private var measuredRange: Range<Int>?
         private var metrics = [String: TraceMetrics]()
         var logic = LogicTools()
+        var signals = SignalTools()
 
         init(_ id: String, _ data: IndexedFrame) {
             self.id = id
@@ -292,6 +293,10 @@ final class ScopeTools {
             return other.data.frame
         }
         switch name {
+        case "scope_pwm":
+            result["pwm"] = try handle.signals.pwm(args, x, channel: channel, intervalS: frame.intervalS)
+        case "scope_integrity":
+            result["integrity"] = try handle.signals.integrity(args, x, channel: channel, intervalS: frame.intervalS)
         case "scope_histogram":
             result["histogram"] = try encodedObject(ScopeDSP.histogram(x, bins: args["bins"] as? Int ?? 64))
         case "scope_xy":

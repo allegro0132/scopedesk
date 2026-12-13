@@ -111,6 +111,25 @@ args = ["--shared"]
 {"name":"scope_decode","arguments":{"frameId":"f1","protocol":"i2c","limit":0}}
 ```
 
+## PWM 与信号完整性
+
+以下为同一个新会话的调用顺序。实际调用请使用打开操作返回的帧 ID。[模拟源](SignalDemo.md) 的信号参数作用于 A0。`first` 和 `count` 始终指帧内选区，`offset` 是结果中的序号。
+
+```json
+{"name":"scope_open","arguments":{"source":"demo","shape":"pwm"}}
+{"name":"scope_pwm","arguments":{"frameId":"f1","channel":"A0","minDutyPercent":25,"maxDutyPercent":75,"fields":["dutyPercent","frequencyHz"]}}
+{"name":"scope_pwm","arguments":{"frameId":"f1","channel":"A0","minDutyPercent":25,"maxDutyPercent":75,"issuesOnly":true,"limit":4,"bins":32}}
+{"name":"scope_open","arguments":{"source":"demo","shape":"nrz"}}
+{"name":"scope_integrity","arguments":{"frameId":"f2","channel":"A0","fields":["overshootPercent","undershootPercent","rising","falling"]}}
+{"name":"scope_integrity","arguments":{"frameId":"f2","channel":"A0","bitRateHz":25000,"side":16,"limit":4}}
+```
+
+两种工具默认 `limit=0`，只计算统计。需要事件时传 1…128，再把对应的 `next` 作为下一页 `offset`。`fields` 只筛选返回的测量项，计数、告警和已请求的分页结果仍保留。时基未知时不返回秒数、Hz 和每秒压摆率。无需传回整段样点，对单个周期或掩模命中区间可直接按其 `first`、`count` 调用 `scope_samples`。缓存按帧、通道、选区、设置及网格大小区分，每帧分别保留一块 256 周期和 128 个越界区间。
+
+- `scope_pwm` 在 `pwm` 中返回完整周期统计。`activeLow` 选择低有效，`threshold` 与 `hysteresis` 采用信号单位。`minDutyPercent`、`maxDutyPercent` 是 0…100 的百分数，`minHighSamples`、`minLowSamples` 为点数，`nominalHz` 可配合 `tolerancePercent`（默认 5）。`total`、`issueCount` 与 `firstIssue` 始终对应所有完整周期。`issuesOnly` 只改变 `matches`、`cycles` 和分页位置。`bins` 为 1…256，`trend` 只返回有周期起点的分箱。
+- `scope_integrity` 在 `integrity` 中返回电平、异常边沿、过冲、下冲和噪声。可用 `low`、`high` 覆盖双电平估计。`eye` 提供码率、TIE、眼高、眼宽、掩模命中信息。需要时可二选一提供 `bitRateHz` 或 `uiSamples`。实测数据不满足折叠条件时，省略 `eye` 并给出 `warnings`，边沿和电平测量仍可用。
+- 掩模 `maskWidthUI` 和 `maskHeight` 分别采用 UI 和电平摆幅的比例，默认均为 0.4。`eye.maskHits` 计样点，`eye.maskEvents` 计连续区间，`eye.violations` 提供区间明细。`eye.maskWindowSamples=0` 表示没有覆盖。`eye.tieHistogram` 从 −0.5 到 +0.5 UI 分为 64 格。可选 `side` 为 8…64，`integrity.eyeDensity` 中每行有 `2 × side` 格，起始行为低电平，两 UI 的总计数为选区点数的两倍。请求网格或区间时若指定 `fields`，需包含 `eye`。
+
 ## 跨帧比较
 
 同帧的两路信号可用 `scope_xy` 查看[李萨如图与相位](XY.md)。默认返回 32 × 32 格的摘要。显式指定 `side`（2 到 64）才返回密度数组及坐标轴范围。数组每行按 X 递增，底行在前，所有计数之和等于选区点数。两路满足同频正弦拟合条件时才有 `phaseDegrees`，正值表示 `other` 超前于 `channel`。
