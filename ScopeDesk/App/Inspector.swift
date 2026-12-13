@@ -7,8 +7,11 @@ struct DeskInspector: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
-                ForEach(Array(["采集", "触发", "分析", "MCP"].enumerated()), id: \.offset) { k, label in
-                    Button { desk.inspector = k } label: {
+                ForEach(Array(["采集", "触发", "分析", "MCP", "总线"].enumerated()), id: \.offset) { k, label in
+                    Button {
+                        desk.inspector = k
+                        if k == 4 { desk.plot = .logic }
+                    } label: {
                         Text(label).frame(maxWidth: .infinity)
                     }.buttonStyle(Chip(color: DeskColor.accent, active: desk.inspector == k))
                 }
@@ -20,6 +23,7 @@ struct DeskInspector: View {
                     case 0: sources
                     case 1: triggers
                     case 2: DeskAnalysisControls(desk: desk)
+                    case 4: DeskLogicControls(desk: desk)
                     default: sharing
                     }
                 }.id(desk.inspector).padding(17).frame(maxWidth: .infinity, alignment: .leading)
@@ -38,6 +42,7 @@ struct DeskInspector: View {
                     desk.request.raw = false
                     desk.request.splitLanes = false
                     desk.request.monitorCache = false
+                    desk.request.demoBus = nil
                     desk.capture.mode = .sample
                     desk.armed = false
                 })) {
@@ -46,7 +51,16 @@ struct DeskInspector: View {
             }
             acquisitionModes
             switch desk.request.source {
-            case .simulation: generator
+            case .simulation:
+                if let bus = desk.request.demoBus {
+                    DeskSection("数字模拟源", "waveform.path") {
+                        LabeledContent("协议", value: bus.title)
+                        LabeledContent("采样率", value: compact(bus.exampleRate, "S/s"))
+                        speed
+                        Button("返回模拟信号发生器") { desk.showAnalogDemo() }
+                        DeskHint("单次生成一轮示例。运行时按固定序列重复，Roll 按窗口分段读取。")
+                    }
+                } else { generator }
             case .file: files
             case .device: device
             }
@@ -207,7 +221,7 @@ struct DeskInspector: View {
     private var recording: some View {
         DeskSection("连续录制", "record.circle") {
             integer("最大帧数", $desk.recordLimit, "帧")
-            if desk.request.source == .simulation, validation == nil, (1...10_000).contains(desk.recordLimit) {
+            if desk.request.source == .simulation, desk.request.demoBus == nil, validation == nil, (1...10_000).contains(desk.recordLimit) {
                 let simulation = desk.request.simulation
                 let bytes = simulation.samples * simulation.channels.count * 8 * desk.recordLimit
                 LabeledContent("样点占用", value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))

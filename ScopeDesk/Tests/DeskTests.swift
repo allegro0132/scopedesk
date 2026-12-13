@@ -192,6 +192,11 @@ struct DeskTests {
         precondition(desk.logicReport?.events.last?.fields["slot"] == "512" && desk.logicReport?.next == nil)
         desk.focusLogicEvent(512)
         precondition(desk.selectedLogicEvent?.fields["slot"] == "512")
+        let csv = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".csv")
+        defer { try? FileManager.default.removeItem(at: csv) }
+        try desk.selection.write(.decoded, to: csv, analysis: desk.current)
+        let rows = try String(contentsOf: csv, encoding: .utf8).split(separator: "\n")
+        precondition(rows.count == 514 && rows[1].hasPrefix("0,dmx512,") && rows[513].hasPrefix("512,dmx512,"))
         desk.logic.threshold = 10
         precondition(desk.logicOffset == 0 && desk.selectedLogicEvent == nil)
         desk.showAnalogDemo()

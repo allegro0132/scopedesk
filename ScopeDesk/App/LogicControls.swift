@@ -1,0 +1,262 @@
+import SwiftUI
+
+extension LogicBus {
+    var dataPin: String {
+        switch self {
+        case .spi: return "MOSI"
+        case .i2c: return "SDA"
+        case .i2s: return "SD"
+        case .can, .canfd, .uart, .lin, .modbus, .dmx512: return "RXD"
+        case .rs232: return "RS-232"
+        case .onewire: return "DQ"
+        case .nec: return "IR"
+        case .ws2812: return "DIN"
+        case .usbls, .usbfs: return "D+"
+        case .usbpd: return "CC"
+        }
+    }
+
+    var hint: String {
+        switch self {
+        case .uart: return "逻辑侧 RXD 空闲为高。短报文或重复字节建议手动指定速率。"
+        case .rs232: return "线路侧空闲为负电平，解码时已反相。收发器逻辑侧请选 UART。"
+        case .lin: return "按 Break 和同步字定位。未提供 LDF，数据长度取自观测到的报文。"
+        case .can: return "经典 CAN · 使用高电平隐性的 RXD。支持 11 / 29 位标识符、远程帧和 CRC-15。"
+        case .canfd: return "ISO CAN FD · 使用 RXD。支持速率切换和 CRC-17/21。两段都需要每位至少 4 个样点。"
+        case .i2c: return "SDA 与 SCL 需要同一时基。支持重复起始、7 / 10 位地址和 ACK / NACK。"
+        case .spi: return "未接片选时从第一个采样沿开始对齐，请核对模式、字长和位序。"
+        case .i2s: return "标准 I²S · WS 跳变后延迟一位。自动字长按时隙估计，补零的短字可手动设置。"
+        case .modbus: return "Modbus RTU · 接收端逻辑信号。按帧间隔分组并验证 CRC-16。"
+        case .dmx512: return "250 kbit/s · 8N2。按 Break 定位起始码和最多 512 个槽。"
+        case .onewire: return "单总线数字信号。按复位、存在脉冲和时隙解析，支持标准与高速模式。"
+        case .nec: return "选择低有效的解调输出，支持标准、扩展地址及重复码。"
+        case .ws2812: return "高位在前，按 GRB 顺序解码。颜色以 RGB 显示，建议采样率至少 20 MS/s。"
+        case .usbls: return "USB 低速 · 1.5 Mbit/s。同步采集 D+ 和 D−，至少 6 MS/s。"
+        case .usbfs: return "USB 全速 · 12 Mbit/s。同步采集 D+ 和 D−，至少 48 MS/s。"
+        case .usbpd: return "USB-C 供电协商 · 选择有通信的 CC 线。解码 BMC、消息头、数据对象与 CRC-32。"
+        }
+    }
+
+    func pin(_ name: String, _ options: LogicOptions) -> String {
+        if name == options.data { return dataPin }
+        if clocked && name == options.clock { return self == .i2c ? "SCL" : "SCK" }
+        if name == options.secondary { return usbPair ? "D−" : "MISO" }
+        if name == options.select { return self == .i2s ? "WS" : "CS" }
+        return ""
+    }
+}
+
+struct DeskLogicControls: View {
+    @ObservedObject var desk: DeskModel
+    private var bus: LogicBus { desk.logic.bus }
+    private var names: [String] { desk.frame.channels }
+
+    var body: some View {
+        Group {
+            DeskSection("协议分析", "point.3.connected.trianglepath.dotted") {
+                Picker("协议", selection: Binding(get: { desk.logic.bus }, set: desk.changeBus)) {
+                    ForEach(LogicBus.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.controlSize(.regular)
+                HStack {
+                    Button { desk.identifyBus() } label: {
+                        Label(desk.detecting ? "识别中…" : "自动识别", systemImage: "scope")
+                    }.controlSize(.regular).disabled(desk.locked)
+                    Menu {
+                        ForEach(LogicBus.allCases, id: \.self) { item in
+                            Button(item.title + " 示例") { desk.showLogicDemo(item) }
+                        }
+                    } label: { Label("载入示例", systemImage: "waveform") }
+                        .menuStyle(.borderlessButton).fixedSize().disabled(desk.locked)
+                }
+                if desk.plot != .logic {
+                    Button("返回数字波形") { desk.plot = .logic }
+                }
+                if desk.frame.intervalS == nil {
+                    number("采样率", supplied($desk.logic.rateHz, default: 0), "S/s")
+                    DeskHint("输入记录没有时基。仅当采样率已确认时填写，数值仅用于协议分析。")
+                }
+                if let scan = desk.recentDetection {
+                    candidates(scan)
+                }
+            }
+            if let event = desk.selectedLogicEvent {
+                DeskDivider()
+                details(event)
+            }
+            DeskDivider()
+            DeskSection("信号分配", "arrow.left.arrow.right") {
+                pin(bus.dataPin, $desk.logic.data)
+                if bus.clocked { pin(bus == .i2c ? "SCL" : "SCK", $desk.logic.clock) }
+                if bus.usbPair { optionalPin("D−", $desk.logic.secondary) }
+                if bus == .spi {
+                    optionalPin("MISO", $desk.logic.secondary)
+                    optionalPin("CS", $desk.logic.select)
+                    if desk.logic.select != nil { Toggle("片选高有效", isOn: $desk.logic.activeHigh) }
+                }
+                if bus == .i2s { optionalPin("WS", $desk.logic.select) }
+                Toggle("反相主数据线", isOn: $desk.logic.inverted)
+                let mid = desk.page.metrics[desk.logic.data]?.midLevel ?? 0
+                Toggle("各路自动阈值", isOn: automatic($desk.logic.threshold, default: mid))
+                if desk.logic.threshold != nil {
+                    number("逻辑阈值", supplied($desk.logic.threshold, default: mid), desk.frame.unit)
+                }
+                number("迟滞 ±", $desk.logic.hysteresis, desk.frame.unit)
+                if let report = desk.logicReport, desk.logic.threshold == nil {
+                    let levels = desk.logic.names.compactMap { pin in
+                        report.levels[pin].map { pin + " " + compact($0, desk.frame.unit) }
+                    }
+                    Text(levels.joined(separator: "  ")).font(mono(10.5)).foregroundStyle(DeskColor.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            DeskDivider()
+            parameters
+        }.disabled(desk.detecting)
+    }
+
+    private func automatic(_ value: Binding<Double?>, default initial: Double) -> Binding<Bool> {
+        Binding(get: { value.wrappedValue == nil }, set: { value.wrappedValue = $0 ? nil : initial })
+    }
+
+    private func supplied(_ value: Binding<Double?>, default initial: Double) -> Binding<Double> {
+        Binding(get: { value.wrappedValue ?? initial }, set: { value.wrappedValue = $0 })
+    }
+
+    private func pin(_ title: String, _ name: Binding<String>) -> some View {
+        Picker(title, selection: name) {
+            if !names.contains(name.wrappedValue) { Text("请选择").tag(name.wrappedValue) }
+            ForEach(names, id: \.self) { Text($0).tag($0) }
+        }
+    }
+
+    private func optionalPin(_ title: String, _ name: Binding<String?>) -> some View {
+        Picker(title, selection: name) {
+            Text(bus == .i2s ? "请选择" : "未接").tag(String?.none)
+            ForEach(names, id: \.self) { Text($0).tag(String?.some($0)) }
+        }
+    }
+
+    private func candidates(_ scan: LogicDetection) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(scan.identified == nil ? "证据不足或结果接近，请核对" : "候选协议 · 识别评分")
+                .font(.caption).foregroundStyle(scan.identified == nil ? DeskColor.amber : DeskColor.muted)
+            ForEach(Array(scan.candidates.prefix(3).enumerated()), id: \.offset) { _, item in
+                Button { desk.useCandidate(item) } label: {
+                    HStack {
+                        Text(item.options.bus.title).foregroundStyle(DeskColor.accent)
+                        Text(item.options.names.joined(separator: " ")).foregroundStyle(DeskColor.muted)
+                        Spacer()
+                        Text("\(Int((item.confidence * 100).rounded()))%")
+                    }.font(mono(11)).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+            if scan.range != desk.gateRange {
+                DeskHint("识别取 \(scan.range.count) 点，解码覆盖全部选区。")
+            }
+        }.padding(10).background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 6))
+    }
+
+    private var parameters: some View {
+        DeskSection("解码参数", "slider.horizontal.3") {
+            if bus.configurableBaud {
+                let nominal = desk.logicReport?.baud ?? defaultRate
+                Toggle(bus == .canfd ? "自动仲裁速率" : "自动估计速率",
+                       isOn: automatic($desk.logic.baud, default: nominal))
+                if desk.logic.baud != nil {
+                    number(bus == .canfd ? "仲裁速率" : "速率", supplied($desk.logic.baud, default: nominal), "bit/s")
+                }
+                if bus == .canfd {
+                    let fast = desk.logicReport?.dataBaud ?? 2_000_000
+                    Toggle("自动数据速率", isOn: automatic($desk.logic.dataBaud, default: fast))
+                    if desk.logic.dataBaud != nil {
+                        number("数据速率", supplied($desk.logic.dataBaud, default: fast), "bit/s")
+                    }
+                }
+            }
+            if bus.serialFormat {
+                if bus != .modbus {
+                    Picker("数据位", selection: $desk.logic.dataBits) {
+                        ForEach(5...8, id: \.self) { Text(String($0)).tag($0) }
+                    }.pickerStyle(.segmented)
+                }
+                Picker("校验", selection: $desk.logic.parity) {
+                    Text("无").tag(LogicParity.none)
+                    Text("偶").tag(LogicParity.even)
+                    Text("奇").tag(LogicParity.odd)
+                }.pickerStyle(.segmented)
+                Picker("停止位", selection: $desk.logic.stopBits) {
+                    Text("1").tag(1)
+                    Text("2").tag(2)
+                }.pickerStyle(.segmented)
+            }
+            if bus == .spi {
+                Picker("SPI 模式", selection: $desk.logic.spiMode) {
+                    ForEach(0...3, id: \.self) { Text(String($0)).tag($0) }
+                }.pickerStyle(.segmented)
+                integer("字长", $desk.logic.wordBits, "bit")
+                Toggle("低位在前", isOn: $desk.logic.lsbFirst)
+            }
+            if bus == .i2s {
+                Picker("有效字长", selection: $desk.logic.wordBits) {
+                    Text("自动").tag(0)
+                    ForEach([16, 24, 32], id: \.self) { Text("\($0) bit").tag($0) }
+                }
+            }
+            DeskHint(bus.hint)
+            if let report = desk.logicReport {
+                ForEach(report.details.keys.sorted(), id: \.self) { key in
+                    property(key, report.details[key] ?? "")
+                }
+            }
+        }
+    }
+
+    private var defaultRate: Double {
+        switch bus {
+        case .can, .canfd: return 500_000
+        case .onewire: return 15_000
+        case .usbpd: return 300_000
+        case .lin, .modbus: return 19_200
+        default: return 115_200
+        }
+    }
+
+    private func property(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(label).foregroundStyle(DeskColor.muted)
+            Spacer(minLength: 3)
+            Text(value).multilineTextAlignment(.trailing).textSelection(.enabled)
+        }.font(mono(11)).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private func details(_ event: LogicEvent) -> some View {
+        DeskSection("所选事件 · " + event.kind, "text.viewfinder") {
+            Text(event.value).font(mono(13, .medium)).textSelection(.enabled)
+                .foregroundStyle(event.errors.isEmpty ? DeskColor.accent : DeskColor.amber)
+            if !event.errors.isEmpty {
+                Text(event.errors.joined(separator: " · ")).foregroundStyle(DeskColor.amber)
+            }
+            HStack {
+                Button("定位到时域") { desk.showLogicInTime() }
+                if !event.bytes.isEmpty {
+                    Button("复制字节") {
+                        let hex = event.bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(hex, forType: .string)
+                        desk.status = "已复制 \(event.bytes.count) 字节"
+                    }
+                }
+            }
+            property("源起点", String(desk.frame.first + event.first))
+            property("点数", String(event.count))
+            if !event.bytes.isEmpty {
+                let hex = event.bytes.prefix(64).map { String(format: "%02X", $0) }.joined(separator: " ")
+                Text(hex + (event.bytes.count > 64 ? " …" : "")).font(mono(11))
+                    .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            ForEach(event.fields.keys.sorted(), id: \.self) { key in
+                property(key, event.fields[key] ?? "")
+            }
+        }
+    }
+}

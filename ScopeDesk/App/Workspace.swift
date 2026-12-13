@@ -17,13 +17,17 @@ struct DeskWorkspace: View {
                     VStack(spacing: 0) {
                         channelBar
                         DeskDivider()
-                        if desk.plot == .time { TimePlot(desk: desk) }
-                        else { AnalysisPlot(desk: desk) }
+                        switch desk.plot {
+                        case .time: TimePlot(desk: desk)
+                        case .logic: LogicPlot(desk: desk)
+                        default: AnalysisPlot(desk: desk)
+                        }
                     }
                     .background(DeskColor.well)
                     .clipShape(RoundedRectangle(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(DeskColor.line))
-                    MeasurementsTable(desk: desk)
+                    if desk.plot == .logic { LogicEvents(desk: desk) }
+                    else { MeasurementsTable(desk: desk) }
                 }.padding(.horizontal, 17).padding(.vertical, 14)
                 DeskDivider(vertical: true)
                 DeskInspector(desk: desk).frame(width: 322).background(DeskColor.panel)
@@ -62,7 +66,8 @@ struct DeskWorkspace: View {
                 ForEach(DeskPlot.allCases, id: \.self) { plot in
                     Button {
                         desk.plot = plot
-                        if plot != .time { desk.inspector = 2 }
+                        if plot == .logic { desk.inspector = 4 }
+                        else if plot != .time { desk.inspector = 2 }
                     } label: { Label(plot.rawValue, systemImage: plot.icon) }
                     .buttonStyle(Chip(color: DeskColor.accent, active: desk.plot == plot))
                     .disabled((plot == .spectrum && desk.frame.intervalS == nil) || (plot == .xy && desk.channels.count < 2))
@@ -87,6 +92,9 @@ struct DeskWorkspace: View {
                 }
                 Divider()
                 Button("导出测量报告 JSON…") { desk.export(.report) }.disabled(desk.current == nil)
+                if desk.logicReport != nil {
+                    Button("导出选区全部协议事件 CSV…") { desk.export(.decoded) }
+                }
                 if desk.current?.spectrum != nil {
                     Button("导出频谱 CSV…") { desk.export(.spectrum) }
                 }
@@ -109,7 +117,7 @@ struct DeskWorkspace: View {
                     .background(desk.running ? DeskColor.amber : DeskColor.accent, in: RoundedRectangle(cornerRadius: 6))
             }
             .buttonStyle(.plain).keyboardShortcut("r")
-            .disabled(desk.busy || !canRun)
+            .disabled(desk.busy || desk.detecting || !canRun)
             .opacity(canRun ? 1 : 0.36)
             .help(desk.running ? "Stop · 冻结当前帧" : canRun ? "Run · 连续更新" : "请先在采集面板启用只读缓存监看")
         }
@@ -170,7 +178,33 @@ struct DeskWorkspace: View {
             .fixedSize().menuStyle(.borderlessButton).disabled(desk.locked)
     }
 
-    private var channelBar: some View {
+    @ViewBuilder private var channelBar: some View {
+        if desk.plot == .logic {
+            HStack(spacing: 14) {
+                Button { desk.inspector = 4 } label: {
+                    Label(desk.logic.bus.title, systemImage: "waveform.path")
+                        .font(.system(size: 13, weight: .semibold)).foregroundStyle(DeskColor.accent)
+                }
+                ForEach(Array(desk.logic.names.enumerated()), id: \.offset) { _, name in
+                    if !name.isEmpty {
+                        Text(name + " · " + desk.logic.bus.pin(name, desk.logic)).font(mono(11))
+                            .foregroundStyle(DeskColor.trace(name))
+                    }
+                }
+                Spacer(minLength: 0)
+                Button { desk.busView.magnify(0.5) } label: { Image(systemName: "minus.magnifyingglass") }
+                    .disabled(desk.busView.travel == 0)
+                Text(compact(desk.busView.zoom, digits: 3) + "×").font(mono(11))
+                Button { desk.busView.magnify(2) } label: { Image(systemName: "plus.magnifyingglass") }
+                    .disabled(desk.busView.range.count == 1)
+                Button { desk.busView = ScopeViewport(desk.gateRange); desk.selectedLogicIndex = nil } label: {
+                    Image(systemName: "arrow.counterclockwise")
+                }.help("显示完整解码范围").keyboardShortcut("0")
+            }.buttonStyle(.plain).padding(.horizontal, 14).frame(height: 46).background(DeskColor.panel)
+        } else { analogBar }
+    }
+
+    private var analogBar: some View {
         HStack(spacing: 10) {
             ForEach(desk.channels, id: \.self) { name in
                 let color = DeskColor.trace(name)
@@ -222,7 +256,7 @@ struct DeskWorkspace: View {
 
     private var footer: some View {
         HStack(spacing: 9) {
-            if desk.busy { ProgressView().controlSize(.mini) }
+            if desk.busy || desk.detecting { ProgressView().controlSize(.mini) }
             else { Image(systemName: "waveform.path").foregroundStyle(DeskColor.accent) }
             Text(desk.status).lineLimit(1)
             Spacer()

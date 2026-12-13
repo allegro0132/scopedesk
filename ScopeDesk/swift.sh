@@ -11,5 +11,5 @@ base=(Scope.swift Acquisition.swift Waveform.swift CaptureQueue.swift CaptureArc
 logic=(ScopeDesk/Logic/{LogicTypes,LogicInput,LogicAnalysis,LogicDetection,Serial,Industrial,Synchronous,CAN,CANFD,Peripheral,PulseCodes,USB,PowerDelivery}.swift)
 core=("${base[@]}" ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift "${logic[@]}")
 server=("${core[@]}" ScopeDesk/Protocol/*.swift ScopeDesk/Server/*.swift)
-modelSources=("${core[@]}" ScopeDesk/App/{DeskModel,DeskPage,DeskCapture,DeskLogicModel,Report,Instrument,LaunchConfig}.swift)
-appSources=("${modelSources[@]}" ScopeDesk/Assets/Pulse.swift ScopeDesk/App/{AnalysisControls,AnalysisPlot,Inspector,Theme,TimePlot,Workspace}.swift)
+modelSources=("${core[@]}" ScopeDesk/App/{DeskModel,DeskPage,DeskCapture,DeskLogicModel,EventExport,Report,Instrument,LaunchConfig}.swift)
+appSources=("${modelSources[@]}" ScopeDesk/Assets/Pulse.swift ScopeDesk/App/{AnalysisControls,AnalysisPlot,Inspector,Theme,TimePlot,Workspace,LogicControls,LogicEvents,LogicPlot}.swift)

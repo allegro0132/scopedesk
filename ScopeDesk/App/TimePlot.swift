@@ -348,11 +348,12 @@ struct Overview: View {
     let lanes: [Lane]
 
     var body: some View {
-        let view = desk.viewport
+        let logical = desk.plot == .logic
+        let view = logical ? desk.busView : desk.viewport
         GeometryReader { geo in
             Canvas { context, size in
                 let rect = CGRect(origin: .zero, size: size).insetBy(dx: 0, dy: 2)
-                if let lane = lanes.first(where: { $0.name == desk.primary }) ?? lanes.first {
+                if let lane = lanes.first(where: { $0.name == (logical ? desk.logic.data : desk.primary) }) ?? lanes.first {
                     let source = lane.index.samples
                     let ext = lane.index.extrema(view.bounds)
                     let mini = Lane(name: lane.name, index: lane.index, color: lane.color,
@@ -371,7 +372,8 @@ struct Overview: View {
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
                 let fraction = min(1, max(0, value.location.x / max(1, geo.size.width)))
                 let first = Int((fraction * CGFloat(view.bounds.count)).rounded()) - view.range.count / 2
-                desk.viewport.set(first: view.bounds.lowerBound + first, count: view.range.count)
+                if logical { desk.busView.set(first: view.bounds.lowerBound + first, count: view.range.count) }
+                else { desk.viewport.set(first: view.bounds.lowerBound + first, count: view.range.count) }
             })
         }
         .background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 3))

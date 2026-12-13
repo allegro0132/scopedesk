@@ -1,10 +1,10 @@
 import Foundation
 
 enum DeskOutput {
-    case csv, relativeCSV, snapshot, report, spectrum, peaks
+    case csv, relativeCSV, snapshot, report, spectrum, peaks, decoded
     var ext: String {
         switch self {
-        case .csv, .relativeCSV, .spectrum, .peaks: return "csv"
+        case .csv, .relativeCSV, .spectrum, .peaks, .decoded: return "csv"
         case .snapshot: return "scope"
         case .report: return "json"
         }
@@ -120,6 +120,11 @@ struct DeskSelection {
 
     func write(_ type: DeskOutput, to url: URL, analysis: DeskPage.Analysis?) throws {
         switch type {
+        case .decoded:
+            guard let analysis, analysis.key == key, let logic = analysis.logic else {
+                throw ScopeError("请先完成协议解码")
+            }
+            try DeskEventCSV.write(logic, frame: page.frame, to: url)
         case .peaks:
             guard let index = page.index(key.channel), let width = page.frame.peakWidth else {
                 throw ScopeError("请先开启峰值检测")
