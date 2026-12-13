@@ -63,9 +63,10 @@ import Foundation
         try check(sigmf)
 
         // Matching sample numbers alone cannot establish a common RF grid.
-        func reset(_ input: ScopeFrame, change: (inout ScopeFrame.Metadata) -> Void) throws {
+        func reset(_ input: ScopeFrame, canAverage: Bool = false, change: (inout ScopeFrame.Metadata) -> Void) throws {
             var roll = try ScopeRoll(capacity: 128)
-            _ = try roll.append(input.slice(0..<17))
+            let first = try input.slice(2..<17)
+            _ = try roll.append(first)
             let page = try input.slice(17..<32)
             var metadata = page.metadata
             change(&metadata)
@@ -75,23 +76,50 @@ import Foundation
             let restarted = try roll.append(altered)
             precondition(roll.resets == 1 && restarted.first == page.first && restarted.values == page.values)
             _ = try RFOrigin(restarted)
+            // Follow and explicit frame averaging must agree on the RF
+            // settings, but neither requires adjacent capture positions.
+            for follow in [false, true] {
+                var mean = ScopeAverage()
+                try mean.include(first, requireSameStream: follow)
+                if canAverage {
+                    try mean.include(altered, requireSameStream: follow)
+                } else {
+                    reject { try mean.include(altered, requireSameStream: follow) }
+                    precondition(mean.count == 1)
+                    try mean.include(page, requireSameStream: follow)
+                }
+                let result = try mean.result()
+                precondition(result.first == first.first && result.startS == first.startS)
+                precondition(result.metadata.startCorrection == first.metadata.startCorrection)
+                for name in first.channels {
+                    let a = first.values[name]![0], b = page.values[name]![0]
+                    precondition(abs(result.values[name]![0] - (a + b) / 2) < 1e-12)
+                }
+                _ = try RFOrigin(result)
+            }
         }
         let imported = try ScopeFrame.open(sigmf)
         try reset(imported) { $0.details["centerHz"] = "92000000.0" }
         try reset(imported) { $0.details["centerHz"] = nil }
         try reset(imported) { $0.details["datatype"] = "cf32_le" }
-        try reset(imported) { $0.details["captureFirst"] = String(imported.first + 17) }
-        try reset(imported) {
+        try reset(imported, canAverage: true) { $0.details["captureFirst"] = String(imported.first + 17) }
+        try reset(imported, canAverage: true) { $0.details["datasetOffset"] = "0" }
+        try reset(imported, canAverage: true) {
             let correction = $0.startCorrection!
             let shift = correction.residualS < 0 ? 0.4e-6 : -0.4e-6
             $0.startCorrection = .init(anchorS: correction.anchorS, residualS: correction.residualS + shift)
         }
+        try reset(converted) { $0.details["centerHz"] = "92000000.0" }
+        try reset(converted) { $0.details["inputChannel"] = "Q"; $0.details["quadrature"] = "I" }
+        try reset(converted) { $0.details["loHz"] = "125000.0" }
         try reset(converted) { $0.details["phaseDegrees"] = "90.0" }
+        try reset(converted) { $0.details["bandwidthHz"] = "200000.0" }
         try reset(converted) { $0.details["sourceDelaySamples"] = "30" }
-        try reset(converted) {
+        try reset(converted, canAverage: true) {
             $0.details["inputFirst"] = String(Int($0.details["inputFirst"]!)! - 1)
             $0.details["rangeFirst"] = String(Int($0.details["rangeFirst"]!)! - 1)
         }
+        try reset(projected) { $0.details["channel"] = "Q" }
         try reset(projected) {
             $0.details["sourceStride"] = "4"
             $0.details["sourceIntervalS"] = String(projected.intervalS! / 4)
@@ -113,6 +141,22 @@ import Foundation
         _ = try roll.append(ScopeFrame.open(sigmf, first: 1000))
         let second = try roll.append(ScopeFrame.open(sigmf, record: 2, limit: 15))
         precondition(roll.resets == 1 && second.first == base + 1024 && second.count == 15)
+
+        let first = try ScopeFrame.open(sigmf, limit: 15)
+        var mean = ScopeAverage()
+        try mean.include(first)
+        try mean.include(ScopeFrame.open(sigmf, record: 2, limit: 15))
+        let result = try mean.result()
+        precondition(result.metadata.record == 1 && result.metadata.details["lastRecord"] == "2")
+        var retuned = header
+        retuned["captures"] = [["core:sample_start": base, "core:frequency": 91_000_000],
+                               ["core:sample_start": base + 1024, "core:frequency": 92_000_000]]
+        try JSONSerialization.data(withJSONObject: retuned).write(to: sigmf)
+        mean = ScopeAverage()
+        try mean.include(ScopeFrame.open(sigmf, limit: 15))
+        let otherBand = try ScopeFrame.open(sigmf, record: 2, limit: 15)
+        reject { try mean.include(otherBand) }
+        precondition(mean.count == 1)
 
         // A damaged snapshot must not invalidate the earlier good page.
         roll = try ScopeRoll(capacity: 128)

@@ -24,6 +24,36 @@ struct ScopeCaptureSettings: Equatable, Sendable {
 }
 
 extension ScopeFrame {
+    /// Frequency settings are independent of capture position. Averages may
+    /// align different records by page index, while Roll must also check
+    /// continuity of the source, parent coordinates and absolute clock.
+    fileprivate func matchesRadio(of other: ScopeFrame, mapping: DDCMapping?, incoming: DDCMapping?) -> Bool {
+        let a = metadata.details, b = other.metadata.details
+        if a["centerHz"] != nil || b["centerHz"] != nil {
+            guard let hz = a["centerHz"].flatMap(Double.init), hz.isFinite,
+                  hz == b["centerHz"].flatMap(Double.init) else { return false }
+        }
+        let sigmf = metadata.format == "sigmf" || other.metadata.format == "sigmf" ||
+            a["datatype"] != nil || b["datatype"] != nil
+        if sigmf {
+            guard metadata.format == other.metadata.format, a["datatype"] == b["datatype"] else { return false }
+        }
+        if mapping != nil || incoming != nil {
+            guard metadata.format == other.metadata.format, let mapping, let incoming,
+                  mapping.sourceStride == incoming.sourceStride, mapping.sourceDelaySamples == incoming.sourceDelaySamples,
+                  mapping.inputStride == incoming.inputStride,
+                  ["inputFormat", "inputChannel", "inputType", "quadrature", "loHz", "phaseDegrees",
+                   "totalPhaseDegrees", "phaseReference", "bandwidthHz", "stopbandHz", "filterTaps",
+                   "filter", "mixerGain", "ddcProjection"].allSatisfy({ a[$0] == b[$0] }) else { return false }
+        }
+        if metadata.format == "math" && (mapping != nil || sigmf) {
+            guard ["operation", "channel", "other", "width", "cutoffHz"].allSatisfy({ a[$0] == b[$0] }) else {
+                return false
+            }
+        }
+        return true
+    }
+
     func sameStream(as other: ScopeFrame) -> Bool {
         source == other.source && metadata.format == other.metadata.format &&
         metadata.origin == other.metadata.origin && metadata.record == other.metadata.record &&
@@ -74,6 +104,7 @@ struct ScopeAverage: Sendable {
 
     mutating func include(_ frame: ScopeFrame, requireSameStream: Bool = false) throws {
         guard count < 256 else { throw ScopeError("一次最多平均 256 帧") }
+        let incoming = try frame.ddcMapping()
         if let initial = template {
             guard !requireSameStream || initial.sameStream(as: frame) else {
                 throw ScopeError("跟随文件的波形来源已改变，已停止本组平均")
@@ -81,6 +112,9 @@ struct ScopeAverage: Sendable {
             guard initial.channels == frame.channels, initial.count == frame.count,
                   initial.matchesGrid(of: frame) else {
                 throw ScopeError("平均采集需要等长、同通道、同单位和同采样间隔的输入帧")
+            }
+            guard initial.matchesRadio(of: frame, mapping: try initial.ddcMapping(), incoming: incoming) else {
+                throw ScopeError("平均采集的中心频率、SigMF 数据格式或下变频设置不一致")
             }
             let divisor = Double(count + 1)
             for name in frame.channels {
@@ -130,29 +164,18 @@ struct ScopeRoll: Sendable {
                            mapping: ScopeFrame.DDCMapping?) throws -> Bool {
         guard previous.matchesGrid(of: next), previous.channels == next.channels,
               previous.sameStream(as: next) else { return false }
+        let old = try previous.ddcMapping()
+        guard previous.matchesRadio(of: next, mapping: old, incoming: mapping) else { return false }
+        if let old, let mapping,
+           old.inputSourceFirst - old.inputFirst != mapping.inputSourceFirst - mapping.inputFirst { return false }
         let a = previous.metadata.details, b = next.metadata.details
-        if a["centerHz"] != nil || b["centerHz"] != nil {
-            guard let hz = a["centerHz"].flatMap(Double.init), hz.isFinite,
-                  hz == b["centerHz"].flatMap(Double.init) else { return false }
-        }
-        // The same output rate can result from different source clocks or
-        // different cascades. A merged selection must have one parent origin.
-        if mapping != nil || previous.hasDDCSource {
-            guard let old = try previous.ddcMapping(), let mapping,
-                  old.sourceStride == mapping.sourceStride, old.sourceDelaySamples == mapping.sourceDelaySamples,
-                  old.inputStride == mapping.inputStride,
-                  old.inputSourceFirst - old.inputFirst == mapping.inputSourceFirst - mapping.inputFirst,
-                  ["inputFormat", "inputChannel", "inputType", "quadrature", "loHz", "phaseDegrees",
-                   "totalPhaseDegrees", "phaseReference", "bandwidthHz", "stopbandHz", "filterTaps",
-                   "ddcProjection"].allSatisfy({ a[$0] == b[$0] }) else { return false }
-        }
         if next.metadata.format == "math" {
             guard ["channel", "other", "otherSource", "otherRecord", "width", "cutoffHz"].allSatisfy({
                 a[$0] == b[$0]
             }) else { return false }
         }
         if next.metadata.format == "sigmf" {
-            guard ["datatype", "captureFirst", "datasetOffset"].allSatisfy({ a[$0] == b[$0] }) else { return false }
+            guard ["captureFirst", "datasetOffset"].allSatisfy({ a[$0] == b[$0] }) else { return false }
         }
         let contiguous = previous.first + previous.count == next.first
         if let dt = next.intervalS, let now = next.startS {
