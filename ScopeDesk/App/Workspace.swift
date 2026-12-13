@@ -73,11 +73,19 @@ struct DeskWorkspace: View {
             Button { desk.choose() } label: { Label("打开", systemImage: "folder") }
                 .buttonStyle(.plain).keyboardShortcut("o").disabled(desk.locked)
             Menu {
-                Button("导出测量区 CSV…") { desk.export(snapshot: false) }.keyboardShortcut("e")
-                Button("另存测量区快照…") { desk.export(snapshot: true) }
+                Button("导出测量区 CSV…") { desk.export(.csv) }.keyboardShortcut("e")
+                if desk.match != nil && desk.frame.intervalS != nil {
+                    Button("导出触发相对时间 CSV…") { desk.export(.relativeCSV) }
+                }
+                Button("另存测量区快照…") { desk.export(.snapshot) }
                 if desk.page.math != nil {
                     Divider()
-                    Toggle("仅导出数学通道", isOn: $desk.exportMath)
+                    Toggle("波形仅导出数学通道", isOn: $desk.exportMath)
+                }
+                Divider()
+                Button("导出测量报告 JSON…") { desk.export(.report) }.disabled(desk.current == nil)
+                if desk.current?.spectrum != nil {
+                    Button("导出频谱 CSV…") { desk.export(.spectrum) }
                 }
             } label: { Label("导出", systemImage: "square.and.arrow.up") }
                 .menuStyle(.borderlessButton).fixedSize().disabled(desk.locked)

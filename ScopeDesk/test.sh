@@ -13,6 +13,6 @@ check Analysis ScopeDesk/Analysis/*.swift
 check Acquisition ScopeDesk/Acquisition/*.swift
 check Instrument ScopeDesk/Acquisition/*.swift ScopeDesk/App/Instrument.swift
 bash ScopeDesk/Tests/test-server.sh
-"${compiler[@]}" "${core[@]}" ScopeDesk/App/{DeskPage,DeskModel,Instrument}.swift \
+"${compiler[@]}" "${core[@]}" ScopeDesk/App/{DeskPage,DeskModel,Report,Instrument}.swift \
     ScopeDesk/Tests/DeskTests.swift -o "$out/test-Desk"
 "$out/test-Desk"

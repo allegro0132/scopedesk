@@ -21,13 +21,6 @@ final class ScopeTools {
         catalog = ScopeTool.catalog(sources: enabled)
     }
 
-    private func object<T: Encodable>(_ value: T) throws -> JSONObject {
-        guard let obj = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? JSONObject else {
-            throw ScopeError("结果无法序列化")
-        }
-        return obj
-    }
-
     private func info(_ id: String, _ frame: ScopeFrame) -> JSONObject {
         var result: JSONObject = ["frameId": id, "channels": frame.channels, "unit": frame.unit,
                                   "count": frame.count, "sourceFirst": frame.first,
@@ -42,7 +35,7 @@ final class ScopeTools {
         serial += 1
         let id = "f" + String(serial)
         var result = info(id, frame)
-        result["metadata"] = try object(frame.metadata)
+        result["metadata"] = try encodedObject(frame.metadata)
         var evicted = [String]()
         while handles.count >= 8 || handles.reduce(value.sampleCost, { $0 + $1.data.sampleCost }) > 16_000_000 {
             evicted.append(handles.removeFirst().id)
@@ -159,12 +152,7 @@ final class ScopeTools {
             var metrics = JSONObject()
             for channel in names {
                 let m = try ScopeDSP.measure(frame.samples(channel, range), intervalS: frame.intervalS ?? 1)
-                var values = try object(m)
-                if frame.intervalS == nil {
-                    for key in ["frequencyHz", "periodS", "positiveWidthS", "negativeWidthS", "area",
-                                "riseTimeS", "fallTimeS", "jitterRmsS"] { values[key] = nil }
-                }
-                metrics[channel] = values
+                metrics[channel] = try m.summary(timed: frame.intervalS != nil)
             }
             result["measurements"] = metrics
             result["channels"] = names
@@ -175,15 +163,13 @@ final class ScopeTools {
         result["channel"] = channel
         switch name {
         case "scope_histogram":
-            result["histogram"] = try object(ScopeDSP.histogram(x, bins: args["bins"] as? Int ?? 64))
+            result["histogram"] = try encodedObject(ScopeDSP.histogram(x, bins: args["bins"] as? Int ?? 64))
         case "scope_compare":
             let other = args["other"] as? String ?? ""
             let comp = try ScopeDSP.compare(x, frame.samples(other, range), intervalS: frame.intervalS ?? 1,
                                             maxLag: args["maxLag"] as? Int ?? 0)
-            var data = try object(comp)
-            if frame.intervalS == nil { data["lagS"] = nil }
             result["other"] = other
-            result["comparison"] = data
+            result["comparison"] = try comp.summary(timed: frame.intervalS != nil)
         case "scope_math":
             guard let op = TraceMath(rawValue: args["op"] as? String ?? ""),
                   op.needsSecond == (args["other"] != nil),
@@ -201,13 +187,7 @@ final class ScopeTools {
                                                  removeDC: args["removeDC"] as? Bool ?? true,
                                                  maxFFT: args["maxFFT"] as? Int ?? 65_536,
                                                  peakCount: args["peakCount"] as? Int ?? 8)
-            result["window"] = window.rawValue
-            result["removeDC"] = spectrum.removeDC
-            result["sampleCount"] = spectrum.sampleCount
-            result["fftSize"] = spectrum.fftSize
-            result["binHz"] = spectrum.binHz
-            result["totalBins"] = spectrum.amplitudes.count
-            result["peaks"] = try spectrum.peaks.map(object)
+            result.merge(try spectrum.summary()) { _, new in new }
             if let n = args["binCount"] as? Int {
                 let start = args["firstBin"] as? Int ?? 0
                 let end = min(start + n, spectrum.amplitudes.count)
@@ -226,7 +206,7 @@ final class ScopeTools {
             let offset = args["offset"] as? Int ?? 0
             let hits = try search.find(x, offset: offset, limit: args["limit"] as? Int ?? 32)
             result["total"] = hits.total
-            result["matches"] = try hits.matches.map(object)
+            result["matches"] = try hits.matches.map(encodedObject)
             if offset + hits.matches.count < hits.total { result["next"] = offset + hits.matches.count }
         default: throw ScopeError("Unknown tool")
         }

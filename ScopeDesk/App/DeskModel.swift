@@ -45,6 +45,7 @@ final class DeskModel: ObservableObject {
     @Published private(set) var matches = [TriggerSearch.Match]()
     @Published private(set) var totalMatches = 0
     @Published private(set) var matchIndex = 0
+    private var matchedSettings: (TriggerSearch, String)?
     @Published var armed = false
     @Published var formula = DeskMath()
     @Published private(set) var appliedMath: DeskMath?
@@ -153,6 +154,7 @@ final class DeskModel: ObservableObject {
     func clearTrigger() {
         if !matches.isEmpty { status = "显示完整波形" }
         matches = []
+        matchedSettings = nil
         matchIndex = 0
         totalMatches = 0
         viewport = ScopeViewport(0..<frame.count)
@@ -169,7 +171,11 @@ final class DeskModel: ObservableObject {
     private func updateMatches(_ hits: TriggerSearch.Result?) {
         matches = hits?.matches ?? []
         totalMatches = hits?.total ?? 0
-        if matches.isEmpty { clearTrigger() } else { show(0) }
+        if matches.isEmpty { clearTrigger() }
+        else {
+            matchedSettings = (trigger, triggerChannel)
+            show(0)
+        }
     }
 
     func search() {
@@ -207,7 +213,7 @@ final class DeskModel: ObservableObject {
         if previous.frame.channels != frame.channels || previous.frame.unit != frame.unit {
             vertical = [:]
             hidden = []
-            if let m = page.metrics[triggerChannel] {
+            if hits == nil, let m = page.metrics[triggerChannel] {
                 trigger.level = m.midLevel
                 trigger.hysteresis = m.peakToPeak * 0.01
             }
@@ -369,17 +375,24 @@ final class DeskModel: ObservableObject {
         }
     }
 
-    func export(snapshot: Bool, publish: Bool = false) {
+    var selection: DeskSelection {
+        let event = match.flatMap { hit in
+            matchedSettings.map { DeskSelection.Event(match: hit, channel: $0.1, settings: $0.0) }
+        }
+        return DeskSelection(page: page, key: key, gate: gate, event: event, cursors: cursors ? (a, b) : nil,
+                             mathOnly: exportMath)
+    }
+
+    func export(_ type: DeskOutput, publish: Bool = false) {
         guard !locked else { return }
-        let target = exportMath ? page.math?.frame ?? frame : frame
-        let selected = gateRange
+        let target = selection, analysis = current
         let url: URL
         if publish { url = ScopeSnapshot.sharedURL }
         else {
             let panel = NSSavePanel()
-            let ext = snapshot ? "scope" : "csv"
+            let ext = type.ext
             panel.allowedContentTypes = [UTType(filenameExtension: ext) ?? .data]
-            panel.nameFieldStringValue = "ScopeDesk-\(serial)-\(selected.lowerBound).\(ext)"
+            panel.nameFieldStringValue = "ScopeDesk-\(serial)-\(target.key.range.lowerBound).\(ext)"
             guard panel.runModal() == .OK, let chosen = panel.url else { return }
             url = chosen
         }
@@ -387,13 +400,9 @@ final class DeskModel: ObservableObject {
         Task {
             defer { busy = false }
             do {
-                try await Task.detached {
-                    let selection = try target.slice(selected)
-                    if snapshot { try ScopeSnapshot.write(selection, to: url) }
-                    else { try selection.csv().write(to: url, options: .atomic) }
-                }.value
+                try await Task.detached { try target.write(type, to: url, analysis: analysis) }.value
                 if publish { shared = true }
-                status = publish ? "已发布 \(selected.count) 点到 MCP" : "已保存 " + url.lastPathComponent
+                status = publish ? "已发布 \(target.key.range.count) 点到 MCP" : "已保存 " + url.lastPathComponent
             } catch { self.error = error.localizedDescription }
         }
     }

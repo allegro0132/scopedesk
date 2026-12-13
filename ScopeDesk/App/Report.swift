@@ -1,0 +1,120 @@
+import Foundation
+
+enum DeskOutput {
+    case csv, relativeCSV, snapshot, report, spectrum
+    var ext: String {
+        switch self {
+        case .csv, .relativeCSV, .spectrum: return "csv"
+        case .snapshot: return "scope"
+        case .report: return "json"
+        }
+    }
+}
+
+/// All annotations use the same source sample coordinates as the published
+/// frame. A delayed trigger or a cursor can lie outside the exported slice.
+struct DeskSelection {
+    struct Event {
+        let match: TriggerSearch.Match
+        let channel: String
+        let settings: TriggerSearch
+    }
+
+    let page: DeskPage
+    let key: DeskPage.Key
+    let gate: DeskGate
+    let event: Event?
+    let cursors: (Int, Int)?
+    let mathOnly: Bool
+
+    private var gateName: String {
+        switch gate {
+        case .record: return "record"
+        case .visible: return "viewport"
+        case .cursors: return "cursors"
+        }
+    }
+
+    func selected(relative: Bool = false) throws -> ScopeFrame {
+        let input = mathOnly ? page.math?.frame ?? page.frame : page.frame
+        let part = try input.slice(key.range)
+        var info = part.metadata
+        let triggerIndex = event?.match.index
+        let first = input.first
+        info.details["gate"] = gateName
+        info.details["cursorASample"] = cursors.map { String(first + $0.0) }
+        info.details["cursorBSample"] = cursors.map { String(first + $0.1) }
+        info.details["triggerSample"] = triggerIndex.map { String(first + $0) }
+        info.details["triggerTimeS"] = triggerIndex.flatMap(input.time).map { String($0) }
+        info.details["triggerMode"] = event?.settings.mode.rawValue
+        info.details["triggerChannel"] = event?.channel
+        info.details["triggerLevel"] = event.map { String($0.settings.level) }
+        info.details["triggerUnit"] = event.map { _ in page.frame.unit }
+        var start = part.startS
+        if relative {
+            guard let triggerIndex else { throw ScopeError("请先搜索触发记录") }
+            start = Double(key.range.lowerBound - triggerIndex) * (try input.clock())
+        }
+        return try ScopeFrame(channels: part.channels, values: part.values, unit: part.unit,
+                              startS: start, intervalS: part.intervalS, source: part.source,
+                              first: part.first, metadata: info)
+    }
+
+    func report(_ analysis: DeskPage.Analysis) throws -> Data {
+        guard key == analysis.key else { throw ScopeError("当前选区的分析尚未完成") }
+        let frame = page.frame, timed = frame.intervalS != nil
+        var result: [String: Any] = [
+            "version": 1, "source": frame.source, "metadata": try encodedObject(frame.metadata),
+            "sourceFirst": frame.first + key.range.lowerBound, "count": key.range.count, "clockKnown": timed,
+            "channels": page.channels, "gate": gateName, "primary": key.channel,
+            "units": Dictionary(uniqueKeysWithValues: page.channels.map { ($0, page.unit($0)) }),
+            "measurements": try analysis.metrics.mapValues { try $0.summary(timed: timed) }
+        ]
+        result["startS"] = frame.time(key.range.lowerBound)
+        result["intervalS"] = frame.intervalS
+        result["math"] = page.math?.frame.metadata.details
+        if let event {
+            var trigger: [String: Any] = ["channel": event.channel, "settings": try encodedObject(event.settings),
+                                          "sample": frame.first + event.match.index]
+            trigger["timeS"] = frame.time(event.match.index)
+            trigger["width"] = event.match.width
+            result["trigger"] = trigger
+        }
+        if let (a, b) = cursors {
+            func cursor(_ index: Int) -> [String: Any] {
+                var values = [String: Double]()
+                for name in page.channels { values[name] = page.index(name)?.samples[index] }
+                var item: [String: Any] = ["sample": frame.first + index, "values": values]
+                item["timeS"] = frame.time(index)
+                return item
+            }
+            result["cursors"] = ["A": cursor(a), "B": cursor(b)]
+        }
+        if let comp = analysis.comparison {
+            var item = try comp.summary(timed: timed)
+            item["other"] = key.other
+            item["maxLag"] = key.lag
+            result["comparison"] = item
+        }
+        if let spectrum = analysis.spectrum { result["spectrum"] = try spectrum.summary() }
+        if let histogram = analysis.histogram { result["histogram"] = try encodedObject(histogram) }
+        return try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes])
+    }
+
+    func write(_ type: DeskOutput, to url: URL, analysis: DeskPage.Analysis?) throws {
+        switch type {
+        case .snapshot: try ScopeSnapshot.write(selected(), to: url)
+        case .csv, .relativeCSV: try selected(relative: type == .relativeCSV).csv().write(to: url, options: .atomic)
+        case .report:
+            guard let analysis else { throw ScopeError("请等待测量完成") }
+            try report(analysis).write(to: url, options: .atomic)
+        case .spectrum:
+            guard let analysis, analysis.key == key, let spec = analysis.spectrum else { throw ScopeError("请先完成 FFT") }
+            var data = Data("frequency_Hz,\(key.channel)_peak_\(page.unit(key.channel))\n".utf8)
+            for (bin, amplitude) in spec.amplitudes.enumerated() {
+                data.append(contentsOf: "\(Double(bin) * spec.binHz),\(amplitude)\n".utf8)
+            }
+            try data.write(to: url, options: .atomic)
+        }
+    }
+}

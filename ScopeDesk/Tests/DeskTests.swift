@@ -39,6 +39,14 @@ struct DeskTests {
         model.b = 2020
         await model.refreshAnalysis()
         precondition(model.stats["A0"]?.count == 21)
+        let triggerPage = model.selection
+        let annotated = try triggerPage.selected()
+        precondition(annotated.metadata.details["triggerSample"] == "2000" && annotated.first == 2000)
+        precondition(annotated.metadata.details["cursorBSample"] == "2020" && annotated.count == 21)
+        let relative = try triggerPage.selected(relative: true)
+        precondition(relative.startS == 0 && relative.intervalS == model.frame.intervalS)
+        let summary = try JSONSerialization.jsonObject(with: triggerPage.report(model.current!)) as! [String: Any]
+        precondition(summary["count"] as? Int == 21 && summary["trigger"] != nil && summary["cursors"] != nil)
         model.zoomCursors()
         model.setGate(.visible)
         await model.refreshAnalysis()
@@ -50,6 +58,11 @@ struct DeskTests {
         model.plot = .spectrum
         await model.refreshAnalysis()
         precondition(model.current?.spectrum?.fftSize == 4096)
+        let spectrum = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: spectrum) }
+        try model.selection.write(.spectrum, to: spectrum, analysis: model.current)
+        let rows = try String(contentsOf: spectrum, encoding: .utf8).split(separator: "\n")
+        precondition(rows.count == 2050 && rows[0] == "frequency_Hz,A0_peak_V")
         model.plot = .histogram
         await model.refreshAnalysis()
         precondition(model.current?.histogram?.counts.reduce(0, +) == 4096)
@@ -100,6 +113,9 @@ struct DeskTests {
         try await wait { !model.locked }
         precondition(model.frame.first == 312 && model.frame.count == 1 && model.plot == .time)
         precondition(model.gateRange == 0..<1 && model.frame.intervalS == nil)
+        await model.refreshAnalysis()
+        let rawReport = try String(decoding: model.selection.report(model.current!), as: UTF8.self)
+        precondition(!rawReport.contains("frequencyHz") && !rawReport.contains("intervalS"))
         model.request.source = .device
         model.acquire(loop: true)
         precondition(!model.running && !model.busy)

@@ -264,7 +264,7 @@ struct DeskInspector: View {
             LabeledContent("当前范围", value: desk.gate.rawValue + " · \(desk.gateRange.count) 点")
             if desk.page.math != nil { Toggle("仅发布数学通道", isOn: $desk.exportMath) }
             HStack {
-                Button("发布当前范围") { desk.export(snapshot: true, publish: true) }
+                Button("发布当前范围") { desk.export(.snapshot, publish: true) }
                 Button("撤回") { desk.revoke() }.disabled(!desk.shared)
             }.disabled(desk.locked).controlSize(.regular)
             Toggle("下次运行时共享最新原始输入", isOn: $desk.shareRun)
