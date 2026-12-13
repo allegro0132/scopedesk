@@ -15,6 +15,13 @@ def verify(client, root):
     def capture(name):
         return client.call('open', source='file', file=name)
 
+    def suggested(page, tool, **overrides):
+        hint = page['analysis']
+        assert hint['name'] == 'scope_' + tool
+        args = hint['arguments']
+        assert args['frameId'] == page['frameId']
+        return client.call(tool, **dict(args, **overrides))
+
     report = json.loads((root / 'report.json').read_text())
     page = capture('capture.scope')
     fid = page['frameId']
@@ -32,6 +39,7 @@ def verify(client, root):
     assert all(v == report['comparison'][k] for k, v in comparison.items())
     fft = client.call('spectrum', frameId=fid, channel='A0', lowHz=0, highHz=2500, binCount=2048)
     assert fft['band'] == report['spectrum']['band'] and fft['peaks'] == report['spectrum']['peaks']
+    assert suggested(page, 'spectrum', binCount=2048) == fft
     with (root / 'spectrum.csv').open() as f:
         rows = list(csv.reader(f))[1:]
         assert len(rows) == len(fft['amplitudes'])
@@ -39,6 +47,7 @@ def verify(client, root):
                    for i, row in enumerate(rows))
     derived = client.call('math', frameId=fid, op='subtract', channel='A0', other='A1')
     saved = capture('math.scope')
+    assert 'analysis' not in saved  # the spectrum used A0, which is absent from this M-only export
     delta = client.call('compare', frameId=derived['frameId'], channel='M', other='M', otherFrameId=saved['frameId'])
     assert delta['comparison']['rmsDifference'] == 0
     assert client.call('measure', frameId=saved['frameId'])['measurements']['M'] == report['measurements']['M']
@@ -76,6 +85,7 @@ def verify(client, root):
         expected = report[name]
         params = dict(frameId=page['frameId'], channel=report['primary'], **expected['settings'])
         actual = client.call(name, **params, limit=96)[name]
+        assert suggested(page, name, limit=96)[name] == actual
         assert actual['levels'] == expected['levels']
         if name == 'pwm':
             assert 0 < len(rows) == actual['matches'] == expected['issueCount'] < expected['total']
@@ -109,8 +119,11 @@ def verify(client, root):
             with (root / 'timing.csv').open() as file:
                 edges = list(csv.DictReader(file))
             assert len(edges) == actual['crossings'] == expected['timing']['total'] > 0
+            timing_page = capture('timing.scope')
+            assert timing_page['analysis']['arguments']['eventType'] == 'tie'
             for start in range(0, len(edges), 32):
                 timing = client.call(name, **params, fields=['timing'], offset=start, limit=32)['integrity']['timing']
+                assert suggested(timing_page, name, offset=start, limit=32)['integrity']['timing'] == timing
                 assert timing['worst']['index'] == expected['timing']['worst']['index']
                 assert len(timing['events']) == min(len(edges) - start, 32)
                 for row, event in zip(edges[start:], timing['events']):
@@ -129,6 +142,8 @@ def verify(client, root):
     for protocol in sorted(protocols):
         page, report, rows = exported('logic-' + protocol)
         expected = report['logic']
+        replay = suggested(page, 'decode', limit=96)
+        assert replay['events'] == expected['events'] and replay['details'] == expected['details'], protocol
         scan = client.call('detect', frameId=page['frameId'])
         assert scan['protocol'] == protocol == expected['options']['bus']
         params = scan['candidates'][0]['decode']

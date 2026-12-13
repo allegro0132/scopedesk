@@ -30,7 +30,7 @@ check Management ScopeDesk/Logic/{LogicTypes,Synchronous,Management}.swift
 check LogicAnalysis ScopeDesk/Acquisition/{ScopeFrame,ScopeSimulation}.swift ScopeDesk/Analysis/PlateauHistogram.swift "${logic[@]}"
 check Acquisition ScopeDesk/Acquisition/*.swift
 check ArchiveReplay ScopeDesk/Acquisition/*.swift
-check CaptureMode ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift
+check CaptureMode ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift ScopeDesk/Logic/LogicTypes.swift
 check Instrument ScopeDesk/Acquisition/*.swift ScopeDesk/App/Instrument.swift
 "${compiler[@]}" "${core[@]}" ScopeDesk/App/EventExport.swift \
     ScopeDesk/Tests/SignalExportTests.swift -o "$out/test-SignalExport"

@@ -494,12 +494,12 @@ final class DeskModel: ObservableObject {
                     lastRequest = input
                     appliedMath = useMath
                     install(result, hits: update.hits, applied: applied, preserve: loop && pages > 0)
-                    if sharing { pending = result.frame }
                     pages += 1
                     if loop {
                         liveQuery = key
                         await refreshAnalysis()
                         liveQuery = nil
+                        if sharing { pending = selection.annotated(result.frame, analysis: current) }
                         try Task.checkCancellation()
                     }
                     try await publish()
@@ -583,7 +583,7 @@ final class DeskModel: ObservableObject {
             matchedSettings.map { DeskSelection.Event(match: hit, channel: $0.1, settings: $0.0) }
         }
         return DeskSelection(page: page, key: key, gate: gate, event: event, cursors: cursors ? (a, b) : nil,
-                             mathOnly: exportMath)
+                             mathOnly: exportMath, timingView: integrityView == .timing)
     }
 
     func export(_ type: DeskOutput, publish: Bool = false) {

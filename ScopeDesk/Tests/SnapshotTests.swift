@@ -89,6 +89,40 @@ struct SnapshotTests {
             try data.write(to: url)
             do { _ = try ScopeSnapshot.read(url); fatalError("corrupted snapshot") } catch {}
         }
+        precondition(handle["analysis"] == nil)
+        var tagged = frame
+        func store(_ action: AnalysisHint.Action, first: Int = 14, count: Int = 5000) throws -> JSONObject {
+            tagged.analysisHint = try JSONEncoder().encode(AnalysisHint(first: first, count: count, action: action))
+            try ScopeSnapshot.write(tagged, to: url)
+            return try open()
+        }
+        for action: AnalysisHint.Action in [.measure(channel: "A1"), .xy(channel: "A0", other: "A1"),
+                                             .histogram(channel: "B1", bins: 32),
+                                             .pwm(channel: "B0", settings: .init(activeLow: true))] {
+            let page = try store(action)
+            let next = page["analysis"] as! JSONObject
+            let args = next["arguments"] as! JSONObject
+            precondition(args["frameId"] as? String == page["frameId"] as? String)
+            precondition(args["first"] as? Int == 14 && args["count"] as? Int == 5000)
+            _ = try tools.call(next["name"] as! String, args)
+        }
+        let sliced = try tools.call("scope_open", ["source": "shared", "first": 2])
+        precondition(sliced["analysis"] == nil)
+        let serial = LogicOptions(data: "B0", threshold: 0.1, hysteresis: 0.03, inverted: true,
+                                  baud: 9600, dataBits: 7, parity: .even, stopBits: 2)
+        let next = try store(.decode(serial))["analysis"] as! JSONObject
+        let serialArgs = next["arguments"] as! JSONObject
+        precondition(serialArgs["threshold"] as? Double == 0.1 && serialArgs["hysteresis"] as? Double == 0.03)
+        precondition(serialArgs["parity"] as? String == "even" && serialArgs["inverted"] as? Bool == true)
+        precondition(serialArgs["dataBits"] as? Int == 7 && serialArgs["stopBits"] as? Int == 2)
+        for page in try [store(.measure(channel: "missing")), store(.histogram(channel: "A0", bins: 1)),
+                         store(.measure(channel: "A0"), first: Int.max), store(.xy(channel: "A0", other: "A0"))] {
+            precondition(page["analysis"] == nil)
+        }
+        tagged.analysisHint = Data(#"{"name":"scope_open","arguments":{"source":"cache"}}"#.utf8)
+        try ScopeSnapshot.write(tagged, to: url)
+        let ignored = try open()
+        precondition(ignored["analysis"] == nil && ignored["frameId"] != nil)
         if CommandLine.arguments.count == 2 {
             try ScopeSnapshot.write(frame, to: URL(fileURLWithPath: CommandLine.arguments[1]))
         }

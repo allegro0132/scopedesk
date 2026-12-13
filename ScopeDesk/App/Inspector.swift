@@ -402,7 +402,7 @@ struct DeskInspector: View {
                 Button("复制 JSON") { copyConfig(.json) }
             }
             DeskHint("配置只开启共享快照。移动应用后请重新复制。")
-            DeskHint("先读 scope_measure 或 scope_spectrum，再用 scope_events 和 scope_samples 获取局部数据。服务不会触发实卡。")
+            DeskHint("分析就绪后，快照会附带当前视图的参数。Agent 可复用 scope_open 返回的 analysis 调用，再用 scope_samples 回查局部数据。服务不会触发实卡。")
         }
         DeskDivider()
         DeskSection("当前帧", "doc.text") {

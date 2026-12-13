@@ -130,6 +130,7 @@ struct ScopeTool {
                 file: basename, record (1-based), optional raw. shared: pass last revision as ifChanged to skip unchanged data. \
                 cache: card and kind, read only. For file/demo/shared first is a zero-based offset. \
                 Optional lanes=true splits complete untimed FIFO/DMA word groups into L0..L3 by stride 4. \
+                An intact workbench snapshot may include analysis with a suggested tool name and arguments for this frame. \
                 All downstream ranges are local to the returned frame. No clock means sample indices only.
                 """, open, ["source"]),
             ScopeTool("scope_measure", "Time-domain statistics, pulse widths, jitter and edges. Select fields for small replies. Omit first/count for full frame.",

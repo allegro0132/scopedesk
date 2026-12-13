@@ -87,6 +87,7 @@ final class ScopeTools {
         let id = "f" + String(serial)
         var result = info(id, frame)
         result["metadata"] = try encodedObject(frame.metadata)
+        result["analysis"] = suggestion(id, frame)
         var evicted = [String]()
         while handles.count >= 8 || handles.reduce(value.sampleCost, { $0 + $1.data.sampleCost }) > 16_000_000 {
             evicted.append(handles.removeFirst().id)
@@ -94,6 +95,58 @@ final class ScopeTools {
         handles.append(Handle(id, value))
         if !evicted.isEmpty { result["evicted"] = evicted }
         return result
+    }
+
+    /// Never execute a snapshot hint. Construct a new call for this handle
+    /// from typed settings and check it against the advertised tool schema.
+    private func suggestion(_ id: String, _ frame: ScopeFrame) -> JSONObject? {
+        guard let data = frame.analysisHint, data.count <= 4096,
+              let hint = try? JSONDecoder().decode(AnalysisHint.self, from: data),
+              hint.first >= 0, hint.count > 0, hint.count <= frame.count, hint.first <= frame.count - hint.count else {
+            return nil
+        }
+        var args: JSONObject = ["frameId": id]
+        if hint.first != 0 || hint.count != frame.count {
+            args["first"] = hint.first
+            args["count"] = hint.count
+        }
+        let name: String
+        let names: [String]
+        switch hint.action {
+        case .measure(let channel):
+            name = "scope_measure"; names = [channel]; args["channels"] = names
+        case .histogram(let channel, let bins):
+            name = "scope_histogram"; names = [channel]; args["bins"] = bins
+        case .xy(let channel, let other):
+            name = "scope_xy"; names = [channel, other]; args["other"] = other
+        case .spectrum(let channel, let window, let removeDC, let maximum, let low, let high):
+            guard frame.intervalS != nil, (low == nil) == (high == nil) else { return nil }
+            name = "scope_spectrum"; names = [channel]
+            args["window"] = window.rawValue
+            args["removeDC"] = removeDC
+            args["maxFFT"] = maximum
+            args["lowHz"] = low
+            args["highHz"] = high
+        case .decode(let options):
+            guard (frame.intervalS != nil) != (options.rateHz != nil) else { return nil }
+            name = "scope_decode"; names = options.names
+            args = LogicTools.decodeArguments(options, for: args)
+        case .pwm(let channel, let settings):
+            guard let values = try? encodedObject(settings) else { return nil }
+            name = "scope_pwm"; names = [channel]
+            args.merge(values) { prior, _ in prior }
+            if settings.nominalHz == nil { args["tolerancePercent"] = nil }
+        case .integrity(let channel, let settings, let timing):
+            guard let values = try? encodedObject(settings) else { return nil }
+            name = "scope_integrity"; names = [channel]
+            args.merge(values) { prior, _ in prior }
+            if timing { args["eventType"] = "tie" }
+        }
+        guard Set(names).count == names.count, Set(names).isSubset(of: frame.channels),
+              let tool = catalog.first(where: { $0.name == name }) else { return nil }
+        if tool.required.contains("channel") { args["channel"] = names.first }
+        do { try tool.validate(args) } catch { return nil }
+        return ["name": name, "arguments": args]
     }
 
     private func list(_ offset: Int, includeStatus: Bool) throws -> JSONObject {

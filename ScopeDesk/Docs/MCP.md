@@ -134,6 +134,18 @@ args = ["--shared"]
 - 掩模 `maskWidthUI` 和 `maskHeight` 分别采用 UI 和电平摆幅的比例，默认均为 0.4。`eye.maskHits` 计样点，`eye.maskEvents` 计连续区间，`eye.violations` 提供区间明细。`eye.maskWindowSamples=0` 表示没有覆盖。`eye.tieHistogram` 从 −0.5 到 +0.5 UI 分为 64 格。可选 `side` 为 8…64，`integrity.eyeDensity` 中每行有 `2 × side` 格，起始行为低电平，两 UI 的总计数为选区点数的两倍。请求网格或区间时若指定 `fields`，需包含 `eye`。
 - 默认 `eventType:"mask"` 分页返回掩模越界区间。使用 `eventType:"tie"` 或仅选 `fields:["timing"]` 时，`integrity.timing` 返回上升与下降沿各自的 TIE 统计和最大绝对误差所在的交越 `worst`。正值为晚到，负值为早到。`first`、`count` 指向交越附近的两个实测点。`crossingSample` 和 `referenceSample` 是插值交越与最近参考边界的帧内位置，均可能含小数。`limit` 和 `offset` 控制 `timing.events`，`timing.next` 指向下一页。按需传 `bins`（1…256）获取分箱趋势，空箱省略。无法建立参考时钟时省略 `timing` 并保留原因。
 
+## 复用工作台的分析设置
+
+在工作台完成分析后发布选区，或另存为 `.scope`。完整打开快照时，若分析所需的通道仍在，`scope_open` 会返回可选的 `analysis` 对象。把其 `name` 和 `arguments` 直接用于下一次 `tools/call` 即可。示例中桌面选择了 A0、25 kbit/s 的手动时钟与 TIE 趋势。
+
+```json
+{"name":"scope_integrity","arguments":{"frameId":"f1","channel":"A0","bitRateHz":25000,"maskWidthUI":0.4,"maskHeight":0.4,"eventType":"tie"}}
+```
+
+建议只描述当前帧的测量、直方图、XY、频谱、协议解码、PWM 或完整性分析。服务重新绑定帧 ID，检查工具参数和通道，不自动调用。协议设置保留引脚、阈值、极性、速率和格式。Agent 可按需增减返回字段、分箱或事件页大小。未指定的自动测量参数会在已发布数据上重新估计。
+
+手动发布的帧只包含选区。运行时共享的帧包含整个输入页，建议中的 `first`、`count` 标识原测量范围。分析尚未就绪、只发布了与分析无关的通道、另选快照的一部分或更改通道布局时，建议可能缺失。此时仍可自行选择工具，例如用 `scope_detect` 检查协议。旧快照可继续打开。
+
 ## 跨帧比较
 
 同帧的两路信号可用 `scope_xy` 查看[李萨如图与相位](XY.md)。默认返回 32 × 32 格的摘要。显式指定 `side`（2 到 64）才返回密度数组及坐标轴范围。数组每行按 X 递增，底行在前，所有计数之和等于选区点数。两路满足同频正弦拟合条件时才有 `phaseDegrees`，正值表示 `other` 超前于 `channel`。

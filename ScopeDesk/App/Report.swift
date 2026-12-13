@@ -26,6 +26,48 @@ struct DeskSelection {
     let event: Event?
     let cursors: (Int, Int)?
     let mathOnly: Bool
+    var timingView = false
+
+    /// Manual publication contains only the gate. Continuous publication
+    /// contains the full input page, so its gate can start at a nonzero offset.
+    func annotated(_ frame: ScopeFrame, analysis: DeskPage.Analysis?) -> ScopeFrame {
+        var snapshot = frame
+        snapshot.analysisHint = nil
+        let first = page.frame.first + key.range.lowerBound - frame.first
+        guard let analysis, analysis.key == key, first >= 0, first <= frame.count - key.range.count else {
+            return snapshot
+        }
+        let action: AnalysisHint.Action
+        if let logic = analysis.logic {
+            guard Set(logic.report.options.names).isSubset(of: frame.channels) else { return snapshot }
+            action = .decode(logic.report.options)
+        } else {
+            let channel = key.channel
+            guard frame.channels.contains(channel) else { return snapshot }
+            switch key.plot {
+            case .time: action = .measure(channel: channel)
+            case .histogram: action = .histogram(channel: channel, bins: key.bins)
+            case .xy:
+                guard analysis.phase != nil, frame.channels.contains(key.other) else { return snapshot }
+                action = .xy(channel: channel, other: key.other)
+            case .spectrum:
+                guard analysis.spectrum != nil else { return snapshot }
+                let band = analysis.band == nil ? nil : key.frequencyRange
+                action = .spectrum(channel: channel, window: key.window, removeDC: key.removeDC, maximum: key.fftLimit,
+                                   lowHz: band?.lowerBound, highHz: band?.upperBound)
+            case .pwm:
+                guard let report = analysis.pwm else { return snapshot }
+                action = .pwm(channel: channel, settings: report.settings)
+            case .integrity:
+                guard let report = analysis.integrity else { return snapshot }
+                action = .integrity(channel: channel, settings: report.settings, timing: timingView && report.timing != nil)
+            case .logic: return snapshot
+            }
+        }
+        let hint = AnalysisHint(first: first, count: key.range.count, action: action)
+        snapshot.analysisHint = try? JSONEncoder().encode(hint)
+        return snapshot
+    }
 
     private var gateName: String {
         switch gate {
@@ -161,7 +203,7 @@ struct DeskSelection {
                 data.append(contentsOf: "\(prefix),\(low),\(high)\n".utf8)
             }
             try data.write(to: url, options: .atomic)
-        case .snapshot: try ScopeSnapshot.write(selected(), to: url)
+        case .snapshot: try ScopeSnapshot.write(annotated(try selected(), analysis: analysis), to: url)
         case .csv, .relativeCSV: try selected(relative: type == .relativeCSV).csv().write(to: url, options: .atomic)
         case .report:
             guard let analysis else { throw ScopeError("请等待测量完成") }

@@ -34,6 +34,7 @@ enum ScopeSnapshot {
         let source: String
         let metadata: ScopeFrame.Metadata
         let publishedAt: Double
+        let analysisHint: Data?
     }
 
     /// A temp file in the destination directory makes the snapshot visible
@@ -46,7 +47,8 @@ enum ScopeSnapshot {
         }
         let header = Header(channels: frame.channels, count: frame.count, first: frame.first, unit: frame.unit,
                             startS: frame.startS, intervalS: frame.intervalS, source: frame.source,
-                            metadata: frame.metadata, publishedAt: Date().timeIntervalSince1970)
+                            metadata: frame.metadata, publishedAt: Date().timeIntervalSince1970,
+                            analysisHint: frame.analysisHint)
         let bytes = try JSONEncoder().encode(header)
         guard bytes.count <= maxHeader, (1...4).contains(header.channels.count) else {
             throw ScopeError("快照头过大或通道数量超限")
@@ -120,8 +122,10 @@ enum ScopeSnapshot {
         metadata.details["publishedAt"] = String(header.publishedAt)
         metadata.details["snapshotCount"] = String(header.count)
         metadata.details["snapshotSHA256"] = hash.map { String(format: "%02x", $0) }.joined()
-        return try ScopeFrame(channels: header.channels, values: values, unit: header.unit, startS: header.startS,
-                              intervalS: header.intervalS, source: header.source, first: header.first, metadata: metadata)
+        var result = try ScopeFrame(channels: header.channels, values: values, unit: header.unit, startS: header.startS,
+                                    intervalS: header.intervalS, source: header.source, first: header.first, metadata: metadata)
+        result.analysisHint = header.analysisHint
+        return result
     }
 }
 

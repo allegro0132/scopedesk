@@ -125,6 +125,8 @@ struct DeskTests {
         let last = try ScopeSnapshot.read(shared)
         precondition(desk.error == nil && desk.trigger.length == 256 && desk.frame.count == 76)
         precondition(last.first == 1024 && last.count == 76 && !desk.shareRun)
+        let suggestion = try JSONDecoder().decode(AnalysisHint.self, from: last.analysisHint!)
+        precondition(suggestion.first == 0 && suggestion.count == last.count)
 
         desk.request.offset = 0
         desk.request.followLatest = true
@@ -142,6 +144,9 @@ struct DeskTests {
         desk.stop()
         try await wait { !desk.locked }
         precondition(desk.error == nil && !desk.shareRun)
+        let live = try ScopeSnapshot.read(shared)
+        let gate = try JSONDecoder().decode(AnalysisHint.self, from: live.analysisHint!)
+        precondition(gate.first == desk.gateRange.lowerBound && gate.count == desk.gateRange.count && gate.first > 0)
 
         let recording = try DeskRecording(parent: root, limit: 10)
         sim.samples = 768
@@ -419,6 +424,8 @@ struct DeskTests {
             if view == .pwm { try export("pwm", rows: .cycles) }
             else {
                 try export("integrity", rows: .mask)
+                desk.integrityView = .timing
+                try desk.selection.write(.snapshot, to: folder.appendingPathComponent("timing.scope"), analysis: desk.current)
                 try desk.selection.write(.timing, to: folder.appendingPathComponent("timing.csv"), analysis: desk.current)
             }
         }

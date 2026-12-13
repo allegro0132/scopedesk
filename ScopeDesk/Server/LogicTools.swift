@@ -69,6 +69,15 @@ struct LogicTools {
         var config = args.filter { ["frameId", "first", "count", "threshold", "hysteresis", "rateHz", "inverted"].contains($0.key) }
         config["protocol"] = options.bus.rawValue
         config["data"] = options.data
+        if let threshold = options.threshold { config["threshold"] = threshold }
+        if options.hysteresis != 0 { config["hysteresis"] = options.hysteresis }
+        if options.inverted { config["inverted"] = true }
+        if let rateHz = options.rateHz { config["rateHz"] = rateHz }
+        if options.bus.serialFormat {
+            if options.dataBits != 8 { config["dataBits"] = options.dataBits }
+            if options.stopBits != 1 { config["stopBits"] = options.stopBits }
+            if options.parity != .none { config["parity"] = options.parity.rawValue }
+        }
         if options.bus.clocked { config["clock"] = options.clock }
         if options.bus.configurableBaud { config["baud"] = options.baud }
         if options.bus == .canfd { config["dataBaud"] = options.dataBaud }

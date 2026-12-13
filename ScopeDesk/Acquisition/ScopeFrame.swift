@@ -22,6 +22,8 @@ struct ScopeFrame: Sendable {
     let source: String
     let first: Int
     let metadata: Metadata
+    /// Bound to the exact selection. Slicing or deriving a new frame drops it.
+    var analysisHint: Data?
 
     init(channels: [String], values: [String: [Double]], unit: String,
          startS: Double?, intervalS: Double?, source: String, first: Int = 0,
