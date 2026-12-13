@@ -13,6 +13,8 @@ extension ScopeTool {
             "baud": .number, "dataBaud": .number, "dataBits": .integer(5, 8), "stopBits": .integer(1, 2),
             "parity": .string(LogicParity.allCases.map(\.rawValue)), "spiMode": .integer(0, 3),
             "lsbFirst": .flag, "activeHigh": .flag, "wordBits": .integer(1, 32),
+            "slotBits": .integer(8, 64), "slots": .integer(2, 32), "bitDelay": .integer(0, 31),
+            "fallingClock": .flag, "frameActiveLow": .flag,
             "turnaround": .integer(1, 4), "swoEncoding": .string(SWOEncoding.allCases.map(\.rawValue)),
             "addressBytes": .integer(3, 4), "registerBytes": .integer(1, 4),
             "registerLittleEndian": .flag, "dataLittleEndian": .flag,
@@ -31,7 +33,9 @@ extension ScopeTool {
             ScopeTool("scope_decode", """
                 Decode events on the selected frame window. data defaults to first input, clock to second. \
                 SPI uses optional secondary=MISO, select=CS. SPI Flash requires CS and mode 0 or 3. \
-                Pass secondary with explicit select to include MISO. I2S uses select=WS. USB LS/FS uses data=D+, secondary=D−. \
+                Pass secondary with explicit select to include MISO. USB LS/FS uses data=D+, secondary=D−. \
+                i2s/lj/rj/tdm use data=SD, clock=BCLK, select=WS or FS, optional wordBits (8/16/20/24/32), \
+                slotBits, fallingClock, frameActiveLow. TDM accepts slots and bitDelay (default 1). \
                 JTAG uses data=TDI, clock=TCK, secondary=TDO, select=TMS. SWD uses data=SWDIO, clock=SWCLK, turnaround=1. \
                 SWO accepts swoEncoding and baud. Serial defaults to 8N1 and auto baud. \
                 I2C register addresses default to one byte with big-endian data. SMBus and PMBus default to pec=auto. \
@@ -107,9 +111,14 @@ struct LogicTools {
                 if options.wordBits != 8 { config["wordBits"] = options.wordBits }
                 if options.lsbFirst { config["lsbFirst"] = true }
             }
-        case .i2s:
+        case .i2s, .lj, .rj, .tdm:
             config["select"] = options.select
-            if [16, 24, 32].contains(options.wordBits) { config["wordBits"] = options.wordBits }
+            if options.wordBits > 0 { config["wordBits"] = options.wordBits }
+            config["slotBits"] = options.slotBits
+            config["slots"] = options.slots
+            config["bitDelay"] = options.bitDelay
+            config["fallingClock"] = options.fallingClock
+            config["frameActiveLow"] = options.frameActiveLow
         case .swd:
             config["turnaround"] = options.turnaround
         case .swo:
@@ -156,8 +165,9 @@ struct LogicTools {
             if args["select"] != nil { allowed.insert("activeHigh") }
         case .spiflash:
             allowed.formUnion(["spiMode", "secondary", "select", "activeHigh", "addressBytes"])
-        case .i2s:
-            allowed.formUnion(["wordBits", "select"])
+        case .i2s, .lj, .rj, .tdm:
+            allowed.formUnion(["wordBits", "select", "slotBits", "slots", "fallingClock", "frameActiveLow"])
+            if bus == .tdm { allowed.insert("bitDelay") }
         case .swd:
             allowed.insert("turnaround")
         case .swo:
@@ -203,10 +213,12 @@ struct LogicTools {
         if let value = args["pec"] as? String, let policy = LogicPEC(rawValue: value) { options.pec = policy }
         options.pmbusLinear = args["pmbusLinear"] as? Bool ?? false
         options.pmbusVoutExponent = args["pmbusVoutExponent"] as? Int
-        if let width = args["wordBits"] as? Int {
-            guard bus != .i2s || [16, 24, 32].contains(width) else { throw ScopeError("I2S wordBits must be 16, 24 or 32") }
-            options.wordBits = width
-        }
+        if let width = args["wordBits"] as? Int { options.wordBits = width }
+        options.slotBits = args["slotBits"] as? Int
+        options.slots = args["slots"] as? Int
+        options.bitDelay = args["bitDelay"] as? Int
+        options.fallingClock = args["fallingClock"] as? Bool
+        options.frameActiveLow = args["frameActiveLow"] as? Bool
         if bus == .spiflash {
             guard options.select != nil, [0, 3].contains(options.spiMode) else {
                 throw ScopeError("SPI Flash requires select=CS and spiMode 0 or 3")

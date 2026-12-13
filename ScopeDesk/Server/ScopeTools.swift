@@ -210,10 +210,11 @@ final class ScopeTools {
         switch args["source"] as? String {
         case "demo":
             if let name = args["protocol"] as? String, let bus = LogicBus(rawValue: name) {
-                try allow(["protocol", "first", "count"])
-                let frame = try ScopeFrame.logicExample(bus, first: first, count: count)
+                try allow(bus == .i2s ? ["protocol", "first", "count", "tone"] : ["protocol", "first", "count"])
+                let tone = args["tone"] as? Bool ?? false
+                let frame = try ScopeFrame.logicExample(bus, first: first, count: count, tone: tone)
                 var value = try retain(frame)
-                let setup = bus.options(channels: frame.channels, example: true)
+                let setup = bus.options(channels: frame.channels, example: true, tone: tone)
                 value["decode"] = LogicTools.decodeArguments(setup, for: ["frameId": value["frameId"]!])
                 return value
             }

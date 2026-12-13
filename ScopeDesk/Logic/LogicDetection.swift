@@ -31,10 +31,10 @@ struct LogicDetection: Sendable {
             return settings.threshold != nil || input.digital.contains(name)
         }
         var best = [LogicBus: LogicCandidate]()
-        func probe(_ options: LogicOptions) {
+        func probe(_ options: LogicOptions, measured: LogicOutput? = nil) {
             // A sample rate that is insufficient for one of the decoders
             // must not prevent another decoder from using the same trace.
-            guard let out = try? input.decode(options, offset: 0, limit: 0),
+            guard let out = measured ?? (try? input.decode(options, offset: 0, limit: 0)),
                   out.total > 0, out.confidence.isFinite, out.confidence >= 0.12 else { return }
             if let prior = best[options.bus], out.confidence <= prior.confidence {
                 // Both SPI data lines can satisfy exactly the same timing.
@@ -51,6 +51,8 @@ struct LogicDetection: Sendable {
                  "frameRateHz", "wordBits", "repeats", "ambiguity", "payloadBytes", "completedNegotiations",
                  "idcodes", "captureIRMatches", "syncs", "modeSwitches", "stimulusPackets", "validTransactions",
                  "pairedReads", "repeatedReads", "knownCommands", "engineeringValues",
+                 "slotBits", "slots", "bitDelay", "possibleLayouts", "widthSource", "syncPulseBits",
+                 "leadingZeros", "trailingZeros", "frameActiveLow",
                  "validWords", "messages", "input", "polarity", "channelA", "channelB"].contains(key)
             }
             if options.bus == .spi, options.secondary != nil {
@@ -68,6 +70,47 @@ struct LogicDetection: Sendable {
             result.inverted = settings.inverted
             result.rateHz = settings.rateHz
             return result
+        }
+
+        // Common padding is evidence of alignment, never proof of precision.
+        // A 24-bit slot with eight silent bits also admits 20- and 24-bit
+        // interpretations. Preserve the ambiguity in each replayable result.
+        func probeAudio(_ setup: LogicOptions) {
+            var candidate = setup
+            guard var out = try? input.decode(candidate, offset: 0, limit: 0) else { return }
+            if candidate.bus == .tdm {
+                if out.details["reason"] == "ambiguousTDMSlots",
+                   let choices = out.details["possibleLayouts"],
+                   let frameBits = out.details["measuredFrameBits"].flatMap(Int.init) {
+                    // Choose a usable layout to preview. Keep every possible
+                    // factorisation, including those requiring a manual width.
+                    let layouts = choices.split(separator: ",").compactMap { Int($0.prefix { $0 != "x" }) }
+                    guard let n = [4, 8, 16, 32, 2].first(where: {
+                        layouts.contains($0) && [16, 24, 32].contains(frameBits / $0)
+                    }) ?? layouts.first(where: { [8, 16, 20, 24, 32].contains(frameBits / $0) }) else { return }
+                    candidate.slots = n
+                    guard let preview = try? input.decode(candidate, offset: 0, limit: 0) else { return }
+                    out = preview
+                    out.details["possibleLayouts"] = choices
+                    if out.details["ambiguity"] == nil { out.details["ambiguity"] = "slotLayout" }
+                }
+            } else if let width = out.details["slotBits"].flatMap(Int.init), out.total >= 8 {
+                let key = candidate.bus == .rj ? "leadingZeros" : "trailingZeros"
+                let quiet = out.details[key].flatMap(Int.init) ?? 0
+                if quiet >= 2, [8, 16, 20, 24, 32].contains(width - quiet) {
+                    candidate.wordBits = width - quiet
+                    guard let preview = try? input.decode(candidate, offset: 0, limit: 0) else { return }
+                    out = preview
+                    out.details[key] = String(quiet)
+                    out.details["widthSource"] = "paddingCandidate"
+                    out.details["ambiguity"] = "wordPrecision"
+                } else if candidate.bus == .i2s {
+                    // Without padding a one-clock delay is only a convention.
+                    out.confidence *= 0.88
+                    out.details["ambiguity"] = "alignment"
+                }
+            }
+            probe(candidate, measured: out)
         }
         // Both polarities can have valid odd parity. Try the original source
         // order first regardless of the order of a requested channel subset.
@@ -123,7 +166,10 @@ struct LogicDetection: Sendable {
                     audio.clock = clock
                     audio.select = pin
                     audio.wordBits = 0
-                    probe(audio)
+                    for format in [LogicBus.i2s, .lj, .rj, .tdm] {
+                        audio.bus = format
+                        probeAudio(audio)
+                    }
                 }
                 // Without CS the polarity and word alignment are provisional.
                 // With CS, infer the idle level from the inactive interval.

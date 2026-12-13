@@ -103,7 +103,7 @@ struct DeskRequest: Equatable {
     func acquire() throws -> ScopeFrame {
         switch source {
         case .simulation:
-            if let demoBus { return try .logicExample(demoBus, first: offset, count: demoChunk) }
+            if let demoBus { return try .logicExample(demoBus, first: offset, count: demoChunk, tone: demoBus == .i2s) }
             return try .simulate(simulation, first: offset)
         case .file:
             guard let file else { throw ScopeError("请先打开波形文件") }

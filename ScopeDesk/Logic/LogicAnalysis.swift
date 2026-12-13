@@ -13,6 +13,9 @@ extension LogicBus {
         case .modbus: return "Modbus RTU"
         case .onewire: return "1-Wire"
         case .i2s: return "I²S"
+        case .lj: return "LJ 左对齐"
+        case .rj: return "RJ 右对齐"
+        case .tdm: return "TDM"
         case .dmx512: return "DMX512"
         case .nec: return "NEC 红外"
         case .ws2812: return "WS2812"
@@ -33,7 +36,7 @@ extension LogicBus {
     }
 
     var twoWire: Bool { self == .i2c || self == .i2creg || self == .smbus || self == .pmbus }
-    var clocked: Bool { twoWire || self == .spi || self == .spiflash || self == .i2s || self == .swd || self == .jtag }
+    var clocked: Bool { twoWire || self == .spi || self == .spiflash || audio || self == .swd || self == .jtag }
     var usbPair: Bool { self == .usbls || self == .usbfs }
     var serialFormat: Bool { self == .uart || self == .rs232 || self == .modbus }
     var configurableBaud: Bool {
@@ -50,13 +53,15 @@ extension LogicBus {
         case .flexray: return 80_000_000
         case .mil1553: return 20_000_000
         case .arinc429: return 2_000_000
+        case .lj, .rj: return 9_216_000
+        case .tdm: return 12_288_000
         default: return 10_000_000
         }
     }
 
     /// Select distinct starting pins by order. Additional SPI lines are
     /// optional and must be chosen deliberately outside the built-in example.
-    func options(channels: [String], example: Bool = false) -> LogicOptions {
+    func options(channels: [String], example: Bool = false, tone: Bool = false) -> LogicOptions {
         var setup = LogicOptions(bus: self)
         if let first = channels.first { setup.data = first }
         setup.clock = clocked ? channels.dropFirst().first ?? "" : ""
@@ -69,9 +74,10 @@ extension LogicBus {
                 setup.secondary = nil
             }
         }
-        if self == .i2s {
+        if audio {
             setup.select = channels.dropFirst(2).first
-            setup.wordBits = 0
+            setup.wordBits = example && (self != .i2s || tone) ? 16 : 0
+            if example && self == .tdm { setup.slots = 4 }
         }
         return setup
     }
@@ -80,14 +86,17 @@ extension LogicBus {
 extension ScopeFrame {
     /// Independent of the hardware and the analog demo. Decode always goes
     /// through threshold extraction, including for these generated voltages.
-    static func logicExample(_ bus: LogicBus, first: Int = 0, count: Int? = nil) throws -> ScopeFrame {
+    static func logicExample(_ bus: LogicBus, first: Int = 0, count: Int? = nil, tone: Bool = false) throws -> ScopeFrame {
         let lines: [String: [UInt8]]
+        let longStereo = bus == .i2s && tone
+        let rate = longStereo ? LogicBus.lj.exampleRate : bus.exampleRate
         switch bus {
         case .uart, .rs232, .lin: lines = LogicDecode.serialExample(bus)
         case .spi, .i2c: lines = LogicDecode.synchronousExample(bus)
         case .can: lines = LogicDecode.canExample()
         case .canfd: lines = LogicDecode.canFDExample()
-        case .onewire, .i2s: lines = LogicDecode.peripheralExample(bus)
+        case .onewire, .i2s: lines = longStereo ? LogicDecode.serialAudioExample(bus) : LogicDecode.peripheralExample(bus)
+        case .lj, .rj, .tdm: lines = LogicDecode.serialAudioExample(bus)
         case .modbus, .dmx512: lines = LogicDecode.industrialExample(bus)
         case .nec, .ws2812: lines = LogicDecode.pulseExample(bus)
         case .usbls, .usbfs: lines = LogicDecode.usbExample(bus)
@@ -108,11 +117,13 @@ extension ScopeFrame {
         let values = lines.mapValues { bits in
             (first..<(first + amount)).map { bits[$0 % n] == 0 ? low : high }
         }
+        var details = ["bus": bus.rawValue, "periodSamples": String(n)]
+        if longStereo { details["tone"] = "true" }
         return try ScopeFrame(channels: lines.keys.sorted(), values: values, unit: "V",
-                              startS: Double(first) / bus.exampleRate, intervalS: 1 / bus.exampleRate,
+                              startS: Double(first) / rate, intervalS: 1 / rate,
                               source: bus.title + " 示例", first: first,
                               metadata: .init(format: "logicDemo", origin: "simulation", totalSamples: first + amount,
-                                              details: ["bus": bus.rawValue, "periodSamples": String(n)]))
+                                              details: details))
     }
 }
 
@@ -159,8 +170,8 @@ extension LogicInput {
                                                secondary: spi ? options.secondary.map { try signal($0) } : nil,
                                                select: spi ? options.select.map { try signal($0) } : nil,
                                                options: options, offset: offset, limit: limit, consumer: consumer)
-        case .onewire, .i2s:
-            let audio = options.bus == .i2s
+        case .onewire, .i2s, .lj, .rj, .tdm:
+            let audio = options.bus.audio
             return try LogicDecode.peripheral(data, clock: audio ? signal(options.clock) : nil,
                                               select: audio ? options.select.map { try signal($0) } : nil,
                                               options: options, offset: offset, limit: limit, consumer: consumer)

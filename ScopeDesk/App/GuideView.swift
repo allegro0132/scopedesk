@@ -15,7 +15,8 @@ struct DeskCommands: Commands {
             Divider()
             Menu("串行与车载") { examples([.uart, .rs232, .lin, .can, .canfd, .flexray, .modbus, .dmx512]) }
             Menu("航电总线") { examples([.mil1553, .arinc429]) }
-            Menu("同步与外设") { examples([.i2c, .spi, .i2s, .onewire, .nec, .ws2812]) }
+            Menu("同步与外设") { examples([.i2c, .spi, .onewire, .nec, .ws2812]) }
+            Menu("数字音频") { examples([.i2s, .lj, .rj, .tdm]) }
             Menu("USB 与供电") { examples([.usbls, .usbfs, .usbpd]) }
             Menu("调试与追踪") { examples([.swd, .swo, .jtag]) }
             Menu("存储与电源管理") { examples([.spiflash, .i2creg, .smbus, .pmbus]) }

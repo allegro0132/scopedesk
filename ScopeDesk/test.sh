@@ -22,7 +22,8 @@ check Synchronous ScopeDesk/Logic/{LogicTypes,Synchronous}.swift
 check CAN ScopeDesk/Logic/{LogicTypes,CAN}.swift
 check CANFD ScopeDesk/Logic/{LogicTypes,CAN,CANFD}.swift
 check PulseCodes ScopeDesk/Logic/{LogicTypes,PulseCodes}.swift
-check Peripheral ScopeDesk/Logic/{LogicTypes,Peripheral}.swift
+check Peripheral ScopeDesk/Logic/{LogicTypes,Peripheral,SerialAudio}.swift
+check SerialAudio ScopeDesk/Logic/{LogicTypes,SerialAudio}.swift
 check USB ScopeDesk/Logic/{LogicTypes,USB}.swift
 check PowerDelivery ScopeDesk/Logic/{LogicTypes,PowerDelivery}.swift
 check DebugPort ScopeDesk/Logic/{LogicTypes,DebugPort}.swift

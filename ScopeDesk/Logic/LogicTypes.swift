@@ -12,6 +12,9 @@ enum LogicBus: String, CaseIterable, Codable, Sendable {
     case uart, rs232, i2c, spi, can, lin, canfd, modbus, onewire, i2s, dmx512, nec, ws2812
     case usbls, usbfs, usbpd, swd, swo, jtag, spiflash, i2creg, smbus, pmbus, flexray, mil1553, arinc429
 
+    case lj, rj, tdm
+
+    var audio: Bool { self == .i2s || self == .lj || self == .rj || self == .tdm }
     var bipolar: Bool { self == .mil1553 || self == .arinc429 }
 }
 
@@ -38,6 +41,11 @@ struct LogicOptions: Equatable, Codable, Sendable {
     var lsbFirst = false
     var activeHigh = false
     var wordBits = 8
+    var slotBits: Int?
+    var slots: Int?
+    var bitDelay: Int?
+    var fallingClock: Bool?
+    var frameActiveLow: Bool?
     var registerBytes = 1
     var registerLittleEndian = false
     var dataLittleEndian = false
@@ -61,7 +69,7 @@ struct LogicOptions: Equatable, Codable, Sendable {
         case .swd, .i2c, .i2creg, .smbus, .pmbus: return [data, clock]
         case .jtag, .spiflash, .spi: return [data, clock] + [secondary, select].compactMap { $0 }
         case .flexray, .uart, .rs232, .lin, .can, .canfd, .modbus, .onewire, .dmx512, .nec, .ws2812, .usbpd, .swo: return [data]
-        case .i2s: return [data, clock] + [select].compactMap { $0 }
+        case .i2s, .lj, .rj, .tdm: return [data, clock] + [select].compactMap { $0 }
         case .usbls, .usbfs, .mil1553, .arinc429: return [data] + [secondary].compactMap { $0 }
         }
     }

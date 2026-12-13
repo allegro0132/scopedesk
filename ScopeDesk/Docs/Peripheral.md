@@ -26,13 +26,13 @@
 
 ## I²S
 
-将 SD、SCK、WS 分别映射到 `data`、`clock`、`select`。示例对应 A0、A1、B1。以 SCK 上升沿采样，WS 低电平选左声道，高电平选右声道。检测到 WS 新电平时，当前位仍属于前一字，下一拍才是新字的最高位。数据按最高位在前的二进制补码解释。详见 [NXP UM11732 第 3 节](https://www.nxp.com/docs/en/user-manual/UM11732.pdf#page=4)。
+将 SD、SCK、WS 分别映射到 `data`、`clock`、`select`。短示例对应 A0、A1、B1。工作台加载 [1024 帧音频示例](SerialAudio.md)，WS 改用 B0。以 SCK 上升沿采样，WS 低电平选左声道，高电平选右声道。检测到 WS 新电平时，当前位仍属于前一字，下一拍才是新字的最高位。数据按最高位在前的二进制补码解释。详见 [NXP UM11732 第 3 节](https://www.nxp.com/docs/en/user-manual/UM11732.pdf#page=4)。
 
-`wordBits` 可选 16、24 或 32。自动模式按左右两侧常见时隙中较短者选取可容纳的最大支持字长。32 位时隙内传输 24 位有效音频时应手动选 24 位。解析器不会根据尾随零断定音频精度。左右时隙允许不同长度。若首个 WS 边界前的数据长度与随后至少两个同侧完整时隙一致，可恢复该字并标记 `startObserved=false`，其余不完整前缀跳过。当前使用标准一拍延时，不适用于左对齐、右对齐或多通道 TDM。
+`wordBits` 可选 8、16、20、24 或 32。自动模式取相同的左右槽宽，槽宽不同或超出支持字长时需手动指定。32 位时隙内传输 24 位有效音频时应手动选 24 位。解析器不会根据尾随零断定音频精度。左右时隙允许不同长度。若首个 WS 边界前的数据长度与设定或测得的槽宽一致，可恢复该字并标记 `startObserved=false`，其余不完整前缀跳过。标准 I²S 使用一拍延时。其他布局请选择 [LJ、RJ 或多通道 TDM](SerialAudio.md)。
 
 `baud` 和 `bitClockHz` 为位时钟。`frameRateHz` 按同方向 WS 变化之间的周期估计。`sample` 事件包含 `channel`、从 0 开始的 `frame`、有符号整数 `sample` 与 `slotBits`，`bytes` 按高字节在前给出有效字。`discardedNonzero` 表示舍弃的低位中含有非零值。`frames` 仅统计无错误的左右成对样本。重点检查 `wsGlitch`、`dataChangedOnSample`、`slotWidth`、`shortWord` 和 `truncated`，缺失的样点不会自动补零。
 
-示例一个周期 2560 点，SCK 为 1 MHz，帧率 31.25 kHz，每声道 16 位。应得到 8 个立体声帧和 16 个采样事件，取值包含 −32768 和 32767。
+短示例一个周期 2560 点，SCK 为 1 MHz，帧率 31.25 kHz，每声道 16 位。应得到 8 个立体声帧和 16 个采样事件，取值包含 −32768 和 32767。
 
 ## 独立验证
 
@@ -42,7 +42,7 @@
 bash <<'BASH'
 source ScopeDesk/swift.sh
 "${compiler[@]}" "${base[@]}" ScopeDesk/Logic/LogicTypes.swift \
-    ScopeDesk/Logic/Peripheral.swift ScopeDesk/Tests/PeripheralTests.swift -o "$out/test-Peripheral"
+    ScopeDesk/Logic/{Peripheral,SerialAudio}.swift ScopeDesk/Tests/PeripheralTests.swift -o "$out/test-Peripheral"
 "$out/test-Peripheral"
 BASH
 ```

@@ -417,7 +417,7 @@ def logic():
                  onewire=32, i2s=16, dmx512=513, nec=2, ws2812=4, usbls=15, usbfs=15, usbpd=8)
     extended = dict(swd=7, swo=20, jtag=4, spiflash=4, i2creg=4, smbus=9, pmbus=11)
     cases.update(extended)
-    cases.update(flexray=3, mil1553=8, arinc429=4)
+    cases.update(flexray=3, mil1553=8, arinc429=4, lj=2048, rj=2048, tdm=4096)
     catalog = {t['name']: t['inputSchema']['properties'] for t in c.rpc('tools/list')['tools']}
     for tool in ('scope_open', 'scope_decode'):
         assert set(catalog[tool]['protocol']['enum']) == set(cases)
@@ -501,6 +501,22 @@ def logic():
             assert event['bytes'] == [0x18, 0x42] and tail['events'][0]['bytes'] == [0x80, 0x01]
         if protocol in ('arinc429', 'mil1553', 'flexray'):
             c.call('decode', **frame['decode'], baud=998, error=True)
+        if protocol in ('i2s', 'lj', 'rj', 'tdm'):
+            assert event['fields']['slot'] == '0' and event['fields']['bits'] == '16'
+            if protocol != 'i2s':
+                assert float(page['details']['sampleRateHz']) == 48000
+                assert int(tail['events'][0]['fields']['frame']) == 1023
+                assert int(page['details']['frames']) == 1024
+            if protocol == 'tdm':
+                assert best['evidence']['ambiguity'] == 'slotLayout'
+                assert '4x16' in best['evidence']['possibleLayouts']
+                auto = c.call('decode', frameId=fid, protocol=protocol)
+                assert auto['total'] == 0 and auto['details']['reason'] == 'ambiguousTDMSlots'
+                c.call('decode', **dict(frame['decode'], bitDelay=32), error=True)
+            else:
+                c.call('decode', **dict(frame['decode'], bitDelay=2), error=True)
+            c.call('decode', **dict(frame['decode'], wordBits=17), error=True)
+            c.call('decode', **dict(frame['decode'], slotBits=8, wordBits=16), error=True)
         if protocol == 'dmx512':
             assert tail['events'][0]['fields']['slot'] == '512'
             middle = c.call('decode', **frame['decode'], offset=232, limit=128)
@@ -527,6 +543,11 @@ def logic():
             assert c.call('decode', **frame['decode'], threshold=4.0)['total'] == 0
         c.call('close', frameId=fid)
         c.call('decode', error=True, **frame['decode'])
+    tone = c.call('open', source='demo', protocol='i2s', tone=True)
+    event = c.call('decode', **tone['decode'], offset=2, limit=1)
+    assert event['total'] == 2048 and event['events'][0]['fields']['sample'] == '2352'
+    assert event['details']['slotBits'] == '24' and event['errorCount'] == 0
+    c.call('open', source='demo', protocol='uart', tone=True, error=True)
     plain = c.call('open', source='demo')
     assert 'protocol' not in c.call('detect', frameId=plain['frameId'])
     c.close()

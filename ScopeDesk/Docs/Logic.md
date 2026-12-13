@@ -39,7 +39,8 @@ MIL-STD-1553 和 ARINC 429 有两种记录格式。双路标志的第一路表�
 | [MIL-STD-1553](MIL1553.md) | 双相字、奇校验、消息分组、子地址、数据字、状态与响应时序 |
 | [ARINC 429](ARINC429.md) | 双极归零，八进制标签、SDI、19 位数据、SSM 与奇校验 |
 | [Modbus RTU、DMX512](Industrial.md) | 串行接收线，常用功能码、CRC-16、起始码和数据槽 |
-| [1-Wire、I²S](Peripheral.md) | 单总线复位和 ROM 事务，音频 SD、SCK、WS 时隙与左右声道采样 |
+| [1-Wire](Peripheral.md) | 单总线复位、存在脉冲、ROM 事务和 CRC |
+| [I²S、LJ、RJ、TDM](SerialAudio.md) | SD、BCLK、WS 或 FS，8/16/20/24/32 位有符号音频，2…32 个时隙 |
 | [NEC、WS2812](PulseCodes.md) | 解调后的红外接收信号、重复码和 GRB 像素 |
 | [USB LS / FS](USB.md) | 同步 D+ 和 D−，令牌包、数据包、握手包、SETUP 和 CRC |
 | [USB-C PD](PowerDelivery.md) | 活动 CC 线，BMC、4b5b、消息、PDO、RDO 和协商上下文 |

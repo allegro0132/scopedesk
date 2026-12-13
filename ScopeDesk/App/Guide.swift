@@ -12,6 +12,7 @@ enum GuideTopic: String, CaseIterable {
     case usb = "USB", pd = "PowerDelivery", debug = "DebugPort", trace = "TracePort"
     case flash = "SPIFlash", management = "Management"
     case flexray = "FlexRay", mil1553 = "MIL1553", arinc429 = "ARINC429"
+    case serialAudio = "SerialAudio"
 
     var filename: String { (self == .start ? "" : "Docs/") + rawValue + ".md" }
 
@@ -22,7 +23,8 @@ enum GuideTopic: String, CaseIterable {
         case .can: self = .can
         case .canfd: self = .canfd
         case .modbus, .dmx512: self = .industrial
-        case .onewire, .i2s: self = .peripheral
+        case .onewire: self = .peripheral
+        case .i2s, .lj, .rj, .tdm: self = .serialAudio
         case .ws2812, .nec: self = .pulse
         case .usbls, .usbfs: self = .usb
         case .usbpd: self = .pd

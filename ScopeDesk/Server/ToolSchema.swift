@@ -108,6 +108,7 @@ struct ScopeTool {
             "shape": .string(ScopeSimulation.Shape.allCases.map(\.rawValue)), "noiseV": .number, "seed": .integer(0, 1 << 52),
             "offsetV": .number, "phaseDeg": .number, "duty": .number, "endHz": .number, "sweepS": .number]
         open["protocol"] = protocols
+        open["tone"] = .flag
         if sources.contains("file") {
             open["file"] = .string()
             open["record"] = .integer(1, 100_000)
@@ -128,6 +129,7 @@ struct ScopeTool {
                 For shape=pwm, frequencyHz is the carrier and duty is its center fraction. \
                 For shape=nrz, frequencyHz is the PRBS7 bit rate (default rateHz/40). \
                 Alternatively set protocol on demo for a logic example and suggested decode arguments. \
+                Use protocol=i2s with tone=true for a 1024-frame 48 kHz example instead of the short framing test. \
                 file: basename, record (1-based), optional raw. WAV uses PCM0...PCM7 in FS, no raw. \
                 shared: pass last revision as ifChanged to skip unchanged data. \
                 cache: card and kind, read only. For file/demo/shared first is a zero-based offset. \

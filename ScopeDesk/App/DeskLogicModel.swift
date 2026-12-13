@@ -52,7 +52,8 @@ extension DeskModel {
         if rebound || frame.metadata.details["bus"] != previous.metadata.details["bus"] {
             let demo = frame.metadata.format == "logicDemo" ?
                 frame.metadata.details["bus"].flatMap(LogicBus.init(rawValue:)) : nil
-            logic = (demo ?? logic.bus).options(channels: frame.channels, example: demo != nil)
+            logic = (demo ?? logic.bus).options(channels: frame.channels, example: demo != nil,
+                                                tone: frame.metadata.details["tone"] == "true")
         } else if previous.intervalS != frame.intervalS {
             logic.rateHz = nil
         }
@@ -68,6 +69,18 @@ extension DeskModel {
             setup.clock = logic.clock
             setup.inverted = logic.inverted
             if [.smbus, .pmbus].contains(bus) { setup.pec = logic.pec }
+        }
+        if bus.audio && logic.bus.audio {
+            setup.clock = logic.clock
+            setup.select = logic.select
+            setup.inverted = logic.inverted
+            setup.wordBits = logic.wordBits
+            setup.slotBits = logic.slotBits
+            setup.fallingClock = logic.fallingClock
+        }
+        if bus.bipolar && logic.bus.bipolar {
+            setup.secondary = logic.secondary
+            setup.inverted = logic.inverted
         }
         if [.spi, .spiflash].contains(bus) && [.spi, .spiflash].contains(logic.bus) {
             setup.clock = logic.clock
@@ -85,8 +98,7 @@ extension DeskModel {
         guard !locked else { return }
         var setup = DeskRequest()
         setup.demoBus = bus
-        let names = bus == .i2s ? ["A0", "A1", "B1"] : ScopeSettings.names
-        logic = bus.options(channels: names, example: true)
+        logic = bus.options(channels: ScopeSettings.names, example: true, tone: bus == .i2s)
         loadExample(setup, view: .logic, panel: 4)
     }
 

@@ -8,7 +8,7 @@ extension LogicBus {
         case .jtag: return "TDI"
         case .swd: return "SWDIO"
         case .swo: return "SWO"
-        case .i2s: return "SD"
+        case .i2s, .lj, .rj, .tdm: return "SD"
         case .can, .canfd, .uart, .lin, .modbus, .dmx512, .flexray: return "RXD"
         case .arinc429, .mil1553: return "正脉冲 / 三电平"
         case .rs232: return "RS-232"
@@ -30,6 +30,9 @@ extension LogicBus {
         case .i2c: return "SDA 与 SCL 需要同一时基。支持重复起始、7 / 10 位地址和 ACK / NACK。"
         case .spi: return "未接片选时从第一个采样沿开始对齐，请核对模式、字长和位序。"
         case .i2s: return "标准 I²S · WS 跳变后延迟一位。自动字长按时隙估计，补零的短字可手动设置。"
+        case .lj: return "左对齐 · WS 切换时读取最高位。默认左高。有效字长不含槽尾填充。"
+        case .rj: return "右对齐 · 最低位在当前时隙末拍。默认左高。请核对有效字长和槽宽。"
+        case .tdm: return "时分复用 · FS 边沿开始一帧，延迟后依次读取时隙 0…N−1。请根据设备设置确认时隙数、槽宽与延迟。"
         case .modbus: return "Modbus RTU · 接收端逻辑信号。按帧间隔分组并验证 CRC-16。"
         case .dmx512: return "250 kbit/s · 8N2。按 Break 定位起始码和最多 512 个槽。"
         case .onewire: return "单总线数字信号。按复位、存在脉冲和时隙解析，支持标准与高速模式。"
@@ -51,14 +54,15 @@ extension LogicBus {
         }
     }
 
-    var clockPin: String { twoWire ? "SCL" : self == .jtag ? "TCK" : self == .swd ? "SWCLK" : "SCK" }
+    var clockPin: String { audio ? "BCLK" : twoWire ? "SCL" : self == .jtag ? "TCK" : self == .swd ? "SWCLK" : "SCK" }
+    var syncPin: String { self == .tdm ? "FS" : "WS" }
 
     func pin(_ name: String, _ options: LogicOptions) -> String {
         if name == options.data { return bipolar ? (options.inverted ? "−" : "+") : dataPin }
         if bipolar && name == options.secondary { return options.inverted ? "+" : "−" }
         if clocked && name == options.clock { return clockPin }
         if name == options.secondary { return usbPair ? "D−" : self == .jtag ? "TDO" : "MISO" }
-        if name == options.select { return self == .i2s ? "WS" : self == .jtag ? "TMS" : "CS" }
+        if name == options.select { return audio ? syncPin : self == .jtag ? "TMS" : "CS" }
         return ""
     }
 }
@@ -94,6 +98,9 @@ struct DeskLogicControls: View {
                 }
                 if let scan = desk.recentDetection {
                     candidates(scan)
+                }
+                if bus.audio, let report = desk.logicReport {
+                    audioStatus(report.details)
                 }
             }
             if let event = desk.selectedLogicEvent {
@@ -131,7 +138,7 @@ struct DeskLogicControls: View {
                     }
                     if desk.logic.select != nil { Toggle("片选高有效", isOn: $desk.logic.activeHigh) }
                 }
-                if bus == .i2s { optionalPin("WS", $desk.logic.select) }
+                if bus.audio { optionalPin(bus.syncPin, $desk.logic.select) }
                 Toggle(bus.bipolar ? "互换正负极性" : "反相主数据线", isOn: $desk.logic.inverted)
                 let mid = desk.page.metrics[desk.logic.data]?.midLevel ?? 0
                 Toggle("各路自动阈值", isOn: automatic($desk.logic.threshold, default: mid))
@@ -171,7 +178,7 @@ struct DeskLogicControls: View {
     private func optionalPin(_ title: String, _ name: Binding<String?>) -> some View {
         Picker(title, selection: name) {
             Text(bus.bipolar ? "单路三电平" :
-                 bus == .i2s || bus == .jtag || (bus == .spiflash && title == "CS") ? "请选择" : "未接").tag(String?.none)
+                 bus.audio || bus == .jtag || (bus == .spiflash && title == "CS") ? "请选择" : "未接").tag(String?.none)
             ForEach(names, id: \.self) { Text($0).tag(String?.some($0)) }
         }
     }
@@ -237,12 +244,7 @@ struct DeskLogicControls: View {
                 integer("字长", $desk.logic.wordBits, "bit")
                 Toggle("低位在前", isOn: $desk.logic.lsbFirst)
             }
-            if bus == .i2s {
-                Picker("有效字长", selection: $desk.logic.wordBits) {
-                    Text("自动").tag(0)
-                    ForEach([16, 24, 32], id: \.self) { Text("\($0) bit").tag($0) }
-                }
-            }
+            if bus.audio { audioFormat }
             DeskHint(bus.hint)
             if let report = desk.logicReport {
                 ForEach(report.details.keys.sorted(), id: \.self) { key in
@@ -250,6 +252,59 @@ struct DeskLogicControls: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder private func audioStatus(_ fields: [String: String]) -> some View {
+        if let rate = fields["sampleRateHz"].flatMap(Double.init) {
+            HStack {
+                Text(compact(rate, "Hz", digits: 6)).foregroundStyle(DeskColor.accent)
+                Spacer()
+                if let bits = fields["wordBits"], let n = fields["slots"] {
+                    Text("\(n) 路 · \(bits) bit").foregroundStyle(DeskColor.muted)
+                }
+            }.font(mono(12, .medium))
+        }
+        let evidence = desk.recentDetection?.candidates.first { $0.options.bus == bus }?.evidence
+        if let choices = fields["possibleLayouts"] ?? evidence?["possibleLayouts"] {
+            DeskHint("时隙数 × 槽宽有多种可能，请核对 " + choices.replacingOccurrences(of: ",", with: "、"))
+        } else if fields["ambiguity"] == "lj,rj" {
+            DeskHint("字长等于槽宽时，LJ 和 RJ 的时序相同。")
+        } else if evidence?["ambiguity"] == "wordPrecision" {
+            DeskHint("字长按填充位推荐，低电平也可能属于样本。请核对设备格式。")
+        } else if fields["reason"] != nil {
+            DeskHint("缺少完整同步或时隙参数不匹配，请核对采样沿、时隙数、槽宽与字长。")
+        }
+    }
+
+    @ViewBuilder private var audioFormat: some View {
+        Picker("有效字长", selection: $desk.logic.wordBits) {
+            Text("按槽宽").tag(0)
+            ForEach([8, 16, 20, 24, 32], id: \.self) { Text("\($0) bit").tag($0) }
+        }
+        Toggle("自动估计槽宽", isOn: Binding(get: { desk.logic.slotBits == nil }, set: { automatic in
+            let width = desk.logicReport?.details["slotBits"].flatMap(Int.init) ?? max(16, desk.logic.wordBits)
+            desk.logic.slotBits = automatic ? nil : width
+        }))
+        if desk.logic.slotBits != nil {
+            integer("时隙宽度", Binding(get: { desk.logic.slotBits ?? 16 }, set: { desk.logic.slotBits = $0 }), "bit")
+        }
+        if bus == .tdm {
+            Picker("每帧时隙数", selection: $desk.logic.slots) {
+                Text("由帧长与槽宽推导").tag(Int?.none)
+                ForEach(2...32, id: \.self) { Text(String($0)).tag(Int?.some($0)) }
+            }
+            integer("同步延迟", Binding(get: { desk.logic.bitDelay ?? 1 }, set: { desk.logic.bitDelay = $0 }), "BCLK")
+        }
+        Picker("采样沿", selection: Binding(get: { desk.logic.fallingClock ?? false },
+                                             set: { desk.logic.fallingClock = $0 })) {
+            Text("上升").tag(false)
+            Text("下降").tag(true)
+        }.pickerStyle(.segmented)
+        Picker(bus == .tdm ? "FS 有效" : "左声道 WS", selection: Binding(
+            get: { desk.logic.frameActiveLow ?? (bus == .i2s) }, set: { desk.logic.frameActiveLow = $0 })) {
+            Text("高").tag(false)
+            Text("低").tag(true)
+        }.pickerStyle(.segmented)
     }
 
     @ViewBuilder private var extendedFormat: some View {

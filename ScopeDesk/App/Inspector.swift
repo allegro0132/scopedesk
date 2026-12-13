@@ -56,7 +56,7 @@ struct DeskInspector: View {
                 if let bus = desk.request.demoBus {
                     DeskSection("数字模拟源", "waveform.path") {
                         LabeledContent("协议", value: bus.title)
-                        LabeledContent("采样率", value: compact(bus.exampleRate, "S/s"))
+                        LabeledContent("采样率", value: compact(bus == .i2s ? LogicBus.lj.exampleRate : bus.exampleRate, "S/s"))
                         speed
                         Button("返回模拟信号发生器") { desk.showAnalogDemo() }
                         DeskHint("单次生成一轮示例。运行时按固定序列重复，Roll 按窗口分段读取。")

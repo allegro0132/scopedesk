@@ -27,18 +27,12 @@ extension LogicDecode {
             }
             var decoder = OneWireDecoder(speed: initial)
             decoder.run(wire, requested: options.baud, into: &result)
-        case .i2s:
-            guard let clock, let select, clock.rateHz == data.rateHz, select.rateHz == data.rateHz,
-                  clock.count == data.count, select.count == data.count else {
-                throw ScopeError("I²S 需要等长、同时基的 SD、SCK 和 WS")
-            }
-            guard [0, 8, 16, 24, 32].contains(options.wordBits) else {
-                throw ScopeError("I²S 有效字长须为 16、24 或 32 位")
-            }
-            let layout = AudioLayout(clock, select)
-            layout.decode(data, clock, select, requested: options.wordBits, into: &result)
+        case .i2s, .lj, .rj, .tdm:
+            guard let clock, let select else { throw ScopeError("音频解码需要 SD、BCLK 和 WS 或 FS") }
+            return try serialAudio(data, clock: clock, select: select, options: options, offset: offset,
+                                   limit: limit, consumer: consumer)
         default:
-            throw ScopeError("请选择 1-Wire 或 I²S")
+            throw ScopeError("请选择 1-Wire 或串行音频协议")
         }
         return result
     }
@@ -48,8 +42,7 @@ private func byteHex(_ value: Int) -> String {
     String(format: "0x%02X", value)
 }
 
-/// Intervals in each histogram are disjoint except for the two interleaved
-/// audio channels. Only distinct lengths are retained, at most O(√n) keys.
+/// Only distinct pulse lengths are retained, at most O(√n) keys.
 private struct PulseLengths {
     private var counts = [Int: Int]()
     private(set) var total = 0
@@ -62,8 +55,6 @@ private struct PulseLengths {
     var mode: Int? {
         counts.max { $0.value == $1.value ? $0.key > $1.key : $0.value < $1.value }?.key
     }
-
-    func repeated(_ width: Int) -> Bool { counts[width, default: 0] >= 2 }
 
     func estimate(_ rateHz: Double) -> (hz: Double?, quality: Double) {
         guard let mode else { return (nil, 0) }
@@ -411,144 +402,6 @@ private struct OneWireDecoder {
         received += 1
         index += 1
         out.append(event)
-    }
-}
-
-// MARK: - I²S
-
-/// Count rising SCK edges per WS level. Left and right slots may have
-/// different lengths. Never infer the effective audio precision from zeros.
-private struct AudioLayout {
-    private var periods = PulseLengths(), frames = PulseLengths()
-    private var left = PulseLengths(), right = PulseLengths()
-    private var prefixBits = 0
-
-    init(_ clock: LogicSignal, _ ws: LogicSignal) {
-        var previous = ws[0], rising = 0
-        var lastClock: Int?, boundary: Int?, lastLeft: Int?, lastRight: Int?
-        for i in clock.edges where clock[i] {
-            if let lastClock { periods.add(i - lastClock) }
-            lastClock = i
-            rising += 1
-            guard ws[i] != previous else { continue }
-            if let boundary {
-                if previous { right.add(rising - boundary) }
-                else { left.add(rising - boundary) }
-            } else { prefixBits = rising }
-            previous = ws[i]
-            boundary = rising
-            if previous {
-                if let lastRight { frames.add(i - lastRight) }
-                lastRight = i
-            } else {
-                if let lastLeft { frames.add(i - lastLeft) }
-                lastLeft = i
-            }
-        }
-    }
-
-    func decode(_ data: LogicSignal, _ clock: LogicSignal, _ ws: LogicSignal, requested: Int,
-                into out: inout LogicOutput) {
-        let bclk = periods.estimate(clock.rateHz), frame = frames.estimate(clock.rateHz)
-        out.baud = bclk.hz
-        out.details = ["protocol": "I²S", "delayBits": "1", "sampleEdge": "rising"]
-        if let hz = frame.hz { out.details["frameRateHz"] = String(hz) }
-        if let hz = bclk.hz { out.details["bitClockHz"] = String(hz) }
-        let l = left.mode, r = right.mode
-        if let l { out.details["leftSlotBits"] = String(l) }
-        if let r { out.details["rightSlotBits"] = String(r) }
-        let automatic = requested == 0 || requested == 8
-        let narrowest = [l, r].compactMap { $0 }.min() ?? 0
-        let width = automatic ? [32, 24, 16].first { $0 <= narrowest } : requested
-        guard let width else {
-            out.details["reason"] = narrowest == 0 ? "noWholeSlot" : "unsupportedSlot"
-            return
-        }
-        out.details["wordBits"] = String(width)
-        out.details["widthSource"] = automatic ? "slot" : "manual"
-        // A capture can begin exactly at an MSB, with its WS transition
-        // just outside the window. Recover it only if the entire prefix
-        // matches at least two later slots of the same side. Mark the inference.
-        let prefix = ws[0] ? right : left
-        var inferred = prefix.repeated(prefixBits) && prefix.mode == prefixBits && prefixBits >= width
-        var side: Bool? = inferred ? ws[0] : nil
-        var cursor = 0, frameIndex = inferred ? 0 : -1
-        var leftSamples = 0, rightSamples = 0, paired = 0, leftReady = false
-        var first = 0, last = 0, bits = 0, word = 0
-        var unstable = false, nonzeroTail = false
-        func finish(closed: Bool, glitch: Bool) {
-            guard let side, bits > 0 else { return }
-            let complete = bits >= width
-            var event = LogicEvent(first: first, count: last - first + 1,
-                                   kind: complete ? "sample" : "partial", value: "")
-            if glitch { event.errors.append("wsGlitch") }
-            if !complete { event.errors.append(closed ? "shortWord" : "truncated") }
-            if let expected = side ? r : l, bits > expected || closed && bits != expected {
-                event.errors.append("slotWidth")
-            }
-            if unstable { event.errors.append("dataChangedOnSample") }
-            if out.wantsEvent {
-                event.fields = ["channel": side ? "right" : "left", "frame": String(frameIndex),
-                                "bits": String(min(bits, width)), "slotBits": String(bits)]
-                if inferred { event.fields["startObserved"] = "false" }
-                if !closed { event.fields["slotClosed"] = "false" }
-                if nonzeroTail { event.fields["discardedNonzero"] = "true" }
-                let label = side ? "R" : "L"
-                if complete {
-                    let signed = word < (1 << (width - 1)) ? word : word - (1 << width)
-                    event.value = "\(label) \(signed)"
-                    event.fields["sample"] = String(signed)
-                    event.bytes = (0..<(width / 8)).reversed().map { (word >> (8 * $0)) & 255 }
-                } else { event.value = "\(label) \(bits)/\(width)" }
-            }
-            if side {
-                if complete { rightSamples += 1 }
-                if leftReady && complete && event.errors.isEmpty { paired += 1 }
-                leftReady = false
-            } else {
-                if complete { leftSamples += 1 }
-                leftReady = complete && event.errors.isEmpty
-            }
-            out.append(event)
-        }
-        for i in clock.edges where clock[i] {
-            // Latch before changing sides. The first edge seeing the new WS
-            // can still carry the preceding word's least significant bit.
-            if side != nil {
-                if bits == 0 { first = i }
-                if bits < width {
-                    word = (word << 1) | (data[i] ? 1 : 0)
-                    last = i
-                    unstable = unstable || data[i] != data[i - 1]
-                } else if data[i] { nonzeroTail = true }
-                bits += 1
-            }
-            let prior = cursor
-            while cursor < ws.edges.count && ws.edges[cursor] <= i { cursor += 1 }
-            guard prior != cursor else { continue }
-            let glitch = cursor - prior > 1
-            if side == nil && glitch {
-                out.append(LogicEvent(first: i, count: 1, kind: "partial", value: "WS", errors: ["wsGlitch"]))
-            }
-            finish(closed: true, glitch: glitch)
-            inferred = false
-            side = glitch ? nil : ws[i]
-            if !glitch && (frameIndex < 0 || !ws[i]) { frameIndex += 1 }
-            word = 0
-            bits = 0
-            unstable = false
-            nonzeroTail = false
-        }
-        finish(closed: false, glitch: false)
-        out.details["leftSamples"] = String(leftSamples)
-        out.details["rightSamples"] = String(rightSamples)
-        out.details["frames"] = String(paired)
-        guard paired > 0, let bitClock = bclk.hz else { return }
-        let integrity = Double(out.total - out.errorCount) / Double(out.total)
-        let evidence = min(1, Double(paired) / 3)
-        let clockQuality = bclk.quality * frame.quality * (clock.rateHz / bitClock >= 4 ? 1 : 0.5)
-        let typical = [l, r].allSatisfy { [16, 24, 32].contains($0 ?? 0) }
-        out.confidence = 0.99 * integrity * evidence * clockQuality * (typical ? 1 : 0.55)
     }
 }
 

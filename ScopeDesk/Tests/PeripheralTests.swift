@@ -207,7 +207,7 @@ enum PeripheralTests {
             let values = [-limit + 1, limit - 1, -1, 0, 1, -limit]
             for atRise in [false, true] {
                 let lines = sound(values, widths: [width], bits: width, wsOnRise: atRise)
-                let automatic = try run(lines, LogicOptions(bus: .i2s), 12e6)
+                let automatic = try run(lines, LogicOptions(bus: .i2s, wordBits: 0), 12e6)
                 let manual = try run(lines, LogicOptions(bus: .i2s, wordBits: width), 12e6)
                 precondition(automatic.details["widthSource"] == "slot" && automatic.details["wordBits"] == "\(width)")
                 precondition(automatic.events == manual.events && automatic.baud == 2e6 && automatic.confidence > 0.95)
