@@ -19,6 +19,7 @@ check CAN ScopeDesk/Logic/{LogicTypes,CAN}.swift
 check CANFD ScopeDesk/Logic/{LogicTypes,CAN,CANFD}.swift
 check PulseCodes ScopeDesk/Logic/{LogicTypes,PulseCodes}.swift
 check Peripheral ScopeDesk/Logic/{LogicTypes,Peripheral}.swift
+check LogicAnalysis ScopeDesk/Acquisition/{ScopeFrame,ScopeSimulation}.swift "${logic[@]}"
 check Acquisition ScopeDesk/Acquisition/*.swift
 check CaptureMode ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift
 check Instrument ScopeDesk/Acquisition/*.swift ScopeDesk/App/Instrument.swift

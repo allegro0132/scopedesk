@@ -1,0 +1,78 @@
+import Foundation
+
+@main enum LogicAnalysisTests {
+    static func main() throws {
+        var failures = [String]()
+        let quiet = !CommandLine.arguments.contains("--verbose")
+        func evaluate(_ frame: ScopeFrame, expected: LogicBus?) throws -> LogicDetection {
+            let probe = try LogicDetection(frame: frame, range: 0..<frame.count,
+                                           channels: frame.channels, settings: LogicOptions())
+            if probe.identified?.options.bus != expected || !quiet {
+                print(frame.source, probe.candidates.map {
+                    "\($0.options.bus.rawValue) \($0.options.names) \($0.confidence) × \($0.total)"
+                })
+            }
+            if probe.identified?.options.bus != expected { failures.append(frame.source) }
+            return probe
+        }
+        for bus in LogicBus.allCases {
+            let frame = try ScopeFrame.logicExample(bus)
+            let range = 0..<frame.count
+            let options = bus.options(channels: frame.channels, example: true)
+            let analysis = try LogicAnalysis(frame: frame, range: range, options: options, limit: 1)
+            let info = analysis.report
+            if !quiet { print(bus.title, frame.count, info.total, info.errorCount, info.baud ?? -1, info.details) }
+            guard info.errorCount == 0, info.total > 0, info.events.count == 1,
+                  info.confidence > 0.69 else { failures.append(bus.rawValue + " decode"); continue }
+            precondition(info.page(offset: 0, limit: 0)?.events.isEmpty == true)
+            if info.total > 1 { precondition(info.page(offset: 1, limit: 1) == nil) }
+            precondition(info.page(offset: info.total, limit: 1)?.next == nil)
+            let json = try JSONEncoder().encode(info)
+            precondition(json.count < 8192)
+            // Detection cannot use the name of the file, channel labels or any source metadata.
+            let names = Array(["D3", "D0", "D2", "D1"].prefix(frame.channels.count))
+            let pins = Dictionary(uniqueKeysWithValues: zip(names, frame.channels.map { frame.values[$0]! }))
+            let anon = try ScopeFrame(channels: names, values: pins, unit: "V", startS: -1e-6, intervalS: frame.intervalS,
+                                      source: "input", first: 64,
+                                      metadata: .init(format: "csv", origin: "file", totalSamples: frame.count + 64))
+            let result = try evaluate(anon, expected: bus)
+            if let picked = result.identified {
+                let check = try LogicAnalysis(frame: anon, range: range, options: picked.options).report
+                if check.errorCount != 0 || check.total != info.total || check.events.first?.bytes != info.events[0].bytes {
+                    failures.append(bus.rawValue + " pins")
+                }
+            }
+            if info.total > 1 {
+                precondition(info.next == 1)
+                let next = try LogicAnalysis(frame: frame, range: range, options: options, offset: 1, limit: 1)
+                precondition(next.report.events[0].first > info.events[0].first && next.report.total == info.total)
+            }
+            let first = info.events[0].first
+            if first > 8 {
+                let sub = try LogicAnalysis(frame: frame, range: 3..<frame.count, options: options, limit: 1)
+                if sub.report.events.first?.first != first { failures.append(bus.rawValue + " origin") }
+            }
+        }
+        let analog = try ScopeFrame.simulate()
+        _ = try evaluate(analog, expected: nil)
+        let clock = try ScopeFrame.logicExample(.i2c)
+        let swapped = try LogicDetection(frame: clock, range: 0..<clock.count, channels: ["A1", "A0"],
+                                         settings: .init())
+        precondition(swapped.identified?.options.data == "A0" && swapped.identified?.options.clock == "A1")
+        let clipped = try ScopeFrame.logicExample(.uart, count: 650)
+        let damaged = try LogicAnalysis(frame: clipped, range: 0..<clipped.count,
+                                        options: .init(bus: .uart, baud: 115200), limit: 0)
+        precondition(damaged.report.errorCount == 1 && damaged.report.firstErrorOffset == 0)
+        if CommandLine.arguments.contains("--large") {
+            let n = 2_000_000
+            let source = try ScopeFrame.logicExample(.spi, count: n)
+            let scan = try evaluate(source, expected: .spi)
+            precondition(scan.range.count == 262144)
+            let options = LogicBus.spi.options(channels: source.channels, example: true)
+            let block = try LogicAnalysis(frame: source, range: 0..<n, options: options, offset: 32000, limit: 32)
+            precondition(block.report.events.count == 32)
+        }
+        if !failures.isEmpty { throw ScopeError("Unexpected protocol results: \(failures)") }
+        print("Logic pipeline: all \(LogicBus.allCases.count) examples, unlabeled channel detection, pagination, thresholds and origin passed")
+    }
+}

@@ -1,0 +1,146 @@
+import Foundation
+
+/// A candidate is a decoder configuration, not an assertion about an
+/// electrical interface. A serial RXD trace can carry several protocols.
+struct LogicCandidate: Sendable {
+    let options: LogicOptions
+    let baud: Double?
+    let dataBaud: Double?
+    let total: Int
+    let errorCount: Int
+    var confidence: Double
+    let evidence: [String: String]
+}
+
+struct LogicDetection: Sendable {
+    let range: Range<Int>
+    let levels: [String: Double]
+    let candidates: [LogicCandidate]
+    var identified: LogicCandidate? {
+        guard let first = candidates.first, first.confidence >= 0.70 else { return nil }
+        if candidates.count > 1, first.confidence - candidates[1].confidence < 0.06 { return nil }
+        return first
+    }
+
+    init(frame: ScopeFrame, range: Range<Int>, channels: [String], settings: LogicOptions) throws {
+        let input = try Self.window(frame, range, channels, settings)
+        self.range = input.range
+        self.levels = input.levels
+        let available = channels.filter { name in
+            guard let line = input.signals[name], line.edges.count >= 2, let column = frame.values[name] else { return false }
+            return settings.threshold != nil || Self.digital(column, input.range)
+        }
+        var best = [LogicBus: LogicCandidate]()
+        func probe(_ options: LogicOptions) {
+            // A sample rate that is insufficient for one of the decoders
+            // must not prevent another decoder from using the same trace.
+            guard let out = try? input.decode(options, offset: 0, limit: 0),
+                  out.total > 0, out.confidence.isFinite, out.confidence >= 0.12,
+                  out.confidence > (best[options.bus]?.confidence ?? 0) else { return }
+            let evidence = out.details.filter { key, _ in
+                ["crcMatched", "validFrames", "validPackets", "validBytes", "framingErrors", "valid",
+                 "bytes", "frames", "transactions", "completeSegments", "baudSource", "sampleEdge",
+                 "alignment", "ambiguousModes", "words", "pixels", "resets", "presence", "switched",
+                 "frameRateHz", "wordBits", "repeats", "ambiguity"].contains(key)
+            }
+            best[options.bus] = LogicCandidate(options: options, baud: out.baud,
+                                               dataBaud: out.details["dataBaud"].flatMap(Double.init),
+                                               total: out.total, errorCount: out.errorCount,
+                                               confidence: out.confidence, evidence: evidence)
+        }
+        func configuration(_ bus: LogicBus, _ data: String) -> LogicOptions {
+            var result = LogicOptions(bus: bus, data: data)
+            result.threshold = settings.threshold
+            result.hysteresis = settings.hysteresis
+            result.inverted = settings.inverted
+            result.rateHz = settings.rateHz
+            return result
+        }
+        for data in available {
+            try Task.checkCancellation()
+            for bus in LogicBus.allCases where !bus.clocked {
+                probe(configuration(bus, data))
+            }
+            for clock in available where clock != data {
+                guard let line = input.signals[clock], line.edges.count >= 6 else { continue }
+                let others = available.filter { $0 != data && $0 != clock }
+                var twoWire = configuration(.i2c, data)
+                twoWire.clock = clock
+                probe(twoWire)
+                for pin in others {
+                    guard let selector = input.signals[pin], selector.edges.count * 8 <= line.edges.count else { continue }
+                    var audio = configuration(.i2s, data)
+                    audio.clock = clock
+                    audio.select = pin
+                    audio.wordBits = 0
+                    probe(audio)
+                }
+                // Without CS the polarity and word alignment are provisional.
+                // With CS, infer the idle level from the inactive interval.
+                for pin in [nil] + others.map(Optional.some) {
+                    var spi = configuration(.spi, data)
+                    spi.clock = clock
+                    spi.select = pin
+                    var idle = line[0]
+                    if let pin {
+                        guard let cs = input.signals[pin], cs.edges.count * 4 <= line.edges.count else { continue }
+                        spi.activeHigh = !cs[0]
+                        if let first = cs.edges.first { idle = line[first - 1] }
+                        spi.secondary = others.first { $0 != pin }
+                    }
+                    for mode in idle ? [2, 3] : [0, 1] {
+                        spi.spiMode = mode
+                        probe(spi)
+                    }
+                }
+            }
+        }
+        // Modbus, LIN and DMX intentionally use a UART-like physical line.
+        // Prefer verified higher-level framing on the same signal.
+        for bus in [LogicBus.uart, .rs232] {
+            guard let raw = best[bus] else { continue }
+            if best.values.contains(where: {
+                $0.options.data == raw.options.data && $0.options.bus != .uart &&
+                $0.options.bus != .rs232 && $0.confidence >= 0.80
+            }) {
+                best[bus]?.confidence *= 0.45
+            }
+        }
+        candidates = best.values.sorted {
+            $0.confidence == $1.confidence ? $0.options.bus.rawValue < $1.options.bus.rawValue :
+                $0.confidence > $1.confidence
+        }
+    }
+
+    /// Keep the full span for sparse captures, including slow IR links. On
+    /// dense multi-million-point inputs, start near the first activity and
+    /// bound the number of bits considered by the pin permutations.
+    private static func window(_ frame: ScopeFrame, _ range: Range<Int>, _ channels: [String],
+                               _ options: LogicOptions) throws -> LogicInput {
+        let input = try LogicInput(frame: frame, range: range, channels: channels, options: options)
+        let capacity = 262_144
+        let activity = input.signals.values.reduce(0) { $0 + $1.edges.count }
+        guard range.count > capacity, activity > 16_384 else { return input }
+        let edge = input.signals.values.compactMap { $0.edges.first }.min() ?? 0
+        let first = min(range.upperBound - capacity, range.lowerBound + max(0, edge - 4_096))
+        return try LogicInput(frame: frame, range: first..<(first + capacity), channels: channels, options: options)
+    }
+
+    /// Reject sine and triangular inputs before a threshold turns them into
+    /// plausible square clocks. Manual threshold selection bypasses this test.
+    private static func digital(_ column: [Double], _ range: Range<Int>) -> Bool {
+        var lo = Double.infinity, hi = -Double.infinity
+        let step = max(1, range.count / 8192)
+        for i in stride(from: range.lowerBound, to: range.upperBound, by: step) {
+            lo = min(lo, column[i]); hi = max(hi, column[i])
+        }
+        guard hi > lo else { return false }
+        let delta = (hi - lo) * 0.15
+        var rails = 0, count = 0
+        for i in stride(from: range.lowerBound, to: range.upperBound, by: step) {
+            if column[i] <= lo + delta || column[i] >= hi - delta { rails += 1 }
+            count += 1
+        }
+        return rails * 4 >= count * 3
+    }
+}

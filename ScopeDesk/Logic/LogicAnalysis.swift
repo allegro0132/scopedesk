@@ -1,0 +1,166 @@
+import Foundation
+
+extension LogicBus {
+    var title: String {
+        switch self {
+        case .uart: return "UART"
+        case .rs232: return "RS-232"
+        case .i2c: return "I²C"
+        case .spi: return "SPI"
+        case .can: return "CAN"
+        case .lin: return "LIN"
+        case .canfd: return "CAN FD"
+        case .modbus: return "Modbus RTU"
+        case .onewire: return "1-Wire"
+        case .i2s: return "I²S"
+        case .dmx512: return "DMX512"
+        case .nec: return "NEC 红外"
+        case .ws2812: return "WS2812"
+        }
+    }
+
+    var clocked: Bool { self == .spi || self == .i2c || self == .i2s }
+    var serialFormat: Bool { self == .uart || self == .rs232 || self == .modbus }
+    var configurableBaud: Bool {
+        serialFormat || self == .can || self == .canfd || self == .lin || self == .onewire
+    }
+
+    var exampleRate: Double {
+        switch self {
+        case .nec: return 1_000_000
+        case .ws2812: return 20_000_000
+        default: return 10_000_000
+        }
+    }
+
+    /// Select distinct starting pins by order. Additional SPI lines are
+    /// optional and must be chosen deliberately outside the built-in example.
+    func options(channels: [String], example: Bool = false) -> LogicOptions {
+        var setup = LogicOptions(bus: self)
+        if let first = channels.first { setup.data = first }
+        setup.clock = channels.dropFirst().first ?? ""
+        if self == .spi && example {
+            setup.secondary = channels.dropFirst(2).first
+            setup.select = channels.dropFirst(3).first
+        }
+        if self == .i2s {
+            setup.select = channels.dropFirst(2).first
+            setup.wordBits = 0
+        }
+        return setup
+    }
+}
+
+extension ScopeFrame {
+    /// Independent of the hardware and the analog demo. Decode always goes
+    /// through threshold extraction, including for these generated voltages.
+    static func logicExample(_ bus: LogicBus, first: Int = 0, count: Int? = nil) throws -> ScopeFrame {
+        let lines: [String: [UInt8]]
+        switch bus {
+        case .uart, .rs232, .lin: lines = LogicDecode.serialExample(bus)
+        case .spi, .i2c: lines = LogicDecode.synchronousExample(bus)
+        case .can: lines = LogicDecode.canExample()
+        case .canfd: lines = LogicDecode.canFDExample()
+        case .onewire, .i2s: lines = LogicDecode.peripheralExample(bus)
+        case .modbus, .dmx512: lines = LogicDecode.industrialExample(bus)
+        case .nec, .ws2812: lines = LogicDecode.pulseExample(bus)
+        }
+        guard let n = lines.values.first?.count, n > 0, lines.values.allSatisfy({ $0.count == n }),
+              (1...Waveform.maxSamples).contains(count ?? n),
+              first >= 0, first <= (1 << 52) - (count ?? n) else { throw ScopeError("示例波形点号或长度无效") }
+        let amount = count ?? n
+        let low = bus == .rs232 ? -6.0 : 0.0, high = bus == .rs232 ? 6.0 : 3.3
+        let values = lines.mapValues { bits in
+            (first..<(first + amount)).map { bits[$0 % n] == 0 ? low : high }
+        }
+        return try ScopeFrame(channels: lines.keys.sorted(), values: values, unit: "V",
+                              startS: Double(first) / bus.exampleRate, intervalS: 1 / bus.exampleRate,
+                              source: bus.title + " 示例", first: first,
+                              metadata: .init(format: "logicDemo", origin: "simulation", totalSamples: first + amount,
+                                              details: ["bus": bus.rawValue, "periodSamples": String(n)]))
+    }
+}
+
+extension LogicInput {
+    func decode(_ options: LogicOptions, offset: Int, limit: Int) throws -> LogicOutput {
+        let data = try signal(options.data, inverted: options.inverted)
+        switch options.bus {
+        case .uart, .rs232, .lin:
+            return try LogicDecode.serial(data, options: options, offset: offset, limit: limit)
+        case .can:
+            return try LogicDecode.can(data, options: options, offset: offset, limit: limit)
+        case .canfd:
+            return try LogicDecode.canFD(data, options: options, offset: offset, limit: limit)
+        case .spi, .i2c:
+            let spi = options.bus == .spi
+            return try LogicDecode.synchronous(data, clock: signal(options.clock),
+                                               secondary: spi ? options.secondary.map { try signal($0) } : nil,
+                                               select: spi ? options.select.map { try signal($0) } : nil,
+                                               options: options, offset: offset, limit: limit)
+        case .onewire, .i2s:
+            let audio = options.bus == .i2s
+            return try LogicDecode.peripheral(data, clock: audio ? signal(options.clock) : nil,
+                                              select: audio ? options.select.map { try signal($0) } : nil,
+                                              options: options, offset: offset, limit: limit)
+        case .modbus, .dmx512:
+            return try LogicDecode.industrial(data, options: options, offset: offset, limit: limit)
+        case .nec, .ws2812:
+            return try LogicDecode.pulse(data, options: options, offset: offset, limit: limit)
+        }
+    }
+}
+
+struct LogicReport: Encodable, Sendable {
+    let options: LogicOptions
+    let rateHz: Double
+    let suppliedRate: Bool
+    let levels: [String: Double]
+    let baud: Double?
+    let dataBaud: Double?
+    let details: [String: String]
+    let confidence: Double
+    let total: Int
+    let errorCount: Int
+    let firstErrorOffset: Int?
+    private(set) var offset: Int
+    private(set) var events: [LogicEvent]
+    private(set) var next: Int?
+
+    func page(offset: Int, limit: Int) -> LogicReport? {
+        guard (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else { return nil }
+        let start = offset - self.offset, end = min(total, offset + limit)
+        var page = self
+        page.offset = offset
+        if offset >= total || limit == 0 {
+            page.events = []
+        } else {
+            guard start >= 0, end - self.offset <= events.count else { return nil }
+            page.events = Array(events[start..<(end - self.offset)])
+        }
+        page.next = limit > 0 && end < total ? end : nil
+        return page
+    }
+}
+
+/// Keep the digitized traces available for the view, but never include the
+/// millions of individual bits and transition indices in an MCP response.
+struct LogicAnalysis: Sendable {
+    let input: LogicInput
+    let report: LogicReport
+
+    init(frame: ScopeFrame, range: Range<Int>, options: LogicOptions, offset: Int = 0, limit: Int = 96) throws {
+        guard (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
+            throw ScopeError("协议事件分页越界")
+        }
+        let input = try LogicInput(frame: frame, range: range, channels: options.names, options: options)
+        let output = try input.decode(options, offset: offset, limit: limit)
+        let stop = offset + output.events.count
+        self.input = input
+        report = LogicReport(options: options, rateHz: input.rateHz, suppliedRate: input.suppliedRate,
+                             levels: input.levels, baud: output.baud, dataBaud: output.details["dataBaud"].flatMap(Double.init),
+                             details: output.details, confidence: output.confidence, total: output.total,
+                             errorCount: output.errorCount, firstErrorOffset: output.firstErrorOffset,
+                             offset: offset, events: try output.events.map(input.rebase),
+                             next: limit > 0 && stop < output.total ? stop : nil)
+    }
+}

@@ -74,6 +74,7 @@ struct LogicOutput: Sendable {
     private(set) var events = [LogicEvent]()
     private(set) var total = 0
     private(set) var errorCount = 0
+    private(set) var firstErrorOffset: Int?
     var baud: Double?
     var confidence = 0.0
     var details = [String: String]()
@@ -85,7 +86,10 @@ struct LogicOutput: Sendable {
 
     mutating func append(_ event: LogicEvent) {
         if total >= offset && events.count < limit { events.append(event) }
-        if !event.errors.isEmpty { errorCount += 1 }
+        if !event.errors.isEmpty {
+            if firstErrorOffset == nil { firstErrorOffset = total }
+            errorCount += 1
+        }
         total += 1
     }
 }
