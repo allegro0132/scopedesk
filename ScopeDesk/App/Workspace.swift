@@ -27,6 +27,7 @@ struct DeskWorkspace: View {
                     .clipShape(RoundedRectangle(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(DeskColor.line))
                     if desk.plot == .logic { LogicEvents(desk: desk) }
+                    else if desk.plot.signal { SignalReadouts(desk: desk) }
                     else { MeasurementsTable(desk: desk) }
                 }.padding(.horizontal, 17).padding(.vertical, 14)
                 DeskDivider(vertical: true)
@@ -62,16 +63,9 @@ struct DeskWorkspace: View {
             Text("ScopeDesk").font(.system(size: 19, weight: .semibold))
             Text("PXIe-5160").font(mono(11)).foregroundStyle(DeskColor.muted)
             Spacer()
-            HStack(spacing: 3) {
-                ForEach(DeskPlot.allCases, id: \.self) { plot in
-                    Button {
-                        desk.plot = plot
-                        if plot == .logic { desk.inspector = 4 }
-                        else if plot != .time { desk.inspector = 2 }
-                    } label: { Label(plot.rawValue, systemImage: plot.icon) }
-                    .buttonStyle(Chip(color: DeskColor.accent, active: desk.plot == plot))
-                    .disabled((plot == .spectrum && desk.frame.intervalS == nil) || (plot == .xy && desk.channels.count < 2))
-                }
+            ViewThatFits(in: .horizontal) {
+                plotChoices.fixedSize()
+                plotChoices.labelStyle(.titleOnly).fixedSize()
             }
             .padding(3).background(DeskColor.background, in: RoundedRectangle(cornerRadius: 8))
             Spacer()
@@ -94,6 +88,12 @@ struct DeskWorkspace: View {
                 Button("导出测量报告 JSON…") { desk.export(.report) }.disabled(desk.current == nil)
                 if desk.logicReport != nil {
                     Button("导出选区全部协议事件 CSV…") { desk.export(.decoded) }
+                }
+                if let report = desk.current?.pwm {
+                    Button(report.settings.issuesOnly ? "导出全部异常周期 CSV…" : "导出全部 PWM 周期 CSV…") { desk.export(.cycles) }
+                }
+                if desk.current?.integrity?.eye != nil {
+                    Button("导出眼图掩模越界区间 CSV…") { desk.export(.mask) }
                 }
                 if desk.current?.spectrum != nil {
                     Button("导出频谱 CSV…") { desk.export(.spectrum) }
@@ -122,6 +122,26 @@ struct DeskWorkspace: View {
             .help(desk.running ? "Stop · 冻结当前帧" : canRun ? "Run · 连续更新" : "请先在采集面板启用只读缓存监看")
         }
         .padding(.horizontal, 18).frame(height: 60).background(DeskColor.panel)
+    }
+
+    private var plotChoices: some View {
+        HStack(spacing: 3) {
+            ForEach(DeskPlot.allCases, id: \.self) { plot in
+                Button {
+                    if plot.signal, desk.plot == .time, let previous = desk.signalReturn, previous.plot == plot,
+                       previous.id == desk.page.id, previous.channel == desk.primary, previous.viewport.bounds == desk.recordRange {
+                        desk.restoreSignalView()
+                    } else {
+                        desk.plot = plot
+                        if plot == .logic { desk.inspector = 4 }
+                        else if plot != .time { desk.inspector = 2 }
+                    }
+                } label: { Label(plot.rawValue, systemImage: plot.icon) }
+                .buttonStyle(Chip(color: DeskColor.accent, active: desk.plot == plot))
+                .help(plot == .integrity ? "信号完整性 · 眼图、抖动与边沿测量" : plot.rawValue)
+                .disabled((plot == .spectrum && desk.frame.intervalS == nil) || (plot == .xy && desk.channels.count < 2))
+            }
+        }
     }
 
     private var canRun: Bool { desk.request.source != .device || desk.request.monitorCache }

@@ -150,6 +150,37 @@ enum Render {
             try render(bus.rawValue, bus == .spi || bus == .canfd ? 1130 : 1350, bus == .spi || bus == .canfd ? 735 : 842)
             precondition(model.logicReport?.total ?? 0 > 0 && model.error == nil && model.analysisError == nil)
         }
+        model.showSignalDemo(.pwm)
+        pump(0.45)
+        model.pwm.minDutyPercent = 25
+        model.pwm.maxDutyPercent = 75
+        try render("pwm")
+        precondition(model.current?.pwm?.total == 80 && (model.current?.pwm?.issueCount ?? 0) > 0)
+        model.pwm.issuesOnly = true
+        try render("pwm-issues", 1130, 735)
+        guard let cycle = model.current?.pwm?.cycles.first else { throw ScopeError("缺失 PWM 结果") }
+        model.showCycleInTime(cycle)
+        precondition(model.b - model.a == 100)
+        try render("pwm-time", 1130, 735)
+        model.restoreSignalView()
+        model.showSignalDemo(.integrity)
+        pump(0.45)
+        try render("integrity")
+        precondition(model.current?.integrity?.eye?.maskHits == 0)
+        model.showEdgeProfile = true
+        try render("edges", 1130, 735)
+        model.showEdgeProfile = false
+        model.integrity.maskWidthUI = 0.96
+        model.integrity.maskHeight = 0.9
+        model.showMaskEvents = true
+        try render("mask", 1130, 735)
+        precondition((model.current?.integrity?.eye?.maskEvents ?? 0) > 0)
+        model.showAnalogDemo()
+        pump(0.4)
+        model.plot = .integrity
+        model.inspector = 2
+        try render("integrity-no-clock", 1130, 735)
+        precondition(model.current?.integrity?.eye == nil && model.analysisError == nil)
         window.orderOut(nil)
     }
 }

@@ -44,6 +44,16 @@ final class DeskModel: ObservableObject {
     @Published var logicPageAnchor: (range: Range<Int>, offset: Int)?
     @Published var detection: DeskDetection?
     @Published var detecting = false
+    @Published var pwm = PWMSettings() {
+        didSet { if pwm != oldValue && plot == .pwm { signalPage = nil } }
+    }
+    @Published var integrity = IntegritySettings() {
+        didSet { if integrity != oldValue && plot == .integrity { signalPage = nil } }
+    }
+    @Published var signalPage: SignalPage?
+    @Published var signalReturn: SignalReturn?
+    @Published var showEdgeProfile = false
+    @Published var showMaskEvents = false
     @Published var gate = DeskGate.record
     @Published var primary = "A0"
     @Published var secondary = "A1"
@@ -125,7 +135,9 @@ final class DeskModel: ObservableObject {
                      compare: compare && plot != .logic, lag: maxLag,
                      reference: plot == .logic ? nil : activeReference, referenceLag: referenceLag,
                      frequencyRange: plot == .spectrum ? frequencyRange : nil,
-                     logic: plot == .logic ? logic : nil, logicOffset: plot == .logic ? logicOffset : 0)
+                     logic: plot == .logic ? logic : nil, logicOffset: plot == .logic ? logicOffset : 0,
+                     pwm: plot == .pwm ? pwm : nil, integrity: plot == .integrity ? integrity : nil,
+                     signalOffset: plot.signal ? signalOffset : 0)
     }
     var current: DeskPage.Analysis? { analysis?.key == key ? analysis : nil }
     var stats: [String: TraceMetrics] {
@@ -170,7 +182,7 @@ final class DeskModel: ObservableObject {
     func zoomCursors() { viewport.set(first: min(a, b), count: abs(a - b) + 1) }
 
     func setGate(_ next: DeskGate) {
-        if gate != next { resetLogicView() }
+        if gate != next { resetLogicView(); signalPage = nil }
         gate = next
         if next == .cursors && !cursors { cursors = true; placeCursors() }
     }
@@ -183,6 +195,7 @@ final class DeskModel: ObservableObject {
 
     func select(_ name: String) {
         guard channels.contains(name) else { return }
+        if primary != name { signalPage = nil; signalReturn = nil }
         if name == secondary && primary != name { secondary = primary }
         primary = name
         hidden.remove(name)
@@ -244,6 +257,16 @@ final class DeskModel: ObservableObject {
         let previous = page
         let keep = preserve && previous.frame.count == next.frame.count && previous.frame.channels == next.frame.channels
         page = next
+        if signalPage != nil { signalPage = nil }
+        if signalReturn != nil { signalReturn = nil }
+        if frame.intervalS == nil {
+            if integrity.bitRateHz != nil { integrity.bitRateHz = nil }
+            if pwm.nominalHz != nil { pwm.nominalHz = nil }
+        }
+        if previous.frame.unit != frame.unit {
+            integrity.low = nil; integrity.high = nil
+            pwm.threshold = nil; pwm.hysteresis = nil
+        }
         prepareLogic(previous: previous.frame, preserve: keep)
         if previous.frame.intervalS != frame.intervalS { frequencyRange = nil }
         let names = channels

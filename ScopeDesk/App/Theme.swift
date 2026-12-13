@@ -47,6 +47,8 @@ extension DeskPlot {
         case .xy: return "circle.dotted"
         case .histogram: return "chart.bar.fill"
         case .logic: return "square.stack.3d.down.right"
+        case .pwm: return "waveform.path.ecg"
+        case .integrity: return "eye"
         }
     }
 }

@@ -26,7 +26,8 @@ struct DeskInspector: View {
                     case 4: DeskLogicControls(desk: desk)
                     default: sharing
                     }
-                }.id(desk.inspector).padding(17).frame(maxWidth: .infinity, alignment: .leading)
+                }.id(String(desk.inspector) + (desk.inspector == 2 ? desk.plot.rawValue : ""))
+                    .padding(17).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .font(.system(size: 12.5)).controlSize(.small)

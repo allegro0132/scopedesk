@@ -1,10 +1,10 @@
 import Foundation
 
 enum DeskOutput {
-    case csv, relativeCSV, snapshot, report, spectrum, peaks, decoded
+    case csv, relativeCSV, snapshot, report, spectrum, peaks, decoded, cycles, mask
     var ext: String {
         switch self {
-        case .csv, .relativeCSV, .spectrum, .peaks, .decoded: return "csv"
+        case .csv, .relativeCSV, .spectrum, .peaks, .decoded, .cycles, .mask: return "csv"
         case .snapshot: return "scope"
         case .report: return "json"
         }
@@ -114,12 +114,27 @@ struct DeskSelection {
         }
         if let histogram = analysis.histogram { result["histogram"] = try encodedObject(histogram) }
         if let phase = analysis.phase { result["xy"] = phase.summary(x: key.channel, y: key.other) }
+        if key.plot.signal || key.plot == .logic { result["first"] = key.range.lowerBound }
+        if let pwm = analysis.pwm { result["pwm"] = try encodedObject(pwm) }
+        if let integrity = analysis.integrity { result["integrity"] = try encodedObject(integrity) }
         if let logic = analysis.logic { result["logic"] = try encodedObject(logic.report) }
         return try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes])
     }
 
     func write(_ type: DeskOutput, to url: URL, analysis: DeskPage.Analysis?) throws {
         switch type {
+        case .cycles:
+            guard let analysis, analysis.key == key, let report = analysis.pwm else {
+                throw ScopeError("请先完成 PWM 分析")
+            }
+            try DeskSignalCSV.pwm(page.values(key.channel, key.range), frame: page.sourceFrame(key.channel),
+                                  channel: key.channel, report: report, to: url)
+        case .mask:
+            guard let analysis, analysis.key == key, let report = analysis.integrity, report.eye != nil else {
+                throw ScopeError("请先完成眼图分析")
+            }
+            try DeskSignalCSV.mask(page.values(key.channel, key.range), frame: page.sourceFrame(key.channel),
+                                   channel: key.channel, report: report, to: url)
         case .decoded:
             guard let analysis, analysis.key == key, let logic = analysis.logic else {
                 throw ScopeError("请先完成协议解码")

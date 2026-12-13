@@ -5,6 +5,16 @@ struct DeskAnalysisControls: View {
 
     var body: some View {
         Group {
+            if desk.plot.signal {
+                DeskSignalControls(desk: desk)
+                DeskDivider()
+            } else if desk.plot == .time, let previous = desk.signalReturn, previous.id == desk.page.id,
+                      previous.channel == desk.primary, previous.viewport.bounds == desk.recordRange {
+                Button { desk.restoreSignalView() } label: {
+                    Label("返回" + previous.plot.rawValue + "分析", systemImage: "arrow.uturn.backward")
+                }.controlSize(.regular)
+                DeskDivider()
+            }
             DeskSection("分析选区", "scope") {
                 Picker("主通道", selection: Binding(get: { desk.primary }, set: desk.select)) {
                     ForEach(desk.channels, id: \.self) { Text($0).tag($0) }
@@ -74,7 +84,7 @@ struct DeskAnalysisControls: View {
                 math
                 DeskDivider()
             }
-            if let m = desk.stats[desk.primary] {
+            if !desk.plot.signal, let m = desk.stats[desk.primary] {
                 DeskSection("测量详情 · " + desk.primary, "ruler") {
                     row("交流有效值", compact(m.acRMS, desk.page.unit(desk.primary)))
                     row("峰值因数", compact(m.crestFactor))

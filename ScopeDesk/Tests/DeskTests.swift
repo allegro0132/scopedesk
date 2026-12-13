@@ -157,6 +157,78 @@ struct DeskTests {
         precondition(desk.frame.metadata.details["averages"] == "2" && desk.request.offset == 0)
     }
 
+    static func signalWorkspace(_ root: URL) async throws {
+        let desk = DeskModel()
+        desk.showSignalDemo(.pwm)
+        try await wait { !desk.locked }
+        await desk.refreshAnalysis()
+        precondition(desk.primary == "A0" && desk.inspector == 2 && desk.current?.pwm?.total == 80)
+        desk.request.simulation.samples = 48_000
+        desk.acquire()
+        try await wait { !desk.locked }
+        desk.setGate(.cursors)
+        desk.a = 301; desk.b = 47_812
+        desk.pwm.minDutyPercent = 25; desk.pwm.maxDutyPercent = 75
+        desk.pwm.issuesOnly = true
+        await desk.refreshAnalysis()
+        precondition(desk.current?.pwm?.next == 96)
+        desk.turnSignalPage(96)
+        await desk.refreshAnalysis()
+        let p = desk.current!.pwm!
+        precondition(p.offset == 96 && p.issueCount == p.matches && p.total > p.matches)
+        let report = try JSONSerialization.jsonObject(with: desk.selection.report(desk.current!)) as! [String: Any]
+        precondition((report["pwm"] as? [String: Any])?["total"] as? Int == p.total && report["first"] as? Int == 301)
+        let item = p.cycles[0]
+        let file = root.appendingPathComponent("cycles.csv")
+        try desk.selection.write(.cycles, to: file, analysis: desk.current)
+        let cycles = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+        precondition(cycles.count == p.matches + 1 && cycles[97].hasPrefix("\(item.index),A0,\(item.first),"))
+        desk.showCycleInTime(item)
+        precondition(desk.plot == .time && desk.cursors && desk.a == Int(item.crossingSample.rounded()) && desk.b - desk.a == 100)
+        precondition(desk.viewport.range.contains(desk.a) && desk.viewport.range.contains(desk.b))
+        desk.setGate(.visible)
+        desk.restoreSignalView()
+        precondition(desk.plot == .pwm && desk.signalOffset == 96 && desk.gateRange == 301..<47_813)
+        desk.pwm.issuesOnly = false
+        precondition(desk.signalOffset == 0)
+        desk.showSignalDemo(.integrity)
+        try await wait { !desk.locked }
+        await desk.refreshAnalysis()
+        let e = desk.current!.integrity!.eye!
+        precondition(e.maskHits == 0 && desk.current?.eyeImage?.width == 640 && desk.current?.eyeImage?.height == 320)
+        desk.integrity.bitRateHz = 25_000
+        desk.integrity.maskWidthUI = 1
+        desk.integrity.maskHeight = 0.85
+        await desk.refreshAnalysis()
+        let mask = desk.current!.integrity!.eye!
+        precondition(mask.maskEvents > 96 && mask.violations.count == 96 && mask.next == 96)
+        let violations = root.appendingPathComponent("violations.csv")
+        try desk.selection.write(.mask, to: violations, analysis: desk.current)
+        let events = try String(contentsOf: violations, encoding: .utf8).split(separator: "\n")
+        precondition(events.count == mask.maskEvents + 1 && events[1].hasPrefix("0,A0,\(mask.firstMaskSample!),"))
+        let summary = try JSONSerialization.jsonObject(with: desk.selection.report(desk.current!)) as! [String: Any]
+        let signal = summary["integrity"] as! [String: Any]
+        precondition((signal["eye"] as? [String: Any])?["maskHits"] as? Int == mask.maskHits && signal["eyeImage"] == nil)
+        desk.turnSignalPage(96)
+        await desk.refreshAnalysis()
+        let hit = desk.current!.integrity!.eye!.violations[0]
+        desk.showSignalInTime(hit.first, hit.count)
+        precondition(desk.plot == .time && desk.a == hit.first && desk.viewport.range.contains(desk.b))
+        desk.restoreSignalView()
+        desk.integrity = .init(uiSamples: 3)
+        await desk.refreshAnalysis()
+        precondition(desk.current?.integrity?.eye == nil && desk.current?.eyeImage == nil && desk.analysisError == nil)
+        desk.integrity.maskHeight = 2
+        await desk.refreshAnalysis()
+        precondition(desk.analysisError != nil && desk.current == nil)
+        desk.integrity = .init()
+        desk.acquire(loop: true)
+        try await wait { desk.running && desk.current?.integrity?.eye != nil }
+        desk.stop()
+        try await wait { !desk.locked }
+        precondition(desk.error == nil && desk.analysisError == nil)
+    }
+
     static func logicWorkspace() async throws {
         let desk = DeskModel()
         for bus in LogicBus.allCases {
@@ -512,6 +584,7 @@ struct DeskTests {
         try await captureModes(root)
         try await sharedStream(root)
         try await logicWorkspace()
+        try await signalWorkspace(root)
         print("Desk model: acquisitions, replay, trigger gates, math, reference, history, error recovery and stop passed")
     }
 }

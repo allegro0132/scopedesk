@@ -7,6 +7,10 @@ enum DeskPlot: String, CaseIterable, Codable {
     case xy = "XY"
     case histogram = "分布"
     case logic = "逻辑"
+    case pwm = "PWM"
+    case integrity = "完整性"
+
+    var signal: Bool { self == .pwm || self == .integrity }
 }
 
 enum DeskSource: String, CaseIterable, Codable {
@@ -256,6 +260,9 @@ struct DeskPage {
         let frequencyRange: ClosedRange<Double>?
         var logic: LogicOptions?
         var logicOffset = 0
+        var pwm: PWMSettings?
+        var integrity: IntegritySettings?
+        var signalOffset = 0
     }
 
     struct Analysis {
@@ -267,6 +274,11 @@ struct DeskPage {
         var phase: PhasePortrait?
         var phaseImage: CGImage?
         var logic: LogicAnalysis?
+        var pwm: PWMReport?
+        var integrity: IntegrityReport?
+        var edges: EdgeProfile?
+        var eyeImage: CGImage?
+        var eyeRange: ClosedRange<Double>?
         var comparison: TraceComparison?
         var referenceComparison: TraceComparison?
     }
@@ -296,11 +308,23 @@ struct DeskPage {
             if key.channel != key.other && channels.contains(key.other) {
                 let phase = try PhasePortrait(x: x, y: values(key.other, range))
                 result.phase = phase
-                result.phaseImage = phase.bitmap()
+                result.phaseImage = Self.bitmap(phase.density, width: phase.side, height: phase.side, peak: phase.maxDensity)
             }
         case .logic:
             if let options = key.logic {
                 result.logic = try LogicAnalysis(frame: frame, range: range, options: options, offset: key.logicOffset)
+            }
+        case .pwm:
+            result.pwm = try PWMReport(x, intervalS: frame.intervalS, settings: key.pwm ?? .init(),
+                                       offset: key.signalOffset, limit: 96, bins: 768)
+        case .integrity:
+            let analysis = try SignalIntegrity(x, intervalS: frame.intervalS, settings: key.integrity ?? .init(),
+                                               offset: key.signalOffset, limit: 96, side: 320, interpolate: true)
+            result.integrity = analysis.report
+            result.edges = EdgeProfile(x, report: analysis.report)
+            if let grid = analysis.grid {
+                result.eyeRange = grid.minimum...grid.maximum
+                result.eyeImage = Self.bitmap(grid.density, width: grid.width, height: grid.height, peak: grid.maxDensity)
             }
         case .time: break
         }
@@ -316,15 +340,16 @@ struct DeskPage {
     }
 }
 
-private extension PhasePortrait {
+private extension DeskPage {
     // Make the occupancy image off the UI actor. One translucent pixel per
     // occupied cell keeps isolated pairs visible among frequent samples.
-    func bitmap() -> CGImage? {
+    static func bitmap(_ density: [UInt32], width: Int, height: Int, peak: UInt32) -> CGImage? {
+        guard peak > 0 && density.count == width * height else { return nil }
         var rgba = [UInt8](repeating: 0, count: density.count * 4)
-        let denominator = log1p(Double(maxDensity))
+        let denominator = log1p(Double(peak))
         for i in density.indices where density[i] > 0 {
             let t = log1p(Double(density[i])) / denominator
-            let j = ((side - i / side - 1) * side + i % side) * 4
+            let j = ((height - i / width - 1) * width + i % width) * 4
             let alpha = 0.52 + t * 0.48
             rgba[j] = UInt8((31 + 135 * t) * alpha)
             rgba[j + 1] = UInt8((139 + 113 * t) * alpha)
@@ -332,8 +357,8 @@ private extension PhasePortrait {
             rgba[j + 3] = UInt8(255 * alpha)
         }
         guard let provider = CGDataProvider(data: Data(rgba) as CFData) else { return nil }
-        return CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32,
-                       bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+        return CGImage(width: width, height: height, bitsPerComponent: 8, bitsPerPixel: 32,
+                       bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
