@@ -71,29 +71,49 @@ struct SignalLevels: Codable, Sendable {
 /// Timestamp the last central crossing before a Schmitt-trigger transition.
 /// Reject excursions that return to the previous side within the dead band.
 enum SignalCrossings {
-    static func scan(_ samples: ArraySlice<Double>, threshold: Double, hysteresis: Double,
-                     accept: (_ index: Double, _ rising: Bool) -> Void) {
-        guard let first = samples.first else { return }
-        let upper = threshold + hysteresis, lower = threshold - hysteresis
-        var state: Bool? = first <= lower ? false : first >= upper ? true : nil
-        var pending: Double?
-        var previous = first
-        for i in samples.indices.dropFirst() {
-            let value = samples[i]
-            defer { previous = value }
-            guard let high = state else {
-                if value <= lower { state = false } else if value >= upper { state = true }
-                continue
-            }
-            if high ? value > threshold : value < threshold { pending = nil; continue }
-            if pending == nil, value != previous {
-                pending = Double(i - 1) + (threshold - previous) / (value - previous)
-            }
-            if let time = pending, high ? value <= lower : value >= upper {
-                accept(time, !high)
-                state = !high
-                pending = nil
+    struct Stream {
+        let samples: ArraySlice<Double>
+        private let threshold, lower, upper: Double
+        private var state: Bool?
+        private var i: Int
+        private var pending: Double?
+
+        init(_ samples: ArraySlice<Double>, threshold: Double, hysteresis: Double) {
+            self.samples = samples
+            self.threshold = threshold
+            upper = threshold + hysteresis
+            lower = threshold - hysteresis
+            i = samples.startIndex + 1
+            if let first = samples.first {
+                state = first <= lower ? false : first >= upper ? true : nil
             }
         }
+
+        mutating func next() -> (time: Double, rising: Bool)? {
+            while i < samples.endIndex {
+                let value = samples[i], previous = samples[i - 1]
+                defer { i += 1 }
+                guard let high = state else {
+                    if value <= lower { state = false } else if value >= upper { state = true }
+                    continue
+                }
+                if high ? value > threshold : value < threshold { pending = nil; continue }
+                if pending == nil, value != previous {
+                    pending = Double(i - 1) + (threshold - previous) / (value - previous)
+                }
+                if let time = pending, high ? value <= lower : value >= upper {
+                    state = !high
+                    pending = nil
+                    return (time, !high)
+                }
+            }
+            return nil
+        }
+    }
+
+    static func scan(_ samples: ArraySlice<Double>, threshold: Double, hysteresis: Double,
+                     accept: (_ index: Double, _ rising: Bool) -> Void) {
+        var stream = Stream(samples, threshold: threshold, hysteresis: hysteresis)
+        while let edge = stream.next() { accept(edge.time, edge.rising) }
     }
 }

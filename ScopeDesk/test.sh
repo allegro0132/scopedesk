@@ -11,6 +11,7 @@ check Index ScopeDesk/Core/SampleIndex.swift ScopeDesk/Core/TriggerSearch.swift
 check Protocol ScopeDesk/Protocol/*.swift
 check Analysis ScopeDesk/Analysis/*.swift
 check Multimeter ScopeDesk/Analysis/*.swift
+check FrequencyCounter ScopeDesk/Analysis/*.swift
 check PhasePortrait ScopeDesk/Analysis/*.swift
 check PWM ScopeDesk/Analysis/*.swift
 check Integrity ScopeDesk/Analysis/*.swift ScopeDesk/Acquisition/{ScopeFrame,ScopeSimulation,SignalPreset}.swift
