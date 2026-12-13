@@ -23,7 +23,8 @@ extension ScopeTool {
         return [
             ScopeTool("scope_detect", """
                 Rank protocols and pin assignments on 1-4 channels (default all). Each candidate has reusable \
-                scope_decode arguments. No top-level protocol means uncertain. The scan may be shorter than the \
+                scope_decode arguments. SPI timing alone cannot establish MOSI vs MISO. Check evidence.ambiguity \
+                and use alternativeDecode to swap the two. No top-level protocol means uncertain. The scan may be shorter than the \
                 requested window. Optional threshold and ±hysteresis use signal units. Only supply rateHz for untimed data.
                 """, detect, ["frameId"]),
             ScopeTool("scope_decode", """
@@ -57,6 +58,9 @@ struct LogicTools {
                                     "decode": Self.decodeArguments(choice.options, for: args)]
             item["baud"] = choice.baud
             item["dataBaud"] = choice.dataBaud
+            if choice.options.bus == .spi, let swapped = choice.options.swappedSPI {
+                item["alternativeDecode"] = Self.decodeArguments(swapped, for: args)
+            }
             return item
         }
         var result: JSONObject = ["candidates": candidates, "scanFirst": scan.range.lowerBound,

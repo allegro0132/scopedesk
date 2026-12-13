@@ -131,6 +131,13 @@ extension DeskModel {
         logicPageAnchor = nil
         busView = ScopeViewport(gateRange)
         status = "\(item.options.bus.title) · \(item.options.names.joined(separator: " / ")) · 评分 \(Int(item.confidence * 100))%"
+        if item.evidence["ambiguity"] == "spiDataDirection" { status += " · 请核对 MOSI / MISO 方向" }
+    }
+
+    func swapSPIData() {
+        guard !locked, let swapped = logic.swappedSPI else { return }
+        logic = swapped
+        status = "已互换 SPI 数据线 · MOSI \(swapped.data) · MISO \(swapped.secondary ?? "")"
     }
 
     func turnLogicPage(_ offset: Int, selecting: Int? = nil) {

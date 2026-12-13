@@ -72,6 +72,31 @@ private final class EventCollector: LogicEventConsumer, @unchecked Sendable {
         }
         let analog = try ScopeFrame.simulate()
         _ = try evaluate(analog, expected: nil)
+        // Clock-like waveforms and independent digital lines can form
+        // plausible words. Neither is sufficient for a protocol verdict.
+        var seed: UInt32 = 611
+        let count = 16_384
+        func randomBits(_ width: Int) -> [Double] {
+            var value = 0.0
+            return (0..<count).map { i in
+                if i % width == 0 {
+                    seed = seed &* 1_664_525 &+ 1_013_904_223
+                    value = Double(seed >> 31)
+                }
+                return value
+            }
+        }
+        for width in [4, 10, 20, 40, 100] {
+            let clock = (0..<count).map { Double(($0 / width) % 2) }
+            let inputs = [["A0": clock], ["A0": clock, "A1": clock],
+                          ["A0": randomBits(width), "A1": randomBits(width), "B0": randomBits(width)]]
+            for columns in inputs {
+                let frame = try ScopeFrame(channels: columns.keys.sorted(), values: columns, unit: "V", startS: 0,
+                                           intervalS: 1e-7, source: "unframed \(width)", first: 0,
+                                           metadata: .init(format: "csv", origin: "file", totalSamples: count))
+                _ = try evaluate(frame, expected: nil)
+            }
+        }
         let uart = try ScopeFrame.logicExample(.uart)
         var samples = uart.values["A0"]!
         samples[samples.firstIndex(of: 3.3)!] = 90

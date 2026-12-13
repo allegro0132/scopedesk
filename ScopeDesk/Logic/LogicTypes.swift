@@ -46,6 +46,14 @@ struct LogicOptions: Equatable, Codable, Sendable {
     var addressBytes = 3
     var turnaround = 1
 
+    var swappedSPI: Self? {
+        guard bus == .spi || bus == .spiflash, let secondary, secondary != data else { return nil }
+        var updated = self
+        updated.data = secondary
+        updated.secondary = data
+        return updated
+    }
+
     var names: [String] {
         switch bus {
         case .swd, .i2c, .i2creg, .smbus, .pmbus: return [data, clock]

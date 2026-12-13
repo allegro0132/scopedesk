@@ -265,6 +265,18 @@ struct DeskTests {
             precondition(report.total > 0 && report.errorCount == 0 && report.events.count <= 96)
             let json = try JSONSerialization.jsonObject(with: desk.selection.report(desk.current!)) as! [String: Any]
             precondition((json["logic"] as? [String: Any])?["total"] as? Int == report.total)
+            if bus == .spi {
+                let before = desk.logic
+                desk.swapSPIData()
+                await desk.refreshAnalysis()
+                precondition(desk.logic.data == before.secondary && desk.logic.secondary == before.data)
+                precondition(desk.logic.clock == before.clock && desk.logic.select == before.select)
+                let word = desk.logicReport!.events.first { $0.kind == "word" }!
+                let original = report.events.first { $0.kind == "word" }!
+                precondition(word.fields["mosi"] == original.fields["miso"] && word.fields["miso"] == original.fields["mosi"])
+                desk.swapSPIData()
+                precondition(desk.logic == before)
+            }
             if bus == .spiflash || bus == .pmbus {
                 let pins = desk.logic.names
                 desk.changeBus(bus == .spiflash ? .spi : .i2c)

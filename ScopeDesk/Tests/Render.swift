@@ -145,8 +145,7 @@ enum Render {
         model.stop()
         pump(0.25)
         precondition(model.frame.count == 4096 && model.error == nil && !model.running)
-        for bus in [LogicBus.spi, .canfd, .usbpd, .usbfs, .i2c, .dmx512, .uart, .swd, .swo, .jtag,
-                    .spiflash, .i2creg, .smbus, .pmbus] {
+        for bus in LogicBus.allCases {
             model.showLogicDemo(bus)
             pump(0.4)
             if bus == .usbpd || bus == .usbfs || bus == .i2c { model.focusLogicEvent(2) }
@@ -154,9 +153,10 @@ enum Render {
             if [.swo, .jtag, .i2creg].contains(bus) { model.focusLogicEvent(1) }
             if [.spiflash, .pmbus].contains(bus) { model.focusLogicEvent(2) }
             if bus == .dmx512 { model.turnLogicPage(480) }
-            if bus == .uart {
+            if bus == .uart || bus == .spi {
                 model.identifyBus()
                 pump(0.5)
+                precondition(model.recentDetection?.identified?.options.bus == bus)
             }
             try render(bus.rawValue, bus == .spi || bus == .canfd ? 1130 : 1350, bus == .spi || bus == .canfd ? 735 : 842)
             precondition(model.logicReport?.total ?? 0 > 0 && model.error == nil && model.analysisError == nil)

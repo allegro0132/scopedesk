@@ -35,15 +35,25 @@ struct LogicDetection: Sendable {
             // A sample rate that is insufficient for one of the decoders
             // must not prevent another decoder from using the same trace.
             guard let out = try? input.decode(options, offset: 0, limit: 0),
-                  out.total > 0, out.confidence.isFinite, out.confidence >= 0.12,
-                  out.confidence > (best[options.bus]?.confidence ?? 0) else { return }
-            let evidence = out.details.filter { key, _ in
+                  out.total > 0, out.confidence.isFinite, out.confidence >= 0.12 else { return }
+            if let prior = best[options.bus], out.confidence <= prior.confidence {
+                // Both SPI data lines can satisfy exactly the same timing.
+                // Use the stable source order only as a tie breaker. The
+                // channel subset order is not evidence of wire direction.
+                guard options.bus == .spi, out.confidence == prior.confidence, options.swappedSPI == prior.options,
+                      let a = frame.channels.firstIndex(of: options.data),
+                      let b = frame.channels.firstIndex(of: prior.options.data), a < b else { return }
+            }
+            var evidence = out.details.filter { key, _ in
                 ["crcMatched", "validFrames", "validPackets", "validBytes", "framingErrors", "valid",
                  "bytes", "frames", "transactions", "completeSegments", "baudSource", "sampleEdge",
                  "alignment", "ambiguousModes", "words", "pixels", "resets", "presence", "switched",
                  "frameRateHz", "wordBits", "repeats", "ambiguity", "payloadBytes", "completedNegotiations",
                  "idcodes", "captureIRMatches", "syncs", "modeSwitches", "stimulusPackets", "validTransactions",
                  "pairedReads", "repeatedReads", "knownCommands", "engineeringValues"].contains(key)
+            }
+            if options.bus == .spi, options.secondary != nil {
+                evidence["ambiguity"] = "spiDataDirection"
             }
             best[options.bus] = LogicCandidate(options: options, baud: out.baud,
                                                dataBaud: out.details["dataBaud"].flatMap(Double.init),

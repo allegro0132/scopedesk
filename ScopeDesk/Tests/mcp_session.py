@@ -1,5 +1,6 @@
 """Integration tests against the built executable. No device or network access."""
 from pathlib import Path
+from itertools import permutations
 import json
 import math
 import os
@@ -373,6 +374,29 @@ def logic():
         assert scan['protocol'] == protocol and scan['scanCount'] == frame['count'], scan
         best = scan['candidates'][0]
         assert best['decode']['frameId'] == fid and best['confidence'] > 0.7, best
+        # The frame has a fixed wiring order. Filtering a channel set in a
+        # different order must not change the sampled words or pin roles.
+        if len(frame['channels']) > 1:
+            reference = c.call('decode', **frame['decode'], limit=128)
+            for pins in permutations(frame['channels']):
+                trial = c.call('detect', frameId=fid, channels=list(pins))
+                assert trial['protocol'] == protocol, (protocol, pins)
+                mapping = trial['candidates'][0]['decode']
+                replay = c.call('decode', **mapping, limit=128)
+                assert replay['events'] == reference['events'], (protocol, pins, mapping)
+        if protocol == 'spi':
+            assert best['evidence']['ambiguity'] == 'spiDataDirection'
+            swap = best['alternativeDecode']
+            assert swap['data'] == best['decode']['secondary'] and swap['secondary'] == best['decode']['data']
+            alternate = c.call('decode', **swap, limit=128)
+            assert len(alternate['events']) == len(reference['events'])
+            for event, reverse in zip(reference['events'], alternate['events']):
+                assert event['first'] == reverse['first'] and event['count'] == reverse['count']
+                if event['kind'] == 'word':
+                    assert event['fields']['mosi'] == reverse['fields']['miso']
+                    assert event['fields']['miso'] == reverse['fields']['mosi']
+        else:
+            assert 'alternativeDecode' not in best
         summary = c.call('decode', **best['decode'], limit=0)
         assert summary['total'] == expected and 'next' not in summary and summary['events'] == []
         assert c.last_bytes < 4096, c.last_bytes

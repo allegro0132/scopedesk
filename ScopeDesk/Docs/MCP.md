@@ -87,6 +87,7 @@ args = ["--shared"]
 
 - 内置协议示例会给出可直接传给 `scope_decode` 的 `decode` 参数。允许 `first`、`count` 改变模拟窗口，长于一轮时从头重复。示例时钟固定。
 - `scope_detect` 默认在最多四路输入中尝试通道分配，可用 `channels` 指定子集。结果按评分降序排列，每个候选的 `decode` 是一组调用参数。没有顶层 `protocol` 代表证据不足或存在接近的候选。实际探测范围见 `scanFirst`、`scanCount`，高密度长记录只探测首个活动区域。精确解码使用请求的整个范围。
+- 全双工 SPI 的候选会标出 `evidence.ambiguity="spiDataDirection"`。时序只能确认两条数据线共用相同采样沿，无法独立确定收发方向。可分别把 `decode` 和 `alternativeDecode` 传给 `scope_decode`，结合已知命令或接线验证 MOSI 和 MISO。
 - 两个工具都接受帧内 `first` 与 `count`、电平 `threshold`、半迟滞宽度 `hysteresis`、主数据线反相 `inverted`。无时基的帧必须提供经过确认的 `rateHz`，仅对本次数字化生效。有时基的帧不允许覆盖采样率。
 - `scope_decode` 默认返回 16 条，最多 128 条。先用 `limit:0` 查询 `total`、`errorCount`、`details`、速率和首个错误索引 `firstErrorOffset`。将该索引或 `next` 传给 `offset` 可定点查看。每个事件的 `first` 和 `count` 可直接传给 `scope_samples`，即使使用了非零解码起点也无需再加偏移。事件的源点号为返回的 `sourceFirst + event.first - first`。
 - 支持 `uart`、`rs232`、`lin`、`modbus`、`dmx512`、`spi`、`i2c`、`i2s`、`can`、`canfd`、`onewire`、`nec` 和 `ws2812`。单线默认取第一路 `data`，同步协议默认第二路为 `clock`。SPI 可传 `secondary`（MISO）、`select`（CS）、`activeHigh`、`spiMode`、`lsbFirst` 和 `wordBits`。I²S 用 `select` 指定 WS，`wordBits` 可选 16、24 或 32。串口可设 `baud`、`parity`、`dataBits`、`stopBits`。CAN FD 的 `baud` 是仲裁速率，`dataBaud` 是切换后的速率。省略速率会自动估计。

@@ -107,6 +107,14 @@ struct DeskLogicControls: View {
                 if bus == .spi || bus == .spiflash {
                     optionalPin("MISO", $desk.logic.secondary)
                     optionalPin("CS", $desk.logic.select)
+                    if desk.logic.swappedSPI != nil {
+                        Button { desk.swapSPIData() } label: {
+                            Label("互换 MOSI / MISO", systemImage: "arrow.left.arrow.right")
+                        }.disabled(desk.locked)
+                        if bus == .spi, desk.recentDetection?.identified?.options.bus == .spi {
+                            DeskHint("时序无法区分收发方向，请核对引脚或已知命令。")
+                        }
+                    }
                     if desk.logic.select != nil { Toggle("片选高有效", isOn: $desk.logic.activeHigh) }
                 }
                 if bus == .i2s { optionalPin("WS", $desk.logic.select) }
