@@ -15,11 +15,12 @@ import Foundation
         let library = try FileLibrary(root)
         let csv = root.appendingPathComponent("in.csv")
         func make(_ name: String, _ bytes: [UInt8], rate: Double? = 2e6,
-                  global: [String: Any] = [:], captures: [[String: Any]] = []) throws {
+                  global: [String: Any] = [:], captures: [[String: Any]] = [],
+                  annotations: [[String: Any]] = []) throws {
             var g: [String: Any] = ["core:datatype": name, "core:version": "1.2.5"]
             g["core:sample_rate"] = rate
             for (key, value) in global { g[key] = value }
-            let obj: [String: Any] = ["global": g, "captures": captures, "annotations": []]
+            let obj: [String: Any] = ["global": g, "captures": captures, "annotations": annotations]
             try JSONSerialization.data(withJSONObject: obj).write(to: meta)
             try Data(bytes).write(to: data, options: .atomic)
         }
@@ -58,6 +59,72 @@ import Foundation
         reject(try load(2))
         reject(try load(0, 3))
         reject(try ScopeFrame.open(meta, raw: true))
+        // Every capture must be valid, even if a different one was selected.
+        try make("ci8", samples, rate: 1e12,
+                 captures: [["core:sample_start": 0, "core:frequency": 1e12],
+                            ["core:sample_start": 2, "core:frequency": -1e12]],
+                 annotations: [["core:sample_start": 0], ["core:sample_start": 0, "core:sample_count": 2]])
+        let upper = try load(), lower = try load(0, 2)
+        precondition(upper.metadata.details["centerHz"].flatMap(Double.init) == 1e12)
+        precondition(lower.metadata.details["centerHz"].flatMap(Double.init) == -1e12)
+        for invalid in [1e12 + 1, -1e12 - 1] {
+            try make("ci8", samples, captures: [["core:sample_start": 0],
+                                              ["core:sample_start": 2, "core:frequency": invalid]])
+            reject(try load())
+        }
+        for invalid in [1e12 + 1, 1e-320] {
+            try make("ci8", samples, rate: invalid)
+            reject(try load())
+        }
+        try make("ci8", samples, rate: nil, global: ["core:offset": Int.max - 4])
+        let last = try load(3)
+        precondition(last.first == Int.max - 1 && last.count == 1 && last.metadata.totalSamples == Int.max)
+        try make("ci8", samples, rate: nil, global: ["core:offset": Int.max - 3])
+        reject(try load())
+        for extra: [String: Any] in [["core:version": "x.y.z"], ["core:version": "1.2"],
+                                     ["core:version": "1..2"], ["core:version": "1.2.3.4"],
+                                     ["core:sha512": String(repeating: "g", count: 128)]] {
+            try make("ci8", samples, global: extra)
+            reject(try load())
+        }
+        for rows: [[String: Any]] in [[[:]], [["core:sample_start": -1]],
+                                      [["core:sample_start": 0, "core:sample_count": -1]],
+                                      [["core:sample_start": 1], ["core:sample_start": 0]]] {
+            try make("ci8", samples, annotations: rows)
+            reject(try load())
+        }
+        let header = #"{"global":{"core:datatype":"ci8","core:version":"1.2.6"},"captures":[],"annotations":[]}"#
+        try header.data(using: .utf16LittleEndian)!.write(to: meta)
+        reject(try load())
+        for missing in [#","core:version":"1.2.6""#, #","annotations":[]"#] {
+            try Data(header.replacingOccurrences(of: missing, with: "").utf8).write(to: meta)
+            reject(try load())
+        }
+        let future: [String: Any] = ["name": "scopedesk", "version": "2.0.0", "optional": true]
+        let required: [String: Any] = ["name": "scopedesk", "version": "1.0.0", "optional": false]
+        let unknown: [String: Any] = ["name": "future_receiver", "version": "1.0.0", "optional": true]
+        let floats: [UInt8] = [0, 0, 128, 63, 0, 0, 0, 191]
+        try make("cf32_le", floats, global: ["core:extensions": [unknown, required],
+                                           "scopedesk:unit": "V", "scopedesk:start_s": -3])
+        let known = try load()
+        precondition(known.unit == "V" && known.startS == -3)
+        try make("cf32_le", floats, global: ["core:extensions": [future], "scopedesk:unit": "V",
+                                           "scopedesk:start_s": ["format": "changed"]])
+        let ignored = try load()
+        precondition(ignored.unit == "FS" && ignored.startS == 0)
+        try make("ci8", samples, global: ["core:extensions": [required], "scopedesk:unit": "V"])
+        reject(try load())
+        for invalid: [String: Any] in [
+            ["name": "future_receiver", "version": "1.0.0", "optional": false],
+            ["name": "scopedesk", "version": "2.0.0", "optional": false],
+            ["name": "test", "version": "1.0.0"], ["name": "test", "optional": true],
+            ["version": "1.0.0", "optional": true], ["name": "test", "version": "1", "optional": "true"],
+            ["name": "test", "version": "1.0.0", "optional": true, "extra": 1]
+        ] {
+            try make("ci8", samples, global: ["core:extensions": [required, invalid]])
+            reject(try load())
+        }
+        try make("ci8", samples)
         let revision = ScopeSnapshot.revision(of: meta)
         try Data(samples.reversed()).write(to: data, options: .atomic)
         precondition(revision != nil && revision != ScopeSnapshot.revision(of: meta))
@@ -87,6 +154,13 @@ import Foundation
         reject(try ScopeFrame.open(meta))
         try fm.removeItem(at: data)
         try fm.removeItem(at: meta)
+        for center in ["NaN", "unknown", "1e13", "-1000000000001"] {
+            let frame = try ScopeFrame(channels: ["I", "Q"], values: ["I": [1], "Q": [0]],
+                unit: "V", startS: 0, intervalS: 1e-6, source: "test",
+                metadata: .init(format: "ddc", origin: "test", totalSamples: 1, details: ["centerHz": center]))
+            reject(try SigMF.write(frame, i: "I", q: "Q", to: meta))
+            precondition(!fm.fileExists(atPath: data.path) && !fm.fileExists(atPath: meta.path))
+        }
         for unit in ["V", "FS", "code", "word"] {
             let frame = try ScopeFrame(channels: ["I", "Q"], values: ["I": [0.5, -2.3, 0], "Q": [1.0, .pi, -1]],
                 unit: unit, startS: -0.001, intervalS: 1e-6, source: "test", first: 97,
@@ -120,6 +194,6 @@ import Foundation
             let full = try load()
             precondition(full.values == input.values)
         }
-        print("SigMF integer and float formats, capture boundaries, checksum, root isolation, CSV and IQ round trips passed")
+        print("SigMF formats, metadata and extension checks, boundaries, checksum, root isolation and round trips passed")
     }
 }
