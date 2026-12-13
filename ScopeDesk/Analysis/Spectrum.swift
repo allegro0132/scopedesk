@@ -6,7 +6,7 @@ enum FFTWindow: String, Codable, CaseIterable, Sendable {
 
     /// Periodic windows. The window ends at the last actual sample, before
     /// any padding. Coherent gain is calculated from the actual weights.
-    fileprivate func weight(_ index: Int, count: Int) -> Double {
+    func weight(_ index: Int, count: Int) -> Double {
         let phase = 2 * Double.pi * Double(index) / Double(count)
         switch self {
         case .rectangular: return 1
