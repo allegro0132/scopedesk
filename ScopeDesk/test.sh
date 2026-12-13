@@ -16,3 +16,4 @@ bash ScopeDesk/Tests/test-server.sh
 "${compiler[@]}" "${modelSources[@]}" \
     ScopeDesk/Tests/DeskTests.swift -o "$out/test-Desk"
 "$out/test-Desk"
+SCOPEDESK_SERVER="$out/scopedesk-mcp-test" python3 ScopeDesk/Tests/roundtrip.py

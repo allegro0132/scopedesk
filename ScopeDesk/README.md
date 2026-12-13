@@ -52,7 +52,9 @@ build/ScopeDesk/test-Analysis --large
 python3 ScopeDesk/Tests/mcp_session.py --large
 ```
 
-第三条使用已构建的独立服务。测试程序会输出四路各 200 万点的模拟测量耗时和实际 stdio 回包大小。若本机安装了 Codex CLI，可另运行 `python3 ScopeDesk/Tests/codex_config.py` 验证启动配置。运行 `bash ScopeDesk/Tests/render.sh` 可用 AppKit 离屏生成界面预览，结果保存在 `build/ScopeDesk/screens/`。
+第一条包含工作台与 MCP 的往返测试。它会生成一个包含触发、双游标和数学通道的临时选区，使用独立服务回读导出文件，对照源点号、测量报告、每一个 FFT 频点和原始样点。第三条使用已构建的独立服务，输出四路各 200 万点的模拟测量耗时和实际 stdio 回包大小。
+
+若本机安装了 Codex CLI，可另运行 `python3 ScopeDesk/Tests/codex_config.py` 验证启动配置。运行 `bash ScopeDesk/Tests/render.sh` 可用 AppKit 离屏生成界面预览，结果保存在 `build/ScopeDesk/screens/`。
 
 ## 代码位置
 

@@ -45,7 +45,44 @@ struct DeskTests {
         precondition(model.reference == nil)
     }
 
+    /// Use the same selection, annotation and export methods as the buttons.
+    static func exportSession(_ folder: URL) async throws {
+        guard try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty else {
+            throw ScopeError("Test session requires an empty directory")
+        }
+        let model = DeskModel()
+        model.trigger = TriggerSearch(hysteresis: 0.01, pretrigger: 512, length: 4096)
+        model.search()
+        try await wait { !model.locked }
+        model.apply(.init(operation: .subtract))
+        try await wait { !model.locked }
+        model.select("A0")
+        model.setGate(.cursors)
+        model.a = 900
+        model.b = 2947
+        model.plot = .spectrum
+        model.frequencyRange = 0...2500
+        model.compare = true
+        model.maxLag = 250
+        await model.refreshAnalysis()
+        precondition(model.current != nil && model.match?.index == 1000 && model.gateRange.count == 2048)
+        func save(_ name: String, _ type: DeskOutput) throws {
+            try model.selection.write(type, to: folder.appendingPathComponent(name), analysis: model.current)
+        }
+        try save("capture.scope", .snapshot)
+        try save("capture.csv", .csv)
+        try save("trigger.csv", .relativeCSV)
+        try save("report.json", .report)
+        try save("spectrum.csv", .spectrum)
+        model.exportMath = true
+        try save("math.scope", .snapshot)
+    }
+
     static func main() async throws {
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--export-session" {
+            try await exportSession(URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true))
+            return
+        }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--codex-config" {
             print(try DeskLaunchConfig.codex.text(server: URL(fileURLWithPath: CommandLine.arguments[2])), terminator: "")
             return
