@@ -163,6 +163,16 @@ struct DeskTests {
         try await wait { !desk.locked }
         await desk.refreshAnalysis()
         precondition(desk.primary == "A0" && desk.inspector == 2 && desk.current?.pwm?.total == 80)
+        let initial = desk.frame
+        desk.apply(.init(operation: .invert))
+        try await wait { !desk.locked }
+        desk.acquire()
+        try await wait { !desk.locked }
+        precondition(desk.primary == "M" && desk.frame.first == initial.count && desk.appliedMath != nil)
+        desk.showSignalDemo(.pwm)
+        try await wait { !desk.locked }
+        precondition(desk.primary == "A0" && desk.frame.first == 0 && desk.appliedMath == nil)
+        precondition(desk.frame.values == initial.values)
         desk.request.simulation.samples = 48_000
         desk.acquire()
         try await wait { !desk.locked }
@@ -252,6 +262,9 @@ struct DeskTests {
         }
         desk.showLogicDemo(.canfd)
         try await wait { !desk.locked }
+        desk.showLogicDemo(.canfd)
+        try await wait { !desk.locked }
+        precondition(desk.frame.first == 0 && desk.frame.startS == 0)
         desk.changeBus(.uart)
         desk.identifyBus()
         try await wait { !desk.locked }

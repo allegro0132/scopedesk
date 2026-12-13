@@ -37,21 +37,12 @@ extension DeskModel {
         var setup = DeskRequest()
         let shape: ScopeSimulation.Shape = view == .pwm ? .pwm : .nrz
         setup.simulation.channels = ["A0": ScopeSimulation.signalPreset(shape, rateHz: setup.simulation.rateHz)]
-        request = setup
-        editChannel = "A0"
-        capture.mode = .sample
-        armed = false
-        shareRun = false
-        compare = false
         signalPage = nil
         signalReturn = nil
         showEdgeProfile = false
         showMaskEvents = false
         if view == .pwm { pwm = .init() } else { integrity = .init() }
-        setGate(.record)
-        inspector = 2
-        plot = view
-        acquire()
+        loadExample(setup, view: view, panel: 2)
     }
 
     /// The raw slice includes samples bracketing both crossings. Point

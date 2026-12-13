@@ -83,28 +83,15 @@ extension DeskModel {
 
     func showLogicDemo(_ bus: LogicBus) {
         guard !locked else { return }
-        request = DeskRequest()
-        request.demoBus = bus
-        armed = false
-        capture.mode = .sample
-        shareRun = false
-        setGate(.record)
-        inspector = 4
-        plot = .logic
+        var setup = DeskRequest()
+        setup.demoBus = bus
         let names = bus == .i2s ? ["A0", "A1", "B1"] : ScopeSettings.names
         logic = bus.options(channels: names, example: true)
-        acquire()
+        loadExample(setup, view: .logic, panel: 4)
     }
 
     func showAnalogDemo() {
-        guard !locked else { return }
-        request = DeskRequest()
-        capture.mode = .sample
-        armed = false
-        inspector = 0
-        plot = .time
-        setGate(.record)
-        acquire()
+        loadExample(DeskRequest(), view: .time, panel: 0)
     }
 
     func identifyBus() {

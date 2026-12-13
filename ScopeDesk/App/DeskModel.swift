@@ -402,6 +402,26 @@ final class DeskModel: ObservableObject {
         status = "AutoScale · \(primary) · \(scale.range.count) 点"
     }
 
+    /// Explicitly loading a preset starts a reproducible record. Subsequent
+    /// Single/Run actions should still continue the simulation from that page.
+    func loadExample(_ setup: DeskRequest, view: DeskPlot, panel: Int) {
+        guard !locked, setup.source == .simulation else { return }
+        lastRequest = nil
+        request = setup
+        editChannel = "A0"
+        capture.mode = .sample
+        armed = false
+        shareRun = false
+        compare = false
+        hidden = []
+        vertical = [:]
+        select("A0")
+        setGate(.record)
+        inspector = panel
+        plot = view
+        acquire()
+    }
+
     func acquire(loop: Bool = false, recording: DeskRecording? = nil) {
         guard !locked, !loop || request.source != .device || request.monitorCache else { return }
         var initial = request
