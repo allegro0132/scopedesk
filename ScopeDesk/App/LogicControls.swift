@@ -9,7 +9,8 @@ extension LogicBus {
         case .swd: return "SWDIO"
         case .swo: return "SWO"
         case .i2s: return "SD"
-        case .can, .canfd, .uart, .lin, .modbus, .dmx512: return "RXD"
+        case .can, .canfd, .uart, .lin, .modbus, .dmx512, .flexray: return "RXD"
+        case .arinc429, .mil1553: return "正脉冲 / 三电平"
         case .rs232: return "RS-232"
         case .onewire: return "DQ"
         case .nec: return "IR"
@@ -44,13 +45,17 @@ extension LogicBus {
         case .i2creg: return "将写入的地址指针与后续读操作配对。请按器件手册选择指针字节数和字节序。"
         case .smbus: return "按操作长度和 PEC 检查常见事务。已知器件需要校验时请选择必需。"
         case .pmbus: return "结合 PAGE、QUERY 和 VOUT_MODE 解释测量值。仅在器件确认格式时手工设置。"
+        case .flexray: return "单路 RXD，可选 2.5 / 5 / 10 Mbit/s。通道 A / B 根据整帧 CRC 匹配，无法确定集群调度。"
+        case .mil1553: return "1 Mbit/s 双相编码。按同步、数据字和应答时序分组。缺少消息上下文时保留命令 / 状态歧义。"
+        case .arinc429: return "双极归零。标签使用三位八进制，SDI、数据和 SSM 请按对应设备定义解释。"
         }
     }
 
     var clockPin: String { twoWire ? "SCL" : self == .jtag ? "TCK" : self == .swd ? "SWCLK" : "SCK" }
 
     func pin(_ name: String, _ options: LogicOptions) -> String {
-        if name == options.data { return dataPin }
+        if name == options.data { return bipolar ? (options.inverted ? "−" : "+") : dataPin }
+        if bipolar && name == options.secondary { return options.inverted ? "+" : "−" }
         if clocked && name == options.clock { return clockPin }
         if name == options.secondary { return usbPair ? "D−" : self == .jtag ? "TDO" : "MISO" }
         if name == options.select { return self == .i2s ? "WS" : self == .jtag ? "TMS" : "CS" }
@@ -100,6 +105,15 @@ struct DeskLogicControls: View {
                 pin(bus.dataPin, $desk.logic.data)
                 if bus.clocked { pin(bus.clockPin, $desk.logic.clock) }
                 if bus.usbPair { optionalPin("D−", $desk.logic.secondary) }
+                if bus.bipolar {
+                    optionalPin("负脉冲", $desk.logic.secondary)
+                    if desk.logic.secondary == nil {
+                        DeskHint("单路三电平输入。零位两侧分别提取正脉冲、负脉冲。")
+                    }
+                    if bus == .arinc429 {
+                        DeskHint("正负互换仍可通过奇校验，请用已知标签核对极性。")
+                    }
+                }
                 if bus == .jtag {
                     optionalPin("TDO", $desk.logic.secondary)
                     optionalPin("TMS", $desk.logic.select)
@@ -118,11 +132,12 @@ struct DeskLogicControls: View {
                     if desk.logic.select != nil { Toggle("片选高有效", isOn: $desk.logic.activeHigh) }
                 }
                 if bus == .i2s { optionalPin("WS", $desk.logic.select) }
-                Toggle("反相主数据线", isOn: $desk.logic.inverted)
+                Toggle(bus.bipolar ? "互换正负极性" : "反相主数据线", isOn: $desk.logic.inverted)
                 let mid = desk.page.metrics[desk.logic.data]?.midLevel ?? 0
                 Toggle("各路自动阈值", isOn: automatic($desk.logic.threshold, default: mid))
                 if desk.logic.threshold != nil {
-                    number("逻辑阈值", supplied($desk.logic.threshold, default: mid), desk.frame.unit)
+                    number(bus.bipolar && desk.logic.secondary == nil ? "三电平零位" : "逻辑阈值",
+                           supplied($desk.logic.threshold, default: mid), desk.frame.unit)
                 }
                 number("迟滞 ±", $desk.logic.hysteresis, desk.frame.unit)
                 if let report = desk.logicReport, desk.logic.threshold == nil {
@@ -155,7 +170,8 @@ struct DeskLogicControls: View {
 
     private func optionalPin(_ title: String, _ name: Binding<String?>) -> some View {
         Picker(title, selection: name) {
-            Text(bus == .i2s || bus == .jtag || (bus == .spiflash && title == "CS") ? "请选择" : "未接").tag(String?.none)
+            Text(bus.bipolar ? "单路三电平" :
+                 bus == .i2s || bus == .jtag || (bus == .spiflash && title == "CS") ? "请选择" : "未接").tag(String?.none)
             ForEach(names, id: \.self) { Text($0).tag(String?.some($0)) }
         }
     }
@@ -286,7 +302,9 @@ struct DeskLogicControls: View {
         case .can, .canfd: return 500_000
         case .onewire: return 15_000
         case .usbpd: return 300_000
-        case .swo: return 1_000_000
+        case .swo, .mil1553: return 1_000_000
+        case .flexray: return 10_000_000
+        case .arinc429: return 100_000
         case .lin, .modbus: return 19_200
         default: return 115_200
         }

@@ -416,6 +416,7 @@ def logic():
                  onewire=32, i2s=16, dmx512=513, nec=2, ws2812=4, usbls=15, usbfs=15, usbpd=8)
     extended = dict(swd=7, swo=20, jtag=4, spiflash=4, i2creg=4, smbus=9, pmbus=11)
     cases.update(extended)
+    cases.update(flexray=3, mil1553=8, arinc429=4)
     catalog = {t['name']: t['inputSchema']['properties'] for t in c.rpc('tools/list')['tools']}
     for tool in ('scope_open', 'scope_decode'):
         assert set(catalog[tool]['protocol']['enum']) == set(cases)
@@ -461,6 +462,10 @@ def logic():
                 if event['kind'] == 'word':
                     assert event['fields']['mosi'] == reverse['fields']['miso']
                     assert event['fields']['miso'] == reverse['fields']['mosi']
+        elif protocol == 'arinc429':
+            assert best['evidence']['ambiguity'] == 'polarity'
+            alternate = c.call('decode', **best['alternativeDecode'], limit=1)
+            assert alternate['events'][0]['fields']['label'] == '365' and alternate['errorCount'] == 0
         else:
             assert 'alternativeDecode' not in best
         summary = c.call('decode', **best['decode'], limit=0)
@@ -481,6 +486,20 @@ def logic():
             assert page['details']['crcMatched'] == '2' and tail['events'][0]['fields']['brs'] == '1'
             explicit = c.call('decode', **frame['decode'], baud=500000, dataBaud=2000000, first=8)
             assert explicit['events'][0]['first'] == event['first']
+        if protocol == 'flexray':
+            assert page['baud'] == 10000000 and page['details']['crcMatched'] == '3'
+            assert event['fields']['frameID'] == '2' and event['bytes'] == [16, 32, 48, 64]
+            assert page['details']['channelA'] == '2' and page['details']['channelB'] == '1'
+        if protocol == 'arinc429':
+            assert event['fields']['label'] == '012' and event['bytes'] == [10, 21, 141, 228]
+            assert page['details']['input'] == 'pulsePair'
+            scanned = c.call('detect', frameId=fid, inverted=True)['candidates'][0]
+            assert c.call('decode', **scanned['alternativeDecode'], limit=1)['events'][0] == event
+        if protocol == 'mil1553':
+            assert page['details']['validFrames'] == '2' and event['kind'] == 'command'
+            assert event['bytes'] == [0x18, 0x42] and tail['events'][0]['bytes'] == [0x80, 0x01]
+        if protocol in ('arinc429', 'mil1553', 'flexray'):
+            c.call('decode', **frame['decode'], baud=998, error=True)
         if protocol == 'dmx512':
             assert tail['events'][0]['fields']['slot'] == '512'
             middle = c.call('decode', **frame['decode'], offset=232, limit=128)

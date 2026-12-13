@@ -46,12 +46,33 @@ private final class EventCollector: LogicEventConsumer, @unchecked Sendable {
                                       source: "input", first: 64,
                                       metadata: .init(format: "csv", origin: "file", totalSamples: frame.count + 64))
             let result = try evaluate(anon, expected: bus)
-            if [.swd, .swo, .jtag, .spiflash, .i2creg, .smbus, .pmbus].contains(bus) {
+            if bus.bipolar || [.swd, .swo, .jtag, .spiflash, .i2creg, .smbus, .pmbus].contains(bus) {
                 let scan = try LogicDetection(frame: anon, range: range, channels: Array(names.reversed()), settings: .init())
                 guard let picked = scan.identified, picked.options.bus == bus,
                       picked.options.names == names else { failures.append(bus.rawValue + " swapped"); continue }
                 if bus == .spiflash { precondition(scan.candidates.contains { $0.options.bus == .spi }) }
                 if bus.twoWire { precondition(scan.candidates.contains { $0.options.bus == .i2c }) }
+            }
+            if bus.bipolar {
+                // One differential trace with a DC offset and small noise.
+                let samples = zip(pins[names[0]]!, pins[names[1]]!).enumerated().map { i, pair in
+                    0.7 + (pair.0 - pair.1) * 2.5 + sin(Double(i)) * 0.05
+                }
+                let differential = try ScopeFrame(channels: ["D"], values: ["D": samples], unit: "V",
+                    startS: 0, intervalS: frame.intervalS, source: "trace",
+                    metadata: .init(format: "csv", origin: "file", totalSamples: samples.count))
+                let scan = try evaluate(differential, expected: bus)
+                guard var choice = scan.identified?.options else { continue }
+                precondition(choice.secondary == nil && choice.data == "D")
+                choice.threshold = 0.7
+                choice.hysteresis = 0.2
+                let report = try LogicAnalysis(frame: differential, range: range, options: choice).report
+                precondition(report.events == reference.events && report.details["input"] == "bipolar")
+                if bus == .arinc429 {
+                    choice.inverted = true
+                    let opposite = try LogicAnalysis(frame: differential, range: range, options: choice).report
+                    precondition(opposite.events[0].fields["label"] == "365" && opposite.errorCount == 0)
+                }
             }
             if let picked = result.identified {
                 let check = try LogicAnalysis(frame: anon, range: range, options: picked.options).report

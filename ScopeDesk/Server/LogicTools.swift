@@ -24,7 +24,8 @@ extension ScopeTool {
             ScopeTool("scope_detect", """
                 Rank protocols and pin assignments on 1-4 channels (default all). Each candidate has reusable \
                 scope_decode arguments. SPI timing alone cannot establish MOSI vs MISO. Check evidence.ambiguity \
-                and use alternativeDecode to swap the two. No top-level protocol means uncertain. The scan may be shorter than the \
+                and use alternativeDecode to swap the two or reverse ARINC 429 polarity. \
+                No top-level protocol means uncertain. The scan may be shorter than the \
                 requested window. Optional threshold and ±hysteresis use signal units. Only supply rateHz for untimed data.
                 """, detect, ["frameId"]),
             ScopeTool("scope_decode", """
@@ -36,6 +37,8 @@ extension ScopeTool {
                 I2C register addresses default to one byte with big-endian data. SMBus and PMBus default to pec=auto. \
                 Only set pmbusLinear for known LINEAR11 readings or pmbusVoutExponent for known LINEAR16 scaling. \
                 CAN FD uses nominal baud and switched dataBaud. Only supply rateHz for untimed data. \
+                FlexRay uses one RXD. For mil1553 and arinc429 use data=positive pulses, secondary=negative pulses, \
+                or explicit data alone for a three-level trace. inverted swaps polarity. ARINC parity cannot confirm polarity. \
                 limit=0 returns summary and firstErrorOffset. Default 16 events, pass next as offset. \
                 Event first/count are frame-local and directly usable with scope_samples.
                 """, decode, ["frameId", "protocol"])
@@ -60,6 +63,12 @@ struct LogicTools {
             item["dataBaud"] = choice.dataBaud
             if choice.options.bus == .spi, let swapped = choice.options.swappedSPI {
                 item["alternativeDecode"] = Self.decodeArguments(swapped, for: args)
+            } else if choice.options.bus == .arinc429 {
+                var swapped = choice.options
+                swapped.inverted.toggle()
+                var alternative = Self.decodeArguments(swapped, for: args)
+                alternative["inverted"] = swapped.inverted
+                item["alternativeDecode"] = alternative
             }
             return item
         }
@@ -86,7 +95,7 @@ struct LogicTools {
         if options.bus.configurableBaud { config["baud"] = options.baud }
         if options.bus == .canfd { config["dataBaud"] = options.dataBaud }
         switch options.bus {
-        case .usbls, .usbfs:
+        case .usbls, .usbfs, .arinc429, .mil1553:
             config["secondary"] = options.secondary
         case .spi, .spiflash:
             config["secondary"] = options.secondary
@@ -137,7 +146,7 @@ struct LogicTools {
         var allowed: Set<String> = ["frameId", "first", "count", "data", "threshold", "hysteresis", "rateHz",
                                     "inverted", "protocol", "offset", "limit"]
         if bus.clocked { allowed.insert("clock") }
-        if bus.usbPair { allowed.insert("secondary") }
+        if bus.usbPair || bus.bipolar { allowed.insert("secondary") }
         if bus.configurableBaud { allowed.insert("baud") }
         if bus == .canfd { allowed.insert("dataBaud") }
         if bus.serialFormat { allowed.formUnion(["dataBits", "stopBits", "parity"]) }
@@ -173,6 +182,7 @@ struct LogicTools {
         // frame channel exists outside the subset scanned by scope_detect.
         let oneWay = bus == .spiflash && args["select"] != nil && args["secondary"] == nil
         options.secondary = oneWay ? nil : args["secondary"] as? String ?? options.secondary
+        if bus.bipolar, args["data"] != nil, args["secondary"] == nil { options.secondary = nil }
         options.select = args["select"] as? String ?? options.select
         options.baud = args["baud"] as? Double
         options.dataBaud = args["dataBaud"] as? Double

@@ -44,7 +44,8 @@ open build/ScopeDesk/ScopeDesk.app
 - [测量口径、滤波、相关与 FFT](Docs/Analysis.md)和 [XY 李萨如图](Docs/XY.md)介绍时域、频域和双通道比较的算法、适用条件与单位。
 - [数字万用表与频率计数器](Docs/Meters.md)支持 12 种万用表模式、10 种计频与定时模式、逐窗和逐帧趋势、限值、HOLD、REL 与完整读数 CSV。电流、电阻、通断和二极管测量使用已知的外部参数换算，软件不提供激励。
 - [PWM 和信号完整性](Docs/SignalAnalysis.md)支持占空比、频率与脉宽趋势，10%–90% 边沿、压摆率、过冲、下冲、噪声、NRZ 眼图、TIE 和矩形掩模。可导出全部匹配周期、逐边沿 TIE 和越界区间。眼图供采样诊断使用，不能据此判定协议合规。[离线信号源](Docs/SignalDemo.md)可复现实验。
-- [逻辑分析仪](Docs/Logic.md)提供 23 种协议和高层解析模式，支持阈值与迟滞、候选排序、引脚设置、时间线、定位首错、字段查看和完整事件 CSV。多种协议共享相同电气信号时请核对候选与引脚。
+- [FlexRay](Docs/FlexRay.md) 支持帧头与整帧 CRC。[MIL-STD-1553](Docs/MIL1553.md) 和 [ARINC 429](Docs/ARINC429.md) 可从单路三电平波形或正负两路标志解析消息及字字段。
+- [逻辑分析仪](Docs/Logic.md)提供 26 种协议和高层解析模式，支持阈值与迟滞、候选排序、引脚设置、时间线、定位首错、字段查看和完整事件 CSV。多种协议共享相同电气信号时请核对候选与引脚。
 
 | 场景 | 协议与解析模式 |
 | --- | --- |
@@ -83,6 +84,8 @@ open build/ScopeDesk/ScopeDesk.app
 bash ScopeDesk/test.sh
 build/ScopeDesk/test-Analysis --large
 build/ScopeDesk/test-LogicAnalysis --large
+build/ScopeDesk/test-FlexRay --extended
+build/ScopeDesk/test-MIL1553 --large
 build/ScopeDesk/test-PWM --large
 build/ScopeDesk/test-Integrity --large
 build/ScopeDesk/test-SignalExport --large

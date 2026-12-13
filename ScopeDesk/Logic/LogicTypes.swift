@@ -10,7 +10,9 @@ enum SWOEncoding: String, CaseIterable, Codable, Sendable {
 
 enum LogicBus: String, CaseIterable, Codable, Sendable {
     case uart, rs232, i2c, spi, can, lin, canfd, modbus, onewire, i2s, dmx512, nec, ws2812
-    case usbls, usbfs, usbpd, swd, swo, jtag, spiflash, i2creg, smbus, pmbus
+    case usbls, usbfs, usbpd, swd, swo, jtag, spiflash, i2creg, smbus, pmbus, flexray, mil1553, arinc429
+
+    var bipolar: Bool { self == .mil1553 || self == .arinc429 }
 }
 
 enum LogicParity: String, CaseIterable, Codable, Sendable {
@@ -58,9 +60,9 @@ struct LogicOptions: Equatable, Codable, Sendable {
         switch bus {
         case .swd, .i2c, .i2creg, .smbus, .pmbus: return [data, clock]
         case .jtag, .spiflash, .spi: return [data, clock] + [secondary, select].compactMap { $0 }
-        case .uart, .rs232, .lin, .can, .canfd, .modbus, .onewire, .dmx512, .nec, .ws2812, .usbpd, .swo: return [data]
+        case .flexray, .uart, .rs232, .lin, .can, .canfd, .modbus, .onewire, .dmx512, .nec, .ws2812, .usbpd, .swo: return [data]
         case .i2s: return [data, clock] + [select].compactMap { $0 }
-        case .usbls, .usbfs: return [data] + [secondary].compactMap { $0 }
+        case .usbls, .usbfs, .mil1553, .arinc429: return [data] + [secondary].compactMap { $0 }
         }
     }
 }

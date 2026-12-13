@@ -10,8 +10,16 @@ struct LogicInput: Sendable {
     let digital: Set<String>
     let signals: [String: LogicSignal]
     let hysteresis: Double
+    /// Derived only for a single three-level input. Keep the original signal
+    /// for two-level decoders during a shared automatic scan.
+    struct Poles: Sendable {
+        let positive, negative: LogicSignal
+        let high, low: Double
+    }
+    let poles: [String: Poles]
 
-    init(frame: ScopeFrame, range: Range<Int>, channels: [String], options: LogicOptions) throws {
+    init(frame: ScopeFrame, range: Range<Int>, channels: [String], options: LogicOptions,
+         detectPolar: Bool = false) throws {
         guard range.lowerBound >= 0, !range.isEmpty, range.upperBound <= frame.count,
               !channels.isEmpty, channels.count <= 4, Set(channels).count == channels.count,
               Set(channels).isSubset(of: frame.channels) else {
@@ -46,6 +54,7 @@ struct LogicInput: Sendable {
         }
         var levels = [String: Double]()
         var inputs = [String: LogicSignal]()
+        var poles = [String: Poles]()
         var digital = Set<String>()
         for name in channels {
             guard let column = frame.values[name], let (lo, hi) = spans[name] else {
@@ -61,11 +70,14 @@ struct LogicInput: Sendable {
             binary.reserveCapacity(range.count)
             var bit: UInt8 = column[range.lowerBound] > level ? 1 : 0
             let delta = (hi - lo) * 0.15
-            var near = 0
+            var near = 0, centerHits = 0
+            let testPolar = options.bus.bipolar && options.secondary == nil && options.data == name
+            let neutral = min(hi - level, level - lo) * 0.3
             for x in column[range] {
                 if x > up { bit = 1 }
                 else if x <= down { bit = 0 }
                 if x <= lo + delta || x >= hi - delta { near += 1 }
+                if detectPolar && abs(x - level) < neutral { centerHits += 1 }
                 binary.append(bit)
             }
             // Reject smooth analog inputs during automatic protocol detection.
@@ -73,6 +85,30 @@ struct LogicInput: Sendable {
             if hi > lo && near * 4 >= range.count * 3 { digital.insert(name) }
             levels[name] = level
             inputs[name] = LogicSignal(bits: binary, rateHz: rate)
+            if testPolar || (detectPolar && centerHits >= 2 && near >= 8 &&
+                             (centerHits + near) * 4 >= range.count * 3) {
+                let p = (hi + level) * 0.5, n = (lo + level) * 0.5
+                let h = options.hysteresis
+                guard p - h > level, n + h < level, p + h < hi, n - h > lo else {
+                    if testPolar && !detectPolar && hi != lo {
+                        throw ScopeError("三电平零位或迟滞超出高、低电平之间的有效范围")
+                    }
+                    continue
+                }
+                var positive = [UInt8](), negative = [UInt8]()
+                positive.reserveCapacity(range.count)
+                negative.reserveCapacity(range.count)
+                var plus: UInt8 = column[range.lowerBound] > p ? 1 : 0
+                var minus: UInt8 = column[range.lowerBound] < n ? 1 : 0
+                for x in column[range] {
+                    if x > p + h { plus = 1 } else if x <= p - h { plus = 0 }
+                    if x < n - h { minus = 1 } else if x >= n + h { minus = 0 }
+                    positive.append(plus)
+                    negative.append(minus)
+                }
+                poles[name] = Poles(positive: LogicSignal(bits: positive, rateHz: rate),
+                                    negative: LogicSignal(bits: negative, rateHz: rate), high: p, low: n)
+            }
         }
         self.range = range
         self.rateHz = rate
@@ -80,6 +116,7 @@ struct LogicInput: Sendable {
         self.levels = levels
         self.digital = digital
         self.signals = inputs
+        self.poles = poles
         self.hysteresis = options.hysteresis
     }
 

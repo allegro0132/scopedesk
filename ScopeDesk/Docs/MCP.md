@@ -93,6 +93,8 @@ args = ["--shared"]
 - `scope_decode` 默认返回 16 条，最多 128 条。先用 `limit:0` 查询 `total`、`errorCount`、`details`、速率和首个错误索引 `firstErrorOffset`。将该索引或 `next` 传给 `offset` 可定点查看。每个事件的 `first` 和 `count` 可直接传给 `scope_samples`，即使使用了非零解码起点也无需再加偏移。事件的源点号为返回的 `sourceFirst + event.first - first`。
 - 支持 `uart`、`rs232`、`lin`、`modbus`、`dmx512`、`spi`、`i2c`、`i2s`、`can`、`canfd`、`onewire`、`nec` 和 `ws2812`。单线默认取第一路 `data`，同步协议默认第二路为 `clock`。SPI 可传 `secondary`（MISO）、`select`（CS）、`activeHigh`、`spiMode`、`lsbFirst` 和 `wordBits`。I²S 用 `select` 指定 WS，`wordBits` 可选 16、24 或 32。串口可设 `baud`、`parity`、`dataBits`、`stopBits`。CAN FD 的 `baud` 是仲裁速率，`dataBaud` 是切换后的速率。省略速率会自动估计。
 
+- [FlexRay](FlexRay.md) 用 `flexray` 单路 RXD。可设置 `baud` 为 2500000、5000000 或 10000000。通过 `details.crcMatched`、`channelA`、`channelB` 查验校验结果与通道候选。
+- [MIL-STD-1553](MIL1553.md) 和 [ARINC 429](ARINC429.md) 对应 `mil1553` 与 `arinc429`。双路脉冲标志用 `data` 指正、`secondary` 指负，未指定时取前两路。显式指定 `data` 且省略 `secondary` 表示单路三电平波形，`threshold` 设置零位。用 `inverted` 互换极性。ARINC 429 自动识别返回 `evidence.ambiguity=polarity` 和反向的 `alternativeDecode`，应按已知字核对极性。
 - [USB 低速与全速](USB.md) 的协议名为 `usbls`、`usbfs`，`data` 和 `secondary` 分别指定同时采集的 D+ 和 D−，默认前两路。选 [USB-C PD](PowerDelivery.md) 时传 `usbpd`，`data` 取活动 CC 线，默认根据前导码估计速率。即使从中间一页读取 Request、Accept 或 PS_RDY，解码也会在整个请求选区中查找之前的协商上下文。
 
 ### 调试端口与高层事务

@@ -50,7 +50,8 @@ struct LogicDetection: Sendable {
                  "alignment", "ambiguousModes", "words", "pixels", "resets", "presence", "switched",
                  "frameRateHz", "wordBits", "repeats", "ambiguity", "payloadBytes", "completedNegotiations",
                  "idcodes", "captureIRMatches", "syncs", "modeSwitches", "stimulusPackets", "validTransactions",
-                 "pairedReads", "repeatedReads", "knownCommands", "engineeringValues"].contains(key)
+                 "pairedReads", "repeatedReads", "knownCommands", "engineeringValues",
+                 "validWords", "messages", "input", "polarity", "channelA", "channelB"].contains(key)
             }
             if options.bus == .spi, options.secondary != nil {
                 evidence["ambiguity"] = "spiDataDirection"
@@ -68,9 +69,25 @@ struct LogicDetection: Sendable {
             result.rateHz = settings.rateHz
             return result
         }
+        // Both polarities can have valid odd parity. Try the original source
+        // order first regardless of the order of a requested channel subset.
+        let pins = frame.channels.filter { available.contains($0) }
+        for primary in frame.channels where channels.contains(primary) {
+            try Task.checkCancellation()
+            for bus in [LogicBus.arinc429, .mil1553] {
+                if input.poles[primary] != nil { probe(configuration(bus, primary)) }
+                if pins.contains(primary) {
+                    for secondary in pins where secondary != primary {
+                        var pair = configuration(bus, primary)
+                        pair.secondary = secondary
+                        probe(pair)
+                    }
+                }
+            }
+        }
         for data in available {
             try Task.checkCancellation()
-            for bus in LogicBus.allCases where !bus.clocked && !bus.usbPair {
+            for bus in LogicBus.allCases where !bus.clocked && !bus.usbPair && !bus.bipolar {
                 probe(configuration(bus, data))
                 if bus == .swo {
                     var encoded = configuration(bus, data)
@@ -192,12 +209,13 @@ struct LogicDetection: Sendable {
     /// bound the number of bits considered by the pin permutations.
     private static func window(_ frame: ScopeFrame, _ range: Range<Int>, _ channels: [String],
                                _ options: LogicOptions) throws -> LogicInput {
-        let input = try LogicInput(frame: frame, range: range, channels: channels, options: options)
+        let input = try LogicInput(frame: frame, range: range, channels: channels, options: options, detectPolar: true)
         let capacity = 262_144
         let activity = input.signals.values.reduce(0) { $0 + $1.edges.count }
         guard range.count > capacity, activity > 16_384 else { return input }
         let edge = input.signals.values.compactMap { $0.edges.first }.min() ?? 0
         let first = min(range.upperBound - capacity, range.lowerBound + max(0, edge - 4_096))
-        return try LogicInput(frame: frame, range: first..<(first + capacity), channels: channels, options: options)
+        return try LogicInput(frame: frame, range: first..<(first + capacity),
+                              channels: channels, options: options, detectPolar: true)
     }
 }

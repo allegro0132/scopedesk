@@ -166,6 +166,7 @@ enum Render {
             if [.swd, .smbus].contains(bus) { model.focusLogicEvent(3) }
             if [.swo, .jtag, .i2creg].contains(bus) { model.focusLogicEvent(1) }
             if [.spiflash, .pmbus].contains(bus) { model.focusLogicEvent(2) }
+            if [.arinc429, .mil1553, .flexray].contains(bus) { model.focusLogicEvent(0) }
             if bus == .dmx512 { model.turnLogicPage(480) }
             if bus == .uart || bus == .spi {
                 model.identifyBus()

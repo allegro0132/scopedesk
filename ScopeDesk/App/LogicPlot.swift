@@ -108,7 +108,8 @@ struct LogicPlot: View {
         let tick = g.width / CGFloat(view.range.count)
         func x(_ index: Int) -> CGFloat { g.left + CGFloat(index - view.range.lowerBound) * tick }
         g.grid(&context, rows: 1)
-        let names = setup.names
+        let pair = setup.bus.bipolar && setup.secondary == nil ? input.poles[setup.data] : nil
+        let names = pair == nil ? setup.names : [setup.data, setup.data]
         let bandHeight: CGFloat = 39
         let step = max(1, g.height - bandHeight) / CGFloat(names.count)
         let bandTop = g.top + 6
@@ -141,13 +142,15 @@ struct LogicPlot: View {
             g.label("当前设置下未发现可解码事件", g.left + 10, bandTop + 12, &context, anchor: .leading)
         }
         for (i, name) in names.enumerated() {
-            guard let signal = input.signals[name] else { continue }
-            let color = DeskColor.trace(name)
+            let derived = pair.map { i == 0 ? $0.positive : $0.negative }
+            guard let signal = derived ?? input.signals[name] else { continue }
+            let role = pair != nil ? ((i == 0) != setup.inverted ? "+" : "−") : setup.bus.pin(name, setup)
+            let color = pair != nil && i == 1 ? DeskColor.blue : DeskColor.trace(name)
             let y = g.top + bandHeight + step * CGFloat(i)
             let height = min(92, step * 0.53)
             let line = CGRect(x: g.left, y: y + (step - height) / 2, width: g.width, height: height)
             g.label(name, g.left - 8, line.midY - 7, &context, anchor: .trailing, color: color, size: 11, weight: .semibold)
-            g.label(setup.bus.pin(name, setup), g.left - 8, line.midY + 7, &context, anchor: .trailing,
+            g.label(role, g.left - 8, line.midY + 7, &context, anchor: .trailing,
                     color: DeskColor.muted, size: 9)
             for rail in [line.minY, line.maxY] {
                 var guide = Path()
@@ -176,7 +179,11 @@ struct LogicPlot: View {
                 Text(desk.xValue(index))
                 ForEach(report.options.names, id: \.self) { name in
                     let i = index - data.input.range.lowerBound
-                    if let line = data.input.signals[name], line.bits.indices.contains(i) {
+                    if report.options.bus.bipolar, report.options.secondary == nil,
+                       let pair = data.input.poles[name], pair.positive.bits.indices.contains(i) {
+                        let state = pair.positive[i] ? "+1" : pair.negative[i] ? "−1" : "0"
+                        Text(name + "  " + state).foregroundStyle(DeskColor.trace(name))
+                    } else if let line = data.input.signals[name], line.bits.indices.contains(i) {
                         Text(name + (line[i] ? "  1" : "  0")).foregroundStyle(DeskColor.trace(name))
                     }
                 }
@@ -191,6 +198,9 @@ struct LogicPlot: View {
                 }
             }
             Spacer(minLength: 0)
+            if report.options.bus == .arinc429 {
+                Text("奇校验无法确认极性").foregroundStyle(DeskColor.amber)
+            }
             Text("评分 \(Int((report.confidence * 100).rounded()))%").foregroundStyle(DeskColor.muted)
         }.font(mono(11)).lineLimit(1).minimumScaleFactor(0.75).padding(.horizontal, 16).frame(height: 30)
     }

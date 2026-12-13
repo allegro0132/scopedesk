@@ -29,6 +29,9 @@ check DebugPort ScopeDesk/Logic/{LogicTypes,DebugPort}.swift
 check TracePort ScopeDesk/Logic/{LogicTypes,Serial,TracePort}.swift
 check SPIFlash ScopeDesk/Logic/{LogicTypes,Synchronous,SPIFlash}.swift
 check Management ScopeDesk/Logic/{LogicTypes,Synchronous,Management}.swift
+check FlexRay ScopeDesk/Logic/{LogicTypes,FlexRay}.swift
+check MIL1553 ScopeDesk/Logic/{LogicTypes,MIL1553}.swift
+check ARINC429 ScopeDesk/Logic/{LogicTypes,ARINC429}.swift
 check LogicAnalysis ScopeDesk/Acquisition/{ScopeFrame,ScopeSimulation}.swift ScopeDesk/Analysis/PlateauHistogram.swift "${logic[@]}"
 check Acquisition ScopeDesk/Acquisition/*.swift
 check ArchiveReplay ScopeDesk/Acquisition/*.swift

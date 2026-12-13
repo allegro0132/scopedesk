@@ -26,6 +26,9 @@ extension LogicBus {
         case .i2creg: return "I²C 寄存器"
         case .smbus: return "SMBus"
         case .pmbus: return "PMBus"
+        case .flexray: return "FlexRay"
+        case .mil1553: return "MIL-STD-1553"
+        case .arinc429: return "ARINC 429"
         }
     }
 
@@ -34,7 +37,8 @@ extension LogicBus {
     var usbPair: Bool { self == .usbls || self == .usbfs }
     var serialFormat: Bool { self == .uart || self == .rs232 || self == .modbus }
     var configurableBaud: Bool {
-        serialFormat || self == .can || self == .canfd || self == .lin || self == .onewire || self == .usbpd || self == .swo
+        serialFormat || self == .can || self == .canfd || self == .lin || self == .onewire ||
+            self == .usbpd || self == .swo || self == .flexray || bipolar
     }
 
     var exampleRate: Double {
@@ -43,6 +47,9 @@ extension LogicBus {
         case .ws2812: return 20_000_000
         case .usbls, .usbfs: return 96_000_000
         case .usbpd: return 12_000_000
+        case .flexray: return 80_000_000
+        case .mil1553: return 20_000_000
+        case .arinc429: return 2_000_000
         default: return 10_000_000
         }
     }
@@ -53,7 +60,7 @@ extension LogicBus {
         var setup = LogicOptions(bus: self)
         if let first = channels.first { setup.data = first }
         setup.clock = clocked ? channels.dropFirst().first ?? "" : ""
-        if usbPair { setup.secondary = channels.dropFirst().first }
+        if usbPair || bipolar { setup.secondary = channels.dropFirst().first }
         if (self == .spi && example) || self == .jtag || self == .spiflash {
             setup.secondary = channels.dropFirst(2).first
             setup.select = channels.dropFirst(3).first
@@ -89,6 +96,9 @@ extension ScopeFrame {
         case .swo: lines = LogicDecode.tracePortExample()
         case .spiflash: lines = LogicDecode.spiFlashExample()
         case .i2creg, .smbus, .pmbus: lines = LogicDecode.managementExample(bus)
+        case .flexray: lines = LogicDecode.flexrayExample()
+        case .mil1553: lines = LogicDecode.mil1553Example()
+        case .arinc429: lines = LogicDecode.arinc429Example()
         }
         guard let n = lines.values.first?.count, n > 0, lines.values.allSatisfy({ $0.count == n }),
               (1...Waveform.maxSamples).contains(count ?? n),
@@ -108,7 +118,7 @@ extension ScopeFrame {
 
 extension LogicInput {
     func decode(_ options: LogicOptions, offset: Int, limit: Int, consumer: LogicEventConsumer? = nil) throws -> LogicOutput {
-        let data = try signal(options.data, inverted: options.inverted)
+        let data = try signal(options.data, inverted: options.inverted && !options.bus.bipolar)
         switch options.bus {
         case .uart, .rs232, .lin:
             return try LogicDecode.serial(data, options: options, offset: offset, limit: limit, consumer: consumer)
@@ -116,6 +126,33 @@ extension LogicInput {
             return try LogicDecode.can(data, options: options, offset: offset, limit: limit, consumer: consumer)
         case .canfd:
             return try LogicDecode.canFD(data, options: options, offset: offset, limit: limit, consumer: consumer)
+        case .flexray:
+            return try LogicDecode.flexray(data, options: options, offset: offset, limit: limit, consumer: consumer)
+        case .mil1553, .arinc429:
+            var plus: LogicSignal, minus: LogicSignal
+            if let secondary = options.secondary {
+                plus = data
+                minus = try signal(secondary)
+            } else if let pair = poles[options.data] {
+                plus = pair.positive
+                minus = pair.negative
+            } else { throw ScopeError("请提供一条含正、零、负电平的波形，或选择正负脉冲两路标志") }
+            if options.inverted { swap(&plus, &minus) }
+            var result: LogicOutput
+            if options.bus == .mil1553 {
+                result = try LogicDecode.mil1553(plus, secondary: minus, options: options,
+                                                 offset: offset, limit: limit, consumer: consumer)
+            } else {
+                result = try LogicDecode.arinc429(plus, secondary: minus, options: options,
+                                                  offset: offset, limit: limit, consumer: consumer)
+            }
+            result.details["input"] = options.secondary == nil ? "bipolar" : "pulsePair"
+            result.details["polarity"] = options.inverted ? "swapped" : "normal"
+            if options.secondary == nil, let pair = poles[options.data] {
+                result.details["positiveThreshold"] = String(pair.high)
+                result.details["negativeThreshold"] = String(pair.low)
+            }
+            return result
         case .spi, .i2c:
             let spi = options.bus == .spi
             return try LogicDecode.synchronous(data, clock: signal(options.clock),
