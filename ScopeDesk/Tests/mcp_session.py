@@ -797,6 +797,27 @@ def files(root):
             assert details['dmaRecord'] == '2' and window['unit'] == 'code'
         else:
             assert 'windowStartBytes' not in details and window['unit'] == 'word'
+        # Exercise the same wire data as signed ADC lanes and raw words.
+        # Neither representation has a measured time base or voltage scale.
+        for channel, values in expected.items():
+            args = dict(frameId=window['frameId'], channel=channel)
+            meter = c.call('dmm', mode='ac', **args)['dmm']
+            assert meter['unit'] == window['unit']
+            mean = sum(values) / len(values)
+            ac = math.sqrt(sum((x - mean) ** 2 for x in values) / len(values))
+            rms = math.sqrt(sum(x * x for x in values) / len(values))
+            for key, target in [('dc', mean), ('acRMS', ac), ('value', ac), ('rms', rms),
+                                ('peakToPeak', max(values) - min(values))]:
+                assert math.isclose(meter['latest'][key], target, abs_tol=1e-10), (channel, key, target)
+            threshold = (min(values) + max(values)) // 2 + .25
+            edges = sum(x < threshold < y for x, y in zip(values, values[1:]))
+            timer = c.call('counter', method='direct', threshold=threshold, hysteresis=0, **args)['counter']
+            assert timer['unit'] == 'cycles/sample' and timer['latest']['edges'] == timer['totalEdges'] == edges
+            assert math.isclose(timer['latest']['value'], edges / (len(values) - 1))
+            assert 'frequencyHz' not in timer['latest'] and 'directHz' not in timer['latest']
+            c.call('counter', mode='rpm', error=True, **args)
+            c.call('dmm', mode='currentDC', shuntOhms=1, error=True, **args)
+            c.call('audio', error=True, **args)
         first = 0
         for n in (4096, 4096, 128):
             chunk = c.call('samples', frameId=window['frameId'], mode='raw', first=first)
@@ -875,6 +896,53 @@ def large():
     c.close()
 
 
+def large_serial_audio():
+    # Both the input page and its measurement window begin mid-frame. The
+    # last sample must still link back to the correct word deep in the trace.
+    n, origin, skip = 2_000_000, 19, 34
+    words = 0
+    c = Client()
+    try:
+        for bus in ['i2s', 'lj', 'rj', 'tdm']:
+            tone = {'tone': True} if bus == 'i2s' else {}
+            source = c.call('open', source='demo', first=origin, count=n, protocol=bus, **tone)
+            setup = dict(source['decode'], first=skip, count=n - skip)
+            slots, span = (4, 256) if bus == 'tdm' else (2, 192)
+            bit_start = 34 if bus == 'rj' else 2
+            pcm = c.call('pcm', **setup, slotIndices=list(reversed(range(slots))))
+            assert pcm['count'] == (n + origin) // span - 1
+            assert pcm['metadata']['details']['sourceFirst'] == str(span + bit_start)
+            assert pcm['parentFirst'] == skip and pcm['parentCount'] == n - skip
+            assert abs(1 / pcm['intervalS'] - 48000) < 1e-6
+            link = pcm['eventMap']
+            assert link['stride'] == slots
+            for first in range(0, pcm['count'], 1024):
+                count = min(pcm['count'] - first, 1024)
+                chunk = c.call('samples', frameId=pcm['frameId'], mode='raw', first=first, count=count)
+                for slot in range(slots):
+                    amplitude = 24000 - 4000 * slot
+                    expected = [round(amplitude * math.sin(math.tau * (i + 1) * (slot + 1) / 64)) / 32768
+                                for i in range(first, first + count)]
+                    assert chunk['samples'][f'PCM{slot}'] == expected, (bus, slot, first)
+                    words += count
+            for slot in range(slots):
+                channel = f'PCM{slot}'
+                report = c.call('audio', frameId=pcm['frameId'], channel=channel,
+                                fields=['fundamentalHz', 'dBFS'])['audio']
+                assert abs(report['fundamentalHz'] - 750 * (slot + 1)) < .01
+                assert abs(report['dBFS'] - 20 * math.log10((24000 - 4000 * slot) / 32768)) < .01
+                pos = pcm['count'] - 1
+                offset = link['offsets'][channel] + pos * slots
+                event = c.call('decode', **setup, offset=offset, limit=1)['events'][0]
+                assert int(event['fields']['sample']) == chunk['samples'][channel][-1] * 32768
+                assert event['first'] + origin == bit_start + (pos + 1) * span + slot * (span // slots)
+            for frame in [source, pcm]:
+                c.call('close', frameId=frame['frameId'])
+        print(f'Four 2M-sample captures matched {words} PCM values, 10 tones and final source word positions')
+    finally:
+        c.close()
+
+
 if __name__ == '__main__':
     demo()
     signal_sources()
@@ -888,4 +956,5 @@ if __name__ == '__main__':
         files(Path(folder))
     if '--large' in sys.argv:
         large()
+        large_serial_audio()
     print('MCP integration passed: exact samples, spectra, peak windows, averaging, cache eviction, isolated files, snapshots')
