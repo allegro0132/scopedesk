@@ -57,6 +57,7 @@ actor DeskCapture {
                 let step = settings.rollDepth / 8
                 if request.source == .simulation {
                     cursor.simulation.samples = min(request.simulation.samples, step)
+                    if request.demoBus != nil { cursor.demoChunk = step }
                 } else {
                     cursor.limit = min(request.limit, step * (request.splitLanes ? 4 : 1))
                 }

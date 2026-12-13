@@ -96,6 +96,49 @@ struct DeskTests {
         do { _ = try DeskCapture(input, settings: pair, loop: true); fatalError("cached average") } catch is ScopeError {}
     }
 
+    static func logicWorkspace() async throws {
+        let desk = DeskModel()
+        for bus in LogicBus.allCases {
+            desk.showLogicDemo(bus)
+            try await wait { !desk.locked }
+            await desk.refreshAnalysis()
+            guard let report = desk.logicReport else {
+                throw ScopeError("\(bus.title) 逻辑示例不可用 \(desk.analysisError ?? desk.error ?? "")")
+            }
+            precondition(desk.plot == .logic && desk.inspector == 4 && desk.logic.bus == bus)
+            precondition(report.total > 0 && report.errorCount == 0 && report.events.count <= 96)
+            let json = try JSONSerialization.jsonObject(with: desk.selection.report(desk.current!)) as! [String: Any]
+            precondition((json["logic"] as? [String: Any])?["total"] as? Int == report.total)
+        }
+        desk.showLogicDemo(.canfd)
+        try await wait { !desk.locked }
+        desk.changeBus(.uart)
+        desk.identifyBus()
+        try await wait { !desk.locked }
+        await desk.refreshAnalysis()
+        precondition(desk.recentDetection?.identified?.options.bus == .canfd && desk.logic.bus == .canfd)
+        precondition(desk.logicReport?.dataBaud == 2_000_000 && desk.logicReport?.errorCount == 0)
+        desk.focusLogicEvent(1)
+        precondition(desk.selectedLogicEvent?.first == 3960 && desk.busView.range.contains(3960))
+        desk.showLogicInTime()
+        precondition(desk.plot == .time && desk.cursors && desk.a == 3960 && desk.b == 5944)
+        desk.showLogicDemo(.dmx512)
+        try await wait { !desk.locked }
+        await desk.refreshAnalysis()
+        precondition(desk.logicReport?.next == 96)
+        desk.turnLogicPage(480)
+        await desk.refreshAnalysis()
+        precondition(desk.logicReport?.events.last?.fields["slot"] == "512" && desk.logicReport?.next == nil)
+        desk.focusLogicEvent(512)
+        precondition(desk.selectedLogicEvent?.fields["slot"] == "512")
+        desk.logic.threshold = 10
+        precondition(desk.logicOffset == 0 && desk.selectedLogicEvent == nil)
+        desk.showAnalogDemo()
+        try await wait { !desk.locked }
+        precondition(desk.plot == .time && desk.frame.metadata.format == "simulation" && desk.frame.count == 8192)
+        try desk.request.simulation.validate()
+    }
+
     static func reference() async throws {
         let model = DeskModel()
         model.pinReference()
@@ -394,6 +437,7 @@ struct DeskTests {
         precondition(!model.running && !model.busy)
         try await reference()
         try await captureModes(root)
+        try await logicWorkspace()
         print("Desk model: acquisitions, replay, trigger gates, math, reference, history, error recovery and stop passed")
     }
 }

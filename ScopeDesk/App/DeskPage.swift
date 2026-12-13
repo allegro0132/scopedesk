@@ -6,6 +6,7 @@ enum DeskPlot: String, CaseIterable, Codable {
     case spectrum = "频谱"
     case xy = "XY"
     case histogram = "分布"
+    case logic = "逻辑"
 }
 
 enum DeskSource: String, CaseIterable, Codable {
@@ -65,6 +66,8 @@ struct DeskMath: Equatable {
 struct DeskRequest: Equatable {
     var source = DeskSource.simulation
     var simulation = ScopeSimulation()
+    var demoBus: LogicBus?
+    var demoChunk: Int?
     var file: URL?
     var followLatest = false
     var record = 1
@@ -82,7 +85,7 @@ struct DeskRequest: Equatable {
         guard source == previous.source else { return false }
         switch source {
         case .simulation:
-            return Set(simulation.channels.keys) == Set(previous.simulation.channels.keys)
+            return demoBus == previous.demoBus && Set(simulation.channels.keys) == Set(previous.simulation.channels.keys)
         case .file:
             return file == previous.file && raw == previous.raw && splitLanes == previous.splitLanes
         case .device:
@@ -92,7 +95,9 @@ struct DeskRequest: Equatable {
 
     func acquire() throws -> ScopeFrame {
         switch source {
-        case .simulation: return try .simulate(simulation, first: offset)
+        case .simulation:
+            if let demoBus { return try .logicExample(demoBus, first: offset, count: demoChunk) }
+            return try .simulate(simulation, first: offset)
         case .file:
             guard let file else { throw ScopeError("请先打开波形文件") }
             return try ScopeFrame.open(file, record: record, first: offset, limit: limit, raw: raw)
@@ -246,6 +251,8 @@ struct DeskPage {
         let reference: DeskReference?
         let referenceLag: Int
         let frequencyRange: ClosedRange<Double>?
+        var logic: LogicOptions?
+        var logicOffset = 0
     }
 
     struct Analysis {
@@ -256,6 +263,7 @@ struct DeskPage {
         var histogram: TraceHistogram?
         var phase: PhasePortrait?
         var phaseImage: CGImage?
+        var logic: LogicAnalysis?
         var comparison: TraceComparison?
         var referenceComparison: TraceComparison?
     }
@@ -286,6 +294,10 @@ struct DeskPage {
                 let phase = try PhasePortrait(x: x, y: values(key.other, range))
                 result.phase = phase
                 result.phaseImage = phase.bitmap()
+            }
+        case .logic:
+            if let options = key.logic {
+                result.logic = try LogicAnalysis(frame: frame, range: range, options: options, offset: key.logicOffset)
             }
         case .time: break
         }

@@ -34,6 +34,16 @@ final class DeskModel: ObservableObject {
 
     @Published var plot = DeskPlot.time
     @Published var xyDensity = false
+    @Published var logic = LogicOptions() {
+        didSet {
+            if logic != oldValue { logicPageAnchor = nil; selectedLogicIndex = nil }
+        }
+    }
+    @Published var logicView: ScopeViewport?
+    @Published var selectedLogicIndex: Int?
+    @Published var logicPageAnchor: (range: Range<Int>, offset: Int)?
+    @Published var detection: DeskDetection?
+    @Published var detecting = false
     @Published var gate = DeskGate.record
     @Published var primary = "A0"
     @Published var secondary = "A1"
@@ -90,7 +100,7 @@ final class DeskModel: ObservableObject {
     var frame: ScopeFrame { page.frame }
     var channels: [String] { page.channels }
     var visible: [String] { channels.filter { !hidden.contains($0) } }
-    var locked: Bool { busy || running }
+    var locked: Bool { busy || running || detecting }
     var match: TriggerSearch.Match? { matches.indices.contains(matchIndex) ? matches[matchIndex] : nil }
     var recordRange: Range<Int> { match?.range ?? (0..<frame.count) }
     var gateRange: Range<Int> {
@@ -109,8 +119,10 @@ final class DeskModel: ObservableObject {
     var key: DeskPage.Key {
         DeskPage.Key(id: page.id, range: gateRange, plot: plot, channel: primary, other: secondary,
                      window: window, removeDC: removeDC, fftLimit: fftLimit, bins: bins,
-                     compare: compare, lag: maxLag, reference: activeReference, referenceLag: referenceLag,
-                     frequencyRange: plot == .spectrum ? frequencyRange : nil)
+                     compare: compare && plot != .logic, lag: maxLag,
+                     reference: plot == .logic ? nil : activeReference, referenceLag: referenceLag,
+                     frequencyRange: plot == .spectrum ? frequencyRange : nil,
+                     logic: plot == .logic ? logic : nil, logicOffset: plot == .logic ? logicOffset : 0)
     }
     var current: DeskPage.Analysis? { analysis?.key == key ? analysis : nil }
     var stats: [String: TraceMetrics] {
@@ -155,6 +167,7 @@ final class DeskModel: ObservableObject {
     func zoomCursors() { viewport.set(first: min(a, b), count: abs(a - b) + 1) }
 
     func setGate(_ next: DeskGate) {
+        if gate != next { resetLogicView() }
         gate = next
         if next == .cursors && !cursors { cursors = true; placeCursors() }
     }
@@ -227,6 +240,7 @@ final class DeskModel: ObservableObject {
         let previous = page
         let keep = preserve && previous.frame.count == next.frame.count && previous.frame.channels == next.frame.channels
         page = next
+        prepareLogic(previous: previous.frame, preserve: keep)
         if previous.frame.intervalS != frame.intervalS { frequencyRange = nil }
         let names = channels
         hidden.formIntersection(names)
@@ -457,6 +471,7 @@ final class DeskModel: ObservableObject {
         guard !locked else { return }
         capture.mode = .sample
         request.source = .file
+        request.demoBus = nil
         request.file = url
         request.followLatest = false
         request.offset = 0

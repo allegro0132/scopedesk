@@ -19,7 +19,7 @@ struct AnalysisPlot: View {
                 case .histogram:
                     if let h = data.histogram { histogramView(h) }
                 case .xy: phaseView(data)
-                case .time: EmptyView()
+                case .time, .logic: EmptyView()
                 }
             } else {
                 Spacer()

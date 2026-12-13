@@ -46,6 +46,7 @@ extension DeskPlot {
         case .spectrum: return "waveform"
         case .xy: return "circle.dotted"
         case .histogram: return "chart.bar.fill"
+        case .logic: return "square.stack.3d.down.right"
         }
     }
 }
