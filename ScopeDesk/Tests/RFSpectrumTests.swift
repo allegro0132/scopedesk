@@ -18,6 +18,7 @@ enum RFSpectrumTests {
         try tones()
         try bands()
         try waterfall()
+        try trend()
         try noiseAndResolution()
         try stability()
         try invalidInputs()
@@ -86,6 +87,21 @@ enum RFSpectrumTests {
                     }
                     close(report.totalPower, parseval / (6 * energy))
                     close(report.band.power, report.totalPower)
+                    close(report.trend.mean, report.band.power)
+                    var gated = config
+                    gated.lowHz = complex ? -3 * 256 : 2 * 256
+                    gated.highHz = 5.25 * 256
+                    gated.waterfallRows = 0
+                    let restricted = try RFReport(i, quadrature: complex ? q : nil, unit: "A",
+                                                  intervalS: 1 / 8192, settings: gated)
+                    let gate = complex ? 13...21 : 2...5
+                    for row in powers.indices {
+                        close(report.trend.power[row], powers[row].reduce(0, +))
+                        close(restricted.trend.power[row], powers[row][gate].reduce(0, +))
+                        precondition(restricted.trend.sampleRange(row) == (row * 20)..<(row * 20 + n))
+                        close(restricted.trend.timeS(row), (Double(row * 20) + 15.5) / 8192)
+                    }
+                    close(restricted.trend.mean, restricted.band.power)
                     for k in 0..<bins {
                         let series = powers.map { $0[k] }
                         close(report.meanPower[k], series.reduce(0, +) / 6)
@@ -222,6 +238,42 @@ enum RFSpectrumTests {
         precondition(empty.waterfall.power.isEmpty && empty.waterfall.rows == 0 && empty.waterfall.columns == 0)
         precondition(empty.waterfall.binRange(0).isEmpty && empty.waterfall.sampleRange(0).isEmpty)
         precondition(empty.meanPower == shared.meanPower)
+        precondition(empty.trend.power == shared.trend.power)
+    }
+
+    static func trend() throws {
+        // Amplitude-gated 16 Hz carrier with strong out-of-band DC and
+        // Nyquist components, a nonzero slice start and an incomplete tail.
+        let amplitudes = [0.0, 2, 1, 2, 0, 0.5]
+        var signal = [91.0, -91.0]
+        for a in amplitudes {
+            for _ in 0..<16 { signal.append(contentsOf: [13 + a, 7, 13 - a, 7]) }
+        }
+        signal.append(contentsOf: Array(repeating: 1e4, count: 63))
+        let settings = RFSettings(fftSize: 64, window: .rectangular, overlap: 0, impedanceOhms: 50,
+                                  lowHz: 16, highHz: 16, waterfallRows: 1, waterfallColumns: 1)
+        let r = try RFReport(signal.dropFirst(2), unit: "V", intervalS: 1 / 64, settings: settings)
+        let t = r.trend
+        precondition(r.samplesUsed == 384 && r.waterfall.power == [100])
+        precondition(t.count == 6 && t.power == [0, 2, 0.5, 2, 0, 0.125])
+        precondition(t.lowIndex == 0 && t.highIndex == 1)
+        precondition(t.first == 0 && t.last == 0.125 && t.minimum == 0 && t.maximum == 2)
+        close(t.mean, 4.625 / 6)
+        close(t.paprDB!, 10 * log10(12 / 4.625))
+        close(r.dBm(t.maximum)! - r.dBm(t.mean)!, t.paprDB!)
+        precondition(t.sampleRange(5) == 320..<384)
+        close(t.timeS(5), 351.5 / 64)
+        for bad in [Int.min, -1, t.count, Int.max] {
+            precondition(t.sampleRange(bad).isEmpty && t.timeS(bad) == 0)
+        }
+        let object = try JSONSerialization.jsonObject(with: JSONEncoder().encode(r)) as! [String: Any]
+        let info = object["trend"] as! [String: Any]
+        precondition(info["power"] == nil && info["count"] as? Int == 6 && info["highIndex"] as? Int == 1)
+        close(info["paprDB"] as! Double, t.paprDB!)
+        let short = try RFReport(signal[2..<19], unit: "V", intervalS: 1 / 64, settings: settings)
+        precondition(short.fftSize == 16 && short.trend.sampleRange(0) == 0..<16)
+        precondition(short.trend.power == [0] && short.trend.paprDB == nil)
+        close(short.trend.timeS(0), 7.5 / 64)
     }
 
     static func noiseAndResolution() throws {
@@ -251,11 +303,14 @@ enum RFSpectrumTests {
         let z = try RFReport(silence[...], unit: "V", intervalS: 1 / 1024, settings: s)
         precondition(z.totalPower == 0 && z.occupied == nil && z.peak == nil && z.band.dBm == nil)
         precondition(z.channel?.upperDBc == nil && z.clippedSamples == nil)
+        precondition(z.trend.mean == 0 && z.trend.paprDB == nil && z.trend.lowIndex == 0 && z.trend.highIndex == 0)
         let high = ScopeDSP.magnitudeLimit(16) * 0.98
         for value in [high, 1e-145] {
             let x = Array(repeating: value, count: 16)
             let r = try RFReport(x[...], unit: "V", intervalS: 1 / 1024, settings: s)
             close(r.totalPower / (value * value), 1)
+            precondition(r.trend.count == 1 && r.trend.paprDB == 0)
+            close(r.trend.mean / (value * value), 1)
             _ = try JSONEncoder().encode(r)
         }
         let base = 1e14
@@ -304,6 +359,8 @@ enum RFSpectrumTests {
         close(r.totalPower, 0.5)
         precondition(r.peak!.frequencyHz == 1_000_000 && r.segmentCount == 15_618)
         precondition(r.waterfall.power.count == 512 * 1024 && r.waterfall.sampleRange(511).upperBound == r.samplesUsed)
+        precondition(r.trend.count == r.segmentCount && r.trend.sampleRange(r.segmentCount - 1).upperBound == r.samplesUsed)
+        close(r.trend.mean, 0.5)
         let full = RFSettings(fftSize: 262_144, waterfallRows: 512, waterfallColumns: 2048)
         let largest = try RFReport(x[...], unit: "V", intervalS: 1 / 32_000_000, settings: full)
         close(largest.totalPower, 0.5)
@@ -313,6 +370,15 @@ enum RFSpectrumTests {
         let short = RFSettings(fftSize: 16, window: .rectangular, overlap: 0.875, waterfallRows: 0)
         let many = try RFReport(x[...], unit: "V", intervalS: 1 / 32_000_000, settings: short)
         precondition(many.segmentCount == 999_993 && many.waterfall.power.isEmpty)
+        precondition(many.trend.count == 999_993 && many.trend.power.count == many.segmentCount)
+        precondition(many.trend.sampleRange(999_992) == (count - 16)..<count)
+        close(many.trend.timeS(999_992), (Double(count) - 8.5) / 32_000_000)
+        close(many.trend.minimum, 0.5)
+        close(many.trend.maximum, 0.5)
+        close(many.trend.mean, many.band.power)
+        close(many.trend.paprDB!, 0)
+        let compact = try JSONEncoder().encode(many)
+        precondition(compact.count < 16_384)
         close(many.totalPower, 0.5)
         var usage = rusage()
         if getrusage(RUSAGE_SELF, &usage) == 0 { print("Peak RSS \(usage.ru_maxrss) B") }

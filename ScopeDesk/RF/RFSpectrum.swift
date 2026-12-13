@@ -72,6 +72,65 @@ struct RFChannel: Encodable, Sendable {
     let lowerDBc, upperDBc: Double?
 }
 
+/// One integrated linear band power per complete Welch segment. Indices
+/// and times are relative to the input slice, even for nonzero startIndex.
+struct RFTrend: Encodable, Sendable {
+    let power: [Double]
+    let count, lowIndex, highIndex: Int
+    let first, last, minimum, maximum, mean: Double
+    let paprDB: Double?
+    private let fftSize, hopSamples: Int
+    private let intervalS: Double
+
+    private enum CodingKeys: CodingKey {
+        case count, first, last, minimum, maximum, mean, lowIndex, highIndex, paprDB
+    }
+
+    fileprivate init(power: [Double], fftSize: Int, hopSamples: Int, intervalS: Double) throws {
+        guard let start = power.first, let end = power.last else { throw ScopeError("零扫宽需要至少一帧完整频谱") }
+        self.power = power
+        self.fftSize = fftSize
+        self.hopSamples = hopSamples
+        self.intervalS = intervalS
+        count = power.count
+        first = start
+        last = end
+        var lo = 0, hi = 0
+        for i in power.indices {
+            guard power[i].isFinite else { throw ScopeError("带内功率超出数值范围") }
+            if power[i] < power[lo] { lo = i }
+            if power[i] > power[hi] { hi = i }
+        }
+        lowIndex = lo
+        highIndex = hi
+        minimum = power[lo]
+        maximum = power[hi]
+        if maximum > 0 {
+            // Keep the sum bounded and the peak-to-mean ratio well-scaled
+            // even when individual segment powers are subnormal.
+            var sum = ScopeDSP.Sum()
+            for p in power { sum.add(p / maximum) }
+            let fraction = sum.value / Double(count)
+            mean = maximum * fraction
+            paprDB = max(0, -10 * log10(fraction))
+        } else {
+            mean = 0
+            paprDB = nil
+        }
+    }
+
+    func sampleRange(_ index: Int) -> Range<Int> {
+        guard power.indices.contains(index) else { return 0..<0 }
+        let start = index * hopSamples
+        return start..<(start + fftSize)
+    }
+
+    func timeS(_ index: Int) -> Double {
+        let r = sampleRange(index)
+        return r.isEmpty ? 0 : (Double(r.lowerBound + r.upperBound - 1) * 0.5) * intervalS
+    }
+}
+
 /// Each pixel keeps the largest uncorrected bin power in a disjoint block
 /// of segments and frequency bins. Overlapping segments share input samples.
 struct RFWaterfall: Encodable, Sendable {
@@ -260,8 +319,9 @@ private struct RFPlan {
         columns = rows == 0 ? 0 : min(settings.waterfallColumns, complex ? n : n / 2 + 1)
     }
 
-    func run(_ i: ArraySlice<Double>, _ q: ArraySlice<Double>?, axis: RFAxis, intervalS: Double, removeDC: Bool)
-        throws -> (mean: [Double], minimum: [Double], maximum: [Double], grid: RFWaterfall) {
+    func run(_ i: ArraySlice<Double>, _ q: ArraySlice<Double>?, axis: RFAxis, intervalS: Double,
+             removeDC: Bool, selected: ClosedRange<Int>)
+        throws -> (mean: [Double], minimum: [Double], maximum: [Double], grid: RFWaterfall, trend: RFTrend) {
         let exponent = vDSP_Length(size.trailingZeroBitCount)
         guard let setup = vDSP_create_fftsetupD(exponent, FFTRadix(kFFTRadix2)) else {
             throw ScopeError("无法分配频谱 FFT 工作区")
@@ -272,6 +332,7 @@ private struct RFPlan {
         var minimum = [Double](repeating: .infinity, count: axis.bins)
         var maximum = [Double](repeating: 0, count: axis.bins)
         var grid = [Double](repeating: 0, count: rows * columns)
+        var trace = [Double](repeating: 0, count: segments)
         // Inverse of the floor-partition ranges used by RFWaterfall.
         let column = columns == 0 ? [] : (0..<axis.bins).map { (($0 + 1) * columns - 1) / axis.bins }
         let factor = sqrt((axis.complex ? 0.5 : 1) / (Double(size) * energy))
@@ -306,6 +367,7 @@ private struct RFPlan {
             }
             let weight = 1 / Double(segment + 1)
             let rowBase = rows == 0 ? 0 : ((segment + 1) * rows - 1) / segments * columns
+            var band = ScopeDSP.Sum()
             for bin in 0..<axis.bins {
                 let index = (bin + axis.zero) & (size - 1)
                 // Scale before squaring so large finite FFT sums never
@@ -313,6 +375,7 @@ private struct RFPlan {
                 let re = fft.real[index] * factor, im = fft.imag[index] * factor
                 let fold = !axis.complex && bin != 0 && bin != size / 2
                 let p = (re * re + im * im) * (fold ? 2 : 1)
+                if selected.contains(bin) { band.add(p) }
                 mean[bin] += (p - mean[bin]) * weight
                 minimum[bin] = min(minimum[bin], p)
                 maximum[bin] = max(maximum[bin], p)
@@ -321,13 +384,15 @@ private struct RFPlan {
                     grid[cell] = max(grid[cell], p)
                 }
             }
+            trace[segment] = band.value
         }
         guard let largest = maximum.max(), (largest / axis.step).isFinite else {
             throw ScopeError("功率谱密度超出数值范围，请调整量程或时间单位")
         }
         let waterfall = RFWaterfall(rows: rows, columns: columns, power: grid, binCount: axis.bins,
                                     segmentCount: segments, hopSamples: hop, fftSize: size, intervalS: intervalS)
-        return (mean, minimum, maximum, waterfall)
+        let trend = try RFTrend(power: trace, fftSize: size, hopSamples: hop, intervalS: intervalS)
+        return (mean, minimum, maximum, waterfall, trend)
     }
 }
 
@@ -345,6 +410,7 @@ struct RFReport: Encodable, Sendable {
     let occupied: RFOccupied?
     let channel: RFChannel?
     let waterfall: RFWaterfall
+    let trend: RFTrend
     let warnings: [String]
     let clippedSamples: Int?
     private let axis: RFAxis
@@ -354,7 +420,7 @@ struct RFReport: Encodable, Sendable {
     private enum CodingKeys: CodingKey {
         case settings, unit, isComplex, sampleCount, samplesUsed, fftSize, segmentCount, hopSamples, binCount
         case intervalS, sampleRateHz, binHz, rbwHz, enbwBins, overlap, minHz, maxHz
-        case totalPower, band, peaks, peak, occupied, channel, waterfall, warnings, clippedSamples
+        case totalPower, band, peaks, peak, occupied, channel, waterfall, trend, warnings, clippedSamples
     }
 
     init(_ i: ArraySlice<Double>, quadrature: ArraySlice<Double>? = nil, unit: String,
@@ -370,7 +436,7 @@ struct RFReport: Encodable, Sendable {
         let plan = RFPlan(count: i.count, rate: rate, complex: quadrature != nil, settings: settings)
         let axis = try RFAxis(rate: rate, size: plan.size, complex: quadrature != nil, ohms: settings.impedanceOhms)
         let low = settings.lowHz ?? axis.firstHz, high = settings.highHz ?? rate / 2
-        _ = try axis.range(low, high)
+        let selected = try axis.range(low, high)
         if let center = settings.channelCenterHz, let width = settings.channelWidthHz {
             _ = try axis.range(center - width / 2, center + width / 2, channel: true)
         }
@@ -413,11 +479,13 @@ struct RFReport: Encodable, Sendable {
             if hits > 0 { notes.append("选区内有 \(hits) 个采样时刻达到或超过分量满量程，请检查过载。") }
         } else { clippedSamples = nil }
 
-        let data = try plan.run(i, quadrature, axis: axis, intervalS: intervalS, removeDC: settings.removeDC)
+        let data = try plan.run(i, quadrature, axis: axis, intervalS: intervalS, removeDC: settings.removeDC,
+                                selected: selected)
         meanPower = data.mean
         minPower = data.minimum
         maxPower = data.maximum
         waterfall = data.grid
+        trend = data.trend
         var sum = ScopeDSP.Sum()
         for p in data.mean { sum.add(p) }
         guard sum.value.isFinite else { throw ScopeError("频谱总均方超出数值范围") }
