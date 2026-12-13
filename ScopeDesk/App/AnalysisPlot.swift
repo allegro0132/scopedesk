@@ -200,10 +200,15 @@ struct AnalysisPlot: View {
                   let mx = data.metrics[key.channel], let my = data.metrics[key.other] {
             let dx = max(mx.peakToPeak, 1e-280) * 1.18
             let dy = max(my.peakToPeak, 1e-280) * 1.18
-            let points = key.range.prefix(32_768)
+            let points = key.range
+            let density = desk.xyDensity || points.count > 32_768
             plot { context, g in
                 axes(&context, g, x: { compact(mx.midLevel + ($0 - 0.5) * dx, desk.page.unit(key.channel)) },
                      y: { compact(my.midLevel + ($0 - 0.5) * dy, digits: 3) })
+                if density, let image = data.phaseImage {
+                    context.draw(Image(decorative: image, scale: 1).interpolation(.none), in: g.rect)
+                    return
+                }
                 var path = Path()
                 for i in points {
                     let p = CGPoint(x: g.x(0.5 + (x[i] - mx.midLevel) / dx),
@@ -217,10 +222,14 @@ struct AnalysisPlot: View {
                 context.stroke(path, with: .color(DeskColor.accent.opacity(0.85)), lineWidth: 1.25)
             }
             HStack(spacing: 24) {
+                Text(density ? "XY 密度" : "李萨如").foregroundStyle(DeskColor.muted)
                 Text("X  " + key.channel + " · " + desk.page.unit(key.channel)).foregroundStyle(DeskColor.trace(key.channel))
                 Text("Y  " + key.other + " · " + desk.page.unit(key.other)).foregroundStyle(DeskColor.trace(key.other))
+                if let phase = data.phase?.phaseDegrees {
+                    Text(String(format: "Δφ  %+.2f°", phase)).foregroundStyle(DeskColor.accent)
+                }
                 Spacer()
-                Text("同帧前 \(points.count) / \(key.range.count) 点")
+                Text("同步 \(points.count) 点")
             }.font(mono(12)).padding(16)
         }
     }

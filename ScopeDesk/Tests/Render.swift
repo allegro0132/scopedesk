@@ -54,6 +54,10 @@ enum Render {
         try render("histogram", 1130, 735)
         model.plot = .xy
         try render("xy")
+        precondition(abs((model.current?.phase?.phaseDegrees ?? 0) - 60) < 0.01)
+        model.xyDensity = true
+        try render("density", 1130, 735)
+        model.xyDensity = false
         model.plot = .time
         model.stacked = false
         model.cursors = false

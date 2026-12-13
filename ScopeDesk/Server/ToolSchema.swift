@@ -150,6 +150,12 @@ struct ScopeTool {
                              "firstBin": .integer(0, 524_288), "binCount": .integer(1, 4096)]), ["frameId", "channel"]),
             ScopeTool("scope_histogram", "Amplitude distribution, inclusive upper limit. Default 64 uniform bins.",
                       window(["channel": .string(), "bins": .integer(2, 1024)]), ["frameId", "channel"]),
+            ScopeTool("scope_xy", """
+                Lissajous statistics for simultaneous samples. Positive phaseDegrees means other leads channel, \
+                only for a reliable same-frequency sine fit. Set side (2–64) to return a row-major density grid \
+                with increasing X across each row and lowest Y first. Omit side for a compact 32×32 summary.
+                """, window(["channel": .string(), "other": .string(), "side": .integer(2, 64)]),
+                      ["frameId", "channel", "other"]),
             ScopeTool("scope_compare", """
                 RMS difference and Pearson correlation. Set maxLag for delay. Positive lag means other trails channel. \
                 otherFrameId defaults to frameId, otherFirst to first. Align by index with equal units and sample intervals.

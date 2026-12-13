@@ -1,5 +1,17 @@
 import Foundation
 
+extension PhasePortrait {
+    func summary(x: String, y: String) -> [String: Any] {
+        var result: [String: Any] = ["x": x, "y": y, "count": count, "side": side,
+                                     "occupiedBins": occupiedBins, "maxDensity": maxDensity]
+        result["correlation"] = correlation
+        result["phaseDegrees"] = phaseDegrees
+        result["periodSamples"] = periodSamples
+        result["phaseFitR2"] = phaseFitR2
+        return result
+    }
+}
+
 func encodedObject<T: Encodable>(_ value: T) throws -> [String: Any] {
     guard let result = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any] else {
         throw ScopeError("结果无法序列化")

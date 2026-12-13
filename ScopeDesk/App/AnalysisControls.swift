@@ -14,7 +14,18 @@ struct DeskAnalysisControls: View {
                         ForEach(desk.channels.filter { $0 != desk.primary }, id: \.self) { Text($0).tag($0) }
                     }
                 }
-                if desk.plot == .spectrum {
+                if desk.plot == .xy {
+                    Toggle("李萨如密度图", isOn: Binding(get: { desk.xyDensity || desk.gateRange.count > 32_768 },
+                                                       set: { desk.xyDensity = $0 }))
+                        .disabled(desk.gateRange.count > 32_768)
+                    if let xy = desk.current?.phase {
+                        row("同步相关系数", compact(xy.correlation))
+                        row("Y 相对 X 相位", compact(xy.phaseDegrees, "°", digits: 5))
+                        if let quality = xy.phaseFitR2 { row("正弦拟合 R²", compact(quality, digits: 6)) }
+                        row("最大格内点数", String(xy.maxDensity))
+                    }
+                    DeskHint("主通道为 X，第二通道为 Y。正相位表示 Y 超前，仅对可靠的同频正弦波显示。超过 32768 点自动使用全选区密度图。")
+                } else if desk.plot == .spectrum {
                     Picker("窗函数", selection: $desk.window) {
                         ForEach(FFTWindow.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                     }

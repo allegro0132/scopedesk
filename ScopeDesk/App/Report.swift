@@ -113,6 +113,7 @@ struct DeskSelection {
             result["spectrum"] = data
         }
         if let histogram = analysis.histogram { result["histogram"] = try encodedObject(histogram) }
+        if let phase = analysis.phase { result["xy"] = phase.summary(x: key.channel, y: key.other) }
         return try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes])
     }
 

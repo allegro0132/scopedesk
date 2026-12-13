@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 enum DeskPlot: String, CaseIterable, Codable {
     case time = "时域"
@@ -253,6 +254,8 @@ struct DeskPage {
         var spectrum: TraceSpectrum?
         var band: SpectralBand?
         var histogram: TraceHistogram?
+        var phase: PhasePortrait?
+        var phaseImage: CGImage?
         var comparison: TraceComparison?
         var referenceComparison: TraceComparison?
     }
@@ -278,7 +281,13 @@ struct DeskPage {
                 // Keep the full plot available so the user can select again.
                 result.band = try? spectrum.band(lowHz: range.lowerBound, highHz: range.upperBound)
             }
-        case .time, .xy: break
+        case .xy:
+            if key.channel != key.other && channels.contains(key.other) {
+                let phase = try PhasePortrait(x: x, y: values(key.other, range))
+                result.phase = phase
+                result.phaseImage = phase.bitmap()
+            }
+        case .time: break
         }
         if key.compare && key.channel != key.other && channels.contains(key.other) && unit(key.channel) == unit(key.other) {
             result.comparison = try ScopeDSP.compare(x, values(key.other, range), intervalS: dt, maxLag: key.lag)
@@ -289,5 +298,28 @@ struct DeskPage {
             result.referenceComparison = try ScopeDSP.compare(x, y, intervalS: dt, maxLag: key.referenceLag)
         }
         return result
+    }
+}
+
+private extension PhasePortrait {
+    // Make the occupancy image off the UI actor. One translucent pixel per
+    // occupied cell keeps isolated pairs visible among frequent samples.
+    func bitmap() -> CGImage? {
+        var rgba = [UInt8](repeating: 0, count: density.count * 4)
+        let denominator = log1p(Double(maxDensity))
+        for i in density.indices where density[i] > 0 {
+            let t = log1p(Double(density[i])) / denominator
+            let j = ((side - i / side - 1) * side + i % side) * 4
+            let alpha = 0.52 + t * 0.48
+            rgba[j] = UInt8((31 + 135 * t) * alpha)
+            rgba[j + 1] = UInt8((139 + 113 * t) * alpha)
+            rgba[j + 2] = UInt8((241 - 51 * t) * alpha)
+            rgba[j + 3] = UInt8(255 * alpha)
+        }
+        guard let provider = CGDataProvider(data: Data(rgba) as CFData) else { return nil }
+        return CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32,
+                       bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 }

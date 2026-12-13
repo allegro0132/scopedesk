@@ -33,6 +33,7 @@ final class DeskModel: ObservableObject {
     @Published var editChannel = "A0"
 
     @Published var plot = DeskPlot.time
+    @Published var xyDensity = false
     @Published var gate = DeskGate.record
     @Published var primary = "A0"
     @Published var secondary = "A1"

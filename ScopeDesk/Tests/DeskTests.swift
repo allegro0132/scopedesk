@@ -268,6 +268,8 @@ struct DeskTests {
         model.plot = .xy
         await model.refreshAnalysis()
         precondition(model.current?.comparison?.lagSamples == -167)
+        precondition(abs((model.current?.phase?.phaseDegrees ?? 0) - 60) < 0.01)
+        precondition(model.current?.phaseImage?.width == 384)
         model.apply(.init(operation: .subtract))
         try await wait { !model.locked }
         precondition(model.channels.last == "M" && model.primary == "M")

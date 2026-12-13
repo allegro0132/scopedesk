@@ -55,7 +55,7 @@ class Client:
 def demo():
     c = Client()
     catalog = c.rpc('tools/list')['tools']
-    assert len(catalog) == len({t['name'] for t in catalog}) == 11
+    assert len(catalog) == len({t['name'] for t in catalog}) == 12
     assert all(t['inputSchema']['additionalProperties'] is False for t in catalog)
     assert c.call('list')['sources'] == ['demo']
     for source in ['cache', 'shared', 'file']:
@@ -71,6 +71,12 @@ def demo():
     compact = c.call('measure', frameId=fid, fields=['rms', 'frequencyHz'])
     assert compact['measurements']['A0'] == {key: m[key] for key in ['frequencyHz', 'rms']}
     scoped = c.call('measure', frameId=fid, fields=['count'], count=15)
+    xy = c.call('xy', frameId=fid, channel='A0', other='A1')['xy']
+    assert xy['side'] == 32 and 'density' not in xy and 'phaseDegrees' not in xy
+    heatmap = c.call('xy', frameId=fid, channel='A0', other='A1', first=123, count=4096, side=16)['xy']
+    assert len(heatmap['density']) == 256 and sum(heatmap['density']) == 4096
+    assert heatmap['xRange'] == [-1.18, 1.18] and heatmap['maxDensity'] == max(heatmap['density'])
+    c.call('xy', error=True, frameId=fid, channel='A0', other='A0')
     assert scoped['measurements']['A0'] == {'count': 15}
     for invalid in [['mean', 'mean'], ['other'], [], 0]:
         c.call('measure', error=True, frameId=fid, fields=invalid)

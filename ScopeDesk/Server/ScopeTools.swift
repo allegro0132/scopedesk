@@ -275,6 +275,22 @@ final class ScopeTools {
         switch name {
         case "scope_histogram":
             result["histogram"] = try encodedObject(ScopeDSP.histogram(x, bins: args["bins"] as? Int ?? 64))
+        case "scope_xy":
+            let other = args["other"] as? String ?? ""
+            guard other != channel else { throw ScopeError("XY requires two distinct channels") }
+            let y = try frame.samples(other, range)
+            let side = args["side"] as? Int
+            let xy = try PhasePortrait(x: x, y: y, side: side ?? 32)
+            var summary = xy.summary(x: channel, y: other)
+            if side != nil {
+                for (key, name) in [("xRange", channel), ("yRange", other)] {
+                    let m = try handle.measurement(name, range: range)
+                    let radius = m.peakToPeak * 0.59
+                    summary[key] = [m.midLevel - radius, m.midLevel + radius]
+                }
+                summary["density"] = xy.density
+            }
+            result["xy"] = summary
         case "scope_compare":
             let other = args["other"] as? String ?? ""
             let reference = try partner()
