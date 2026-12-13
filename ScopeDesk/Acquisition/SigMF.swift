@@ -31,9 +31,10 @@ enum SigMF {
 
     private struct ScopeDeskFields: Decodable {
         let unit: String?
-        let start: Double?
+        let start, residual: Double?
         enum CodingKeys: String, CodingKey {
             case unit = "scopedesk:unit", start = "scopedesk:start_s"
+            case residual = "scopedesk:start_residual_s"
         }
     }
 
@@ -197,11 +198,38 @@ enum SigMF {
         var details = ["datatype": g.datatype, "captureFirst": String(selected.at),
                        "datasetOffset": String(base), "datasetSamples": String(length)]
         if let center = selected.center { details["centerHz"] = String(center) }
+        var info = ScopeFrame.Metadata(format: "sigmf", origin: "file", record: record, records: captures.count,
+                                       totalSamples: stop, details: details)
         var start: Double?, dt: Double?
+        if header.extra?.residual != nil && (g.sampleRate == nil || header.extra?.start == nil) {
+            throw ScopeError("SigMF 首点时间残差需要采样率与首点时间")
+        }
         if let rate = g.sampleRate {
             guard rate > 0, rate <= frequencyLimit, (1 / rate).isFinite else { throw ScopeError("SigMF 采样率超出范围") }
-            dt = 1 / rate
-            start = header.extra?.start.map { $0 + Double(origin - base) / rate } ?? (Double(origin) / rate)
+            let interval = 1 / rate
+            dt = interval
+            if let epoch = header.extra?.start {
+                // The custom anchor belongs to the first stored sample.
+                // Page offsets include shifts across capture boundaries.
+                let shift = origin - base
+                let tail = header.extra?.residual ?? 0
+                guard epoch.isFinite, tail.isFinite, abs(tail) <= ScopeFrame.correctionLimit(epoch, interval) else {
+                    throw ScopeError("SigMF 首点时间残差超出精度范围")
+                }
+                guard Double(exactly: shift) != nil else { throw ScopeError("SigMF 分页偏移超出时间轴精度") }
+                start = ScopeFrame.shiftedStart(shift, startS: epoch, intervalS: interval,
+                                                residualS: tail, into: &info)
+            } else {
+                // Preserve the original absolute index / rate convention.
+                // FMA keeps its division remainder for subsequent mixers.
+                guard let sample = Double(exactly: origin), (sample / rate).isFinite else {
+                    throw ScopeError("SigMF 源样点号过大，无法建立准确时间轴")
+                }
+                let time = sample / rate
+                let tail = sample.addingProduct(-time, rate) / rate
+                start = time
+                if tail != 0 { info.startCorrection = .init(anchorS: time, residualS: tail) }
+            }
         }
         let unit = header.extra?.unit ?? "FS"
         guard ["V", "FS", "code", "word"].contains(unit), unit == "FS" || encoding.floating else {
@@ -222,7 +250,7 @@ enum SigMF {
             }
             let hash = sha.finalize().map { String(format: "%02x", $0) }.joined()
             guard hash == expected.lowercased() else { throw ScopeError("SigMF 数据的 SHA-512 校验不通过") }
-            details["sha512"] = hash
+            info.details["sha512"] = hash
         }
         try input.seek(toOffset: UInt64((origin - base) * encoding.stride))
         var i = [Double](), q = [Double]()
@@ -244,8 +272,7 @@ enum SigMF {
         return try ScopeFrame(channels: encoding.complex ? ["I", "Q"] : ["A0"],
                               values: encoding.complex ? ["I": i, "Q": q] : ["A0": i],
                               unit: unit, startS: start, intervalS: dt, source: meta.lastPathComponent, first: origin,
-                              metadata: .init(format: "sigmf", origin: "file", record: record, records: captures.count,
-                                              totalSamples: stop, details: details))
+                              metadata: info)
     }
 
     /// Publish data before metadata. Exclusive links prevent a name collision
@@ -293,12 +320,15 @@ enum SigMF {
         }
         try output.synchronize()
         let hash = sha.finalize().map { String(format: "%02x", $0) }.joined()
-        let global: [String: Any] = [
+        var global: [String: Any] = [
             "core:version": "1.2.6", "core:datatype": "cf64_le", "core:sample_rate": rate,
             "core:offset": frame.first, "core:sha512": hash, "core:recorder": "ScopeDesk",
             "core:extensions": [["name": "scopedesk", "version": extensionVersion, "optional": true]],
             "scopedesk:unit": frame.unit, "scopedesk:start_s": start
         ]
+        if let tail = frame.metadata.startCorrection?.residualS, tail != 0 {
+            global["scopedesk:start_residual_s"] = tail
+        }
         let header: [String: Any] = ["global": global, "captures": [capture], "annotations": []]
         try JSONSerialization.data(withJSONObject: header, options: [.prettyPrinted, .sortedKeys]).write(to: metaFile)
         guard !fm.fileExists(atPath: url.path), Darwin.link(dataFile.path, dst.path) == 0 else {

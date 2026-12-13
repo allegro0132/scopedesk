@@ -5,6 +5,67 @@ import Foundation
         do { _ = try action(); fatalError("Unexpected SigMF success on line \(line)") } catch {}
     }
 
+    private static func preciseTimes(in root: URL) throws {
+        let rate = 1e6, epoch = Double(1 << 32)
+        let boundary = 127, skip = 59
+        let meta = root.appendingPathComponent("clock.sigmf-meta")
+        let ext: [String: Any] = ["name": "scopedesk", "version": "1.0.0", "optional": true]
+        let bytes = Data(repeating: 1, count: 2048)
+        try bytes.write(to: SigMF.companion(meta))
+        func put(_ base: Int, _ start: Double?, _ tail: Double?, timed: Bool = true) throws {
+            var global: [String: Any] = ["core:version": "1.2.6", "core:datatype": "ci8",
+                                         "core:offset": base, "core:extensions": [ext]]
+            if timed { global["core:sample_rate"] = rate }
+            global["scopedesk:start_s"] = start
+            global["scopedesk:start_residual_s"] = tail
+            let captures = [["core:sample_start": base], ["core:sample_start": base + boundary]]
+            let header: [String: Any] = ["global": global, "captures": captures, "annotations": []]
+            try JSONSerialization.data(withJSONObject: header).write(to: meta)
+        }
+        func load(_ first: Int) throws -> ScopeFrame {
+            try SigMF.read(meta, record: 2, first: first, limit: 600)
+        }
+        // Measure phase against a nearby integer epoch. Adding the small
+        // terms directly to the epoch would hide precisely the loss at issue.
+        func checkPhase(_ frame: ScopeFrame, epoch: Double, elapsed: Double, line: Int = #line) {
+            let offset = (frame.startS! - epoch) + (frame.metadata.startCorrection?.residualS ?? 0)
+            precondition(abs(offset - elapsed) * 125_000 < 5e-12, "page phase mismatch on line \(line)")
+        }
+        for (id, t0, tail) in [(0, epoch, 0.0), (1, -epoch, epoch.ulp / 4), (2, epoch, -epoch.ulp / 8)] {
+            try put(512, t0, tail == 0 ? nil : tail)
+            let segment = try load(0), page = try load(skip)
+            let slice = try segment.slice(skip..<segment.count)
+            let elapsed = tail + Double(boundary + skip) / rate
+            checkPhase(page, epoch: t0, elapsed: elapsed)
+            checkPhase(slice, epoch: t0, elapsed: elapsed)
+            precondition(page.first == 512 + boundary + skip && page.startS == t0 + Double(boundary + skip) / rate)
+            precondition(page.metadata.startCorrection != nil)
+            let copy = root.appendingPathComponent("clock-copy-\(id).sigmf-meta")
+            try SigMF.write(page, i: "I", q: "Q", to: copy)
+            let restored = try SigMF.read(copy, record: 1, first: 0, limit: 600)
+            precondition(restored.startS == page.startS && restored.metadata.startCorrection == page.metadata.startCorrection)
+            let next = try SigMF.read(copy, record: 1, first: 37, limit: 100)
+            checkPhase(next, epoch: t0, elapsed: elapsed + 37 / rate)
+        }
+        // Absolute source numbering without a ScopeDesk timestamp uses the
+        // exact quotient convention, including the remainder of a large index.
+        let large = Int(epoch * rate) + 13
+        try put(large, nil, nil)
+        let direct = try load(skip), sliced = try load(0).slice(skip..<600)
+        let elapsed = Double(13 + boundary + skip) / rate
+        checkPhase(direct, epoch: epoch, elapsed: elapsed)
+        checkPhase(sliced, epoch: epoch, elapsed: elapsed)
+        precondition(direct.startS == Double(large + boundary + skip) / rate)
+        try put(0, nil, epoch.ulp / 4)
+        reject(try load(0))
+        try put(0, epoch, epoch.ulp / 4, timed: false)
+        reject(try load(0))
+        for invalid in [epoch.ulp.nextUp, -2 * epoch.ulp, 1e200] {
+            try put(0, epoch, invalid)
+            reject(try load(0))
+        }
+    }
+
     static func main() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
@@ -166,6 +227,8 @@ import Foundation
                 unit: unit, startS: -0.001, intervalS: 1e-6, source: "test", first: 97,
                 metadata: .init(format: "ddc", origin: "test", totalSamples: 100, details: ["centerHz": "9500000"]))
             try SigMF.write(frame, i: "I", q: "Q", to: meta)
+            let json = try JSONSerialization.jsonObject(with: Data(contentsOf: meta)) as! [String: Any]
+            precondition((json["global"] as! [String: Any])["scopedesk:start_residual_s"] == nil)
             let copy = try load()
             precondition(copy.first == 97 && copy.values == frame.values && copy.startS == frame.startS)
             precondition(copy.intervalS == frame.intervalS && copy.unit == unit && copy.metadata.details["sha512"] != nil)
@@ -182,6 +245,7 @@ import Foundation
             precondition(unchanged == Data(repeating: 0, count: 48))
             try fm.removeItem(at: data)
         }
+        try preciseTimes(in: root)
         if CommandLine.arguments.contains("--large") {
             let n = Waveform.maxSamples
             let x = (0..<n).map { Double($0) / Double(n) }
@@ -194,6 +258,6 @@ import Foundation
             let full = try load()
             precondition(full.values == input.values)
         }
-        print("SigMF formats, metadata and extension checks, boundaries, checksum, root isolation and round trips passed")
+        print("SigMF formats, metadata, precise page timing, boundaries, checksum, root isolation and round trips passed")
     }
 }

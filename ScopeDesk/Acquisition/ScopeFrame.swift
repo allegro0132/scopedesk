@@ -105,7 +105,7 @@ struct ScopeFrame: Sendable {
 
     // Near t=0 the rounded offset can be much larger than the resulting
     // time. Bound its product error by the largest possible page shift.
-    private static func correctionLimit(_ start: Double, _ interval: Double) -> Double {
+    static func correctionLimit(_ start: Double, _ interval: Double) -> Double {
         max(start.ulp, interval.ulp * Double(Waveform.maxSamples))
     }
 
