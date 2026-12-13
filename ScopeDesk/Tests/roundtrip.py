@@ -9,6 +9,7 @@ import tempfile
 
 sys.dont_write_bytecode = True
 from mcp_session import BUILD, Client
+import rf_examples
 
 
 def verify(client, root):
@@ -313,5 +314,6 @@ if __name__ == '__main__':
             verify(client, Path(folder))
         finally:
             client.close()
+    rf_examples.generate()
     print('Workbench to MCP passed: trigger, cursors, FFT, math, PWM, eye, meters, audio, WAV, PCM, '
           'RF, waterfall, zero-span, multi-frame hold, IQ, DDC source map, VSA, SigMF and every decoder')

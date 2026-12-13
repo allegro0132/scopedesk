@@ -1058,7 +1058,68 @@ struct DeskTests {
         }
     }
 
+    /// Build the portable lab through the same model and exporters as the app.
+    static func exportRFExamples(_ folder: URL) async throws {
+        let file = { (name: String) in folder.appendingPathComponent(name) }
+        let desk = DeskModel(sharedURL: file("unused.scope"))
+        func ready() async throws {
+            try await wait { !desk.locked }
+            if let error = desk.error { throw ScopeError(error) }
+            await desk.refreshAnalysis()
+            if let error = desk.analysisError { throw ScopeError(error) }
+            precondition(desk.current != nil)
+        }
+        func save(_ type: DeskOutput, _ name: String) throws {
+            try desk.selection.write(type, to: file(name), analysis: desk.current)
+        }
+        // Always start in a new directory. Open the IF snapshot in a fresh
+        // workbench so no settings can leak over from a previous demo.
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        var page = try RFDemo.qamIF.frame(first: 0, count: RFDemo.qamIF.length)
+        let ddc = AnalysisHint.Action.ddc(channel: "A0", quadrature: nil, settings: RFDemo.qamIF.ddcSettings)
+        page.analysisHint = try JSONEncoder().encode(AnalysisHint(first: 0, count: page.count, action: ddc))
+        try ScopeSnapshot.write(page, to: file("IF.scope"))
+        desk.open(file("IF.scope"))
+        try await ready()
+        precondition(desk.plot == .rf && desk.radio.ddc == RFDemo.qamIF.ddcSettings)
+        desk.downconvert(to: .vsa)
+        try await ready()
+        let before = desk.current!.vsa!
+        precondition(before.reliable && before.symbolCount == 4079)
+        try save(.snapshot, "VSA.scope")
+        try save(.sigmf, "Baseband.sigmf-meta")
+        try save(.report, "VSA.json")
+        try save(.symbols, "Symbols.csv")
+        let iq = desk.frame.values
+
+        desk.showRadioDemo(.multitone)
+        try await ready()
+        desk.radio.rf.lowHz = 350_000
+        desk.radio.rf.highHz = 410_000
+        desk.radio.display = .zero
+        try await ready()
+        let trace = desk.current!.rf!.trend
+        precondition(trace.power.count == 79)
+        try save(.snapshot, "ZeroSpan.scope")
+        try save(.rfTrend, "ZeroSpan.csv")
+
+        desk.open(file("VSA.scope"))
+        try await ready()
+        precondition(desk.plot == .vsa && desk.frame.values == iq && desk.current?.vsa?.evmRMSPercent == before.evmRMSPercent)
+        desk.open(file("ZeroSpan.scope"))
+        try await ready()
+        precondition(desk.plot == .rf && desk.radio.display == .zero && desk.current?.rf?.trend.power == trace.power)
+        desk.plot = .iq
+        desk.open(file("Baseband.sigmf-meta"))
+        try await ready()
+        precondition(desk.frame.values == iq && desk.centerHz == 1e6 && desk.frame.count == 40941)
+    }
+
     static func main() async throws {
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--export-rf" {
+            try await exportRFExamples(URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true))
+            return
+        }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--export-session" {
             try await exportSession(URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true))
             return
