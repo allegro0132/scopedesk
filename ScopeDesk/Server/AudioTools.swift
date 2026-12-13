@@ -24,7 +24,8 @@ extension ScopeTool {
                 the slot width. Confirm TDM slots and bitDelay. Select 1-8 zero-based slotIndices (default all). \
                 Rate follows frame sync unless nominalRateHz is supplied within 5%. Incomplete boundary frames \
                 may be excluded; discontinuities are rejected. Returns a new immutable frameId with PCM0, PCM1, \
-                etc. in FS. Use scope_audio on the new frame, not the parent logic clock.
+                etc. in FS. Use scope_audio on the new frame. To inspect sample i, call scope_decode on the \
+                same parent window with offset=eventMap.offsets[channel]+i*eventMap.stride and limit=1.
                 """, pcm, ["frameId", "protocol"]),
             ScopeTool("scope_audio", """
                 Stable single-tone analysis on one timed channel. Optional fundamentalHz refines a known nominal, \

@@ -22,7 +22,14 @@ enum DeskColor {
         case "PCM6": return accent
         case "PCM7": return Color(red: 0.60, green: 0.66, blue: 1)
         case "M": return Color(red: 0.70, green: 0.60, blue: 1)
-        default: return accent
+        default:
+            if name.hasPrefix("PCM"), let slot = Int(name.dropFirst(3)), (8...31).contains(slot) {
+                // Spread adjacent TDM slots around the hue wheel. Nonconsecutive
+                // groups such as [0, 8, 16, 24] also need distinct traces.
+                return Color(hue: (Double(slot) * 0.61803399).truncatingRemainder(dividingBy: 1),
+                             saturation: 0.52, brightness: 0.98)
+            }
+            return accent
         }
     }
 }

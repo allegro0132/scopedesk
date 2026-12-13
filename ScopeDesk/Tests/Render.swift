@@ -200,6 +200,19 @@ enum Render {
                 model.returnToLogic()
                 pump(0.5)
                 precondition(model.plot == .logic && model.selectedLogicIndex == 9 && model.busView == view)
+                model.extractPCM(slotIndices: [3, 0])
+                pump(0.9)
+                model.plot = .time
+                model.toggleCursor()
+                model.a = 743
+                model.b = 791
+                model.viewport.set(first: 696, count: 144)
+                try render("tdm-samples", 1130, 735)
+                model.revealPCMWord(at: model.a)
+                pump(0.5)
+                try render("tdm-word", 1130, 735)
+                precondition(model.selectedLogicEvent?.fields["frame"] == "743")
+                precondition(model.selectedLogicEvent?.fields["slot"] == "3")
                 model.identifyBus()
                 for _ in 0..<240 where model.detecting { pump(0.05) }
                 try render("tdm-detect", 1130, 735)

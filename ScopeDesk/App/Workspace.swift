@@ -12,6 +12,9 @@ struct DeskWorkspace: View {
                     HStack(spacing: 10) {
                         sourceInfo
                         Spacer(minLength: 8)
+                        if desk.pcmBus != nil, desk.frame.channels.contains(desk.primary) {
+                            wordMenu
+                        }
                         historyMenu
                     }.frame(height: 25)
                     VStack(spacing: 0) {
@@ -214,6 +217,24 @@ struct DeskWorkspace: View {
                 Text("触发 \(desk.matchIndex + 1)/\(desk.matches.count)").foregroundStyle(DeskColor.amber)
             }
         }.lineLimit(1).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var wordMenu: some View {
+        Menu {
+            if desk.cursors {
+                Button("游标 A · 样点 \(desk.a)") { desk.revealPCMWord(at: desk.a) }
+                Button("游标 B · 样点 \(desk.b)") { desk.revealPCMWord(at: desk.b) }
+                Divider()
+            }
+            Button("选区起点 · 样点 \(desk.gateRange.lowerBound)") {
+                desk.revealPCMWord(at: desk.gateRange.lowerBound)
+            }
+            Button("选区末点 · 样点 \(desk.gateRange.upperBound - 1)") {
+                desk.revealPCMWord(at: desk.gateRange.upperBound - 1)
+            }
+        } label: { Label("原始字", systemImage: "arrow.turn.up.left") }
+            .fixedSize().menuStyle(.borderlessButton).disabled(desk.locked || desk.heldMeter != nil)
+            .help("回到总线并定位 \(desk.primary) 样点对应的原始数据字")
     }
 
     private var historyMenu: some View {

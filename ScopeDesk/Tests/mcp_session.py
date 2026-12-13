@@ -245,10 +245,29 @@ def audio_analysis():
         assert pcm['channels'] == ['PCM' + str(i) for i in selected] and pcm['unit'] == 'FS'
         assert pcm['count'] == 1024 and math.isclose(pcm['intervalS'], 1 / 48000)
         assert pcm['parentFrameId'] == raw['frameId'] and pcm['parentCount'] == raw['count']
+        stride = 4 if protocol == 'tdm' else 2
+        assert pcm['eventMap'] == dict(stride=stride, offsets={f'PCM{i}': i for i in selected})
         assert pcm['analysis']['name'] == 'scope_audio'
         a = c.call('audio', **pcm['analysis']['arguments'])['audio']
         assert abs(a['fundamentalHz'] - 750 * (selected[0] + 1)) < .01 and 'dBV' not in a
         assert abs(a['dBFS'] - 20 * math.log10((24000 - selected[0] * 4000) / 32768)) < .01
+        # Start mid-word. Stereo can still decode the first right word, while
+        # TDM starts at the next frame pulse. Both discard the partial group.
+        window = dict(raw['decode'], first=53, count=raw['count'] - 100)
+        clipped = c.call('pcm', **window, slotIndices=selected)
+        assert clipped['count'] == 1022 and clipped['parentFirst'] == window['first']
+        assert clipped['parentCount'] == window['count'] and clipped['eventMap']['stride'] == stride
+        pos = 763
+        sample = c.call('samples', frameId=clipped['frameId'], mode='raw', first=pos, count=1)
+        for slot in selected:
+            channel = f'PCM{slot}'
+            offset = clipped['eventMap']['offsets'][channel] + pos * stride
+            event = c.call('decode', **window, offset=offset, limit=1)['events'][0]
+            assert not event['errors'] and event['fields']['slot'] == str(slot)
+            assert int(event['fields']['sample']) == sample['samples'][channel][0] * 32768
+            first = 34 if protocol == 'rj' else 2
+            assert event['first'] == first + ((pos + 1) * stride + slot) * (64 if protocol == 'tdm' else 96)
+        c.call('close', frameId=clipped['frameId'])
         if protocol == 'tdm':
             for bad in [[], [True], [1, 1], [4], [1.5], [-1]]:
                 c.call('pcm', error=True, **raw['decode'], slotIndices=bad)

@@ -10,7 +10,7 @@ ScopeDesk 是独立的 macOS 示波器与逻辑分析仪。桌面应用和本地
 | 数字万用表 | 在“示例”打开电源纹波，切换直流均值和交流真有效值。点 REL 归零或按 HOLD 保持当前读数 |
 | 频率计数器 | 在“示例”打开扫频，查看 1 ms 闸门下的频偏。点橙色异常定位超出 ±15 000 ppm 的窗口 |
 | 音频测量 | 选择“示例 → 音频测试音 · 谐波与噪声”。A0 的 THD 约为 1.118%。点 H2 和 H3 核对 −40 和 −46 dBc 谱线 |
-| 数字音频 | 选择“示例 → 数字音频 → TDM”，点“提取 PCM → 音频”。切换 PCM0…PCM3，基波依次为 750、1500、2250 和 3000 Hz。点“逻辑”返回原事件 |
+| 数字音频 | 选择“示例 → 数字音频 → TDM”，点“提取 PCM → 音频”。切换 PCM0…PCM3，基波依次为 750、1500、2250 和 3000 Hz。用“原始字”回查游标所在的数据字，或点“逻辑”返回原事件 |
 | PWM | 选择“示例 → PWM 调制”，首帧有 80 个完整周期。点“设置 25%–75%”，勾选“仅异常”，点击周期回查时域 |
 | 信号完整性 | 选择“示例 → NRZ 眼图与 TIE”，读取约 25 kbit/s 的眼图，切到 TIE 趋势定位最大偏差。掩模宽度调到 0.96 UI、高度调到 90% 可查看越界区间 |
 | 协议 | 选择“示例 → 串行与车载 → CAN FD”，可看到两帧数据。点击“自动识别”复查协议、引脚和速率，选中事件查看字段、字节和校验 |
@@ -100,10 +100,13 @@ build/ScopeDesk/test-Audio --large
 build/ScopeDesk/test-PWM --large
 build/ScopeDesk/test-Integrity --large
 build/ScopeDesk/test-SignalExport --large
+python3 ScopeDesk/Tests/audio_reference.py --matrix
 python3 ScopeDesk/Tests/mcp_session.py --large
 ```
 
 第一条包含工作台与独立 MCP 进程的往返测试。它会对照触发和游标区间、原始样点、数学通道、每个 FFT 频点、全部协议示例事件、四种音频总线提取的 PCM、WAV、谐波、万用表和计频器的逐窗读数、PWM 周期、眼图掩模、逐边沿 TIE 和快照建议调用。可单独执行 `python3 ScopeDesk/Tests/roundtrip.py` 复测已构建的服务。各项 `--large` 用例覆盖 200 万点的处理和导出，最后一条还输出实际 stdio 响应大小与耗时。
+
+`--matrix` 用独立生成的波形核对 80 种数字音频配置。它轮换字长、采样沿、同步极性、槽宽、采样率和时隙顺序，并从首帧中间截取波形，验证 PCM 到原始数据字的定位。
 
 若本机安装了 Codex CLI，可另运行 `python3 ScopeDesk/Tests/codex_config.py` 验证启动配置。运行 `bash ScopeDesk/Tests/render.sh` 可用 AppKit 离屏生成界面预览，结果保存在 `build/ScopeDesk/screens/`。
 

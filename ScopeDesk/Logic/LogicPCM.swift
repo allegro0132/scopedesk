@@ -1,5 +1,28 @@
 import Foundation
 
+/// Constant-size link back to scope_decode. The stride is the number of
+/// transmitted slots, even if only one of them was extracted. Leading
+/// partial groups can move the first event by fewer than a complete frame.
+struct PCMEventMap: Encodable, Sendable {
+    let stride: Int
+    let offsets: [String: Int]
+
+    init?(_ frame: ScopeFrame) {
+        let fields = frame.metadata.details
+        guard frame.metadata.format == "pcm", frame.first < Waveform.maxSamples,
+              let width = fields["slots"].flatMap(Int.init), (2...32).contains(width),
+              let start = fields["firstEventOffset"].flatMap(Int.init), (0..<Waveform.maxSamples).contains(start),
+              start + (frame.first + frame.count) * width <= Waveform.maxSamples else { return nil }
+        var positions = [String: Int]()
+        for name in frame.channels {
+            guard name.hasPrefix("PCM"), let slot = Int(name.dropFirst(3)), (0..<width).contains(slot) else { return nil }
+            positions[name] = start + frame.first * width + slot
+        }
+        stride = width
+        offsets = positions
+    }
+}
+
 /// Convert a bus capture to an independent, normalized sample grid. One bad
 /// interior frame invalidates the conversion: silently joining its neighbours
 /// would alter the measured spectrum. The original capture remains untouched.
@@ -25,7 +48,8 @@ extension LogicInput {
         let sink = PCMCollector(slots: slots, bits: bits, selected: selected)
         _ = try decode(options, offset: 0, limit: 0, consumer: sink)
         try sink.finish()
-        guard let first = sink.start, let last = sink.end, let index = sink.firstFrame else {
+        guard let first = sink.start, let last = sink.end, let index = sink.firstFrame,
+              let eventOffset = sink.firstEvent else {
             throw ScopeError("未找到完整的 PCM 帧")
         }
         let firstEdge = range.lowerBound + first
@@ -44,6 +68,8 @@ extension LogicInput {
                        "sourceRateHz": String(rateHz), "suppliedRate": String(suppliedRate),
                        "sourceFirst": String(frame.first + firstEdge), "sourceLast": String(frame.first + lastEdge),
                        "inputFirst": String(firstEdge), "inputLast": String(lastEdge),
+                       "inputGateFirst": String(range.lowerBound), "inputGateCount": String(range.count),
+                       "firstEventOffset": String(eventOffset),
                        "firstFrame": String(index), "skippedBoundaryFrames": String(sink.skipped),
                        "normalization": "signed/2^(wordBits-1)", "timeReference": "slot0MSB",
                        "sourceFormat": frame.metadata.format]
@@ -65,7 +91,8 @@ private final class PCMCollector: LogicEventConsumer, @unchecked Sendable {
     let scale: Double
     let selected: [Int]
     private(set) var values: [[Double]]
-    private(set) var start, end, firstFrame: Int?
+    private(set) var start, end, firstFrame, firstEvent: Int?
+    private var eventCount = 0, groupOffset = 0
     private(set) var skipped = 0
     private var group: Int?
     private var begin = 0, last = 0
@@ -94,10 +121,12 @@ private final class PCMCollector: LogicEventConsumer, @unchecked Sendable {
             if let group, group + 1 != index { problem = "PCM 中间存在缺失的音频帧" }
             group = index
             begin = event.first
+            groupOffset = eventCount
             words.removeAll(keepingCapacity: true)
             partial = slot != 0
             damaged = false
         }
+        eventCount += 1
         if !partial && words.count != slot { damaged = true }
         last = event.first + event.count - 1
         if event.errors.contains(where: { $0 != "truncated" && $0 != "truncatedFrame" }) { damaged = true }
@@ -116,7 +145,11 @@ private final class PCMCollector: LogicEventConsumer, @unchecked Sendable {
             if final || (group == 0 && firstFrame == nil) { skipped += 1 }
             else { problem = "PCM 第 \(group + 1) 帧不完整，无法连续提取" }
         } else {
-            if start == nil { start = begin; firstFrame = group }
+            if start == nil {
+                start = begin
+                firstFrame = group
+                firstEvent = groupOffset
+            }
             for i in selected.indices { values[i].append(words[selected[i]]) }
             end = last
         }

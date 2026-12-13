@@ -129,6 +129,14 @@ args = ["--shared"]
 {"name":"scope_samples","arguments":{"frameId":"f2","channels":["PCM0"],"mode":"raw","first":0,"count":8}}
 ```
 
+要回查 PCM 样点 `i` 对应的数据字，在父帧上复用相同的解码参数、`parentFirst` 和 `parentCount`，将 `scope_decode` 的 `offset` 设为 `eventMap.offsets[声道名] + i * eventMap.stride`，`limit` 设为 1。样点与偏移量从 0 开始。`stride` 是总线的时隙数。`offsets` 已计入首个不完整帧中仍可解码的事件。保留父帧直至回查结束，单独的 PCM 帧不含原始总线波形。
+
+例如上例只提取了两路，原总线仍有四个时隙。`PCM3` 的样点 743 对应偏移量 `3 + 743 × 4 = 2975`，即桌面事件 #2976。
+
+```json
+{"name":"scope_decode","arguments":{"frameId":"f1","protocol":"tdm","data":"A0","clock":"A1","select":"B0","wordBits":16,"slots":4,"offset":2975,"limit":1}}
+```
+
 - `slotIndices` 从 0 开始，保留传入顺序和原槽编号，默认提取全部。超过 8 个时隙时请分批选择，每次 1…8 个。双声道的 0 和 1 分别是左和右。每个补码样值除以 2 的「有效位数减一」次方，单位为 FS。
 - 返回的 `frameId` 是独立 PCM 帧，`parentFrameId`、`parentFirst`、`parentCount` 指向本次总线解码的输入页与范围。`metadata.details.inputFirst` 是首帧第 0 槽有效数据最高位的起点，`inputLast` 是末帧最后一槽有效数据最低位的位置。两个点号相对于父帧。对应的 `sourceFirst` 与 `sourceLast` 记录绝对源点号。各 PCM 声道按同时采样处理，时间以第 0 槽为参考。新帧的样点号重新从零开始。
 - 采样率根据同步信号估计。已知标称频率时可指定 `nominalRateHz`，与测得值的相对误差不得超过 5%。程序会保留两个频率。这个设置只改变 PCM 样点的时间间隔，不会重采样或更改总线时基。首尾不完整帧会被丢弃，中途缺帧、时序或采样错误会阻止提取。

@@ -22,6 +22,7 @@ import Foundation
             precondition(abs(rate - 48000) < 1e-7 && all.metadata.format == "pcm" && all.unit == "FS")
             precondition(all.count == 1024 && all.channels.count == channels && all.first == 0)
             precondition(all.metadata.details["skippedBoundaryFrames"] == "0")
+            precondition(PCMEventMap(all)?.stride == channels && PCMEventMap(all)?.offsets["PCM0"] == 0)
             let first = bus == .rj ? 34 : 2
             precondition(all.metadata.details["inputFirst"] == "\(first)")
             precondition(all.startS == Double(first) / busRate(bus))
@@ -43,6 +44,14 @@ import Foundation
             let sub = try extract(source, options, range: 53..<(source.count - 47), selected: [1])
             precondition(sub.count == 1022 && sub.channels == ["PCM1"], "\(bus) \(sub.count)")
             precondition(sub.values["PCM1"] == Array(all.values["PCM1"]![1..<1023]))
+            let trimmed = try sub.slice(17..<117)
+            guard let link = PCMEventMap(trimmed) else { throw ScopeError("Missing source event offsets") }
+            let offset = link.offsets["PCM1"]!
+            let gate = 53..<(source.count - 47)
+            let event = try LogicAnalysis(frame: source, range: gate, options: options, offset: offset, limit: 1).report
+            precondition(event.events[0].fields["slot"] == "1" && link.stride == channels)
+            precondition(event.events[0].fields["sample"] == String(Int(trimmed.values["PCM1"]![0] * 32768)))
+            precondition(event.events[0].first == first + (18 * channels + 1) * (bus == .tdm ? 64 : 96))
             precondition(abs(sub.startS! - all.startS! - 1 / 48000.0) < 1e-12)
             reject { try extract(source, options, selected: []) }
             reject { try extract(source, options, selected: [0, 0]) }

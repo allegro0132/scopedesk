@@ -789,6 +789,20 @@ extension DeskModel {
         status = "已返回 \(logic.bus.title) 原始波形"
     }
 
+    /// A PCM point represents a whole synchronous frame. Its transmitted
+    /// word may arrive much later than the slot-zero time stamp.
+    func revealPCMWord(at sample: Int) {
+        guard !locked, pcmSource != nil, (0..<frame.count).contains(sample),
+              let map = PCMEventMap(frame), let offset = map.offsets[primary] else { return }
+        let channel = primary
+        let index = offset + sample * map.stride
+        returnToLogic()
+        logicPageAnchor = (gateRange, index / 96 * 96)
+        selectedLogicIndex = index
+        logicView = nil
+        status = "\(channel) 样点 \(sample) · \(logic.bus.title) 事件 #\(index + 1)"
+    }
+
     func showAudioDemo() {
         guard !locked else { return }
         var setup = DeskRequest()

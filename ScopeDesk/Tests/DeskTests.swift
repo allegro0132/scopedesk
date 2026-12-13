@@ -523,6 +523,23 @@ struct DeskTests {
             precondition(desk.pcmBus == nil && desk.key == key && desk.busView == view && desk.logicOffset == 96)
             precondition(desk.selectedLogicEvent?.first == event && desk.hidden.contains("A1") && desk.primary == "B0")
             precondition(desk.cursors && desk.gate == .cursors && desk.a == 53 && desk.b == desk.frame.count - 48)
+            // A partial first frame and sparse slot selection both change
+            // how an audio point maps to an event in the source gate.
+            let slot = bus == .tdm ? 3 : 1
+            desk.extractPCM(slotIndices: [slot])
+            try await wait { !desk.locked }
+            desk.plot = .time
+            desk.toggleCursor()
+            desk.a = 763
+            let value = desk.frame.values["PCM\(slot)"]![desk.a]
+            desk.revealPCMWord(at: -1)
+            precondition(desk.pcmBus == bus)
+            desk.revealPCMWord(at: desk.a)
+            await desk.refreshAnalysis()
+            guard let word = desk.selectedLogicEvent else { throw ScopeError("没有找到 PCM 样点对应的总线事件") }
+            precondition(desk.logicOffset > 96 && desk.plot == .logic && desk.busView.range.contains(word.first))
+            precondition(desk.gateRange == key.range && word.fields["slot"] == String(slot))
+            precondition(word.fields["sample"] == String(Int(value * 32768)) && word.fields["frame"] != nil)
         }
         desk.setGate(.record)
         await desk.refreshAnalysis()

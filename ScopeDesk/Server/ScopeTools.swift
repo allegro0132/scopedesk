@@ -348,6 +348,7 @@ final class ScopeTools {
                 pcm.analysisHint = try JSONEncoder().encode(AnalysisHint(first: 0, count: pcm.count, action: action))
             }
             var page = try retain(pcm)
+            page["eventMap"] = try PCMEventMap(pcm).map(encodedObject)
             page["parentFrameId"] = id
             page["parentFirst"] = first
             page["parentCount"] = count

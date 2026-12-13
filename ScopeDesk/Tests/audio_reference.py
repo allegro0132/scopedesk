@@ -1,6 +1,8 @@
 """Compare independent 24-bit WAV and serial PCM fixtures with the stdio service."""
+from itertools import product
 import math
 from pathlib import Path
+from random import Random
 import sys
 import tempfile
 import wave
@@ -95,6 +97,7 @@ def serial(client, root):
     selected = [3, 0, 2]
     pcm = client.call('pcm', **inferred, slotIndices=selected)
     assert pcm['channels'] == [f'PCM{i}' for i in selected] and pcm['count'] == count
+    assert pcm['eventMap'] == dict(stride=4, offsets={f'PCM{i}': i for i in selected})
     raw = client.call('samples', frameId=pcm['frameId'], mode='raw')
     for slot in selected:
         name = f'PCM{slot}'
@@ -138,6 +141,7 @@ def multichannel(client, root):
         chosen = list(range(31 - group, -1, -4))
         pcm = client.call('pcm', **pins, slotIndices=chosen)
         assert pcm['channels'] == [f'PCM{n}' for n in chosen] and pcm['count'] == count
+        assert pcm['eventMap'] == dict(stride=slots, offsets={f'PCM{n}': n for n in chosen})
         assert pcm['metadata']['details']['sourceFirst'] == str(1 + 4 * delay + 2)
         assert pcm['analysis']['arguments']['channel'] == pcm['channels'][0]
         near(pcm['intervalS'], 1 / RATE, 1e-14)
@@ -148,6 +152,69 @@ def multichannel(client, root):
     print(f'32-slot TDM matched {slots * count} signed 20-bit samples in four reordered groups')
 
 
+def matrix(client, root):
+    """Generate the wire samples independently, including both WS/FS polarities."""
+    rng = Random(512345)
+    count, formats, checked = 20, 0, 0
+    for bus, bits, falling, active_low in product(
+            ['i2s', 'lj', 'rj', 'tdm'], [8, 16, 20, 24, 32], [True, False], [False, True]):
+        slots = rng.choice([2, 3, 4, 7, 8]) if bus == 'tdm' else 2
+        width = rng.choice([b for b in [8, 16, 20, 24, 32, 48, 64] if b >= bits])
+        scale = 1 << (bits - 1)
+        delay = rng.choice([0, 1, 2, 5, 10]) if bus == 'tdm' else int(bus == 'i2s')
+        length = width * slots
+        rate = rng.choice([8000, 16000, 22050, 32000, 44100, 48000, 96000])
+        ratio = rng.choice([4, 5, 6, 7])
+        hz = rate * length * ratio
+        values = [[rng.randrange(-scale, scale) for _ in range(count)] for _ in range(slots)]
+        lead = width - bits if bus == 'rj' else 0
+        path = root / 'matrix.csv'
+        tick = 1
+        with path.open('w') as output:
+            output.write(f'time_s,A0,A1,B0\n0,0,{int(falling)},{int(active_low)}\n')
+            for k in range(count * length + delay):
+                frame, phase = divmod(k - delay, length)
+                slot, bit = divmod(phase, width)
+                sync = int((k % length < (1 if bus == 'tdm' else width)) != active_low)
+                sd = 0
+                if frame >= 0 and lead <= bit < lead + bits:
+                    sd = (values[slot][frame] >> (bits - 1 - bit + lead)) & 1
+                for j in range(ratio):
+                    clock = int((j >= ratio // 2) != falling)
+                    output.write(f'{tick / hz},{sd},{clock},{sync}\n')
+                    tick += 1
+        page = client.call('open', source='file', file=path.name)
+        opts = dict(frameId=page['frameId'], protocol=bus, data='A0', clock='A1', select='B0',
+                    wordBits=bits, slotBits=width, fallingClock=falling, frameActiveLow=active_low)
+        if bus == 'tdm':
+            opts.update(slots=slots, bitDelay=delay)
+        summary = client.call('decode', **opts, limit=0)
+        assert summary['total'] == count * slots and summary['errorCount'] == 0, (opts, summary)
+        order = rng.sample(range(slots), slots)
+        pcm = client.call('pcm', **opts, slotIndices=order)
+        assert pcm['count'] == count and pcm['channels'] == [f'PCM{s}' for s in order], (opts, pcm)
+        assert math.isclose(1 / pcm['intervalS'], rate, rel_tol=1e-8), (opts, pcm)
+        data = client.call('samples', frameId=pcm['frameId'], mode='raw')['samples']
+        for slot in order:
+            assert data[f'PCM{slot}'] == [x / scale for x in values[slot]], (opts, slot)
+            checked += count
+        assert pcm['eventMap'] == dict(stride=slots, offsets={f'PCM{s}': s for s in order})
+        # Drop the first MSB, then trace back through a permuted selection.
+        start = 2 + ratio * (delay + lead) + ratio // 2
+        window = dict(opts, first=start, count=tick - start)
+        clipped = client.call('pcm', **window, slotIndices=order)
+        link = clipped['eventMap']
+        assert link['stride'] == slots and clipped['count'] == count - 1, (opts, clipped)
+        pos = 9
+        for slot in [order[-1], order[0]]:
+            offset = link['offsets'][f'PCM{slot}'] + link['stride'] * pos
+            event = client.call('decode', **window, offset=offset, limit=1)['events'][0]
+            first = 1 + ratio * ((pos + 1) * length + slot * width + delay + lead) + ratio // 2
+            assert event['first'] == first and int(event['fields']['sample']) == values[slot][pos + 1], (opts, event)
+        formats += 1
+    print(f'Serial audio matrix matched {formats} formats, {checked} samples and {formats * 2} partial gate event links')
+
+
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as folder:
         c = Client('--root', folder)
@@ -155,5 +222,7 @@ if __name__ == '__main__':
             wav(c, Path(folder))
             serial(c, Path(folder))
             multichannel(c, Path(folder))
+            if '--matrix' in sys.argv:
+                matrix(c, Path(folder))
         finally:
             c.close()
