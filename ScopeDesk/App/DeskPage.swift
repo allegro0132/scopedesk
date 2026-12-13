@@ -87,6 +87,50 @@ struct DeskRequest: Equatable {
     }
 }
 
+/// Decode once per record for regular file playback. Long archives are read
+/// ahead in whole display pages and checked again at the next chunk boundary.
+/// A new playback run always starts with a new reader. Follow mode bypasses it.
+actor DeskReplay {
+    private let file: URL
+    private let limit: Int
+    private let raw: Bool
+    private let lanes: Bool
+    private var buffer: (record: Int, offset: Int, samples: ScopeFrame)?
+    private var revision: String?
+
+    init?(_ request: DeskRequest) {
+        guard request.source == .file, let url = request.file, !request.followLatest else { return nil }
+        file = url
+        limit = request.limit
+        raw = request.raw
+        lanes = request.splitLanes
+    }
+
+    func page(record: Int, offset: Int) throws -> ScopeFrame {
+        guard (1...Waveform.maxSamples).contains(limit), record > 0, offset >= 0 else {
+            throw ScopeError("回放段号、起点或每页上限无效")
+        }
+        if let buffer, buffer.record == record, offset >= buffer.offset {
+            let i = offset - buffer.offset
+            if i < buffer.samples.count {
+                return try buffer.samples.slice(i..<min(i + limit, buffer.samples.count)).splittingLanes(lanes)
+            }
+        }
+        let before = ScopeSnapshot.revision(of: file)
+        guard let before, revision == nil || before == revision else {
+            throw ScopeError("回放文件已移除或被替换，请重新打开或使用跟随模式")
+        }
+        let capacity = file.pathExtension.lowercased() == "pxcap"
+            ? Waveform.maxSamples / limit * limit : Waveform.maxSamples
+        buffer = nil
+        let chunk = try ScopeFrame.open(file, record: record, first: offset, limit: capacity, raw: raw)
+        guard before == ScopeSnapshot.revision(of: file) else { throw ScopeError("回放读取期间文件发生变化") }
+        revision = before
+        buffer = (record, offset, chunk)
+        return try chunk.slice(0..<min(limit, chunk.count)).splittingLanes(lanes)
+    }
+}
+
 /// Capture the actual input page before zoom, math or display resampling.
 /// Each published page is independently verifiable if recording is stopped.
 struct DeskRecording {

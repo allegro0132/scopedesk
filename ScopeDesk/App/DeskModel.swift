@@ -67,6 +67,7 @@ final class DeskModel: ObservableObject {
 
     private var work: Task<Void, Never>?
     private var lastRequest: DeskRequest?
+    private var liveQuery: DeskPage.Key?
     private let processor = DispatchQueue(label: "ScopeDesk.analysis", qos: .userInitiated)
 
     init() {
@@ -101,6 +102,17 @@ final class DeskModel: ObservableObject {
     var current: DeskPage.Analysis? { analysis?.key == key ? analysis : nil }
     var stats: [String: TraceMetrics] {
         gateRange == 0..<frame.count ? page.metrics : current?.metrics ?? [:]
+    }
+
+    /// A followed file can remain unchanged indefinitely. View edits must
+    /// still take effect while the acquisition loop is waiting for new data.
+    func refreshForView() async {
+        if running {
+            let query = key
+            do { try await Task.sleep(nanoseconds: 35_000_000) } catch { return }
+            guard query == key, query != liveQuery, current == nil else { return }
+        }
+        await refreshAnalysis()
     }
 
     /// Debounce repeated pan changes and discard late results from previous
@@ -305,6 +317,7 @@ final class DeskModel: ObservableObject {
         let search = armed ? trigger : nil, triggerName = triggerChannel
         let sharing = loop && shareRun
         let follow = loop && initial.source == .file && initial.followLatest
+        let replay = loop ? DeskReplay(initial) : nil
         if follow, sharing, initial.file?.resolvingSymlinksInPath() == ScopeSnapshot.sharedURL.resolvingSymlinksInPath() {
             error = "不能同时跟随并覆盖 MCP 共享快照"
             return
@@ -338,7 +351,9 @@ final class DeskModel: ObservableObject {
                     let now = ProcessInfo.processInfo.systemUptime
                     let publish = sharing && now - lastShare >= 0.5
                     let (result, hits) = try await Task.detached(priority: .userInitiated) {
-                        let data = try input.acquire()
+                        let data: ScopeFrame
+                        if let replay { data = try await replay.page(record: input.record, offset: input.offset) }
+                        else { data = try input.acquire() }
                         let next = try DeskPage(data, math: useMath)
                         let hits = try search.map { try $0.find(data.samples(triggerName, 0..<data.count), limit: 4096) }
                         return (next, hits)
@@ -370,7 +385,12 @@ final class DeskModel: ObservableObject {
                     pages += 1
                     // Backpressure on the producer keeps slow FFTs or disk writes
                     // from leaving many large frames queued behind the display.
-                    if loop { await refreshAnalysis(); try Task.checkCancellation() }
+                    if loop {
+                        liveQuery = key
+                        await refreshAnalysis()
+                        liveQuery = nil
+                        try Task.checkCancellation()
+                    }
                     if publish {
                         try await Task.detached { try ScopeSnapshot.write(result.frame) }.value
                         shared = true

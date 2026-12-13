@@ -35,7 +35,7 @@ struct DeskWorkspace: View {
         .tint(DeskColor.accent)
         .frame(minWidth: 1130, minHeight: 735)
         .preferredColorScheme(.dark)
-        .task(id: desk.key) { if !desk.running { await desk.refreshAnalysis() } }
+        .task(id: desk.key) { await desk.refreshForView() }
         .onChange(of: desk.running) { running in
             if !running, desk.current == nil { Task { await desk.refreshAnalysis() } }
         }

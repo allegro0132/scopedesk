@@ -96,6 +96,22 @@ struct DeskTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let file = root.appendingPathComponent("trace.scope")
         try ScopeSnapshot.write(saved, to: file)
+        var playback = DeskRequest()
+        playback.source = .file
+        playback.file = file
+        playback.limit = 1024
+        let reader = DeskReplay(playback)!
+        let first = try await reader.page(record: 1, offset: 100)
+        try ScopeSnapshot.write(original.frame, to: file)
+        let second = try await reader.page(record: 1, offset: 1124)
+        let expected = try saved.slice(1124..<2148)
+        precondition(first.first == saved.first + 100 && second.first == expected.first && second.values == expected.values)
+        do { _ = try await reader.page(record: 1, offset: 0); fatalError("mixed versions") } catch is ScopeError {}
+        playback.limit = 0
+        do { _ = try await DeskReplay(playback)!.page(record: 1, offset: 0); fatalError("zero limit") } catch is ScopeError {}
+        playback.followLatest = true
+        precondition(DeskReplay(playback) == nil)
+        try ScopeSnapshot.write(saved, to: file)
         model.request.limit = 1500
         model.open(file)
         try await wait { !model.locked }
@@ -159,6 +175,12 @@ struct DeskTests {
         try await wait { model.serial > previous }
         try await Task.sleep(nanoseconds: 160_000_000)
         precondition(model.serial == previous + 1)
+        model.plot = .histogram
+        await model.refreshForView()
+        precondition(model.current?.histogram?.counts.reduce(0, +) == 512 && model.serial == previous + 1)
+        model.plot = .spectrum
+        await model.refreshForView()
+        precondition(model.current?.spectrum?.fftSize == 512 && model.serial == previous + 1)
         try ScopeSnapshot.write(original.frame, to: file)
         try await wait { model.serial == previous + 2 }
         model.stop()
