@@ -176,6 +176,27 @@ enum Render {
             try render(bus.rawValue, bus == .spi || bus == .canfd ? 1130 : 1350, bus == .spi || bus == .canfd ? 735 : 842)
             precondition(model.logicReport?.total ?? 0 > 0 && model.error == nil && model.analysisError == nil)
         }
+        let wav = directory.appendingPathComponent("eight.wav")
+        let names = (0..<8).map { "PCM\($0)" }
+        var pcm = [String: [Double]]()
+        for (i, name) in names.enumerated() {
+            let step = Double(5 + i) * Double.pi / 512
+            pcm[name] = (0..<1024).map { sin(Double($0) * step) * 0.9 }
+        }
+        let wave = try ScopeFrame(channels: names, values: pcm, unit: "FS", startS: 0, intervalS: 1/48000,
+                                  source: "audio", metadata: .init(format: "wav", origin: "file", totalSamples: 1024))
+        try WaveAudio.write(wave, to: wav)
+        model.plot = .time
+        model.inspector = 0
+        model.stacked = true
+        model.open(wav)
+        pump(0.45)
+        model.select("PCM7")
+        try render("wav", 1130, 735)
+        precondition(model.frame.channels == names && model.primary == "PCM7")
+        try model.selection.write(.wav, to: wav, analysis: model.current)
+        let restored = try WaveAudio.read(wav)
+        precondition(restored.values == wave.values)
         model.showMeterDemo(.dmm)
         pump(0.45)
         try render("dmm")

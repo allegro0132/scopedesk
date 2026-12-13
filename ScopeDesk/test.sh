@@ -34,6 +34,7 @@ check MIL1553 ScopeDesk/Logic/{LogicTypes,MIL1553}.swift
 check ARINC429 ScopeDesk/Logic/{LogicTypes,ARINC429}.swift
 check LogicAnalysis ScopeDesk/Acquisition/{ScopeFrame,ScopeSimulation}.swift ScopeDesk/Analysis/PlateauHistogram.swift "${logic[@]}"
 check Acquisition ScopeDesk/Acquisition/*.swift
+check WaveAudio ScopeDesk/Acquisition/{ScopeFrame,WaveAudio}.swift
 check ArchiveReplay ScopeDesk/Acquisition/*.swift
 check CaptureMode ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift ScopeDesk/Logic/LogicTypes.swift
 check Instrument ScopeDesk/Acquisition/*.swift ScopeDesk/App/Instrument.swift

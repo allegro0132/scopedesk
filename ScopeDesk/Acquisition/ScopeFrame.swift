@@ -35,7 +35,7 @@ struct ScopeFrame: Sendable {
         }
         let isMath = metadata.format == "math" && Self.mathUnit(unit)
         guard Set(channels) == Set(values.keys), channels.count == values.count,
-              channels.allSatisfy(Self.identifier), isMath || ["V", "code", "word"].contains(unit) else {
+              channels.allSatisfy(Self.identifier), isMath || ["V", "code", "word", "FS"].contains(unit) else {
             throw ScopeError("波形的通道、顺序或单位无效")
         }
         let limit = sqrt(Double.greatestFiniteMagnitude / Double(n) / 2)

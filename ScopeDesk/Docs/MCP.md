@@ -30,7 +30,7 @@ args = ["--shared"]
 | 可选参数 | 权限与范围 |
 | --- | --- |
 | `--shared` | 允许打开 `~/Library/Application Support/ScopeDesk/latest.scope`。发布新快照后重新调用 `scope_open` 取得新 ID。已经打开的帧仍保留原内容 |
-| `--root /absolute/path` | 仅列出和读取指定目录顶层的 CSV、JSON、PXCAP、RAW 和 SCOPE 文件。使用专用波形目录，文件名也会提供给客户端。不接受隐藏文件、路径分隔符、子目录和符号链接。优先使用 APFS 克隆，无法克隆时只复制不超过 512 MiB 的文件，调用结束后删除临时副本 |
+| `--root /absolute/path` | 仅列出和读取指定目录顶层的 CSV、JSON、PXCAP、RAW、WAV 和 SCOPE 文件。使用专用波形目录，文件名也会提供给客户端。不接受隐藏文件、路径分隔符、子目录和符号链接。优先使用 APFS 克隆，无法克隆时只复制不超过 512 MiB 的文件，调用结束后删除临时副本 |
 | `--cache` | 开放两卡已验证的 FIFO 和 DMA 缓存。缓存读取之间至少相隔 500 ms。没有配置、写寄存器和单次触发工具 |
 | `--mirror-text` | 对只消费文本内容的客户端，完整镜像较大结果。其余情况优先读取 `structuredContent` |
 
@@ -53,6 +53,7 @@ args = ["--shared"]
 
 - 打开来源可以改用 `{"source":"shared"}`、`{"source":"file","file":"run.pxcap","record":2,"first":0,"count":65536}` 或 `{"source":"cache","card":"A","kind":"normal"}`。缓存类型为 `normal`、`pattern`、`dma`。支持的输入可用 `raw:true` 读取原始码。模拟源的波形参数用于 A0，`rateHz` 用于全部通道，降低采样率时默认频率随之等比例缩小。
 - 每次 `scope_open` 创建不可变页。段号从 1 开始。打开后所有工具的 `first`、事件索引和包络索引都从该页的 0 开始，窗口为左闭右开。页起点 `sourceFirst` 加上局部索引即源记录点号。各查询响应里的 `sourceFirst` 和 `startS` 已移动到查询窗口起点。
+- 用 `{"source":"file","file":"stereo.wav","first":48000,"count":9600}` 可按采样位置同步读取 [WAV](WaveAudio.md) 的各声道。通道为 `PCM0` 到 `PCM7`，单位为 `FS`。不支持 `raw:true`。用 `scope_samples` 或 `scope_measure` 的 `channels` 选择一至八路。逻辑识别默认仅搜索前四路。
 - 对文件、共享快照或只读缓存里的单路 FIFO 或 DMA，打开时可加 `"lanes":true`。例如 `{"source":"file","file":"wave.raw","first":400,"count":800,"lanes":true}` 返回 L0…L3 各 200 点，`sourceFirst` 为 100。原始字序号为 `4 × (sourceFirst + 局部索引) + 支路号`，物理通道和时基未知。已拆分的快照直接打开即可。
 - 通过校验的正常 ADC DMA 宿主报告默认返回有符号 10 位码，`metadata.details.encoding` 为 `signed10`。在 `scope_open` 传 `"raw":true` 可保留 16 位原始字。内部图样及裸 RAW 一律按原始字读取。`scope_samples` 的 `mode:"raw"` 取已打开帧的逐点值，不改变开帧时的编码选择。详见[采集与输入格式](Acquisition.md)。
 - 16640 字节的 DMA 报告提供 `metadata.details.windowStartBytes`，即传输窗口在板卡记录区内的首字节位置。打开完整报告并拆分四路后，每路 2080 点。用 `scope_samples` 的 `mode:"raw"` 同时读取四路，三页依次为每路 1024、1024 和 32 点。翻页时沿用返回的 `next`，无需加槽位偏移。

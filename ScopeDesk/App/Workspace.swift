@@ -79,6 +79,9 @@ struct DeskWorkspace: View {
                 .buttonStyle(.plain).keyboardShortcut("o").disabled(desk.locked)
             Menu {
                 Button("导出测量区 CSV…") { desk.export(.csv) }.keyboardShortcut("e")
+                if desk.frame.unit == "FS", !desk.exportMath, desk.frame.intervalS != nil {
+                    Button("导出测量区 WAV…") { desk.export(.wav) }
+                }
                 if desk.frame.peakWidth != nil {
                     Button("导出主通道峰值 CSV…") { desk.export(.peaks) }
                 }
@@ -244,7 +247,7 @@ struct DeskWorkspace: View {
         } else { analogBar }
     }
 
-    private var analogBar: some View {
+    private var channelButtons: some View {
         HStack(spacing: 10) {
             ForEach(desk.channels, id: \.self) { name in
                 let color = DeskColor.trace(name)
@@ -261,6 +264,26 @@ struct DeskWorkspace: View {
                 .padding(.horizontal, 9).frame(height: 26)
                 .background(color.opacity(desk.primary == name ? 0.13 : 0.04), in: RoundedRectangle(cornerRadius: 5))
                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(color.opacity(desk.primary == name ? 0.41 : 0.10)))
+            }
+        }.fixedSize()
+    }
+
+    private var analogBar: some View {
+        HStack(spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                channelButtons
+                HStack {
+                    Picker("主通道", selection: Binding(get: { desk.primary }, set: desk.select)) {
+                        ForEach(desk.channels, id: \.self) { name in Text(name).tag(name) }
+                    }.fixedSize()
+                    Menu("显示 \(desk.visible.count) / \(desk.channels.count)") {
+                        ForEach(desk.channels, id: \.self) { name in
+                            Button { desk.toggle(name) } label: {
+                                Label(name, systemImage: desk.hidden.contains(name) ? "eye.slash" : "eye")
+                            }
+                        }
+                    }.fixedSize()
+                }
             }
             Spacer(minLength: 0)
             if desk.plot == .time {

@@ -1,12 +1,13 @@
 import Foundation
 
 enum DeskOutput {
-    case csv, relativeCSV, snapshot, report, spectrum, peaks, decoded, cycles, mask, timing, meter
+    case csv, relativeCSV, snapshot, report, spectrum, peaks, decoded, cycles, mask, timing, meter, wav
     var ext: String {
         switch self {
         case .csv, .relativeCSV, .spectrum, .peaks, .decoded, .cycles, .mask, .timing, .meter: return "csv"
         case .snapshot: return "scope"
         case .report: return "json"
+        case .wav: return "wav"
         }
     }
 }
@@ -224,6 +225,7 @@ struct DeskSelection {
             try data.write(to: url, options: .atomic)
         case .snapshot: try ScopeSnapshot.write(annotated(try selected(), analysis: analysis), to: url)
         case .csv, .relativeCSV: try selected(relative: type == .relativeCSV).csv().write(to: url, options: .atomic)
+        case .wav: try WaveAudio.write(selected(), to: url)
         case .report:
             guard let analysis else { throw ScopeError("请等待测量完成") }
             try report(analysis).write(to: url, options: .atomic)

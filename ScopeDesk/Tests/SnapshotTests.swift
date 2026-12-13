@@ -43,6 +43,21 @@ struct SnapshotTests {
         let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: dir, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: dir) }
+        let pcmNames = (0..<8).map { "PCM\($0)" }
+        let pcmValues = Dictionary(uniqueKeysWithValues: pcmNames.enumerated().map { i, name in
+            (name, [Double(i) / 8, -0.25, 1.25, 0.0625])
+        })
+        let pcm = try ScopeFrame(channels: pcmNames, values: pcmValues, unit: "FS", startS: 0,
+            intervalS: 1 / 48000, source: "PCM", metadata: .init(format: "wav", origin: "file", totalSamples: 4))
+        for ext in ["scope", "wav", "csv"] {
+            let file = dir.appendingPathComponent("pcm." + ext)
+            if ext == "scope" { try ScopeSnapshot.write(pcm, to: file) }
+            else if ext == "wav" { try WaveAudio.write(pcm, to: file) }
+            else { try pcm.csv().write(to: file) }
+            let data = try ScopeFrame.open(file, first: 1, limit: 2)
+            precondition(data.channels == pcmNames && data.unit == "FS" && data.first == 1)
+            precondition(data.values["PCM7"] == [-0.25, 1.25] && data.count == 2)
+        }
         let url = dir.appendingPathComponent("frame.scope")
         let tools = try ScopeTools(sharedURL: url)
         func open(_ previous: String? = nil) throws -> JSONObject {

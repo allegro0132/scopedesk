@@ -315,7 +315,7 @@ final class ScopeTools {
         let count = args["count"] as? Int ?? (frame.count - first)
         guard count > 0, first + count <= frame.count else { throw ScopeError("Frame range exceeds \(frame.count) samples") }
         let range = first..<(first + count)
-        let names = args["channels"] as? [String] ?? frame.channels
+        let names = args["channels"] as? [String] ?? (name == "scope_detect" ? Array(frame.channels.prefix(4)) : frame.channels)
         guard Set(names).isSubset(of: frame.channels) else { throw ScopeError("Unknown channel") }
         var result: JSONObject = ["frameId": id, "first": first, "count": count, "unit": frame.unit,
                                   "sourceFirst": frame.first + first, "clockKnown": frame.intervalS != nil]

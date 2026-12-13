@@ -5,7 +5,7 @@ import Combine
 /// ordered for the sidebar and give every decoder a directly reachable page.
 enum GuideTopic: String, CaseIterable {
     case start = "README", acquisition = "Acquisition", measurement = "Analysis", xy = "XY"
-    case meters = "Meters"
+    case meters = "Meters", waveAudio = "WaveAudio"
     case signal = "SignalAnalysis", generator = "SignalDemo", mcp = "MCP", logic = "Logic"
     case serial = "Serial", synchronous = "Synchronous", can = "CAN", canfd = "CANFD"
     case industrial = "Industrial", peripheral = "Peripheral", pulse = "PulseCodes"

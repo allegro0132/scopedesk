@@ -235,11 +235,14 @@ struct TimePlot: View {
         for lane in lanes {
             if desk.stacked || lane.name == desk.primary {
                 let middle = g.y(lane.position)
-                g.label(lane.name, g.left - 8, middle - 8, &context, anchor: .trailing,
+                let small = g.height * lane.height < 32
+                g.label(lane.name, g.left - 8, small ? middle : middle - 8, &context, anchor: .trailing,
                         color: lane.color, size: 11, weight: .bold)
-                let offset = lane.center - lane.shift * 0.5 * lane.division * Double(lane.divisions)
-                let caption = compact(offset, desk.page.unit(lane.name) == "V" ? "V" : "", digits: 3)
-                g.label(caption, g.left - 8, middle + 8, &context, anchor: .trailing, size: caption.count > 8 ? 8 : 9)
+                if !small {
+                    let offset = lane.center - lane.shift * 0.5 * lane.division * Double(lane.divisions)
+                    let caption = compact(offset, desk.page.unit(lane.name) == "V" ? "V" : "", digits: 3)
+                    g.label(caption, g.left - 8, middle + 8, &context, anchor: .trailing, size: caption.count > 8 ? 8 : 9)
+                }
                 var axis = Path()
                 axis.move(to: CGPoint(x: g.left, y: middle))
                 axis.addLine(to: CGPoint(x: g.x(1), y: middle))
@@ -298,7 +301,8 @@ struct TimePlot: View {
     }
 
     private func readout(_ i: Int?, _ lanes: [Lane]) -> some View {
-        HStack(spacing: 15) {
+        let readings = lanes.count > 4 ? lanes.filter { $0.name == desk.primary || $0.name == desk.secondary } : lanes
+        return HStack(spacing: 15) {
             if let i {
                 Text(desk.xValue(i))
                 if let width = desk.frame.peakWidth, desk.primary != "M", let index = desk.page.index(desk.primary) {
@@ -310,7 +314,7 @@ struct TimePlot: View {
                         Text("↑ " + compact(index.samples[pair.high], desk.frame.unit) + " @ " + desk.xValue(pair.high))
                     }.foregroundStyle(DeskColor.trace(desk.primary))
                 } else {
-                    ForEach(lanes, id: \.name) { lane in
+                    ForEach(readings, id: \.name) { lane in
                         Text(lane.name + " " + compact(lane.index.samples[i], desk.page.unit(lane.name)))
                             .foregroundStyle(lane.color)
                     }
@@ -332,7 +336,7 @@ struct TimePlot: View {
                 }
             } else {
                 Text(desk.viewport.range.count == 1 ? "单点" : desk.duration(desk.viewport.range.count - 1, per: 10) + "/div")
-                ForEach(lanes, id: \.name) { lane in
+                ForEach(readings, id: \.name) { lane in
                     Text(lane.name + " " + compact(lane.division, desk.page.unit(lane.name)) + "/div")
                         .foregroundStyle(lane.color)
                 }

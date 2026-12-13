@@ -9,7 +9,8 @@ enum ToolField {
     case integer(Int, Int)
     case number
     case flag
-    case names
+    case channelList(Int)
+    static var names: ToolField { .channelList(8) }
     case frameIDs
     case selection([String])
     static var metrics: ToolField { .selection(measures) }
@@ -33,9 +34,9 @@ enum ToolField {
         case .frameIDs:
             return ["type": "array", "items": ["type": "string", "minLength": 1, "maxLength": 32],
                     "minItems": 2, "maxItems": 8, "uniqueItems": true]
-        case .names:
+        case .channelList(let cap):
             return ["type": "array", "items": ["type": "string", "minLength": 1, "maxLength": 32],
-                    "minItems": 1, "maxItems": 4, "uniqueItems": true]
+                    "minItems": 1, "maxItems": cap, "uniqueItems": true]
         }
     }
 
@@ -57,9 +58,9 @@ enum ToolField {
         case .frameIDs:
             guard let ids = value as? [String], (2...8).contains(ids.count) else { return false }
             return ids.count == Set(ids).count && ids.allSatisfy { (1...32).contains($0.count) }
-        case .names:
+        case .channelList(let cap):
             guard let names = value as? [String] else { return false }
-            return (1...4).contains(names.count) && Set(names).count == names.count &&
+            return (1...cap).contains(names.count) && Set(names).count == names.count &&
                 names.allSatisfy { (1...32).contains($0.count) }
         }
     }
@@ -127,7 +128,8 @@ struct ScopeTool {
                 For shape=pwm, frequencyHz is the carrier and duty is its center fraction. \
                 For shape=nrz, frequencyHz is the PRBS7 bit rate (default rateHz/40). \
                 Alternatively set protocol on demo for a logic example and suggested decode arguments. \
-                file: basename, record (1-based), optional raw. shared: pass last revision as ifChanged to skip unchanged data. \
+                file: basename, record (1-based), optional raw. WAV uses PCM0...PCM7 in FS, no raw. \
+                shared: pass last revision as ifChanged to skip unchanged data. \
                 cache: card and kind, read only. For file/demo/shared first is a zero-based offset. \
                 Optional lanes=true splits complete untimed FIFO/DMA word groups into L0..L3 by stride 4. \
                 An intact workbench snapshot may include analysis with a suggested tool name and arguments for this frame. \

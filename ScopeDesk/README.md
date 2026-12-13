@@ -42,6 +42,7 @@ open build/ScopeDesk/ScopeDesk.app
 
 - [采集、输入格式与录制](Docs/Acquisition.md)支持模拟源、CSV、JSON、PXCAP、RAW 和无损快照。峰值检测保留每组极值和位置，平均采集合并 2…256 帧，Roll 滚动显示最近最多 200 万点。文件可逐页回放或跟随更新。
 - [测量口径、滤波、相关与 FFT](Docs/Analysis.md)和 [XY 李萨如图](Docs/XY.md)介绍时域、频域和双通道比较的算法、适用条件与单位。
+- [WAV 输入与导出](Docs/WaveAudio.md)支持 1…8 路 PCM 或浮点声道。导出当前测量范围的 Float64 WAV，浮点幅度超过满量程时保留原值。
 - [数字万用表与频率计数器](Docs/Meters.md)支持 12 种万用表模式、10 种计频与定时模式、逐窗和逐帧趋势、限值、HOLD、REL 与完整读数 CSV。电流、电阻、通断和二极管测量使用已知的外部参数换算，软件不提供激励。
 - [PWM 和信号完整性](Docs/SignalAnalysis.md)支持占空比、频率与脉宽趋势，10%–90% 边沿、压摆率、过冲、下冲、噪声、NRZ 眼图、TIE 和矩形掩模。可导出全部匹配周期、逐边沿 TIE 和越界区间。眼图供采样诊断使用，不能据此判定协议合规。[离线信号源](Docs/SignalDemo.md)可复现实验。
 - [FlexRay](Docs/FlexRay.md) 支持帧头与整帧 CRC。[MIL-STD-1553](Docs/MIL1553.md) 和 [ARINC 429](Docs/ARINC429.md) 可从单路三电平波形或正负两路标志解析消息及字字段。
@@ -86,6 +87,7 @@ build/ScopeDesk/test-Analysis --large
 build/ScopeDesk/test-LogicAnalysis --large
 build/ScopeDesk/test-FlexRay --extended
 build/ScopeDesk/test-MIL1553 --large
+build/ScopeDesk/test-WaveAudio --large
 build/ScopeDesk/test-PWM --large
 build/ScopeDesk/test-Integrity --large
 build/ScopeDesk/test-SignalExport --large

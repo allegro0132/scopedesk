@@ -7,7 +7,7 @@ extension ScopeTool {
         let common: [String: ToolField] = bounds.merging([
             "threshold": .number, "hysteresis": .number, "rateHz": .number, "inverted": .flag
         ]) { _, b in b }
-        let detect = common.merging(["channels": ToolField.names]) { _, b in b }
+        let detect = common.merging(["channels": ToolField.channelList(4)]) { _, b in b }
         let decode: [String: ToolField] = common.merging([
             "protocol": protocols, "data": .string(), "clock": .string(), "secondary": .string(), "select": .string(),
             "baud": .number, "dataBaud": .number, "dataBits": .integer(5, 8), "stopBits": .integer(1, 2),
@@ -22,7 +22,7 @@ extension ScopeTool {
         ]) { _, b in b }
         return [
             ScopeTool("scope_detect", """
-                Rank protocols and pin assignments on 1-4 channels (default all). Each candidate has reusable \
+                Rank protocols and pin assignments on 1-4 channels (default first four). Each candidate has reusable \
                 scope_decode arguments. SPI timing alone cannot establish MOSI vs MISO. Check evidence.ambiguity \
                 and use alternativeDecode to swap the two or reverse ARINC 429 polarity. \
                 No top-level protocol means uncertain. The scan may be shorter than the \

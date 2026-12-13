@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import sys
 import time
+import wave
 
 BUILD = Path(__file__).resolve().parents[2] / 'build' / 'ScopeDesk'
 SERVER = Path(os.environ.get('SCOPEDESK_SERVER', BUILD / 'scopedesk-mcp'))
@@ -592,6 +593,21 @@ def files(root):
     c = Client('--root', root, '--mirror-text')
     names = ['adc.raw', 'bad.json', 'signal.scope', '波形.csv']
     assert c.call('list')['files'] == names == c.call('list')['files']
+    with wave.open(str(root / 'eight.wav'), 'wb') as audio:
+        audio.setparams((8, 2, 48000, 0, 'NONE', 'NONE'))
+        audio.writeframes(struct.pack('<8h', -32768, 0, 2048, 16384, 7, 8, 9, 32767) * 2048)
+    assert 'eight.wav' in c.call('list')['files']
+    audio = c.call('open', source='file', file='eight.wav', first=32, count=1024)
+    pcm = ['PCM' + str(i) for i in range(8)]
+    assert audio['channels'] == pcm and audio['unit'] == 'FS' and audio['startS'] == 32 / 48000
+    chunk = c.call('samples', frameId=audio['frameId'], mode='raw', channels=pcm)
+    assert chunk['next'] == 512 and chunk['samples']['PCM7'] == [32767 / 32768] * 512
+    assert c.call('measure', frameId=audio['frameId'], channels=pcm)['measurements']['PCM0']['mean'] == -1
+    c.call('detect', frameId=audio['frameId'], channels=pcm, error=True)
+    c.call('dmm', frameId=audio['frameId'], channel='PCM0', mode='dBV', error=True)
+    c.call('open', source='file', file='eight.wav', raw=True, error=True)
+    c.call('open', source='file', file='eight.wav', record=2, error=True)
+    c.call('close', frameId=audio['frameId'])
     for file in ['link.csv', 'hidden.txt', 'bad.json', '.hidden.csv', 'pipe.raw', '../波形.csv', 'nested/波形.csv',
                  '../x.csv', str(path), 'x\x00.csv', 'nonexistent.json']:
         c.call('open', error=True, source='file', file=file)

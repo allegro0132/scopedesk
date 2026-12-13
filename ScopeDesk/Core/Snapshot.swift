@@ -50,7 +50,7 @@ enum ScopeSnapshot {
                             metadata: frame.metadata, publishedAt: Date().timeIntervalSince1970,
                             analysisHint: frame.analysisHint)
         let bytes = try JSONEncoder().encode(header)
-        guard bytes.count <= maxHeader, (1...4).contains(header.channels.count) else {
+        guard bytes.count <= maxHeader, (1...8).contains(header.channels.count) else {
             throw ScopeError("快照头过大或通道数量超限")
         }
         let temp = dir.appendingPathComponent("." + UUID().uuidString + ".partial")
@@ -104,7 +104,7 @@ enum ScopeSnapshot {
         let n = try exact(8).withUnsafeBytes { UInt64(littleEndian: $0.loadUnaligned(as: UInt64.self)) }
         guard (1...UInt64(maxHeader)).contains(n) else { throw ScopeError("快照头无效") }
         let header = try JSONDecoder().decode(Header.self, from: exact(Int(n)))
-        guard (1...4).contains(header.channels.count), (1...Waveform.maxSamples).contains(header.count),
+        guard (1...8).contains(header.channels.count), (1...Waveform.maxSamples).contains(header.count),
               info.st_size == 16 + Int(n) + header.channels.count * 8 * header.count + 32 else {
             throw ScopeError("快照长度无效")
         }
@@ -130,7 +130,7 @@ enum ScopeSnapshot {
 }
 
 extension ScopeFrame {
-    static let supported = ["csv", "json", "pxcap", "raw", "scope"]
+    static let supported = ["csv", "json", "pxcap", "raw", "scope", "wav"]
 
     static func open(_ url: URL, record: Int = 1, first: Int = 0,
                      limit: Int = Waveform.maxSamples, raw: Bool = false) throws -> ScopeFrame {

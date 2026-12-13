@@ -13,13 +13,17 @@ extension ScopeFrame {
         switch url.pathExtension.lowercased() {
         case "pxcap":
             return try archive(url, record: record, first: first, limit: limit, raw: raw)
+        case "wav":
+            guard record == 1, !raw else { throw ScopeError("WAV 只有一段，按满量程 FS 读取，不支持原始码选项") }
+            return try WaveAudio.read(url, first: first, count: limit)
         case "csv":
             let header = try csvHeader(url)
             if header.hasPrefix("card,") {
                 return try fifoCSV(boundedFile(url, maxMiB: 1), name: name, record: record, raw: raw).page(first, limit)
             }
             guard record == 1 else { throw ScopeError("波形 CSV 只有一段") }
-            if header.hasPrefix("sample,") || header.contains("_code") || header.contains("_mean-") || header.hasPrefix("time_s,M") {
+            if header.hasPrefix("sample,") || header.contains("_code") || header.contains("_mean-") ||
+               header.hasPrefix("time_s,M") || header.contains("_FS") {
                 return try exportedCSV(url, header: header, first: first, limit: limit, raw: raw)
             }
             guard !raw else { throw ScopeError("电压 CSV 无法还原 ADC 原始码") }
@@ -56,7 +60,7 @@ extension ScopeFrame {
             }
             return try dmaFrame(words, source: name, origin: "file", details: [:]).page(first, limit)
         default:
-            throw ScopeError("支持 CSV、波形 JSON、PXCAP 或 DMA RAW")
+            throw ScopeError("支持 CSV、WAV、波形 JSON、PXCAP 或 DMA RAW")
         }
     }
 

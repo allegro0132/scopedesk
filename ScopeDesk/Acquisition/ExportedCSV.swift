@@ -24,7 +24,7 @@ extension ScopeFrame {
         let names = labels.map { String($0[0]) }
         let units = Set(labels.map { $0.count == 1 ? "V" : String($0[1]) })
         let math = names == ["M"]
-        guard timed || fields.first == "sample", (1...4).contains(names.count), Set(names).count == names.count,
+        guard timed || fields.first == "sample", (1...8).contains(names.count), Set(names).count == names.count,
               first < Waveform.maxSamples, units.count == 1, let suffix = units.first else {
             throw ScopeError("CSV 表头、单位或选区无效")
         }
@@ -39,6 +39,8 @@ extension ScopeFrame {
             }
             valid = -512...511
         } else if math && !raw {
+            valid = nil
+        } else if unit == "FS" && !raw {
             valid = nil
         } else if Set(names).isSubset(of: ScopeSettings.names), unit == "code" {
             valid = Int(Int16.min)...Int(Int16.max)
@@ -64,7 +66,7 @@ extension ScopeFrame {
                 stop = true
             }
             guard line > 1, row.utf8.count <= 512, rows < Waveform.maxSamples else { return fail() }
-            let fields = row.split(separator: ",", maxSplits: 5, omittingEmptySubsequences: false)
+            let fields = row.split(separator: ",", maxSplits: names.count + 1, omittingEmptySubsequences: false)
             guard fields.count == names.count + 1 else { return fail() }
             if timed {
                 guard let x = Double(fields[0]), x.isFinite, times.last.map({ x > $0 }) ?? true else { return fail() }

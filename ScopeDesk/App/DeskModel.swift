@@ -323,7 +323,8 @@ final class DeskModel: ObservableObject {
         if remember {
             serial += 1
             history.insert(Saved(frame: frame, serial: serial), at: 0)
-            while history.count > 20 || history.reduce(0, { $0 + $1.frame.count * $1.frame.channels.count }) > 8_000_000 {
+            while history.count > 1 && (history.count > 20 ||
+                history.reduce(0, { $0 + $1.frame.count * $1.frame.channels.count }) > 8_000_000) {
                 history.removeLast()
             }
         }
