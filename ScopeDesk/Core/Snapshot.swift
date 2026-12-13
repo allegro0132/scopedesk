@@ -1,0 +1,130 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+/// Lossless exchange of one explicitly published page, including raw codes.
+/// This format is local to ScopeDesk, independent of the .pxcap hardware log.
+enum ScopeSnapshot {
+    static var sharedURL: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("ScopeDesk", isDirectory: true).appendingPathComponent("latest.scope")
+    }
+    private static let magic = Data("SDSCOPE1".utf8)
+    private static let maxHeader = 65_536
+    private struct Header: Codable {
+        let channels: [String]
+        let count: Int
+        let first: Int
+        let unit: String
+        let startS: Double?
+        let intervalS: Double?
+        let source: String
+        let metadata: ScopeFrame.Metadata
+        let publishedAt: Double
+    }
+
+    /// A temp file in the destination directory makes the snapshot visible
+    /// all at once. The server never sees a partially copied channel.
+    static func write(_ frame: ScopeFrame, to url: URL = sharedURL) throws {
+        let dir = url.deletingLastPathComponent()
+        if url == sharedURL {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
+                                                     attributes: [.posixPermissions: 0o700])
+        }
+        let header = Header(channels: frame.channels, count: frame.count, first: frame.first, unit: frame.unit,
+                            startS: frame.startS, intervalS: frame.intervalS, source: frame.source,
+                            metadata: frame.metadata, publishedAt: Date().timeIntervalSince1970)
+        let bytes = try JSONEncoder().encode(header)
+        guard bytes.count <= maxHeader, (1...4).contains(header.channels.count) else {
+            throw ScopeError("快照头过大或通道数量超限")
+        }
+        let temp = dir.appendingPathComponent("." + UUID().uuidString + ".partial")
+        let fd = Darwin.open(temp.path, O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_CREAT | O_EXCL, 0o600)
+        guard fd >= 0 else { throw ScopeError("无法在目标目录创建快照") }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer {
+            try? handle.close()
+            try? FileManager.default.removeItem(at: temp)
+        }
+        var digest = SHA256()
+        func append(_ data: Data) throws {
+            try handle.write(contentsOf: data)
+            digest.update(data: data)
+        }
+        try append(magic)
+        var length = UInt64(bytes.count).littleEndian
+        try withUnsafeBytes(of: &length) { try append(Data($0)) }
+        try append(bytes)
+        // Apple Silicon stores IEEE 754 doubles in little endian.
+        for name in frame.channels {
+            guard let values = frame.values[name] else { throw ScopeError("快照通道无效") }
+            try values.withUnsafeBytes { try append(Data($0)) }
+        }
+        try handle.write(contentsOf: Data(digest.finalize()))
+        try handle.synchronize()
+        try handle.close()
+        guard Darwin.rename(temp.path, url.path) == 0 else { throw ScopeError("快照发布失败") }
+    }
+
+    static func read(_ url: URL = sharedURL) throws -> ScopeFrame {
+        let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw ScopeError("未找到快照，请先在工作台发布") }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            throw ScopeError("请选择普通快照文件")
+        }
+        var digest = SHA256()
+        func exact(_ n: Int) throws -> Data {
+            guard let data = try file.read(upToCount: n), data.count == n else {
+                throw ScopeError("快照不完整")
+            }
+            digest.update(data: data)
+            return data
+        }
+        guard try exact(8) == magic else { throw ScopeError("快照版本不支持") }
+        let n = try exact(8).withUnsafeBytes { UInt64(littleEndian: $0.loadUnaligned(as: UInt64.self)) }
+        guard (1...UInt64(maxHeader)).contains(n) else { throw ScopeError("快照头无效") }
+        let header = try JSONDecoder().decode(Header.self, from: exact(Int(n)))
+        guard (1...4).contains(header.channels.count), (1...Waveform.maxSamples).contains(header.count),
+              info.st_size == 16 + Int(n) + header.channels.count * 8 * header.count + 32 else {
+            throw ScopeError("快照长度无效")
+        }
+        var values = [String: [Double]]()
+        for name in header.channels {
+            let bytes = try exact(8 * header.count)
+            var channel = [Double](repeating: 0, count: header.count)
+            _ = channel.withUnsafeMutableBytes { bytes.copyBytes(to: $0) }
+            values[name] = channel
+        }
+        let hash = Data(digest.finalize())
+        guard try file.read(upToCount: 33) == hash else { throw ScopeError("快照 SHA-256 校验失败") }
+        var metadata = header.metadata
+        metadata.details["publishedAt"] = String(header.publishedAt)
+        metadata.details["snapshotSHA256"] = hash.map { String(format: "%02x", $0) }.joined()
+        return try ScopeFrame(channels: header.channels, values: values, unit: header.unit, startS: header.startS,
+                              intervalS: header.intervalS, source: header.source, first: header.first, metadata: metadata)
+    }
+}
+
+extension ScopeFrame {
+    static let supported = ["csv", "json", "pxcap", "raw", "scope"]
+
+    static func open(_ url: URL, record: Int = 1, first: Int = 0,
+                     limit: Int = Waveform.maxSamples, raw: Bool = false) throws -> ScopeFrame {
+        if url.pathExtension.lowercased() != "scope" {
+            return try load(url, record: record, first: first, limit: limit, raw: raw)
+        }
+        let frame = try ScopeSnapshot.read(url)
+        guard !raw, record == 1, first >= 0, first < frame.count, (1...Waveform.maxSamples).contains(limit) else {
+            throw ScopeError("快照已固定单位并仅含一页，请检查起点和点数")
+        }
+        return try frame.slice(first..<min(frame.count, first + limit))
+    }
+
+    func time(_ index: Int) -> Double? {
+        guard let startS, let intervalS else { return nil }
+        return startS + Double(index) * intervalS
+    }
+}

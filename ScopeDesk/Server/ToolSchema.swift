@@ -1,0 +1,140 @@
+import Foundation
+
+typealias JSONObject = [String: Any]
+
+/// One definition for discovery and validation. Foundation bridges 0/1 to
+/// Bool and vice versa, so a plain conditional cast is insufficient here.
+enum ToolField {
+    case string([String] = [])
+    case integer(Int, Int)
+    case number
+    case flag
+    case names
+
+    var schema: JSONObject {
+        switch self {
+        case .string(let options):
+            if !options.isEmpty { return ["type": "string", "enum": options] }
+            return ["type": "string", "minLength": 1, "maxLength": 255]
+        case .integer(let lo, let hi):
+            return ["type": "integer", "minimum": lo, "maximum": hi]
+        case .number: return ["type": "number"]
+        case .flag: return ["type": "boolean"]
+        case .names:
+            return ["type": "array", "items": ["type": "string", "minLength": 1, "maxLength": 32],
+                    "minItems": 1, "maxItems": 4, "uniqueItems": true]
+        }
+    }
+
+    func accepts(_ value: Any) -> Bool {
+        let n = value as? NSNumber
+        let boolean = n.map { CFGetTypeID($0) == CFBooleanGetTypeID() } ?? false
+        switch self {
+        case .string(let options):
+            guard let s = value as? String, !s.isEmpty, s.count <= 255 else { return false }
+            return options.isEmpty || options.contains(s)
+        case .integer(let lo, let hi):
+            guard !boolean, let i = value as? Int else { return false }
+            return (lo...hi).contains(i)
+        case .number: return !boolean && n?.doubleValue.isFinite == true
+        case .flag: return boolean
+        case .names:
+            guard let names = value as? [String] else { return false }
+            return (1...4).contains(names.count) && Set(names).count == names.count &&
+                names.allSatisfy { (1...32).contains($0.count) }
+        }
+    }
+}
+
+struct ScopeTool {
+    let name: String
+    let description: String
+    let fields: [String: ToolField]
+    let required: [String]
+
+    init(_ name: String, _ description: String, _ fields: [String: ToolField], _ required: [String] = []) {
+        self.name = name
+        self.description = description
+        self.fields = fields
+        self.required = required
+    }
+
+    var descriptor: JSONObject {
+        let schema: JSONObject = ["type": "object", "properties": fields.mapValues(\.schema),
+                                  "additionalProperties": false, "required": required]
+        return ["name": name, "description": description, "inputSchema": schema,
+                "annotations": ["readOnlyHint": true, "openWorldHint": false]]
+    }
+
+    func validate(_ args: JSONObject) throws {
+        for name in required where args[name] == nil { throw ScopeError("Missing argument: " + name) }
+        for (key, value) in args {
+            guard let field = fields[key], field.accepts(value) else {
+                throw ScopeError("Invalid argument: " + String(key.prefix(64)) + ". Check tools/list.")
+            }
+        }
+    }
+
+    static func catalog(sources: [String]) -> [ScopeTool] {
+        let frame: ToolField = .string()
+        let points: ToolField = .integer(1, Waveform.maxSamples)
+        let offset: ToolField = .integer(0, Waveform.maxSamples)
+        let bounds: [String: ToolField] = ["frameId": frame, "first": offset, "count": points]
+        func window(_ more: [String: ToolField]) -> [String: ToolField] { bounds.merging(more) { _, b in b } }
+        var open: [String: ToolField] = ["source": .string(sources), "first": .integer(0, 1 << 52),
+            "count": points, "rateHz": .number, "frequencyHz": .number, "amplitudeV": .number,
+            "shape": .string(ScopeSimulation.Shape.allCases.map(\.rawValue)), "noiseV": .number,
+            "offsetV": .number, "phaseDeg": .number, "duty": .number, "endHz": .number, "sweepS": .number]
+        if sources.contains("file") {
+            open["file"] = .string()
+            open["record"] = .integer(1, 100_000)
+        }
+        if sources.contains("cache") {
+            open["card"] = .string(["A", "B"])
+            open["kind"] = .string(ScopeCacheKind.allCases.map(\.rawValue))
+        }
+        if sources.contains("file") || sources.contains("cache") { open["raw"] = .flag }
+        return [
+            ScopeTool("scope_list", "List enabled sources, files (100 per page) and immutable frames in this session.",
+                      ["offset": .integer(0, 10_000)]),
+            ScopeTool("scope_open", """
+                Load once and reuse frameId. demo: four synthetic channels, optional A0 parameters. \
+                file: basename, record (1-based), optional raw. shared: latest published snapshot. \
+                cache: card and kind, read only. For file/demo/shared first is a zero-based offset. \
+                All downstream ranges are local to the returned frame. No clock means sample indices only.
+                """, open, ["source"]),
+            ScopeTool("scope_measure", "Time-domain statistics, pulse widths, jitter and edges. Omit first/count for full frame.",
+                      window(["channels": .names]), ["frameId"]),
+            ScopeTool("scope_samples", """
+                Default envelope preserves extrema with their indices in up to 128 bins. \
+                mode=raw for exact samples (4096 scalar values per page, use next). first is frame-local.
+                """, window(["mode": .string(["raw", "envelope"]), "channels": .names, "bins": .integer(1, 1024)]),
+                      ["frameId"]),
+            ScopeTool("scope_spectrum", """
+                One-sided FFT. Returns peaks by default. Request binCount for amplitudes starting at firstBin. \
+                Default Hann, DC removed, first 65536 points at most. Requires a known clock.
+                """, window(["channel": .string(), "window": .string(FFTWindow.allCases.map(\.rawValue)),
+                             "removeDC": .flag, "maxFFT": .integer(8, 1_048_576), "peakCount": .integer(0, 64),
+                             "firstBin": .integer(0, 524_288), "binCount": .integer(1, 4096)]), ["frameId", "channel"]),
+            ScopeTool("scope_histogram", "Amplitude distribution, inclusive upper limit. Default 64 uniform bins.",
+                      window(["channel": .string(), "bins": .integer(2, 1024)]), ["frameId", "channel"]),
+            ScopeTool("scope_compare", "RMS difference and Pearson correlation. Set maxLag in samples to find delay. Positive lag means other trails channel.",
+                      window(["channel": .string(), "other": .string(), "maxLag": .integer(0, 32_768)]),
+                      ["frameId", "channel", "other"]),
+            ScopeTool("scope_math", """
+                Create a reusable frame (channel M) from selected samples. Arithmetic uses other. \
+                Filters require cutoffHz, movingAverage uses width. No implicit clock or alignment.
+                """, window(["channel": .string(), "other": .string(), "op": .string(TraceMath.allCases.map(\.rawValue)),
+                             "width": points, "cutoffHz": .number]), ["frameId", "channel", "op"]),
+            ScopeTool("scope_events", """
+                Find non-overlapping trigger records. level and hysteresis use input units. \
+                length (default 1), widths, pretrigger, delay and holdoff are sample counts. \
+                Returned first/count can be passed to scope_samples. offset pages matches.
+                """, window(["channel": .string(), "mode": .string(TriggerSearch.Mode.allCases.map(\.rawValue)),
+                             "level": .number, "hysteresis": .number, "holdoff": offset, "minimumWidth": points,
+                             "maximumWidth": points, "length": points, "pretrigger": offset, "delay": offset,
+                             "offset": offset, "limit": .integer(1, 256)]), ["frameId", "channel", "level"]),
+            ScopeTool("scope_close", "Release a frame handle from this session's cache.", ["frameId": frame], ["frameId"])
+        ]
+    }
+}

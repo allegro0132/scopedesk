@@ -1,0 +1,48 @@
+# ScopeDesk MCP
+
+运行 `bash ScopeDesk/build.sh --mcp-only` 生成 `build/ScopeDesk/scopedesk-mcp`，使用 [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 与 [tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)。进程从标准输入读取逐行 JSON-RPC，标准输出只写协议回复。不启动 HTTP 服务，不要求打开图形界面。未提供启动参数时只有模拟数据。
+
+在 MCP 客户端中填写可执行文件的绝对路径。下面的示例允许客户端读取用户主动发布的最近一页。
+
+```json
+{
+  "mcpServers": {
+    "scopedesk": {
+      "command": "/absolute/path/to/pxie-driver/build/ScopeDesk/scopedesk-mcp",
+      "args": ["--shared"]
+    }
+  }
+}
+```
+
+| 可选参数 | 权限与范围 |
+| --- | --- |
+| `--shared` | 允许打开 `~/Library/Application Support/ScopeDesk/latest.scope`。发布新快照后重新调用 `scope_open` 取得新 ID。已经打开的帧仍保留原内容 |
+| `--root /absolute/path` | 仅列出和读取指定目录顶层的 CSV、JSON、PXCAP、RAW 和 SCOPE 文件。使用专用波形目录，文件名也会提供给客户端。不接受隐藏文件、路径分隔符、子目录和符号链接。优先使用 APFS 克隆，无法克隆时只复制不超过 512 MiB 的文件，调用结束后删除临时副本 |
+| `--cache` | 开放两卡已验证的 FIFO 和 DMA 图样缓存。缓存读取之间至少相隔 500 ms。没有配置、写寄存器和单次触发工具 |
+| `--mirror-text` | 对只消费文本内容的客户端，完整镜像较大结果。其余情况优先读取 `structuredContent` |
+
+## 推荐调用顺序
+
+客户端完成初始化后，通过 `tools/list` 获取本次启动允许的参数。以一个包含 8192 点的模拟页为例，以下各行依次作为 `tools/call` 的 `params`。真实调用将 `f1` 替换为服务器返回的 `frameId`。
+
+```jsonl
+{"name":"scope_list","arguments":{}}
+{"name":"scope_open","arguments":{"source":"demo","frequencyHz":15625}}
+{"name":"scope_measure","arguments":{"frameId":"f1","channels":["A0"]}}
+{"name":"scope_spectrum","arguments":{"frameId":"f1","channel":"A0","peakCount":3}}
+{"name":"scope_events","arguments":{"frameId":"f1","channel":"A0","level":0,"length":32,"pretrigger":8,"limit":1}}
+{"name":"scope_samples","arguments":{"frameId":"f1","channels":["A0"],"mode":"raw","first":56,"count":32}}
+{"name":"scope_math","arguments":{"frameId":"f1","op":"subtract","channel":"A0","other":"A1"}}
+{"name":"scope_close","arguments":{"frameId":"f1"}}
+```
+
+- 打开来源可以改用 `{"source":"shared"}`、`{"source":"file","file":"run.pxcap","record":2,"first":0,"count":65536}` 或 `{"source":"cache","card":"A","kind":"normal"}`。缓存类型为 `normal`、`pattern`、`dma`。支持的输入可用 `raw:true` 读取原始码。模拟源的波形参数用于 A0，`rateHz` 用于全部通道，降低采样率时默认频率随之等比例缩小。
+- 每次 `scope_open` 创建不可变页。段号从 1 开始。打开后所有工具的 `first`、事件索引和包络索引都从该页的 0 开始，窗口为左闭右开。页起点 `sourceFirst` 加上局部索引即源记录点号。各查询响应里的 `sourceFirst` 和 `startS` 已移动到查询窗口起点。
+- `scope_samples` 默认返回每路 128 个等宽区间的极值及其位置，最多 1024 个区间。先根据包络或事件定位，再用 `mode:"raw"` 读取原始精度样点。每页所有通道最多 4096 个数，继续时传 `first:next` 和 `count:remaining`。
+- `scope_measure`、`scope_histogram`、`scope_compare`、`scope_spectrum` 和 `scope_math` 均用全精度选区，口径见[测量说明](Analysis.md)。FFT 默认只回峰值，指定 `firstBin` 和 `binCount` 读取幅度。数学运算返回新帧，通道名为 `M`。时基未知时 `clockKnown` 为 false，时间和频率字段缺省，依赖时钟的运算会报错。
+- `scope_events` 返回完整记录的总数和匹配页。电平与迟滞量使用通道单位，其他参数使用点数。上升或下降沿以达到阈值的第一个点为事件，脉宽按两次反向穿越的点号差计算。记录从事件加延迟再减预触发位置开始。只保留完整、互不重叠且满足释抑的记录。翻页使用 `offset:next`。
+
+每个进程串行处理请求，最近使用的 8 帧和 1600 万标量为缓存上限，超出时淘汰最久未访问的帧并返回 `evicted`。单行请求上限 64 KiB，单次工具结果 JSON 上限 1 MiB。协议支持 2025-11-25、2025-06-18、2025-03-26、2024-11-05。前两个版本为大于 1024 字节的结果提供完整结构化对象和简短文本，其余版本返回完整紧凑 JSON 文本。业务错误设置 `isError`，不终止会话。
+
+`.scope` 是单页无损快照，含来源、采样间隔、偏移、IEEE 754 双精度样点和 SHA-256。发布使用权限为 0600 的临时文件并原子替换。校验无法鉴别发布者身份。形如 `fixture` 或 `simulation` 的来源并非实卡测量。撤回共享后，已读入其他进程或另存的结果仍会存在。

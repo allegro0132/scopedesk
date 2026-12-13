@@ -1,0 +1,138 @@
+"""Integration tests against the built executable. No device or network access."""
+from pathlib import Path
+import json
+import math
+import os
+import select
+import struct
+import subprocess
+import tempfile
+
+BUILD = Path(__file__).resolve().parents[2] / 'build' / 'ScopeDesk'
+SERVER = Path(os.environ.get('SCOPEDESK_SERVER', BUILD / 'scopedesk-mcp'))
+
+
+class Client:
+    def __init__(self, *args):
+        self.process = subprocess.Popen([SERVER, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, bufsize=0)
+        self.serial = 0
+        info = self.rpc('initialize', protocolVersion='2025-11-25', capabilities={},
+                        clientInfo={'name': 'integration', 'version': '1'})
+        assert info['protocolVersion'] == '2025-11-25'
+        self.process.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+
+    def rpc(self, method, **params):
+        self.serial += 1
+        request = dict(jsonrpc='2.0', id=self.serial, method=method, params=params)
+        self.process.stdin.write(json.dumps(request, ensure_ascii=False).encode('utf-8') + b'\n')
+        assert select.select([self.process.stdout], [], [], 20)[0], method
+        # Unbuffered pipe. No other requests are in flight.
+        data = bytearray()
+        while not data.endswith(b'\n'):
+            block = os.read(self.process.stdout.fileno(), 64 * 1024)
+            assert block, self.process.poll()
+            data.extend(block)
+        reply = json.loads(data)
+        assert reply['id'] == self.serial and 'result' in reply, reply
+        return reply['result']
+
+    def call(self, tool, error=False, **args):
+        reply = self.rpc('tools/call', name='scope_' + tool, arguments=args)
+        assert reply['isError'] == error, (tool, args, str(reply)[:500])
+        if not error:
+            return reply['structuredContent']
+
+    def close(self):
+        self.process.stdin.close()
+        assert self.process.wait(timeout=10) == 0
+        assert not self.process.stdout.read() and not self.process.stderr.read()
+
+
+def demo():
+    c = Client()
+    catalog = c.rpc('tools/list')['tools']
+    assert len(catalog) == len({t['name'] for t in catalog}) == 10
+    assert all(t['inputSchema']['additionalProperties'] is False for t in catalog)
+    assert c.call('list')['sources'] == ['demo']
+    for source in ['cache', 'shared', 'file']:
+        c.call('open', error=True, source=source)
+    for params in [dict(count=True), dict(count=2.5), dict(count=0), dict(count=2_000_001),
+                   dict(extra=1), dict(amplitudeV=True), dict(frequencyHz=500_000), dict(rateHz=-1)]:
+        c.call('open', error=True, source='demo', **params)
+    frame = c.call('open', source='demo', count=8192, frequencyHz=15625, first=64)
+    fid = frame['frameId']
+    assert frame['sourceFirst'] == 64 and frame['clockKnown'] and frame['channels'] == ['A0', 'A1', 'B0', 'B1']
+    m = c.call('measure', frameId=fid, channels=['A0'])['measurements']['A0']
+    assert math.isclose(m['frequencyHz'], 15625) and math.isclose(m['rms'], 2 ** -0.5)
+    hits = c.call('events', frameId=fid, channel='A0', level=0, length=32, pretrigger=8, limit=2)
+    assert hits['total'] == 127 and hits['next'] == 2 and hits['matches'][0]['first'] == 56
+    args = dict(frameId=fid, mode='raw', first=56, count=32, channels=['A0'])
+    block = c.call('samples', **args)
+    assert math.isclose(block['startS'], 120e-6) and abs(block['samples']['A0'][8]) < 1e-14
+    assert c.call('samples', frameId=fid, mode='raw')['next'] == 1024
+    graph = c.call('samples', frameId=fid, bins=128)
+    assert graph['envelope']['A0'][0] == [48, -1, 16, 1]
+    peak = c.call('spectrum', frameId=fid, channel='A0', binCount=32, firstBin=128)
+    assert peak['peaks'][0]['bin'] == 128 and math.isclose(peak['amplitudes'][0], 1)
+    assert sum(c.call('histogram', frameId=fid, channel='A1')['histogram']['counts']) == 8192
+    comparison = c.call('compare', frameId=fid, channel='A0', other='A0', maxLag=128)['comparison']
+    assert comparison['correlation'] == 1 and comparison['lagSamples'] == 0
+    output = c.call('math', frameId=fid, channel='A0', other='A0', op='subtract', first=20, count=1024)
+    assert output['sourceFirst'] == 84 and output['channels'] == ['M']
+    assert c.call('measure', frameId=output['frameId'])['measurements']['M']['rms'] == 0
+    c.call('close', frameId=output['frameId'])
+    c.call('measure', error=True, frameId=output['frameId'])
+    for tool, args in [('samples', dict(mode='raw', channels=[])), ('samples', dict(first=8192)),
+                       ('measure', dict(channels=['B0', 'B0'])), ('histogram', dict(channel='X0')),
+                       ('spectrum', dict(channel='A0', removeDC=1)), ('spectrum', dict(channel='B1', firstBin=0)),
+                       ('math', dict(op='add', channel='A0')), ('events', dict(channel='A1', level=0, length=0))]:
+        c.call(tool, error=True, frameId=fid, **args)
+    for _ in range(8):
+        item = c.call('open', source='demo', count=32)
+    assert fid in item['evicted'] and len(c.call('list')['frames']) == 8
+    c.call('samples', error=True, frameId=fid)
+    c.close()
+
+
+def files(root):
+    path = root / '波形.csv'
+    path.write_text('time_s,A0,B0\n0,0.1,2\n0.1,0,3\n')
+    (root / 'link.csv').symlink_to(path)
+    (root / 'hidden.txt').write_bytes(b'unrelated')
+    (root / 'bad.json').write_text('not a waveform')
+    (root / '.hidden.csv').write_bytes(path.read_bytes())
+    os.mkfifo(root / 'pipe.raw')
+    (root / 'nested').mkdir()
+    (root / 'adc.raw').write_bytes(struct.pack('<512H', *range(512)))
+    subprocess.run([BUILD / 'test-Snapshot', root / 'signal.scope'], check=True, stdout=subprocess.DEVNULL)
+    c = Client('--root', root, '--mirror-text')
+    names = ['adc.raw', 'bad.json', 'signal.scope', '波形.csv']
+    assert c.call('list')['files'] == names == c.call('list')['files']
+    for file in ['link.csv', 'hidden.txt', 'bad.json', '.hidden.csv', 'pipe.raw', '../波形.csv', 'nested/波形.csv',
+                 '../x.csv', str(path), 'x\x00.csv', 'nonexistent.json']:
+        c.call('open', error=True, source='file', file=file)
+    item = c.call('open', source='file', file=path.name)
+    path.write_text('changed')
+    values = c.call('samples', frameId=item['frameId'], mode='raw')['samples']
+    assert values == {'A0': [0.1, 0], 'B0': [2, 3]}
+    untimed = c.call('open', source='file', file='adc.raw', first=22, count=100)
+    uid = untimed['frameId']
+    assert untimed['unit'] == 'word' and not untimed['clockKnown'] and untimed['sourceFirst'] == 22
+    assert 'intervalS' not in untimed
+    metrics = c.call('measure', frameId=uid)['measurements']['DMA']
+    assert metrics['minimum'] == 22 and metrics['maximum'] == 121 and 'area' not in metrics
+    c.call('spectrum', error=True, frameId=uid, channel='DMA')
+    c.call('math', error=True, frameId=uid, channel='DMA', op='derivative')
+    generated = c.call('open', source='file', file='signal.scope', first=2)
+    assert generated['sourceFirst'] == 75 and generated['count'] == 8190
+    reply = c.rpc('tools/call', name='scope_samples', arguments={'mode': 'raw', 'frameId': generated['frameId']})
+    assert json.loads(reply['content'][0]['text']) == reply['structuredContent']
+    c.close()
+
+
+if __name__ == '__main__':
+    demo()
+    with tempfile.TemporaryDirectory() as folder:
+        files(Path(folder))
+    print('MCP integration passed: 10 tools, exact samples, spectra, cache eviction, isolated files, snapshots')

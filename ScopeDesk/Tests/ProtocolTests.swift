@@ -100,6 +100,14 @@ enum ProtocolTests {
             process.waitUntilExit()
             precondition(process.terminationStatus == 0 && buffer.isEmpty && extra?.isEmpty != false)
         }
+
+        func disconnect() throws {
+            try output.fileHandleForReading.close()
+            try send(#"{"jsonrpc":"2.0","id":9,"method":"ping"}"#)
+            try input.fileHandleForWriting.close()
+            process.waitUntilExit()
+            precondition(process.terminationStatus == 0)
+        }
     }
 
     static func checkError(_ message: Any, _ code: Int, line: UInt = #line) {
@@ -163,6 +171,11 @@ enum ProtocolTests {
         for _ in 0..<3 { try checkError(client.read(), -32600) }
         try client.send("xyz\n\u{0000}\n")
         for _ in 0..<2 { try checkError(client.read(), -32700) }
+        try client.send(#"{"jsonrpc":"2.0","method":"ping","id":1, }"#)
+        try checkError(client.read(), -32700)
+        try client.send(#"{"jsonrpc":"2.0","method":"ping","id":"\",}"}"#)
+        let quoted = try client.read() as! Object
+        precondition(quoted["id"] as? String == "\",}")
         let ping = #"{"jsonrpc":"2.0","method":"ping","id":99}"#
         try client.send(String(repeating: " ", count: 65536 - ping.utf8.count) + ping)
         let exact = try client.read() as! Object
@@ -173,6 +186,7 @@ enum ProtocolTests {
         precondition(following["id"] as? Int == 99)
         try client.send(" ", suffix: "")
         try client.finish()
+        try Client().disconnect()
     }
 
     static func versions() throws {
@@ -196,6 +210,7 @@ enum ProtocolTests {
                 precondition((brief["samples"] as? [Int]) == Array(0..<1024))
             }
             if version == "2025-03-26" {
+                try client.send(#"[{"jsonrpc":"2.0","method":"note"}]"#)
                 try client.send(#"[{"jsonrpc":"2.0","method":"ping","id":1},{"jsonrpc":"2.0","method":"note"}]"#)
                 let batch = try client.read() as! [Object]
                 precondition(batch.count == 1 && batch[0]["id"] as? Int == 1)

@@ -12,3 +12,4 @@ check Protocol ScopeDesk/Protocol/*.swift
 check Analysis ScopeDesk/Analysis/*.swift
 check Acquisition ScopeDesk/Acquisition/*.swift
 check Instrument ScopeDesk/Acquisition/*.swift ScopeDesk/App/Instrument.swift
+bash ScopeDesk/Tests/test-server.sh
