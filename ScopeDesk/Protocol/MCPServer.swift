@@ -224,7 +224,8 @@ struct MCPServer {
     /// Retain enough context to identify the response in text-only logs.
     private func summary(_ value: Object, name: String, bytes: Int) throws -> String {
         var brief: Object = ["tool": name, "data": "structuredContent", "bytes": bytes]
-        for key in ["frameId", "first", "count", "channel", "unit", "total", "next", "channels"] {
+        for key in ["frameId", "first", "count", "channel", "unit", "total", "next", "channels",
+                    "protocol", "baud", "dataBaud", "errorCount", "firstErrorOffset"] {
             if let scalar = value[key] as? NSNumber { brief[key] = scalar }
             else if let text = value[key] as? String, text.utf8.count <= 96 { brief[key] = text }
             else if let names = value[key] as? [String], names.count <= 8,

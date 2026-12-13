@@ -55,7 +55,7 @@ class Client:
 def demo():
     c = Client()
     catalog = c.rpc('tools/list')['tools']
-    assert len(catalog) == len({t['name'] for t in catalog}) == 12
+    assert len(catalog) == len({t['name'] for t in catalog}) == 14
     assert all(t['inputSchema']['additionalProperties'] is False for t in catalog)
     assert c.call('list')['sources'] == ['demo']
     for source in ['cache', 'shared', 'file']:
@@ -123,6 +123,59 @@ def demo():
         item = c.call('open', source='demo', count=32)
     assert fid in item['evicted'] and len(c.call('list')['frames']) == 8
     c.call('samples', error=True, frameId=fid)
+    c.close()
+
+
+def logic():
+    c = Client()
+    cases = dict(uart=16, rs232=17, i2c=19, spi=18, can=2, canfd=2, lin=2, modbus=2,
+                 onewire=32, i2s=16, dmx512=513, nec=2, ws2812=4)
+    catalog = {t['name']: t['inputSchema']['properties'] for t in c.rpc('tools/list')['tools']}
+    for tool in ('scope_open', 'scope_decode'):
+        assert set(catalog[tool]['protocol']['enum']) == set(cases)
+    c.call('open', source='demo', protocol='spi', frequencyHz=80, error=True)
+    c.call('open', source='demo', protocol='unknown', error=True)
+    for protocol, expected in cases.items():
+        frame = c.call('open', source='demo', protocol=protocol)
+        fid = frame['frameId']
+        scan = c.call('detect', frameId=fid)
+        assert scan['protocol'] == protocol and scan['scanCount'] == frame['count'], scan
+        best = scan['candidates'][0]
+        assert best['decode']['frameId'] == fid and best['confidence'] > 0.7, best
+        summary = c.call('decode', **best['decode'], limit=0)
+        assert summary['total'] == expected and 'next' not in summary and summary['events'] == []
+        assert c.last_bytes < 4096, c.last_bytes
+        page = c.call('decode', **frame['decode'], limit=1)
+        assert page['protocol'] == protocol and page['total'] == expected and page['errorCount'] == 0, page
+        assert len(page['events']) == 1 and page.get('next') == (1 if expected > 1 else None)
+        event = page['events'][0]
+        assert event['count'] > 0 and event['errors'] == []
+        block = c.call('samples', frameId=fid, first=event['first'], count=event['count'], bins=16)
+        assert block['sourceFirst'] == event['first'] and block['count'] == event['count']
+        tail = c.call('decode', **best['decode'], offset=expected - 1, limit=2)
+        assert tail['total'] == expected and len(tail['events']) == 1 and 'next' not in tail
+        assert c.call('decode', **frame['decode'], offset=expected)['events'] == []
+        if protocol == 'canfd':
+            assert page['baud'] == 500000 and page['dataBaud'] == 2000000
+            assert page['details']['crcMatched'] == '2' and tail['events'][0]['fields']['brs'] == '1'
+            explicit = c.call('decode', **frame['decode'], baud=500000, dataBaud=2000000, first=8)
+            assert explicit['events'][0]['first'] == event['first']
+        if protocol == 'dmx512':
+            assert tail['events'][0]['fields']['slot'] == '512'
+            middle = c.call('decode', **frame['decode'], offset=232, limit=128)
+            assert middle['next'] == 360 and len(middle['events']) == 128
+        if protocol == 'uart':
+            assert event['bytes'] == [83] and page['baud'] == 115200
+            for bad in [dict(limit=129), dict(baud=0), dict(data='bad'), dict(rateHz=1000),
+                        dict(clock='A1'), dict(spiMode=1), dict(dataBaud=921600), dict(hysteresis=-1)]:
+                c.call('decode', frameId=fid, protocol='uart', error=True, **bad)
+            c.call('detect', frameId=fid, channels=['A1'], error=True)
+            c.call('decode', frameId=fid, protocol='spi', data='A0', clock='A0', error=True)
+            assert c.call('decode', **frame['decode'], threshold=4.0)['total'] == 0
+        c.call('close', frameId=fid)
+        c.call('decode', error=True, **frame['decode'])
+    plain = c.call('open', source='demo')
+    assert 'protocol' not in c.call('detect', frameId=plain['frameId'])
     c.close()
 
 
@@ -198,6 +251,10 @@ def files(root):
     uid = untimed['frameId']
     assert untimed['unit'] == 'word' and not untimed['clockKnown'] and untimed['sourceFirst'] == 22
     assert 'intervalS' not in untimed
+    c.call('detect', frameId=uid, error=True)
+    c.call('decode', frameId=uid, protocol='uart', error=True)
+    logical = c.call('decode', frameId=uid, protocol='uart', rateHz=1000000, baud=19200)
+    assert logical['suppliedRate'] and not logical['clockKnown'] and 'intervalS' not in logical
     metrics = c.call('measure', frameId=uid)['measurements']['DMA']
     assert metrics['minimum'] == 22 and metrics['maximum'] == 121 and 'area' not in metrics
     c.call('spectrum', error=True, frameId=uid, channel='DMA')
@@ -260,6 +317,7 @@ def large():
 
 if __name__ == '__main__':
     demo()
+    logic()
     averaging()
     reference()
     with tempfile.TemporaryDirectory() as folder:

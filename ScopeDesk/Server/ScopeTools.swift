@@ -30,6 +30,7 @@ final class ScopeTools {
         private var transform: (FFTKey, TraceSpectrum)?
         private var measuredRange: Range<Int>?
         private var metrics = [String: TraceMetrics]()
+        var logic = LogicTools()
 
         init(_ id: String, _ data: IndexedFrame) {
             self.id = id
@@ -141,6 +142,14 @@ final class ScopeTools {
         }
         switch args["source"] as? String {
         case "demo":
+            if let name = args["protocol"] as? String, let bus = LogicBus(rawValue: name) {
+                try allow(["protocol", "first", "count"])
+                let frame = try ScopeFrame.logicExample(bus, first: first, count: count)
+                var value = try retain(frame)
+                let setup = bus.options(channels: frame.channels, example: true)
+                value["decode"] = LogicTools.decodeArguments(setup, for: ["frameId": value["frameId"]!])
+                return value
+            }
             try allow(["first", "count", "rateHz", "frequencyHz", "shape", "amplitudeV", "noiseV",
                        "offsetV", "phaseDeg", "duty", "endHz", "sweepS", "seed"])
             var settings = ScopeSimulation()
@@ -243,6 +252,14 @@ final class ScopeTools {
                                   "sourceFirst": frame.first + first, "clockKnown": frame.intervalS != nil]
         result["startS"] = frame.time(first)
         result["intervalS"] = frame.intervalS
+        if name == "scope_detect" {
+            let scan = try handle.logic.detect(args, frame: frame, range: range, channels: names)
+            return result.merging(scan) { _, b in b }
+        }
+        if name == "scope_decode" {
+            let page = try handle.logic.decode(args, frame: frame, range: range)
+            return result.merging(page) { _, b in b }
+        }
         if name == "scope_samples" {
             return try samples(handle.data, args, names, range, base: result)
         }

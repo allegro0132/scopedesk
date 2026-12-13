@@ -105,6 +105,7 @@ struct ScopeTool {
             "count": points, "rateHz": .number, "frequencyHz": .number, "amplitudeV": .number,
             "shape": .string(ScopeSimulation.Shape.allCases.map(\.rawValue)), "noiseV": .number, "seed": .integer(0, 1 << 52),
             "offsetV": .number, "phaseDeg": .number, "duty": .number, "endHz": .number, "sweepS": .number]
+        open["protocol"] = protocols
         if sources.contains("file") {
             open["file"] = .string()
             open["record"] = .integer(1, 100_000)
@@ -122,6 +123,7 @@ struct ScopeTool {
             ScopeTool("scope_list", listDescription, list),
             ScopeTool("scope_open", """
                 Load once and reuse frameId. demo: four synthetic channels, optional A0 parameters. \
+                Alternatively set protocol on demo for a logic example and suggested decode arguments. \
                 file: basename, record (1-based), optional raw. shared: pass last revision as ifChanged to skip unchanged data. \
                 cache: card and kind, read only. For file/demo/shared first is a zero-based offset. \
                 Optional lanes=true splits complete untimed FIFO/DMA word groups into L0..L3 by stride 4. \
@@ -178,6 +180,6 @@ struct ScopeTool {
                              "maximumWidth": points, "length": points, "pretrigger": offset, "delay": offset,
                              "offset": offset, "limit": .integer(1, 256)]), ["frameId", "channel", "level"]),
             ScopeTool("scope_close", "Release a frame handle from this session's cache.", ["frameId": frame], ["frameId"])
-        ]
+        ] + logicTools(bounds)
     }
 }

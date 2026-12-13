@@ -72,6 +72,24 @@ args = ["--shared"]
 {"name":"scope_average","arguments":{"frameIds":["f1","f2","f3","f4"]}}
 ```
 
+## 逻辑分析与按需读取
+
+对现有帧先调用 `scope_detect`，也可跳过识别直接指定 `protocol`。例如下面的 CAN FD 示例，第二帧从帧内点号 3960 开始。
+
+```jsonl
+{"name":"scope_open","arguments":{"source":"demo","protocol":"canfd"}}
+{"name":"scope_detect","arguments":{"frameId":"f1","channels":["A0"]}}
+{"name":"scope_decode","arguments":{"frameId":"f1","protocol":"canfd","data":"A0","limit":0}}
+{"name":"scope_decode","arguments":{"frameId":"f1","protocol":"canfd","data":"A0","offset":1,"limit":1}}
+{"name":"scope_samples","arguments":{"frameId":"f1","first":3960,"count":1985,"channels":["A0"],"bins":128}}
+```
+
+- 内置协议示例会给出可直接传给 `scope_decode` 的 `decode` 参数。允许 `first`、`count` 改变模拟窗口，长于一轮时从头重复。示例时钟固定。
+- `scope_detect` 默认在最多四路输入中尝试通道分配，可用 `channels` 指定子集。结果按评分降序排列，每个候选的 `decode` 是一组调用参数。没有顶层 `protocol` 代表证据不足或存在接近的候选。实际探测范围见 `scanFirst`、`scanCount`，高密度长记录只探测首个活动区域。精确解码使用请求的整个范围。
+- 两个工具都接受帧内 `first` 与 `count`、电平 `threshold`、半迟滞宽度 `hysteresis`、主数据线反相 `inverted`。无时基的帧必须提供经过确认的 `rateHz`，仅对本次数字化生效。有时基的帧不允许覆盖采样率。
+- `scope_decode` 默认返回 16 条，最多 128 条。先用 `limit:0` 查询 `total`、`errorCount`、`details`、速率和首个错误索引 `firstErrorOffset`。将该索引或 `next` 传给 `offset` 可定点查看。每个事件的 `first` 和 `count` 可直接传给 `scope_samples`，即使使用了非零解码起点也无需再加偏移。事件的源点号为返回的 `sourceFirst + event.first - first`。
+- 支持 `uart`、`rs232`、`lin`、`modbus`、`dmx512`、`spi`、`i2c`、`i2s`、`can`、`canfd`、`onewire`、`nec` 和 `ws2812`。单线默认取第一路 `data`，同步协议默认第二路为 `clock`。SPI 可传 `secondary`（MISO）、`select`（CS）、`activeHigh`、`spiMode`、`lsbFirst` 和 `wordBits`。I²S 用 `select` 指定 WS，`wordBits` 可选 16、24 或 32。串口可设 `baud`、`parity`、`dataBits`、`stopBits`。CAN FD 的 `baud` 是仲裁速率，`dataBaud` 是切换后的速率。省略速率会自动估计。
+
 ## 跨帧比较
 
 同帧的两路信号可用 `scope_xy` 查看[李萨如图与相位](XY.md)。默认返回 32 × 32 格的摘要。显式指定 `side`（2 到 64）才返回密度数组及坐标轴范围。数组每行按 X 递增，底行在前，所有计数之和等于选区点数。两路满足同频正弦拟合条件时才有 `phaseDegrees`，正值表示 `other` 超前于 `channel`。
