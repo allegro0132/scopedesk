@@ -22,10 +22,10 @@ enum SigMF {
             let version = try fields.decode(String.self, forKey: .version)
             let optional = try fields.decode(Bool.self, forKey: .optional)
             guard !fields.allKeys.contains(.unknown), !name.isEmpty, !version.isEmpty else {
-                throw ScopeError("SigMF 扩展声明只能包含 name、version 和 optional")
+                throw ScopeError(L("SigMF extension declarations can contain only name, version, and optional."))
             }
             scopeDesk = name == "scopedesk" && version == extensionVersion
-            guard optional || scopeDesk else { throw ScopeError("该 SigMF 文件依赖尚不支持的必需扩展") }
+            guard optional || scopeDesk else { throw ScopeError(L("This SigMF file requires an unsupported extension.")) }
         }
     }
 
@@ -51,7 +51,7 @@ enum SigMF {
             global = try fields.decode(Global.self, forKey: .global)
             let parts = global.version.split(separator: ".", maxSplits: 2, omittingEmptySubsequences: false)
             guard parts.count == 3, parts.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } }) else {
-                throw ScopeError("SigMF 的 core:version 应为 X.Y.Z 格式")
+                throw ScopeError(L("SigMF core:version must use the X.Y.Z format."))
             }
             // Never interpret an unknown extension version as voltage or time.
             extra = global.extensions?.contains(where: \.scopeDesk) == true
@@ -65,7 +65,7 @@ enum SigMF {
                 let start = try item.decode(Int.self, forKey: .at)
                 let count = try item.decodeIfPresent(Int.self, forKey: .count) ?? 0
                 guard start >= previous, count >= 0 else {
-                    throw ScopeError("SigMF 标注须按起点升序排列，起点和长度不能为负")
+                    throw ScopeError(L("Sort SigMF annotations by starting sample. Starting indices and lengths must be nonnegative."))
                 }
                 previous = start
             }
@@ -108,7 +108,7 @@ enum SigMF {
                   let bits = Int(spec.dropFirst(2)), String(bits) == spec.dropFirst(2),
                   (kind == "f" ? [32, 64] : [8, 16, 32]).contains(bits),
                   bits == 8 ? fields.count == 1 : fields.count == 2 && ["le", "be"].contains(fields[1]) else {
-                throw ScopeError("不支持的 SigMF 数据类型，请检查分量位宽和字节序")
+                throw ScopeError(L("Unsupported SigMF data type. Check the component bit depth and byte order."))
             }
             complex = prefix == "c"
             floating = kind == "f"
@@ -146,53 +146,53 @@ enum SigMF {
 
     private static func handle(_ url: URL) throws -> (FileHandle, Int) {
         let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else { throw ScopeError("请将同名 .sigmf-meta 和 .sigmf-data 普通文件放在同一目录") }
+        guard fd >= 0 else { throw ScopeError(L("Place regular .sigmf-meta and .sigmf-data files with the same base name in the same folder.")) }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var st = stat()
         guard fstat(fd, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size > 0,
-              let count = Int(exactly: st.st_size) else { throw ScopeError("SigMF 需要非空普通文件") }
+              let count = Int(exactly: st.st_size) else { throw ScopeError(L("SigMF requires a nonempty regular file.")) }
         return (file, count)
     }
 
     static func read(_ meta: URL, record: Int, first: Int, limit: Int) throws -> ScopeFrame {
         guard meta.isFileURL, meta.pathExtension.lowercased() == "sigmf-meta",
               record > 0, first >= 0, (1...Waveform.maxSamples).contains(limit) else {
-            throw ScopeError("SigMF 记录或选区无效")
+            throw ScopeError(L("Invalid SigMF record or selection."))
         }
         let (file, size) = try handle(meta)
         defer { try? file.close() }
         guard size <= 8 * 1_048_576, let data = try file.read(upToCount: size), data.count == size,
               !data.contains(0), String(data: data, encoding: .utf8) != nil else {
-            throw ScopeError("SigMF 元数据格式不正确或超过 8 MiB")
+            throw ScopeError(L("The SigMF metadata is malformed or exceeds 8 MiB."))
         }
         let header: Header
         do { header = try JSONDecoder().decode(Header.self, from: data) }
         catch let error as ScopeError { throw error }
-        catch { throw ScopeError("SigMF 元数据缺少必填项或字段格式不正确") }
+        catch { throw ScopeError(L("The SigMF metadata has missing or malformed fields.")) }
         let g = header.global
         guard (g.numChannels ?? 1) == 1, g.metadataOnly != true, g.dataset == nil,
               (g.trailing ?? 0) == 0, header.captures.allSatisfy({ ($0.headerBytes ?? 0) == 0 }) else {
-            throw ScopeError("仅支持单路连续的标准 SigMF 数据文件，不能指定外部路径、帧头或额外尾部")
+            throw ScopeError(L("SigMF supports a single continuous stream. Use a standard data file without external paths, frame headers, or trailing bytes."))
         }
         guard header.captures.allSatisfy({ abs($0.center ?? 0) <= frequencyLimit }) else {
-            throw ScopeError("SigMF 各采集段的中心频率须在 ±10¹² Hz 以内")
+            throw ScopeError(L("Each SigMF capture must have a center frequency within ±10¹² Hz."))
         }
         let encoding = try Encoding(g.datatype)
         let (input, byteCount) = try handle(companion(meta))
         defer { try? input.close() }
         let length = byteCount / encoding.stride, base = g.offset ?? 0
         guard byteCount % encoding.stride == 0, base >= 0, base <= Int.max - length else {
-            throw ScopeError("SigMF 样点不完整或序号超出范围")
+            throw ScopeError(L("The SigMF data ends mid-sample or the sample index is out of range."))
         }
         let captures = header.captures.isEmpty ? [Capture(at: base)] : header.captures
         let end = base + length
         guard captures[0].at == base, record <= captures.count, captures.last!.at < end,
               zip(captures, captures.dropFirst()).allSatisfy({ $0.at < $1.at }) else {
-            throw ScopeError("SigMF 采集分段须从首样点开始，按序排列且不超出数据文件")
+            throw ScopeError(L("SigMF captures must start at the first sample and appear in order within the data file."))
         }
         let selected = captures[record - 1]
         let stop = record < captures.count ? captures[record].at : end
-        guard first < stop - selected.at else { throw ScopeError("起点超出当前 SigMF 采集段") }
+        guard first < stop - selected.at else { throw ScopeError(L("The starting sample is outside the selected SigMF capture.")) }
         let origin = selected.at + first
         let n = min(limit, stop - origin)
         var details = ["datatype": g.datatype, "captureFirst": String(selected.at),
@@ -202,10 +202,10 @@ enum SigMF {
                                        totalSamples: stop, details: details)
         var start: Double?, dt: Double?
         if header.extra?.residual != nil && (g.sampleRate == nil || header.extra?.start == nil) {
-            throw ScopeError("SigMF 首点时间残差需要采样率与首点时间")
+            throw ScopeError(L("A SigMF start time correction requires both the sample rate and the start time."))
         }
         if let rate = g.sampleRate {
-            guard rate > 0, rate <= frequencyLimit, (1 / rate).isFinite else { throw ScopeError("SigMF 采样率超出范围") }
+            guard rate > 0, rate <= frequencyLimit, (1 / rate).isFinite else { throw ScopeError(L("The SigMF sample rate is out of range.")) }
             let interval = 1 / rate
             dt = interval
             if let epoch = header.extra?.start {
@@ -214,16 +214,16 @@ enum SigMF {
                 let shift = origin - base
                 let tail = header.extra?.residual ?? 0
                 guard epoch.isFinite, tail.isFinite, abs(tail) <= ScopeFrame.correctionLimit(epoch, interval) else {
-                    throw ScopeError("SigMF 首点时间残差超出精度范围")
+                    throw ScopeError(L("The SigMF start time correction exceeds the precision of the time axis."))
                 }
-                guard Double(exactly: shift) != nil else { throw ScopeError("SigMF 分页偏移超出时间轴精度") }
+                guard Double(exactly: shift) != nil else { throw ScopeError(L("The SigMF page offset cannot be represented accurately on the time axis.")) }
                 start = ScopeFrame.shiftedStart(shift, startS: epoch, intervalS: interval,
                                                 residualS: tail, into: &info)
             } else {
                 // Preserve the original absolute index / rate convention.
                 // FMA keeps its division remainder for subsequent mixers.
                 guard let sample = Double(exactly: origin), (sample / rate).isFinite else {
-                    throw ScopeError("SigMF 源样点号过大，无法建立准确时间轴")
+                    throw ScopeError(L("The SigMF source sample index is too large for an accurate time axis."))
                 }
                 let time = sample / rate
                 let tail = sample.addingProduct(-time, rate) / rate
@@ -233,23 +233,23 @@ enum SigMF {
         }
         let unit = header.extra?.unit ?? "FS"
         guard ["V", "FS", "code", "word"].contains(unit), unit == "FS" || encoding.floating else {
-            throw ScopeError("SigMF 整数分量按满量程读取，其他单位需要浮点格式")
+            throw ScopeError(L("SigMF integer components use full scale (FS). Other units require floating-point data."))
         }
         if let expected = g.hash {
             guard expected.utf8.count == 128, expected.allSatisfy({ $0.isASCII && $0.isHexDigit }) else {
-                throw ScopeError("SigMF SHA-512 须为 128 位十六进制字符")
+                throw ScopeError(L("The SigMF SHA-512 digest must contain 128 hexadecimal characters."))
             }
             var sha = SHA512(), remaining = byteCount
             while remaining > 0 {
                 try Task.checkCancellation()
                 guard let block = try input.read(upToCount: min(1_048_576, remaining)), !block.isEmpty else {
-                    throw ScopeError("SigMF 校验期间文件长度发生变化")
+                    throw ScopeError(L("The SigMF file size changed during verification."))
                 }
                 sha.update(data: block)
                 remaining -= block.count
             }
             let hash = sha.finalize().map { String(format: "%02x", $0) }.joined()
-            guard hash == expected.lowercased() else { throw ScopeError("SigMF 数据的 SHA-512 校验不通过") }
+            guard hash == expected.lowercased() else { throw ScopeError(L("The SigMF data failed SHA-512 verification.")) }
             info.details["sha512"] = hash
         }
         try input.seek(toOffset: UInt64((origin - base) * encoding.stride))
@@ -260,7 +260,7 @@ enum SigMF {
             try Task.checkCancellation()
             let bytes = min(n - i.count, 16384) * encoding.stride
             guard let block = try input.read(upToCount: bytes), block.count == bytes else {
-                throw ScopeError("SigMF 样点读取不完整")
+                throw ScopeError(L("Could not read all requested SigMF samples."))
             }
             block.withUnsafeBytes { buf in
                 for k in stride(from: 0, to: bytes, by: encoding.stride) {
@@ -282,16 +282,16 @@ enum SigMF {
               let dt = frame.intervalS, let start = frame.startS,
               i != q, let x = frame.values[i], let y = frame.values[q],
               ["V", "FS", "code", "word"].contains(frame.unit) else {
-            throw ScopeError("SigMF 导出需要同一页的 I、Q 两路、已知时基和 .sigmf-meta 文件名")
+            throw ScopeError(L("SigMF export requires I and Q channels from the same page, a known timebase, and a .sigmf-meta filename."))
         }
         let rate = 1 / dt
         guard rate > 0, rate <= frequencyLimit, (1 / rate).isFinite else {
-            throw ScopeError("导出 SigMF 的采样率超出范围")
+            throw ScopeError(L("The sample rate is out of range for SigMF export."))
         }
         var capture: [String: Any] = ["core:sample_start": frame.first]
         if let raw = frame.metadata.details["centerHz"] {
             guard let hz = Double(raw), abs(hz) <= frequencyLimit else {
-                throw ScopeError("导出 SigMF 的中心频率须在 ±10¹² Hz 以内")
+                throw ScopeError(L("The center frequency for SigMF export must be within ±10¹² Hz."))
             }
             capture["core:frequency"] = hz
         }
@@ -302,7 +302,7 @@ enum SigMF {
         let dataFile = staging.appendingPathComponent("data")
         let metaFile = staging.appendingPathComponent("meta")
         guard fm.createFile(atPath: dataFile.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
-            throw ScopeError("无法建立 SigMF 输出文件")
+            throw ScopeError(L("Could not create the SigMF output file."))
         }
         let output = try FileHandle(forWritingTo: dataFile)
         defer { try? output.close() }
@@ -332,14 +332,14 @@ enum SigMF {
         let header: [String: Any] = ["global": global, "captures": [capture], "annotations": []]
         try JSONSerialization.data(withJSONObject: header, options: [.prettyPrinted, .sortedKeys]).write(to: metaFile)
         guard !fm.fileExists(atPath: url.path), Darwin.link(dataFile.path, dst.path) == 0 else {
-            throw ScopeError("无法新建 SigMF 文件对，请使用未占用的文件名和支持硬链接的目录")
+            throw ScopeError(L("Could not create the SigMF file pair. Choose an unused filename in a folder that supports hard links."))
         }
         guard Darwin.link(metaFile.path, url.path) == 0 else {
             var a = stat(), b = stat()
             if lstat(dst.path, &a) == 0, lstat(dataFile.path, &b) == 0, a.st_ino == b.st_ino, a.st_dev == b.st_dev {
                 _ = Darwin.unlink(dst.path)
             }
-            throw ScopeError("无法发布 SigMF 元数据，请检查输出目录及重名文件")
+            throw ScopeError(L("Could not publish the SigMF metadata. Check the destination folder and look for an existing file with the same name."))
         }
     }
 }

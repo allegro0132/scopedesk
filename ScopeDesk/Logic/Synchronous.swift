@@ -9,18 +9,18 @@ extension LogicDecode {
               offset >= 0, (0...4096).contains(limit),
               [clock, secondary, select].compactMap({ $0 }).allSatisfy({
                   $0.count == data.count && $0.rateHz == data.rateHz
-              }) else { throw ScopeError("同步总线需要同一采样时基、等长通道、非负起点与 0…4096 个事件") }
+              }) else { throw ScopeError(L("Synchronous buses require channels with the same timebase and length, a nonnegative offset, and 0 to 4,096 events.")) }
         var result = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         switch options.bus {
         case .i2c:
             decodeI2C(data, clock, into: &result)
         case .spi:
             guard (0...3).contains(options.spiMode), (1...32).contains(options.wordBits) else {
-                throw ScopeError("SPI 模式须为 0…3，每字须为 1…32 位")
+                throw ScopeError(L("Set SPI mode to 0–3 and the word length to 1–32 bits."))
             }
             decodeSPI(data, clock, secondary, select, options, into: &result)
         default:
-            throw ScopeError("请选择 I²C 或 SPI 同步总线")
+            throw ScopeError(L("Select I²C or SPI for synchronous decoding."))
         }
         if let rate = result.baud {
             result.details["rateSource"] = "clock"

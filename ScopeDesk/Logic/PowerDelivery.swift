@@ -8,13 +8,13 @@ extension LogicDecode {
         guard options.bus == .usbpd, (1...Waveform.maxSamples).contains(data.count),
               data.rateHz.isFinite, data.rateHz > 0, data.bits.allSatisfy({ $0 <= 1 }),
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
-            throw ScopeError("USB PD 输入、采样率或分页范围无效")
+            throw ScopeError(L("Invalid USB PD input, sample rate, or page range."))
         }
         if let baud = options.baud, !PD.speeds.contains(baud) {
-            throw ScopeError("USB PD 位速率应为 270000…330000 bit/s")
+            throw ScopeError(L("The USB PD bit rate must be 270,000–330,000 bit/s."))
         }
         guard data.rateHz / (options.baud ?? PD.speeds.lowerBound) >= 4 else {
-            throw ScopeError("USB PD 每位至少需要 4 个采样点")
+            throw ScopeError(L("USB PD requires at least 4 samples per bit."))
         }
         var output = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         var context = PD.Negotiation()

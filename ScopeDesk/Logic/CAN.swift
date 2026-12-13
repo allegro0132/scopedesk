@@ -6,14 +6,14 @@ extension LogicDecode {
         guard options.bus == .can, (1...Waveform.maxSamples).contains(data.count),
               data.rateHz.isFinite, data.rateHz > 0,
               data.bits.allSatisfy({ $0 <= 1 }), (0...Waveform.maxSamples).contains(offset),
-              (0...4096).contains(limit) else { throw ScopeError("CAN 输入、采样率或分页范围无效") }
+              (0...4096).contains(limit) else { throw ScopeError(L("Invalid CAN input, sample rate, or page range.")) }
         let starts = ClassicCAN.starts(in: data)
         var output = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         output.details["protocol"] = "Classic CAN"
         let baud: Double
         if let manual = options.baud {
             guard ClassicCAN.usable(manual, data) else {
-                throw ScopeError("经典 CAN 位速率须为 1…1000000 bit/s，每位需要 4 至 200 万个采样点")
+                throw ScopeError(L("Classical CAN requires 1 to 1,000,000 bit/s and 4 to 2,000,000 samples per bit."))
             }
             baud = manual
             output.details["baudSource"] = "specified"

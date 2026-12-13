@@ -63,7 +63,7 @@ struct InstrumentStatus: Decodable, Sendable {
         guard probeOK, capabilitiesOK, adcAlignmentOK, errors.isEmpty, cards.map(\.port) == [2, 3],
               Set(cards.map(\.registryID)).count == 2, cards.allSatisfy(\.previewReady),
               let current = card(name), current.sequence < 64 else {
-            throw ScopeError("需要双卡通过对齐、图样、偏置和短记录检查，目标卡还须有可用帧数")
+            throw ScopeError(L("Both cards must pass alignment, pattern, offset, and short-record checks. The selected card must also have frames available."))
         }
         return current
     }

@@ -11,26 +11,26 @@ enum WaveAudio {
                      channels: [String]? = nil) throws -> ScopeFrame {
         let limit = count ?? Waveform.maxSamples
         guard url.isFileURL, first >= 0, (1...Waveform.maxSamples).contains(limit) else {
-            throw ScopeError("WAV 需要本地文件、非负起点，每声道一次读取 1 至 200 万点")
+            throw ScopeError(L("Choose a local WAV file, a nonnegative starting sample, and 1 to 2,000,000 samples per channel."))
         }
         let fd = Darwin.open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW)
-        guard fd >= 0 else { throw ScopeError("无法打开 WAV 文件") }
+        guard fd >= 0 else { throw ScopeError(L("Could not open the WAV file.")) }
         defer { Darwin.close(fd) }
         var statBefore = stat()
         guard fstat(fd, &statBefore) == 0, statBefore.st_mode & S_IFMT == S_IFREG,
               (12...(Int64(UInt32.max) + 8)).contains(statBefore.st_size) else {
-            throw ScopeError("WAV 必须是长度符合 RIFF 范围的普通文件")
+            throw ScopeError(L("The WAV file must be a regular file whose size fits the RIFF format."))
         }
         let file = Source(fd: fd, size: Int(statBefore.st_size))
         let track = try file.track()
         let format = track.format
         let total = track.data.count / format.block
-        guard first < total else { throw ScopeError("起点超出 WAV 文件") }
+        guard first < total else { throw ScopeError(L("The starting sample is beyond the end of the WAV file.")) }
         let available = (0..<format.channels).map { "PCM\($0)" }
         let names = channels ?? available
         guard (1...available.count).contains(names.count), Set(names).count == names.count,
               Set(names).isSubset(of: available) else {
-            throw ScopeError("WAV 声道须为文件中存在且不重复的 PCM0 至 PCM\(format.channels - 1)")
+            throw ScopeError(L("Select distinct WAV channels from PCM0 through PCM{0}.", format.channels - 1))
         }
         let n = min(limit, total - first)
         let offsets = names.compactMap { available.firstIndex(of: $0) }.map { $0 * format.width }
@@ -55,7 +55,7 @@ enum WaveAudio {
         guard lstat(url.path, &after) == 0, after.st_dev == statBefore.st_dev, after.st_ino == statBefore.st_ino,
               after.st_size == statBefore.st_size, after.st_ctimespec.tv_sec == statBefore.st_ctimespec.tv_sec,
               after.st_ctimespec.tv_nsec == statBefore.st_ctimespec.tv_nsec else {
-            throw ScopeError("读取期间 WAV 文件已更改")
+            throw ScopeError(L("The WAV file changed while it was being read."))
         }
         let meta = ScopeFrame.Metadata(format: "wav", origin: "file", totalSamples: total, details: format.details)
         return try ScopeFrame(channels: names, values: Dictionary(uniqueKeysWithValues: zip(names, columns)),
@@ -72,7 +72,7 @@ enum WaveAudio {
         /// file can still be truncated between stat and pread.
         func read(_ start: Int, _ count: Int) throws -> Data {
             guard (1...bufferSize).contains(count), start >= 0, start <= size - count else {
-                throw ScopeError("WAV 数据块被截断")
+                throw ScopeError(L("A WAV chunk is truncated."))
             }
             var result = Data(count: count)
             try result.withUnsafeMutableBytes { raw in
@@ -80,7 +80,7 @@ enum WaveAudio {
                 while copied < count {
                     let n = pread(fd, raw.baseAddress!.advanced(by: copied), count - copied, off_t(start + copied))
                     if n < 0 && errno == EINTR { continue }
-                    guard n > 0 else { throw ScopeError("WAV 数据不完整") }
+                    guard n > 0 else { throw ScopeError(L("The WAV data is incomplete.")) }
                     copied += n
                 }
             }
@@ -90,30 +90,30 @@ enum WaveAudio {
         func track() throws -> (format: Format, data: Range<Int>) {
             let riff = try read(0, 12)
             guard riff.prefix(4).elementsEqual("RIFF".utf8), riff.suffix(4).elementsEqual("WAVE".utf8) else {
-                throw ScopeError("只支持小端 RIFF/WAVE 音频")
+                throw ScopeError(L("Only little-endian RIFF/WAVE audio is supported."))
             }
-            guard riff.wav32(4) == size - 8 else { throw ScopeError("WAV 文件长度与 RIFF 声明不符") }
+            guard riff.wav32(4) == size - 8 else { throw ScopeError(L("The WAV file size does not match the RIFF header.")) }
             var format: Format?, data: Range<Int>?, fact: Int?
             var start = 12, chunks = 0
             while start < size {
                 try Task.checkCancellation()
                 chunks += 1
-                guard chunks <= 65_536 else { throw ScopeError("WAV 顶层数据块过多") }
+                guard chunks <= 65_536 else { throw ScopeError(L("The WAV file contains too many top-level chunks.")) }
                 let header = try read(start, 8)
                 let id = String(decoding: header.prefix(4), as: UTF8.self)
                 let length = header.wav32(4)
                 start += 8
-                guard length <= size - start else { throw ScopeError("WAV 数据块越界或被截断") }
+                guard length <= size - start else { throw ScopeError(L("A WAV chunk is truncated or extends beyond the file.")) }
                 switch id {
                 case "fmt ":
-                    guard format == nil, length >= 16 else { throw ScopeError("WAV 格式块重复或不完整") }
+                    guard format == nil, length >= 16 else { throw ScopeError(L("The WAV format chunk is incomplete or appears more than once.")) }
                     format = try Format(read(start, min(length, 40)), length: length)
                 case "fact":
-                    guard fact == nil, length >= 4 else { throw ScopeError("WAV fact 块重复或不完整") }
+                    guard fact == nil, length >= 4 else { throw ScopeError(L("The WAV fact chunk is incomplete or appears more than once.")) }
                     fact = try read(start, 4).wav32(0)
                 case "data":
                     guard let format, data == nil, length > 0, length.isMultiple(of: format.block) else {
-                        throw ScopeError("WAV 需要格式块及单个按整帧对齐的非空音频块")
+                        throw ScopeError(L("WAV requires a format chunk and a single nonempty data chunk aligned to complete audio frames."))
                     }
                     data = start..<(start + length)
                 default: break
@@ -122,15 +122,15 @@ enum WaveAudio {
                 // Some PCM writers omit only the last odd data pad byte and
                 // exclude it from RIFF length. Never waive actual sample data.
                 if length % 2 != 0 && !(id == "data" && start == size) {
-                    guard start < size else { throw ScopeError("WAV 缺少奇数长度块的对齐字节") }
+                    guard start < size else { throw ScopeError(L("An odd-sized WAV chunk is missing its padding byte.")) }
                     start += 1
                 }
             }
-            guard let format, let data else { throw ScopeError("WAV 缺少格式或音频数据块") }
+            guard let format, let data else { throw ScopeError(L("The WAV file is missing its format or data chunk.")) }
             // Uncompressed length is unambiguous. Some writers put the
             // total number of scalar samples, others the frame count in fact.
             if let fact, fact != data.count / format.block && fact != data.count / format.width {
-                throw ScopeError("WAV fact 点数与音频块不一致")
+                throw ScopeError(L("The sample count in the WAV fact chunk does not match the audio data."))
             }
             return (format, data)
         }
@@ -151,11 +151,11 @@ enum WaveAudio {
             let bits = data.wav16(14)
             guard (1...8).contains(channels), rate > 0,
                   length == 16 || (length >= 18 && data.wav16(16) == length - 18) else {
-                throw ScopeError("WAV 声道数、采样率或格式扩展长度无效")
+                throw ScopeError(L("Invalid WAV channel count, sample rate, or format extension length."))
             }
             if tag == 0xfffe {
                 guard length >= 40, data[28..<40].elementsEqual(guidTail) else {
-                    throw ScopeError("WAVE_FORMAT_EXTENSIBLE 描述或子格式 GUID 无效")
+                    throw ScopeError(L("Invalid WAVE_FORMAT_EXTENSIBLE descriptor or subformat GUID."))
                 }
                 tag = data.wav32(24)
                 validBits = data.wav16(18)
@@ -165,11 +165,11 @@ enum WaveAudio {
                 channelMask = nil
             }
             guard (tag == 1 && [8,16,24,32].contains(bits)) || (tag == 3 && [32,64].contains(bits)) else {
-                throw ScopeError("仅支持 WAV 整数 PCM 8/16/24/32 位和 IEEE 浮点 32/64 位")
+                throw ScopeError(L("WAV supports 8-, 16-, 24-, and 32-bit integer PCM and 32- or 64-bit IEEE floating-point samples."))
             }
             width = bits / 8
             guard (1...bits).contains(validBits), block == channels * width, data.wav32(8) == block * rate else {
-                throw ScopeError("WAV 有效位数、帧对齐或字节率无效")
+                throw ScopeError(L("The WAV bit depth, block alignment, or byte rate is invalid."))
             }
             floating = tag == 3
             padding = floating ? 0 : (1 << (bits - validBits)) - 1
@@ -203,7 +203,7 @@ enum WaveAudio {
                 integer = (high << 16) | (Int(bytes[i + 1]) << 8) | Int(bytes[i])
             default: integer = Int(Int32(littleEndian: bytes.loadUnaligned(fromByteOffset: i, as: Int32.self)))
             }
-            guard integer & padding == 0 else { throw ScopeError("WAV 扩展 PCM 未使用的低位必须为零") }
+            guard integer & padding == 0 else { throw ScopeError(L("The unused low bits in extensible WAV PCM must be zero.")) }
             return Double(integer) * scale
         }
     }
@@ -213,12 +213,12 @@ enum WaveAudio {
     static func write(_ frame: ScopeFrame, to url: URL) throws {
         let channels = frame.channels.count
         guard url.isFileURL, frame.unit == "FS", (1...8).contains(channels), let dt = frame.intervalS else {
-            throw ScopeError("WAV 导出需要 1 至 8 路有采样率的 FS 波形和本地输出路径")
+            throw ScopeError(L("WAV export requires a local destination and 1 to 8 full-scale (FS) channels with a known sample rate."))
         }
         let block = 8 * channels
         let hz = 1 / dt, rounded = hz.rounded()
         guard rounded >= 1, rounded <= Double(Int(UInt32.max) / block), abs(hz - rounded) <= 8 * hz.ulp else {
-            throw ScopeError("WAV 需要整数 Hz 采样率，字节率不得超出 32 位")
+            throw ScopeError(L("WAV requires an integer sample rate in Hz and a byte rate that fits in 32 bits."))
         }
         let rate = Int(rounded), size = frame.count * block
         let extended = channels > 2
@@ -240,7 +240,7 @@ enum WaveAudio {
 
         let temp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).partial")
         let fd = Darwin.open(temp.path, O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_CREAT | O_EXCL, 0o600)
-        guard fd >= 0 else { throw ScopeError("无法在目标目录创建 WAV 文件") }
+        guard fd >= 0 else { throw ScopeError(L("Could not create the WAV file in the destination folder.")) }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close(); Darwin.unlink(temp.path) }
         try file.write(contentsOf: header)
@@ -265,7 +265,7 @@ enum WaveAudio {
         try file.synchronize()
         try file.close()
         try Task.checkCancellation()
-        guard Darwin.rename(temp.path, url.path) == 0 else { throw ScopeError("无法保存 WAV 文件") }
+        guard Darwin.rename(temp.path, url.path) == 0 else { throw ScopeError(L("Could not save the WAV file.")) }
     }
 }
 

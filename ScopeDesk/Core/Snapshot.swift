@@ -55,11 +55,11 @@ enum ScopeSnapshot {
                             analysisHint: frame.analysisHint)
         let bytes = try JSONEncoder().encode(header)
         guard bytes.count <= maxHeader, (1...8).contains(header.channels.count) else {
-            throw ScopeError("快照头过大或通道数量超限")
+            throw ScopeError(L("The snapshot header is too large or contains too many channels."))
         }
         let temp = dir.appendingPathComponent("." + UUID().uuidString + ".partial")
         let fd = Darwin.open(temp.path, O_WRONLY | O_CLOEXEC | O_NOFOLLOW | O_CREAT | O_EXCL, 0o600)
-        guard fd >= 0 else { throw ScopeError("无法在目标目录创建快照") }
+        guard fd >= 0 else { throw ScopeError(L("Could not create a snapshot in the destination folder.")) }
         let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer {
             try? handle.close()
@@ -76,7 +76,7 @@ enum ScopeSnapshot {
         try append(bytes)
         // Apple Silicon stores IEEE 754 doubles in little endian.
         for name in frame.channels {
-            guard let values = frame.values[name] else { throw ScopeError("快照通道无效") }
+            guard let values = frame.values[name] else { throw ScopeError(L("Invalid snapshot channel.")) }
             try values.withUnsafeBytes { try append(Data($0)) }
         }
         try handle.write(contentsOf: Data(digest.finalize()))
@@ -84,33 +84,33 @@ enum ScopeSnapshot {
         try handle.close()
         let status = replace ? Darwin.rename(temp.path, url.path)
                              : renamex_np(temp.path, url.path, UInt32(RENAME_EXCL))
-        guard status == 0 else { throw ScopeError("快照发布失败，请检查路径和同名文件") }
+        guard status == 0 else { throw ScopeError(L("Could not publish the snapshot. Check the path and look for an existing file with the same name.")) }
     }
 
     static func read(_ url: URL = sharedURL) throws -> ScopeFrame {
         let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard fd >= 0 else { throw ScopeError("未找到快照，请先在工作台发布") }
+        guard fd >= 0 else { throw ScopeError(L("Snapshot not found. Publish a snapshot from the workbench first.")) }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close() }
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
-            throw ScopeError("请选择普通快照文件")
+            throw ScopeError(L("Select a regular snapshot file."))
         }
         var digest = SHA256()
         func exact(_ n: Int) throws -> Data {
             guard let data = try file.read(upToCount: n), data.count == n else {
-                throw ScopeError("快照不完整")
+                throw ScopeError(L("The snapshot is incomplete."))
             }
             digest.update(data: data)
             return data
         }
-        guard try exact(8) == magic else { throw ScopeError("快照版本不支持") }
+        guard try exact(8) == magic else { throw ScopeError(L("Unsupported snapshot version.")) }
         let n = try exact(8).withUnsafeBytes { UInt64(littleEndian: $0.loadUnaligned(as: UInt64.self)) }
-        guard (1...UInt64(maxHeader)).contains(n) else { throw ScopeError("快照头无效") }
+        guard (1...UInt64(maxHeader)).contains(n) else { throw ScopeError(L("Invalid snapshot header.")) }
         let header = try JSONDecoder().decode(Header.self, from: exact(Int(n)))
         guard (1...8).contains(header.channels.count), (1...Waveform.maxSamples).contains(header.count),
               info.st_size == 16 + Int(n) + header.channels.count * 8 * header.count + 32 else {
-            throw ScopeError("快照长度无效")
+            throw ScopeError(L("Invalid snapshot size."))
         }
         var values = [String: [Double]]()
         for name in header.channels {
@@ -120,7 +120,7 @@ enum ScopeSnapshot {
             values[name] = channel
         }
         let hash = Data(digest.finalize())
-        guard try file.read(upToCount: 33) == hash else { throw ScopeError("快照 SHA-256 校验失败") }
+        guard try file.read(upToCount: 33) == hash else { throw ScopeError(L("The snapshot failed SHA-256 verification.")) }
         var metadata = header.metadata
         metadata.details["revision"] = revision(info)
         metadata.details["publishedAt"] = String(header.publishedAt)
@@ -143,7 +143,7 @@ extension ScopeFrame {
         }
         let frame = try ScopeSnapshot.read(url)
         guard !raw, record == 1, first >= 0, first < frame.count, (1...Waveform.maxSamples).contains(limit) else {
-            throw ScopeError("快照已固定单位并仅含一页，请检查起点和点数")
+            throw ScopeError(L("A snapshot contains one page with fixed units. Check the starting sample and sample count."))
         }
         return try frame.slice(first..<min(frame.count, first + limit))
     }

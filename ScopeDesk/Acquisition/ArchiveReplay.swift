@@ -15,15 +15,15 @@ final class ArchiveReplay {
     func page(record: Int, first: Int, limit: Int, raw: Bool) throws -> ScopeFrame {
         guard url.isFileURL, url.pathExtension.lowercased() == "pxcap", record > 0,
               first >= 0, (1...Waveform.maxSamples).contains(limit) else {
-            throw ScopeError("PXCAP 回放段号、起点或页长无效")
+            throw ScopeError(L("Invalid PXCAP playback record, starting sample, or page size."))
         }
         let stamp = try Stamp(url)
-        if let verified, verified.stamp != stamp { throw ScopeError("回放文件已更改，请重新打开") }
+        if let verified, verified.stamp != stamp { throw ScopeError(L("The playback file has changed. Reopen it to continue.")) }
         let frame: ScopeFrame
         if let verified, verified.summary.records > 1 {
             let summary = verified.summary
             guard record <= summary.records, first < summary.header.settings.samples else {
-                throw ScopeError("请求的记录或起始点超出文件范围")
+                throw ScopeError(L("The requested record or starting sample is outside the file."))
             }
             // Do not pay the index cost if playback stops after the first page.
             let index = try segments ?? Segments(url, size: stamp.size, summary: summary)
@@ -34,13 +34,13 @@ final class ArchiveReplay {
                 try CaptureArchive.raw(url, record: record, first: UInt64(first), limit: limit)
             }
             guard verified == nil || verified?.summary.sha256 == codes.summary.sha256 else {
-                throw ScopeError("回放文件摘要发生变化")
+                throw ScopeError(L("The playback file digest has changed."))
             }
             frame = try ScopeFrame.archivePage(url, record: record, selected: codes,
                                                ticks: codes.summary.selectedTrigger?.ticks ?? [:], raw: raw)
             verified = (stamp, codes.summary)
         }
-        guard try Stamp(url) == stamp else { throw ScopeError("回放读取期间文件发生变化") }
+        guard try Stamp(url) == stamp else { throw ScopeError(L("The playback file changed while it was being read.")) }
         return frame
     }
 
@@ -53,7 +53,7 @@ final class ArchiveReplay {
         init(_ url: URL) throws {
             var info = stat()
             guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size >= 0 else {
-                throw ScopeError("回放文件已移除或不是普通文件")
+                throw ScopeError(L("The playback file is missing or is no longer a regular file."))
             }
             device = info.st_dev
             inode = info.st_ino
@@ -79,16 +79,16 @@ private final class Segments {
         let settings = summary.header.settings
         let plan = try settings.plan()
         guard settings.mode == .finite, let blocks = plan.dma.chunksPerRecord,
-              summary.blocks == UInt64(blocks * summary.records) else { throw ScopeError("分段档案布局无效") }
+              summary.blocks == UInt64(blocks * summary.records) else { throw ScopeError(L("Invalid segmented archive layout.")) }
         boards = plan.synchronization.armOrder.sorted()
         channels = boards.flatMap { board in settings.enabled.filter { $0.hasPrefix(board) } }
         chunk = plan.dma.samplesPerChunk
         recordSize = blocks * Self.prefix + settings.samples * 2 * channels.count
         bodyStart = size - SHA256.Digest.byteCount - summary.records * recordSize
-        guard bodyStart >= 16 else { throw ScopeError("分段档案长度无效") }
+        guard bodyStart >= 16 else { throw ScopeError(L("Invalid segmented archive length.")) }
         bytes = try VerifiedBytes(url, size: size, digest: summary.sha256)
         let length = try bytes.read(8, count: 8).withUnsafeBytes { UInt64(littleEndian: $0.loadUnaligned(as: UInt64.self)) }
-        guard length == UInt64(bodyStart - 16) else { throw ScopeError("分段档案头长度不匹配") }
+        guard length == UInt64(bodyStart - 16) else { throw ScopeError(L("The segmented archive header length does not match the file.")) }
     }
 
     func page(_ url: URL, summary: CaptureSummary, record: Int, first: Int, limit: Int, raw: Bool) throws -> ScopeFrame {
@@ -110,7 +110,7 @@ private final class Segments {
                     fields.withUnsafeBytes { UInt64(littleEndian: $0.loadUnaligned(fromByteOffset: i * 8, as: UInt64.self)) }
                 }
                 guard word(1) == UInt64(record - 1), word(2) == UInt64(begin), word(3) == UInt64(points) else {
-                    throw ScopeError("分段档案索引与数据块不匹配")
+                    throw ScopeError(L("The segment index does not match the data blocks."))
                 }
                 for board in boards { ticks[board] = word(board == "A" ? 5 : 6) }
             }
@@ -144,11 +144,11 @@ private final class VerifiedBytes {
 
     init(_ url: URL, size: Int, digest: String) throws {
         let fd = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-        guard fd >= 0 else { throw ScopeError("无法读取分段档案") }
+        guard fd >= 0 else { throw ScopeError(L("Could not read the segmented archive.")) }
         file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         var info = stat()
         guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_size == size else {
-            throw ScopeError("回放文件已更改")
+            throw ScopeError(L("The playback file has changed."))
         }
         self.size = size - SHA256.Digest.byteCount
         var whole = SHA256()
@@ -162,7 +162,7 @@ private final class VerifiedBytes {
         let hash = whole.finalize()
         guard hash.map({ String(format: "%02x", $0) }).joined() == digest,
               try file.read(upToCount: SHA256.Digest.byteCount + 1) == Data(hash) else {
-            throw ScopeError("分段回放索引校验失败，文件已更改")
+            throw ScopeError(L("The playback file changed and the segment index failed verification."))
         }
     }
 
@@ -172,20 +172,20 @@ private final class VerifiedBytes {
         // iteration. Drain it on every chunk, even in a long synchronous scan.
         let part = try autoreleasepool { try file.read(upToCount: length) }
         guard let data = part, data.count == length else {
-            throw ScopeError("分段档案数据不完整")
+            throw ScopeError(L("The segmented archive is incomplete."))
         }
         return data
     }
 
     func read(_ offset: Int, count: Int) throws -> Data {
         guard offset >= 0, count > 0, count <= Self.width, offset <= size - count else {
-            throw ScopeError("分段回放窗口越界")
+            throw ScopeError(L("The playback window extends beyond the segment."))
         }
         let index = offset / Self.width, start = offset % Self.width
         if current != index {
             try file.seek(toOffset: UInt64(index * Self.width))
             let block = try chunk(at: index * Self.width)
-            guard SHA256.hash(data: block) == hashes[index] else { throw ScopeError("分段回放数据校验失败") }
+            guard SHA256.hash(data: block) == hashes[index] else { throw ScopeError(L("Segment data failed verification during playback.")) }
             current = index
             cached = block
         }

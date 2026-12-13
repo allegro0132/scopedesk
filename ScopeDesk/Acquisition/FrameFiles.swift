@@ -7,35 +7,35 @@ extension ScopeFrame {
     static func load(_ url: URL, record: Int = 1, first: Int = 0,
                      limit: Int = Waveform.maxSamples, raw: Bool = false) throws -> ScopeFrame {
         guard url.isFileURL, record > 0, first >= 0, (1...Waveform.maxSamples).contains(limit) else {
-            throw ScopeError("请选择本地文件，段号从 1 开始，起点从 0 开始，窗口须为 1 至 200 万点")
+            throw ScopeError(L("Select a local file. Record numbers start at 1, sample indices start at 0, and a window can contain 1 to 2,000,000 samples."))
         }
         let name = url.lastPathComponent
         switch url.pathExtension.lowercased() {
         case "sigmf-meta":
-            guard !raw else { throw ScopeError("SigMF 按元数据的格式读取，不支持 DMA 原始码选项") }
+            guard !raw else { throw ScopeError(L("SigMF uses the format in its metadata. The raw DMA option is unavailable.")) }
             return try SigMF.read(url, record: record, first: first, limit: limit)
         case "pxcap":
             return try archive(url, record: record, first: first, limit: limit, raw: raw)
         case "wav":
-            guard record == 1, !raw else { throw ScopeError("WAV 只有一段，按满量程 FS 读取，不支持原始码选项") }
+            guard record == 1, !raw else { throw ScopeError(L("WAV files open as one full-scale (FS) record. The raw code option is unavailable.")) }
             return try WaveAudio.read(url, first: first, count: limit)
         case "csv":
             let header = try csvHeader(url)
             if header.hasPrefix("card,") {
                 return try fifoCSV(boundedFile(url, maxMiB: 1), name: name, record: record, raw: raw).page(first, limit)
             }
-            guard record == 1 else { throw ScopeError("波形 CSV 只有一段") }
+            guard record == 1 else { throw ScopeError(L("A waveform CSV file contains only one record.")) }
             if header.hasPrefix("sample,") || header.hasPrefix("time_s,I,") || header.hasPrefix("time_s,Q,") ||
                header.hasPrefix("time_s,I_") || header.hasPrefix("time_s,Q_") || header == "time_s,I" || header == "time_s,Q" ||
                header.contains("_code") || header.contains("_mean-") ||
                header.hasPrefix("time_s,M") || header.contains("_FS") {
                 return try exportedCSV(url, header: header, first: first, limit: limit, raw: raw)
             }
-            guard !raw else { throw ScopeError("电压 CSV 无法还原 ADC 原始码") }
+            guard !raw else { throw ScopeError(L("Raw ADC codes cannot be recovered from a voltage CSV file.")) }
             let wave = try Waveform.csv(url)
             return try voltage(wave, source: name, format: "csv").page(first, limit)
         case "json":
-            guard record == 1 else { throw ScopeError("波形 JSON 只有一段") }
+            guard record == 1 else { throw ScopeError(L("A waveform JSON file contains only one record.")) }
             let data = try boundedFile(url, maxMiB: 32)
             if let report = try savedReport(data, name: name, raw: raw) { return try report.page(first, limit) }
             let input = try JSONDecoder().decode(Waveform.Binary16.self, from: data)
@@ -46,7 +46,7 @@ extension ScopeFrame {
                   Set(input.channels.keys).isSubset(of: ScopeSettings.names),
                   input.channels.values.allSatisfy({ $0.codes.count == n && $0.gain.isFinite &&
                       $0.gain != 0 && $0.offset.isFinite }) else {
-                throw ScopeError("Binary16 通道、参数或点数无效")
+                throw ScopeError(L("Invalid Binary16 channels, settings, or sample count."))
             }
             let range = first..<min(first + limit, n)
             let codes = input.channels.mapValues { $0.codes[range].map(Double.init) }
@@ -55,9 +55,9 @@ extension ScopeFrame {
                                   intervalS: input.intervalS, source: name, first: first,
                                   metadata: Metadata(format: "binary16", origin: "file", totalSamples: n))
         case "raw":
-            guard record == 1 else { throw ScopeError("DMA 原始文件只有一段") }
+            guard record == 1 else { throw ScopeError(L("A raw DMA file contains only one record.")) }
             let data = try boundedFile(url, maxMiB: 1)
-            guard dmaByteCounts.contains(data.count) else { throw ScopeError("DMA 原始文件须为 1024、4096 或 16640 字节") }
+            guard dmaByteCounts.contains(data.count) else { throw ScopeError(L("A raw DMA file must be 1,024, 4,096, or 16,640 bytes long.")) }
             let words = data.withUnsafeBytes { bytes in
                 stride(from: 0, to: data.count, by: 2).map {
                     UInt16(littleEndian: bytes.loadUnaligned(fromByteOffset: $0, as: UInt16.self))
@@ -65,7 +65,7 @@ extension ScopeFrame {
             }
             return try dmaFrame(words, source: name, origin: "file", details: [:]).page(first, limit)
         default:
-            throw ScopeError("支持 CSV、WAV、SigMF、波形 JSON、PXCAP 或 DMA RAW")
+            throw ScopeError(L("Choose a CSV, WAV, SigMF, waveform JSON, PXCAP, or raw DMA file."))
         }
     }
 
@@ -76,7 +76,7 @@ extension ScopeFrame {
     }
 
     private func page(_ offset: Int, _ limit: Int) throws -> ScopeFrame {
-        guard offset < count else { throw ScopeError("请求的起点超出记录") }
+        guard offset < count else { throw ScopeError(L("The requested starting sample is beyond the end of the record.")) }
         return try slice(offset..<min(count, offset + limit))
     }
 
@@ -90,12 +90,12 @@ extension ScopeFrame {
     /// own board ticks instead of the trigger from the initial validation.
     static func archivePage(_ url: URL, record: Int, selected: CaptureCodes,
                             ticks: [String: UInt64], raw: Bool) throws -> ScopeFrame {
-        guard let first = Int(exactly: selected.first) else { throw ScopeError("段内点号超出可寻址范围") }
+        guard let first = Int(exactly: selected.first) else { throw ScopeError(L("The sample index within the record exceeds the addressable range.")) }
         let summary = selected.summary
         let header = summary.header
         let settings = header.settings
         let total = settings.mode == .finite ? settings.samples : Int(exactly: summary.samplesPerChannel)
-        guard let total else { throw ScopeError("连续记录点数超出可寻址范围") }
+        guard let total else { throw ScopeError(L("The continuous record exceeds the addressable sample count.")) }
         var details = ["sha256": summary.sha256, "epoch": String(header.epoch.id),
                        "mode": settings.mode.rawValue, "hasScale": String(header.scales != nil),
                        "ticksPerSecond": String(header.epoch.ticksPerSecond)]

@@ -6,7 +6,7 @@ extension LogicDecode {
         guard (1...Waveform.maxSamples).contains(data.count), (0...4096).contains(limit), offset >= 0,
               data.rateHz.isFinite, data.rateHz > 0, data.rateHz <= 1e15,
               (Double(data.count) / data.rateHz).isFinite else {
-            throw ScopeError("请检查总线选区、采样率和分页范围")
+            throw ScopeError(L("Check the bus selection, sample rate, and page range."))
         }
         var result = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         switch options.bus {
@@ -15,10 +15,10 @@ extension LogicDecode {
             let initial: WireSpeed
             if let baud = options.baud {
                 guard (8000...17000).contains(baud) || (60000...143000).contains(baud) else {
-                    throw ScopeError("1-Wire 标称速率须为 8000…17000 或 60000…143000 bit/s")
+                    throw ScopeError(L("The nominal 1-Wire rate must be 8,000–17,000 or 60,000–143,000 bit/s."))
                 }
                 initial = baud < 60000 ? .standard : .overdrive
-                guard data.rateHz >= initial.minRate else { throw ScopeError("1-Wire 采样率不足以分辨时隙") }
+                guard data.rateHz >= initial.minRate else { throw ScopeError(L("The 1-Wire sample rate is too low to resolve time slots.")) }
             } else if let detected = wire.speed() {
                 initial = detected
             } else {
@@ -28,11 +28,11 @@ extension LogicDecode {
             var decoder = OneWireDecoder(speed: initial)
             decoder.run(wire, requested: options.baud, into: &result)
         case .i2s, .lj, .rj, .tdm:
-            guard let clock, let select else { throw ScopeError("音频解码需要 SD、BCLK 和 WS 或 FS") }
+            guard let clock, let select else { throw ScopeError(L("Audio decoding requires SD, BCLK, and either WS or FS.")) }
             return try serialAudio(data, clock: clock, select: select, options: options, offset: offset,
                                    limit: limit, consumer: consumer)
         default:
-            throw ScopeError("请选择 1-Wire 或串行音频协议")
+            throw ScopeError(L("Select 1-Wire or a serial audio protocol."))
         }
         return result
     }

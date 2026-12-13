@@ -33,7 +33,7 @@ struct ScopeSimulation: Codable, Equatable, Sendable {
         guard (1...Waveform.maxSamples).contains(samples), rateHz.isFinite, rateHz > 0,
               (Double(samples) / rateHz).isFinite, !channels.isEmpty,
               Set(channels.keys).isSubset(of: ScopeSettings.names) else {
-            throw ScopeError("模拟源需要有效采样率、1 至 200 万点及至少一个有效通道")
+            throw ScopeError(L("The simulator requires a valid sample rate, 1 to 2,000,000 samples, and at least one valid channel."))
         }
         let limit = sqrt(Double.greatestFiniteMagnitude / Double(samples) / 2)
         for (name, s) in channels {
@@ -41,24 +41,24 @@ struct ScopeSimulation: Codable, Equatable, Sendable {
             guard [s.amplitudeV, s.offsetV, s.phaseDeg, s.duty, s.noiseV, s.frequencyHz,
                    s.endHz, s.sweepS].allSatisfy(\.isFinite),
                   s.amplitudeV >= 0, s.noiseV >= 0, peak + abs(s.offsetV) + s.noiseV <= limit else {
-                throw ScopeError("\(name) 模拟参数须为有限值，幅值与噪声峰值须非负且在数值范围内")
+                throw ScopeError(L("All simulation settings for {0} must be finite. Amplitude and peak noise must be nonnegative and within range.", name))
             }
             if ![.noise, .dc].contains(s.shape), !(s.frequencyHz > 0 && s.frequencyHz < rateHz / 2) {
-                throw ScopeError("\(name) 频率须大于零且小于采样率的一半")
+                throw ScopeError(L("The frequency for {0} must be positive and below half the sample rate.", name))
             }
             if s.shape == .nrz, s.frequencyHz > rateHz / 4 {
-                throw ScopeError("\(name) NRZ 码率每位至少需要 4 个采样点")
+                throw ScopeError(L("The NRZ bit rate for {0} must allow at least four samples per bit.", name))
             }
             if s.shape == .audio, s.frequencyHz >= rateHz / 6 {
-                throw ScopeError("\(name) 音频测试信号的三次谐波须低于采样率的一半")
+                throw ScopeError(L("The third harmonic of the audio test signal on {0} must be below half the sample rate.", name))
             }
             if s.shape == .pulse || s.shape == .pwm, !(s.duty > 0 && s.duty < 1) {
-                throw ScopeError("\(name) 脉冲占空比须在 0 和 1 之间")
+                throw ScopeError(L("The pulse duty cycle for {0} must be between 0 and 1.", name))
             }
             if s.shape == .sweep {
                 let period = s.sweepS * rateHz
                 guard s.endHz > 0, s.endHz < rateHz / 2, period >= 2, period.isFinite else {
-                    throw ScopeError("\(name) 扫频终点须大于零且小于采样率的一半，扫频周期至少两个样点")
+                    throw ScopeError(L("The sweep end frequency for {0} must be positive and below half the sample rate. Each sweep must span at least two samples.", name))
                 }
             }
         }
@@ -149,7 +149,7 @@ struct ScopeSimulation: Codable, Equatable, Sendable {
                 let cycles = local / unitSamples + phase
                 let whole = floor(cycles)
                 guard let index = Int(exactly: whole), (-units...2 * units).contains(index) else {
-                    throw ScopeError("模拟信号相位超出有效范围")
+                    throw ScopeError(L("The simulated signal phase is out of range."))
                 }
                 let cell = (index + units) % units
                 if s.shape == .nrz {
@@ -183,7 +183,7 @@ extension ScopeFrame {
     static func simulate(_ settings: ScopeSimulation = ScopeSimulation(), first: Int = 0) throws -> ScopeFrame {
         try settings.validate()
         guard first >= 0, first <= (1 << 52) - settings.samples else {
-            throw ScopeError("模拟源的起始样点越界")
+            throw ScopeError(L("The simulation starts outside the available sample range."))
         }
         var columns = [String: [Double]]()
         var details = ["seed": String(settings.seed)]
@@ -194,7 +194,7 @@ extension ScopeFrame {
         }
         return try ScopeFrame(channels: columns.keys.sorted(), values: columns, unit: "V",
                               startS: Double(first) / settings.rateHz, intervalS: 1 / settings.rateHz,
-                              source: "模拟信号", first: first,
+                              source: "Simulated signal", first: first,
                               metadata: Metadata(format: "simulation", origin: "simulation",
                                                  totalSamples: first + settings.samples, details: details))
     }

@@ -103,6 +103,42 @@ struct LogicEvent: Codable, Sendable, Equatable {
     var fields: [String: String] = [:]
     var bytes: [Int] = []
     var errors: [String] = []
+
+    /// Render cached events in the current language without changing the
+    /// canonical values, decoded bytes, or error identifiers used by MCP.
+    var displayValue: String {
+        switch kind {
+        case "truncated" where value == "Incomplete": return L("Incomplete")
+        case "truncated" where value == "Leader": return L("Leader pulse")
+        case "overflow" where value == "ITM · Overflow": return L("ITM · Overflow")
+        case "keepAlive" where value == "Keep-alive": return L("Keep-alive")
+        case "reset":
+            if fields["idleConfirmed"] != nil, let cycles = fields["cycles"] {
+                return L("SWD line high × {0}", cycles)
+            }
+        case "slot", "startCode":
+            if let slot = fields["slot"], errors.contains("truncated") { return L("#{0} · Incomplete", slot) }
+        case "repeat":
+            if let command = fields["command"] { return L("Repeat {0}", command) }
+            if value == "Repeat" { return L("Repeat") }
+        case "localTimestamp":
+            if let ticks = fields["deltaTicks"] { return L("Δ {0} ticks", ticks) }
+        case "frame":
+            if let bits = fields["bits"], value.hasPrefix("NEC · ") { return L("NEC · {0} bits", bits) }
+        case "partial":
+            if value == "ITM · Incomplete" { return L("ITM · Incomplete") }
+            if value == "CS · Incomplete" { return L("CS · Incomplete") }
+            if value == "FlexRay · Incomplete" { return L("FlexRay · Incomplete") }
+            if let bits = fields["bits"], fields["pixel"] != nil { return L("{0} / 24 bits", bits) }
+        case "ir", "dr":
+            if let name = fields["register"], let bits = fields["bits"],
+               let tdi = fields["tdi"], let tdo = fields["tdo"] {
+                return L("{0} {1} bit  {2} → {3}", name, bits, tdi, tdo)
+            }
+        default: break
+        }
+        return value
+    }
 }
 
 /// Synchronous event stream used by transaction decoders and file export.

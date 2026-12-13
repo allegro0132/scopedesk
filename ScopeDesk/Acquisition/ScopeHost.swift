@@ -19,9 +19,9 @@ enum ScopeHost {
     }
 
     static func run(_ arguments: [String]) throws -> Data {
-        guard accepts(arguments) else { throw ScopeError("不支持的宿主命令或目标") }
+        guard accepts(arguments) else { throw ScopeError(L("Unsupported host command or target.")) }
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
-            throw ScopeError("未找到 /Applications/PXIeHost.app，请检查已安装的宿主")
+            throw ScopeError(L("Could not find /Applications/PXIeHost.app. Check the host installation."))
         }
         let task = Process()
         task.executableURL = executable
@@ -47,17 +47,17 @@ enum ScopeHost {
         var streams = [Data(), Data()]
         var buffer = [UInt8](repeating: 0, count: 16_384)
         let deadline = DispatchTime.now() + timeout
-        let expired = ScopeError("宿主超时，请先检查板卡状态。未自动重试")
+        let expired = ScopeError(L("The host timed out. Check the card status before trying again. No automatic retry was made."))
         while fds.contains(where: { $0.fd >= 0 }) {
             guard DispatchTime.now() < deadline else { throw expired }
             let ready = fds.withUnsafeMutableBufferPointer { Darwin.poll($0.baseAddress, nfds_t($0.count), 100) }
             if ready < 0 && errno == EINTR { continue }
-            guard ready >= 0 else { throw ScopeError("无法读取宿主响应") }
+            guard ready >= 0 else { throw ScopeError(L("Could not read the host response.")) }
             for i in fds.indices where fds[i].fd >= 0 && fds[i].revents != 0 {
                 let count = buffer.withUnsafeMutableBytes { Darwin.read(fds[i].fd, $0.baseAddress, $0.count) }
                 if count < 0 && errno == EINTR { continue }
                 guard count >= 0, streams[i].count + count <= 1_048_576 else {
-                    throw ScopeError("宿主响应异常或超过 1 MiB")
+                    throw ScopeError(L("The host response is invalid or exceeds 1 MiB."))
                 }
                 if count == 0 { fds[i].fd = -1 }
                 else { streams[i].append(contentsOf: buffer.prefix(count)) }
@@ -68,7 +68,7 @@ enum ScopeHost {
         let diagnostic = task.arguments == ["status"] && [2, 3, 4].contains(code)
         guard task.terminationReason == .exit, code == 0 || diagnostic, !streams[0].isEmpty else {
             let error = String(decoding: streams[1].prefix(512), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw ScopeError(error.isEmpty ? "宿主未返回有效记录（退出码 \(code)）" : error)
+            throw ScopeError(error.isEmpty ? L("The host returned no valid record (exit code {0}).", code) : error)
         }
         return streams[0]
     }

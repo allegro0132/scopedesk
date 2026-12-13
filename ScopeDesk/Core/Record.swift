@@ -45,22 +45,22 @@ extension ScopeFrame {
     }
 
     func pairedSamples(_ channel: String, first: Int, length: Int, with primary: ScopeFrame) throws -> ArraySlice<Double> {
-        guard matchesGrid(of: primary) else { throw ScopeError("两帧的单位和采样间隔必须相同，未知时基只可与未知时基比较") }
-        guard first >= 0, length > 0, first <= count - length else { throw ScopeError("第二个选区超出参考帧范围") }
+        guard matchesGrid(of: primary) else { throw ScopeError(L("Both frames must have the same unit and sample interval. A frame with an unknown timebase can only be compared with another such frame.")) }
+        guard first >= 0, length > 0, first <= count - length else { throw ScopeError(L("The second selection extends beyond the reference frame.")) }
         return try samples(channel, first..<(first + length))
     }
 
     func samples(_ channel: String, _ range: Range<Int>) throws -> ArraySlice<Double> {
         guard let column = values[channel], !range.isEmpty,
               range.lowerBound >= 0, range.upperBound <= count else {
-            throw ScopeError("通道或样点范围无效，可选通道为 " + channels.joined(separator: ", "))
+            throw ScopeError(L("Invalid channel or sample range. Available channels are {0}.", channels.joined(separator: ", ")))
         }
         return column[range]
     }
 
     func clock() throws -> Double {
         guard let intervalS else {
-            throw ScopeError("该记录的时基未知，仅支持按样点分析")
+            throw ScopeError(L("This record has no timebase. Only sample-based analysis is available."))
         }
         return intervalS
     }
@@ -70,7 +70,7 @@ extension ScopeFrame {
               reference: ScopeFrame? = nil, otherFirst: Int? = nil) throws -> ScopeFrame {
         if operation.needsClock { _ = try clock() }
         guard operation.needsSecond == (other != nil), other != nil || reference == nil && otherFirst == nil else {
-            throw ScopeError("运算的输入通道数不符")
+            throw ScopeError(L("The number of input channels does not match the operation."))
         }
         let x = try samples(channel, range)
         let start = otherFirst ?? range.lowerBound
@@ -102,7 +102,7 @@ extension ScopeFrame {
         info.details["width"] = operation == .movingAverage ? String(width) : nil
         info.details["cutoffHz"] = cutoffHz.map { String($0) }
         let unit = operation.unit(unit)
-        guard unit.utf8.count <= 32 else { throw ScopeError("派生通道单位过长") }
+        guard unit.utf8.count <= 32 else { throw ScopeError(L("The derived channel unit is too long.")) }
         let time = shiftedStart(range.lowerBound, into: &info)
         return try ScopeFrame(channels: ["M"], values: ["M": result], unit: unit,
                               startS: time, intervalS: intervalS, source: source,

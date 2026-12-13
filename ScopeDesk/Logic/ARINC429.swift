@@ -9,9 +9,9 @@ extension LogicDecode {
               data.count == secondary.count, data.rateHz == secondary.rateHz,
               data.rateHz.isFinite, data.rateHz > 0, data.rateHz <= 1e15,
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
-            throw ScopeError("ARINC 429 需要等长、同时基的正负脉冲标志和有效事件分页")
+            throw ScopeError(L("ARINC 429 requires positive and negative pulse flags of equal length on the same timebase, plus a valid event page."))
         }
-        guard data.rateHz >= 72_000 else { throw ScopeError("ARINC 429 每位至少需要 6 个样点") }
+        guard data.rateHz >= 72_000 else { throw ScopeError(L("ARINC 429 requires at least 6 samples per bit.")) }
         var out = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         out.details = ["protocol": "ARINC 429", "encoding": "BPRZ", "ambiguity": "polarity",
                        "validWords": "0", "words": "0", "parityErrors": "0"]
@@ -19,9 +19,9 @@ extension LogicDecode {
         let baud: Double
         if let requested = options.baud {
             guard (12_000...14_500).contains(requested) || (99_000...101_000).contains(requested) else {
-                throw ScopeError("ARINC 429 速率须为 12000…14500 或 99000…101000 bit/s")
+                throw ScopeError(L("Set the ARINC 429 bit rate to 12,000–14,500 or 99,000–101,000 bit/s."))
             }
-            guard data.rateHz / requested >= 6 else { throw ScopeError("ARINC 429 每位至少需要 6 个样点") }
+            guard data.rateHz / requested >= 6 else { throw ScopeError(L("ARINC 429 requires at least 6 samples per bit.")) }
             baud = requested
             out.details["baudSource"] = "specified"
         } else {

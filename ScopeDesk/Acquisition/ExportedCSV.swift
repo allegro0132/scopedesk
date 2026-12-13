@@ -5,7 +5,7 @@ extension ScopeFrame {
     /// The selected parser checks the actual header again with the payload.
     static func csvHeader(_ url: URL) throws -> String {
         let info = try url.resourceValues(forKeys: [.isRegularFileKey])
-        guard info.isRegularFile == true else { throw ScopeError("请选择普通 CSV 文件") }
+        guard info.isRegularFile == true else { throw ScopeError(L("Select a regular CSV file.")) }
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
         let data = try file.read(upToCount: 516) ?? Data()
@@ -26,16 +26,16 @@ extension ScopeFrame {
         let math = names == ["M"]
         guard timed || fields.first == "sample", (1...8).contains(names.count), Set(names).count == names.count,
               first < Waveform.maxSamples, units.count == 1, let suffix = units.first else {
-            throw ScopeError("CSV 表头、单位或选区无效")
+            throw ScopeError(L("Invalid CSV header, unit, or selection."))
         }
         let averaged = ["mean-code", "mean-word", "mean-signed10"].contains(suffix)
         let signedDMA = suffix == "signed10" || suffix == "mean-signed10"
         let unit = signedDMA ? "code" : averaged ? String(suffix.dropFirst(5)) : suffix
-        guard !averaged || !raw else { throw ScopeError("平均值无法还原单帧原始码") }
+        guard !averaged || !raw else { throw ScopeError(L("Individual raw codes cannot be recovered from averaged samples.")) }
         let valid: ClosedRange<Int>?
         if signedDMA {
             guard !timed, names == ["DMA"] || Set(names).isSubset(of: laneNames) else {
-                throw ScopeError("signed10 CSV 需要 DMA 序列或拆分后的支路")
+                throw ScopeError(L("A signed10 CSV file must contain a DMA stream or its split lanes."))
             }
             valid = -512...511
         } else if timed, Set(names).isSubset(of: ["I", "Q"]), ["V", "code", "word"].contains(unit), !raw {
@@ -51,10 +51,10 @@ extension ScopeFrame {
         } else if !timed, names == ["DMA"], unit == "word" {
             valid = 0...Int(UInt16.max)
         } else {
-            throw ScopeError("不支持的原始码或数学通道 CSV 表头")
+            throw ScopeError(L("Unsupported CSV header for raw codes or a math channel."))
         }
         guard let text = String(data: try boundedFile(url, maxMiB: 128), encoding: .utf8) else {
-            throw ScopeError("CSV 须为 UTF-8")
+            throw ScopeError(L("The CSV file must use UTF-8."))
         }
         var columns = [[Double]](repeating: [], count: names.count)
         var times = [Double]()
@@ -64,7 +64,7 @@ extension ScopeFrame {
             line += 1
             if line == 1 && (row == header || row == "\u{feff}" + header) { return }
             func fail() {
-                error = ScopeError("CSV 第 \(line) 行序号、时间、单位或读数无效")
+                error = ScopeError(L("Invalid index, time, unit, or reading on line {0} of the CSV file.", line))
                 stop = true
             }
             guard line > 1, row.utf8.count <= 512, rows < Waveform.maxSamples else { return fail() }
@@ -89,16 +89,16 @@ extension ScopeFrame {
             rows += 1
         }
         if let error { throw error }
-        guard rows > first else { throw ScopeError("选区起点超出 CSV 行数") }
+        guard rows > first else { throw ScopeError(L("The selection starts beyond the last CSV row.")) }
         var start: Double?, dt: Double?
         if timed {
             guard times.count >= 2, let t0 = times.first, let t1 = times.last else {
-                throw ScopeError("时间 CSV 至少需要两个样点才能确定时基")
+                throw ScopeError(L("A time-based CSV file needs at least two samples to establish the timebase."))
             }
             let step = (t1 - t0) / Double(rows - 1)
             let tolerance = max(step * 1e-5, 4 * max(t0.ulp, t1.ulp))
             guard times.indices.allSatisfy({ abs(times[$0] - (t0 + Double($0) * step)) <= tolerance }) else {
-                throw ScopeError("CSV 时间间隔不均匀或有丢点")
+                throw ScopeError(L("The CSV file has uneven time intervals or missing samples."))
             }
             start = t0 + Double(first) * step
             dt = step

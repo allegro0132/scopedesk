@@ -23,24 +23,24 @@ struct LogicInput: Sendable {
         guard range.lowerBound >= 0, !range.isEmpty, range.upperBound <= frame.count,
               !channels.isEmpty, channels.count <= 4, Set(channels).count == channels.count,
               Set(channels).isSubset(of: frame.channels) else {
-            throw ScopeError("请选择不重复的逻辑信号与有效样点范围")
+            throw ScopeError(L("Select distinct logic signals and a valid sample range."))
         }
         let rate: Double
         if let dt = frame.intervalS {
-            guard options.rateHz == nil else { throw ScopeError("此帧已有采样率，不可重复指定") }
+            guard options.rateHz == nil else { throw ScopeError(L("This frame already has a sample rate. Leave the override blank.")) }
             rate = 1 / dt
         } else if let requested = options.rateHz {
             rate = requested
-        } else { throw ScopeError("原始帧没有时基，请提供已确认的逻辑采样率") }
+        } else { throw ScopeError(L("This frame has no timebase. Enter the verified logic sample rate.")) }
         guard rate.isFinite, rate > 0, rate <= 1e15, (Double(frame.count) / rate).isFinite,
               options.threshold?.isFinite != false, options.hysteresis.isFinite, options.hysteresis >= 0 else {
-            throw ScopeError("采样率、电平阈值或迟滞无效")
+            throw ScopeError(L("Invalid sample rate, threshold, or hysteresis."))
         }
 
         var spans = [String: (Double, Double)]()
         var low = Double.infinity, high = -Double.infinity
         for name in channels {
-            guard let column = frame.values[name] else { throw ScopeError("未找到逻辑通道") }
+            guard let column = frame.values[name] else { throw ScopeError(L("Logic channel not found.")) }
             var lo = Double.infinity, hi = -Double.infinity
             for x in column[range] { lo = min(lo, x); hi = max(hi, x) }
             if options.threshold == nil && hi > lo && range.count >= 128 {
@@ -58,14 +58,14 @@ struct LogicInput: Sendable {
         var digital = Set<String>()
         for name in channels {
             guard let column = frame.values[name], let (lo, hi) = spans[name] else {
-                throw ScopeError("未找到逻辑通道")
+                throw ScopeError(L("Logic channel not found."))
             }
             // Static chip-select or return lines share the other traces'
             // midpoint. A constant single trace has no decodable transitions.
             let center = lo == hi ? (low + high) * 0.5 : (lo + hi) * 0.5
             let level = options.threshold ?? center
             let up = level + options.hysteresis, down = level - options.hysteresis
-            guard up.isFinite, down.isFinite else { throw ScopeError("逻辑阈值超出范围") }
+            guard up.isFinite, down.isFinite else { throw ScopeError(L("The logic threshold is out of range.")) }
             var binary = [UInt8]()
             binary.reserveCapacity(range.count)
             var bit: UInt8 = column[range.lowerBound] > level ? 1 : 0
@@ -91,7 +91,7 @@ struct LogicInput: Sendable {
                 let h = options.hysteresis
                 guard p - h > level, n + h < level, p + h < hi, n - h > lo else {
                     if testPolar && !detectPolar && hi != lo {
-                        throw ScopeError("三电平零位或迟滞超出高、低电平之间的有效范围")
+                        throw ScopeError(L("The three-level zero threshold or hysteresis falls outside the range between the low and high levels."))
                     }
                     continue
                 }
@@ -121,7 +121,7 @@ struct LogicInput: Sendable {
     }
 
     func signal(_ name: String, inverted: Bool = false) throws -> LogicSignal {
-        guard let input = signals[name] else { throw ScopeError("逻辑通道 \(name) 不可用") }
+        guard let input = signals[name] else { throw ScopeError(L("Logic channel {0} is unavailable.", name)) }
         if !inverted { return input }
         return LogicSignal(bits: input.bits.map { 1 - $0 }, rateHz: rateHz)
     }
@@ -130,7 +130,7 @@ struct LogicInput: Sendable {
     /// are never used to map decoded bytes back onto the original capture.
     func rebase(_ event: LogicEvent) throws -> LogicEvent {
         guard event.first >= 0, event.count > 0, event.count <= range.count,
-              event.first <= range.count - event.count else { throw ScopeError("协议事件超出解码选区") }
+              event.first <= range.count - event.count else { throw ScopeError(L("A protocol event extends beyond the decode selection.")) }
         var item = event
         item.first += range.lowerBound
         return item

@@ -7,15 +7,15 @@ extension LogicDecode {
         guard options.bus == .canfd, (1...Waveform.maxSamples).contains(data.count),
               data.rateHz.isFinite, data.rateHz > 0, data.bits.allSatisfy({ $0 <= 1 }),
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
-            throw ScopeError("CAN FD 输入、采样率或分页范围无效")
+            throw ScopeError(L("Invalid CAN FD input, sample rate, or page range."))
         }
         if let baud = options.baud, !ClassicCAN.usable(baud, data) {
-            throw ScopeError("CAN FD 仲裁速率须为 1…1000000 bit/s，每位需要 4 至 200 万个采样点")
+            throw ScopeError(L("CAN FD arbitration requires 1 to 1,000,000 bit/s and 4 to 2,000,000 samples per bit."))
         }
         if let fast = options.dataBaud {
             guard fast.isFinite, fast >= (options.baud ?? 1),
                   (4...Double(Waveform.maxSamples)).contains(data.rateHz / fast) else {
-                throw ScopeError("CAN FD 数据速率应不低于仲裁速率，每位需要 4 至 200 万个采样点")
+                throw ScopeError(L("The CAN FD data rate must be at least the arbitration rate and allow 4 to 2,000,000 samples per bit."))
             }
         }
         let starts = ClassicCAN.starts(in: data)

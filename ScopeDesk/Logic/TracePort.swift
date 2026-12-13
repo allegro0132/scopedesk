@@ -6,7 +6,7 @@ extension LogicDecode {
         guard options.bus == .swo, (1...Waveform.maxSamples).contains(data.count),
               data.bits.allSatisfy({ $0 <= 1 }), data.rateHz.isFinite, data.rateHz > 0,
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
-            throw ScopeError("SWO 信号、采样率或分页无效")
+            throw ScopeError(L("Invalid SWO signal, sample rate, or page settings."))
         }
         let manchester = options.swoEncoding == .manchester
         let minimum = manchester ? 8.0 : 4.0
@@ -16,7 +16,7 @@ extension LogicDecode {
                        "idle": manchester ? "low" : "high", "protocol": "SWO ITM"]
         if let baud = options.baud {
             guard baud.isFinite, baud > 0, (data.rateHz / baud).isFinite, data.rateHz / baud >= minimum else {
-                throw ScopeError("SWO 速率须为正，每个数据位至少需要 \(Int(minimum)) 个采样点")
+                throw ScopeError(L("The SWO rate must be positive and allow at least {0} samples per data bit.", Int(minimum)))
             }
             out.baud = baud
             out.details["baudSource"] = "specified"
@@ -262,7 +262,7 @@ private struct ITMStream {
     private mutating func truncate() {
         guard let p = pending else { return }
         pending = nil
-        var event = LogicEvent(first: p.first, count: p.end - p.first, kind: "partial", value: "ITM · 未收全",
+        var event = LogicEvent(first: p.first, count: p.end - p.first, kind: "partial", value: "ITM · Incomplete",
                                errors: ["truncated"])
         if output.wantsEvent {
             event.fields = ["header": serialHex(p.header), "packet": p.form.rawValue]
@@ -327,7 +327,7 @@ private struct ITMStream {
             case .overflow:
                 overflows += 1
                 event.errors.append("overflow")
-                event.value = "ITM · 溢出"
+                event.value = "ITM · Overflow"
             case .reserved: break
             }
         }

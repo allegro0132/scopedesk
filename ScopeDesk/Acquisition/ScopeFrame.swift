@@ -38,26 +38,26 @@ struct ScopeFrame: Sendable {
         guard let n = values.values.first?.count, (1...Waveform.maxSamples).contains(n),
               first >= 0, metadata.totalSamples >= n, first <= metadata.totalSamples - n,
               metadata.record >= 1, metadata.record <= metadata.records else {
-            throw ScopeError("波形的段号、起点或点数无效")
+            throw ScopeError(L("Invalid waveform record number, starting sample, or sample count."))
         }
         let isMath = metadata.format == "math" && Self.mathUnit(unit)
         guard Set(channels) == Set(values.keys), channels.count == values.count,
               channels.allSatisfy(Self.identifier), isMath || ["V", "code", "word", "FS"].contains(unit) else {
-            throw ScopeError("波形的通道、顺序或单位无效")
+            throw ScopeError(L("Invalid waveform channels, channel order, or unit."))
         }
         let limit = sqrt(Double.greatestFiniteMagnitude / Double(n) / 2)
         guard values.values.allSatisfy({ $0.count == n && $0.allSatisfy { $0.isFinite && abs($0) <= limit } }) else {
-            throw ScopeError("通道点数不一致、数据缺失或超出数值范围")
+            throw ScopeError(L("The channels have different sample counts, missing data, or out-of-range values."))
         }
         if let startS, let intervalS {
             let last = startS + Double(n - 1) * intervalS
             guard startS.isFinite, intervalS > 0, intervalS.isFinite, (1 / intervalS).isFinite,
                   (startS + Double(n) * intervalS).isFinite, startS + intervalS > startS,
                   n < 2 || last > startS + Double(n - 2) * intervalS else {
-                throw ScopeError("波形时间轴无效或精度不足")
+                throw ScopeError(L("The waveform time axis is invalid or lacks sufficient precision."))
             }
         } else if startS != nil || intervalS != nil {
-            throw ScopeError("首点时间与采样间隔必须同时提供")
+            throw ScopeError(L("Specify both the start time and the sample interval."))
         }
         self.channels = channels
         self.values = values
@@ -70,11 +70,11 @@ struct ScopeFrame: Sendable {
         var info = metadata
         if let correction = info.startCorrection {
             guard correction.anchorS.isFinite, correction.residualS.isFinite else {
-                throw ScopeError("波形首点时间残差超出精度范围")
+                throw ScopeError(L("The start time correction exceeds the precision of the waveform clock."))
             }
             if let startS, let intervalS, correction.anchorS == startS {
                 guard abs(correction.residualS) <= Self.correctionLimit(startS, intervalS) else {
-                    throw ScopeError("波形首点时间残差超出精度范围")
+                    throw ScopeError(L("The start time correction exceeds the precision of the waveform clock."))
                 }
             } else {
                 info.startCorrection = nil
@@ -160,7 +160,7 @@ struct ScopeFrame: Sendable {
         guard hasDDCSource else { return nil }
         let range = selection ?? 0..<count
         let fields = metadata.details
-        let invalid = ScopeError("下变频源点或父选区映射无效")
+        let invalid = ScopeError(L("Invalid DDC source sample mapping or parent selection."))
         func index(_ key: String) throws -> Int {
             guard let n = fields[key].flatMap(Int.init), n >= 0 else { throw invalid }
             return n
@@ -198,7 +198,7 @@ struct ScopeFrame: Sendable {
         let names = selection ?? channels
         guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= count,
               !names.isEmpty, Set(names).count == names.count, Set(names).isSubset(of: channels) else {
-            throw ScopeError("通道选择或波形窗口超出当前页")
+            throw ScopeError(L("The selected channels or waveform window are outside the current page."))
         }
         let full = range == 0..<count
         if full && names == channels { return self }

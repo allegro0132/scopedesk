@@ -3,6 +3,20 @@ import Foundation
 extension LogicBus {
     var title: String {
         switch self {
+        case .lj: return L("LJ (left-justified)")
+        case .rj: return L("RJ (right-justified)")
+        case .nec: return L("NEC infrared")
+        case .i2creg: return L("I²C registers")
+        default: return sourceLabel
+        }
+    }
+
+    var exampleTitle: String { L("{0} example", title) }
+    fileprivate var exampleSource: String { sourceLabel + " example" }
+
+    /// Stable text for source identities in snapshots and stream comparisons.
+    var sourceLabel: String {
+        switch self {
         case .uart: return "UART"
         case .rs232: return "RS-232"
         case .i2c: return "I²C"
@@ -13,11 +27,11 @@ extension LogicBus {
         case .modbus: return "Modbus RTU"
         case .onewire: return "1-Wire"
         case .i2s: return "I²S"
-        case .lj: return "LJ 左对齐"
-        case .rj: return "RJ 右对齐"
+        case .lj: return "LJ"
+        case .rj: return "RJ"
         case .tdm: return "TDM"
         case .dmx512: return "DMX512"
-        case .nec: return "NEC 红外"
+        case .nec: return "NEC"
         case .ws2812: return "WS2812"
         case .usbls: return "USB LS"
         case .usbfs: return "USB FS"
@@ -26,7 +40,7 @@ extension LogicBus {
         case .swo: return "SWO"
         case .jtag: return "JTAG"
         case .spiflash: return "SPI Flash"
-        case .i2creg: return "I²C 寄存器"
+        case .i2creg: return "I²C registers"
         case .smbus: return "SMBus"
         case .pmbus: return "PMBus"
         case .flexray: return "FlexRay"
@@ -84,6 +98,38 @@ extension LogicBus {
 }
 
 extension ScopeFrame {
+    /// Source strings also identify streams and are serialized in snapshots.
+    /// Translate only generated labels, leaving filenames and capture IDs intact.
+    var acquisitionSourceTitle: String {
+        let info = metadata.details
+        if metadata.origin == "cache", info["source"] == "internalFlash11",
+           metadata.format == "dma" || info["inputFormat"] == "dma", let card = info["card"] {
+            return L("{0} · DMA pattern", card)
+        }
+        if metadata.format == "pcm" || info["inputFormat"] == "pcm",
+           let format = info["sourceFormat"], let bus = info["protocol"].flatMap(LogicBus.init(rawValue:)),
+           let separator = source.range(of: " PCM · ") {
+            let name = String(source[separator.upperBound...])
+            let original: String
+            switch format {
+            case "logicDemo": original = (LogicBus.allCases.first { $0.exampleSource == name } ?? bus).exampleTitle
+            case "simulation": original = L("Simulated signal")
+            default: original = name
+            }
+            return L("{0} PCM · {1}", bus.title, original)
+        }
+        guard metadata.origin == "simulation" else { return source }
+        if let bus = info["bus"].flatMap(LogicBus.init(rawValue:)) { return bus.exampleTitle }
+        if metadata.format == "simulation" || info["inputFormat"] == "simulation" || source == "Simulated signal" {
+            return L("Simulated signal")
+        }
+        // Some transformations retain only the generated source name.
+        if source.hasSuffix(" example"), let bus = LogicBus.allCases.first(where: { $0.exampleSource == source }) {
+            return bus.exampleTitle
+        }
+        return source
+    }
+
     /// Independent of the hardware and the analog demo. Decode always goes
     /// through threshold extraction, including for these generated voltages.
     static func logicExample(_ bus: LogicBus, first: Int = 0, count: Int? = nil, tone: Bool = false) throws -> ScopeFrame {
@@ -111,7 +157,7 @@ extension ScopeFrame {
         }
         guard let n = lines.values.first?.count, n > 0, lines.values.allSatisfy({ $0.count == n }),
               (1...Waveform.maxSamples).contains(count ?? n),
-              first >= 0, first <= (1 << 52) - (count ?? n) else { throw ScopeError("示例波形点号或长度无效") }
+              first >= 0, first <= (1 << 52) - (count ?? n) else { throw ScopeError(L("Invalid starting sample or length for the example waveform.")) }
         let amount = count ?? n
         let low = bus == .rs232 ? -6.0 : 0.0, high = bus == .rs232 ? 6.0 : 3.3
         let values = lines.mapValues { bits in
@@ -121,7 +167,7 @@ extension ScopeFrame {
         if longStereo { details["tone"] = "true" }
         return try ScopeFrame(channels: lines.keys.sorted(), values: values, unit: "V",
                               startS: Double(first) / rate, intervalS: 1 / rate,
-                              source: bus.title + " 示例", first: first,
+                              source: bus.exampleSource, first: first,
                               metadata: .init(format: "logicDemo", origin: "simulation", totalSamples: first + amount,
                                               details: details))
     }
@@ -147,7 +193,7 @@ extension LogicInput {
             } else if let pair = poles[options.data] {
                 plus = pair.positive
                 minus = pair.negative
-            } else { throw ScopeError("请提供一条含正、零、负电平的波形，或选择正负脉冲两路标志") }
+            } else { throw ScopeError(L("Select one waveform with positive, zero, and negative levels or two channels indicating positive and negative pulses.")) }
             if options.inverted { swap(&plus, &minus) }
             var result: LogicOutput
             if options.bus == .mil1553 {
@@ -180,7 +226,7 @@ extension LogicInput {
         case .nec, .ws2812:
             return try LogicDecode.pulse(data, options: options, offset: offset, limit: limit, consumer: consumer)
         case .usbls, .usbfs:
-            guard let minus = options.secondary else { throw ScopeError("USB 需要同时选择 D+ 和 D−") }
+            guard let minus = options.secondary else { throw ScopeError(L("Select both D+ and D− for USB.")) }
             return try LogicDecode.usb(data, secondary: signal(minus), options: options, offset: offset, limit: limit, consumer: consumer)
         case .usbpd:
             return try LogicDecode.powerDelivery(data, options: options, offset: offset, limit: limit, consumer: consumer)
@@ -243,7 +289,7 @@ struct LogicAnalysis: Sendable {
 
     init(frame: ScopeFrame, range: Range<Int>, options: LogicOptions, offset: Int = 0, limit: Int = 96) throws {
         guard (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
-            throw ScopeError("协议事件分页越界")
+            throw ScopeError(L("The protocol event page is out of range."))
         }
         let input = try LogicInput(frame: frame, range: range, channels: options.names, options: options)
         let output = try input.decode(options, offset: offset, limit: limit)

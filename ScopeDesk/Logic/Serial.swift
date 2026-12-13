@@ -5,18 +5,18 @@ extension LogicDecode {
         guard [.uart, .rs232, .lin].contains(options.bus), data.rateHz.isFinite, data.rateHz > 0,
               (1...Waveform.maxSamples).contains(data.count), data.bits.allSatisfy({ $0 <= 1 }),
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
-            throw ScopeError("串行解码输入或分页无效")
+            throw ScopeError(L("Invalid serial input or page settings."))
         }
         let lin = options.bus == .lin
         guard lin || ((5...8).contains(options.dataBits) && (1...2).contains(options.stopBits)) else {
-            throw ScopeError("串口仅支持 5 至 8 位数据和 1 或 2 位停止位")
+            throw ScopeError(L("Serial decoding supports 5 to 8 data bits and 1 or 2 stop bits."))
         }
         let line = SerialLine(data, options)
         var out = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         out.details = ["format": line.format, "idle": line.inverted ? "low" : "high"]
         if let baud = options.baud {
             guard baud.isFinite, baud > 0, (data.rateHz / baud).isFinite, data.rateHz / baud >= 4 else {
-                throw ScopeError("波特率须为正，每位至少需要 4 个采样点")
+                throw ScopeError(L("The baud rate must be positive and allow at least 4 samples per bit."))
             }
             out.baud = baud
             out.details["baudSource"] = "specified"
@@ -277,7 +277,7 @@ struct SerialReader {
                 breaks += 1
             case .partial:
                 event.kind = "truncated"
-                event.value = "未收全"
+                event.value = "Incomplete"
                 event.errors = ["truncated"]
                 clipped += 1
             }

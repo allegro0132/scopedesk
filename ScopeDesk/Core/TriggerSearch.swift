@@ -37,7 +37,7 @@ struct TriggerSearch: Codable, Equatable {
               maximumWidth >= minimumWidth, maximumWidth <= limit,
               length > 0, length <= count, length <= limit, pretrigger >= 0, pretrigger < length,
               (0...limit).contains(delay) else {
-            throw ScopeError("触发参数越界，请检查电平、迟滞、脉宽、记录长度和预触发点数")
+            throw ScopeError(L("Trigger settings are out of range. Check the level, hysteresis, pulse width, record length, and pretrigger sample count."))
         }
     }
 
@@ -47,7 +47,7 @@ struct TriggerSearch: Codable, Equatable {
     func find(_ samples: ArraySlice<Double>, offset: Int = 0, limit: Int = 512) throws -> Result {
         try validate(count: samples.count)
         guard (0...Waveform.maxSamples).contains(offset), (1...4096).contains(limit) else {
-            throw ScopeError("事件分页范围无效")
+            throw ScopeError(L("Invalid event page range."))
         }
         let slope: Slope = falling ? .falling : .rising
         let kind: TriggerMode = hysteresis == 0 ? .edge : .hysteresis

@@ -5,20 +5,20 @@ extension LogicDecode {
         guard [.modbus, .dmx512].contains(options.bus), data.rateHz.isFinite, data.rateHz > 0,
               (1...Waveform.maxSamples).contains(data.count), data.bits.allSatisfy({ $0 <= 1 }),
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
-            throw ScopeError("工业串行解码输入或分页无效")
+            throw ScopeError(L("Invalid industrial serial input or page settings."))
         }
         let dmx = options.bus == .dmx512
         var config = options
         if dmx {
             guard options.baud == nil || options.baud == 250_000 else {
-                throw ScopeError("DMX512 固定使用 250000 波特")
+                throw ScopeError(L("DMX512 uses a fixed rate of 250,000 baud."))
             }
             config.dataBits = 8
             config.parity = .none
             config.stopBits = 2
             config.baud = 250_000
         } else if options.dataBits != 8 || !(1...2).contains(options.stopBits) {
-            throw ScopeError("Modbus RTU 需要 8 位数据和 1 或 2 位停止位")
+            throw ScopeError(L("Modbus RTU requires 8 data bits and 1 or 2 stop bits."))
         }
 
         let line = SerialLine(data, config)
@@ -26,7 +26,7 @@ extension LogicDecode {
         out.details = ["format": line.format, "idle": "high"]
         if let baud = config.baud {
             guard baud.isFinite, baud > 0, (data.rateHz / baud).isFinite, data.rateHz / baud >= 4 else {
-                throw ScopeError("波特率须为正，每位至少需要 4 个采样点")
+                throw ScopeError(L("The baud rate must be positive and allow at least 4 samples per bit."))
             }
             out.baud = baud
             out.details["baudSource"] = dmx ? "fixed" : "specified"
@@ -301,7 +301,7 @@ private struct DMXPacket {
                 item.fields["startCode"] = serialHex(startCode)
                 item.bytes = [word.value]
                 item.value = slot == 0 ? "SC " + serialHex(startCode) : "#\(slot) · \(word.value)"
-            } else { item.value = "#\(slot) · 未收全" }
+            } else { item.value = "#\(slot) · Incomplete" }
         }
         out.append(item)
         slot += 1

@@ -5,13 +5,13 @@ extension LogicDecode {
                            offset: Int, limit: Int, consumer: LogicEventConsumer? = nil) throws -> LogicOutput {
         guard [.i2creg, .smbus, .pmbus].contains(options.bus),
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
-            throw ScopeError("请选择 I²C 寄存器、SMBus 或 PMBus 并检查事件分页")
+            throw ScopeError(L("Select I²C registers, SMBus, or PMBus and check the event page settings."))
         }
         if options.bus == .i2creg && !(1...4).contains(options.registerBytes) {
-            throw ScopeError("寄存器地址长度应为 1…4 字节")
+            throw ScopeError(L("Register addresses must be 1 to 4 bytes long."))
         }
         if options.bus == .pmbus, let n = options.pmbusVoutExponent, !(-16...15).contains(n) {
-            throw ScopeError("PMBus LINEAR16 指数应为 −16…15")
+            throw ScopeError(L("The PMBus LINEAR16 exponent must be between −16 and 15."))
         }
         let decoder = ManagementDecoder(options, output: LogicOutput(offset: offset, limit: limit, consumer: consumer))
         var raw = options

@@ -8,7 +8,7 @@ extension LogicDecode {
         guard options.bus == .flexray, (1...Waveform.maxSamples).contains(data.count),
               data.rateHz.isFinite, data.rateHz > 0, data.bits.allSatisfy({ $0 <= 1 }),
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
-            throw ScopeError("FlexRay 输入、采样率或分页参数无效")
+            throw ScopeError(L("Invalid FlexRay input, sample rate, or page settings."))
         }
         let rates = [10e6, 5e6, 2.5e6].filter { (4...Double(Waveform.maxSamples)).contains(data.rateHz / $0) }
         var result = LogicOutput(offset: offset, limit: limit, consumer: consumer)
@@ -16,7 +16,7 @@ extension LogicDecode {
         let rate: Double
         if let requested = options.baud {
             guard rates.contains(requested) else {
-                throw ScopeError("FlexRay 速率可选 2.5、5 或 10 Mbit/s，每位至少需要 4 个采样点")
+                throw ScopeError(L("Select a FlexRay rate of 2.5, 5, or 10 Mbit/s with at least 4 samples per bit."))
             }
             rate = requested
             result.details["baudSource"] = "specified"
@@ -366,7 +366,7 @@ private struct FlexPacket {
                  "splitVotes": String(splitVotes), "votedChanges": String(votedChanges),
                  "channel": channel ?? "unknown",
                  "headerHex": raw.prefix(5).map { String(format: "%02X", $0) }.joined(separator: " ")]
-        event.value = "FlexRay · 未收全"
+        event.value = "FlexRay · Incomplete"
         if let h = header {
             f["reserved"] = String(h.flagBits >> 4)
             f["payloadPreamble"] = String(h.flagBits & 8 != 0)

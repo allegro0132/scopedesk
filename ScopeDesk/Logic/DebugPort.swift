@@ -10,19 +10,19 @@ extension LogicDecode {
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit),
               [data, clock, secondary, select].compactMap({ $0 }).allSatisfy({
                   $0.count == data.count && $0.rateHz == data.rateHz && $0.bits.allSatisfy { $0 < 2 }
-              }) else { throw ScopeError("调试接口需要同一时基的等长逻辑输入，分页范围须有效") }
+              }) else { throw ScopeError(L("Debug ports require logic inputs of equal length on the same timebase and a valid page range.")) }
         let timing = PortClock(clock)
         var result = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         switch options.bus {
         case .swd:
-            guard (1...4).contains(options.turnaround) else { throw ScopeError("SWD 换向周期须为 1…4") }
+            guard (1...4).contains(options.turnaround) else { throw ScopeError(L("SWD turnaround must take 1 to 4 clock cycles.")) }
             var swd = SWD(line: data, clock: timing, trn: options.turnaround)
             swd.decode(&result)
         case .jtag:
-            guard let secondary, let select else { throw ScopeError("JTAG 需要 TDI、TCK、TDO 和 TMS 四条线") }
+            guard let secondary, let select else { throw ScopeError(L("JTAG requires all four signals (TDI, TCK, TDO, and TMS).")) }
             var tap = TAP(tdi: data, tdo: secondary, tms: select, clock: timing)
             tap.decode(&result)
-        default: throw ScopeError("请选择 SWD 或 JTAG")
+        default: throw ScopeError(L("Select SWD or JTAG."))
         }
         result.baud = timing.rate
         result.details["sampleEdge"] = "rising"

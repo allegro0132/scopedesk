@@ -29,32 +29,32 @@ struct PCMEventMap: Encodable, Sendable {
 extension LogicInput {
     func pcm(frame: ScopeFrame, options: LogicOptions, slotIndices: [Int]? = nil,
              nominalRateHz: Double? = nil) throws -> ScopeFrame {
-        guard options.bus.audio else { throw ScopeError("PCM 提取需要 I²S、LJ、RJ 或 TDM") }
+        guard options.bus.audio else { throw ScopeError(L("PCM extraction requires I²S, LJ, RJ, or TDM.")) }
         let report = try decode(options, offset: 0, limit: 0)
         guard let slots = report.details["slots"].flatMap(Int.init), (2...32).contains(slots),
               let bits = report.details["wordBits"].flatMap(Int.init), (8...32).contains(bits),
               let measured = report.details["sampleRateHz"].flatMap(Double.init), measured.isFinite, measured > 0 else {
-            throw ScopeError("没有可用音频时基或时隙布局，请检查同步、字长与时隙数")
+            throw ScopeError(L("Could not determine the audio timebase or slot layout. Check synchronization, word length, and slot count."))
         }
         let selected = slotIndices ?? Array(0..<slots)
         guard (1...8).contains(selected.count), Set(selected).count == selected.count,
               selected.allSatisfy({ (0..<slots).contains($0) }) else {
-            throw ScopeError("请从时隙 0…\(slots - 1) 中选择 1 至 8 个不同的时隙")
+            throw ScopeError(L("Select 1 to 8 distinct slots from 0 through {0}.", slots - 1))
         }
         let rate = nominalRateHz ?? measured
         guard rate > 0, rate.isFinite, abs(rate / measured - 1) <= 0.05 else {
-            throw ScopeError("指定 PCM 采样率须与同步测量值相差不超过 5%，请检查时基")
+            throw ScopeError(L("The specified PCM sample rate must be within 5% of the measured sync rate. Check the timebase."))
         }
         let sink = PCMCollector(slots: slots, bits: bits, selected: selected)
         _ = try decode(options, offset: 0, limit: 0, consumer: sink)
         try sink.finish()
         guard let first = sink.start, let last = sink.end, let index = sink.firstFrame,
               let eventOffset = sink.firstEvent else {
-            throw ScopeError("未找到完整的 PCM 帧")
+            throw ScopeError(L("No complete PCM frames were found."))
         }
         let firstEdge = range.lowerBound + first
         let lastEdge = range.lowerBound + last
-        guard frame.first <= Int.max - lastEdge else { throw ScopeError("源样点号超出范围") }
+        guard frame.first <= Int.max - lastEdge else { throw ScopeError(L("The source sample index is out of range.")) }
         // PCM channels are simultaneous even when their data bits arrive
         // sequentially. The first slot's MSB is the common time reference.
         let start = (frame.startS ?? Double(frame.first) / rateHz) + Double(firstEdge) / rateHz
@@ -78,7 +78,7 @@ extension LogicInput {
         }
         for slot in selected { details["PCM\(slot)"] = options.bus == .tdm ? "slot\(slot)" : slot == 0 ? "left" : "right" }
         return try ScopeFrame(channels: names, values: columns, unit: "FS", startS: start, intervalS: 1 / rate,
-                              source: options.bus.title + " PCM · " + frame.source,
+                              source: options.bus.sourceLabel + " PCM · " + frame.source,
                               metadata: .init(format: "pcm", origin: frame.metadata.origin,
                                               totalSamples: count, details: details))
     }
@@ -113,12 +113,12 @@ private final class PCMCollector: LogicEventConsumer, @unchecked Sendable {
         guard problem == nil else { return }
         guard let index = event.fields["frame"].flatMap(Int.init),
               let slot = event.fields["slot"].flatMap(Int.init), (0..<slots).contains(slot) else {
-            problem = "音频帧或时隙编号无效"
+            problem = L("Invalid audio frame or slot number.")
             return
         }
         if group != index {
             flush(final: false)
-            if let group, group + 1 != index { problem = "PCM 中间存在缺失的音频帧" }
+            if let group, group + 1 != index { problem = L("An audio frame is missing within the PCM stream.") }
             group = index
             begin = event.first
             groupOffset = eventCount
@@ -140,10 +140,10 @@ private final class PCMCollector: LogicEventConsumer, @unchecked Sendable {
     private func flush(final: Bool) {
         guard let group, problem == nil else { return }
         if damaged {
-            problem = "PCM 第 \(group + 1) 帧有时序或采样错误，请在协议事件中核对原始波形"
+            problem = L("PCM frame {0} has timing or sampling errors. Check the source waveform in the protocol events.", group + 1)
         } else if partial || words.count != slots {
             if final || (group == 0 && firstFrame == nil) { skipped += 1 }
-            else { problem = "PCM 第 \(group + 1) 帧不完整，无法连续提取" }
+            else { problem = L("PCM frame {0} is incomplete. Continuous extraction cannot proceed.", group + 1) }
         } else {
             if start == nil {
                 start = begin

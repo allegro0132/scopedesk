@@ -13,11 +13,11 @@ struct ScopeCaptureSettings: Equatable, Sendable {
     func validate() throws {
         switch mode {
         case .peak:
-            guard (2...Waveform.maxSamples).contains(peakWidth) else { throw ScopeError("峰值检测窗口须为 2 至 200 万点") }
+            guard (2...Waveform.maxSamples).contains(peakWidth) else { throw ScopeError(L("The peak detection window must span 2 to 2,000,000 samples.")) }
         case .average:
-            guard (2...256).contains(averages) else { throw ScopeError("平均采集次数须为 2…256") }
+            guard (2...256).contains(averages) else { throw ScopeError(L("Averaging requires 2 to 256 acquisitions.")) }
         case .roll:
-            guard (16...Waveform.maxSamples).contains(rollDepth) else { throw ScopeError("滚动窗口须为 16 至 200 万点") }
+            guard (16...Waveform.maxSamples).contains(rollDepth) else { throw ScopeError(L("The rolling window must span 16 to 2,000,000 samples.")) }
         case .sample: break
         }
     }
@@ -74,7 +74,7 @@ extension ScopeFrame {
     }
 
     func peakDetected(width: Int) throws -> ScopeFrame {
-        guard (2...Waveform.maxSamples).contains(width) else { throw ScopeError("峰值窗口无效") }
+        guard (2...Waveform.maxSamples).contains(width) else { throw ScopeError(L("Invalid peak detection window.")) }
         var info = metadata
         info.details["acquisition"] = "peak"
         info.details["peakWidth"] = String(width)
@@ -89,7 +89,7 @@ extension PeakIndex {
     func peakWindows(_ range: Range<Int>, width: Int, limit: Int) throws -> [Pair] {
         guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= samples.count,
               (2...Waveform.maxSamples).contains(width), (1...Waveform.maxSamples).contains(limit) else {
-            throw ScopeError("峰值检测选区、窗口或分页设置无效")
+            throw ScopeError(L("Invalid peak detection range, window size, or page settings."))
         }
         return stride(from: range.lowerBound, to: range.upperBound, by: width).lazy.prefix(limit).map {
             extrema($0..<min(range.upperBound, $0 + width))
@@ -107,23 +107,23 @@ struct ScopeAverage: Sendable {
     private var lastRecord = 0
 
     mutating func include(_ frame: ScopeFrame, requireSameStream: Bool = false) throws {
-        guard count < 256 else { throw ScopeError("一次最多平均 256 帧") }
+        guard count < 256 else { throw ScopeError(L("Up to 256 frames can be averaged at a time.")) }
         let incoming = try frame.ddcMapping()
         if let initial = template {
             guard !requireSameStream || initial.sameStream(as: frame) else {
-                throw ScopeError("跟随文件的波形来源已改变，已停止本组平均")
+                throw ScopeError(L("Averaging stopped because the waveform source changed while following the file."))
             }
             guard initial.channels == frame.channels, initial.count == frame.count,
                   initial.matchesGrid(of: frame) else {
-                throw ScopeError("平均采集需要等长、同通道、同单位和同采样间隔的输入帧")
+                throw ScopeError(L("Averaging requires frames with the same length, channels, units, and sample interval."))
             }
             guard initial.matchesRadio(of: frame, mapping: try initial.ddcMapping(), incoming: incoming) else {
-                throw ScopeError("平均采集的中心频率、SigMF 数据格式或下变频设置不一致")
+                throw ScopeError(L("Averaging requires matching center frequencies, SigMF data formats, and DDC settings."))
             }
             let divisor = Double(count + 1)
             for name in frame.channels {
                 guard var column = means.removeValue(forKey: name), let values = frame.values[name] else {
-                    throw ScopeError("平均采集缺少通道")
+                    throw ScopeError(L("A channel is missing from the frames being averaged."))
                 }
                 for i in values.indices { column[i] += (values[i] - column[i]) / divisor }
                 means[name] = column
@@ -138,7 +138,7 @@ struct ScopeAverage: Sendable {
     }
 
     func result() throws -> ScopeFrame {
-        guard count >= 2, let initial = template else { throw ScopeError("平均采集至少需要两帧数据") }
+        guard count >= 2, let initial = template else { throw ScopeError(L("Averaging requires at least two frames.")) }
         var info = initial.metadata
         info.details["acquisition"] = "average"
         info.details["averages"] = String(count)
@@ -160,7 +160,7 @@ struct ScopeRoll: Sendable {
     let capacity: Int
 
     init(capacity: Int) throws {
-        guard (16...Waveform.maxSamples).contains(capacity) else { throw ScopeError("滚动窗口须为 16 至 200 万点") }
+        guard (16...Waveform.maxSamples).contains(capacity) else { throw ScopeError(L("The rolling window must span 16 to 2,000,000 samples.")) }
         self.capacity = capacity
     }
 
@@ -210,13 +210,13 @@ struct ScopeRoll: Sendable {
         let end: Int
         if let old = previous {
             let last = old.first + old.count
-            guard last <= Int.max - next.count else { throw ScopeError("滚动点号溢出") }
+            guard last <= Int.max - next.count else { throw ScopeError(L("The rolling sample index exceeds the supported range.")) }
             end = last + next.count
         } else { end = next.first + next.count }
         let start = end - take - keep
         var values = [String: [Double]]()
         for name in next.channels {
-            guard let column = next.values[name] else { throw ScopeError("滚动通道缺失") }
+            guard let column = next.values[name] else { throw ScopeError(L("A channel is missing from the rolling capture.")) }
             if let last = previous?.values[name], keep > 0 {
                 var buffer = [Double]()
                 buffer.reserveCapacity(keep + take)

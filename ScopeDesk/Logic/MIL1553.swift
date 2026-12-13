@@ -11,14 +11,14 @@ extension LogicDecode {
               data.rateHz.isFinite, (999_000...1_001_000).contains(baud),
               (4...Double(Waveform.maxSamples)).contains(data.rateHz / baud),
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
-            throw ScopeError("1553 需要两路等长同速信号、1 Mbit/s（±0.1%）、每位至少四点及有效分页范围")
+            throw ScopeError(L("MIL-STD-1553 requires two signals with the same length and sample rate, 1 Mbit/s (±0.1%), at least 4 samples per bit, and a valid page range."))
         }
         var levels = [UInt8]()
         levels.reserveCapacity(data.count)
         var conflicts = 0
         for i in data.bits.indices {
             let p = data.bits[i], n = secondary.bits[i]
-            guard p <= 1 && n <= 1 else { throw ScopeError("1553 的正负指示须为 0 或 1") }
+            guard p <= 1 && n <= 1 else { throw ScopeError(L("MIL-STD-1553 positive and negative pulse flags must be 0 or 1.")) }
             levels.append(p | n << 1)
             if p == 1 && n == 1 { conflicts += 1 }
         }

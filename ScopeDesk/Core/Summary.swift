@@ -14,7 +14,7 @@ extension PhasePortrait {
 
 func encodedObject<T: Encodable>(_ value: T) throws -> [String: Any] {
     guard let result = try JSONSerialization.jsonObject(with: JSONEncoder().encode(value)) as? [String: Any] else {
-        throw ScopeError("结果无法序列化")
+        throw ScopeError(L("Could not serialize the result."))
     }
     return result
 }
@@ -24,7 +24,7 @@ func meterSummary<T: Encodable>(_ report: T) throws -> [String: Any] {
     var object = try encodedObject(report)
     guard let series = object.removeValue(forKey: "series") as? [String: Any],
           let plan = series["plan"] as? [String: Any], let count = plan["total"] as? Int else {
-        throw ScopeError("仪表报告缺少测量窗口")
+        throw ScopeError(L("The meter report is missing its measurement window."))
     }
     object.merge(series) { existing, _ in existing }
     object["total"] = count

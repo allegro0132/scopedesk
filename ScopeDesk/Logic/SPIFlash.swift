@@ -8,7 +8,7 @@ extension LogicDecode {
               [0, 3].contains(options.spiMode), options.wordBits == 8, !options.lsbFirst,
               (3...4).contains(options.addressBytes), (0...Waveform.maxSamples).contains(offset),
               (0...4096).contains(limit) else {
-            throw ScopeError("SPI Flash 需要 CS、模式 0 或 3、8 位 MSB、3 或 4 字节地址与有效分页")
+            throw ScopeError(L("SPI Flash requires CS, mode 0 or 3, 8-bit MSB-first words, 3- or 4-byte addresses, and a valid page range."))
         }
         var spi = options
         spi.bus = .spi
@@ -203,7 +203,7 @@ private struct FlashTransaction {
                     if skip == 0 { describe(opcode, item: &item) }
                 }
                 if command.flow == .unsupported { item.value += " " + flashHex(opcode) }
-            } else { item.value = "CS · 未收全" }
+            } else { item.value = "CS · Incomplete" }
         }
         output.append(item)
     }

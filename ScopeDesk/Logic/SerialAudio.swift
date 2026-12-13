@@ -123,18 +123,18 @@ private struct SerialLayout {
     static let widths = [8, 16, 20, 24, 32]
 
     static func validate(_ options: LogicOptions) throws {
-        guard [.lj, .rj, .i2s, .tdm].contains(options.bus) else { throw ScopeError("请选择串行音频协议") }
+        guard [.lj, .rj, .i2s, .tdm].contains(options.bus) else { throw ScopeError(L("Select a serial audio protocol.")) }
         guard options.wordBits == 0 || widths.contains(options.wordBits) else {
-            throw ScopeError("串行音频 wordBits 需为 0、8、16、20、24 或 32")
+            throw ScopeError(L("Set wordBits to 0, 8, 16, 20, 24, or 32 for serial audio."))
         }
         if let w = options.slotBits, !(8...64).contains(w) || w < options.wordBits {
-            throw ScopeError("slotBits 需为 8…64 且不小于 wordBits")
+            throw ScopeError(L("Set slotBits to 8–64 and at least as large as wordBits."))
         }
         if let slots = options.slots, !(2...32).contains(slots) || (options.bus != .tdm && slots != 2) {
-            throw ScopeError("TDM 的 slots 需为 2…32，双声道需为 2")
+            throw ScopeError(L("Set slots to 2–32 for TDM or 2 for stereo."))
         }
         if let delay = options.bitDelay, options.bus != .tdm || !(0...31).contains(delay) {
-            throw ScopeError("仅 TDM 支持 bitDelay，取值 0…31")
+            throw ScopeError(L("Only TDM supports bitDelay. Set it to 0–31."))
         }
     }
 
@@ -167,7 +167,7 @@ private struct SerialLayout {
                 left = length / s
             }
             right = left
-            guard delay < left * slots else { throw ScopeError("bitDelay 必须小于一帧的 BCLK 周期数") }
+            guard delay < left * slots else { throw ScopeError(L("Set bitDelay below the number of BCLK cycles per frame.")) }
         } else {
             slots = 2
             let a = profile.active.mode, b = profile.inactive.mode
@@ -373,10 +373,10 @@ extension LogicDecode {
         guard (1...Waveform.maxSamples).contains(data.count), data.count == clock.count,
               select.count == clock.count, data.rateHz.isFinite, data.rateHz > 0, data.rateHz <= 1e15,
               data.rateHz == clock.rateHz, data.rateHz == select.rateHz else {
-            throw ScopeError("SD、BCLK 和 WS/FS 需等长、非空且采样率相同")
+            throw ScopeError(L("SD, BCLK, and WS/FS must be nonempty and have the same length and sample rate."))
         }
         guard (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
-            throw ScopeError("无效的音频分页范围")
+            throw ScopeError(L("Invalid audio page range."))
         }
         var out = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         let falling = options.fallingClock ?? false

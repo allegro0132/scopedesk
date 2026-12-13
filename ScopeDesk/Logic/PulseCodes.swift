@@ -4,18 +4,18 @@ extension LogicDecode {
     static func pulse(_ data: LogicSignal, options: LogicOptions, offset: Int, limit: Int, consumer: LogicEventConsumer? = nil) throws -> LogicOutput {
         guard (1...Waveform.maxSamples).contains(data.count), data.rateHz.isFinite, data.rateHz > 0,
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
-            throw ScopeError("脉冲协议的输入或事件范围无效")
+            throw ScopeError(L("Invalid pulse protocol input or event range."))
         }
         var out = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         switch options.bus {
         case .nec:
-            guard data.rateHz >= 20_000 else { throw ScopeError("NEC 解调信号建议至少 20 kS/s") }
+            guard data.rateHz >= 20_000 else { throw ScopeError(L("Use at least 20 kS/s for demodulated NEC signals.")) }
             NECReceiver(data: data).decode(&out)
         case .ws2812:
-            guard data.rateHz >= 8_000_000 else { throw ScopeError("WS2812 至少需要 8 MS/s，建议使用 20 MS/s 以上") }
+            guard data.rateHz >= 8_000_000 else { throw ScopeError(L("WS2812 requires at least 8 MS/s. For best results, use 20 MS/s or more.")) }
             var reader = WS2812Reader(data: data)
             reader.decode(&out)
-        default: throw ScopeError("请选择 NEC 或 WS2812")
+        default: throw ScopeError(L("Select NEC or WS2812."))
         }
         return out
     }

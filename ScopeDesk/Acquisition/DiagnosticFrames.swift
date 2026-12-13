@@ -4,7 +4,7 @@ enum ScopeCacheKind: String, CaseIterable, Codable, Sendable {
     case normal, pattern, dma
 
     func arguments(card: String) throws -> [String] {
-        guard card == "A" || card == "B" else { throw ScopeError("缓存板卡只能为 A 或 B") }
+        guard card == "A" || card == "B" else { throw ScopeError(L("Select card A or B to read the cache.")) }
         return self == .dma ? ["dma-wave", card] : ["fifo", card, rawValue]
     }
 }
@@ -27,10 +27,10 @@ private struct FIFORecord {
               rawWords.count == 96, codes.count == 96,
               rawWords.indices.allSatisfy({ rawWords[$0] != .max &&
                   (Int(rawWords[$0] & 1023) ^ 512) == codes[$0] }) else {
-            throw ScopeError("FIFO 板卡、来源、序号或码字无效")
+            throw ScopeError(L("Invalid FIFO card, source, sequence number, or data word."))
         }
         guard pattern == matchesFlash(codes, high: 1023, low: 341) else {
-            throw ScopeError("FIFO 图样与记录来源不一致")
+            throw ScopeError(L("The FIFO pattern does not match the recorded source."))
         }
     }
 
@@ -80,10 +80,10 @@ extension ScopeFrame {
     func splittingLanes(_ enabled: Bool = true) throws -> ScopeFrame {
         guard enabled else { return self }
         guard canSplitLanes, let input = values[channels[0]] else {
-            throw ScopeError("只有单路 FIFO 或 DMA 原始序列可按步长 4 拆分")
+            throw ScopeError(L("Only a single raw FIFO or DMA stream can be split into four lanes."))
         }
         guard first.isMultiple(of: 4), count.isMultiple(of: 4), metadata.totalSamples.isMultiple(of: 4) else {
-            throw ScopeError("请对齐到完整的四字组，起点、页长和记录总字数都应为 4 的倍数")
+            throw ScopeError(L("Align the selection to complete groups of four words. The starting index, page size, and total word count must all be multiples of four."))
         }
         var fields = metadata
         fields.totalSamples /= 4
@@ -103,7 +103,7 @@ extension ScopeFrame {
     }
 
     static func fifoCSV(_ data: Data, name: String, record: Int, raw: Bool) throws -> ScopeFrame {
-        guard var text = String(data: data, encoding: .utf8) else { throw ScopeError("FIFO CSV 须为 UTF-8") }
+        guard var text = String(data: data, encoding: .utf8) else { throw ScopeError(L("The FIFO CSV file must use UTF-8.")) }
         if text.first == "\u{feff}" { text.removeFirst() }
         var lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)
         if lines.last?.isEmpty == true { lines.removeLast() }
@@ -112,7 +112,7 @@ extension ScopeFrame {
         let records = response ? 7 : 1
         guard old || response || lines.first == "card,source,sequence,index,word,code10",
               lines.count == 1 + records * 96, (1...records).contains(record) else {
-            throw ScopeError("FIFO CSV 须有完整的 96 字记录或 7 帧偏置响应，请检查表头、行数和段号")
+            throw ScopeError(L("The FIFO CSV file must contain a complete 96-word record or a seven-frame offset response. Check the header, row count, and record number."))
         }
         let offsets = ["32768", "33280", "32256", "32768", "33280", "32256", "32768"]
         let targets = ["", "0", "0", "", "1", "1", ""]
@@ -121,7 +121,7 @@ extension ScopeFrame {
         for r in 0..<records {
             let first = r * 96 + 1
             let header = lines[first].split(separator: ",", omittingEmptySubsequences: false).map(String.init)
-            guard header.count == (response ? 8 : (old ? 5 : 6)) else { throw ScopeError("FIFO 字段数无效") }
+            guard header.count == (response ? 8 : (old ? 5 : 6)) else { throw ScopeError(L("Invalid FIFO field count.")) }
             let source = response ? "offsetResponse" : header[1]
             let sequence = response ? r + 1 : (old ? 0 : Int(header[2]) ?? -1)
             var extra = [String: String]()
@@ -131,7 +131,7 @@ extension ScopeFrame {
                 extra = ["offsetChannel": targets[r], "offsetCode": offsets[r]]
             } else {
                 guard source == "internalFlash11" || source == "normal" else {
-                    throw ScopeError("未知 FIFO 来源")
+                    throw ScopeError(L("Unknown FIFO source."))
                 }
                 prefix.append(source)
                 if !old { prefix.append(String(sequence)) }
@@ -143,7 +143,7 @@ extension ScopeFrame {
                 guard fields.count == header.count, fields.starts(with: prefix),
                       fields[prefix.count] == String(i), !response || fields[5] == String(i % 4),
                       let word = UInt32(fields[fields.count - 2]), let code = Int(fields[fields.count - 1]) else {
-                    throw ScopeError("FIFO CSV 第 \(first + i + 1) 行的来源、索引或读数无效")
+                    throw ScopeError(L("Invalid source, index, or reading on line {0} of the FIFO CSV file.", first + i + 1))
                 }
                 words.append(word)
                 codes.append(code)
@@ -152,13 +152,13 @@ extension ScopeFrame {
             try frame.validate()
             if r + 1 == record { selected = try frame.frame(name, origin: "file", raw: raw, extra: extra) }
         }
-        guard let selected else { throw ScopeError("缺少所选 FIFO 记录") }
+        guard let selected else { throw ScopeError(L("The selected FIFO record is missing.")) }
         return selected
     }
 
     static func dmaFrame(_ words: [UInt16], source: String, origin: String,
                          details: [String: String], signedCodes: Bool = false) throws -> ScopeFrame {
-        guard dmaByteCounts.contains(words.count * 2) else { throw ScopeError("DMA 数据须为 512、2048 或 8320 个 16 位字") }
+        guard dmaByteCounts.contains(words.count * 2) else { throw ScopeError(L("DMA data must contain 512, 2,048, or 8,320 16-bit words.")) }
         var fields = details
         fields["encoding"] = signedCodes ? "signed10" : "uint16LE"
         fields["bytes"] = String(words.count * 2)
@@ -194,7 +194,7 @@ extension ScopeFrame {
     static func decodeCache(_ data: Data, card: String, kind: ScopeCacheKind, raw: Bool = false,
                             filename: String? = nil) throws -> ScopeFrame {
         _ = try kind.arguments(card: card)
-        guard !data.isEmpty, data.count <= 1_048_576 else { throw ScopeError("缓存报告大小无效") }
+        guard !data.isEmpty, data.count <= 1_048_576 else { throw ScopeError(L("Invalid cache report size.")) }
         func validID(_ id: String) -> Bool {
             id.hasPrefix("0x") && id.utf8.count <= 18 && (UInt64(id.dropFirst(2), radix: 16) ?? 0) > 0
         }
@@ -207,7 +207,7 @@ extension ScopeFrame {
                   r.released, r.comparatorRestored, r.pciRestored,
                   r.source == (kind == .normal ? "normal" : "internalFlash11"),
                   kind == .normal || r.patternMatched == true else {
-                throw ScopeError("FIFO 缓存不完整、身份不符或未通过宿主验证")
+                throw ScopeError(L("The FIFO cache is incomplete, belongs to a different device, or failed host verification."))
             }
             let fifo = FIFORecord(card: card, source: r.source, sequence: r.sequence, rawWords: r.rawWords, codes: r.codes)
             try fifo.validate()
@@ -222,13 +222,13 @@ extension ScopeFrame {
             guard r.card == card, validID(r.registryID), r.verified, r.error == nil,
                   dmaByteCounts.contains(r.observedBytes), r.observedBytes == r.rawWords16.count * 2,
                   r.transferVerified else {
-                throw ScopeError("DMA 缓存不完整、身份不符或传输未通过验证")
+                throw ScopeError(L("The DMA cache is incomplete, belongs to a different device, or failed transfer verification."))
             }
             var details = try r.windowDetails()
             let distinct = Set(r.rawWords16).count
             let aligned = r.rawWords16.allSatisfy { $0 & 63 == 0 }
             guard (r.distinctWords ?? distinct) == distinct, (r.signed10Aligned ?? aligned) == aligned else {
-                throw ScopeError("DMA 码字种类或对齐状态与报告不符")
+                throw ScopeError(L("The distinct DMA word count or alignment does not match the report."))
             }
             details["distinctWords"] = String(distinct)
             let normal = r.normalADC == true
@@ -238,19 +238,19 @@ extension ScopeFrame {
                 guard r.signed10Aligned == true, distinct >= 2, r.distinctWords == distinct,
                       !r.internalPatternVerified, r.testEncoding == nil,
                       !encodings.values.contains(where: { matchesFlash(r.rawWords16, high: $0.0, low: $0.1) }) else {
-                    throw ScopeError("DMA 正常 ADC 记录未通过码字、左对齐或图样排除检查")
+                    throw ScopeError(L("The normal ADC capture failed the DMA word, left-alignment, or test-pattern exclusion check."))
                 }
                 details["source"] = "normalADC"
                 details["wireEncoding"] = "signed10Left"
             } else {
                 guard r.internalPatternVerified, let encoding = r.testEncoding, let symbols = encodings[encoding],
                       matchesFlash(r.rawWords16, high: symbols.0, low: symbols.1) else {
-                    throw ScopeError("DMA 内部图样未通过验证")
+                    throw ScopeError(L("The internal DMA test pattern failed verification."))
                 }
                 details["source"] = "internalFlash11"
                 details["testEncoding"] = encoding
             }
-            return try dmaFrame(r.rawWords16, source: filename ?? "\(card) · DMA " + (normal ? "ADC" : "图样"),
+            return try dmaFrame(r.rawWords16, source: filename ?? "\(card) · DMA " + (normal ? "ADC" : "pattern"),
                                 origin: origin, details: details, signedCodes: normal && !raw)
         }
     }
@@ -287,18 +287,18 @@ private struct DMAReport: Decodable {
               (inputBufferBytes ?? observedBytes) >= observedBytes,
               !extended || (transferLimit != nil && changedWords64 != nil && slotOffsetBytes != nil &&
                             descriptorBytes == 65_536 && inputBufferBytes == 65_536)
-        else { throw ScopeError("DMA 传输长度、缓冲区或回传字数不符") }
+        else { throw ScopeError(L("The DMA transfer length, buffer size, or returned word count does not match the report.")) }
         // Keep the hardware record number separate from the file page selector.
         guard record != nil || slotStartBytes != nil || slotOffsetBytes != nil else { return details }
         guard let record, let start = slotStartBytes,
               (record == 1 && start == 0) || (record == 2 && (start == 262_144 || (!extended && start == 16_384)))
-        else { throw ScopeError("DMA 段号和槽位起点不一致") }
+        else { throw ScopeError(L("The DMA record number does not match the slot start.")) }
         details["dmaRecord"] = String(record)
         details["slotStartBytes"] = String(start)
         if let offset = slotOffsetBytes {
             let stride = extended || start == 262_144 ? 262_144 : 16_384
             guard offset >= 0, offset.isMultiple(of: 128), offset <= stride - observedBytes
-            else { throw ScopeError("DMA 槽内偏移未对齐或窗口越界") }
+            else { throw ScopeError(L("The DMA slot offset is misaligned or the window extends beyond the slot.")) }
             details["slotOffsetBytes"] = String(offset)
             details["windowStartBytes"] = String(start + offset)
         }

@@ -7,12 +7,12 @@ extension LogicDecode {
               (1...Waveform.maxSamples).contains(data.count), data.count == secondary.count,
               data.rateHz == secondary.rateHz, data.rateHz.isFinite, data.rateHz <= 1e15,
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
-            throw ScopeError("USB LS/FS 需要等长、同时基的 D+ 与 D−，请检查通道与分页范围")
+            throw ScopeError(L("USB LS/FS requires D+ and D− signals with equal lengths and a shared timebase. Check the channels and page range."))
         }
         let low = options.bus == .usbls
         let baud = low ? 1_500_000.0 : 12_000_000.0
         guard data.rateHz >= 4 * baud else {
-            throw ScopeError(low ? "USB LS 采样率至少为 6 MS/s" : "USB FS 采样率至少为 48 MS/s")
+            throw ScopeError(low ? L("USB LS requires a sample rate of at least 6 MS/s.") : L("USB FS requires a sample rate of at least 48 MS/s."))
         }
         var decoder = USBDecoder(low: low, period: data.rateHz / baud,
                                  output: LogicOutput(offset: offset, limit: limit, consumer: consumer))

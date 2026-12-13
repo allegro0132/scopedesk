@@ -15,7 +15,7 @@ struct RFHold: Sendable {
         init(_ report: RFReport, frame: ScopeFrame) throws {
             guard let profile = ScopeFrame.RadioProfile(frame, mapping: try frame.ddcMapping()),
                   report.unit == frame.unit, report.intervalS == frame.intervalS else {
-                throw ScopeError("保持频谱所需的时基、单位或调谐中心无效")
+                throw ScopeError(L("Spectrum hold requires a valid timebase, unit, and center frequency."))
             }
             self.profile = profile
             intervalS = report.intervalS
@@ -55,9 +55,9 @@ struct RFHold: Sendable {
 
     mutating func include(_ report: RFReport, frame: ScopeFrame) throws {
         guard matches(report, frame: frame) else {
-            throw ScopeError("保持频谱须有相同的时基、单位、调谐中心、DDC 参数、FFT 网格和测量设置")
+            throw ScopeError(L("Spectrum hold requires matching timebases, units, center frequencies, DDC settings, FFT grids, and measurement settings."))
         }
-        guard segments <= Int.max - report.segmentCount else { throw ScopeError("保持段数超出计数范围") }
+        guard segments <= Int.max - report.segmentCount else { throw ScopeError(L("The number of segments in spectrum hold exceeds the supported range.")) }
         segments += report.segmentCount
         frames += 1
         // Weight by the number of *complete* windows, not raw page length.
