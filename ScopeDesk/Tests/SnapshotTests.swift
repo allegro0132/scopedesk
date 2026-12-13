@@ -2,7 +2,43 @@ import Foundation
 
 @main
 struct SnapshotTests {
+    static func hostDiscovery() throws {
+        var commands = [[String]]()
+        func host(_ args: [String]) throws -> Data {
+            commands.append(args)
+            if args == ["status"] {
+                let p = ["WaveReady": 1, "WaveRestored": 1, "WaveFailure": 0, "WaveBytes": 4096,
+                         "PreviewReady": 1, "PreviewRestored": 1, "PreviewFailure": 0, "PreviewCount": 96,
+                         "PreviewSequence": 4, "ProbeVersion": 31]
+                let card: JSONObject = ["registryID": 10, "port": 2, "bdf": "7:0:0", "probe": p]
+                return try JSONSerialization.data(withJSONObject: ["cards": [card], "errors": ["missing card B"],
+                    "probeOK": false, "capabilitiesOK": false, "adcAlignmentOK": false])
+            }
+            precondition(args == ["fifo", "A", "normal"])
+            return try JSONSerialization.data(withJSONObject: ["registryID": "0xa", "card": "A", "sequence": 4,
+                "source": "normal", "rawWords": Array(0..<96), "codes": Array(512..<608), "verified": true,
+                "released": true, "pciRestored": true, "comparatorRestored": true, "wordsRead": 96])
+        }
+        let off = try ScopeTools(readHost: host)
+        do { _ = try off.call("scope_list", ["includeStatus": true]); fatalError("unexpected host access") }
+        catch is ScopeError {}
+        let on = try ScopeTools(cache: true, readHost: host)
+        _ = try on.call("scope_list", [:])
+        precondition(commands.isEmpty)
+        let list = try on.call("scope_list", ["includeStatus": true])
+        let status = list["status"] as! JSONObject
+        let board = (status["cards"] as! [JSONObject])[0]
+        precondition(board["reportedCaches"] as? [String] == ["normal", "dma"] && board["dmaBytes"] as? Int == 4096)
+        precondition(status["errorCount"] as? Int == 1 && board["registryID"] == nil && board["probe"] == nil)
+        let args: JSONObject = ["source": "cache", "card": "A", "kind": "normal", "lanes": true]
+        let item = try on.call("scope_open", args)
+        precondition(item["count"] as? Int == 24 && item["channels"] as? [String] == ScopeFrame.laneNames)
+        do { _ = try on.call("scope_open", args); fatalError("cache not throttled") } catch is ScopeError {}
+        precondition(commands == [["status"], ["fifo", "A", "normal"]])
+    }
+
     static func main() throws {
+        try hostDiscovery()
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: dir, withIntermediateDirectories: false)

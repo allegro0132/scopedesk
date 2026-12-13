@@ -88,6 +88,8 @@ struct ScopeTool {
 
     static func catalog(sources: [String]) -> [ScopeTool] {
         let frame: ToolField = .string()
+        var list: [String: ToolField] = ["offset": .integer(0, 10_000)]
+        var listDescription = "List enabled sources, files (100 per page) and immutable frames in this session."
         let points: ToolField = .integer(1, Waveform.maxSamples)
         let offset: ToolField = .integer(0, Waveform.maxSamples)
         let bounds: [String: ToolField] = ["frameId": frame, "first": offset, "count": points]
@@ -101,6 +103,8 @@ struct ScopeTool {
             open["record"] = .integer(1, 100_000)
         }
         if sources.contains("cache") {
+            list["includeStatus"] = .flag
+            listDescription += " Set includeStatus=true for read-only card cache availability hints. Opening verifies the data."
             open["card"] = .string(["A", "B"])
             open["kind"] = .string(ScopeCacheKind.allCases.map(\.rawValue))
         }
@@ -108,8 +112,7 @@ struct ScopeTool {
         if sources.contains(where: { $0 != "demo" }) { open["lanes"] = .flag }
         if sources.contains("shared") { open["ifChanged"] = .string() }
         return [
-            ScopeTool("scope_list", "List enabled sources, files (100 per page) and immutable frames in this session.",
-                      ["offset": .integer(0, 10_000)]),
+            ScopeTool("scope_list", listDescription, list),
             ScopeTool("scope_open", """
                 Load once and reuse frameId. demo: four synthetic channels, optional A0 parameters. \
                 file: basename, record (1-based), optional raw. shared: pass last revision as ifChanged to skip unchanged data. \

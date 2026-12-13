@@ -10,6 +10,8 @@ final class ScopeTools {
     private var handles = [Handle]()
     private var serial = 0
     private var lastCacheRead: TimeInterval = -.infinity
+    private var lastStatusRead: TimeInterval = -.infinity
+    private let readHost: ([String]) throws -> Data
     var descriptors: [JSONObject] { catalog.map(\.descriptor) }
 
     /// One measured range and one transform per frame. A change of selection
@@ -55,7 +57,9 @@ final class ScopeTools {
         }
     }
 
-    init(root: URL? = nil, sharedURL: URL? = nil, cache: Bool = false) throws {
+    init(root: URL? = nil, sharedURL: URL? = nil, cache: Bool = false,
+         readHost: @escaping ([String]) throws -> Data = ScopeHost.run) throws {
+        self.readHost = readHost
         library = try root.map(FileLibrary.init)
         self.sharedURL = sharedURL
         var enabled = ["demo"]
@@ -90,7 +94,7 @@ final class ScopeTools {
         return result
     }
 
-    private func list(_ offset: Int) throws -> JSONObject {
+    private func list(_ offset: Int, includeStatus: Bool) throws -> JSONObject {
         let names = try library?.files() ?? []
         let page = names.dropFirst(offset).prefix(100)
         var result: JSONObject = ["sources": sources, "files": Array(page), "total": names.count,
@@ -100,6 +104,27 @@ final class ScopeTools {
             let revision = ScopeSnapshot.revision(of: sharedURL)
             result["snapshotAvailable"] = revision != nil
             result["revision"] = revision
+        }
+        if includeStatus {
+            let now = ProcessInfo.processInfo.systemUptime
+            guard sources.contains("cache"), now - lastStatusRead >= 0.5 else {
+                throw ScopeError("Status disabled or refreshed within the last 500 ms")
+            }
+            lastStatusRead = now
+            let status = try InstrumentStatus.scan(run: readHost)
+            // These are discovery hints only. Opening a cache still verifies
+            // the full response. Do not expose the complete PCI registry.
+            var cards = [JSONObject]()
+            for name in ["A", "B"] {
+                guard let board = status.card(name) else { continue }
+                var entry: JSONObject = ["card": name, "reportedCaches": board.reportedCaches]
+                entry["probeVersion"] = board.probe["ProbeVersion"]
+                entry["fifoSequence"] = board.normalReported ? board.sequence : nil
+                entry["dmaBytes"] = board.dmaBytes
+                cards.append(entry)
+            }
+            result["status"] = ["probeOK": status.probeOK, "capabilitiesOK": status.capabilitiesOK,
+                                "adcAlignmentOK": status.adcAlignmentOK, "errorCount": status.errors.count, "cards": cards]
         }
         return result
     }
@@ -168,7 +193,9 @@ final class ScopeTools {
             let now = ProcessInfo.processInfo.systemUptime
             guard now - lastCacheRead >= 0.5 else { throw ScopeError("Reuse the handle or wait 500 ms before refreshing") }
             lastCacheRead = now
-            return try retain(ScopeFrame.cached(card: card, kind: kind, raw: raw).splittingLanes(lanes))
+            let data = try readHost(kind.arguments(card: card))
+            let frame = try ScopeFrame.decodeCache(data, card: card, kind: kind, raw: raw)
+            return try retain(frame.splittingLanes(lanes))
         default: throw ScopeError("Source unavailable")
         }
     }
@@ -176,7 +203,9 @@ final class ScopeTools {
     func call(_ name: String, _ args: JSONObject) throws -> JSONObject {
         guard let tool = catalog.first(where: { $0.name == name }) else { throw ScopeError("Unknown tool") }
         try tool.validate(args)
-        if name == "scope_list" { return try list(args["offset"] as? Int ?? 0) }
+        if name == "scope_list" {
+            return try list(args["offset"] as? Int ?? 0, includeStatus: args["includeStatus"] as? Bool ?? false)
+        }
         if name == "scope_open" {
             do { return try open(args) }
             catch let err as ScopeError { throw err }

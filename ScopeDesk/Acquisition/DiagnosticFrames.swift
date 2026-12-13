@@ -231,7 +231,8 @@ extension ScopeFrame {
             // separate from the one-based page selector of this file.
             if r.record != nil || r.slotStartBytes != nil {
                 guard let record = r.record, (1...2).contains(record), let offset = r.slotStartBytes,
-                      offset == (record - 1) * 16_384 else { throw ScopeError("DMA 段号和槽位起点不一致") }
+                      (record == 1 && offset == 0) || (record == 2 && [16_384, 262_144].contains(offset))
+                else { throw ScopeError("DMA 段号和槽位起点不一致") }
                 details["dmaRecord"] = String(record)
                 details["slotStartBytes"] = String(offset)
             }

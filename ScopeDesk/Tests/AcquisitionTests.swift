@@ -368,6 +368,8 @@ enum AcquisitionTests {
         let page = try ScopeFrame.load(saved, first: 2032, limit: 512)
         try check(page.first == 2032 && page.count == 16 && page.values["DMA"] == long.suffix(16).map(Double.init))
         try check(page.metadata.origin == "file" && page.metadata.details["dmaRecord"] == "2" && page.intervalS == nil)
+        reportDMA["slotStartBytes"] = 262144
+        try check(try mock(reportDMA, .dma).metadata.details["slotStartBytes"] == "262144")
         let failures: [String: Any] = ["slotStartBytes": 0, "record": 3, "transferLimit": 1024,
                                        "error": "incomplete", "rawWords16": Array(long.dropLast()) + [1]]
         for (key, value) in failures {

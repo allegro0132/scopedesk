@@ -201,7 +201,11 @@ struct DeskInspector: View {
                 if let card = status.card(desk.request.card) {
                     LabeledContent("PCI", value: card.bdf)
                     LabeledContent("注册表 ID", value: card.identity)
-                    LabeledContent("本次绑定已采", value: "\(card.sequence) / 64 帧")
+                    LabeledContent("内部图样", value: card.patternReported ? "已报告" : "未就绪")
+                    LabeledContent("偏置响应", value: card.responseReported ? "已报告" : "未就绪")
+                    LabeledContent("正常 FIFO", value: card.normalReported ? "第 \(card.sequence) / 64 帧" : "未就绪")
+                    LabeledContent("DMA 图样缓存", value: card.dmaBytes.map { "\($0) 字节" } ?? "未就绪")
+                    DeskHint("状态取自上次检查。读取时会重新核验缓存内容。")
                 }
                 ForEach(status.errors.indices, id: \.self) { i in
                     Text(status.errors[i]).foregroundStyle(DeskColor.amber)

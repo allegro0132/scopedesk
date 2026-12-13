@@ -34,6 +34,8 @@ args = ["--shared"]
 | `--cache` | 开放两卡已验证的 FIFO 和 DMA 图样缓存。缓存读取之间至少相隔 500 ms。没有配置、写寄存器和单次触发工具 |
 | `--mirror-text` | 对只消费文本内容的客户端，完整镜像较大结果。其余情况优先读取 `structuredContent` |
 
+启用 `--cache` 时，可向 `scope_list` 传 `{"includeStatus":true}`。返回的 `status.cards` 按卡列出 `reportedCaches`、正常记录的 `fifoSequence` 和 DMA 的 `dmaBytes`，未报告的字段省略。可据此选择 `scope_open` 的 `card` 和 `kind`。状态只反映上一次检查，打开页时会验证实际数据。状态刷新与波形读取分别限为每 500 ms 一次。普通 `scope_list` 不调用宿主。
+
 ## 推荐调用顺序
 
 客户端完成初始化后，通过 `tools/list` 获取本次启动允许的参数。以一个包含 8192 点的模拟页为例，以下各行依次作为 `tools/call` 的 `params`。真实调用将 `f1` 替换为服务器返回的 `frameId`。

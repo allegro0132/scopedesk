@@ -15,6 +15,21 @@ struct InstrumentTests {
                                                                 "capabilitiesOK": true, "adcAlignmentOK": true])
         }
         let current = try InstrumentStatus.scan { _ in try status(10, p: probe) }
+        for version in [14, 31] {
+            let path = version == 14 ? "build/v14-host-both.json" : "build/v31-host-wave-b.json"
+            if FileManager.default.fileExists(atPath: path) {
+                let historical = try InstrumentStatus.scan { _ in try Data(contentsOf: URL(fileURLWithPath: path)) }
+                for name in ["A", "B"] {
+                    let card = historical.card(name)!
+                    precondition(card.patternReported)
+                    if version == 14 {
+                        precondition(card.normalReported && card.responseReported && card.previewReady)
+                    } else {
+                        precondition(!card.previewReady && card.dmaBytes == 4096 && !card.normalReported)
+                    }
+                }
+            }
+        }
         for key in probe.keys {
             var p = probe
             p[key] = nil
