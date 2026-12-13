@@ -61,6 +61,17 @@ args = ["--shared"]
 - `scope_measure`、`scope_histogram`、`scope_compare`、`scope_spectrum` 和 `scope_math` 均用全精度选区，口径见[测量说明](Analysis.md)。FFT 默认只回峰值，指定 `firstBin` 和 `binCount` 读取幅度。数学运算返回新帧，通道名为 `M`。时基未知时 `clockKnown` 为 false，时间和频率字段缺省，依赖时钟的运算会报错。
 - `scope_events` 返回完整记录的总数和匹配页。电平与迟滞量使用通道单位，其他参数使用点数。上升或下降沿以达到阈值的第一个点为事件，脉宽按两次反向穿越的点号差计算。记录从事件加延迟再减预触发位置开始。只保留完整、互不重叠且满足释抑的记录。翻页使用 `offset:next`。
 
+## 峰值检测与平均采集
+
+用 `scope_samples` 的 `mode:"peaks"` 按固定样点数分组。第一个窗口从请求的 `first` 开始，每组默认沿用快照中的峰值窗口，其他波形默认 16 点。显式指定 `width` 可改变组宽。最后一组可以较短。每路每页最多 256 组，每组为最小值点号、最小值、最大值点号、最大值。点号保留真实位置。请求下一页请传 `first:next`、`count:remaining` 和相同的窗口宽度。
+
+`scope_average` 取同一会话内 2…8 个不同的帧，按每路页内点号求算术平均，沿用第一帧的横轴，返回新帧 ID。通道顺序、单位、点数和采样间隔必须一致。客户端应先选取相位对齐的重复采集，工具不会按时间戳自动移位。模拟源可设置不同的 `seed` 获得相位相同、噪声不同的输入。
+
+```jsonl
+{"name":"scope_samples","arguments":{"frameId":"f1","channels":["A0"],"mode":"peaks","width":64,"count":512}}
+{"name":"scope_average","arguments":{"frameIds":["f1","f2","f3","f4"]}}
+```
+
 ## 跨帧比较
 
 保留两次 `scope_open` 的结果后，可在服务内比较并对差分波形继续分析。假设 f1 是基线，f2 是当前页。下例按位置配对 f2 的第 40 点与 f1 的第 20 点，再比较接下来的 512 点。最后一步使用第二次调用返回的实际 ID。

@@ -10,6 +10,7 @@ enum ToolField {
     case number
     case flag
     case names
+    case frameIDs
     case metrics
     private static let measures = ["count", "minimum", "maximum", "peakToPeak", "mean", "rms", "acRMS",
                                    "midLevel", "risingEdges", "fallingEdges", "periodS", "frequencyHz",
@@ -28,6 +29,9 @@ enum ToolField {
         case .metrics:
             return ["type": "array", "items": ["type": "string", "enum": Self.measures],
                     "minItems": 1, "maxItems": Self.measures.count, "uniqueItems": true]
+        case .frameIDs:
+            return ["type": "array", "items": ["type": "string", "minLength": 1, "maxLength": 32],
+                    "minItems": 2, "maxItems": 8, "uniqueItems": true]
         case .names:
             return ["type": "array", "items": ["type": "string", "minLength": 1, "maxLength": 32],
                     "minItems": 1, "maxItems": 4, "uniqueItems": true]
@@ -49,6 +53,9 @@ enum ToolField {
         case .metrics:
             guard let names = value as? [String], !names.isEmpty else { return false }
             return names.count == Set(names).count && Set(names).isSubset(of: Self.measures)
+        case .frameIDs:
+            guard let ids = value as? [String], (2...8).contains(ids.count) else { return false }
+            return ids.count == Set(ids).count && ids.allSatisfy { (1...32).contains($0.count) }
         case .names:
             guard let names = value as? [String] else { return false }
             return (1...4).contains(names.count) && Set(names).count == names.count &&
@@ -96,7 +103,7 @@ struct ScopeTool {
         func window(_ more: [String: ToolField]) -> [String: ToolField] { bounds.merging(more) { _, b in b } }
         var open: [String: ToolField] = ["source": .string(sources), "first": .integer(0, 1 << 52),
             "count": points, "rateHz": .number, "frequencyHz": .number, "amplitudeV": .number,
-            "shape": .string(ScopeSimulation.Shape.allCases.map(\.rawValue)), "noiseV": .number,
+            "shape": .string(ScopeSimulation.Shape.allCases.map(\.rawValue)), "noiseV": .number, "seed": .integer(0, 1 << 52),
             "offsetV": .number, "phaseDeg": .number, "duty": .number, "endHz": .number, "sweepS": .number]
         if sources.contains("file") {
             open["file"] = .string()
@@ -124,9 +131,15 @@ struct ScopeTool {
                       window(["channels": .names, "fields": .metrics]), ["frameId"]),
             ScopeTool("scope_samples", """
                 Default envelope preserves extrema with their indices in up to 128 bins. \
+                mode=peaks uses fixed width sample groups (default 16 or capture setting, up to 256 groups per page). \
                 mode=raw for exact samples (4096 scalar values per page, use next). first is frame-local.
-                """, window(["mode": .string(["raw", "envelope"]), "channels": .names, "bins": .integer(1, 1024)]),
+                """, window(["mode": .string(["raw", "envelope", "peaks"]), "channels": .names,
+                             "width": .integer(2, Waveform.maxSamples), "bins": .integer(1, 1024)]),
                       ["frameId"]),
+            ScopeTool("scope_average", """
+                Pointwise mean of 2-8 distinct frames with matching lengths, channels, units and sample rates. \
+                Aligns by local index and uses the first input axis. Returns a reusable frameId.
+                """, ["frameIds": .frameIDs], ["frameIds"]),
             ScopeTool("scope_spectrum", """
                 One-sided FFT. Returns peaks by default. Request binCount for amplitudes starting at firstBin. \
                 Specify lowHz and highHz for RMS and strongest bin within a closed frequency band. \

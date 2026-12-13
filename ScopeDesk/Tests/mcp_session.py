@@ -55,7 +55,7 @@ class Client:
 def demo():
     c = Client()
     catalog = c.rpc('tools/list')['tools']
-    assert len(catalog) == len({t['name'] for t in catalog}) == 10
+    assert len(catalog) == len({t['name'] for t in catalog}) == 11
     assert all(t['inputSchema']['additionalProperties'] is False for t in catalog)
     assert c.call('list')['sources'] == ['demo']
     for source in ['cache', 'shared', 'file']:
@@ -82,6 +82,13 @@ def demo():
     assert c.call('samples', frameId=fid, mode='raw')['next'] == 1024
     graph = c.call('samples', frameId=fid, bins=128)
     assert graph['envelope']['A0'][0] == [48, -1, 16, 1]
+    grouped = c.call('samples', frameId=fid, channels=['A0'], mode='peaks', width=16, count=4099)
+    assert grouped['next'] == 4096 and grouped['remaining'] == 3 and len(grouped['peaks']['A0']) == 256
+    assert grouped['peaks']['A0'][1][2:] == [16, 1]
+    tail = c.call('samples', frameId=fid, mode='peaks', first=4096, count=3, width=16)
+    assert tail['count'] == 3 and 'next' not in tail and tail['peaks']['A0'][0][2] == 4098
+    c.call('samples', frameId=fid, mode='peaks', bins=3, error=True)
+    c.call('samples', frameId=fid, mode='raw', width=3, error=True)
     peak = c.call('spectrum', frameId=fid, channel='A0', binCount=32, firstBin=128)
     band = c.call('spectrum', frameId=fid, channel='A0', lowHz=15_400, highHz=15_800)
     assert band['band']['peak']['bin'] == 128 and math.isclose(band['band']['rms'], 2 ** -0.5)
@@ -110,6 +117,23 @@ def demo():
         item = c.call('open', source='demo', count=32)
     assert fid in item['evicted'] and len(c.call('list')['frames']) == 8
     c.call('samples', error=True, frameId=fid)
+    c.close()
+
+
+def averaging():
+    c = Client()
+    ids = [c.call('open', source='demo', noiseV=.2, seed=i, count=4096)['frameId'] for i in range(4)]
+    averaged = c.call('average', frameIds=ids)
+    assert averaged['parentFrameIds'] == ids and averaged['metadata']['details']['averages'] == '4'
+    def values(fid):
+        return c.call('samples', frameId=fid, first=10, channels=['A0'], count=16, mode='raw')['samples']['A0']
+    inputs = [values(fid) for fid in ids]
+    assert inputs[0] != inputs[1]
+    for got, points in zip(values(averaged['frameId']), zip(*inputs)):
+        assert math.isclose(got, sum(points)/4, abs_tol=1e-14)
+    other = c.call('open', source='demo', count=4)['frameId']
+    for bad in ([], ids[:1], [ids[0], ids[0]], [ids[0], other], [ids[0], 'notfound']):
+        c.call('average', frameIds=bad, error=True)
     c.close()
 
 
@@ -230,9 +254,10 @@ def large():
 
 if __name__ == '__main__':
     demo()
+    averaging()
     reference()
     with tempfile.TemporaryDirectory() as folder:
         files(Path(folder))
     if '--large' in sys.argv:
         large()
-    print('MCP integration passed: 10 tools, exact samples, spectra, cache eviction, isolated files, snapshots')
+    print('MCP integration passed: exact samples, spectra, peak windows, averaging, cache eviction, isolated files, snapshots')

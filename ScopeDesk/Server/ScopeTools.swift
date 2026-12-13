@@ -142,8 +142,9 @@ final class ScopeTools {
         switch args["source"] as? String {
         case "demo":
             try allow(["first", "count", "rateHz", "frequencyHz", "shape", "amplitudeV", "noiseV",
-                       "offsetV", "phaseDeg", "duty", "endHz", "sweepS"])
+                       "offsetV", "phaseDeg", "duty", "endHz", "sweepS", "seed"])
             var settings = ScopeSimulation()
+            if let seed = args["seed"] as? Int { settings.seed = UInt64(seed) }
             settings.samples = count ?? settings.samples
             if let rate = args["rateHz"] as? Double {
                 // Keep the default waveforms below Nyquist at audio rates too.
@@ -210,6 +211,19 @@ final class ScopeTools {
             do { return try open(args) }
             catch let err as ScopeError { throw err }
             catch { throw ScopeError("无法读取数据，请检查来源、格式和文件完整性") }
+        }
+        if name == "scope_average", let ids = args["frameIds"] as? [String] {
+            var average = ScopeAverage()
+            for id in ids {
+                guard let handle = handles.first(where: { $0.id == id }) else { throw ScopeError("Unknown or evicted frameId") }
+                try average.include(handle.data.frame)
+            }
+            let used = handles.filter { ids.contains($0.id) }
+            handles.removeAll { ids.contains($0.id) }
+            handles.append(contentsOf: used)
+            var result = try retain(average.result())
+            result["parentFrameIds"] = ids
+            return result
         }
         guard let id = args["frameId"] as? String,
               let pos = handles.firstIndex(where: { $0.id == id }) else {
@@ -332,7 +346,24 @@ final class ScopeTools {
         var result = base
         var data = JSONObject()
         result["channels"] = names
-        if args["mode"] as? String == "raw" {
+        let mode = args["mode"] as? String ?? "envelope"
+        guard mode == "peaks" || args["width"] == nil else { throw ScopeError("width applies to peaks only") }
+        if mode == "peaks" {
+            guard args["bins"] == nil else { throw ScopeError("bins applies to envelope only") }
+            let width = args["width"] as? Int ?? record.frame.peakWidth ?? 16
+            let end = min(range.upperBound, range.lowerBound + width * 256)
+            for channel in names {
+                guard let index = record.indices[channel] else { throw ScopeError("Unknown channel") }
+                data[channel] = try index.peakWindows(range, width: width, limit: 256).map { pair -> [Any] in
+                    [pair.low, index.samples[pair.low], pair.high, index.samples[pair.high]]
+                }
+            }
+            result["count"] = end - range.lowerBound
+            result["width"] = width
+            result["order"] = ["minIndex", "min", "maxIndex", "max"]
+            result["peaks"] = data
+            if end < range.upperBound { result["next"] = end; result["remaining"] = range.upperBound - end }
+        } else if mode == "raw" {
             guard args["bins"] == nil else { throw ScopeError("bins applies to envelope only") }
             let end = min(range.upperBound, range.lowerBound + 4096 / names.count)
             for channel in names { data[channel] = Array(try record.frame.samples(channel, range.lowerBound..<end)) }
