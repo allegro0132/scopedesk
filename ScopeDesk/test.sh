@@ -1,6 +1,7 @@
 #!/bin/bash
 # Offline only. Do not access the system extension or any card.
 source "$(dirname "$0")/swift.sh"
+python3 -B ScopeDesk/Tests/catalog_audit.py
 check() {
     local suite="$1"
     shift
@@ -8,6 +9,11 @@ check() {
     "$out/test-$suite"
 }
 check Localization
+# Override Foundation's argument domain in each test process only.
+"$out/test-Localization" -AppleLanguages '(zh-Hans-CN, en)' --expect-language zh-Hans
+"$out/test-Localization" -AppleLanguages '(fr, zh-Hant-TW, en)' --expect-language zh-Hans
+"$out/test-Localization" -AppleLanguages '(en-GB, zh-Hans)' --expect-language en
+"$out/test-Localization" -AppleLanguages '(fr, it)' --expect-language en
 check Index ScopeDesk/Core/SampleIndex.swift ScopeDesk/Core/TriggerSearch.swift
 check Protocol ScopeDesk/Protocol/*.swift
 check Analysis ScopeDesk/Analysis/*.swift

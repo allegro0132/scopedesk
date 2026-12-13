@@ -9,10 +9,46 @@ enum Render {
         app.setActivationPolicy(.prohibited)
         app.finishLaunching()
         let directory = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        let suite = "ScopeDesk.Render." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let language = DeskLanguage(defaults: defaults)
+        if let i = CommandLine.arguments.firstIndex(of: "--language") {
+            guard i + 1 < CommandLine.arguments.count,
+                  let option = ScopeLanguage(rawValue: CommandLine.arguments[i + 1]) else {
+                throw ScopeError("Use --language en, zh-Hans or system")
+            }
+            language.choose(option)
+        }
+        let library: GuideLibrary
+        if let i = CommandLine.arguments.firstIndex(of: "--bundle") {
+            guard i + 1 < CommandLine.arguments.count,
+                  let bundle = Bundle(url: URL(fileURLWithPath: CommandLine.arguments[i + 1])) else {
+                throw ScopeError("Use --bundle with a built ScopeDesk.app")
+            }
+            precondition(Set(bundle.localizations).isSuperset(of: ["en", "zh-Hans"]))
+            library = GuideLibrary(language: language, bundle: bundle)
+        } else {
+            library = GuideLibrary(language: language, sourceRoot: URL(fileURLWithPath: "ScopeDesk"))
+        }
+        func verifyGuide() {
+            precondition(library.articles.count == GuideTopic.allCases.count)
+            for article in library.articles {
+                precondition(!article.blocks.isEmpty && article.text.hasPrefix("# "), article.topic.filename)
+                for block in article.blocks {
+                    switch block {
+                    case .table(let rows):
+                        precondition(rows.count > 1 && rows.allSatisfy { $0.count == rows[0].count }, article.topic.filename)
+                    case .code(let source): precondition(!source.isEmpty, article.topic.filename)
+                    default: break
+                    }
+                }
+            }
+        }
         let model = DeskModel()
         precondition(compact(0.3, "V²") == "0.3 V²")
         precondition(compact(65535, "word") == "65535 word")
-        let host = NSHostingView(rootView: AnyView(DeskWorkspace(desk: model)))
+        let host = NSHostingView(rootView: AnyView(DeskWorkspace(desk: model, language: language)))
         let window = NSWindow(contentRect: NSRect(x: -7000, y: -7000, width: 1350, height: 842),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
@@ -31,7 +67,7 @@ enum Render {
                     if !model.locked, model.current != nil || model.analysisError != nil || model.error != nil { break }
                     pump(0.05)
                 }
-                guard !model.locked else { throw ScopeError("渲染 \(name) 等待超时，\(model.status)") }
+                guard !model.locked else { throw ScopeError("Render timed out for \(name), \(model.status)") }
             }
             host.layoutSubtreeIfNeeded()
             host.displayIfNeeded()
@@ -50,7 +86,7 @@ enum Render {
                     pump(0.05)
                 }
                 if let error = model.error ?? model.analysisError { throw ScopeError(error) }
-                guard !model.locked, model.current != nil else { throw ScopeError("射频视图计算超时") }
+                guard !model.locked, model.current != nil else { throw ScopeError("RF view timed out") }
             }
             model.showRadioDemo(.multitone)
             try settled()
@@ -135,6 +171,54 @@ enum Render {
             model.setGate(.record)
         }
         if CommandLine.arguments.contains("--radio") { try radio(); return }
+        if CommandLine.arguments.contains("--language-check") {
+            language.choose(.english)
+            verifyGuide()
+            library.open(.mcp)
+            library.query = "scope_samples"
+            let english = library.articles.map(\.text)
+            try render("desktop-en")
+            let frame = model.page.id
+            let samples = model.frame.values
+            model.toggleCursor()
+            model.a = 300
+            model.b = 1500
+            model.setGate(.cursors)
+            let selection = model.gateRange
+            let name = model.frame.displaySource
+            language.choose(.simplifiedChinese)
+            verifyGuide()
+            precondition(library.selection == .mcp && library.query.isEmpty)
+            precondition(zip(english, library.articles).allSatisfy { $0 != $1.text })
+            try render("desktop-zh", 1130, 735)
+            precondition(model.frame.displaySource != name && model.frame.values == samples)
+            precondition(model.page.id == frame && model.gateRange == selection && model.current != nil)
+            model.acquire(loop: true)
+            // Starting Run installs a new page and resets the viewport. Set a
+            // non-default gate on the live stream before switching languages.
+            for _ in 0..<100 where model.serial == 1 { pump(0.03) }
+            precondition(model.running && model.serial > 1)
+            model.a = selection.lowerBound
+            model.b = selection.upperBound - 1
+            precondition(model.gateRange == selection)
+            let before = model.serial
+            language.choose(.english)
+            precondition(library.selection == .mcp && library.articles.map(\.text) == english)
+            for _ in 0..<100 where model.serial < before + 3 { pump(0.03) }
+            precondition(model.running && model.serial >= before + 3)
+            precondition(model.gateRange == selection)
+            model.stop()
+            pump(0.3)
+            precondition(!model.running && model.error == nil)
+            host.rootView = AnyView(DeskSettings(language: language)
+                .background(Color(nsColor: .windowBackgroundColor)).preferredColorScheme(.dark))
+            try render("settings-en", 400, 230)
+            language.choose(.simplifiedChinese)
+            try render("settings-zh", 400, 230)
+            window.orderOut(nil)
+            print("English and Chinese switched with the same page, cursor gate, live stream and guide topic (\(english.count) articles)")
+            return
+        }
         try render("time")
         model.inspector = 1
         model.search()
@@ -252,7 +336,7 @@ enum Render {
         model.acquire()
         try render("average")
         guard model.frame.metadata.details["averages"] == "8", model.error == nil else {
-            throw ScopeError("平均测试未完成，\(model.error ?? model.status)")
+            throw ScopeError("Averaging test did not finish, \(model.error ?? model.status)")
         }
         model.capture = ScopeCaptureSettings(mode: .roll, rollDepth: 4096)
         model.fps = 20
@@ -374,7 +458,7 @@ enum Render {
         model.turnSignalPage(96)
         pump(0.25)
         guard let reading = model.current?.counter?.series.readings.first, reading.index == 96 else {
-            throw ScopeError("缺失计频器读数")
+            throw ScopeError("Counter readings missing")
         }
         model.showSignalInTime(reading.first, reading.count)
         try render("counter-time", 1130, 735)
@@ -391,7 +475,7 @@ enum Render {
         precondition(model.current?.pwm?.total == 80 && (model.current?.pwm?.issueCount ?? 0) > 0)
         model.pwm.issuesOnly = true
         try render("pwm-issues", 1130, 735)
-        guard let cycle = model.current?.pwm?.cycles.first else { throw ScopeError("缺失 PWM 结果") }
+        guard let cycle = model.current?.pwm?.cycles.first else { throw ScopeError("PWM results missing") }
         model.showCycleInTime(cycle)
         precondition(model.b - model.a == 100)
         try render("pwm-time", 1130, 735)
@@ -404,7 +488,7 @@ enum Render {
         try render("edges", 1130, 735)
         model.integrityView = .timing
         try render("tie", 1130, 735)
-        guard let peak = model.current?.integrity?.timing?.worst else { throw ScopeError("缺失 TIE 结果") }
+        guard let peak = model.current?.integrity?.timing?.worst else { throw ScopeError("TIE results missing") }
         model.showTimingInTime(peak)
         precondition(model.b - model.a == 1)
         try render("tie-time", 1130, 735)
@@ -421,23 +505,12 @@ enum Render {
         model.inspector = 2
         try render("integrity-no-clock", 1130, 735)
         precondition(model.current?.integrity?.eye == nil && model.analysisError == nil)
-        let library = GuideLibrary(root: URL(fileURLWithPath: "ScopeDesk"))
-        precondition(library.articles.count == GuideTopic.allCases.count && library.articles.allSatisfy { !$0.blocks.isEmpty })
+        verifyGuide()
         precondition(GuideTopic.current(model) == .signal)
         for bus in LogicBus.allCases {
             precondition(library.articles.contains { $0.topic == GuideTopic(bus) })
         }
-        for article in library.articles {
-            for block in article.blocks {
-                switch block {
-                case .table(let rows):
-                    precondition(rows.count > 1 && rows.allSatisfy { $0.count == rows[0].count })
-                case .code(let source): precondition(!source.isEmpty)
-                default: break
-                }
-            }
-        }
-        host.rootView = AnyView(GuideView(library: library))
+        host.rootView = AnyView(GuideView(library: library).environment(\.locale, language.locale))
         library.open(.start)
         try render("guide", 1080, 760)
         library.open(.mcp)

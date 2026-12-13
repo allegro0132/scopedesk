@@ -3,6 +3,14 @@ import Foundation
 @main enum LocalizationTests {
     static func main() {
         let system = ScopeLanguage.system
+        if let index = CommandLine.arguments.firstIndex(of: "--expect-language") {
+            let expected = CommandLine.arguments[index + 1]
+            let active = ScopeStrings.shared.language
+            precondition(system.resolved().rawValue == expected && active == system.resolved())
+            precondition((L("Language") == "Language") == (active == .english))
+            print("Native preferences \(Locale.preferredLanguages) selected \(active.rawValue)")
+            return
+        }
         for preferences in [["zh-Hans-CN"], ["zh-Hant-TW"], ["zh_SG", "en_US"], ["fr", "ZH"]] {
             precondition(system.resolved(preferred: preferences) == .simplifiedChinese)
         }
