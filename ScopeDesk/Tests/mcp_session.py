@@ -386,6 +386,10 @@ def logic():
                 assert replay['events'] == reference['events'], (protocol, pins, mapping)
         if protocol == 'spi':
             assert best['evidence']['ambiguity'] == 'spiDataDirection'
+            words = [e['fields'] for e in reference['events'] if e['kind'] == 'word']
+            assert [int(w['mosi'], 16) for w in words[:4]] == [0x8A, 0, 0, 0]
+            assert [int(w['miso'], 16) for w in words[:4]] == [0, 0x41, 0x40, 0x17]
+            assert [int(w['miso'], 16) for w in words[-2:]] == [0xA5, 0x5A]
             swap = best['alternativeDecode']
             assert swap['data'] == best['decode']['secondary'] and swap['secondary'] == best['decode']['data']
             alternate = c.call('decode', **swap, limit=128)
