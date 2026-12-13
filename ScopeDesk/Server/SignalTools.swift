@@ -16,8 +16,9 @@ extension ScopeTool {
         let integrity = common.merging([
             "low": .number, "high": .number, "bitRateHz": .number, "uiSamples": .number,
             "maskWidthUI": .number, "maskHeight": .number, "side": .integer(8, 64),
+            "eventType": .string(["mask", "tie"]), "bins": .integer(1, 256),
             "fields": .selection(["settings", "levels", "swing", "overshootPercent", "undershootPercent",
-                                  "nearLow", "nearHigh", "rising", "falling", "eye"])
+                                  "nearLow", "nearHigh", "rising", "falling", "eye", "timing"])
         ]) { _, b in b }
         let required = ["frameId", "channel"]
         return [
@@ -32,7 +33,9 @@ extension ScopeTool {
                 or one of bitRateHz and uiSamples. Supply low and high together to override reference levels. \
                 Rectangular mask width in UI and height in swing fractions default to 0.4 each. \
                 Use fields to select metrics. Request side for a 2*side by side eye density, bottom row first. \
-                Set limit for mask violations, pass eye.next as offset. first/count work with scope_samples. \
+                Set limit for mask violations, pass eye.next as offset. For per-edge time interval errors use \
+                eventType:tie or fields:[timing]. Returns timing.worst, optional bins for trends, \
+                limit for timing.events and timing.next for paging. first/count work with scope_samples. \
                 Inspect warnings for unknown clocks or unavailable eye metrics. No compliance verdict.
                 """, integrity, required)
         ]
@@ -48,6 +51,7 @@ struct SignalTools {
         let range: Range<Int>
         let settings: Settings
         let resolution: Int
+        var timingBins: Int?
     }
 
     private struct Block<Settings: Equatable> {
@@ -116,22 +120,36 @@ struct SignalTools {
         let side = args["side"] as? Int ?? 0
         let offset = args["offset"] as? Int ?? 0, limit = args["limit"] as? Int ?? 0
         let fields = args["fields"] as? [String]
-        if let fields, !fields.contains("eye"), limit > 0 || offset > 0 || side != 0 {
-            throw ScopeError("Include eye in fields when requesting a density or mask events")
+        let wantsTiming = fields?.contains("timing") == true
+        let timing = (args["eventType"] as? String).map { $0 == "tie" } ?? wantsTiming
+        let bins = args["bins"] as? Int ?? 0
+        if !timing && (bins > 0 || wantsTiming) {
+            throw ScopeError("Use eventType tie to request timing statistics or trend bins")
         }
-        let key = Key(channel: channel, range: samples.indices, settings: settings, resolution: side)
+        if let fields {
+            if timing && !wantsTiming { throw ScopeError("Include timing in fields for time interval errors") }
+            if !fields.contains("eye"), side != 0 || (!timing && (limit > 0 || offset > 0)) {
+                throw ScopeError("Include eye in fields when requesting a density or mask events")
+            }
+        }
+        let key = Key(channel: channel, range: samples.indices, settings: settings, resolution: side,
+                      timingBins: timing ? bins : nil)
         if signal?.contains(key, offset, limit) != true {
+            let request = timing ? TimingRequest(bins: bins, offset: offset, limit: 128) : nil
             let block = try SignalIntegrity(samples, intervalS: intervalS, settings: settings,
-                                            offset: offset, limit: 128, side: side)
+                                            offset: timing ? 0 : offset, limit: timing ? 0 : 128, side: side,
+                                            timing: request)
             var value = try encodedObject(block.report)
             if let grid = block.grid { value["eyeDensity"] = try encodedObject(grid) }
-            signal = Block(key: key, report: value, offset: offset, loaded: block.report.eye?.violations.count ?? 0,
-                           total: block.report.eye?.maskEvents ?? 0)
+            let loaded = timing ? block.report.timing?.events.count : block.report.eye?.violations.count
+            let total = timing ? block.report.timing?.total : block.report.eye?.maskEvents
+            signal = Block(key: key, report: value, offset: offset, loaded: loaded ?? 0, total: total ?? 0)
         }
         guard let signal else { throw ScopeError("Integrity summary unavailable") }
         var result = signal.report
-        if let eye = result["eye"] as? JSONObject {
-            result["eye"] = signal.page(eye, rows: "violations", first: offset, limit: limit)
+        let group = timing ? "timing" : "eye"
+        if let page = result[group] as? JSONObject {
+            result[group] = signal.page(page, rows: timing ? "events" : "violations", first: offset, limit: limit)
         }
         guard let fields else { return result }
         let keep = Set(fields + ["warnings", "crossings", "incompleteEdges", "eyeDensity"])

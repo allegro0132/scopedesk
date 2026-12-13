@@ -190,6 +190,28 @@ def signal_analysis():
     reduced = c.call('integrity', **q, fields=['overshootPercent', 'undershootPercent'])['integrity']
     assert 'eye' not in reduced and reduced['overshootPercent'] == stats['overshootPercent']
     assert c.last_bytes < 1024
+    assert 'timing' not in stats
+    trace = c.call('integrity', **q, fields=['timing'], bins=16)['integrity']['timing']
+    assert trace['total'] == stats['crossings'] == sum(t['tieUI']['count'] for t in trace['trend'])
+    assert trace['worst'] in [t['worst'] for t in trace['trend']]
+    assert trace['events'] == [] and 'next' not in trace
+    assert trace['risingUI']['count'] + trace['fallingUI']['count'] == trace['total']
+    for start in (0, 8, 126, trace['total'] - 1, trace['total'], 0):
+        response = c.call('integrity', **q, eventType='tie', bins=16, offset=start, limit=5)['integrity']
+        assert response['eye']['violations'] == [] and 'next' not in response['eye']
+        timing = response['timing']
+        assert timing['worst'] == trace['worst'] and timing['trend'] == trace['trend']
+        assert [e['index'] for e in timing['events']] == list(range(start, min(start + 5, trace['total'])))
+        assert timing.get('next') == (start + 5 if start + 5 < trace['total'] else None)
+    event = trace['worst']
+    raw = c.call('samples', frameId=q['frameId'], channels=['A0'], first=event['first'], count=event['count'],
+                 mode='raw')['samples']['A0']
+    assert len(raw) == 2 and (raw[1] > raw[0]) == event['rising']
+    level = (stats['levels']['low'] + stats['levels']['high']) * 0.5
+    assert math.isclose(event['first'] + (level - raw[0]) / (raw[1] - raw[0]), event['crossingSample'])
+    assert math.isclose(event['tieSamples'], event['crossingSample'] - event['referenceSample'])
+    assert math.isclose(event['tieS'], event['tieUI'] * stats['eye']['uiS'])
+    assert c.call('integrity', **q)['integrity'] == stats
     density = c.call('integrity', **q, uiSamples=40, low=0, high=3.3, side=16)['integrity']['eyeDensity']
     assert density['width'] == 32 and density['height'] == 16 and sum(density['density']) == 2 * 34899
     assert len(density['density']) == 512 and density['subdivisions'] == 1
@@ -211,7 +233,9 @@ def signal_analysis():
     assert 'eye' not in insufficient and insufficient['warnings']
     for bad in [dict(uiSamples=10, bitRateHz=100), dict(maskWidthUI=0), dict(maskHeight=1.1),
                 dict(uiSamples=0), dict(low=0), dict(low=3, high=0), dict(side=65),
-                dict(limit=1, fields=['swing']), dict(fields=['threshold'])]:
+                dict(limit=1, fields=['swing']), dict(fields=['threshold']), dict(bins=1),
+                dict(eventType='tie', bins=257), dict(eventType='tie', fields=['eye']),
+                dict(eventType='mask', fields=['timing']), dict(eventType='bad')]:
         c.call('integrity', **q, error=True, **bad)
     c.close()
 
@@ -572,6 +596,9 @@ def large():
     status = measure('2M NRZ eye', 'integrity', frameId=n, channel='A0')
     assert status['integrity']['eye']['maskHits'] == 0
     measure('cached SI rise', 'integrity', frameId=n, channel='A0', fields=['rising'])
+    worst = measure('2M worst TIE', 'integrity', frameId=n, channel='A0', fields=['timing'])
+    assert worst['integrity']['timing']['worst']['count'] == 2
+    measure('cached TIE page', 'integrity', frameId=n, channel='A0', fields=['timing'], offset=28, limit=4)
     c.close()
 
 

@@ -123,13 +123,16 @@ args = ["--shared"]
 {"name":"scope_open","arguments":{"source":"demo","shape":"nrz"}}
 {"name":"scope_integrity","arguments":{"frameId":"f2","channel":"A0","fields":["overshootPercent","undershootPercent","rising","falling"]}}
 {"name":"scope_integrity","arguments":{"frameId":"f2","channel":"A0","bitRateHz":25000,"side":16,"limit":4}}
+{"name":"scope_integrity","arguments":{"frameId":"f2","channel":"A0","bitRateHz":25000,"fields":["timing"]}}
+{"name":"scope_integrity","arguments":{"frameId":"f2","channel":"A0","bitRateHz":25000,"eventType":"tie","fields":["timing"],"bins":16,"limit":4}}
 ```
 
-两种工具默认 `limit=0`，只计算统计。需要事件时传 1…128，再把对应的 `next` 作为下一页 `offset`。`fields` 只筛选返回的测量项，计数、告警和已请求的分页结果仍保留。时基未知时不返回秒数、Hz 和每秒压摆率。无需传回整段样点，对单个周期或掩模命中区间可直接按其 `first`、`count` 调用 `scope_samples`。缓存按帧、通道、选区、设置及网格大小区分，每帧分别保留一块 256 周期和 128 个越界区间。
+两种工具默认 `limit=0`，返回统计。需要事件时传 1…128，再把对应的 `next` 作为下一页 `offset`。`fields` 筛选返回的测量项，计数和告警仍保留。时基未知时不返回秒数、Hz 和每秒压摆率。对单个周期、交越或掩模命中区间可直接按其 `first`、`count` 调用 `scope_samples`。缓存按帧、通道、选区、设置、事件类型及网格大小区分，每帧分别保留一块 256 周期和一块 128 个越界区间或交越。
 
 - `scope_pwm` 在 `pwm` 中返回完整周期统计。`activeLow` 选择低有效，`threshold` 与 `hysteresis` 采用信号单位。`minDutyPercent`、`maxDutyPercent` 是 0…100 的百分数，`minHighSamples`、`minLowSamples` 为点数，`nominalHz` 可配合 `tolerancePercent`（默认 5）。`total`、`issueCount` 与 `firstIssue` 始终对应所有完整周期。`issuesOnly` 只改变 `matches`、`cycles` 和分页位置。`bins` 为 1…256，`trend` 只返回有周期起点的分箱。
 - `scope_integrity` 在 `integrity` 中返回电平、异常边沿、过冲、下冲和噪声。可用 `low`、`high` 覆盖双电平估计。`eye` 提供码率、TIE、眼高、眼宽、掩模命中信息。需要时可二选一提供 `bitRateHz` 或 `uiSamples`。实测数据不满足折叠条件时，省略 `eye` 并给出 `warnings`，边沿和电平测量仍可用。
 - 掩模 `maskWidthUI` 和 `maskHeight` 分别采用 UI 和电平摆幅的比例，默认均为 0.4。`eye.maskHits` 计样点，`eye.maskEvents` 计连续区间，`eye.violations` 提供区间明细。`eye.maskWindowSamples=0` 表示没有覆盖。`eye.tieHistogram` 从 −0.5 到 +0.5 UI 分为 64 格。可选 `side` 为 8…64，`integrity.eyeDensity` 中每行有 `2 × side` 格，起始行为低电平，两 UI 的总计数为选区点数的两倍。请求网格或区间时若指定 `fields`，需包含 `eye`。
+- 默认 `eventType:"mask"` 分页返回掩模越界区间。使用 `eventType:"tie"` 或仅选 `fields:["timing"]` 时，`integrity.timing` 返回上升与下降沿各自的 TIE 统计和最大绝对误差所在的交越 `worst`。正值为晚到，负值为早到。`first`、`count` 指向交越附近的两个实测点。`crossingSample` 和 `referenceSample` 是插值交越与最近参考边界的帧内位置，均可能含小数。`limit` 和 `offset` 控制 `timing.events`，`timing.next` 指向下一页。按需传 `bins`（1…256）获取分箱趋势，空箱省略。无法建立参考时钟时省略 `timing` 并保留原因。
 
 ## 跨帧比较
 
