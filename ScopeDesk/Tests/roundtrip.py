@@ -182,6 +182,62 @@ def verify(client, root):
         assert all(float(row[0]) == i * fft['binHz'] and float(row[1]) == fft['amplitudes'][i]
                    for i, row in enumerate(rows))
 
+    page, report, rows = exported('rf')
+    traces = ['meanPower', 'maxPower', 'minPower', 'psd']
+    spectrum = suggested(page, 'rf', traces=traces, binCount=1024, rowCount=5)
+    assert spectrum['rf'] == report['rf'] and len(rows) == spectrum['totalBins']
+    for i, row in enumerate(rows):
+        assert int(row['bin']) == i and float(row['frequency_Hz']) == i * spectrum['binHz']
+        assert all(float(row[key]) == spectrum['traces'][key][i] for key in traces)
+        assert math.isclose(float(row['toneRMS']) ** 2, float(row['meanPower']) * report['rf']['enbwBins'])
+    with (root / 'waterfall.csv').open() as file:
+        grid = spectrum['waterfall']
+        cells = list(csv.DictReader(file))
+        assert len(cells) == len(grid['power']) == 5 * 49
+        for n, cell in enumerate(cells):
+            first, count = grid['sampleRanges'][int(cell['row'])]
+            assert int(cell['sourceFirst']) == page['sourceFirst'] + first
+            assert int(cell['first']) == report['first'] + first and int(cell['count']) == count
+            assert float(cell['maxPower']) == grid['power'][n]
+
+    for kind, records, fields in [
+        ('iq', 'points', ['magnitude', 'phaseDeg', 'cyclesPerSample', 'frequencyHz']),
+        ('vsa', 'symbols', ['index', 'decision', 'idealI', 'idealQ', 'evmPercent',
+                            'magnitudeErrorPercent', 'phaseErrorDeg'])
+    ]:
+        page, report, rows = exported(kind)
+        columns = ['sample', 'sourceSample', 'timeS', 'i', 'q'] + fields
+        mapping = dict(timeS='time_s', phaseDeg='phase_deg', frequencyHz='frequency_Hz', evmPercent='evm_percent',
+                       magnitudeErrorPercent='magnitudeError_percent', phaseErrorDeg='phaseError_deg')
+        for start in range(0, len(rows), 256):
+            block = suggested(page, kind, offset=start, limit=256, columns=columns)
+            assert block['total'] == len(rows) and block['order'] == columns
+            summary = block[kind]
+            for name, value in report[kind].items():
+                if name in ('firstSample', 'peakSample'):
+                    value -= report['first']
+                assert summary[name] == value, (kind, name, summary[name], value)
+            for row, actual in zip(rows[start:start+256], block[records]):
+                for field, value in zip(columns, actual):
+                    text = row[mapping.get(field, field)]
+                    if value is None:
+                        assert text == ''
+                    else:
+                        if field == 'sample':
+                            value += report['first']
+                        assert math.isclose(float(text), value, rel_tol=1e-12, abs_tol=1e-15), (kind, field, text, value)
+        if kind == 'vsa':
+            worst = max(rows, key=lambda item: float(item['evm_percent']))
+            assert int(worst['index']) == summary['peakEVM']['index']
+            assert block['sourceMap']['sourceStride'] == 4
+            assert block['sourceMap']['sourceFirst'] == 4 * page['sourceFirst']
+            assert block['centerHz'] == 1e6 and summary['reliable']
+            other = capture('vsa.sigmf-meta')
+            assert other['sourceFirst'] == page['sourceFirst'] and other['count'] == page['count']
+            for ch in ('I', 'Q'):
+                result = client.call('compare', frameId=page['frameId'], otherFrameId=other['frameId'], channel=ch, other=ch)
+                assert result['comparison']['rmsDifference'] == 0
+
     protocols = set(next(t for t in client.rpc('tools/list')['tools'] if t['name'] == 'scope_decode')
                     ['inputSchema']['properties']['protocol']['enum'])
     assert protocols == {f.stem[6:] for f in root.glob('logic-*.scope')}
@@ -231,4 +287,5 @@ if __name__ == '__main__':
             verify(client, Path(folder))
         finally:
             client.close()
-    print('Workbench to MCP passed: trigger, cursors, FFT, math, PWM, eye, meters, audio, WAV, PCM and every decoder')
+    print('Workbench to MCP passed: trigger, cursors, FFT, math, PWM, eye, meters, audio, WAV, PCM, '
+          'RF, waterfall, IQ, DDC source map, VSA, SigMF and every decoder')

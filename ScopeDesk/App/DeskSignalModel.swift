@@ -77,7 +77,7 @@ extension DeskModel {
     /// Inspect with the time cursors without losing the measurement gate
     /// or the table page that produced the selected result.
     func showSignalInTime(_ first: Int, _ count: Int) {
-        guard !locked, plot.signal || plot.meter, heldMeter == nil, count > 0, first >= gateRange.lowerBound,
+        guard !locked, plot.signal || plot.meter || plot.radio, heldMeter == nil, count > 0, first >= gateRange.lowerBound,
               first <= gateRange.upperBound - count else { return }
         signalReturn = SignalReturn(id: page.id, plot: plot, channel: primary, gate: gate,
                                     viewport: viewport, cursors: cursors, a: a, b: b, page: signalPage)
@@ -85,6 +85,7 @@ extension DeskModel {
         viewport = ScopeViewport(recordRange)
         viewport.set(first: first + (count - span) / 2, count: span)
         hidden.remove(primary)
+        if plot == .iq || plot == .vsa || (plot == .rf && radio.complex) { hidden.remove(secondary) }
         a = first
         b = first + count - 1
         cursors = true

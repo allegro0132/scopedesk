@@ -15,6 +15,7 @@ struct DeskWorkspace: View {
                         if desk.pcmBus != nil, desk.frame.channels.contains(desk.primary) {
                             wordMenu
                         }
+                        if desk.hasDDC { inputMenu }
                         historyMenu
                     }.frame(height: 25)
                     VStack(spacing: 0) {
@@ -31,6 +32,7 @@ struct DeskWorkspace: View {
                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(DeskColor.line))
                     if desk.plot == .logic { LogicEvents(desk: desk) }
                     else if desk.plot == .audio { AudioTable(desk: desk) }
+                    else if desk.plot.radio { RadioTable(desk: desk) }
                     else if desk.plot.signal { SignalReadouts(desk: desk) }
                     else if desk.plot.meter { MeterTable(desk: desk) }
                     else { MeasurementsTable(desk: desk) }
@@ -72,10 +74,11 @@ struct DeskWorkspace: View {
                 HStack(spacing: 3) { plotChoices() }.fixedSize()
                 HStack(spacing: 3) { plotChoices() }.labelStyle(.titleOnly).fixedSize()
                 HStack(spacing: 2) { plotChoices(inset: 6) }.labelStyle(.titleOnly).fixedSize()
+                HStack(spacing: 1) { plotChoices(inset: 4) }.labelStyle(.titleOnly).fixedSize()
                 Menu {
                     plotChoices()
                 } label: {
-                    Label(desk.plot.rawValue, systemImage: desk.plot.icon)
+                    Label(desk.plot.label, systemImage: desk.plot.icon)
                 }.fixedSize()
             }
             .padding(3).background(DeskColor.background, in: RoundedRectangle(cornerRadius: 8))
@@ -94,6 +97,9 @@ struct DeskWorkspace: View {
                     Button("导出触发相对时间 CSV…") { desk.export(.relativeCSV) }
                 }
                 Button("另存测量区快照…") { desk.export(.snapshot) }
+                if desk.plot.radio, desk.usesQuadrature, desk.radioPair, !desk.exportMath, desk.frame.intervalS != nil {
+                    Button("导出原始 I/Q · SigMF 文件对…") { desk.export(.sigmf) }
+                }
                 if desk.page.math != nil {
                     Divider()
                     Toggle("波形仅导出数学通道", isOn: $desk.exportMath)
@@ -118,6 +124,16 @@ struct DeskWorkspace: View {
                 }
                 if desk.current?.spectrum != nil || desk.current?.audio != nil {
                     Button("导出频谱 CSV…") { desk.export(.spectrum) }
+                }
+                if let rf = desk.current?.rf {
+                    Button("导出全频带迹线 CSV…") { desk.export(.rfTrace) }
+                    if rf.waterfall.rows > 0 {
+                        Button("导出瀑布图矩阵 CSV…") { desk.export(.waterfall) }
+                    }
+                }
+                if desk.current?.iq != nil { Button("导出逐点 I/Q 与包络 CSV…") { desk.export(.iq) } }
+                if let vsa = desk.current?.vsa, vsa.symbolCount > 0 {
+                    Button("导出全部符号与误差 CSV…") { desk.export(.symbols) }
                 }
             } label: { Label("导出", systemImage: "square.and.arrow.up") }
                 .menuStyle(.borderlessButton).fixedSize().disabled(desk.locked)
@@ -150,7 +166,7 @@ struct DeskWorkspace: View {
             Button {
                 if plot == .logic, desk.pcmBus != nil {
                     desk.returnToLogic()
-                } else if plot.signal || plot.meter, desk.plot == .time, let previous = desk.signalReturn, previous.plot == plot,
+                } else if plot.signal || plot.meter || plot.radio, desk.plot == .time, let previous = desk.signalReturn, previous.plot == plot,
                    previous.id == desk.page.id, previous.channel == desk.primary, previous.viewport.bounds == desk.recordRange {
                     desk.restoreSignalView()
                 } else {
@@ -158,11 +174,11 @@ struct DeskWorkspace: View {
                     if plot == .logic { desk.inspector = 4 }
                     else if plot != .time { desk.inspector = 2 }
                 }
-            } label: { Label(plot.rawValue, systemImage: plot.icon) }
+            } label: { Label(plot.label, systemImage: plot.icon) }
             .buttonStyle(Chip(color: DeskColor.accent, active: desk.plot == plot, inset: inset))
             .help(plot == .integrity ? "信号完整性 · 眼图、抖动与边沿测量" : plot.rawValue)
-            .disabled(((plot == .spectrum || plot == .audio) && desk.frame.intervalS == nil) ||
-                      (plot == .xy && desk.channels.count < 2) ||
+            .disabled((plot.needsClock && desk.frame.intervalS == nil) ||
+                      (plot.needsPair && desk.channels.count < 2) ||
                       (plot == .logic && desk.pcmBus != nil && desk.locked))
         }
     }
@@ -190,7 +206,7 @@ struct DeskWorkspace: View {
                     .padding(.horizontal, 6).padding(.vertical, 2).foregroundStyle(DeskColor.blue)
                     .background(DeskColor.blue.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
             }
-            if frame.metadata.format == "pxcap" {
+            if frame.metadata.format == "pxcap" || frame.metadata.format == "sigmf" && frame.metadata.records > 1 {
                 Text("段 \(frame.metadata.record)/\(frame.metadata.records)").font(mono(11))
             }
             if frame.metadata.format == "dma", let card = frame.metadata.details["card"],
@@ -217,6 +233,25 @@ struct DeskWorkspace: View {
                 Text("触发 \(desk.matchIndex + 1)/\(desk.matches.count)").foregroundStyle(DeskColor.amber)
             }
         }.lineLimit(1).fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var inputMenu: some View {
+        HStack(spacing: 7) {
+            Button { desk.returnToInput() } label: {
+                Label("返回 DDC 输入", systemImage: "arrow.uturn.backward")
+            }.buttonStyle(.plain).foregroundStyle(DeskColor.accent)
+            Menu {
+                if let sample = desk.selectedVectorSample {
+                    Button("定位当前\(desk.plot == .vsa ? "符号" : "样点")") { desk.returnToInput(at: sample) }
+                }
+                if desk.cursors {
+                    Button("游标 A · 样点 \(desk.a)") { desk.returnToInput(at: Double(desk.a)) }
+                    Button("游标 B · 样点 \(desk.b)") { desk.returnToInput(at: Double(desk.b)) }
+                }
+                Button("选区起点") { desk.returnToInput(at: Double(desk.gateRange.lowerBound)) }
+                Button("选区末点") { desk.returnToInput(at: Double(desk.gateRange.upperBound - 1)) }
+            } label: { Text("源点") }.menuStyle(.borderlessButton)
+        }.fixedSize().disabled(desk.locked).help("返回第 \(desk.ddcDepth) 级下变频前的波形和选区")
     }
 
     private var wordMenu: some View {
@@ -272,7 +307,8 @@ struct DeskWorkspace: View {
                     Image(systemName: "arrow.counterclockwise")
                 }.help("显示完整解码范围").keyboardShortcut("0")
             }.buttonStyle(.plain).padding(.horizontal, 14).frame(height: 46).background(DeskColor.panel)
-        } else { analogBar }
+        } else if desk.plot.radio { RadioBar(desk: desk) }
+        else { analogBar }
     }
 
     private var channelButtons: some View {

@@ -16,6 +16,12 @@ struct AnalysisPlot: View {
                 Spacer()
             } else if let data = desk.current {
                 switch desk.plot {
+                case .rf:
+                    if let report = data.rf, let preview = data.rfPreview {
+                        RFPlot(desk: desk, report: report, preview: preview)
+                    }
+                case .iq, .vsa:
+                    if let preview = data.vectors { VectorPlot(desk: desk, data: data, preview: preview) }
                 case .audio:
                     if let report = data.audio, let peaks = data.audioPeaks {
                         AudioPlot(desk: desk, report: report, peaks: peaks)

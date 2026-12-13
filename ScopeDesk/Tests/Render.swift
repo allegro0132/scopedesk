@@ -34,6 +34,75 @@ enum Render {
             try data.write(to: directory.appendingPathComponent(name + ".png"))
             print(name, rep.pixelsWide, rep.pixelsHigh)
         }
+        func radio() throws {
+            func settled() throws {
+                for _ in 0..<200 {
+                    if !model.locked, model.current != nil || model.analysisError != nil { break }
+                    pump(0.05)
+                }
+                if let error = model.error ?? model.analysisError { throw ScopeError(error) }
+                guard !model.locked, model.current != nil else { throw ScopeError("射频视图计算超时") }
+            }
+            model.showRadioDemo(.multitone)
+            try settled()
+            try render("rf")
+            precondition(GuideTopic.current(model) == .rf && model.current?.rf?.segmentCount == 79)
+            model.radio.zoom = 780_000...1_220_000
+            model.radio.display = .trace
+            model.radio.showMin = true
+            model.radio.markerB = 1_125_000
+            try render("rf-zoom", 1130, 735)
+            model.radio.display = .waterfall
+            model.radio.zoom = nil
+            model.radio.waterfallRow = 37
+            try render("rf-waterfall", 1130, 735)
+            model.locateWaterfall()
+            precondition(model.plot == .time && model.a == 37 * 2048 && model.b == model.a + 4095)
+            model.restoreSignalView()
+            model.showRadioDemo(.iq)
+            try settled()
+            try render("iq", 1130, 735)
+            precondition(GuideTopic.current(model) == .iq && model.current?.iq?.envelopePeak != nil)
+            model.radio.showTrajectory = true
+            model.radio.showCCDF = true
+            model.radio.iqTrace = .frequency
+            model.selectVector(3917)
+            try render("iq-frequency")
+            model.inspector = 0
+            try render("rf-source", 1130, 735)
+            model.showRadioDemo(.qamIF)
+            try settled()
+            try render("rf-if", 1130, 735)
+            model.downconvert(to: .vsa)
+            try settled()
+            precondition(model.hasDDC && model.current?.vsa?.reliable == true)
+            precondition(GuideTopic.current(model) == .vsa && model.current!.vsa!.evmRMSPercent! < 0.5)
+            try render("vsa")
+            model.radio.errorPlane = true
+            model.radio.vsaTrace = .phase
+            try render("vsa-errors", 1130, 735)
+            model.plot = .rf
+            try settled()
+            try render("rf-baseband", 1130, 735)
+            precondition(model.current?.rf?.isComplex == true && model.radioCenter == 1e6)
+            model.plot = .vsa
+            try settled()
+            model.returnToInput(at: model.selectedVectorSample)
+            precondition(model.plot == .time && model.cursors && !model.hasDDC)
+            try render("vsa-input", 1130, 735)
+            model.restoreSignalView()
+            model.showRadioDemo(.qam256)
+            try settled()
+            try render("vsa-256", 1130, 735)
+            precondition(model.current?.vsa?.uniqueDecisions == 256)
+            model.setGate(.cursors)
+            model.a = 100; model.b = 150
+            try settled()
+            try render("vsa-short", 1130, 735)
+            precondition(model.current?.vsa?.reliable == false && model.current?.vsa?.symbolCount == 0)
+            model.setGate(.record)
+        }
+        if CommandLine.arguments.contains("--radio") { try radio(); return }
         try render("time")
         model.inspector = 1
         model.search()
@@ -250,6 +319,7 @@ enum Render {
         try render("audio-short", 1130, 735)
         precondition(model.current?.audio?.fundamentalHz == nil && model.current?.audio?.warnings.isEmpty == false)
         model.setGate(.record)
+        try radio()
         model.showMeterDemo(.dmm)
         pump(0.45)
         try render("dmm")

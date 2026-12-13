@@ -551,6 +551,116 @@ struct DeskTests {
         precondition(desk.pcmBus == nil && desk.frame.metadata.format == "simulation")
     }
 
+    static func radioWorkspace(_ root: URL) async throws {
+        let desk = DeskModel()
+        func ready() async throws -> DeskPage.Analysis {
+            try await wait { !desk.locked }
+            await desk.refreshAnalysis()
+            guard desk.error == nil, let result = desk.current else {
+                throw ScopeError(desk.error ?? desk.analysisError ?? "无射频测量结果")
+            }
+            return result
+        }
+        desk.showRadioDemo(.multitone)
+        let rf = try await ready()
+        let report = rf.rf!
+        precondition(desk.plot == .rf && !desk.radio.complex && report.levelUnit == "dBm")
+        precondition(abs(report.level(report.peak!.power, scale: .tone)! - 3.9794) < 0.001)
+        precondition(rf.rfPreview?.image?.height == 79 && rf.rfPreview?.image?.width == 512)
+        precondition(desk.radio.selection(report) == 875_000...1_000_000)
+        desk.radio.zoom = 810_000...1_240_000
+        desk.radio.marker = .b
+        desk.radio.mark(report.nearestBin(1_125_000), report)
+        desk.radio.display = .waterfall
+        desk.radio.scale = .psd
+        precondition(desk.radio.range(report).count < 500 && desk.current != nil)
+        precondition(desk.radio.levelUnit(report) == "dBm/Hz")
+        desk.radio.waterfallRow = 23
+        let segment = report.waterfall.sampleRange(23)
+        desk.locateWaterfall()
+        precondition(desk.plot == .time && desk.a == segment.lowerBound && desk.b + 1 == segment.upperBound)
+        desk.restoreSignalView()
+        precondition(desk.current != nil && desk.radio.markerB == 1_125_000)
+        desk.radio.rf.fftSize = 2048
+        precondition(desk.current == nil)
+        desk.acquire()
+        let next = try await ready()
+        precondition(next.rf?.fftSize == 2048 && desk.frame.first == RFDemo.multitone.length)
+        desk.radio.ddc.centerHz = 0
+        let id = desk.page.id
+        desk.downconvert()
+        try await wait { !desk.locked }
+        precondition(desk.page.id == id && !desk.hasDDC && desk.error != nil)
+        desk.error = nil
+
+        desk.showRadioDemo(.iq)
+        let iq = try await ready()
+        precondition(desk.plot == .iq && desk.radioPair && desk.radio.complex)
+        precondition(iq.iq!.meanFrequencyHz! > 124_900 && iq.vectors?.density != nil)
+        desk.selectVector(111)
+        precondition(desk.selectedVectorSample == 111)
+        let p = iq.iq!.point(111)
+        let index = iq.vectors!.nearest(i: p.i, q: p.q)!
+        let hit = iq.iq!.point(index)
+        precondition(abs(hit.i - p.i) < 0.01 && abs(hit.q - p.q) < 0.01)
+        desk.radio.iq.conjugate = true
+        let conjugated = try await ready()
+        precondition(conjugated.iq!.meanFrequencyHz! < -124_900)
+        desk.plot = .rf
+        let complex = try await ready()
+        precondition(complex.rf!.isComplex && complex.rf!.minHz == -500_000 && complex.rf!.peak!.dBm == nil)
+        desk.showRadioDemo(.qamIF)
+        _ = try await ready()
+        desk.setGate(.cursors)
+        desk.a = 269
+        desk.b = 149_623
+        desk.radio.markerA = 1_010_000
+        let parent = desk.page.id, gate = desk.gateRange, serial = desk.serial
+        desk.downconvert(to: .vsa)
+        let v = try await ready()
+        precondition(desk.hasDDC && desk.ddcDepth == 1 && desk.centerHz == 1e6)
+        precondition(desk.frame.channels == ["I", "Q"] && desk.radio.complex && desk.gate == .record)
+        precondition(desk.primary == "I" && desk.secondary == "Q" && desk.serial == serial)
+        let vsa = v.vsa!
+        precondition(vsa.reliable && vsa.settings.modulation == .qam16 && vsa.evmRMSPercent! < 0.5)
+        let worst = v.vectors!.first.peakIndex!
+        precondition(vsa.symbols[worst].evmPercent == vsa.evmPeakPercent && desk.radio.index(v) == worst)
+        desk.selectVector(13)
+        let sample = desk.selectedVectorSample!
+        desk.locateVector()
+        precondition(desk.plot == .time && desk.a == Int(sample.rounded()) && desk.b == desk.a)
+        desk.restoreSignalView()
+        precondition(desk.plot == .vsa && desk.selectedVectorSample == sample)
+        let child = desk.page.id
+        desk.radio.ddc = .init(centerHz: 0, bandwidthHz: 180_000, decimation: 2)
+        desk.downconvert(to: .iq)
+        _ = try await ready()
+        precondition(desk.ddcDepth == 2 && desk.frame.metadata.details["sourceStride"] == "8")
+        desk.returnToInput()
+        precondition(desk.page.id == child && desk.ddcDepth == 1 && desk.radio.symbolIndex == 13)
+        let first = Int(desk.frame.metadata.details["inputFirst"]!)!
+        desk.returnToInput(at: sample)
+        precondition(!desk.hasDDC && desk.page.id == parent && desk.plot == .time)
+        precondition(desk.a == Int((Double(first) + sample * 4).rounded()))
+        desk.restoreSignalView()
+        precondition(desk.plot == .rf && desk.gateRange == gate && desk.radio.markerA == 1_010_000)
+        precondition(desk.radio.ddc == RFDemo.qamIF.ddcSettings && !desk.radio.complex)
+        desk.acquire()
+        _ = try await ready()
+        precondition(desk.frame.first == RFDemo.qamIF.length)
+        desk.showRadioDemo(.qam64)
+        let baseband = try await ready()
+        precondition(baseband.vsa?.uniqueDecisions == 64)
+        let file = root.appendingPathComponent("radio.sigmf-meta")
+        try desk.selection.write(.sigmf, to: file, analysis: baseband)
+        let expected = desk.frame.values
+        desk.open(file)
+        _ = try await ready()
+        precondition(desk.frame.values == expected && desk.request.demoRadio == nil)
+        precondition(desk.radio.complex && desk.radio.rf.impedanceOhms == nil)
+        print("Desktop RF: spectrum, waterfall, IQ, VSA, reversible DDC cascade, symbol links and SigMF passed")
+    }
+
     static func exportSession(_ folder: URL) async throws {
         guard try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty else {
             throw ScopeError("Test session requires an empty directory")
@@ -646,6 +756,36 @@ struct DeskTests {
         await desk.refreshAnalysis()
         try export("audio", rows: .harmonics)
         try desk.selection.write(.spectrum, to: folder.appendingPathComponent("audio-fft.csv"), analysis: desk.current)
+        for demo: RFDemo in [.multitone, .iq, .qamIF] {
+            desk.showRadioDemo(demo)
+            try await wait { !desk.locked }
+            desk.acquire()
+            try await wait { !desk.locked }
+            if demo == .qamIF {
+                desk.downconvert(to: .vsa)
+                try await wait { !desk.locked }
+            }
+            desk.setGate(.cursors)
+            desk.a = 83
+            desk.b = 16_466
+            if demo == .multitone {
+                desk.radio.rf.waterfallRows = 5
+                desk.radio.rf.waterfallColumns = 49
+                desk.radio.rf.fftSize = 1024
+            }
+            if demo == .iq { desk.radio.iq = .init(removeDC: true, conjugate: true) }
+            await desk.refreshAnalysis()
+            switch demo {
+            case .multitone:
+                try export("rf", rows: .rfTrace)
+                try desk.selection.write(.waterfall, to: folder.appendingPathComponent("waterfall.csv"), analysis: desk.current)
+            case .iq: try export("iq", rows: .iq)
+            case .qamIF:
+                try export("vsa", rows: .symbols)
+                try desk.selection.write(.sigmf, to: folder.appendingPathComponent("vsa.sigmf-meta"), analysis: desk.current)
+            default: break
+            }
+        }
         for bus in LogicBus.allCases {
             desk.showLogicDemo(bus)
             try await wait { !desk.locked }
@@ -888,6 +1028,7 @@ struct DeskTests {
         try await signalWorkspace(root)
         try await instruments(root)
         try await audioWorkspace(root)
+        try await radioWorkspace(root)
         print("Desk model: acquisitions, replay, trigger gates, math, reference, history, error recovery and stop passed")
     }
 }

@@ -49,6 +49,8 @@ struct DeskInspector: View {
                     desk.request.splitLanes = false
                     desk.request.monitorCache = false
                     desk.request.demoBus = nil
+                    desk.request.demoRadio = nil
+                    desk.request.radioNoise = nil
                     desk.capture.mode = .sample
                     desk.armed = false
                 })) {
@@ -58,7 +60,23 @@ struct DeskInspector: View {
             acquisitionModes
             switch desk.request.source {
             case .simulation:
-                if let bus = desk.request.demoBus {
+                if let demo = desk.request.demoRadio {
+                    DeskSection("射频模拟源", "antenna.radiowaves.left.and.right") {
+                        Picker("波形", selection: Binding(get: { demo }, set: desk.showRadioDemo)) {
+                            ForEach(RFDemo.allCases, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        LabeledContent("采样率", value: compact(demo.rate, "S/s"))
+                        integer("每帧点数", $desk.request.simulation.samples)
+                        number("均匀噪声峰值", Binding(get: { desk.request.radioNoise ?? demo.noise },
+                                                   set: { desk.request.radioNoise = $0 }), "V")
+                        speed
+                        if let validation { DeskHint(validation) }
+                        HStack {
+                            Button("重置示例") { desk.showRadioDemo(demo) }
+                            Button("返回模拟信号发生器") { desk.showAnalogDemo() }
+                        }
+                    }
+                } else if let bus = desk.request.demoBus {
                     DeskSection("数字模拟源", "waveform.path") {
                         LabeledContent("协议", value: bus.title)
                         LabeledContent("采样率", value: compact(bus == .i2s ? LogicBus.lj.exampleRate : bus.exampleRate, "S/s"))
@@ -192,6 +210,13 @@ struct DeskInspector: View {
     }
 
     private var validation: String? {
+        if let demo = desk.request.demoRadio {
+            guard (1...Waveform.maxSamples).contains(desk.request.simulation.samples),
+                  (0...100).contains(desk.request.radioNoise ?? demo.noise) else {
+                return "每帧 1 至 200 万点，噪声峰值 0 至 100 V。"
+            }
+            return nil
+        }
         do { try desk.request.simulation.validate(); return nil }
         catch { return error.localizedDescription }
     }
@@ -240,7 +265,8 @@ struct DeskInspector: View {
             integer("最大帧数", $desk.recordLimit, "帧")
             if desk.request.source == .simulation, desk.request.demoBus == nil, validation == nil, (1...10_000).contains(desk.recordLimit) {
                 let simulation = desk.request.simulation
-                let bytes = simulation.samples * simulation.channels.count * 8 * desk.recordLimit
+                let count = desk.request.demoRadio.map { $0.real ? 1 : 2 } ?? simulation.channels.count
+                let bytes = simulation.samples * count * 8 * desk.recordLimit
                 LabeledContent("样点占用", value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
             }
             Button("选择目录并录制…") { desk.record() }

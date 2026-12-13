@@ -22,6 +22,8 @@ enum DeskColor {
         case "PCM6": return accent
         case "PCM7": return Color(red: 0.60, green: 0.66, blue: 1)
         case "M": return Color(red: 0.70, green: 0.60, blue: 1)
+        case "I": return accent
+        case "Q": return blue
         default:
             if name.hasPrefix("PCM"), let slot = Int(name.dropFirst(3)), (8...31).contains(slot) {
                 // Spread adjacent TDM slots around the hue wheel. Nonconsecutive
@@ -55,6 +57,9 @@ extension DeskPlot {
         switch self {
         case .time: return "waveform.path"
         case .spectrum: return "waveform"
+        case .rf: return "chart.xyaxis.line"
+        case .iq: return "waveform.path"
+        case .vsa: return "circle.grid.3x3"
         case .audio: return "hifispeaker"
         case .xy: return "circle.dotted"
         case .histogram: return "chart.bar.fill"

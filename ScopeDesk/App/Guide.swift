@@ -6,6 +6,7 @@ import Combine
 enum GuideTopic: String, CaseIterable {
     case start = "README", acquisition = "Acquisition", measurement = "Analysis", xy = "XY"
     case meters = "Meters", audio = "Audio", waveAudio = "WaveAudio"
+    case rf = "RFSpectrum", ddc = "DDC", iq = "IQ", vsa = "VSA", sigmf = "SigMF"
     case signal = "SignalAnalysis", generator = "SignalDemo", mcp = "MCP", logic = "Logic"
     case serial = "Serial", synchronous = "Synchronous", can = "CAN", canfd = "CANFD"
     case industrial = "Industrial", peripheral = "Peripheral", pulse = "PulseCodes"
@@ -45,6 +46,9 @@ enum GuideTopic: String, CaseIterable {
         case .pwm, .integrity: return .signal
         case .dmm, .counter: return .meters
         case .audio: return .audio
+        case .rf: return .rf
+        case .iq: return .iq
+        case .vsa: return .vsa
         case .xy: return .xy
         case .spectrum, .histogram: return .measurement
         case .time: return desk.inspector == 0 ? .acquisition : .measurement

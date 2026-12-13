@@ -4,6 +4,9 @@ import CoreGraphics
 enum DeskPlot: String, CaseIterable, Codable {
     case time = "时域"
     case spectrum = "频谱"
+    case rf = "频谱仪"
+    case iq = "I/Q"
+    case vsa = "VSA"
     case audio = "音频"
     case xy = "XY"
     case histogram = "分布"
@@ -15,6 +18,10 @@ enum DeskPlot: String, CaseIterable, Codable {
 
     var signal: Bool { self == .pwm || self == .integrity }
     var meter: Bool { self == .dmm || self == .counter }
+    var radio: Bool { self == .rf || self == .iq || self == .vsa }
+    var needsClock: Bool { self == .spectrum || self == .audio || self == .rf || self == .vsa }
+    var needsPair: Bool { self == .xy || self == .iq || self == .vsa }
+    var label: String { self == .spectrum ? "FFT" : rawValue }
 }
 
 enum DeskSource: String, CaseIterable, Codable {
@@ -75,6 +82,8 @@ struct DeskRequest: Equatable {
     var source = DeskSource.simulation
     var simulation = ScopeSimulation()
     var demoBus: LogicBus?
+    var demoRadio: RFDemo?
+    var radioNoise: Double?
     var demoChunk: Int?
     var file: URL?
     var followLatest = false
@@ -93,7 +102,8 @@ struct DeskRequest: Equatable {
         guard source == previous.source else { return false }
         switch source {
         case .simulation:
-            return demoBus == previous.demoBus && Set(simulation.channels.keys) == Set(previous.simulation.channels.keys)
+            return demoBus == previous.demoBus && demoRadio == previous.demoRadio
+                && Set(simulation.channels.keys) == Set(previous.simulation.channels.keys)
         case .file:
             return file == previous.file && raw == previous.raw && splitLanes == previous.splitLanes
         case .device:
@@ -105,6 +115,10 @@ struct DeskRequest: Equatable {
         switch source {
         case .simulation:
             if let demoBus { return try .logicExample(demoBus, first: offset, count: demoChunk, tone: demoBus == .i2s) }
+            if let demoRadio {
+                return try demoRadio.frame(first: offset, count: demoChunk ?? simulation.samples,
+                                           noiseV: radioNoise, seed: simulation.seed)
+            }
             return try .simulate(simulation, first: offset)
         case .file:
             guard let file else { throw ScopeError("请先打开波形文件") }
@@ -269,6 +283,10 @@ struct DeskPage {
         var dmm: DMMSettings?
         var counter: CounterSettings?
         var audio: AudioSettings?
+        var rf: RFSettings?
+        var complexRF = false
+        var iq: IQSettings?
+        var vsa: VSASettings?
         var signalOffset = 0
     }
 
@@ -287,6 +305,12 @@ struct DeskPage {
         var counter: CounterReport?
         var audio: AudioReport?
         var audioPeaks: PeakIndex?
+        var rf: RFReport?
+        var rfPreview: RFPreview?
+        var iq: IQReport?
+        var vsa: VSAReport?
+        var vectors: VectorPreview?
+        var errors: VectorPreview?
         var edges: EdgeProfile?
         var eyeImage: CGImage?
         var eyeRange: ClosedRange<Double>?
@@ -304,6 +328,12 @@ struct DeskPage {
             }
         }
         let x = try values(key.channel, range)
+        func quadrature() throws -> ArraySlice<Double> {
+            guard key.channel != key.other, channels.contains(key.other), unit(key.other) == unit(key.channel) else {
+                throw ScopeError("请选择单位相同的两路信号作为 I 和 Q，或先将单路中频信号下变频")
+            }
+            return try values(key.other, range)
+        }
         switch key.plot {
         case .histogram:
             result.histogram = try ScopeDSP.histogram(x, bins: key.bins)
@@ -312,6 +342,21 @@ struct DeskPage {
                                         settings: key.audio ?? .init())
             result.audio = audio
             result.audioPeaks = PeakIndex(audio.spectrum.amplitudes)
+        case .rf:
+            let report = try RFReport(x, quadrature: key.complexRF ? quadrature() : nil, unit: unit(key.channel),
+                                      intervalS: frame.clock(), settings: key.rf ?? .init())
+            result.rf = report
+            result.rfPreview = RFPreview(report)
+        case .iq:
+            let report = try IQReport(x, quadrature(), unit: unit(key.channel), intervalS: frame.intervalS,
+                                      settings: key.iq ?? .init())
+            result.iq = report
+            result.vectors = try VectorPreview(iq: report)
+        case .vsa:
+            let report = try VSAReport(x, quadrature(), intervalS: frame.clock(), settings: key.vsa ?? .init())
+            result.vsa = report
+            result.vectors = try VectorPreview(vsa: report)
+            result.errors = try VectorPreview(errors: report)
         case .spectrum:
             result.spectrum = try ScopeDSP.spectrum(x, intervalS: frame.clock(), window: key.window,
                                                     removeDC: key.removeDC, maxFFT: key.fftLimit)
@@ -366,7 +411,7 @@ struct DeskPage {
     }
 }
 
-private extension DeskPage {
+extension DeskPage {
     // Make the occupancy image off the UI actor. One translucent pixel per
     // occupied cell keeps isolated pairs visible among frequent samples.
     static func bitmap(_ density: [UInt32], width: Int, height: Int, peak: UInt32) -> CGImage? {

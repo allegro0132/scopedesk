@@ -2,12 +2,15 @@ import Foundation
 
 enum DeskOutput {
     case csv, relativeCSV, snapshot, report, spectrum, peaks, decoded, cycles, mask, timing, meter, wav, harmonics
+    case rfTrace, waterfall, iq, symbols, sigmf
     var ext: String {
         switch self {
         case .csv, .relativeCSV, .spectrum, .peaks, .decoded, .cycles, .mask, .timing, .meter, .harmonics: return "csv"
         case .snapshot: return "scope"
         case .report: return "json"
         case .wav: return "wav"
+        case .rfTrace, .waterfall, .iq, .symbols: return "csv"
+        case .sigmf: return "sigmf-meta"
         }
     }
 }
@@ -51,6 +54,17 @@ struct DeskSelection {
             case .audio:
                 guard let report = analysis.audio else { return snapshot }
                 action = .audio(channel: channel, settings: report.settings)
+            case .rf:
+                guard let report = analysis.rf, !report.isComplex || frame.channels.contains(key.other) else {
+                    return snapshot
+                }
+                action = .rf(channel: channel, quadrature: report.isComplex ? key.other : nil, settings: report.settings)
+            case .iq:
+                guard let report = analysis.iq, frame.channels.contains(key.other) else { return snapshot }
+                action = .iq(channel: channel, quadrature: key.other, settings: report.settings)
+            case .vsa:
+                guard let report = analysis.vsa, frame.channels.contains(key.other) else { return snapshot }
+                action = .vsa(channel: channel, quadrature: key.other, settings: report.settings)
             case .xy:
                 guard analysis.phase != nil, frame.channels.contains(key.other) else { return snapshot }
                 action = .xy(channel: channel, other: key.other)
@@ -171,6 +185,16 @@ struct DeskSelection {
             result["first"] = key.range.lowerBound
         }
         if let audio = analysis.audio { result["audio"] = try encodedObject(audio) }
+        if key.plot.radio {
+            let origin = try RFOrigin(frame)
+            result["first"] = key.range.lowerBound
+            result["sourceMap"] = ["sourceFirst": origin.sourceFirst, "sourceStride": origin.sourceStride,
+                                   "sourceDelaySamples": origin.sourceDelaySamples]
+            if key.complexRF || key.plot.needsPair { result["quadrature"] = key.other }
+            if let rf = analysis.rf { result["rf"] = try encodedObject(rf) }
+            if let iq = analysis.iq { result["iq"] = try encodedObject(iq) }
+            if let vsa = analysis.vsa { result["vsa"] = try encodedObject(vsa) }
+        }
         if let dmm = analysis.dmm { result["dmm"] = try meterSummary(dmm) }
         if let counter = analysis.counter { result["counter"] = try meterSummary(counter) }
         if let pwm = analysis.pwm { result["pwm"] = try encodedObject(pwm) }
@@ -232,6 +256,14 @@ struct DeskSelection {
         case .snapshot: try ScopeSnapshot.write(annotated(try selected(), analysis: analysis), to: url)
         case .csv, .relativeCSV: try selected(relative: type == .relativeCSV).csv().write(to: url, options: .atomic)
         case .wav: try WaveAudio.write(selected(), to: url)
+        case .sigmf:
+            guard key.complexRF || key.plot == .iq || key.plot == .vsa else {
+                throw ScopeError("请先选择复数 I/Q 输入")
+            }
+            try SigMF.write(selected(), i: key.channel, q: key.other, to: url)
+        case .rfTrace, .waterfall, .iq, .symbols:
+            guard let analysis, analysis.key == key else { throw ScopeError("请先完成当前选区的射频分析") }
+            try DeskRadioCSV.write(type, analysis: analysis, frame: page.frame, to: url)
         case .report:
             guard let analysis else { throw ScopeError("请等待测量完成") }
             try report(analysis).write(to: url, options: .atomic)

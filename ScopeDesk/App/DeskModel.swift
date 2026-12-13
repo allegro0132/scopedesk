@@ -33,8 +33,14 @@ final class DeskModel: ObservableObject {
     @Published var editChannel = "A0"
 
     @Published var plot = DeskPlot.time {
-        didSet { if plot != oldValue { heldMeter = nil } }
+        didSet {
+            if plot != oldValue { heldMeter = nil }
+            if plot == .iq || plot == .vsa {
+                radio.setComplex(true, rate: frame.intervalS.map { 1 / $0 })
+            }
+        }
     }
+    @Published var radio = DeskRadio()
     @Published var xyDensity = false
     @Published var audio = AudioSettings() {
         didSet { if audio != oldValue { audioZoom = nil; audioHarmonic = nil } }
@@ -42,8 +48,11 @@ final class DeskModel: ObservableObject {
     @Published var audioLogarithmic = true
     @Published var audioHarmonic: Int?
     @Published var audioZoom: ClosedRange<Double>?
-    @Published private var pcmSource: BusBookmark?
+    @Published private var inputs = [InputBookmark]()
+    private var pcmSource: InputBookmark? { inputs.last?.pcm == true ? inputs.last : nil }
     var pcmBus: LogicBus? { pcmSource?.logic.bus }
+    var hasDDC: Bool { inputs.last?.pcm == false }
+    var ddcDepth: Int { inputs.filter { !$0.pcm }.count }
     @Published var logic = LogicOptions() {
         didSet {
             if logic != oldValue { logicPageAnchor = nil; selectedLogicIndex = nil }
@@ -158,6 +167,8 @@ final class DeskModel: ObservableObject {
                      pwm: plot == .pwm ? pwm : nil, integrity: plot == .integrity ? integrity : nil,
                      dmm: plot == .dmm ? dmm : nil, counter: plot == .counter ? counter : nil,
                      audio: plot == .audio ? audio : nil,
+                     rf: plot == .rf ? radio.rf : nil, complexRF: plot == .rf && radio.complex,
+                     iq: plot == .iq ? radio.iq : nil, vsa: plot == .vsa ? radio.vsa : nil,
                      signalOffset: plot.signal || plot.meter ? signalOffset : 0)
     }
     var current: DeskPage.Analysis? { analysis?.key == key ? analysis : nil }
@@ -227,6 +238,8 @@ final class DeskModel: ObservableObject {
             audioHarmonic = nil
             if dmm.relative != nil { dmm.relative = nil }
             if page.unit(primary) != page.unit(name) {
+                radio.rf.impedanceOhms = nil
+                radio.rf.fullScale = page.unit(name) == "FS" ? 1 : nil
                 audio.fullScale = nil
                 dmm = .init(gate: dmm.gate)
                 counter.threshold = nil; counter.hysteresis = nil
@@ -293,10 +306,10 @@ final class DeskModel: ObservableObject {
 
     private func install(_ next: DeskPage, hits: TriggerSearch.Result? = nil, applied: (TriggerSearch, String)? = nil,
                          remember: Bool = true,
-                         preserve: Bool = false) {
+                         preserve: Bool = false, resetRadio: Bool = true) {
         let previous = page
         let keep = preserve && previous.frame.count == next.frame.count && previous.frame.channels == next.frame.channels
-        pcmSource = nil
+        inputs = []
         page = next
         if signalPage != nil { signalPage = nil }
         if signalReturn != nil { signalReturn = nil }
@@ -317,6 +330,7 @@ final class DeskModel: ObservableObject {
         if !names.contains(secondary) || primary == secondary {
             secondary = names.first { $0 != primary } ?? primary
         }
+        prepareRadio(previous: previous.frame, reset: resetRadio)
         prepareMeters(previous: previous)
         if previous.frame.intervalS != frame.intervalS {
             audio = .init()
@@ -337,7 +351,7 @@ final class DeskModel: ObservableObject {
                 trigger.hysteresis = m.peakToPeak * 0.01
             }
         }
-        if frame.intervalS == nil && (plot == .spectrum || plot == .audio) || names.count < 2 && plot == .xy { plot = .time }
+        if frame.intervalS == nil && plot.needsClock || names.count < 2 && plot.needsPair { plot = .time }
         if !keep || hits != nil || !matches.isEmpty { updateMatches(hits, applied: applied) }
         if trigger.length > frame.count && hits == nil && !preserve && frame.metadata.details["acquisition"] != "roll" {
             trigger.length = max(1, frame.count / 4)
@@ -411,7 +425,8 @@ final class DeskModel: ObservableObject {
                     hidden.remove("M")
                     if primary == "M" { select(frame.channels[0]) }
                     if secondary == "M" { secondary = channels.first { $0 != primary } ?? primary }
-                    if channels.count == 1 && plot == .xy { plot = .time }
+                    if channels.count == 1 && plot.needsPair { plot = .time }
+                    if channels.count == 1 { radio.setComplex(false, rate: frame.intervalS.map { 1 / $0 }) }
                 }
                 status = math == nil ? "数学通道已关闭" : "数学通道已更新"
             } catch { self.error = error.localizedDescription }
@@ -545,7 +560,8 @@ final class DeskModel: ObservableObject {
                     request = input
                     lastRequest = input
                     appliedMath = useMath
-                    install(result, hits: update.hits, applied: applied, preserve: loop && pages > 0)
+                    install(result, hits: update.hits, applied: applied, preserve: loop && pages > 0,
+                            resetRadio: !sameInputs && pages == 0)
                     pages += 1
                     if loop {
                         liveQuery = key
@@ -583,6 +599,8 @@ final class DeskModel: ObservableObject {
         capture.mode = .sample
         request.source = .file
         request.demoBus = nil
+        request.demoRadio = nil
+        request.radioNoise = nil
         request.file = url
         request.followLatest = false
         request.offset = 0
@@ -673,12 +691,18 @@ final class DeskModel: ObservableObject {
     }
 }
 
-// Keep one reversible transition from protocol words to PCM. The raw bus
-// stays immutable, including its trigger and the independent logic viewport.
-// Only the capture itself goes in history, so revisiting the bus is lossless
-// even when history has already evicted it.
+// Keep the immutable input at each conversion. A DDC cascade may start
+// with a decoded PCM record. Only the acquired frame goes into history.
 extension DeskModel {
-    private struct BusBookmark {
+    private struct InputBookmark {
+        let pcm: Bool
+        let plot: DeskPlot
+        let inspector: Int
+        let radio: DeskRadio
+        let audio: AudioSettings
+        let audioZoom: ClosedRange<Double>?
+        let audioHarmonic: Int?
+        let audioLogarithmic: Bool
         let page: DeskPage
         let lastRequest: DeskRequest?
         let primary, secondary: String
@@ -706,6 +730,92 @@ extension DeskModel {
         let detection: DeskDetection?
     }
 
+    private func enterDerived(_ next: DeskPage, target: DeskPlot, pcm: Bool) {
+        let bookmark = InputBookmark(
+            pcm: pcm, plot: plot, inspector: inspector, radio: radio, audio: audio, audioZoom: audioZoom,
+            audioHarmonic: audioHarmonic, audioLogarithmic: audioLogarithmic,
+            page: page, lastRequest: lastRequest, primary: primary, secondary: secondary,
+            hidden: hidden, vertical: vertical, stacked: stacked, compare: compare, showReference: showReference,
+            formula: formula, appliedMath: appliedMath, exportMath: exportMath, frequencyRange: frequencyRange,
+            trigger: trigger, triggerChannel: triggerChannel, armed: armed, matches: matches,
+            matchedSettings: matchedSettings, totalMatches: totalMatches, matchIndex: matchIndex,
+            viewport: viewport, gate: gate, cursors: cursors, a: a, b: b, logic: logic,
+            logicView: logicView, logicPageAnchor: logicPageAnchor,
+            selectedLogicIndex: selectedLogicIndex, detection: detection)
+        let parents = inputs
+        lastRequest = nil
+        appliedMath = nil
+        armed = false
+        compare = false
+        showReference = false
+        cursors = false
+        stacked = true
+        vertical = [:]
+        hidden = []
+        setGate(.record)
+        install(next, remember: false)
+        inputs = parents + [bookmark]
+        if !pcm {
+            radio.vsa = bookmark.radio.vsa
+            radio.rf.impedanceOhms = bookmark.radio.rf.impedanceOhms
+            radio.rf.window = bookmark.radio.rf.window
+            radio.rf.fftSize = bookmark.radio.rf.fftSize
+        }
+        plot = target
+        inspector = 2
+    }
+
+    func downconvert(to target: DeskPlot = .iq) {
+        guard !locked, plot.radio, target.radio else { return }
+        guard frame.channels.contains(primary), !usesQuadrature || radioPair else {
+            error = "DDC 需要原始通道。复输入还需选择不同的 I、Q 两路。"
+            return
+        }
+        let source = frame, query = key, options = radio.ddc
+        let q = usesQuadrature ? secondary : nil
+        busy = true
+        status = "正在混频、低通滤波并抽取…"
+        Task {
+            defer { busy = false }
+            do {
+                let next = try await Task.detached(priority: .userInitiated) {
+                    let ddc = try DDCResult(frame: source, range: query.range, channel: query.channel,
+                                            quadrature: q, settings: options)
+                    return try DeskPage(ddc.frame)
+                }.value
+                guard key == query, radio.ddc == options else {
+                    status = "输入或 DDC 设置已改变，保留原始波形"
+                    return
+                }
+                enterDerived(next, target: target, pcm: false)
+                status = "DDC ×\(options.decimation) 抽取 · \(frame.count) 对 I/Q · 已补偿滤波延迟"
+            } catch {
+                status = "DDC 未完成，保留输入"
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// Map a fractional symbol center into the parent. Time cursors are
+    /// discrete, so the closest sample and exact center are shown separately.
+    func returnToInput(at position: Double? = nil) {
+        guard !locked, hasDDC, let state = inputs.last else { return }
+        var center: Double?
+        if let position {
+            guard position.isFinite, position >= 0, position <= Double(frame.count - 1),
+                  let first = frame.metadata.details["inputFirst"].flatMap(Int.init),
+                  let stride = frame.metadata.details["inputStride"].flatMap(Int.init) else { return }
+            center = Double(first) + position * Double(stride)
+        }
+        restoreInput(state)
+        status = "已返回 DDC 输入 · \(frame.source)"
+        if let center, center >= 0, center < Double(frame.count) {
+            let at = min(gateRange.upperBound - 1, max(gateRange.lowerBound, Int(center.rounded())))
+            showSignalInTime(at, 1)
+            status = String(format: "DDC 输入页内点 %.4f · 游标取最近样点 %d", center, at)
+        }
+    }
+
     func extractPCM(slotIndices: [Int]? = nil, nominalRateHz: Double? = nil) {
         guard !locked, let data = current?.logic, data.report.options.bus.audio, pcmSource == nil else { return }
         let original = page, query = key
@@ -723,27 +833,7 @@ extension DeskModel {
                     status = "选区或协议已改变，请重新提取"
                     return
                 }
-                let bookmark = BusBookmark(
-                    page: original, lastRequest: lastRequest, primary: primary, secondary: secondary,
-                    hidden: hidden, vertical: vertical, stacked: stacked, compare: compare, showReference: showReference,
-                    formula: formula, appliedMath: appliedMath, exportMath: exportMath, frequencyRange: frequencyRange,
-                    trigger: trigger, triggerChannel: triggerChannel, armed: armed, matches: matches,
-                    matchedSettings: matchedSettings, totalMatches: totalMatches, matchIndex: matchIndex,
-                    viewport: viewport, gate: gate, cursors: cursors, a: a, b: b, logic: logic,
-                    logicView: logicView, logicPageAnchor: logicPageAnchor,
-                    selectedLogicIndex: selectedLogicIndex, detection: detection)
-                lastRequest = nil
-                appliedMath = nil
-                armed = false
-                compare = false
-                showReference = false
-                cursors = false
-                stacked = true
-                setGate(.record)
-                install(next, remember: false)
-                pcmSource = bookmark
-                plot = .audio
-                inspector = 2
+                enterDerived(next, target: .audio, pcm: true)
                 status = "已提取 \(frame.channels.count) 路 PCM · 每路 \(frame.count) 点 · 返回逻辑可查看原始总线"
             } catch {
                 status = "PCM 提取失败，保留原始总线"
@@ -754,7 +844,16 @@ extension DeskModel {
 
     func returnToLogic() {
         guard !locked, let state = pcmSource else { return }
+        restoreInput(state)
+        plot = .logic
+        inspector = 4
+        status = "已返回 \(logic.bus.title) 原始波形"
+    }
+
+    private func restoreInput(_ state: InputBookmark) {
+        let parents = Array(inputs.dropLast())
         install(state.page, remember: false)
+        inputs = parents
         lastRequest = state.lastRequest
         primary = state.primary
         secondary = state.secondary
@@ -784,9 +883,13 @@ extension DeskModel {
         logicPageAnchor = state.logicPageAnchor
         selectedLogicIndex = state.selectedLogicIndex
         detection = state.detection
-        plot = .logic
-        inspector = 4
-        status = "已返回 \(logic.bus.title) 原始波形"
+        plot = state.plot
+        inspector = state.inspector
+        radio = state.radio
+        audio = state.audio
+        audioZoom = state.audioZoom
+        audioHarmonic = state.audioHarmonic
+        audioLogarithmic = state.audioLogarithmic
     }
 
     /// A PCM point represents a whole synchronous frame. Its transmitted

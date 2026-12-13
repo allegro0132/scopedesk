@@ -284,7 +284,8 @@ struct TimePlot: View {
             g.label("T", x(event.index), 8, &context, color: DeskColor.amber, weight: .bold)
         }
         if desk.cursors {
-            for (label, i) in [("A", desk.a), ("B", desk.b)] where range.contains(i) {
+            let handles = desk.a == desk.b ? [("A·B", desk.a)] : [("A", desk.a), ("B", desk.b)]
+            for (label, i) in handles where range.contains(i) {
                 g.rule(x(i), color: DeskColor.blue, &context)
                 g.label(label, x(i), 8, &context, color: DeskColor.blue, weight: .bold)
             }

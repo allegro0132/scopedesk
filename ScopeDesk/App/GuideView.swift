@@ -11,6 +11,11 @@ struct DeskCommands: Commands {
             Button("数字万用表 · 电源纹波") { load { desk.showMeterDemo(.dmm) } }.disabled(desk.locked)
             Button("频率计数器 · 扫频") { load { desk.showMeterDemo(.counter) } }.disabled(desk.locked)
             Button("音频测试音 · 谐波与噪声") { load { desk.showAudioDemo() } }.disabled(desk.locked)
+            Menu("射频与矢量") {
+                ForEach(RFDemo.allCases, id: \.self) { demo in
+                    Button(demo.title) { load { desk.showRadioDemo(demo) } }.disabled(desk.locked)
+                }
+            }
             Button("PWM 调制") { load { desk.showSignalDemo(.pwm) } }.disabled(desk.locked)
             Button("NRZ 眼图与 TIE") { load { desk.showSignalDemo(.integrity) } }.disabled(desk.locked)
             Divider()
@@ -27,6 +32,13 @@ struct DeskCommands: Commands {
             Button("ScopeDesk 使用指南") { read(.start) }
             Button("万用表与频率计数器") { read(.meters) }
             Button("音频分析与 PCM 提取") { read(.audio) }
+            Menu("射频与矢量") {
+                Button("频谱仪与瀑布图") { read(.rf) }
+                Button("数字下变频 DDC") { read(.ddc) }
+                Button("I/Q 波形") { read(.iq) }
+                Button("VSA 与调制误差") { read(.vsa) }
+                Button("SigMF 文件") { read(.sigmf) }
+            }
             Button("逻辑分析仪与协议") { read(.logic) }
             Button("MCP 配置与调用") { read(.mcp) }
         }

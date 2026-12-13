@@ -3,7 +3,7 @@ import Foundation
 
 /// Decode and measure synchronously into a bounded buffer. Only publish the
 /// complete file after the producer, row count check and final write succeed.
-private final class DeskCSV {
+final class DeskCSV {
     private let file: FileHandle
     private var buffer = Data()
     private var error: Error?
