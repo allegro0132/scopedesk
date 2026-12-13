@@ -373,6 +373,75 @@ struct DeskTests {
     }
 
     /// Use the same selection, annotation and export methods as the buttons.
+    static func instruments(_ root: URL) async throws {
+        let desk = DeskModel()
+        desk.showMeterDemo(.dmm)
+        try await wait { !desk.locked }
+        await desk.refreshAnalysis()
+        let first = desk.current!.dmm!
+        precondition(first.series.plan.total == 120 && first.series.trend.count == 120)
+        let d = first.series.latest!
+        precondition(abs(d.value! - 3.3) < 0.002 && abs(d.acRMS - 0.2 / sqrt(2)) < 0.002)
+        desk.turnSignalPage(96)
+        await desk.refreshAnalysis()
+        precondition(desk.meterLog.frames == 1 && desk.current?.dmm?.series.readings.count == 24)
+        desk.zeroMeter()
+        await desk.refreshAnalysis()
+        precondition(desk.dmm.relative == d.absolute && desk.current?.dmm?.series.latest?.value == 0)
+        desk.holdReading()
+        let pinned = desk.heldMeter!
+        desk.fps = 20
+        desk.acquire(loop: true)
+        try await wait { desk.meterLog.frames >= 3 }
+        desk.stop()
+        try await wait { !desk.locked }
+        precondition(desk.serial > pinned.serial && desk.displayedLog.frames == 1 &&
+                     desk.displayedMeter?.key.id == pinned.selection.page.id && desk.page.id != pinned.selection.page.id)
+        let file = root.appendingPathComponent("held.csv")
+        try pinned.selection.write(.meter, to: file, analysis: pinned.analysis)
+        let csv = try String(contentsOf: file, encoding: .utf8).split(separator: "\n")
+        precondition(csv.count == 121 && csv[1].hasPrefix("0,A0,0,0,200,"))
+        desk.holdReading()
+        precondition(desk.heldMeter == nil && desk.displayedLog.frames > 1)
+        desk.resetMeterLog()
+        precondition(desk.meterLog.frames == 1)
+        desk.setDMMMode(.currentDC)
+        await desk.refreshAnalysis()
+        precondition(desk.analysisError != nil && desk.current == nil)
+        desk.select("A1")
+        desk.dmm.shuntOhms = 0.1
+        await desk.refreshAnalysis()
+        precondition(abs(desk.current!.dmm!.series.latest!.value! - 0.12) < 1e-9 && desk.dmm.relative == nil)
+
+        desk.showMeterDemo(.counter)
+        try await wait { !desk.locked }
+        await desk.refreshAnalysis()
+        let report = desk.current!.counter!
+        precondition(report.series.plan.total == 100 && report.series.alerts > 10 && report.series.alerts < 50)
+        precondition(report.series.statistics!.minimum > 9750 && report.series.statistics!.maximum < 10250)
+        desk.turnSignalPage(96)
+        await desk.refreshAnalysis()
+        let gate = desk.current!.counter!.series.readings[0]
+        desk.showSignalInTime(gate.first, gate.count)
+        precondition(desk.plot == .time && desk.a == 96000 && desk.b == 97000)
+        desk.restoreSignalView()
+        precondition(desk.plot == .counter && desk.signalOffset == 96)
+        desk.setCounterMode(.ratio)
+        await desk.refreshAnalysis()
+        precondition(desk.counter.other == "A1" && desk.current?.counter?.totalOtherEdges == 399)
+        desk.select("A1")
+        precondition(desk.counter.other == "A0")
+        desk.setCounterMode(.rpm)
+        desk.counter.gate = .init(seconds: 0.0001)
+        let raw = root.appendingPathComponent("meter.raw")
+        try Data(repeating: 1, count: 1024).write(to: raw)
+        desk.open(raw)
+        try await wait { !desk.locked }
+        await desk.refreshAnalysis()
+        precondition(desk.counter.mode == .frequency && desk.counter.gate.seconds == nil &&
+                     desk.dmm.mode == .dc && desk.current?.counter?.series.latest?.status == .noSignal)
+    }
+
     static func exportSession(_ folder: URL) async throws {
         guard try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty else {
             throw ScopeError("Test session requires an empty directory")
@@ -440,6 +509,22 @@ struct DeskTests {
                 try desk.selection.write(.snapshot, to: folder.appendingPathComponent("timing.scope"), analysis: desk.current)
                 try desk.selection.write(.timing, to: folder.appendingPathComponent("timing.csv"), analysis: desk.current)
             }
+        }
+        for view: DeskPlot in [.dmm, .counter] {
+            desk.showMeterDemo(view)
+            try await wait { !desk.locked }
+            desk.acquire()
+            try await wait { !desk.locked }
+            desk.setGate(.cursors)
+            desk.a = 13; desk.b = desk.frame.count - 9
+            if view == .dmm {
+                desk.dmm.relative = 3.3
+                desk.dmm.lowerLimit = -0.0001
+            }
+            await desk.refreshAnalysis()
+            desk.turnSignalPage(96)
+            await desk.refreshAnalysis()
+            try export(view == .dmm ? "dmm" : "counter", rows: .meter)
         }
         for bus in LogicBus.allCases {
             desk.showLogicDemo(bus)
@@ -672,6 +757,7 @@ struct DeskTests {
         try await sharedStream(root)
         try await logicWorkspace()
         try await signalWorkspace(root)
+        try await instruments(root)
         print("Desk model: acquisitions, replay, trigger gates, math, reference, history, error recovery and stop passed")
     }
 }

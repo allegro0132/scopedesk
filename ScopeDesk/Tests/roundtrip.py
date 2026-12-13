@@ -136,6 +136,29 @@ def verify(client, root):
                     assert math.isclose(float(row['tieUI']), event['tieUI'], abs_tol=1e-12)
                     assert math.isclose(float(row['tie_s']), event['tieS'], abs_tol=1e-16)
 
+    for name in ('dmm', 'counter'):
+        page, report, rows = exported(name)
+        expected = report[name]
+        assert len(rows) == expected['total'] > 96
+        for start in range(0, len(rows), 67):
+            actual = suggested(page, name, offset=start, limit=67)[name]
+            assert actual['settings'] == expected['settings']
+            assert actual['statistics'] == expected['statistics'] and actual['unit'] == expected['unit']
+            assert len(actual['readings']) == min(len(rows) - start, 67)
+            for item, row in zip(actual['readings'], rows[start:]):
+                assert int(row['index']) == item['index'] and int(row['count']) == item['count']
+                assert int(row['first']) == item['first'] + report['first']
+                assert int(row['sourceFirst']) == item['first'] + page['sourceFirst']
+                assert row['unit'] == actual['unit'] and row['status'] == item['status']
+                assert float(row['value']) == item['value']
+                length = item['count'] - (1 if name == 'counter' else 0)
+                assert math.isclose(float(row['duration_s']), length * page['intervalS'])
+                assert math.isclose(float(row['time_s']), page['startS'] + item['first'] * page['intervalS'])
+                if name == 'dmm':
+                    assert float(row['absolute']) == item['absolute'] and float(row['acRMS']) == item['acRMS']
+                else:
+                    assert int(row['edges']) == item['edges'] and float(row['frequency_Hz']) == item['frequencyHz']
+                    assert math.isclose(float(row['firstEdge']), item['firstEdge'] + report['first'])
     protocols = set(next(t for t in client.rpc('tools/list')['tools'] if t['name'] == 'scope_decode')
                     ['inputSchema']['properties']['protocol']['enum'])
     assert protocols == {f.stem[6:] for f in root.glob('logic-*.scope')}

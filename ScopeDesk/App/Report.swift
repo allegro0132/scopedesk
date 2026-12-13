@@ -1,10 +1,10 @@
 import Foundation
 
 enum DeskOutput {
-    case csv, relativeCSV, snapshot, report, spectrum, peaks, decoded, cycles, mask, timing
+    case csv, relativeCSV, snapshot, report, spectrum, peaks, decoded, cycles, mask, timing, meter
     var ext: String {
         switch self {
-        case .csv, .relativeCSV, .spectrum, .peaks, .decoded, .cycles, .mask, .timing: return "csv"
+        case .csv, .relativeCSV, .spectrum, .peaks, .decoded, .cycles, .mask, .timing, .meter: return "csv"
         case .snapshot: return "scope"
         case .report: return "json"
         }
@@ -61,6 +61,13 @@ struct DeskSelection {
             case .integrity:
                 guard let report = analysis.integrity else { return snapshot }
                 action = .integrity(channel: channel, settings: report.settings, timing: timingView && report.timing != nil)
+            case .dmm:
+                guard let report = analysis.dmm else { return snapshot }
+                action = .dmm(channel: channel, settings: report.settings)
+            case .counter:
+                guard let report = analysis.counter else { return snapshot }
+                if let other = report.settings.other, !frame.channels.contains(other) { return snapshot }
+                action = .counter(channel: channel, settings: report.settings)
             case .logic: return snapshot
             }
         }
@@ -156,7 +163,9 @@ struct DeskSelection {
         }
         if let histogram = analysis.histogram { result["histogram"] = try encodedObject(histogram) }
         if let phase = analysis.phase { result["xy"] = phase.summary(x: key.channel, y: key.other) }
-        if key.plot.signal || key.plot == .logic { result["first"] = key.range.lowerBound }
+        if key.plot.signal || key.plot.meter || key.plot == .logic { result["first"] = key.range.lowerBound }
+        if let dmm = analysis.dmm { result["dmm"] = try meterSummary(dmm) }
+        if let counter = analysis.counter { result["counter"] = try meterSummary(counter) }
         if let pwm = analysis.pwm { result["pwm"] = try encodedObject(pwm) }
         if let integrity = analysis.integrity { result["integrity"] = try encodedObject(integrity) }
         if let logic = analysis.logic { result["logic"] = try encodedObject(logic.report) }
@@ -165,6 +174,16 @@ struct DeskSelection {
 
     func write(_ type: DeskOutput, to url: URL, analysis: DeskPage.Analysis?) throws {
         switch type {
+        case .meter:
+            guard let analysis, analysis.key == key else { throw ScopeError("请等待仪表测量完成") }
+            let values = try page.values(key.channel, key.range)
+            let frame = page.sourceFrame(key.channel)
+            if let dmm = analysis.dmm {
+                try DeskSignalCSV.dmm(values, frame: frame, channel: key.channel, report: dmm, to: url)
+            } else if let counter = analysis.counter {
+                let second = try counter.settings.other.map { try page.values($0, key.range) }
+                try DeskSignalCSV.counter(values, other: second, frame: frame, channel: key.channel, report: counter, to: url)
+            } else { throw ScopeError("请选择万用表或频率计数器") }
         case .cycles:
             guard let analysis, analysis.key == key, let report = analysis.pwm else {
                 throw ScopeError("请先完成 PWM 分析")

@@ -33,8 +33,9 @@ extension DeskModel {
     }
 
     func turnSignalPage(_ offset: Int) {
-        let total = current?.pwm?.matches ?? current?.integrity?.eye?.maskEvents ?? 0
-        guard plot.signal, (0..<total).contains(offset) else { return }
+        let total = current?.pwm?.matches ?? current?.integrity?.eye?.maskEvents ?? current?.dmm?.series.plan.total
+            ?? current?.counter?.series.plan.total ?? 0
+        guard plot.signal || plot.meter, heldMeter == nil, (0..<total).contains(offset) else { return }
         signalPage = SignalPage(id: page.id, plot: plot, channel: primary, range: gateRange, offset: offset)
     }
 
@@ -76,7 +77,7 @@ extension DeskModel {
     /// Inspect with the time cursors without losing the measurement gate
     /// or the table page that produced the selected result.
     func showSignalInTime(_ first: Int, _ count: Int) {
-        guard !locked, plot.signal, count > 0, first >= gateRange.lowerBound,
+        guard !locked, plot.signal || plot.meter, heldMeter == nil, count > 0, first >= gateRange.lowerBound,
               first <= gateRange.upperBound - count else { return }
         signalReturn = SignalReturn(id: page.id, plot: plot, channel: primary, gate: gate,
                                     viewport: viewport, cursors: cursors, a: a, b: b, page: signalPage)

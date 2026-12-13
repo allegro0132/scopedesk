@@ -9,8 +9,11 @@ enum DeskPlot: String, CaseIterable, Codable {
     case logic = "逻辑"
     case pwm = "PWM"
     case integrity = "完整性"
+    case dmm = "万用表"
+    case counter = "计频器"
 
     var signal: Bool { self == .pwm || self == .integrity }
+    var meter: Bool { self == .dmm || self == .counter }
 }
 
 enum DeskSource: String, CaseIterable, Codable {
@@ -262,6 +265,8 @@ struct DeskPage {
         var logicOffset = 0
         var pwm: PWMSettings?
         var integrity: IntegritySettings?
+        var dmm: DMMSettings?
+        var counter: CounterSettings?
         var signalOffset = 0
     }
 
@@ -276,6 +281,8 @@ struct DeskPage {
         var logic: LogicAnalysis?
         var pwm: PWMReport?
         var integrity: IntegrityReport?
+        var dmm: DMMReport?
+        var counter: CounterReport?
         var edges: EdgeProfile?
         var eyeImage: CGImage?
         var eyeRange: ClosedRange<Double>?
@@ -317,6 +324,15 @@ struct DeskPage {
         case .pwm:
             result.pwm = try PWMReport(x, intervalS: frame.intervalS, settings: key.pwm ?? .init(),
                                        offset: key.signalOffset, limit: 96, bins: 768)
+        case .dmm:
+            result.dmm = try DMMReport(x, unit: unit(key.channel), intervalS: frame.intervalS,
+                                       settings: key.dmm ?? .init(), offset: key.signalOffset, limit: 96, bins: 512)
+        case .counter:
+            let options = key.counter ?? .init()
+            guard options.other != key.channel else { throw ScopeError("请选择不同的第二通道") }
+            let second = try options.other.map { try values($0, range) }
+            result.counter = try CounterReport(x, other: second, intervalS: frame.intervalS, settings: options,
+                                               offset: key.signalOffset, limit: 96, bins: 512)
         case .integrity:
             let analysis = try SignalIntegrity(x, intervalS: frame.intervalS, settings: key.integrity ?? .init(),
                                                offset: key.signalOffset, limit: 96, side: 320, interpolate: true,

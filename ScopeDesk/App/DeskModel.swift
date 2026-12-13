@@ -32,7 +32,9 @@ final class DeskModel: ObservableObject {
     @Published var inspector = 0
     @Published var editChannel = "A0"
 
-    @Published var plot = DeskPlot.time
+    @Published var plot = DeskPlot.time {
+        didSet { if plot != oldValue { heldMeter = nil } }
+    }
     @Published var xyDensity = false
     @Published var logic = LogicOptions() {
         didSet {
@@ -50,6 +52,15 @@ final class DeskModel: ObservableObject {
     @Published var integrity = IntegritySettings() {
         didSet { if integrity != oldValue && plot == .integrity { signalPage = nil } }
     }
+    @Published var dmm = DMMSettings() {
+        didSet { if dmm != oldValue && plot == .dmm { signalPage = nil; heldMeter = nil } }
+    }
+    @Published var counter = CounterSettings() {
+        didSet { if counter != oldValue && plot == .counter { signalPage = nil; heldMeter = nil } }
+    }
+    @Published var heldMeter: MeterHold?
+    @Published var meterLog = MeterLog()
+    @Published var showMeterHistory = false
     @Published var signalPage: SignalPage?
     @Published var signalReturn: SignalReturn?
     @Published var integrityView = IntegrityView.eye
@@ -137,7 +148,8 @@ final class DeskModel: ObservableObject {
                      frequencyRange: plot == .spectrum ? frequencyRange : nil,
                      logic: plot == .logic ? logic : nil, logicOffset: plot == .logic ? logicOffset : 0,
                      pwm: plot == .pwm ? pwm : nil, integrity: plot == .integrity ? integrity : nil,
-                     signalOffset: plot.signal ? signalOffset : 0)
+                     dmm: plot == .dmm ? dmm : nil, counter: plot == .counter ? counter : nil,
+                     signalOffset: plot.signal || plot.meter ? signalOffset : 0)
     }
     var current: DeskPage.Analysis? { analysis?.key == key ? analysis : nil }
     var stats: [String: TraceMetrics] {
@@ -169,7 +181,9 @@ final class DeskModel: ObservableObject {
         }
         guard !Task.isCancelled, key == query else { return }
         switch result {
-        case .success(let data): analysis = data
+        case .success(let data):
+            analysis = data
+            if query.plot.meter { meterLog.append(data, frame: original.sourceFrame(query.channel), serial: serial) }
         case .failure(let e): analysisError = e.localizedDescription
         }
     }
@@ -182,7 +196,7 @@ final class DeskModel: ObservableObject {
     func zoomCursors() { viewport.set(first: min(a, b), count: abs(a - b) + 1) }
 
     func setGate(_ next: DeskGate) {
-        if gate != next { resetLogicView(); signalPage = nil }
+        if gate != next { resetLogicView(); signalPage = nil; heldMeter = nil }
         gate = next
         if next == .cursors && !cursors { cursors = true; placeCursors() }
     }
@@ -195,7 +209,18 @@ final class DeskModel: ObservableObject {
 
     func select(_ name: String) {
         guard channels.contains(name) else { return }
-        if primary != name { signalPage = nil; signalReturn = nil }
+        if primary != name {
+            signalPage = nil; signalReturn = nil; heldMeter = nil
+            if dmm.relative != nil { dmm.relative = nil }
+            if page.unit(primary) != page.unit(name) {
+                dmm = .init(gate: dmm.gate)
+                counter.threshold = nil; counter.hysteresis = nil
+            }
+            if counter.other == name {
+                counter.other = primary == name ? nil : channels.first { $0 != name }
+                counter.otherThreshold = nil; counter.otherHysteresis = nil
+            }
+        }
         if name == secondary && primary != name { secondary = primary }
         primary = name
         hidden.remove(name)
@@ -276,6 +301,7 @@ final class DeskModel: ObservableObject {
         if !names.contains(secondary) || primary == secondary {
             secondary = names.first { $0 != primary } ?? primary
         }
+        prepareMeters(previous: previous)
         if !frame.channels.contains(triggerChannel) { triggerChannel = frame.channels[0] }
         if !frame.channels.contains(formula.primary) { formula.primary = frame.channels[0] }
         if !frame.channels.contains(formula.secondary) { formula.secondary = frame.channels.last ?? formula.primary }
@@ -351,7 +377,9 @@ final class DeskModel: ObservableObject {
             do {
                 let result = try await Task.detached { try DeskPage(input, math: math) }.value
                 appliedMath = math
+                let previous = page
                 page = result
+                prepareMeters(previous: previous)
                 if math?.reference != nil { showReference = false }
                 if math != nil { select("M") }
                 else {
@@ -588,7 +616,7 @@ final class DeskModel: ObservableObject {
 
     func export(_ type: DeskOutput, publish: Bool = false) {
         guard !locked else { return }
-        let target = selection, analysis = current
+        let target = heldMeter?.selection ?? selection, analysis = heldMeter?.analysis ?? current
         let url: URL
         if publish { url = sharedURL }
         else {

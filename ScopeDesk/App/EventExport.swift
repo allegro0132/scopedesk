@@ -207,3 +207,72 @@ enum DeskSignalCSV {
         }
     }
 }
+
+extension DeskSignalCSV {
+    static func dmm(_ samples: ArraySlice<Double>, frame: ScopeFrame, channel: String, report: DMMReport, to url: URL) throws {
+        try validate(samples, frame: frame, channel: channel)
+        let header = prefix + ",mode,value,status,absolute,continuous,inputUnit,dc,acRMS,rms,minimum,maximum,peakToPeak," +
+            "crestFactor,relative,fullScale,lowerLimit,upperLimit,shuntOhms,testCurrentA,leadOhms,continuityOhms,loadOhms"
+        let s = report.settings
+        let unit = DeskCSV.quoted(report.unit), source = DeskCSV.quoted(frame.unit)
+        let continuity = s.mode == .continuity ? (s.continuityOhms ?? 50) : nil
+        let config = [s.relative, s.fullScale, s.lowerLimit, s.upperLimit, s.shuntOhms,
+                      s.testCurrentA, s.leadOhms, continuity, s.loadOhms].map(DeskCSV.number).joined(separator: ",")
+        try DeskCSV.write(header: header, expected: report.series.plan.total, to: url) { csv in
+            let result = try DMMReport(samples, unit: frame.unit, intervalS: frame.intervalS, settings: s) { item in
+                csv.append { _ in
+                    let place = location(item.index, channel, item.first, item.count, frame, unit)
+                    let value = "\(s.mode.rawValue),\(DeskCSV.number(item.value)),\(item.status.rawValue)"
+                    let extra = "\(DeskCSV.number(item.absolute)),\(item.continuous.map(String.init) ?? ""),\(source)"
+                    let raw = [item.dc, item.acRMS, item.rms, item.minimum, item.maximum, item.peakToPeak,
+                               item.crestFactor].map(DeskCSV.number).joined(separator: ",")
+                    return "\(place),\(value),\(extra),\(raw),\(config)"
+                }
+            }
+            guard result.series.alerts == report.series.alerts,
+                  result.series.statistics?.mean == report.series.statistics?.mean,
+                  result.series.plan.first == report.series.plan.first, frame.unit == report.inputUnit else {
+                throw ScopeError("万用表结果已变化，请重新测量")
+            }
+            return result.series.plan.total
+        }
+    }
+
+    static func counter(_ samples: ArraySlice<Double>, other: ArraySlice<Double>?, frame: ScopeFrame, channel: String,
+                        report: CounterReport, to url: URL) throws {
+        try validate(samples, frame: frame, channel: channel)
+        let header = prefix + ",mode,value,status,method,falling,threshold,hysteresis,minimumPulseSamples,edges,cycles," +
+            "firstEdge,lastEdge,frequency_Hz,reciprocal_Hz,direct_Hz,periodSamples,period_s,jitterSamples,jitter_s," +
+            "highSamples,lowSamples,high_s,low_s,dutyPercent,other,otherEdges,otherFrequency_Hz,ratio,stopEdge," +
+            "intervalSamples,interval_s,rpm,deviationPPM,nominal_Hz,tolerancePPM,pulsesPerRevolution,otherFalling," +
+            "otherThreshold,otherHysteresis"
+        let s = report.settings
+        let unit = DeskCSV.quoted(report.unit), ref = DeskCSV.quoted(s.other ?? "")
+        let params = "\(s.method.rawValue),\(s.falling),\(report.level.threshold),\(report.level.hysteresis),\(s.minimumPulseSamples)"
+        let tail = [s.nominalHz, s.tolerancePPM].map(DeskCSV.number).joined(separator: ",") +
+            ",\(s.mode == .rpm ? String(s.pulsesPerRevolution ?? 1) : ""),\(s.otherFalling)," +
+            [report.otherLevel?.threshold, report.otherLevel?.hysteresis].map(DeskCSV.number).joined(separator: ",")
+        try DeskCSV.write(header: header, expected: report.series.plan.total, to: url) { csv in
+            let result = try CounterReport(samples, other: other, intervalS: frame.intervalS, settings: s) { item in
+                csv.append { _ in
+                    let position = "\(item.index),\(channel),\(item.first),\(frame.first + item.first),\(item.count)"
+                    let times = "\(DeskCSV.number(frame.time(item.first))),\(DeskCSV.number(report.series.plan.durationS))"
+                    let reading = "\(s.mode.rawValue),\(DeskCSV.number(item.value)),\(item.status.rawValue)"
+                    let fields = [item.firstEdge, item.lastEdge, item.frequencyHz, item.reciprocalHz, item.directHz,
+                                  item.periodSamples, item.periodS, item.jitterSamples, item.jitterS, item.highSamples,
+                                  item.lowSamples, item.highS, item.lowS, item.dutyPercent].map(DeskCSV.number).joined(separator: ",")
+                    let paired = [item.otherFrequencyHz, item.ratio, item.stopEdge, item.intervalSamples,
+                                  item.intervalS, item.rpm, item.deviationPPM].map(DeskCSV.number).joined(separator: ",")
+                    return "\(position),\(times),\(unit),\(reading),\(params),\(item.edges),\(item.cycles),\(fields)," +
+                           "\(ref),\(item.otherEdges.map(String.init) ?? ""),\(paired),\(tail)"
+                }
+            }
+            guard result.totalEdges == report.totalEdges, result.series.plan.first == report.series.plan.first,
+                  result.series.statistics?.mean == report.series.statistics?.mean,
+                  result.series.plan.durationS == report.series.plan.durationS else {
+                throw ScopeError("频率计数器结果已变化，请重新测量")
+            }
+            return result.series.plan.total
+        }
+    }
+}
