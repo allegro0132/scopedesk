@@ -83,6 +83,11 @@ def demo():
     graph = c.call('samples', frameId=fid, bins=128)
     assert graph['envelope']['A0'][0] == [48, -1, 16, 1]
     peak = c.call('spectrum', frameId=fid, channel='A0', binCount=32, firstBin=128)
+    band = c.call('spectrum', frameId=fid, channel='A0', lowHz=15_400, highHz=15_800)
+    assert band['band']['peak']['bin'] == 128 and math.isclose(band['band']['rms'], 2 ** -0.5)
+    assert math.isclose(band['noiseBandwidthHz'], 1.5e6 / 8192) and 'amplitudes' not in band
+    for invalid in [dict(lowHz=0), dict(lowHz=1, highHz=3), dict(lowHz=100, highHz=500_100)]:
+        c.call('spectrum', frameId=fid, channel='A0', error=True, **invalid)
     assert peak['peaks'][0]['bin'] == 128 and math.isclose(peak['amplitudes'][0], 1)
     page = c.call('spectrum', frameId=fid, channel='A0', binCount=32, firstBin=peak['nextBin'])
     assert page['peaks'] == peak['peaks'] and page['firstBin'] == 160
@@ -215,6 +220,8 @@ def large():
     first = measure('1M FFT, 32 bins', 'spectrum', **args)
     next_page = measure('next 32 bins', 'spectrum', **args, firstBin=first['nextBin'])
     assert first['peaks'] == next_page['peaks'] and first['fftSize'] == 1_048_576
+    band = measure('band RMS, 990-1010 Hz', 'spectrum', **dict(args, lowHz=990, highHz=1010))
+    assert math.isclose(band['band']['rms'], 2 ** -0.5, rel_tol=1e-5)
     envelope = measure('64 bins per channel', 'samples', frameId=fid, bins=64)
     assert len(envelope['envelope']['B0']) == 64
     measure('32 exact samples', 'samples', frameId=fid, mode='raw', count=32, channels=['A0'])

@@ -296,6 +296,12 @@ final class ScopeTools {
                                                      maxFFT: args["maxFFT"] as? Int ?? 65_536,
                                                      peakCount: args["peakCount"] as? Int ?? 8))
             result.merge(try spectrum.summary()) { _, new in new }
+            if args["lowHz"] != nil || args["highHz"] != nil {
+                guard let lo = args["lowHz"] as? Double, let hi = args["highHz"] as? Double else {
+                    throw ScopeError("Specify both lowHz and highHz for band measurements")
+                }
+                result["band"] = try encodedObject(spectrum.band(lowHz: lo, highHz: hi))
+            }
             if let n = args["binCount"] as? Int {
                 let start = args["firstBin"] as? Int ?? 0
                 let end = min(start + n, spectrum.amplitudes.count)

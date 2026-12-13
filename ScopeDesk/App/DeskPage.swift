@@ -229,12 +229,14 @@ struct DeskPage {
         let lag: Int
         let reference: DeskReference?
         let referenceLag: Int
+        let frequencyRange: ClosedRange<Double>?
     }
 
     struct Analysis {
         let key: Key
         var metrics: [String: TraceMetrics]
         var spectrum: TraceSpectrum?
+        var band: SpectralBand?
         var histogram: TraceHistogram?
         var comparison: TraceComparison?
         var referenceComparison: TraceComparison?
@@ -256,6 +258,11 @@ struct DeskPage {
         case .spectrum:
             result.spectrum = try ScopeDSP.spectrum(x, intervalS: frame.clock(), window: key.window,
                                                     removeDC: key.removeDC, maxFFT: key.fftLimit)
+            if let range = key.frequencyRange, let spectrum = result.spectrum {
+                // A new time gate can leave too few bins in the saved band.
+                // Keep the full plot available so the user can select again.
+                result.band = try? spectrum.band(lowHz: range.lowerBound, highHz: range.upperBound)
+            }
         case .time, .xy: break
         }
         if key.compare && channels.contains(key.other) && unit(key.channel) == unit(key.other) {

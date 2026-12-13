@@ -107,7 +107,11 @@ struct DeskSelection {
             item["maxLag"] = key.referenceLag
             result["referenceComparison"] = item
         }
-        if let spectrum = analysis.spectrum { result["spectrum"] = try spectrum.summary() }
+        if let spectrum = analysis.spectrum {
+            var data = try spectrum.summary()
+            data["band"] = try analysis.band.map(encodedObject)
+            result["spectrum"] = data
+        }
         if let histogram = analysis.histogram { result["histogram"] = try encodedObject(histogram) }
         return try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes])
     }

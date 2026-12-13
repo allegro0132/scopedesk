@@ -107,6 +107,16 @@ struct DeskTests {
         model.plot = .spectrum
         await model.refreshAnalysis()
         precondition(model.current?.spectrum?.fftSize == 4096)
+        model.frequencyRange = 480...1500
+        await model.refreshAnalysis()
+        let band = model.current!.band!
+        precondition(band.firstBin == 2 && band.lastBin == 6 && band.peak!.bin == 4)
+        let measured = try JSONSerialization.jsonObject(with: model.selection.report(model.current!)) as! [String: Any]
+        let transform = measured["spectrum"] as! [String: Any]
+        precondition((transform["band"] as! [String: Any])["rms"] as? Double == band.rms)
+        model.frequencyRange = nil
+        await model.refreshAnalysis()
+        precondition(model.current?.band == nil)
         let spectrum = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: spectrum) }
         try model.selection.write(.spectrum, to: spectrum, analysis: model.current)

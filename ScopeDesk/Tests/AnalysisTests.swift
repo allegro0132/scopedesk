@@ -129,14 +129,28 @@ private enum AnalysisTests {
             try near(s.peaks[0].frequencyHz, 512)
             try near(s.peaks[1].frequencyHz, 200)
             try near(s.amplitudes[0], 0)
+            let band = try s.band(lowHz: 492, highHz: 535)
+            try near(band.rms, 2.5 / sqrt(2))
+            try check(band.firstBin == 62 && band.lastBin == 66 && band.peak?.bin == 64)
+            try near(try s.band(lowHz: 0, highHz: 4096).rms, sqrt((2.5 * 2.5 + 0.7 * 0.7) / 2))
+            try near(try s.band(lowHz: 512, highHz: 512).rms, 2.5 / sqrt(2 * s.noiseBandwidthBins))
+            try rejects(s.band(lowHz: -1, highHz: 2))
+            try rejects(s.band(lowHz: 1, highHz: 7))
+            try rejects(s.band(lowHz: 0, highHz: 4097))
+            try rejects(s.band(lowHz: 8, highHz: 4))
+            try rejects(s.band(lowHz: .infinity, highHz: .infinity))
             let ny = try ScopeDSP.spectrum(alternating[...], intervalS: 1, window: window)
             try near(ny.amplitudes.last, 3)
+            try near(try ny.band(lowHz: 0, highHz: 0.5).rms, 3)
             try check(ny.peaks.first?.bin == 128)
             let dc = try ScopeDSP.spectrum(constant[...], intervalS: 1, window: window, removeDC: false)
             try near(dc.amplitudes[0], 4)
+            try near(try dc.band(lowHz: 0, highHz: 0.5).rms, 4)
             try check(dc.peaks.first?.bin == 0)
             let silent = try ScopeDSP.spectrum(constant[...], intervalS: 1, window: window)
             try check(silent.peaks.isEmpty && silent.amplitudes.allSatisfy { $0 == 0 })
+            let empty = try silent.band(lowHz: 0, highHz: 0.5)
+            try check(empty.peak == nil && empty.rms == 0)
             _ = try json(s)
         }
         // Validate the actual transform against a direct DFT including
@@ -144,6 +158,15 @@ private enum AnalysisTests {
         for n in [8,13,15,16,17,63,100,127] {
             let y = x.prefix(n)
             let s = try ScopeDSP.spectrum(y, intervalS: 1, window: .rectangular, removeDC: false, peakCount: 0)
+            try near(try s.band(lowHz: 0, highHz: 0.5).rms, sqrt(y.reduce(0) { $0 + $1 * $1 } / Double(n)))
+            // The Hann energy is 3n/8 for each periodic window, even when padded.
+            let padded = try ScopeDSP.spectrum(y, intervalS: 1, window: .hann, removeDC: false)
+            var energy = 0.0
+            for (i, value) in y.enumerated() {
+                let sample = value * pow(sin(.pi * Double(i) / Double(n)), 2)
+                energy += sample * sample
+            }
+            try near(try padded.band(lowHz: 0, highHz: 0.5).rms, sqrt(energy / (Double(n) * 0.375)))
             try check(s.sampleCount == n && s.fftSize >= n && s.fftSize < 2 * n && s.peaks.isEmpty)
             for k in s.amplitudes.indices {
                 var re = 0.0, im = 0.0

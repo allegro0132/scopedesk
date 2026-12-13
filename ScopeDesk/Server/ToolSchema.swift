@@ -129,9 +129,11 @@ struct ScopeTool {
                       ["frameId"]),
             ScopeTool("scope_spectrum", """
                 One-sided FFT. Returns peaks by default. Request binCount for amplitudes starting at firstBin. \
+                Specify lowHz and highHz for RMS and strongest bin within a closed frequency band. \
                 Default Hann, DC removed, first 65536 points at most. Requires a known clock.
                 """, window(["channel": .string(), "window": .string(FFTWindow.allCases.map(\.rawValue)),
                              "removeDC": .flag, "maxFFT": .integer(8, 1_048_576), "peakCount": .integer(0, 64),
+                             "lowHz": .number, "highHz": .number,
                              "firstBin": .integer(0, 524_288), "binCount": .integer(1, 4096)]), ["frameId", "channel"]),
             ScopeTool("scope_histogram", "Amplitude distribution, inclusive upper limit. Default 64 uniform bins.",
                       window(["channel": .string(), "bins": .integer(2, 1024)]), ["frameId", "channel"]),

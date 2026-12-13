@@ -4,6 +4,7 @@ struct AnalysisPlot: View {
     @ObservedObject var desk: DeskModel
     @State private var hover: Double?
     @State private var focus = true
+    @State private var drag: ClosedRange<Double>?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -14,7 +15,7 @@ struct AnalysisPlot: View {
             } else if let data = desk.current {
                 switch desk.plot {
                 case .spectrum:
-                    if let spectrum = data.spectrum { spectrumView(spectrum) }
+                    if let spectrum = data.spectrum { spectrumView(spectrum, band: data.band) }
                 case .histogram:
                     if let h = data.histogram { histogramView(h) }
                 case .xy: phaseView(data)
@@ -28,12 +29,19 @@ struct AnalysisPlot: View {
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func plot(_ render: @escaping (inout GraphicsContext, PlotGeometry) -> Void) -> some View {
+    private func plot(onSelect: ((Double, Double) -> Void)? = nil,
+                      _ render: @escaping (inout GraphicsContext, PlotGeometry) -> Void) -> some View {
         GeometryReader { geometry in
             let g = PlotGeometry(geometry.size)
             Canvas { context, _ in
                 g.grid(&context, rows: 4)
                 render(&context, g)
+                if let drag, onSelect != nil {
+                    let selection = CGRect(x: g.x(drag.lowerBound), y: g.top,
+                                           width: g.x(drag.upperBound) - g.x(drag.lowerBound), height: g.height)
+                    context.fill(Path(selection), with: .color(DeskColor.accent.opacity(0.2)))
+                    context.stroke(Path(selection), with: .color(DeskColor.accent.opacity(0.65)))
+                }
                 if let hover, desk.plot != .xy {
                     g.rule(g.x(hover), color: DeskColor.ink.opacity(0.62), &context, dashed: true)
                 }
@@ -42,6 +50,14 @@ struct AnalysisPlot: View {
             .onContinuousHover { phase in
                 if case .active(let p) = phase, g.rect.contains(p) { hover = g.fraction(p) } else { hover = nil }
             }
+            .gesture(DragGesture(minimumDistance: 4).onChanged { value in
+                guard onSelect != nil, g.rect.contains(value.startLocation) else { return }
+                let a = g.fraction(value.startLocation), b = g.fraction(value.location)
+                drag = min(a, b)...max(a, b)
+            }.onEnded { _ in
+                if let drag { onSelect?(drag.lowerBound, drag.upperBound) }
+                drag = nil
+            })
         }
     }
 
@@ -56,30 +72,38 @@ struct AnalysisPlot: View {
         }
     }
 
-    private func spectrumView(_ spec: TraceSpectrum) -> some View {
+    private func spectrumView(_ spec: TraceSpectrum, band: SpectralBand?) -> some View {
         let color = DeskColor.trace(desk.primary)
         let unit = desk.page.unit(desk.primary)
         let values = spec.amplitudes
-        let span = focus && !spec.peaks.isEmpty ? min(values.count - 1, max(32, (spec.peaks.first?.bin ?? 1) * 4)) : values.count - 1
-        let ceiling = max(values.prefix(span + 1).max() ?? 0, 1e-260)
+        let autoEnd = focus && !spec.peaks.isEmpty && desk.frequencyRange == nil
+            ? min(values.count - 1, max(32, (spec.peaks.first?.bin ?? 1) * 4)) : values.count - 1
+        let start = min(band?.firstBin ?? 0, values.count - 2)
+        let end = max(band?.lastBin ?? autoEnd, start + 1)
+        let span = end - start
+        let ceiling = max(values[start...end].max() ?? 0, 1e-260)
         let logarithmic = desk.logarithmic
         let top = logarithmic ? 20 * log10(ceiling) + 6 : ceiling * 1.13
         let bottom = logarithmic ? top - 120 : 0
-        let selected = hover.map { Int(($0 * Double(span)).rounded()) }
+        let selected = hover.map { start + Int(($0 * Double(span)).rounded()) }
         return VStack(spacing: 0) {
-            plot { context, g in
-                axes(&context, g, x: { compact($0 * Double(span) * spec.binHz, "Hz") },
+            plot(onSelect: { a, b in
+                let left = start + Int((a * Double(span)).rounded())
+                let right = start + Int((b * Double(span)).rounded())
+                if right > left { desk.frequencyRange = (Double(left) * spec.binHz)...(Double(right) * spec.binHz) }
+            }) { context, g in
+                axes(&context, g, x: { compact((Double(start) + $0 * Double(span)) * spec.binHz, "Hz", digits: 6) },
                      y: { compact(bottom + $0 * (top - bottom), digits: 3) })
                 var path = Path()
                 let buckets = min(max(1, Int(g.width)), span + 1)
                 for j in 0..<buckets {
-                    let lo = (span + 1) * j / buckets
-                    let hi = (span + 1) * (j + 1) / buckets
+                    let lo = start + (span + 1) * j / buckets
+                    let hi = start + (span + 1) * (j + 1) / buckets
                     var peak = lo
                     for k in lo..<hi where values[k] > values[peak] { peak = k }
                     let magnitude = logarithmic ? 20 * log10(max(1e-300, values[peak])) : values[peak]
                     let y = g.y(min(1, max(0, (top - magnitude) / (top - bottom))))
-                    let p = CGPoint(x: g.x(Double(peak) / Double(span)), y: y)
+                    let p = CGPoint(x: g.x(Double(peak - start) / Double(span)), y: y)
                     if j == 0 { path.move(to: p) } else { path.addLine(to: p) }
                 }
                 context.stroke(path, with: .color(color), lineWidth: 1.4)
@@ -87,8 +111,8 @@ struct AnalysisPlot: View {
                 path.addLine(to: CGPoint(x: g.left, y: g.y(1)))
                 path.closeSubpath()
                 context.fill(path, with: .color(color.opacity(0.12)))
-                for (k, peak) in spec.peaks.prefix(3).enumerated() where peak.bin <= span {
-                    let x = g.x(Double(peak.bin) / Double(span))
+                for (k, peak) in spec.peaks.prefix(3).enumerated() where (start...end).contains(peak.bin) {
+                    let x = g.x(Double(peak.bin - start) / Double(span))
                     let v = logarithmic ? 20 * log10(max(1e-300, peak.amplitude)) : peak.amplitude
                     let y = g.y((top - v) / (top - bottom))
                     if y <= g.y(1) {
@@ -108,14 +132,23 @@ struct AnalysisPlot: View {
                     Text(logarithmic ? "dB re 1 " + unit : "线性峰值 " + unit)
                 }
                 Spacer()
-                Button(focus ? "全频带" : "聚焦主峰") { focus.toggle() }
-                    .disabled(spec.peaks.isEmpty)
+                if desk.frequencyRange != nil {
+                    Button("重置频带") { desk.frequencyRange = nil; focus = false }
+                } else {
+                    Button(focus ? "全频带" : "聚焦主峰") { focus.toggle() }.disabled(spec.peaks.isEmpty)
+                }
             }.font(mono(11)).controlSize(.small).padding(.horizontal, 16).frame(height: 37)
             HStack(spacing: 20) {
-                if spec.peaks.isEmpty { Text("没有可识别的谱峰").foregroundStyle(DeskColor.muted) }
-                ForEach(Array(spec.peaks.prefix(3).enumerated()), id: \.offset) { k, peak in
-                    Text("#\(k + 1)").foregroundStyle(color)
-                    Text(compact(peak.frequencyHz, "Hz") + "  " + compact(peak.amplitude, unit))
+                if let band {
+                    Text(compact(band.lowHz, "Hz", digits: 6) + " … " + compact(band.highHz, "Hz", digits: 6))
+                    Text("RMS " + compact(band.rms, unit, digits: 6)).foregroundStyle(color)
+                    if let peak = band.peak { Text("最强频点 " + compact(peak.frequencyHz, "Hz", digits: 6)) }
+                } else {
+                    if spec.peaks.isEmpty { Text("没有可识别的谱峰").foregroundStyle(DeskColor.muted) }
+                    ForEach(Array(spec.peaks.prefix(3).enumerated()), id: \.offset) { k, peak in
+                        Text("#\(k + 1)").foregroundStyle(color)
+                        Text(compact(peak.frequencyHz, "Hz") + "  " + compact(peak.amplitude, unit))
+                    }
                 }
                 Spacer(minLength: 0)
             }

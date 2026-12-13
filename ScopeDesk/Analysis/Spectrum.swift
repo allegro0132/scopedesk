@@ -22,13 +22,49 @@ struct SpectrumPeak: Encodable, Sendable {
     let frequencyHz, amplitude: Double
 }
 
+struct SpectralBand: Encodable, Sendable {
+    let firstBin, lastBin: Int
+    let lowHz, highHz: Double
+    let rms: Double
+    let peak: SpectrumPeak?
+}
+
 struct TraceSpectrum: Encodable, Sendable {
     let sampleCount, fftSize: Int
     let window: FFTWindow
     let removeDC: Bool
     let binHz: Double
+    let noiseBandwidthBins: Double
     let amplitudes: [Double]
     let peaks: [SpectrumPeak]
+
+    /// Integrate the one-sided spectrum by bin center. The published
+    /// amplitudes are coherent peak amplitudes, so the squared interior
+    /// bins have weight 1/2. Normalize by the actual window energy including
+    /// padding. The full band equals sqrt(sum((w*x)^2) / sum(w^2)).
+    func band(lowHz: Double, highHz: Double) throws -> SpectralBand {
+        let nyquist = Double(fftSize / 2) * binHz
+        guard lowHz.isFinite, highHz.isFinite, lowHz >= 0, highHz >= lowHz,
+              highHz <= nyquist + 4 * nyquist.ulp else { throw ScopeError("频带必须在 0 至奈奎斯特频率之间") }
+        let lo = lowHz / binHz, hi = highHz / binHz
+        let first = max(0, Int(ceil(lo - 4 * lo.ulp)))
+        let last = min(fftSize / 2, Int(floor(hi + 4 * hi.ulp)))
+        guard first <= last else { throw ScopeError("频带内没有 FFT 频点") }
+        var peak = first
+        for i in first...last where amplitudes[i] > amplitudes[peak] { peak = i }
+        let scale = amplitudes[peak]
+        var sum = ScopeDSP.Sum()
+        if scale > 0 {
+            for i in first...last {
+                let value = amplitudes[i] / scale
+                sum.add(value * value * (i == 0 || i == fftSize / 2 ? 1 : 0.5))
+            }
+        }
+        let level = scale * sqrt(sum.value / noiseBandwidthBins)
+        let strongest = SpectrumPeak(bin: peak, frequencyHz: Double(peak) * binHz, amplitude: scale)
+        return SpectralBand(firstBin: first, lastBin: last, lowHz: Double(first) * binHz,
+                            highHz: Double(last) * binHz, rms: level, peak: scale > 0 ? strongest : nil)
+    }
 }
 
 extension ScopeDSP {
@@ -75,13 +111,14 @@ extension ScopeDSP {
         let size = fft.real.count
         let binHz = (1 / intervalS) / Double(size)
         var amplitudes = [Double](repeating: 0, count: size / 2 + 1)
+        var gain = Sum(), energy = Sum()
+        for (i, sample) in selected.enumerated() {
+            let weight = window.weight(i, count: selected.count)
+            if scale > 0 { fft.real[i] = (center?.residual(sample) ?? sample) / scale * weight }
+            gain.add(weight)
+            energy.add(weight * weight)
+        }
         if scale > 0 {
-            var gain = Sum()
-            for (i, sample) in selected.enumerated() {
-                let weight = window.weight(i, count: selected.count)
-                fft.real[i] = (center?.residual(sample) ?? sample) / scale * weight
-                gain.add(weight)
-            }
             try fft.transform()
             for k in amplitudes.indices {
                 let factor: Double = (k == 0 || k == size / 2) ? 1 : 2
@@ -89,7 +126,8 @@ extension ScopeDSP {
             }
         }
         return TraceSpectrum(sampleCount: selected.count, fftSize: size, window: window, removeDC: removeDC,
-                             binHz: binHz, amplitudes: amplitudes,
+                             binHz: binHz, noiseBandwidthBins: Double(size) * energy.value / (gain.value * gain.value),
+                             amplitudes: amplitudes,
                              peaks: localPeaks(amplitudes, binHz, peakCount, removeDC))
     }
 

@@ -31,6 +31,7 @@ extension TraceComparison {
 extension TraceSpectrum {
     func summary() throws -> [String: Any] {
         ["window": window.rawValue, "removeDC": removeDC, "sampleCount": sampleCount,
-         "fftSize": fftSize, "binHz": binHz, "totalBins": amplitudes.count, "peaks": try peaks.map(encodedObject)]
+         "fftSize": fftSize, "binHz": binHz, "totalBins": amplitudes.count,
+         "noiseBandwidthHz": noiseBandwidthBins * binHz, "peaks": try peaks.map(encodedObject)]
     }
 }

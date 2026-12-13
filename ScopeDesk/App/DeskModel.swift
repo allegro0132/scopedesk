@@ -55,6 +55,7 @@ final class DeskModel: ObservableObject {
     @Published var window = FFTWindow.hann
     @Published var removeDC = true
     @Published var logarithmic = false
+    @Published var frequencyRange: ClosedRange<Double>?
     @Published var fftLimit = 65_536
     @Published var bins = 64
     @Published var compare = false
@@ -106,7 +107,8 @@ final class DeskModel: ObservableObject {
     var key: DeskPage.Key {
         DeskPage.Key(id: page.id, range: gateRange, plot: plot, channel: primary, other: secondary,
                      window: window, removeDC: removeDC, fftLimit: fftLimit, bins: bins,
-                     compare: compare, lag: maxLag, reference: activeReference, referenceLag: referenceLag)
+                     compare: compare, lag: maxLag, reference: activeReference, referenceLag: referenceLag,
+                     frequencyRange: plot == .spectrum ? frequencyRange : nil)
     }
     var current: DeskPage.Analysis? { analysis?.key == key ? analysis : nil }
     var stats: [String: TraceMetrics] {
@@ -223,6 +225,7 @@ final class DeskModel: ObservableObject {
         let previous = page
         let keep = preserve && previous.frame.count == next.frame.count && previous.frame.channels == next.frame.channels
         page = next
+        if previous.frame.intervalS != frame.intervalS { frequencyRange = nil }
         let names = channels
         hidden.formIntersection(names)
         if !names.contains(primary) || hidden.contains(primary) { primary = visible.first ?? names[0] }

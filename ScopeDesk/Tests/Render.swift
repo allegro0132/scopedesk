@@ -45,6 +45,10 @@ enum Render {
         model.plot = .spectrum
         model.logarithmic = true
         try render("spectrum")
+        model.frequencyRange = 450...1600
+        try render("band", 1130, 735)
+        precondition(model.current?.band?.peak?.bin == 8)
+        model.frequencyRange = nil
         model.plot = .histogram
         model.compare = true
         try render("histogram", 1130, 735)

@@ -23,6 +23,16 @@ struct DeskAnalysisControls: View {
                     }
                     Toggle("去直流", isOn: $desk.removeDC)
                     Toggle("对数幅度（dB）", isOn: $desk.logarithmic)
+                    if let spec = desk.current?.spectrum {
+                        row("等效噪声带宽", compact(spec.binHz * spec.noiseBandwidthBins, "Hz"))
+                        if let band = desk.current?.band {
+                            row("频带有效值", compact(band.rms, desk.page.unit(desk.primary)))
+                            row("最强频点", compact(band.peak?.frequencyHz, "Hz", digits: 6))
+                        } else if desk.frequencyRange != nil {
+                            DeskHint("当前分辨率下选区没有频点，已显示完整视图。")
+                        }
+                    }
+                    DeskHint("在频谱上横向拖动可放大并测量频带。")
                 } else if desk.plot == .histogram {
                     Picker("分箱数", selection: $desk.bins) {
                         ForEach([16, 32, 64, 128, 256, 512], id: \.self) { Text(String($0)).tag($0) }
