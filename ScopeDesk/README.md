@@ -2,6 +2,12 @@
 
 ScopeDesk 是独立的 macOS 示波器工作台，集成逻辑分析仪、频谱分析仪和矢量信号分析。桌面应用和本地 MCP 服务共用采集、索引与信号处理代码。默认使用四路模拟源，所有示例都能离线运行。
 
+## 界面语言
+
+点击主窗口右上角的地球图标，或按 ⌘, 打开“设置 → 界面语言”，选择“跟随系统”、English 或简体中文。界面和使用指南会立即更新，切换时保留采集、游标和分析设置。手动选择只保存在 ScopeDesk 内，再次启动仍然有效。
+
+首次启动默认跟随系统。按 macOS 首选语言列表的顺序选取英语或中文。所有中文地区和文字变体都使用简体中文，未匹配时使用英文。系统提供的菜单和文件对话框由 macOS 控制。协议详情中的中文标签可悬停查看原始字段名，便于对照 MCP 结果。
+
 ## 从示例开始
 
 | 想查看的信号 | 操作与预期读数 |
@@ -25,7 +31,7 @@ ScopeDesk 是独立的 macOS 示波器工作台，集成逻辑分析仪、频谱
 
 ## 构建和启动
 
-使用 Apple Silicon Mac、macOS 13 或更高版本和带 macOS SDK 的完整 Xcode。仓库根目录执行下列命令。脚本默认使用 `/Applications/Xcode.app`，也可预设 `DEVELOPER_DIR`。
+使用 Apple Silicon Mac、macOS 13 或更高版本、带 macOS SDK 的完整 Xcode 和 Python 3。构建脚本使用 Python 标准库检查翻译并打包，应用和独立服务运行时无需 Python。在仓库根目录执行下列命令。脚本默认使用 `/Applications/Xcode.app`，也可预设 `DEVELOPER_DIR`。
 
 ```sh
 bash ScopeDesk/build.sh
@@ -69,7 +75,7 @@ open build/ScopeDesk/ScopeDesk.app
 ## 让 Agent 获取数据
 
 1. 在工作台选好通道与测量范围，切换到“MCP”，点“发布当前范围”。默认发布选区内的所有输入通道，隐藏曲线不影响发布。若启用了数学通道，可改为仅发布 M。
-2. 复制 Codex TOML 或 JSON 启动配置，合并到所用客户端。默认复制的配置开启 `--shared`，读取本机最近一次发布的快照。没有启动参数时，独立服务只提供模拟源。专用文件目录和设备缓存分别需要 `--root`、`--cache`。
+2. 复制 Codex TOML 或 JSON 启动配置，合并到所用客户端。默认复制的配置开启 `--shared`，读取本机最近一次发布的快照。手动选择界面语言后会附加 `--language en` 或 `--language zh-Hans`。没有启动参数时，独立服务只提供模拟源，默认跟随系统语言。专用文件目录和设备缓存分别需要 `--root`、`--cache`。
 3. 可向 Agent 提出这样的任务：“使用 scopedesk 打开最近的共享快照。先比较 A0 和 A1 的频率与有效值，定位第一个上升沿，只返回该点附近 32 个样点。若没有已知时基，仅报告点号与原始单位。”
 
 开启“下次运行时共享最新显示帧”后，服务可用 `ifChanged` 轮询发布版本。每个帧 ID 绑定不可变的一页。完整快照可带当前测量区和建议调用，详情见[复用工作台的分析设置](Docs/MCP.md#复用工作台的分析设置)。下面列出 24 个工具。
@@ -92,7 +98,7 @@ open build/ScopeDesk/ScopeDesk.app
 
 ## 验证
 
-下列测试只使用合成输入、临时文件、模拟宿主和工作区内可选的历史报告。运行时不访问实卡。测试脚本另需 Python 3。
+下列测试只使用合成输入、临时文件、模拟宿主和工作区内可选的历史报告。运行时不访问实卡。
 
 ```sh
 bash ScopeDesk/test.sh
@@ -126,7 +132,7 @@ python3 ScopeDesk/Tests/mcp_session.py --large
 
 `--matrix` 用独立生成的波形核对 80 种数字音频配置。它轮换字长、采样沿、同步极性、槽宽、采样率和时隙顺序，并从首帧中间截取波形，验证 PCM 到原始数据字的定位。
 
-若本机安装了 Codex CLI，可另运行 `python3 ScopeDesk/Tests/codex_config.py` 验证启动配置。运行 `bash ScopeDesk/Tests/render.sh` 可用 AppKit 离屏生成界面预览，结果保存在 `build/ScopeDesk/screens/`。
+若本机安装了 Codex CLI，可另运行 `python3 ScopeDesk/Tests/codex_config.py` 验证启动配置。`bash ScopeDesk/Tests/render.sh` 用 AppKit 离屏生成界面预览，英文、中文与切换测试结果分别保存在 `build/ScopeDesk/screens/` 下的 `en/`、`zh-Hans/` 和 `switch/`。独立服务的双语数据一致性可用 `python3 ScopeDesk/Tests/language_session.py` 复测。
 
 ## 代码位置
 
@@ -135,4 +141,5 @@ python3 ScopeDesk/Tests/mcp_session.py --large
 - `RF/` 提供频谱测量、DDC 设计与滤波、I/Q 统计、符号同步、误差测量与射频测试信号。
 - `Logic/` 完成电平数字化、协议检测、逐帧解码和高层事务拼接。协议说明和已知限制随应用内置在 `Docs/` 中。
 - `Protocol/` 处理 MCP stdio 会话。`Server/` 管理参数校验、文件范围、帧缓存与工具调用。
+- `Localization/` 管理语言偏好解析和翻译表。源码和注释使用英文，简体中文文案放在 `Localization/zh-Hans.lproj/`。中英文指南分别来自本文件和 `Docs/`，以及 `Manual/en/`。
 - 工程复用仓库根目录的 `Scope.swift`、`Acquisition.swift`、`Waveform.swift`、`CaptureQueue.swift` 和 `CaptureArchive.swift`。工作台可独立构建，不依赖 DriverKit 构建产物。

@@ -7,18 +7,18 @@ import sys
 sys.dont_write_bytecode = True
 from mcp_session import Client
 
-DOCS = Path(__file__).resolve().parents[1] / "Docs"
+ROOT = Path(__file__).resolve().parents[1]
 # These sections describe existing frames rather than opening their own.
 SETUP = {
-    ("MCP", "峰值检测与平均采集"): (4, {}),
-    ("MCP", "复用工作台的分析设置"): (1, {"shape": "nrz"}),
-    ("MCP", "跨帧比较"): (2, {}),
-    ("Meters", "MCP 与导出"): (1, {"frequencyHz": 10000}),
+    ("MCP", "Peak detection and averaging"): (4, {}),
+    ("MCP", "Reusing workbench analysis settings"): (1, {"shape": "nrz"}),
+    ("MCP", "Comparing frames"): (2, {}),
+    ("Meters", "MCP and export"): (1, {"frequencyHz": 10000}),
 }
 
 
-def sections():
-    for path in sorted(DOCS.glob("*.md")):
+def sections(folder):
+    for path in sorted(folder.glob("*.md")):
         title, examples = "", []
         for line, text in enumerate(path.read_text(encoding="utf8").splitlines(), 1):
             if text.startswith(("## ", "### ")):
@@ -63,10 +63,10 @@ def check(name, args, result):
         assert math.isclose(held["traces"]["maxPower"][0], 4.5)
 
 
-def main():
+def run(language, groups):
     count, called, catalog = 0, set(), set()
-    for doc, title, examples in sections():
-        client = Client()
+    for doc, title, examples in groups:
+        client = Client("--language", language)
         try:
             if not catalog:
                 catalog = {tool["name"][6:] for tool in client.rpc("tools/list")["tools"]}
@@ -85,7 +85,19 @@ def main():
         finally:
             client.close()
     assert called and catalog == called, ("missing manual examples", catalog - called)
-    print(f"Manual examples passed: {count} calls across {len(called)} tools, including zero span and 16-QAM")
+    print(f"Manual examples ({language}) passed: {count} calls across {len(called)} tools, including zero span and 16-QAM")
+
+
+def main():
+    english = list(sections(ROOT / "Manual" / "en" / "Docs"))
+    chinese = list(sections(ROOT / "Docs"))
+    assert len(english) == len(chinese)
+    aligned = []
+    for (doc, title, en), (other, _, zh) in zip(english, chinese):
+        assert doc == other and [body for _, body in en] == [body for _, body in zh], (doc, title)
+        aligned.append((doc, title, zh))
+    run("en", english)
+    run("zh-Hans", aligned)
 
 
 if __name__ == "__main__":
