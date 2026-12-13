@@ -7,6 +7,7 @@ struct LogicInput: Sendable {
     let rateHz: Double
     let suppliedRate: Bool
     let levels: [String: Double]
+    let digital: Set<String>
     let signals: [String: LogicSignal]
     let hysteresis: Double
 
@@ -34,12 +35,18 @@ struct LogicInput: Sendable {
             guard let column = frame.values[name] else { throw ScopeError("未找到逻辑通道") }
             var lo = Double.infinity, hi = -Double.infinity
             for x in column[range] { lo = min(lo, x); hi = max(hi, x) }
+            if options.threshold == nil && hi > lo && range.count >= 128 {
+                let values = column[range]
+                let fitted = PlateauHistogram(values, low: lo, high: hi).fitted(to: values)
+                lo = fitted.low; hi = fitted.high
+            }
             spans[name] = (lo, hi)
             low = min(low, lo)
             high = max(high, hi)
         }
         var levels = [String: Double]()
         var inputs = [String: LogicSignal]()
+        var digital = Set<String>()
         for name in channels {
             guard let column = frame.values[name], let (lo, hi) = spans[name] else {
                 throw ScopeError("未找到逻辑通道")
@@ -53,11 +60,17 @@ struct LogicInput: Sendable {
             var binary = [UInt8]()
             binary.reserveCapacity(range.count)
             var bit: UInt8 = column[range.lowerBound] > level ? 1 : 0
+            let delta = (hi - lo) * 0.15
+            var near = 0
             for x in column[range] {
                 if x > up { bit = 1 }
                 else if x <= down { bit = 0 }
+                if x <= lo + delta || x >= hi - delta { near += 1 }
                 binary.append(bit)
             }
+            // Reject smooth analog inputs during automatic protocol detection.
+            // A manual threshold opts in to digitizing those signals.
+            if hi > lo && near * 4 >= range.count * 3 { digital.insert(name) }
             levels[name] = level
             inputs[name] = LogicSignal(bits: binary, rateHz: rate)
         }
@@ -65,6 +78,7 @@ struct LogicInput: Sendable {
         self.rateHz = rate
         self.suppliedRate = frame.intervalS == nil
         self.levels = levels
+        self.digital = digital
         self.signals = inputs
         self.hysteresis = options.hysteresis
     }

@@ -42,6 +42,14 @@ import Foundation
         let clean = try SignalIntegrity(vector(jitter: 0)[...], intervalS: nil).report
         close(clean.eye?.eyeHeight, 1)
         close(clean.eye?.eyeWidthUI, 1)
+        var spikes = vector(jitter: 0)
+        spikes[32] = 8
+        spikes[77] = -3
+        let extreme = try SignalIntegrity(spikes[...], intervalS: dt).report
+        close(extreme.levels.low, 0); close(extreme.levels.high, 1)
+        close(extreme.overshootPercent, 700); close(extreme.undershootPercent, 300)
+        precondition(extreme.crossings == clean.crossings)
+        close(extreme.eye?.uiSamples, 40)
         precondition(clean.eye?.uiS == nil && clean.eye?.tieS == nil && clean.rising.durationS == nil)
         precondition(clean.eye!.automatic && clean.eye!.singleRun && clean.warnings.count >= 2)
         let pixel = try SignalIntegrity(x[...], intervalS: nil, settings: .init(uiSamples: 40), side: 256, interpolate: true)

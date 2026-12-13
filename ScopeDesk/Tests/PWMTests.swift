@@ -35,6 +35,20 @@ import Foundation
         let ripple: [Double] = [0,0.4,0.55,0.45,0.6,1,1,0,0,1,1]
         let clean = try PWMReport(ripple[...], intervalS: 1, settings: .init(threshold: 0.5, hysteresis: 0.2))
         precondition(clean.total == 1 && abs(clean.cycles[0].crossingSample - (3 + 1.0/3)) < 1e-8)
+        // A spike on a high plateau can be larger than the entire useful
+        // swing. It must not move the automatic threshold above that rail.
+        var spiky = (0..<2048).map { ($0 % 64) < 16 ? 3.3 : 0.0 }
+        for peak in [18.0, 1_000_000] {
+            spiky[7] = peak
+            let measured = try PWMReport(spiky[...], intervalS: 1e-6)
+            precondition(measured.total == 30 && measured.threshold == 1.65)
+            precondition(measured.levels.maximum == peak && measured.dutyPercent?.mean == 25)
+        }
+        // Sparse, real pulses are not two dense interior plateaus.
+        var rare = [Double](repeating: 0, count: 8192)
+        for i in [100, 2100, 4100, 6100] { rare[i] = 3.3 }
+        let narrow = try PWMReport(rare[...], intervalS: nil)
+        precondition(narrow.total == 3 && narrow.highSamples?.mean == 1 && narrow.threshold == 1.65)
         for bad in [PWMSettings(threshold: .nan), .init(hysteresis: 1), .init(minDutyPercent: .nan),
                     .init(minDutyPercent: 60, maxDutyPercent: 19), .init(nominalHz: 1e99)] {
             do { _ = try PWMReport(gate, intervalS: 1, settings: bad); fatalError("bad PWM") } catch is ScopeError {}

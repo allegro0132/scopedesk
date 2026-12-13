@@ -13,7 +13,7 @@ check Analysis ScopeDesk/Analysis/*.swift
 check PhasePortrait ScopeDesk/Analysis/*.swift
 check PWM ScopeDesk/Analysis/*.swift
 check Integrity ScopeDesk/Analysis/*.swift ScopeDesk/Acquisition/{ScopeFrame,ScopeSimulation,SignalPreset}.swift
-check LogicInput ScopeDesk/Acquisition/ScopeFrame.swift ScopeDesk/Logic/{LogicTypes,LogicInput}.swift
+check LogicInput ScopeDesk/Acquisition/ScopeFrame.swift ScopeDesk/Analysis/PlateauHistogram.swift ScopeDesk/Logic/{LogicTypes,LogicInput}.swift
 check Serial ScopeDesk/Logic/{LogicTypes,Serial}.swift
 check Industrial ScopeDesk/Logic/{LogicTypes,Serial,Industrial}.swift
 check Synchronous ScopeDesk/Logic/{LogicTypes,Synchronous}.swift
@@ -27,7 +27,7 @@ check DebugPort ScopeDesk/Logic/{LogicTypes,DebugPort}.swift
 check TracePort ScopeDesk/Logic/{LogicTypes,Serial,TracePort}.swift
 check SPIFlash ScopeDesk/Logic/{LogicTypes,Synchronous,SPIFlash}.swift
 check Management ScopeDesk/Logic/{LogicTypes,Synchronous,Management}.swift
-check LogicAnalysis ScopeDesk/Acquisition/{ScopeFrame,ScopeSimulation}.swift "${logic[@]}"
+check LogicAnalysis ScopeDesk/Acquisition/{ScopeFrame,ScopeSimulation}.swift ScopeDesk/Analysis/PlateauHistogram.swift "${logic[@]}"
 check Acquisition ScopeDesk/Acquisition/*.swift
 check ArchiveReplay ScopeDesk/Acquisition/*.swift
 check CaptureMode ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift

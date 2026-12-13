@@ -27,8 +27,8 @@ struct LogicDetection: Sendable {
         self.range = input.range
         self.levels = input.levels
         let available = channels.filter { name in
-            guard let line = input.signals[name], line.edges.count >= 2, let column = frame.values[name] else { return false }
-            return settings.threshold != nil || Self.digital(column, input.range)
+            guard let line = input.signals[name], line.edges.count >= 2 else { return false }
+            return settings.threshold != nil || input.digital.contains(name)
         }
         var best = [LogicBus: LogicCandidate]()
         func probe(_ options: LogicOptions) {
@@ -189,22 +189,5 @@ struct LogicDetection: Sendable {
         let edge = input.signals.values.compactMap { $0.edges.first }.min() ?? 0
         let first = min(range.upperBound - capacity, range.lowerBound + max(0, edge - 4_096))
         return try LogicInput(frame: frame, range: first..<(first + capacity), channels: channels, options: options)
-    }
-
-    /// Reject sine and triangular inputs before a threshold turns them into
-    /// plausible square clocks. Manual threshold selection bypasses this test.
-    private static func digital(_ column: [Double], _ range: Range<Int>) -> Bool {
-        var lo = Double.infinity, hi = -Double.infinity
-        for i in range {
-            lo = min(lo, column[i]); hi = max(hi, column[i])
-        }
-        guard hi > lo else { return false }
-        let delta = (hi - lo) * 0.15
-        var rails = 0, count = 0
-        for i in range {
-            if column[i] <= lo + delta || column[i] >= hi - delta { rails += 1 }
-            count += 1
-        }
-        return rails * 4 >= count * 3
     }
 }

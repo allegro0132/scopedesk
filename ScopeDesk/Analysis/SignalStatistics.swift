@@ -52,27 +52,8 @@ struct SignalLevels: Codable, Sendable {
             manual = true
         } else {
             guard low == nil && high == nil else { throw ScopeError("参考电平需要同时指定高电平和低电平") }
-            let bins = 256
-            var histogram = [SignalMoments](repeating: .init(), count: bins)
-            for v in samples {
-                let k = min(bins - 1, Int((v - bounds.low) / bounds.span * Double(bins)))
-                histogram[k].add(v)
-            }
-            func mode(_ range: Range<Int>) -> Double {
-                var peak = range.lowerBound, hits = 0
-                for k in range {
-                    let count = (max(range.lowerBound, k - 3)..<min(range.upperBound, k + 4))
-                        .reduce(0) { $0 + histogram[$1].count }
-                    if count > hits { hits = count; peak = k }
-                }
-                var mean = 0.0, total = 0
-                for k in max(range.lowerBound, peak - 3)..<min(range.upperBound, peak + 4) where histogram[k].count > 0 {
-                    total += histogram[k].count
-                    mean += (histogram[k].mean - mean) * (Double(histogram[k].count) / Double(total))
-                }
-                return mean
-            }
-            lower = mode(0..<(bins / 2)); upper = mode((bins / 2)..<bins)
+            let histogram = PlateauHistogram(samples, low: bounds.low, high: bounds.high)
+            (lower, upper) = histogram.fitted(to: samples).plateaus
             manual = false
         }
         guard upper > lower, lower + 0.1 * (upper - lower) > lower,

@@ -72,6 +72,15 @@ private final class EventCollector: LogicEventConsumer, @unchecked Sendable {
         }
         let analog = try ScopeFrame.simulate()
         _ = try evaluate(analog, expected: nil)
+        let uart = try ScopeFrame.logicExample(.uart)
+        var samples = uart.values["A0"]!
+        samples[samples.firstIndex(of: 3.3)!] = 90
+        samples[samples.firstIndex(of: 0)!] = -10
+        let spiky = try ScopeFrame(channels: uart.channels, values: ["A0": samples], unit: "V", startS: 0,
+                                   intervalS: uart.intervalS, source: "isolated spikes",
+                                   metadata: .init(format: "csv", origin: "file", totalSamples: samples.count))
+        let probe = try evaluate(spiky, expected: .uart)
+        precondition(probe.levels["A0"] == 1.65 && probe.identified?.total == 16)
         let tap = try ScopeFrame.logicExample(.jtag)
         var lines = tap.values
         lines["A0"] = Array(repeating: 0.0, count: tap.count)
