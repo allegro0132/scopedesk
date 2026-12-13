@@ -35,8 +35,10 @@ struct SignalIntegrity: Sendable {
     let report: IntegrityReport
     let grid: EyeDensity?
 
+    /// Stream all contiguous mask violations synchronously, independently of the requested page.
     init(_ samples: ArraySlice<Double>, intervalS: Double?, settings: IntegritySettings = .init(),
-         offset: Int = 0, limit: Int = 0, side: Int = 0, interpolate: Bool = false) throws {
+         offset: Int = 0, limit: Int = 0, side: Int = 0, interpolate: Bool = false,
+         consumer: ((MaskViolation) -> Void)? = nil) throws {
         guard (0...Waveform.maxSamples).contains(offset), (0...128).contains(limit),
               side == 0 || (8...512).contains(side),
               settings.maskWidthUI > 0, settings.maskWidthUI <= 1,
@@ -75,7 +77,7 @@ struct SignalIntegrity: Sendable {
         if let clock = EyeClock.recover(edges, samples: samples.count, requested: requested, levels: levels, notes: &notes) {
             let measurement = EyeMeasurement(samples, intervalS: intervalS, levels: levels, settings: settings,
                                              clock: clock, edges: edges, offset: offset, limit: limit, side: side,
-                                             interpolate: interpolate, notes: &notes)
+                                             interpolate: interpolate, notes: &notes, consumer: consumer)
             eye = measurement.report
             grid = measurement.grid
         } else {

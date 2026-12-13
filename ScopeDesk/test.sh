@@ -32,6 +32,9 @@ check Acquisition ScopeDesk/Acquisition/*.swift
 check ArchiveReplay ScopeDesk/Acquisition/*.swift
 check CaptureMode ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift
 check Instrument ScopeDesk/Acquisition/*.swift ScopeDesk/App/Instrument.swift
+"${compiler[@]}" "${core[@]}" ScopeDesk/App/EventExport.swift \
+    ScopeDesk/Tests/SignalExportTests.swift -o "$out/test-SignalExport"
+"$out/test-SignalExport"
 bash ScopeDesk/Tests/test-server.sh
 "${compiler[@]}" "${modelSources[@]}" \
     ScopeDesk/Tests/DeskTests.swift -o "$out/test-Desk"

@@ -45,8 +45,9 @@ struct PWMReport: Encodable, Sendable {
 
     /// Count only complete active–inactive–active triples. Averages and
     /// min/max are over all complete cycles, independent of filtering and page.
+    /// The optional synchronous consumer sees every match before pagination.
     init(_ samples: ArraySlice<Double>, intervalS: Double?, settings: PWMSettings = .init(),
-         offset: Int = 0, limit: Int = 96, bins: Int = 0) throws {
+         offset: Int = 0, limit: Int = 96, bins: Int = 0, consumer: ((PWMCycle) -> Void)? = nil) throws {
         guard (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit),
               (0...2048).contains(bins), (0...100).contains(settings.minDutyPercent),
               (settings.minDutyPercent...100).contains(settings.maxDutyPercent),
@@ -115,12 +116,15 @@ struct PWMReport: Encodable, Sendable {
             }
             if settings.issuesOnly && issues.isEmpty { return }
             defer { matching += 1 }
-            guard matching >= offset && page.count < limit else { return }
+            let visible = matching >= offset && page.count < limit
+            guard visible || consumer != nil else { return }
             let end = min(samples.endIndex, Int(ceil(time)) + 1)
-            page.append(PWMCycle(index: index, first: first, count: end - first, crossingSample: begin,
+            let cycle = PWMCycle(index: index, first: first, count: end - first, crossingSample: begin,
                                  periodSamples: length, highSamples: tHigh, lowSamples: tLow, dutyPercent: dc,
                                  frequencyHz: hz, periodS: dt.map { length * $0 }, highS: dt.map { tHigh * $0 },
-                                 lowS: dt.map { tLow * $0 }, issues: issues))
+                                 lowS: dt.map { tLow * $0 }, issues: issues)
+            if visible { page.append(cycle) }
+            consumer?(cycle)
         }
         var history = [PWMTrend]()
         for k in dutyBins.indices {

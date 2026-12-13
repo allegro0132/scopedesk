@@ -1,70 +1,179 @@
 import Darwin
 import Foundation
 
-/// The export reuses the already thresholded signals. Stream every event in
-/// one decode pass, even when the visible table is on a later page.
-final class DeskEventCSV: LogicEventConsumer, @unchecked Sendable {
+/// Decode and measure synchronously into a bounded buffer. Only publish the
+/// complete file after the producer, row count check and final write succeed.
+private final class DeskCSV {
     private let file: FileHandle
-    private let frame: ScopeFrame
-    private let analysis: LogicAnalysis
     private var buffer = Data()
     private var error: Error?
     private var ordinal = 0
-    private let encoder = JSONEncoder()
 
-    private init(file: FileHandle, frame: ScopeFrame, analysis: LogicAnalysis) {
+    private init(file: FileHandle, header: String) {
         self.file = file
-        self.frame = frame
-        self.analysis = analysis
-        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        buffer.append(contentsOf: "index,protocol,first,sourceFirst,count,time_s,duration_s,kind,value,bytes_hex,fields_json,errors\n".utf8)
+        buffer.append(contentsOf: (header + "\n").utf8)
     }
 
-    static func write(_ analysis: LogicAnalysis, frame: ScopeFrame, to url: URL) throws {
+    static func write(header: String, expected: Int, to url: URL,
+                      generate: (DeskCSV) throws -> Int) throws {
         let temp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).partial")
         let fd = Darwin.open(temp.path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0o600)
         guard fd >= 0 else { throw ScopeError("无法创建事件文件") }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        defer { try? file.close(); try? FileManager.default.removeItem(at: temp) }
-        let csv = DeskEventCSV(file: file, frame: frame, analysis: analysis)
-        let result = try analysis.input.decode(analysis.report.options, offset: 0, limit: 0, consumer: csv)
+        defer { try? file.close(); Darwin.unlink(temp.path) }
+        let csv = DeskCSV(file: file, header: header)
+        let total = try generate(csv)
         if let error = csv.error { throw error }
-        guard csv.ordinal == result.total, result.total == analysis.report.total else {
-            throw ScopeError("导出事件数与解码不一致")
-        }
+        guard csv.ordinal == total, total == expected else { throw ScopeError("导出事件数与分析结果不一致") }
         try csv.flush()
         try file.synchronize()
         try file.close()
-        guard Darwin.rename(temp.path, url.path) == 0 else { throw ScopeError("无法保存协议事件") }
+        guard Darwin.rename(temp.path, url.path) == 0 else { throw ScopeError("无法保存事件文件") }
     }
 
-    private func flush() throws {
-        try file.write(contentsOf: buffer)
-        buffer.removeAll(keepingCapacity: true)
-    }
-
-    func consume(_ event: LogicEvent) {
+    /// Producers have nonthrowing callbacks. Latch the first error and stop
+    /// formatting subsequent events, then rethrow before publishing.
+    func append(_ makeRow: (Int) throws -> String) {
         guard error == nil else { return }
         do {
-            let item = try analysis.input.rebase(event)
-            let fields = String(decoding: try encoder.encode(item.fields), as: UTF8.self)
-            let hex = item.bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
-            let time = frame.time(item.first).map { String($0) } ?? ""
-            let duration = Double(item.count) / analysis.input.rateHz
-            let sourceFirst = frame.first + item.first
-            let values = [String(ordinal), analysis.report.options.bus.rawValue, String(item.first),
-                          String(sourceFirst), String(item.count), time, String(duration)]
-            let text = [item.kind, item.value, hex, fields, item.errors.joined(separator: "|")].map(Self.quoted)
-            buffer.append(contentsOf: ((values + text).joined(separator: ",") + "\n").utf8)
+            let row = try autoreleasepool { try makeRow(ordinal) }
+            buffer.append(contentsOf: row.utf8)
+            buffer.append(10)
             ordinal += 1
             if buffer.count >= 65_536 { try flush() }
         } catch { self.error = error }
     }
 
-    private static func quoted(_ value: String) -> String {
-        // Text from a peripheral must never be interpreted as a spreadsheet formula.
-        let first = value.trimmingCharacters(in: .whitespacesAndNewlines).first
+    private func flush() throws {
+        try autoreleasepool { try file.write(contentsOf: buffer) }
+        buffer.removeAll(keepingCapacity: true)
+    }
+
+    private static let padding = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)
+
+    static func quoted(_ value: String) -> String {
+        // Quoting by itself does not stop spreadsheet formula evaluation.
+        let first = value.trimmingCharacters(in: padding).first
         let prefix = first.map { "=+-@".contains($0) } == true ? "'" : ""
         return "\"" + prefix + value.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+    }
+
+    static func number(_ value: Double?) -> String { value.map { String($0) } ?? "" }
+}
+
+/// The export reuses the already thresholded signals. Stream every event in
+/// one decode pass, even when the visible table is on a later page.
+final class DeskEventCSV: LogicEventConsumer, @unchecked Sendable {
+    private let csv: DeskCSV
+    private let frame: ScopeFrame
+    private let analysis: LogicAnalysis
+    private let encoder = JSONEncoder()
+
+    private init(csv: DeskCSV, frame: ScopeFrame, analysis: LogicAnalysis) {
+        self.csv = csv
+        self.frame = frame
+        self.analysis = analysis
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+    }
+
+    static func write(_ analysis: LogicAnalysis, frame: ScopeFrame, to url: URL) throws {
+        let header = "index,protocol,first,sourceFirst,count,time_s,duration_s,kind,value,bytes_hex,fields_json,errors"
+        try DeskCSV.write(header: header, expected: analysis.report.total, to: url) { csv in
+            let sink = DeskEventCSV(csv: csv, frame: frame, analysis: analysis)
+            return try analysis.input.decode(analysis.report.options, offset: 0, limit: 0, consumer: sink).total
+        }
+    }
+
+    func consume(_ event: LogicEvent) {
+        csv.append { ordinal in
+            let item = try analysis.input.rebase(event)
+            let fields = String(decoding: try encoder.encode(item.fields), as: UTF8.self)
+            let hex = item.bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
+            let time = DeskCSV.number(frame.time(item.first))
+            let duration = Double(item.count) / analysis.input.rateHz
+            let sourceFirst = frame.first + item.first
+            let values = [String(ordinal), analysis.report.options.bus.rawValue, String(item.first),
+                          String(sourceFirst), String(item.count), time, String(duration)]
+            let text = [item.kind, item.value, hex, fields, item.errors.joined(separator: "|")].map(DeskCSV.quoted)
+            return (values + text).joined(separator: ",")
+        }
+    }
+}
+
+enum DeskSignalCSV {
+    private static let prefix = "index,channel,first,sourceFirst,count,time_s,duration_s,unit"
+
+    /// Keep slice coordinates in the original frame. A copied, rebased
+    /// selection would silently shift every source index and physical time.
+    private static func validate(_ samples: ArraySlice<Double>, frame: ScopeFrame, channel: String) throws {
+        guard let column = frame.values[channel], !samples.isEmpty, samples.startIndex >= 0,
+              samples.endIndex <= frame.count, samples.elementsEqual(column[samples.indices]) else {
+            throw ScopeError("测量选区与原始通道不一致")
+        }
+    }
+
+    private static func location(_ index: Int, _ channel: String, _ first: Int, _ count: Int,
+                                 _ frame: ScopeFrame, _ unit: String) -> String {
+        let time = DeskCSV.number(frame.time(first))
+        let duration = DeskCSV.number(frame.intervalS.map { Double(count) * $0 })
+        // ScopeFrame only admits ASCII identifiers beginning with a letter.
+        return "\(index),\(channel),\(first),\(frame.first + first),\(count),\(time),\(duration),\(unit)"
+    }
+
+    static func pwm(_ samples: ArraySlice<Double>, frame: ScopeFrame, channel: String,
+                    report: PWMReport, to url: URL) throws {
+        try validate(samples, frame: frame, channel: channel)
+        let header = prefix + ",activeLow,threshold,hysteresis,crossingSample,crossing_s,periodSamples," +
+                     "highSamples,lowSamples,dutyPercent,frequency_Hz,period_s,high_s,low_s,issues"
+        let unit = DeskCSV.quoted(frame.unit)
+        let config = "\(report.settings.activeLow),\(report.threshold),\(report.hysteresis)"
+        try DeskCSV.write(header: header, expected: report.matches, to: url) { csv in
+            let result = try PWMReport(samples, intervalS: frame.intervalS, settings: report.settings, limit: 0) { cycle in
+                csv.append { _ in
+                    let start = location(cycle.index, channel, cycle.first, cycle.count, frame, unit)
+                    let crossing = frame.intervalS.flatMap { dt in frame.startS.map { $0 + cycle.crossingSample * dt } }
+                    let stamp = "\(cycle.crossingSample),\(DeskCSV.number(crossing))"
+                    let points = "\(cycle.periodSamples),\(cycle.highSamples),\(cycle.lowSamples),\(cycle.dutyPercent)"
+                    let time = "\(DeskCSV.number(cycle.frequencyHz)),\(DeskCSV.number(cycle.periodS))," +
+                               "\(DeskCSV.number(cycle.highS)),\(DeskCSV.number(cycle.lowS))"
+                    let issues = cycle.issues.isEmpty ? "" : DeskCSV.quoted(cycle.issues.joined(separator: "|"))
+                    return "\(start),\(config),\(stamp),\(points),\(time),\(issues)"
+                }
+            }
+            guard result.total == report.total, result.issueCount == report.issueCount,
+                  result.threshold == report.threshold, result.hysteresis == report.hysteresis,
+                  result.periodS?.mean == report.periodS?.mean else {
+                throw ScopeError("PWM 测量结果已变化，请重新分析")
+            }
+            return result.matches
+        }
+    }
+
+    static func mask(_ samples: ArraySlice<Double>, frame: ScopeFrame, channel: String,
+                     report: IntegrityReport, to url: URL) throws {
+        guard let eye = report.eye else { throw ScopeError("尚未建立眼图，无法导出掩模事件") }
+        try validate(samples, frame: frame, channel: channel)
+        let header = prefix + ",minimum,maximum,maskMinimum,maskMaximum,maskWidthUI,maskHeight," +
+                     "uiSamples,ui_s,bitRate_Hz,crossingSample"
+        let unit = DeskCSV.quoted(frame.unit)
+        let bounds = "\(eye.maskMinimum),\(eye.maskMaximum),\(report.settings.maskWidthUI),\(report.settings.maskHeight)"
+        let clock = "\(eye.uiSamples),\(DeskCSV.number(eye.uiS)),\(DeskCSV.number(eye.bitRateHz)),\(eye.crossingSample)"
+        try DeskCSV.write(header: header, expected: eye.maskEvents, to: url) { csv in
+            var hits = 0
+            let result = try SignalIntegrity(samples, intervalS: frame.intervalS, settings: report.settings) { event in
+                hits += event.count
+                csv.append { index in
+                    let start = location(index, channel, event.first, event.count, frame, unit)
+                    return "\(start),\(event.minimum),\(event.maximum),\(bounds),\(clock)"
+                }
+            }
+            guard let measured = result.report.eye, measured.maskHits == eye.maskHits, hits == eye.maskHits,
+                  measured.maskMinimum == eye.maskMinimum, measured.maskMaximum == eye.maskMaximum,
+                  measured.uiSamples == eye.uiSamples, measured.uiS == eye.uiS,
+                  measured.crossingSample == eye.crossingSample else {
+                throw ScopeError("眼图掩模测量结果已变化，请重新分析")
+            }
+            return measured.maskEvents
+        }
     }
 }

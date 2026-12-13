@@ -40,7 +40,8 @@ struct EyeMeasurement {
     let grid: EyeDensity?
 
     init(_ x: ArraySlice<Double>, intervalS: Double?, levels: SignalLevels, settings: IntegritySettings,
-         clock: EyeClock, edges: [Double], offset: Int, limit: Int, side: Int, interpolate: Bool, notes: inout [String]) {
+         clock: EyeClock, edges: [Double], offset: Int, limit: Int, side: Int, interpolate: Bool, notes: inout [String],
+         consumer: ((MaskViolation) -> Void)? = nil) {
         let ui = clock.width
         var timing = SignalMoments()
         var histogram = [Int](repeating: 0, count: 64)
@@ -73,12 +74,12 @@ struct EyeMeasurement {
             if inWindow { window += 1 }
             if inWindow && value >= mLo && value <= mHi {
                 hits.add(i, value: value)
-            } else if hits.open { hits.close(i) }
+            } else if hits.open { hits.close(i, consumer: consumer) }
             if side > 0 {
                 raster.draw(center, value, next: i + 1 < x.endIndex ? x[i + 1] : nil)
             }
         }
-        if hits.open { hits.close(x.endIndex) }
+        if hits.open { hits.close(x.endIndex, consumer: consumer) }
         let low = lows.summary(), high = highs.summary()
         let height: Double?
         if let low, let high, low.count >= 8, high.count >= 8 {
@@ -122,10 +123,13 @@ private struct MaskHits {
         high = max(value, high)
     }
 
-    mutating func close(_ end: Int) {
+    mutating func close(_ end: Int, consumer: ((MaskViolation) -> Void)?) {
         guard let start = begin else { return }
-        if events >= offset && page.count < limit {
-            page.append(.init(first: start, count: end - start, minimum: low, maximum: high))
+        let visible = events >= offset && page.count < limit
+        if visible || consumer != nil {
+            let event = MaskViolation(first: start, count: end - start, minimum: low, maximum: high)
+            if visible { page.append(event) }
+            consumer?(event)
         }
         events += 1
         begin = nil
