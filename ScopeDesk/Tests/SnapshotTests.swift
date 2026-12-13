@@ -143,7 +143,10 @@ struct SnapshotTests {
         precondition(serialArgs["dataBits"] as? Int == 7 && serialArgs["stopBits"] as? Int == 2)
         for page in try [store(.measure(channel: "missing")), store(.histogram(channel: "A0", bins: 1)),
                          store(.rf(channel: "A0", quadrature: nil, settings: .init(lowHz: -1))),
+                         store(.rf(channel: "A0", quadrature: nil, settings: .init(fftSize: 512, lowHz: 7, highHz: 8))),
                          store(.ddc(channel: "A0", quadrature: nil, settings: .init())),
+                         store(.ddc(channel: "A0", quadrature: nil, settings: .init(centerHz: 125_000,
+                                                               bandwidthHz: 249_999, decimation: 4))),
                          store(.iq(channel: "A0", quadrature: "A0", settings: .init())),
                          store(.vsa(channel: "A0", quadrature: "A1", settings: .init(symbolRateHz: 900_000))),
                          store(.dmm(channel: "A0", settings: .init(mode: .currentDC))),

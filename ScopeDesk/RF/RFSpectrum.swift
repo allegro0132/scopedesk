@@ -286,37 +286,65 @@ private struct RFAxis: Sendable {
     }
 }
 
+/// Resolve the measurement grid without constructing a window or reading
+/// samples. Snapshot hints and the analyzer use identical bin boundaries.
+struct RFMeasurementGrid: Sendable {
+    let size: Int
+    let low, high: Double
+    let selected: ClosedRange<Int>
+    fileprivate let axis: RFAxis
+
+    init(count: Int, intervalS: Double, complex: Bool, unit: String, settings: RFSettings) throws {
+        try settings.validate(unit)
+        guard (16...Waveform.maxSamples).contains(count) else {
+            throw ScopeError("频谱需要 16…200 万点")
+        }
+        let rate = 1 / intervalS
+        var capacity = 16
+        while capacity < 262_144 && capacity * 2 <= count { capacity *= 2 }
+        var n = min(capacity, settings.fftSize)
+        if let target = settings.rbwHz {
+            // Periodic cosine windows have size-independent ENBW in bins.
+            n = 16
+            let factor = Self.enbw((0..<16).map { settings.window.weight($0, count: 16) }).bins
+            while n < capacity && (rate / Double(n)) * factor > target + 8 * target.ulp { n *= 2 }
+        }
+        size = n
+        axis = try RFAxis(rate: rate, size: n, complex: complex, ohms: settings.impedanceOhms)
+        low = settings.lowHz ?? axis.firstHz
+        high = settings.highHz ?? rate / 2
+        selected = try axis.range(low, high)
+        if let center = settings.channelCenterHz, let width = settings.channelWidthHz {
+            let a = center - width / 2, b = center + width / 2
+            guard a < b else { throw ScopeError("信道宽度小于当前频率的数值精度") }
+            _ = try axis.range(a, b, channel: true)
+        }
+    }
+
+    fileprivate static func enbw(_ window: [Double]) -> (energy: Double, bins: Double) {
+        var sum = ScopeDSP.Sum(), energy = ScopeDSP.Sum()
+        for w in window { sum.add(w); energy.add(w * w) }
+        return (energy.value, Double(window.count) * energy.value / (sum.value * sum.value))
+    }
+}
+
 private struct RFPlan {
     let size, hop, segments, used: Int
     let weights: [Double]
     let energy, enbwBins: Double
     let rows, columns: Int
 
-    init(count: Int, rate: Double, complex: Bool, settings: RFSettings) {
-        // The four periodic cosine windows have size-independent ENBW in
-        // bins. Use the same coefficients as the transform at both lengths.
-        func enbw(_ window: [Double]) -> (energy: Double, bins: Double) {
-            var sum = ScopeDSP.Sum(), energy = ScopeDSP.Sum()
-            for w in window { sum.add(w); energy.add(w * w) }
-            return (energy.value, Double(window.count) * energy.value / (sum.value * sum.value))
-        }
-        var capacity = 16
-        while capacity < 262_144 && capacity * 2 <= count { capacity *= 2 }
-        var n = min(capacity, settings.fftSize)
-        if let target = settings.rbwHz {
-            n = 16
-            let factor = enbw((0..<16).map { settings.window.weight($0, count: 16) }).bins
-            while n < capacity && (rate / Double(n)) * factor > target + 8 * target.ulp { n *= 2 }
-        }
+    init(count: Int, layout: RFMeasurementGrid, settings: RFSettings) {
+        let n = layout.size
         let window = (0..<n).map { settings.window.weight($0, count: n) }
         weights = window
-        (energy, enbwBins) = enbw(window)
+        (energy, enbwBins) = RFMeasurementGrid.enbw(window)
         size = n
         hop = Int((Double(n) * (1 - settings.overlap)).rounded())
         segments = 1 + (count - n) / hop
         used = (segments - 1) * hop + n
         rows = min(settings.waterfallRows, segments)
-        columns = rows == 0 ? 0 : min(settings.waterfallColumns, complex ? n : n / 2 + 1)
+        columns = rows == 0 ? 0 : min(settings.waterfallColumns, layout.axis.bins)
     }
 
     func run(_ i: ArraySlice<Double>, _ q: ArraySlice<Double>?, axis: RFAxis, intervalS: Double,
@@ -425,21 +453,17 @@ struct RFReport: Encodable, Sendable {
 
     init(_ i: ArraySlice<Double>, quadrature: ArraySlice<Double>? = nil, unit: String,
          intervalS: Double, settings: RFSettings = .init()) throws {
-        try settings.validate(unit)
-        guard (16...Waveform.maxSamples).contains(i.count), quadrature == nil || quadrature?.count == i.count else {
-            throw ScopeError("频谱需要 16…200 万点，I 与 Q 样点数须相同")
+        guard quadrature == nil || quadrature?.count == i.count else {
+            throw ScopeError("I 与 Q 样点数须相同")
         }
         try Task.checkCancellation()
+        let layout = try RFMeasurementGrid(count: i.count, intervalS: intervalS, complex: quadrature != nil,
+                                           unit: unit, settings: settings)
         _ = try ScopeDSP.Bounds(i, intervalS: intervalS)
         if let quadrature { _ = try ScopeDSP.Bounds(quadrature, intervalS: intervalS) }
         let rate = 1 / intervalS
-        let plan = RFPlan(count: i.count, rate: rate, complex: quadrature != nil, settings: settings)
-        let axis = try RFAxis(rate: rate, size: plan.size, complex: quadrature != nil, ohms: settings.impedanceOhms)
-        let low = settings.lowHz ?? axis.firstHz, high = settings.highHz ?? rate / 2
-        let selected = try axis.range(low, high)
-        if let center = settings.channelCenterHz, let width = settings.channelWidthHz {
-            _ = try axis.range(center - width / 2, center + width / 2, channel: true)
-        }
+        let plan = RFPlan(count: i.count, layout: layout, settings: settings)
+        let axis = layout.axis, low = layout.low, high = layout.high, selected = layout.selected
         self.axis = axis
         self.settings = settings
         self.unit = unit

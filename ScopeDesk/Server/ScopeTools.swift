@@ -124,11 +124,7 @@ final class ScopeTools {
     /// Never execute a snapshot hint. Construct a new call for this handle
     /// from typed settings and check it against the advertised tool schema.
     private func suggestion(_ id: String, _ frame: ScopeFrame) -> JSONObject? {
-        guard let data = frame.analysisHint, data.count <= 4096,
-              let hint = try? JSONDecoder().decode(AnalysisHint.self, from: data),
-              hint.first >= 0, hint.count > 0, hint.count <= frame.count, hint.first <= frame.count - hint.count else {
-            return nil
-        }
+        guard let hint = AnalysisHint.read(frame) else { return nil }
         var args: JSONObject = ["frameId": id]
         if hint.first != 0 || hint.count != frame.count {
             args["first"] = hint.first

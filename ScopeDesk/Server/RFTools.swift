@@ -373,45 +373,18 @@ extension RFTools {
     /// Rebuild only named, typed analysis actions. Opening a snapshot never
     /// invokes a transform, reads another source, or allocates a child frame.
     static func hint(_ hint: AnalysisHint, frame: ScopeFrame) throws -> (String, [String], JSONObject)? {
-        func action(_ name: String, _ channel: String, _ q: String?, _ values: JSONObject) -> (String, [String], JSONObject) {
-            var result = values
-            result["quadrature"] = q
-            return (name, [channel] + [q].compactMap { $0 }, result)
-        }
+        guard let pair = try hint.radioInputs(in: frame) else { return nil }
+        let name: String
+        var values: JSONObject
         switch hint.action {
-        case .rf(let channel, let q, let settings):
-            try settings.validate(frame.unit)
-            let limit = 0.5 / (try frame.clock())
-            let a = settings.lowHz ?? (q == nil ? 0 : -limit), b = settings.highHz ?? limit
-            guard hint.count >= 16, a >= (q == nil ? 0 : -limit), a <= b, b <= limit + 8 * limit.ulp else { return nil }
-            if let center = settings.channelCenterHz, let width = settings.channelWidthHz {
-                guard center - width / 2 >= (q == nil ? 0 : -limit), center + width / 2 <= limit + 8 * limit.ulp else {
-                    return nil
-                }
-            }
-            return action("scope_rf", channel, q, try encodedObject(settings))
-        case .iq(let channel, let q, let settings):
-            try settings.validate()
-            return action("scope_iq", channel, q, try encodedObject(settings))
-        case .vsa(let channel, let q, let settings):
-            try settings.validate(intervalS: frame.clock())
-            return action("scope_vsa", channel, q, try encodedObject(settings))
-        case .ddc(let channel, let q, let settings):
-            let rate = 1 / (try frame.clock())
-            guard (1...65_536).contains(settings.decimation), hint.count >= 33,
-                  ["V", "FS", "code", "word"].contains(frame.unit) else { return nil }
-            let lo = abs(settings.centerHz)
-            var stop = min(rate / (2 * Double(settings.decimation)), rate / 2 - lo)
-            if q == nil { stop = min(stop, lo) }
-            if frame.metadata.format == "ddc" {
-                guard channel == "I", q == "Q", let prior = frame.metadata.details["bandwidthHz"].flatMap(Double.init),
-                      prior.isFinite, prior > 0 else { return nil }
-                stop = min(stop, prior / 2 - lo)
-            }
-            guard stop > 0, settings.bandwidthHz.map({ $0 > 0 && $0 / 2 < stop }) ?? true else { return nil }
-            return action("scope_ddc", channel, q, try encodedObject(settings))
+        case .rf(_, _, let settings): name = "scope_rf"; values = try encodedObject(settings)
+        case .ddc(_, _, let settings): name = "scope_ddc"; values = try encodedObject(settings)
+        case .iq(_, _, let settings): name = "scope_iq"; values = try encodedObject(settings)
+        case .vsa(_, _, let settings): name = "scope_vsa"; values = try encodedObject(settings)
         default: return nil
         }
+        values["quadrature"] = pair.quadrature
+        return (name, [pair.channel] + [pair.quadrature].compactMap { $0 }, values)
     }
 
     static func demo(_ example: RFDemo, first: Int, count: Int?, args: JSONObject) throws -> ScopeFrame {

@@ -24,4 +24,40 @@ struct AnalysisHint: Codable, Sendable {
 
     let first, count: Int
     let action: Action
+
+    static func read(_ frame: ScopeFrame) -> AnalysisHint? {
+        guard let data = frame.analysisHint, data.count <= 4096,
+              let hint = try? JSONDecoder().decode(AnalysisHint.self, from: data),
+              hint.first >= 0, hint.count > 0, hint.count <= frame.count, hint.first <= frame.count - hint.count else {
+            return nil
+        }
+        return hint
+    }
+
+    /// Only typed numeric settings and existing channels can be restored.
+    /// Do the cheap FFT-grid and FIR feasibility checks without running
+    /// either transform or touching another input.
+    func radioInputs(in frame: ScopeFrame) throws -> (channel: String, quadrature: String?)? {
+        guard first >= 0, count > 0, count <= frame.count, first <= frame.count - count else { return nil }
+        let channel: String, quadrature: String?
+        switch action {
+        case .rf(let i, let q, let settings):
+            _ = try RFMeasurementGrid(count: count, intervalS: frame.clock(), complex: q != nil,
+                                      unit: frame.unit, settings: settings)
+            (channel, quadrature) = (i, q)
+        case .ddc(let i, let q, let settings):
+            _ = try DDCPlan(frame: frame, range: first..<(first + count), channel: i, quadrature: q, settings: settings)
+            (channel, quadrature) = (i, q)
+        case .iq(let i, let q, let settings):
+            try settings.validate()
+            (channel, quadrature) = (i, q)
+        case .vsa(let i, let q, let settings):
+            try settings.validate(intervalS: frame.clock())
+            (channel, quadrature) = (i, q)
+        default: return nil
+        }
+        guard frame.channels.contains(channel), quadrature != channel,
+              quadrature.map(frame.channels.contains) ?? true else { return nil }
+        return (channel, quadrature)
+    }
 }
