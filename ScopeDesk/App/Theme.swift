@@ -53,6 +53,10 @@ func compact(_ value: Double?, _ unit: String = "", digits: Int = 4) -> String {
     return unit.isEmpty || unit == "1" ? formatted : formatted + " " + prefix + unit
 }
 
+func sampleCountText(_ count: Int) -> String {
+    count == 1 ? L("1 sample") : L("{0} samples", count)
+}
+
 extension DeskPlot {
     var icon: String {
         switch self {
@@ -76,17 +80,17 @@ extension DeskPlot {
 extension ScopeSimulation.Shape {
     var label: String {
         switch self {
-        case .sine: return "正弦波"
-        case .square: return "方波"
-        case .triangle: return "三角波"
-        case .sawtooth: return "锯齿波"
-        case .pulse: return "脉冲"
-        case .pwm: return "PWM 调制"
+        case .sine: return L("Sine")
+        case .square: return L("Square")
+        case .triangle: return L("Triangle")
+        case .sawtooth: return L("Sawtooth")
+        case .pulse: return L("Pulse")
+        case .pwm: return L("PWM Modulation")
         case .nrz: return "NRZ · PRBS7"
-        case .audio: return "音频测试音"
-        case .sweep: return "线性扫频"
-        case .noise: return "均匀噪声"
-        case .dc: return "直流"
+        case .audio: return L("Audio test tone")
+        case .sweep: return L("Linear sweep")
+        case .noise: return L("Uniform noise")
+        case .dc: return L("DC")
         }
     }
 }
@@ -94,18 +98,18 @@ extension ScopeSimulation.Shape {
 extension TraceMath {
     var label: String {
         switch self {
-        case .add: return "相加  +"
-        case .subtract: return "相减  −"
-        case .multiply: return "相乘  ×"
-        case .divide: return "相除  ÷"
-        case .absolute: return "绝对值"
-        case .invert: return "反相"
-        case .removeDC: return "去直流"
-        case .movingAverage: return "滑动平均"
-        case .lowPass: return "低通滤波"
-        case .highPass: return "高通滤波"
-        case .derivative: return "微分"
-        case .integral: return "积分"
+        case .add: return L("Add  +")
+        case .subtract: return L("Subtract  −")
+        case .multiply: return L("Multiply  ×")
+        case .divide: return L("Divide  ÷")
+        case .absolute: return L("Absolute value")
+        case .invert: return L("Invert")
+        case .removeDC: return L("Remove DC")
+        case .movingAverage: return L("Moving average")
+        case .lowPass: return L("Low-pass filter")
+        case .highPass: return L("High-pass filter")
+        case .derivative: return L("Differentiate")
+        case .integral: return L("Integrate")
         }
     }
 }

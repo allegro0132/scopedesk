@@ -40,17 +40,17 @@ struct SignalPlot: View {
         }
         return VStack(spacing: 0) {
             HStack(spacing: 15) {
-                Picker("趋势", selection: $metric) {
+                Picker(L("Trend"), selection: $metric) {
                     ForEach(PulseMetric.allCases, id: \.self) { item in
-                        Text(item.rawValue).tag(item).disabled(item == .frequency && !timed)
+                        Text(L(item.rawValue)).tag(item).disabled(item == .frequency && !timed)
                     }
                 }.labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 292)
                 Spacer()
-                Text("占空比均值 " + compact(r.dutyPercent?.mean, "%")).foregroundStyle(color)
-                Text("频率 " + compact(r.frequencyHz?.mean, "Hz"))
+                Text(L("Mean duty ") + compact(r.dutyPercent?.mean, "%")).foregroundStyle(color)
+                Text(L("Frequency ") + compact(r.frequencyHz?.mean, "Hz"))
             }.font(mono(11.5)).lineLimit(1).padding(.horizontal, 15).frame(height: 39)
             if r.total == 0 {
-                message("没有完整周期", r.warnings.first ?? "请检查主通道与阈值")
+                message(L("No complete cycles"), r.warnings.first ?? L("Check the primary channel and threshold."))
             } else {
                 chart { context, g in
                     drawPulse(&context, g, report: r, selected: selected, scale: scale, point: point)
@@ -60,15 +60,15 @@ struct SignalPlot: View {
                 if let point {
                     let stat = selected.stat(point, dt: desk.frame.intervalS)
                     Text(desk.xValue(point.first))
-                    Text("\(point.cycles) 周期")
-                    Text("均值 " + compact(stat.mean, scale.unit, digits: 6)).foregroundStyle(color)
-                    Text("范围 " + compact(stat.minimum, scale.unit) + " – " + compact(stat.maximum, scale.unit))
-                    if point.issues > 0 { Text("\(point.issues) 异常").foregroundStyle(DeskColor.amber) }
+                    Text(L("{0} cycles", point.cycles))
+                    Text(L("Mean ") + compact(stat.mean, scale.unit, digits: 6)).foregroundStyle(color)
+                    Text(L("Range ") + compact(stat.minimum, scale.unit) + " – " + compact(stat.maximum, scale.unit))
+                    if point.issues > 0 { Text(L("{0} flagged", point.issues)).foregroundStyle(DeskColor.amber) }
                 } else {
-                    Text(selected.rawValue + "范围")
+                    Text(L("{0} range", L(selected.rawValue)))
                     Text(compact(scale.low, scale.unit) + " – " + compact(scale.high, scale.unit)).foregroundStyle(color)
-                    Text("周期 σ " + timeValue(r.periodS?.sigma, r.periodSamples?.sigma))
-                    if r.issueCount > 0 { Label("超限周期", systemImage: "circle.fill").foregroundStyle(DeskColor.amber) }
+                    Text(L("Period σ ") + timeValue(r.periodS?.sigma, r.periodSamples?.sigma))
+                    if r.issueCount > 0 { Label(L("Out-of-limit cycles"), systemImage: "circle.fill").foregroundStyle(DeskColor.amber) }
                 }
                 Spacer(minLength: 0)
             }.font(mono(11.5)).lineLimit(1).minimumScaleFactor(0.76).padding(.horizontal, 16).frame(height: 35)
@@ -128,26 +128,26 @@ struct SignalPlot: View {
         return VStack(spacing: 0) {
             HStack(spacing: 16) {
                 if r.eye != nil {
-                    Picker("视图", selection: $desk.integrityView) {
-                        ForEach(IntegrityView.allCases, id: \.self) { view in Text(view.rawValue).tag(view) }
+                    Picker(L("Display"), selection: $desk.integrityView) {
+                        ForEach(IntegrityView.allCases, id: \.self) { view in Text(L(view.rawValue)).tag(view) }
                     }.labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 225)
-                } else { Text("边沿叠加").foregroundStyle(DeskColor.accent) }
+                } else { Text(L("Edge overlay")).foregroundStyle(DeskColor.accent) }
                 if let timing {
-                    Text("↑ 均值 " + compact(timing.risingUI.mean, "UI")).foregroundStyle(DeskColor.accent)
-                    Text("↓ 均值 " + compact(timing.fallingUI.mean, "UI")).foregroundStyle(DeskColor.blue)
+                    Text(L("↑ mean ") + compact(timing.risingUI.mean, "UI")).foregroundStyle(DeskColor.accent)
+                    Text(L("↓ mean ") + compact(timing.fallingUI.mean, "UI")).foregroundStyle(DeskColor.blue)
                     Spacer(minLength: 0)
-                    Button("定位最大偏差") { desk.showTimingInTime(timing.worst) }
+                    Button(L("Locate worst error")) { desk.showTimingInTime(timing.worst) }
                         .buttonStyle(.plain).foregroundStyle(DeskColor.amber).disabled(desk.locked)
                 } else if edge {
-                    Label("上升沿", systemImage: "arrow.up.right").foregroundStyle(DeskColor.accent)
-                    Label("下降沿", systemImage: "arrow.down.right").foregroundStyle(DeskColor.blue)
+                    Label(L("Rising edge"), systemImage: "arrow.up.right").foregroundStyle(DeskColor.accent)
+                    Label(L("Falling edge"), systemImage: "arrow.down.right").foregroundStyle(DeskColor.blue)
                     Spacer()
-                    Text("已对齐 \(data.edges?.count ?? 0) 个边沿")
+                    Text(L("{0} edges aligned", data.edges?.count ?? 0))
                 } else if let eye = r.eye {
-                    Text(eye.automatic ? "自动时钟" : "手动时钟").foregroundStyle(DeskColor.muted)
-                    Text(eye.bitRateHz.map { compact($0, "bit/s", digits: 6) } ?? compact(eye.uiSamples, "点/UI"))
+                    Text(eye.automatic ? L("Auto clock") : L("Manual clock")).foregroundStyle(DeskColor.muted)
+                    Text(eye.bitRateHz.map { compact($0, "bit/s", digits: 6) } ?? compact(eye.uiSamples, L("pts/UI")))
                     Spacer()
-                    Text("掩模 " + compact(r.settings.maskWidthUI, "UI") + " × " + compact(100 * r.settings.maskHeight, "%"))
+                    Text(L("Mask ") + compact(r.settings.maskWidthUI, "UI") + " × " + compact(100 * r.settings.maskHeight, "%"))
                         .foregroundStyle(eye.maskHits == 0 ? DeskColor.blue : DeskColor.amber)
                 }
             }.font(mono(11.5)).lineLimit(1).minimumScaleFactor(0.78).padding(.horizontal, 16).frame(height: 38)
@@ -166,7 +166,7 @@ struct SignalPlot: View {
             } else if !edge, let eye = r.eye, let image = data.eyeImage, let bounds = data.eyeRange {
                 chart { context, g in drawEye(&context, g, r, eye, image, bounds) }
             } else {
-                message("边沿数据不足", r.warnings.last ?? "请扩大选区或检查通道")
+                message(L("Too few edges"), r.warnings.last ?? L("Expand the selection or check the channel."))
             }
             HStack(spacing: 16) {
                 if let hover {
@@ -178,16 +178,16 @@ struct SignalPlot: View {
                         .foregroundStyle(DeskColor.accent)
                     Spacer()
                 } else if !edge, let eye = r.eye {
-                    Text("眼高 " + compact(eye.eyeHeight, unit)).foregroundStyle(DeskColor.accent)
-                    Text("眼宽 " + compact(eye.eyeWidthUI, "UI"))
-                    Text("抖动 RMS " + (eye.jitterRmsS.map { compact($0, "s") } ?? compact(eye.jitterRmsUI, "UI")))
+                    Text(L("Eye height ") + compact(eye.eyeHeight, unit)).foregroundStyle(DeskColor.accent)
+                    Text(L("Eye width ") + compact(eye.eyeWidthUI, "UI"))
+                    Text(L("RMS jitter ") + (eye.jitterRmsS.map { compact($0, "s") } ?? compact(eye.jitterRmsUI, "UI")))
                     Spacer()
-                    Text(eye.maskWindowSamples == 0 ? "掩模窗口无样点" : "掩模内 \(eye.maskHits) 点")
+                    Text(eye.maskWindowSamples == 0 ? L("No samples in mask window") : L("{0} samples in mask", eye.maskHits))
                         .foregroundStyle(eye.maskHits == 0 && eye.maskWindowSamples > 0 ? DeskColor.accent : DeskColor.amber)
                 } else {
-                    Text("以 50% 交越对齐 · 平均轨迹与极值包络")
+                    Text(L("Aligned at 50% crossings · mean and extrema envelope"))
                     Spacer()
-                    Text("10% / 90% 参考线").foregroundStyle(DeskColor.muted)
+                    Text(L("10% / 90% reference lines")).foregroundStyle(DeskColor.muted)
                 }
             }.font(mono(11.5)).lineLimit(1).minimumScaleFactor(0.75).padding(.horizontal, 16).frame(height: 35)
                 .background(DeskColor.raised)
@@ -285,7 +285,7 @@ struct SignalPlot: View {
 
 func timeValue(_ seconds: Double?, _ samples: Double?, digits: Int = 4) -> String {
     if let seconds { return compact(seconds, "s", digits: digits) }
-    return compact(samples, "点", digits: digits)
+    return compact(samples, L("samples"), digits: digits)
 }
 
 private struct PulseScale {
@@ -294,11 +294,11 @@ private struct PulseScale {
 }
 
 private enum PulseMetric: String, CaseIterable {
-    case duty = "占空比"
-    case frequency = "频率"
-    case period = "周期"
-    case high = "高脉宽"
-    case low = "低脉宽"
+    case duty = "Duty cycle"
+    case frequency = "Frequency"
+    case period = "Period"
+    case high = "High width"
+    case low = "Low width"
 
     func limits(_ settings: PWMSettings, dt: Double?) -> [Double] {
         switch self {
@@ -342,6 +342,6 @@ private enum PulseMetric: String, CaseIterable {
         let pad = max(1e-300, max(abs(hi) * 0.005, (hi - lo) * 0.12))
         let bottom = max(0, lo - pad), top = (hi + pad).isFinite ? hi + pad : hi
         return PulseScale(low: lo, high: hi, bottom: bottom, top: top,
-                          unit: self == .frequency ? "Hz" : dt == nil ? "点" : "s")
+                          unit: self == .frequency ? "Hz" : dt == nil ? L("samples") : "s")
     }
 }

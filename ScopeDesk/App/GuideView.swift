@@ -3,44 +3,45 @@ import SwiftUI
 struct DeskCommands: Commands {
     @ObservedObject var desk: DeskModel
     @ObservedObject var guide: GuideLibrary
+    @ObservedObject var language: DeskLanguage
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
-        CommandMenu("示例") {
-            Button("四路模拟源") { load { desk.showAnalogDemo() } }.disabled(desk.locked)
-            Button("数字万用表 · 电源纹波") { load { desk.showMeterDemo(.dmm) } }.disabled(desk.locked)
-            Button("频率计数器 · 扫频") { load { desk.showMeterDemo(.counter) } }.disabled(desk.locked)
-            Button("音频测试音 · 谐波与噪声") { load { desk.showAudioDemo() } }.disabled(desk.locked)
-            Menu("射频与矢量") {
+        CommandMenu(L("Examples")) {
+            Button(L("Four-Channel Simulator")) { load { desk.showAnalogDemo() } }.disabled(desk.locked)
+            Button(L("Digital Multimeter · Supply Ripple")) { load { desk.showMeterDemo(.dmm) } }.disabled(desk.locked)
+            Button(L("Frequency Counter · Sweep")) { load { desk.showMeterDemo(.counter) } }.disabled(desk.locked)
+            Button(L("Audio Test Tone · Harmonics and Noise")) { load { desk.showAudioDemo() } }.disabled(desk.locked)
+            Menu(L("RF and Vector")) {
                 ForEach(RFDemo.allCases, id: \.self) { demo in
                     Button(demo.title) { load { desk.showRadioDemo(demo) } }.disabled(desk.locked)
                 }
             }
-            Button("PWM 调制") { load { desk.showSignalDemo(.pwm) } }.disabled(desk.locked)
-            Button("NRZ 眼图与 TIE") { load { desk.showSignalDemo(.integrity) } }.disabled(desk.locked)
+            Button(L("PWM Modulation")) { load { desk.showSignalDemo(.pwm) } }.disabled(desk.locked)
+            Button(L("NRZ Eye and TIE")) { load { desk.showSignalDemo(.integrity) } }.disabled(desk.locked)
             Divider()
-            Menu("串行与车载") { examples([.uart, .rs232, .lin, .can, .canfd, .flexray, .modbus, .dmx512]) }
-            Menu("航电总线") { examples([.mil1553, .arinc429]) }
-            Menu("同步与外设") { examples([.i2c, .spi, .onewire, .nec, .ws2812]) }
-            Menu("数字音频") { examples([.i2s, .lj, .rj, .tdm]) }
-            Menu("USB 与供电") { examples([.usbls, .usbfs, .usbpd]) }
-            Menu("调试与追踪") { examples([.swd, .swo, .jtag]) }
-            Menu("存储与电源管理") { examples([.spiflash, .i2creg, .smbus, .pmbus]) }
+            Menu(L("Serial and Automotive")) { examples([.uart, .rs232, .lin, .can, .canfd, .flexray, .modbus, .dmx512]) }
+            Menu(L("Avionics")) { examples([.mil1553, .arinc429]) }
+            Menu(L("Synchronous and Peripheral")) { examples([.i2c, .spi, .onewire, .nec, .ws2812]) }
+            Menu(L("Digital Audio")) { examples([.i2s, .lj, .rj, .tdm]) }
+            Menu(L("USB and Power Delivery")) { examples([.usbls, .usbfs, .usbpd]) }
+            Menu(L("Debug and Trace")) { examples([.swd, .swo, .jtag]) }
+            Menu(L("Memory and Power Management")) { examples([.spiflash, .i2creg, .smbus, .pmbus]) }
         }
         CommandGroup(replacing: .help) {
-            Button("当前视图帮助") { read(.current(desk)) }.keyboardShortcut("?", modifiers: .command)
-            Button("ScopeDesk 使用指南") { read(.start) }
-            Button("万用表与频率计数器") { read(.meters) }
-            Button("音频分析与 PCM 提取") { read(.audio) }
-            Menu("射频与矢量") {
-                Button("频谱仪与瀑布图") { read(.rf) }
-                Button("数字下变频 DDC") { read(.ddc) }
-                Button("I/Q 波形") { read(.iq) }
-                Button("VSA 与调制误差") { read(.vsa) }
-                Button("SigMF 文件") { read(.sigmf) }
+            Button(L("Help for Current View")) { read(.current(desk)) }.keyboardShortcut("?", modifiers: .command)
+            Button(L("ScopeDesk User Guide")) { read(.start) }
+            Button(L("Multimeter and Frequency Counter")) { read(.meters) }
+            Button(L("Audio Analysis and PCM Extraction")) { read(.audio) }
+            Menu(L("RF and Vector")) {
+                Button(L("Spectrum Analyzer and Waterfall")) { read(.rf) }
+                Button(L("Digital Downconversion (DDC)")) { read(.ddc) }
+                Button(L("I/Q Waveforms")) { read(.iq) }
+                Button(L("VSA and Modulation Errors")) { read(.vsa) }
+                Button(L("SigMF Files")) { read(.sigmf) }
             }
-            Button("逻辑分析仪与协议") { read(.logic) }
-            Button("MCP 配置与调用") { read(.mcp) }
+            Button(L("Logic Analyzer and Protocols")) { read(.logic) }
+            Button(L("MCP Setup and Calls")) { read(.mcp) }
         }
     }
 
@@ -73,7 +74,7 @@ struct GuideView: View {
                     LazyVStack(alignment: .leading, spacing: 13) {
                         Text(article.title).font(.system(size: 26, weight: .semibold)).padding(.bottom, 4)
                         if article.text.isEmpty {
-                            Text("安装包中缺少此文档，请检查 ScopeDesk 应用资源。").foregroundStyle(DeskColor.amber)
+                            Text(L("This article is missing from the app. Check the ScopeDesk resources.")).foregroundStyle(DeskColor.amber)
                         }
                         ForEach(Array(article.blocks.enumerated()), id: \.offset) { _, block in
                             content(block)
@@ -99,17 +100,17 @@ struct GuideView: View {
     private var sidebar: some View {
         let found = library.articles.filter { $0.matches(library.query) }
         return VStack(alignment: .leading, spacing: 13) {
-            Label("ScopeDesk 使用指南", systemImage: "book").font(.headline)
+            Label(L("ScopeDesk User Guide"), systemImage: "book").font(.headline)
                 .padding(.top, 21).padding(.horizontal, 16)
             HStack {
                 Image(systemName: "magnifyingglass").foregroundStyle(DeskColor.muted)
-                TextField("搜索主题与正文", text: $library.query).textFieldStyle(.plain)
+                TextField(L("Search titles and text"), text: $library.query).textFieldStyle(.plain)
                 if !library.query.isEmpty {
                     Button { library.query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain)
                 }
             }.padding(9).background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 7)).padding(.horizontal, 12)
             if found.isEmpty {
-                Text("没有匹配的主题").foregroundStyle(DeskColor.muted).padding(16)
+                Text(L("No matching topics")).foregroundStyle(DeskColor.muted).padding(16)
             }
             ScrollViewReader { proxy in
                 ScrollView {
@@ -191,7 +192,7 @@ private struct GuideCode: View {
             ScrollView(.horizontal) {
                 Text(verbatim: source).font(mono(12)).lineSpacing(4).padding(.bottom, 5)
             }
-            Button(copied ? "已复制" : "复制") {
+            Button(copied ? L("Copied") : L("Copy")) {
                 NSPasteboard.general.clearContents()
                 copied = NSPasteboard.general.setString(source, forType: .string)
             }.controlSize(.small)

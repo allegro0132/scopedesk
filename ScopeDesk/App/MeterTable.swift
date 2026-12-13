@@ -9,21 +9,21 @@ struct MeterTable: View {
         VStack(spacing: 6) {
             if let dmm = desk.displayedMeter?.dmm {
                 heading(dmm.series)
-                rows(dmm.series, headers: ["读数", "输入 DC", "交流 RMS", "峰峰值"]) { r in
+                rows(dmm.series, headers: [L("Reading"), L("Input DC"), L("AC input RMS"), L("Pk-pk")]) { r in
                     [compact(r.value, dmm.unit, digits: 7), compact(r.dc, dmm.inputUnit, digits: 6),
                      compact(r.acRMS, dmm.inputUnit, digits: 5), compact(r.peakToPeak, dmm.inputUnit, digits: 5)]
                 }
             } else if let counter = desk.displayedMeter?.counter {
                 heading(counter.series)
-                rows(counter.series, headers: ["读数", "周期", "占空比", "边沿数"]) { r in
+                rows(counter.series, headers: [L("Reading"), L("Period"), L("Duty cycle"), L("Edges")]) { r in
                     [compact(r.value, counter.unit, digits: 7),
                      r.periodS.map { compact($0, "s", digits: 6) } ?? compact(r.periodSamples, "sample"),
                      compact(r.dutyPercent, "%", digits: 5), String(r.edges)]
                 }
             } else {
-                HStack { Text("读数").font(.headline); Spacer(); rangePicker }
+                HStack { Text(L("Reading")).font(.headline); Spacer(); rangePicker }
                 Spacer()
-                Text(desk.analysisError == nil ? "正在计算…" : "请检查仪表参数或更换选区").foregroundStyle(DeskColor.muted)
+                Text(desk.analysisError == nil ? L("Calculating…") : L("Check the meter settings or change the selection.")).foregroundStyle(DeskColor.muted)
                 Spacer()
             }
         }
@@ -33,10 +33,10 @@ struct MeterTable: View {
     }
 
     private var rangePicker: some View {
-        Picker("测量范围", selection: Binding(get: { desk.gate }, set: desk.setGate)) {
-            Text("记录").tag(DeskGate.record)
-            Text("时域视窗").tag(DeskGate.visible)
-            Text("游标间").tag(DeskGate.cursors)
+        Picker(L("Measurement range"), selection: Binding(get: { desk.gate }, set: desk.setGate)) {
+            Text(L("Record")).tag(DeskGate.record)
+            Text(L("Time view")).tag(DeskGate.visible)
+            Text(L("Cursors")).tag(DeskGate.cursors)
         }.labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 193)
             .disabled(desk.heldMeter != nil)
     }
@@ -45,11 +45,11 @@ struct MeterTable: View {
         let total = series.plan.total
         return HStack(spacing: 10) {
             Image(systemName: "list.bullet.rectangle").foregroundStyle(DeskColor.muted)
-            Text("逐窗读数").font(.headline)
-            Text("共 \(total)").font(mono(11)).foregroundStyle(DeskColor.muted)
+            Text(L("Window readings")).font(.headline)
+            Text(L("Total {0}", total)).font(mono(11)).foregroundStyle(DeskColor.muted)
             if let index = series.firstAlert {
-                Button("异常 \(series.alerts) · 首次 #\(index + 1)") { desk.turnSignalPage(index / 96 * 96) }
-                    .foregroundStyle(DeskColor.amber).disabled(blocked).help("跳到首次异常所在页")
+                Button(L("Flagged {0} · first #{1}", series.alerts, index + 1)) { desk.turnSignalPage(index / 96 * 96) }
+                    .foregroundStyle(DeskColor.amber).disabled(blocked).help(L("Jump to the first page with an issue"))
             }
             Spacer(minLength: 4)
             if total > 96 || series.offset > 0 {
@@ -72,11 +72,11 @@ struct MeterTable: View {
 
     private func rows<R>(_ series: MeterSeries<R>, headers: [String], values: @escaping (R) -> [String]) -> some View {
         VStack(spacing: 5) {
-            columns(["#", frame.intervalS == nil ? "源点号" : "起始时间"] + headers + ["检查"], header: true)
+            columns(["#", frame.intervalS == nil ? L("Source index") : L("Start time")] + headers + [L("Check")], header: true)
             DeskDivider()
             if series.readings.isEmpty {
                 Spacer()
-                Text("没有完整窗口，请缩短窗口或扩大选区").foregroundStyle(DeskColor.muted)
+                Text(L("No complete windows. Use a shorter window or a longer selection.")).foregroundStyle(DeskColor.muted)
                 Spacer()
             } else {
                 ScrollView {
@@ -90,7 +90,7 @@ struct MeterTable: View {
                                     .frame(height: 24).contentShape(Rectangle())
                                     .background(row.index.isMultiple(of: 2) ? Color.white.opacity(0.025) : .clear)
                             }.buttonStyle(.plain).disabled(blocked)
-                                .help(blocked ? "停止采集并解除保持后可回查" : "在时域标出本窗口的原始样点")
+                                .help(blocked ? L("Stop acquisition and release HOLD to inspect the waveform.") : L("Mark this window’s samples in the time view"))
                         }
                     }
                 }.id(series.offset)

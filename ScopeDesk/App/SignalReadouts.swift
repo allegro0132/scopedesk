@@ -17,7 +17,7 @@ struct SignalReadouts: View {
                 else { metrics(integrity) }
             } else {
                 Spacer()
-                Text(desk.analysisError == nil ? "正在计算…" : "请检查分析参数或更换选区")
+                Text(desk.analysisError == nil ? L("Calculating…") : L("Check analysis settings or change the selection."))
                     .foregroundStyle(DeskColor.muted).font(.callout)
                 Spacer()
             }
@@ -31,22 +31,22 @@ struct SignalReadouts: View {
         HStack(spacing: 10) {
             Image(systemName: desk.plot == .pwm ? "list.bullet.rectangle" : "ruler").foregroundStyle(DeskColor.muted)
             if desk.plot == .pwm {
-                Text("PWM 周期").font(.headline)
+                Text(L("PWM cycles")).font(.headline)
                 if let pwm {
-                    Text("共 \(pwm.total)").font(mono(11.5)).foregroundStyle(DeskColor.muted)
-                    Toggle("仅异常 \(pwm.issueCount)", isOn: $desk.pwm.issuesOnly)
+                    Text(L("Total {0}", pwm.total)).font(mono(11.5)).foregroundStyle(DeskColor.muted)
+                    Toggle(L("Flagged only · {0}", pwm.issueCount), isOn: $desk.pwm.issuesOnly)
                         .foregroundStyle(pwm.issueCount > 0 ? DeskColor.amber : DeskColor.muted)
                         .toggleStyle(.checkbox).controlSize(.small)
                 }
             } else {
-                Text("信号完整性").font(.headline)
+                Text(L("Signal integrity")).font(.headline)
                 if let e = integrity?.eye, e.maskEvents > 0 {
-                    Button(maskList ? "返回测量" : "查看 \(e.maskEvents) 处越界") { desk.showMaskEvents.toggle() }
+                    Button(maskList ? L("Back to measurements") : L("View {0} violations", e.maskEvents)) { desk.showMaskEvents.toggle() }
                         .foregroundStyle(DeskColor.amber)
                 } else if let r = integrity {
-                    Text("交越 \(r.crossings)").foregroundStyle(DeskColor.muted)
+                    Text(L("Crossings · {0}", r.crossings)).foregroundStyle(DeskColor.muted)
                     if r.rising.unresolved + r.falling.unresolved + r.incompleteEdges > 0 {
-                        Text("不完整或欠采样 \(r.rising.unresolved + r.falling.unresolved + r.incompleteEdges)")
+                        Text(L("Incomplete or undersampled · {0}", r.rising.unresolved + r.falling.unresolved + r.incompleteEdges))
                             .foregroundStyle(DeskColor.amber)
                     }
                 }
@@ -58,10 +58,10 @@ struct SignalReadouts: View {
                 pages(eye.offset, eye.violations.count, eye.next, total: eye.maskEvents)
             }
             DeskDivider(vertical: true).frame(height: 13)
-            Picker("分析范围", selection: Binding(get: { desk.gate }, set: desk.setGate)) {
-                Text("记录").tag(DeskGate.record)
-                Text("时域视窗").tag(DeskGate.visible)
-                Text("游标间").tag(DeskGate.cursors)
+            Picker(L("Analysis span"), selection: Binding(get: { desk.gate }, set: desk.setGate)) {
+                Text(L("Record")).tag(DeskGate.record)
+                Text(L("Time view")).tag(DeskGate.visible)
+                Text(L("Cursors")).tag(DeskGate.cursors)
             }.labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 193)
         }.frame(height: 26).font(.system(size: 11.5)).buttonStyle(.plain).lineLimit(1)
     }
@@ -81,12 +81,12 @@ struct SignalReadouts: View {
 
     private func cycleList(_ r: PWMReport) -> some View {
         VStack(spacing: 6) {
-            columns(["#", desk.frame.intervalS == nil ? "源点号" : "起始时间", "频率", "周期", "高脉宽", "低脉宽", "占空比", "检查"],
+            columns(["#", desk.frame.intervalS == nil ? L("Source index") : L("Start time"), L("Frequency"), L("Period"), L("High width"), L("Low width"), L("Duty cycle"), L("Check")],
                     color: DeskColor.muted, header: true)
             DeskDivider()
             if r.cycles.isEmpty {
                 Spacer()
-                Text(r.settings.issuesOnly ? "当前没有符合筛选条件的异常周期" : "没有完整的 PWM 周期").foregroundStyle(DeskColor.muted)
+                Text(r.settings.issuesOnly ? L("No flagged cycles match the filter.") : L("No complete PWM cycles")).foregroundStyle(DeskColor.muted)
                 Spacer()
             } else {
                 ScrollView {
@@ -95,7 +95,7 @@ struct SignalReadouts: View {
                             Button { desk.showCycleInTime(cycle) } label: {
                                 columns(cycleText(cycle), color: cycle.issues.isEmpty ? DeskColor.accent : DeskColor.amber)
                                     .background(cycle.index % 2 == 0 ? Color.clear : Color.white.opacity(0.025))
-                            }.help("在时域中查看第 \(cycle.index + 1) 个周期")
+                            }.help(L("View cycle {0} in time", cycle.index + 1))
                         }
                     }
                 }.buttonStyle(.plain).disabled(desk.locked).id(r.offset)
@@ -104,8 +104,8 @@ struct SignalReadouts: View {
     }
 
     private func cycleText(_ c: PWMCycle) -> [String] {
-        let issues = ["lowDuty": "占空比低", "highDuty": "占空比高", "shortHigh": "高脉宽短",
-                      "shortLow": "低脉宽短", "frequency": "频率偏差"]
+        let issues = ["lowDuty": L("Low duty"), "highDuty": L("High duty"), "shortHigh": L("High pulse too short"),
+                      "shortLow": L("Low pulse too short"), "frequency": L("Frequency deviation")]
         let time = desk.frame.intervalS.flatMap { dt in desk.frame.startS.map { $0 + dt * c.crossingSample } }
         let label = time.map { compact($0, "s", digits: 6) } ?? String(desk.frame.first + c.first)
         return [String(c.index + 1), label, compact(c.frequencyHz, "Hz"), timeValue(c.periodS, c.periodSamples),
@@ -115,7 +115,7 @@ struct SignalReadouts: View {
 
     private func hitList(_ e: EyeReport) -> some View {
         VStack(spacing: 6) {
-            columns(["#", desk.frame.intervalS == nil ? "源点号" : "起始时间", "点数", "最小值", "最大值", "操作"],
+            columns(["#", desk.frame.intervalS == nil ? L("Source index") : L("Start time"), L("Samples"), L("Min"), L("Max"), L("Action")],
                     color: DeskColor.muted, header: true)
             DeskDivider()
             ScrollView {
@@ -123,7 +123,7 @@ struct SignalReadouts: View {
                     ForEach(Array(e.violations.enumerated()), id: \.element.first) { i, v in
                         Button { desk.showSignalInTime(v.first, v.count) } label: {
                             columns([String(e.offset + i + 1), desk.xValue(v.first), String(v.count),
-                                     compact(v.minimum, unit), compact(v.maximum, unit), "定位到时域 →"], color: DeskColor.amber)
+                                     compact(v.minimum, unit), compact(v.maximum, unit), L("Locate in time →")], color: DeskColor.amber)
                                 .background(i % 2 == 0 ? Color.clear : Color.white.opacity(0.025))
                         }
                     }
@@ -148,29 +148,29 @@ struct SignalReadouts: View {
     private func metrics(_ r: IntegrityReport) -> some View {
         HStack(alignment: .top, spacing: 15) {
             VStack(spacing: 11) {
-                readout("上升时间", timeValue(r.rising.durationS?.mean, r.rising.durationSamples?.mean))
-                readout("下降时间", timeValue(r.falling.durationS?.mean, r.falling.durationSamples?.mean))
-                readout("高电平过冲", compact(r.overshootPercent, "%"))
-                readout("低电平下冲", compact(r.undershootPercent, "%"))
-                readout("电平摆幅", compact(r.swing, unit))
+                readout(L("Rise time"), timeValue(r.rising.durationS?.mean, r.rising.durationSamples?.mean))
+                readout(L("Fall time"), timeValue(r.falling.durationS?.mean, r.falling.durationSamples?.mean))
+                readout(L("Overshoot"), compact(r.overshootPercent, "%"))
+                readout(L("Undershoot"), compact(r.undershootPercent, "%"))
+                readout(L("Voltage swing"), compact(r.swing, unit))
             }
             DeskDivider(vertical: true)
             VStack(spacing: 11) {
-                readout("高电平 σ", compact(r.nearHigh?.sigma, unit))
-                readout("低电平 σ", compact(r.nearLow?.sigma, unit))
-                readout("上升压摆率", compact(r.rising.slewPerSecond?.mean, unit + "/s"))
-                readout("下降压摆率", compact(r.falling.slewPerSecond?.mean, unit + "/s"))
+                readout(L("High level σ"), compact(r.nearHigh?.sigma, unit))
+                readout(L("Low level σ"), compact(r.nearLow?.sigma, unit))
+                readout(L("Rising slew rate"), compact(r.rising.slewPerSecond?.mean, unit + "/s"))
+                readout(L("Falling slew rate"), compact(r.falling.slewPerSecond?.mean, unit + "/s"))
                 if let e = r.eye {
-                    readout("抖动峰峰值", e.jitterPeakToPeakS.map { compact($0, "s") } ?? compact(e.jitterPeakToPeakUI, "UI"))
-                } else { readout("不完整边沿", String(r.incompleteEdges)) }
+                    readout(L("Jitter pk-pk"), e.jitterPeakToPeakS.map { compact($0, "s") } ?? compact(e.jitterPeakToPeakUI, "UI"))
+                } else { readout(L("Incomplete edges"), String(r.incompleteEdges)) }
             }
             DeskDivider(vertical: true)
             if let eye = r.eye { histogram(eye) }
             else {
                 VStack(alignment: .leading, spacing: 10) {
-                    Label("眼图暂不可用", systemImage: "info.circle").foregroundStyle(DeskColor.amber)
-                    DeskHint(r.warnings.last ?? "请选择双电平信号。")
-                    Button("载入 PRBS7 示例") { desk.showSignalDemo(.integrity) }.disabled(desk.locked)
+                    Label(L("Eye diagram unavailable"), systemImage: "info.circle").foregroundStyle(DeskColor.amber)
+                    DeskHint(r.warnings.last ?? L("Choose a two-level signal."))
+                    Button(L("Load PRBS7 example")) { desk.showSignalDemo(.integrity) }.disabled(desk.locked)
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
         }.padding(.top, 9).frame(maxHeight: .infinity, alignment: .top)
@@ -191,7 +191,7 @@ struct SignalReadouts: View {
         let scale = compact(Double(radius) / 64)
         return VStack(spacing: 9) {
             HStack {
-                Text("TIE 分布").font(.system(size: 12, weight: .semibold))
+                Text(L("TIE distribution")).font(.system(size: 12, weight: .semibold))
                 Spacer()
                 Text("σ " + compact(e.tieUI.sigma, "UI")).foregroundStyle(DeskColor.accent).font(mono(11))
             }

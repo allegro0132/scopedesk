@@ -144,24 +144,24 @@ struct AnalysisPlot: View {
                     Text(compact(Double(selected) * spec.binHz, "Hz", digits: 6))
                     Text(compact(values[selected], unit, digits: 6)).foregroundStyle(color)
                 } else {
-                    Text("\(spec.sampleCount) 点 · FFT \(spec.fftSize)")
+                    Text(L("{0} samples · FFT {1}", spec.sampleCount, spec.fftSize))
                     Text("Δf " + compact(spec.binHz, "Hz"))
-                    Text(logarithmic ? "dB re 1 " + unit : "线性峰值 " + unit)
+                    Text(logarithmic ? "dB re 1 " + unit : L("Linear peak ") + unit)
                 }
                 Spacer()
                 if desk.frequencyRange != nil {
-                    Button("重置频带") { desk.frequencyRange = nil; focus = false }
+                    Button(L("Reset band")) { desk.frequencyRange = nil; focus = false }
                 } else {
-                    Button(focus ? "全频带" : "聚焦主峰") { focus.toggle() }.disabled(spec.peaks.isEmpty)
+                    Button(focus ? L("Full span") : L("Zoom to peak")) { focus.toggle() }.disabled(spec.peaks.isEmpty)
                 }
             }.font(mono(11)).controlSize(.small).padding(.horizontal, 16).frame(height: 37)
             HStack(spacing: 20) {
                 if let band {
                     Text(compact(band.lowHz, "Hz", digits: 6) + " … " + compact(band.highHz, "Hz", digits: 6))
                     Text("RMS " + compact(band.rms, unit, digits: 6)).foregroundStyle(color)
-                    if let peak = band.peak { Text("最强频点 " + compact(peak.frequencyHz, "Hz", digits: 6)) }
+                    if let peak = band.peak { Text(L("Strongest bin ") + compact(peak.frequencyHz, "Hz", digits: 6)) }
                 } else {
-                    if spec.peaks.isEmpty { Text("没有可识别的谱峰").foregroundStyle(DeskColor.muted) }
+                    if spec.peaks.isEmpty { Text(L("No spectral peak found")).foregroundStyle(DeskColor.muted) }
                     ForEach(Array(spec.peaks.prefix(3).enumerated()), id: \.offset) { k, peak in
                         Text("#\(k + 1)").foregroundStyle(color)
                         Text(compact(peak.frequencyHz, "Hz") + "  " + compact(peak.amplitude, unit))
@@ -194,14 +194,14 @@ struct AnalysisPlot: View {
                 }
             }
             HStack {
-                Text("\(n) 箱   Δ " + compact(span / Double(n), unit))
+                Text(L("{0} bins   Δ ", n) + compact(span / Double(n), unit))
                 Spacer()
                 if let i = selected {
                     Text(compact(h.minimum + Double(i) * span / Double(n), unit) + " … " +
                          compact(h.minimum + Double(i + 1) * span / Double(n), unit))
-                    Text("\(h.counts[i]) 点").foregroundStyle(color)
+                    Text(sampleCountText(h.counts[i])).foregroundStyle(color)
                 } else {
-                    Text("计数峰值 \(maxCount)").foregroundStyle(color)
+                    Text(L("Peak count {0}", maxCount)).foregroundStyle(color)
                 }
             }.font(mono(12)).padding(16)
         }
@@ -211,7 +211,7 @@ struct AnalysisPlot: View {
         let key = data.key
         if key.channel == key.other || desk.channels.count < 2 {
             Spacer()
-            Text("请在分析面板选择两个不同通道").foregroundStyle(DeskColor.muted)
+            Text(L("Select two distinct channels in the analysis panel.")).foregroundStyle(DeskColor.muted)
             Spacer()
         } else if let x = desk.page.index(key.channel)?.samples, let y = desk.page.index(key.other)?.samples,
                   let mx = data.metrics[key.channel], let my = data.metrics[key.other] {
@@ -239,14 +239,14 @@ struct AnalysisPlot: View {
                 context.stroke(path, with: .color(DeskColor.accent.opacity(0.85)), lineWidth: 1.25)
             }
             HStack(spacing: 24) {
-                Text(density ? "XY 密度" : "李萨如").foregroundStyle(DeskColor.muted)
+                Text(density ? L("XY density") : L("Lissajous")).foregroundStyle(DeskColor.muted)
                 Text("X  " + key.channel + " · " + desk.page.unit(key.channel)).foregroundStyle(DeskColor.trace(key.channel))
                 Text("Y  " + key.other + " · " + desk.page.unit(key.other)).foregroundStyle(DeskColor.trace(key.other))
                 if let phase = data.phase?.phaseDegrees {
                     Text(String(format: "Δφ  %+.2f°", phase)).foregroundStyle(DeskColor.accent)
                 }
                 Spacer()
-                Text("同步 \(points.count) 点")
+                Text(L("{0} synchronous samples", points.count))
             }.font(mono(12)).padding(16)
         }
     }

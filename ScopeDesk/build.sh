@@ -11,9 +11,16 @@ if [[ "${1:-}" != --mcp-only ]]; then
     bundle="$out/ScopeDesk.app"
     mac="$bundle/Contents/MacOS"
     resources="$bundle/Contents/Resources"
-    mkdir -p "$mac" "$resources/Manual/Docs"
-    cp ScopeDesk/README.md "$resources/Manual/"
-    cp ScopeDesk/Docs/*.md "$resources/Manual/Docs/"
+    mkdir -p "$mac"
+    for language in en zh-Hans; do
+        localized="$resources/$language.lproj"
+        manual="ScopeDesk/Manual/en"
+        if [[ "$language" == zh-Hans ]]; then manual="ScopeDesk"; fi
+        mkdir -p "$localized/Manual/Docs"
+        cp "ScopeDesk/Localization/$language.lproj/InfoPlist.strings" "$localized/"
+        cp "$manual/README.md" "$localized/Manual/"
+        cp "$manual/Docs/"*.md "$localized/Manual/Docs/"
+    done
     "${compiler[@]}" ScopeDesk/Assets/{Pulse,Icon}.swift -o "$out/draw-icon"
     "$out/draw-icon" "$out/ScopeDesk.iconset"
     /usr/bin/iconutil -c icns -o "$resources/ScopeDesk.icns" "$out/ScopeDesk.iconset"

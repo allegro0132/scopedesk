@@ -10,7 +10,7 @@ extension LogicBus {
         case .swo: return "SWO"
         case .i2s, .lj, .rj, .tdm: return "SD"
         case .can, .canfd, .uart, .lin, .modbus, .dmx512, .flexray: return "RXD"
-        case .arinc429, .mil1553: return "正脉冲 / 三电平"
+        case .arinc429, .mil1553: return L("Positive / 3-level")
         case .rs232: return "RS-232"
         case .onewire: return "DQ"
         case .nec: return "IR"
@@ -22,35 +22,35 @@ extension LogicBus {
 
     var hint: String {
         switch self {
-        case .uart: return "逻辑侧 RXD 空闲为高。短报文或重复字节建议手动指定速率。"
-        case .rs232: return "线路侧空闲为负电平，解码时已反相。收发器逻辑侧请选 UART。"
-        case .lin: return "按 Break 和同步字定位。未提供 LDF，数据长度取自观测到的报文。"
-        case .can: return "经典 CAN · 使用高电平隐性的 RXD。支持 11 / 29 位标识符、远程帧和 CRC-15。"
-        case .canfd: return "ISO CAN FD · 使用 RXD。支持速率切换和 CRC-17/21。两段都需要每位至少 4 个样点。"
-        case .i2c: return "SDA 与 SCL 需要同一时基。支持重复起始、7 / 10 位地址和 ACK / NACK。"
-        case .spi: return "未接片选时从第一个采样沿开始对齐，请核对模式、字长和位序。"
-        case .i2s: return "标准 I²S · WS 跳变后延迟一位。自动字长按时隙估计，补零的短字可手动设置。"
-        case .lj: return "左对齐 · WS 切换时读取最高位。默认左高。有效字长不含槽尾填充。"
-        case .rj: return "右对齐 · 最低位在当前时隙末拍。默认左高。请核对有效字长和槽宽。"
-        case .tdm: return "时分复用 · FS 边沿开始一帧，延迟后依次读取时隙 0…N−1。请根据设备设置确认时隙数、槽宽与延迟。"
-        case .modbus: return "Modbus RTU · 接收端逻辑信号。按帧间隔分组并验证 CRC-16。"
-        case .dmx512: return "250 kbit/s · 8N2。按 Break 定位起始码和最多 512 个槽。"
-        case .onewire: return "单总线数字信号。按复位、存在脉冲和时隙解析，支持标准与高速模式。"
-        case .nec: return "选择低有效的解调输出，支持标准、扩展地址及重复码。"
-        case .ws2812: return "高位在前，按 GRB 顺序解码。颜色以 RGB 显示，建议采样率至少 20 MS/s。"
-        case .usbls: return "USB 低速 · 1.5 Mbit/s。同步采集 D+ 和 D−，至少 6 MS/s。"
-        case .usbfs: return "USB 全速 · 12 Mbit/s。同步采集 D+ 和 D−，至少 48 MS/s。"
-        case .usbpd: return "USB-C 供电协商 · 选择有通信的 CC 线。解码 BMC、消息头、数据对象与 CRC-32。"
-        case .swd: return "在 SWCLK 上升沿读取请求、ACK 和数据校验。换向设置需与目标一致。"
-        case .swo: return "解析 ITM 刺激端口、硬件包和时间戳。NRZ 每位至少 4 点，Manchester 每位至少 8 点。"
-        case .jtag: return "跟踪 TAP 状态与 IR、DR 扫描。选区内无复位时假设从 Idle 开始。"
-        case .spiflash: return "单线 SPI NOR · 必须选择 CS。MISO 可选，未接时仅解析命令、地址和写入数据。"
-        case .i2creg: return "将写入的地址指针与后续读操作配对。请按器件手册选择指针字节数和字节序。"
-        case .smbus: return "按操作长度和 PEC 检查常见事务。已知器件需要校验时请选择必需。"
-        case .pmbus: return "结合 PAGE、QUERY 和 VOUT_MODE 解释测量值。仅在器件确认格式时手工设置。"
-        case .flexray: return "单路 RXD，可选 2.5 / 5 / 10 Mbit/s。通道 A / B 根据整帧 CRC 匹配，无法确定集群调度。"
-        case .mil1553: return "1 Mbit/s 双相编码。按同步、数据字和应答时序分组。缺少消息上下文时保留命令 / 状态歧义。"
-        case .arinc429: return "双极归零。标签使用三位八进制，SDI、数据和 SSM 请按对应设备定义解释。"
+        case .uart: return L("Logic RXD idles high. For short messages or repeated bytes, specify the bit rate.")
+        case .rs232: return L("RS-232 idles negative. The decoder inverts the line. Choose UART on the logic side of a transceiver.")
+        case .lin: return L("Frames start at the break and sync byte. Without an LDF the decoder infers data length from the message.")
+        case .can: return L("Classical CAN on recessive-high RXD. Supports 11/29-bit IDs, remote frames and CRC-15.")
+        case .canfd: return L("ISO CAN FD on RXD with rate switching and CRC-17/21. Both phases require at least 4 samples per bit.")
+        case .i2c: return L("SDA and SCL must share a timebase. Supports repeated starts, 7/10-bit addresses and ACK/NACK.")
+        case .spi: return L("Without chip select, alignment begins at the first sampling edge. Check mode, word size and bit order.")
+        case .i2s: return L("I²S delays data by one bit after WS changes. Auto word size follows slot width. Set it manually for padded words.")
+        case .lj: return L("Left justified. Read the MSB at the WS transition. Left defaults high. Word size excludes trailing padding.")
+        case .rj: return L("Right justified. The LSB occupies the last clock in the slot. Left defaults high. Check word and slot sizes.")
+        case .tdm: return L("TDM starts a frame at the FS edge and reads slots 0…N−1 after the delay. Match slot count, width and delay to the device.")
+        case .modbus: return L("Modbus RTU logic input at the receiver. Groups frames by silent intervals and verifies CRC-16.")
+        case .dmx512: return L("250 kbit/s · 8N2. A break precedes the start code and up to 512 slots.")
+        case .onewire: return L("Single-wire digital input. Decodes reset, presence pulses and time slots at standard and overdrive speeds.")
+        case .nec: return L("Select active-low demodulated output. Supports standard, extended and repeat codes.")
+        case .ws2812: return L("MSB first, GRB order. Colors are shown in RGB. Use at least 20 MS/s.")
+        case .usbls: return L("USB low speed · 1.5 Mbit/s. Capture D+ and D− together at 6 MS/s or higher.")
+        case .usbfs: return L("USB full speed · 12 Mbit/s. Capture D+ and D− together at 48 MS/s or higher.")
+        case .usbpd: return L("USB-C Power Delivery. Select the active CC line to decode BMC, headers, data objects and CRC-32.")
+        case .swd: return L("Read requests, ACK and data parity on rising SWCLK. Match turnaround cycles to the target.")
+        case .swo: return L("Decode ITM stimulus ports, hardware packets and timestamps. Use at least 4 samples per bit for NRZ or 8 for Manchester.")
+        case .jtag: return L("Track TAP states and IR/DR scans. With no reset in the selection, decoding starts in Idle.")
+        case .spiflash: return L("Single-bit SPI NOR requires CS. Without MISO, only commands, addresses and writes are decoded.")
+        case .i2creg: return L("Pair address pointer writes with subsequent reads. Match pointer length and byte order to the device.")
+        case .smbus: return L("Check common transactions by length and PEC. Select Required if the device specifies PEC.")
+        case .pmbus: return L("Interpret readings using PAGE, QUERY and VOUT_MODE. Override only for a known device format.")
+        case .flexray: return L("One RXD at 2.5, 5 or 10 Mbit/s. Full-frame CRC identifies channel A/B. The cluster schedule remains unknown.")
+        case .mil1553: return L("1 Mbit/s Manchester. Group by sync, data words and response timing. Command and status may be ambiguous without message context.")
+        case .arinc429: return L("Bipolar return-to-zero. Labels use three octal digits. Interpret SDI, data and SSM using the device definition.")
         }
     }
 
@@ -74,27 +74,27 @@ struct DeskLogicControls: View {
 
     var body: some View {
         Group {
-            DeskSection("协议分析", "point.3.connected.trianglepath.dotted") {
-                Picker("协议", selection: Binding(get: { desk.logic.bus }, set: desk.changeBus)) {
+            DeskSection(L("Protocol analysis"), "point.3.connected.trianglepath.dotted") {
+                Picker(L("Protocol"), selection: Binding(get: { desk.logic.bus }, set: desk.changeBus)) {
                     ForEach(LogicBus.allCases, id: \.self) { Text($0.title).tag($0) }
                 }.controlSize(.regular)
                 HStack {
                     Button { desk.identifyBus() } label: {
-                        Label(desk.detecting ? "识别中…" : "自动识别", systemImage: "scope")
+                        Label(desk.detecting ? L("Detecting…") : L("Auto detect"), systemImage: "scope")
                     }.controlSize(.regular).disabled(desk.locked)
                     Menu {
                         ForEach(LogicBus.allCases, id: \.self) { item in
-                            Button(item.title + " 示例") { desk.showLogicDemo(item) }
+                            Button(item.exampleTitle) { desk.showLogicDemo(item) }
                         }
-                    } label: { Label("载入示例", systemImage: "waveform") }
+                    } label: { Label(L("Load example"), systemImage: "waveform") }
                         .menuStyle(.borderlessButton).fixedSize().disabled(desk.locked)
                 }
                 if desk.plot != .logic {
-                    Button("返回数字波形") { desk.plot = .logic }
+                    Button(L("Back to digital traces")) { desk.plot = .logic }
                 }
                 if desk.frame.intervalS == nil {
-                    number("采样率", supplied($desk.logic.rateHz, default: 0), "S/s")
-                    DeskHint("输入记录没有时基。仅当采样率已确认时填写，数值仅用于协议分析。")
+                    number(L("Sample rate"), supplied($desk.logic.rateHz, default: 0), "S/s")
+                    DeskHint(L("The input has no timebase. Enter a verified sample rate only. This setting applies to protocol analysis."))
                 }
                 if let scan = desk.recentDetection {
                     candidates(scan)
@@ -108,17 +108,17 @@ struct DeskLogicControls: View {
                 details(event)
             }
             DeskDivider()
-            DeskSection("信号分配", "arrow.left.arrow.right") {
+            DeskSection(L("Signal mapping"), "arrow.left.arrow.right") {
                 pin(bus.dataPin, $desk.logic.data)
                 if bus.clocked { pin(bus.clockPin, $desk.logic.clock) }
                 if bus.usbPair { optionalPin("D−", $desk.logic.secondary) }
                 if bus.bipolar {
-                    optionalPin("负脉冲", $desk.logic.secondary)
+                    optionalPin(L("Negative pulse"), $desk.logic.secondary)
                     if desk.logic.secondary == nil {
-                        DeskHint("单路三电平输入。零位两侧分别提取正脉冲、负脉冲。")
+                        DeskHint(L("One three-level input. Positive and negative pulses are measured on either side of zero."))
                     }
                     if bus == .arinc429 {
-                        DeskHint("正负互换仍可通过奇校验，请用已知标签核对极性。")
+                        DeskHint(L("Swapping polarity can still pass odd parity. Confirm polarity with a known label."))
                     }
                 }
                 if bus == .jtag {
@@ -130,23 +130,23 @@ struct DeskLogicControls: View {
                     optionalPin("CS", $desk.logic.select)
                     if desk.logic.swappedSPI != nil {
                         Button { desk.swapSPIData() } label: {
-                            Label("互换 MOSI / MISO", systemImage: "arrow.left.arrow.right")
+                            Label(L("Swap MOSI / MISO"), systemImage: "arrow.left.arrow.right")
                         }.disabled(desk.locked)
                         if bus == .spi, desk.recentDetection?.identified?.options.bus == .spi {
-                            DeskHint("时序无法区分收发方向，请核对引脚或已知命令。")
+                            DeskHint(L("Timing alone cannot identify direction. Check the pins or a known command."))
                         }
                     }
-                    if desk.logic.select != nil { Toggle("片选高有效", isOn: $desk.logic.activeHigh) }
+                    if desk.logic.select != nil { Toggle(L("Active-high chip select"), isOn: $desk.logic.activeHigh) }
                 }
                 if bus.audio { optionalPin(bus.syncPin, $desk.logic.select) }
-                Toggle(bus.bipolar ? "互换正负极性" : "反相主数据线", isOn: $desk.logic.inverted)
+                Toggle(bus.bipolar ? L("Swap polarity") : L("Invert main data line"), isOn: $desk.logic.inverted)
                 let mid = desk.page.metrics[desk.logic.data]?.midLevel ?? 0
-                Toggle("各路自动阈值", isOn: automatic($desk.logic.threshold, default: mid))
+                Toggle(L("Auto threshold per channel"), isOn: automatic($desk.logic.threshold, default: mid))
                 if desk.logic.threshold != nil {
-                    number(bus.bipolar && desk.logic.secondary == nil ? "三电平零位" : "逻辑阈值",
+                    number(bus.bipolar && desk.logic.secondary == nil ? L("3-level zero") : L("Logic threshold"),
                            supplied($desk.logic.threshold, default: mid), desk.frame.unit)
                 }
-                number("迟滞 ±", $desk.logic.hysteresis, desk.frame.unit)
+                number(L("Hysteresis ±"), $desk.logic.hysteresis, desk.frame.unit)
                 if let report = desk.logicReport, desk.logic.threshold == nil {
                     let levels = desk.logic.names.compactMap { pin in
                         report.levels[pin].map { pin + " " + compact($0, desk.frame.unit) }
@@ -170,22 +170,22 @@ struct DeskLogicControls: View {
 
     private func pin(_ title: String, _ name: Binding<String>) -> some View {
         Picker(title, selection: name) {
-            if !names.contains(name.wrappedValue) { Text("请选择").tag(name.wrappedValue) }
+            if !names.contains(name.wrappedValue) { Text(L("Select")).tag(name.wrappedValue) }
             ForEach(names, id: \.self) { Text($0).tag($0) }
         }
     }
 
     private func optionalPin(_ title: String, _ name: Binding<String?>) -> some View {
         Picker(title, selection: name) {
-            Text(bus.bipolar ? "单路三电平" :
-                 bus.audio || bus == .jtag || (bus == .spiflash && title == "CS") ? "请选择" : "未接").tag(String?.none)
+            Text(bus.bipolar ? L("One 3-level input") :
+                 bus.audio || bus == .jtag || (bus == .spiflash && title == "CS") ? L("Select") : L("Unconnected")).tag(String?.none)
             ForEach(names, id: \.self) { Text($0).tag(String?.some($0)) }
         }
     }
 
     private func candidates(_ scan: LogicDetection) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text(scan.identified == nil ? "证据不足或结果接近，请核对" : "候选协议 · 识别评分")
+            Text(scan.identified == nil ? L("Weak or close matches. Check the settings.") : L("Protocol candidates · score"))
                 .font(.caption).foregroundStyle(scan.identified == nil ? DeskColor.amber : DeskColor.muted)
             ForEach(Array(scan.candidates.prefix(3).enumerated()), id: \.offset) { _, item in
                 Button { desk.useCandidate(item) } label: {
@@ -198,57 +198,57 @@ struct DeskLogicControls: View {
                 }.buttonStyle(.plain)
             }
             if scan.range != desk.gateRange {
-                DeskHint("识别取 \(scan.range.count) 点，解码覆盖全部选区。")
+                DeskHint(L("Detection uses {0} samples. Decoding covers the full selection.", scan.range.count))
             }
         }.padding(10).background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 6))
     }
 
     private var parameters: some View {
-        DeskSection("解码参数", "slider.horizontal.3") {
+        DeskSection(L("Decode settings"), "slider.horizontal.3") {
             extendedFormat
             if bus.configurableBaud {
                 let nominal = desk.logicReport?.baud ?? defaultRate
-                Toggle(bus == .canfd ? "自动仲裁速率" : "自动估计速率",
+                Toggle(bus == .canfd ? L("Auto arbitration rate") : L("Estimate bit rate"),
                        isOn: automatic($desk.logic.baud, default: nominal))
                 if desk.logic.baud != nil {
-                    number(bus == .canfd ? "仲裁速率" : "速率", supplied($desk.logic.baud, default: nominal), "bit/s")
+                    number(bus == .canfd ? L("Arbitration rate") : L("Rate"), supplied($desk.logic.baud, default: nominal), "bit/s")
                 }
                 if bus == .canfd {
                     let fast = desk.logicReport?.dataBaud ?? 2_000_000
-                    Toggle("自动数据速率", isOn: automatic($desk.logic.dataBaud, default: fast))
+                    Toggle(L("Auto data rate"), isOn: automatic($desk.logic.dataBaud, default: fast))
                     if desk.logic.dataBaud != nil {
-                        number("数据速率", supplied($desk.logic.dataBaud, default: fast), "bit/s")
+                        number(L("Data rate"), supplied($desk.logic.dataBaud, default: fast), "bit/s")
                     }
                 }
             }
             if bus.serialFormat {
                 if bus != .modbus {
-                    Picker("数据位", selection: $desk.logic.dataBits) {
+                    Picker(L("Data bits"), selection: $desk.logic.dataBits) {
                         ForEach(5...8, id: \.self) { Text(String($0)).tag($0) }
                     }.pickerStyle(.segmented)
                 }
-                Picker("校验", selection: $desk.logic.parity) {
-                    Text("无").tag(LogicParity.none)
-                    Text("偶").tag(LogicParity.even)
-                    Text("奇").tag(LogicParity.odd)
+                Picker(L("Parity"), selection: $desk.logic.parity) {
+                    Text(L("None")).tag(LogicParity.none)
+                    Text(L("Even")).tag(LogicParity.even)
+                    Text(L("Odd")).tag(LogicParity.odd)
                 }.pickerStyle(.segmented)
-                Picker("停止位", selection: $desk.logic.stopBits) {
+                Picker(L("Stop bits"), selection: $desk.logic.stopBits) {
                     Text("1").tag(1)
                     Text("2").tag(2)
                 }.pickerStyle(.segmented)
             }
             if bus == .spi {
-                Picker("SPI 模式", selection: $desk.logic.spiMode) {
+                Picker(L("SPI mode"), selection: $desk.logic.spiMode) {
                     ForEach(0...3, id: \.self) { Text(String($0)).tag($0) }
                 }.pickerStyle(.segmented)
-                integer("字长", $desk.logic.wordBits, "bit")
-                Toggle("低位在前", isOn: $desk.logic.lsbFirst)
+                integer(L("Word size"), $desk.logic.wordBits, "bit")
+                Toggle(L("LSB first"), isOn: $desk.logic.lsbFirst)
             }
             if bus.audio { audioFormat }
             DeskHint(bus.hint)
             if let report = desk.logicReport {
                 ForEach(report.details.keys.sorted(), id: \.self) { key in
-                    property(key, report.details[key] ?? "")
+                    property(LogicEvent.fieldTitle(key), report.details[key] ?? "").help(key)
                 }
             }
         }
@@ -260,7 +260,7 @@ struct DeskLogicControls: View {
                 Text(compact(rate, "Hz", digits: 6)).foregroundStyle(DeskColor.accent)
                 Spacer()
                 if let bits = fields["wordBits"], let n = fields["slots"] {
-                    Text("\(n) 路 · \(bits) bit").foregroundStyle(DeskColor.muted)
+                    Text(L("{0} channels · {1} bit", n, bits)).foregroundStyle(DeskColor.muted)
                 }
             }.font(mono(12, .medium))
             if let slots = fields["slots"].flatMap(Int.init) {
@@ -270,94 +270,94 @@ struct DeskLogicControls: View {
         }
         let evidence = desk.recentDetection?.candidates.first { $0.options == desk.logic }?.evidence
         if evidence != nil {
-            let edge = desk.logic.fallingClock == true ? "下降沿" : "上升沿"
-            let pole = desk.logic.frameActiveLow == true ? "低" : "高"
-            let sync = bus == .tdm ? "FS \(pole)有效 · 延迟 \(desk.logic.bitDelay ?? 1) 拍" : "请核对 WS 左右声道"
-            DeskHint("识别建议 · \(edge) · \(sync)")
+            let edge = desk.logic.fallingClock == true ? L("Falling edge") : L("Rising edge")
+            let pole = desk.logic.frameActiveLow == true ? L("low") : L("high")
+            let sync = bus == .tdm ? L("FS active {0} · {1} clocks of delay", pole, desk.logic.bitDelay ?? 1) : L("Check left and right WS levels")
+            DeskHint(L("Suggested · {0} · {1}", edge, sync))
         }
         if let choices = fields["possibleLayouts"] ?? evidence?["possibleLayouts"] {
-            DeskHint("时隙数 × 槽宽有多种可能，请核对 " + choices.replacingOccurrences(of: ",", with: "、"))
+            DeskHint(L("Several slot counts and widths fit. Check ") + choices.replacingOccurrences(of: ",", with: "、"))
         } else if fields["ambiguity"] == "lj,rj" {
-            DeskHint("字长等于槽宽时，LJ 和 RJ 的时序相同。")
+            DeskHint(L("LJ and RJ timing is identical when word and slot widths match."))
         } else if fields["reason"] != nil {
-            DeskHint("缺少完整同步或时隙参数不匹配，请核对采样沿、时隙数、槽宽与字长。")
+            DeskHint(L("Incomplete sync or slot mismatch. Check edge, slot count, width and word size."))
         }
         if evidence?["widthSource"] == "paddingCandidate" {
-            DeskHint("字长按填充位推荐，低电平也可能属于样本。请核对设备格式。")
+            DeskHint(L("Suggested size relies on padding. Low bits could be part of a sample. Check the device format."))
         }
     }
 
     @ViewBuilder private var audioFormat: some View {
-        Picker("有效字长", selection: $desk.logic.wordBits) {
-            Text("按槽宽").tag(0)
+        Picker(L("Valid bits"), selection: $desk.logic.wordBits) {
+            Text(L("Slot width")).tag(0)
             ForEach([8, 16, 20, 24, 32], id: \.self) { Text("\($0) bit").tag($0) }
         }
-        Toggle("自动估计槽宽", isOn: Binding(get: { desk.logic.slotBits == nil }, set: { automatic in
+        Toggle(L("Estimate slot width"), isOn: Binding(get: { desk.logic.slotBits == nil }, set: { automatic in
             let width = desk.logicReport?.details["slotBits"].flatMap(Int.init) ?? max(16, desk.logic.wordBits)
             desk.logic.slotBits = automatic ? nil : width
         }))
         if desk.logic.slotBits != nil {
-            integer("时隙宽度", Binding(get: { desk.logic.slotBits ?? 16 }, set: { desk.logic.slotBits = $0 }), "bit")
+            integer(L("Slot size"), Binding(get: { desk.logic.slotBits ?? 16 }, set: { desk.logic.slotBits = $0 }), "bit")
         }
         if bus == .tdm {
-            Picker("每帧时隙数", selection: $desk.logic.slots) {
-                Text("由帧长与槽宽推导").tag(Int?.none)
+            Picker(L("Slots per frame"), selection: $desk.logic.slots) {
+                Text(L("Infer from frame and slot widths")).tag(Int?.none)
                 ForEach(2...32, id: \.self) { Text(String($0)).tag(Int?.some($0)) }
             }
-            integer("同步延迟", Binding(get: { desk.logic.bitDelay ?? 1 }, set: { desk.logic.bitDelay = $0 }), "BCLK")
+            integer(L("Sync delay"), Binding(get: { desk.logic.bitDelay ?? 1 }, set: { desk.logic.bitDelay = $0 }), "BCLK")
         }
-        Picker("采样沿", selection: Binding(get: { desk.logic.fallingClock ?? false },
+        Picker(L("Sampling edge"), selection: Binding(get: { desk.logic.fallingClock ?? false },
                                              set: { desk.logic.fallingClock = $0 })) {
-            Text("上升").tag(false)
-            Text("下降").tag(true)
+            Text(L("Rising")).tag(false)
+            Text(L("Falling")).tag(true)
         }.pickerStyle(.segmented)
-        Picker(bus == .tdm ? "FS 有效" : "左声道 WS", selection: Binding(
+        Picker(bus == .tdm ? L("FS active") : L("Left WS"), selection: Binding(
             get: { desk.logic.frameActiveLow ?? (bus == .i2s) }, set: { desk.logic.frameActiveLow = $0 })) {
-            Text("高").tag(false)
-            Text("低").tag(true)
+            Text(L("high")).tag(false)
+            Text(L("low")).tag(true)
         }.pickerStyle(.segmented)
     }
 
     @ViewBuilder private var extendedFormat: some View {
         if bus == .swo {
-            Picker("编码", selection: $desk.logic.swoEncoding) {
+            Picker(L("Encoding"), selection: $desk.logic.swoEncoding) {
                 Text("NRZ").tag(SWOEncoding.nrz)
                 Text("Manchester").tag(SWOEncoding.manchester)
             }.pickerStyle(.segmented)
         }
         if bus == .swd {
-            Picker("换向周期", selection: $desk.logic.turnaround) {
+            Picker(L("Turnaround cycles"), selection: $desk.logic.turnaround) {
                 ForEach(1...4, id: \.self) { Text(String($0)).tag($0) }
             }.pickerStyle(.segmented)
         }
         if bus == .spiflash {
-            Picker("SPI 模式", selection: $desk.logic.spiMode) {
+            Picker(L("SPI mode"), selection: $desk.logic.spiMode) {
                 Text("0").tag(0)
                 Text("3").tag(3)
             }.pickerStyle(.segmented)
-            Picker("初始地址", selection: $desk.logic.addressBytes) {
-                Text("3 字节").tag(3)
-                Text("4 字节").tag(4)
+            Picker(L("Initial address"), selection: $desk.logic.addressBytes) {
+                Text(L("3 bytes")).tag(3)
+                Text(L("4 bytes")).tag(4)
             }.pickerStyle(.segmented)
         }
         if bus == .i2creg {
-            Picker("指针字节", selection: $desk.logic.registerBytes) {
+            Picker(L("Pointer bytes"), selection: $desk.logic.registerBytes) {
                 ForEach(1...4, id: \.self) { Text(String($0)).tag($0) }
             }.pickerStyle(.segmented)
-            if desk.logic.registerBytes > 1 { Toggle("地址小端序", isOn: $desk.logic.registerLittleEndian) }
-            Toggle("数据小端序", isOn: $desk.logic.dataLittleEndian)
+            if desk.logic.registerBytes > 1 { Toggle(L("Little-endian address"), isOn: $desk.logic.registerLittleEndian) }
+            Toggle(L("Little-endian data"), isOn: $desk.logic.dataLittleEndian)
         }
         if bus == .smbus || bus == .pmbus {
             Picker("PEC", selection: $desk.logic.pec) {
-                Text("自动").tag(LogicPEC.auto)
-                Text("必需").tag(LogicPEC.required)
-                Text("关闭").tag(LogicPEC.off)
+                Text(L("Auto")).tag(LogicPEC.auto)
+                Text(L("Required")).tag(LogicPEC.required)
+                Text(L("Off")).tag(LogicPEC.off)
             }.pickerStyle(.segmented)
         }
         if bus == .pmbus {
-            Toggle("确认测量字采用 LINEAR11", isOn: $desk.logic.pmbusLinear)
-            Picker("VOUT 指数", selection: $desk.logic.pmbusVoutExponent) {
-                Text("从报文读取").tag(Int?.none)
+            Toggle(L("Confirm LINEAR11 measurement words"), isOn: $desk.logic.pmbusLinear)
+            Picker(L("VOUT exponent"), selection: $desk.logic.pmbusVoutExponent) {
+                Text(L("Read from message")).tag(Int?.none)
                 ForEach(-16...15, id: \.self) { Text(String($0)).tag(Int?.some($0)) }
             }
         }
@@ -385,32 +385,33 @@ struct DeskLogicControls: View {
     }
 
     private func details(_ event: LogicEvent) -> some View {
-        DeskSection("所选事件 · " + event.kind, "text.viewfinder") {
-            Text(event.value).font(mono(13, .medium)).textSelection(.enabled)
+        DeskSection(L("Selected event · ") + event.displayKind, "text.viewfinder") {
+            Text(event.displayValue).font(mono(13, .medium)).textSelection(.enabled)
                 .foregroundStyle(event.errors.isEmpty ? DeskColor.accent : DeskColor.amber)
             if !event.errors.isEmpty {
-                Text(event.errors.joined(separator: " · ")).foregroundStyle(DeskColor.amber)
+                Text(event.displayErrors.joined(separator: " · ")).foregroundStyle(DeskColor.amber)
+                    .help(event.errors.joined(separator: " · "))
             }
             HStack {
-                Button("定位到时域") { desk.showLogicInTime() }
+                Button(L("Locate in time")) { desk.showLogicInTime() }
                 if !event.bytes.isEmpty {
-                    Button("复制字节") {
+                    Button(L("Copy bytes")) {
                         let hex = event.bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(hex, forType: .string)
-                        desk.status = "已复制 \(event.bytes.count) 字节"
+                        desk.status = L("Bytes copied · {0}", event.bytes.count)
                     }
                 }
             }
-            property("源起点", String(desk.frame.first + event.first))
-            property("点数", String(event.count))
+            property(L("Source start"), String(desk.frame.first + event.first))
+            property(L("Samples"), String(event.count))
             if !event.bytes.isEmpty {
                 let hex = event.bytes.prefix(64).map { String(format: "%02X", $0) }.joined(separator: " ")
                 Text(hex + (event.bytes.count > 64 ? " …" : "")).font(mono(11))
                     .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
             ForEach(event.fields.keys.sorted(), id: \.self) { key in
-                property(key, event.fields[key] ?? "")
+                property(LogicEvent.fieldTitle(key), event.fields[key] ?? "").help(key)
             }
         }
     }

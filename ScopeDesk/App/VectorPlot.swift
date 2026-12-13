@@ -113,8 +113,8 @@ struct VectorPlot: View {
     private var vsa: Bool { data.vsa != nil }
     private var trend: VectorTrace { desk.radio.trace(preview, vsa: vsa) }
     private var title: String {
-        if let v = data.vsa { return errors ? "误差向量 · %" : v.settings.modulation.title + " · 星座" }
-        return "I/Q 分布 · " + (data.iq?.unit ?? "")
+        if let v = data.vsa { return errors ? L("Error vector · %") : v.settings.modulation.title + L(" · constellation") }
+        return L("I/Q distribution · ") + (data.iq?.unit ?? "")
     }
     private var frequencyUnits: (factor: Double, unit: String) {
         guard data.iq?.sampleRateHz != nil, desk.radio.iqTrace == .frequency else { return (1, "Hz") }
@@ -125,11 +125,11 @@ struct VectorPlot: View {
         return (1, "Hz")
     }
     private var yLabel: String {
-        if vsa { return desk.radio.vsaTrace.rawValue + (desk.radio.vsaTrace == .phase ? " · °" : " · %") }
+        if vsa { return L(desk.radio.vsaTrace.rawValue) + (desk.radio.vsaTrace == .phase ? " · °" : " · %") }
         switch desk.radio.iqTrace {
-        case .envelope: return "包络 · " + (data.iq?.unit ?? "")
-        case .frequency: return data.iq?.sampleRateHz == nil ? "归一化频率 · 周期/点" : "瞬时频率 · " + frequencyUnits.unit
-        case .phase: return "相位 · °"
+        case .envelope: return L("Envelope · ") + (data.iq?.unit ?? "")
+        case .frequency: return data.iq?.sampleRateHz == nil ? L("Normalized frequency · cycles/sample") : L("Instantaneous frequency · ") + frequencyUnits.unit
+        case .phase: return L("Phase · °")
         }
     }
 
@@ -143,9 +143,9 @@ struct VectorPlot: View {
                 detail(selected)
             } else {
                 Spacer()
-                Label(data.vsa?.warnings.first ?? "没有有效判决", systemImage: "exclamationmark.triangle")
+                Label(data.vsa?.warnings.first ?? L("No valid decisions"), systemImage: "exclamationmark.triangle")
                     .foregroundStyle(DeskColor.amber).padding(12)
-                Text("确认符号率与调制方式，扩大选区或减少 RRC 滤波跨度。").foregroundStyle(DeskColor.muted)
+                Text(L("Check symbol rate and modulation, select more samples or shorten the RRC span.")).foregroundStyle(DeskColor.muted)
                 Spacer()
             }
         }
@@ -154,21 +154,21 @@ struct VectorPlot: View {
     private var metrics: some View {
         HStack(spacing: 10) {
             if let iq = data.iq {
-                RadioMetric("包络 RMS", compact(iq.envelopeRMS, iq.unit, digits: 5), DeskColor.accent)
-                RadioMetric("峰值", compact(iq.envelopePeak, iq.unit, digits: 5))
+                RadioMetric(L("Envelope RMS"), compact(iq.envelopeRMS, iq.unit, digits: 5), DeskColor.accent)
+                RadioMetric(L("Peak"), compact(iq.envelopePeak, iq.unit, digits: 5))
                 RadioMetric("PAPR", radioDB(iq.paprDB))
-                RadioMetric("Q / I 增益", radioDB(iq.qOverIDB))
-                RadioMetric("正交误差", compact(iq.quadratureErrorDeg, "°"))
+                RadioMetric(L("Q / I gain"), radioDB(iq.qOverIDB))
+                RadioMetric(L("Quadrature error"), compact(iq.quadratureErrorDeg, "°"))
                 if iq.sampleRateHz == nil {
-                    RadioMetric("周期 / 点", compact(iq.meanCyclesPerSample, digits: 5))
-                } else { RadioMetric("平均频率", compact(iq.meanFrequencyHz, "Hz", digits: 6), DeskColor.blue) }
+                    RadioMetric(L("Cycles/sample"), compact(iq.meanCyclesPerSample, digits: 5))
+                } else { RadioMetric(L("Mean frequency"), compact(iq.meanFrequencyHz, "Hz", digits: 6), DeskColor.blue) }
             } else if let v = data.vsa {
                 RadioMetric("EVM · RMS", compact(v.evmRMSPercent, "%", digits: 4), v.reliable ? DeskColor.accent : DeskColor.amber)
-                RadioMetric("EVM · 峰值", compact(v.evmPeakPercent, "%", digits: 4))
+                RadioMetric(L("Peak EVM"), compact(v.evmPeakPercent, "%", digits: 4))
                 RadioMetric("MER", radioDB(v.merDB))
-                RadioMetric("载波频偏", compact(v.frequencyOffsetHz, "Hz", digits: 6), DeskColor.blue)
-                RadioMetric("相位误差 RMS", compact(v.phaseErrorRMSDeg, "°"))
-                RadioMetric("幅度误差 RMS", compact(v.magnitudeErrorRMSPercent, "%"))
+                RadioMetric(L("Carrier offset"), compact(v.frequencyOffsetHz, "Hz", digits: 6), DeskColor.blue)
+                RadioMetric(L("Phase error RMS"), compact(v.phaseErrorRMSDeg, "°"))
+                RadioMetric(L("Magnitude error RMS"), compact(v.magnitudeErrorRMSPercent, "%"))
             }
         }.padding(.horizontal, 16).padding(.vertical, 9).background(DeskColor.panel.opacity(0.62))
     }
@@ -180,7 +180,7 @@ struct VectorPlot: View {
                                     phase: !vsa && desk.radio.iqTrace == .phase)
             Canvas { c, size in
                 let g = PlotGeometry(size)
-                let count = "\(trend.count) " + (vsa ? "符号" : "点")
+                let count = "\(trend.count) " + (vsa ? L("symbols") : L("samples"))
                 axis.axes(&c, g, title: title, unit: yLabel, factor: frequencyUnits.factor, countLabel: count, time: timeLabel)
                 points(axis, selected, &c)
                 axis.curve(trend, selected: selected, value: trendValue(selected), &c)
@@ -188,7 +188,7 @@ struct VectorPlot: View {
                 .gesture(DragGesture(minimumDistance: 0).onChanged { item in
                     if let hit = axis.hit(item.location, map: map) { desk.selectVector(hit) }
                 })
-                .accessibilityLabel(title + "和" + yLabel + "。点击图上信号选择样点。")
+                .accessibilityLabel(title + L(" and ") + yLabel + L(". Click the plot to select a sample."))
         }
     }
 
@@ -285,9 +285,9 @@ struct VectorPlot: View {
         HStack(spacing: 12) {
             if let v = data.vsa {
                 let s = v.symbols[selected]
-                Text(errors ? "虚线 · RMS" : "＋ 理想点").foregroundStyle(errors ? DeskColor.accent : DeskColor.blue)
+                Text(errors ? L("Dashed · RMS") : L("+ Ideal")).foregroundStyle(errors ? DeskColor.accent : DeskColor.blue)
                 Text("#\(selected)").foregroundStyle(DeskColor.amber)
-                Text("判决 \(s.decision)")
+                Text(L("Decision {0}", s.decision))
                 Text("EVM " + compact(s.evmPercent, "%", digits: 5))
             } else if let iq = data.iq {
                 let p = iq.point(iq.firstSample + selected)
@@ -297,13 +297,13 @@ struct VectorPlot: View {
                 Text("φ " + compact(p.phaseDeg, "°"))
             }
             if let sample = desk.selectedVectorSample, let origin = try? RFOrigin(desk.frame) {
-                Text("源点 " + compact(origin.sourceSample(sample), digits: 11))
+                Text(L("Source ") + compact(origin.sourceSample(sample), digits: 11))
                     .foregroundStyle(DeskColor.muted)
             }
             Spacer(minLength: 2)
-            Button("时域") { desk.locateVector() }.disabled(desk.locked)
+            Button(L("Time")) { desk.locateVector() }.disabled(desk.locked)
             if desk.hasDDC {
-                Button("定位输入") { desk.returnToInput(at: desk.selectedVectorSample) }.disabled(desk.locked)
+                Button(L("Locate input")) { desk.returnToInput(at: desk.selectedVectorSample) }.disabled(desk.locked)
             }
         }.buttonStyle(.plain).lineLimit(1).font(mono(11, .medium)).minimumScaleFactor(0.77)
             .padding(.horizontal, 15).frame(height: 34)

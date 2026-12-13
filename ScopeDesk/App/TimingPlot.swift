@@ -33,19 +33,19 @@ struct TimingPlot: View {
             HStack(spacing: 14) {
                 if let selected {
                     let hit = selected.worst
-                    Text("#\(hit.index + 1) " + (hit.rising ? "上升沿" : "下降沿"))
+                    Text("#\(hit.index + 1) " + (hit.rising ? L("Rising edge") : L("Falling edge")))
                         .foregroundStyle(hit.rising ? DeskColor.accent : DeskColor.blue)
                     Text(desk.xValue(hit.first))
                     Text("TIE " + compact(hit.tieUI, "UI", digits: 6))
                     Text(timeValue(hit.tieS, hit.tieSamples)).foregroundStyle(DeskColor.amber)
                     Spacer(minLength: 0)
-                    if selected.tieUI.count > 1 { Text("本区间 \(selected.tieUI.count) 次交越") }
+                    if selected.tieUI.count > 1 { Text(L("{0} crossings in this interval", selected.tieUI.count)) }
                 } else {
-                    Text("绝对偏差最大").foregroundStyle(DeskColor.amber)
+                    Text(L("Largest absolute error")).foregroundStyle(DeskColor.amber)
                     Text(compact(trace.worst.tieUI, "UI", digits: 5))
                     Text(timeValue(trace.worst.tieS, trace.worst.tieSamples))
                     Spacer(minLength: 0)
-                    Text("点击标记回查交越 · 正值晚到，负值早到").foregroundStyle(DeskColor.muted)
+                    Text(L("Click a marker to inspect a crossing · positive is late, negative is early")).foregroundStyle(DeskColor.muted)
                 }
             }.font(mono(11.5)).lineLimit(1).minimumScaleFactor(0.75)
                 .padding(.horizontal, 16).frame(height: 35).background(DeskColor.raised)

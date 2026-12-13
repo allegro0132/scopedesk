@@ -162,7 +162,7 @@ extension DeskModel {
     func duration(_ steps: Int, per divisions: Int = 1) -> String {
         let points = Double(steps) / Double(divisions)
         if let dt = frame.intervalS { return compact(points * dt, "s") }
-        return compact(points) + " 点"
+        return compact(points) + L(" samples")
     }
 }
 
@@ -205,7 +205,7 @@ struct TimePlot: View {
                     desk.viewport.magnify(scale / magnification, anchor: hover ?? 0.5)
                     magnification = scale
                 }.onEnded { _ in magnification = 1 })
-                .accessibilityLabel("时域波形，\(view.range.count) 个样点")
+                .accessibilityLabel(L("Time waveform, {0} samples", view.range.count))
             }
             readout(selected, lanes)
             Overview(desk: desk, lanes: lanes).frame(height: 38).padding(.horizontal, 15).padding(.bottom, 12)
@@ -336,7 +336,7 @@ struct TimePlot: View {
                         .foregroundStyle(DeskColor.trace(desk.primary))
                 }
             } else {
-                Text(desk.viewport.range.count == 1 ? "单点" : desk.duration(desk.viewport.range.count - 1, per: 10) + "/div")
+                Text(desk.viewport.range.count == 1 ? L("Single point") : desk.duration(desk.viewport.range.count - 1, per: 10) + "/div")
                 ForEach(readings, id: \.name) { lane in
                     Text(lane.name + " " + compact(lane.division, desk.page.unit(lane.name)) + "/div")
                         .foregroundStyle(lane.color)
@@ -383,6 +383,6 @@ struct Overview: View {
         }
         .background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 3))
         .clipShape(RoundedRectangle(cornerRadius: 3))
-        .help("拖动概览，定位当前视窗")
+        .help(L("Drag the overview to move the current viewport."))
     }
 }

@@ -68,10 +68,11 @@ struct GuideArticle {
     let title, text: String
     let blocks: [Block]
 
-    init(topic: GuideTopic, root: URL) {
+    init(topic: GuideTopic, root: URL, fallback: URL? = nil) {
         self.topic = topic
         let file = root.appendingPathComponent(topic.filename)
-        text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+        text = (try? String(contentsOf: file, encoding: .utf8)) ??
+            fallback.flatMap { try? String(contentsOf: $0.appendingPathComponent(topic.filename), encoding: .utf8) } ?? ""
         let lines = text.components(separatedBy: .newlines)
         title = text.hasPrefix("# ") ? String(lines[0].dropFirst(2)) : topic.rawValue
         var result = [Block]()
@@ -111,12 +112,23 @@ struct GuideArticle {
 }
 
 @MainActor final class GuideLibrary: ObservableObject {
-    let articles: [GuideArticle]
+    @Published private(set) var articles = [GuideArticle]()
     @Published var selection: GuideTopic = .start
     @Published var query = ""
+    private var languageChanges: AnyCancellable?
 
-    init(root: URL = (Bundle.main.resourceURL ?? Bundle.main.bundleURL).appendingPathComponent("Manual")) {
-        articles = GuideTopic.allCases.map { GuideArticle(topic: $0, root: root) }
+    /// The in-app guide and command-line renderer read the same Markdown.
+    /// The source checkout holds the original Chinese guide at its root.
+    init(language: DeskLanguage, sourceRoot: URL? = nil, bundle: Bundle = .main) {
+        let resources = bundle.resourceURL ?? bundle.bundleURL
+        let en = sourceRoot?.appendingPathComponent("Manual/en") ?? resources.appendingPathComponent("en.lproj/Manual")
+        let zh = sourceRoot ?? resources.appendingPathComponent("zh-Hans.lproj/Manual")
+        languageChanges = language.$active.removeDuplicates().sink { [weak self] selected in
+            guard let self else { return }
+            let root = selected == .simplifiedChinese ? zh : en
+            self.query = ""
+            self.articles = GuideTopic.allCases.map { GuideArticle(topic: $0, root: root, fallback: en) }
+        }
     }
 
     func open(_ topic: GuideTopic) {

@@ -31,7 +31,7 @@ struct LogicEvents: View {
             } else {
                 Spacer()
                 if desk.current?.logic != nil {
-                    Text("未找到事件，请核对协议、信号分配和采样率").foregroundStyle(DeskColor.muted)
+                    Text(L("No events. Check protocol, mapping and sample rate.")).foregroundStyle(DeskColor.muted)
                 }
                 Spacer()
             }
@@ -44,30 +44,30 @@ struct LogicEvents: View {
     private var heading: some View {
         HStack(spacing: 10) {
             Image(systemName: "list.bullet.rectangle").foregroundStyle(DeskColor.muted)
-            Text("协议事件").font(.headline)
+            Text(L("Protocol events")).font(.headline)
             if let report {
-                Text("\(report.total) 条").font(mono(11.5)).foregroundStyle(DeskColor.muted)
+                Text(report.total == 1 ? L("1 event") : L("{0} events", report.total)).font(mono(11.5)).foregroundStyle(DeskColor.muted)
                 if report.errorCount > 0 {
                     Button { desk.jumpLogicError() } label: {
-                        Label("\(report.errorCount) 异常", systemImage: "exclamationmark.triangle")
-                    }.foregroundStyle(DeskColor.amber).help("跳至首个异常事件")
+                        Label(L("{0} flagged", report.errorCount), systemImage: "exclamationmark.triangle")
+                    }.foregroundStyle(DeskColor.amber).help(L("Go to first flagged event"))
                 } else if report.total > 0 {
-                    Label("无异常", systemImage: "checkmark.circle").foregroundStyle(DeskColor.accent)
+                    Label(L("No issues"), systemImage: "checkmark.circle").foregroundStyle(DeskColor.accent)
                 }
             }
             Spacer(minLength: 8)
             if let report, report.total > report.events.count {
                 Button { desk.turnLogicPage(max(0, offset - 96)) } label: { Image(systemName: "chevron.left") }
-                    .disabled(offset == 0 || desk.locked).help("上一页")
+                    .disabled(offset == 0 || desk.locked).help(L("Previous page"))
                 Text("\(offset + 1)–\(offset + report.events.count)").font(mono(11))
                 Button { if let next = report.next { desk.turnLogicPage(next) } } label: { Image(systemName: "chevron.right") }
-                    .disabled(report.next == nil || desk.locked).help("下一页")
+                    .disabled(report.next == nil || desk.locked).help(L("Next page"))
             }
             DeskDivider(vertical: true).frame(height: 13)
-            Picker("解码范围", selection: Binding(get: { desk.gate }, set: desk.setGate)) {
-                Text("记录").tag(DeskGate.record)
-                Text("时域视窗").tag(DeskGate.visible)
-                Text("游标间").tag(DeskGate.cursors)
+            Picker(L("Decode range"), selection: Binding(get: { desk.gate }, set: desk.setGate)) {
+                Text(L("Record")).tag(DeskGate.record)
+                Text(L("Time view")).tag(DeskGate.visible)
+                Text(L("Cursors")).tag(DeskGate.cursors)
             }.labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 193)
         }.frame(height: 26).font(.system(size: 11.5)).buttonStyle(.plain)
     }
@@ -75,11 +75,11 @@ struct LogicEvents: View {
     private var labels: some View {
         HStack(spacing: 12) {
             Text("#").frame(width: 42, alignment: .trailing)
-            Text(desk.frame.intervalS == nil ? "源点号" : "起始时间").frame(width: 101, alignment: .leading)
-            Text("长度").frame(width: 81, alignment: .leading)
-            Text("事件").frame(width: 94, alignment: .leading)
-            Text("解码内容").frame(maxWidth: .infinity, alignment: .leading)
-            Text("状态").frame(width: 114, alignment: .leading)
+            Text(desk.frame.intervalS == nil ? L("Source index") : L("Start time")).frame(width: 101, alignment: .leading)
+            Text(L("Length")).frame(width: 81, alignment: .leading)
+            Text(L("Event")).frame(width: 94, alignment: .leading)
+            Text(L("Decoded data")).frame(maxWidth: .infinity, alignment: .leading)
+            Text(L("Status")).frame(width: 114, alignment: .leading)
         }.font(.system(size: 11)).padding(.horizontal, 6).foregroundStyle(DeskColor.muted)
     }
 
@@ -92,18 +92,18 @@ struct LogicEvents: View {
                 Text(desk.xValue(event.first)).frame(width: 101, alignment: .leading)
                 Text(compact(Double(event.count) / (report?.rateHz ?? 1), "s", digits: 4))
                     .frame(width: 81, alignment: .leading).foregroundStyle(DeskColor.muted)
-                Text(event.kind).foregroundStyle(color).frame(width: 94, alignment: .leading)
+                Text(event.displayKind).help(event.kind).foregroundStyle(color).frame(width: 94, alignment: .leading)
                 HStack(spacing: 6) {
                     if event.kind == "pixel" && event.bytes.count == 3 {
                         let rgb = event.bytes.map { Double($0) / 255 }
                         Circle().fill(Color(red: rgb[1], green: rgb[0], blue: rgb[2])).frame(width: 9, height: 9)
                     }
-                    Text(event.value)
+                    Text(event.displayValue)
                     if let ascii = event.fields["ascii"] {
                         Text(ascii).foregroundStyle(DeskColor.blue)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
-                Text(event.errors.isEmpty ? "OK" : event.errors.joined(separator: " · "))
+                Text(event.errors.isEmpty ? "OK" : event.displayErrors.joined(separator: " · "))
                     .foregroundStyle(event.errors.isEmpty ? DeskColor.muted : color).frame(width: 114, alignment: .leading)
             }
             .font(mono(11.5)).lineLimit(1).truncationMode(.tail)
@@ -113,12 +113,12 @@ struct LogicEvents: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .help(([event.value] + event.errors).joined(separator: " · ") + "  ·  点击定位")
+        .help(([event.kind, event.displayValue] + event.errors).joined(separator: " · ") + L("  ·  click to locate"))
         .contextMenu {
-            Button("定位到时域") { desk.focusLogicEvent(index); desk.showLogicInTime() }
-            Button("复制解码内容") {
+            Button(L("Locate in time")) { desk.focusLogicEvent(index); desk.showLogicInTime() }
+            Button(L("Copy decoded data")) {
                 NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(event.value, forType: .string)
+                NSPasteboard.general.setString(event.displayValue, forType: .string)
             }
         }
     }

@@ -234,7 +234,7 @@ struct RFPlot: View {
                             desk.radio.waterfallRow = layout.row(event.location)
                         }
                     })
-                .accessibilityLabel("频谱与瀑布图。点击放置标记，横向拖动放大，双击复位。")
+                .accessibilityLabel(L("Spectrum and waterfall. Click to place a marker, drag to zoom, double-click to reset."))
             }
             DeskDivider()
             markers
@@ -244,20 +244,20 @@ struct RFPlot: View {
 
     private var readouts: some View {
         HStack(spacing: 10) {
-            RadioMetric("分辨率带宽", compact(report.rbwHz, "Hz", digits: 5))
+            RadioMetric(L("RBW"), compact(report.rbwHz, "Hz", digits: 5))
             if let hold = preview.hold {
-                RadioMetric("跨页保持", "\(hold.traces.frames) 页", DeskColor.amber)
+                RadioMetric(L("Multi-page hold"), hold.traces.frames == 1 ? L("1 page") : L("{0} pages", hold.traces.frames), DeskColor.amber)
             } else {
-                RadioMetric("分段平均", "\(report.segmentCount) 帧")
+                RadioMetric(L("Segments"), report.segmentCount == 1 ? L("1 frame") : L("{0} frames", report.segmentCount))
             }
             if let channel = report.channel {
-                RadioMetric("信道功率", radioDB(report.level(channel.main.power), report.levelUnit), DeskColor.accent)
-                RadioMetric("下邻道", radioDB(channel.lowerDBc, "dBc"))
-                RadioMetric("上邻道", radioDB(channel.upperDBc, "dBc"))
+                RadioMetric(L("Channel power"), radioDB(report.level(channel.main.power), report.levelUnit), DeskColor.accent)
+                RadioMetric(L("Lower adj."), radioDB(channel.lowerDBc, "dBc"))
+                RadioMetric(L("Upper adj."), radioDB(channel.upperDBc, "dBc"))
             } else {
-                RadioMetric("带内功率", radioDB(report.level(report.band.power), report.levelUnit), DeskColor.accent)
-                RadioMetric("带内 RMS", compact(report.band.rms, report.unit, digits: 5))
-                RadioMetric("主峰", compact(report.peak.map { hz + $0.frequencyHz }, "Hz", digits: 7), DeskColor.amber)
+                RadioMetric(L("Band power"), radioDB(report.level(report.band.power), report.levelUnit), DeskColor.accent)
+                RadioMetric(L("In-band RMS"), compact(report.band.rms, report.unit, digits: 5))
+                RadioMetric(L("Main peak"), compact(report.peak.map { hz + $0.frequencyHz }, "Hz", digits: 7), DeskColor.amber)
             }
             RadioMetric("OBW · " + compact(report.settings.occupiedPercent) + "%",
                         compact(report.occupied?.widthHz, "Hz", digits: 5))
@@ -306,7 +306,7 @@ struct RFPlot: View {
 
     @ViewBuilder private var markers: some View {
         HStack(spacing: 12) {
-            Picker("放置标记", selection: $desk.radio.marker) {
+            Picker(L("Place marker"), selection: $desk.radio.marker) {
                 ForEach(RFMarker.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.labelsHidden().pickerStyle(.segmented).frame(width: 70).controlSize(.small)
             if let cursor, report.meanPower.indices.contains(cursor) {
@@ -315,15 +315,15 @@ struct RFPlot: View {
                     let col = ((cursor + 1) * grid.columns - 1) / report.binCount
                     let p = grid.power[row * grid.columns + col]
                     Text("t + " + compact(grid.timeS(row), "s", digits: 5))
-                    Text("格内峰值 " + radioDB(report.level(p, scale: desk.radio.scale), unit)).foregroundStyle(DeskColor.accent)
-                    Text("色阶 0…−90 dB").foregroundStyle(DeskColor.muted)
+                    Text(L("Cell peak ") + radioDB(report.level(p, scale: desk.radio.scale), unit)).foregroundStyle(DeskColor.accent)
+                    Text(L("Color 0…−90 dB")).foregroundStyle(DeskColor.muted)
                 } else {
                     Text(radioDB(report.level(report.meanPower[cursor], scale: desk.radio.scale), unit))
                         .foregroundStyle(DeskColor.accent)
                     if let hold = preview.hold {
                         Text("MAX " + radioDB(report.level(hold.traces.maxPower[cursor], scale: desk.radio.scale), unit))
                             .foregroundStyle(DeskColor.amber)
-                        Text("跨页 " + radioDB(report.level(hold.traces.meanPower[cursor], scale: desk.radio.scale), unit))
+                        Text(L("Held ") + radioDB(report.level(hold.traces.meanPower[cursor], scale: desk.radio.scale), unit))
                             .foregroundStyle(DeskColor.holdMean)
                     } else {
                         Text("Δf " + compact(report.binHz, "Hz")).foregroundStyle(DeskColor.muted)
@@ -341,10 +341,10 @@ struct RFPlot: View {
             }
             Spacer(minLength: 2)
             if let row = desk.radio.waterfallRow, (0..<grid.rows).contains(row) {
-                Button("时域定位") { desk.locateWaterfall() }.buttonStyle(.plain)
+                Button(L("Show in time")) { desk.locateWaterfall() }.buttonStyle(.plain)
                     .foregroundStyle(DeskColor.accent).disabled(desk.locked)
             } else {
-                Button("寻峰") { desk.radio.markerA = nil; desk.radio.markerB = nil; desk.radio.zoom = nil }
+                Button(L("Find peaks")) { desk.radio.markerA = nil; desk.radio.markerB = nil; desk.radio.zoom = nil }
                     .buttonStyle(.plain).foregroundStyle(DeskColor.accent)
             }
         }.lineLimit(1).font(mono(11, .medium)).minimumScaleFactor(0.76)

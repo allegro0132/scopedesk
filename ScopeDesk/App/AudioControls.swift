@@ -13,18 +13,18 @@ struct PCMControls: View {
     private var indices: [Int] { selection ?? (slots <= 8 ? Array(0..<slots) : []) }
     private var selected: Int? { desk.selectedLogicEvent?.fields["slot"].flatMap(Int.init) }
     private var summary: String {
-        if indices.isEmpty { return "选取时隙" }
-        if indices == Array(0..<slots) { return "全部 \(slots) 路" }
-        if indices.count == 1 { return "时隙 \(indices[0])" }
-        return "已选 \(indices.count) 路"
+        if indices.isEmpty { return L("Select slots") }
+        if indices == Array(0..<slots) { return L("All {0} channels", slots) }
+        if indices.count == 1 { return L("Slot {0}", indices[0]) }
+        return L("Selected channels · {0}", indices.count)
     }
 
     var body: some View {
         HStack {
             Button {
                 if indices.isEmpty { editing = true } else { extract() }
-            } label: { Label("提取 PCM → 音频", systemImage: "waveform") }
-                .controlSize(.regular).help("按当前解码参数提取整个测量范围内的连续样本")
+            } label: { Label(L("Extract PCM → Audio"), systemImage: "waveform") }
+                .controlSize(.regular).help(L("Extract continuous samples across the measurement range using the current decoder settings."))
             Spacer()
             Button { editing.toggle() } label: {
                 Label(summary, systemImage: "slider.horizontal.3").lineLimit(1)
@@ -33,9 +33,9 @@ struct PCMControls: View {
         }.disabled(desk.locked)
         if let nominal {
             HStack {
-                Text("标称值 " + compact(nominal, "Hz", digits: 8)).font(mono(11))
+                Text(L("Nominal ") + compact(nominal, "Hz", digits: 8)).font(mono(11))
                 Spacer()
-                Button("恢复实测") { self.nominal = nil }.disabled(desk.locked)
+                Button(L("Use measured rate")) { self.nominal = nil }.disabled(desk.locked)
             }
         }
     }
@@ -43,13 +43,13 @@ struct PCMControls: View {
     private var editor: some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
-                Text("PCM 时隙").font(.headline)
+                Text(L("PCM slots")).font(.headline)
                 Spacer()
                 if let selected {
-                    Button("仅当前 #\(selected)") { selection = [selected] }
+                    Button(L("Only current #{0}", selected)) { selection = [selected] }
                 }
-                if slots <= 8 { Button("全选") { selection = nil } }
-                Button("清空") { selection = [] }
+                if slots <= 8 { Button(L("Select all")) { selection = nil } }
+                Button(L("Clear all")) { selection = [] }
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 5), count: min(slots, 8)), spacing: 5) {
                 ForEach(0..<slots, id: \.self) { index in
@@ -57,7 +57,7 @@ struct PCMControls: View {
                     Button {
                         selection = chosen ? indices.filter { $0 != index } : indices + [index]
                     } label: {
-                        Text(slots == 2 && desk.logic.bus != .tdm ? (index == 0 ? "左 · 0" : "右 · 1") : "\(index)")
+                        Text(slots == 2 && desk.logic.bus != .tdm ? (index == 0 ? L("Left · 0") : L("Right · 1")) : "\(index)")
                             .font(mono(12, .medium)).frame(maxWidth: .infinity).frame(height: 26)
                             .background(chosen ? DeskColor.accent.opacity(0.15) : DeskColor.raised,
                                         in: RoundedRectangle(cornerRadius: 5))
@@ -66,18 +66,18 @@ struct PCMControls: View {
                 }
             }
             let order = indices.map { String($0) }.joined(separator: " → ")
-            DeskHint(indices.isEmpty ? "选择 1 至 8 个时隙，点击顺序即 WAV 输出顺序。" : "输出顺序  " + order)
+            DeskHint(indices.isEmpty ? L("Select 1 to 8 slots. Selection order sets WAV channel order.") : L("Output order   ") + order)
             DeskDivider()
-            Toggle("指定标称采样率", isOn: Binding(get: { nominal != nil },
+            Toggle(L("Use nominal sample rate"), isOn: Binding(get: { nominal != nil },
                                                 set: { nominal = $0 ? rate.rounded() : nil }))
             if nominal != nil {
-                number("标称采样率", Binding(get: { nominal ?? rate }, set: { nominal = $0 }), "Hz")
+                number(L("Nominal rate"), Binding(get: { nominal ?? rate }, set: { nominal = $0 }), "Hz")
             }
-            DeskHint("帧同步测得 \(compact(rate, "Hz", digits: 8))。标称值须在 ±5% 内。WAV 需要整数采样率，设置标称值不会重采样。")
+            DeskHint(L("Frame sync measured {0}. The nominal rate must be within ±5%. WAV requires an integer rate. Setting a nominal rate does not resample the data.", compact(rate, "Hz", digits: 8)))
             HStack {
-                Button("完成") { editing = false }
+                Button(L("Done")) { editing = false }
                 Spacer()
-                Button("提取并分析") { extract() }.disabled(indices.isEmpty || desk.locked)
+                Button(L("Extract and analyze")) { extract() }.disabled(indices.isEmpty || desk.locked)
                     .buttonStyle(.borderedProminent)
             }.controlSize(.regular)
         }.padding(17).frame(width: 336).tint(DeskColor.accent).preferredColorScheme(.dark)
@@ -96,22 +96,22 @@ struct AudioControls: View {
     private var high: Double { min(20_000, 0.5 / (desk.frame.intervalS ?? 1)) }
 
     var body: some View {
-        DeskSection("音频分析", "hifispeaker") {
+        DeskSection(L("Audio analysis"), "hifispeaker") {
             if let bus = desk.pcmBus {
                 Button { desk.returnToLogic() } label: {
-                    Label("返回 " + bus.title + " 原始总线", systemImage: "arrow.uturn.backward")
+                    Label(L("Back to the {0} bus", bus.title), systemImage: "arrow.uturn.backward")
                 }.controlSize(.regular).disabled(desk.locked)
                 let info = desk.frame.metadata.details
-                let rateType = info["rateSource"] == "nominal" ? "标称采样率" : "帧同步实测"
+                let rateType = info["rateSource"] == "nominal" ? L("Nominal rate") : L("Measured frame sync")
                 let skipped = info["skippedBoundaryFrames"] ?? "0"
-                DeskHint("\(info["wordBits"] ?? "—") bit · \(rateType) · 略过 \(skipped) 个不完整边界帧。再次采集会读取原始输入。")
+                DeskHint(L("{0} bit · {1} · skipped {2} incomplete boundary frames. The next acquisition reads the original input.", info["wordBits"] ?? "—", rateType, skipped))
             }
             HStack {
                 Button { desk.showAudioDemo() } label: {
-                    Label("1 kHz 测试音", systemImage: "waveform")
+                    Label(L("1 kHz test tone"), systemImage: "waveform")
                 }.controlSize(.regular).disabled(desk.locked)
                 Spacer()
-                Button("重置参数") {
+                Button(L("Reset settings")) {
                     desk.audio = .init()
                     desk.audioZoom = nil
                     desk.audioHarmonic = nil
@@ -125,59 +125,59 @@ struct AudioControls: View {
                         .foregroundStyle(DeskColor.amber).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            DeskHint("请使用稳定单音，至少 64 点且覆盖 6 个周期。横向拖动可放大频谱，双击复位。")
+            DeskHint(L("Use a stable tone with at least 64 samples over six cycles. Drag horizontally to zoom and double-click to reset."))
         }
         if let report {
             DeskDivider()
-            DeskSection("电平与噪声 · " + desk.primary, "slider.horizontal.3") {
+            DeskSection(L("Level and noise · ") + desk.primary, "slider.horizontal.3") {
                 levels(report)
-                DeskHint("THD 以基波为参考，THD+N 以带内总有效值为参考。噪声为去除基波及所选谐波后的带内残余。")
+                DeskHint(L("THD references the fundamental. THD+N references total in-band RMS. Noise is the in-band residual after removing the fundamental and selected harmonics."))
             }
         }
     }
 
     @ViewBuilder private var filters: some View {
-        Toggle("指定基波", isOn: enabled($desk.audio.fundamentalHz, default: report?.fundamentalHz ?? min(high / 2, 1000)))
+        Toggle(L("Set fundamental"), isOn: enabled($desk.audio.fundamentalHz, default: report?.fundamentalHz ?? min(high / 2, 1000)))
         if desk.audio.fundamentalHz != nil {
-            number("标称频率", value($desk.audio.fundamentalHz), "Hz")
+            number(L("Nominal frequency"), value($desk.audio.fundamentalHz), "Hz")
         }
-        Toggle("自定分析频带", isOn: Binding(get: { desk.audio.lowHz != nil || desk.audio.highHz != nil }, set: { custom in
+        Toggle(L("Custom analysis band"), isOn: Binding(get: { desk.audio.lowHz != nil || desk.audio.highHz != nil }, set: { custom in
             var settings = desk.audio
             settings.lowHz = custom ? min(20, high / 2) : nil
             settings.highHz = custom ? high : nil
             desk.audio = settings
         }))
         if desk.audio.lowHz != nil || desk.audio.highHz != nil {
-            number("下限", value($desk.audio.lowHz), "Hz")
-            number("上限", value($desk.audio.highHz), "Hz")
+            number(L("Lower limit"), value($desk.audio.lowHz), "Hz")
+            number(L("Upper limit"), value($desk.audio.highHz), "Hz")
         }
-        integer("最高谐波", $desk.audio.harmonics, "次")
-        Picker("FFT 上限", selection: $desk.audio.maxFFT) {
-            ForEach([1024, 4096, 16384, 65536, 262144, 1048576], id: \.self) { Text("\($0) 点").tag($0) }
+        integer(L("Highest harmonic"), $desk.audio.harmonics, L("order"))
+        Picker(L("FFT limit"), selection: $desk.audio.maxFFT) {
+            ForEach([1024, 4096, 16384, 65536, 262144, 1048576], id: \.self) { Text(L("{0} samples", $0)).tag($0) }
         }
-        Toggle(unit == "FS" ? "自定满量程峰值（默认 1 FS）" : "指定满量程峰值 · dBFS",
+        Toggle(unit == "FS" ? L("Set peak full scale (default 1 FS)") : L("Set peak full scale · dBFS"),
                isOn: enabled($desk.audio.fullScale, default: 1))
-        if desk.audio.fullScale != nil { number("满量程", value($desk.audio.fullScale), unit) }
+        if desk.audio.fullScale != nil { number(L("Full scale"), value($desk.audio.fullScale), unit) }
     }
 
     @ViewBuilder private func levels(_ a: AudioReport) -> some View {
         Group {
-            row("基波 RMS", a.fundamentalRMS, unit)
-            if a.unit == "V" { row("基波电平", a.dBV, "dBV") }
+            row(L("Fundamental RMS"), a.fundamentalRMS, unit)
+            if a.unit == "V" { row(L("Fundamental level"), a.dBV, "dBV") }
             if a.fullScale != nil {
-                row("相对满量程", a.dBFS, "dBFS")
-                row("达到满量程", a.clippedSamples.map(Double.init), "点")
+                row(L("Relative to full scale"), a.dBFS, "dBFS")
+                row(L("At full scale"), a.clippedSamples.map(Double.init), L("samples"))
             }
-            row("直流", a.dc, unit)
-            row("峰值", a.peak, unit)
-            row("总 RMS", a.rms, unit)
-            row("峰值因数", a.crestFactor)
+            row(L("DC"), a.dc, unit)
+            row(L("Peak"), a.peak, unit)
+            row(L("Total RMS"), a.rms, unit)
+            row(L("Crest factor"), a.crestFactor)
         }
         Group {
-            row("带内 RMS", a.bandRMS, unit)
-            row("谐波 RMS", a.harmonicRMS, unit)
-            row("噪声 RMS", a.noiseRMS, unit)
-            row("残余 RMS", a.residualRMS, unit)
+            row(L("In-band RMS"), a.bandRMS, unit)
+            row(L("Harmonics RMS"), a.harmonicRMS, unit)
+            row(L("Noise RMS"), a.noiseRMS, unit)
+            row(L("Residual RMS"), a.residualRMS, unit)
             row("THD", a.thdDB, "dB")
             row("THD+N", a.thdnDB, "dB")
         }

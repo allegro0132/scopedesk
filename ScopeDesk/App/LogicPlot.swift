@@ -96,7 +96,7 @@ struct LogicPlot: View {
                 desk.busView.magnify(scale / magnification, anchor: hover ?? 0.5)
                 magnification = scale
             }.onEnded { _ in magnification = 1 })
-            .accessibilityLabel("数字波形，\(desk.logic.bus.title)，当前 \(view.range.count) 点")
+            .accessibilityLabel(L("Digital waveform, {0}, {1} visible samples", desk.logic.bus.title, view.range.count))
         }
     }
 
@@ -132,14 +132,14 @@ struct LogicPlot: View {
             context.stroke(box, with: .color(color.opacity(selected ? 0.97 : 0.54)), lineWidth: 0.9)
             let capacity = Int((rect.width - 6) / 6.6)
             if capacity >= 2 {
-                var label = item.value
+                var label = item.displayValue
                 if label.hasPrefix("0x"), label.count == 4, capacity < 4 { label.removeFirst(2) }
                 if label.count > capacity { label = String(label.prefix(capacity - 1)) + "…" }
                 g.label(label, rect.midX, rect.midY, &context, color: color, size: 10.5, weight: .medium)
             }
         }
         if report.total == 0 {
-            g.label("当前设置下未发现可解码事件", g.left + 10, bandTop + 12, &context, anchor: .leading)
+            g.label(L("No decodable events with these settings"), g.left + 10, bandTop + 12, &context, anchor: .leading)
         }
         for (i, name) in names.enumerated() {
             let derived = pair.map { i == 0 ? $0.positive : $0.negative }
@@ -188,20 +188,20 @@ struct LogicPlot: View {
                     }
                 }
             } else {
-                Text("\(desk.busView.range.count) 点").foregroundStyle(DeskColor.muted)
+                Text(sampleCountText(desk.busView.range.count)).foregroundStyle(DeskColor.muted)
                 Text("Fs " + compact(data.input.rateHz, "S/s"))
                 if let baud = report.baud {
-                    Text("速率 " + compact(baud, "bit/s", digits: 6)).foregroundStyle(DeskColor.accent)
+                    Text(L("Rate ") + compact(baud, "bit/s", digits: 6)).foregroundStyle(DeskColor.accent)
                 }
                 if let fast = report.dataBaud, fast != report.baud {
-                    Text("数据 " + compact(fast, "bit/s", digits: 6)).foregroundStyle(DeskColor.blue)
+                    Text(L("Data ") + compact(fast, "bit/s", digits: 6)).foregroundStyle(DeskColor.blue)
                 }
             }
             Spacer(minLength: 0)
             if report.options.bus == .arinc429 {
-                Text("奇校验无法确认极性").foregroundStyle(DeskColor.amber)
+                Text(L("Odd parity cannot verify polarity")).foregroundStyle(DeskColor.amber)
             }
-            Text("评分 \(Int((report.confidence * 100).rounded()))%").foregroundStyle(DeskColor.muted)
+            Text(L("Score {0}%", Int((report.confidence * 100).rounded()))).foregroundStyle(DeskColor.muted)
         }.font(mono(11)).lineLimit(1).minimumScaleFactor(0.75).padding(.horizontal, 16).frame(height: 30)
     }
 }

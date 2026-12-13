@@ -7,13 +7,13 @@ struct DeskSignalControls: View {
     private var stats: TraceMetrics? { desk.stats[desk.primary] ?? desk.page.metrics[desk.primary] }
 
     var body: some View {
-        DeskSection(pwm ? "PWM 分析" : "信号完整性", desk.plot.icon) {
+        DeskSection(pwm ? L("PWM analysis") : L("Signal integrity"), desk.plot.icon) {
             HStack(spacing: 12) {
                 Button { desk.showSignalDemo(desk.plot) } label: {
-                    Label(pwm ? "载入 PWM 示例" : "载入 PRBS7 示例", systemImage: "waveform")
+                    Label(pwm ? L("Load PWM example") : L("Load PRBS7 example"), systemImage: "waveform")
                 }.controlSize(.regular).disabled(desk.locked)
                 Spacer()
-                Button("重置参数") {
+                Button(L("Reset settings")) {
                     if pwm { desk.pwm = .init() } else { desk.integrity = .init() }
                 }.buttonStyle(.plain).foregroundStyle(DeskColor.accent)
             }
@@ -35,48 +35,48 @@ struct DeskSignalControls: View {
         let report = desk.current?.pwm
         let mid = report?.threshold ?? stats?.midLevel ?? 0
         let band = report?.hysteresis ?? (stats?.peakToPeak ?? 0) * 0.05
-        Picker("有效电平", selection: $desk.pwm.activeLow) {
-            Text("高电平").tag(false)
-            Text("低电平").tag(true)
+        Picker(L("Active level"), selection: $desk.pwm.activeLow) {
+            Text(L("High")).tag(false)
+            Text(L("Low")).tag(true)
         }.pickerStyle(.segmented)
-        Toggle("自动阈值与迟滞", isOn: Binding(get: { desk.pwm.threshold == nil }, set: { auto in
+        Toggle(L("Auto threshold and hysteresis"), isOn: Binding(get: { desk.pwm.threshold == nil }, set: { auto in
             desk.pwm.threshold = auto ? nil : mid
             desk.pwm.hysteresis = auto ? nil : band
         }))
         if desk.pwm.threshold != nil {
-            number("交越阈值", optional($desk.pwm.threshold, mid), unit)
-            number("迟滞 ±", optional($desk.pwm.hysteresis, band), unit)
+            number(L("Crossing level"), optional($desk.pwm.threshold, mid), unit)
+            number(L("Hysteresis ±"), optional($desk.pwm.hysteresis, band), unit)
         } else if report != nil {
-            row("阈值 / 迟滞", compact(mid, unit) + "  ± " + compact(band, unit))
+            row(L("Level / hysteresis"), compact(mid, unit) + "  ± " + compact(band, unit))
         }
         DeskDivider()
         HStack {
-            Text("周期限值").font(.system(size: 12.5, weight: .semibold))
+            Text(L("Cycle limits")).font(.system(size: 12.5, weight: .semibold))
             Spacer()
-            Button("设置 25%–75%") {
+            Button(L("Set 25%–75%")) {
                 desk.pwm.minDutyPercent = 25
                 desk.pwm.maxDutyPercent = 75
             }.buttonStyle(.plain).foregroundStyle(DeskColor.accent)
         }
-        number("占空比下限", $desk.pwm.minDutyPercent, "%")
-        number("占空比上限", $desk.pwm.maxDutyPercent, "%")
-        number("最短高电平", $desk.pwm.minHighSamples, "点")
-        number("最短低电平", $desk.pwm.minLowSamples, "点")
+        number(L("Min duty"), $desk.pwm.minDutyPercent, "%")
+        number(L("Max duty"), $desk.pwm.maxDutyPercent, "%")
+        number(L("Min high time"), $desk.pwm.minHighSamples, L("samples"))
+        number(L("Min low time"), $desk.pwm.minLowSamples, L("samples"))
         if desk.frame.intervalS != nil {
-            Toggle("检查频率偏差", isOn: Binding(get: { desk.pwm.nominalHz != nil }, set: { enabled in
+            Toggle(L("Check frequency error"), isOn: Binding(get: { desk.pwm.nominalHz != nil }, set: { enabled in
                 desk.pwm.nominalHz = enabled ? report?.frequencyHz?.mean ?? stats?.frequencyHz ?? 1000 : nil
             }))
             if desk.pwm.nominalHz != nil {
-                number("标称频率", optional($desk.pwm.nominalHz, 1000), "Hz")
-                number("允许偏差 ±", $desk.pwm.tolerancePercent, "%")
+                number(L("Nominal frequency"), optional($desk.pwm.nominalHz, 1000), "Hz")
+                number(L("Tolerance ±"), $desk.pwm.tolerancePercent, "%")
             }
         }
         if let report {
-            let drift = report.maxCycleToCycleS.map { compact($0, "s") } ?? compact(report.maxCycleToCycleSamples, "点")
-            row("相邻周期最大变化", drift)
-            row("占空比 σ", compact(report.dutyPercent?.sigma, "%"))
+            let drift = report.maxCycleToCycleS.map { compact($0, "s") } ?? compact(report.maxCycleToCycleSamples, L("samples"))
+            row(L("Max cycle-to-cycle change"), drift)
+            row(L("Duty cycle σ"), compact(report.dutyPercent?.sigma, "%"))
         }
-        DeskHint("统计相邻两个有效沿之间的完整周期。点击下方表格可回到时域查看波形。")
+        DeskHint(L("Counts complete cycles between consecutive active edges. Click a row below to inspect the waveform."))
     }
 
     private var clockMode: Binding<Int> {
@@ -95,48 +95,48 @@ struct DeskSignalControls: View {
         let info = desk.current?.integrity
         let low = info?.levels.low ?? stats?.minimum ?? 0
         let high = info?.levels.high ?? stats?.maximum ?? 1
-        Picker("时钟", selection: clockMode) {
-            Text("自动").tag(0)
-            if desk.frame.intervalS != nil { Text("码率").tag(1) }
-            Text("点 / UI").tag(2)
+        Picker(L("Clock"), selection: clockMode) {
+            Text(L("Auto")).tag(0)
+            if desk.frame.intervalS != nil { Text(L("Bit rate")).tag(1) }
+            Text(L("Samples / UI")).tag(2)
         }.pickerStyle(.segmented)
         if desk.integrity.bitRateHz != nil {
-            number("码率", optional($desk.integrity.bitRateHz, 25000), "bit/s")
+            number(L("Bit rate"), optional($desk.integrity.bitRateHz, 25000), "bit/s")
         }
         if desk.integrity.uiSamples != nil {
-            number("每位点数", optional($desk.integrity.uiSamples, 40), "点")
+            number(L("Samples per bit"), optional($desk.integrity.uiSamples, 40), L("samples"))
         }
         if let eye = info?.eye {
-            row("每位点数", compact(eye.uiSamples, "点", digits: 6))
-            row("相位集中度", compact(eye.phaseConcentration * 100, "%"))
+            row(L("Samples per bit"), compact(eye.uiSamples, L("samples"), digits: 6))
+            row(L("Phase concentration"), compact(eye.phaseConcentration * 100, "%"))
         }
-        Toggle("自动估计高低电平", isOn: Binding(get: { desk.integrity.low == nil }, set: { automatic in
+        Toggle(L("Auto high / low levels"), isOn: Binding(get: { desk.integrity.low == nil }, set: { automatic in
             var settings = desk.integrity
             settings.low = automatic ? nil : low
             settings.high = automatic ? nil : high
             desk.integrity = settings
         }))
         if desk.integrity.low != nil {
-            number("低电平", optional($desk.integrity.low, low), unit)
-            number("高电平", optional($desk.integrity.high, high), unit)
+            number(L("Low"), optional($desk.integrity.low, low), unit)
+            number(L("High"), optional($desk.integrity.high, high), unit)
         } else if info != nil {
-            row("低 / 高电平", compact(low, unit) + " / " + compact(high, unit))
+            row(L("Low / high levels"), compact(low, unit) + " / " + compact(high, unit))
         }
         DeskDivider()
         HStack {
-            Text("眼图掩模").font(.system(size: 12.5, weight: .semibold))
+            Text(L("Eye mask")).font(.system(size: 12.5, weight: .semibold))
             Spacer()
-            Button("恢复 40%") {
+            Button(L("Restore 40%")) {
                 desk.integrity.maskWidthUI = 0.4
                 desk.integrity.maskHeight = 0.4
             }.buttonStyle(.plain).foregroundStyle(DeskColor.accent)
         }
-        maskSlider("宽度", $desk.integrity.maskWidthUI, "UI")
-        maskSlider("高度", $desk.integrity.maskHeight, "%")
+        maskSlider(L("Width"), $desk.integrity.maskWidthUI, "UI")
+        maskSlider(L("Height"), $desk.integrity.maskHeight, "%")
         if let eye = info?.eye {
-            row("掩模内 / 窗口实测点", "\(eye.maskHits) / \(eye.maskWindowSamples)")
+            row(L("In mask / measured in window"), "\(eye.maskHits) / \(eye.maskWindowSamples)")
         }
-        DeskHint("适用于双电平 NRZ。眼高与眼宽按 3σ 估计，掩模只检查实测点。自动码率可能存在倍频歧义，结果仅供诊断。")
+        DeskHint(L("For two-level NRZ. Eye height and width use 3σ estimates. The mask checks measured samples only. Automatic rates may lock to harmonics. For diagnostics only."))
     }
 
     private func maskSlider(_ name: String, _ value: Binding<Double>, _ unit: String) -> some View {

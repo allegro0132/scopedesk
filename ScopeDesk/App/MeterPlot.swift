@@ -36,22 +36,22 @@ struct MeterPlot: View {
                 Text(data.key.channel).font(mono(13, .bold)).foregroundStyle(DeskColor.trace(data.key.channel))
                 Text(dmm?.settings.mode.label ?? counter?.settings.mode.label ?? "").font(.headline)
                 if let interval = plan?.durationS {
-                    Text(compact(interval, "s") + " / 窗").font(mono(11)).foregroundStyle(DeskColor.muted)
+                    Text(compact(interval, "s") + L(" / window")).font(mono(11)).foregroundStyle(DeskColor.muted)
                 }
                 if let hold = desk.heldMeter {
-                    Text("保持 #\(hold.serial)").font(mono(11, .semibold)).foregroundStyle(DeskColor.amber)
+                    Text(L("Held #{0}", hold.serial)).font(mono(11, .semibold)).foregroundStyle(DeskColor.amber)
                 }
                 Spacer(minLength: 0)
                 if let dmm {
                     Button("REL") { desk.zeroMeter() }
                         .buttonStyle(Chip(color: DeskColor.blue, active: dmm.settings.relative != nil))
                         .disabled(held || (dmm.settings.relative == nil && dmm.series.latest?.absolute == nil))
-                        .help("以末窗绝对读数为基准，复按清除")
+                        .help(L("Use the last absolute reading as reference. Press again to clear."))
                 }
                 Button { desk.holdReading() } label: {
-                    Label(held ? "解除 HOLD" : "HOLD", systemImage: held ? "play.fill" : "pause.fill")
+                    Label(held ? L("Release HOLD") : "HOLD", systemImage: held ? "play.fill" : "pause.fill")
                 }.buttonStyle(Chip(color: DeskColor.amber, active: held)).disabled(!held && status == nil)
-                    .help("保持当前仪表示数与手动导出，不影响运行")
+                    .help(L("Freeze readings and manual exports while acquisition continues."))
             }
             HStack(spacing: 20) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -61,19 +61,19 @@ struct MeterPlot: View {
                     if let dmm { rangeBar(dmm) }
                     HStack(spacing: 8) {
                         Circle().fill(color).frame(width: 6, height: 6)
-                        Text(status?.label ?? "没有完整窗口").foregroundStyle(color)
+                        Text(status?.label ?? L("No complete window")).foregroundStyle(color)
                         if let closed = dmm?.series.latest?.continuous {
-                            Text(closed ? "导通" : "未导通").foregroundStyle(closed ? DeskColor.accent : DeskColor.amber)
+                            Text(closed ? L("Closed") : L("Open circuit")).foregroundStyle(closed ? DeskColor.accent : DeskColor.amber)
                         }
                         if let dmm, let rel = dmm.settings.relative {
-                            Text("基准 " + compact(rel, dmm.settings.mode.decibels ?
+                            Text(L("Reference ") + compact(rel, dmm.settings.mode.decibels ?
                                                   dmm.settings.mode.rawValue : unit, digits: 6))
                         } else if let dmm {
-                            if let fs = dmm.settings.fullScale { Text("量程 ±" + compact(fs, unit)) }
-                            else { Text("自动显示量程") }
+                            if let fs = dmm.settings.fullScale { Text(L("Range ±") + compact(fs, unit)) }
+                            else { Text(L("Auto display range")) }
                         } else if let counter {
-                            Text(counter.settings.method == .direct ? "直接计数" : "边沿插值")
-                            Text("累计 \(counter.totalEdges) 沿")
+                            Text(counter.settings.method == .direct ? L("Direct count") : L("Interpolated edges"))
+                            Text(L("{0} edges counted", counter.totalEdges))
                         }
                     }.font(.system(size: 11.5)).foregroundStyle(DeskColor.muted)
                 }
@@ -84,33 +84,33 @@ struct MeterPlot: View {
             DeskDivider()
             let series = trend
             HStack(spacing: 10) {
-                Picker("趋势", selection: Binding(get: { history }, set: { desk.showMeterHistory = $0 })) {
-                    Text("逐窗趋势").tag(false)
-                    Text("逐帧趋势").tag(true)
+                Picker(L("Trend"), selection: Binding(get: { history }, set: { desk.showMeterHistory = $0 })) {
+                    Text(L("By window")).tag(false)
+                    Text(L("By frame")).tag(true)
                 }.labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 160)
                     .disabled(plan?.total == 1 && log.frames > 1)
                 if let hover, let bin = selected(hover, series) {
                     Text(name(bin) + "   " + compact(bin.values?.mean, unit, digits: 7)).font(mono(11.5, .medium))
                         .foregroundStyle(bin.alerts > 0 ? DeskColor.amber : tint)
                 } else {
-                    Text(history ? "最近 \(series.count) 帧 · 每帧末窗" : "\(plan?.total ?? 0) 窗 · \(unit)")
+                    Text(history ? L("Last {0} frames · final window of each", series.count) : L("{0} windows · {1}", plan?.total ?? 0, unit))
                         .foregroundStyle(DeskColor.muted)
                 }
                 Spacer(minLength: 0)
                 if history {
-                    Button("清空统计") { desk.resetMeterLog() }.buttonStyle(.plain)
+                    Button(L("Clear stats")) { desk.resetMeterLog() }.buttonStyle(.plain)
                         .foregroundStyle(DeskColor.muted).disabled(held)
                 } else if !held && !desk.locked && !series.isEmpty {
-                    Label("点击趋势回查波形", systemImage: "cursorarrow").foregroundStyle(DeskColor.muted)
+                    Label(L("Click the trend to locate the waveform"), systemImage: "cursorarrow").foregroundStyle(DeskColor.muted)
                 }
             }.font(.system(size: 11.5))
             trace(series)
             HStack(spacing: 10) {
-                Text(history ? "共 \(log.frames) 帧" : "有效 \(stats?.count ?? 0) 窗").foregroundStyle(DeskColor.muted)
+                Text(history ? L("Total frames · {0}", log.frames) : L("Valid windows · {0}", stats?.count ?? 0)).foregroundStyle(DeskColor.muted)
                 Spacer(minLength: 0)
-                field("最小", stats?.minimum)
-                field("均值", stats?.mean)
-                field("最大", stats?.maximum)
+                field(L("Minimum"), stats?.minimum)
+                field(L("Mean"), stats?.mean)
+                field(L("Maximum"), stats?.maximum)
                 field("σ", stats?.sigma)
             }.font(mono(11)).minimumScaleFactor(0.78)
         }
@@ -129,7 +129,7 @@ struct MeterPlot: View {
                 let r = CGRect(x: CGFloat(i) * step, y: 0, width: max(1, step - 2), height: size.height)
                 ctx.fill(Path(r), with: .color(Double(i) < 60 * fraction ? color : DeskColor.line))
             }
-        }.frame(height: 5).help("读数幅值占显示量程的比例 · " + compact(full,
+        }.frame(height: 5).help(L("Reading magnitude as a fraction of display range · ") + compact(full,
                                                                       report.unit))
     }
 
@@ -137,25 +137,25 @@ struct MeterPlot: View {
         if let dmm {
             let r = dmm.series.latest
             GridRow {
-                reading("输入 DC", r?.dc, dmm.inputUnit)
-                reading("交流 RMS", r?.acRMS, dmm.inputUnit)
+                reading(L("Input DC"), r?.dc, dmm.inputUnit)
+                reading(L("AC input RMS"), r?.acRMS, dmm.inputUnit)
             }
             GridRow {
                 reading("AC + DC", r?.rms, dmm.inputUnit)
-                reading("输入峰峰值", r?.peakToPeak, dmm.inputUnit)
+                reading(L("Input pk-pk"), r?.peakToPeak, dmm.inputUnit)
             }
         } else if let counter {
             let r = counter.series.latest
             let timed = counter.directStepHz != nil
             GridRow {
-                reading("周期", timed ? r?.periodS : r?.periodSamples, timed ? "s" : "sample")
-                reading("占空比", r?.dutyPercent, "%")
+                reading(L("Period"), timed ? r?.periodS : r?.periodSamples, timed ? "s" : "sample")
+                reading(L("Duty cycle"), r?.dutyPercent, "%")
             }
             GridRow {
-                reading("周期抖动 σ", timed ? r?.jitterS : r?.jitterSamples, timed ? "s" : "sample")
-                if counter.settings.mode.paired { reading("参考边沿", r?.otherEdges.map(Double.init), "") }
-                else if counter.settings.nominalHz != nil { reading("频偏", r?.deviationPPM, "ppm") }
-                else { reading("本窗边沿", r.map { Double($0.edges) }, "") }
+                reading(L("Period jitter σ"), timed ? r?.jitterS : r?.jitterSamples, timed ? "s" : "sample")
+                if counter.settings.mode.paired { reading(L("Reference edge"), r?.otherEdges.map(Double.init), "") }
+                else if counter.settings.nominalHz != nil { reading(L("Freq. offset"), r?.deviationPPM, "ppm") }
+                else { reading(L("Window edges"), r.map { Double($0.edges) }, "") }
             }
         }
     }
@@ -175,9 +175,9 @@ struct MeterPlot: View {
     }
 
     private func name(_ bin: MeterBin) -> String {
-        if history { return "帧 #\(bin.index)" }
+        if history { return L("Frame #{0}", bin.index) }
         if bin.count == 1 { return "#\(bin.index + 1)" }
-        return "#\(bin.index + 1)–\(bin.index + bin.count) 均值"
+        return L("Mean #{0}–{1}", bin.index + 1, bin.index + bin.count)
     }
 
     private func selected(_ u: Double, _ series: [MeterBin]) -> MeterBin? {
@@ -192,7 +192,7 @@ struct MeterPlot: View {
                 g.grid(&ctx, rows: 2, columns: 8)
                 let values = series.compactMap(\.values)
                 guard let lo = values.map(\.minimum).min(), let hi = values.map(\.maximum).max() else {
-                    g.label("暂无可用读数", g.x(0.5), g.y(0.5), &ctx, size: 12)
+                    g.label(L("No readings available"), g.x(0.5), g.y(0.5), &ctx, size: 12)
                     return
                 }
                 let scale = max(max(abs(lo), abs(hi)), Double.leastNonzeroMagnitude)

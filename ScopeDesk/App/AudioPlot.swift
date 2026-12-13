@@ -21,17 +21,17 @@ struct AudioPlot: View {
                     Text(compact(axis.db(peaks.samples[hover]), axis.unit, digits: 5)).foregroundStyle(DeskColor.ink)
                     Text(compact(peaks.samples[hover], report.unit, digits: 5) + " pk")
                 } else {
-                    Text("Blackman · \(report.samplesUsed) 点")
+                    Text(L("Blackman · {0} samples", report.samplesUsed))
                     Text("Δf " + compact(report.resolutionHz, "Hz", digits: 4))
                     Text(compact(report.lowHz, "Hz") + " – " + compact(report.highHz, "Hz"))
                 }
                 Spacer(minLength: 2)
                 if desk.audioZoom != nil {
-                    Button("复位") { desk.audioZoom = nil }.buttonStyle(.plain).foregroundStyle(DeskColor.accent)
+                    Button(L("Reset")) { desk.audioZoom = nil }.buttonStyle(.plain).foregroundStyle(DeskColor.accent)
                 }
-                Picker("频率轴", selection: $desk.audioLogarithmic) {
-                    Text("线性").tag(false)
-                    Text("对数").tag(true)
+                Picker(L("Frequency axis"), selection: $desk.audioLogarithmic) {
+                    Text(L("Linear")).tag(false)
+                    Text(L("Log")).tag(true)
                 }.labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 92)
             }.font(mono(11)).foregroundStyle(DeskColor.muted).lineLimit(1).minimumScaleFactor(0.8)
                 .padding(.horizontal, 14).frame(height: 34)
@@ -41,13 +41,13 @@ struct AudioPlot: View {
 
     private var readouts: some View {
         HStack(spacing: 10) {
-            metric("基波", compact(report.fundamentalHz, "Hz", digits: 6), DeskColor.trace(desk.primary))
+            metric(L("Fundamental"), compact(report.fundamentalHz, "Hz", digits: 6), DeskColor.trace(desk.primary))
             if report.fullScale != nil {
-                metric("基波电平", compact(report.dBFS, "dBFS", digits: 5))
+                metric(L("Fundamental level"), compact(report.dBFS, "dBFS", digits: 5))
             } else if report.unit == "V" {
-                metric("基波电平", compact(report.dBV, "dBV", digits: 5))
+                metric(L("Fundamental level"), compact(report.dBV, "dBV", digits: 5))
             } else {
-                metric("基波 RMS", compact(report.fundamentalRMS, report.unit, digits: 5))
+                metric(L("Fundamental RMS"), compact(report.fundamentalRMS, report.unit, digits: 5))
             }
             metric("THD", compact(report.thdPercent, "%", digits: 5), DeskColor.accent)
             metric("THD+N", compact(report.thdnPercent, "%", digits: 5), DeskColor.accent)
@@ -100,7 +100,7 @@ struct AudioPlot: View {
                     if hi - lo >= axis.step { desk.audioZoom = lo...hi }
                 })
                 .onTapGesture(count: 2) { desk.audioZoom = nil }
-                .accessibilityLabel("音频频谱，\(compact(axis.low, "Hz")) 至 \(compact(axis.high, "Hz"))，\(axis.unit)")
+                .accessibilityLabel(L("Audio spectrum, {0} to {1}, {2}", compact(axis.low, "Hz"), compact(axis.high, "Hz"), axis.unit))
         }
     }
 

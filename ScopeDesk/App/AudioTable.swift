@@ -8,21 +8,21 @@ struct AudioTable: View {
         VStack(spacing: 6) {
             HStack(spacing: 10) {
                 Image(systemName: "chart.bar.xaxis").foregroundStyle(DeskColor.muted)
-                Text("谐波分量").font(.headline)
+                Text(L("Harmonics")).font(.headline)
                 if let a = audio, a.fundamentalHz != nil {
-                    Text("H1–H\(a.harmonics.count + 1)  ·  选择行标记频谱").font(.system(size: 11.5))
+                    Text(L("H1–H{0}  ·  select a row to mark the spectrum", a.harmonics.count + 1)).font(.system(size: 11.5))
                         .foregroundStyle(DeskColor.muted).lineLimit(1)
                 }
                 Spacer()
                 if audio?.fundamentalHz != nil {
                     Button { desk.export(.harmonics) } label: { Label("CSV", systemImage: "square.and.arrow.up") }
-                        .buttonStyle(.plain).disabled(desk.locked).help("导出基波及所有已拟合的谐波")
+                        .buttonStyle(.plain).disabled(desk.locked).help(L("Export the fundamental and all fitted harmonics"))
                     DeskDivider(vertical: true).frame(height: 14)
                 }
-                Picker("测量范围", selection: Binding(get: { desk.gate }, set: desk.setGate)) {
-                    Text("记录").tag(DeskGate.record)
-                    Text("时域视窗").tag(DeskGate.visible)
-                    Text("游标间").tag(DeskGate.cursors)
+                Picker(L("Measurement range"), selection: Binding(get: { desk.gate }, set: desk.setGate)) {
+                    Text(L("Record")).tag(DeskGate.record)
+                    Text(L("Time view")).tag(DeskGate.visible)
+                    Text(L("Cursors")).tag(DeskGate.cursors)
                 }.labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 193)
             }.frame(height: 26).font(.system(size: 11.5))
             if let a = audio, a.fundamentalHz != nil {
@@ -35,13 +35,13 @@ struct AudioTable: View {
                                 desk.audioHarmonic = desk.audioHarmonic == item.order ? nil : item.order
                                 if let zoom = desk.audioZoom, !zoom.contains(item.frequencyHz) { desk.audioZoom = nil }
                             } label: { row(item, unit: a.unit) }
-                                .buttonStyle(.plain).help("在频谱中标记 H\(item.order)，再次点击清除")
+                                .buttonStyle(.plain).help(L("Mark H{0} in the spectrum. Click again to clear.", item.order))
                         }
                     }
                 }
             } else {
                 Spacer()
-                Text(audio?.warnings.last ?? (desk.analysisError == nil ? "正在分析…" : "请检查音频参数或扩大时域选区"))
+                Text(audio?.warnings.last ?? (desk.analysisError == nil ? L("Analyzing…") : L("Check the audio settings or widen the time selection.")))
                     .foregroundStyle(DeskColor.muted)
                 Spacer()
             }
@@ -52,10 +52,10 @@ struct AudioTable: View {
 
     private var titles: some View {
         HStack(spacing: 14) {
-            Text("阶次").frame(width: 48, alignment: .leading)
-            Text("频率").frame(width: 117, alignment: .trailing)
-            Text("有效值").frame(width: 128, alignment: .trailing)
-            Text("相对基波").frame(width: 108, alignment: .trailing)
+            Text(L("Order")).frame(width: 48, alignment: .leading)
+            Text(L("Frequency")).frame(width: 117, alignment: .trailing)
+            Text(L("RMS")).frame(width: 128, alignment: .trailing)
+            Text(L("Relative to H1")).frame(width: 108, alignment: .trailing)
             HStack { Text("−140"); Spacer(); Text("−70"); Spacer(); Text("0 dBc") }
         }.font(.system(size: 11)).foregroundStyle(DeskColor.muted).padding(.horizontal, 10)
     }

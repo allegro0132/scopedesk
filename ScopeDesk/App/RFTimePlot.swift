@@ -21,12 +21,12 @@ struct RFTimePlot: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                RadioMetric("分析下限", compact(report.band.lowHz + desk.radioCenter, "Hz", digits: 7))
-                RadioMetric("分析上限", compact(report.band.highHz + desk.radioCenter, "Hz", digits: 7))
-                RadioMetric(linear ? "带内 RMS" : "平均功率", formatted(trend.mean), DeskColor.accent)
-                RadioMetric("最小值", formatted(trend.minimum))
-                RadioMetric("峰值", formatted(trend.maximum), DeskColor.amber)
-                RadioMetric("功率峰均比", radioDB(trend.paprDB))
+                RadioMetric(L("Band start"), compact(report.band.lowHz + desk.radioCenter, "Hz", digits: 7))
+                RadioMetric(L("Band end"), compact(report.band.highHz + desk.radioCenter, "Hz", digits: 7))
+                RadioMetric(linear ? L("In-band RMS") : L("Mean power"), formatted(trend.mean), DeskColor.accent)
+                RadioMetric(L("Min"), formatted(trend.minimum))
+                RadioMetric(L("Peak"), formatted(trend.maximum), DeskColor.amber)
+                RadioMetric(L("Peak / mean"), radioDB(trend.paprDB))
             }.padding(.horizontal, 16).padding(.vertical, 9).background(DeskColor.panel.opacity(0.62))
             DeskDivider()
             chart
@@ -36,10 +36,10 @@ struct RFTimePlot: View {
                 Text("#" + String(selected)).foregroundStyle(DeskColor.amber)
                 Text("t + " + compact(trend.timeS(selected), "s", digits: 6))
                 Text(formatted(trend.power[selected])).foregroundStyle(DeskColor.amber)
-                Text("窗 " + compact(Double(report.fftSize) * report.intervalS, "s"))
-                Text("步进 " + compact(Double(report.hopSamples) * report.intervalS, "s"))
+                Text(L("Window ") + compact(Double(report.fftSize) * report.intervalS, "s"))
+                Text(L("Step ") + compact(Double(report.hopSamples) * report.intervalS, "s"))
                 Spacer(minLength: 2)
-                Button("定位时域") { desk.locateSegment() }.buttonStyle(.plain)
+                Button(L("Time view →")) { desk.locateSegment() }.buttonStyle(.plain)
                     .foregroundStyle(DeskColor.accent).disabled(desk.locked)
             }.font(mono(11, .medium)).foregroundStyle(DeskColor.muted).minimumScaleFactor(0.7).lineLimit(1)
                 .padding(.horizontal, 15).frame(height: 34)
@@ -108,7 +108,7 @@ struct RFTimePlot: View {
                 g.label(text, min(g.rect.maxX - half, max(g.left + half, p)), g.rect.maxY + 14, &c)
             }
         } else {
-            g.label("仅有一个完整 FFT 段，可缩小 FFT 长度查看功率变化", g.x(0.5), g.y(0.7), &c, size: 12)
+            g.label(L("Only one complete FFT segment. Shorten the FFT to see power over time."), g.x(0.5), g.y(0.7), &c, size: 12)
         }
         c.stroke(grid, with: .color(.white.opacity(0.11)), lineWidth: 0.8)
         var line = Path()
