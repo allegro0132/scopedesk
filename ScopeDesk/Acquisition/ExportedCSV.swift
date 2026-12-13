@@ -38,6 +38,8 @@ extension ScopeFrame {
                 throw ScopeError("signed10 CSV 需要 DMA 序列或拆分后的支路")
             }
             valid = -512...511
+        } else if timed, Set(names).isSubset(of: ["I", "Q"]), ["V", "code", "word"].contains(unit), !raw {
+            valid = nil
         } else if math && !raw {
             valid = nil
         } else if unit == "FS" && !raw {

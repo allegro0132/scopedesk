@@ -43,6 +43,22 @@ final class FileLibrary {
 
     func load(_ name: String, record: Int, first: Int, limit: Int, raw: Bool) throws -> ScopeFrame {
         guard supported(name) else { throw ScopeError("请选择目录中的波形文件名，不能包含路径") }
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        defer { try? fm.removeItem(at: dir) }
+        let file = dir.appendingPathComponent(name)
+        try snapshot(name, to: file)
+        if file.pathExtension.lowercased() == "sigmf-meta" {
+            // Derive the sibling from the validated basename only. Never
+            // follow a core:dataset path or let a symlink escape the root.
+            let pair = SigMF.companion(file)
+            try snapshot(pair.lastPathComponent, to: pair)
+        }
+        return try ScopeFrame.open(file, record: record, first: first, limit: limit, raw: raw)
+    }
+
+    private func snapshot(_ name: String, to file: URL) throws {
         let descriptor = openat(fd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
         guard descriptor >= 0 else { throw ScopeError("无法读取文件，请用 scope_list 检查文件名") }
         let source = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
@@ -51,11 +67,6 @@ final class FileLibrary {
         guard fstat(descriptor, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size > 0 else {
             throw ScopeError("需要非空普通文件")
         }
-        let fm = FileManager.default
-        let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        defer { try? fm.removeItem(at: dir) }
-        let file = dir.appendingPathComponent(name)
         // Take a copy-on-write snapshot on APFS. A bounded fallback supports
         // smaller captures on other volumes, without reopening the given name.
         if fclonefileat(descriptor, AT_FDCWD, file.path, 0) != 0 {
@@ -81,6 +92,5 @@ final class FileLibrary {
                 throw ScopeError("读取期间文件发生变化")
             }
         }
-        return try ScopeFrame.open(file, record: record, first: first, limit: limit, raw: raw)
     }
 }

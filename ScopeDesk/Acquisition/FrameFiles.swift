@@ -11,6 +11,9 @@ extension ScopeFrame {
         }
         let name = url.lastPathComponent
         switch url.pathExtension.lowercased() {
+        case "sigmf-meta":
+            guard !raw else { throw ScopeError("SigMF 按元数据的格式读取，不支持 DMA 原始码选项") }
+            return try SigMF.read(url, record: record, first: first, limit: limit)
         case "pxcap":
             return try archive(url, record: record, first: first, limit: limit, raw: raw)
         case "wav":
@@ -22,7 +25,9 @@ extension ScopeFrame {
                 return try fifoCSV(boundedFile(url, maxMiB: 1), name: name, record: record, raw: raw).page(first, limit)
             }
             guard record == 1 else { throw ScopeError("波形 CSV 只有一段") }
-            if header.hasPrefix("sample,") || header.contains("_code") || header.contains("_mean-") ||
+            if header.hasPrefix("sample,") || header.hasPrefix("time_s,I,") || header.hasPrefix("time_s,Q,") ||
+               header.hasPrefix("time_s,I_") || header.hasPrefix("time_s,Q_") || header == "time_s,I" || header == "time_s,Q" ||
+               header.contains("_code") || header.contains("_mean-") ||
                header.hasPrefix("time_s,M") || header.contains("_FS") {
                 return try exportedCSV(url, header: header, first: first, limit: limit, raw: raw)
             }
@@ -60,7 +65,7 @@ extension ScopeFrame {
             }
             return try dmaFrame(words, source: name, origin: "file", details: [:]).page(first, limit)
         default:
-            throw ScopeError("支持 CSV、WAV、波形 JSON、PXCAP 或 DMA RAW")
+            throw ScopeError("支持 CSV、WAV、SigMF、波形 JSON、PXCAP 或 DMA RAW")
         }
     }
 

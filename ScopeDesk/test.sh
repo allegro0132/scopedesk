@@ -38,6 +38,7 @@ check LogicAnalysis ScopeDesk/Acquisition/{ScopeFrame,ScopeSimulation}.swift Sco
 check LogicPCM ScopeDesk/Acquisition/ScopeFrame.swift ScopeDesk/Analysis/{Measurements,PlateauHistogram,Spectrum,Audio}.swift "${logic[@]}"
 check Acquisition ScopeDesk/Acquisition/*.swift
 check WaveAudio ScopeDesk/Acquisition/{ScopeFrame,WaveAudio}.swift
+check SigMF ScopeDesk/Acquisition/*.swift ScopeDesk/Core/Snapshot.swift ScopeDesk/Server/FileLibrary.swift
 check ArchiveReplay ScopeDesk/Acquisition/*.swift
 check CaptureMode ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift ScopeDesk/Logic/LogicTypes.swift
 check Instrument ScopeDesk/Acquisition/*.swift ScopeDesk/App/Instrument.swift

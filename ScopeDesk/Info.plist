@@ -23,7 +23,7 @@
             <key>CFBundleTypeRole</key><string>Viewer</string>
             <key>LSHandlerRank</key><string>Alternate</string>
             <key>CFBundleTypeExtensions</key>
-            <array><string>scope</string><string>pxcap</string></array>
+            <array><string>scope</string><string>pxcap</string><string>sigmf-meta</string></array>
         </dict>
     </array>
 </dict>

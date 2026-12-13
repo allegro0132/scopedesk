@@ -22,6 +22,10 @@ enum ScopeSnapshot {
     static func revision(of url: URL) -> String? {
         var info = stat()
         guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        if url.pathExtension.lowercased() == "sigmf-meta" {
+            guard let data = revision(of: SigMF.companion(url)) else { return nil }
+            return revision(info) + "-" + data
+        }
         return revision(info)
     }
     private struct Header: Codable {
@@ -130,7 +134,7 @@ enum ScopeSnapshot {
 }
 
 extension ScopeFrame {
-    static let supported = ["csv", "json", "pxcap", "raw", "scope", "wav"]
+    static let supported = ["csv", "json", "pxcap", "raw", "scope", "wav", "sigmf-meta"]
 
     static func open(_ url: URL, record: Int = 1, first: Int = 0,
                      limit: Int = Waveform.maxSamples, raw: Bool = false) throws -> ScopeFrame {
