@@ -11,6 +11,7 @@ check Index ScopeDesk/Core/SampleIndex.swift ScopeDesk/Core/TriggerSearch.swift
 check Protocol ScopeDesk/Protocol/*.swift
 check Analysis ScopeDesk/Analysis/*.swift
 check Audio ScopeDesk/Analysis/{Measurements,Spectrum,Audio}.swift
+check IQ ScopeDesk/Analysis/Measurements.swift ScopeDesk/RF/IQ.swift
 check Multimeter ScopeDesk/Analysis/*.swift
 check FrequencyCounter ScopeDesk/Analysis/*.swift
 check PhasePortrait ScopeDesk/Analysis/*.swift
