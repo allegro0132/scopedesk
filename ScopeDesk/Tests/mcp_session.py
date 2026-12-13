@@ -15,8 +15,8 @@ SERVER = Path(os.environ.get('SCOPEDESK_SERVER', BUILD / 'scopedesk-mcp'))
 
 
 class Client:
-    def __init__(self, *args):
-        self.process = subprocess.Popen([SERVER, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+    def __init__(self, *args, executable=SERVER):
+        self.process = subprocess.Popen([executable, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, bufsize=0)
         self.serial = 0
         info = self.rpc('initialize', protocolVersion='2025-11-25', capabilities={},

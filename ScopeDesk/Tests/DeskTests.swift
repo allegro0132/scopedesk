@@ -11,6 +11,20 @@ struct DeskTests {
     }
 
     static func main() async throws {
+        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--codex-config" {
+            print(try DeskLaunchConfig.codex.text(server: URL(fileURLWithPath: CommandLine.arguments[2])), terminator: "")
+            return
+        }
+        let server = URL(fileURLWithPath: "/tmp/示波器 1/\"test\"\\app/scopedesk-mcp")
+        let config = try DeskLaunchConfig.json.text(server: server)
+        let decoded = try JSONSerialization.jsonObject(with: Data(config.utf8)) as! [String: [String: [String: Any]]]
+        let entry = decoded["mcpServers"]!["scopedesk"]!
+        precondition(entry["command"] as? String == server.path && entry["args"] as? [String] == ["--shared"])
+        let toml = try DeskLaunchConfig.codex.text(server: server)
+        precondition(toml == "[mcp_servers.scopedesk]\ncommand = \"/tmp/示波器 1/\\\"test\\\"\\\\app/scopedesk-mcp\"\nargs = [\"--shared\"]\n")
+        for format in DeskLaunchConfig.allCases {
+            do { _ = try format.text(server: URL(fileURLWithPath: "/tmp/\n")); fatalError() } catch is ScopeError {}
+        }
         let model = DeskModel()
         precondition(model.frame.channels == ScopeSettings.names && model.frame.first == 0)
         model.toggle("A0")

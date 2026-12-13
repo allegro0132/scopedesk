@@ -10,4 +10,5 @@ compiler=(xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -swift-versio
 base=(Scope.swift Acquisition.swift Waveform.swift CaptureQueue.swift CaptureArchive.swift)
 core=("${base[@]}" ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift)
 server=("${core[@]}" ScopeDesk/Protocol/*.swift ScopeDesk/Server/*.swift)
-appSources=("${core[@]}" ScopeDesk/App/{AnalysisControls,AnalysisPlot,DeskModel,DeskPage,Report,Inspector,Instrument,Theme,TimePlot,Workspace}.swift)
+modelSources=("${core[@]}" ScopeDesk/App/{DeskModel,DeskPage,Report,Instrument,LaunchConfig}.swift)
+appSources=("${modelSources[@]}" ScopeDesk/App/{AnalysisControls,AnalysisPlot,Inspector,Theme,TimePlot,Workspace}.swift)

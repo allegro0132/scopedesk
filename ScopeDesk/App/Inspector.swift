@@ -316,15 +316,11 @@ struct DeskInspector: View {
             DeskHint("把启动配置添加到客户端，再用 scope_open 打开最近发布的快照。无需开放网络端口。")
             Text("{\"source\":\"shared\"}").font(mono(11)).textSelection(.enabled)
                 .foregroundStyle(DeskColor.accent)
-            Button("复制 MCP 启动配置") {
-                let command = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("scopedesk-mcp").path ?? ""
-                let config = ["mcpServers": ["scopedesk": ["command": command, "args": ["--shared"]] as [String: Any]]]
-                if let data = try? JSONSerialization.data(withJSONObject: config, options: [.prettyPrinted, .withoutEscapingSlashes]) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(String(decoding: data, as: UTF8.self), forType: .string)
-                    desk.status = "已复制 MCP 配置"
-                }
+            HStack {
+                Button("复制 Codex TOML") { copyConfig(.codex) }
+                Button("复制 JSON") { copyConfig(.json) }
             }
+            DeskHint("配置只开启共享快照。移动应用后请重新复制。")
             DeskHint("先读 scope_measure 或 scope_spectrum，再用 scope_events 和 scope_samples 获取局部数据。服务不会触发实卡。")
         }
         DeskDivider()
@@ -336,6 +332,19 @@ struct DeskInspector: View {
                 LabeledContent(k, value: desk.frame.metadata.details[k] ?? "").font(mono(10)).textSelection(.enabled)
             }
         }
+    }
+
+    private func copyConfig(_ format: DeskLaunchConfig) {
+        do {
+            guard let server = Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("scopedesk-mcp"),
+                  FileManager.default.isExecutableFile(atPath: server.path) else {
+                throw ScopeError("未找到应用内的 scopedesk-mcp，请重新构建工作台")
+            }
+            let config = try format.text(server: server)
+            NSPasteboard.general.clearContents()
+            guard NSPasteboard.general.setString(config, forType: .string) else { throw ScopeError("无法复制到剪贴板") }
+            desk.status = format == .codex ? "已复制 Codex TOML 配置" : "已复制 MCP JSON 配置"
+        } catch { desk.error = error.localizedDescription }
     }
 }
 

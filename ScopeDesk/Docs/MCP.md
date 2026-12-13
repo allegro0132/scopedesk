@@ -2,7 +2,19 @@
 
 运行 `bash ScopeDesk/build.sh --mcp-only` 生成 `build/ScopeDesk/scopedesk-mcp`，使用 [MCP stdio](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports) 与 [tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)。进程从标准输入读取逐行 JSON-RPC，标准输出只写协议回复。不启动 HTTP 服务，不要求打开图形界面。未提供启动参数时只有模拟数据。
 
-在 MCP 客户端中填写可执行文件的绝对路径。下面的示例允许客户端读取用户主动发布的最近一页。
+## 连接客户端
+
+在工作台的 MCP 页选择“复制 Codex TOML”或“复制 JSON”，可取得应用内服务的实际路径。移动应用后须更新配置。两种配置只添加 `--shared`，让客户端读取用户主动发布的最近一页。程序不会改写客户端设置。
+
+使用 Codex 时，将下面的内容合并到 `config.toml`，并把路径替换为实际的可执行文件路径。如果已经存在同名配置，请更新该段。格式见 [Codex MCP 配置](https://developers.openai.com/codex/mcp/)。
+
+```toml
+[mcp_servers.scopedesk]
+command = "/absolute/path/to/pxie-driver/build/ScopeDesk/scopedesk-mcp"
+args = ["--shared"]
+```
+
+采用 `mcpServers` JSON 格式的客户端可使用以下配置。
 
 ```json
 {
@@ -51,3 +63,5 @@
 `.scope` 是单页无损快照，含来源、采样间隔、偏移、IEEE 754 双精度样点和 SHA-256。发布使用权限为 0600 的临时文件并原子替换。校验无法鉴别发布者身份。形如 `fixture` 或 `simulation` 的来源并非实卡测量。撤回共享后，已读入其他进程或另存的结果仍会存在。
 
 执行 `bash ScopeDesk/test.sh` 和 `bash ScopeDesk/build.sh --mcp-only` 后可运行 `python3 ScopeDesk/Tests/mcp_session.py --large`。脚本以四路各 200 万点的模拟信号，测量建帧、筛选字段、FFT 翻页和局部读取的真实管道往返时间与字节数。该测试不测量实卡带宽。
+
+已安装 Codex CLI 时，`python3 ScopeDesk/Tests/codex_config.py` 在临时主目录中用 `codex mcp get` 解析工作台生成的 TOML。测试客户端使用解析结果直接启动服务，核对工具与已知频率，不请求模型或修改现有配置。
