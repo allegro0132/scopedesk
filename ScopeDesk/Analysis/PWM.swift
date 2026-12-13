@@ -25,6 +25,14 @@ struct PWMTrend: Codable, Sendable {
     let first, count, cycles: Int
     let minDuty, meanDuty, maxDuty: Double
     let issues: Int
+    let dutyPercent, periodSamples, highSamples, lowSamples: SignalStatistic
+    let frequencyHz: SignalStatistic?
+}
+
+private struct PWMBucket {
+    var duty = SignalMoments(), period = SignalMoments(), high = SignalMoments()
+    var low = SignalMoments(), rate = SignalMoments()
+    var issues = 0
 }
 
 struct PWMReport: Encodable, Sendable {
@@ -69,8 +77,7 @@ struct PWMReport: Encodable, Sendable {
         self.levels = rails; self.threshold = center; self.hysteresis = band
         self.settings = settings; self.offset = offset
         let slots = min(samples.count, bins)
-        var dutyBins = [SignalMoments](repeating: .init(), count: slots)
-        var failures = [Int](repeating: 0, count: slots)
+        var buckets = [PWMBucket](repeating: .init(), count: slots)
         var period = SignalMoments(), high = SignalMoments(), low = SignalMoments()
         var rate = SignalMoments(), duty = SignalMoments()
         var lastStart: Double?, opposite: Double?, lastPeriod: Double?, largestChange: Double?
@@ -111,8 +118,12 @@ struct PWMReport: Encodable, Sendable {
             let first = Int(floor(begin))
             if slots > 0 {
                 let k = min(slots - 1, (first - samples.startIndex) * slots / samples.count)
-                dutyBins[k].add(dc)
-                if !issues.isEmpty { failures[k] += 1 }
+                buckets[k].duty.add(dc)
+                buckets[k].period.add(length)
+                buckets[k].high.add(tHigh)
+                buckets[k].low.add(tLow)
+                if dt != nil { buckets[k].rate.add(1 / length) }
+                if !issues.isEmpty { buckets[k].issues += 1 }
             }
             if settings.issuesOnly && issues.isEmpty { return }
             defer { matching += 1 }
@@ -127,12 +138,16 @@ struct PWMReport: Encodable, Sendable {
             consumer?(cycle)
         }
         var history = [PWMTrend]()
-        for k in dutyBins.indices {
-            guard let item = dutyBins[k].summary() else { continue }
+        for k in buckets.indices {
+            let bucket = buckets[k]
+            guard let item = bucket.duty.summary(), let period = bucket.period.summary(),
+                  let high = bucket.high.summary(), let low = bucket.low.summary() else { continue }
             let start = (k * samples.count + slots - 1) / slots
             let end = ((k + 1) * samples.count + slots - 1) / slots
             history.append(.init(first: start + samples.startIndex, count: end - start, cycles: item.count,
-                                 minDuty: item.minimum, meanDuty: item.mean, maxDuty: item.maximum, issues: failures[k]))
+                                 minDuty: item.minimum, meanDuty: item.mean, maxDuty: item.maximum, issues: bucket.issues,
+                                 dutyPercent: item, periodSamples: period, highSamples: high, lowSamples: low,
+                                 frequencyHz: dt.flatMap { bucket.rate.summary(scale: 1 / $0) }))
         }
         total = period.count; issueCount = failed; firstIssue = initialFailure
         matches = matching; cycles = page; trend = history

@@ -16,6 +16,9 @@ import Foundation
         precondition(page.cycles[1].dutyPercent == 50 && page.cycles[1].issues == ["highDuty", "frequency"])
         precondition(page.dutyPercent?.mean == 27.5 && page.maxCycleToCycleSamples == 2 && page.firstIssue == 2)
         precondition(page.trend.reduce(0, { $0 + $1.cycles }) == 4 && page.trend.reduce(0, { $0 + $1.issues }) == 2)
+        let all = try PWMReport(gate, intervalS: 0.0001, settings: test, bins: 1).trend[0]
+        precondition(all.frequencyHz?.mean == page.frequencyHz?.mean && all.periodSamples.mean == 10.5)
+        precondition(all.dutyPercent.maximum == 50 && all.highSamples.minimum == 1 && all.lowSamples.maximum == 9)
         var filtered = test
         filtered.issuesOnly = true
         let issues = try PWMReport(gate, intervalS: 0.0001, settings: filtered, offset: 1, limit: 1)

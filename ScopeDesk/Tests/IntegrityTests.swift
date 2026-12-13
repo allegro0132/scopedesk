@@ -35,6 +35,10 @@ import Foundation
         precondition(e.maskHits == 0 && e.firstMaskSample == nil && e.tieHistogram.reduce(0,+) == 100)
         precondition(first.grid!.density.reduce(0,+) == 2 * (x.count - 7))
         precondition(first.grid!.width == 64 && first.grid!.height == 32 && first.grid!.subdivisions == 1)
+        let profile = EdgeProfile(x[7...], report: r)
+        precondition(profile.count >= 98 && profile.rising.count == 241 && profile.falling.count == 241)
+        close(profile.rising[120].mean, 0.5); close(profile.falling[120].mean, 0.5)
+        close(profile.rising.first?.mean, 0); close(profile.falling.first?.mean, 1)
         let clean = try SignalIntegrity(vector(jitter: 0)[...], intervalS: nil).report
         close(clean.eye?.eyeHeight, 1)
         close(clean.eye?.eyeWidthUI, 1)
@@ -84,6 +88,8 @@ import Foundation
         let frame = try ScopeFrame.simulate(sim)
         let input = frame.values["A0"]!
         let a = try SignalIntegrity(input[123...], intervalS: frame.intervalS, side: 32)
+        let chart = EdgeProfile(input[123...], report: a.report)
+        precondition((40...513).contains(chart.count) && !chart.rising.isEmpty && !chart.falling.isEmpty)
         guard let eye = a.report.eye else { throw ScopeError(a.report.warnings.joined(separator: " / ")) }
         close(eye.bitRateHz, rate, rate * 0.0006)
         close(a.report.levels.low, 0, 0.02); close(a.report.levels.high, 3.3, 0.02)
