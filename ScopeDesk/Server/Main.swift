@@ -40,7 +40,7 @@ enum ScopeServerMain {
                                        cache: flags.contains("--cache"))
             try MCPServer(tools: tools.descriptors, mirrorText: flags.contains("--mirror-text"), call: tools.call).run()
         } catch {
-            FileHandle.standardError.write(Data(("scopedesk-mcp: " + error.localizedDescription + "\n").utf8))
+            FileHandle.standardError.write(Data(("scopedesk-mcp: " + error.scopeDescription + "\n").utf8))
             exit(1)
         }
     }

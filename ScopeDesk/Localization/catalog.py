@@ -36,6 +36,11 @@ def load(folder):
             positions = tokens(key)
             if positions != tokens(value) or set(positions) != set(range(len(positions))):
                 raise ValueError(f"{path.name}: invalid placeholders for {key!r} -> {value!r}")
+            if path.stem == "Driver":
+                # These legacy errors arrive already formatted in Chinese.
+                if re.findall(r"\{(\d+)\}", value) != [str(i) for i in range(len(positions))]:
+                    raise ValueError(f"Driver message must capture each argument once in order: {value!r}")
+                key = "driver." + key
             if key in translations and value != translations[key]:
                 raise ValueError(f"{path.name} conflicts with {origins[key]} for {key!r}")
             translations[key] = value

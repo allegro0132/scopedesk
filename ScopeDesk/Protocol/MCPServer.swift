@@ -211,7 +211,7 @@ struct MCPServer {
                 return success(result)
             } catch let error as ScopeError {
                 return success(["isError": true, "content": [["type": "text",
-                               "text": String(error.message.prefix(2048))]]])
+                               "text": String(error.scopeDescription.prefix(2048))]]])
             } catch {
                 return failure(-32603, "Internal tool error", id: id)
             }

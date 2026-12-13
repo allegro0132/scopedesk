@@ -82,3 +82,49 @@ final class ScopeStrings: @unchecked Sendable {
 func L(_ english: String, _ arguments: Any...) -> String {
     ScopeStrings.format(ScopeStrings.text(english, fallback: english), arguments)
 }
+
+/// The shared driver predates ScopeDesk and emits Chinese ScopeError strings.
+/// Match only complete, known messages at the presentation boundary. Leave
+/// foreign errors, user data and the original driver untouched.
+private enum DriverMessages {
+    static let templates: [(english: String, parts: [Substring])] = ScopeStrings.chinese.compactMap { key, value in
+        guard key.hasPrefix("driver.") else { return nil }
+        var rest = value[...]
+        var parts: [Substring] = []
+        while let marker = rest.range(of: "{\(parts.count)}") {
+            parts.append(rest[..<marker.lowerBound])
+            rest = rest[marker.upperBound...]
+        }
+        parts.append(rest)
+        return (String(key.dropFirst("driver.".count)), parts)
+    }
+
+    static func english(_ message: String) -> String {
+        for (english, parts) in templates where message.hasPrefix(parts[0]) {
+            var rest = message.dropFirst(parts[0].count)
+            var parameters = [Substring]()
+            for suffix in parts.dropFirst() {
+                if suffix.isEmpty {
+                    parameters.append(rest)
+                    rest = rest.suffix(0)
+                } else if let range = rest.range(of: suffix) {
+                    parameters.append(rest[..<range.lowerBound])
+                    rest = rest[range.upperBound...]
+                } else { break }
+            }
+            if rest.isEmpty, parameters.count + 1 == parts.count {
+                return ScopeStrings.format(english, parameters)
+            }
+        }
+        return message
+    }
+}
+
+extension Error {
+    var scopeDescription: String {
+        guard let error = self as? ScopeError, ScopeStrings.shared.language == .english else {
+            return localizedDescription
+        }
+        return DriverMessages.english(error.message)
+    }
+}

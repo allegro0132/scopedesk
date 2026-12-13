@@ -146,7 +146,7 @@ extension DeskModel {
                 }
             } catch {
                 status = L("Protocol detection incomplete")
-                self.error = error.localizedDescription
+                self.error = error.scopeDescription
             }
         }
     }

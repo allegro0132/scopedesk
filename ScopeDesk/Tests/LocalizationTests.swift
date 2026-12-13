@@ -20,6 +20,22 @@ import Foundation
         precondition(ScopeStrings.format("A } {", [1]) == "A } {")
         strings.language = .english
         precondition(L("System Default") == "System Default")
+        var driverCount = 0
+        for (key, template) in ScopeStrings.chinese where key.hasPrefix("driver.") {
+            let args = ["A0", "2", "37"]
+            let message = ScopeStrings.format(template, args)
+            let english = ScopeStrings.format(String(key.dropFirst("driver.".count)), args)
+            let error = ScopeError(message)
+            precondition(error.scopeDescription == english)
+            strings.language = .simplifiedChinese
+            precondition(error.scopeDescription == message)
+            strings.language = .english
+            driverCount += 1
+        }
+        precondition(driverCount > 70)
+        let external = NSError(domain: "external", code: 7, userInfo: [NSLocalizedDescriptionKey: filename])
+        precondition(external.scopeDescription == filename)
+        precondition(ScopeError(filename).scopeDescription == filename)
         let name = ScopeLanguage.simplifiedChinese.nativeName
         precondition(name != "Simplified Chinese" && name.count == 4)
         strings.language = .simplifiedChinese

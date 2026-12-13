@@ -216,7 +216,7 @@ final class DeskModel: ObservableObject {
                logicView == nil || logicView?.bounds != gateRange {
                 focusAudioWords(report)
             }
-        case .failure(let e): analysisError = e.localizedDescription
+        case .failure(let e): analysisError = e.scopeDescription
         }
     }
 
@@ -308,7 +308,7 @@ final class DeskModel: ObservableObject {
                 }.value
                 updateMatches(hits, applied: (settings, name))
                 status = hits.total == 0 ? L("No complete trigger records found") : L("Records found · {0}", hits.total)
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = error.scopeDescription }
         }
     }
 
@@ -388,7 +388,7 @@ final class DeskModel: ObservableObject {
                 appliedMath = nil
                 install(next, remember: false)
                 status = L("Restored frame #{0}", saved.serial)
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = error.scopeDescription }
         }
     }
 
@@ -402,7 +402,7 @@ final class DeskModel: ObservableObject {
                 reference = try await Task.detached { try DeskReference(original, channel: name) }.value
                 showReference = true
                 status = L("Pinned the full {0} page as reference, aligned by sample index", name)
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = error.scopeDescription }
         }
     }
 
@@ -439,7 +439,7 @@ final class DeskModel: ObservableObject {
                     if channels.count == 1 { radio.setComplex(false, rate: frame.intervalS.map { 1 / $0 }) }
                 }
                 status = math == nil ? L("Math channel off") : L("Math channel updated")
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = error.scopeDescription }
         }
     }
 
@@ -459,7 +459,7 @@ final class DeskModel: ObservableObject {
         panel.message = L("Save each raw page in a new folder, up to {0} frames.", recordLimit)
         guard panel.runModal() == .OK, let parent = panel.url else { return }
         do { acquire(loop: true, recording: try DeskRecording(parent: parent, limit: recordLimit)) }
-        catch { self.error = error.localizedDescription }
+        catch { self.error = error.scopeDescription }
     }
 
     func autoScale() {
@@ -527,7 +527,7 @@ final class DeskModel: ObservableObject {
             stream = try DeskCapture(initial, settings: settings, loop: loop, recording: recording, math: useMath,
                                      search: applied?.0, triggerChannel: triggerChannel,
                                      converters: converted ? inputs.map(\.converter) : [])
-        } catch { self.error = error.localizedDescription; return }
+        } catch { self.error = error.scopeDescription; return }
         if let recording {
             recordingFolder = recording.folder
             recorded = 0
@@ -613,12 +613,12 @@ final class DeskModel: ObservableObject {
                 }
                 if Task.isCancelled { status = L("Stopped") }
             } catch is CancellationError { status = L("Stopped") }
-            catch { status = L("Acquisition stopped. Last frame retained."); self.error = error.localizedDescription }
+            catch { status = L("Acquisition stopped. Last frame retained."); self.error = error.scopeDescription }
             if recording != nil { recorded = await stream.ordinal }
             // A short replay can finish or an input can go idle before the
             // next half-second tick. Always flush the last displayed frame.
             do { try await publish(force: true) }
-            catch { status = L("Failed to share the last frame."); self.error = error.localizedDescription }
+            catch { status = L("Failed to share the last frame."); self.error = error.scopeDescription }
         }
     }
 
@@ -672,7 +672,7 @@ final class DeskModel: ObservableObject {
                 }
                 hardware = try await Task.detached { try InstrumentStatus.scan() }.value
                 if !single { status = L("Device status refreshed") }
-            } catch { hardware = nil; self.error = error.localizedDescription }
+            } catch { hardware = nil; self.error = error.scopeDescription }
         }
     }
 
@@ -705,7 +705,7 @@ final class DeskModel: ObservableObject {
                 try await Task.detached { try target.write(type, to: url, analysis: analysis) }.value
                 if publish { shared = true }
                 status = publish ? L("Published {0} samples to MCP", target.key.range.count) : L("Saved ") + url.lastPathComponent
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = error.scopeDescription }
         }
     }
 
@@ -716,7 +716,7 @@ final class DeskModel: ObservableObject {
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
             shared = false
             status = L("Snapshot withdrawn. Clients retain any frames already read.")
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = error.scopeDescription }
     }
 }
 
@@ -837,7 +837,7 @@ extension DeskModel {
     func downconvert(to target: DeskPlot = .iq) {
         guard !locked, plot.radio, target.radio else { return }
         if case .failure(let problem) = ddcPreview {
-            error = problem.localizedDescription
+            error = problem.scopeDescription
             return
         }
         let source = frame, query = key, options = radio.ddc
@@ -860,7 +860,7 @@ extension DeskModel {
                 status = L("DDC ÷{0} · {1} I/Q pairs · filter delay compensated", options.decimation, frame.count)
             } catch {
                 status = L("DDC incomplete. Original input retained.")
-                self.error = error.localizedDescription
+                self.error = error.scopeDescription
             }
         }
     }
@@ -906,7 +906,7 @@ extension DeskModel {
                 status = L("Extracted {0} PCM channels · {1} samples each · return to Logic for the bus data", frame.channels.count, frame.count)
             } catch {
                 status = L("PCM extraction failed. Original bus retained.")
-                self.error = error.localizedDescription
+                self.error = error.scopeDescription
             }
         }
     }

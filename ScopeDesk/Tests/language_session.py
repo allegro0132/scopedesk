@@ -21,7 +21,9 @@ def run(server, language):
     help_text = subprocess.check_output([server, "--help", *flags], cwd=server.parent, text=True)
     assert "system|en|zh-Hans" in help_text
     verify_text(help_text, language)
-    client = Client(*flags, executable=server)
+    fixture = server.parent / "broken.csv"
+    fixture.write_text("time_s,A0\n0,1\n0.1,invalid\n", encoding="utf-8")
+    client = Client(*flags, "--root", str(server.parent), executable=server)
     schemas, data = {}, {}
     try:
         tools = client.rpc("tools/list")["tools"]
@@ -33,6 +35,10 @@ def run(server, language):
             reply = client.rpc("tools/call", name="scope_" + name, arguments=args)
             assert reply["isError"]
             verify_text(reply["content"][0]["text"], language)
+        reply = client.rpc("tools/call", name="scope_open", arguments={"source": "file", "file": fixture.name})
+        text = reply["content"][0]["text"]
+        assert reply["isError"] and "CSV" in text and "3" in text, text
+        verify_text(text, language)
         data["source"] = client.call("open", source="demo", rf="qamIF")
         data["ddc"] = suggested(client, data["source"], "ddc")
         data["vsa"] = suggested(client, data["ddc"], "vsa")
