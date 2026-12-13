@@ -74,6 +74,9 @@ struct DeskWorkspace: View {
                 .buttonStyle(.plain).keyboardShortcut("o").disabled(desk.locked)
             Menu {
                 Button("导出测量区 CSV…") { desk.export(.csv) }.keyboardShortcut("e")
+                if desk.frame.peakWidth != nil {
+                    Button("导出主通道峰值 CSV…") { desk.export(.peaks) }
+                }
                 if desk.match != nil && desk.frame.intervalS != nil {
                     Button("导出触发相对时间 CSV…") { desk.export(.relativeCSV) }
                 }
@@ -97,18 +100,31 @@ struct DeskWorkspace: View {
                     .font(.system(size: 12, weight: .medium)).padding(.horizontal, 10).frame(height: 30)
                     .background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 6))
             }.buttonStyle(.plain).disabled(desk.locked).keyboardShortcut("r", modifiers: [.command, .shift])
+                .help("Single · 取得一次采集结果，实卡读取当前缓存")
             Button { if desk.running { desk.stop() } else { desk.acquire(loop: true) } } label: {
-                Label(desk.running ? "停止" : desk.request.source == .file ? (desk.request.followLatest ? "跟随" : "回放") : "运行",
+                Label(runLabel,
                       systemImage: desk.running ? "stop.fill" : "play.fill")
                     .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(DeskColor.well)
                     .frame(width: 84, height: 31)
                     .background(desk.running ? DeskColor.amber : DeskColor.accent, in: RoundedRectangle(cornerRadius: 6))
             }
             .buttonStyle(.plain).keyboardShortcut("r")
-            .disabled(desk.busy || desk.request.source == .device)
-            .opacity(desk.request.source == .device ? 0.36 : 1)
+            .disabled(desk.busy || !canRun)
+            .opacity(canRun ? 1 : 0.36)
+            .help(desk.running ? "Stop · 冻结当前帧" : canRun ? "Run · 连续更新" : "请先在采集面板启用只读缓存监看")
         }
         .padding(.horizontal, 18).frame(height: 60).background(DeskColor.panel)
+    }
+
+    private var canRun: Bool { desk.request.source != .device || desk.request.monitorCache }
+
+    private var runLabel: String {
+        if desk.running { return "停止" }
+        switch desk.request.source {
+        case .file: return desk.request.followLatest ? "跟随" : "回放"
+        case .device: return "监看"
+        case .simulation: return "运行"
+        }
     }
 
     @ViewBuilder private var sourceInfo: some View {
@@ -129,6 +145,13 @@ struct DeskWorkspace: View {
             DeskDivider(vertical: true).frame(height: 13)
             Text("\(frame.count) 点").font(mono())
             Text(frame.intervalS.map { compact(1 / $0, "S/s") } ?? "时基未知").font(mono())
+            if let width = frame.peakWidth {
+                Text("峰值 · \(width) 点").foregroundStyle(DeskColor.accent)
+            } else if frame.metadata.details["acquisition"] == "average", let n = frame.metadata.details["averages"] {
+                Text("平均 ×\(n)").foregroundStyle(DeskColor.accent)
+            } else if frame.metadata.details["acquisition"] == "roll" {
+                Text("Roll").font(mono(12, .medium)).foregroundStyle(DeskColor.accent)
+            }
             if desk.match != nil {
                 Text("触发 \(desk.matchIndex + 1)/\(desk.matches.count)").foregroundStyle(DeskColor.amber)
             }
@@ -167,6 +190,13 @@ struct DeskWorkspace: View {
             }
             Spacer(minLength: 0)
             if desk.plot == .time {
+                Button { desk.autoScale() } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Label("AutoScale", systemImage: "scope").fixedSize()
+                        Image(systemName: "scope")
+                    }
+                }.foregroundStyle(DeskColor.accent).help("按主通道自动设置时基、垂直刻度与触发电平")
+                    .keyboardShortcut("u")
                 Button { desk.stacked.toggle() } label: {
                     Label(desk.stacked ? "分轨" : "叠加", systemImage: desk.stacked ? "square.stack.3d.up" : "square.on.square")
                 }.buttonStyle(.plain).help("切换分轨和叠加")

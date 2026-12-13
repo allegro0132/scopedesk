@@ -1,10 +1,10 @@
 import Foundation
 
 enum DeskOutput {
-    case csv, relativeCSV, snapshot, report, spectrum
+    case csv, relativeCSV, snapshot, report, spectrum, peaks
     var ext: String {
         switch self {
-        case .csv, .relativeCSV, .spectrum: return "csv"
+        case .csv, .relativeCSV, .spectrum, .peaks: return "csv"
         case .snapshot: return "scope"
         case .report: return "json"
         }
@@ -118,6 +118,21 @@ struct DeskSelection {
 
     func write(_ type: DeskOutput, to url: URL, analysis: DeskPage.Analysis?) throws {
         switch type {
+        case .peaks:
+            guard let index = page.index(key.channel), let width = page.frame.peakWidth else {
+                throw ScopeError("请先开启峰值检测")
+            }
+            let first = page.frame.first
+            var data = Data("channel,unit,sourceFirst,count,minSample,min,maxSample,max\n".utf8)
+            for i in stride(from: key.range.lowerBound, to: key.range.upperBound, by: width) {
+                let range = i..<min(i + width, key.range.upperBound)
+                let pair = index.extrema(range)
+                let prefix = "\(key.channel),\(page.unit(key.channel)),\(first + i),\(range.count)"
+                let low = "\(first + pair.low),\(index.samples[pair.low])"
+                let high = "\(first + pair.high),\(index.samples[pair.high])"
+                data.append(contentsOf: "\(prefix),\(low),\(high)\n".utf8)
+            }
+            try data.write(to: url, options: .atomic)
         case .snapshot: try ScopeSnapshot.write(selected(), to: url)
         case .csv, .relativeCSV: try selected(relative: type == .relativeCSV).csv().write(to: url, options: .atomic)
         case .report:

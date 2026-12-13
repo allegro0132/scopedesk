@@ -39,6 +39,10 @@ struct DeskTests {
         desk.acquire()
         try await wait { !desk.locked }
         precondition(desk.frame.peakWidth == 16 && desk.frame.first == 1024)
+        let peaks = root.appendingPathComponent("peaks.csv")
+        try desk.selection.write(.peaks, to: peaks, analysis: nil)
+        let lines = try String(contentsOf: peaks, encoding: .utf8).split(separator: "\n")
+        precondition(lines.count == 65 && lines[1].hasPrefix("A0,V,1024,16,"))
         desk.capture.mode = .average
         desk.capture.averages = 256
         let before = desk.serial

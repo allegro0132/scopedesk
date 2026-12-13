@@ -182,7 +182,11 @@ struct ScopeAutoScale {
         let low = index.samples[pair.low], high = index.samples[pair.high]
         level = low * 0.5 + high * 0.5
         hysteresis = (high - low) * 0.02
-        let period = (metrics.periodS ?? 0) / (intervalS ?? 1)
+        let measured = (metrics.periodS ?? 0) / (intervalS ?? 1)
+        let unstable = (metrics.jitterRmsS ?? 0) > (metrics.periodS ?? 0) * 0.15
+        let period = unstable || bounds.count != index.samples.count
+            ? Self.stablePeriod(index.samples, bounds, low: low, high: high) ?? 0
+            : measured
         guard period.isFinite, period >= 3, 3 * period < Double(bounds.count) else {
             range = bounds
             return
@@ -196,5 +200,29 @@ struct ScopeAutoScale {
         let crossing = (lo..<hi).first { index.samples[$0 - 1] < threshold && index.samples[$0] >= threshold }
         let start = min(bounds.upperBound - n, max(bounds.lowerBound, (crossing ?? center) - n / 2))
         range = start..<(start + n)
+    }
+
+    /// Wide hysteresis for *view selection* when the normal 45/55% timing
+    /// measurement reports high jitter. Random crossings should not zoom a
+    /// long noisy trace down to a few samples.
+    private static func stablePeriod(_ x: [Double], _ range: Range<Int>, low: Double, high: Double) -> Double? {
+        guard high > low else { return nil }
+        let arm = low + (high - low) * 0.3, accept = low + (high - low) * 0.7
+        var armed = false, last: Int?
+        var n = 0.0, mean = 0.0, deviation = 0.0
+        for i in range {
+            if x[i] <= arm { armed = true }
+            if armed, x[i] >= accept {
+                if let last {
+                    n += 1
+                    let delta = Double(i - last) - mean
+                    mean += delta / n
+                    deviation += delta * (Double(i - last) - mean)
+                }
+                last = i
+                armed = false
+            }
+        }
+        return n >= 2 && deviation <= n * pow(mean * 0.15, 2) ? mean : nil
     }
 }

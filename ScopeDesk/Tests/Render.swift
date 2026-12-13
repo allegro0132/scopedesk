@@ -106,6 +106,30 @@ enum Render {
         model.referenceLag = 250
         try render("reference")
         precondition(model.current?.referenceComparison?.lagSamples == 167)
+        model.clearReference()
+        model.setGate(.record)
+        model.hidden = []
+        model.select("A0")
+        model.inspector = 0
+        model.request.simulation.channels["A0"]?.noiseV = 0.22
+        model.capture = ScopeCaptureSettings(mode: .peak, peakWidth: 64)
+        model.acquire()
+        pump(0.3)
+        model.autoScale()
+        try render("peak", 1130, 735)
+        precondition(model.frame.peakWidth == 64 && model.error == nil)
+        model.capture.mode = .average
+        model.acquire()
+        try render("average")
+        precondition(model.frame.metadata.details["averages"] == "8" && model.error == nil)
+        model.capture = ScopeCaptureSettings(mode: .roll, rollDepth: 4096)
+        model.fps = 20
+        model.acquire(loop: true)
+        pump(0.8)
+        try render("roll")
+        model.stop()
+        pump(0.25)
+        precondition(model.frame.count == 4096 && model.error == nil && !model.running)
         window.orderOut(nil)
     }
 }

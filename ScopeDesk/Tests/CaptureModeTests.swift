@@ -68,6 +68,13 @@ import Foundation
         let metrics = try ScopeDSP.measure(trace[...], intervalS: 1e-6)
         let auto = ScopeAutoScale(index: PeakIndex(trace), metrics: metrics, intervalS: 1e-6, bounds: 0..<wave.count)
         precondition((3000...3001).contains(auto.range.count) && abs(auto.level) < 1e-9)
+        var noisy = ScopeSimulation()
+        noisy.channels["A0"]?.noiseV = 0.22
+        let inputWithNoise = try ScopeFrame.simulate(noisy).values["A0"]!
+        let adjusted = try ScopeAutoScale(index: PeakIndex(inputWithNoise),
+                                          metrics: ScopeDSP.measure(inputWithNoise[...], intervalS: 1e-6),
+                                          intervalS: 1e-6, bounds: 0..<wave.count)
+        precondition((2900...3100).contains(adjusted.range.count))
         let flat: [Double] = [4,4,4,4]
         let steady = try ScopeAutoScale(index: PeakIndex(flat), metrics: ScopeDSP.measure(flat[...], intervalS: 1),
                                         intervalS: nil, bounds: 1..<3)

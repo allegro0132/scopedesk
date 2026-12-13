@@ -37,11 +37,14 @@ struct DeskInspector: View {
                     desk.request.record = 1
                     desk.request.raw = false
                     desk.request.splitLanes = false
+                    desk.request.monitorCache = false
+                    desk.capture.mode = .sample
                     desk.armed = false
                 })) {
                     ForEach(DeskSource.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }.labelsHidden().pickerStyle(.segmented).controlSize(.regular)
             }
+            acquisitionModes
             switch desk.request.source {
             case .simulation: generator
             case .file: files
@@ -54,6 +57,49 @@ struct DeskInspector: View {
         }.disabled(desk.locked)
         DeskDivider()
         vertical
+    }
+
+    private var acquisitionModes: some View {
+        DeskSection("采集方式", "waveform.path.ecg") {
+            Picker("采集方式", selection: $desk.capture.mode) {
+                Text("采样").tag(ScopeCaptureMode.sample)
+                Text("峰值").tag(ScopeCaptureMode.peak)
+                if desk.request.source != .device {
+                    Text("平均").tag(ScopeCaptureMode.average)
+                    Text("Roll").tag(ScopeCaptureMode.roll)
+                }
+            }.labelsHidden().pickerStyle(.segmented).controlSize(.regular)
+                .onChange(of: desk.capture.mode) { if $0 == .roll { desk.armed = false } }
+            switch desk.capture.mode {
+            case .sample: EmptyView()
+            case .peak:
+                integer("峰值检测窗口", $desk.capture.peakWidth, "点")
+                DeskHint("按固定点数标出最低与最高电平。保留所有样点，可导出极值和对应点号。")
+            case .average:
+                integer("平均次数", $desk.capture.averages, "帧")
+                if desk.request.source == .simulation {
+                    DeskHint("每组 2–256 帧，信号相位对齐，每次叠加独立噪声。按单次可取得一组平均结果。")
+                } else {
+                    DeskHint(desk.request.followLatest
+                             ? "每个新文件版本贡献一帧。请用跟随启动并保证触发对齐。"
+                             : "按段取相同位置，单段文件则取连续等长页。请设置页长，确保各页相位对齐。")
+                }
+            case .roll:
+                integer("滚动深度", $desk.capture.rollDepth, "点")
+                DeskHint("连续追加到右端，不等待触发。遇到时间或点号断续时另起窗口。")
+                if let n = desk.frame.metadata.details["rollResets"] {
+                    LabeledContent("断续重置", value: n)
+                }
+            }
+            if let message = validationMessage {
+                Text(message).font(.caption).foregroundStyle(DeskColor.amber)
+            }
+        }
+    }
+
+    private var validationMessage: String? {
+        do { try desk.capture.validate(); return nil }
+        catch { return error.localizedDescription }
     }
 
     private var generator: some View {
@@ -197,6 +243,10 @@ struct DeskInspector: View {
                 Button("查看缓存") { desk.acquire() }
                 Button("检查双卡状态") { desk.scan() }
             }
+            Toggle("启用只读缓存监看", isOn: $desk.request.monitorCache)
+            if desk.request.monitorCache {
+                DeskHint("点击监看后每 0.5 秒检查已有缓存，只显示变更。不会发起新的硬件采集。")
+            }
             if let status = desk.hardware {
                 if let card = status.card(desk.request.card) {
                     LabeledContent("PCI", value: card.bdf)
@@ -273,6 +323,7 @@ struct DeskInspector: View {
                 integer("预触发", $desk.trigger.pretrigger)
                 integer("延迟", $desk.trigger.delay)
                 Toggle("每帧自动搜索", isOn: $desk.armed)
+                    .disabled(desk.capture.mode == .roll)
                 HStack {
                     Button("搜索触发") { desk.plot = .time; desk.search() }.controlSize(.regular)
                     Button("完整波形") { desk.clearTrigger() }.disabled(desk.matches.isEmpty)

@@ -121,6 +121,33 @@ struct Lane {
         }
         return p
     }
+
+    /// Anchor windows to the record, even when a pan starts mid-bucket.
+    /// At low zoom combine *whole* buckets to bound the drawing cost.
+    func peaks(_ range: Range<Int>, width: Int, rect: CGRect) -> (Path, Path) {
+        let bins = max(1, Int(rect.width))
+        let stride = width * max(1, (range.count + width * bins - 1) / (width * bins))
+        let scale = rect.width / Double(max(1, range.count - 1))
+        var band = Path(), limits = Path()
+        var start = range.lowerBound / stride * stride
+        while start < range.upperBound {
+            let end = min(start + stride, index.samples.count)
+            let pair = index.extrema(start..<end)
+            let top = rect.minY + rect.height * y(index.samples[pair.high])
+            let bottom = rect.minY + rect.height * y(index.samples[pair.low])
+            let left = max(rect.minX, rect.minX + (Double(start - range.lowerBound) - 0.5) * scale)
+            let right = min(rect.maxX, rect.minX + (Double(end - range.lowerBound) - 0.5) * scale)
+            band.addRect(CGRect(x: left, y: top, width: max(1, right - left), height: max(1, bottom - top)))
+            if right - left >= 3 {
+                for level in [top, bottom] {
+                    limits.move(to: CGPoint(x: left + 0.5, y: level))
+                    limits.addLine(to: CGPoint(x: right - 0.5, y: level))
+                }
+            }
+            start = end
+        }
+        return (band, limits)
+    }
 }
 
 extension DeskModel {
@@ -211,7 +238,8 @@ struct TimePlot: View {
                 g.label(lane.name, g.left - 8, middle - 8, &context, anchor: .trailing,
                         color: lane.color, size: 11, weight: .bold)
                 let offset = lane.center - lane.shift * 0.5 * lane.division * Double(lane.divisions)
-                g.label(compact(offset, digits: 3), g.left - 8, middle + 8, &context, anchor: .trailing, size: 9)
+                let caption = compact(offset, desk.page.unit(lane.name) == "V" ? "V" : "", digits: 3)
+                g.label(caption, g.left - 8, middle + 8, &context, anchor: .trailing, size: caption.count > 8 ? 8 : 9)
                 var axis = Path()
                 axis.move(to: CGPoint(x: g.left, y: middle))
                 axis.addLine(to: CGPoint(x: g.x(1), y: middle))
@@ -222,6 +250,11 @@ struct TimePlot: View {
             let clip = CGRect(x: g.left, y: g.y(lane.position - lane.height / 2),
                               width: g.width, height: g.height * lane.height)
             trace.clip(to: Path(clip))
+            if let width = desk.frame.peakWidth, lane.name != "M" {
+                let (band, limits) = lane.peaks(range, width: width, rect: g.rect)
+                trace.fill(band, with: .color(lane.color.opacity(0.23)))
+                trace.stroke(limits, with: .color(lane.color.opacity(0.8)), lineWidth: 1.15)
+            }
             if lane.name == desk.primary, let ref = desk.activeReference, ref.frame.count >= range.upperBound {
                 trace.stroke(lane.path(range, g.rect, using: ref.index), with: .color(DeskColor.ink.opacity(0.78)),
                              style: StrokeStyle(lineWidth: 1.35, dash: [6, 4]))
@@ -268,9 +301,19 @@ struct TimePlot: View {
         HStack(spacing: 15) {
             if let i {
                 Text(desk.xValue(i))
-                ForEach(lanes, id: \.name) { lane in
-                    Text(lane.name + " " + compact(lane.index.samples[i], desk.page.unit(lane.name)))
-                        .foregroundStyle(lane.color)
+                if let width = desk.frame.peakWidth, desk.primary != "M", let index = desk.page.index(desk.primary) {
+                    let first = i / width * width
+                    let pair = index.extrema(first..<min(first + width, index.samples.count))
+                    Group {
+                        Text(desk.primary + "  " + compact(index.samples[i], desk.frame.unit))
+                        Text("↓ " + compact(index.samples[pair.low], desk.frame.unit) + " @ " + desk.xValue(pair.low))
+                        Text("↑ " + compact(index.samples[pair.high], desk.frame.unit) + " @ " + desk.xValue(pair.high))
+                    }.foregroundStyle(DeskColor.trace(desk.primary))
+                } else {
+                    ForEach(lanes, id: \.name) { lane in
+                        Text(lane.name + " " + compact(lane.index.samples[i], desk.page.unit(lane.name)))
+                            .foregroundStyle(lane.color)
+                    }
                 }
                 if let ref = desk.activeReference, i < ref.frame.count {
                     Text("REF " + compact(ref.index.samples[i], ref.frame.unit))
