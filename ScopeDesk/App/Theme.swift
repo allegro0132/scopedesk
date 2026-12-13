@@ -94,14 +94,8 @@ struct DeskDivider: View {
 struct PulseMark: View {
     var body: some View {
         Canvas { context, s in
-            var path = Path()
-            for (i, p) in [CGPoint(x: 0, y: 0.54), CGPoint(x: 0.17, y: 0.54),
-                           CGPoint(x: 0.33, y: 0.09), CGPoint(x: 0.52, y: 0.91),
-                           CGPoint(x: 0.72, y: 0.28), CGPoint(x: 0.83, y: 0.54),
-                           CGPoint(x: 1, y: 0.54)].enumerated() {
-                let point = CGPoint(x: 2 + p.x * (s.width - 4), y: p.y * s.height)
-                if i == 0 { path.move(to: point) } else { path.addLine(to: point) }
-            }
+            let area = CGRect(origin: .zero, size: s).insetBy(dx: 2, dy: 0)
+            let path = Path(ScopePulse.path(in: area))
             context.stroke(path, with: .color(DeskColor.accent),
                            style: StrokeStyle(lineWidth: 2.6, lineCap: .round, lineJoin: .round))
         }

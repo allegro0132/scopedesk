@@ -11,4 +11,4 @@ base=(Scope.swift Acquisition.swift Waveform.swift CaptureQueue.swift CaptureArc
 core=("${base[@]}" ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift)
 server=("${core[@]}" ScopeDesk/Protocol/*.swift ScopeDesk/Server/*.swift)
 modelSources=("${core[@]}" ScopeDesk/App/{DeskModel,DeskPage,Report,Instrument,LaunchConfig}.swift)
-appSources=("${modelSources[@]}" ScopeDesk/App/{AnalysisControls,AnalysisPlot,Inspector,Theme,TimePlot,Workspace}.swift)
+appSources=("${modelSources[@]}" ScopeDesk/Assets/Pulse.swift ScopeDesk/App/{AnalysisControls,AnalysisPlot,Inspector,Theme,TimePlot,Workspace}.swift)

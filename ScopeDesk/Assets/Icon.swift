@@ -1,0 +1,78 @@
+import CoreGraphics
+import Foundation
+import ImageIO
+
+/// Rasterize the workbench mark at each native macOS icon size. No external
+/// fonts, assets, or graphics session are required to build the application.
+@main
+enum ScopeIcon {
+    static func main() throws {
+        let dest = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        for points in [16, 32, 128, 256, 512] {
+            for scale in [1, 2] {
+                let name = "icon_\(points)x\(points)" + (scale == 2 ? "@2x" : "") + ".png"
+                try render(points * scale, to: dest.appendingPathComponent(name))
+            }
+        }
+    }
+
+    private static func render(_ size: Int, to url: URL) throws {
+        let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
+        let c = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
+                          space: rgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        func color(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGColor {
+            CGColor(colorSpace: rgb, components: [r, g, b, a])!
+        }
+        let scale = CGFloat(size) / 1024
+        c.translateBy(x: 0, y: CGFloat(size))
+        c.scaleBy(x: scale, y: -scale)
+        let face = CGPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824),
+                          cornerWidth: 187, cornerHeight: 187, transform: nil)
+        c.saveGState()
+        c.setShadow(offset: CGSize(width: 0, height: -12 * scale), blur: 25 * scale, color: color(0, 0, 0, 0.38))
+        c.addPath(face)
+        c.fillPath()
+        c.restoreGState()
+        c.addPath(face)
+        c.clip()
+        func gradient(_ start: CGColor, _ end: CGColor, from: CGPoint, to: CGPoint) {
+            let ramp = CGGradient(colorsSpace: rgb, colors: [start, end] as CFArray, locations: nil)!
+            c.drawLinearGradient(ramp, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+        }
+        gradient(color(0.14, 0.23, 0.28), color(0.018, 0.032, 0.064), from: CGPoint(x: 330, y: 100),
+                 to: CGPoint(x: 620, y: 924))
+        if size >= 64 {
+            for k in -4...4 {
+                let x = CGFloat(512 + 90 * k)
+                c.setLineWidth(k == 0 ? 3 : 2)
+                c.setStrokeColor(color(0.50, 0.81, 0.90, k == 0 ? 0.25 : 0.13))
+                c.strokeLineSegments(between: [CGPoint(x: x, y: 100), CGPoint(x: x, y: 924),
+                                                CGPoint(x: 100, y: x), CGPoint(x: 924, y: x)])
+            }
+        }
+        c.addPath(face)
+        c.setStrokeColor(color(1, 1, 1, 0.2))
+        c.setLineWidth(9)
+        c.strokePath()
+        c.setLineCap(.round)
+        c.setLineJoin(.round)
+        c.setLineWidth(size < 64 ? 76 : 60)
+        let pulse = ScopePulse.path(in: CGRect(x: 184, y: 197, width: 656, height: 596))
+        c.saveGState()
+        c.setShadow(offset: .zero, blur: 38 * scale, color: color(0.08, 0.95, 0.8, 0.58))
+        c.setStrokeColor(color(0.25, 0.88, 0.8))
+        c.addPath(pulse)
+        c.strokePath()
+        c.restoreGState()
+        c.addPath(pulse)
+        c.replacePathWithStrokedPath()
+        c.clip()
+        gradient(color(0.53, 1, 0.74), color(0.15, 0.8, 0.96), from: CGPoint(x: 300, y: 290),
+                 to: CGPoint(x: 670, y: 735))
+        guard let png = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil),
+              let image = c.makeImage() else { throw CocoaError(.fileWriteUnknown) }
+        CGImageDestinationAddImage(png, image, nil)
+        guard CGImageDestinationFinalize(png) else { throw CocoaError(.fileWriteUnknown) }
+    }
+}

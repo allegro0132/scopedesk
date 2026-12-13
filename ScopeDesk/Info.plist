@@ -5,6 +5,7 @@
     <key>CFBundleName</key><string>ScopeDesk</string>
     <key>CFBundleDisplayName</key><string>ScopeDesk</string>
     <key>CFBundleExecutable</key><string>ScopeDesk</string>
+    <key>CFBundleIconFile</key><string>ScopeDesk.icns</string>
     <key>CFBundleIdentifier</key><string>com.allegro.ScopeDesk</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
