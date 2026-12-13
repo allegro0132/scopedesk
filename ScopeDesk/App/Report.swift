@@ -1,10 +1,10 @@
 import Foundation
 
 enum DeskOutput {
-    case csv, relativeCSV, snapshot, report, spectrum, peaks, decoded, cycles, mask, timing, meter, wav
+    case csv, relativeCSV, snapshot, report, spectrum, peaks, decoded, cycles, mask, timing, meter, wav, harmonics
     var ext: String {
         switch self {
-        case .csv, .relativeCSV, .spectrum, .peaks, .decoded, .cycles, .mask, .timing, .meter: return "csv"
+        case .csv, .relativeCSV, .spectrum, .peaks, .decoded, .cycles, .mask, .timing, .meter, .harmonics: return "csv"
         case .snapshot: return "scope"
         case .report: return "json"
         case .wav: return "wav"
@@ -48,6 +48,9 @@ struct DeskSelection {
             switch key.plot {
             case .time: action = .measure(channel: channel)
             case .histogram: action = .histogram(channel: channel, bins: key.bins)
+            case .audio:
+                guard let report = analysis.audio else { return snapshot }
+                action = .audio(channel: channel, settings: report.settings)
             case .xy:
                 guard analysis.phase != nil, frame.channels.contains(key.other) else { return snapshot }
                 action = .xy(channel: channel, other: key.other)
@@ -164,7 +167,10 @@ struct DeskSelection {
         }
         if let histogram = analysis.histogram { result["histogram"] = try encodedObject(histogram) }
         if let phase = analysis.phase { result["xy"] = phase.summary(x: key.channel, y: key.other) }
-        if key.plot.signal || key.plot.meter || key.plot == .logic { result["first"] = key.range.lowerBound }
+        if key.plot.signal || key.plot.meter || key.plot == .logic || key.plot == .audio {
+            result["first"] = key.range.lowerBound
+        }
+        if let audio = analysis.audio { result["audio"] = try encodedObject(audio) }
         if let dmm = analysis.dmm { result["dmm"] = try meterSummary(dmm) }
         if let counter = analysis.counter { result["counter"] = try meterSummary(counter) }
         if let pwm = analysis.pwm { result["pwm"] = try encodedObject(pwm) }
@@ -229,8 +235,21 @@ struct DeskSelection {
         case .report:
             guard let analysis else { throw ScopeError("请等待测量完成") }
             try report(analysis).write(to: url, options: .atomic)
+        case .harmonics:
+            guard let analysis, analysis.key == key, let audio = analysis.audio,
+                  let fundamental = audio.fundamentalHz, let rms = audio.fundamentalRMS else {
+                throw ScopeError("请先完成单音基波测量")
+            }
+            var data = Data("order,frequency_Hz,rms,unit,dBc\n1,\(fundamental),\(rms),\(audio.unit),0\n".utf8)
+            for h in audio.harmonics {
+                let db = h.dBc.map { String($0) } ?? ""
+                data.append(contentsOf: "\(h.order),\(h.frequencyHz),\(h.rms),\(audio.unit),\(db)\n".utf8)
+            }
+            try data.write(to: url, options: .atomic)
         case .spectrum:
-            guard let analysis, analysis.key == key, let spec = analysis.spectrum else { throw ScopeError("请先完成 FFT") }
+            guard let analysis, analysis.key == key, let spec = analysis.spectrum ?? analysis.audio?.spectrum else {
+                throw ScopeError("请先完成 FFT")
+            }
             var data = Data("frequency_Hz,\(key.channel)_peak_\(page.unit(key.channel))\n".utf8)
             for (bin, amplitude) in spec.amplitudes.enumerated() {
                 data.append(contentsOf: "\(Double(bin) * spec.binHz),\(amplitude)\n".utf8)

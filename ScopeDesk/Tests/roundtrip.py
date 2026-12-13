@@ -159,6 +159,29 @@ def verify(client, root):
                 else:
                     assert int(row['edges']) == item['edges'] and float(row['frequency_Hz']) == item['frequencyHz']
                     assert math.isclose(float(row['firstEdge']), item['firstEdge'] + report['first'])
+    def check_audio(name):
+        page, report, rows = exported(name)
+        expected = report['audio']
+        assert suggested(page, 'audio')['audio'] == expected
+        assert 'spectrum' not in expected and len(rows) == len(expected['harmonics']) + 1
+        assert float(rows[0]['frequency_Hz']) == expected['fundamentalHz']
+        assert float(rows[0]['rms']) == expected['fundamentalRMS'] and float(rows[0]['dBc']) == 0
+        for row, h in zip(rows[1:], expected['harmonics']):
+            assert int(row['order']) == h['order'] and row['unit'] == expected['unit']
+            assert float(row['frequency_Hz']) == h['frequencyHz'] and float(row['rms']) == h['rms']
+            assert (float(row['dBc']) if row['dBc'] else None) == h.get('dBc')
+        return page, report
+
+    page, report = check_audio('audio')
+    assert report['sourceFirst'] > report['first'] > 0 and report['gate'] == 'cursors'
+    fft = client.call('spectrum', frameId=page['frameId'], channel=report['primary'],
+                      maxFFT=report['audio']['settings']['maxFFT'], window='blackman', binCount=4096)
+    with (root / 'audio-fft.csv').open() as file:
+        rows = list(csv.reader(file))[1:]
+        assert len(rows) == len(fft['amplitudes'])
+        assert all(float(row[0]) == i * fft['binHz'] and float(row[1]) == fft['amplitudes'][i]
+                   for i, row in enumerate(rows))
+
     protocols = set(next(t for t in client.rpc('tools/list')['tools'] if t['name'] == 'scope_decode')
                     ['inputSchema']['properties']['protocol']['enum'])
     assert protocols == {f.stem[6:] for f in root.glob('logic-*.scope')}
@@ -189,6 +212,15 @@ def verify(client, root):
             assert row['kind'] == event['kind'] and row['errors'] == '|'.join(event['errors'])
             assert json.loads(row['fields_json']) == event['fields']
             assert list(bytes.fromhex(row['bytes_hex'])) == event['bytes']
+        if protocol in ('i2s', 'lj', 'rj', 'tdm'):
+            derived = client.call('pcm', **page['analysis']['arguments'])
+            pcm, audio = check_audio('pcm-' + protocol)
+            assert pcm['channels'] == derived['channels'] and pcm['count'] == derived['count'] == 1024
+            assert suggested(derived, 'audio')['audio'] == audio['audio']
+            wav = capture('pcm-' + protocol + '.wav')
+            samples = [client.call('samples', frameId=item['frameId'], mode='raw')['samples']
+                       for item in (derived, pcm, wav)]
+            assert samples[0] == samples[1] == samples[2]
 
 
 if __name__ == '__main__':
@@ -199,4 +231,4 @@ if __name__ == '__main__':
             verify(client, Path(folder))
         finally:
             client.close()
-    print('Workbench to MCP passed: trigger, cursors, metrics, FFT, math, CSV, PWM, eye masks and every logic decoder')
+    print('Workbench to MCP passed: trigger, cursors, FFT, math, PWM, eye, meters, audio, WAV, PCM and every decoder')

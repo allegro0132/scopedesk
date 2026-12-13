@@ -442,6 +442,80 @@ struct DeskTests {
                      desk.dmm.mode == .dc && desk.current?.counter?.series.latest?.status == .noSignal)
     }
 
+    static func audioWorkspace(_ root: URL) async throws {
+        let desk = DeskModel()
+        desk.showAudioDemo()
+        try await wait { !desk.locked }
+        await desk.refreshAnalysis()
+        guard let audio = desk.current?.audio else { throw ScopeError(desk.analysisError ?? "无音频结果") }
+        precondition(desk.plot == .audio && audio.samplesUsed == 32_768 && desk.inspector == 2)
+        precondition(abs(audio.thdPercent! - 1.118034) < 0.003 && audio.dBV != nil && audio.dBFS == nil)
+        let query = desk.key
+        desk.audioLogarithmic = false
+        desk.audioHarmonic = 2
+        desk.audioZoom = 1_900...2_100
+        precondition(query == desk.key && desk.current != nil)
+        desk.audio.highHz = 30_000
+        precondition(desk.current == nil && desk.audioZoom == nil && desk.audioHarmonic == nil)
+        await desk.refreshAnalysis()
+        precondition(desk.analysisError != nil && desk.current == nil)
+        desk.audio = .init(fullScale: 1.2)
+        desk.select("A1")
+        await desk.refreshAnalysis()
+        precondition(desk.analysisError == nil && desk.current?.audio?.dBFS != nil)
+
+        for bus in [LogicBus.i2s, .lj, .rj, .tdm] {
+            desk.showLogicDemo(bus)
+            try await wait { !desk.locked }
+            desk.toggle("A1")
+            desk.select("B0")
+            desk.setGate(.cursors)
+            desk.a = 53
+            desk.b = desk.frame.count - 48
+            await desk.refreshAnalysis()
+            precondition(desk.busView.range.count < desk.gateRange.count)
+            desk.turnLogicPage(96)
+            await desk.refreshAnalysis()
+            desk.focusLogicEvent(102)
+            let key = desk.key, view = desk.busView, event = desk.selectedLogicEvent!.first
+            let history = desk.history.count
+            if bus == .tdm {
+                desk.extractPCM(slotIndices: [1, 1])
+                try await wait { !desk.locked }
+                precondition(desk.error != nil && desk.key == key && desk.pcmBus == nil)
+                desk.error = nil
+            }
+            desk.extractPCM(slotIndices: [1, 0], nominalRateHz: 48_000)
+            try await wait { !desk.locked }
+            precondition(desk.error == nil && desk.pcmBus == bus && desk.plot == .audio)
+            precondition(desk.frame.count == 1022 && desk.frame.channels == ["PCM1", "PCM0"] && desk.primary == "PCM1")
+            precondition(desk.gate == .record && !desk.cursors && desk.history.count == history && desk.hidden.isEmpty)
+            await desk.refreshAnalysis()
+            precondition(abs(desk.current!.audio!.fundamentalHz! - 1500) < 0.01)
+            precondition(desk.current?.audio?.fullScale == 1 && desk.current?.audio?.dBV == nil)
+            desk.select("PCM0")
+            await desk.refreshAnalysis()
+            precondition(abs(desk.current!.audio!.fundamentalHz! - 750) < 0.01)
+            let wav = root.appendingPathComponent("desk-\(bus.rawValue).wav")
+            try desk.selection.write(.wav, to: wav, analysis: desk.current)
+            let saved = try ScopeFrame.load(wav)
+            precondition(saved.values["PCM0"] == desk.frame.values["PCM1"] && saved.values["PCM1"] == desk.frame.values["PCM0"])
+            desk.returnToLogic()
+            await desk.refreshAnalysis()
+            precondition(desk.pcmBus == nil && desk.key == key && desk.busView == view && desk.logicOffset == 96)
+            precondition(desk.selectedLogicEvent?.first == event && desk.hidden.contains("A1") && desk.primary == "B0")
+            precondition(desk.cursors && desk.gate == .cursors && desk.a == 53 && desk.b == desk.frame.count - 48)
+        }
+        desk.setGate(.record)
+        await desk.refreshAnalysis()
+        desk.extractPCM()
+        try await wait { !desk.locked }
+        precondition(desk.pcmBus == .tdm && desk.channels.count == 4)
+        desk.showAnalogDemo()
+        try await wait { !desk.locked }
+        precondition(desk.pcmBus == nil && desk.frame.metadata.format == "simulation")
+    }
+
     static func exportSession(_ folder: URL) async throws {
         guard try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty else {
             throw ScopeError("Test session requires an empty directory")
@@ -526,6 +600,17 @@ struct DeskTests {
             await desk.refreshAnalysis()
             try export(view == .dmm ? "dmm" : "counter", rows: .meter)
         }
+        desk.showAudioDemo()
+        try await wait { !desk.locked }
+        desk.acquire()
+        try await wait { !desk.locked }
+        desk.setGate(.cursors)
+        desk.a = 117
+        desk.b = 3_011
+        desk.audio = .init(fundamentalHz: 1_000, lowHz: 35, highHz: 15_000, harmonics: 6, fullScale: 1.2, maxFFT: 4096)
+        await desk.refreshAnalysis()
+        try export("audio", rows: .harmonics)
+        try desk.selection.write(.spectrum, to: folder.appendingPathComponent("audio-fft.csv"), analysis: desk.current)
         for bus in LogicBus.allCases {
             desk.showLogicDemo(bus)
             try await wait { !desk.locked }
@@ -536,6 +621,15 @@ struct DeskTests {
             }
             await desk.refreshAnalysis()
             try export("logic-" + bus.rawValue, rows: .decoded)
+            if bus.audio {
+                desk.extractPCM()
+                try await wait { !desk.locked }
+                await desk.refreshAnalysis()
+                let name = "pcm-" + bus.rawValue
+                try export(name, rows: .harmonics)
+                try desk.selection.write(.wav, to: folder.appendingPathComponent(name + ".wav"), analysis: desk.current)
+                desk.returnToLogic()
+            }
         }
     }
 
@@ -758,6 +852,7 @@ struct DeskTests {
         try await logicWorkspace()
         try await signalWorkspace(root)
         try await instruments(root)
+        try await audioWorkspace(root)
         print("Desk model: acquisitions, replay, trigger gates, math, reference, history, error recovery and stop passed")
     }
 }

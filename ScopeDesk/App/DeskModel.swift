@@ -36,6 +36,14 @@ final class DeskModel: ObservableObject {
         didSet { if plot != oldValue { heldMeter = nil } }
     }
     @Published var xyDensity = false
+    @Published var audio = AudioSettings() {
+        didSet { if audio != oldValue { audioZoom = nil; audioHarmonic = nil } }
+    }
+    @Published var audioLogarithmic = true
+    @Published var audioHarmonic: Int?
+    @Published var audioZoom: ClosedRange<Double>?
+    @Published private var pcmSource: BusBookmark?
+    var pcmBus: LogicBus? { pcmSource?.logic.bus }
     @Published var logic = LogicOptions() {
         didSet {
             if logic != oldValue { logicPageAnchor = nil; selectedLogicIndex = nil }
@@ -149,6 +157,7 @@ final class DeskModel: ObservableObject {
                      logic: plot == .logic ? logic : nil, logicOffset: plot == .logic ? logicOffset : 0,
                      pwm: plot == .pwm ? pwm : nil, integrity: plot == .integrity ? integrity : nil,
                      dmm: plot == .dmm ? dmm : nil, counter: plot == .counter ? counter : nil,
+                     audio: plot == .audio ? audio : nil,
                      signalOffset: plot.signal || plot.meter ? signalOffset : 0)
     }
     var current: DeskPage.Analysis? { analysis?.key == key ? analysis : nil }
@@ -184,6 +193,10 @@ final class DeskModel: ObservableObject {
         case .success(let data):
             analysis = data
             if query.plot.meter { meterLog.append(data, frame: original.sourceFrame(query.channel), serial: serial) }
+            if let report = data.logic?.report, report.options.bus.audio,
+               logicView == nil || logicView?.bounds != gateRange {
+                focusAudioWords(report)
+            }
         case .failure(let e): analysisError = e.localizedDescription
         }
     }
@@ -211,8 +224,10 @@ final class DeskModel: ObservableObject {
         guard channels.contains(name) else { return }
         if primary != name {
             signalPage = nil; signalReturn = nil; heldMeter = nil
+            audioHarmonic = nil
             if dmm.relative != nil { dmm.relative = nil }
             if page.unit(primary) != page.unit(name) {
+                audio.fullScale = nil
                 dmm = .init(gate: dmm.gate)
                 counter.threshold = nil; counter.hysteresis = nil
             }
@@ -281,6 +296,7 @@ final class DeskModel: ObservableObject {
                          preserve: Bool = false) {
         let previous = page
         let keep = preserve && previous.frame.count == next.frame.count && previous.frame.channels == next.frame.channels
+        pcmSource = nil
         page = next
         if signalPage != nil { signalPage = nil }
         if signalReturn != nil { signalReturn = nil }
@@ -302,6 +318,13 @@ final class DeskModel: ObservableObject {
             secondary = names.first { $0 != primary } ?? primary
         }
         prepareMeters(previous: previous)
+        if previous.frame.intervalS != frame.intervalS {
+            audio = .init()
+            audioZoom = nil
+            audioHarmonic = nil
+        } else if previous.unit(primary) != page.unit(primary) || previous.frame.unit != frame.unit {
+            audio.fullScale = nil
+        }
         if !frame.channels.contains(triggerChannel) { triggerChannel = frame.channels[0] }
         if !frame.channels.contains(formula.primary) { formula.primary = frame.channels[0] }
         if !frame.channels.contains(formula.secondary) { formula.secondary = frame.channels.last ?? formula.primary }
@@ -314,7 +337,7 @@ final class DeskModel: ObservableObject {
                 trigger.hysteresis = m.peakToPeak * 0.01
             }
         }
-        if frame.intervalS == nil && plot == .spectrum || names.count < 2 && plot == .xy { plot = .time }
+        if frame.intervalS == nil && (plot == .spectrum || plot == .audio) || names.count < 2 && plot == .xy { plot = .time }
         if !keep || hits != nil || !matches.isEmpty { updateMatches(hits, applied: applied) }
         if trigger.length > frame.count && hits == nil && !preserve && frame.metadata.details["acquisition"] != "roll" {
             trigger.length = max(1, frame.count / 4)
@@ -647,5 +670,138 @@ final class DeskModel: ObservableObject {
             shared = false
             status = "已撤回快照，已读入的帧仍由客户端保留"
         } catch { self.error = error.localizedDescription }
+    }
+}
+
+// Keep one reversible transition from protocol words to PCM. The raw bus
+// stays immutable, including its trigger and the independent logic viewport.
+// Only the capture itself goes in history, so revisiting the bus is lossless
+// even when history has already evicted it.
+extension DeskModel {
+    private struct BusBookmark {
+        let page: DeskPage
+        let lastRequest: DeskRequest?
+        let primary, secondary: String
+        let hidden: Set<String>
+        let vertical: [String: Vertical]
+        let stacked, compare, showReference: Bool
+        let formula: DeskMath
+        let appliedMath: DeskMath?
+        let exportMath: Bool
+        let frequencyRange: ClosedRange<Double>?
+        let trigger: TriggerSearch
+        let triggerChannel: String
+        let armed: Bool
+        let matches: [TriggerSearch.Match]
+        let matchedSettings: (TriggerSearch, String)?
+        let totalMatches, matchIndex: Int
+        let viewport: ScopeViewport
+        let gate: DeskGate
+        let cursors: Bool
+        let a, b: Int
+        let logic: LogicOptions
+        let logicView: ScopeViewport?
+        let logicPageAnchor: (range: Range<Int>, offset: Int)?
+        let selectedLogicIndex: Int?
+        let detection: DeskDetection?
+    }
+
+    func extractPCM(slotIndices: [Int]? = nil, nominalRateHz: Double? = nil) {
+        guard !locked, let data = current?.logic, data.report.options.bus.audio, pcmSource == nil else { return }
+        let original = page, query = key
+        busy = true
+        status = "正在提取 PCM…"
+        Task {
+            defer { busy = false }
+            do {
+                let next = try await Task.detached(priority: .userInitiated) {
+                    let samples = try data.input.pcm(frame: original.frame, options: data.report.options,
+                                                     slotIndices: slotIndices, nominalRateHz: nominalRateHz)
+                    return try DeskPage(samples)
+                }.value
+                guard query == key else {
+                    status = "选区或协议已改变，请重新提取"
+                    return
+                }
+                let bookmark = BusBookmark(
+                    page: original, lastRequest: lastRequest, primary: primary, secondary: secondary,
+                    hidden: hidden, vertical: vertical, stacked: stacked, compare: compare, showReference: showReference,
+                    formula: formula, appliedMath: appliedMath, exportMath: exportMath, frequencyRange: frequencyRange,
+                    trigger: trigger, triggerChannel: triggerChannel, armed: armed, matches: matches,
+                    matchedSettings: matchedSettings, totalMatches: totalMatches, matchIndex: matchIndex,
+                    viewport: viewport, gate: gate, cursors: cursors, a: a, b: b, logic: logic,
+                    logicView: logicView, logicPageAnchor: logicPageAnchor,
+                    selectedLogicIndex: selectedLogicIndex, detection: detection)
+                lastRequest = nil
+                appliedMath = nil
+                armed = false
+                compare = false
+                showReference = false
+                cursors = false
+                stacked = true
+                setGate(.record)
+                install(next, remember: false)
+                pcmSource = bookmark
+                plot = .audio
+                inspector = 2
+                status = "已提取 \(frame.channels.count) 路 PCM · 每路 \(frame.count) 点 · 返回逻辑可查看原始总线"
+            } catch {
+                status = "PCM 提取失败，保留原始总线"
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    func returnToLogic() {
+        guard !locked, let state = pcmSource else { return }
+        install(state.page, remember: false)
+        lastRequest = state.lastRequest
+        primary = state.primary
+        secondary = state.secondary
+        hidden = state.hidden
+        vertical = state.vertical
+        stacked = state.stacked
+        compare = state.compare
+        showReference = state.showReference
+        formula = state.formula
+        appliedMath = state.appliedMath
+        exportMath = state.exportMath
+        frequencyRange = state.frequencyRange
+        trigger = state.trigger
+        triggerChannel = state.triggerChannel
+        armed = state.armed && state.lastRequest == request
+        matches = state.matches
+        matchedSettings = state.matchedSettings
+        totalMatches = state.totalMatches
+        matchIndex = state.matchIndex
+        viewport = state.viewport
+        gate = state.gate
+        cursors = state.cursors
+        a = state.a
+        b = state.b
+        logic = state.logic
+        logicView = state.logicView
+        logicPageAnchor = state.logicPageAnchor
+        selectedLogicIndex = state.selectedLogicIndex
+        detection = state.detection
+        plot = .logic
+        inspector = 4
+        status = "已返回 \(logic.bus.title) 原始波形"
+    }
+
+    func showAudioDemo() {
+        guard !locked else { return }
+        var setup = DeskRequest()
+        setup.simulation.rateHz = 48_000
+        setup.simulation.samples = 32_768
+        setup.simulation.channels = [
+            "A0": ScopeSimulation.signalPreset(.audio, rateHz: setup.simulation.rateHz),
+            "A1": .init(frequencyHz: 1000, amplitudeV: 0.7, phaseDeg: 60)
+        ]
+        audio = .init()
+        audioZoom = nil
+        audioHarmonic = nil
+        audioLogarithmic = true
+        loadExample(setup, view: .audio, panel: 2)
     }
 }

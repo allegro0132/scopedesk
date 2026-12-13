@@ -4,6 +4,7 @@ import CoreGraphics
 enum DeskPlot: String, CaseIterable, Codable {
     case time = "时域"
     case spectrum = "频谱"
+    case audio = "音频"
     case xy = "XY"
     case histogram = "分布"
     case logic = "逻辑"
@@ -267,6 +268,7 @@ struct DeskPage {
         var integrity: IntegritySettings?
         var dmm: DMMSettings?
         var counter: CounterSettings?
+        var audio: AudioSettings?
         var signalOffset = 0
     }
 
@@ -283,6 +285,7 @@ struct DeskPage {
         var integrity: IntegrityReport?
         var dmm: DMMReport?
         var counter: CounterReport?
+        var audio: AudioReport?
         var edges: EdgeProfile?
         var eyeImage: CGImage?
         var eyeRange: ClosedRange<Double>?
@@ -303,6 +306,9 @@ struct DeskPage {
         switch key.plot {
         case .histogram:
             result.histogram = try ScopeDSP.histogram(x, bins: key.bins)
+        case .audio:
+            result.audio = try AudioReport(x, unit: unit(key.channel), intervalS: frame.clock(),
+                                           settings: key.audio ?? .init())
         case .spectrum:
             result.spectrum = try ScopeDSP.spectrum(x, intervalS: frame.clock(), window: key.window,
                                                     removeDC: key.removeDC, maxFFT: key.fftLimit)

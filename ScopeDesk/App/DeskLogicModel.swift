@@ -91,7 +91,7 @@ extension DeskModel {
             setup.spiMode = [0, 3].contains(logic.spiMode) ? logic.spiMode : 0
         }
         logic = setup
-        busView = ScopeViewport(gateRange)
+        logicView = nil
     }
 
     func showLogicDemo(_ bus: LogicBus) {
@@ -104,6 +104,20 @@ extension DeskModel {
 
     func showAnalogDemo() {
         loadExample(DeskRequest(), view: .time, panel: 0)
+    }
+
+    /// Keep the entire gate available for decoding and PCM extraction while
+    /// opening a long capture at readable word boundaries.
+    func focusAudioWords(_ report: LogicReport) {
+        guard let event = report.events.first, event.count > 0 else { return }
+        if let index = selectedLogicIndex, selectedLogicEvent != nil {
+            focusLogicEvent(index)
+            return
+        }
+        var view = ScopeViewport(gateRange)
+        let width = min(gateRange.count, max(128, event.count * 8))
+        view.set(first: event.first - event.count / 3, count: width)
+        logicView = view
     }
 
     func identifyBus() {
@@ -141,7 +155,7 @@ extension DeskModel {
         logic = item.options
         selectedLogicIndex = nil
         logicPageAnchor = nil
-        busView = ScopeViewport(gateRange)
+        logicView = nil
         status = "\(item.options.bus.title) · \(item.options.names.joined(separator: " / ")) · 评分 \(Int(item.confidence * 100))%"
         if item.evidence["ambiguity"] == "spiDataDirection" { status += " · 请核对 MOSI / MISO 方向" }
     }
@@ -156,7 +170,7 @@ extension DeskModel {
         guard let report = logicReport, offset >= 0, offset < report.total else { return }
         selectedLogicIndex = selecting
         logicPageAnchor = (gateRange, offset)
-        busView = ScopeViewport(gateRange)
+        logicView = nil
     }
 
     func jumpLogicError() {
