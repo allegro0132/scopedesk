@@ -46,6 +46,10 @@ struct DeskInspector: View {
             case .file: files
             case .device: device
             }
+            if desk.request.source != .device {
+                DeskDivider()
+                recording
+            }
         }.disabled(desk.locked)
         DeskDivider()
         vertical
@@ -131,11 +135,34 @@ struct DeskInspector: View {
                 Toggle("优先读取原始码或字", isOn: $desk.request.raw)
                     .disabled(file.pathExtension.lowercased() == "scope")
                 speed
+                Toggle("跟随同名文件的最新版本", isOn: $desk.request.followLatest)
                 Button("读取指定页") { desk.acquire() }.controlSize(.regular)
-                DeskHint("段号从 1 开始，点号从 0 开始。回放从指定页开始，逐页读取到文件结束。")
+                DeskHint(desk.request.followLatest
+                         ? "请让采集程序原子替换同名文件。只更新指定页，更新快于刷新时可能跳过中间版本。"
+                         : "段号从 1 开始，点号从 0 开始。回放从指定页开始，逐页读取到文件结束。")
             } else {
                 DeskHint("支持电压 CSV、Binary16 JSON、PXCAP、FIFO CSV、DMA RAW 和工作台快照。")
             }
+        }
+    }
+
+    private var recording: some View {
+        DeskSection("连续录制", "record.circle") {
+            integer("最大帧数", $desk.recordLimit, "帧")
+            if desk.request.source == .simulation, validation == nil, (1...10_000).contains(desk.recordLimit) {
+                let simulation = desk.request.simulation
+                let bytes = simulation.samples * simulation.channels.count * 8 * desk.recordLimit
+                LabeledContent("样点占用", value: ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))
+            }
+            Button("选择目录并录制…") { desk.record() }
+                .disabled(desk.request.source == .file && desk.request.file == nil ||
+                          desk.request.source == .simulation && validation != nil ||
+                          !(1...10_000).contains(desk.recordLimit))
+            if let folder = desk.recordingFolder {
+                Text("已写入 \(desk.recorded) 帧").font(.caption)
+                Text(folder.path).font(mono(10)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+            }
+            DeskHint("每帧保存原始输入页为独立 .scope 快照。点击停止后保留已完成的文件。")
         }
     }
 
@@ -309,13 +336,13 @@ func number(_ label: String, _ value: Binding<Double>, _ suffix: String) -> some
     }
 }
 
-func integer(_ label: String, _ value: Binding<Int>) -> some View {
+func integer(_ label: String, _ value: Binding<Int>, _ suffix: String = "点") -> some View {
     HStack(spacing: 7) {
         Text(label)
         Spacer(minLength: 5)
         TextField(label, value: value, format: .number.grouping(.never))
             .labelsHidden().multilineTextAlignment(.trailing).font(mono(12)).frame(width: 115)
-        Text("点").font(.caption).foregroundStyle(DeskColor.muted).frame(width: 37, alignment: .leading)
+        Text(suffix).font(.caption).foregroundStyle(DeskColor.muted).frame(width: 37, alignment: .leading)
             .opacity(label == "段号" ? 0 : 1)
     }
 }

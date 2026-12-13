@@ -116,6 +116,37 @@ struct DeskTests {
         await model.refreshAnalysis()
         let rawReport = try String(decoding: model.selection.report(model.current!), as: UTF8.self)
         precondition(!rawReport.contains("frequencyHz") && !rawReport.contains("intervalS"))
+
+        model.request.source = .simulation
+        model.request.simulation = ScopeSimulation()
+        model.request.simulation.samples = 512
+        let run = try DeskRecording(parent: root, limit: 3)
+        model.acquire(loop: true, recording: run)
+        try await wait { !model.locked }
+        precondition(model.error == nil && model.recorded == 3)
+        let files = try FileManager.default.contentsOfDirectory(atPath: run.folder.path).sorted()
+        precondition(files == ["000001.scope", "000002.scope", "000003.scope"])
+        for (i, file) in files.enumerated() {
+            let copy = try ScopeSnapshot.read(run.folder.appendingPathComponent(file))
+            let expected = try ScopeFrame.simulate(model.request.simulation, first: i * 512)
+            precondition(copy.first == i * 512 && copy.values == expected.values)
+        }
+        do { try run.append(saved, ordinal: 1); fatalError("overwritten") } catch is ScopeError {}
+        do { try run.append(saved, ordinal: 4); fatalError("frame limit") } catch is ScopeError {}
+        model.request.limit = 512
+        model.open(file)
+        try await wait { !model.locked }
+        model.request.followLatest = true
+        let previous = model.serial
+        model.acquire(loop: true)
+        try await wait { model.serial > previous }
+        try await Task.sleep(nanoseconds: 160_000_000)
+        precondition(model.serial == previous + 1)
+        try ScopeSnapshot.write(original.frame, to: file)
+        try await wait { model.serial == previous + 2 }
+        model.stop()
+        try await wait { !model.locked }
+        precondition(model.error == nil && model.frame.first == 0)
         model.request.source = .device
         model.acquire(loop: true)
         precondition(!model.running && !model.busy)

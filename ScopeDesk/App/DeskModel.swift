@@ -21,6 +21,9 @@ final class DeskModel: ObservableObject {
     @Published private(set) var running = false
     @Published private(set) var busy = false
     @Published var fps = 10
+    @Published var recordLimit = 10
+    @Published private(set) var recordingFolder: URL?
+    @Published private(set) var recorded = 0
     @Published var status = "模拟信号就绪"
     @Published var error: String?
     @Published var hardware: InstrumentStatus?
@@ -277,7 +280,20 @@ final class DeskModel: ObservableObject {
         status = "正在停止…"
     }
 
-    func acquire(loop: Bool = false) {
+    func record() {
+        guard !locked, request.source != .device else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "开始录制"
+        panel.message = "新建一个目录保存每页原始数据，最多录制 \(recordLimit) 帧。"
+        guard panel.runModal() == .OK, let parent = panel.url else { return }
+        do { acquire(loop: true, recording: try DeskRecording(parent: parent, limit: recordLimit)) }
+        catch { self.error = error.localizedDescription }
+    }
+
+    func acquire(loop: Bool = false, recording: DeskRecording? = nil) {
         guard !locked, !(loop && request.source == .device) else { return }
         var initial = request
         if initial.source == .file, initial.file == nil { choose(); return }
@@ -287,6 +303,15 @@ final class DeskModel: ObservableObject {
         let useMath = initial.source == lastRequest?.source && initial.file == lastRequest?.file ? appliedMath : nil
         let search = armed ? trigger : nil, triggerName = triggerChannel
         let sharing = loop && shareRun
+        let follow = loop && initial.source == .file && initial.followLatest
+        if follow, sharing, initial.file?.resolvingSymlinksInPath() == ScopeSnapshot.sharedURL.resolvingSymlinksInPath() {
+            error = "不能同时跟随并覆盖 MCP 共享快照"
+            return
+        }
+        if let recording {
+            recordingFolder = recording.folder
+            recorded = 0
+        }
         running = loop
         busy = !loop
         status = loop ? "连续运行" : "正在读取…"
@@ -294,10 +319,21 @@ final class DeskModel: ObservableObject {
             defer { running = false; busy = false; work = nil; if loop { shareRun = false } }
             var cursor = initial
             var pages = 0
+            var revision: String?
             var lastShare: TimeInterval = -.infinity
             do {
                 repeat {
                     let input = cursor
+                    let pause = 1_000_000_000 / UInt64(max(1, fps))
+                    var observed: String?
+                    if follow, let file = input.file {
+                        observed = ScopeSnapshot.revision(of: file)
+                        guard observed != nil else { throw ScopeError("跟随的文件已移除或不是普通文件") }
+                        if observed == revision {
+                            try await Task.sleep(nanoseconds: pause)
+                            continue
+                        }
+                    }
                     let now = ProcessInfo.processInfo.systemUptime
                     let publish = sharing && now - lastShare >= 0.5
                     let (result, hits) = try await Task.detached(priority: .userInitiated) {
@@ -307,6 +343,25 @@ final class DeskModel: ObservableObject {
                         return (next, hits)
                     }.value
                     try Task.checkCancellation()
+                    if follow, let file = input.file {
+                        // Skip a superseded page. Following is a latest-value
+                        // display, not a guarantee that every producer write was seen.
+                        if file.pathExtension.lowercased() == "scope" {
+                            // The snapshot reader pins its file descriptor and
+                            // reports the inode it actually verified.
+                            revision = result.frame.metadata.details["revision"]
+                        } else if observed == ScopeSnapshot.revision(of: file) {
+                            revision = observed
+                        } else {
+                            try await Task.sleep(nanoseconds: pause)
+                            continue
+                        }
+                    }
+                    if let recording {
+                        let ordinal = pages + 1
+                        try await Task.detached { try recording.append(result.frame, ordinal: ordinal) }.value
+                        recorded = ordinal
+                    }
                     request = input
                     lastRequest = input
                     appliedMath = useMath
@@ -322,12 +377,16 @@ final class DeskModel: ObservableObject {
                     }
                     let missing = hits?.total == 0
                     status = missing ? "未找到完整触发，显示整页" : loop ? "已读取 \(pages) 帧" : "已读取 \(frame.count) 点"
+                    if let recording {
+                        status = "已录制 \(pages) / \(recording.limit) 帧"
+                        if pages == recording.limit { break }
+                    } else if follow && !missing { status = "跟随文件 · 已更新 \(pages) 次" }
                     guard loop, let next = input.next(after: result.frame) else {
                         if loop { status = "回放结束 · \(pages) 帧" }
                         break
                     }
                     cursor = next
-                    try await Task.sleep(nanoseconds: 1_000_000_000 / UInt64(max(1, fps)))
+                    try await Task.sleep(nanoseconds: pause)
                 } while !Task.isCancelled
                 if Task.isCancelled { status = "已停止" }
             } catch is CancellationError { status = "已停止" }
@@ -339,6 +398,7 @@ final class DeskModel: ObservableObject {
         guard !locked else { return }
         request.source = .file
         request.file = url
+        request.followLatest = false
         request.offset = 0
         request.record = 1
         request.raw = false

@@ -40,6 +40,7 @@ struct DeskRequest: Equatable {
     var source = DeskSource.simulation
     var simulation = ScopeSimulation()
     var file: URL?
+    var followLatest = false
     var record = 1
     var offset = 0
     var limit = Waveform.maxSamples
@@ -65,6 +66,7 @@ struct DeskRequest: Equatable {
         case .simulation:
             next.offset = frame.first + frame.count
         case .file:
+            if followLatest { return self }
             if file?.pathExtension.lowercased() == "scope" {
                 guard let size = Int(frame.metadata.details["snapshotCount"] ?? ""),
                       offset + frame.count < size else { return nil }
@@ -79,6 +81,31 @@ struct DeskRequest: Equatable {
             } else { return nil }
         }
         return next
+    }
+}
+
+/// Capture the actual input page before zoom, math or display resampling.
+/// Each published page is independently verifiable if recording is stopped.
+struct DeskRecording {
+    let folder: URL
+    let limit: Int
+
+    init(parent: URL, limit: Int) throws {
+        guard (1...10_000).contains(limit) else { throw ScopeError("录制上限为 1 至 10000 帧") }
+        self.limit = limit
+        folder = parent.appendingPathComponent("ScopeDesk-" + UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
+                                                 attributes: [.posixPermissions: 0o700])
+    }
+
+    func append(_ frame: ScopeFrame, ordinal: Int) throws {
+        guard (1...limit).contains(ordinal) else { throw ScopeError("已达到本次录制上限") }
+        let space = try folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
+        if let space, space < frame.count * frame.channels.count * 8 + 128 * 1_048_576 {
+            throw ScopeError("录制空间不足，已停止并保留完整帧")
+        }
+        let file = folder.appendingPathComponent(String(format: "%06d.scope", ordinal))
+        try ScopeSnapshot.write(frame, to: file, replace: false)
     }
 }
 

@@ -38,7 +38,7 @@ enum ScopeSnapshot {
 
     /// A temp file in the destination directory makes the snapshot visible
     /// all at once. The server never sees a partially copied channel.
-    static func write(_ frame: ScopeFrame, to url: URL = sharedURL) throws {
+    static func write(_ frame: ScopeFrame, to url: URL = sharedURL, replace: Bool = true) throws {
         let dir = url.deletingLastPathComponent()
         if url == sharedURL {
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true,
@@ -76,7 +76,9 @@ enum ScopeSnapshot {
         try handle.write(contentsOf: Data(digest.finalize()))
         try handle.synchronize()
         try handle.close()
-        guard Darwin.rename(temp.path, url.path) == 0 else { throw ScopeError("快照发布失败") }
+        let status = replace ? Darwin.rename(temp.path, url.path)
+                             : renamex_np(temp.path, url.path, UInt32(RENAME_EXCL))
+        guard status == 0 else { throw ScopeError("快照发布失败，请检查路径和同名文件") }
     }
 
     static func read(_ url: URL = sharedURL) throws -> ScopeFrame {

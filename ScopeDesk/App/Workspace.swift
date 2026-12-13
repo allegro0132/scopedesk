@@ -98,7 +98,7 @@ struct DeskWorkspace: View {
                     .background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 6))
             }.buttonStyle(.plain).disabled(desk.locked).keyboardShortcut("r", modifiers: [.command, .shift])
             Button { if desk.running { desk.stop() } else { desk.acquire(loop: true) } } label: {
-                Label(desk.running ? "停止" : desk.request.source == .file ? "回放" : "运行",
+                Label(desk.running ? "停止" : desk.request.source == .file ? (desk.request.followLatest ? "跟随" : "回放") : "运行",
                       systemImage: desk.running ? "stop.fill" : "play.fill")
                     .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(DeskColor.well)
                     .frame(width: 84, height: 31)
