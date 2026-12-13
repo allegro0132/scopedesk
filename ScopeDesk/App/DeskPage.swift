@@ -19,18 +19,43 @@ enum DeskGate: String, CaseIterable, Codable {
     case cursors = "游标间"
 }
 
-struct DeskMath: Equatable, Codable {
+/// A single immutable trace, retaining its index without copying or pinning
+/// any of the other channels from the original page.
+struct DeskReference: Equatable {
+    let id = UUID()
+    let frame: ScopeFrame
+    let name: String
+    let index: PeakIndex
+    let metrics: TraceMetrics
+
+    init(_ page: DeskPage, channel: String) throws {
+        let source = page.sourceFrame(channel)
+        guard let index = page.index(channel), let metrics = page.metrics[channel] else {
+            throw ScopeError("参考通道不可用")
+        }
+        self.frame = try source.slice(0..<source.count, channels: [channel])
+        self.name = channel
+        self.index = index
+        self.metrics = metrics
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.id == rhs.id }
+}
+
+struct DeskMath: Equatable {
     var operation = TraceMath.subtract
     var primary = "A0"
     var secondary = "A1"
     var width = 21
     var cutoffHz = 5_000.0
+    var reference: DeskReference?
 
     func apply(_ frame: ScopeFrame) throws -> ScopeFrame {
         let filter = operation == .lowPass || operation == .highPass
         guard !frame.channels.contains("M") else { throw ScopeError("当前已是数学通道，请选择原始波形") }
         return try frame.math(operation, on: primary, with: operation.needsSecond ? secondary : nil,
-                              range: 0..<frame.count, width: width, cutoffHz: filter ? cutoffHz : nil)
+                              range: 0..<frame.count, width: width, cutoffHz: filter ? cutoffHz : nil,
+                              reference: reference?.frame)
     }
 }
 
@@ -176,9 +201,13 @@ struct DeskPage {
 
     func index(_ name: String) -> PeakIndex? { input.indices[name] ?? math?.indices[name] }
 
+    func sourceFrame(_ name: String) -> ScopeFrame {
+        if name == "M", let math { return math.frame }
+        return frame
+    }
+
     func unit(_ name: String) -> String {
-        if name == "M", let math { return math.frame.unit }
-        return frame.unit
+        sourceFrame(name).unit
     }
 
     func values(_ name: String, _ range: Range<Int>) throws -> ArraySlice<Double> {
@@ -198,6 +227,8 @@ struct DeskPage {
         let bins: Int
         let compare: Bool
         let lag: Int
+        let reference: DeskReference?
+        let referenceLag: Int
     }
 
     struct Analysis {
@@ -206,6 +237,7 @@ struct DeskPage {
         var spectrum: TraceSpectrum?
         var histogram: TraceHistogram?
         var comparison: TraceComparison?
+        var referenceComparison: TraceComparison?
     }
 
     func analyze(_ key: Key) throws -> Analysis {
@@ -228,6 +260,11 @@ struct DeskPage {
         }
         if key.compare && channels.contains(key.other) && unit(key.channel) == unit(key.other) {
             result.comparison = try ScopeDSP.compare(x, values(key.other, range), intervalS: dt, maxLag: key.lag)
+        }
+        if let ref = key.reference {
+            let y = try ref.frame.pairedSamples(ref.name, first: range.lowerBound, length: range.count,
+                                                with: sourceFrame(key.channel))
+            result.referenceComparison = try ScopeDSP.compare(x, y, intervalS: dt, maxLag: key.referenceLag)
         }
         return result
     }

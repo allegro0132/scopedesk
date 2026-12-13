@@ -59,6 +59,9 @@ final class DeskModel: ObservableObject {
     @Published var bins = 64
     @Published var compare = false
     @Published var maxLag = 512
+    @Published private(set) var reference: DeskReference?
+    @Published var showReference = true
+    @Published var referenceLag = 0
     @Published var analysis: DeskPage.Analysis?
     @Published var analysisError: String?
     @Published var shareRun = false
@@ -94,10 +97,16 @@ final class DeskModel: ObservableObject {
         case .cursors: return min(a, b)..<(max(a, b) + 1)
         }
     }
+    var activeReference: DeskReference? {
+        guard showReference, let reference, reference.frame.count == frame.count,
+              reference.frame.matchesGrid(of: page.sourceFrame(primary)) else { return nil }
+        return reference
+    }
+
     var key: DeskPage.Key {
         DeskPage.Key(id: page.id, range: gateRange, plot: plot, channel: primary, other: secondary,
                      window: window, removeDC: removeDC, fftLimit: fftLimit, bins: bins,
-                     compare: compare, lag: maxLag)
+                     compare: compare, lag: maxLag, reference: activeReference, referenceLag: referenceLag)
     }
     var current: DeskPage.Analysis? { analysis?.key == key ? analysis : nil }
     var stats: [String: TraceMetrics] {
@@ -263,6 +272,30 @@ final class DeskModel: ObservableObject {
         }
     }
 
+    func pinReference() {
+        guard !locked else { return }
+        let original = page, name = primary
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                reference = try await Task.detached { try DeskReference(original, channel: name) }.value
+                showReference = true
+                status = "已固定 \(name) 整页为参考，按页内点号对齐"
+            } catch { self.error = error.localizedDescription }
+        }
+    }
+
+    func clearReference() {
+        reference = nil
+        status = "已清除参考波形"
+    }
+
+    func subtractReference() {
+        guard let ref = activeReference, frame.channels.contains(primary), !frame.channels.contains("M") else { return }
+        apply(DeskMath(operation: .subtract, primary: primary, secondary: ref.name, reference: ref))
+    }
+
     func apply(_ math: DeskMath?) {
         guard !locked else { return }
         let input = frame
@@ -273,6 +306,7 @@ final class DeskModel: ObservableObject {
                 let result = try await Task.detached { try DeskPage(input, math: math) }.value
                 appliedMath = math
                 page = result
+                if math?.reference != nil { showReference = false }
                 if math != nil { select("M") }
                 else {
                     exportMath = false
@@ -312,7 +346,7 @@ final class DeskModel: ObservableObject {
         if initial.source == .simulation && initial == lastRequest {
             initial.offset = frame.first + frame.count
         } else if initial.source == .simulation { initial.offset = 0 }
-        let useMath = initial.source == lastRequest?.source && initial.file == lastRequest?.file &&
+        let useMath = appliedMath?.reference == nil && initial.source == lastRequest?.source && initial.file == lastRequest?.file &&
             initial.splitLanes == lastRequest?.splitLanes ? appliedMath : nil
         let search = armed ? trigger : nil, triggerName = triggerChannel
         let sharing = loop && shareRun

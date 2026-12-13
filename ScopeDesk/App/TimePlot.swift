@@ -74,12 +74,18 @@ struct Lane {
         let names = desk.visible
         let rows = desk.stacked ? max(1, names.count) : 1
         let divisions = rows == 1 ? 8 : rows == 2 ? 4 : 2
-        let overlayPeak = names.compactMap { desk.page.metrics[$0] }
+        let reference = desk.activeReference
+        var metrics = names.compactMap { desk.page.metrics[$0] }
+        if let reference { metrics.append(reference.metrics) }
+        let overlayPeak = metrics
             .map { max(abs($0.minimum), abs($0.maximum)) }.max() ?? 1
         return names.enumerated().compactMap { k, name in
             guard let index = desk.page.index(name), let m = desk.page.metrics[name] else { return nil }
-            let center = desk.stacked ? m.midLevel : 0
-            let span = desk.stacked ? m.peakToPeak : 2 * overlayPeak
+            let fixed = name == desk.primary ? reference?.metrics : nil
+            let low = min(m.minimum, fixed?.minimum ?? m.minimum)
+            let high = max(m.maximum, fixed?.maximum ?? m.maximum)
+            let center = desk.stacked ? (high + low) * 0.5 : 0
+            let span = desk.stacked ? high - low : 2 * overlayPeak
             let fallback = desk.frame.unit == "V" ? 0.02 : 2.0
             let desired = (span > 0 ? span : fallback) * 1.20 / Double(divisions)
             let style = desk.vertical[name] ?? .init()
@@ -92,7 +98,8 @@ struct Lane {
         }
     }
 
-    func path(_ range: Range<Int>, _ rect: CGRect) -> Path {
+    func path(_ range: Range<Int>, _ rect: CGRect, using reference: PeakIndex? = nil) -> Path {
+        let index = reference ?? self.index
         var p = Path()
         let n = CGFloat(max(1, range.count - 1))
         let pixels = max(1, Int(rect.width))
@@ -215,6 +222,11 @@ struct TimePlot: View {
             let clip = CGRect(x: g.left, y: g.y(lane.position - lane.height / 2),
                               width: g.width, height: g.height * lane.height)
             trace.clip(to: Path(clip))
+            if lane.name == desk.primary, let ref = desk.activeReference, ref.frame.count >= range.upperBound {
+                trace.stroke(lane.path(range, g.rect, using: ref.index), with: .color(DeskColor.ink.opacity(0.78)),
+                             style: StrokeStyle(lineWidth: 1.35, dash: [6, 4]))
+                g.label("REF " + ref.name, g.x(1), 8, &context, anchor: .trailing, color: DeskColor.ink, size: 10)
+            }
             if desk.inspector == 1 && lane.name == desk.triggerChannel {
                 let y = g.y(lane.y(desk.trigger.level))
                 var line = Path()
@@ -259,6 +271,9 @@ struct TimePlot: View {
                 ForEach(lanes, id: \.name) { lane in
                     Text(lane.name + " " + compact(lane.index.samples[i], desk.page.unit(lane.name)))
                         .foregroundStyle(lane.color)
+                }
+                if let ref = desk.activeReference, i < ref.frame.count {
+                    Text("REF " + compact(ref.index.samples[i], ref.frame.unit))
                 }
             } else if desk.cursors {
                 let delta = desk.b - desk.a

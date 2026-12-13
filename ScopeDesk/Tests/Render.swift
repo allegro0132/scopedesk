@@ -86,6 +86,22 @@ enum Render {
         precondition(model.frame.channels == ScopeFrame.laneNames && model.frame.count == 512 && model.error == nil)
         model.viewport.set(first: 0, count: 88)
         try render("lanes")
+        model.request = DeskRequest()
+        model.inspector = 2
+        model.compare = false
+        model.acquire()
+        pump(0.3)
+        model.pinReference()
+        pump(0.3)
+        model.select("A1")
+        model.toggle("A0")
+        model.toggle("B0")
+        model.toggle("B1")
+        model.viewport.set(first: 0, count: 3000)
+        model.setGate(.visible)
+        model.referenceLag = 250
+        try render("reference")
+        precondition(model.current?.referenceComparison?.lagSamples == 167)
         window.orderOut(nil)
     }
 }

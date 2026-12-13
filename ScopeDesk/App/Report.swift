@@ -96,6 +96,17 @@ struct DeskSelection {
             item["maxLag"] = key.lag
             result["comparison"] = item
         }
+        if let ref = key.reference, let comparison = analysis.referenceComparison {
+            var item = try comparison.summary(timed: timed)
+            item["channel"] = ref.name
+            item["source"] = ref.frame.source
+            item["record"] = ref.frame.metadata.record
+            item["sourceFirst"] = ref.frame.first + key.range.lowerBound
+            item["startS"] = ref.frame.time(key.range.lowerBound)
+            item["alignment"] = "pageIndex"
+            item["maxLag"] = key.referenceLag
+            result["referenceComparison"] = item
+        }
         if let spectrum = analysis.spectrum { result["spectrum"] = try spectrum.summary() }
         if let histogram = analysis.histogram { result["histogram"] = try encodedObject(histogram) }
         return try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .prettyPrinted, .withoutEscapingSlashes])

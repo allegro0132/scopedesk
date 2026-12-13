@@ -10,6 +10,41 @@ struct DeskTests {
         throw ScopeError("ScopeDesk operation timed out")
     }
 
+    static func reference() async throws {
+        let model = DeskModel()
+        model.pinReference()
+        try await wait { !model.locked }
+        precondition(model.activeReference?.frame.channels == ["A0"])
+        model.request.simulation.channels["A0"]?.offsetV = 0.25
+        model.acquire()
+        try await wait { !model.locked }
+        model.viewport.set(first: 80, count: 1024)
+        model.setGate(.visible)
+        model.referenceLag = 32
+        await model.refreshAnalysis()
+        let comparison = model.current!.referenceComparison!
+        precondition(abs(comparison.rmsDifference - 0.25) < 1e-12 && comparison.lagSamples == 0)
+        let report = try JSONSerialization.jsonObject(with: model.selection.report(model.current!)) as! [String: Any]
+        let ref = report["referenceComparison"] as! [String: Any]
+        precondition(ref["sourceFirst"] as? Int == 80 && ref["count"] as? Int == 1024 && ref["channel"] as? String == "A0")
+        model.subtractReference()
+        try await wait { !model.locked }
+        precondition(model.primary == "M" && model.page.math!.frame.count == 8192 && !model.showReference)
+        precondition(model.page.math!.frame.values["M"]!.allSatisfy { abs($0 - 0.25) < 1e-12 })
+        model.showReference = true
+        model.request.simulation.rateHz = 2_000_000
+        model.acquire()
+        try await wait { !model.locked }
+        precondition(model.page.math == nil && model.reference != nil && model.activeReference == nil)
+        model.request.simulation.rateHz = 1_000_000
+        model.request.simulation.samples = 2048
+        model.acquire()
+        try await wait { !model.locked }
+        precondition(model.activeReference == nil && model.error == nil)
+        model.clearReference()
+        precondition(model.reference == nil)
+    }
+
     static func main() async throws {
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--codex-config" {
             print(try DeskLaunchConfig.codex.text(server: URL(fileURLWithPath: CommandLine.arguments[2])), terminator: "")
@@ -203,6 +238,7 @@ struct DeskTests {
         model.request.source = .device
         model.acquire(loop: true)
         precondition(!model.running && !model.busy)
-        print("Desk model: acquisitions, replay, trigger gates, math, history, error recovery and stop passed")
+        try await reference()
+        print("Desk model: acquisitions, replay, trigger gates, math, reference, history, error recovery and stop passed")
     }
 }

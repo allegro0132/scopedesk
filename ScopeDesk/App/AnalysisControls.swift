@@ -47,6 +47,8 @@ struct DeskAnalysisControls: View {
                 }
             }
             DeskDivider()
+            reference
+            DeskDivider()
             if !desk.frame.channels.contains("M") {
                 math
                 DeskDivider()
@@ -81,6 +83,41 @@ struct DeskAnalysisControls: View {
         }
     }
 
+    private var reference: some View {
+        DeskSection("参考波形", "pin") {
+            HStack {
+                Button("固定 \(desk.primary) 整页") { desk.pinReference() }.disabled(desk.locked)
+                if desk.reference != nil {
+                    Button("清除") { desk.clearReference() }.disabled(desk.busy)
+                }
+            }.controlSize(.regular)
+            if let ref = desk.reference {
+                Text("REF  " + ref.name + "  ·  " + ref.frame.source).lineLimit(2)
+                    .font(mono(11)).truncationMode(.middle)
+                Toggle("时域叠加并比较", isOn: $desk.showReference)
+                if desk.activeReference != nil {
+                    integer("最大时移", $desk.referenceLag)
+                    if let item = desk.current?.referenceComparison {
+                        row("差值有效值", compact(item.rmsDifference, ref.frame.unit))
+                        row("相关系数", compact(item.correlation))
+                        if desk.referenceLag > 0 {
+                            row("最佳相关", compact(item.bestCorrelation))
+                            row("参考滞后", item.lagSamples.map { desk.duration($0) } ?? "—")
+                        }
+                    }
+                    if !desk.frame.channels.contains("M") && desk.primary != "M" {
+                        Button("本页差值 M = \(desk.primary) − REF") { desk.subtractReference() }.disabled(desk.locked)
+                    }
+                    DeskHint("虚线与当前主通道按页内点号对齐。比较跟随测量选区，差值通道按整页计算。")
+                } else if desk.showReference {
+                    DeskHint("参考已保留。请选择点数、单位和采样间隔相同的主通道。")
+                }
+            } else {
+                DeskHint("固定后可切换文件或重新采集，与主通道对照。")
+            }
+        }
+    }
+
     private var math: some View {
         DeskSection("数学通道 M", "function") {
             Picker("运算", selection: $desk.formula.operation) {
@@ -107,7 +144,7 @@ struct DeskAnalysisControls: View {
             }.controlSize(.regular)
             if let active = desk.appliedMath {
                 Text("M  ·  " + active.operation.label + "   " + active.primary +
-                     (active.operation.needsSecond ? " / " + active.secondary : ""))
+                     (active.operation.needsSecond ? (active.reference == nil ? " / " : " / REF ") + active.secondary : ""))
                     .foregroundStyle(DeskColor.trace("M"))
             }
             DeskHint("对整页逐点计算，再按选区测量。滤波器和积分器在每页起点初始化。")
