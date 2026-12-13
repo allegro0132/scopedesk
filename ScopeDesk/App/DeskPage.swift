@@ -45,6 +45,7 @@ struct DeskRequest: Equatable {
     var offset = 0
     var limit = Waveform.maxSamples
     var raw = false
+    var splitLanes = false
     var card = "A"
     var cache = ScopeCacheKind.normal
 
@@ -53,9 +54,10 @@ struct DeskRequest: Equatable {
         case .simulation: return try .simulate(simulation, first: offset)
         case .file:
             guard let file else { throw ScopeError("请先打开波形文件") }
-            return try .open(file, record: record, first: offset, limit: limit, raw: raw)
+            return try ScopeFrame.open(file, record: record, first: offset, limit: limit, raw: raw)
+                .splittingLanes(splitLanes)
         case .device:
-            return try .cached(card: card, kind: cache, raw: raw)
+            return try ScopeFrame.cached(card: card, kind: cache, raw: raw).splittingLanes(splitLanes)
         }
     }
 
@@ -67,14 +69,15 @@ struct DeskRequest: Equatable {
             next.offset = frame.first + frame.count
         case .file:
             if followLatest { return self }
+            let step = frame.count * (splitLanes ? 4 : 1)
             if file?.pathExtension.lowercased() == "scope" {
-                guard let size = Int(frame.metadata.details["snapshotCount"] ?? ""),
-                      offset + frame.count < size else { return nil }
-                next.offset += frame.count
+                let key = splitLanes ? "word.snapshotCount" : "snapshotCount"
+                guard let size = Int(frame.metadata.details[key] ?? ""), offset + step < size else { return nil }
+                next.offset += step
                 return next
             }
             if frame.first + frame.count < frame.metadata.totalSamples {
-                next.offset += frame.count
+                next.offset += step
             } else if record < frame.metadata.records {
                 next.offset = 0
                 next.record += 1

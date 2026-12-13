@@ -36,6 +36,7 @@ struct DeskInspector: View {
                     desk.request.offset = 0
                     desk.request.record = 1
                     desk.request.raw = false
+                    desk.request.splitLanes = false
                     desk.armed = false
                 })) {
                     ForEach(DeskSource.allCases, id: \.self) { Text($0.rawValue).tag($0) }
@@ -134,6 +135,9 @@ struct DeskInspector: View {
                 integer("每页上限", $desk.request.limit)
                 Toggle("优先读取原始码或字", isOn: $desk.request.raw)
                     .disabled(file.pathExtension.lowercased() == "scope")
+                if desk.frame.canSplitLanes || desk.request.splitLanes {
+                    lanes
+                }
                 speed
                 Toggle("跟随同名文件的最新版本", isOn: $desk.request.followLatest)
                 Button("读取指定页") { desk.acquire() }.controlSize(.regular)
@@ -143,6 +147,14 @@ struct DeskInspector: View {
             } else {
                 DeskHint("支持 CSV、Binary16 或宿主波形 JSON、PXCAP、DMA RAW 和工作台快照。")
             }
+        }
+    }
+
+    @ViewBuilder private var lanes: some View {
+        Toggle("按步长 4 拆分 FIFO 或 DMA", isOn: $desk.request.splitLanes)
+            .onChange(of: desk.request.splitLanes) { _ in desk.armed = false }
+        if desk.request.splitLanes {
+            DeskHint("L0–L3 只表示字序分组，不能对应到 BNC。文件起点和页长仍以字为单位，须为 4 的倍数。")
         }
     }
 
@@ -180,6 +192,7 @@ struct DeskInspector: View {
             if desk.request.cache != .dma {
                 Toggle("保留 32 位原始字", isOn: $desk.request.raw)
             }
+            lanes
             HStack {
                 Button("查看缓存") { desk.acquire() }
                 Button("检查双卡状态") { desk.scan() }

@@ -33,7 +33,7 @@ extension ScopeFrame {
             valid = nil
         } else if Set(names).isSubset(of: ScopeSettings.names), unit == "code" {
             valid = Int(Int16.min)...Int(Int16.max)
-        } else if !timed, names == ["FIFO"], ["word", "code"].contains(unit) {
+        } else if !timed, names == ["FIFO"] || Set(names).isSubset(of: laneNames), ["word", "code"].contains(unit) {
             valid = 0...(unit == "code" ? 1023 : Int(UInt32.max) - 1)
         } else if !timed, names == ["DMA"], unit == "word" {
             valid = 0...Int(UInt16.max)
@@ -89,7 +89,11 @@ extension ScopeFrame {
             start = t0 + Double(first) * step
             dt = step
         }
-        let details = ["firstSample": String(base), "availableSamples": String(rows)]
+        var details = ["firstSample": String(base), "availableSamples": String(rows)]
+        if Set(names).isSubset(of: laneNames) {
+            details["layout"] = "stride4"
+            details["indexRule"] = "word = 4 * sample + lane"
+        }
         let metadata = Metadata(format: math ? "math" : "csv", origin: "file",
                                 totalSamples: base + rows, details: details)
         return try ScopeFrame(channels: names, values: Dictionary(uniqueKeysWithValues: zip(names, columns)),

@@ -117,6 +117,23 @@ struct DeskTests {
         let rawReport = try String(decoding: model.selection.report(model.current!), as: UTF8.self)
         precondition(!rawReport.contains("frequencyHz") && !rawReport.contains("intervalS"))
 
+        let dma = root.appendingPathComponent("dma.raw")
+        try (0..<512).map { UInt16($0).littleEndian }.withUnsafeBytes { Data($0) }.write(to: dma)
+        let snap = root.appendingPathComponent("dma.scope")
+        try ScopeSnapshot.write(ScopeFrame.load(dma), to: snap)
+        for source in [dma, snap] {
+            model.request.limit = 192
+            model.open(source)
+            try await wait { !model.locked }
+            precondition(model.frame.canSplitLanes && !model.request.splitLanes)
+            model.request.splitLanes = true
+            model.acquire(loop: true)
+            try await wait { !model.locked }
+            precondition(model.frame.first == 96 && model.frame.count == 32 && model.request.offset == 384)
+            precondition(model.frame.values["L3"]?.last == 511 && model.frame.intervalS == nil && model.error == nil)
+        }
+        model.request.splitLanes = false
+
         model.request.source = .simulation
         model.request.simulation = ScopeSimulation()
         model.request.simulation.samples = 512

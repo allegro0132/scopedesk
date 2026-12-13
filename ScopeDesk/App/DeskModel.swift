@@ -300,7 +300,8 @@ final class DeskModel: ObservableObject {
         if initial.source == .simulation && initial == lastRequest {
             initial.offset = frame.first + frame.count
         } else if initial.source == .simulation { initial.offset = 0 }
-        let useMath = initial.source == lastRequest?.source && initial.file == lastRequest?.file ? appliedMath : nil
+        let useMath = initial.source == lastRequest?.source && initial.file == lastRequest?.file &&
+            initial.splitLanes == lastRequest?.splitLanes ? appliedMath : nil
         let search = armed ? trigger : nil, triggerName = triggerChannel
         let sharing = loop && shareRun
         let follow = loop && initial.source == .file && initial.followLatest
@@ -402,6 +403,7 @@ final class DeskModel: ObservableObject {
         request.offset = 0
         request.record = 1
         request.raw = false
+        request.splitLanes = false
         armed = false
         acquire()
     }
@@ -415,7 +417,7 @@ final class DeskModel: ObservableObject {
 
     func scan(single: Bool = false) {
         guard !locked else { return }
-        let before = hardware, name = request.card, raw = request.raw
+        let before = hardware, name = request.card, raw = request.raw, split = request.splitLanes
         busy = true
         Task {
             defer { busy = false }
@@ -423,7 +425,9 @@ final class DeskModel: ObservableObject {
                 if single {
                     hardware = nil
                     guard let before else { throw ScopeError("请先检查双卡状态") }
-                    let next = try await Task.detached { try DeskPage(before.single(name, raw: raw)) }.value
+                    let next = try await Task.detached {
+                        try DeskPage(before.single(name, raw: raw).splittingLanes(split))
+                    }.value
                     lastRequest = nil
                     appliedMath = nil
                     install(next)

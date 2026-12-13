@@ -105,6 +105,7 @@ struct ScopeTool {
             open["kind"] = .string(ScopeCacheKind.allCases.map(\.rawValue))
         }
         if sources.contains("file") || sources.contains("cache") { open["raw"] = .flag }
+        if sources.contains(where: { $0 != "demo" }) { open["lanes"] = .flag }
         if sources.contains("shared") { open["ifChanged"] = .string() }
         return [
             ScopeTool("scope_list", "List enabled sources, files (100 per page) and immutable frames in this session.",
@@ -113,6 +114,7 @@ struct ScopeTool {
                 Load once and reuse frameId. demo: four synthetic channels, optional A0 parameters. \
                 file: basename, record (1-based), optional raw. shared: pass last revision as ifChanged to skip unchanged data. \
                 cache: card and kind, read only. For file/demo/shared first is a zero-based offset. \
+                Optional lanes=true splits complete untimed FIFO/DMA word groups into L0..L3 by stride 4. \
                 All downstream ranges are local to the returned frame. No clock means sample indices only.
                 """, open, ["source"]),
             ScopeTool("scope_measure", "Time-domain statistics, pulse widths, jitter and edges. Select fields for small replies. Omit first/count for full frame.",

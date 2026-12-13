@@ -69,6 +69,38 @@ private func matchesFlash<T: Equatable>(_ values: [T], high: T, low: T) -> Bool 
 extension ScopeFrame {
     /// Both the original capture and the longer transfer are still in use.
     static let dmaByteCounts: Set<Int> = [1_024, 4_096]
+    static let laneNames = ["L0", "L1", "L2", "L3"]
+
+    var canSplitLanes: Bool {
+        intervalS == nil && (channels == ["FIFO"] || channels == ["DMA"]) && ["code", "word"].contains(unit)
+    }
+
+    /// The same four residue classes used to check the test pattern. This
+    /// transformation neither assigns a physical channel nor infers a clock.
+    func splittingLanes(_ enabled: Bool = true) throws -> ScopeFrame {
+        guard enabled else { return self }
+        guard canSplitLanes, let input = values[channels[0]] else {
+            throw ScopeError("只有单路 FIFO 或 DMA 原始序列可按步长 4 拆分")
+        }
+        guard first.isMultiple(of: 4), count.isMultiple(of: 4), metadata.totalSamples.isMultiple(of: 4) else {
+            throw ScopeError("请对齐到完整的四字组，起点、页长和记录总字数都应为 4 的倍数")
+        }
+        var fields = metadata
+        fields.totalSamples /= 4
+        fields.details["layout"] = "stride4"
+        fields.details["inputChannel"] = channels[0]
+        fields.details["indexRule"] = "word = 4 * sample + lane"
+        // Keep original cursor and trigger references explicitly in word coordinates.
+        for key in ["cursorASample", "cursorBSample", "triggerSample", "firstSample", "availableSamples", "snapshotCount"] {
+            if let previous = fields.details.removeValue(forKey: key) { fields.details["word." + key] = previous }
+        }
+        var columns = [String: [Double]]()
+        for (lane, name) in Self.laneNames.enumerated() {
+            columns[name] = stride(from: lane, to: count, by: 4).map { input[$0] }
+        }
+        return try ScopeFrame(channels: Self.laneNames, values: columns, unit: unit,
+                              startS: nil, intervalS: nil, source: source, first: first / 4, metadata: fields)
+    }
 
     static func fifoCSV(_ data: Data, name: String, record: Int, raw: Bool) throws -> ScopeFrame {
         guard var text = String(data: data, encoding: .utf8) else { throw ScopeError("FIFO CSV 须为 UTF-8") }

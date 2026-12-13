@@ -73,6 +73,19 @@ enum Render {
         try render("single", 1130, 735)
         precondition(model.frame.count == 1 && model.error == nil)
         precondition(model.viewport.range == 0..<1 && model.frame.first == 94)
+        let history = URL(fileURLWithPath: "docs/v31-A-wave.raw")
+        let example = directory.appendingPathComponent("example.raw")
+        let words: [UInt16] = (0..<2048).map { $0 / 4 % 11 == $0 % 4 ? 54592 : 32704 }
+        try words.map(\.littleEndian).withUnsafeBytes { Data($0) }.write(to: example)
+        model.open(FileManager.default.fileExists(atPath: history.path) ? history : example)
+        pump(0.3)
+        model.inspector = 0
+        model.request.splitLanes = true
+        model.acquire()
+        pump(0.3)
+        precondition(model.frame.channels == ScopeFrame.laneNames && model.frame.count == 512 && model.error == nil)
+        model.viewport.set(first: 0, count: 88)
+        try render("lanes")
         window.orderOut(nil)
     }
 }

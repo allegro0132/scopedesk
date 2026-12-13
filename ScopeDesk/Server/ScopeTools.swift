@@ -108,6 +108,7 @@ final class ScopeTools {
         let first = args["first"] as? Int ?? 0
         let count = args["count"] as? Int
         let raw = args["raw"] as? Bool ?? false
+        let lanes = args["lanes"] as? Bool ?? false
         func allow(_ fields: Set<String>) throws {
             guard Set(args.keys).subtracting(["source"]).isSubset(of: fields) else {
                 throw ScopeError("Arguments do not apply to this source. Check scope_open.")
@@ -144,22 +145,22 @@ final class ScopeTools {
             }
             return try retain(.simulate(settings, first: first))
         case "file":
-            try allow(["file", "record", "first", "count", "raw"])
+            try allow(["file", "record", "first", "count", "raw", "lanes"])
             guard let library, let file = args["file"] as? String else { throw ScopeError("Specify a file from scope_list") }
             return try retain(library.load(file, record: args["record"] as? Int ?? 1,
-                                           first: first, limit: count ?? Waveform.maxSamples, raw: raw))
+                                           first: first, limit: count ?? Waveform.maxSamples, raw: raw).splittingLanes(lanes))
         case "shared":
-            try allow(["first", "count", "ifChanged"])
+            try allow(["first", "count", "ifChanged", "lanes"])
             guard let sharedURL else { throw ScopeError("Sharing disabled") }
             if let previous = args["ifChanged"] as? String, previous == ScopeSnapshot.revision(of: sharedURL) {
                 return ["unchanged": true, "revision": previous]
             }
             let frame = try ScopeFrame.open(sharedURL, first: first, limit: count ?? Waveform.maxSamples)
-            var result = try retain(frame)
+            var result = try retain(frame.splittingLanes(lanes))
             result["revision"] = frame.metadata.details["revision"]
             return result
         case "cache":
-            try allow(["card", "kind", "raw"])
+            try allow(["card", "kind", "raw", "lanes"])
             guard let card = args["card"] as? String,
                   let kind = ScopeCacheKind(rawValue: args["kind"] as? String ?? "") else {
                 throw ScopeError("Specify card and kind for the read-only cache")
@@ -167,7 +168,7 @@ final class ScopeTools {
             let now = ProcessInfo.processInfo.systemUptime
             guard now - lastCacheRead >= 0.5 else { throw ScopeError("Reuse the handle or wait 500 ms before refreshing") }
             lastCacheRead = now
-            return try retain(.cached(card: card, kind: kind, raw: raw))
+            return try retain(ScopeFrame.cached(card: card, kind: kind, raw: raw).splittingLanes(lanes))
         default: throw ScopeError("Source unavailable")
         }
     }

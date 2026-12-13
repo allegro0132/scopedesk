@@ -273,6 +273,17 @@ enum AcquisitionTests {
         try Data(response.utf8).write(to: file)
         let selected = try ScopeFrame.load(file, record: 5)
         try check(selected.metadata.records == 7 && selected.metadata.record == 5)
+        let separated = try selected.splittingLanes()
+        try check(separated.metadata.record == 5 && separated.metadata.records == 7 && separated.count == 24)
+        try check(separated.channels == ScopeFrame.laneNames && separated.intervalS == nil && separated.unit == "code")
+        for i in 0..<96 {
+            try check(separated.values["L\(i % 4)"]?[i / 4] == Double(normal[i]))
+        }
+        try separated.csv().write(to: exported)
+        try check(try ScopeFrame.load(exported).values == separated.values)
+        try rejects(separated.splittingLanes())
+        try rejects(selected.slice(2..<6).splittingLanes())
+        try rejects(selected.slice(0..<9).splittingLanes())
         try check(selected.metadata.details["offsetChannel"] == "1" && selected.metadata.details["offsetCode"] == "33280")
         try Data(response.replacingOccurrences(of: "B,7,,32768,95,3,", with: "B,7,,32768,95,1,").utf8).write(to: file)
         try rejects(ScopeFrame.load(file, record: 1))
@@ -340,6 +351,13 @@ enum AcquisitionTests {
         try long.map(\.littleEndian).withUnsafeBytes { Data($0) }.write(to: dma)
         let full = try ScopeFrame.load(dma)
         try check(full.count == 2048 && full.values["DMA"] == long.map(Double.init))
+        let group = try full.slice(200..<280).splittingLanes()
+        try check(group.first == 50 && group.count == 20 && group.metadata.totalSamples == 512)
+        try check(group.metadata.details["layout"] == "stride4" && group.values["L3"]?[19] == Double(long[279]))
+        try group.csv().write(to: exported)
+        let lanePage = try ScopeFrame.load(exported, first: 8)
+        try check(lanePage.first == 58 && lanePage.values == group.slice(8..<20).values)
+        try check(lanePage.metadata.details["layout"] == "stride4" && lanePage.unit == "word")
         reportDMA["rawWords16"] = long
         try rejects(mock(reportDMA, .dma))
         reportDMA["observedBytes"] = 4096

@@ -13,10 +13,10 @@ enum DeskColor {
     static let amber = Color(red: 1, green: 0.66, blue: 0.32)
     static func trace(_ name: String) -> Color {
         switch name {
-        case "A0": return Color(red: 1, green: 0.82, blue: 0.30)
-        case "A1": return Color(red: 0.23, green: 0.79, blue: 1)
-        case "B0": return Color(red: 0.96, green: 0.54, blue: 0.83)
-        case "B1": return Color(red: 0.45, green: 0.87, blue: 0.53)
+        case "A0", "L0": return Color(red: 1, green: 0.82, blue: 0.30)
+        case "A1", "L1": return Color(red: 0.23, green: 0.79, blue: 1)
+        case "B0", "L2": return Color(red: 0.96, green: 0.54, blue: 0.83)
+        case "B1", "L3": return Color(red: 0.45, green: 0.87, blue: 0.53)
         case "M": return Color(red: 0.70, green: 0.60, blue: 1)
         default: return accent
         }

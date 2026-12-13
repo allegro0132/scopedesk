@@ -141,6 +141,16 @@ def files(root):
     tail = c.call('open', source='file', file='long.raw', first=2040)
     assert tail['count'] == 8 and not tail['clockKnown']
     assert c.call('samples', frameId=tail['frameId'], mode='raw')['samples']['DMA'] == list(range(2040, 2048))
+    grouped = c.call('open', source='file', file='long.raw', first=400, count=800, lanes=True)
+    assert grouped['count'] == 200 and grouped['sourceFirst'] == 100 and not grouped['clockKnown']
+    assert grouped['metadata']['details']['layout'] == 'stride4'
+    assert grouped['channels'] == ['L0', 'L1', 'L2', 'L3']
+    samples = c.call('samples', frameId=grouped['frameId'], mode='raw', channels=['L2'], first=2, count=3)
+    assert samples['sourceFirst'] == 102 and samples['samples'] == {'L2': [410, 414, 418]}
+    summary = c.call('measure', frameId=grouped['frameId'], fields=['mean'])
+    assert summary['measurements']['L1']['mean'] == 799
+    c.call('open', source='file', file='long.raw', first=5, count=100, lanes=True, error=True)
+    c.call('open', source='file', file='signal.scope', lanes=True, error=True)
     generated = c.call('open', source='file', file='signal.scope', first=2)
     assert generated['sourceFirst'] == 75 and generated['count'] == 8190
     reply = c.rpc('tools/call', name='scope_samples', arguments={'mode': 'raw', 'frameId': generated['frameId']})
