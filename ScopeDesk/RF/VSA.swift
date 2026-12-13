@@ -133,7 +133,10 @@ struct VSAReport: Encodable, Sendable {
             wave = try wave.matched(sps: sps, radius: radius, beta: beta)
         }
         try Task.checkCancellation()
-        var offset = settings.timingOffsetSamples ?? wave.timing(sps: sps)
+        // Fixed timing still needs an independent clock check. Sampling
+        // every second symbol of a clean signal can also give zero EVM.
+        let eye = wave.eye(sps: sps)
+        var offset = settings.timingOffsetSamples ?? wave.timing(sps: sps, eye: eye)
         var grid = VSAGrid(wave, offset: offset, sps: sps, limit: settings.maxSymbols)
         guard grid.count >= 16 else {
             warnings.append("定时位置上没有足够的完整符号，请延长选区。")
@@ -149,7 +152,7 @@ struct VSAReport: Encodable, Sendable {
         }
         fit.refine(observations, grid: grid, iterations: 8)
         let originalStart = grid.start
-        if settings.timingOffsetSamples == nil && (radius > 0 || wave.eyeStrength < 0.72) {
+        if settings.timingOffsetSamples == nil && (radius > 0 || eye.strength < 0.72) {
             offset = grid.improveTiming(wave, fit: fit, offset: offset)
             grid = VSAGrid(wave, offset: offset, sps: sps, limit: settings.maxSymbols)
         }
@@ -171,16 +174,23 @@ struct VSAReport: Encodable, Sendable {
         phaseOffsetDeg = fit.phase * 360 / tau
         gain = settings.gain ?? physicalGain
         summarize(final, grid: grid, fit: fit)
-        if settings.timingOffsetSamples == nil && radius == 0 && wave.eyeStrength < 0.10 {
-            caution("输入的边沿能量与符号时钟相关性很弱，请核对符号率或指定定时偏移。")
+        // Quantized edges at fractional SPS can give a spurious weak
+        // clock moment at a subharmonic of the actual symbol rate.
+        if radius == 0 && eye.strength < 0.40 &&
+            ((settings.timingOffsetSamples == nil && eye.strength < 0.10) || !wave.fitsNyquistBand(sps: sps)) {
+            caution("输入的边沿能量与符号时钟相关性很弱，请核对符号率、定时偏移或脉冲成形方式。")
         }
+        // A residual of Rs/M rotates every decision to another ideal point.
+        // Check the raw sample phase even if the requested LO is fixed.
+        let span = 0.5 / Double(m)
+        let lagOffset = atan2(lag.q, lag.i) * sps / tau - fit.frequency * sps
+        let inconsistent = abs(lagOffset) > max(1.1 * span, 2.0 / sqrt(Double(symbolCount)))
         if settings.frequencyOffsetHz == nil {
-            let span = 0.5 / Double(m)
-            let lagOffset = atan2(lag.q, lag.i) * sps / tau - fit.frequency * sps
-            if abs((coarse + fit.frequency) * sps) >= 0.97 * span ||
-                abs(lagOffset) > max(1.1 * span, 2.0 / sqrt(Double(symbolCount))) {
+            if abs((coarse + fit.frequency) * sps) >= 0.97 * span || inconsistent {
                 caution("估计频偏接近自动搜索边界或与相邻样点相位变化不符，请尝试手动频偏。")
             }
+        } else if inconsistent {
+            caution("手动频偏与相邻样点相位变化不符，请核对频偏大小和符号。")
         }
     }
 
@@ -210,7 +220,10 @@ struct VSAReport: Encodable, Sendable {
         var ee = 0.0, mm = 0.0, pp = 0.0, phases = 0
         var eMax = 0.0, mMax = 0.0, pMax = 0.0
         var lag = VSAPoint.zero, energy = 0.0
-        var transitions = [Int](repeating: 0, count: 6)
+        // The product lets one small histogram retain each prime residue.
+        // Testing prime divisors also catches periods 4, 6, 8, 9 and 10.
+        let periods = [2, 3, 5, 7]
+        var transitions = [Int](repeating: 0, count: periods.reduce(1, *))
         for k in values.indices {
             let z = measured[k], d = fit.map.points[decisions[k]]
             let evm = 100 * (z - d).length / reference
@@ -257,10 +270,10 @@ struct VSAReport: Encodable, Sendable {
         if lag.length >= 0.88 * energy {
             caution("相邻符号高度相关，输入可能是单音或重复序列，无法确认同步。")
         }
-        // At a multiple of the actual baud a rectangular eye can exhibit
-        // nearly zero EVM with every symbol repeated two or three times.
+        // A long constant run alone is insufficient evidence. Require
+        // many transitions aligned to the same phase of a slower clock.
         let changes = transitions.reduce(0, +)
-        for period in [2, 3] where changes >= 16 {
+        for period in periods where changes >= 16 {
             var buckets = [Int](repeating: 0, count: period)
             for k in transitions.indices { buckets[k % period] += transitions[k] }
             if (buckets.max() ?? 0) * 10 > 9 * changes {
@@ -335,7 +348,6 @@ private struct VSAWave {
     static let interpolationRadius = 12
     var data: [VSAPoint]
     var first = 0
-    var eyeStrength = 0.0
     var last: Int { first + data.count - 1 }
 
     init(_ i: ArraySlice<Double>, _ q: ArraySlice<Double>, scale: Double) {
@@ -445,7 +457,7 @@ private struct VSAWave {
         return z * (1 / sum)
     }
 
-    mutating func timing(sps: Double) -> Double {
+    func eye(sps: Double) -> (center: Double, strength: Double) {
         // The first cyclic moment of edge energy locates the middle of
         // the flat eye even if every phase on its plateau has identical EVM.
         let increment = VSAPoint.unit(tau / sps)
@@ -457,9 +469,30 @@ private struct VSAWave {
             total += power
             phase = phase * increment
         }
-        eyeStrength = total > 0 ? moment.length / total : 0
         let center = (0.5 + atan2(moment.q, moment.i) / tau) * sps
-        if first == 0 && eyeStrength >= 0.72 { return wrap(center, period: sps) }
+        return (center, total > 0 ? moment.length / total : 0)
+    }
+
+    /// A manually timed, already pulse-shaped input with near-zero rolloff
+    /// may lack a cyclic edge moment. For |f| <= Rs/2, differencing at lag d
+    /// multiplies every spectral amplitude by at most 2 sin(pi d / (2 SPS)).
+    /// Compare second and first differences to avoid bias from input DC.
+    func fitsNyquistBand(sps: Double) -> Bool {
+        let d = max(1, Int((sps / 4).rounded()))
+        let bound = 2 * sin(.pi * Double(d) / (2 * sps))
+        var one = 0.0, two = 0.0
+        for k in (2 * d)..<data.count {
+            let now = data[k] - data[k - d]
+            let previous = data[k - d] - data[k - 2 * d]
+            one += now.power
+            two += (now - previous).power
+        }
+        return one > 0 && two <= one * bound * bound
+    }
+
+    func timing(sps: Double, eye: (center: Double, strength: Double)) -> Double {
+        let center = eye.center
+        if first == 0 && eye.strength >= 0.72 { return wrap(center, period: sps) }
 
         // At a Nyquist sampling instant a random PSK or square QAM sequence
         // has lower normalized fourth moment than a mixture of neighbors.

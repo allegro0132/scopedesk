@@ -301,6 +301,63 @@ import Foundation
         try check(!r.reliable && r.symbols[0].phaseErrorDeg == nil && r.phaseErrorRMSDeg != nil)
     }
 
+    static func clockEvidence() throws {
+        // A wrong clock or LO can discard, repeat or rotate clean symbols
+        // while the nearest-neighbour EVM stays excellent.
+        for mode in VSAModulation.allCases {
+            let order = mode == .bpsk ? 2.0 : (mode == .psk8 ? 8.0 : 4.0)
+            var x = make(mode, count: 2048, sps: 10, center: 4.5)
+            x.distort(gain: 0.7, frequency: 420, phase: 12, noise: 0.005)
+            let reference = try x.report(.init(modulation: mode, timingOffsetSamples: 4.5, frequencyOffsetHz: 420))
+            try check(reference.reliable && reference.symbols.map(\.decision) == x.indices)
+            for beta: Double? in [nil, 0.35] {
+                let repeat5 = try x.report(.init(modulation: mode, symbolRateHz: 500_000, rrcRollOff: beta))
+                try check(!repeat5.reliable && repeat5.evmRMSPercent! < 3)
+                try check(repeat5.warnings.contains { $0.contains("固定间隔") })
+            }
+            for baud in [50_000.0, 150_000] {
+                let wrong = try x.report(.init(modulation: mode, symbolRateHz: baud, timingOffsetSamples: 4.5))
+                try check(!wrong.reliable && wrong.evmRMSPercent! < 1)
+                try near(wrong.timingOffsetSamples, 4.5)
+                try check(wrong.warnings.contains { $0.contains("符号时钟") })
+            }
+            let shifted = 420 + 100_000 / order
+            let alias = try x.report(.init(modulation: mode, frequencyOffsetHz: shifted))
+            try check(!alias.reliable && alias.evmRMSPercent! < 1)
+            try near(alias.frequencyOffsetHz, shifted)
+            try check(alias.warnings.contains { $0.contains("手动频偏") })
+        }
+        // The residue test must work for shifted sequences and higher
+        // multiples, without treating a long constant preamble as periodic.
+        let signal = make(.qpsk, count: 1024, sps: 14, center: 6.5)
+        let cropped = try VSAReport(signal.i.dropFirst(4), signal.q.dropFirst(4), intervalS: dt,
+                                    settings: .init(symbolRateHz: rate / 2))
+        try check(!cropped.reliable && cropped.warnings.contains { $0.contains("固定间隔") })
+        var preamble = make(.qpsk, count: 2048, sps: 10, center: 4.5)
+        for k in 0..<16_000 { preamble.i[k] = preamble.i[0]; preamble.q[k] = preamble.q[0] }
+        preamble.distort(gain: 0.7, frequency: 420, phase: 12, noise: 0.005)
+        for timing: Double? in [nil, 4.5] {
+            let r = try preamble.report(.init(timingOffsetSamples: timing))
+            try check(r.reliable && r.evmRMSPercent! < 1)
+            try near(r.frequencyOffsetHz, 420, 0.1)
+        }
+        // Manually timed Nyquist sinc pulses have a weak edge moment,
+        // but the input bandwidth is consistent with the known clock.
+        let shaped = make(.qpsk, count: 2048, sps: 10, center: 4, rolloff: 0)
+        let ok = try shaped.report(.init(timingOffsetSamples: 4, frequencyOffsetHz: 0))
+        try check(ok.reliable && ok.evmRMSPercent! < 1e-8)
+        let skipped = try shaped.report(.init(symbolRateHz: 50_000, timingOffsetSamples: 4, frequencyOffsetHz: 0))
+        try check(!skipped.reliable && skipped.evmRMSPercent! < 1e-8)
+        // At a fractional SPS, the quantized edge pattern can itself
+        // contain a component at half the true baud.
+        let fractional = make(.qpsk, count: 2048, sps: 2.5, center: 0.88)
+        for timing: Double? in [nil, 0.88] {
+            let right = try fractional.report(.init(symbolRateHz: 400_000, timingOffsetSamples: timing))
+            let half = try fractional.report(.init(symbolRateHz: 200_000, timingOffsetSamples: timing))
+            try check(right.reliable && !half.reliable)
+        }
+    }
+
     static func limits() throws {
         let original = make(.qpsk, count: 256, sps: 2, center: 0.5)
         let i = original.i, q = original.q
@@ -387,6 +444,7 @@ import Foundation
         try matchedFilter()
         try fixedAndPartial()
         try unlock()
+        try clockEvidence()
         try limits()
         if CommandLine.arguments.contains("--large") { try large() }
         if CommandLine.arguments.contains("--sweep") { try sweep() }
