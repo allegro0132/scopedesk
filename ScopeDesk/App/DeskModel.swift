@@ -25,7 +25,7 @@ final class DeskModel: ObservableObject {
     @Published var recordLimit = 10
     @Published private(set) var recordingFolder: URL?
     @Published private(set) var recorded = 0
-    @Published var status = "模拟信号就绪"
+    @Published var status = L("Simulator ready")
     @Published var error: String?
     @Published var hardware: InstrumentStatus?
     @Published var confirmSingle = false
@@ -270,7 +270,7 @@ final class DeskModel: ObservableObject {
     }
 
     func clearTrigger() {
-        if !matches.isEmpty { status = "显示完整波形" }
+        if !matches.isEmpty { status = L("Showing the full waveform") }
         matches = []
         matchedSettings = nil
         matchIndex = 0
@@ -307,7 +307,7 @@ final class DeskModel: ObservableObject {
                     try settings.find(source.samples(name, 0..<source.count), limit: 4096)
                 }.value
                 updateMatches(hits, applied: (settings, name))
-                status = hits.total == 0 ? "未找到完整触发记录" : "找到 \(hits.total) 条记录"
+                status = hits.total == 0 ? L("No complete trigger records found") : L("Records found · {0}", hits.total)
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -387,7 +387,7 @@ final class DeskModel: ObservableObject {
                 lastRequest = nil
                 appliedMath = nil
                 install(next, remember: false)
-                status = "已恢复历史帧 #\(saved.serial)"
+                status = L("Restored frame #{0}", saved.serial)
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -401,14 +401,14 @@ final class DeskModel: ObservableObject {
             do {
                 reference = try await Task.detached { try DeskReference(original, channel: name) }.value
                 showReference = true
-                status = "已固定 \(name) 整页为参考，按页内点号对齐"
+                status = L("Pinned the full {0} page as reference, aligned by sample index", name)
             } catch { self.error = error.localizedDescription }
         }
     }
 
     func clearReference() {
         reference = nil
-        status = "已清除参考波形"
+        status = L("Reference cleared")
     }
 
     func subtractReference() {
@@ -438,7 +438,7 @@ final class DeskModel: ObservableObject {
                     if channels.count == 1 && plot.needsPair { plot = .time }
                     if channels.count == 1 { radio.setComplex(false, rate: frame.intervalS.map { 1 / $0 }) }
                 }
-                status = math == nil ? "数学通道已关闭" : "数学通道已更新"
+                status = math == nil ? L("Math channel off") : L("Math channel updated")
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -446,7 +446,7 @@ final class DeskModel: ObservableObject {
     func stop() {
         guard running else { return }
         work?.cancel()
-        status = "正在停止…"
+        status = L("Stopping…")
     }
 
     func record() {
@@ -455,8 +455,8 @@ final class DeskModel: ObservableObject {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
-        panel.prompt = "开始录制"
-        panel.message = "新建一个目录保存每页原始数据，最多录制 \(recordLimit) 帧。"
+        panel.prompt = L("Start Recording")
+        panel.message = L("Save each raw page in a new folder, up to {0} frames.", recordLimit)
         guard panel.runModal() == .OK, let parent = panel.url else { return }
         do { acquire(loop: true, recording: try DeskRecording(parent: parent, limit: recordLimit)) }
         catch { self.error = error.localizedDescription }
@@ -476,7 +476,7 @@ final class DeskModel: ObservableObject {
             trigger.level = scale.level
             trigger.hysteresis = scale.hysteresis
         }
-        status = "AutoScale · \(primary) · \(scale.range.count) 点"
+        status = L("AutoScale · {0} · {1} samples", primary, scale.range.count)
     }
 
     /// Explicitly loading a preset starts a reproducible record. Subsequent
@@ -518,7 +518,7 @@ final class DeskModel: ObservableObject {
         let monitor = loop && initial.source == .device
         let destination = sharedURL
         if follow, sharing, initial.file?.resolvingSymlinksInPath() == destination.resolvingSymlinksInPath() {
-            error = "不能同时跟随并覆盖 MCP 共享快照"
+            error = L("Cannot follow and overwrite the same MCP snapshot.")
             return
         }
         let stream: DeskCapture
@@ -534,7 +534,7 @@ final class DeskModel: ObservableObject {
         }
         running = loop || settings.mode == .average
         busy = !running
-        status = monitor ? "只读监看缓存" : loop ? "连续运行" : "正在读取…"
+        status = monitor ? L("Monitoring cache (read only)") : loop ? L("Running continuously") : L("Reading…")
         work = Task {
             defer { running = false; busy = false; work = nil; if loop { shareRun = false } }
             var pages = 0
@@ -558,9 +558,9 @@ final class DeskModel: ObservableObject {
                     if recording != nil { recorded = update.ordinal }
                     try Task.checkCancellation()
                     guard let result = update.page else {
-                        status = "平均采集 \(update.pending) / \(settings.averages)"
+                        status = L("Averaging {0} / {1}", update.pending, settings.averages)
                         if !update.more {
-                            status = "录制已达上限，末组 \(update.pending) 帧未参与平均"
+                            status = L("Recording limit reached. The final {0} frames were excluded from averaging.", update.pending)
                             break
                         }
                         if follow { try await Task.sleep(nanoseconds: pause) }
@@ -598,27 +598,27 @@ final class DeskModel: ObservableObject {
                         try Task.checkCancellation()
                     }
                     try await publish()
-                    if let recording { status = "已录制 \(recorded) / \(recording.limit) 帧" }
-                    else if update.hits?.total == 0 { status = "未找到完整触发，显示整页" }
-                    else if monitor { status = "只读监看缓存 · 已更新 \(pages) 次" }
-                    else if follow { status = "跟随文件 · 已更新 \(pages) 次" }
-                    else if settings.mode == .average { status = "完成 \(settings.averages) 帧平均 · 第 \(pages) 组" }
-                    else { status = loop ? "已读取 \(pages) 帧" : "已读取 \(frame.count) 点" }
-                    if converted { status = "\(parents.count) 级 DDC · " + status }
+                    if let recording { status = L("Recorded {0} / {1} frames", recorded, recording.limit) }
+                    else if update.hits?.total == 0 { status = L("No complete trigger. Showing the entire page.") }
+                    else if monitor { status = L("Read-only monitoring · {0} updates", pages) }
+                    else if follow { status = L("Following file · {0} updates", pages) }
+                    else if settings.mode == .average { status = L("Average of {0} frames · set {1}", settings.averages, pages) }
+                    else { status = loop ? L("Frames read · {0}", pages) : L("Samples read · {0}", frame.count) }
+                    if converted { status = L("DDC ×{0} · {1}", parents.count, status) }
                     guard loop, update.more else {
-                        if loop && recording == nil { status = "回放结束 · \(pages) 帧" }
+                        if loop && recording == nil { status = L("Playback ended · {0} frames", pages) }
                         break
                     }
                     try await Task.sleep(nanoseconds: pause)
                 }
-                if Task.isCancelled { status = "已停止" }
-            } catch is CancellationError { status = "已停止" }
-            catch { status = "采集停止，保留上一帧"; self.error = error.localizedDescription }
+                if Task.isCancelled { status = L("Stopped") }
+            } catch is CancellationError { status = L("Stopped") }
+            catch { status = L("Acquisition stopped. Last frame retained."); self.error = error.localizedDescription }
             if recording != nil { recorded = await stream.ordinal }
             // A short replay can finish or an input can go idle before the
             // next half-second tick. Always flush the last displayed frame.
             do { try await publish(force: true) }
-            catch { status = "最后一帧共享失败"; self.error = error.localizedDescription }
+            catch { status = L("Failed to share the last frame."); self.error = error.localizedDescription }
         }
     }
 
@@ -657,10 +657,10 @@ final class DeskModel: ObservableObject {
                 if single {
                     try settings.validate()
                     guard settings.mode == .sample || settings.mode == .peak else {
-                        throw ScopeError("实卡单次采集仅支持采样与峰值检测")
+                        throw ScopeError(L("Single hardware captures support Sample and Peak Detect only."))
                     }
                     hardware = nil
-                    guard let before else { throw ScopeError("请先检查双卡状态") }
+                    guard let before else { throw ScopeError(L("Check both cards first.")) }
                     let next = try await Task.detached {
                         let rawFrame = try before.single(name, raw: raw).splittingLanes(split)
                         return try DeskPage(settings.mode == .peak ? rawFrame.peakDetected(width: settings.peakWidth) : rawFrame)
@@ -668,10 +668,10 @@ final class DeskModel: ObservableObject {
                     lastRequest = nil
                     appliedMath = nil
                     install(next)
-                    status = "已取得 \(name) 卡单次 FIFO · 96 字"
+                    status = L("Single FIFO capture · card {0} · 96 words", name)
                 }
                 hardware = try await Task.detached { try InstrumentStatus.scan() }.value
-                if !single { status = "已更新实卡状态" }
+                if !single { status = L("Device status refreshed") }
             } catch { hardware = nil; self.error = error.localizedDescription }
         }
     }
@@ -704,7 +704,7 @@ final class DeskModel: ObservableObject {
             do {
                 try await Task.detached { try target.write(type, to: url, analysis: analysis) }.value
                 if publish { shared = true }
-                status = publish ? "已发布 \(target.key.range.count) 点到 MCP" : "已保存 " + url.lastPathComponent
+                status = publish ? L("Published {0} samples to MCP", target.key.range.count) : L("Saved ") + url.lastPathComponent
             } catch { self.error = error.localizedDescription }
         }
     }
@@ -715,7 +715,7 @@ final class DeskModel: ObservableObject {
             let url = sharedURL
             if FileManager.default.fileExists(atPath: url.path) { try FileManager.default.removeItem(at: url) }
             shared = false
-            status = "已撤回快照，已读入的帧仍由客户端保留"
+            status = L("Snapshot withdrawn. Clients retain any frames already read.")
         } catch { self.error = error.localizedDescription }
     }
 }
@@ -843,7 +843,7 @@ extension DeskModel {
         let source = frame, query = key, options = radio.ddc
         let q = usesQuadrature ? secondary : nil
         busy = true
-        status = "正在混频、低通滤波并抽取…"
+        status = L("Mixing, filtering and decimating…")
         Task {
             defer { busy = false }
             do {
@@ -853,13 +853,13 @@ extension DeskModel {
                     return try DeskPage(ddc.frame)
                 }.value
                 guard key == query, radio.ddc == options else {
-                    status = "输入或 DDC 设置已改变，保留原始波形"
+                    status = L("Input or DDC settings changed. Original waveform retained.")
                     return
                 }
                 enterDerived(next, target: target, pcm: false)
-                status = "DDC ×\(options.decimation) 抽取 · \(frame.count) 对 I/Q · 已补偿滤波延迟"
+                status = L("DDC ÷{0} · {1} I/Q pairs · filter delay compensated", options.decimation, frame.count)
             } catch {
-                status = "DDC 未完成，保留输入"
+                status = L("DDC incomplete. Original input retained.")
                 self.error = error.localizedDescription
             }
         }
@@ -877,11 +877,11 @@ extension DeskModel {
             center = Double(first) + position * Double(stride)
         }
         restoreInput(state)
-        status = "已返回 DDC 输入 · \(frame.source)"
+        status = L("Back at DDC input · {0}", frame.displaySource)
         if let center, center >= 0, center < Double(frame.count) {
             let at = min(gateRange.upperBound - 1, max(gateRange.lowerBound, Int(center.rounded())))
             showSignalInTime(at, 1)
-            status = String(format: "DDC 输入页内点 %.4f · 游标取最近样点 %d", center, at)
+            status = String(format: L("DDC input sample %.4f · cursor at nearest sample %d"), center, at)
         }
     }
 
@@ -889,7 +889,7 @@ extension DeskModel {
         guard !locked, let data = current?.logic, data.report.options.bus.audio, pcmSource == nil else { return }
         let original = page, query = key
         busy = true
-        status = "正在提取 PCM…"
+        status = L("Extracting PCM…")
         Task {
             defer { busy = false }
             do {
@@ -899,13 +899,13 @@ extension DeskModel {
                     return try DeskPage(samples)
                 }.value
                 guard query == key else {
-                    status = "选区或协议已改变，请重新提取"
+                    status = L("Selection or protocol changed. Extract again.")
                     return
                 }
                 enterDerived(next, target: .audio, pcm: true)
-                status = "已提取 \(frame.channels.count) 路 PCM · 每路 \(frame.count) 点 · 返回逻辑可查看原始总线"
+                status = L("Extracted {0} PCM channels · {1} samples each · return to Logic for the bus data", frame.channels.count, frame.count)
             } catch {
-                status = "PCM 提取失败，保留原始总线"
+                status = L("PCM extraction failed. Original bus retained.")
                 self.error = error.localizedDescription
             }
         }
@@ -916,7 +916,7 @@ extension DeskModel {
         restoreInput(state)
         plot = .logic
         inspector = 4
-        status = "已返回 \(logic.bus.title) 原始波形"
+        status = L("Back at the original {0} waveform", logic.bus.title)
     }
 
     private func restoreInput(_ state: InputBookmark) {
@@ -972,7 +972,7 @@ extension DeskModel {
         logicPageAnchor = (gateRange, index / 96 * 96)
         selectedLogicIndex = index
         logicView = nil
-        status = "\(channel) 样点 \(sample) · \(logic.bus.title) 事件 #\(index + 1)"
+        status = L("{0} sample {1} · {2} event #{3}", channel, sample, logic.bus.title, index + 1)
     }
 
     func showAudioDemo() {

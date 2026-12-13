@@ -126,7 +126,7 @@ struct DeskSelection {
         info.details["triggerUnit"] = event.map { _ in page.frame.unit }
         var start = part.startS
         if relative {
-            guard let triggerIndex else { throw ScopeError("请先搜索触发记录") }
+            guard let triggerIndex else { throw ScopeError(L("Search for trigger records first.")) }
             start = Double(key.range.lowerBound - triggerIndex) * (try input.clock())
         }
         return try ScopeFrame(channels: part.channels, values: part.values, unit: part.unit,
@@ -135,7 +135,7 @@ struct DeskSelection {
     }
 
     func report(_ analysis: DeskPage.Analysis) throws -> Data {
-        guard key == analysis.key else { throw ScopeError("当前选区的分析尚未完成") }
+        guard key == analysis.key else { throw ScopeError(L("Analysis of the selected range is still in progress.")) }
         let frame = page.frame, timed = frame.intervalS != nil
         var result: [String: Any] = [
             "version": 1, "source": frame.source, "metadata": try encodedObject(frame.metadata),
@@ -226,7 +226,7 @@ struct DeskSelection {
     func write(_ type: DeskOutput, to url: URL, analysis: DeskPage.Analysis?) throws {
         switch type {
         case .meter:
-            guard let analysis, analysis.key == key else { throw ScopeError("请等待仪表测量完成") }
+            guard let analysis, analysis.key == key else { throw ScopeError(L("Wait for the meter reading.")) }
             let values = try page.values(key.channel, key.range)
             let frame = page.sourceFrame(key.channel)
             if let dmm = analysis.dmm {
@@ -234,33 +234,33 @@ struct DeskSelection {
             } else if let counter = analysis.counter {
                 let second = try counter.settings.other.map { try page.values($0, key.range) }
                 try DeskSignalCSV.counter(values, other: second, frame: frame, channel: key.channel, report: counter, to: url)
-            } else { throw ScopeError("请选择万用表或频率计数器") }
+            } else { throw ScopeError(L("Select the multimeter or counter.")) }
         case .cycles:
             guard let analysis, analysis.key == key, let report = analysis.pwm else {
-                throw ScopeError("请先完成 PWM 分析")
+                throw ScopeError(L("Complete PWM analysis first."))
             }
             try DeskSignalCSV.pwm(page.values(key.channel, key.range), frame: page.sourceFrame(key.channel),
                                   channel: key.channel, report: report, to: url)
         case .timing:
             guard let analysis, analysis.key == key, let report = analysis.integrity, report.timing != nil else {
-                throw ScopeError("请先完成 TIE 分析")
+                throw ScopeError(L("Complete TIE analysis first."))
             }
             try DeskSignalCSV.timing(page.values(key.channel, key.range), frame: page.sourceFrame(key.channel),
                                      channel: key.channel, report: report, to: url)
         case .mask:
             guard let analysis, analysis.key == key, let report = analysis.integrity, report.eye != nil else {
-                throw ScopeError("请先完成眼图分析")
+                throw ScopeError(L("Complete eye analysis first."))
             }
             try DeskSignalCSV.mask(page.values(key.channel, key.range), frame: page.sourceFrame(key.channel),
                                    channel: key.channel, report: report, to: url)
         case .decoded:
             guard let analysis, analysis.key == key, let logic = analysis.logic else {
-                throw ScopeError("请先完成协议解码")
+                throw ScopeError(L("Finish protocol decoding first."))
             }
             try DeskEventCSV.write(logic, frame: page.frame, to: url)
         case .peaks:
             guard let index = page.index(key.channel), let width = page.frame.peakWidth else {
-                throw ScopeError("请先开启峰值检测")
+                throw ScopeError(L("Enable peak detection first."))
             }
             let first = page.frame.first
             var data = Data("channel,unit,sourceFirst,count,minSample,min,maxSample,max\n".utf8)
@@ -278,19 +278,19 @@ struct DeskSelection {
         case .wav: try WaveAudio.write(selected(), to: url)
         case .sigmf:
             guard key.complexRF || key.plot == .iq || key.plot == .vsa else {
-                throw ScopeError("请先选择复数 I/Q 输入")
+                throw ScopeError(L("Select complex I/Q input first."))
             }
             try SigMF.write(selected(), i: key.channel, q: key.other, to: url)
         case .rfTrace, .rfTrend, .waterfall, .iq, .symbols:
-            guard let analysis, analysis.key == key else { throw ScopeError("请先完成当前选区的射频分析") }
+            guard let analysis, analysis.key == key else { throw ScopeError(L("Complete RF analysis of the selected range first.")) }
             try DeskRadioCSV.write(type, analysis: analysis, frame: page.frame, to: url)
         case .report:
-            guard let analysis else { throw ScopeError("请等待测量完成") }
+            guard let analysis else { throw ScopeError(L("Wait for the measurement to finish.")) }
             try report(analysis).write(to: url, options: .atomic)
         case .harmonics:
             guard let analysis, analysis.key == key, let audio = analysis.audio,
                   let fundamental = audio.fundamentalHz, let rms = audio.fundamentalRMS else {
-                throw ScopeError("请先完成单音基波测量")
+                throw ScopeError(L("Measure the fundamental of a single tone first."))
             }
             var data = Data("order,frequency_Hz,rms,unit,dBc\n1,\(fundamental),\(rms),\(audio.unit),0\n".utf8)
             for h in audio.harmonics {
@@ -300,7 +300,7 @@ struct DeskSelection {
             try data.write(to: url, options: .atomic)
         case .spectrum:
             guard let analysis, analysis.key == key, let spec = analysis.spectrum ?? analysis.audio?.spectrum else {
-                throw ScopeError("请先完成 FFT")
+                throw ScopeError(L("Complete the FFT first."))
             }
             var data = Data("frequency_Hz,\(key.channel)_peak_\(page.unit(key.channel))\n".utf8)
             for (bin, amplitude) in spec.amplitudes.enumerated() {

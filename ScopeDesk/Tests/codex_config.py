@@ -17,7 +17,7 @@ def main():
         sys.exit("The optional client configuration check needs a local codex executable.")
     with tempfile.TemporaryDirectory() as temp:
         home = Path(temp).resolve()
-        server = home / '仪器 "lab" 1' / 'scopedesk-mcp'
+        server = home / 'Scope Ω "lab" 1' / 'scopedesk-mcp'
         server.parent.mkdir()
         server.symlink_to(SERVER.resolve(strict=True))
         config = subprocess.check_output([BUILD / 'test-Desk', '--codex-config', server])

@@ -671,7 +671,7 @@ def reference():
 
 
 def files(root):
-    path = root / '波形.csv'
+    path = root / 'Ω-wave.csv'
     path.write_text('time_s,A0,B0\n0,0.1,2\n0.1,0,3\n')
     (root / 'link.csv').symlink_to(path)
     (root / 'hidden.txt').write_bytes(b'unrelated')
@@ -682,7 +682,7 @@ def files(root):
     (root / 'adc.raw').write_bytes(struct.pack('<512H', *range(512)))
     subprocess.run([BUILD / 'test-Snapshot', root / 'signal.scope'], check=True, stdout=subprocess.DEVNULL)
     c = Client('--root', root, '--mirror-text')
-    names = ['adc.raw', 'bad.json', 'signal.scope', '波形.csv']
+    names = ['adc.raw', 'bad.json', 'signal.scope', 'Ω-wave.csv']
     assert c.call('list')['files'] == names == c.call('list')['files']
     with wave.open(str(root / 'eight.wav'), 'wb') as audio:
         audio.setparams((8, 2, 48000, 0, 'NONE', 'NONE'))
@@ -699,7 +699,7 @@ def files(root):
     c.call('open', source='file', file='eight.wav', raw=True, error=True)
     c.call('open', source='file', file='eight.wav', record=2, error=True)
     c.call('close', frameId=audio['frameId'])
-    for file in ['link.csv', 'hidden.txt', 'bad.json', '.hidden.csv', 'pipe.raw', '../波形.csv', 'nested/波形.csv',
+    for file in ['link.csv', 'hidden.txt', 'bad.json', '.hidden.csv', 'pipe.raw', '../Ω-wave.csv', 'nested/Ω-wave.csv',
                  '../x.csv', str(path), 'x\x00.csv', 'nonexistent.json']:
         c.call('open', error=True, source='file', file=file)
     item = c.call('open', source='file', file=path.name)

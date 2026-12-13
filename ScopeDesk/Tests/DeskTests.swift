@@ -2,6 +2,47 @@ import Foundation
 
 @main @MainActor
 struct DeskTests {
+    static func languagePreferences() {
+        let suite = "ScopeDesk.LanguageTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        let original = ScopeStrings.shared.language
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            ScopeStrings.shared.language = original
+        }
+        var system = ["ja-JP", "en-GB"]
+        let preferences = DeskLanguage(defaults: defaults, preferredLanguages: { system })
+        precondition(preferences.choice == .system && preferences.active == .english)
+        let model = DeskModel()
+        let frame = model.page.id
+        let source = model.frame.source
+        let english = model.frame.displaySource
+        let label = model.plot.label
+        let englishError = L("Records found · {0}", 17)
+        system = ["zh-Hans-CN", "en-GB"]
+        preferences.refreshSystem()
+        precondition(preferences.choice == .system && preferences.active == .simplifiedChinese)
+        precondition(label != model.plot.label && source == model.frame.source)
+        precondition(model.page.id == frame && model.frame.displaySource != english)
+        precondition(L("Records found · {0}", 17) != englishError && L("Records found · {0}", 17).contains("17"))
+        preferences.choose(.english)
+        precondition(model.frame.displaySource == english && preferences.active == .english)
+        let next = DeskLanguage(defaults: defaults, preferredLanguages: { system })
+        precondition(next.choice == .english && next.system == .simplifiedChinese)
+        next.choose(.simplifiedChinese)
+        system = ["en-US"]
+        next.refreshSystem()
+        precondition(next.active == .simplifiedChinese && next.system == .english)
+        let restored = DeskLanguage(defaults: defaults, preferredLanguages: { system })
+        precondition(restored.active == .simplifiedChinese && restored.choice == .simplifiedChinese)
+        restored.choose(.system)
+        precondition(restored.active == .english && defaults.object(forKey: DeskLanguage.preferenceKey) == nil)
+        defaults.set("obsolete", forKey: DeskLanguage.preferenceKey)
+        let fallback = DeskLanguage(defaults: defaults, preferredLanguages: { ["es"] })
+        precondition(fallback.choice == .system && fallback.active == .english)
+        print("English, Chinese, preference persistence, live system changes and existing frames passed")
+    }
+
     static func wait(_ condition: () -> Bool) async throws {
         for _ in 0..<500 {
             if condition() { return }
@@ -50,7 +91,7 @@ struct DeskTests {
         precondition(desk.running)
         desk.stop()
         try await wait { !desk.locked }
-        precondition(desk.status == "已停止" && desk.serial == before)
+        precondition(desk.status == L("Stopped") && desk.serial == before)
 
         desk.capture = ScopeCaptureSettings(mode: .roll, rollDepth: 128)
         let configured = desk.trigger
@@ -259,7 +300,7 @@ struct DeskTests {
             try await wait { !desk.locked }
             await desk.refreshAnalysis()
             guard let report = desk.logicReport else {
-                throw ScopeError("\(bus.title) 逻辑示例不可用 \(desk.analysisError ?? desk.error ?? "")")
+                throw ScopeError("\(bus.title) demo unavailable \(desk.analysisError ?? desk.error ?? "")")
             }
             precondition(desk.plot == .logic && desk.inspector == 4 && desk.logic.bus == bus)
             precondition(report.total > 0 && report.errorCount == 0 && report.events.count <= 96)
@@ -447,7 +488,7 @@ struct DeskTests {
         desk.showAudioDemo()
         try await wait { !desk.locked }
         await desk.refreshAnalysis()
-        guard let audio = desk.current?.audio else { throw ScopeError(desk.analysisError ?? "无音频结果") }
+        guard let audio = desk.current?.audio else { throw ScopeError(desk.analysisError ?? "Missing audio result") }
         precondition(desk.plot == .audio && audio.samplesUsed == 32_768 && desk.inspector == 2)
         precondition(abs(audio.thdPercent! - 1.118034) < 0.003 && audio.dBV != nil && audio.dBFS == nil)
         let peaks = desk.current!.audioPeaks!
@@ -536,7 +577,7 @@ struct DeskTests {
             precondition(desk.pcmBus == bus)
             desk.revealPCMWord(at: desk.a)
             await desk.refreshAnalysis()
-            guard let word = desk.selectedLogicEvent else { throw ScopeError("没有找到 PCM 样点对应的总线事件") }
+            guard let word = desk.selectedLogicEvent else { throw ScopeError("No bus event for the PCM sample") }
             precondition(desk.logicOffset > 96 && desk.plot == .logic && desk.busView.range.contains(word.first))
             precondition(desk.gateRange == key.range && word.fields["slot"] == String(slot))
             precondition(word.fields["sample"] == String(Int(value * 32768)) && word.fields["frame"] != nil)
@@ -557,7 +598,7 @@ struct DeskTests {
             try await wait { !desk.locked }
             await desk.refreshAnalysis()
             guard desk.error == nil, let result = desk.current else {
-                throw ScopeError(desk.error ?? desk.analysisError ?? "无射频测量结果")
+                throw ScopeError(desk.error ?? desk.analysisError ?? "Missing RF report")
             }
             return result
         }
@@ -843,7 +884,7 @@ struct DeskTests {
         precondition(desk.ddcDepth == 2 && desk.followsDDC && desk.shared)
         let published = try ScopeSnapshot.read(shared)
         let hint = try JSONDecoder().decode(AnalysisHint.self, from: published.analysisHint!)
-        guard case .vsa("I", "Q", let settings) = hint.action else { throw ScopeError("运行未发布 VSA 设置") }
+        guard case .vsa("I", "Q", let settings) = hint.action else { throw ScopeError("Run did not publish VSA settings") }
         precondition(settings.modulation == .qam16 && published.metadata.details["sourceStride"] == "8")
         precondition(published.values == desk.frame.values && published.first == desk.frame.first)
         let root = desk.history[0].frame
@@ -1128,13 +1169,14 @@ struct DeskTests {
             print(try DeskLaunchConfig.codex.text(server: URL(fileURLWithPath: CommandLine.arguments[2])), terminator: "")
             return
         }
-        let server = URL(fileURLWithPath: "/tmp/示波器 1/\"test\"\\app/scopedesk-mcp")
+        languagePreferences()
+        let server = URL(fileURLWithPath: "/tmp/Scope Ω 1/\"test\"\\app/scopedesk-mcp")
         let config = try DeskLaunchConfig.json.text(server: server)
         let decoded = try JSONSerialization.jsonObject(with: Data(config.utf8)) as! [String: [String: [String: Any]]]
         let entry = decoded["mcpServers"]!["scopedesk"]!
         precondition(entry["command"] as? String == server.path && entry["args"] as? [String] == ["--shared"])
         let toml = try DeskLaunchConfig.codex.text(server: server)
-        precondition(toml == "[mcp_servers.scopedesk]\ncommand = \"/tmp/示波器 1/\\\"test\\\"\\\\app/scopedesk-mcp\"\nargs = [\"--shared\"]\n")
+        precondition(toml == "[mcp_servers.scopedesk]\ncommand = \"/tmp/Scope Ω 1/\\\"test\\\"\\\\app/scopedesk-mcp\"\nargs = [\"--shared\"]\n")
         for format in DeskLaunchConfig.allCases {
             do { _ = try format.text(server: URL(fileURLWithPath: "/tmp/\n")); fatalError() } catch is ScopeError {}
         }
@@ -1223,7 +1265,7 @@ struct DeskTests {
         model.stop()
         try await wait { !model.locked }
         let saved = model.frame
-        precondition(model.error == nil && model.status == "已停止")
+        precondition(model.error == nil && model.status == L("Stopped"))
         model.request.simulation.rateHz = 10
         model.acquire()
         try await wait { !model.locked }
@@ -1258,7 +1300,7 @@ struct DeskTests {
         model.acquire(loop: true)
         try await wait { !model.locked }
         precondition(model.frame.first == saved.first + 3000 && model.frame.count == 1096)
-        precondition(model.error == nil && model.status.contains("回放结束"))
+        precondition(model.error == nil && model.status == L("Playback ended · {0} frames", 3))
         let raw = root.appendingPathComponent("sample.csv")
         try Data("sample,A0_code\n310,88\n311,77\n312,33\n".utf8).write(to: raw)
         model.request.limit = 2

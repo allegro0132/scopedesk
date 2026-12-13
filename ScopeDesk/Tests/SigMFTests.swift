@@ -71,7 +71,7 @@ import Foundation
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: root, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: root) }
-        let meta = root.appendingPathComponent("台架 001.sigmf-meta")
+        let meta = root.appendingPathComponent(ScopeLanguage.simplifiedChinese.nativeName + " 001.sigmf-meta")
         let data = SigMF.companion(meta)
         let library = try FileLibrary(root)
         let csv = root.appendingPathComponent("in.csv")

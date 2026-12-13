@@ -18,7 +18,7 @@ actor DeskCapture {
 
         func convert(_ frame: ScopeFrame) throws -> (ScopeFrame, Parent) {
             guard frame.intervalS == dt, frame.unit == unit else {
-                throw ScopeError("输入时基或单位改变，已暂停 DDC。请返回输入并重新设置。")
+                throw ScopeError(L("The input clock or units changed. DDC paused. Return to the input to reconfigure."))
             }
             var hits: TriggerSearch.Result?
             var shift = 0
@@ -26,14 +26,14 @@ actor DeskCapture {
                 let values = try frame.samples(trigger.channel, 0..<frame.count)
                 let found = try trigger.settings.find(values, limit: 4096)
                 guard found.matches.indices.contains(trigger.match) else {
-                    throw ScopeError("新输入中没有第 \(trigger.match + 1) 条触发记录，保留上一帧 DDC 结果")
+                    throw ScopeError(L("Trigger record {0} is missing from the new input. Last DDC result retained.", trigger.match + 1))
                 }
                 hits = found
                 shift = found.matches[trigger.match].range.lowerBound - trigger.anchor
             }
             let range = selection.map { ($0.lowerBound + shift)..<($0.upperBound + shift) } ?? (0..<frame.count)
             guard range.lowerBound >= 0, range.upperBound <= frame.count else {
-                throw ScopeError("新输入不足以覆盖 DDC 选区，请返回输入并缩小选区")
+                throw ScopeError(L("The new input is too short for the DDC gate. Return to the input and shorten the gate."))
             }
             let result = try DDCResult(frame: frame, range: range, channel: channel, quadrature: quadrature,
                                        settings: settings)
@@ -92,11 +92,11 @@ actor DeskCapture {
         if request.source == .device {
             guard !loop || request.monitorCache, recording == nil,
                   settings.mode == .sample || settings.mode == .peak else {
-                throw ScopeError("实卡仅支持读取已有缓存与峰值检测。连续查看请先启用只读监看")
+                throw ScopeError(L("Device mode supports cache reads and peak detection. Enable read-only monitoring for continuous updates."))
             }
         }
         if settings.mode == .average && request.source == .file && request.followLatest && !loop {
-            throw ScopeError("跟随平均需要多个不同的文件版本，请点击跟随")
+            throw ScopeError(L("Averaging across file versions requires Follow."))
         }
         if settings.mode == .roll {
             roll = try ScopeRoll(capacity: settings.rollDepth)
@@ -121,7 +121,7 @@ actor DeskCapture {
         var observed: String?
         if follow, let file = input.file {
             observed = ScopeSnapshot.revision(of: file)
-            guard observed != nil else { throw ScopeError("跟随的文件已移除或不是普通文件") }
+            guard observed != nil else { throw ScopeError(L("The monitored file was removed or is no longer a regular file.")) }
             if observed == revision { return nil }
         }
         let raw: ScopeFrame
@@ -145,7 +145,7 @@ actor DeskCapture {
         if monitor {
             if let previousCache {
                 guard previousCache.metadata.details["registryID"] == raw.metadata.details["registryID"] else {
-                    throw ScopeError("板卡身份已改变，缓存监看已停止")
+                    throw ScopeError(L("Card identity changed. Cache monitoring stopped."))
                 }
                 if previousCache.metadata == raw.metadata && previousCache.values == raw.values { return nil }
             }
@@ -169,7 +169,7 @@ actor DeskCapture {
         case .sample: frame = raw
         case .peak: frame = try raw.peakDetected(width: settings.peakWidth)
         case .roll:
-            guard var buffer = roll else { throw ScopeError("滚动窗口未初始化") }
+            guard var buffer = roll else { throw ScopeError(L("The roll buffer is unavailable.")) }
             frame = try buffer.append(raw)
             roll = buffer
         case .average:
@@ -178,7 +178,7 @@ actor DeskCapture {
             guard average.count == settings.averages else {
                 if input.source != .simulation && !atLimit {
                     guard let next else {
-                        throw ScopeError("只有 \(average.count) 帧可平均，需要 \(settings.averages) 帧。请减小页长或平均次数")
+                        throw ScopeError(L("Only {0} of {1} frames are available. Reduce the page length or averaging count.", average.count, settings.averages))
                     }
                     cursor = next
                 }

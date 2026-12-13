@@ -1,9 +1,9 @@
 import Foundation
 
 enum IntegrityView: String, CaseIterable {
-    case eye = "眼图"
-    case edges = "边沿叠加"
-    case timing = "TIE 趋势"
+    case eye = "Eye"
+    case edges = "Edge overlay"
+    case timing = "TIE trend"
 }
 
 extension DeskModel {
@@ -61,17 +61,17 @@ extension DeskModel {
         guard plot == .time else { return }
         a = Int(cycle.crossingSample.rounded())
         b = Int((cycle.crossingSample + cycle.periodSamples).rounded())
-        let precise = cycle.periodS.map { String(format: "%.8g s", $0) } ?? String(format: "%.8g 点", cycle.periodSamples)
-        status = "PWM #\(cycle.index + 1) · 插值周期 \(precise) · 游标取最近样点"
+        let precise = cycle.periodS.map { String(format: "%.8g s", $0) } ?? String(format: L("%.8g samples"), cycle.periodSamples)
+        status = L("PWM #{0} · interpolated period {1} · nearest samples marked", cycle.index + 1, precise)
     }
 
     func showTimingInTime(_ item: TimingEvent) {
         guard plot == .integrity, !locked else { return }
         showSignalInTime(item.first, item.count)
         guard plot == .time else { return }
-        let direction = item.rising ? "上升沿" : "下降沿"
+        let direction = item.rising ? L("Rising edge") : L("Falling edge")
         let delta = String(format: "%+.6g UI", item.tieUI)
-        status = "\(direction) #\(item.index + 1) · TIE \(delta) · 游标标出交越两侧样点"
+        status = L("{0} #{1} · TIE {2} · samples bracketing the crossing marked", direction, item.index + 1, delta)
     }
 
     /// Inspect with the time cursors without losing the measurement gate
@@ -90,7 +90,7 @@ extension DeskModel {
         b = first + count - 1
         cursors = true
         gate = .record
-        status = "\(plot.rawValue) · \(primary) · 源点号 \(frame.first + first)…\(frame.first + b)"
+        status = L("{0} · {1} · source samples {2}…{3}", plot.label, primary, frame.first + first, frame.first + b)
         plot = .time
         inspector = 2
     }
@@ -106,6 +106,6 @@ extension DeskModel {
         plot = state.plot
         inspector = 2
         signalReturn = nil
-        status = "已恢复\(plot.rawValue)分析选区"
+        status = L("Restored the {0} analysis gate", plot.label)
     }
 }

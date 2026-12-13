@@ -19,7 +19,7 @@ enum DeskRadioCSV {
         func source(_ sample: Int) -> Int { origin.sourceFirst + sample * origin.sourceStride }
         switch type {
         case .rfTrace:
-            guard let r = data.rf else { throw ScopeError("请先计算频谱") }
+            guard let r = data.rf else { throw ScopeError(L("Calculate the spectrum first.")) }
             let held = data.rfPreview?.hold?.traces
             let header = "bin,frequency_Hz,tuned_Hz,unit,meanPower,minPower,maxPower,psd,binRMS,toneRMS,bin_dBm,tone_dBm" +
                 (held == nil ? "" : ",holdFrames,holdSegments,holdMeanPower,holdMinPower,holdMaxPower,holdPSD")
@@ -34,7 +34,7 @@ enum DeskRadioCSV {
             }
         case .rfTrend:
             guard let r = data.rf, let t0 = frame.time(data.key.range.lowerBound) else {
-                throw ScopeError("请先计算带内功率")
+                throw ScopeError(L("Calculate band power first."))
             }
             let header = "segment,first,count,sourceFirst,sourceStride,time_s,relative_s,low_Hz,high_Hz," +
                 "center_Hz,unit,power,rms,dBm"
@@ -47,7 +47,7 @@ enum DeskRadioCSV {
                 return "\(a),\(t0 + t),\(t),\(label),\(p),\(sqrt(p)),\(num(r.dBm(p)))"
             }
         case .waterfall:
-            guard let r = data.rf, r.waterfall.rows > 0 else { throw ScopeError("请先开启瀑布图") }
+            guard let r = data.rf, r.waterfall.rows > 0 else { throw ScopeError(L("Enable the waterfall first.")) }
             let grid = r.waterfall, start = data.key.range.lowerBound
             let header = "row,column,firstSegment,segments,first,count,sourceFirst,sourceStride,time_s," +
                 "firstBin,bins,low_Hz,high_Hz,center_Hz,unit,maxPower,max_dBm"
@@ -63,7 +63,7 @@ enum DeskRadioCSV {
                 return "\(a),\(b),\(c),\(unit),\(value),\(num(r.dBm(value)))"
             }
         case .iq:
-            guard let r = data.iq else { throw ScopeError("请先计算 I/Q") }
+            guard let r = data.iq else { throw ScopeError(L("Calculate I/Q first.")) }
             let header = "sample,sourceSample,time_s,unit,i,q,magnitude,phase_deg,cyclesPerSample,frequency_Hz"
             let unit = DeskCSV.quoted(r.unit)
             try rows(header, r.samplesUsed) { n in
@@ -73,7 +73,7 @@ enum DeskRadioCSV {
             }
         case .symbols:
             guard let r = data.vsa, r.symbolCount > 0, let t0 = frame.startS, let dt = frame.intervalS else {
-                throw ScopeError("当前选区没有可导出的 VSA 符号")
+                throw ScopeError(L("No VSA symbols to export in the selected range."))
             }
             let header = "index,sample,sourceSample,time_s,decision,i,q,idealI,idealQ,evm_percent," +
                 "magnitudeError_percent,phaseError_deg,reliable"
@@ -83,7 +83,7 @@ enum DeskRadioCSV {
                 let b = "\(s.i),\(s.q),\(s.idealI),\(s.idealQ),\(s.evmPercent)"
                 return "\(a),\(b),\(s.magnitudeErrorPercent),\(num(s.phaseErrorDeg)),\(r.reliable)"
             }
-        default: throw ScopeError("未知的射频导出格式")
+        default: throw ScopeError(L("Unknown RF export format."))
         }
     }
 }

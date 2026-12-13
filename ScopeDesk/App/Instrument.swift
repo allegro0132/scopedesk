@@ -8,13 +8,13 @@ extension InstrumentStatus {
         let before = try target(name)
         let current = try Self.scan(run: run)
         guard try current.target(name) == before, current.cards.map(\.registryID) == cards.map(\.registryID) else {
-            throw ScopeError("板卡身份或状态已改变，请重新检查")
+            throw ScopeError(L("Card identity or status changed. Check again."))
         }
         let data = try run([name == "A" ? "single-a" : "single-b", before.identity])
         let result = try ScopeFrame.decodeCache(data, card: name, kind: .normal, raw: raw)
         guard result.metadata.details["registryID"] == before.identity,
               result.metadata.details["sequence"] == String(before.sequence + 1) else {
-            throw ScopeError("宿主返回的板卡或帧序号与本次采集不符，已停止")
+            throw ScopeError(L("Acquisition stopped. The host returned a different card or frame sequence."))
         }
         var info = result.metadata
         info.origin = "single"

@@ -126,7 +126,7 @@ extension DeskModel {
         inspector = 4
         let source = page, range = gateRange, settings = logic
         detecting = true
-        status = "正在识别协议和引脚…"
+        status = L("Identifying protocol and pins…")
         Task {
             defer { detecting = false }
             do {
@@ -135,17 +135,17 @@ extension DeskModel {
                                        settings: settings)
                 }.value
                 guard page.id == source.id, gateRange == range, logic == settings else {
-                    status = "选区或设置已改变，请重新识别"
+                    status = L("Selection or settings changed. Run detection again.")
                     return
                 }
                 detection = DeskDetection(id: source.id, range: range, options: settings, scan: scan)
                 if let best = scan.identified {
                     useCandidate(best)
                 } else {
-                    status = scan.candidates.isEmpty ? "未找到有足够证据的协议" : "存在多种可能，请核对候选协议与引脚"
+                    status = scan.candidates.isEmpty ? L("Insufficient evidence to identify the protocol.") : L("Multiple matches. Check the candidate protocols and pins.")
                 }
             } catch {
-                status = "协议识别未完成"
+                status = L("Protocol detection incomplete")
                 self.error = error.localizedDescription
             }
         }
@@ -156,14 +156,14 @@ extension DeskModel {
         selectedLogicIndex = nil
         logicPageAnchor = nil
         logicView = nil
-        status = "\(item.options.bus.title) · \(item.options.names.joined(separator: " / ")) · 评分 \(Int(item.confidence * 100))%"
-        if item.evidence["ambiguity"] == "spiDataDirection" { status += " · 请核对 MOSI / MISO 方向" }
+        status = L("{0} · {1} · score {2}%", item.options.bus.title, item.options.names.joined(separator: " / "), Int(item.confidence * 100))
+        if item.evidence["ambiguity"] == "spiDataDirection" { status += L(" · Check MOSI / MISO direction") }
     }
 
     func swapSPIData() {
         guard !locked, let swapped = logic.swappedSPI else { return }
         logic = swapped
-        status = "已互换 SPI 数据线 · MOSI \(swapped.data) · MISO \(swapped.secondary ?? "")"
+        status = L("SPI lines swapped · MOSI {0} · MISO {1}", swapped.data, swapped.secondary ?? "")
     }
 
     func turnLogicPage(_ offset: Int, selecting: Int? = nil) {
@@ -205,6 +205,6 @@ extension DeskModel {
         b = event.first + event.count - 1
         cursors = true
         plot = .time
-        status = "\(logic.bus.title) · \(event.value)"
+        status = "\(logic.bus.title) · \(event.displayValue)"
     }
 }

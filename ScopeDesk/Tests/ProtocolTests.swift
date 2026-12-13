@@ -146,9 +146,10 @@ enum ProtocolTests {
         try client.send(#"{"jsonrpc":"2.0","method":"tools/call","params":{"name":"test"}}"#)
         try client.send(#"{"jsonrpc":"2.0","id":2,"result":{}}"#)
         try client.send(#"{"jsonrpc":"2.0","method":"notifications/cancelled"}"#)
-        let small = try client.call(["input": "测量\n波形"])
+        let unicode = "Measurement\n" + ScopeLanguage.simplifiedChinese.nativeName
+        let small = try client.call(["input": unicode])
         let echoed = try textObject(small)
-        precondition(echoed["calls"] as? Int == 1 && (echoed["args"] as! Object)["input"] as? String == "测量\n波形")
+        precondition(echoed["calls"] as? Int == 1 && (echoed["args"] as! Object)["input"] as? String == unicode)
         precondition((small["structuredContent"] as! NSDictionary) == (echoed as NSDictionary))
         let bad = try client.call(["mode": "bad"])
         precondition(bad["isError"] as? Bool == true && text(bad) == "Bad input")

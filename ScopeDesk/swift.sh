@@ -15,6 +15,6 @@ logic=(ScopeDesk/Logic/{LogicTypes,LogicInput,LogicAnalysis,LogicDetection,Seria
 rf=(ScopeDesk/RF/*.swift)
 core=("${base[@]}" ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift "${logic[@]}" "${rf[@]}")
 server=("${core[@]}" ScopeDesk/Protocol/*.swift ScopeDesk/Server/*.swift)
-modelSources=("${core[@]}" ScopeDesk/App/{DeskModel,DeskPage,AudioAxis,DeskCapture,DeskLogicModel,DeskSignalModel,DeskMeterModel,DeskRadioModel,RadioPreview,RadioExport,EventExport,Report,Instrument,LaunchConfig}.swift)
+modelSources=("${core[@]}" ScopeDesk/App/{Language,DeskModel,DeskPage,AudioAxis,DeskCapture,DeskLogicModel,DeskSignalModel,DeskMeterModel,DeskRadioModel,RadioPreview,RadioExport,EventExport,Report,Instrument,LaunchConfig}.swift)
 appSources=("${modelSources[@]}" ScopeDesk/Assets/Pulse.swift ScopeDesk/App/{AnalysisControls,AnalysisPlot,Inspector,Theme,TimePlot,Workspace,LogicControls,LogicEvents,LogicPlot,SignalControls,SignalPlot,SignalReadouts,TimingPlot,MeterControls,MeterPlot,MeterTable,AudioControls,AudioPlot,AudioTable,Guide,GuideView}.swift)
 appSources+=(ScopeDesk/App/{RadioControls,RFPlot,RFTimePlot,VectorPlot,RadioTable}.swift)

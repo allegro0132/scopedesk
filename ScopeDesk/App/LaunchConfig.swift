@@ -6,7 +6,7 @@ enum DeskLaunchConfig: CaseIterable {
 
     func text(server: URL) throws -> String {
         guard server.isFileURL, !server.path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
-            throw ScopeError("MCP 程序路径无效")
+            throw ScopeError(L("Invalid MCP executable path."))
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]

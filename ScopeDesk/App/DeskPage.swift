@@ -2,38 +2,42 @@ import Foundation
 import CoreGraphics
 
 enum DeskPlot: String, CaseIterable, Codable {
-    case time = "时域"
-    case spectrum = "频谱"
-    case rf = "频谱仪"
+    case time = "Time"
+    case spectrum = "Spectrum"
+    case rf = "Analyzer"
     case iq = "I/Q"
     case vsa = "VSA"
-    case audio = "音频"
+    case audio = "Audio"
     case xy = "XY"
-    case histogram = "分布"
-    case logic = "逻辑"
+    case histogram = "Histogram"
+    case logic = "Logic"
     case pwm = "PWM"
-    case integrity = "完整性"
-    case dmm = "万用表"
-    case counter = "计频器"
+    case integrity = "Integrity"
+    case dmm = "DMM"
+    case counter = "Counter"
 
     var signal: Bool { self == .pwm || self == .integrity }
     var meter: Bool { self == .dmm || self == .counter }
     var radio: Bool { self == .rf || self == .iq || self == .vsa }
     var needsClock: Bool { self == .spectrum || self == .audio || self == .rf || self == .vsa }
     var needsPair: Bool { self == .xy || self == .iq || self == .vsa }
-    var label: String { self == .spectrum ? "FFT" : rawValue }
+    var label: String { self == .spectrum ? "FFT" : L(rawValue) }
+}
+
+extension ScopeFrame {
+    var displaySource: String { rfSourceTitle ?? acquisitionSourceTitle }
 }
 
 enum DeskSource: String, CaseIterable, Codable {
-    case simulation = "模拟源"
-    case file = "文件"
-    case device = "实卡"
+    case simulation = "Simulator"
+    case file = "File"
+    case device = "Device"
 }
 
 enum DeskGate: String, CaseIterable, Codable {
-    case record = "记录"
-    case visible = "视窗"
-    case cursors = "游标间"
+    case record = "Record"
+    case visible = "View"
+    case cursors = "Cursors"
 }
 
 /// A single immutable trace, retaining its index without copying or pinning
@@ -48,7 +52,7 @@ struct DeskReference: Equatable {
     init(_ page: DeskPage, channel: String) throws {
         let source = page.sourceFrame(channel)
         guard let index = page.index(channel), let metrics = page.metrics[channel] else {
-            throw ScopeError("参考通道不可用")
+            throw ScopeError(L("Reference channel unavailable"))
         }
         self.frame = try source.slice(0..<source.count, channels: [channel])
         self.name = channel
@@ -69,7 +73,7 @@ struct DeskMath: Equatable {
 
     func apply(_ frame: ScopeFrame) throws -> ScopeFrame {
         let filter = operation == .lowPass || operation == .highPass
-        guard !frame.channels.contains("M") else { throw ScopeError("当前已是数学通道，请选择原始波形") }
+        guard !frame.channels.contains("M") else { throw ScopeError(L("Select the original waveform instead of the math channel.")) }
         return try frame.math(operation, on: primary, with: operation.needsSecond ? secondary : nil,
                               range: 0..<frame.count, width: width, cutoffHz: filter ? cutoffHz : nil,
                               reference: reference?.frame)
@@ -121,7 +125,7 @@ struct DeskRequest: Equatable {
             }
             return try .simulate(simulation, first: offset)
         case .file:
-            guard let file else { throw ScopeError("请先打开波形文件") }
+            guard let file else { throw ScopeError(L("Open a waveform file first.")) }
             return try ScopeFrame.open(file, record: record, first: offset, limit: limit, raw: raw)
                 .splittingLanes(splitLanes)
         case .device:
@@ -178,7 +182,7 @@ actor DeskReplay {
 
     func page(record: Int, offset: Int) throws -> ScopeFrame {
         guard (1...Waveform.maxSamples).contains(limit), record > 0, offset >= 0 else {
-            throw ScopeError("回放段号、起点或每页上限无效")
+            throw ScopeError(L("Invalid record, start position or page size for playback."))
         }
         if let buffer, buffer.record == record, offset >= buffer.offset {
             let i = offset - buffer.offset
@@ -188,14 +192,14 @@ actor DeskReplay {
         }
         let before = ScopeSnapshot.revision(of: file)
         guard let before, revision == nil || before == revision else {
-            throw ScopeError("回放文件已移除或被替换，请重新打开或使用跟随模式")
+            throw ScopeError(L("The file was removed or replaced. Reopen it or use Follow."))
         }
         let capacity = file.pathExtension.lowercased() == "pxcap"
             ? Waveform.maxSamples / limit * limit : Waveform.maxSamples
         buffer = nil
         let chunk = try archive?.page(record: record, first: offset, limit: capacity, raw: raw)
             ?? ScopeFrame.open(file, record: record, first: offset, limit: capacity, raw: raw)
-        guard before == ScopeSnapshot.revision(of: file) else { throw ScopeError("回放读取期间文件发生变化") }
+        guard before == ScopeSnapshot.revision(of: file) else { throw ScopeError(L("The file changed during playback.")) }
         revision = before
         buffer = (record, offset, chunk)
         return try chunk.slice(0..<min(limit, chunk.count)).splittingLanes(lanes)
@@ -209,7 +213,7 @@ struct DeskRecording {
     let limit: Int
 
     init(parent: URL, limit: Int) throws {
-        guard (1...10_000).contains(limit) else { throw ScopeError("录制上限为 1 至 10000 帧") }
+        guard (1...10_000).contains(limit) else { throw ScopeError(L("Set a recording limit of 1 to 10,000 frames.")) }
         self.limit = limit
         folder = parent.appendingPathComponent("ScopeDesk-" + UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false,
@@ -217,10 +221,10 @@ struct DeskRecording {
     }
 
     func append(_ frame: ScopeFrame, ordinal: Int) throws {
-        guard (1...limit).contains(ordinal) else { throw ScopeError("已达到本次录制上限") }
+        guard (1...limit).contains(ordinal) else { throw ScopeError(L("Recording limit reached.")) }
         let space = try folder.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity
         if let space, space < frame.count * frame.channels.count * 8 + 128 * 1_048_576 {
-            throw ScopeError("录制空间不足，已停止并保留完整帧")
+            throw ScopeError(L("Recording stopped due to insufficient space. Complete frames were saved."))
         }
         let file = folder.appendingPathComponent(String(format: "%06d.scope", ordinal))
         try ScopeSnapshot.write(frame, to: file, replace: false)
@@ -332,7 +336,7 @@ struct DeskPage {
         let x = try values(key.channel, range)
         func quadrature() throws -> ArraySlice<Double> {
             guard key.channel != key.other, channels.contains(key.other), unit(key.other) == unit(key.channel) else {
-                throw ScopeError("请选择单位相同的两路信号作为 I 和 Q，或先将单路中频信号下变频")
+                throw ScopeError(L("Select two channels with matching units for I and Q, or downconvert a real IF signal first."))
             }
             return try values(key.other, range)
         }
@@ -388,7 +392,7 @@ struct DeskPage {
                                        settings: key.dmm ?? .init(), offset: key.signalOffset, limit: 96, bins: 512)
         case .counter:
             let options = key.counter ?? .init()
-            guard options.other != key.channel else { throw ScopeError("请选择不同的第二通道") }
+            guard options.other != key.channel else { throw ScopeError(L("Choose a different second channel.")) }
             let second = try options.other.map { try values($0, range) }
             result.counter = try CounterReport(x, other: second, intervalS: frame.intervalS, settings: options,
                                                offset: key.signalOffset, limit: 96, bins: 512)

@@ -1,14 +1,14 @@
 import Foundation
 
 enum RFDisplay: String, CaseIterable {
-    case both = "双图", trace = "频谱", waterfall = "瀑布", zero = "零扫宽"
+    case both = "Both", trace = "Spectrum", waterfall = "Waterfall", zero = "Zero span"
 }
 enum RFScale: String, CaseIterable {
-    case tone = "谱线", bin = "每点", psd = "密度"
+    case tone = "Tone", bin = "Bin", psd = "Density"
 }
 enum RFMarker: String, CaseIterable { case a = "A", b = "B" }
-enum IQTrace: String, CaseIterable { case envelope = "包络", frequency = "瞬时频率", phase = "相位" }
-enum VSATrace: String, CaseIterable { case evm = "EVM", magnitude = "幅度误差", phase = "相位误差" }
+enum IQTrace: String, CaseIterable { case envelope = "Envelope", frequency = "Instantaneous frequency", phase = "Phase" }
+enum VSATrace: String, CaseIterable { case evm = "EVM", magnitude = "Magnitude error", phase = "Phase error" }
 
 /// Work in relative frequency so a narrow span remains well defined for
 /// SigMF captures with a large center. Only the rendered labels are tuned.
@@ -272,7 +272,7 @@ extension DeskModel {
     var ddcPreview: Result<DDCPlan, Error> {
         Result {
             guard frame.channels.contains(primary), !usesQuadrature || radioPair else {
-                throw ScopeError("DDC 需要原始通道。复输入还需选择不同的 I、Q 两路。")
+                throw ScopeError(L("DDC requires a source channel. Choose distinct I and Q channels for complex input."))
             }
             return try DDCPlan(frame: frame, range: gateRange, channel: primary,
                                quadrature: usesQuadrature ? secondary : nil, settings: radio.ddc)

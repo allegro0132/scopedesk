@@ -18,17 +18,17 @@ final class DeskCSV {
                       generate: (DeskCSV) throws -> Int) throws {
         let temp = url.deletingLastPathComponent().appendingPathComponent(".\(UUID().uuidString).partial")
         let fd = Darwin.open(temp.path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0o600)
-        guard fd >= 0 else { throw ScopeError("无法创建事件文件") }
+        guard fd >= 0 else { throw ScopeError(L("Cannot create the event file.")) }
         let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         defer { try? file.close(); Darwin.unlink(temp.path) }
         let csv = DeskCSV(file: file, header: header)
         let total = try generate(csv)
         if let error = csv.error { throw error }
-        guard csv.ordinal == total, total == expected else { throw ScopeError("导出事件数与分析结果不一致") }
+        guard csv.ordinal == total, total == expected else { throw ScopeError(L("The exported event count differs from the analysis.")) }
         try csv.flush()
         try file.synchronize()
         try file.close()
-        guard Darwin.rename(temp.path, url.path) == 0 else { throw ScopeError("无法保存事件文件") }
+        guard Darwin.rename(temp.path, url.path) == 0 else { throw ScopeError(L("Cannot save the event file.")) }
     }
 
     /// Producers have nonthrowing callbacks. Latch the first error and stop
@@ -108,7 +108,7 @@ enum DeskSignalCSV {
     private static func validate(_ samples: ArraySlice<Double>, frame: ScopeFrame, channel: String) throws {
         guard let column = frame.values[channel], !samples.isEmpty, samples.startIndex >= 0,
               samples.endIndex <= frame.count, samples.elementsEqual(column[samples.indices]) else {
-            throw ScopeError("测量选区与原始通道不一致")
+            throw ScopeError(L("The measurement range does not match the source channel."))
         }
     }
 
@@ -143,7 +143,7 @@ enum DeskSignalCSV {
             guard result.total == report.total, result.issueCount == report.issueCount,
                   result.threshold == report.threshold, result.hysteresis == report.hysteresis,
                   result.periodS?.mean == report.periodS?.mean else {
-                throw ScopeError("PWM 测量结果已变化，请重新分析")
+                throw ScopeError(L("PWM results changed. Analyze again."))
             }
             return result.matches
         }
@@ -152,7 +152,7 @@ enum DeskSignalCSV {
     static func timing(_ samples: ArraySlice<Double>, frame: ScopeFrame, channel: String,
                        report: IntegrityReport, to url: URL) throws {
         guard let eye = report.eye, let trace = report.timing else {
-            throw ScopeError("尚未建立参考时钟，无法导出 TIE")
+            throw ScopeError(L("Set up a reference clock before exporting TIE."))
         }
         try validate(samples, frame: frame, channel: channel)
         let header = prefix + ",rising,crossingSample,crossing_s,referenceSample,reference_s,tieUI,tieSamples,tie_s,uiSamples"
@@ -173,7 +173,7 @@ enum DeskSignalCSV {
             let result = try SignalIntegrity(samples, intervalS: frame.intervalS, settings: report.settings, timing: request)
             guard let measured = result.report.timing, measured.worst == trace.worst,
                   result.report.eye?.uiSamples == eye.uiSamples, result.report.eye?.crossingSample == eye.crossingSample else {
-                throw ScopeError("TIE 参考时钟或交越已变化，请重新分析")
+                throw ScopeError(L("The reference clock or crossings changed. Analyze TIE again."))
             }
             return measured.total
         }
@@ -181,7 +181,7 @@ enum DeskSignalCSV {
 
     static func mask(_ samples: ArraySlice<Double>, frame: ScopeFrame, channel: String,
                      report: IntegrityReport, to url: URL) throws {
-        guard let eye = report.eye else { throw ScopeError("尚未建立眼图，无法导出掩模事件") }
+        guard let eye = report.eye else { throw ScopeError(L("Generate an eye diagram before exporting mask events.")) }
         try validate(samples, frame: frame, channel: channel)
         let header = prefix + ",minimum,maximum,maskMinimum,maskMaximum,maskWidthUI,maskHeight," +
                      "uiSamples,ui_s,bitRate_Hz,crossingSample"
@@ -201,7 +201,7 @@ enum DeskSignalCSV {
                   measured.maskMinimum == eye.maskMinimum, measured.maskMaximum == eye.maskMaximum,
                   measured.uiSamples == eye.uiSamples, measured.uiS == eye.uiS,
                   measured.crossingSample == eye.crossingSample else {
-                throw ScopeError("眼图掩模测量结果已变化，请重新分析")
+                throw ScopeError(L("Eye mask results changed. Analyze again."))
             }
             return measured.maskEvents
         }
@@ -232,7 +232,7 @@ extension DeskSignalCSV {
             guard result.series.alerts == report.series.alerts,
                   result.series.statistics?.mean == report.series.statistics?.mean,
                   result.series.plan.first == report.series.plan.first, frame.unit == report.inputUnit else {
-                throw ScopeError("万用表结果已变化，请重新测量")
+                throw ScopeError(L("Multimeter results changed. Measure again."))
             }
             return result.series.plan.total
         }
@@ -270,7 +270,7 @@ extension DeskSignalCSV {
             guard result.totalEdges == report.totalEdges, result.series.plan.first == report.series.plan.first,
                   result.series.statistics?.mean == report.series.statistics?.mean,
                   result.series.plan.durationS == report.series.plan.durationS else {
-                throw ScopeError("频率计数器结果已变化，请重新测量")
+                throw ScopeError(L("Counter results changed. Measure again."))
             }
             return result.series.plan.total
         }
