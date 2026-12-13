@@ -25,6 +25,15 @@ struct AnalysisHint: Codable, Sendable {
     let first, count: Int
     let action: Action
 
+    /// Optional display context is independent from the numeric tool call.
+    /// Old snapshots lack these fields. Nothing here can start an operation.
+    enum RadioView: String, Codable, Sendable {
+        case trace, waterfall, zeroSpan, zeroSpanRMS
+        case envelope, frequency, phase, errorVector
+    }
+    var radioView: RadioView?
+    var mixer: DDCSettings?
+
     static func read(_ frame: ScopeFrame) -> AnalysisHint? {
         guard let data = frame.analysisHint, data.count <= 4096,
               let hint = try? JSONDecoder().decode(AnalysisHint.self, from: data),

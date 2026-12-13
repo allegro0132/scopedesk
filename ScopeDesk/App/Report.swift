@@ -31,6 +31,8 @@ struct DeskSelection {
     let cursors: (Int, Int)?
     let mathOnly: Bool
     var timingView = false
+    var radioView: AnalysisHint.RadioView?
+    var mixer: DDCSettings?
 
     /// Manual publication contains only the gate. Continuous publication
     /// contains the full input page, so its gate can start at a nonzero offset.
@@ -89,7 +91,12 @@ struct DeskSelection {
             case .logic: return snapshot
             }
         }
-        let hint = AnalysisHint(first: first, count: key.range.count, action: action)
+        var hint = AnalysisHint(first: first, count: key.range.count, action: action, radioView: radioView)
+        if let mixer, key.plot.radio,
+           (try? DDCPlan(frame: frame, range: first..<(first + key.range.count), channel: key.channel,
+                         quadrature: key.complexRF || key.plot.needsPair ? key.other : nil, settings: mixer)) != nil {
+            hint.mixer = mixer
+        }
         snapshot.analysisHint = try? JSONEncoder().encode(hint)
         return snapshot
     }

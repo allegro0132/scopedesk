@@ -52,6 +52,7 @@ final class DeskModel: ObservableObject {
     private var pcmSource: InputBookmark? { inputs.last?.pcm == true ? inputs.last : nil }
     var pcmBus: LogicBus? { pcmSource?.logic.bus }
     var hasDDC: Bool { inputs.last?.pcm == false }
+    var parentVSA: VSASettings? { hasDDC ? inputs.last?.radio.vsa : nil }
     var ddcDepth: Int { inputs.filter { !$0.pcm }.count }
     @Published var logic = LogicOptions() {
         didSet {
@@ -571,7 +572,10 @@ final class DeskModel: ObservableObject {
                         parents[k].replaceInput(parent, request: k == 0 ? input : nil)
                     }
                     install(result, hits: update.hits, applied: applied, remember: !converted, preserve: loop && pages > 0,
-                            resetRadio: !sameInputs && pages == 0)
+                            resetRadio: (!sameInputs || !reuseDDC) && pages == 0)
+                    if !reuseDDC, !loop, input.source == .file, input.file?.pathExtension.lowercased() == "scope" {
+                        restoreRadioHint()
+                    }
                     if let root = parents.first {
                         inputs = parents
                         rememberInput(root.page.frame)
@@ -668,7 +672,8 @@ final class DeskModel: ObservableObject {
             matchedSettings.map { DeskSelection.Event(match: hit, channel: $0.1, settings: $0.0) }
         }
         return DeskSelection(page: page, key: key, gate: gate, event: event, cursors: cursors ? (a, b) : nil,
-                             mathOnly: exportMath, timingView: integrityView == .timing)
+                             mathOnly: exportMath, timingView: integrityView == .timing,
+                             radioView: radio.view(for: plot), mixer: plot.radio ? radio.ddc : nil)
     }
 
     func export(_ type: DeskOutput, publish: Bool = false) {

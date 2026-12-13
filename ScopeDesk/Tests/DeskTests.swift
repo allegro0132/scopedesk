@@ -634,6 +634,12 @@ struct DeskTests {
         precondition(desk.primary == "I" && desk.secondary == "Q" && desk.serial == serial)
         let vsa = v.vsa!
         precondition(vsa.reliable && vsa.settings.modulation == .qam16 && vsa.evmRMSPercent! < 0.5)
+        desk.radio.vsa = .init()
+        desk.prepareRadio(previous: desk.frame, reset: true)
+        precondition(desk.radio.vsa == vsa.settings)
+        desk.radio.errorPlane = true
+        let savedVSA = root.appendingPathComponent("saved-vsa.scope")
+        try desk.selection.write(.snapshot, to: savedVSA, analysis: v)
         let worst = v.vectors!.first.peakIndex!
         precondition(vsa.symbols[worst].evmPercent == vsa.evmPeakPercent && desk.radio.index(v) == worst)
         desk.selectVector(13)
@@ -669,7 +675,79 @@ struct DeskTests {
         _ = try await ready()
         precondition(desk.frame.values == expected && desk.request.demoRadio == nil)
         precondition(desk.radio.complex && desk.radio.rf.impedanceOhms == nil)
+        desk.open(savedVSA)
+        let restored = try await ready()
+        precondition(desk.plot == .vsa && desk.inspector == 2 && desk.radio.errorPlane && !desk.hasDDC)
+        precondition(restored.vsa?.settings == vsa.settings && restored.vsa?.evmRMSPercent == vsa.evmRMSPercent)
+        precondition(desk.gate == .record && !desk.cursors && desk.centerHz == 1e6)
         print("Desktop RF: spectrum, waterfall, IQ, VSA, reversible DDC cascade, symbol links and SigMF passed")
+    }
+
+    static func radioSnapshots(_ folder: URL) async throws {
+        let desk = DeskModel(), url = folder.appendingPathComponent("radio-selection.scope")
+        func reopen() async throws {
+            desk.plot = .time
+            desk.radio = .init()
+            desk.setGate(.record)
+            desk.open(url)
+            try await wait { !desk.locked }
+            precondition(desk.error == nil)
+        }
+        desk.showRadioDemo(.iq)
+        try await wait { !desk.locked }
+        desk.select("Q")
+        desk.radio.iq = .init(removeDC: true, conjugate: true)
+        desk.radio.iqTrace = .phase
+        desk.radio.ddc = .init(centerHz: 20_000, bandwidthHz: 180_000, decimation: 3, phaseDegrees: 7)
+        let mixer = desk.radio.ddc
+        desk.setGate(.cursors)
+        desk.a = 257; desk.b = 8448
+        await desk.refreshAnalysis()
+        let iq = desk.current!.iq!
+        let annotated = desk.selection.annotated(desk.frame, analysis: desk.current)
+        try ScopeSnapshot.write(annotated, to: url)
+        try await reopen()
+        precondition(desk.plot == .iq && desk.primary == "Q" && desk.secondary == "I")
+        precondition(desk.radio.iq == iq.settings && desk.radio.iqTrace == .phase && desk.radio.ddc == mixer)
+        precondition(desk.gate == .cursors && desk.cursors && desk.gateRange == 257..<8449)
+        await desk.refreshAnalysis()
+        precondition(desk.current?.iq?.meanFrequencyHz == iq.meanFrequencyHz)
+        desk.plot = .rf
+        desk.radio.display = .zero
+        desk.radio.trendLinear = true
+        desk.radio.rf = .init(fftSize: 512, overlap: 0.75, lowHz: -135_000, highHz: -75_000)
+        await desk.refreshAnalysis()
+        let rf = desk.current!.rf!
+        try desk.selection.write(.snapshot, to: url, analysis: desk.current)
+        try await reopen()
+        precondition(desk.plot == .rf && desk.radio.complex && desk.radio.rf == rf.settings)
+        precondition(desk.gate == .record && desk.frame.first == 257 && desk.frame.count == 8192)
+        precondition(desk.radio.display == .zero && desk.radio.trendLinear)
+        await desk.refreshAnalysis()
+        precondition(desk.current?.rf?.trend.power == rf.trend.power)
+
+        // A valid DDC hint must never transform the saved data automatically.
+        var sample = try RFDemo.qamIF.frame(first: 0, count: 8192)
+        let action = AnalysisHint.Action.ddc(channel: "A0", quadrature: nil, settings: mixer)
+        let valid = DDCSettings(centerHz: 999_000, bandwidthHz: 300_000, decimation: 4, phaseDegrees: -6)
+        let ddc = AnalysisHint.Action.ddc(channel: "A0", quadrature: nil, settings: valid)
+        sample.analysisHint = try JSONEncoder().encode(AnalysisHint(first: 0, count: sample.count, action: ddc))
+        try ScopeSnapshot.write(sample, to: url)
+        try await reopen()
+        precondition(desk.plot == .rf && desk.radio.ddc == valid && !desk.hasDDC && desk.frame.values == sample.values)
+        desk.request.limit = 512
+        try await reopen()
+        precondition(desk.frame.analysisHint == nil && desk.plot == .time && desk.frame.count == 512)
+        desk.request.limit = Waveform.maxSamples
+        for bad in [AnalysisHint(first: 0, count: sample.count, action: action),
+                    AnalysisHint(first: Int.max, count: sample.count, action: ddc),
+                    AnalysisHint(first: 0, count: 8192, action: .iq(channel: "A0", quadrature: "Q", settings: .init()))] {
+            sample.analysisHint = try JSONEncoder().encode(bad)
+            try ScopeSnapshot.write(sample, to: url)
+            try await reopen()
+            precondition(desk.plot == .time && !desk.hasDDC && desk.frame.count == 8192)
+        }
+        print("Desktop RF snapshots: restored channels, gates, zero-span, IQ and DDC settings, rejected unsafe hints")
     }
 
     static func radioRun(_ folder: URL) async throws {
@@ -1135,6 +1213,7 @@ struct DeskTests {
         try await instruments(root)
         try await audioWorkspace(root)
         try await radioWorkspace(root)
+        try await radioSnapshots(root)
         try await radioRun(root)
         print("Desk model: acquisitions, replay, trigger gates, math, reference, history, error recovery and stop passed")
     }

@@ -72,6 +72,26 @@ struct DeskRadio {
     var showTrajectory = false
     var errorPlane = false
 
+    func view(for plot: DeskPlot) -> AnalysisHint.RadioView? {
+        switch plot {
+        case .rf:
+            switch display {
+            case .both: return nil
+            case .trace: return .trace
+            case .waterfall: return .waterfall
+            case .zero: return trendLinear ? .zeroSpanRMS : .zeroSpan
+            }
+        case .iq:
+            switch iqTrace {
+            case .envelope: return .envelope
+            case .frequency: return .frequency
+            case .phase: return .phase
+            }
+        case .vsa: return errorPlane ? .errorVector : nil
+        default: return nil
+        }
+    }
+
     mutating func resetBand() {
         zoom = nil
         markerA = nil
@@ -195,7 +215,8 @@ extension DeskModel {
 
     func prepareRadio(previous: ScopeFrame, reset: Bool) {
         let fields = frame.metadata.details
-        let demo = fields["rfDemo"].flatMap(RFDemo.init(rawValue:))
+        let demo = frame.metadata.format == "rfDemo" && frame.metadata.origin == "simulation"
+            ? fields["rfDemo"].flatMap(RFDemo.init(rawValue:)) : nil
         guard reset || previous.channels != frame.channels || previous.intervalS != frame.intervalS
                 || previous.unit != frame.unit || previous.metadata.details["rfDemo"] != fields["rfDemo"] else { return }
         let named = frame.channels.contains("I") && frame.channels.contains("Q")
@@ -204,13 +225,68 @@ extension DeskModel {
         let rate = frame.intervalS.map { 1 / $0 }
         state.complex = named
         state.ddc = demo?.ddcSettings ?? DDCSettings(centerHz: named ? 0 : (rate ?? 0) / 4, decimation: named ? 1 : 4)
-        state.vsa = demo?.vsaSettings ?? VSASettings(symbolRateHz: (rate ?? 1e6) / 10)
+        state.vsa = demo?.vsaSettings ?? parentVSA ?? VSASettings(symbolRateHz: (rate ?? 1e6) / 10)
         state.rf = demo?.rfSettings ?? .init()
         if frame.unit != "V" { state.rf.impedanceOhms = nil }
         if frame.unit == "FS" { state.rf.fullScale = 1 }
         state.tuned = centerHz != nil
         state.iqTrace = demo == .iq ? .envelope : .frequency
         radio = state
+    }
+
+    /// Only a complete, explicitly opened snapshot may select a workspace.
+    /// Continuous acquisition, paging and history preserve the user's choices.
+    func restoreRadioHint() {
+        guard let hint = AnalysisHint.read(frame), let pair = try? hint.radioInputs(in: frame) else { return }
+        let target: DeskPlot
+        var state = radio
+        state.setComplex(pair.quadrature != nil, rate: frame.intervalS.map { 1 / $0 })
+        let range = hint.first..<(hint.first + hint.count)
+        if let mixer = hint.mixer,
+           (try? DDCPlan(frame: frame, range: range, channel: pair.channel,
+                         quadrature: pair.quadrature, settings: mixer)) != nil {
+            state.ddc = mixer
+        }
+        switch hint.action {
+        case .rf(_, _, let settings):
+            state.rf = settings
+            switch hint.radioView {
+            case .trace: state.display = .trace
+            case .waterfall: state.display = .waterfall
+            case .zeroSpan, .zeroSpanRMS:
+                state.display = .zero
+                state.trendLinear = hint.radioView == .zeroSpanRMS
+            default: break
+            }
+            if settings.waterfallRows == 0 && state.display != .zero { state.display = .trace }
+            target = .rf
+        case .iq(_, _, let settings):
+            state.iq = settings
+            switch hint.radioView {
+            case .phase: state.iqTrace = .phase
+            case .envelope: state.iqTrace = .envelope
+            case .frequency: state.iqTrace = .frequency
+            default: break
+            }
+            target = .iq
+        case .vsa(_, _, let settings):
+            state.vsa = settings
+            state.errorPlane = hint.radioView == .errorVector
+            target = .vsa
+        case .ddc(_, _, let settings):
+            // Restore editor values only. Conversion requires an explicit click.
+            state.ddc = settings
+            target = .rf
+        default: return
+        }
+        select(pair.channel)
+        if let q = pair.quadrature { secondary = q; hidden.remove(q) }
+        radio = state
+        setGate(range == 0..<frame.count ? .record : .cursors)
+        cursors = gate == .cursors
+        if cursors { a = range.lowerBound; b = range.upperBound - 1 }
+        plot = target
+        inspector = 2
     }
 
     func selectVector(_ index: Int) {
