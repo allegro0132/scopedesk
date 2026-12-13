@@ -41,7 +41,7 @@ struct LogicDetection: Sendable {
                 ["crcMatched", "validFrames", "validPackets", "validBytes", "framingErrors", "valid",
                  "bytes", "frames", "transactions", "completeSegments", "baudSource", "sampleEdge",
                  "alignment", "ambiguousModes", "words", "pixels", "resets", "presence", "switched",
-                 "frameRateHz", "wordBits", "repeats", "ambiguity", "payloadBytes"].contains(key)
+                 "frameRateHz", "wordBits", "repeats", "ambiguity", "payloadBytes", "completedNegotiations"].contains(key)
             }
             best[options.bus] = LogicCandidate(options: options, baud: out.baud,
                                                dataBaud: out.details["dataBaud"].flatMap(Double.init),

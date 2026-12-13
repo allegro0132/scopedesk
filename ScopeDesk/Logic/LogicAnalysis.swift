@@ -18,6 +18,7 @@ extension LogicBus {
         case .ws2812: return "WS2812"
         case .usbls: return "USB LS"
         case .usbfs: return "USB FS"
+        case .usbpd: return "USB-C PD"
         }
     }
 
@@ -25,7 +26,7 @@ extension LogicBus {
     var usbPair: Bool { self == .usbls || self == .usbfs }
     var serialFormat: Bool { self == .uart || self == .rs232 || self == .modbus }
     var configurableBaud: Bool {
-        serialFormat || self == .can || self == .canfd || self == .lin || self == .onewire
+        serialFormat || self == .can || self == .canfd || self == .lin || self == .onewire || self == .usbpd
     }
 
     var exampleRate: Double {
@@ -33,6 +34,7 @@ extension LogicBus {
         case .nec: return 1_000_000
         case .ws2812: return 20_000_000
         case .usbls, .usbfs: return 96_000_000
+        case .usbpd: return 12_000_000
         default: return 10_000_000
         }
     }
@@ -70,6 +72,7 @@ extension ScopeFrame {
         case .modbus, .dmx512: lines = LogicDecode.industrialExample(bus)
         case .nec, .ws2812: lines = LogicDecode.pulseExample(bus)
         case .usbls, .usbfs: lines = LogicDecode.usbExample(bus)
+        case .usbpd: lines = LogicDecode.powerDeliveryExample()
         }
         guard let n = lines.values.first?.count, n > 0, lines.values.allSatisfy({ $0.count == n }),
               (1...Waveform.maxSamples).contains(count ?? n),
@@ -115,6 +118,8 @@ extension LogicInput {
         case .usbls, .usbfs:
             guard let minus = options.secondary else { throw ScopeError("USB 需要同时选择 D+ 和 D−") }
             return try LogicDecode.usb(data, secondary: signal(minus), options: options, offset: offset, limit: limit, consumer: consumer)
+        case .usbpd:
+            return try LogicDecode.powerDelivery(data, options: options, offset: offset, limit: limit, consumer: consumer)
         }
     }
 }

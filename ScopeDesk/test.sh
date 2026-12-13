@@ -20,6 +20,7 @@ check CANFD ScopeDesk/Logic/{LogicTypes,CAN,CANFD}.swift
 check PulseCodes ScopeDesk/Logic/{LogicTypes,PulseCodes}.swift
 check Peripheral ScopeDesk/Logic/{LogicTypes,Peripheral}.swift
 check USB ScopeDesk/Logic/{LogicTypes,USB}.swift
+check PowerDelivery ScopeDesk/Logic/{LogicTypes,PowerDelivery}.swift
 check LogicAnalysis ScopeDesk/Acquisition/{ScopeFrame,ScopeSimulation}.swift "${logic[@]}"
 check Acquisition ScopeDesk/Acquisition/*.swift
 check ArchiveReplay ScopeDesk/Acquisition/*.swift

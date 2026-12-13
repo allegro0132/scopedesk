@@ -2,7 +2,7 @@ import Foundation
 
 enum LogicBus: String, CaseIterable, Codable, Sendable {
     case uart, rs232, i2c, spi, can, lin, canfd, modbus, onewire, i2s, dmx512, nec, ws2812
-    case usbls, usbfs
+    case usbls, usbfs, usbpd
 }
 
 enum LogicParity: String, CaseIterable, Codable, Sendable {
@@ -31,7 +31,7 @@ struct LogicOptions: Equatable, Codable, Sendable {
 
     var names: [String] {
         switch bus {
-        case .uart, .rs232, .lin, .can, .canfd, .modbus, .onewire, .dmx512, .nec, .ws2812: return [data]
+        case .uart, .rs232, .lin, .can, .canfd, .modbus, .onewire, .dmx512, .nec, .ws2812, .usbpd: return [data]
         case .i2s: return [data, clock] + [select].compactMap { $0 }
         case .i2c: return [data, clock]
         case .usbls, .usbfs: return [data] + [secondary].compactMap { $0 }

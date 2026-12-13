@@ -129,7 +129,7 @@ def demo():
 def logic():
     c = Client()
     cases = dict(uart=16, rs232=17, i2c=19, spi=18, can=2, canfd=2, lin=2, modbus=2,
-                 onewire=32, i2s=16, dmx512=513, nec=2, ws2812=4, usbls=15, usbfs=15)
+                 onewire=32, i2s=16, dmx512=513, nec=2, ws2812=4, usbls=15, usbfs=15, usbpd=8)
     catalog = {t['name']: t['inputSchema']['properties'] for t in c.rpc('tools/list')['tools']}
     for tool in ('scope_open', 'scope_decode'):
         assert set(catalog[tool]['protocol']['enum']) == set(cases)
@@ -169,6 +169,11 @@ def logic():
             setup = c.call('decode', frameId=fid, protocol=protocol, offset=2, limit=1)['events'][0]
             assert setup['fields']['request'] == 'GET_DESCRIPTOR' and setup['fields']['wLength'] == '8'
             c.call('decode', frameId=fid, protocol=protocol, secondary='A0', error=True)
+        if protocol == 'usbpd':
+            assert page['details']['completedNegotiations'] == '1' and page['details']['crcMatched'] == '8'
+            assert event['fields']['message'] == 'Source_Capabilities'
+            request = c.call('decode', frameId=fid, protocol=protocol, offset=2, limit=1)['events'][0]
+            assert request['fields']['voltageMV'] == '9000' and request['fields']['operatingCurrentMA'] == '2000'
         if protocol == 'uart':
             assert event['bytes'] == [83] and page['baud'] == 115200
             for bad in [dict(limit=129), dict(baud=0), dict(data='bad'), dict(rateHz=1000),
