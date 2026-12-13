@@ -32,6 +32,7 @@ final class ScopeTools {
         private var metrics = [String: TraceMetrics]()
         var logic = LogicTools()
         var signals = SignalTools()
+        var meters = MeterTools()
 
         init(_ id: String, _ data: IndexedFrame) {
             self.id = id
@@ -141,6 +142,18 @@ final class ScopeTools {
             name = "scope_integrity"; names = [channel]
             args.merge(values) { prior, _ in prior }
             if timing { args["eventType"] = "tie" }
+        case .dmm(let channel, let settings):
+            guard (try? settings.validate(unit: frame.unit)) != nil,
+                  let values = try? MeterTools.hint(settings, gate: settings.gate, count: hint.count,
+                                                    intervalS: frame.intervalS, counter: false) else { return nil }
+            name = "scope_dmm"; names = [channel]
+            args.merge(values) { prior, _ in prior }
+        case .counter(let channel, let settings):
+            guard (try? settings.validate(intervalS: frame.intervalS)) != nil,
+                  let values = try? MeterTools.hint(settings, gate: settings.gate, count: hint.count,
+                                                    intervalS: frame.intervalS, counter: true) else { return nil }
+            name = "scope_counter"; names = [channel] + [settings.other].compactMap { $0 }
+            args.merge(values) { prior, _ in prior }
         }
         guard Set(names).count == names.count, Set(names).isSubset(of: frame.channels),
               let tool = catalog.first(where: { $0.name == name }) else { return nil }
@@ -346,6 +359,10 @@ final class ScopeTools {
             return other.data.frame
         }
         switch name {
+        case "scope_dmm":
+            result["dmm"] = try handle.meters.dmm(args, x, channel: channel, frame: frame)
+        case "scope_counter":
+            result["counter"] = try handle.meters.counter(args, x, channel: channel, frame: frame)
         case "scope_pwm":
             result["pwm"] = try handle.signals.pwm(args, x, channel: channel, intervalS: frame.intervalS)
         case "scope_integrity":

@@ -184,6 +184,6 @@ struct ScopeTool {
                              "maximumWidth": points, "length": points, "pretrigger": offset, "delay": offset,
                              "offset": offset, "limit": .integer(1, 256)]), ["frameId", "channel", "level"]),
             ScopeTool("scope_close", "Release a frame handle from this session's cache.", ["frameId": frame], ["frameId"])
-        ] + logicTools(bounds) + signalTools(bounds)
+        ] + logicTools(bounds) + signalTools(bounds) + meterTools(bounds)
     }
 }

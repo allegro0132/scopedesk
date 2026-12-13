@@ -46,7 +46,7 @@ extension ScopeTool {
 /// field projection or small adjacent page need not scan the samples again.
 /// Never retain the crossing list or the full GUI density image.
 struct SignalTools {
-    private struct Key<Settings: Equatable>: Equatable {
+    struct Key<Settings: Equatable>: Equatable {
         let channel: String
         let range: Range<Int>
         let settings: Settings
@@ -54,7 +54,7 @@ struct SignalTools {
         var timingBins: Int?
     }
 
-    private struct Block<Settings: Equatable> {
+    struct Block<Settings: Equatable> {
         let key: Key<Settings>
         let report: JSONObject
         let offset: Int

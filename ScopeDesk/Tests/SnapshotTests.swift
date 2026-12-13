@@ -98,6 +98,10 @@ struct SnapshotTests {
         }
         for action: AnalysisHint.Action in [.measure(channel: "A1"), .xy(channel: "A0", other: "A1"),
                                              .histogram(channel: "B1", bins: 32),
+                                             .dmm(channel: "A0", settings: .init(mode: .currentAC,
+                                                    gate: .init(samples: 400), shuntOhms: 0.1, relative: 2)),
+                                             .counter(channel: "B1", settings: .init(mode: .ratio, gate: .init(seconds: 1e-3),
+                                                    falling: true, other: "A0", otherThreshold: 0.5)),
                                              .pwm(channel: "B0", settings: .init(activeLow: true))] {
             let page = try store(action)
             let next = page["analysis"] as! JSONObject
@@ -116,6 +120,10 @@ struct SnapshotTests {
         precondition(serialArgs["parity"] as? String == "even" && serialArgs["inverted"] as? Bool == true)
         precondition(serialArgs["dataBits"] as? Int == 7 && serialArgs["stopBits"] as? Int == 2)
         for page in try [store(.measure(channel: "missing")), store(.histogram(channel: "A0", bins: 1)),
+                         store(.dmm(channel: "A0", settings: .init(mode: .currentDC))),
+                         store(.dmm(channel: "A0", settings: .init(gate: .init(samples: 20, seconds: 0.01)))),
+                         store(.counter(channel: "A0", settings: .init(mode: .interval, other: "A0"))),
+                         store(.counter(channel: "B0", settings: .init(mode: .ratio, other: "B2"))),
                          store(.measure(channel: "A0"), first: Int.max), store(.xy(channel: "A0", other: "A0"))] {
             precondition(page["analysis"] == nil)
         }

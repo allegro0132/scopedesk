@@ -13,6 +13,8 @@ struct AnalysisHint: Codable, Sendable {
         case decode(LogicOptions)
         case pwm(channel: String, settings: PWMSettings)
         case integrity(channel: String, settings: IntegritySettings, timing: Bool)
+        case dmm(channel: String, settings: DMMSettings)
+        case counter(channel: String, settings: CounterSettings)
     }
 
     let first, count: Int

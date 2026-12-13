@@ -56,7 +56,7 @@ class Client:
 def demo():
     c = Client()
     catalog = c.rpc('tools/list')['tools']
-    assert len(catalog) == len({t['name'] for t in catalog}) == 16
+    assert len(catalog) == len({t['name'] for t in catalog}) == 18
     assert all(t['inputSchema']['additionalProperties'] is False for t in catalog)
     assert c.call('list')['sources'] == ['demo']
     for source in ['cache', 'shared', 'file']:
@@ -147,6 +147,68 @@ def signal_sources():
             assert set(values[20::40]) == {-1, 1}
     c.call('open', source='demo', shape='pwm', duty=1, error=True)
     c.call('open', source='demo', shape='nrz', frequencyHz=260000, error=True)
+    c.close()
+
+
+def meters():
+    c = Client()
+    f = c.call('open', source='demo', frequencyHz=10000, first=137, count=40107, amplitudeV=2, offsetV=3)
+    query = dict(frameId=f['frameId'], channel='A0', first=5, count=40001)
+    m = c.call('dmm', **query, mode='currentAC', gateS=0.0001, shuntOhms=0.5, relative=0.5, upperLimit=2.3)
+    d = m['dmm']
+    assert m['sourceFirst'] == 142 and m['unit'] == 'V' and d['unit'] == 'A'
+    assert d['plan']['width'] == 100 and d['plan']['remainder'] == 1 and not d['plan']['sharedBoundary']
+    assert d['total'] == d['statistics']['count'] == d['alerts'] == 400
+    assert d['firstAlert'] == 0 and d['readings'] == [] and 'next' not in d
+    assert math.isclose(d['latest']['absolute'], math.sqrt(8))
+    assert math.isclose(d['latest']['value'], math.sqrt(8) - 0.5) and d['latest']['status'] == 'above'
+    for mode, expected, kwargs in [('dc', 3, {}), ('ac', math.sqrt(2), {}), ('rms', math.sqrt(11), {}),
+                                   ('resistance', 2999, dict(testCurrentA=0.001, leadOhms=1)),
+                                   ('continuity', 30, dict(testCurrentA=0.1, continuityOhms=40)),
+                                   ('dBm', 10 * math.log10(40), dict(loadOhms=50))]:
+        item = c.call('dmm', **query, mode=mode, gateSamples=100, **kwargs)['dmm']['latest']
+        assert math.isclose(item['value'], expected), (mode, item)
+        if mode == 'continuity':
+            assert item['continuous']
+    options = dict(**query, mode='ratio', other='A1')
+    pair = c.call('counter', **options)['counter']
+    assert math.isclose(pair['latest']['value'], 10, rel_tol=1e-8)
+    assert pair['totalEdges'] == 400 and pair['totalOtherEdges'] == 40
+    assert pair['plan']['width'] == 40000 and pair['plan']['sharedBoundary']
+    assert pair['readings'] == [] and 'next' not in pair
+    rpm = c.call('counter', **query, mode='rpm', pulsesPerRevolution=5)['counter']
+    assert math.isclose(rpm['latest']['rpm'], 120000)
+    for name, mode in [('dmm', 'rms'), ('counter', 'frequency')]:
+        q = dict(**query, mode=mode, gateSamples=100, bins=19)
+        if name == 'counter':
+            q.update(method='direct', nominalHz=10000, tolerancePPM=1)
+        report = c.call(name, **q)[name]
+        assert report['total'] == sum(t['count'] for t in report['trend']) == 400 and report['alerts'] == 0
+        for off in (0, 125, 252, 399, 400, 401, 3):
+            r = c.call(name, **q, limit=11, offset=off, fields=['value'])[name]
+            assert r['statistics'] == report['statistics'] and r['trend'] == report['trend']
+            assert [v['index'] for v in r['readings']] == list(range(off, min(off + 11, 400)))
+            assert r.get('next') == (off + 11 if off + 11 < 400 else None)
+            assert set(r['latest']) == {'first', 'count', 'value', 'index', 'status'}
+            for row in r['readings']:
+                assert row['first'] == 5 + 100 * row['index'] and row['count'] == 100 + (name == 'counter')
+                assert math.isclose(row['value'], 10000 if name == 'counter' else math.sqrt(11))
+        row = report['latest']
+        values = c.call('samples', frameId=query['frameId'], channels=['A0'], mode='raw',
+                        first=row['first'], count=row['count'])
+        assert values['sourceFirst'] == 137 + row['first'] and values['count'] == row['count']
+        empty = c.call(name, **query, gateSamples=50000)[name]
+        assert 'latest' not in empty and empty['total'] == 0 and empty['warnings']
+        for error in [dict(gateS=1, gateSamples=2), dict(gateS=0), dict(gateSamples=False), dict(mode='spectrum'),
+                      dict(fields=['extra']), dict(bins=0), dict(limit=129)]:
+            c.call(name, **query, error=True, **error)
+    for invalid in [dict(mode='currentDC'), dict(mode='resistance', testCurrentA=0), dict(mode='dBm'),
+                    dict(mode='dc', loadOhms=50), dict(fullScale=-1), dict(upperLimit=0, lowerLimit=1)]:
+        c.call('dmm', **query, error=True, **invalid)
+    for invalid in [dict(mode='ratio'), dict(mode='interval', other='A0'), dict(mode='ratio', other='L2'),
+                    dict(mode='period', method='direct'), dict(hysteresis=-1), dict(mode='deviation'),
+                    dict(mode='rpm', pulsesPerRevolution=0), dict(otherFalling=True), dict(tolerancePPM=1)]:
+        c.call('counter', **query, error=True, **invalid)
     c.close()
 
 
@@ -531,6 +593,14 @@ def files(root):
     c.call('spectrum', error=True, frameId=uid, channel='DMA')
     (root / 'rect.raw').write_bytes(struct.pack('<512H', *((i // 8) % 2 for i in range(512))))
     rect = c.call('open', source='file', file='rect.raw')['frameId']
+    for name in ('dmm', 'counter'):
+        c.call(name, frameId=rect, channel='DMA', gateS=0.001, error=True)
+    count = c.call('counter', frameId=rect, channel='DMA')['counter']
+    assert count['latest']['value'] == 1 / 16 and count['unit'] == 'cycles/sample'
+    assert 'frequencyHz' not in count['latest'] and 'periodS' not in count['latest']
+    assert c.call('dmm', frameId=rect, channel='DMA')['dmm']['unit'] == 'word'
+    c.call('dmm', frameId=rect, channel='DMA', mode='currentDC', shuntOhms=0.1, error=True)
+    c.call('counter', frameId=rect, channel='DMA', mode='rpm', error=True)
     pwm = c.call('pwm', frameId=rect, channel='DMA', limit=1)['pwm']
     assert pwm['periodSamples']['mean'] == 16 and pwm['cycles'][0]['dutyPercent'] == 50
     assert 'frequencyHz' not in pwm and 'periodS' not in pwm['cycles'][0]
@@ -645,6 +715,14 @@ def large():
     envelope = measure('64 bins per channel', 'samples', frameId=fid, bins=64)
     assert len(envelope['envelope']['B0']) == 64
     measure('32 exact samples', 'samples', frameId=fid, mode='raw', count=32, channels=['A0'])
+    meter = measure('2M DMM AC', 'dmm', frameId=fid, channel='A0', mode='ac', gateSamples=1000)
+    assert meter['dmm']['total'] == 2000 and math.isclose(meter['dmm']['latest']['value'], 2 ** -0.5)
+    measure('cached DMM gates', 'dmm', frameId=fid, channel='A0', mode='ac', gateSamples=1000,
+            offset=12, limit=4, fields=['value'])
+    counter = measure('2M reciprocal counter', 'counter', frameId=fid, channel='A0', gateSamples=10000)
+    assert counter['counter']['total'] == 199 and math.isclose(counter['counter']['statistics']['mean'], 1000)
+    measure('cached counter gates', 'counter', frameId=fid, channel='A0', gateSamples=10000,
+            limit=4, offset=17, fields=['edges'])
     p = c.call('open', source='demo', shape='pwm', count=2_000_000)['frameId']
     status = measure('2M PWM duty', 'pwm', frameId=p, channel='A0', fields=['dutyPercent'])
     assert status['pwm']['total'] == 19998
@@ -662,6 +740,7 @@ def large():
 if __name__ == '__main__':
     demo()
     signal_sources()
+    meters()
     signal_analysis()
     logic()
     averaging()

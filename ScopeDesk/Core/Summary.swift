@@ -19,6 +19,18 @@ func encodedObject<T: Encodable>(_ value: T) throws -> [String: Any] {
     return result
 }
 
+/// The same flat list of gates is exposed in saved workbench reports and MCP.
+func meterSummary<T: Encodable>(_ report: T) throws -> [String: Any] {
+    var object = try encodedObject(report)
+    guard let series = object.removeValue(forKey: "series") as? [String: Any],
+          let plan = series["plan"] as? [String: Any], let count = plan["total"] as? Int else {
+        throw ScopeError("仪表报告缺少测量窗口")
+    }
+    object.merge(series) { existing, _ in existing }
+    object["total"] = count
+    return object
+}
+
 extension TraceMetrics {
     func summary(timed: Bool) throws -> [String: Any] {
         var result = try encodedObject(self)
