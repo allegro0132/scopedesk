@@ -73,6 +73,7 @@ struct DeskRequest: Equatable {
     var splitLanes = false
     var card = "A"
     var cache = ScopeCacheKind.normal
+    var monitorCache = false
 
     /// Trigger levels and expressions are tied to channel names and units.
     /// Editing timing, page size or amplitude alone keeps them applicable.

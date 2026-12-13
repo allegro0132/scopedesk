@@ -10,6 +10,88 @@ struct DeskTests {
         throw ScopeError("ScopeDesk operation timed out")
     }
 
+    static func captureModes(_ root: URL) async throws {
+        let desk = DeskModel()
+        desk.stacked = false
+        desk.vertical["A0"] = .init(gain: 3, shift: -0.25)
+        desk.trigger.level = 8
+        desk.plot = .xy
+        desk.autoScale()
+        precondition(desk.stacked && desk.vertical.isEmpty && desk.plot == .time)
+        precondition((2999...3001).contains(desk.viewport.range.count) && abs(desk.trigger.level) < 1e-6)
+        precondition(desk.viewport.bounds == desk.recordRange && desk.viewport.range.contains(desk.a))
+        desk.request.simulation.samples = 1024
+        desk.request.simulation.channels["A0"]?.noiseV = 0.5
+        desk.capture = ScopeCaptureSettings(mode: .average, averages: 4)
+        desk.acquire()
+        try await wait { !desk.locked }
+        precondition(desk.error == nil && desk.frame.metadata.details["averages"] == "4")
+        precondition(desk.history.count == 2 && desk.frame.first == 0 && desk.frame.count == 1024)
+        var expected = ScopeAverage()
+        for i in 0..<4 {
+            var sim = desk.request.simulation
+            sim.seed += UInt64(i)
+            try expected.include(.simulate(sim))
+        }
+        let mean = try expected.result()
+        precondition(desk.frame.values == mean.values)
+        desk.capture.mode = .peak
+        desk.acquire()
+        try await wait { !desk.locked }
+        precondition(desk.frame.peakWidth == 16 && desk.frame.first == 1024)
+        desk.capture.mode = .average
+        desk.capture.averages = 256
+        let before = desk.serial
+        desk.acquire()
+        precondition(desk.running)
+        desk.stop()
+        try await wait { !desk.locked }
+        precondition(desk.status == "已停止" && desk.serial == before)
+
+        desk.capture = ScopeCaptureSettings(mode: .roll, rollDepth: 128)
+        desk.armed = true
+        let run = try DeskRecording(parent: root, limit: 10)
+        desk.fps = 20
+        desk.acquire(loop: true, recording: run)
+        try await wait { !desk.locked }
+        precondition(!desk.armed && desk.error == nil && desk.request.simulation.samples == 1024)
+        precondition(desk.frame.count == 128 && desk.frame.first == 2080 && desk.frame.metadata.details["rollResets"] == "0")
+        let first = try ScopeSnapshot.read(run.folder.appendingPathComponent("000001.scope"))
+        precondition(first.count == 16 && first.first == 2048 && first.metadata.details["acquisition"] == nil)
+        var sim = desk.request.simulation
+        sim.samples = 128
+        let whole = try ScopeFrame.simulate(sim, first: 2080)
+        precondition(whole.values == desk.frame.values)
+
+        var input = DeskRequest()
+        let file = root.appendingPathComponent("average.scope")
+        try ScopeSnapshot.write(whole, to: file)
+        input.source = .file
+        input.file = file
+        input.limit = 64
+        let pair = ScopeCaptureSettings(mode: .average, averages: 2)
+        let average = try DeskCapture(input, settings: pair, loop: false)
+        let part = try await average.next(), result = try await average.next()
+        precondition(part?.pending == 1 && result?.more == false)
+        precondition(result?.page?.frame.count == 64 && result?.page?.frame.first == whole.first)
+        let x = whole.values["A0"]!
+        precondition(abs(result!.page!.frame.values["A0"]![42] - (x[42] + x[106]) / 2) < 1e-12)
+        input.followLatest = true
+        do { _ = try DeskCapture(input, settings: pair, loop: false); fatalError("would hang on single") } catch is ScopeError {}
+        let stream = try DeskCapture(input, settings: pair, loop: true)
+        let one = try await stream.next(), unchanged = try await stream.next()
+        precondition(one?.pending == 1 && unchanged == nil)
+        try ScopeSnapshot.write(whole, to: file)
+        let two = try await stream.next()
+        precondition(two?.page?.frame.metadata.details["averages"] == "2")
+        input.source = .device
+        input.monitorCache = true
+        let monitor = try DeskCapture(input, settings: .init(), loop: true, read: { _ in whole })
+        let seen = try await monitor.next(), same = try await monitor.next()
+        precondition(seen?.page != nil && same == nil)
+        do { _ = try DeskCapture(input, settings: pair, loop: true); fatalError("cached average") } catch is ScopeError {}
+    }
+
     static func reference() async throws {
         let model = DeskModel()
         model.pinReference()
@@ -305,6 +387,7 @@ struct DeskTests {
         model.acquire(loop: true)
         precondition(!model.running && !model.busy)
         try await reference()
+        try await captureModes(root)
         print("Desk model: acquisitions, replay, trigger gates, math, reference, history, error recovery and stop passed")
     }
 }

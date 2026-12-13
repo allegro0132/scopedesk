@@ -15,6 +15,7 @@ final class DeskModel: ObservableObject {
     }
 
     @Published var request = DeskRequest()
+    @Published var capture = ScopeCaptureSettings()
     @Published private(set) var page: DeskPage
     @Published private(set) var history: [Saved] = []
     @Published private(set) var serial = 1
@@ -342,111 +343,109 @@ final class DeskModel: ObservableObject {
         catch { self.error = error.localizedDescription }
     }
 
+    func autoScale() {
+        guard let index = page.index(primary), let metrics = page.metrics[primary] else { return }
+        let scale = ScopeAutoScale(index: index, metrics: metrics, intervalS: frame.intervalS, bounds: recordRange)
+        vertical = [:]
+        stacked = true
+        plot = .time
+        viewport = ScopeViewport(recordRange)
+        viewport.set(first: scale.range.lowerBound, count: scale.range.count)
+        placeCursors()
+        if frame.channels.contains(primary) {
+            triggerChannel = primary
+            trigger.level = scale.level
+            trigger.hysteresis = scale.hysteresis
+        }
+        status = "AutoScale · \(primary) · \(scale.range.count) 点"
+    }
+
     func acquire(loop: Bool = false, recording: DeskRecording? = nil) {
-        guard !locked, !(loop && request.source == .device) else { return }
+        guard !locked, !loop || request.source != .device || request.monitorCache else { return }
         var initial = request
         if initial.source == .file, initial.file == nil { choose(); return }
         if initial.source == .simulation && initial == lastRequest {
             initial.offset = frame.first + frame.count
         } else if initial.source == .simulation { initial.offset = 0 }
+        let settings = capture
         let sameInputs = lastRequest.map { initial.hasSameInputs(as: $0) } ?? false
-        if lastRequest != nil && !sameInputs { armed = false }
+        if lastRequest != nil && !sameInputs || settings.mode == .roll { armed = false }
         let useMath = appliedMath?.reference == nil && sameInputs ? appliedMath : nil
-        let search = armed ? trigger : nil, triggerName = triggerChannel
-        let sharing = loop && shareRun
+        let sharing = loop && shareRun && initial.source != .device
         let follow = loop && initial.source == .file && initial.followLatest
-        let replay = loop ? DeskReplay(initial) : nil
+        let monitor = loop && initial.source == .device
         if follow, sharing, initial.file?.resolvingSymlinksInPath() == ScopeSnapshot.sharedURL.resolvingSymlinksInPath() {
             error = "不能同时跟随并覆盖 MCP 共享快照"
             return
         }
+        let stream: DeskCapture
+        do {
+            stream = try DeskCapture(initial, settings: settings, loop: loop, recording: recording, math: useMath,
+                                     search: armed ? trigger : nil, triggerChannel: triggerChannel)
+        } catch { self.error = error.localizedDescription; return }
         if let recording {
             recordingFolder = recording.folder
             recorded = 0
         }
-        running = loop
-        busy = !loop
-        status = loop ? "连续运行" : "正在读取…"
+        running = loop || settings.mode == .average
+        busy = !running
+        status = monitor ? "只读监看缓存" : loop ? "连续运行" : "正在读取…"
         work = Task {
             defer { running = false; busy = false; work = nil; if loop { shareRun = false } }
-            var cursor = initial
             var pages = 0
-            var revision: String?
             var lastShare: TimeInterval = -.infinity
             do {
-                repeat {
-                    let input = cursor
-                    let pause = 1_000_000_000 / UInt64(max(1, fps))
-                    var observed: String?
-                    if follow, let file = input.file {
-                        observed = ScopeSnapshot.revision(of: file)
-                        guard observed != nil else { throw ScopeError("跟随的文件已移除或不是普通文件") }
-                        if observed == revision {
-                            try await Task.sleep(nanoseconds: pause)
-                            continue
-                        }
+                while !Task.isCancelled {
+                    let pause: UInt64 = monitor ? 500_000_000 : 1_000_000_000 / UInt64(max(1, fps))
+                    guard let update = try await stream.next() else {
+                        try await Task.sleep(nanoseconds: pause)
+                        continue
                     }
-                    let now = ProcessInfo.processInfo.systemUptime
-                    let publish = sharing && now - lastShare >= 0.5
-                    let (result, hits) = try await Task.detached(priority: .userInitiated) {
-                        let data: ScopeFrame
-                        if let replay { data = try await replay.page(record: input.record, offset: input.offset) }
-                        else { data = try input.acquire() }
-                        let next = try DeskPage(data, math: useMath)
-                        let hits = try search.map { try $0.find(data.samples(triggerName, 0..<data.count), limit: 4096) }
-                        return (next, hits)
-                    }.value
+                    if recording != nil { recorded = update.ordinal }
                     try Task.checkCancellation()
-                    if follow, let file = input.file {
-                        // Skip a superseded page. Following is a latest-value
-                        // display, not a guarantee that every producer write was seen.
-                        if file.pathExtension.lowercased() == "scope" {
-                            // The snapshot reader pins its file descriptor and
-                            // reports the inode it actually verified.
-                            revision = result.frame.metadata.details["revision"]
-                        } else if observed == ScopeSnapshot.revision(of: file) {
-                            revision = observed
-                        } else {
-                            try await Task.sleep(nanoseconds: pause)
-                            continue
+                    guard let result = update.page else {
+                        status = "平均采集 \(update.pending) / \(settings.averages)"
+                        if !update.more {
+                            status = "录制已达上限，末组 \(update.pending) 帧未参与平均"
+                            break
                         }
+                        if follow { try await Task.sleep(nanoseconds: pause) }
+                        continue
                     }
-                    if let recording {
-                        let ordinal = pages + 1
-                        try await Task.detached { try recording.append(result.frame, ordinal: ordinal) }.value
-                        recorded = ordinal
-                    }
+                    // Preserve user-facing page size, seed and source settings.
+                    // Roll can consume smaller chunks and averages use trial seeds.
+                    var input = initial
+                    input.record = update.input.record
+                    input.offset = update.input.offset
                     request = input
                     lastRequest = input
                     appliedMath = useMath
-                    install(result, hits: hits, preserve: loop && pages > 0)
+                    install(result, hits: update.hits, preserve: loop && pages > 0)
                     pages += 1
-                    // Backpressure on the producer keeps slow FFTs or disk writes
-                    // from leaving many large frames queued behind the display.
                     if loop {
                         liveQuery = key
                         await refreshAnalysis()
                         liveQuery = nil
                         try Task.checkCancellation()
                     }
-                    if publish {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    if sharing && now - lastShare >= 0.5 {
                         try await Task.detached { try ScopeSnapshot.write(result.frame) }.value
                         shared = true
                         lastShare = now
                     }
-                    let missing = hits?.total == 0
-                    status = missing ? "未找到完整触发，显示整页" : loop ? "已读取 \(pages) 帧" : "已读取 \(frame.count) 点"
-                    if let recording {
-                        status = "已录制 \(pages) / \(recording.limit) 帧"
-                        if pages == recording.limit { break }
-                    } else if follow && !missing { status = "跟随文件 · 已更新 \(pages) 次" }
-                    guard loop, let next = input.next(after: result.frame) else {
-                        if loop { status = "回放结束 · \(pages) 帧" }
+                    if let recording { status = "已录制 \(recorded) / \(recording.limit) 帧" }
+                    else if update.hits?.total == 0 { status = "未找到完整触发，显示整页" }
+                    else if monitor { status = "只读监看缓存 · 已更新 \(pages) 次" }
+                    else if follow { status = "跟随文件 · 已更新 \(pages) 次" }
+                    else if settings.mode == .average { status = "完成 \(settings.averages) 帧平均 · 第 \(pages) 组" }
+                    else { status = loop ? "已读取 \(pages) 帧" : "已读取 \(frame.count) 点" }
+                    guard loop, update.more else {
+                        if loop && recording == nil { status = "回放结束 · \(pages) 帧" }
                         break
                     }
-                    cursor = next
                     try await Task.sleep(nanoseconds: pause)
-                } while !Task.isCancelled
+                }
                 if Task.isCancelled { status = "已停止" }
             } catch is CancellationError { status = "已停止" }
             catch { status = "采集停止，保留上一帧"; self.error = error.localizedDescription }
@@ -455,6 +454,7 @@ final class DeskModel: ObservableObject {
 
     func open(_ url: URL) {
         guard !locked else { return }
+        capture.mode = .sample
         request.source = .file
         request.file = url
         request.followLatest = false
@@ -476,15 +476,21 @@ final class DeskModel: ObservableObject {
     func scan(single: Bool = false) {
         guard !locked else { return }
         let before = hardware, name = request.card, raw = request.raw, split = request.splitLanes
+        let settings = capture
         busy = true
         Task {
             defer { busy = false }
             do {
                 if single {
+                    try settings.validate()
+                    guard settings.mode == .sample || settings.mode == .peak else {
+                        throw ScopeError("实卡单次采集仅支持采样与峰值检测")
+                    }
                     hardware = nil
                     guard let before else { throw ScopeError("请先检查双卡状态") }
                     let next = try await Task.detached {
-                        try DeskPage(before.single(name, raw: raw).splittingLanes(split))
+                        let rawFrame = try before.single(name, raw: raw).splittingLanes(split)
+                        return try DeskPage(settings.mode == .peak ? rawFrame.peakDetected(width: settings.peakWidth) : rawFrame)
                     }.value
                     lastRequest = nil
                     appliedMath = nil
