@@ -4,4 +4,6 @@ source "$(dirname "$0")/../swift.sh"
     ScopeDesk/Tests/SnapshotTests.swift -o "$out/test-Snapshot"
 "$out/test-Snapshot"
 "${compiler[@]}" "${server[@]}" -o "$out/scopedesk-mcp-test"
-SCOPEDESK_SERVER="$out/scopedesk-mcp-test" python3 ScopeDesk/Tests/mcp_session.py
+export SCOPEDESK_SERVER="$out/scopedesk-mcp-test"
+python3 ScopeDesk/Tests/mcp_session.py
+python3 ScopeDesk/Tests/signal_reference.py
