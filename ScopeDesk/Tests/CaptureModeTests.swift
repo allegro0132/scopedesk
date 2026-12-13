@@ -5,6 +5,128 @@ import Foundation
         do { try block(); fatalError("invalid input accepted") } catch {}
     }
 
+    static func radioRoll() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let snapshot = folder.appendingPathComponent("radio.scope")
+        let sigmf = folder.appendingPathComponent("radio.sigmf-meta")
+        let raw = try RFDemo.iq.frame(first: 213, count: 2048)
+        let epoch = 4_294_967_296.0
+        var info = raw.metadata
+        info.startCorrection = .init(anchorS: epoch, residualS: 0.12e-6)
+        info.details["centerHz"] = "91000000.0"
+        let signal = try ScopeFrame(channels: raw.channels, values: raw.values, unit: raw.unit, startS: epoch,
+                                    intervalS: raw.intervalS, source: raw.source, first: raw.first, metadata: info)
+        let converted = try DDCResult(frame: signal, range: 9..<signal.count, channel: "I", quadrature: "Q",
+                                      settings: .init(bandwidthHz: 300_000, decimation: 2)).frame
+        let projected = try converted.math(.invert, on: "I", range: 5..<(converted.count - 3))
+
+        // Independent reads can round the same absolute time in different
+        // directions. Check the low part as well as the public timestamp.
+        func check(_ url: URL) throws {
+            var roll = try ScopeRoll(capacity: 128)
+            var cursor = 3
+            for n in [13, 11, 31, 61, 39, 22, 153, 7, 62, 11] {
+                let page = try ScopeFrame.open(url, first: cursor, limit: n)
+                let window = try roll.append(page)
+                cursor += n
+                let expected = try ScopeFrame.open(url, first: max(3, cursor - 128), limit: min(cursor - 3, 128))
+                precondition(roll.resets == 0 && window.first == expected.first && window.values == expected.values)
+                let delta = (window.startS! - expected.startS!) + ((window.metadata.startCorrection?.residualS ?? 0)
+                             - (expected.metadata.startCorrection?.residualS ?? 0))
+                precondition(abs(delta) < 1e-16 && window.intervalS == expected.intervalS)
+                for key in ["centerHz", "inputFirst", "inputSourceFirst", "inputStride", "rangeFirst", "rangeCount",
+                            "sourceFirst", "sourceStride", "sourceDelaySamples", "sourceIntervalS", "trimLeft", "trimRight"] {
+                    precondition(window.metadata.details[key] == expected.metadata.details[key], key)
+                }
+                let origin = try RFOrigin(window)
+                precondition(origin.sourceFirst == window.first * origin.sourceStride)
+                if window.count == 128 {
+                    func mix(_ frame: ScopeFrame) throws -> ScopeFrame {
+                        try DDCResult(frame: frame, range: 0..<frame.count, channel: frame.channels[0],
+                                      quadrature: frame.channels.last == "Q" ? "Q" : nil,
+                                      settings: .init(centerHz: 60_000, bandwidthHz: 20_000)).frame
+                    }
+                    let joined = try mix(window), direct = try mix(expected)
+                    for name in joined.channels {
+                        precondition(zip(joined.values[name]!, direct.values[name]!).allSatisfy { abs($0 - $1) < 1e-9 })
+                    }
+                }
+            }
+        }
+        for page in [converted, projected] {
+            try ScopeSnapshot.write(page, to: snapshot)
+            try check(snapshot)
+        }
+        try SigMF.write(signal, i: "I", q: "Q", to: sigmf)
+        try check(sigmf)
+
+        // Matching sample numbers alone cannot establish a common RF grid.
+        func reset(_ input: ScopeFrame, change: (inout ScopeFrame.Metadata) -> Void) throws {
+            var roll = try ScopeRoll(capacity: 128)
+            _ = try roll.append(input.slice(0..<17))
+            let page = try input.slice(17..<32)
+            var metadata = page.metadata
+            change(&metadata)
+            let altered = try ScopeFrame(channels: page.channels, values: page.values, unit: page.unit,
+                                         startS: page.startS, intervalS: page.intervalS, source: page.source,
+                                         first: page.first, metadata: metadata)
+            let restarted = try roll.append(altered)
+            precondition(roll.resets == 1 && restarted.first == page.first && restarted.values == page.values)
+            _ = try RFOrigin(restarted)
+        }
+        let imported = try ScopeFrame.open(sigmf)
+        try reset(imported) { $0.details["centerHz"] = "92000000.0" }
+        try reset(imported) { $0.details["centerHz"] = nil }
+        try reset(imported) { $0.details["datatype"] = "cf32_le" }
+        try reset(imported) { $0.details["captureFirst"] = String(imported.first + 17) }
+        try reset(imported) {
+            let correction = $0.startCorrection!
+            let shift = correction.residualS < 0 ? 0.4e-6 : -0.4e-6
+            $0.startCorrection = .init(anchorS: correction.anchorS, residualS: correction.residualS + shift)
+        }
+        try reset(converted) { $0.details["phaseDegrees"] = "90.0" }
+        try reset(converted) { $0.details["sourceDelaySamples"] = "30" }
+        try reset(converted) {
+            $0.details["inputFirst"] = String(Int($0.details["inputFirst"]!)! - 1)
+            $0.details["rangeFirst"] = String(Int($0.details["rangeFirst"]!)! - 1)
+        }
+        try reset(projected) {
+            $0.details["sourceStride"] = "4"
+            $0.details["sourceIntervalS"] = String(projected.intervalS! / 4)
+            $0.details["sourceFirst"] = String((projected.first + 17) * 4)
+        }
+
+        // Without a custom epoch, SigMF computes each page's absolute
+        // timestamp by division. Adjacent capture records still stay apart.
+        let base = 4_294_967_296_000_003
+        let header: [String: Any] = [
+            "global": ["core:datatype": "cf64_le", "core:version": "1.2.6",
+                       "core:sample_rate": 1_000_000, "core:offset": base] as [String: Any],
+            "captures": [["core:sample_start": base], ["core:sample_start": base + 1024]],
+            "annotations": []
+        ]
+        try JSONSerialization.data(withJSONObject: header).write(to: sigmf)
+        try check(sigmf)
+        var roll = try ScopeRoll(capacity: 128)
+        _ = try roll.append(ScopeFrame.open(sigmf, first: 1000))
+        let second = try roll.append(ScopeFrame.open(sigmf, record: 2, limit: 15))
+        precondition(roll.resets == 1 && second.first == base + 1024 && second.count == 15)
+
+        // A damaged snapshot must not invalidate the earlier good page.
+        roll = try ScopeRoll(capacity: 128)
+        _ = try roll.append(projected.slice(0..<16))
+        let good = try projected.slice(16..<32)
+        var bad = good.metadata
+        bad.details["sourceStride"] = "0"
+        let invalid = try ScopeFrame(channels: good.channels, values: good.values, unit: good.unit, startS: good.startS,
+                                     intervalS: good.intervalS, source: good.source, first: good.first, metadata: bad)
+        reject { _ = try roll.append(invalid) }
+        let resumed = try roll.append(good)
+        precondition(roll.resets == 0 && resumed.first == projected.first && resumed.count == 32)
+    }
+
     static func main() throws {
         let samples: [Double] = [1, 1, 100, -20, -12, -30, 23, 12, 5, 7, 9]
         let index = PeakIndex(samples)
@@ -62,6 +184,7 @@ import Foundation
         let last = try roll.append(frame(88, 1, dt: nil))
         precondition(last.first == 73 && last.values["FIFO"]!.last == 88 && roll.resets == 3)
         reject { _ = try ScopeRoll(capacity: 0) }
+        try radioRoll()
 
         // Atomically replacing a wave report can change its hardware slot
         // without changing either the filename or the file record number.
@@ -122,6 +245,6 @@ import Foundation
         let steady = try ScopeAutoScale(index: PeakIndex(flat), metrics: ScopeDSP.measure(flat[...], intervalS: 1),
                                         intervalS: nil, bounds: 1..<3)
         precondition(steady.range == 1..<3 && steady.level == 4 && steady.hysteresis == 0)
-        print("Acquisition modes: fixed extrema, aligned averaging, indexed and timed roll, gaps and autoscale passed")
+        print("Acquisition modes: extrema, averages, indexed and timed roll, DDC and SigMF continuity, gaps and autoscale passed")
     }
 }

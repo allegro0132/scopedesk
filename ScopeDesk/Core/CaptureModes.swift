@@ -126,25 +126,59 @@ struct ScopeRoll: Sendable {
         self.capacity = capacity
     }
 
-    private func continues(_ next: ScopeFrame, after previous: ScopeFrame) -> Bool {
+    private func continues(_ next: ScopeFrame, after previous: ScopeFrame,
+                           mapping: ScopeFrame.DDCMapping?) throws -> Bool {
         guard previous.matchesGrid(of: next), previous.channels == next.channels,
               previous.sameStream(as: next) else { return false }
+        let a = previous.metadata.details, b = next.metadata.details
+        if a["centerHz"] != nil || b["centerHz"] != nil {
+            guard let hz = a["centerHz"].flatMap(Double.init), hz.isFinite,
+                  hz == b["centerHz"].flatMap(Double.init) else { return false }
+        }
+        // The same output rate can result from different source clocks or
+        // different cascades. A merged selection must have one parent origin.
+        if mapping != nil || previous.hasDDCSource {
+            guard let old = try previous.ddcMapping(), let mapping,
+                  old.sourceStride == mapping.sourceStride, old.sourceDelaySamples == mapping.sourceDelaySamples,
+                  old.inputStride == mapping.inputStride,
+                  old.inputSourceFirst - old.inputFirst == mapping.inputSourceFirst - mapping.inputFirst,
+                  ["inputFormat", "inputChannel", "inputType", "quadrature", "loHz", "phaseDegrees",
+                   "totalPhaseDegrees", "phaseReference", "bandwidthHz", "stopbandHz", "filterTaps",
+                   "ddcProjection"].allSatisfy({ a[$0] == b[$0] }) else { return false }
+        }
+        if next.metadata.format == "math" {
+            guard ["channel", "other", "otherSource", "otherRecord", "width", "cutoffHz"].allSatisfy({
+                a[$0] == b[$0]
+            }) else { return false }
+        }
+        if next.metadata.format == "sigmf" {
+            guard ["datatype", "captureFirst", "datasetOffset"].allSatisfy({ a[$0] == b[$0] }) else { return false }
+        }
         let contiguous = previous.first + previous.count == next.first
-        if let dt = next.intervalS, let before = previous.startS, let now = next.startS {
-            let expected = before + Double(previous.count) * (previous.intervalS ?? dt)
+        if let dt = next.intervalS, let now = next.startS {
+            var info = previous.metadata
+            guard let expected = previous.shiftedStart(previous.count, into: &info) else { return false }
+            let residual = (next.metadata.startCorrection?.residualS ?? 0) - (info.startCorrection?.residualS ?? 0)
+            let error = (now - expected) + residual
+            if mapping != nil || next.metadata.format == "sigmf" || b["inputFormat"] == "sigmf" {
+                // At a large epoch two independently rounded high parts can
+                // differ by nearly a whole sample even for adjacent pages.
+                return contiguous && dt == previous.intervalS && abs(error) <= dt * 1e-6
+            }
             // An atomically replaced time-column CSV starts its row count at
             // zero even when its time axis continues the preceding window.
             let numbered = contiguous || (next.first == 0 && next.metadata.format == "csv")
             let tolerance = min(dt / 4, max(dt * 1e-6, 4 * max(now.ulp, expected.ulp)))
-            return numbered && abs(expected - now) <= tolerance
+            return numbered && abs(error) <= tolerance
         }
         return contiguous
     }
 
     mutating func append(_ next: ScopeFrame) throws -> ScopeFrame {
-        var previous = tail
-        if let old = previous, !continues(next, after: old) { previous = nil; resets += 1 }
         let take = min(next.count, capacity)
+        let incoming = try next.ddcMapping(in: (next.count - take)..<next.count)
+        var previous = tail
+        if let old = previous, try !continues(next, after: old, mapping: incoming) { previous = nil; resets += 1 }
         let keep = min(previous?.count ?? 0, capacity - take)
         let end: Int
         if let old = previous {
@@ -172,12 +206,23 @@ struct ScopeRoll: Sendable {
         info.details["latestSourceFirst"] = String(next.first)
         info.details["peakWidth"] = nil
         var dt = next.intervalS
-        var t = next.startS.map { $0 + Double(next.count - take - keep) * (next.intervalS ?? 0) }
-        if keep > 0, next.metadata.format == "csv", let old = previous, let base = old.startS,
-           let step = old.intervalS, let last = next.startS, let interval = next.intervalS {
-            let origin = base + Double(old.count - keep) * step
-            t = origin
-            dt = (last + Double(next.count - 1) * interval - origin) / Double(keep + take - 1)
+        let t: Double?
+        if keep > 0, let old = previous {
+            t = old.shiftedStart(old.count - keep, into: &info)
+            if let incoming, let first = try old.ddcMapping(in: (old.count - keep)..<old.count) {
+                // The left trim belongs to the oldest retained center and
+                // the right trim to the newest one. Do not add overlapping
+                // filter support twice at an interior page boundary.
+                first.store(in: &info)
+                info.details["trimLeft"] = old.metadata.details["trimLeft"]
+                info.details["rangeCount"] = String(incoming.rangeFirst + incoming.rangeCount - first.rangeFirst)
+            }
+            if next.metadata.format == "csv", let origin = t, let last = next.startS, let interval = next.intervalS {
+                dt = (last + Double(next.count - 1) * interval - origin) / Double(keep + take - 1)
+            }
+        } else {
+            t = next.shiftedStart(next.count - take, into: &info)
+            incoming?.store(in: &info)
         }
         let record = try ScopeFrame(channels: next.channels, values: values, unit: next.unit, startS: t,
                                     intervalS: dt, source: next.source, first: start, metadata: info)
