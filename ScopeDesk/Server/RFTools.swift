@@ -197,7 +197,7 @@ struct RFTools {
     private static func settings<T: Codable>(_ defaults: T, _ args: JSONObject) throws -> T {
         let values = try encodedObject(defaults).merging(args) { _, override in override }
         do { return try JSONDecoder().decode(T.self, from: JSONSerialization.data(withJSONObject: values)) }
-        catch { throw ScopeError("分析参数无法转换，请检查范围和数据类型") }
+        catch { throw ScopeError(L("Cannot convert analysis settings. Check ranges and data types.")) }
     }
 
     private static func selected(_ summary: JSONObject, _ args: JSONObject) -> JSONObject {
@@ -209,7 +209,7 @@ struct RFTools {
     mutating func analyze(_ name: String, args: JSONObject, x: ArraySlice<Double>, channel: String,
                           frame: ScopeFrame, parentFrameId: String?) throws -> JSONObject {
         let quadrature = args["quadrature"] as? String
-        guard channel != quadrature else { throw ScopeError("I 和 Q 须选择两个不同通道") }
+        guard channel != quadrature else { throw ScopeError(L("Select distinct channels for I and Q.")) }
         let y = try quadrature.map { try frame.samples($0, x.indices) }
         let origin = try RFOrigin(frame, parentFrameId: parentFrameId)
         let action: Analysis, label: String
@@ -218,16 +218,16 @@ struct RFTools {
             guard args["binCount"] != nil || (args["firstBin"] == nil && args["traces"] == nil),
                   args["rowCount"] != nil || (args["firstRow"] == nil && args["firstColumn"] == nil &&
                                                args["columnCount"] == nil) else {
-                throw ScopeError("频谱分页须指定 binCount，瀑布图分页须指定 rowCount")
+                throw ScopeError(L("Spectrum pages require binCount. Waterfall pages require rowCount."))
             }
             guard args["firstSegment"] == nil || args["segmentCount"] != nil else {
-                throw ScopeError("指定 firstSegment 时须同时指定零扫宽分页长度 segmentCount")
+                throw ScopeError(L("When using firstSegment, specify the zero-span page length with segmentCount."))
             }
             action = .spectrum(try Self.settings(RFSettings(), args))
             label = "rf"
         case "scope_iq", "scope_vsa":
             guard (args["limit"] as? Int ?? 0) > 0 || (args["columns"] == nil && args["offset"] == nil) else {
-                throw ScopeError("请求轨迹或符号分页时须指定正数 limit")
+                throw ScopeError(L("Specify a positive limit to page traces or symbols."))
             }
             if name == "scope_iq" {
                 action = .iq(try Self.settings(IQSettings(), args))
@@ -236,7 +236,7 @@ struct RFTools {
                 action = .vsa(try Self.settings(VSASettings(), args))
                 label = "vsa"
             }
-        default: throw ScopeError("未知射频分析")
+        default: throw ScopeError(L("Unknown RF analysis."))
         }
         let key = Key(channel: channel, quadrature: quadrature, range: x.indices, analysis: action)
         if cache?.key != key {
@@ -245,18 +245,18 @@ struct RFTools {
             case .spectrum(let settings):
                 _ = try loadSpectrum(settings, key: key, frame: frame, x: x, y: y)
             case .iq(let settings):
-                guard let y else { throw ScopeError("请指定 Q 通道") }
+                guard let y else { throw ScopeError(L("Choose a Q channel.")) }
                 let report = try IQReport(x, y, unit: frame.unit, intervalS: frame.intervalS, settings: settings)
                 cache = (key, .iq(report), try encodedObject(report))
             case .vsa(let settings):
-                guard let y else { throw ScopeError("请指定 Q 通道") }
+                guard let y else { throw ScopeError(L("Choose a Q channel.")) }
                 let report = try VSAReport(x, y, intervalS: frame.clock(), settings: settings)
                 var summary = try encodedObject(report)
                 try Self.addPeaks(report, to: &summary, origin: origin, frame: frame)
                 cache = (key, .vsa(report), summary)
             }
         }
-        guard let cache else { throw ScopeError("射频分析不可用") }
+        guard let cache else { throw ScopeError(L("RF analysis unavailable.")) }
         var result: JSONObject = [label: Self.selected(cache.summary, args)]
         result["quadrature"] = quadrature
         if frame.hasDDCSource { result["sourceMap"] = origin.object }
@@ -334,7 +334,7 @@ struct RFTools {
         result["total"] = total
         guard let limit = args["limit"] as? Int, limit > 0 else { return }
         let offset = args["offset"] as? Int ?? 0
-        guard offset <= total else { throw ScopeError("offset 超出轨迹或符号范围") }
+        guard offset <= total else { throw ScopeError(L("offset is outside the trace or symbol range.")) }
         let order = args["columns"] as? [String] ?? defaults
         let end = min(total, offset + limit)
         result["offset"] = offset
@@ -364,7 +364,7 @@ struct RFTools {
             let begin = args["firstBin"] as? Int ?? 0
             let traces = args["traces"] as? [String] ?? ["meanPower"]
             let end = min(r.binCount, begin + min(size, 4096 / traces.count))
-            guard begin < end else { throw ScopeError("firstBin 超出频谱范围") }
+            guard begin < end else { throw ScopeError(L("firstBin is outside the spectrum.")) }
             var data = JSONObject()
             for key in traces {
                 let source: [Double]
@@ -392,7 +392,7 @@ struct RFTools {
         if let size = args["rowCount"] as? Int {
             let grid = r.waterfall
             let row = args["firstRow"] as? Int ?? 0, col = args["firstColumn"] as? Int ?? 0
-            guard row < grid.rows, col < grid.columns else { throw ScopeError("瀑布图已关闭或起始位置超出范围") }
+            guard row < grid.rows, col < grid.columns else { throw ScopeError(L("Waterfall is off or the start position is out of range.")) }
             let width = min(grid.columns, args["columnCount"] as? Int ?? grid.columns)
             let colEnd = min(grid.columns, col + width), rowEnd = min(grid.rows, row + min(size, 4096 / width))
             var power = [Double](), ranges = [[Int]]()
@@ -414,7 +414,7 @@ struct RFTools {
         if let size = args["segmentCount"] as? Int {
             let trend = r.trend
             let begin = args["firstSegment"] as? Int ?? 0
-            guard trend.power.indices.contains(begin) else { throw ScopeError("firstSegment 超出零扫宽范围") }
+            guard trend.power.indices.contains(begin) else { throw ScopeError(L("firstSegment is outside the zero-span range.")) }
             let end = min(trend.count, begin + size)
             var page: JSONObject = ["firstSegment": begin, "segmentCount": end - begin, "totalSegments": trend.count,
                                     "firstSample": first + trend.sampleRange(begin).lowerBound,

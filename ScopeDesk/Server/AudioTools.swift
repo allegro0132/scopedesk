@@ -60,7 +60,7 @@ struct AudioTools {
             let report = try AudioReport(x, unit: frame.unit, intervalS: frame.clock(), settings: settings)
             cached = (key, try encodedObject(report))
         }
-        guard let report = cached?.1 else { throw ScopeError("音频分析不可用") }
+        guard let report = cached?.1 else { throw ScopeError(L("Audio analysis unavailable.")) }
         guard let fields = args["fields"] as? [String] else { return report }
         let keep = Set(fields + ["unit", "settings", "samplesUsed", "resolutionHz", "lowHz", "highHz", "warnings"])
         return report.filter { keep.contains($0.key) }

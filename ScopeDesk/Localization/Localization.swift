@@ -38,6 +38,11 @@ final class ScopeStrings: @unchecked Sendable {
         return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
     }()
 
+    /// Long descriptions use stable keys and retain the English text in code.
+    static func text(_ key: String, fallback: String) -> String {
+        shared.language == .simplifiedChinese ? chinese[key] ?? fallback : fallback
+    }
+
     private let lock = NSLock()
     private var active = ScopeLanguage.system.resolved()
 
@@ -75,7 +80,5 @@ final class ScopeStrings: @unchecked Sendable {
 /// English is the source language and the fallback for missing translations.
 /// Numbered placeholders allow translations to reorder interpolated values.
 func L(_ english: String, _ arguments: Any...) -> String {
-    let template = ScopeStrings.shared.language == .simplifiedChinese
-        ? ScopeStrings.chinese[english] ?? english : english
-    return ScopeStrings.format(template, arguments)
+    ScopeStrings.format(ScopeStrings.text(english, fallback: english), arguments)
 }

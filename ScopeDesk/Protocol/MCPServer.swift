@@ -30,7 +30,7 @@ struct MCPServer {
     /// Use read(2) so a short request on an open pipe is handled immediately.
     /// Discard overlong lines through their delimiter, then resume normally.
     func run(input: FileHandle = .standardInput, output: FileHandle = .standardOutput) throws {
-        guard JSONSerialization.isValidJSONObject(tools) else { throw ScopeError("Invalid tool catalog") }
+        guard JSONSerialization.isValidJSONObject(tools) else { throw ScopeError(L("Invalid tool catalog")) }
         // A client can close its read end while a measurement is in progress.
         // Handle EPIPE locally, without changing the process signal handler.
         let fd = output.fileDescriptor
@@ -121,7 +121,7 @@ struct MCPServer {
     }
 
     private func failure(_ code: Int, _ message: String, id: Any? = nil) -> Object {
-        var response: Object = ["jsonrpc": "2.0", "error": ["code": code, "message": message]]
+        var response: Object = ["jsonrpc": "2.0", "error": ["code": code, "message": L(message)]]
         response["id"] = id
         return response
     }
@@ -196,7 +196,7 @@ struct MCPServer {
                 }
                 let encoded = try JSONSerialization.data(withJSONObject: value, options: .withoutEscapingSlashes)
                 guard encoded.count <= Self.resultLimit else {
-                    throw ScopeError("Result exceeds 1 MiB. Request a smaller window or fewer channels.")
+                    throw ScopeError(L("Result exceeds 1 MiB. Request a smaller window or fewer channels."))
                 }
                 var result = Object()
                 if session.structured { result["structuredContent"] = value }

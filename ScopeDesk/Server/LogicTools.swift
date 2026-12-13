@@ -68,7 +68,7 @@ struct LogicTools {
         if lastScan?.key != key {
             lastScan = (key, try LogicDetection(frame: frame, range: range, channels: key.pins, settings: settings))
         }
-        guard let scan = lastScan?.scan else { throw ScopeError("未生成协议候选") }
+        guard let scan = lastScan?.scan else { throw ScopeError(L("No protocol candidates generated.")) }
         let candidates = scan.candidates.map { choice -> JSONObject in
             var item: JSONObject = ["protocol": choice.options.bus.rawValue, "confidence": choice.confidence,
                                     "total": choice.total, "errorCount": choice.errorCount, "evidence": choice.evidence,
@@ -160,7 +160,7 @@ struct LogicTools {
 
     private func options(_ args: JSONObject, frame: ScopeFrame) throws -> LogicOptions {
         guard let name = args["protocol"] as? String, let bus = LogicBus(rawValue: name) else {
-            throw ScopeError("Unknown protocol")
+            throw ScopeError(L("Unknown protocol"))
         }
         var allowed: Set<String> = ["frameId", "first", "count", "data", "threshold", "hysteresis", "rateHz",
                                     "inverted", "protocol", "offset", "limit"]
@@ -192,7 +192,7 @@ struct LogicTools {
         default: break
         }
         if let invalid = args.keys.first(where: { !allowed.contains($0) }) {
-            throw ScopeError("\(invalid) does not apply to \(name) with these inputs")
+            throw ScopeError(L("{0} does not apply to {1} with these inputs", invalid, name))
         }
         var options = bus.options(channels: frame.channels)
         configureInput(args, &options)
@@ -231,15 +231,15 @@ struct LogicTools {
         options.frameActiveLow = args["frameActiveLow"] as? Bool
         if bus == .spiflash {
             guard options.select != nil, [0, 3].contains(options.spiMode) else {
-                throw ScopeError("SPI Flash requires select=CS and spiMode 0 or 3")
+                throw ScopeError(L("SPI Flash requires select=CS and spiMode 0 or 3"))
             }
         }
         if bus == .jtag && (options.secondary == nil || options.select == nil) {
-            throw ScopeError("JTAG requires TDI, TCK, TDO and TMS")
+            throw ScopeError(L("JTAG requires TDI, TCK, TDO and TMS"))
         }
         let pins = Set(options.names)
         guard pins.count == options.names.count && pins.isSubset(of: frame.channels) else {
-            throw ScopeError("Select distinct pins from this frame's channels")
+            throw ScopeError(L("Select distinct pins from this frame's channels"))
         }
         return options
     }
@@ -266,7 +266,7 @@ struct LogicTools {
             cached = (range, block)
             page = block.page(offset: offset, limit: limit)
         }
-        guard let page else { throw ScopeError("Cannot page logic events") }
+        guard let page else { throw ScopeError(L("Cannot page logic events")) }
         var result = try encodedObject(page)
         result["protocol"] = setup.bus.rawValue
         result["channels"] = setup.names

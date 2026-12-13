@@ -82,7 +82,7 @@ struct ScopeTool {
 
     init(_ name: String, _ description: String, _ fields: [String: ToolField], _ required: [String] = []) {
         self.name = name
-        self.description = description
+        self.description = name == "scope_list" ? description : ScopeStrings.text("tool." + name, fallback: description)
         self.fields = fields
         self.required = required
     }
@@ -95,10 +95,10 @@ struct ScopeTool {
     }
 
     func validate(_ args: JSONObject) throws {
-        for name in required where args[name] == nil { throw ScopeError("Missing argument: " + name) }
+        for name in required where args[name] == nil { throw ScopeError(L("Missing argument: {0}", name)) }
         for (key, value) in args {
             guard let field = fields[key], field.accepts(value) else {
-                throw ScopeError("Invalid argument: " + String(key.prefix(64)) + ". Check tools/list.")
+                throw ScopeError(L("Invalid argument: {0}. Check tools/list.", String(key.prefix(64))))
             }
         }
     }
@@ -106,7 +106,8 @@ struct ScopeTool {
     static func catalog(sources: [String]) -> [ScopeTool] {
         let frame: ToolField = .string()
         var list: [String: ToolField] = ["offset": .integer(0, 10_000)]
-        var listDescription = "List enabled sources, files (100 per page) and immutable frames in this session."
+        var listDescription = ScopeStrings.text("tool.scope_list", fallback:
+            "List enabled sources, files (100 per page) and immutable frames in this session.")
         let points: ToolField = .integer(1, Waveform.maxSamples)
         let offset: ToolField = .integer(0, Waveform.maxSamples)
         let bounds: [String: ToolField] = ["frameId": frame, "first": offset, "count": points]
@@ -124,7 +125,7 @@ struct ScopeTool {
         }
         if sources.contains("cache") {
             list["includeStatus"] = .flag
-            listDescription += " Set includeStatus=true for read-only card cache availability hints. Opening verifies the data."
+            listDescription += " " + L("Set includeStatus=true for read-only card cache availability hints. Opening verifies the data.")
             open["card"] = .string(["A", "B"])
             open["kind"] = .string(ScopeCacheKind.allCases.map(\.rawValue))
         }

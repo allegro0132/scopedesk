@@ -8,7 +8,7 @@ final class FileLibrary {
 
     init(_ directory: URL) throws {
         fd = Darwin.open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        guard fd >= 0 else { throw ScopeError("无法打开指定的数据目录") }
+        guard fd >= 0 else { throw ScopeError(L("Cannot open the specified data directory.")) }
     }
 
     deinit { Darwin.close(fd) }
@@ -22,10 +22,10 @@ final class FileLibrary {
     func files() throws -> [String] {
         // Use a new file description per listing, with its own directory offset.
         let listFD = openat(fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
-        guard listFD >= 0 else { throw ScopeError("无法列出数据目录") }
+        guard listFD >= 0 else { throw ScopeError(L("Cannot list the data directory.")) }
         guard let stream = fdopendir(listFD) else {
             Darwin.close(listFD)
-            throw ScopeError("无法列出数据目录")
+            throw ScopeError(L("Cannot list the data directory."))
         }
         defer { closedir(stream) }
         var names = [String]()
@@ -36,13 +36,13 @@ final class FileLibrary {
             guard supported(name), fstatat(fd, name, &st, AT_SYMLINK_NOFOLLOW) == 0,
                   st.st_mode & S_IFMT == S_IFREG else { continue }
             names.append(name)
-            if names.count > 10_000 { throw ScopeError("文件数超过 10000，请指定更小的采集目录") }
+            if names.count > 10_000 { throw ScopeError(L("More than 10,000 files. Select a smaller capture directory.")) }
         }
         return names.sorted()
     }
 
     func load(_ name: String, record: Int, first: Int, limit: Int, raw: Bool) throws -> ScopeFrame {
-        guard supported(name) else { throw ScopeError("请选择目录中的波形文件名，不能包含路径") }
+        guard supported(name) else { throw ScopeError(L("Use a waveform filename in the data directory without a path.")) }
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
@@ -60,27 +60,27 @@ final class FileLibrary {
 
     private func snapshot(_ name: String, to file: URL) throws {
         let descriptor = openat(fd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-        guard descriptor >= 0 else { throw ScopeError("无法读取文件，请用 scope_list 检查文件名") }
+        guard descriptor >= 0 else { throw ScopeError(L("Cannot read this file. Check its name with scope_list.")) }
         let source = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         defer { try? source.close() }
         var st = stat()
         guard fstat(descriptor, &st) == 0, st.st_mode & S_IFMT == S_IFREG, st.st_size > 0 else {
-            throw ScopeError("需要非空普通文件")
+            throw ScopeError(L("A nonempty regular file is required."))
         }
         // Take a copy-on-write snapshot on APFS. A bounded fallback supports
         // smaller captures on other volumes, without reopening the given name.
         if fclonefileat(descriptor, AT_FDCWD, file.path, 0) != 0 {
             guard st.st_size <= 512 * 1_048_576 else {
-                throw ScopeError("跨卷文件大于 512 MiB，请放入本机支持克隆的 APFS 采集目录")
+                throw ScopeError(L("This cross-volume file exceeds 512 MiB. Put it in a local APFS capture directory that supports cloning."))
             }
             let dst = Darwin.open(file.path, O_WRONLY | O_CLOEXEC | O_CREAT | O_EXCL, 0o600)
-            guard dst >= 0 else { throw ScopeError("无法建立只读文件快照") }
+            guard dst >= 0 else { throw ScopeError(L("Cannot create a read-only file snapshot.")) }
             let target = FileHandle(fileDescriptor: dst, closeOnDealloc: true)
             defer { try? target.close() }
             var remaining = Int(st.st_size)
             while remaining > 0 {
                 guard let data = try source.read(upToCount: min(remaining, 1_048_576)), !data.isEmpty else {
-                    throw ScopeError("读取期间文件长度发生变化")
+                    throw ScopeError(L("The file length changed during the read."))
                 }
                 try target.write(contentsOf: data)
                 remaining -= data.count
@@ -89,7 +89,7 @@ final class FileLibrary {
             guard fstat(descriptor, &current) == 0, current.st_size == st.st_size,
                   current.st_mtimespec.tv_nsec == st.st_mtimespec.tv_nsec,
                   current.st_mtimespec.tv_sec == st.st_mtimespec.tv_sec else {
-                throw ScopeError("读取期间文件发生变化")
+                throw ScopeError(L("The file changed during the read."))
             }
         }
     }

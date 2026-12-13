@@ -1165,8 +1165,10 @@ struct DeskTests {
             try await exportSession(URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true))
             return
         }
-        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--codex-config" {
-            print(try DeskLaunchConfig.codex.text(server: URL(fileURLWithPath: CommandLine.arguments[2])), terminator: "")
+        if [3, 4].contains(CommandLine.arguments.count), CommandLine.arguments[1] == "--codex-config" {
+            let language = CommandLine.arguments.count == 3 ? ScopeLanguage.system : ScopeLanguage(rawValue: CommandLine.arguments[3])!
+            let server = URL(fileURLWithPath: CommandLine.arguments[2])
+            print(try DeskLaunchConfig.codex.text(server: server, language: language), terminator: "")
             return
         }
         languagePreferences()
@@ -1177,6 +1179,14 @@ struct DeskTests {
         precondition(entry["command"] as? String == server.path && entry["args"] as? [String] == ["--shared"])
         let toml = try DeskLaunchConfig.codex.text(server: server)
         precondition(toml == "[mcp_servers.scopedesk]\ncommand = \"/tmp/Scope Ω 1/\\\"test\\\"\\\\app/scopedesk-mcp\"\nargs = [\"--shared\"]\n")
+        for language in [ScopeLanguage.english, .simplifiedChinese] {
+            let localized = try DeskLaunchConfig.json.text(server: server, language: language)
+            let entries = try JSONSerialization.jsonObject(with: Data(localized.utf8)) as! [String: [String: [String: Any]]]
+            let args = entries["mcpServers"]!["scopedesk"]!["args"] as! [String]
+            precondition(args == ["--shared", "--language", language.rawValue])
+            let localizedTOML = try DeskLaunchConfig.codex.text(server: server, language: language)
+            precondition(localizedTOML.hasSuffix("args = [\"--shared\", \"--language\", \"\(language.rawValue)\"]\n"))
+        }
         for format in DeskLaunchConfig.allCases {
             do { _ = try format.text(server: URL(fileURLWithPath: "/tmp/\n")); fatalError() } catch is ScopeError {}
         }

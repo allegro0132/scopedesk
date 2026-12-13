@@ -89,7 +89,7 @@ struct MeterTools {
                         pulsesPerRevolution: args["pulsesPerRevolution"] as? Int, other: args["other"] as? String,
                         otherFalling: args["otherFalling"] as? Bool ?? false, otherThreshold: args["otherThreshold"] as? Double,
                         otherHysteresis: args["otherHysteresis"] as? Double)
-        guard settings.other != channel else { throw ScopeError("请为计频器选择不同的第二通道") }
+        guard settings.other != channel else { throw ScopeError(L("Choose a different second channel for the counter.")) }
         return try Self.read(args, x, channel, settings, &timer) { offset, bins in
             let other = try settings.other.map { try frame.samples($0, x.indices) }
             let result = try CounterReport(x, other: other, intervalS: frame.intervalS, settings: settings,
@@ -107,7 +107,7 @@ struct MeterTools {
             let (report, loaded, total) = try compute(offset, bins)
             cache = .init(key: key, report: report, offset: offset, loaded: loaded, total: total)
         }
-        guard let block = cache else { throw ScopeError("仪表读数不可用") }
+        guard let block = cache else { throw ScopeError(L("Meter reading unavailable.")) }
         var result = block.page(block.report, rows: "readings", first: offset, limit: limit)
         if let fields = args["fields"] as? [String] {
             let keep = Set(fields + ["index", "first", "count", "value", "status"])

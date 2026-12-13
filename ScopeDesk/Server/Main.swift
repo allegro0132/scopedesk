@@ -2,14 +2,17 @@ import Foundation
 
 @main
 enum ScopeServerMain {
-    static let usage = """
-    scopedesk-mcp [--root PATH] [--shared] [--cache] [--mirror-text]
-      stdio MCP server. Defaults to synthetic signals only.
-      --root PATH    Read waveforms directly inside this directory.
-      --shared       Read the last snapshot published from ScopeDesk.
-      --cache        Read verified PXIeHost FIFO/DMA caches. Never trigger hardware.
-      --mirror-text  Also send large results in full to text-only clients.
-    """
+    static var usage: String {
+        """
+        scopedesk-mcp [--root PATH] [--shared] [--cache] [--mirror-text] [--language system|en|zh-Hans]
+          \(L("Standard I/O MCP server. Defaults to synthetic signals only."))
+          --root PATH    \(L("Read waveforms directly inside this directory."))
+          --shared       \(L("Read the last snapshot published from ScopeDesk."))
+          --cache        \(L("Read verified PXIeHost FIFO/DMA caches. Never trigger hardware."))
+          --mirror-text  \(L("Also send large results in full to text-only clients."))
+          --language     \(L("Language for tool descriptions and messages. Default is system."))
+        """
+    }
 
     static func main() {
         do {
@@ -19,7 +22,12 @@ enum ScopeServerMain {
             while let flag = args.next() {
                 guard flags.insert(flag).inserted else { throw ScopeError(usage) }
                 switch flag {
-                case "--help", "-h": print(usage); return
+                case "--help", "-h": break
+                case "--language":
+                    guard let value = args.next(), let language = ScopeLanguage(rawValue: value) else {
+                        throw ScopeError(usage)
+                    }
+                    ScopeStrings.shared.language = language
                 case "--cache", "--shared", "--mirror-text": break
                 case "--root":
                     guard let path = args.next(), !path.isEmpty, !path.hasPrefix("--") else { throw ScopeError(usage) }
@@ -27,6 +35,7 @@ enum ScopeServerMain {
                 default: throw ScopeError(usage)
                 }
             }
+            if !flags.isDisjoint(with: ["--help", "-h"]) { print(usage); return }
             let tools = try ScopeTools(root: root, sharedURL: flags.contains("--shared") ? ScopeSnapshot.sharedURL : nil,
                                        cache: flags.contains("--cache"))
             try MCPServer(tools: tools.descriptors, mirrorText: flags.contains("--mirror-text"), call: tools.call).run()

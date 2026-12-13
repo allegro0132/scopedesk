@@ -91,7 +91,7 @@ final class ScopeTools {
 
     private func retain(_ frame: ScopeFrame, mappedParent: String? = nil) throws -> JSONObject {
         guard frame.channels.count * frame.count <= 16_000_000 else {
-            throw ScopeError("波形超出缓存容量，请缩短读取范围或减少声道")
+            throw ScopeError(L("Waveform exceeds cache capacity. Shorten the range or select fewer channels."))
         }
         let value = IndexedFrame(frame)
         serial += 1
@@ -125,18 +125,18 @@ final class ScopeTools {
     /// The frames are immutable. They need no shared clock origin or trigger.
     private func holdInputs(_ ids: [String], primary: Handle, first: Int, count: Int?,
                             channel: String, quadrature: String?) throws -> [(Handle, Range<Int>)] {
-        guard !ids.contains(primary.id) else { throw ScopeError("holdFrameIds 不能重复主帧") }
+        guard !ids.contains(primary.id) else { throw ScopeError(L("holdFrameIds must exclude the primary frame.")) }
         return try ids.map { id in
             guard let handle = handles.first(where: { $0.id == id }) else {
-                throw ScopeError("Unknown or evicted holdFrameId: " + id)
+                throw ScopeError(L("Unknown or evicted holdFrameId: {0}", id))
             }
             let frame = handle.data.frame
             let n = count ?? (frame.count - first)
             guard n >= 16, first + n <= frame.count else {
-                throw ScopeError("保持频谱的帧 \(id) 选区越界或不足 16 点")
+                throw ScopeError(L("The range for held frame {0} is out of bounds or shorter than 16 samples.", id))
             }
             guard frame.channels.contains(channel), quadrature.map(frame.channels.contains) ?? true else {
-                throw ScopeError("保持频谱的帧 \(id) 缺少指定通道")
+                throw ScopeError(L("Held frame {0} lacks a selected channel.", id))
             }
             return (handle, first..<(first + n))
         }
@@ -146,7 +146,7 @@ final class ScopeTools {
     /// one at a time so a multi-page query never pins eight large reports.
     private func heldSpectrum(primary: Handle, others: [(Handle, Range<Int>)], channel: String,
                               quadrature: String?, args: JSONObject) throws -> JSONObject {
-        guard let reference = primary.rf.currentSpectrum else { throw ScopeError("主帧频谱不可用") }
+        guard let reference = primary.rf.currentSpectrum else { throw ScopeError(L("The primary spectrum is unavailable.")) }
         var hold = try RFHold(reference, frame: primary.data.frame)
         var segments = [reference.segmentCount]
         let traces = reference.meanPower.capacity + reference.minPower.capacity + reference.maxPower.capacity
@@ -156,16 +156,16 @@ final class ScopeTools {
         for (handle, range) in others {
             let frame = handle.data.frame
             guard hold.matches(reference, frame: frame) else {
-                throw ScopeError("保持频谱的帧 \(handle.id) 与主帧的时基、单位或射频设置不一致")
+                throw ScopeError(L("Held frame {0} differs from the primary in timebase, units or RF settings.", handle.id))
             }
             let grid = try RFMeasurementGrid(count: range.count, intervalS: frame.clock(),
                                              complex: quadrature != nil, unit: frame.unit, settings: reference.settings)
             guard grid.size == reference.fftSize else {
-                throw ScopeError("保持频谱的帧 \(handle.id) 与主帧的实际 FFT 长度不一致")
+                throw ScopeError(L("The actual FFT size for held frame {0} differs from the primary.", handle.id))
             }
         }
         for (handle, range) in others {
-            guard let index = handles.firstIndex(where: { $0 === handle }) else { throw ScopeError("保持帧已失效") }
+            guard let index = handles.firstIndex(where: { $0 === handle }) else { throw ScopeError(L("Held frame expired.")) }
             handles.remove(at: index)
             handles.insert(handle, at: handles.count - 1)
             // On a miss the auxiliary spectrum contains only three traces
@@ -269,7 +269,7 @@ final class ScopeTools {
         if includeStatus {
             let now = ProcessInfo.processInfo.systemUptime
             guard sources.contains("cache"), now - lastStatusRead >= 0.5 else {
-                throw ScopeError("Status disabled or refreshed within the last 500 ms")
+                throw ScopeError(L("Status disabled or refreshed within the last 500 ms"))
             }
             lastStatusRead = now
             let status = try InstrumentStatus.scan(run: readHost)
@@ -297,7 +297,7 @@ final class ScopeTools {
         let lanes = args["lanes"] as? Bool ?? false
         func allow(_ fields: Set<String>) throws {
             guard Set(args.keys).subtracting(["source"]).isSubset(of: fields) else {
-                throw ScopeError("Arguments do not apply to this source. Check scope_open.")
+                throw ScopeError(L("Arguments do not apply to this source. Check scope_open."))
             }
         }
         switch args["source"] as? String {
@@ -358,12 +358,12 @@ final class ScopeTools {
             return try retain(.simulate(settings, first: first))
         case "file":
             try allow(["file", "record", "first", "count", "raw", "lanes"])
-            guard let library, let file = args["file"] as? String else { throw ScopeError("Specify a file from scope_list") }
+            guard let library, let file = args["file"] as? String else { throw ScopeError(L("Specify a file from scope_list")) }
             return try retain(library.load(file, record: args["record"] as? Int ?? 1,
                                            first: first, limit: count ?? Waveform.maxSamples, raw: raw).splittingLanes(lanes))
         case "shared":
             try allow(["first", "count", "ifChanged", "lanes"])
-            guard let sharedURL else { throw ScopeError("Sharing disabled") }
+            guard let sharedURL else { throw ScopeError(L("Sharing disabled")) }
             if let previous = args["ifChanged"] as? String, previous == ScopeSnapshot.revision(of: sharedURL) {
                 return ["unchanged": true, "revision": previous]
             }
@@ -375,20 +375,20 @@ final class ScopeTools {
             try allow(["card", "kind", "raw", "lanes"])
             guard let card = args["card"] as? String,
                   let kind = ScopeCacheKind(rawValue: args["kind"] as? String ?? "") else {
-                throw ScopeError("Specify card and kind for the read-only cache")
+                throw ScopeError(L("Specify card and kind for the read-only cache"))
             }
             let now = ProcessInfo.processInfo.systemUptime
-            guard now - lastCacheRead >= 0.5 else { throw ScopeError("Reuse the handle or wait 500 ms before refreshing") }
+            guard now - lastCacheRead >= 0.5 else { throw ScopeError(L("Reuse the handle or wait 500 ms before refreshing")) }
             lastCacheRead = now
             let data = try readHost(kind.arguments(card: card))
             let frame = try ScopeFrame.decodeCache(data, card: card, kind: kind, raw: raw)
             return try retain(frame.splittingLanes(lanes))
-        default: throw ScopeError("Source unavailable")
+        default: throw ScopeError(L("Source unavailable"))
         }
     }
 
     func call(_ name: String, _ args: JSONObject) throws -> JSONObject {
-        guard let tool = catalog.first(where: { $0.name == name }) else { throw ScopeError("Unknown tool") }
+        guard let tool = catalog.first(where: { $0.name == name }) else { throw ScopeError(L("Unknown tool")) }
         try tool.validate(args)
         if name == "scope_list" {
             return try list(args["offset"] as? Int ?? 0, includeStatus: args["includeStatus"] as? Bool ?? false)
@@ -396,12 +396,12 @@ final class ScopeTools {
         if name == "scope_open" {
             do { return try open(args) }
             catch let err as ScopeError { throw err }
-            catch { throw ScopeError("无法读取数据，请检查来源、格式和文件完整性") }
+            catch { throw ScopeError(L("Cannot read data. Check the source, format and file integrity.")) }
         }
         if name == "scope_average", let ids = args["frameIds"] as? [String] {
             var average = ScopeAverage()
             for id in ids {
-                guard let handle = handles.first(where: { $0.id == id }) else { throw ScopeError("Unknown or evicted frameId") }
+                guard let handle = handles.first(where: { $0.id == id }) else { throw ScopeError(L("Unknown or evicted frameId")) }
                 try average.include(handle.data.frame)
             }
             let used = handles.filter { ids.contains($0.id) }
@@ -413,7 +413,7 @@ final class ScopeTools {
         }
         guard let id = args["frameId"] as? String,
               let pos = handles.firstIndex(where: { $0.id == id }) else {
-            throw ScopeError("Unknown or evicted frameId. Call scope_list or scope_open.")
+            throw ScopeError(L("Unknown or evicted frameId. Call scope_list or scope_open."))
         }
         let handle = handles.remove(at: pos)
         if name == "scope_close" { return ["frameId": id, "released": true] }
@@ -421,10 +421,10 @@ final class ScopeTools {
         let frame = handle.data.frame
         let first = args["first"] as? Int ?? 0
         let count = args["count"] as? Int ?? (frame.count - first)
-        guard count > 0, first + count <= frame.count else { throw ScopeError("Frame range exceeds \(frame.count) samples") }
+        guard count > 0, first + count <= frame.count else { throw ScopeError(L("Frame range exceeds {0} samples", frame.count)) }
         let range = first..<(first + count)
         let names = args["channels"] as? [String] ?? (name == "scope_detect" ? Array(frame.channels.prefix(4)) : frame.channels)
-        guard Set(names).isSubset(of: frame.channels) else { throw ScopeError("Unknown channel") }
+        guard Set(names).isSubset(of: frame.channels) else { throw ScopeError(L("Unknown channel")) }
         var result: JSONObject = ["frameId": id, "first": first, "count": count, "unit": frame.unit,
                                   "sourceFirst": frame.first + first, "clockKnown": frame.intervalS != nil]
         result["startS"] = frame.time(first)
@@ -465,7 +465,7 @@ final class ScopeTools {
             result["channels"] = names
             return result
         }
-        guard let channel = args["channel"] as? String else { throw ScopeError("Specify channel") }
+        guard let channel = args["channel"] as? String else { throw ScopeError(L("Specify channel")) }
         let x = try frame.samples(channel, range)
         result["channel"] = channel
         let otherFirst = args["otherFirst"] as? Int ?? first
@@ -473,7 +473,7 @@ final class ScopeTools {
         func partner() throws -> ScopeFrame {
             if otherID == id { return frame }
             guard let index = handles.firstIndex(where: { $0.id == otherID }) else {
-                throw ScopeError("Unknown or evicted otherFrameId")
+                throw ScopeError(L("Unknown or evicted otherFrameId"))
             }
             let other = handles.remove(at: index)
             handles.append(other)
@@ -517,7 +517,7 @@ final class ScopeTools {
             result["histogram"] = try encodedObject(ScopeDSP.histogram(x, bins: args["bins"] as? Int ?? 64))
         case "scope_xy":
             let other = args["other"] as? String ?? ""
-            guard other != channel else { throw ScopeError("XY requires two distinct channels") }
+            guard other != channel else { throw ScopeError(L("XY requires two distinct channels")) }
             let y = try frame.samples(other, range)
             let side = args["side"] as? Int
             let xy = try PhasePortrait(x: x, y: y, side: side ?? 32)
@@ -548,7 +548,7 @@ final class ScopeTools {
                   op.needsSecond || args["otherFrameId"] == nil && args["otherFirst"] == nil,
                   (op == .lowPass || op == .highPass) == (args["cutoffHz"] != nil),
                   op == .movingAverage || args["width"] == nil else {
-                throw ScopeError("Check other, cutoffHz and width for the selected operation")
+                throw ScopeError(L("Check other, cutoffHz and width for the selected operation"))
             }
             let next = try frame.math(op, on: channel, with: args["other"] as? String, range: range,
                                       width: args["width"] as? Int ?? 5, cutoffHz: args["cutoffHz"] as? Double,
@@ -572,18 +572,18 @@ final class ScopeTools {
             result.merge(try spectrum.summary()) { _, new in new }
             if args["lowHz"] != nil || args["highHz"] != nil {
                 guard let lo = args["lowHz"] as? Double, let hi = args["highHz"] as? Double else {
-                    throw ScopeError("Specify both lowHz and highHz for band measurements")
+                    throw ScopeError(L("Specify both lowHz and highHz for band measurements"))
                 }
                 result["band"] = try encodedObject(spectrum.band(lowHz: lo, highHz: hi))
             }
             if let n = args["binCount"] as? Int {
                 let start = args["firstBin"] as? Int ?? 0
                 let end = min(start + n, spectrum.amplitudes.count)
-                guard start < end else { throw ScopeError("firstBin is outside the spectrum") }
+                guard start < end else { throw ScopeError(L("firstBin is outside the spectrum")) }
                 result["firstBin"] = start
                 result["amplitudes"] = Array(spectrum.amplitudes[start..<end])
                 if end < spectrum.amplitudes.count { result["nextBin"] = end }
-            } else if args["firstBin"] != nil { throw ScopeError("Specify binCount with firstBin") }
+            } else if args["firstBin"] != nil { throw ScopeError(L("Specify binCount with firstBin")) }
         case "scope_events":
             let search = TriggerSearch(mode: TriggerSearch.Mode(rawValue: args["mode"] as? String ?? "") ?? .rising,
                                        level: args["level"] as? Double ?? 0, hysteresis: args["hysteresis"] as? Double ?? 0,
@@ -596,7 +596,7 @@ final class ScopeTools {
             result["total"] = hits.total
             result["matches"] = try hits.matches.map(encodedObject)
             if offset + hits.matches.count < hits.total { result["next"] = offset + hits.matches.count }
-        default: throw ScopeError("Unknown tool")
+        default: throw ScopeError(L("Unknown tool"))
         }
         return result
     }
@@ -607,13 +607,13 @@ final class ScopeTools {
         var data = JSONObject()
         result["channels"] = names
         let mode = args["mode"] as? String ?? "envelope"
-        guard mode == "peaks" || args["width"] == nil else { throw ScopeError("width applies to peaks only") }
+        guard mode == "peaks" || args["width"] == nil else { throw ScopeError(L("width applies to peaks only")) }
         if mode == "peaks" {
-            guard args["bins"] == nil else { throw ScopeError("bins applies to envelope only") }
+            guard args["bins"] == nil else { throw ScopeError(L("bins applies to envelope only")) }
             let width = args["width"] as? Int ?? record.frame.peakWidth ?? 16
             let end = min(range.upperBound, range.lowerBound + width * 256)
             for channel in names {
-                guard let index = record.indices[channel] else { throw ScopeError("Unknown channel") }
+                guard let index = record.indices[channel] else { throw ScopeError(L("Unknown channel")) }
                 data[channel] = try index.peakWindows(range, width: width, limit: 256).map { pair -> [Any] in
                     [pair.low, index.samples[pair.low], pair.high, index.samples[pair.high]]
                 }
@@ -624,7 +624,7 @@ final class ScopeTools {
             result["peaks"] = data
             if end < range.upperBound { result["next"] = end; result["remaining"] = range.upperBound - end }
         } else if mode == "raw" {
-            guard args["bins"] == nil else { throw ScopeError("bins applies to envelope only") }
+            guard args["bins"] == nil else { throw ScopeError(L("bins applies to envelope only")) }
             let end = min(range.upperBound, range.lowerBound + 4096 / names.count)
             for channel in names { data[channel] = Array(try record.frame.samples(channel, range.lowerBound..<end)) }
             result["count"] = end - range.lowerBound
@@ -636,7 +636,7 @@ final class ScopeTools {
         } else {
             let bins = min(args["bins"] as? Int ?? 128, range.count)
             for channel in names {
-                guard let index = record.indices[channel] else { throw ScopeError("Unknown channel") }
+                guard let index = record.indices[channel] else { throw ScopeError(L("Unknown channel")) }
                 data[channel] = index.envelope(range, bins: bins).map { pair -> [Any] in
                     [pair.low, index.samples[pair.low], pair.high, index.samples[pair.high]]
                 }

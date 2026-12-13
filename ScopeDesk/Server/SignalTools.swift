@@ -92,7 +92,7 @@ struct SignalTools {
                                    tolerancePercent: args["tolerancePercent"] as? Double ?? 5,
                                    issuesOnly: args["issuesOnly"] as? Bool ?? false)
         if settings.nominalHz == nil && args["tolerancePercent"] != nil {
-            throw ScopeError("Specify nominalHz with tolerancePercent")
+            throw ScopeError(L("Specify nominalHz with tolerancePercent"))
         }
         let bins = args["bins"] as? Int ?? 0
         let offset = args["offset"] as? Int ?? 0, limit = args["limit"] as? Int ?? 0
@@ -103,7 +103,7 @@ struct SignalTools {
             pulse = Block(key: key, report: try encodedObject(block), offset: offset,
                           loaded: block.cycles.count, total: block.matches)
         }
-        guard let pulse else { throw ScopeError("PWM summary unavailable") }
+        guard let pulse else { throw ScopeError(L("PWM summary unavailable")) }
         let result = pulse.page(pulse.report, rows: "cycles", first: offset, limit: limit)
         guard let fields = args["fields"] as? [String] else { return result }
         let keep = Set(fields + ["total", "matches", "issueCount", "firstIssue", "warnings",
@@ -124,12 +124,12 @@ struct SignalTools {
         let timing = (args["eventType"] as? String).map { $0 == "tie" } ?? wantsTiming
         let bins = args["bins"] as? Int ?? 0
         if !timing && (bins > 0 || wantsTiming) {
-            throw ScopeError("Use eventType tie to request timing statistics or trend bins")
+            throw ScopeError(L("Use eventType tie to request timing statistics or trend bins"))
         }
         if let fields {
-            if timing && !wantsTiming { throw ScopeError("Include timing in fields for time interval errors") }
+            if timing && !wantsTiming { throw ScopeError(L("Include timing in fields for time interval errors")) }
             if !fields.contains("eye"), side != 0 || (!timing && (limit > 0 || offset > 0)) {
-                throw ScopeError("Include eye in fields when requesting a density or mask events")
+                throw ScopeError(L("Include eye in fields when requesting a density or mask events"))
             }
         }
         let key = Key(channel: channel, range: samples.indices, settings: settings, resolution: side,
@@ -145,7 +145,7 @@ struct SignalTools {
             let total = timing ? block.report.timing?.total : block.report.eye?.maskEvents
             signal = Block(key: key, report: value, offset: offset, loaded: loaded ?? 0, total: total ?? 0)
         }
-        guard let signal else { throw ScopeError("Integrity summary unavailable") }
+        guard let signal else { throw ScopeError(L("Integrity summary unavailable")) }
         var result = signal.report
         let group = timing ? "timing" : "eye"
         if let page = result[group] as? JSONObject {
