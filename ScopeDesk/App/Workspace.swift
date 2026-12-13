@@ -171,6 +171,16 @@ struct DeskWorkspace: View {
             if frame.metadata.format == "pxcap" {
                 Text("段 \(frame.metadata.record)/\(frame.metadata.records)").font(mono(11))
             }
+            if frame.metadata.format == "dma", let card = frame.metadata.details["card"],
+               let slot = frame.metadata.details["dmaRecord"] {
+                let info = frame.metadata.details
+                let kind = ["normalADC": "正常 ADC", "internalFlash11": "内部图样"][info["source"] ?? ""] ?? "DMA"
+                Text("\(card) 卡 · 槽 \(slot) · \(kind)").font(mono(11, .medium)).foregroundStyle(DeskColor.blue)
+                if let start = info["windowStartBytes"], let offset = info["slotOffsetBytes"] {
+                    Text("窗口起点 \(start) B").font(mono(11))
+                        .help("硬件槽 \(slot) 内偏移 \(offset) 字节。文件段号为 1，点号从本次传输的首点算起。")
+                }
+            }
             DeskDivider(vertical: true).frame(height: 13)
             Text("\(frame.count) 点").font(mono())
             Text(frame.intervalS.map { compact(1 / $0, "S/s") } ?? "时基未知").font(mono())

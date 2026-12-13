@@ -63,6 +63,30 @@ import Foundation
         precondition(last.first == 73 && last.values["FIFO"]!.last == 88 && roll.resets == 3)
         reject { _ = try ScopeRoll(capacity: 0) }
 
+        // Atomically replacing a wave report can change its hardware slot
+        // without changing either the filename or the file record number.
+        func window(_ slot: Int, _ offset: Int) throws -> ScopeFrame {
+            let details = ["card": "A", "dmaRecord": String(slot), "slotStartBytes": String((slot - 1) * 262144),
+                           "slotOffsetBytes": String(offset), "windowStartBytes": String((slot - 1) * 262144 + offset)]
+            return try ScopeFrame.dmaFrame(Array(repeating: 3, count: 8320), source: "wave.json",
+                                           origin: "file", details: details).splittingLanes()
+        }
+        let dma = try window(1, 0)
+        var following = ScopeAverage()
+        try following.include(dma, requireSameStream: true)
+        reject { try following.include(window(2, 0), requireSameStream: true) }
+        reject { try following.include(window(1, 1920), requireSameStream: true) }
+        try following.include(window(1, 0), requireSameStream: true)
+        precondition(following.count == 2)
+        var dmaRoll = try ScopeRoll(capacity: 64)
+        _ = try dmaRoll.append(dma.slice(0..<16))
+        let same = try dmaRoll.append(dma.slice(16..<32))
+        precondition(same.count == 32 && dmaRoll.resets == 0)
+        let newSlot = try dmaRoll.append(window(2, 0).slice(32..<48))
+        precondition(newSlot.count == 16 && dmaRoll.resets == 1)
+        let newOffset = try dmaRoll.append(window(2, 1920).slice(48..<64))
+        precondition(newOffset.count == 16 && dmaRoll.resets == 2)
+
         let wave = try ScopeFrame.simulate()
         let trace = wave.values["A0"]!
         let metrics = try ScopeDSP.measure(trace[...], intervalS: 1e-6)

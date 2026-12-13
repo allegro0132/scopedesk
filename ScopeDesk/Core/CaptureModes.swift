@@ -27,7 +27,8 @@ extension ScopeFrame {
     func sameStream(as other: ScopeFrame) -> Bool {
         source == other.source && metadata.format == other.metadata.format &&
         metadata.origin == other.metadata.origin && metadata.record == other.metadata.record &&
-        ["registryID", "card", "source", "layout", "encoding", "bus", "operation"].allSatisfy {
+        ["registryID", "card", "source", "layout", "encoding", "bus", "operation",
+         "dmaRecord", "slotStartBytes", "slotOffsetBytes", "testEncoding", "bytes"].allSatisfy {
             metadata.details[$0] == other.metadata.details[$0]
         }
     }

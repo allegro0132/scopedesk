@@ -105,6 +105,20 @@ enum Render {
             precondition(model.frame.unit == "code" && model.frame.metadata.details["encoding"] == "signed10")
             try render("recorded-adc")
         }
+        for (version, start) in [(44, "262144"), (45, "264064")] {
+            let dmaWindow = URL(fileURLWithPath: "build/v\(version)-A-wave2.json")
+            guard FileManager.default.fileExists(atPath: dmaWindow.path) else { continue }
+            model.open(dmaWindow)
+            pump(0.3)
+            model.request.splitLanes = true
+            model.acquire()
+            pump(0.3)
+            precondition(model.frame.channels == ScopeFrame.laneNames && model.frame.count == 2080 && model.error == nil)
+            precondition(model.frame.unit == "word" && model.frame.metadata.details["windowStartBytes"] == start)
+            model.viewport.set(first: 1984, count: 96)
+            if version == 44 { try render("recorded-window") }
+            else { try render("recorded-offset", 1130, 735) }
+        }
         model.request = DeskRequest()
         model.inspector = 2
         model.compare = false
