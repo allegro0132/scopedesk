@@ -18,7 +18,11 @@ struct AnalysisPlot: View {
                 switch desk.plot {
                 case .rf:
                     if let report = data.rf, let preview = data.rfPreview {
-                        RFPlot(desk: desk, report: report, preview: preview)
+                        if desk.radio.display == .zero {
+                            RFTimePlot(desk: desk, report: report, index: preview.powerTrend)
+                        } else {
+                            RFPlot(desk: desk, report: report, preview: preview)
+                        }
                     }
                 case .iq, .vsa:
                     if let preview = data.vectors { VectorPlot(desk: desk, data: data, preview: preview) }

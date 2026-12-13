@@ -199,6 +199,20 @@ def verify(client, root):
             assert int(cell['sourceFirst']) == page['sourceFirst'] + first
             assert int(cell['first']) == report['first'] + first and int(cell['count']) == count
             assert float(cell['maxPower']) == grid['power'][n]
+    with (root / 'zero.csv').open() as file:
+        series = suggested(page, 'rf', segmentCount=4096)['trend']
+        segments = list(csv.DictReader(file))
+        assert len(segments) == series['totalSegments'] == len(series['power']) == 31
+        for i, row in enumerate(segments):
+            first = series['firstSample'] + i * series['hopSamples']
+            assert int(row['segment']) == i and int(row['count']) == series['fftSize']
+            assert int(row['sourceFirst']) == page['sourceFirst'] + first
+            assert int(row['first']) == report['first'] + first and int(row['sourceStride']) == 1
+            assert float(row['power']) == series['power'][i]
+            assert math.isclose(float(row['rms']) ** 2, series['power'][i])
+            t = series['firstTimeS'] + i * series['stepS']
+            assert math.isclose(float(row['relative_s']), t)
+            assert math.isclose(float(row['time_s']), page['startS'] + t)
 
     for kind, records, fields in [
         ('iq', 'points', ['magnitude', 'phaseDeg', 'cyclesPerSample', 'frequencyHz']),
@@ -288,4 +302,4 @@ if __name__ == '__main__':
         finally:
             client.close()
     print('Workbench to MCP passed: trigger, cursors, FFT, math, PWM, eye, meters, audio, WAV, PCM, '
-          'RF, waterfall, IQ, DDC source map, VSA, SigMF and every decoder')
+          'RF, waterfall, zero-span, IQ, DDC source map, VSA, SigMF and every decoder')

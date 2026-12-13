@@ -3,7 +3,9 @@ import SwiftUI
 struct RadioTable: View {
     @ObservedObject var desk: DeskModel
     private var data: DeskPage.Analysis? { desk.current }
+    private var zero: Bool { desk.plot == .rf && desk.radio.display == .zero }
     private var title: String {
+        if zero { return "逐帧功率" }
         if desk.plot == .rf { return "谱峰" }
         if desk.plot == .iq { return desk.radio.showCCDF ? "功率 CCDF" : "I/Q 样点" }
         return "符号判决"
@@ -21,7 +23,11 @@ struct RadioTable: View {
             HStack(spacing: 10) {
                 Image(systemName: "tablecells").foregroundStyle(DeskColor.muted)
                 Text(title).font(.headline)
-                if let r = data?.rf {
+                if zero, let trend = data?.rf?.trend {
+                    pager(index: desk.radio.segment(trend), count: trend.count, peak: trend.highIndex) {
+                        desk.radio.selectSegment($0, in: trend)
+                    }
+                } else if let r = data?.rf {
                     Text("Δf " + compact(r.binHz, "Hz", digits: 5) + "   ·   " + r.settings.window.rawValue.capitalized)
                         .font(mono(11)).foregroundStyle(DeskColor.muted)
                     Button("测量 A–B") {
@@ -38,20 +44,21 @@ struct RadioTable: View {
                 }
                 if let data, let index = desk.radio.index(data), let vectors = data.vectors,
                    desk.plot == .vsa || !desk.radio.showCCDF {
-                    pager(index: index, trace: desk.radio.trace(vectors, vsa: desk.plot == .vsa))
+                    let trace = desk.radio.trace(vectors, vsa: desk.plot == .vsa)
+                    pager(index: index, count: trace.count, peak: trace.peakIndex, select: desk.selectVector)
                 }
                 Spacer(minLength: 0)
                 if let data {
-                    let output: DeskOutput = desk.plot == .rf ? .rfTrace : desk.plot == .iq ? .iq : .symbols
+                    let output: DeskOutput = zero ? .rfTrend : desk.plot == .rf ? .rfTrace : desk.plot == .iq ? .iq : .symbols
                     Button { desk.export(output) } label: { Label("CSV", systemImage: "square.and.arrow.up") }
                         .buttonStyle(.plain).disabled(desk.locked || data.vsa?.symbolCount == 0)
-                        .help(desk.plot == .rf ? "导出全频带的全部频点" : desk.plot == .iq ? "导出全部 I/Q 样点" : "导出全部符号")
+                        .help(zero ? "导出逐段带内功率" : desk.plot == .rf ? "导出全频带的全部频点" : desk.plot == .iq ? "导出全部 I/Q 样点" : "导出全部符号")
                     DeskDivider(vertical: true).frame(height: 14)
                 }
                 gate
             }.frame(height: 26).font(.system(size: 11.5)).lineLimit(1)
             if let data, let rf = data.rf {
-                peaks(rf)
+                if zero { segments(rf) } else { peaks(rf) }
             } else if let data, let iq = data.iq, desk.radio.showCCDF {
                 exceedances(iq)
             } else if let data, let index = desk.radio.index(data), let vectors = data.vectors {
@@ -68,23 +75,23 @@ struct RadioTable: View {
         .overlay(RoundedRectangle(cornerRadius: 9).stroke(DeskColor.line))
     }
 
-    private func pager(index: Int, trace: VectorTrace) -> some View {
+    private func pager(index: Int, count: Int, peak: Int?, select: @escaping (Int) -> Void) -> some View {
         HStack(spacing: 7) {
-            Button { desk.selectVector(0) } label: { Image(systemName: "backward.end.fill") }.disabled(index == 0)
-            Button { desk.selectVector(max(0, index / 4 * 4 - 4)) } label: { Image(systemName: "chevron.left") }
+            Button { select(0) } label: { Image(systemName: "backward.end.fill") }.disabled(index == 0)
+            Button { select(max(0, index / 4 * 4 - 4)) } label: { Image(systemName: "chevron.left") }
                 .disabled(index < 4)
             TextField("序号", value: Binding(get: { index }, set: { value in
-                desk.selectVector(min(trace.count - 1, max(0, value)))
+                select(min(count - 1, max(0, value)))
             }), format: .number.grouping(.never))
             .font(mono(11)).frame(width: 67).multilineTextAlignment(.trailing)
             .help("输入从 0 开始的选区内序号")
-            Text("/ \(trace.count)").font(mono(11)).foregroundStyle(DeskColor.muted)
-            Button { desk.selectVector(min(trace.count - 1, index / 4 * 4 + 4)) } label: { Image(systemName: "chevron.right") }
-                .disabled(index / 4 * 4 + 4 >= trace.count)
-            Button { desk.selectVector(trace.count - 1) } label: { Image(systemName: "forward.end.fill") }
-                .disabled(index == trace.count - 1)
-            Button("峰值") { if let n = trace.peakIndex { desk.selectVector(n) } }
-                .foregroundStyle(DeskColor.accent).disabled(trace.peakIndex == nil)
+            Text("/ \(count)").font(mono(11)).foregroundStyle(DeskColor.muted)
+            Button { select(min(count - 1, index / 4 * 4 + 4)) } label: { Image(systemName: "chevron.right") }
+                .disabled(index / 4 * 4 + 4 >= count)
+            Button { select(count - 1) } label: { Image(systemName: "forward.end.fill") }
+                .disabled(index == count - 1)
+            Button("峰值") { if let peak { select(peak) } }
+                .foregroundStyle(DeskColor.accent).disabled(peak == nil)
                 .help("跳到当前趋势绝对值最大的记录")
         }.buttonStyle(.plain).controlSize(.small)
     }
@@ -102,6 +109,27 @@ struct RadioTable: View {
         .background(active ? tint.opacity(0.09) : alternate ? Color.white.opacity(0.024) : Color.clear,
                     in: RoundedRectangle(cornerRadius: 4))
         .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private func segments(_ r: RFReport) -> some View {
+        let trend = r.trend, selected = desk.radio.segment(trend)
+        let start = selected / 4 * 4
+        cells(["FFT #", "中心时刻", "页内起点", "点数", "带内 RMS", r.levelUnit, "相对均值"], header: true)
+        DeskDivider()
+        VStack(spacing: 1) {
+            ForEach(start..<min(start + 4, trend.count), id: \.self) { k in
+                let power = trend.power[k], level = r.level(power)
+                let relative = r.level(trend.mean).flatMap { mean in level.map { $0 - mean } }
+                let range = trend.sampleRange(k)
+                Button { desk.radio.selectSegment(k, in: trend) } label: {
+                    cells([String(k), compact(trend.timeS(k), "s", digits: 6),
+                           String(desk.gateRange.lowerBound + range.lowerBound), String(range.count),
+                           compact(sqrt(power), r.unit, digits: 6), radioDB(level, ""), radioDB(relative)],
+                          active: selected == k, alternate: k % 2 == 1, tint: DeskColor.amber)
+                }.buttonStyle(.plain)
+            }
+        }
+        Spacer(minLength: 0)
     }
 
     @ViewBuilder private func peaks(_ r: RFReport) -> some View {

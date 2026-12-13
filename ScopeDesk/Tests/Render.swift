@@ -59,6 +59,19 @@ enum Render {
             model.locateWaterfall()
             precondition(model.plot == .time && model.a == 37 * 2048 && model.b == model.a + 4095)
             model.restoreSignalView()
+            model.radio.display = .zero
+            model.radio.rf.lowHz = 350_000
+            model.radio.rf.highHz = 410_000
+            try settled()
+            precondition(model.current?.rf?.trend.count == 79)
+            try render("rf-zero", 1130, 735)
+            model.radio.trendLinear = true
+            model.radio.trendZoom = 0..<36
+            model.radio.trendIndex = 12
+            try render("rf-zero-rms")
+            model.locateSegment()
+            precondition(model.a == 12 * 2048 && model.b == model.a + 4095)
+            model.restoreSignalView()
             model.showRadioDemo(.iq)
             try settled()
             try render("iq", 1130, 735)

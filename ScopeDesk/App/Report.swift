@@ -2,14 +2,14 @@ import Foundation
 
 enum DeskOutput {
     case csv, relativeCSV, snapshot, report, spectrum, peaks, decoded, cycles, mask, timing, meter, wav, harmonics
-    case rfTrace, waterfall, iq, symbols, sigmf
+    case rfTrace, rfTrend, waterfall, iq, symbols, sigmf
     var ext: String {
         switch self {
         case .csv, .relativeCSV, .spectrum, .peaks, .decoded, .cycles, .mask, .timing, .meter, .harmonics: return "csv"
         case .snapshot: return "scope"
         case .report: return "json"
         case .wav: return "wav"
-        case .rfTrace, .waterfall, .iq, .symbols: return "csv"
+        case .rfTrace, .rfTrend, .waterfall, .iq, .symbols: return "csv"
         case .sigmf: return "sigmf-meta"
         }
     }
@@ -261,7 +261,7 @@ struct DeskSelection {
                 throw ScopeError("请先选择复数 I/Q 输入")
             }
             try SigMF.write(selected(), i: key.channel, q: key.other, to: url)
-        case .rfTrace, .waterfall, .iq, .symbols:
+        case .rfTrace, .rfTrend, .waterfall, .iq, .symbols:
             guard let analysis, analysis.key == key else { throw ScopeError("请先完成当前选区的射频分析") }
             try DeskRadioCSV.write(type, analysis: analysis, frame: page.frame, to: url)
         case .report:

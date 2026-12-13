@@ -127,6 +127,7 @@ struct DeskWorkspace: View {
                 }
                 if let rf = desk.current?.rf {
                     Button("导出全频带迹线 CSV…") { desk.export(.rfTrace) }
+                    Button("导出零扫宽逐帧功率 CSV…") { desk.export(.rfTrend) }
                     if rf.waterfall.rows > 0 {
                         Button("导出瀑布图矩阵 CSV…") { desk.export(.waterfall) }
                     }

@@ -4,7 +4,7 @@ import Foundation
 /// Indices and image are prepared on the analysis queue. Dragging a marker
 /// or changing the visible frequency span never reruns the FFT.
 struct RFPreview {
-    let mean, high, low: PeakIndex
+    let mean, high, low, powerTrend: PeakIndex
     let image: CGImage?
     let peak: Double
     static let depth = 90.0
@@ -13,6 +13,7 @@ struct RFPreview {
         mean = PeakIndex(report.meanPower)
         high = PeakIndex(report.maxPower)
         low = PeakIndex(report.minPower)
+        powerTrend = PeakIndex(report.trend.power)
         let grid = report.waterfall
         peak = grid.power.max() ?? 0
         guard grid.rows > 0, grid.columns > 0 else { image = nil; return }

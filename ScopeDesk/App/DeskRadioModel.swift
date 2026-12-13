@@ -1,7 +1,7 @@
 import Foundation
 
 enum RFDisplay: String, CaseIterable {
-    case both = "双图", trace = "频谱", waterfall = "瀑布"
+    case both = "双图", trace = "频谱", waterfall = "瀑布", zero = "零扫宽"
 }
 enum RFScale: String, CaseIterable {
     case tone = "谱线", bin = "每点", psd = "密度"
@@ -38,7 +38,15 @@ extension RFReport {
 /// Settings included in DeskPage.Key define the numeric result. Display
 /// choices and selection state are intentionally independent of that key.
 struct DeskRadio {
-    var rf = RFSettings()
+    var rf = RFSettings() {
+        didSet {
+            if oldValue != rf {
+                trendZoom = nil
+                trendIndex = nil
+                waterfallRow = nil
+            }
+        }
+    }
     var complex = false
     var iq = IQSettings()
     var vsa = VSASettings()
@@ -54,6 +62,9 @@ struct DeskRadio {
     var marker = RFMarker.a
     var markerA, markerB: Double?
     var waterfallRow: Int?
+    var trendIndex: Int?
+    var trendZoom: Range<Int>?
+    var trendLinear = false
     var iqTrace = IQTrace.frequency
     var vsaTrace = VSATrace.evm
     var showCCDF = false
@@ -86,6 +97,20 @@ struct DeskRadio {
             if end > start { return start..<(end + 1) }
         }
         return 0..<report.binCount
+    }
+
+    func segment(_ trend: RFTrend) -> Int {
+        min(trend.count - 1, max(0, trendIndex ?? trend.highIndex))
+    }
+
+    func segments(_ trend: RFTrend) -> Range<Int> {
+        if let r = trendZoom, r.count > 1, r.lowerBound >= 0, r.upperBound <= trend.count { return r }
+        return 0..<trend.count
+    }
+
+    mutating func selectSegment(_ index: Int, in trend: RFTrend) {
+        trendIndex = min(max(0, index), trend.count - 1)
+        if !segments(trend).contains(index) { trendZoom = nil }
     }
 
     func bin(_ m: RFMarker, _ report: RFReport) -> Int? {
@@ -193,6 +218,12 @@ extension DeskModel {
     func locateWaterfall() {
         guard let grid = current?.rf?.waterfall, let row = radio.waterfallRow, (0..<grid.rows).contains(row) else { return }
         let range = grid.sampleRange(row)
+        showSignalInTime(gateRange.lowerBound + range.lowerBound, range.count)
+    }
+
+    func locateSegment() {
+        guard let trend = current?.rf?.trend else { return }
+        let range = trend.sampleRange(radio.segment(trend))
         showSignalInTime(gateRange.lowerBound + range.lowerBound, range.count)
     }
 }

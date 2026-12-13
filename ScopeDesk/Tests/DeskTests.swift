@@ -581,7 +581,14 @@ struct DeskTests {
         precondition(desk.plot == .time && desk.a == segment.lowerBound && desk.b + 1 == segment.upperBound)
         desk.restoreSignalView()
         precondition(desk.current != nil && desk.radio.markerB == 1_125_000)
+        desk.radio.display = .zero
+        desk.radio.selectSegment(4, in: report.trend)
+        desk.locateSegment()
+        precondition(desk.plot == .time && desk.a == 4 * 2048 && desk.b == desk.a + 4095)
+        desk.restoreSignalView()
+        precondition(desk.radio.display == .zero && desk.radio.trendIndex == 4)
         desk.radio.rf.fftSize = 2048
+        precondition(desk.radio.trendIndex == nil && desk.radio.waterfallRow == nil)
         precondition(desk.current == nil)
         desk.acquire()
         let next = try await ready()
@@ -873,6 +880,7 @@ struct DeskTests {
             case .multitone:
                 try export("rf", rows: .rfTrace)
                 try desk.selection.write(.waterfall, to: folder.appendingPathComponent("waterfall.csv"), analysis: desk.current)
+                try desk.selection.write(.rfTrend, to: folder.appendingPathComponent("zero.csv"), analysis: desk.current)
             case .iq: try export("iq", rows: .iq)
             case .qamIF:
                 try export("vsa", rows: .symbols)

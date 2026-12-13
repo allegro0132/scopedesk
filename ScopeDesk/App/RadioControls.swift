@@ -73,7 +73,13 @@ struct RadioBar: View {
     }
 
     @ViewBuilder private var traceOptions: some View {
-        if desk.radio.display != .waterfall {
+        let zero = desk.radio.display == .zero
+        if zero {
+            Picker("读数", selection: $desk.radio.trendLinear) {
+                Text("dB").tag(false)
+                Text("RMS").tag(true)
+            }.labelsHidden().pickerStyle(.segmented).frame(width: 88)
+        } else if desk.radio.display != .waterfall {
             HStack(spacing: 2) {
                 Text("AVG").font(mono(11, .semibold)).foregroundStyle(DeskColor.accent).padding(.trailing, 3)
                 Button("MAX") { desk.radio.showMax.toggle() }
@@ -84,10 +90,12 @@ struct RadioBar: View {
         }
         Picker("图表", selection: $desk.radio.display) {
             ForEach(RFDisplay.allCases, id: \.self) { Text($0.rawValue).tag($0) }
-        }.labelsHidden().pickerStyle(.segmented).frame(width: 146)
-        Button { desk.radio.zoom = nil } label: { Image(systemName: "arrow.counterclockwise") }
-            .buttonStyle(.plain).disabled(desk.radio.zoom == nil).keyboardShortcut("0")
-            .help("恢复全频带")
+        }.labelsHidden().pickerStyle(.segmented).frame(width: 204)
+        Button {
+            if zero { desk.radio.trendZoom = nil } else { desk.radio.zoom = nil }
+        } label: { Image(systemName: "arrow.counterclockwise") }
+            .buttonStyle(.plain).disabled(zero ? desk.radio.trendZoom == nil : desk.radio.zoom == nil)
+            .keyboardShortcut("0").help(zero ? "恢复全部 FFT 段" : "恢复全频带")
     }
 }
 
@@ -115,6 +123,10 @@ struct RadioControls: View {
                 .help("恢复当前示例或输入的默认分析参数")
         }
         if desk.plot == .rf {
+            if desk.radio.display == .zero {
+                zeroSpan
+                DeskDivider()
+            }
             ddc
             DeskDivider()
             analyzer
@@ -128,6 +140,32 @@ struct RadioControls: View {
         if desk.frame.metadata.format == "ddc" {
             DeskDivider()
             conversion
+        }
+    }
+
+    private var zeroSpan: some View {
+        DeskSection("固定频带 · 零扫宽", "timeline.selection") {
+            field("起始频率", $desk.radio.rf.lowHz, desk.radio.complex ? -(rate ?? 1) / 2 : 0, "Hz")
+            field("终止频率", $desk.radio.rf.highHz, (rate ?? 1) / 2, "Hz")
+            HStack {
+                Button("全带") { desk.radio.rf.lowHz = nil; desk.radio.rf.highHz = nil }
+                if let report = desk.current?.rf {
+                    Button("仅标记 A") {
+                        if let bin = desk.radio.bin(.a, report) {
+                            let hz = report.frequencyHz(bin)
+                            desk.radio.markerA = hz
+                            desk.radio.rf.lowHz = hz
+                            desk.radio.rf.highHz = hz
+                        }
+                    }.disabled(desk.radio.bin(.a, report) == nil)
+                    Button("区间 A–B") {
+                        if let range = desk.radio.selection(report) {
+                            desk.radio.rf.lowHz = range.lowerBound; desk.radio.rf.highHz = range.upperBound
+                        }
+                    }.disabled(desk.radio.selection(report) == nil)
+                }
+            }
+            DeskHint("按每段 FFT 积分固定频带。起止频率为相对中心的偏移，缩小 FFT 长度可提高时间分辨率。")
         }
     }
 

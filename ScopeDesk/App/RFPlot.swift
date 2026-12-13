@@ -59,7 +59,7 @@ private struct RFLayout {
             let height = max(1, (g.height - 9) * 0.66)
             trace = CGRect(x: g.left, y: g.top, width: g.width, height: height)
             water = CGRect(x: g.left, y: g.top + height + 9, width: g.width, height: max(1, g.height - height - 9))
-        case .trace: trace = g.rect; water = .zero
+        case .trace, .zero: trace = g.rect; water = .zero
         case .waterfall: trace = .zero; water = g.rect
         }
         let step = report.binHz * Double(range.count - 1)

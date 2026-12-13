@@ -27,6 +27,20 @@ enum DeskRadioCSV {
                 let first = "\(i),\(f),\(num(center.map { $0 + f })),\(unit),\(p),\(r.minPower[i]),\(r.maxPower[i])"
                 return "\(first),\(p / r.binHz),\(sqrt(p)),\(sqrt(tone)),\(num(r.dBm(p))),\(num(r.dBm(tone)))"
             }
+        case .rfTrend:
+            guard let r = data.rf, let t0 = frame.time(data.key.range.lowerBound) else {
+                throw ScopeError("请先计算带内功率")
+            }
+            let header = "segment,first,count,sourceFirst,sourceStride,time_s,relative_s,low_Hz,high_Hz," +
+                "center_Hz,unit,power,rms,dBm"
+            let label = "\(r.band.lowHz),\(r.band.highHz),\(num(center)),\(DeskCSV.quoted(r.unit))"
+            try rows(header, r.trend.count) { i in
+                let span = r.trend.sampleRange(i)
+                let first = data.key.range.lowerBound + span.lowerBound
+                let t = r.trend.timeS(i), p = r.trend.power[i]
+                let a = "\(i),\(first),\(span.count),\(source(first)),\(origin.sourceStride)"
+                return "\(a),\(t0 + t),\(t),\(label),\(p),\(sqrt(p)),\(num(r.dBm(p)))"
+            }
         case .waterfall:
             guard let r = data.rf, r.waterfall.rows > 0 else { throw ScopeError("请先开启瀑布图") }
             let grid = r.waterfall, start = data.key.range.lowerBound
