@@ -1,5 +1,6 @@
 """Verify localization and data stability from a copied, standalone stdio server."""
 from pathlib import Path
+import json
 import re
 import shutil
 import subprocess
@@ -21,8 +22,17 @@ def run(server, language):
     help_text = subprocess.check_output([server, "--help", *flags], cwd=server.parent, text=True)
     assert "system|en|zh-Hans" in help_text
     verify_text(help_text, language)
+    requests = '{\n{"jsonrpc":"2.0","id":17,"method":"tools/list"}\n'
+    output = subprocess.check_output([server, *flags], cwd=server.parent, input=requests, text=True)
+    replies = [json.loads(line) for line in output.splitlines()]
+    assert [reply.get("id") for reply in replies] == [None, 17]
+    assert [reply["error"]["code"] for reply in replies] == [-32700, -32002]
+    for reply in replies:
+        verify_text(reply["error"]["message"], language)
     fixture = server.parent / "broken.csv"
     fixture.write_text("time_s,A0\n0,1\n0.1,invalid\n", encoding="utf-8")
+    waveform = server.parent / "{0} 50% \u6d4b\u8bd5.csv"
+    waveform.write_text("time_s,A0\n0,1\n0.1,2\n", encoding="utf-8")
     client = Client(*flags, "--root", str(server.parent), executable=server)
     schemas, data = {}, {}
     try:
@@ -39,6 +49,8 @@ def run(server, language):
         text = reply["content"][0]["text"]
         assert reply["isError"] and "CSV" in text and "3" in text, text
         verify_text(text, language)
+        data["file"] = client.call("open", source="file", file=waveform.name)
+        assert data["file"]["source"] == waveform.name
         data["source"] = client.call("open", source="demo", rf="qamIF")
         data["ddc"] = suggested(client, data["source"], "ddc")
         data["vsa"] = suggested(client, data["ddc"], "vsa")

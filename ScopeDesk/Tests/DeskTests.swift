@@ -1161,7 +1161,13 @@ struct DeskTests {
             try await exportRFExamples(URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true))
             return
         }
-        if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--export-session" {
+        if [3, 4].contains(CommandLine.arguments.count), CommandLine.arguments[1] == "--export-session" {
+            if CommandLine.arguments.count == 4 {
+                guard let language = ScopeLanguage(rawValue: CommandLine.arguments[3]) else {
+                    throw ScopeError("Expected system, en or zh-Hans for the session export")
+                }
+                ScopeStrings.shared.language = language
+            }
             try await exportSession(URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true))
             return
         }

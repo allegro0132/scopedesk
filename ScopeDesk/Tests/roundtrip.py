@@ -307,13 +307,17 @@ def verify(client, root):
 
 
 if __name__ == '__main__':
-    with tempfile.TemporaryDirectory() as folder:
-        subprocess.run([BUILD / 'test-Desk', '--export-session', folder], check=True)
-        client = Client('--root', folder)
-        try:
-            verify(client, Path(folder))
-        finally:
-            client.close()
+    # Use opposite languages so that any accidental dependence on translated
+    # source labels, field names or display strings is visible in both directions.
+    for writer, reader in [('en', 'zh-Hans'), ('zh-Hans', 'en')]:
+        with tempfile.TemporaryDirectory() as folder:
+            subprocess.run([BUILD / 'test-Desk', '--export-session', folder, writer], check=True)
+            client = Client('--root', folder, '--language', reader)
+            try:
+                verify(client, Path(folder))
+                print(f'Cross-language desktop ({writer}) to MCP ({reader}) passed')
+            finally:
+                client.close()
     rf_examples.generate()
     print('Workbench to MCP passed: trigger, cursors, FFT, math, PWM, eye, meters, audio, WAV, PCM, '
           'RF, waterfall, zero-span, multi-frame hold, IQ, DDC source map, VSA, SigMF and every decoder')
