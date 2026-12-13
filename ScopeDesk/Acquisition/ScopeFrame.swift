@@ -5,12 +5,19 @@ import Foundation
 struct ScopeFrame: Sendable {
     static let laneNames = ["L0", "L1", "L2", "L3"]
     struct Metadata: Codable, Equatable, Sendable {
+        /// Bind the low part of a sample timestamp to its rounded high part.
+        /// Reusing metadata with a different axis must not shift that axis.
+        struct StartCorrection: Codable, Equatable, Sendable {
+            let anchorS, residualS: Double
+        }
+
         var format: String
         var origin: String
         var record: Int = 1
         var records: Int = 1
         var totalSamples: Int
         var details: [String: String] = [:]
+        var startCorrection: StartCorrection?
     }
 
     let channels: [String]
@@ -60,7 +67,20 @@ struct ScopeFrame: Sendable {
         count = n
         self.source = source
         self.first = first
-        self.metadata = metadata
+        var info = metadata
+        if let correction = info.startCorrection {
+            guard correction.anchorS.isFinite, correction.residualS.isFinite else {
+                throw ScopeError("波形首点时间残差超出精度范围")
+            }
+            if let startS, let intervalS, correction.anchorS == startS {
+                guard abs(correction.residualS) <= Self.correctionLimit(startS, intervalS) else {
+                    throw ScopeError("波形首点时间残差超出精度范围")
+                }
+            } else {
+                info.startCorrection = nil
+            }
+        }
+        self.metadata = info
     }
 
     /// Keep CSV headers unambiguous even when constructed from an external session.
@@ -77,6 +97,67 @@ struct ScopeFrame: Sendable {
             text.unicodeScalars.contains(where: CharacterSet.alphanumerics.contains)
     }
 
+    func shiftedStart(_ index: Int, into info: inout Metadata) -> Double? {
+        guard let startS, let intervalS else { return nil }
+        return Self.shiftedStart(index, startS: startS, intervalS: intervalS,
+                                 residualS: metadata.startCorrection?.residualS ?? 0, into: &info)
+    }
+
+    // Near t=0 the rounded offset can be much larger than the resulting
+    // time. Bound its product error by the largest possible page shift.
+    private static func correctionLimit(_ start: Double, _ interval: Double) -> Double {
+        max(start.ulp, interval.ulp * Double(Waveform.maxSamples))
+    }
+
+    /// Keep the low bits from both n*dt and t0+n*dt for subsequent mixers.
+    /// TwoSum works for either sign and size, including a crossing of t=0.
+    static func shiftedStart(_ index: Int, startS: Double, intervalS: Double, residualS: Double,
+                             into info: inout Metadata) -> Double {
+        func sum(_ a: Double, _ b: Double) -> (Double, Double) {
+            let s = a + b, v = s - a
+            return (s, (a - (s - v)) + (b - v))
+        }
+        let n = Double(index), offset = n * intervalS
+        let productError = (-offset).addingProduct(n, intervalS)
+        let (high, low) = sum(startS, offset)
+        // Preserve the conventional start + index*dt timestamp. Renormalize
+        // only when successive slices have accumulated a larger correction.
+        let error = low + productError + residualS
+        let (time, tail) = abs(error) <= correctionLimit(high, intervalS) ? (high, error) : sum(high, error)
+        info.startCorrection = tail == 0 ? nil : .init(anchorS: time, residualS: tail)
+        return time
+    }
+
+    /// Rebase the direct parent and original-record coordinates together.
+    /// Validate persisted integers before any products or offsets.
+    private func shiftDDC(_ range: Range<Int>, into info: inout Metadata) throws {
+        let fields = metadata.details
+        let invalid = ScopeError("下变频源点或父选区映射无效")
+        func index(_ key: String) throws -> Int {
+            guard let n = fields[key].flatMap(Int.init), n >= 0 else { throw invalid }
+            return n
+        }
+        let stride = try index("sourceStride"), step = try index("inputStride")
+        let radius = try index("sourceDelaySamples")
+        let local = try index("inputFirst"), absolute = try index("inputSourceFirst")
+        let left = try index("trimLeft"), right = try index("trimRight")
+        guard (1...65_536).contains(step), stride > 0, stride.isMultiple(of: step),
+              first + count - 1 <= (Int.max - radius) / stride, first * stride >= radius,
+              absolute <= first * step, absolute.isMultiple(of: step), local <= absolute,
+              try index("sourceFirst") == (absolute / step) * stride,
+              left <= Waveform.maxSamples, right <= Waveform.maxSamples else { throw invalid }
+        // Older slices may still refer to their unsliced parent's first point.
+        let grid = first + range.lowerBound
+        let parent = grid * step - (absolute - local)
+        let size = left + 1 + (range.count - 1) * step + right
+        guard parent >= left, parent - left <= Waveform.maxSamples - size else { throw invalid }
+        info.details["sourceFirst"] = String(grid * stride)
+        info.details["inputSourceFirst"] = String(grid * step)
+        info.details["inputFirst"] = String(parent)
+        info.details["rangeFirst"] = String(parent - left)
+        info.details["rangeCount"] = String(size)
+    }
+
     func slice(_ range: Range<Int>, channels selection: [String]? = nil) throws -> ScopeFrame {
         let names = selection ?? channels
         guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= count,
@@ -89,10 +170,12 @@ struct ScopeFrame: Sendable {
         for name in names {
             if let column = values[name] { columns[name] = full ? column : Array(column[range]) }
         }
-        let time = startS.map { $0 + Double(range.lowerBound) * (intervalS ?? 0) }
+        var info = metadata
+        if metadata.format == "ddc", !full { try shiftDDC(range, into: &info) }
+        let time = shiftedStart(range.lowerBound, into: &info)
         return try ScopeFrame(channels: names, values: columns, unit: unit, startS: time,
                               intervalS: intervalS, source: source, first: first + range.lowerBound,
-                              metadata: metadata)
+                              metadata: info)
     }
 
     /// A time column is present only for frames with a known clock. Untimed

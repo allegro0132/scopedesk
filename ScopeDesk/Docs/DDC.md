@@ -4,11 +4,15 @@ DDC 从选区提取一段频带，返回同一时刻采样的 `I`、`Q` 两列�
 
 ## 频率与相位
 
-`DDCSettings.centerHz` 是本次本振频率 `L`，相对于输入频率原点。`phaseDegrees` 是本振在 `t = 0` 的正相位，默认 0°。输入第 `k` 点的时间为 `t = startS + k × intervalS`。混频复指数取 `exp(−j × (2π L t + π phaseDegrees / 180))`，之后再低通滤波并抽取。
+`DDCSettings.centerHz` 是本次本振频率 `L`，相对于输入频率原点。`phaseDegrees` 是本振在 `t = 0` 的正相位，默认 0°。输入第 `k` 点的混频时间为 `t = startS + residualS + k × intervalS`。混频复指数取 `exp(−j × (2π L t + π phaseDegrees / 180))`，之后再低通滤波并抽取。
 
 - 只指定 `channel` 时，混频前乘以 2。实信号 `A cos(2π f t + φ)` 选取正频率分量后，得到模长约为 `A`、频率为 `f − L` 的复包络。正弦峰值 1 V 对应包络模长 1 V，等效射频均方值为 `mean(I² + Q²) / 2`。实输入也可选择负频率的共轭分量。详见 [Analog Devices 的实输入 DDC 说明](https://www.analog.com/en/resources/analog-dialogue/raqs/raq-issue-124.html)。
 - 同时指定两个不同通道时，按照 `channel + j × quadrature` 解释，混频增益为 1。负频率保留符号。设定正 90° 本振相位会把输出复向量顺时针旋转 90°。
-- 本振相位以输入时间轴为准。计算时保留时间与频率乘积的浮点残差，每 256 个输入点重新计算相位，限制长记录中的递推误差。平移选区不会重置本振。若源文件已丢失绝对时间精度，解码器无法恢复这些位。
+- 本振相位以输入时间轴为准。每 256 个输入点重新计算相位，限制长记录中的递推误差。平移选区不会重置本振。
+
+绝对时间较大时，`Double` 可能无法准确表示首点加上样点偏移。例如在 2³² 秒加上 16 µs，舍入后实际增加约 16.21246 µs。若用这个舍入值驱动 125 kHz 本振，相位会偏移约 −9.56°。切片和下变频会保留乘法与加法的舍入残差，将低位 `residualS` 和对应的 `anchorS = startS` 一起存入 `metadata.startCorrection`。混频器先把高位时间与频率的乘积及其误差化为不足一周的相位，再加入低位时间产生的相位。
+
+`.scope` 快照保留这项校正。首点高位沿用 `startS + Double(index) × intervalS` 的计算顺序。连续切片若使残差超过允许范围，会将积累的修正归入高位，再保留新的低位。读入时会校验数值有限及残差范围。为兼容接近零点的时间相减，界限取首点浮点间距和 200 万倍采样间隔浮点间距中的较大值。若重设首点时间，锚点失配的校正自动失效。无校正的记录按 0 处理，零残差不增加快照字段。普通时标与 CSV 仍使用单个 `Double`，源文件已经舍弃的绝对时间精度无法恢复。
 
 ## 选择带宽和抽取倍数
 
@@ -51,6 +55,8 @@ DDC 从选区提取一段频带，返回同一时刻采样的 `I`、`Q` 两列�
 | `sourceFirst`、`sourceStride`、`sourceIntervalS` | 本次输出第 0 点对应的最原始记录点号、所有级联抽取倍数的乘积、原始采样间隔 |
 | `sourceDelaySamples`、`totalPhaseDegrees` | 级联滤波器在最原始记录上的单侧支撑点数、按 360° 取余的累计本振相位 |
 
-本次结果中的第 `j` 点对应父帧局部索引 `inputFirst + j × inputStride`，对应原记录点号 `sourceFirst + j × sourceStride`。若之后对结果另行切片，请使用更新后的 `(frame.first + j) × sourceStride`。各级频率偏移相加，各级抽取步长相乘。中途改换文件格式且未保存上述元数据时，无法自动还原先前的源位置。
+本次结果中的第 `j` 点对应父帧局部索引 `inputFirst + j × inputStride`，对应原记录点号 `sourceFirst + j × sourceStride`。各级频率偏移相加，各级抽取步长相乘。中途改换文件格式且未保存上述元数据时，无法自动还原先前的源位置。
 
-[DDCTests](../Tests/DDCTests.swift) 覆盖有符号频率、镜像与混叠抑制、绝对时间相位、跨选区重合、级联坐标、卷积块交界的脉冲及频率响应，并比较直接滤波与 FFT 结果。`--large` 增加 200 万点记录和 4,096、65,536 倍抽取。
+对 DDC 输出切片或分页读取 `.scope` 时，`sourceFirst` 始终等于当前 `frame.first × sourceStride`。`inputFirst` 和 `inputSourceFirst` 按本级步长更新。`rangeFirst` 和 `rangeCount` 变为可复现当前切片的等价父选区，原有 `trimLeft`、`trimRight` 不变。例如级联 5 倍、3 倍抽取后，若从结果中跳过 11 点，父帧索引增加 33，原始记录点号增加 165。
+
+[DDCTests](../Tests/DDCTests.swift) 覆盖有符号频率、镜像与混叠抑制、大时间戳下的绝对相位、跨选区重合、级联坐标、切片写入 `.scope` 再分页读取、损坏的映射和时间残差、卷积块交界的脉冲及频率响应，并比较直接滤波与 FFT 结果。`--large` 增加 200 万点记录和 4,096、65,536 倍抽取。

@@ -106,7 +106,8 @@ struct DDCResult: Sendable {
         trimLeft = first - range.lowerBound
         trimRight = range.upperBound - 1 - last
 
-        let mixer = try DDCMixer(x: x, y: y, start: start, interval: dt, settings: settings)
+        let mixer = try DDCMixer(x: x, y: y, start: start, tail: input.metadata.startCorrection?.residualS ?? 0,
+                                 interval: dt, settings: settings)
         let result = try filter.apply(mixer, at: first - half, stride: d, count: count)
         var fields = [
             "inputFormat": input.metadata.format, "inputChannel": channel, "inputType": y == nil ? "real" : "iq",
@@ -123,11 +124,12 @@ struct DDCResult: Sendable {
             "sourceIntervalS": String(dt / Double(stride)), "mixerGain": y == nil ? "2" : "1"
         ]
         fields["quadrature"] = quadrature
-        let metadata = ScopeFrame.Metadata(format: "ddc", origin: input.metadata.origin,
+        var metadata = ScopeFrame.Metadata(format: "ddc", origin: input.metadata.origin,
                                            record: input.metadata.record, records: input.metadata.records,
                                            totalSamples: 1 + (input.metadata.totalSamples - 1) / d, details: fields)
+        let time = input.shiftedStart(first, into: &metadata)
         frame = try ScopeFrame(channels: ["I","Q"], values: ["I": result.i, "Q": result.q], unit: input.unit,
-                               startS: start + Double(first) * dt, intervalS: clock, source: input.source,
+                               startS: time, intervalS: clock, source: input.source,
                                first: grid, metadata: metadata)
     }
 }
@@ -139,14 +141,17 @@ private struct DDCMixer {
     let y: [Double]?
     let origin, step, residual, cosine, sine: Double
 
-    init(x: [Double], y: [Double]?, start: Double, interval: Double, settings: DDCSettings) throws {
+    init(x: [Double], y: [Double]?, start: Double, tail: Double, interval: Double, settings: DDCSettings) throws {
         self.x = x
         self.y = y
         let hz = settings.centerHz
         let base = start * hz
         guard base.isFinite else { throw ScopeError("下变频本振时间超出数值范围") }
         let phase = settings.phaseDegrees.remainder(dividingBy: 360) / 360
-        origin = base.remainder(dividingBy: 1) + (-base).addingProduct(start, hz).remainder(dividingBy: 1) + phase
+        // Add the timestamp tail only after reducing the rounded epoch
+        // product to fractional turns. Adding it to start would lose it.
+        origin = base.remainder(dividingBy: 1) + (-base).addingProduct(start, hz).remainder(dividingBy: 1)
+            + tail * hz + phase
         step = hz * interval
         residual = (-step).addingProduct(hz, interval)
         cosine = cos(-2 * Double.pi * step)

@@ -98,6 +98,11 @@ import Foundation
         }
         let second = DDCSettings(centerHz: -20_000, bandwidthHz: 100_000, decimation: 3, phaseDegrees: -33)
         let parent = try all.frame.slice(19..<(all.frame.count - 29))
+        let fields = parent.metadata.details
+        try check(fields["sourceFirst"] == String(all.sourceFirst + 19 * 5))
+        try check(fields["inputFirst"] == String(all.inputFirst + 19 * 5))
+        try check(fields["inputSourceFirst"] == String(parent.first * 5))
+        try check(fields["rangeFirst"] == String(19 * 5) && fields["rangeCount"] == String(input.count - 48 * 5))
         let chain = try convert(parent, second, range: 41..<(parent.count - 17))
         try check(chain.sourceStride == 15 && chain.sourceFirst == chain.frame.first * 15)
         try check(chain.sourceFirst == (parent.first + chain.inputFirst) * 5)
@@ -108,6 +113,13 @@ import Foundation
         let expectedTime = start + Double(chain.sourceFirst - input.first) / fs
         try check(abs(chain.frame.startS! - expectedTime) < 1e-14)
         try tone(chain, hz: delta + 20_000, phase: -1.1 - 20 * .pi / 180, tolerance: 4e-5)
+        let nested = try chain.frame.slice(7..<920).slice(4..<513)
+        let map = nested.metadata.details
+        try check(map["sourceFirst"] == String(chain.sourceFirst + 11 * 15))
+        try check(map["inputFirst"] == String(chain.inputFirst + 11 * 3))
+        try check(map["inputSourceFirst"] == String((chain.frame.first + 11) * 3))
+        try check(map["rangeFirst"] == String(41 + 11 * 3))
+        try check(map["rangeCount"] == String(chain.trimLeft + (nested.count - 1) * 3 + 1 + chain.trimRight))
     }
 
     private static func absolutePhase() throws {
@@ -118,6 +130,62 @@ import Foundation
         let input = try record(phase.map(cos), phase.map(sin), hz: fs, start: epoch + fraction)
         let ddc = try convert(input, .init(centerHz: lo, bandwidthHz: 40_000, decimation: 2))
         try tone(ddc, hz: 0, phase: -2 * .pi * (fraction * lo).remainder(dividingBy: 1), tolerance: 5e-11)
+    }
+
+    private static func epochAndSnapshot() throws {
+        // 16 us added to this epoch rounds to 16.21246337890625 us. At
+        // 125 kHz using just the rounded timestamp shifts phase by 9.56°.
+        let epoch = Double(1 << 32), fs = 1e6, lo = 125_000.0
+        let p = (0..<8192).map { 2 * Double.pi * lo * Double($0) / fs }
+        let input = try record(p.map(cos), p.map(sin), hz: fs, start: epoch)
+        let first = try convert(input, .init(bandwidthHz: 500_000))
+        let setup = DDCSettings(centerHz: lo, bandwidthHz: 150_000)
+        let gate = first.inputFirst..<input.count
+        let direct = try convert(input, setup, range: gate)
+        let sliced = try convert(input.slice(gate), setup)
+        let chain = try convert(first.frame, setup)
+        try check(sliced.sourceFirst == direct.sourceFirst)
+        let correction = first.frame.metadata.startCorrection
+        try check(correction != nil && correction == input.slice(gate).metadata.startCorrection)
+        var repeated = try input.slice(0..<2048)
+        for _ in 0..<67 { repeated = try repeated.slice(1..<repeated.count) }
+        let steps = try convert(repeated, setup)
+        try check(steps.sourceFirst == 67 + steps.inputFirst)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".scope")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let part = try first.frame.slice(29..<7000)
+        try ScopeSnapshot.write(part, to: url, replace: false)
+        let restored = try ScopeSnapshot.read(url)
+        try check(restored.startS == part.startS && restored.metadata.startCorrection == part.metadata.startCorrection)
+        let page = try ScopeFrame.open(url, first: 17, limit: 4096)
+        try check(page.metadata.details["sourceFirst"] == String(first.sourceFirst + 46))
+        let replay = try convert(page, setup)
+        let selected = try convert(first.frame, setup, range: 46..<(46 + 4096))
+        try check(replay.sourceFirst == selected.sourceFirst && replay.frame.count == selected.frame.count)
+        for result in [direct, sliced, chain, replay, selected, steps] {
+            try check(result.frame.values["I"]!.allSatisfy { abs($0 - 1) < 2e-5 })
+            try check(result.frame.values["Q"]!.allSatisfy { abs($0) < 2e-10 }, "epoch phase drift")
+        }
+        // New trigger-relative clocks must not inherit an absolute correction.
+        let rebased = try ScopeFrame(channels: part.channels, values: part.values, unit: part.unit,
+                                     startS: 0, intervalS: part.intervalS, source: part.source,
+                                     first: part.first, metadata: part.metadata)
+        try check(rebased.metadata.startCorrection == nil)
+        // Keep the original two-operation public time, even where a single
+        // FMA would round differently or cancellation leaves t=0.
+        for (start, index) in [(0.0012, 40), (-3e-6, 3)] {
+            let raw = try record(p, hz: fs, start: start)
+            let page = try raw.slice(index..<512)
+            let high = start + Double(index) * raw.intervalS!
+            try check(page.startS == high && page.metadata.startCorrection?.anchorS == high)
+            let exact = start.addingProduct(Double(index), raw.intervalS!)
+            try check(high + page.metadata.startCorrection!.residualS == exact)
+        }
+        let exact = try record(p, hz: 262_144).slice(17..<257)
+        try check(exact.metadata.startCorrection == nil)
+        let encoded = try JSONEncoder().encode(exact.metadata)
+        try check(!String(decoding: encoded, as: UTF8.self).contains("startCorrection"))
+        try check(try JSONDecoder().decode(ScopeFrame.Metadata.self, from: encoded) == exact.metadata)
     }
 
     private static func defaultsAndAlias() throws {
@@ -203,12 +271,25 @@ import Foundation
         reject { try convert(previous, .init(centerHz: 60_000)) }
         reject { try convert(previous, .init(centerHz: 40_000, bandwidthHz: 25_000)) }
         reject { try DDCResult(frame: previous, range: 0..<4096, channel: "Q", quadrature: "I", settings: .init()) }
+        func damaged(_ info: ScopeFrame.Metadata) throws -> ScopeFrame {
+            try ScopeFrame(channels: previous.channels, values: previous.values, unit: previous.unit,
+                           startS: previous.startS, intervalS: previous.intervalS,
+                           source: previous.source, first: previous.first, metadata: info)
+        }
         var invalid = previous.metadata
         invalid.details["sourceStride"] = String(Int.max)
-        let overflow = try ScopeFrame(channels: previous.channels, values: previous.values, unit: previous.unit,
-                                      startS: previous.startS, intervalS: previous.intervalS,
-                                      source: previous.source, first: previous.first, metadata: invalid)
-        reject { try convert(overflow, .init(decimation: 2)) }
+        reject { try convert(damaged(invalid), .init(decimation: 2)) }
+        for key in ["sourceStride", "sourceFirst", "inputStride", "inputFirst", "inputSourceFirst",
+                    "sourceDelaySamples", "trimLeft", "trimRight"] {
+            var broken = previous.metadata
+            broken.details[key] = String(Int.max)
+            reject { try convert(damaged(broken).slice(3..<4099), .init()) }
+        }
+        for bad in [Double.nan, .infinity, previous.intervalS!] {
+            var broken = previous.metadata
+            broken.startCorrection = .init(anchorS: previous.startS!, residualS: bad)
+            reject { try convert(damaged(broken), .init()) }
+        }
         let aligned = DDCSettings(centerHz: 1e6, bandwidthHz: 300e3, decimation: 4)
         let real = try record(data, hz: 4e6)
         reject { try convert(real, aligned, range: 0..<79) }
@@ -243,6 +324,7 @@ import Foundation
         try real()
         try complexAndGrid()
         try absolutePhase()
+        try epochAndSnapshot()
         try defaultsAndAlias()
         try longFilter()
         try rejection()

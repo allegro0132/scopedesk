@@ -13,7 +13,7 @@ check Analysis ScopeDesk/Analysis/*.swift
 check Audio ScopeDesk/Analysis/{Measurements,Spectrum,Audio}.swift
 check IQ ScopeDesk/Analysis/Measurements.swift ScopeDesk/RF/IQ.swift
 check RFSpectrum ScopeDesk/Analysis/{Measurements,Spectrum}.swift ScopeDesk/RF/RFSpectrum.swift
-check DDC ScopeDesk/Acquisition/ScopeFrame.swift ScopeDesk/Analysis/{Measurements,Spectrum}.swift ScopeDesk/RF/DDC.swift
+check DDC ScopeDesk/Acquisition/*.swift ScopeDesk/Core/Snapshot.swift ScopeDesk/Analysis/{Measurements,Spectrum}.swift ScopeDesk/RF/DDC.swift
 check VSA ScopeDesk/Analysis/{Measurements,Spectrum}.swift ScopeDesk/RF/VSA.swift
 check RFDemo ScopeDesk/Acquisition/ScopeFrame.swift ScopeDesk/Analysis/{Measurements,Spectrum}.swift "${rf[@]}"
 check Multimeter ScopeDesk/Analysis/*.swift
