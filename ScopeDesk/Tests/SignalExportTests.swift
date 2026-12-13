@@ -118,6 +118,38 @@ import Foundation
 
     private enum Failure: Error { case unexpectedSuccess }
 
+    private static func timing(_ url: URL) throws {
+        let x = (0..<4020).map { Double(($0 / 10) % 2) }
+        let slice = x[8..<4016]
+        for dt: Double? in [0.0001, nil] {
+            let f = try frame(x, dt: dt)
+            let report = try SignalIntegrity(slice, intervalS: dt, settings: .init(uiSamples: 10),
+                                             timing: .init(bins: 32, offset: 199, limit: 1)).report
+            let timing = report.timing!
+            try check(timing.total == 401 && timing.events.count == 1 && timing.next == 200)
+            try DeskSignalCSV.timing(slice, frame: f, channel: "A0", report: report, to: url)
+            let rows = try read(url)
+            try check(rows.count == timing.total && rows[199]["rising"] == "false")
+            try check(rows[0]["first"] == "9" && rows[0]["sourceFirst"] == "7012")
+            try check(rows[0]["crossingSample"] == "9.5" && rows[0]["referenceSample"] == "9.5")
+            try check(rows[400]["crossingSample"] == "4009.5" && rows[400]["rising"] == "true")
+            try check(rows.allSatisfy { $0["tieUI"] == "0.0" && $0["tieSamples"] == "0.0" && $0["count"] == "2" })
+            if let dt {
+                try check(Double(rows[0]["crossing_s"]!) == -0.4 + dt * 9.5 && rows[0]["tie_s"] == "0.0")
+            } else {
+                for key in ["time_s", "duration_s", "crossing_s", "reference_s", "tie_s"] {
+                    try check(rows[0][key] == "")
+                }
+            }
+            let saved = try Data(contentsOf: url)
+            do {
+                try DeskSignalCSV.timing(x[10..<2000], frame: f, channel: "A0", report: report, to: url)
+                throw Failure.unexpectedSuccess
+            } catch is ScopeError {}
+            try check(try Data(contentsOf: url) == saved)
+        }
+    }
+
     private static func logic(_ url: URL) throws {
         let f = try ScopeFrame.logicExample(.dmx512)
         let config = LogicBus.dmx512.options(channels: f.channels)
@@ -151,6 +183,7 @@ import Foundation
         let url = dir.appendingPathComponent("events.csv")
         try pwm(url)
         try mask(url)
+        try timing(url)
         try logic(url)
         if CommandLine.arguments.contains("--large") { try large(url) }
         try check(try fm.contentsOfDirectory(atPath: dir.path) == ["events.csv"])

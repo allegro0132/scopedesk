@@ -149,6 +149,36 @@ enum DeskSignalCSV {
         }
     }
 
+    static func timing(_ samples: ArraySlice<Double>, frame: ScopeFrame, channel: String,
+                       report: IntegrityReport, to url: URL) throws {
+        guard let eye = report.eye, let trace = report.timing else {
+            throw ScopeError("尚未建立参考时钟，无法导出 TIE")
+        }
+        try validate(samples, frame: frame, channel: channel)
+        let header = prefix + ",rising,crossingSample,crossing_s,referenceSample,reference_s,tieUI,tieSamples,tie_s,uiSamples"
+        let unit = DeskCSV.quoted(frame.unit)
+        func stamp(_ sample: Double) -> String {
+            DeskCSV.number(frame.intervalS.flatMap { dt in frame.startS.map { $0 + sample * dt } })
+        }
+        try DeskCSV.write(header: header, expected: trace.total, to: url) { csv in
+            let request = TimingRequest { item in
+                csv.append { _ in
+                    let start = location(item.index, channel, item.first, item.count, frame, unit)
+                    let actual = "\(item.crossingSample),\(stamp(item.crossingSample))"
+                    let ideal = "\(item.referenceSample),\(stamp(item.referenceSample))"
+                    let error = "\(item.tieUI),\(item.tieSamples),\(DeskCSV.number(item.tieS))"
+                    return "\(start),\(item.rising),\(actual),\(ideal),\(error),\(eye.uiSamples)"
+                }
+            }
+            let result = try SignalIntegrity(samples, intervalS: frame.intervalS, settings: report.settings, timing: request)
+            guard let measured = result.report.timing, measured.worst == trace.worst,
+                  result.report.eye?.uiSamples == eye.uiSamples, result.report.eye?.crossingSample == eye.crossingSample else {
+                throw ScopeError("TIE 参考时钟或交越已变化，请重新分析")
+            }
+            return measured.total
+        }
+    }
+
     static func mask(_ samples: ArraySlice<Double>, frame: ScopeFrame, channel: String,
                      report: IntegrityReport, to url: URL) throws {
         guard let eye = report.eye else { throw ScopeError("尚未建立眼图，无法导出掩模事件") }
