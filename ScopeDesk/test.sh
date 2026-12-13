@@ -10,6 +10,7 @@ check() {
 check Index ScopeDesk/Core/SampleIndex.swift ScopeDesk/Core/TriggerSearch.swift
 check Protocol ScopeDesk/Protocol/*.swift
 check Analysis ScopeDesk/Analysis/*.swift
+check PhasePortrait ScopeDesk/Analysis/*.swift
 check LogicInput ScopeDesk/Acquisition/ScopeFrame.swift ScopeDesk/Logic/{LogicTypes,LogicInput}.swift
 check Serial ScopeDesk/Logic/{LogicTypes,Serial}.swift
 check Synchronous ScopeDesk/Logic/{LogicTypes,Synchronous}.swift
