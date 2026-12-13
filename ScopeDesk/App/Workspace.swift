@@ -28,6 +28,7 @@ struct DeskWorkspace: View {
                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(DeskColor.line))
                     if desk.plot == .logic { LogicEvents(desk: desk) }
                     else if desk.plot.signal { SignalReadouts(desk: desk) }
+                    else if desk.plot.meter { MeterTable(desk: desk) }
                     else { MeasurementsTable(desk: desk) }
                 }.padding(.horizontal, 17).padding(.vertical, 14)
                 DeskDivider(vertical: true)
@@ -66,6 +67,11 @@ struct DeskWorkspace: View {
             ViewThatFits(in: .horizontal) {
                 plotChoices.fixedSize()
                 plotChoices.labelStyle(.titleOnly).fixedSize()
+                Menu {
+                    plotChoices
+                } label: {
+                    Label(desk.plot.rawValue, systemImage: desk.plot.icon)
+                }.fixedSize()
             }
             .padding(3).background(DeskColor.background, in: RoundedRectangle(cornerRadius: 8))
             Spacer()
@@ -86,6 +92,9 @@ struct DeskWorkspace: View {
                 }
                 Divider()
                 Button("导出测量报告 JSON…") { desk.export(.report) }.disabled(desk.current == nil)
+                if desk.plot.meter, desk.displayedMeter != nil {
+                    Button("导出全部仪表读数 CSV…") { desk.export(.meter) }
+                }
                 if desk.logicReport != nil {
                     Button("导出选区全部协议事件 CSV…") { desk.export(.decoded) }
                 }
@@ -129,7 +138,7 @@ struct DeskWorkspace: View {
         HStack(spacing: 3) {
             ForEach(DeskPlot.allCases, id: \.self) { plot in
                 Button {
-                    if plot.signal, desk.plot == .time, let previous = desk.signalReturn, previous.plot == plot,
+                    if plot.signal || plot.meter, desk.plot == .time, let previous = desk.signalReturn, previous.plot == plot,
                        previous.id == desk.page.id, previous.channel == desk.primary, previous.viewport.bounds == desk.recordRange {
                         desk.restoreSignalView()
                     } else {

@@ -8,6 +8,8 @@ struct DeskCommands: Commands {
     var body: some Commands {
         CommandMenu("示例") {
             Button("四路模拟源") { load { desk.showAnalogDemo() } }.disabled(desk.locked)
+            Button("数字万用表 · 电源纹波") { load { desk.showMeterDemo(.dmm) } }.disabled(desk.locked)
+            Button("频率计数器 · 扫频") { load { desk.showMeterDemo(.counter) } }.disabled(desk.locked)
             Button("PWM 调制") { load { desk.showSignalDemo(.pwm) } }.disabled(desk.locked)
             Button("NRZ 眼图与 TIE") { load { desk.showSignalDemo(.integrity) } }.disabled(desk.locked)
             Divider()
@@ -20,6 +22,7 @@ struct DeskCommands: Commands {
         CommandGroup(replacing: .help) {
             Button("当前视图帮助") { read(.current(desk)) }.keyboardShortcut("?", modifiers: .command)
             Button("ScopeDesk 使用指南") { read(.start) }
+            Button("万用表与频率计数器") { read(.meters) }
             Button("逻辑分析仪与协议") { read(.logic) }
             Button("MCP 配置与调用") { read(.mcp) }
         }

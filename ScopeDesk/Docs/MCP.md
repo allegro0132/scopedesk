@@ -114,6 +114,10 @@ args = ["--shared"]
 {"name":"scope_decode","arguments":{"frameId":"f1","protocol":"i2c","limit":0}}
 ```
 
+## 数字万用表与频率计数器
+
+`scope_dmm` 与 `scope_counter` 需要 `frameId` 和 `channel`。可选 `first`、`count` 限定范围，`gateS` 或 `gateSamples` 划分窗口。计频器按采样间隔计数，N 个间隔共 N+1 个点。返回 `dmm` 或 `counter` 中的 `plan`、`latest`、`statistics` 和告警。默认不传逐窗列表。可传 `bins`、`fields`、`offset`、`limit` 提取趋势和需要的读数。见[仪表模式、示例与外部参数说明](Meters.md)。
+
 ## PWM 与信号完整性
 
 以下为同一个新会话的调用顺序。实际调用请使用打开操作返回的帧 ID。[模拟源](SignalDemo.md) 的信号参数作用于 A0。`first` 和 `count` 始终指帧内选区，`offset` 是结果中的序号。
@@ -144,7 +148,7 @@ args = ["--shared"]
 {"name":"scope_integrity","arguments":{"frameId":"f1","channel":"A0","bitRateHz":25000,"maskWidthUI":0.4,"maskHeight":0.4,"eventType":"tie"}}
 ```
 
-建议只描述当前帧的测量、直方图、XY、频谱、协议解码、PWM 或完整性分析。服务重新绑定帧 ID，检查工具参数和通道，不自动调用。协议设置保留引脚、阈值、极性、速率和格式。Agent 可按需增减返回字段、分箱或事件页大小。未指定的自动测量参数会在已发布数据上重新估计。
+建议只描述当前帧的测量、直方图、XY、频谱、协议解码、数字万用表、计频器、PWM 或完整性分析。服务重新绑定帧 ID，检查工具参数和通道，不自动调用。协议设置保留引脚、阈值、极性、速率和格式。Agent 可按需增减返回字段、分箱或事件页大小。未指定的自动测量参数会在已发布数据上重新估计。
 
 手动发布的帧只包含选区。运行时共享的帧包含整个输入页，建议中的 `first`、`count` 标识原测量范围。分析尚未就绪、只发布了与分析无关的通道、另选快照的一部分或更改通道布局时，建议可能缺失。此时仍可自行选择工具，例如用 `scope_detect` 检查协议。旧快照可继续打开。
 

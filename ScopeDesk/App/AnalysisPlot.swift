@@ -8,7 +8,9 @@ struct AnalysisPlot: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if let error = desk.analysisError {
+            if desk.plot.meter, let data = desk.displayedMeter {
+                MeterPlot(desk: desk, data: data)
+            } else if let error = desk.analysisError {
                 Spacer()
                 Label(error, systemImage: "info.circle").foregroundStyle(DeskColor.muted)
                 Spacer()
@@ -20,7 +22,7 @@ struct AnalysisPlot: View {
                     if let h = data.histogram { histogramView(h) }
                 case .xy: phaseView(data)
                 case .pwm, .integrity: SignalPlot(desk: desk, data: data)
-                case .time, .logic: EmptyView()
+                case .time, .logic, .dmm, .counter: EmptyView()
                 }
             } else {
                 Spacer()

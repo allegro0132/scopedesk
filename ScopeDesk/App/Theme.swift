@@ -33,7 +33,7 @@ func compact(_ value: Double?, _ unit: String = "", digits: Int = 4) -> String {
                                         (1e-3,"m"), (1e-6,"µ"), (1e-9,"n"), (1e-12,"p"), (1e-15,"f")]
     if ["word", "code"].contains(unit), let n = Int(exactly: value) { return String(n) + " " + unit }
     // A prefix on the V of V² is itself squared. Keep products in V².
-    let physical = ["V", "s", "Hz", "S/s", "V/s", "V·s", "bit/s"].contains(unit)
+    let physical = ["V", "A", "Ω", "s", "Hz", "S/s", "V/s", "V·s", "bit/s"].contains(unit)
     let (factor, prefix) = physical ? choices.first { abs(value) >= $0.0 } ?? (1, "") : (1, "")
     let formatted = String(format: "%.*g", digits, value == 0 ? 0.0 : value / factor)
     return unit.isEmpty || unit == "1" ? formatted : formatted + " " + prefix + unit
@@ -49,6 +49,8 @@ extension DeskPlot {
         case .logic: return "square.stack.3d.down.right"
         case .pwm: return "waveform.path.ecg"
         case .integrity: return "eye"
+        case .dmm: return "gauge"
+        case .counter: return "timer"
         }
     }
 }
