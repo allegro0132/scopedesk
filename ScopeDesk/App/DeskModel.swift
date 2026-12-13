@@ -357,13 +357,15 @@ final class DeskModel: ObservableObject {
             trigger.length = max(1, frame.count / 4)
             trigger.pretrigger = trigger.length / 4
         }
-        if remember {
-            serial += 1
-            history.insert(Saved(frame: frame, serial: serial), at: 0)
-            while history.count > 1 && (history.count > 20 ||
-                history.reduce(0, { $0 + $1.frame.count * $1.frame.channels.count }) > 8_000_000) {
-                history.removeLast()
-            }
+        if remember { rememberInput(frame) }
+    }
+
+    private func rememberInput(_ source: ScopeFrame) {
+        serial += 1
+        history.insert(Saved(frame: source, serial: serial), at: 0)
+        while history.count > 1 && (history.count > 20 ||
+            history.reduce(0, { $0 + $1.frame.count * $1.frame.channels.count }) > 8_000_000) {
+            history.removeLast()
         }
     }
 
@@ -486,19 +488,22 @@ final class DeskModel: ObservableObject {
         setGate(.record)
         inspector = panel
         plot = view
-        acquire()
+        acquire(reuseDDC: false)
     }
 
-    func acquire(loop: Bool = false, recording: DeskRecording? = nil) {
+    func acquire(loop: Bool = false, recording: DeskRecording? = nil, reuseDDC: Bool = true) {
         guard !locked, !loop || request.source != .device || request.monitorCache else { return }
         var initial = request
         if initial.source == .file, initial.file == nil { choose(); return }
-        if initial.source == .simulation && initial == lastRequest {
-            initial.offset = frame.first + frame.count
+        let converted = reuseDDC && followsDDC
+        let previousRequest = converted ? inputs.first?.lastRequest : lastRequest
+        let previousFrame = converted ? inputs.first?.page.frame ?? frame : frame
+        if initial.source == .simulation && initial == previousRequest {
+            initial.offset = previousFrame.first + previousFrame.count
         } else if initial.source == .simulation { initial.offset = 0 }
         let settings = capture
-        let sameInputs = lastRequest.map { initial.hasSameInputs(as: $0) } ?? false
-        if lastRequest != nil && !sameInputs || settings.mode == .roll { armed = false }
+        let sameInputs = previousRequest.map { initial.hasSameInputs(as: $0) } ?? false
+        if previousRequest != nil && !sameInputs || settings.mode == .roll { armed = false }
         let useMath = appliedMath?.reference == nil && sameInputs ? appliedMath : nil
         let sharing = loop && shareRun && initial.source != .device
         let follow = loop && initial.source == .file && initial.followLatest
@@ -512,7 +517,8 @@ final class DeskModel: ObservableObject {
         let applied = armed ? (trigger, triggerChannel) : nil
         do {
             stream = try DeskCapture(initial, settings: settings, loop: loop, recording: recording, math: useMath,
-                                     search: applied?.0, triggerChannel: triggerChannel)
+                                     search: applied?.0, triggerChannel: triggerChannel,
+                                     converters: converted ? inputs.map(\.converter) : [])
         } catch { self.error = error.localizedDescription; return }
         if let recording {
             recordingFolder = recording.folder
@@ -558,10 +564,18 @@ final class DeskModel: ObservableObject {
                     input.record = update.input.record
                     input.offset = update.input.offset
                     request = input
-                    lastRequest = input
+                    lastRequest = converted ? nil : input
                     appliedMath = useMath
-                    install(result, hits: update.hits, applied: applied, preserve: loop && pages > 0,
+                    var parents = converted ? inputs : []
+                    for (k, parent) in update.parents.enumerated() {
+                        parents[k].replaceInput(parent, request: k == 0 ? input : nil)
+                    }
+                    install(result, hits: update.hits, applied: applied, remember: !converted, preserve: loop && pages > 0,
                             resetRadio: !sameInputs && pages == 0)
+                    if let root = parents.first {
+                        inputs = parents
+                        rememberInput(root.page.frame)
+                    }
                     pages += 1
                     if loop {
                         liveQuery = key
@@ -577,6 +591,7 @@ final class DeskModel: ObservableObject {
                     else if follow { status = "跟随文件 · 已更新 \(pages) 次" }
                     else if settings.mode == .average { status = "完成 \(settings.averages) 帧平均 · 第 \(pages) 组" }
                     else { status = loop ? "已读取 \(pages) 帧" : "已读取 \(frame.count) 点" }
+                    if converted { status = "\(parents.count) 级 DDC · " + status }
                     guard loop, update.more else {
                         if loop && recording == nil { status = "回放结束 · \(pages) 帧" }
                         break
@@ -608,7 +623,7 @@ final class DeskModel: ObservableObject {
         request.raw = false
         request.splitLanes = false
         armed = false
-        acquire()
+        acquire(reuseDDC: false)
     }
 
     func choose() {
@@ -703,31 +718,71 @@ extension DeskModel {
         let audioZoom: ClosedRange<Double>?
         let audioHarmonic: Int?
         let audioLogarithmic: Bool
-        let page: DeskPage
-        let lastRequest: DeskRequest?
+        var page: DeskPage
+        var lastRequest: DeskRequest?
         let primary, secondary: String
         let hidden: Set<String>
         let vertical: [String: Vertical]
         let stacked, compare, showReference: Bool
         let formula: DeskMath
-        let appliedMath: DeskMath?
+        var appliedMath: DeskMath?
         let exportMath: Bool
         let frequencyRange: ClosedRange<Double>?
         let trigger: TriggerSearch
         let triggerChannel: String
         let armed: Bool
-        let matches: [TriggerSearch.Match]
+        var matches: [TriggerSearch.Match]
         let matchedSettings: (TriggerSearch, String)?
-        let totalMatches, matchIndex: Int
-        let viewport: ScopeViewport
+        var totalMatches: Int
+        let matchIndex: Int
+        var viewport: ScopeViewport
         let gate: DeskGate
         let cursors: Bool
-        let a, b: Int
+        var a, b: Int
         let logic: LogicOptions
-        let logicView: ScopeViewport?
-        let logicPageAnchor: (range: Range<Int>, offset: Int)?
-        let selectedLogicIndex: Int?
-        let detection: DeskDetection?
+        var logicView: ScopeViewport?
+        var logicPageAnchor: (range: Range<Int>, offset: Int)?
+        var selectedLogicIndex: Int?
+        var detection: DeskDetection?
+
+        var converter: DeskCapture.DDCStep {
+            let selected: Range<Int>?
+            switch gate {
+            case .record: selected = matches.isEmpty ? nil : viewport.bounds
+            case .visible: selected = viewport.range == 0..<page.frame.count ? nil : viewport.range
+            case .cursors: selected = min(a, b)..<(max(a, b) + 1)
+            }
+            let trigger = matchedSettings.map { ($0.0, $0.1, matchIndex, viewport.bounds.lowerBound) }
+            return .init(dt: page.frame.intervalS, unit: page.frame.unit, channel: primary,
+                         quadrature: radio.complex || plot.needsPair ? secondary : nil,
+                         settings: radio.ddc, selection: selected, trigger: trigger,
+                         math: appliedMath?.reference == nil ? appliedMath : nil)
+        }
+
+        mutating func replaceInput(_ input: DeskCapture.Parent, request: DeskRequest?) {
+            page = input.page
+            lastRequest = request
+            if appliedMath?.reference != nil { appliedMath = nil }
+            matches = input.hits?.matches ?? []
+            totalMatches = input.hits?.total ?? 0
+            let bounds = matches.indices.contains(matchIndex) ? matches[matchIndex].range : 0..<page.frame.count
+            let old = viewport, delta = bounds.lowerBound - old.bounds.lowerBound
+            viewport = ScopeViewport(bounds)
+            if old.range != old.bounds { viewport.set(first: old.range.lowerBound + delta, count: old.range.count) }
+            a = min(bounds.upperBound - 1, max(bounds.lowerBound, a + delta))
+            b = min(bounds.upperBound - 1, max(bounds.lowerBound, b + delta))
+            logicView = nil
+            logicPageAnchor = nil
+            selectedLogicIndex = nil
+            detection = nil
+        }
+    }
+
+    /// Only a chain rooted in a repeatable input can be reapplied. Explicit
+    /// file/demo loads always open the chosen source without stale transforms.
+    var followsDDC: Bool {
+        guard hasDDC, !inputs.contains(where: \.pcm), let source = inputs.first?.lastRequest else { return false }
+        return request.hasSameInputs(as: source)
     }
 
     private func enterDerived(_ next: DeskPage, target: DeskPlot, pcm: Bool) {

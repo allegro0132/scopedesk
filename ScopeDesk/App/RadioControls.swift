@@ -384,6 +384,9 @@ struct RadioControls: View {
             }
             if desk.hasDDC {
                 Button("返回 DDC 输入") { desk.returnToInput() }.disabled(desk.locked)
+                if desk.followsDDC {
+                    DeskHint("单次与运行会逐页重复当前下变频。历史与录制保留输入，MCP 共享输出。")
+                }
             }
         }
     }

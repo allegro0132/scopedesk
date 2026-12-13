@@ -206,6 +206,12 @@ struct DeskWorkspace: View {
                     .padding(.horizontal, 6).padding(.vertical, 2).foregroundStyle(DeskColor.blue)
                     .background(DeskColor.blue.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
             }
+            if frame.metadata.format == "ddc", let stride = frame.metadata.details["sourceStride"] {
+                Text("DDC ÷" + stride).font(mono(10.5, .semibold)).foregroundStyle(DeskColor.accent)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(DeskColor.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
+                    .help(desk.followsDDC ? "单次与运行将把同样的下变频设置应用到后续输入页" : "已下变频的 I/Q 数据")
+            }
             if frame.metadata.format == "pxcap" || frame.metadata.format == "sigmf" && frame.metadata.records > 1 {
                 Text("段 \(frame.metadata.record)/\(frame.metadata.records)").font(mono(11))
             }

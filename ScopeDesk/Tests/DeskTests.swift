@@ -661,6 +661,100 @@ struct DeskTests {
         print("Desktop RF: spectrum, waterfall, IQ, VSA, reversible DDC cascade, symbol links and SigMF passed")
     }
 
+    static func radioRun(_ folder: URL) async throws {
+        let shared = folder.appendingPathComponent("radio-live.scope")
+        let desk = DeskModel(sharedURL: shared)
+        func settled() async throws {
+            try await wait { !desk.locked }
+            if let error = desk.error { throw ScopeError(error) }
+        }
+        desk.showRadioDemo(.qamIF)
+        try await settled()
+        desk.setGate(.cursors)
+        desk.a = 317; desk.b = 80_001
+        let gate = desk.gateRange
+        desk.downconvert(to: .vsa)
+        try await settled()
+        precondition(desk.followsDDC)
+        let first = desk.frame.first
+        desk.acquire()
+        try await settled()
+        precondition(desk.ddcDepth == 1 && desk.plot == .vsa && desk.history[0].frame.first == RFDemo.qamIF.length)
+        precondition(desk.frame.first == first + RFDemo.qamIF.length / 4)
+        let expected = try DDCResult(frame: desk.history[0].frame, range: gate, channel: "A0", settings: RFDemo.qamIF.ddcSettings)
+        precondition(expected.frame.values == desk.frame.values)
+        desk.radio.ddc = .init(centerHz: 0, bandwidthHz: 180_000, decimation: 2)
+        desk.downconvert(to: .vsa)
+        try await settled()
+        let before = desk.serial
+        desk.shareRun = true
+        desk.acquire(loop: true)
+        try await wait { desk.serial >= before + 2 && desk.current?.vsa?.reliable == true || desk.error != nil }
+        desk.stop()
+        try await settled()
+        precondition(desk.ddcDepth == 2 && desk.followsDDC && desk.shared)
+        let published = try ScopeSnapshot.read(shared)
+        let hint = try JSONDecoder().decode(AnalysisHint.self, from: published.analysisHint!)
+        guard case .vsa("I", "Q", let settings) = hint.action else { throw ScopeError("运行未发布 VSA 设置") }
+        precondition(settings.modulation == .qam16 && published.metadata.details["sourceStride"] == "8")
+        precondition(published.values == desk.frame.values && published.first == desk.frame.first)
+        let root = desk.history[0].frame
+        let latest = try DDCResult(frame: root, range: gate, channel: "A0", settings: RFDemo.qamIF.ddcSettings)
+        desk.returnToInput()
+        precondition(desk.frame.values == latest.frame.values && desk.frame.first == latest.frame.first)
+        desk.returnToInput()
+        precondition(desk.frame.values == root.values && desk.gateRange == gate && !desk.followsDDC)
+        desk.revoke()
+        desk.showRadioDemo(.multitone)
+        try await settled()
+        desk.trigger = TriggerSearch(hysteresis: 0.01, pretrigger: 128, length: 8192)
+        desk.search()
+        try await settled()
+        desk.show(3)
+        let anchor = desk.match!.range.lowerBound
+        desk.setGate(.cursors)
+        desk.a = anchor + 127; desk.b = anchor + 3199
+        desk.downconvert()
+        try await settled()
+        desk.acquire()
+        try await settled()
+        desk.returnToInput()
+        precondition(desk.matchIndex == 3 && desk.a == desk.match!.range.lowerBound + 127)
+        desk.clearTrigger()
+        desk.setGate(.record)
+        desk.downconvert()
+        try await settled()
+        desk.capture.mode = .roll
+        desk.capture.rollDepth = 8192
+        let base = desk.serial
+        desk.acquire(loop: true)
+        try await wait { desk.serial > base + 1 || desk.error != nil }
+        desk.stop()
+        try await settled()
+        precondition(desk.followsDDC && desk.frame.metadata.format == "ddc")
+        let roll = desk.history[0].frame
+        let converted = try DDCResult(frame: roll, range: 0..<roll.count, channel: "A0", settings: RFDemo.multitone.ddcSettings)
+        precondition(converted.frame.values == desk.frame.values)
+        desk.showRadioDemo(.multitone)
+        try await settled()
+        precondition(desk.plot == .rf && !desk.hasDDC && desk.frame.first == 0)
+        let file = folder.appendingPathComponent("complex-live.sigmf-meta")
+        let samples = try RFDemo.qpsk.frame(first: 40, count: 6144)
+        try SigMF.write(samples, i: "I", q: "Q", to: file)
+        desk.request.limit = 2048
+        desk.open(file)
+        try await settled()
+        desk.radio.ddc = .init(centerHz: 0, bandwidthHz: 200_000, decimation: 2)
+        desk.downconvert()
+        try await settled()
+        desk.acquire(loop: true)
+        try await settled()
+        precondition(desk.hasDDC && desk.history[0].frame.first == 40 + 4096)
+        desk.returnToInput()
+        precondition(desk.frame.first == 4136 && desk.request.offset == 4096)
+        print("Live DDC: gated Single, Run, Stop, trigger following, Roll, cascades, SigMF replay and VSA sharing passed")
+    }
+
     static func exportSession(_ folder: URL) async throws {
         guard try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty else {
             throw ScopeError("Test session requires an empty directory")
@@ -1029,6 +1123,7 @@ struct DeskTests {
         try await instruments(root)
         try await audioWorkspace(root)
         try await radioWorkspace(root)
+        try await radioRun(root)
         print("Desk model: acquisitions, replay, trigger gates, math, reference, history, error recovery and stop passed")
     }
 }
