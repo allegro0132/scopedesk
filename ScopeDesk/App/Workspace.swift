@@ -246,7 +246,7 @@ struct DeskWorkspace: View {
             } else if frame.metadata.details["acquisition"] == "average", let n = frame.metadata.details["averages"] {
                 Text(L("Average ×{0}", n)).foregroundStyle(DeskColor.accent)
             } else if frame.metadata.details["acquisition"] == "roll" {
-                Text("Roll").font(mono(12, .medium)).foregroundStyle(DeskColor.accent)
+                Text(L("Roll")).font(mono(12, .medium)).foregroundStyle(DeskColor.accent)
             }
             if desk.match != nil {
                 Text(L("Trigger {0}/{1}", desk.matchIndex + 1, desk.matches.count)).foregroundStyle(DeskColor.amber)
@@ -372,7 +372,7 @@ struct DeskWorkspace: View {
             if desk.plot == .time {
                 Button { desk.autoScale() } label: {
                     ViewThatFits(in: .horizontal) {
-                        Label("AutoScale", systemImage: "scope").fixedSize()
+                        Label(L("AutoScale"), systemImage: "scope").fixedSize()
                         Image(systemName: "scope")
                     }
                 }.foregroundStyle(DeskColor.accent).help(L("Set timebase, vertical scale and trigger level from the primary channel"))

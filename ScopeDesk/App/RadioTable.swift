@@ -28,7 +28,7 @@ struct RadioTable: View {
                         desk.radio.selectSegment($0, in: trend)
                     }
                 } else if let r = data?.rf {
-                    Text("Δf " + compact(r.binHz, "Hz", digits: 5) + "   ·   " + r.settings.window.rawValue.capitalized)
+                    Text("Δf " + compact(r.binHz, "Hz", digits: 5) + "   ·   " + r.settings.window.windowTitle)
                         .font(mono(11)).foregroundStyle(DeskColor.muted)
                     Button(L("Measure A–B")) {
                         if let band = desk.radio.selection(r) {

@@ -363,7 +363,7 @@ struct RadioControls: View {
                 }
             }
             Picker(L("Window"), selection: $desk.radio.rf.window) {
-                ForEach(FFTWindow.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                ForEach(FFTWindow.allCases, id: \.self) { Text($0.windowTitle).tag($0) }
             }
             Picker(L("Overlap"), selection: $desk.radio.rf.overlap) {
                 ForEach(Array(Set([0.0, 0.25, 0.5, 0.75, 0.875, desk.radio.rf.overlap])).sorted(), id: \.self) { v in

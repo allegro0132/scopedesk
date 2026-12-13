@@ -37,6 +37,17 @@ enum DeskColor {
     }
 }
 
+extension FFTWindow {
+    var windowTitle: String {
+        switch self {
+        case .rectangular: return L("Rectangular")
+        case .hann: return L("Hann")
+        case .hamming: return L("Hamming")
+        case .blackman: return L("Blackman")
+        }
+    }
+}
+
 func mono(_ size: CGFloat = 12, _ weight: Font.Weight = .regular) -> Font {
     .system(size: size, weight: weight, design: .monospaced)
 }

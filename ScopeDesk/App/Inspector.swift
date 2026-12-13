@@ -105,7 +105,7 @@ struct DeskInspector: View {
                 Text(L("Peak")).tag(ScopeCaptureMode.peak)
                 if desk.request.source != .device {
                     Text(L("Average")).tag(ScopeCaptureMode.average)
-                    Text("Roll").tag(ScopeCaptureMode.roll)
+                    Text(L("Roll")).tag(ScopeCaptureMode.roll)
                 }
             }.labelsHidden().pickerStyle(.segmented).controlSize(.regular)
                 .onChange(of: desk.capture.mode) { if $0 == .roll { desk.armed = false } }

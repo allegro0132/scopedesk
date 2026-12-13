@@ -322,7 +322,7 @@ struct DeskLogicControls: View {
         if bus == .swo {
             Picker(L("Encoding"), selection: $desk.logic.swoEncoding) {
                 Text("NRZ").tag(SWOEncoding.nrz)
-                Text("Manchester").tag(SWOEncoding.manchester)
+                Text(L("Manchester")).tag(SWOEncoding.manchester)
             }.pickerStyle(.segmented)
         }
         if bus == .swd {

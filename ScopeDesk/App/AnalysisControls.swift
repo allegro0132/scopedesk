@@ -46,7 +46,7 @@ struct DeskAnalysisControls: View {
                     DeskHint(L("X uses the primary channel and Y the secondary. Positive phase means Y leads. Phase requires a reliable same-frequency sine fit. Above 32,768 samples the entire range is shown as a density plot."))
                 } else if desk.plot == .spectrum {
                     Picker(L("Window"), selection: $desk.window) {
-                        ForEach(FFTWindow.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                        ForEach(FFTWindow.allCases, id: \.self) { Text($0.windowTitle).tag($0) }
                     }
                     Picker(L("FFT limit"), selection: $desk.fftLimit) {
                         ForEach([1024, 4096, 16384, 65536, 262144, 1048576], id: \.self) { Text(String($0)).tag($0) }

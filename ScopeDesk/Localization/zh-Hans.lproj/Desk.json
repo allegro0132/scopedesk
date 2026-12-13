@@ -6,7 +6,7 @@
   "Analysis of the selected range is still in progress.": "当前选区的分析尚未完成",
   "Analyzer": "频谱仪",
   "Audio": "音频",
-  "AutoScale · {0} · {1} samples": "AutoScale · {0} · {1} 点",
+  "AutoScale · {0} · {1} samples": "自动设置 · {0} · {1} 点",
   "Average of {0} frames · set {1}": "完成 {0} 帧平均 · 第 {1} 组",
   "Averaging across file versions requires Follow.": "跟随平均需要多个不同的文件版本，请点击跟随",
   "Averaging {0} / {1}": "平均采集 {0} / {1}",
