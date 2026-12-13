@@ -285,6 +285,8 @@ enum AcquisitionTests {
 
     static func writeArchive(_ url: URL, continuous: Bool, scaled: Bool) throws {
         var s = ScopeSettings.preset(continuous ? .continuous : .finite)
+        // Exercise a known 100 ns time step independently of the live stream preset.
+        if continuous { s.minimumRateHz = 10_000_000 }
         for ch in ["A1", "B0", "B1"] { s.channels[ch]?.enabled = false }
         s.samples = continuous ? 1024 : 128
         s.pretrigger = continuous ? 0 : 16
