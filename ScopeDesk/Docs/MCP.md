@@ -55,6 +55,7 @@ args = ["--shared"]
 - 每次 `scope_open` 创建不可变页。段号从 1 开始。打开后所有工具的 `first`、事件索引和包络索引都从该页的 0 开始，窗口为左闭右开。页起点 `sourceFirst` 加上局部索引即源记录点号。各查询响应里的 `sourceFirst` 和 `startS` 已移动到查询窗口起点。
 - 对文件、共享快照或只读缓存里的单路 FIFO 或 DMA，打开时可加 `"lanes":true`。例如 `{"source":"file","file":"wave.raw","first":400,"count":800,"lanes":true}` 返回 L0…L3 各 200 点，`sourceFirst` 为 100。原始字序号为 `4 × (sourceFirst + 局部索引) + 支路号`，物理通道和时基未知。已拆分的快照直接打开即可。
 - 通过校验的正常 ADC DMA 宿主报告默认返回有符号 10 位码，`metadata.details.encoding` 为 `signed10`。在 `scope_open` 传 `"raw":true` 可保留 16 位原始字。内部图样及裸 RAW 一律按原始字读取。`scope_samples` 的 `mode:"raw"` 取已打开帧的逐点值，不改变开帧时的编码选择。详见[采集与输入格式](Acquisition.md)。
+- 16640 字节的 DMA 报告提供 `metadata.details.windowStartBytes`，即传输窗口在板卡记录区内的首字节位置。打开完整报告并拆分四路后，每路 2080 点。用 `scope_samples` 的 `mode:"raw"` 同时读取四路，三页依次为每路 1024、1024 和 32 点。翻页时沿用返回的 `next`，无需加槽位偏移。
 - 读取共享快照时保存返回的 `revision`。下次发送 `{"source":"shared","ifChanged":"上次的 revision 值"}`。当版本相同时只返回 `unchanged:true` 与版本号，不创建新帧，也不重新读取样点。需要换页时省略 `ifChanged`。版本号仅用于判断文件是否替换，每次新读取仍完整校验 SHA-256。
 - `scope_measure.fields` 限定返回指标，例如 `["rms","frequencyHz"]`。每帧缓存最近一个选区的各通道测量和最近一次 FFT。改变频谱分页位置无需重复计算。切换通道、窗函数、选区或其他变换参数会重新计算 FFT。
 - 给 `scope_spectrum` 同时传 `lowHz`、`highHz` 可直接测量频带，例如 `{"frameId":"f1","channel":"A0","lowHz":15400,"highHz":15800}`。返回 `band.rms`、最强频点及实际纳入的端点。更换频带可复用 FFT，省略 `binCount` 时不传幅度数组。`noiseBandwidthHz` 为窗的等效噪声带宽，计算见[频带测量](Analysis.md#频带测量)。

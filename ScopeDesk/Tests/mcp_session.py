@@ -585,6 +585,35 @@ def files(root):
                    dict(rawWords16=[0] * 2048, distinctWords=1), dict(rawWords16=report['rawWords16'][:-1] + [1])]:
         adc.write_text(json.dumps(dict(report, **change)))
         c.call('open', **page, error=True, raw=True)
+    # A full transfer spans three raw pages, even when deinterleaved.
+    codes = [(i % 1024) - 512 for i in range(8320)]
+    wire = [(i & 1023) << 6 for i in codes]
+    report.update(observedBytes=16640, transferLimit=16640, slotOffsetBytes=1920, changedWords64=2080,
+                  descriptorBytes=65536, inputBufferBytes=65536, rawWords16=wire)
+    adc.write_text(json.dumps(report))
+    (root / 'window.raw').write_bytes(struct.pack('<8320H', *wire))
+    for file, expected in [(adc.name, {f'L{i}': codes[i::4] for i in range(4)}), ('window.raw', {'DMA': wire})]:
+        window = c.call('open', source='file', file=file, lanes=len(expected) > 1)
+        assert window['count'] == 8320 // len(expected) and not window['clockKnown']
+        details = window['metadata']['details']
+        if file == adc.name:
+            assert details['slotOffsetBytes'] == '1920' and details['windowStartBytes'] == '264064'
+            assert details['dmaRecord'] == '2' and window['unit'] == 'code'
+        else:
+            assert 'windowStartBytes' not in details and window['unit'] == 'word'
+        first = 0
+        for n in (4096, 4096, 128):
+            chunk = c.call('samples', frameId=window['frameId'], mode='raw', first=first)
+            end = first + n // len(expected)
+            assert chunk['sourceFirst'] == first and chunk['count'] == end - first
+            assert chunk['samples'] == {k: v[first:end] for k, v in expected.items()}
+            if end == window['count']:
+                assert 'next' not in chunk and 'remaining' not in chunk
+            else:
+                assert chunk['next'] == end and chunk['remaining'] == window['count'] - end
+            first = end
+    adc.write_text(json.dumps(dict(report, slotOffsetBytes=1921)))
+    c.call('open', **page, error=True)
     c.close()
 
 

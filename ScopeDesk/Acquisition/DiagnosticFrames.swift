@@ -67,8 +67,9 @@ private func matchesFlash<T: Equatable>(_ values: [T], high: T, low: T) -> Bool 
 }
 
 extension ScopeFrame {
-    /// Both the original capture and the longer transfer are still in use.
-    static let dmaByteCounts: Set<Int> = [1_024, 4_096]
+    /// Preserve the entire transfer, including any groups around the event.
+    /// A standalone wave report lacks the timestamps needed for a trigger crop.
+    static let dmaByteCounts: Set<Int> = [1_024, 4_096, 16_640]
 
     var canSplitLanes: Bool {
         intervalS == nil && (channels == ["FIFO"] || channels == ["DMA"]) && ["code", "word"].contains(unit)
@@ -157,7 +158,7 @@ extension ScopeFrame {
 
     static func dmaFrame(_ words: [UInt16], source: String, origin: String,
                          details: [String: String], signedCodes: Bool = false) throws -> ScopeFrame {
-        guard dmaByteCounts.contains(words.count * 2) else { throw ScopeError("DMA 数据须为 512 或 2048 个 16 位字") }
+        guard dmaByteCounts.contains(words.count * 2) else { throw ScopeError("DMA 数据须为 512、2048 或 8320 个 16 位字") }
         var fields = details
         fields["encoding"] = signedCodes ? "signed10" : "uint16LE"
         fields["bytes"] = String(words.count * 2)
@@ -220,16 +221,16 @@ extension ScopeFrame {
             ]
             guard r.card == card, validID(r.registryID), r.verified, r.error == nil,
                   dmaByteCounts.contains(r.observedBytes), r.observedBytes == r.rawWords16.count * 2,
-                  (r.transferLimit ?? r.observedBytes) == r.observedBytes,
                   r.transferVerified else {
                 throw ScopeError("DMA 缓存不完整、身份不符或传输未通过验证")
             }
+            var details = try r.windowDetails()
             let distinct = Set(r.rawWords16).count
             let aligned = r.rawWords16.allSatisfy { $0 & 63 == 0 }
             guard (r.distinctWords ?? distinct) == distinct, (r.signed10Aligned ?? aligned) == aligned else {
                 throw ScopeError("DMA 码字种类或对齐状态与报告不符")
             }
-            var details = ["card": card, "registryID": r.registryID, "distinctWords": String(distinct)]
+            details["distinctWords"] = String(distinct)
             let normal = r.normalADC == true
             if normal {
                 // Only a verified host report can identify a normal ADC
@@ -248,15 +249,6 @@ extension ScopeFrame {
                 }
                 details["source"] = "internalFlash11"
                 details["testEncoding"] = encoding
-            }
-            // A report describes a single slot. Keep its hardware record number
-            // separate from the one-based page selector of this file.
-            if r.record != nil || r.slotStartBytes != nil {
-                guard let record = r.record, (1...2).contains(record), let offset = r.slotStartBytes,
-                      (record == 1 && offset == 0) || (record == 2 && [16_384, 262_144].contains(offset))
-                else { throw ScopeError("DMA 段号和槽位起点不一致") }
-                details["dmaRecord"] = String(record)
-                details["slotStartBytes"] = String(offset)
             }
             return try dmaFrame(r.rawWords16, source: filename ?? "\(card) · DMA " + (normal ? "ADC" : "图样"),
                                 origin: origin, details: details, signedCodes: normal && !raw)
@@ -282,6 +274,34 @@ private struct DMAReport: Decodable {
     let verified, transferVerified, internalPatternVerified: Bool
     let observedBytes: Int
     let transferLimit, record, slotStartBytes: Int?
+    let slotOffsetBytes, changedWords64, descriptorBytes, inputBufferBytes: Int?
     let error: String?
     let rawWords16: [UInt16]
+
+    func windowDetails() throws -> [String: String] {
+        var details = ["card": card, "registryID": registryID]
+        let extended = observedBytes == 16_640
+        guard (transferLimit ?? observedBytes) == observedBytes,
+              (changedWords64 ?? observedBytes / 8) == observedBytes / 8,
+              (descriptorBytes ?? observedBytes) >= observedBytes,
+              (inputBufferBytes ?? observedBytes) >= observedBytes,
+              !extended || (transferLimit != nil && changedWords64 != nil && slotOffsetBytes != nil &&
+                            descriptorBytes == 65_536 && inputBufferBytes == 65_536)
+        else { throw ScopeError("DMA 传输长度、缓冲区或回传字数不符") }
+        // Keep the hardware record number separate from the file page selector.
+        guard record != nil || slotStartBytes != nil || slotOffsetBytes != nil else { return details }
+        guard let record, let start = slotStartBytes,
+              (record == 1 && start == 0) || (record == 2 && (start == 262_144 || (!extended && start == 16_384)))
+        else { throw ScopeError("DMA 段号和槽位起点不一致") }
+        details["dmaRecord"] = String(record)
+        details["slotStartBytes"] = String(start)
+        if let offset = slotOffsetBytes {
+            let stride = extended || start == 262_144 ? 262_144 : 16_384
+            guard offset >= 0, offset.isMultiple(of: 128), offset <= stride - observedBytes
+            else { throw ScopeError("DMA 槽内偏移未对齐或窗口越界") }
+            details["slotOffsetBytes"] = String(offset)
+            details["windowStartBytes"] = String(start + offset)
+        }
+        return details
+    }
 }

@@ -48,7 +48,7 @@ extension ScopeFrame {
         case "raw":
             guard record == 1 else { throw ScopeError("DMA 原始文件只有一段") }
             let data = try boundedFile(url, maxMiB: 1)
-            guard dmaByteCounts.contains(data.count) else { throw ScopeError("DMA 原始文件须为 1024 或 4096 字节") }
+            guard dmaByteCounts.contains(data.count) else { throw ScopeError("DMA 原始文件须为 1024、4096 或 16640 字节") }
             let words = data.withUnsafeBytes { bytes in
                 stride(from: 0, to: data.count, by: 2).map {
                     UInt16(littleEndian: bytes.loadUnaligned(fromByteOffset: $0, as: UInt16.self))

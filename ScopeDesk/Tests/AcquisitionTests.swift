@@ -531,6 +531,54 @@ enum AcquisitionTests {
         try rejects(mock(adc, .dma))
     }
 
+    static func dmaWindows(_ dir: URL) throws {
+        let file = dir.appendingPathComponent("window.raw")
+        let pattern: [UInt16] = (0..<8320).map { $0 / 4 % 11 == $0 % 4 ? 54592 : 32704 }
+        let wire = pattern.map(\.littleEndian).withUnsafeBytes { Data($0) }
+        try wire.write(to: file)
+        let tail = try ScopeFrame.load(file, first: 8192).splittingLanes()
+        try check(tail.count == 32 && tail.first == 2048 && tail.metadata.totalSamples == 2080)
+        try check(tail.values["L3"]?.last == Double(pattern.last!) && tail.metadata.details["windowStartBytes"] == nil)
+        try wire.dropLast(8).write(to: file)
+        try rejects(ScopeFrame.load(file))
+        let report: [String: Any] = [
+            "card": "B", "registryID": "0x1234", "verified": true, "transferVerified": true,
+            "observedBytes": 16640, "transferLimit": 16640, "descriptorBytes": 65536, "inputBufferBytes": 65536,
+            "record": 2, "slotStartBytes": 262144, "slotOffsetBytes": 1920, "changedWords64": 2080,
+            "internalPatternVerified": true, "testEncoding": "signed10Left", "rawWords16": pattern
+        ]
+        func decode(_ changes: [String: Any?] = [:]) throws -> ScopeFrame {
+            var values = report
+            for (key, value) in changes { values[key] = value }
+            return try ScopeFrame.decodeCache(JSONSerialization.data(withJSONObject: values), card: "B", kind: .dma)
+        }
+        let frame = try decode()
+        try check(frame.count == pattern.count && frame.unit == "word" && frame.intervalS == nil)
+        try check(frame.metadata.details["windowStartBytes"] == "264064" && frame.metadata.details["dmaRecord"] == "2")
+        let first = try decode(["record": 1, "slotStartBytes": 0, "slotOffsetBytes": 0])
+        try check(first.metadata.details["windowStartBytes"] == "0" && first.values == frame.values)
+        let boundary = try decode(["slotOffsetBytes": 262144 - 16640])
+        try check(boundary.metadata.details["windowStartBytes"] == "507648")
+        for offset in [-128, 1, 1921, 262144 - 16640 + 128, Int.max - 127] {
+            try rejects(decode(["slotOffsetBytes": offset]))
+        }
+        for key in ["record", "slotStartBytes", "slotOffsetBytes", "changedWords64", "transferLimit",
+                    "descriptorBytes", "inputBufferBytes"] {
+            try rejects(decode([key: nil]))
+        }
+        for change: [String: Any?] in [["slotStartBytes": 16384], ["changedWords64": 2079], ["inputBufferBytes": 16384],
+                                       ["descriptorBytes": 16384], ["transferLimit": 4096],
+                                       ["rawWords16": Array(pattern.dropLast())],
+                                       ["rawWords16": Array(pattern.dropLast()) + [54592]]] {
+            try rejects(decode(change))
+        }
+        let adcWords: [UInt16] = (0..<8320).map { UInt16($0 % 1024) << 6 }
+        let adc = try decode(["internalPatternVerified": false, "testEncoding": nil, "normalADC": true,
+                              "signed10Aligned": true, "distinctWords": 1024, "rawWords16": adcWords]).splittingLanes()
+        try check(adc.count == 2080 && adc.values["L3"]?.last == 127 && adc.values["L0"]?[128] == -512)
+        try check(adc.metadata.details["slotOffsetBytes"] == "1920" && adc.intervalS == nil)
+    }
+
     static func transport() throws {
         for card in ["A", "B"] {
             for kind in ScopeCacheKind.allCases {
@@ -566,21 +614,27 @@ enum AcquisitionTests {
             var paths = ["v12-\(card)-pattern.csv", "v13/v13-\(card)-normal-1.csv", "v13/v13-\(card)-pattern.csv",
                          "v14/v14-\(card)-normal-1.csv", "v14/v14-\(card)-pattern.csv", "v14/v14-\(card)-response.csv",
                          "v28-\(card)-wave.raw", "v31-\(card)-wave.raw"]
-            for version in 35...42 {
+            for version in 35...45 {
                 paths += ["v\(version)-\(card)-wave.raw", "v\(version)-\(card)-wave2.raw"]
             }
             for path in paths where fm.fileExists(atPath: base.appendingPathComponent(path).path) {
                 let input = try ScopeFrame.load(base.appendingPathComponent(path))
                 try check(input.intervalS == nil && input.startS == nil)
                 if path.hasSuffix(".raw") {
-                    try check(input.unit == "word" && input.count == (path.hasPrefix("v28") ? 512 : 2048))
+                    let version = Int(path.dropFirst().prefix(2))!
+                    let expectedWords = version >= 43 ? 8320 : version == 28 ? 512 : 2048
+                    try check(input.unit == "word" && input.count == expectedWords)
                     let report = URL(fileURLWithPath: "build/" + path.replacingOccurrences(of: ".raw", with: ".json"))
                     if fm.fileExists(atPath: report.path) {
                         let checked = try ScopeFrame.load(report, raw: true)
                         try check(checked.values == input.values && checked.metadata.details["card"] == card)
-                        if ["v37", "v38", "v39"].contains(String(path.prefix(3))) {
+                        if version >= 43 {
+                            try check(checked.metadata.details["windowStartBytes"] != nil)
+                            try check(try checked.splittingLanes().count == 2080)
+                        }
+                        if (37...39).contains(version) || checked.metadata.details["source"] == "normalADC" {
                             let codes = try ScopeFrame.load(report)
-                            try check(codes.unit == "code" && codes.intervalS == nil && codes.count == 2048)
+                            try check(codes.unit == "code" && codes.intervalS == nil && codes.count == expectedWords)
                             let expected = input.values["DMA"]!.map { Double(Int16(bitPattern: UInt16($0)) >> 6) }
                             try check(codes.values["DMA"] == expected)
                             try check(codes.metadata.details["dmaRecord"] == (path.hasSuffix("2.raw") ? "2" : "1"))
@@ -624,6 +678,7 @@ enum AcquisitionTests {
         try exportedCSV(root)
         try archives(root)
         try diagnostics(root)
+        try dmaWindows(root)
         try transport()
         try history()
         print("ScopeDesk acquisition tests passed")
