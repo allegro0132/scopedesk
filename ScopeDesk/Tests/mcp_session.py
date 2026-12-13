@@ -108,6 +108,36 @@ def demo():
     c.close()
 
 
+def reference():
+    c = Client()
+    baseline = c.call('open', source='demo', count=2048, first=120, frequencyHz=15625)['frameId']
+    shifted = c.call('open', source='demo', count=2048, first=100, frequencyHz=15625, offsetV=.25)['frameId']
+    pair = dict(frameId=shifted, channel='A0', first=40, count=512,
+                otherFrameId=baseline, other='A0', otherFirst=20)
+    diff = c.call('compare', **pair, maxLag=32)
+    assert diff['sourceFirst'] == diff['otherSourceFirst'] == 140 and diff['otherFrameId'] == baseline
+    assert diff['comparison']['lagSamples'] == 0 and math.isclose(diff['comparison']['rmsDifference'], .25)
+    delayed = c.call('compare', **dict(pair, otherFirst=13), maxLag=12)
+    assert delayed['comparison']['lagSamples'] == 7
+    delta = c.call('math', **pair, op='subtract')
+    assert delta['parentFrameId'] == shifted and delta['otherFrameId'] == baseline
+    assert delta['metadata']['details']['otherSourceFirst'] == '140'
+    stats = c.call('measure', frameId=delta['frameId'], fields=['mean', 'peakToPeak'])['measurements']['M']
+    assert math.isclose(stats['mean'], .25) and stats['peakToPeak'] < 1e-14
+    rate = c.call('open', source='demo', rateHz=2e6)['frameId']
+    squared = c.call('math', frameId=baseline, channel='A0', op='multiply', other='A0')['frameId']
+    for change in [dict(otherFrameId=rate), dict(otherFrameId=squared, other='M'),
+                   dict(otherFirst=2000), dict(other='bad'), dict(otherFrameId='unknown')]:
+        bad = dict(pair, **change)
+        c.call('compare', **bad, error=True)
+        c.call('math', **bad, op='subtract', error=True)
+    c.call('math', frameId=baseline, channel='A0', otherFrameId=rate, op='invert', error=True)
+    c.call('close', frameId=baseline)
+    c.call('compare', **pair, error=True)
+    assert c.call('samples', frameId=delta['frameId'], mode='raw', count=2)['count'] == 2
+    c.close()
+
+
 def files(root):
     path = root / '波形.csv'
     path.write_text('time_s,A0,B0\n0,0.1,2\n0.1,0,3\n')
@@ -149,6 +179,10 @@ def files(root):
     assert samples['sourceFirst'] == 102 and samples['samples'] == {'L2': [410, 414, 418]}
     summary = c.call('measure', frameId=grouped['frameId'], fields=['mean'])
     assert summary['measurements']['L1']['mean'] == 799
+    difference = c.call('compare', frameId=uid, channel='DMA', otherFrameId=grouped['frameId'],
+                        other='L0', count=64, maxLag=2)['comparison']
+    assert 'lagS' not in difference and math.isclose(difference['correlation'], 1)
+    c.call('compare', frameId=uid, channel='DMA', otherFrameId=item['frameId'], other='B0', error=True)
     c.call('open', source='file', file='long.raw', first=5, count=100, lanes=True, error=True)
     c.call('open', source='file', file='signal.scope', lanes=True, error=True)
     generated = c.call('open', source='file', file='signal.scope', first=2)
@@ -189,6 +223,7 @@ def large():
 
 if __name__ == '__main__':
     demo()
+    reference()
     with tempfile.TemporaryDirectory() as folder:
         files(Path(folder))
     if '--large' in sys.argv:

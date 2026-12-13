@@ -23,6 +23,22 @@ extension TraceMath {
 }
 
 extension ScopeFrame {
+    /// Cross-record operations align selected samples by index, never by
+    /// presumed hardware synchronization. Allow CSV roundoff in the clock.
+    func matchesGrid(of other: ScopeFrame) -> Bool {
+        guard unit == other.unit else { return false }
+        if let a = intervalS, let b = other.intervalS {
+            return abs(a - b) <= 1e-12 * max(a, b)
+        }
+        return intervalS == nil && other.intervalS == nil
+    }
+
+    func pairedSamples(_ channel: String, first: Int, length: Int, with primary: ScopeFrame) throws -> ArraySlice<Double> {
+        guard matchesGrid(of: primary) else { throw ScopeError("两帧的单位和采样间隔必须相同，未知时基只可与未知时基比较") }
+        guard first >= 0, length > 0, first <= count - length else { throw ScopeError("第二个选区超出参考帧范围") }
+        return try samples(channel, first..<(first + length))
+    }
+
     func samples(_ channel: String, _ range: Range<Int>) throws -> ArraySlice<Double> {
         guard let column = values[channel], !range.isEmpty,
               range.lowerBound >= 0, range.upperBound <= count else {
@@ -39,10 +55,16 @@ extension ScopeFrame {
     }
 
     func math(_ operation: TraceMath, on channel: String, with other: String? = nil,
-              range: Range<Int>, width: Int = 5, cutoffHz: Double? = nil) throws -> ScopeFrame {
+              range: Range<Int>, width: Int = 5, cutoffHz: Double? = nil,
+              reference: ScopeFrame? = nil, otherFirst: Int? = nil) throws -> ScopeFrame {
         if operation.needsClock { _ = try clock() }
+        guard operation.needsSecond == (other != nil), other != nil || reference == nil && otherFirst == nil else {
+            throw ScopeError("运算的输入通道数不符")
+        }
         let x = try samples(channel, range)
-        let y = try other.map { try samples($0, range) }
+        let start = otherFirst ?? range.lowerBound
+        let partner = reference ?? self
+        let y = try other.map { try partner.pairedSamples($0, first: start, length: x.count, with: self) }
         let result = try ScopeDSP.math(operation, x, y, intervalS: intervalS ?? 1,
                                        width: width, cutoffHz: cutoffHz)
         var info = metadata
@@ -51,6 +73,10 @@ extension ScopeFrame {
         info.details["operation"] = operation.rawValue
         info.details["channel"] = channel
         info.details["other"] = other
+        info.details["otherSource"] = other.map { _ in partner.source }
+        info.details["otherRecord"] = other.map { _ in String(partner.metadata.record) }
+        info.details["otherSourceFirst"] = other.map { _ in String(partner.first + start) }
+        info.details["otherStartS"] = other.flatMap { _ in partner.time(start) }.map { String($0) }
         info.details["width"] = operation == .movingAverage ? String(width) : nil
         info.details["cutoffHz"] = cutoffHz.map { String($0) }
         let unit = operation.unit(unit)

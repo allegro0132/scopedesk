@@ -218,26 +218,48 @@ final class ScopeTools {
         guard let channel = args["channel"] as? String else { throw ScopeError("Specify channel") }
         let x = try frame.samples(channel, range)
         result["channel"] = channel
+        let otherFirst = args["otherFirst"] as? Int ?? first
+        let otherID = args["otherFrameId"] as? String ?? id
+        func partner() throws -> ScopeFrame {
+            if otherID == id { return frame }
+            guard let index = handles.firstIndex(where: { $0.id == otherID }) else {
+                throw ScopeError("Unknown or evicted otherFrameId")
+            }
+            let other = handles.remove(at: index)
+            handles.append(other)
+            return other.data.frame
+        }
         switch name {
         case "scope_histogram":
             result["histogram"] = try encodedObject(ScopeDSP.histogram(x, bins: args["bins"] as? Int ?? 64))
         case "scope_compare":
             let other = args["other"] as? String ?? ""
-            let comp = try ScopeDSP.compare(x, frame.samples(other, range), intervalS: frame.intervalS ?? 1,
-                                            maxLag: args["maxLag"] as? Int ?? 0)
+            let reference = try partner()
+            let y = try reference.pairedSamples(other, first: otherFirst, length: count, with: frame)
+            let comp = try ScopeDSP.compare(x, y, intervalS: frame.intervalS ?? 1, maxLag: args["maxLag"] as? Int ?? 0)
             result["other"] = other
+            result["otherFrameId"] = otherID
+            result["otherFirst"] = otherFirst
+            result["otherSourceFirst"] = reference.first + otherFirst
+            result["otherStartS"] = reference.time(otherFirst)
             result["comparison"] = try comp.summary(timed: frame.intervalS != nil)
         case "scope_math":
             guard let op = TraceMath(rawValue: args["op"] as? String ?? ""),
                   op.needsSecond == (args["other"] != nil),
+                  op.needsSecond || args["otherFrameId"] == nil && args["otherFirst"] == nil,
                   (op == .lowPass || op == .highPass) == (args["cutoffHz"] != nil),
                   op == .movingAverage || args["width"] == nil else {
                 throw ScopeError("Check other, cutoffHz and width for the selected operation")
             }
             let next = try frame.math(op, on: channel, with: args["other"] as? String, range: range,
-                                      width: args["width"] as? Int ?? 5, cutoffHz: args["cutoffHz"] as? Double)
+                                      width: args["width"] as? Int ?? 5, cutoffHz: args["cutoffHz"] as? Double,
+                                      reference: op.needsSecond ? partner() : nil, otherFirst: args["otherFirst"] as? Int)
             result = try retain(next)
             result["parentFrameId"] = id
+            if op.needsSecond {
+                result["otherFrameId"] = otherID
+                result["otherFirst"] = otherFirst
+            }
         case "scope_spectrum":
             let window = FFTWindow(rawValue: args["window"] as? String ?? "") ?? .hann
             let spectrum = try handle.spectrum(.init(channel: channel, range: range, window: window,

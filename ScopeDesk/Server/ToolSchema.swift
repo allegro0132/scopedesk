@@ -132,13 +132,18 @@ struct ScopeTool {
                              "firstBin": .integer(0, 524_288), "binCount": .integer(1, 4096)]), ["frameId", "channel"]),
             ScopeTool("scope_histogram", "Amplitude distribution, inclusive upper limit. Default 64 uniform bins.",
                       window(["channel": .string(), "bins": .integer(2, 1024)]), ["frameId", "channel"]),
-            ScopeTool("scope_compare", "RMS difference and Pearson correlation. Set maxLag in samples to find delay. Positive lag means other trails channel.",
-                      window(["channel": .string(), "other": .string(), "maxLag": .integer(0, 32_768)]),
+            ScopeTool("scope_compare", """
+                RMS difference and Pearson correlation. Set maxLag for delay. Positive lag means other trails channel. \
+                otherFrameId defaults to frameId, otherFirst to first. Align by index with equal units and sample intervals.
+                """, window(["channel": .string(), "other": .string(), "maxLag": .integer(0, 32_768),
+                             "otherFrameId": frame, "otherFirst": offset]),
                       ["frameId", "channel", "other"]),
             ScopeTool("scope_math", """
                 Create a reusable frame (channel M) from selected samples. Arithmetic uses other. \
+                Optional otherFrameId and otherFirst select equal-unit, equal-rate samples by index as in scope_compare. \
                 Filters require cutoffHz, movingAverage uses width. No implicit clock or alignment.
                 """, window(["channel": .string(), "other": .string(), "op": .string(TraceMath.allCases.map(\.rawValue)),
+                             "otherFrameId": frame, "otherFirst": offset,
                              "width": points, "cutoffHz": .number]), ["frameId", "channel", "op"]),
             ScopeTool("scope_events", """
                 Find non-overlapping trigger records. level and hysteresis use input units. \

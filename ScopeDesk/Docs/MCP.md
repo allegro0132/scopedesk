@@ -58,6 +58,20 @@ args = ["--shared"]
 - `scope_measure`、`scope_histogram`、`scope_compare`、`scope_spectrum` 和 `scope_math` 均用全精度选区，口径见[测量说明](Analysis.md)。FFT 默认只回峰值，指定 `firstBin` 和 `binCount` 读取幅度。数学运算返回新帧，通道名为 `M`。时基未知时 `clockKnown` 为 false，时间和频率字段缺省，依赖时钟的运算会报错。
 - `scope_events` 返回完整记录的总数和匹配页。电平与迟滞量使用通道单位，其他参数使用点数。上升或下降沿以达到阈值的第一个点为事件，脉宽按两次反向穿越的点号差计算。记录从事件加延迟再减预触发位置开始。只保留完整、互不重叠且满足释抑的记录。翻页使用 `offset:next`。
 
+## 跨帧比较
+
+保留两次 `scope_open` 的结果后，可在服务内比较并对差分波形继续分析。假设 f1 是基线，f2 是当前页。下例按位置配对 f2 的第 40 点与 f1 的第 20 点，再比较接下来的 512 点。最后一步使用第二次调用返回的实际 ID。
+
+```jsonl
+{"name":"scope_compare","arguments":{"frameId":"f2","channel":"A0","first":40,"count":512,"otherFrameId":"f1","other":"A0","otherFirst":20,"maxLag":32}}
+{"name":"scope_math","arguments":{"frameId":"f2","channel":"A0","first":40,"count":512,"op":"subtract","otherFrameId":"f1","other":"A0","otherFirst":20}}
+{"name":"scope_measure","arguments":{"frameId":"f3","fields":["mean","rms","peakToPeak"]}}
+```
+
+`otherFrameId` 默认使用当前帧，`otherFirst` 默认使用 `first`。输入须有相同单位、相同采样间隔且选区足够长。两者都无时基时只按点号比较。配对不会自动移动数据、插值或假定跨卡同步。返回两边的源点号便于核对，数学通道沿用第一帧的时间轴。相同点号未必对应同一物理时刻。
+
+## 容量与兼容性
+
 每个进程串行处理请求，最近使用的 8 帧和 1600 万标量为缓存上限，超出时淘汰最久未访问的帧并返回 `evicted`。单行请求上限 64 KiB，单次工具结果 JSON 上限 1 MiB。协议支持 2025-11-25、2025-06-18、2025-03-26、2024-11-05。前两个版本为大于 1024 字节的结果提供完整结构化对象和简短文本，其余版本返回完整紧凑 JSON 文本。业务错误设置 `isError`，不终止会话。
 
 `.scope` 是单页无损快照，含来源、采样间隔、偏移、IEEE 754 双精度样点和 SHA-256。发布使用权限为 0600 的临时文件并原子替换。校验无法鉴别发布者身份。形如 `fixture` 或 `simulation` 的来源并非实卡测量。撤回共享后，已读入其他进程或另存的结果仍会存在。
