@@ -1,8 +1,20 @@
 # ScopeDesk 示波器工作台
 
-ScopeDesk 是独立的 macOS 示波器前端。桌面应用和本地 MCP 服务共用采集、索引与信号处理代码。桌面端用于交互查看和录制，Agent 可以只取测量值、谱峰、事件或短波形。无需联网，启动时默认使用四路模拟源。
+ScopeDesk 是独立的 macOS 示波器与逻辑分析仪。桌面应用和本地 MCP 服务共用采集、索引与信号处理代码。默认使用四路模拟源，所有示例都能离线运行。
 
-**当前实卡边界**　工作台支持已安装 PXIeHost 的正常 FIFO、内部图样和 DMA 缓存。在宿主与面板条件均满足、操作者在本机确认后，可采集一次 96 字 FIFO。硬件字流的 BNC 映射、时基、电压标定和跨卡同步尚未确认。连续运行用于模拟源、文件回放和跟随上游文件。MCP 不能触发板卡。
+## 从示例开始
+
+| 想查看的信号 | 操作与预期读数 |
+| --- | --- |
+| 波形与相位 | 选择“示例 → 四路模拟源”，按 ⌘R 运行和停止，⌘U 自动设置。切到 XY，默认 A1 比 A0 超前约 60° |
+| PWM | 选择“示例 → PWM 调制”，首帧有 80 个完整周期。点“设置 25%–75%”，勾选“仅异常”，点击周期回查时域 |
+| 信号完整性 | 选择“示例 → NRZ 眼图与 TIE”，读取约 25 kbit/s 的眼图，切到 TIE 趋势定位最大偏差。掩模宽度调到 0.96 UI、高度调到 90% 可查看越界区间 |
+| 协议 | 选择“示例 → 串行与车载 → CAN FD”，可看到两帧数据。点击“自动识别”复查协议、引脚和速率，选中事件查看字段、字节和校验 |
+| Agent | 在 MCP 面板发布当前范围，复制配置到客户端。让 Agent 打开共享快照，复用 `analysis` 中的参数并仅读取异常附近的样点 |
+
+菜单“帮助 → 当前视图帮助”可直接打开当前协议或测量的说明。使用指南支持按标题和正文搜索，并可复制命令和调用示例。
+
+**当前实卡边界**　工作台可只读监看已安装 PXIeHost 的 FIFO 和 DMA 缓存，支持经校验的正常 ADC 记录和内部图样。监看每 0.5 秒读取一次已有缓存。实卡连续流尚未接通。在宿主和面板条件均满足、外部输入断开并由操作者在本机确认后，可采集一次 96 字 FIFO。硬件字流的 BNC 映射、时基、电压标定和跨卡同步尚未确认。MCP 不能触发板卡。
 
 ## 构建和启动
 
@@ -20,11 +32,24 @@ open build/ScopeDesk/ScopeDesk.app
 1. 启动后先看 A0 的模拟正弦波。默认采样率为 1 MS/s，每路 8192 点，A0 频率为 1 kHz，峰峰值约为 2 V。点“单次”取下一页，或按 ⌘R 连续运行和停止。刷新率控制画面更新速度。
 2. 点通道名切换主通道，点眼睛图标控制显示。用“分轨 / 叠加”切换布局。双指缩放，拖动画面或下方总览平移。打开游标后拖动最近的游标，读取 Δt、倒数和幅值差。
 3. 在“触发”中选择上升沿、下降沿或正负脉宽，设置阈值、迟滞、预触发、延迟和释抑。点“搜索触发”逐条浏览匹配记录。面板内的软件触发在已取得的数据上运行。
-4. 把测量与导出范围切换到“记录”“视窗”或“游标间”。选择“频谱”后横向拖动框选频带，查看带内有效值和最强频点。“XY”显示同一帧两路配对采样轨迹，绘制选区开头最多 32768 点。“分布”统计完整选区。
+4. 把测量与导出范围切换到“记录”“视窗”或“游标间”。选择“频谱”后横向拖动框选频带，查看带内有效值和最强频点。“XY”显示同一帧的配对轨迹或密度，超过 32768 点自动显示完整选区的密度图。“分布”统计完整选区。
 5. 在“分析”中可固定一条参考波形。固定 A0 后选择 A1，将参考比较的最大时移设为 250 点。默认模拟信号下，A0 比 A1 落后约 167 µs。还可将两路相减，单独分析和导出差值 M。
 6. 按 ⌘O 打开本地文件，按 ⇧⌘R 单次读取。通过“导出”保存 CSV、无损快照、测量报告或 FFT 幅度。切换历史帧前先停止连续运行。录制使用独立目录，跟随模式只观察各刷新时刻的最新完整版本，可能跳过中间版本。
 
-[采集、输入格式与录制](Docs/Acquisition.md) · [测量口径、滤波、相关与 FFT](Docs/Analysis.md)
+## 采集与分析
+
+- [采集、输入格式与录制](Docs/Acquisition.md)支持模拟源、CSV、JSON、PXCAP、RAW 和无损快照。峰值检测保留每组极值和位置，平均采集合并 2…256 帧，Roll 滚动显示最近最多 200 万点。文件可逐页回放或跟随更新。
+- [测量口径、滤波、相关与 FFT](Docs/Analysis.md)和 [XY 李萨如图](Docs/XY.md)介绍时域、频域和双通道比较的算法、适用条件与单位。
+- [PWM 和信号完整性](Docs/SignalAnalysis.md)支持占空比、频率与脉宽趋势，10%–90% 边沿、压摆率、过冲、下冲、噪声、NRZ 眼图、TIE 和矩形掩模。可导出全部匹配周期、逐边沿 TIE 和越界区间。眼图供采样诊断使用，不能据此判定协议合规。[离线信号源](Docs/SignalDemo.md)可复现实验。
+- [逻辑分析仪](Docs/Logic.md)提供 23 种协议和高层解析模式，支持阈值与迟滞、候选排序、引脚设置、时间线、定位首错、字段查看和完整事件 CSV。多种协议共享相同电气信号时请核对候选与引脚。
+
+| 场景 | 协议与解析模式 |
+| --- | --- |
+| 串口、车载与工业 | [UART、RS-232、LIN](Docs/Serial.md)、[CAN](Docs/CAN.md)、[ISO CAN FD](Docs/CANFD.md)、[Modbus RTU、DMX512](Docs/Industrial.md) |
+| 外设与音频 | [I²C、SPI](Docs/Synchronous.md)、[1-Wire、I²S](Docs/Peripheral.md)、[NEC、WS2812](Docs/PulseCodes.md) |
+| USB 与供电 | [USB LS、USB FS](Docs/USB.md)、[USB-C PD](Docs/PowerDelivery.md) |
+| 调试与追踪 | [SWD、JTAG](Docs/DebugPort.md)、[SWO](Docs/TracePort.md) |
+| 存储与电源管理 | [SPI Flash](Docs/SPIFlash.md)、[I²C 寄存器、SMBus、PMBus](Docs/Management.md) |
 
 ## 让 Agent 获取数据
 
@@ -32,13 +57,17 @@ open build/ScopeDesk/ScopeDesk.app
 2. 复制 Codex TOML 或 JSON 启动配置，合并到所用客户端。默认复制的配置开启 `--shared`，读取本机最近一次发布的快照。没有启动参数时，独立服务只提供模拟源。专用文件目录和设备缓存分别需要 `--root`、`--cache`。
 3. 可向 Agent 提出这样的任务：“使用 scopedesk 打开最近的共享快照。先比较 A0 和 A1 的频率与有效值，定位第一个上升沿，只返回该点附近 32 个样点。若没有已知时基，仅报告点号与原始单位。”
 
+开启“下次运行时共享最新显示帧”后，服务可用 `ifChanged` 轮询发布版本。每个帧 ID 绑定不可变的一页。完整快照可带当前测量区和建议调用，详情见[复用工作台的分析设置](Docs/MCP.md#复用工作台的分析设置)。下面列出 16 个工具。
+
 | 工具 | 适用任务 |
 | --- | --- |
 | `scope_list`、`scope_open`、`scope_close` | 发现来源，创建与释放不可变帧。轮询共享快照时可带 `ifChanged` |
 | `scope_measure`、`scope_events` | 按需提取统计量、周期、脉宽、抖动及触发记录 |
-| `scope_samples` | 先看带极值位置的包络，再分页提取原始点 |
+| `scope_samples`、`scope_average` | 按屏幕分箱或固定宽度取极值，分页读原始点，按点平均 2…8 帧 |
 | `scope_compare`、`scope_math` | 同帧或跨帧比较，生成可复用的数学通道 |
-| `scope_spectrum`、`scope_histogram` | 返回谱峰、频带 RMS、指定 FFT 分箱或幅度分布 |
+| `scope_spectrum`、`scope_histogram`、`scope_xy` | 返回谱峰、频带 RMS、FFT 分箱、幅度分布、XY 密度或相位 |
+| `scope_detect`、`scope_decode` | 识别协议与引脚，返回解码参数，读取统计、首错位置及分页事件 |
+| `scope_pwm`、`scope_integrity` | 读取周期限值、抖动、眼图和掩模统计，按需提取趋势、异常周期、TIE 或越界区间 |
 
 [完整 MCP 配置、调用示例和容量限制](Docs/MCP.md)。共享使用本机 stdio，无需监听网络端口。撤回共享会删除已发布的本地快照，已被客户端读取的数据仍可能保留。
 
@@ -49,10 +78,14 @@ open build/ScopeDesk/ScopeDesk.app
 ```sh
 bash ScopeDesk/test.sh
 build/ScopeDesk/test-Analysis --large
+build/ScopeDesk/test-LogicAnalysis --large
+build/ScopeDesk/test-PWM --large
+build/ScopeDesk/test-Integrity --large
+build/ScopeDesk/test-SignalExport --large
 python3 ScopeDesk/Tests/mcp_session.py --large
 ```
 
-第一条包含工作台与 MCP 的往返测试。它会生成一个包含触发、双游标和数学通道的临时选区，使用独立服务回读导出文件，对照源点号、测量报告、每一个 FFT 频点和原始样点。第三条使用已构建的独立服务，输出四路各 200 万点的模拟测量耗时和实际 stdio 回包大小。
+第一条包含工作台与独立 MCP 进程的往返测试。它会对照触发和游标区间、原始样点、数学通道、每个 FFT 频点、全部协议示例事件、PWM 周期、眼图掩模、逐边沿 TIE 和快照建议调用。可单独执行 `python3 ScopeDesk/Tests/roundtrip.py` 复测已构建的服务。各项 `--large` 用例覆盖 200 万点的处理和导出，最后一条还输出实际 stdio 响应大小与耗时。
 
 若本机安装了 Codex CLI，可另运行 `python3 ScopeDesk/Tests/codex_config.py` 验证启动配置。运行 `bash ScopeDesk/Tests/render.sh` 可用 AppKit 离屏生成界面预览，结果保存在 `build/ScopeDesk/screens/`。
 
@@ -60,5 +93,6 @@ python3 ScopeDesk/Tests/mcp_session.py --large
 
 - `App/` 包含 SwiftUI 窗口、采集控制、参考波形、历史与导出。仅本机应用编译手动单次采集路径。
 - `Acquisition/` 处理模拟、文件和宿主缓存。`Core/` 提供帧索引、触发搜索与原子快照。`Analysis/` 使用 Accelerate 执行 FFT 和长序列相关。
+- `Logic/` 完成电平数字化、协议检测、逐帧解码和高层事务拼接。协议说明和已知限制随应用内置在 `Docs/` 中。
 - `Protocol/` 处理 MCP stdio 会话。`Server/` 管理参数校验、文件范围、帧缓存与工具调用。
 - 工程复用仓库根目录的 `Scope.swift`、`Acquisition.swift`、`Waveform.swift`、`CaptureQueue.swift` 和 `CaptureArchive.swift`。工作台可独立构建，不依赖 DriverKit 构建产物。

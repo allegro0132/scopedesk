@@ -12,7 +12,7 @@ enum Render {
         let model = DeskModel()
         precondition(compact(0.3, "V²") == "0.3 V²")
         precondition(compact(65535, "word") == "65535 word")
-        let host = NSHostingView(rootView: DeskWorkspace(desk: model))
+        let host = NSHostingView(rootView: AnyView(DeskWorkspace(desk: model)))
         let window = NSWindow(contentRect: NSRect(x: -7000, y: -7000, width: 1350, height: 842),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: .darkAqua)
@@ -199,6 +199,33 @@ enum Render {
         model.inspector = 2
         try render("integrity-no-clock", 1130, 735)
         precondition(model.current?.integrity?.eye == nil && model.analysisError == nil)
+        let library = GuideLibrary(root: URL(fileURLWithPath: "ScopeDesk"))
+        precondition(library.articles.count == 21 && library.articles.allSatisfy { !$0.blocks.isEmpty })
+        precondition(GuideTopic.current(model) == .signal)
+        for bus in LogicBus.allCases {
+            precondition(library.articles.contains { $0.topic == GuideTopic(bus) })
+        }
+        for article in library.articles {
+            for block in article.blocks {
+                switch block {
+                case .table(let rows):
+                    precondition(rows.count > 1 && rows.allSatisfy { $0.count == rows[0].count })
+                case .code(let source): precondition(!source.isEmpty)
+                default: break
+                }
+            }
+        }
+        host.rootView = AnyView(GuideView(library: library))
+        library.open(.start)
+        try render("guide", 1080, 760)
+        library.open(.mcp)
+        library.query = "scope_integrity"
+        precondition(library.articles.first { $0.topic == .mcp }!.matches(library.query))
+        try render("guide-mcp", 910, 580)
+        library.open(.canfd)
+        try render("guide-protocol", 1080, 760)
+        library.open(.signal)
+        try render("guide-signal", 910, 580)
         window.orderOut(nil)
     }
 }
