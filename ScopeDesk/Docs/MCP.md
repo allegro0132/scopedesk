@@ -45,6 +45,7 @@ args = ["--shared"]
 {"name":"scope_open","arguments":{"source":"demo","frequencyHz":15625}}
 {"name":"scope_measure","arguments":{"frameId":"f1","channels":["A0"],"fields":["rms","frequencyHz"]}}
 {"name":"scope_spectrum","arguments":{"frameId":"f1","channel":"A0","peakCount":3}}
+{"name":"scope_histogram","arguments":{"frameId":"f1","channel":"A0","bins":32}}
 {"name":"scope_events","arguments":{"frameId":"f1","channel":"A0","level":0,"length":32,"pretrigger":8,"limit":1}}
 {"name":"scope_samples","arguments":{"frameId":"f1","channels":["A0"],"mode":"raw","first":56,"count":32}}
 {"name":"scope_math","arguments":{"frameId":"f1","op":"subtract","channel":"A0","other":"A1"}}

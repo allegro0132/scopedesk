@@ -11,3 +11,4 @@ python3 ScopeDesk/Tests/meter_reference.py
 python3 ScopeDesk/Tests/audio_reference.py
 python3 ScopeDesk/Tests/rf_session.py
 python3 ScopeDesk/Tests/rf_reference.py
+python3 ScopeDesk/Tests/manual_examples.py
