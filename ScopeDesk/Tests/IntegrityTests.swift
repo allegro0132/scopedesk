@@ -35,6 +35,37 @@ import Foundation
         precondition(e.maskHits == 0 && e.firstMaskSample == nil && e.tieHistogram.reduce(0,+) == 100)
         precondition(first.grid!.density.reduce(0,+) == 2 * (x.count - 7))
         precondition(first.grid!.width == 64 && first.grid!.height == 32 && first.grid!.subdivisions == 1)
+        precondition(r.timing == nil)
+        var all = [TimingEvent]()
+        let request = TimingRequest(bins: 13, offset: 29, limit: 9, consumer: { all.append($0) })
+        let trace = try SignalIntegrity(x[7...], intervalS: dt, settings: config, timing: request).report.timing!
+        precondition(trace.total == 100 && trace.offset == 29 && trace.next == 38 && all.count == trace.total)
+        precondition(trace.events == Array(all[29..<38]) && trace.events.first?.rising == false)
+        precondition(trace.worst == all.max(by: { abs($0.tieUI) < abs($1.tieUI) }))
+        close(trace.risingUI.mean, 0.025)
+        close(trace.fallingUI.mean, -0.025)
+        close(trace.worst.tieSamples.magnitude, 1)
+        precondition(trace.trend.count == 13 && trace.trend.reduce(0, { $0 + $1.tieUI.count }) == trace.total)
+        for bin in trace.trend {
+            let items = all.filter { (bin.first..<(bin.first + bin.count)).contains($0.first) }
+            precondition(bin.tieUI.count == items.count && items.contains(bin.worst))
+            close(bin.worst.tieUI.magnitude, max(bin.tieUI.maximum.magnitude, bin.tieUI.minimum.magnitude))
+        }
+        for (i, event) in all.enumerated() {
+            precondition(event.index == i && event.count == 2 && event.first >= 7 && event.first + 1 < x.count)
+            precondition(event.rising == (x[event.first + 1] > x[event.first]))
+            close(event.referenceSample, Double(i * 40 + 20))
+            close(event.crossingSample, event.referenceSample + (event.rising ? 1 : -1))
+            close(event.tieS, event.rising ? dt : -dt, 1e-15)
+        }
+        let last = try SignalIntegrity(x[40...], intervalS: nil, settings: .init(uiSamples: 40),
+                                       timing: .init(bins: 0, offset: 98, limit: 64)).report.timing!
+        precondition(last.total == 99 && last.next == nil && last.trend.isEmpty && last.events.count == 1)
+        precondition(!last.events[0].rising && last.events[0].tieS == nil)
+        for query: TimingRequest in [.init(limit: 129), .init(offset: -1), .init(bins: 2049)] {
+            do { _ = try SignalIntegrity(x[...], intervalS: dt, settings: config, timing: query); fatalError() }
+            catch is ScopeError {}
+        }
         let profile = EdgeProfile(x[7...], report: r)
         precondition(profile.count >= 98 && profile.rising.count == 241 && profile.falling.count == 241)
         close(profile.rising[120].mean, 0.5); close(profile.falling[120].mean, 0.5)
@@ -95,7 +126,12 @@ import Foundation
         sim.channels = ["A0": pulse]
         let frame = try ScopeFrame.simulate(sim)
         let input = frame.values["A0"]!
-        let a = try SignalIntegrity(input[123...], intervalS: frame.intervalS, side: 32)
+        let a = try SignalIntegrity(input[123...], intervalS: frame.intervalS, side: 32,
+                                    timing: .init(bins: 256, limit: 3))
+        let timing = a.report.timing!
+        precondition(timing.events.count == 3 && timing.next == 3)
+        precondition(timing.trend.reduce(0, { $0 + $1.tieUI.count }) == a.report.crossings)
+        precondition(timing.risingUI.count + timing.fallingUI.count == a.report.crossings)
         let chart = EdgeProfile(input[123...], report: a.report)
         precondition((40...513).contains(chart.count) && !chart.rising.isEmpty && !chart.falling.isEmpty)
         guard let eye = a.report.eye else { throw ScopeError(a.report.warnings.joined(separator: " / ")) }

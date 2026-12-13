@@ -46,8 +46,7 @@ struct EyeMeasurement {
         var timing = SignalMoments()
         var histogram = [Int](repeating: 0, count: 64)
         for edge in edges {
-            let bit = (edge - clock.origin) / ui
-            let tie = bit - bit.rounded()
+            let tie = TimingEvent.errorUI(edge, origin: clock.origin, width: ui)
             timing.add(tie)
             histogram[min(histogram.count - 1, max(0, Int((tie + 0.5) * Double(histogram.count))))] += 1
         }

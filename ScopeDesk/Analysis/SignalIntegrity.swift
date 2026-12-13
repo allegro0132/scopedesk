@@ -26,6 +26,7 @@ struct IntegrityReport: Encodable, Sendable {
     let crossings: Int
     let incompleteEdges: Int
     let eye: EyeReport?
+    let timing: TimingAnalysis?
     let warnings: [String]
 }
 
@@ -38,6 +39,7 @@ struct SignalIntegrity: Sendable {
     /// Stream all contiguous mask violations synchronously, independently of the requested page.
     init(_ samples: ArraySlice<Double>, intervalS: Double?, settings: IntegritySettings = .init(),
          offset: Int = 0, limit: Int = 0, side: Int = 0, interpolate: Bool = false,
+         timing: TimingRequest? = nil,
          consumer: ((MaskViolation) -> Void)? = nil) throws {
         guard (0...Waveform.maxSamples).contains(offset), (0...128).contains(limit),
               side == 0 || (8...512).contains(side),
@@ -62,7 +64,9 @@ struct SignalIntegrity: Sendable {
 
         let metrics = IntegrityEdges(samples, levels: levels)
         var edges = [Double]()
-        SignalCrossings.scan(samples, threshold: levels.middle, hysteresis: levels.swing * 0.05) { t, _ in
+        var firstRising = false
+        SignalCrossings.scan(samples, threshold: levels.middle, hysteresis: levels.swing * 0.05) { t, rising in
+            if edges.isEmpty { firstRising = rising }
             edges.append(t)
         }
         let unresolved = metrics.rise.unresolved + metrics.fall.unresolved
@@ -84,11 +88,16 @@ struct SignalIntegrity: Sendable {
             eye = nil
             grid = nil
         }
+        let trace: TimingAnalysis?
+        if let timing, let eye {
+            trace = try TimingAnalysis(edges: edges, firstRising: firstRising, range: samples.indices,
+                                       eye: eye, request: timing)
+        } else { trace = nil }
         report = IntegrityReport(settings: settings, levels: levels, swing: levels.swing,
                                  overshootPercent: up, undershootPercent: down,
                                  nearLow: metrics.low.summary(), nearHigh: metrics.high.summary(),
                                  rising: metrics.rise.result(intervalS), falling: metrics.fall.result(intervalS),
-                                 crossings: edges.count, incompleteEdges: incomplete, eye: eye, warnings: notes)
+                                 crossings: edges.count, incompleteEdges: incomplete, eye: eye, timing: trace, warnings: notes)
     }
 }
 
