@@ -16,6 +16,10 @@ struct AnalysisPlot: View {
                 Spacer()
             } else if let data = desk.current {
                 switch desk.plot {
+                case .audio:
+                    if let report = data.audio, let peaks = data.audioPeaks {
+                        AudioPlot(desk: desk, report: report, peaks: peaks)
+                    }
                 case .spectrum:
                     if let spectrum = data.spectrum { spectrumView(spectrum, band: data.band) }
                 case .histogram:

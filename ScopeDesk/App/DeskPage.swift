@@ -286,6 +286,7 @@ struct DeskPage {
         var dmm: DMMReport?
         var counter: CounterReport?
         var audio: AudioReport?
+        var audioPeaks: PeakIndex?
         var edges: EdgeProfile?
         var eyeImage: CGImage?
         var eyeRange: ClosedRange<Double>?
@@ -307,8 +308,10 @@ struct DeskPage {
         case .histogram:
             result.histogram = try ScopeDSP.histogram(x, bins: key.bins)
         case .audio:
-            result.audio = try AudioReport(x, unit: unit(key.channel), intervalS: frame.clock(),
-                                           settings: key.audio ?? .init())
+            let audio = try AudioReport(x, unit: unit(key.channel), intervalS: frame.clock(),
+                                        settings: key.audio ?? .init())
+            result.audio = audio
+            result.audioPeaks = PeakIndex(audio.spectrum.amplitudes)
         case .spectrum:
             result.spectrum = try ScopeDSP.spectrum(x, intervalS: frame.clock(), window: key.window,
                                                     removeDC: key.removeDC, maxFFT: key.fftLimit)

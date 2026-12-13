@@ -5,7 +5,10 @@ struct DeskAnalysisControls: View {
 
     var body: some View {
         Group {
-            if desk.plot.meter {
+            if desk.plot == .audio {
+                AudioControls(desk: desk)
+                DeskDivider()
+            } else if desk.plot.meter {
                 MeterControls(desk: desk)
                 DeskDivider()
             } else if desk.plot.signal {
@@ -87,7 +90,7 @@ struct DeskAnalysisControls: View {
                 math
                 DeskDivider()
             }
-            if !desk.plot.signal && !desk.plot.meter, let m = desk.stats[desk.primary] {
+            if !desk.plot.signal && !desk.plot.meter && desk.plot != .audio, let m = desk.stats[desk.primary] {
                 DeskSection("测量详情 · " + desk.primary, "ruler") {
                     row("交流有效值", compact(m.acRMS, desk.page.unit(desk.primary)))
                     row("峰值因数", compact(m.crestFactor))

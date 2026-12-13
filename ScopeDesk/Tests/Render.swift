@@ -159,6 +159,17 @@ enum Render {
         model.stop()
         pump(0.25)
         precondition(model.frame.count == 4096 && model.error == nil && !model.running)
+        model.showAudioDemo()
+        pump(0.5)
+        try render("audio", 1130, 735)
+        precondition(GuideTopic.current(model) == .audio && abs(model.current!.audio!.thdPercent! - 1.118) < 0.003)
+        model.audioLogarithmic = false
+        model.audio.fundamentalHz = 1_000
+        model.audioZoom = 1775...3225
+        model.audioHarmonic = 2
+        try render("audio-zoom")
+        model.audioZoom = nil
+        model.audioLogarithmic = true
         for bus in LogicBus.allCases {
             model.showLogicDemo(bus)
             pump(0.4)
@@ -179,6 +190,17 @@ enum Render {
             }
             try render(bus.rawValue, bus == .spi || bus == .canfd ? 1130 : 1350, bus == .spi || bus == .canfd ? 735 : 842)
             precondition(model.logicReport?.total ?? 0 > 0 && model.error == nil && model.analysisError == nil)
+            if bus == .tdm {
+                let view = model.busView
+                model.extractPCM(slotIndices: [3, 2, 0])
+                pump(0.9)
+                try render("tdm-pcm", 1130, 735)
+                precondition(model.pcmBus == .tdm && model.plot == .audio && model.primary == "PCM3")
+                precondition(abs(model.current!.audio!.fundamentalHz! - 3_000) < 0.01)
+                model.returnToLogic()
+                pump(0.5)
+                precondition(model.plot == .logic && model.selectedLogicIndex == 9 && model.busView == view)
+            }
         }
         let wav = directory.appendingPathComponent("eight.wav")
         let names = (0..<8).map { "PCM\($0)" }
@@ -201,6 +223,16 @@ enum Render {
         try model.selection.write(.wav, to: wav, analysis: model.current)
         let restored = try WaveAudio.read(wav)
         precondition(restored.values == wave.values)
+        model.plot = .audio
+        model.inspector = 2
+        try render("wav-audio", 1130, 735)
+        precondition(abs(model.current!.audio!.fundamentalHz! - 562.5) < 0.01)
+        model.setGate(.cursors)
+        model.a = 10
+        model.b = 40
+        try render("audio-short", 1130, 735)
+        precondition(model.current?.audio?.fundamentalHz == nil && model.current?.audio?.warnings.isEmpty == false)
+        model.setGate(.record)
         model.showMeterDemo(.dmm)
         pump(0.45)
         try render("dmm")

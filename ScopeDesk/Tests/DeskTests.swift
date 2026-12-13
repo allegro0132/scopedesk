@@ -450,6 +450,24 @@ struct DeskTests {
         guard let audio = desk.current?.audio else { throw ScopeError(desk.analysisError ?? "无音频结果") }
         precondition(desk.plot == .audio && audio.samplesUsed == 32_768 && desk.inspector == 2)
         precondition(abs(audio.thdPercent! - 1.118034) < 0.003 && audio.dBV != nil && audio.dBFS == nil)
+        let peaks = desk.current!.audioPeaks!
+        for logarithmic in [true, false] {
+            for zoom: ClosedRange<Double>? in [nil, 1950...2510, 750...751, 501...19999] {
+                let axis = AudioAxis(audio, peaks: peaks, zoom: zoom, logarithmic: logarithmic)
+                precondition(axis.unit == "dBV" && abs(axis.db(sqrt(2))!) < 1e-12 && axis.db(0) == nil)
+                let all = axis.bins
+                let expected = peaks.extrema(all.lowerBound..<(all.upperBound + 1)).high
+                for columns in [1, 11, 793] {
+                    let shown = (0..<columns).compactMap { axis.peak(at: $0, columns: columns) }
+                    precondition(shown.contains(expected) && shown.sorted() == shown && Set(shown).count == shown.count)
+                    precondition(all.contains(axis.nearest(0, columns: columns)) &&
+                                 all.contains(axis.nearest(1, columns: columns)))
+                }
+                for tick in axis.ticks {
+                    precondition(abs(axis.frequency(axis.fraction(tick)) / tick - 1) < 1e-12)
+                }
+            }
+        }
         let query = desk.key
         desk.audioLogarithmic = false
         desk.audioHarmonic = 2

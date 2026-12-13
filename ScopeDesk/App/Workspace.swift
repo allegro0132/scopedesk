@@ -27,6 +27,7 @@ struct DeskWorkspace: View {
                     .clipShape(RoundedRectangle(cornerRadius: 9))
                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(DeskColor.line))
                     if desk.plot == .logic { LogicEvents(desk: desk) }
+                    else if desk.plot == .audio { AudioTable(desk: desk) }
                     else if desk.plot.signal { SignalReadouts(desk: desk) }
                     else if desk.plot.meter { MeterTable(desk: desk) }
                     else { MeasurementsTable(desk: desk) }
@@ -65,10 +66,11 @@ struct DeskWorkspace: View {
             Text("PXIe-5160").font(mono(11)).foregroundStyle(DeskColor.muted)
             Spacer()
             ViewThatFits(in: .horizontal) {
-                plotChoices.fixedSize()
-                plotChoices.labelStyle(.titleOnly).fixedSize()
+                HStack(spacing: 3) { plotChoices() }.fixedSize()
+                HStack(spacing: 3) { plotChoices() }.labelStyle(.titleOnly).fixedSize()
+                HStack(spacing: 2) { plotChoices(inset: 6) }.labelStyle(.titleOnly).fixedSize()
                 Menu {
-                    plotChoices
+                    plotChoices()
                 } label: {
                     Label(desk.plot.rawValue, systemImage: desk.plot.icon)
                 }.fixedSize()
@@ -108,7 +110,10 @@ struct DeskWorkspace: View {
                     Button("导出眼图掩模越界区间 CSV…") { desk.export(.mask) }
                     Button("导出逐边沿 TIE CSV…") { desk.export(.timing) }
                 }
-                if desk.current?.spectrum != nil {
+                if desk.current?.audio?.fundamentalHz != nil {
+                    Button("导出基波与谐波 CSV…") { desk.export(.harmonics) }
+                }
+                if desk.current?.spectrum != nil || desk.current?.audio != nil {
                     Button("导出频谱 CSV…") { desk.export(.spectrum) }
                 }
             } label: { Label("导出", systemImage: "square.and.arrow.up") }
@@ -137,23 +142,25 @@ struct DeskWorkspace: View {
         .padding(.horizontal, 18).frame(height: 60).background(DeskColor.panel)
     }
 
-    private var plotChoices: some View {
-        HStack(spacing: 3) {
-            ForEach(DeskPlot.allCases, id: \.self) { plot in
-                Button {
-                    if plot.signal || plot.meter, desk.plot == .time, let previous = desk.signalReturn, previous.plot == plot,
-                       previous.id == desk.page.id, previous.channel == desk.primary, previous.viewport.bounds == desk.recordRange {
-                        desk.restoreSignalView()
-                    } else {
-                        desk.plot = plot
-                        if plot == .logic { desk.inspector = 4 }
-                        else if plot != .time { desk.inspector = 2 }
-                    }
-                } label: { Label(plot.rawValue, systemImage: plot.icon) }
-                .buttonStyle(Chip(color: DeskColor.accent, active: desk.plot == plot))
-                .help(plot == .integrity ? "信号完整性 · 眼图、抖动与边沿测量" : plot.rawValue)
-                .disabled((plot == .spectrum && desk.frame.intervalS == nil) || (plot == .xy && desk.channels.count < 2))
-            }
+    private func plotChoices(inset: CGFloat = 10) -> some View {
+        ForEach(DeskPlot.allCases, id: \.self) { plot in
+            Button {
+                if plot == .logic, desk.pcmBus != nil {
+                    desk.returnToLogic()
+                } else if plot.signal || plot.meter, desk.plot == .time, let previous = desk.signalReturn, previous.plot == plot,
+                   previous.id == desk.page.id, previous.channel == desk.primary, previous.viewport.bounds == desk.recordRange {
+                    desk.restoreSignalView()
+                } else {
+                    desk.plot = plot
+                    if plot == .logic { desk.inspector = 4 }
+                    else if plot != .time { desk.inspector = 2 }
+                }
+            } label: { Label(plot.rawValue, systemImage: plot.icon) }
+            .buttonStyle(Chip(color: DeskColor.accent, active: desk.plot == plot, inset: inset))
+            .help(plot == .integrity ? "信号完整性 · 眼图、抖动与边沿测量" : plot.rawValue)
+            .disabled(((plot == .spectrum || plot == .audio) && desk.frame.intervalS == nil) ||
+                      (plot == .xy && desk.channels.count < 2) ||
+                      (plot == .logic && desk.pcmBus != nil && desk.locked))
         }
     }
 

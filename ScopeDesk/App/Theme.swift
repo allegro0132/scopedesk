@@ -48,6 +48,7 @@ extension DeskPlot {
         switch self {
         case .time: return "waveform.path"
         case .spectrum: return "waveform"
+        case .audio: return "hifispeaker"
         case .xy: return "circle.dotted"
         case .histogram: return "chart.bar.fill"
         case .logic: return "square.stack.3d.down.right"
@@ -117,11 +118,12 @@ struct PulseMark: View {
 struct Chip: ButtonStyle {
     var color = DeskColor.ink
     var active = false
+    var inset: CGFloat = 10
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.font(.system(size: 12, weight: .medium))
             .foregroundStyle(active ? color : DeskColor.muted)
-            .padding(.horizontal, 10).frame(height: 27)
+            .padding(.horizontal, inset).frame(height: 27)
             .background(active ? color.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
             .overlay(RoundedRectangle(cornerRadius: 6).stroke(active ? color.opacity(0.20) : .clear))
             .contentShape(Rectangle()).opacity(!enabled ? 0.36 : configuration.isPressed ? 0.6 : 1)

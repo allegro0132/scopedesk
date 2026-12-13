@@ -263,6 +263,10 @@ struct DeskLogicControls: View {
                     Text("\(n) 路 · \(bits) bit").foregroundStyle(DeskColor.muted)
                 }
             }.font(mono(12, .medium))
+            if let slots = fields["slots"].flatMap(Int.init) {
+                PCMControls(desk: desk, slots: slots, rate: rate)
+                    .id(desk.page.id.uuidString + bus.rawValue + String(slots))
+            }
         }
         let evidence = desk.recentDetection?.candidates.first { $0.options.bus == bus }?.evidence
         if let choices = fields["possibleLayouts"] ?? evidence?["possibleLayouts"] {

@@ -9,11 +9,16 @@ struct DeskInspector: View {
             HStack(spacing: 4) {
                 ForEach(Array(["采集", "触发", "分析", "MCP", "总线"].enumerated()), id: \.offset) { k, label in
                     Button {
+                        if k == 4, desk.pcmBus != nil {
+                            desk.returnToLogic()
+                            return
+                        }
                         desk.inspector = k
                         if k == 4 { desk.plot = .logic }
                     } label: {
                         Text(label).frame(maxWidth: .infinity)
                     }.buttonStyle(Chip(color: DeskColor.accent, active: desk.inspector == k))
+                        .disabled(k == 4 && desk.pcmBus != nil && desk.locked)
                 }
             }.padding(3).background(DeskColor.background, in: RoundedRectangle(cornerRadius: 7)).padding(15)
             DeskDivider()

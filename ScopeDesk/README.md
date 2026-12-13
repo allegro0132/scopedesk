@@ -9,6 +9,8 @@ ScopeDesk 是独立的 macOS 示波器与逻辑分析仪。桌面应用和本地
 | 波形与相位 | 选择“示例 → 四路模拟源”，按 ⌘R 运行和停止，⌘U 自动设置。切到 XY，默认 A1 比 A0 超前约 60° |
 | 数字万用表 | 在“示例”打开电源纹波，切换直流均值和交流真有效值。点 REL 归零或按 HOLD 保持当前读数 |
 | 频率计数器 | 在“示例”打开扫频，查看 1 ms 闸门下的频偏。点橙色异常定位超出 ±15 000 ppm 的窗口 |
+| 音频测量 | 选择“示例 → 音频测试音 · 谐波与噪声”。A0 的 THD 约为 1.118%。点 H2 和 H3 核对 −40 和 −46 dBc 谱线 |
+| 数字音频 | 选择“示例 → 数字音频 → TDM”，点“提取 PCM → 音频”。切换 PCM0…PCM3，基波依次为 750、1500、2250 和 3000 Hz。点“逻辑”返回原事件 |
 | PWM | 选择“示例 → PWM 调制”，首帧有 80 个完整周期。点“设置 25%–75%”，勾选“仅异常”，点击周期回查时域 |
 | 信号完整性 | 选择“示例 → NRZ 眼图与 TIE”，读取约 25 kbit/s 的眼图，切到 TIE 趋势定位最大偏差。掩模宽度调到 0.96 UI、高度调到 90% 可查看越界区间 |
 | 协议 | 选择“示例 → 串行与车载 → CAN FD”，可看到两帧数据。点击“自动识别”复查协议、引脚和速率，选中事件查看字段、字节和校验 |
@@ -43,6 +45,7 @@ open build/ScopeDesk/ScopeDesk.app
 - [采集、输入格式与录制](Docs/Acquisition.md)支持模拟源、CSV、JSON、PXCAP、RAW 和无损快照。峰值检测保留每组极值和位置，平均采集合并 2…256 帧，Roll 滚动显示最近最多 200 万点。文件可逐页回放或跟随更新。
 - [测量口径、滤波、相关与 FFT](Docs/Analysis.md)和 [XY 李萨如图](Docs/XY.md)介绍时域、频域和双通道比较的算法、适用条件与单位。
 - [WAV 输入与导出](Docs/WaveAudio.md)支持 1…8 路 PCM 或浮点声道。导出当前测量范围的 Float64 WAV，浮点幅度超过满量程时保留原值。
+- [音频单音分析](Docs/Audio.md)包括基波拟合、谐波表、THD、THD+N、SNR、SINAD、带内噪声与削顶提示。支持线性和对数频率轴，拖动放大频谱，按行标记并导出各次谐波。
 - [数字万用表与频率计数器](Docs/Meters.md)支持 12 种万用表模式、10 种计频与定时模式、逐窗和逐帧趋势、限值、HOLD、REL 与完整读数 CSV。电流、电阻、通断和二极管测量使用已知的外部参数换算，软件不提供激励。
 - [PWM 和信号完整性](Docs/SignalAnalysis.md)支持占空比、频率与脉宽趋势，10%–90% 边沿、压摆率、过冲、下冲、噪声、NRZ 眼图、TIE 和矩形掩模。可导出全部匹配周期、逐边沿 TIE 和越界区间。眼图供采样诊断使用，不能据此判定协议合规。[离线信号源](Docs/SignalDemo.md)可复现实验。
 - [I²S、LJ、RJ 与 TDM](Docs/SerialAudio.md)支持采样沿、同步极性、时隙宽度与有效字长分开配置。四种长示例均含 1024 帧 48 kHz PCM。
@@ -51,8 +54,9 @@ open build/ScopeDesk/ScopeDesk.app
 
 | 场景 | 协议与解析模式 |
 | --- | --- |
-| 串口、车载与工业 | [UART、RS-232、LIN](Docs/Serial.md)、[CAN](Docs/CAN.md)、[ISO CAN FD](Docs/CANFD.md)、[Modbus RTU、DMX512](Docs/Industrial.md) |
-| 外设与音频 | [I²C、SPI](Docs/Synchronous.md)、[1-Wire、I²S](Docs/Peripheral.md)、[NEC、WS2812](Docs/PulseCodes.md) |
+| 串口、车载与工业 | [UART、RS-232、LIN](Docs/Serial.md)、[CAN](Docs/CAN.md)、[ISO CAN FD](Docs/CANFD.md)、[FlexRay](Docs/FlexRay.md)、[Modbus RTU、DMX512](Docs/Industrial.md) |
+| 航电 | [MIL-STD-1553](Docs/MIL1553.md)、[ARINC 429](Docs/ARINC429.md) |
+| 外设与音频 | [I²C、SPI](Docs/Synchronous.md)、[1-Wire](Docs/Peripheral.md)、[I²S、LJ、RJ、TDM](Docs/SerialAudio.md)、[NEC、WS2812](Docs/PulseCodes.md) |
 | USB 与供电 | [USB LS、USB FS](Docs/USB.md)、[USB-C PD](Docs/PowerDelivery.md) |
 | 调试与追踪 | [SWD、JTAG](Docs/DebugPort.md)、[SWO](Docs/TracePort.md) |
 | 存储与电源管理 | [SPI Flash](Docs/SPIFlash.md)、[I²C 寄存器、SMBus、PMBus](Docs/Management.md) |
@@ -86,6 +90,8 @@ open build/ScopeDesk/ScopeDesk.app
 ```sh
 bash ScopeDesk/test.sh
 build/ScopeDesk/test-Analysis --large
+build/ScopeDesk/test-Multimeter --large
+build/ScopeDesk/test-FrequencyCounter --large
 build/ScopeDesk/test-LogicAnalysis --large
 build/ScopeDesk/test-FlexRay --extended
 build/ScopeDesk/test-MIL1553 --large
@@ -97,7 +103,7 @@ build/ScopeDesk/test-SignalExport --large
 python3 ScopeDesk/Tests/mcp_session.py --large
 ```
 
-第一条包含工作台与独立 MCP 进程的往返测试。它会对照触发和游标区间、原始样点、数学通道、每个 FFT 频点、全部协议示例事件、万用表和计频器的逐窗读数、PWM 周期、眼图掩模、逐边沿 TIE 和快照建议调用。可单独执行 `python3 ScopeDesk/Tests/roundtrip.py` 复测已构建的服务。各项 `--large` 用例覆盖 200 万点的处理和导出，最后一条还输出实际 stdio 响应大小与耗时。
+第一条包含工作台与独立 MCP 进程的往返测试。它会对照触发和游标区间、原始样点、数学通道、每个 FFT 频点、全部协议示例事件、四种音频总线提取的 PCM、WAV、谐波、万用表和计频器的逐窗读数、PWM 周期、眼图掩模、逐边沿 TIE 和快照建议调用。可单独执行 `python3 ScopeDesk/Tests/roundtrip.py` 复测已构建的服务。各项 `--large` 用例覆盖 200 万点的处理和导出，最后一条还输出实际 stdio 响应大小与耗时。
 
 若本机安装了 Codex CLI，可另运行 `python3 ScopeDesk/Tests/codex_config.py` 验证启动配置。运行 `bash ScopeDesk/Tests/render.sh` 可用 AppKit 离屏生成界面预览，结果保存在 `build/ScopeDesk/screens/`。
 
