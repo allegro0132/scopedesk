@@ -28,6 +28,10 @@ def suggested(c, source, name, **changes):
 def discovery(c):
     catalog = {tool["name"]: tool["inputSchema"] for tool in c.rpc("tools/list")["tools"]}
     assert set(catalog["scope_open"]["properties"]["rf"]["enum"]) == {"multitone", "iq", "qamIF", *DIGITAL}
+    props = catalog["scope_rf"]["properties"]
+    assert "trend" in props["fields"]["items"]["enum"]
+    assert props["firstSegment"] == dict(type="integer", minimum=0, maximum=999_992)
+    assert props["segmentCount"] == dict(type="integer", minimum=1, maximum=4096)
     for tool in ("rf", "ddc", "iq", "vsa"):
         schema = catalog["scope_" + tool]
         assert ("quadrature" in schema["required"]) == (tool in {"iq", "vsa"})
@@ -51,9 +55,11 @@ def spectrum(c):
     selected = src["rf"]
     assert selected == src["analysis"]["arguments"]
     whole = suggested(c, src, "rf")
-    assert "traces" not in whole and "waterfall" not in whole and c.last_bytes < 10_000
+    assert {"traces", "waterfall", "trend"}.isdisjoint(whole) and c.last_bytes < 10_000
     r = whole["rf"]
     assert r["binCount"] == 2049 and r["peak"]["bin"] == 1024 and r["segmentCount"] == 79
+    assert r["trend"]["count"] == 79 and "power" not in r["trend"]
+    close(r["trend"]["mean"], r["band"]["power"])
     close(r["binHz"], 4e6 / 4096)
     close(r["rbwHz"], r["binHz"] * 1.5)
     close(r["channel"]["lowerDBc"], -20, .001)
@@ -112,6 +118,57 @@ def spectrum(c):
     assert changed["fftSize"] == 8192 and changed["peak"]["frequencyHz"] == 875000
     assert changed["clippedSamples"] > 0 and changed["occupied"]["percent"] == 90
     assert c.call("rf", **selected)["rf"] == r
+
+
+def trend(c):
+    # The 2 V pulse occupies the first 16 of each 64 samples. At DC only,
+    # a half-filled segment has 1 V², while a full-band sum yields 2 V².
+    src = c.call("open", source="demo", shape="pulse", first=53, count=100, rateHz=1e6,
+                 frequencyHz=15625, amplitudeV=2, duty=.25)
+    args = dict(frameId=src["frameId"], channel="A0", first=11, count=83, fftSize=16,
+                overlap=.5, window="rectangular", lowHz=0, highHz=0)
+    compact = c.call("rf", **args, fields=["trend"])
+    assert set(compact["rf"]) == {"trend", "warnings"} and "trend" not in compact and c.last_bytes < 1500
+    t = compact["rf"]["trend"]
+    assert t["count"] == 9 and t["first"] == t["last"] == t["maximum"] == 4
+    assert t["minimum"] == 0 and t["lowIndex"] == 2 and t["highIndex"] == 0
+    close(t["mean"], 10 / 9)
+    close(t["paprDB"], 10 * math.log10(3.6))
+    power = []
+    cursor = {}
+    while True:
+        reply = c.call("rf", **args, **cursor, binCount=3, rowCount=1, fields=["band"], segmentCount=4)
+        assert "trend" not in reply["rf"] and reply["binCount"] == 3 and reply["waterfall"]["rowCount"] == 1
+        close(reply["rf"]["band"]["power"], t["mean"])
+        p = reply["trend"]
+        assert p["firstSegment"] == len(power) and p["totalSegments"] == 9
+        assert p["segmentCount"] == len(p["power"]) == min(4, 9 - len(power))
+        assert p["fftSize"] == 16 and p["hopSamples"] == 8
+        assert p["firstSample"] == 11 + len(power) * 8
+        close(p["firstTimeS"], (len(power) * 8 + 7.5) / 1e6, 1e-18)
+        close(p["stepS"], 8e-6, 1e-18)
+        power.extend(p["power"])
+        if "nextSegment" not in p:
+            break
+        assert p["nextSegment"] == len(power)
+        cursor = dict(firstSegment=p["nextSegment"])
+    assert power == [4, 1, 0, 0, 0, 0, 0, 1, 4]
+    full = c.call("rf", **dict(args, highHz=500000, waterfallRows=0, firstSegment=1, segmentCount=4096))
+    assert "nextSegment" not in full["trend"] and full["trend"]["segmentCount"] == 8
+    close(full["trend"]["power"][0], 2)
+    assert full["rf"]["trend"]["mean"] > t["mean"]
+    short = c.call("rf", **dict(args, fftSize=4096, first=27, count=19, overlap=0), segmentCount=4096)
+    assert "paprDB" not in short["rf"]["trend"]
+    p = short["trend"]
+    assert p["power"] == [0] and p["totalSegments"] == p["segmentCount"] == 1 and "nextSegment" not in p
+    assert p["firstSample"] == 27 and p["fftSize"] == p["hopSamples"] == 16
+    close(p["firstTimeS"], 7.5e-6, 1e-18)
+    for bad in [dict(firstSegment=0), dict(firstSegment=3, rowCount=1, binCount=1),
+                dict(segmentCount=1, firstSegment=-1), dict(segmentCount=1, firstSegment=9),
+                dict(segmentCount=1, firstSegment=False), dict(segmentCount=1, firstSegment=1.5),
+                dict(segmentCount=0), dict(segmentCount=True), dict(segmentCount=4097),
+                dict(segmentCount=1, count=15)]:
+        c.call("rf", error=True, **dict(args, **bad))
 
 
 def iq(c):
@@ -208,8 +265,12 @@ def conversion(c):
     close(peak["parentSample"], d["inputFirst"] + 4 * peak["sample"])
     close(peak["timeS"], peak["sourceSample"] / 4e6)
     iq_args = dict(frameId=child["frameId"], channel="I", quadrature="Q")
-    span = c.call("rf", **iq_args, first=113, fftSize=512, rowCount=2)
+    span = c.call("rf", **iq_args, first=113, fftSize=512, rowCount=2, firstSegment=1, segmentCount=1)
     assert span["sourceMap"] == mapping and span["waterfall"]["sampleRanges"] == [[113, 512], [369, 512]]
+    assert span["trend"]["firstSample"] == 369
+    close(span["trend"]["firstTimeS"], 511.5e-6)
+    segment = c.call("rf", **iq_args, first=369, count=512, fftSize=512)
+    close(span["trend"]["power"][0], segment["rf"]["band"]["power"])
     iq_page = c.call("iq", **iq_args, first=73, offset=21, limit=1, columns=["sample", "parentSample", "sourceSample"])
     assert iq_page["points"] == [[94, d["inputFirst"] + 94 * 4, d["sourceFirst"] + 94 * 4]]
     next_frame = c.call("ddc", **iq_args, first=37, decimation=2, centerHz=10000, bandwidthHz=110000,
@@ -372,6 +433,28 @@ def large(c):
     assert "nextRow" not in end["waterfall"]
     first, count = end["waterfall"]["sampleRanges"][0]
     assert first + count == end["rf"]["samplesUsed"] <= 2_000_000
+    combined = c.call("rf", **dict(options, overlap=.875), binCount=4096, traces=["meanPower", "psd"],
+                      rowCount=512, segmentCount=4096)
+    assert c.last_bytes < 400_000
+    assert sum(map(len, combined["traces"].values())) == 4096
+    assert len(combined["waterfall"]["power"]) == len(combined["trend"]["power"]) == 4096
+    tiny = dict(src["rf"], waterfallRows=0, fftSize=16, overlap=.875, fields=["trend", "band"])
+    summary = c.call("rf", **tiny)
+    assert "trend" not in summary and c.last_bytes < 2000
+    t = summary["rf"]["trend"]
+    assert t["count"] == 999_993 and "power" not in t
+    close(t["mean"], summary["rf"]["band"]["power"])
+    series = c.call("rf", **tiny, segmentCount=4096)["trend"]
+    assert series["firstSegment"] == 0 and series["totalSegments"] == 999_993
+    assert len(series["power"]) == series["nextSegment"] == 4096 and c.last_bytes < 150_000
+    assert series["power"][0] == t["first"]
+    peak = c.call("rf", **tiny, firstSegment=t["highIndex"], segmentCount=1)["trend"]
+    assert peak["power"] == [t["maximum"]] and peak["firstSample"] == t["highIndex"] * 2
+    tail = c.call("rf", **tiny, firstSegment=999_992, segmentCount=4096)["trend"]
+    assert tail["power"] == [t["last"]] and "nextSegment" not in tail
+    assert tail["firstSample"] + tail["fftSize"] == 2_000_000
+    close(tail["firstTimeS"], 1_999_991.5e-6)
+    c.call("rf", **tiny, firstSegment=999_993, segmentCount=1, error=True)
     final = suggested(c, src, "iq", offset=1_999_999, limit=1)
     assert final["points"][0][0] == 1_999_999 and "next" not in final
     # Five 512×2048 grids exceed the derived-data budget, but their source
@@ -398,6 +481,7 @@ if __name__ == "__main__":
     try:
         discovery(client)
         spectrum(client)
+        trend(client)
         iq(client)
         symbols(client)
         conversion(client)
@@ -412,4 +496,4 @@ if __name__ == "__main__":
         finally:
             client.close()
     sigmf()
-    print("RF MCP passed: Welch pages, waterfall tiles, IQ, VSA peak locations, DDC maps and SigMF")
+    print("RF MCP passed: Welch pages, zero-span trends, waterfall tiles, IQ, VSA peak locations, DDC maps and SigMF")

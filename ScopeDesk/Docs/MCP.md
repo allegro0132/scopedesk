@@ -165,7 +165,7 @@ args = ["--shared"]
 
 四个工具的 `first`、`count` 始终指定输入帧内的分析窗口。`channel` 为主通道。指定 `quadrature` 后按 `channel + j × quadrature` 解释，两路须不同。`scope_iq` 和 `scope_vsa` 要求两路。用 `fields` 筛选 `rf`、`iq`、`vsa`、`ddc` 摘要，`warnings` 与 `reliable` 在适用时保留。未定义的摘要指标省略，数值表中的空值写作 `null`。
 
-### 频谱、保持迹线和时频矩阵
+### 频谱、保持迹线、零扫宽和时频矩阵
 
 `scope_rf` 要求已知时间轴。实数只保留正半轴及直流，复数保留有符号双边频率。`rf.peak.frequencyHz` 等均为基带频率。有已知调谐中心时，顶层 `centerHz` 加基带频率即绝对频率。未提供物理调谐中心时，DDC 累加的是相对原点的频移。
 
@@ -181,6 +181,20 @@ args = ["--shared"]
 - 默认只回摘要。指定 `binCount` 请求顶层 `traces` 字典，默认只含 `meanPower`，可同时选 `maxPower`、`minPower`、`psd`、`maxPSD`、`minPSD`。每页合计最多 4096 个数字。返回的 `firstHz + j × binHz` 对应页内第 `j` 个值。若有 `nextBin`，下次沿用原设置并传 `firstBin:nextBin`。
 - `waterfallRows`、`waterfallColumns` 设置全带网格，默认 128×512，行数设 0 可关闭。指定 `rowCount` 才读取顶层 `waterfall`。`power` 按行拉平，每格取跨帧和频点的最大单频点均方，最早时间和最低频率在前。`rows`、`columns` 是完整网格大小，`rowCount`、`columnCount` 是当前块尺寸。每块最多 4096 格。可选 `firstColumn`、`columnCount` 横向分块，按 `nextColumn`、`nextRow` 继续，切换行块时重置列起点。
 - `sampleRanges[j]` 是当前行在输入帧内的 `[first,count]`，可以直接交给 `scope_samples`。网格第 `k` 列覆盖 `[floor(k·B/C),floor((k+1)·B/C))` 的频点，`B=binCount`，`C=columns`，`k=firstColumn+页内列号`。频点 `b` 的中心为 `minHz+b·binHz`。谱线与瀑布图分页始终基于完整频率轴。
+
+#### 零扫宽分页
+
+要找到固定频带内最强的突发，先用 `fields:["trend"]` 只读摘要，再以 `rf.trend.highIndex` 为 `firstSegment` 取该段和后续功率。下面两次请求分别查看扫频信号经过 390…410 kHz 时的统计量和前 8 段数据。
+
+```jsonl
+{"name":"scope_rf","arguments":{"frameId":"f1","channel":"A0","first":100,"lowHz":390000,"highHz":410000,"fields":["trend"]}}
+{"name":"scope_rf","arguments":{"frameId":"f1","channel":"A0","first":100,"lowHz":390000,"highHz":410000,"fields":["trend"],"segmentCount":8}}
+```
+
+- `rf.trend` 汇总选区内所有完整 FFT 段。`count` 是总段数，`first`、`last`、`minimum`、`maximum`、`mean` 均为所选闭区间内的线性功率，单位为原单位平方。`lowIndex`、`highIndex` 是最小、最大值首次出现的段号。帧功率峰均比 `paprDB` 以 dB 表示，全零时省略。设置 `waterfallRows:0` 仍可读取零扫宽结果。
+- 传入 `segmentCount`（1…4096）才会额外返回顶层 `trend`。`firstSegment` 默认 0，需小于总段数，填写时必须同时给出 `segmentCount`。可与频点、瀑布图分页并用，`fields` 仅筛选摘要。下一页保持测量参数不变，传 `firstSegment:trend.nextSegment`，末页省略 `nextSegment`。
+- `trend.power` 按时间排列，长度为本页实际 `segmentCount`。`totalSegments` 为总段数，页内第 `j` 项对应选区的第 `firstSegment+j` 段，均从 0 编号。该段的首点为输入帧内的 `firstSample+j×hopSamples`，长度为 `fftSize`，可用作 `scope_samples` 的 `first`、`count`。段中心相对**选区起点**的时刻为 `firstTimeS+j×stepS` 秒。
+- 上例中首段从输入帧第 100 点开始，中心距选区起点 `2047.5/4000000` 秒，相邻段间隔 `2048/4000000` 秒。重叠段共享样点，短脉冲受窗长影响。计算定义见[零扫宽说明](RFSpectrum.md)。
 
 ### I/Q 轨迹、符号与误差位置
 
@@ -261,7 +275,7 @@ args = ["--shared"]
 
 ## 容量与兼容性
 
-每帧缓存最近一次 `scope_rf`、`scope_iq` 或 `scope_vsa` 报告。保持输入与计算设置不变，只修改 `fields`、输出列或分页位置可以复用结果。频谱、瀑布图和符号数组共用 32 MiB 缓存预算。清理这些可重算的数组不会使帧 ID 失效。`scope_ddc` 每次创建一个新的独立帧，后续分析请复用返回的 ID。
+每帧缓存最近一次 `scope_rf`、`scope_iq` 或 `scope_vsa` 报告。保持输入与计算设置不变，只修改 `fields`、输出列或分页位置可以复用结果。频谱、瀑布图、零扫宽和符号数组共用 32 MiB 缓存预算。清理这些可重算的数组不会使帧 ID 失效。`scope_ddc` 每次创建一个新的独立帧，后续分析请复用返回的 ID。
 
 每个进程串行处理请求，最近使用的 8 帧和 1600 万标量为缓存上限，超出时淘汰最久未访问的帧并返回 `evicted`。单行请求上限 64 KiB，单次工具结果 JSON 上限 1 MiB。协议支持 2025-11-25、2025-06-18、2025-03-26、2024-11-05。前两个版本为大于 1024 字节的结果提供完整结构化对象和简短文本，其余版本返回完整紧凑 JSON 文本。业务错误设置 `isError`，不终止会话。
 

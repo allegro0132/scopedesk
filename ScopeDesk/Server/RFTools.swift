@@ -11,6 +11,8 @@ extension ScopeTool {
         let input = bounds.merging(["channel": ToolField.string(), "quadrature": .string()]) { _, b in b }
         let required = ["frameId", "channel"]
         let pair = required + ["quadrature"]
+        // The shortest FFT uses 16 samples, with a two-sample hop at 87.5% overlap.
+        let lastSegment = (Waveform.maxSamples - 16) / 2
         let rf = input.merging([
             "fftSize": .integer(16, 262_144), "window": .string(FFTWindow.allCases.map(\.rawValue)),
             "rbwHz": .number, "overlap": .number, "removeDC": .flag, "impedanceOhms": .number,
@@ -20,10 +22,12 @@ extension ScopeTool {
             "firstBin": .integer(0, 262_143), "binCount": .integer(1, 4096), "traces": .selection(traceNames),
             "firstRow": .integer(0, 511), "rowCount": .integer(1, 512),
             "firstColumn": .integer(0, 2047), "columnCount": .integer(1, 2048),
+            "firstSegment": .integer(0, lastSegment), "segmentCount": .integer(1, 4096),
             "fields": .selection(["settings", "unit", "isComplex", "sampleCount", "samplesUsed", "fftSize",
                                   "segmentCount", "hopSamples", "binCount", "intervalS", "sampleRateHz",
                                   "binHz", "rbwHz", "enbwBins", "overlap", "minHz", "maxHz", "totalPower",
-                                  "band", "peak", "peaks", "occupied", "channel", "waterfall", "clippedSamples", "warnings"])
+                                  "band", "peak", "peaks", "occupied", "channel", "waterfall", "trend",
+                                  "clippedSamples", "warnings"])
         ]) { _, b in b }
         let iq = input.merging([
             "removeDC": .flag, "conjugate": .flag, "phaseFloorDB": .number,
@@ -63,8 +67,11 @@ extension ScopeTool {
                 optional adjacent/main dBc via channelCenterHz+channelWidthHz. impedanceOhms enables dBm for V. \
                 Complex power is mean(|I+jQ|²)/2. Select fields to reduce summaries. Request binCount and traces \
                 (default meanPower) for arrays, nextBin continues. Request rowCount for a row-major maximum-power \
-                waterfall with frame-local sampleRanges. firstColumn/columnCount tile it. Each page caps at 4096 \
-                numbers. lowHz/highHz select measurements on the baseband axis, not the trace/grid extent.
+                waterfall with frame-local sampleRanges. firstColumn/columnCount tile it. lowHz/highHz select \
+                a baseband measurement band. Traces and waterfall span the full axis. rf.trend summarizes \
+                zero-span band power per complete FFT segment. Request segmentCount for trend.power, \
+                firstSegment defaults to 0 and trend.nextSegment continues. trend.firstSample is frame-local, \
+                firstTimeS is the segment midpoint relative to the selection. Each page allows 4096 values.
                 """, rf, required),
             ScopeTool("scope_iq", """
                 I=channel and Q=quadrature. iq reports DC, AC imbalance estimates, envelope, PAPR, CCDF and \
@@ -116,7 +123,7 @@ extension RFOrigin {
 }
 
 /// One paged analysis per immutable frame. Presentation options (field
-/// selection, row and bin offsets) never affect the numeric cache key.
+/// selection, row, bin and segment offsets) never affect the numeric cache key.
 struct RFTools {
     private enum Analysis: Equatable {
         case spectrum(RFSettings), iq(IQSettings), vsa(VSASettings)
@@ -139,7 +146,7 @@ struct RFTools {
         switch cache?.payload {
         case .spectrum(let r):
             let bins = r.meanPower.capacity + r.minPower.capacity + r.maxPower.capacity
-            return (bins + r.waterfall.power.capacity) * MemoryLayout<Double>.stride
+            return (bins + r.waterfall.power.capacity + r.trend.power.capacity) * MemoryLayout<Double>.stride
         case .vsa(let r): return r.symbols.capacity * MemoryLayout<VSASymbol>.stride
         case .iq, nil: return 0 // IQReport holds slices of the already-retained frame.
         }
@@ -174,6 +181,9 @@ struct RFTools {
                   args["rowCount"] != nil || (args["firstRow"] == nil && args["firstColumn"] == nil &&
                                                args["columnCount"] == nil) else {
                 throw ScopeError("频谱分页须指定 binCount，瀑布图分页须指定 rowCount")
+            }
+            guard args["firstSegment"] == nil || args["segmentCount"] != nil else {
+                throw ScopeError("指定 firstSegment 时须同时指定零扫宽分页长度 segmentCount")
             }
             action = .spectrum(try Self.settings(RFSettings(), args))
             label = "rf"
@@ -342,6 +352,19 @@ struct RFTools {
             if rowEnd < grid.rows { page["nextRow"] = rowEnd }
             if colEnd < grid.columns { page["nextColumn"] = colEnd }
             result["waterfall"] = page
+        }
+        if let size = args["segmentCount"] as? Int {
+            let trend = r.trend
+            let begin = args["firstSegment"] as? Int ?? 0
+            guard trend.power.indices.contains(begin) else { throw ScopeError("firstSegment 超出零扫宽范围") }
+            let end = min(trend.count, begin + size)
+            var page: JSONObject = ["firstSegment": begin, "segmentCount": end - begin, "totalSegments": trend.count,
+                                    "firstSample": first + trend.sampleRange(begin).lowerBound,
+                                    "fftSize": r.fftSize, "hopSamples": r.hopSamples,
+                                    "firstTimeS": trend.timeS(begin), "stepS": Double(r.hopSamples) * r.intervalS,
+                                    "power": Array(trend.power[begin..<end])]
+            if end < trend.count { page["nextSegment"] = end }
+            result["trend"] = page
         }
     }
 }
