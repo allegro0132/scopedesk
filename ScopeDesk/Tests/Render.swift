@@ -24,6 +24,15 @@ enum Render {
         func render(_ name: String, _ w: Int = 1350, _ h: Int = 842) throws {
             window.setContentSize(NSSize(width: w, height: h))
             pump(0.4)
+            // Queued redraws and capture can race a fixed delay, especially
+            // in an unoptimized test build. Roll is intentionally live.
+            if name != "roll" {
+                for _ in 0..<200 {
+                    if !model.locked, model.current != nil || model.analysisError != nil || model.error != nil { break }
+                    pump(0.05)
+                }
+                guard !model.locked else { throw ScopeError("渲染 \(name) 等待超时，\(model.status)") }
+            }
             host.layoutSubtreeIfNeeded()
             host.displayIfNeeded()
             guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else {
@@ -234,7 +243,9 @@ enum Render {
         model.capture.mode = .average
         model.acquire()
         try render("average")
-        precondition(model.frame.metadata.details["averages"] == "8" && model.error == nil)
+        guard model.frame.metadata.details["averages"] == "8", model.error == nil else {
+            throw ScopeError("平均测试未完成，\(model.error ?? model.status)")
+        }
         model.capture = ScopeCaptureSettings(mode: .roll, rollDepth: 4096)
         model.fps = 20
         model.acquire(loop: true)
