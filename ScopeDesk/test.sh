@@ -13,6 +13,7 @@ check Analysis ScopeDesk/Analysis/*.swift
 check Audio ScopeDesk/Analysis/{Measurements,Spectrum,Audio}.swift
 check IQ ScopeDesk/Analysis/Measurements.swift ScopeDesk/RF/IQ.swift
 check RFSpectrum ScopeDesk/Analysis/{Measurements,Spectrum}.swift ScopeDesk/RF/RFSpectrum.swift
+check DDC ScopeDesk/Acquisition/ScopeFrame.swift ScopeDesk/Analysis/{Measurements,Spectrum}.swift ScopeDesk/RF/DDC.swift
 check Multimeter ScopeDesk/Analysis/*.swift
 check FrequencyCounter ScopeDesk/Analysis/*.swift
 check PhasePortrait ScopeDesk/Analysis/*.swift

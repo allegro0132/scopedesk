@@ -1,0 +1,56 @@
+# 数字下变频（DDC）
+
+DDC 从选区提取一段频带，返回同一时刻采样的 `I`、`Q` 两列。输入须有已知首点时间和采样间隔。输出保留输入的 `V`、`FS`、`code` 或 `word` 单位。滤波和混频后的原始码可以有小数、负数，也可能超出原始量化器范围。
+
+## 频率与相位
+
+`DDCSettings.centerHz` 是本次本振频率 `L`，相对于输入频率原点。`phaseDegrees` 是本振在 `t = 0` 的正相位，默认 0°。输入第 `k` 点的时间为 `t = startS + k × intervalS`。混频复指数取 `exp(−j × (2π L t + π phaseDegrees / 180))`，之后再低通滤波并抽取。
+
+- 只指定 `channel` 时，混频前乘以 2。实信号 `A cos(2π f t + φ)` 选取正频率分量后，得到模长约为 `A`、频率为 `f − L` 的复包络。正弦峰值 1 V 对应包络模长 1 V，等效射频均方值为 `mean(I² + Q²) / 2`。实输入也可选择负频率的共轭分量。详见 [Analog Devices 的实输入 DDC 说明](https://www.analog.com/en/resources/analog-dialogue/raqs/raq-issue-124.html)。
+- 同时指定两个不同通道时，按照 `channel + j × quadrature` 解释，混频增益为 1。负频率保留符号。设定正 90° 本振相位会把输出复向量顺时针旋转 90°。
+- 本振相位以输入时间轴为准。计算时保留时间与频率乘积的浮点残差，每 256 个输入点重新计算相位，限制长记录中的递推误差。平移选区不会重置本振。若源文件已丢失绝对时间精度，解码器无法恢复这些位。
+
+## 选择带宽和抽取倍数
+
+`decimation` 为整数 `D`，范围 1～65,536，默认 1。输入采样率为 `Fin`，输出采样率为 `Fout = Fin / D`。`bandwidthHz` 表示整个双边通带宽度 `B`，通带为 `−B/2 … +B/2`。例如 300 kHz 对应中心两侧各 150 kHz。
+
+先计算阻带起点 `E = min(Fout/2, Fin/2 − |L|)`。根据输入再加两项约束。
+
+1. 实输入的 `E` 不超过 `|L|`，使通带远离直流和另一侧镜像。实输入需选择非零本振。
+2. 对已有 DDC 结果继续下变频时，必须按 `I`、`Q` 顺序输入。`E` 还不得超过上一级 `B/2 − |L|`，以免将已经衰减的过渡带当作有效信号。
+
+要求 `0 < B < 2E`。省略带宽时取 `B = 1.6E`，即预留 20% 的半带宽作过渡带。过渡带是从 `B/2` 至 `E` 的区间，不能保证区间内信号的增益。若提示滤波窗口过长，可缩小带宽、降低抽取倍数或扩大选区。高抽取倍数下，即使参数合法，短记录也可能无法给出可用样点。
+
+## 滤波与输出范围
+
+采用奇数长度、实对称、直流增益归一的 Kaiser 窗低通 FIR，理想 sinc 的截止频率放在过渡带中央。用 [Kaiser 阶数与窗参数估算式](https://www.mathworks.com/help/signal/ref/kaiserord.html) 和 104 dB 设计目标估计阶数，向上取偶数，至少 32 阶。这个衰减值是设计参数，不能用于证明仪器的实际动态范围。
+
+常规抽取使用 [Accelerate 的 FIR 抽取](https://developer.apple.com/documentation/accelerate/resampling-a-signal-with-decimation)，只计算保留点。长滤波器在输出密集时使用双精度复 FFT [重叠保留法](https://www.mathworks.com/help/dsp/ug/overlap-add-save.html)。核的中心放在零延迟位置，循环卷积中不可靠的样点分布于块两端并被丢弃。两条路径均使用同一组系数。FFT 填充和选区外的数据不会成为实际输出窗口的一部分。
+
+令滤波器长度为 `M`，单侧半径为 `H = (M − 1) / 2`。每个输出点均对应输入中点及其左右各 `H` 个真实样点。对父帧内半开选区 `[a, b)`，仅保留满足以下条件的中心 `k`。
+
+- `a + H ≤ k < b − H`，整个窗口位于选区内。
+- `(父帧.first + k) mod D = 0`，抽取网格相对原始记录固定。
+
+首个保留中心为 `inputFirst`。输出时间从该中心开始，间隔为父帧间隔的 `D` 倍，群延迟已补偿。`trimLeft`、`trimRight` 是左右各自未作为输出中心的边界点数，包含滤波器半径和网格对齐。若分段处理，需为目标区间两侧各保留至少 `H` 个输入点作为重叠，并按输出格点去重。
+
+例如输入从记录 0 点开始，采样率 4 MS/s，本振 1 MHz，双边通带 300 kHz，抽取 4 倍。滤波器有 79 个系数，半径为 39 点。第一个对齐中心是输入第 40 点，相对首点为 10 µs。200 万点完整选区会产生 499,981 个 I/Q 点，输出采样率 1 MS/s。1.025 MHz 的输入音调应在基带 +25 kHz 出现，0.975 MHz 则在 −25 kHz 出现。
+
+## 位置和元数据
+
+`DDCResult.frame.metadata.format` 为 `ddc`，保留源文件和记录编号。`frame.first` 是抽取后网格中的绝对序号，`metadata.totalSamples` 为原记录在此网格上的总长度上限。实际可读取的点数是 `frame.count`，两者可能因选区和边界截取而不同。
+
+| `metadata.details` 字段 | 含义 |
+| --- | --- |
+| `centerHz`、`loHz`、`phaseDegrees` | 累计中心频率、本级本振频率及本级正相位。累计中心为输入的 `centerHz` 加 `loHz`，可继承 SigMF 采集中心，未知原点按 0 Hz 相对频率计算 |
+| `inputFormat`、`inputType`、`inputChannel`、`quadrature`、`mixerGain` | 直接父帧格式，`real` 或 `iq`，实部通道、可选虚部通道以及混频增益 |
+| `inputRateHz`、`outputRateHz`、`decimation` | 输入与输出采样率、本级抽取倍数 |
+| `bandwidthHz`、`stopbandHz`、`filterTaps`、`delaySamples`、`delayS` | 双边通带宽度、单侧阻带起点、FIR 长度、本级输入群延迟点数和秒数 |
+| `rangeFirst`、`rangeCount`、`trimLeft`、`trimRight` | 父帧内选区起点、点数和边界截取 |
+| `inputFirst`、`inputSourceFirst`、`inputStride` | 本次输出第 0 点对应的父帧内索引、父帧绝对格点序号及后续每点的父帧步长 |
+| `sourceFirst`、`sourceStride`、`sourceIntervalS` | 本次输出第 0 点对应的最原始记录点号、所有级联抽取倍数的乘积、原始采样间隔 |
+| `sourceDelaySamples`、`totalPhaseDegrees` | 级联滤波器在最原始记录上的单侧支撑点数、按 360° 取余的累计本振相位 |
+
+本次结果中的第 `j` 点对应父帧局部索引 `inputFirst + j × inputStride`，对应原记录点号 `sourceFirst + j × sourceStride`。若之后对结果另行切片，请使用更新后的 `(frame.first + j) × sourceStride`。各级频率偏移相加，各级抽取步长相乘。中途改换文件格式且未保存上述元数据时，无法自动还原先前的源位置。
+
+[DDCTests](../Tests/DDCTests.swift) 覆盖有符号频率、镜像与混叠抑制、绝对时间相位、跨选区重合、级联坐标、卷积块交界的脉冲及频率响应，并比较直接滤波与 FFT 结果。`--large` 增加 200 万点记录和 4,096、65,536 倍抽取。

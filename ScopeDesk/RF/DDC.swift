@@ -1,0 +1,287 @@
+import Accelerate
+import Foundation
+
+struct DDCSettings: Codable, Equatable, Sendable {
+    /// Signed LO relative to the input center. Phase is positive on the LO,
+    /// so both the frequency and the phase are subtracted by the mixer.
+    var centerHz: Double = 0
+    /// Full two-sided passband width. A nil width uses 80% of the available band.
+    var bandwidthHz: Double?
+    var decimation: Int = 1
+    var phaseDegrees: Double = 0
+}
+
+struct DDCResult: Sendable {
+    let frame: ScopeFrame
+    let settings: DDCSettings
+    let inputRateHz, outputRateHz: Double
+    let centerHz, bandwidthHz, stopbandHz: Double
+    let filterTaps, delaySamples: Int
+    /// The first retained FIR center in the parent page. Following centers
+    /// are exactly settings.decimation points apart on that page.
+    let inputFirst: Int
+    /// Original record index of output point zero and original points per output.
+    let sourceFirst, sourceStride: Int
+    let trimLeft, trimRight: Int
+
+    init(frame input: ScopeFrame, range: Range<Int>, channel: String, quadrature: String? = nil,
+         settings: DDCSettings) throws {
+        guard let dt = input.intervalS, let start = input.startS else {
+            throw ScopeError("数字下变频需要已知采样率与首点时间")
+        }
+        guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= input.count,
+              let x = input.values[channel], quadrature != channel,
+              quadrature.map({ input.values[$0] != nil }) ?? true else {
+            throw ScopeError("请选择有效的下变频选区与不重复的输入通道")
+        }
+        guard ["V", "FS", "code", "word"].contains(input.unit) else {
+            throw ScopeError("下变频支持 V、FS、code 或 word 输入")
+        }
+        let y = quadrature.flatMap { input.values[$0] }
+        let d = settings.decimation, lo = settings.centerHz, hz = 1 / dt
+        guard (1...65_536).contains(d), lo.isFinite, settings.phaseDegrees.isFinite,
+              abs(lo) < hz * 0.5, (dt * Double(d)).isFinite else {
+            throw ScopeError("抽取倍数应为 1…65536，本振频率须在输入奈奎斯特区间内，相位与时基须有效")
+        }
+        let clock = dt * Double(d)
+        let rate = 1 / clock
+        let prior = input.metadata.details
+        guard let parentCenter = Double(prior["centerHz"] ?? "0"), parentCenter.isFinite,
+              (parentCenter + lo).isFinite, lo == 0 || parentCenter + lo != parentCenter else {
+            throw ScopeError("输入的中心频率无效或超出可表示范围")
+        }
+        var edge = min(rate * 0.5, hz * 0.5 - abs(lo))
+        if y == nil { edge = min(edge, abs(lo)) }
+        var stride = 1, previousRadius = 0
+        var phase = settings.phaseDegrees.remainder(dividingBy: 360)
+        if input.metadata.format == "ddc" {
+            guard channel == "I", quadrature == "Q", let b = prior["bandwidthHz"].flatMap(Double.init),
+                  b > 0, b <= hz, let step = prior["sourceStride"].flatMap(Int.init), step > 0,
+                  let radius = Int(prior["sourceDelaySamples"] ?? "0"), radius >= 0,
+                  let angle = Double(prior["totalPhaseDegrees"] ?? prior["phaseDegrees"] ?? "0"), angle.isFinite else {
+                throw ScopeError("级联下变频需要前一级完整的 I、Q、有效带宽及源点步长")
+            }
+            edge = min(edge, b * 0.5 - abs(lo))
+            stride = step
+            previousRadius = radius
+            phase = (phase + angle.remainder(dividingBy: 360)).remainder(dividingBy: 360)
+        }
+        guard edge > 0 else {
+            throw ScopeError("实输入须选择非零中频，复输入的本振须落在前一级有效通带内")
+        }
+        let width = settings.bandwidthHz ?? 1.6 * edge
+        guard width.isFinite, width * 0.5 > 0, width * 0.5 < edge else {
+            throw ScopeError("双边通带宽度须大于零并小于 \(2 * edge) Hz，给镜像和抗混叠滤波留出过渡带")
+        }
+        try Task.checkCancellation()
+        let filter = try DDCFilter(rate: hz, pass: width * 0.5, stop: edge, count: range.count)
+        let half = filter.radius
+        // A center is usable only if the entire odd symmetric kernel lies
+        // inside the selection. Anchor the decimator to record sample zero.
+        let begin = range.lowerBound + half
+        let first = begin + (d - (input.first + begin) % d) % d
+        let lastAllowed = range.upperBound - 1 - half
+        guard first <= lastAllowed else {
+            throw ScopeError("选区中没有与原始抽取网格对齐的完整滤波窗口，请扩大选区")
+        }
+        let count = 1 + (lastAllowed - first) / d
+        let last = first + (count - 1) * d
+        let grid = (input.first + first) / d
+        guard stride <= Int.max / d, input.first + last + half <= (Int.max - previousRadius) / stride,
+              (input.first + first - half) * stride >= previousRadius,
+              (dt / Double(stride)) > 0 else {
+            throw ScopeError("下变频源点坐标或抽取步长超出范围")
+        }
+        self.settings = settings
+        inputRateHz = hz
+        outputRateHz = rate
+        centerHz = parentCenter + lo
+        bandwidthHz = width
+        stopbandHz = edge
+        filterTaps = 2 * half + 1
+        delaySamples = half
+        inputFirst = first
+        sourceStride = stride * d
+        sourceFirst = (input.first + first) * stride
+        trimLeft = first - range.lowerBound
+        trimRight = range.upperBound - 1 - last
+
+        let mixer = try DDCMixer(x: x, y: y, start: start, interval: dt, settings: settings)
+        let result = try filter.apply(mixer, at: first - half, stride: d, count: count)
+        var fields = [
+            "inputFormat": input.metadata.format, "inputChannel": channel, "inputType": y == nil ? "real" : "iq",
+            "inputRateHz": String(hz), "outputRateHz": String(rate), "centerHz": String(centerHz),
+            "loHz": String(lo), "phaseDegrees": String(settings.phaseDegrees), "totalPhaseDegrees": String(phase),
+            "bandwidthHz": String(width), "stopbandHz": String(edge), "decimation": String(d),
+            "filter": "Kaiser", "filterTaps": String(filterTaps), "delaySamples": String(half),
+            "delayS": String(Double(half) * dt), "designAttenuationDB": String(DDCFilter.attenuation),
+            "trimLeft": String(trimLeft), "trimRight": String(trimRight),
+            "rangeFirst": String(range.lowerBound), "rangeCount": String(range.count),
+            "inputFirst": String(first), "inputStride": String(d), "inputSourceFirst": String(input.first + first),
+            "sourceFirst": String(sourceFirst), "sourceStride": String(sourceStride),
+            "sourceDelaySamples": String(previousRadius + half * stride),
+            "sourceIntervalS": String(dt / Double(stride)), "mixerGain": y == nil ? "2" : "1"
+        ]
+        fields["quadrature"] = quadrature
+        let metadata = ScopeFrame.Metadata(format: "ddc", origin: input.metadata.origin,
+                                           record: input.metadata.record, records: input.metadata.records,
+                                           totalSamples: 1 + (input.metadata.totalSamples - 1) / d, details: fields)
+        frame = try ScopeFrame(channels: ["I","Q"], values: ["I": result.i, "Q": result.q], unit: input.unit,
+                               startS: start + Double(first) * dt, intervalS: clock, source: input.source,
+                               first: grid, metadata: metadata)
+    }
+}
+
+/// An absolute-time LO. Fused residuals preserve fractional cycles even
+/// when an initial time multiplied by the tuning frequency is very large.
+private struct DDCMixer {
+    let x: [Double]
+    let y: [Double]?
+    let origin, step, residual, cosine, sine: Double
+
+    init(x: [Double], y: [Double]?, start: Double, interval: Double, settings: DDCSettings) throws {
+        self.x = x
+        self.y = y
+        let hz = settings.centerHz
+        let base = start * hz
+        guard base.isFinite else { throw ScopeError("下变频本振时间超出数值范围") }
+        let phase = settings.phaseDegrees.remainder(dividingBy: 360) / 360
+        origin = base.remainder(dividingBy: 1) + (-base).addingProduct(start, hz).remainder(dividingBy: 1) + phase
+        step = hz * interval
+        residual = (-step).addingProduct(hz, interval)
+        cosine = cos(-2 * Double.pi * step)
+        sine = sin(-2 * Double.pi * step)
+    }
+
+    /// Re-anchor every 256 parent samples, on the same grid across selections
+    /// and convolution blocks. This bounds magnitude and phase drift.
+    func mix(from start: Int, count: Int, into buffer: inout ScopeDSP.FFT) {
+        let gain = y == nil ? 2.0 : 1.0
+        var c = 0.0, s = 0.0
+        for i in (start & ~255)..<(start + count) {
+            if i & 255 == 0 {
+                let t = Double(i)
+                let high = step * t
+                let low = (-high).addingProduct(step, t) + residual * t
+                let turns = origin + high.remainder(dividingBy: 1) + low
+                let angle = -2 * Double.pi * turns.remainder(dividingBy: 1)
+                c = cos(angle); s = sin(angle)
+            }
+            if i >= start {
+                let re = x[i], im = y?[i] ?? 0
+                buffer.real[i - start] = gain * (re * c - im * s)
+                buffer.imag[i - start] = gain * (im * c + re * s)
+            }
+            let next = c * cosine - s * sine
+            s = c * sine + s * cosine
+            c = next
+        }
+    }
+}
+
+/// Unity-DC odd linear-phase low-pass. The Kaiser estimate is a design
+/// target, not a calibration certificate for the source or the receiver.
+private struct DDCFilter {
+    static let attenuation = 104.0
+    let radius: Int
+    private let coefficients: [Double]
+
+    init(rate: Double, pass: Double, stop: Double, count: Int) throws {
+        let transition = (stop - pass) / rate
+        let estimate = ceil((Self.attenuation - 7.95) / (2.285 * 4 * Double.pi * transition))
+        guard estimate.isFinite, estimate <= Double((Waveform.maxSamples - 1) / 2) else {
+            throw ScopeError("下变频过渡带过窄，滤波器超过记录上限，请缩小带宽或降低抽取倍数")
+        }
+        let n = max(16, Int(estimate))
+        guard 2 * n + 1 <= count else {
+            throw ScopeError("下变频滤波器需要至少 \(2 * n + 1) 个输入点，请扩大选区、缩小带宽或降低抽取倍数")
+        }
+        radius = n
+        // The ideal sinc cutoff is halfway through the transition band.
+        let width = pass / rate + stop / rate
+        let beta = 0.1102 * (Self.attenuation - 8.7)
+        let normal = Self.bessel(beta * beta / 4)
+        var kernel = [Double](repeating: 0, count: 2 * n + 1)
+        kernel[n] = width
+        var sum = ScopeDSP.Sum()
+        sum.add(width)
+        for k in 1...n {
+            if k.isMultiple(of: 16_384) { try Task.checkCancellation() }
+            let t = Double(k) / Double(n)
+            let win = Self.bessel(beta * beta * (1 - t * t) / 4) / normal
+            let phase = Double.pi * Double(k)
+            let h = win * sin(width * phase) / phase
+            kernel[n - k] = h; kernel[n + k] = h
+            sum.add(2 * h)
+        }
+        let gain = sum.value
+        guard gain.isFinite && gain > 0 else { throw ScopeError("下变频滤波器归一化失败") }
+        for i in kernel.indices { kernel[i] /= gain }
+        coefficients = kernel
+    }
+
+    /// Power series I0(x) = Σ (x² / 4)^k / (k!)², with 0 ≤ x ≤ beta.
+    private static func bessel(_ xSquaredOverFour: Double) -> Double {
+        var term = 1.0, result = 1.0
+        for k in 1...40 {
+            term *= xSquaredOverFour / Double(k * k)
+            result += term
+            if term <= result * Double.ulpOfOne { break }
+        }
+        return result
+    }
+
+    func apply(_ mixer: DDCMixer, at first: Int, stride d: Int, count: Int) throws -> (i: [Double], q: [Double]) {
+        let taps = coefficients.count, inputCount = (count - 1) * d + taps
+        // Direct FIR only computes retained points. Dense, unusually long
+        // filters use overlap-save to bound work as the transition narrows.
+        let frequencyDomain = taps * count > max(4_000_000, 192 * inputCount)
+        var buffer = ScopeDSP.FFT(atLeast: min(inputCount, max(65_536, 2 * taps)))
+        let size = buffer.real.count
+        let capacity = (size - taps) / d + 1
+        var transfer = [Double]()
+        if frequencyDomain {
+            // Center tap at zero, negative lags at the end. The DFT is real
+            // by even symmetry. vDSP inverse transforms are unnormalized.
+            buffer.real[0] = coefficients[radius]
+            for k in 1...radius {
+                buffer.real[k] = coefficients[radius + k]
+                buffer.real[size - k] = coefficients[radius - k]
+            }
+            try buffer.transform()
+            transfer = buffer.real.map { $0 / Double(size) }
+        }
+        var real = [Double](repeating: 0, count: count)
+        var imag = [Double](repeating: 0, count: count)
+        var base = 0
+        while base < count {
+            try Task.checkCancellation()
+            let n = min(count - base, capacity), used = (n - 1) * d + taps
+            mixer.mix(from: first + base * d, count: used, into: &buffer)
+            if frequencyDomain {
+                for k in used..<size { buffer.real[k] = 0; buffer.imag[k] = 0 }
+                try buffer.transform()
+                for k in transfer.indices {
+                    buffer.real[k] *= transfer[k]
+                    buffer.imag[k] *= transfer[k]
+                }
+                try buffer.transform(inverse: true)
+                // Omit both circularly contaminated margins. Every reported
+                // sample has full support in the actual selected source.
+                for k in 0..<n {
+                    real[base + k] = buffer.real[radius + k * d]
+                    imag[base + k] = buffer.imag[radius + k * d]
+                }
+            } else {
+                real.withUnsafeMutableBufferPointer { dst in
+                    vDSP_desampD(buffer.real, d, coefficients, dst.baseAddress! + base, vDSP_Length(n), vDSP_Length(taps))
+                }
+                imag.withUnsafeMutableBufferPointer { dst in
+                    vDSP_desampD(buffer.imag, d, coefficients, dst.baseAddress! + base, vDSP_Length(n), vDSP_Length(taps))
+                }
+            }
+            base += n
+        }
+        return (real, imag)
+    }
+}
