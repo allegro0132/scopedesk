@@ -12,6 +12,7 @@ check Protocol ScopeDesk/Protocol/*.swift
 check Analysis ScopeDesk/Analysis/*.swift
 check PhasePortrait ScopeDesk/Analysis/*.swift
 check PWM ScopeDesk/Analysis/*.swift
+check Integrity ScopeDesk/Analysis/*.swift ScopeDesk/Acquisition/{ScopeFrame,ScopeSimulation,SignalPreset}.swift
 check LogicInput ScopeDesk/Acquisition/ScopeFrame.swift ScopeDesk/Logic/{LogicTypes,LogicInput}.swift
 check Serial ScopeDesk/Logic/{LogicTypes,Serial}.swift
 check Industrial ScopeDesk/Logic/{LogicTypes,Serial,Industrial}.swift

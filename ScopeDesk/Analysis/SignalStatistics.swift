@@ -44,8 +44,10 @@ struct SignalLevels: Codable, Sendable {
         guard bounds.span > 0 else { throw ScopeError("信号为常量，没有可测量的电平变化") }
         let lower, upper: Double
         if let low, let high {
+            let mid = low + (high - low) * 0.5
             guard low.isFinite, high.isFinite, low < high, (high - low).isFinite,
-                  low >= minimum, high <= maximum else { throw ScopeError("参考低高电平应在测量范围内且按升序设置") }
+                  mid > minimum, mid < maximum, bounds.span / (high - low) < 1e6,
+                  (high - low) / bounds.span < 1e6 else { throw ScopeError("参考电平应按升序设置，且信号须穿过电平中点") }
             lower = low; upper = high
             manual = true
         } else {
@@ -73,7 +75,10 @@ struct SignalLevels: Codable, Sendable {
             lower = mode(0..<(bins / 2)); upper = mode((bins / 2)..<bins)
             manual = false
         }
-        guard upper > lower else { throw ScopeError("无法分离两个电平，请指定参考电平或缩小测量范围") }
+        guard upper > lower, lower + 0.1 * (upper - lower) > lower,
+              upper - 0.1 * (upper - lower) < upper else {
+            throw ScopeError("无法分离两个电平，请指定参考电平或缩小测量范围")
+        }
         self.low = lower; self.high = upper
         let tolerance = 0.10 * (upper - lower)
         var near = 0
