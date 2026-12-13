@@ -104,6 +104,17 @@ struct LogicEvent: Codable, Sendable, Equatable {
     var bytes: [Int] = []
     var errors: [String] = []
 
+    /// Decode identifiers remain available in tooltips and structured data.
+    static func fieldTitle(_ key: String) -> String {
+        ScopeStrings.text("bus." + key, fallback: key)
+    }
+
+    var displayKind: String { Self.fieldTitle(kind) }
+
+    var displayErrors: [String] {
+        errors.map { ScopeStrings.text("busError." + $0, fallback: $0) }
+    }
+
     /// Render cached events in the current language without changing the
     /// canonical values, decoded bytes, or error identifiers used by MCP.
     var displayValue: String {

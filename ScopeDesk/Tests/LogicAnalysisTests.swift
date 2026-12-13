@@ -8,6 +8,15 @@ private final class EventCollector: LogicEventConsumer, @unchecked Sendable {
 @main enum LogicAnalysisTests {
     static func main() throws {
         var failures = [String]()
+        var terms = Set<String>()
+        let language = ScopeStrings.shared.language
+        let event = LogicEvent(first: 0, count: 8, kind: "data", value: "0xFF", errors: ["crc", "unrecognized"])
+        ScopeStrings.shared.language = .simplifiedChinese
+        precondition(event.displayKind != event.kind && event.displayErrors.first != event.errors.first)
+        precondition(event.displayErrors.last == "unrecognized" && event.displayValue == event.value)
+        ScopeStrings.shared.language = .english
+        precondition(event.displayKind == "data" && event.displayErrors == ["crc", "unrecognized"])
+        ScopeStrings.shared.language = language
         let quiet = !CommandLine.arguments.contains("--verbose")
         func evaluate(_ frame: ScopeFrame, expected: LogicBus?) throws -> LogicDetection {
             let probe = try LogicDetection(frame: frame, range: 0..<frame.count,
@@ -29,6 +38,11 @@ private final class EventCollector: LogicEventConsumer, @unchecked Sendable {
             let collector = EventCollector()
             let streamed = try analysis.input.decode(options, offset: 0, limit: 0, consumer: collector)
             let reference = try analysis.input.decode(options, offset: 0, limit: 4096)
+            terms.formUnion(reference.details.keys)
+            for item in reference.events {
+                terms.insert(item.kind)
+                terms.formUnion(item.fields.keys)
+            }
             precondition(streamed.events.isEmpty && streamed.total == collector.events.count)
             precondition(collector.events == reference.events && reference.total == info.total, bus.rawValue)
             if !quiet { print(bus.title, frame.count, info.total, info.errorCount, info.baud ?? -1, info.details) }
@@ -175,6 +189,8 @@ private final class EventCollector: LogicEventConsumer, @unchecked Sendable {
             precondition(block.report.events.count == 32)
         }
         if !failures.isEmpty { throw ScopeError("Unexpected protocol results: \(failures)") }
-        print("Logic pipeline: all \(LogicBus.allCases.count) examples, unlabeled channel detection, pagination, thresholds and origin passed")
+        let missing = terms.filter { ScopeStrings.chinese["bus." + $0] == nil }.sorted()
+        precondition(missing.isEmpty, "Missing protocol translations: \(missing)")
+        print("Logic pipeline: all \(LogicBus.allCases.count) examples, \(terms.count) localized fields, unlabeled channel detection, pagination, thresholds and origin passed")
     }
 }
