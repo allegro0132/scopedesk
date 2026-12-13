@@ -85,11 +85,11 @@ struct EyeMeasurement {
             height = max(0, (high.mean - low.mean) - 3 * (high.sigma + low.sigma))
         } else {
             height = nil
-            notes.append("眼中心高低电平各需至少 8 点，未估计眼高")
+            notes.append(L("Eye height requires at least eight samples per level at the eye center."))
         }
-        if window == 0 { notes.append("掩模时间窗中没有实测样点，无法判断命中") }
-        if hits.count > 0 { notes.append("\(hits.events) 处实测样点进入眼图掩模") }
-        if width == 0 || height == 0 { notes.append("按 3σ 估算的眼口已闭合") }
+        if window == 0 { notes.append(L("No measured samples in the mask time window. Mask hits cannot be determined.")) }
+        if hits.count > 0 { notes.append(L("Measured eye mask hits ({0}).", hits.events)) }
+        if width == 0 || height == 0 { notes.append(L("The estimated eye opening is closed at 3σ.")) }
         report = EyeReport(uiSamples: ui, uiS: seconds, bitRateHz: intervalS.map { (1 / $0) / ui },
                            automatic: clock.automatic, singleRun: clock.singleRun,
                            crossingSample: clock.origin, phaseConcentration: clock.lock,

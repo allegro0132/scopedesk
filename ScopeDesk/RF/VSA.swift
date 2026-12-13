@@ -45,16 +45,16 @@ struct VSASettings: Codable, Equatable, Sendable {
         let rate = 1 / intervalS, sps = rate / symbolRateHz
         guard rate.isFinite, rate > 0, symbolRateHz.isFinite, symbolRateHz > 0,
               sps >= 2 - 1e-12, sps <= 4096 + 1e-10 else {
-            throw ScopeError("数字调制分析需要有效的采样率与符号率，每符号 2…4096 个样点")
+            throw ScopeError(L("Use valid sample and symbol rates with 2–4,096 samples per symbol."))
         }
         guard timingOffsetSamples.map({ (0..<min(4096, max(2, sps))).contains($0) }) ?? true,
               frequencyOffsetHz.map({ abs($0) < rate / 2 }) ?? true,
               phaseOffsetDeg?.isFinite ?? true, gain.map({ $0 > 0 && $0.isFinite }) ?? true else {
-            throw ScopeError("定时偏移须在一个符号内，频偏绝对值小于采样率一半，相位须有限且增益为正")
+            throw ScopeError(L("Use timing within one symbol, |offset| below Nyquist, finite phase and positive gain."))
         }
         guard rrcRollOff.map({ (0...1).contains($0) }) ?? true,
               (4...32).contains(rrcSpan), rrcSpan.isMultiple(of: 2), (16...262_144).contains(maxSymbols) else {
-            throw ScopeError("根升余弦滚降系数须为 0…1，跨度为 4…32 的偶数，符号上限为 16…262144")
+            throw ScopeError(L("Use RRC roll-off of 0–1, an even span of 4–32 symbols and a symbol limit of 16–262,144."))
         }
     }
 }
@@ -92,7 +92,7 @@ struct VSAReport: Encodable, Sendable {
     init(_ i: ArraySlice<Double>, _ q: ArraySlice<Double>, intervalS: Double, settings: VSASettings) throws {
         try settings.validate(intervalS: intervalS)
         guard i.indices == q.indices, (1...Waveform.maxSamples).contains(i.count) else {
-            throw ScopeError("I、Q 通道须使用相同的非空选区，最多 200 万点")
+            throw ScopeError(L("Select the same nonempty range for I and Q, up to 2,000,000 samples."))
         }
         self.settings = settings
         sampleRateHz = 1 / intervalS
@@ -107,12 +107,14 @@ struct VSAReport: Encodable, Sendable {
         let scale = try max(ScopeDSP.Bounds(x, intervalS: intervalS).peak,
                             ScopeDSP.Bounds(y, intervalS: intervalS).peak)
         guard scale > 0, Double(samplesUsed - 2 * margin) >= 16 * sps else {
-            warnings.append(scale == 0 ? "I/Q 没有信号。" : "有效记录不足 16 个符号，请延长选区或缩短匹配滤波器。")
+            warnings.append(scale == 0
+                ? L("No I/Q signal.")
+                : L("Fewer than 16 usable symbols. Expand the selection or shorten the matched filter."))
             return
         }
         let manualGain = settings.gain.map { $0 / scale }
         if let manualGain, !(1e-100...1e100).contains(manualGain) {
-            throw ScopeError("指定的增益与输入幅度相差过大，无法稳定归一化")
+            throw ScopeError(L("The specified gain differs too much from the input amplitude for stable normalization."))
         }
         try Task.checkCancellation()
         var wave = VSAWave(x, y, scale: scale)
@@ -139,7 +141,7 @@ struct VSAReport: Encodable, Sendable {
         var offset = settings.timingOffsetSamples ?? wave.timing(sps: sps, eye: eye)
         var grid = VSAGrid(wave, offset: offset, sps: sps, limit: settings.maxSymbols)
         guard grid.count >= 16 else {
-            warnings.append("定时位置上没有足够的完整符号，请延长选区。")
+            warnings.append(L("Too few complete symbols at this timing offset. Expand the selection."))
             return
         }
         let observations = grid.values(wave)
@@ -147,7 +149,7 @@ struct VSAReport: Encodable, Sendable {
             ? try VSACarrier.estimate(observations, order: m, band: 0.5) / sps : 0
         var fit = VSACarrier(settings, normalizedGain: manualGain, frequency: fine)
         guard fit.initialize(observations, grid: grid) else {
-            warnings.append("符号抽样位置没有可用的信号能量，请检查定时或输入通道。")
+            warnings.append(L("No signal energy at the symbol sampling points. Check timing and input channels."))
             return
         }
         fit.refine(observations, grid: grid, iterations: 8)
@@ -158,17 +160,19 @@ struct VSAReport: Encodable, Sendable {
         }
         try Task.checkCancellation()
         guard grid.count >= 16 else {
-            warnings.append("细化定时后不足 16 个完整符号，请延长选区。")
+            warnings.append(L("Fewer than 16 complete symbols after timing refinement. Expand the selection."))
             return
         }
         let final = grid.start == originalStart ? observations : grid.values(wave)
         fit.refine(final, grid: grid, iterations: 5)
         let physicalGain = fit.gain * scale
         guard physicalGain.isFinite, physicalGain > 0, fit.gain > 1e-110 else {
-            warnings.append("恢复的信号增益过小，无法计算误差。")
+            warnings.append(L("Recovered gain is too small to calculate errors."))
             return
         }
-        if samplesUsed < i.count || grid.capped { warnings.append("已达到符号上限，仅分析选区的前段。") }
+        if samplesUsed < i.count || grid.capped {
+            warnings.append(L("Symbol limit reached. Only the start of the selection was analyzed."))
+        }
         timingOffsetSamples = offset
         frequencyOffsetHz = settings.frequencyOffsetHz ?? ((coarse + fit.frequency) * sampleRateHz)
         phaseOffsetDeg = fit.phase * 360 / tau
@@ -178,7 +182,7 @@ struct VSAReport: Encodable, Sendable {
         // clock moment at a subharmonic of the actual symbol rate.
         if radius == 0 && eye.strength < 0.40 &&
             ((settings.timingOffsetSamples == nil && eye.strength < 0.10) || !wave.fitsNyquistBand(sps: sps)) {
-            caution("输入的边沿能量与符号时钟相关性很弱，请核对符号率、定时偏移或脉冲成形方式。")
+            caution(L("Weak edge alignment with the symbol clock. Check symbol rate, timing offset and pulse shaping."))
         }
         // A residual of Rs/M rotates every decision to another ideal point.
         // Check the raw sample phase even if the requested LO is fixed.
@@ -187,10 +191,10 @@ struct VSAReport: Encodable, Sendable {
         let inconsistent = abs(lagOffset) > max(1.1 * span, 2.0 / sqrt(Double(symbolCount)))
         if settings.frequencyOffsetHz == nil {
             if abs((coarse + fit.frequency) * sps) >= 0.97 * span || inconsistent {
-                caution("估计频偏接近自动搜索边界或与相邻样点相位变化不符，请尝试手动频偏。")
+                caution(L("Offset near the search limit or inconsistent with phase changes. Try a manual offset."))
             }
         } else if inconsistent {
-            caution("手动频偏与相邻样点相位变化不符，请核对频偏大小和符号。")
+            caution(L("Manual frequency offset disagrees with sample phase changes. Check its magnitude and sign."))
         }
     }
 
@@ -261,14 +265,14 @@ struct VSAReport: Encodable, Sendable {
         // Diagnostic checks for blind decisions. No known symbol sequence
         // is available, so a residual alone cannot establish synchronization.
         reliable = true
-        if symbolCount < 64 { caution("有效符号不足 64 个，盲估计的置信度较低。") }
+        if symbolCount < 64 { caution(L("Fewer than 64 usable symbols. Blind estimates have low confidence.")) }
         let coverage = fit.map.side == 0 ? (3 * fit.map.points.count + 3) / 4 : fit.map.points.count / 2
         if uniqueDecisions < min(coverage, symbolCount / 2) ||
             !(0.7...1.3).contains(reference) {
-            caution("星座覆盖不足或参考功率异常，请检查调制类型及增益。")
+            caution(L("Limited constellation coverage or unexpected reference power. Check modulation and gain."))
         }
         if lag.length >= 0.88 * energy {
-            caution("相邻符号高度相关，输入可能是单音或重复序列，无法确认同步。")
+            caution(L("Adjacent symbols are highly correlated. A tone or repeating sequence may prevent reliable synchronization."))
         }
         // A long constant run alone is insufficient evidence. Require
         // many transitions aligned to the same phase of a slower clock.
@@ -277,7 +281,7 @@ struct VSAReport: Encodable, Sendable {
             var buckets = [Int](repeating: 0, count: period)
             for k in transitions.indices { buckets[k % period] += transitions[k] }
             if (buckets.max() ?? 0) * 10 > 9 * changes {
-                caution("判决变化集中在固定间隔，所设符号率可能为实际符号率的整数倍。")
+                caution(L("Decisions change at fixed intervals. The selected symbol rate may be a multiple of the actual rate."))
                 break
             }
         }
@@ -291,7 +295,7 @@ struct VSAReport: Encodable, Sendable {
         case .qam256: limit = 4
         }
         if rms > limit || eMax > 100 || phases < symbolCount {
-            caution("判决误差偏大或有无效相位，可能未同步。请核对符号率、定时、滤波与频偏。")
+            caution(L("Possible loss of lock from large errors or missing phase. Check baud rate, timing, filter and offset."))
         }
     }
 }

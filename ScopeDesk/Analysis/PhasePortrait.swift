@@ -16,7 +16,7 @@ struct PhasePortrait: Sendable {
 
     init(x: ArraySlice<Double>, y: ArraySlice<Double>, side: Int = 384) throws {
         guard x.count == y.count, (2...1024).contains(side) else {
-            throw ScopeError("XY 需要两个等长选区，密度图每边须为 2 至 1024 格")
+            throw ScopeError(L("XY requires two equal-length selections and 2–1,024 density bins per axis."))
         }
         let a = try Axis(x), b = try Axis(y)
         let n = Double(x.count)

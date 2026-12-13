@@ -302,6 +302,9 @@ import Foundation
     }
 
     static func clockEvidence() throws {
+        let periodic = L("Decisions change at fixed intervals. The selected symbol rate may be a multiple of the actual rate.")
+        let weakClock = L("Weak edge alignment with the symbol clock. Check symbol rate, timing offset and pulse shaping.")
+        let wrongLO = L("Manual frequency offset disagrees with sample phase changes. Check its magnitude and sign.")
         // A wrong clock or LO can discard, repeat or rotate clean symbols
         // while the nearest-neighbour EVM stays excellent.
         for mode in VSAModulation.allCases {
@@ -313,26 +316,26 @@ import Foundation
             for beta: Double? in [nil, 0.35] {
                 let repeat5 = try x.report(.init(modulation: mode, symbolRateHz: 500_000, rrcRollOff: beta))
                 try check(!repeat5.reliable && repeat5.evmRMSPercent! < 3)
-                try check(repeat5.warnings.contains { $0.contains("固定间隔") })
+                try check(repeat5.warnings.contains(periodic))
             }
             for baud in [50_000.0, 150_000] {
                 let wrong = try x.report(.init(modulation: mode, symbolRateHz: baud, timingOffsetSamples: 4.5))
                 try check(!wrong.reliable && wrong.evmRMSPercent! < 1)
                 try near(wrong.timingOffsetSamples, 4.5)
-                try check(wrong.warnings.contains { $0.contains("符号时钟") })
+                try check(wrong.warnings.contains(weakClock))
             }
             let shifted = 420 + 100_000 / order
             let alias = try x.report(.init(modulation: mode, frequencyOffsetHz: shifted))
             try check(!alias.reliable && alias.evmRMSPercent! < 1)
             try near(alias.frequencyOffsetHz, shifted)
-            try check(alias.warnings.contains { $0.contains("手动频偏") })
+            try check(alias.warnings.contains(wrongLO))
         }
         // The residue test must work for shifted sequences and higher
         // multiples, without treating a long constant preamble as periodic.
         let signal = make(.qpsk, count: 1024, sps: 14, center: 6.5)
         let cropped = try VSAReport(signal.i.dropFirst(4), signal.q.dropFirst(4), intervalS: dt,
                                     settings: .init(symbolRateHz: rate / 2))
-        try check(!cropped.reliable && cropped.warnings.contains { $0.contains("固定间隔") })
+        try check(!cropped.reliable && cropped.warnings.contains(periodic))
         var preamble = make(.qpsk, count: 2048, sps: 10, center: 4.5)
         for k in 0..<16_000 { preamble.i[k] = preamble.i[0]; preamble.q[k] = preamble.q[0] }
         preamble.distort(gain: 0.7, frequency: 420, phase: 12, noise: 0.005)

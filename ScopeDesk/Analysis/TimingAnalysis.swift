@@ -43,7 +43,7 @@ struct TimingAnalysis: Encodable, Sendable {
     init(edges: [Double], firstRising: Bool, range: Range<Int>, eye: EyeReport, request: TimingRequest) throws {
         guard (0...2048).contains(request.bins), (0...Waveform.maxSamples).contains(request.offset),
               (0...128).contains(request.limit), range.count >= 2 else {
-            throw ScopeError("TIE 趋势分箱或交越分页参数无效")
+            throw ScopeError(L("Invalid TIE trend bins or crossing page."))
         }
         let n = min(request.bins, range.count)
         var stats = [SignalMoments](repeating: .init(), count: n)
@@ -70,7 +70,7 @@ struct TimingAnalysis: Encodable, Sendable {
             request.consumer?(item)
         }
         guard let largest, let rising = up.summary(), let falling = down.summary() else {
-            throw ScopeError("交越不足，无法比较两个方向的时间误差")
+            throw ScopeError(L("Too few crossings to compare timing errors on rising and falling edges."))
         }
         total = edges.count
         offset = request.offset

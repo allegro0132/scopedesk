@@ -21,27 +21,29 @@ struct RFSettings: Equatable, Codable, Sendable {
 
     func validate(_ unit: String) throws {
         guard (16...262_144).contains(fftSize), fftSize.nonzeroBitCount == 1 else {
-            throw ScopeError("频谱 FFT 长度需为 16…262144 之间的 2 的幂")
+            throw ScopeError(L("Choose a power-of-two FFT size from 16 to 262,144."))
         }
         guard (0...0.875).contains(overlap), (0...64).contains(peakCount),
               occupiedPercent > 0, occupiedPercent < 100 else {
-            throw ScopeError("重叠率需为 0…0.875，峰数需为 0…64，占用百分比需在 0 与 100 之间")
+            throw ScopeError(L("Set overlap to 0–0.875, peak count to 0–64 and occupied bandwidth percentage strictly between 0 and 100."))
         }
         guard (0...512).contains(waterfallRows), (1...2048).contains(waterfallColumns) else {
-            throw ScopeError("瀑布图行数需为 0…512，列数需为 1…2048")
+            throw ScopeError(L("Use 0–512 waterfall rows and 1–2,048 columns."))
         }
-        if let rbwHz, !rbwHz.isFinite || rbwHz <= 0 { throw ScopeError("目标 RBW 需为正有限值") }
-        if let fullScale, !fullScale.isFinite || fullScale <= 0 { throw ScopeError("满量程峰值需为正有限值") }
+        if let rbwHz, !rbwHz.isFinite || rbwHz <= 0 { throw ScopeError(L("Target RBW must be positive and finite.")) }
+        if let fullScale, !fullScale.isFinite || fullScale <= 0 {
+            throw ScopeError(L("The full-scale peak must be positive and finite."))
+        }
         if let impedanceOhms, unit != "V" || !impedanceOhms.isFinite || impedanceOhms <= 0 {
-            throw ScopeError("仅电压 V 可设置负载阻抗，阻值需为正有限值")
+            throw ScopeError(L("Load impedance requires input in volts and a positive, finite resistance."))
         }
         if let center = channelCenterHz, let width = channelWidthHz {
             let spacing = channelSpacingHz ?? width
             guard center.isFinite, width.isFinite, width > 0, spacing.isFinite, spacing >= width else {
-                throw ScopeError("信道宽度需为正有限值，信道间隔不得小于宽度")
+                throw ScopeError(L("Use a positive, finite channel width and spacing at least as large as the width."))
             }
         } else if channelCenterHz != nil || channelWidthHz != nil || channelSpacingHz != nil {
-            throw ScopeError("请同时设置主信道中心频率和带宽")
+            throw ScopeError(L("Specify both the main channel center frequency and bandwidth."))
         }
     }
 }
@@ -87,7 +89,9 @@ struct RFTrend: Encodable, Sendable {
     }
 
     fileprivate init(power: [Double], fftSize: Int, hopSamples: Int, intervalS: Double) throws {
-        guard let start = power.first, let end = power.last else { throw ScopeError("零扫宽需要至少一帧完整频谱") }
+        guard let start = power.first, let end = power.last else {
+            throw ScopeError(L("Zero span requires at least one complete spectrum."))
+        }
         self.power = power
         self.fftSize = fftSize
         self.hopSamples = hopSamples
@@ -97,7 +101,7 @@ struct RFTrend: Encodable, Sendable {
         last = end
         var lo = 0, hi = 0
         for i in power.indices {
-            guard power[i].isFinite else { throw ScopeError("带内功率超出数值范围") }
+            guard power[i].isFinite else { throw ScopeError(L("Band power exceeds the numeric range.")) }
             if power[i] < power[lo] { lo = i }
             if power[i] > power[hi] { hi = i }
         }
@@ -175,7 +179,9 @@ private struct RFAxis: Sendable {
         self.rate = rate
         self.ohms = ohms
         step = rate / Double(size)
-        guard step > 0 && step.isNormal && rate.isFinite else { throw ScopeError("采样率或频率间距超出计算范围") }
+        guard step > 0 && step.isNormal && rate.isFinite else {
+            throw ScopeError(L("Sample rate or bin spacing exceeds the supported range."))
+        }
         bins = complex ? size : size / 2 + 1
         zero = complex ? size / 2 : 0
     }
@@ -199,7 +205,9 @@ private struct RFAxis: Sendable {
     func range(_ low: Double, _ high: Double, channel: Bool = false) throws -> ClosedRange<Int> {
         let nyquist = rate / 2, tolerance = 8 * nyquist.ulp
         guard low.isFinite, high.isFinite, low <= high, low >= firstHz - tolerance,
-              high <= nyquist + tolerance else { throw ScopeError("指定频带超出采样频率范围") }
+              high <= nyquist + tolerance else {
+            throw ScopeError(L("The requested band is outside the sampled frequency range."))
+        }
         func exact(_ hz: Double) -> Double {
             let f = hz / step + Double(zero)
             let nearest = f.rounded()
@@ -209,7 +217,9 @@ private struct RFAxis: Sendable {
         let upper = exact(high)
         let openEnd = channel && (complex || upper < Double(bins - 1))
         let end = min(bins - 1, openEnd ? Int(ceil(upper)) - 1 : Int(floor(upper)))
-        guard begin <= end else { throw ScopeError("指定频带内没有 FFT 频点，请扩大带宽或提高频率分辨率") }
+        guard begin <= end else {
+            throw ScopeError(L("No FFT bins in the requested band. Widen the band or increase frequency resolution."))
+        }
         return begin...end
     }
 
@@ -227,7 +237,7 @@ private struct RFAxis: Sendable {
         let spacing = settings.channelSpacingHz ?? width
         func measure(_ hz: Double) throws -> RFBand {
             let a = hz - width / 2, b = hz + width / 2
-            guard a < b else { throw ScopeError("信道宽度小于当前频率的数值精度") }
+            guard a < b else { throw ScopeError(L("Channel width is below the numerical precision at this frequency.")) }
             return try integrate(powers, low: a, high: b, channel: true)
         }
         let main = try measure(center)
@@ -297,7 +307,7 @@ struct RFMeasurementGrid: Sendable {
     init(count: Int, intervalS: Double, complex: Bool, unit: String, settings: RFSettings) throws {
         try settings.validate(unit)
         guard (16...Waveform.maxSamples).contains(count) else {
-            throw ScopeError("频谱需要 16…200 万点")
+            throw ScopeError(L("Spectrum analysis requires 16–2,000,000 samples."))
         }
         let rate = 1 / intervalS
         var capacity = 16
@@ -316,7 +326,7 @@ struct RFMeasurementGrid: Sendable {
         selected = try axis.range(low, high)
         if let center = settings.channelCenterHz, let width = settings.channelWidthHz {
             let a = center - width / 2, b = center + width / 2
-            guard a < b else { throw ScopeError("信道宽度小于当前频率的数值精度") }
+            guard a < b else { throw ScopeError(L("Channel width is below the numerical precision at this frequency.")) }
             _ = try axis.range(a, b, channel: true)
         }
     }
@@ -352,7 +362,7 @@ private struct RFPlan {
         throws -> (mean: [Double], minimum: [Double], maximum: [Double], grid: RFWaterfall, trend: RFTrend) {
         let exponent = vDSP_Length(size.trailingZeroBitCount)
         guard let setup = vDSP_create_fftsetupD(exponent, FFTRadix(kFFTRadix2)) else {
-            throw ScopeError("无法分配频谱 FFT 工作区")
+            throw ScopeError(L("Cannot allocate the spectrum FFT workspace."))
         }
         defer { vDSP_destroy_fftsetupD(setup) }
         var fft = ScopeDSP.FFT(atLeast: size)
@@ -415,7 +425,7 @@ private struct RFPlan {
             trace[segment] = band.value
         }
         guard let largest = maximum.max(), (largest / axis.step).isFinite else {
-            throw ScopeError("功率谱密度超出数值范围，请调整量程或时间单位")
+            throw ScopeError(L("Power spectral density exceeds the numeric range. Adjust the input range or time unit."))
         }
         let waterfall = RFWaterfall(rows: rows, columns: columns, power: grid, binCount: axis.bins,
                                     segmentCount: segments, hopSamples: hop, fftSize: size, intervalS: intervalS)
@@ -454,7 +464,7 @@ struct RFReport: Encodable, Sendable {
     init(_ i: ArraySlice<Double>, quadrature: ArraySlice<Double>? = nil, unit: String,
          intervalS: Double, settings: RFSettings = .init()) throws {
         guard quadrature == nil || quadrature?.count == i.count else {
-            throw ScopeError("I 与 Q 样点数须相同")
+            throw ScopeError(L("I and Q must have the same sample count."))
         }
         try Task.checkCancellation()
         let layout = try RFMeasurementGrid(count: i.count, intervalS: intervalS, complex: quadrature != nil,
@@ -486,13 +496,15 @@ struct RFReport: Encodable, Sendable {
         var notes = [String]()
         if let requested = settings.rbwHz {
             if rbwHz > requested + 8 * requested.ulp {
-                notes.append("受记录长度或 FFT 上限限制，实际 RBW 大于目标值。")
+                notes.append(L("The record length or FFT limit makes the actual RBW wider than requested."))
             }
         } else if plan.size < settings.fftSize {
-            notes.append("选区不足请求的 FFT 长度，已改用 \(plan.size) 点。")
+            notes.append(L("The selection is shorter than the requested FFT. Using {0} points.", plan.size))
         }
-        if plan.used < i.count { notes.append("尾部 \(i.count - plan.used) 点不足一个完整步长，未参与 FFT。") }
-        if plan.segments == 1 { notes.append("仅有一帧，均值和最大、最小保持迹线相同。") }
+        if plan.used < i.count {
+            notes.append(L("Trailing samples ({0}) do not complete a full hop and are excluded from the FFT.", i.count - plan.used))
+        }
+        if plan.segments == 1 { notes.append(L("Only one segment. Average, max hold and min hold traces are identical.")) }
         if let scale = settings.fullScale {
             var hits = 0
             for k in 0..<i.count {
@@ -500,7 +512,9 @@ struct RFReport: Encodable, Sendable {
                     (quadrature.map { abs($0[$0.startIndex + k]) >= scale } ?? false) { hits += 1 }
             }
             clippedSamples = hits
-            if hits > 0 { notes.append("选区内有 \(hits) 个采样时刻达到或超过分量满量程，请检查过载。") }
+            if hits > 0 {
+                notes.append(L("Samples at or above full scale on either component ({0}) may indicate overload.", hits))
+            }
         } else { clippedSamples = nil }
 
         let data = try plan.run(i, quadrature, axis: axis, intervalS: intervalS, removeDC: settings.removeDC,
@@ -512,7 +526,7 @@ struct RFReport: Encodable, Sendable {
         trend = data.trend
         var sum = ScopeDSP.Sum()
         for p in data.mean { sum.add(p) }
-        guard sum.value.isFinite else { throw ScopeError("频谱总均方超出数值范围") }
+        guard sum.value.isFinite else { throw ScopeError(L("Total mean-square power exceeds the numeric range.")) }
         totalPower = sum.value
         band = try axis.integrate(data.mean, low: low, high: high)
         let found = axis.peaks(data.mean, band: band, limit: max(1, settings.peakCount), enbw: plan.enbwBins)
@@ -521,9 +535,9 @@ struct RFReport: Encodable, Sendable {
         occupied = axis.occupation(data.mean, band: band, percent: settings.occupiedPercent)
         channel = try axis.channels(data.mean, settings: settings)
         if let channel, channel.lower == nil || channel.upper == nil {
-            notes.append("部分邻道超出可测频带或没有频点，未计算对应功率比。")
+            notes.append(L("Some adjacent channels fall outside the measured band or contain no bins. Their power ratios are omitted."))
         }
-        if band.power == 0 { notes.append("分析频带内没有可测功率。") }
+        if band.power == 0 { notes.append(L("No measurable power in the analysis band.")) }
         warnings = notes
     }
 

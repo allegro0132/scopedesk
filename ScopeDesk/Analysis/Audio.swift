@@ -16,15 +16,15 @@ struct AudioSettings: Equatable, Codable, Sendable {
         let reference = self.fullScale ?? (unit == "FS" ? 1 : nil)
         guard rate > 0, rate.isFinite, low >= 0, high > low, high.isFinite,
               high <= nyquist + 4 * nyquist.ulp else {
-            throw ScopeError("音频频带须在 0 至奈奎斯特频率之间，且上限大于下限")
+            throw ScopeError(L("Set the audio band between 0 Hz and Nyquist, with the upper limit above the lower limit."))
         }
         guard (2...32).contains(self.harmonics), (8...1_048_576).contains(self.maxFFT),
               reference.map({ $0 > 0 && $0.isFinite }) ?? true else {
-            throw ScopeError("最高谐波次数须为 2…32，FFT 上限 8…1048576，满量程峰值须为正数")
+            throw ScopeError(L("Use harmonic orders 2–32, an FFT limit of 8–1,048,576 and a positive full-scale peak."))
         }
         if let nominal = self.fundamentalHz {
             guard nominal > 0, (low...high).contains(nominal) else {
-                throw ScopeError("指定的基波频率须大于 0 且位于分析频带内")
+                throw ScopeError(L("Choose a positive fundamental frequency within the analysis band."))
             }
         }
     }
@@ -94,50 +94,52 @@ struct AudioReport: Encodable, Sendable {
         rms = hypot(dc, scale * sqrt(squares.value / Double(samplesUsed)))
         crestFactor = rms > 0 ? peak / rms : nil
         let firstHz = max(lowHz, spectrum.binHz)
-        guard firstHz <= highHz else { throw ScopeError("音频频带内没有交流 FFT 频点，请延长采集时间") }
+        guard firstHz <= highHz else { throw ScopeError(L("The audio band has no AC bins. Capture a longer record.")) }
         let band = try spectrum.band(lowHz: firstHz, highHz: highHz)
         bandRMS = band.rms
 
-        if selected.count < x.count { warnings.append("受 FFT 上限限制，仅读取选区开头 \(samplesUsed) 点。") }
-        if clipped > 0 { warnings.append("有 \(clipped) 点达到或超过满量程峰值，请检查削顶。") }
+        if selected.count < x.count {
+            warnings.append(L("The FFT limit restricts analysis to the first {0} samples.", samplesUsed))
+        }
+        if clipped > 0 { warnings.append(L("Samples at or above full scale ({0}) may indicate clipping.", clipped)) }
         if highHz - lowHz < 6 * resolutionHz {
-            warnings.append("频带宽度不足 6 个分辨单元，噪声积分易受带边影响。")
+            warnings.append(L("The band spans fewer than six resolution bins. Band edges may affect the noise estimate."))
         }
         guard scale > 0, bandRMS > 0 else {
-            warnings.append("没有可测的带内交流分量。")
+            warnings.append(L("No measurable AC signal in the selected band."))
             return
         }
         guard samplesUsed >= 64 else {
-            warnings.append("单音拟合至少需要 64 点，请延长选区。")
+            warnings.append(L("Select at least 64 samples to fit a single tone."))
             return
         }
         guard let bin = candidate(in: band) else {
-            warnings.append("没有找到显著且可分辨的谱峰，请检查基波、频带及采集时长。")
+            warnings.append(L("No distinct spectral peak. Check the fundamental, analysis band and capture duration."))
             return
         }
         let start = Double(bin) * spectrum.binHz / resolutionHz
         let half = Double(samplesUsed) / 2
         guard start >= 5.5, half - start >= 1.5 else {
-            warnings.append("基波周期数不足或太接近奈奎斯特频率，请延长采集时间或提高采样率。")
+            warnings.append(L("Too few cycles or a fundamental too close to Nyquist. Capture more data or increase the sample rate."))
             return
         }
 
         var fit = AudioFit(selected.map { center.residual($0) / scale })
         guard let tone = fit.refine(start), tone.cycles >= 6 - 1e-9, half - tone.cycles >= 2 - 1e-9,
               tone.rms * scale > 0.3 * spectrum.amplitudes[bin] else {
-            warnings.append("单音拟合不可靠，请使用稳定单音并至少覆盖 6 个周期。")
+            warnings.append(L("Unreliable tone fit. Select at least six cycles of a steady tone."))
             return
         }
         let f = tone.cycles * resolutionHz
         let tolerance = max(resolutionHz * 1e-9, 16 * f.ulp)
         guard f >= lowHz - tolerance, f <= highHz + tolerance,
               settings.fundamentalHz.map({ abs($0 - f) <= max(2 * resolutionHz, $0 * 0.01) + tolerance }) ?? true else {
-            warnings.append("细化后的谱峰在分析频带或指定基波的搜索范围以外。")
+            warnings.append(L("The refined peak falls outside the analysis band or the search range for the fundamental."))
             return
         }
-        if tone.cycles < 12 { warnings.append("基波不足 12 个周期，邻近频率可能影响低失真测量。") }
+        if tone.cycles < 12 { warnings.append(L("Fewer than 12 cycles. Nearby tones may affect low-distortion measurements.")) }
         if min(f - lowHz, highHz - f) < 3 * resolutionHz {
-            warnings.append("基波靠近带边，拟合计入整个基波，残余噪声仅按带内频点积分。")
+            warnings.append(L("The fundamental is near a band edge. The fit includes the full tone and only in-band residual noise."))
         }
         let signal = tone.rms
         fundamentalHz = f
@@ -153,11 +155,11 @@ struct AudioReport: Encodable, Sendable {
         for order in 2...settings.harmonics {
             let hz = Double(order) * f, cycles = Double(order) * tone.cycles
             guard hz <= highHz + Double(order) * tolerance else {
-                warnings.append("从第 \(order) 次起谐波超出频带，仅统计带内谐波。")
+                warnings.append(L("Harmonics from order {0} onward lie outside the band and are excluded.", order))
                 break
             }
             guard half - cycles >= 1 else {
-                warnings.append("第 \(order) 次谐波过于接近奈奎斯特频率，无法单独估计。")
+                warnings.append(L("Harmonic {0} is too close to Nyquist to measure separately.", order))
                 break
             }
             let harmonic = fit.project(cycles)
@@ -188,10 +190,10 @@ struct AudioReport: Encodable, Sendable {
         snrDB = Self.db(signal, noise)
         sinadDB = Self.db(signal, residual)
         if noise == 0 || (distortion == 0 && !harmonics.isEmpty) {
-            warnings.append("部分残余量低于数值精度下限，按零计且不显示相应 dB 值。")
+            warnings.append(L("Residuals below numerical precision are treated as zero. Their dB readings are omitted."))
         }
         if residual >= signal * 0.5 {
-            warnings.append("残余量较大，请确认输入为稳定单音且基波选择正确。")
+            warnings.append(L("High residual level. Check that the tone is stable and the fundamental is correct."))
         }
     }
 

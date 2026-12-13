@@ -42,28 +42,32 @@ struct CounterSettings: Equatable, Codable, Sendable {
     func validate(intervalS: Double?) throws {
         guard (0...Double(Waveform.maxSamples)).contains(minimumPulseSamples),
               method == .reciprocal || mode.usesRate else {
-            throw ScopeError("请检查最小脉宽。直接计数仅适用于频率、转速、频偏和频率比")
+            throw ScopeError(L("Check minimum pulse width. Direct counting supports frequency, RPM, deviation and ratio."))
         }
-        guard !mode.needsClock || intervalS != nil else { throw ScopeError("计算转速或频偏需要已知时基") }
+        guard !mode.needsClock || intervalS != nil else {
+            throw ScopeError(L("RPM and frequency deviation require a known timebase."))
+        }
         if let nominalHz {
             guard let dt = intervalS, nominalHz > 0, nominalHz.isFinite, nominalHz <= 0.5 / dt,
                   mode == .frequency || mode == .deviation else {
-                throw ScopeError("标称频率须用于已知时基的频率或频偏测量，且不超过采样率的一半")
+                throw ScopeError(L("A nominal frequency up to Nyquist requires timed frequency or deviation mode."))
             }
         } else if mode == .deviation || tolerancePPM != nil {
-            throw ScopeError("频偏或 ppm 容差需要标称频率")
+            throw ScopeError(L("Set a nominal frequency to measure deviation or apply a ppm tolerance."))
         }
-        if let tolerancePPM, !tolerancePPM.isFinite || tolerancePPM < 0 { throw ScopeError("ppm 容差不能为负数") }
+        if let tolerancePPM, !tolerancePPM.isFinite || tolerancePPM < 0 {
+            throw ScopeError(L("The ppm tolerance must be nonnegative."))
+        }
         guard mode == .rpm ? (1...1_000_000).contains(pulsesPerRevolution ?? 1) : pulsesPerRevolution == nil else {
-            throw ScopeError("每转脉冲数仅用于转速模式，范围为 1…1000000")
+            throw ScopeError(L("In RPM mode, use 1–1,000,000 pulses per revolution. Omit this setting in other modes."))
         }
         guard mode.paired ? (other?.isEmpty == false) :
                 (other == nil && otherThreshold == nil && otherHysteresis == nil && !otherFalling) else {
-            throw ScopeError("频率比和时间间隔须指定第二通道，其他模式只使用主通道")
+            throw ScopeError(L("Specify a second channel only for frequency ratio or time interval measurements."))
         }
         for (threshold, band) in [(threshold, hysteresis), (otherThreshold, otherHysteresis)] {
             guard threshold?.isFinite != false, band?.isFinite != false, (band ?? 0) >= 0 else {
-                throw ScopeError("阈值和迟滞必须有限，迟滞不能为负数")
+                throw ScopeError(L("Threshold and hysteresis must be finite. Hysteresis must be nonnegative."))
             }
         }
     }
@@ -82,7 +86,9 @@ struct CounterLevel: Encodable, Sendable {
         }
         let center = threshold ?? (lower + (upper - lower) * 0.5)
         let band = hysteresis ?? (upper - lower) * 0.05
-        guard (center - band).isFinite, (center + band).isFinite else { throw ScopeError("阈值或迟滞超出数值范围") }
+        guard (center - band).isFinite, (center + band).isFinite else {
+            throw ScopeError(L("Threshold or hysteresis exceeds the numeric range."))
+        }
         self.threshold = center; self.hysteresis = band
         inRange = bounds.low < center && center < bounds.high && center - band >= bounds.low && center + band <= bounds.high
     }
@@ -261,7 +267,7 @@ struct CounterReport: Encodable, Sendable {
         let plan = try settings.gate.plan(samples.indices, intervalS: intervalS, counter: true)
         try settings.validate(intervalS: intervalS)
         guard settings.mode.paired == (other != nil), other == nil || other?.indices == samples.indices else {
-            throw ScopeError("双通道计数须使用同一选区")
+            throw ScopeError(L("Use the same selection for both counter channels."))
         }
         self.settings = settings
         unit = settings.mode.unit(timed: intervalS != nil)
@@ -288,17 +294,21 @@ struct CounterReport: Encodable, Sendable {
         totalEdges = n; totalOtherEdges = secondary == nil ? nil : m
         rejectedPulses = primary.rejected; rejectedOtherPulses = secondary?.rejected
         var notes = plan.warnings
-        if intervalS == nil { notes.append("时基未确认，间隔以点数、频率以每点周期数表示") }
+        if intervalS == nil {
+            notes.append(L("Unknown timebase. Intervals are in samples and frequencies in cycles per sample."))
+        }
         if plan.total > 0 {
-            if !level.inRange || n == 0 { notes.append("主通道没有有效交越，请检查信号和阈值") }
-            if let otherLevel, !otherLevel.inRange || m == 0 { notes.append("第二通道没有有效交越") }
+            if !level.inRange || n == 0 {
+                notes.append(L("No valid crossing on the primary channel. Check the signal and threshold."))
+            }
+            if let otherLevel, !otherLevel.inRange || m == 0 { notes.append(L("No valid crossing on the second channel.")) }
             if series.unavailable > 0 {
-                notes.append("\(series.unavailable) 个闸门无法读数，请检查边沿方向或延长闸门")
+                notes.append(L("Gates without a reading ({0}). Check the edge direction or use a longer gate.", series.unavailable))
             }
             if primary.unconfirmed || secondary?.unconfirmed == true {
-                notes.append("选区末端有未达到最小脉宽的跳变，未计入")
+                notes.append(L("Excluded trailing transitions that failed the minimum pulse width requirement."))
             }
-            if sparse { notes.append("每周期不足 4 点，可能出现混叠，建议提高采样率") }
+            if sparse { notes.append(L("Fewer than four samples per cycle. Increase the sample rate to reduce aliasing.")) }
         }
         warnings = notes
     }

@@ -6,11 +6,30 @@ import Foundation
 enum RFDemo: String, CaseIterable, Codable, Sendable {
     case multitone, iq, qamIF, bpsk, qpsk, psk8, qam16, qam64, qam256
 
-    var title: String {
+    var title: String { L(titleKey) }
+
+    // The source identifier is serialized into snapshots and reused by derived frames.
+    private var sourceName: String { "RF demo (\(rawValue))" }
+
+    // Older snapshots saved the Chinese display name. Derived records
+    // may inherit just the source string without the original demo ID.
+    fileprivate static let bySource: [String: RFDemo] = {
+        var names = [String: RFDemo]()
+        for demo in allCases {
+            names[demo.sourceName] = demo
+            if let format = ScopeStrings.chinese["{0} demo"] {
+                let oldTitle = ScopeStrings.chinese[demo.titleKey] ?? demo.titleKey
+                names[ScopeStrings.format(format, [oldTitle])] = demo
+            }
+        }
+        return names
+    }()
+
+    private var titleKey: String {
         switch self {
-        case .multitone: return "三载波与扫频"
-        case .iq: return "I/Q · 调幅与调频"
-        case .qamIF: return "16-QAM · 1 MHz 中频"
+        case .multitone: return "Three carriers and a sweep"
+        case .iq: return "I/Q · AM and FM"
+        case .qamIF: return "16-QAM · 1 MHz IF"
         case .bpsk: return "BPSK"
         case .qpsk: return "QPSK"
         case .psk8: return "8-PSK"
@@ -64,7 +83,7 @@ enum RFDemo: String, CaseIterable, Codable, Sendable {
     func frame(first: Int = 0, count: Int? = nil, noiseV: Double? = nil, seed: UInt64 = 5160) throws -> ScopeFrame {
         let n = count ?? length, amplitude = noiseV ?? noise
         guard (1...Waveform.maxSamples).contains(n), first >= 0, first <= (1 << 52) - n,
-              (0...100).contains(amplitude) else { throw ScopeError("射频示例的起点、长度或噪声设置无效") }
+              (0...100).contains(amplitude) else { throw ScopeError(L("Invalid start, length or noise level for the RF demo.")) }
         let fs = rate, tau = 2 * Double.pi
         var x = [Double](), y = [Double]()
         x.reserveCapacity(n)
@@ -128,8 +147,17 @@ enum RFDemo: String, CaseIterable, Codable, Sendable {
         }
         if self == .qamIF { details["carrierHz"] = "1000000"; details["rrcRollOff"] = "0.35" }
         return try ScopeFrame(channels: real ? ["A0"] : ["I", "Q"], values: real ? ["A0": x] : ["I": x, "Q": y],
-                              unit: "V", startS: Double(first) / fs, intervalS: 1 / fs, source: title + " 示例",
+                              unit: "V", startS: Double(first) / fs, intervalS: 1 / fs, source: sourceName,
                               first: first, metadata: .init(format: "rfDemo", origin: "simulation",
                                                            totalSamples: first + n, details: details))
+    }
+}
+
+extension ScopeFrame {
+    /// Resolve on display so that a language switch also updates existing pages.
+    var rfSourceTitle: String? {
+        guard metadata.origin == "simulation" else { return nil }
+        let demo = metadata.details["rfDemo"].flatMap(RFDemo.init(rawValue:)) ?? RFDemo.bySource[source]
+        return demo.map { L("{0} demo", $0.title) }
     }
 }

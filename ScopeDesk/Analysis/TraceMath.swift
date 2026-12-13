@@ -33,7 +33,7 @@ extension ScopeDSP {
         switch op {
         case .add, .subtract, .multiply, .divide:
             guard let y, x.count == y.count else {
-                throw ScopeError("双通道计算需要两个等长选区")
+                throw ScopeError(L("Two-channel math requires equal-length selections."))
             }
             _ = try Bounds(y, intervalS: intervalS)
             for (a, b) in zip(x, y) {
@@ -43,7 +43,7 @@ extension ScopeDSP {
                 case .multiply: result.append(a * b)
                 default:
                     guard b != 0 else {
-                        throw ScopeError("除数在选区第 \(result.count + 1) 个样点为零")
+                        throw ScopeError(L("Division by zero at sample {0} in the selection.", result.count + 1))
                     }
                     result.append(a / b)
                 }
@@ -56,7 +56,9 @@ extension ScopeDSP {
             let center = Center(x, bounds)
             for v in x { result.append(center.residual(v)) }
         case .movingAverage:
-            guard (1...x.count).contains(width) else { throw ScopeError("滑动平均宽度须为 1 至选区点数") }
+            guard (1...x.count).contains(width) else {
+                throw ScopeError(L("Choose a moving average width from 1 to the number of selected samples."))
+            }
             // A centered boxcar, clipped at both ends; even lengths have
             // one more sample on the right. No wraparound or zero padding.
             let left = (width - 1) / 2
@@ -76,7 +78,7 @@ extension ScopeDSP {
         case .lowPass, .highPass:
             guard let cutoffHz, cutoffHz > 0, cutoffHz < 0.5 / intervalS,
                   cutoffHz * intervalS > 0 else {
-                throw ScopeError("一阶滤波截止频率须大于零且低于奈奎斯特频率")
+                throw ScopeError(L("The first-order filter cutoff must be positive and below Nyquist."))
             }
             // Bilinear transform with prewarped -3 dB frequency. Start at
             // the steady state of the first sample to suppress a DC step.
@@ -95,7 +97,7 @@ extension ScopeDSP {
                 previous = sample
             }
         case .derivative:
-            guard x.count >= 2 else { throw ScopeError("求导至少需要两个样点") }
+            guard x.count >= 2 else { throw ScopeError(L("Differentiation requires at least two samples.")) }
             for i in x.indices {
                 let l = max(x.startIndex, i - 1), r = min(x.endIndex - 1, i + 1)
                 result.append((x[r] - x[l]) / (Double(r - l) * intervalS))
@@ -112,7 +114,9 @@ extension ScopeDSP {
             }
         }
         let limit = magnitudeLimit(result.count)
-        guard result.allSatisfy({ abs($0) <= limit }) else { throw ScopeError("数学通道数值超出分析范围") }
+        guard result.allSatisfy({ abs($0) <= limit }) else {
+            throw ScopeError(L("Math channel values exceed the analysis range."))
+        }
         return result
     }
 }

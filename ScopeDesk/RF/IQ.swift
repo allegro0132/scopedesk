@@ -7,7 +7,9 @@ struct IQSettings: Codable, Equatable, Sendable {
     var phaseFloorDB = -60.0
 
     func validate() throws {
-        guard (-300.0...0).contains(phaseFloorDB) else { throw ScopeError("相位门限应为 −300 至 0 dB（相对峰值）") }
+        guard (-300.0...0).contains(phaseFloorDB) else {
+            throw ScopeError(L("Set the phase threshold from −300 to 0 dB relative to the peak."))
+        }
     }
 }
 
@@ -55,7 +57,7 @@ struct IQReport: Encodable, Sendable {
     init(_ i: ArraySlice<Double>, _ q: ArraySlice<Double>, unit: String, intervalS: Double?,
          settings: IQSettings = .init()) throws {
         try settings.validate()
-        guard i.indices == q.indices else { throw ScopeError("I 和 Q 必须共用时间轴和样点范围") }
+        guard i.indices == q.indices else { throw ScopeError(L("I and Q must share the same time axis and sample range.")) }
         let ix = try ScopeDSP.Bounds(i, intervalS: intervalS ?? 1)
         let qx = try ScopeDSP.Bounds(q, intervalS: intervalS ?? 1)
         let ic = ScopeDSP.Center(i, ix), qc = ScopeDSP.Center(q, qx)
@@ -142,14 +144,16 @@ struct IQReport: Encodable, Sendable {
         maximumFrequencyHz = valid == 0 ? nil : rate.map { hi * $0 }
         frequencyStdHz = valid == 0 ? nil : rate.map { sqrt(max(0, variance / Double(valid))) * $0 }
         var notes = [String]()
-        if intervalS == nil { notes.append("时基未知，瞬时频率仅给出每采样点的周期数。") }
-        if phases < i.count { notes.append("低于门限的相位留空，瞬时频率不会跨越这些样点。") }
-        if valid > 0, max(abs(lo), abs(hi)) > 0.48 {
-            notes.append("相位增量接近半周，瞬时频率可能混叠。")
+        if intervalS == nil { notes.append(L("Unknown timebase. Instantaneous frequency is in cycles per sample.")) }
+        if phases < i.count {
+            notes.append(L("Phase is blank at or below the threshold. Instantaneous frequency skips these gaps."))
         }
-        if correlation == nil { notes.append("至少一路没有交流分量，无法估计正交误差。") }
+        if valid > 0, max(abs(lo), abs(hi)) > 0.48 {
+            notes.append(L("Phase increments approach half a cycle. Instantaneous frequency may be aliased."))
+        }
+        if correlation == nil { notes.append(L("At least one channel has no AC component. Quadrature error is unavailable.")) }
         else if i.count < 64 || abs(correlation ?? 0) > 0.9 {
-            notes.append("选区过短或相关性过高，请勿将统计不平衡视作硬件误差。")
+            notes.append(L("Short selection or high correlation. The estimated imbalance may reflect the signal itself."))
         }
         warnings = notes
     }

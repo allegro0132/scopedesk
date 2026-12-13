@@ -45,22 +45,24 @@ struct SignalIntegrity: Sendable {
               side == 0 || (8...512).contains(side),
               settings.maskWidthUI > 0, settings.maskWidthUI <= 1,
               settings.maskHeight > 0, settings.maskHeight <= 1 else {
-            throw ScopeError("眼图分页、网格或掩模无效，宽高均应大于 0 且不超过 1")
+            throw ScopeError(L("Invalid eye page, grid or mask. Mask width and height must be greater than 0 and at most 1."))
         }
         var requested = settings.uiSamples
         if let rate = settings.bitRateHz {
             guard requested == nil, let dt = intervalS, rate.isFinite, rate > 0 else {
-                throw ScopeError("指定码率需要已确认的时基，且不可同时指定每位点数")
+                throw ScopeError(L("Setting the bit rate requires a known timebase. Specify either the bit rate or samples per bit."))
             }
             requested = (1 / dt) / rate
         }
         if let width = requested, !width.isFinite || width <= 0 {
-            throw ScopeError("每位点数必须为有限正数")
+            throw ScopeError(L("Samples per bit must be positive and finite."))
         }
         let levels = try SignalLevels(samples, intervalS: intervalS, low: settings.low, high: settings.high)
         var notes = [String]()
-        if intervalS == nil { notes.append("时基未确认，时间与抖动以点数或 UI 表示") }
-        if levels.fractionNearRails < 0.60 { notes.append("双电平不明显，请核对参考电平与选区") }
+        if intervalS == nil { notes.append(L("Unknown timebase. Time and jitter are in samples or UI.")) }
+        if levels.fractionNearRails < 0.60 {
+            notes.append(L("The two levels are unclear. Check the reference levels and selection."))
+        }
 
         let metrics = IntegrityEdges(samples, levels: levels)
         var edges = [Double]()
@@ -71,11 +73,13 @@ struct SignalIntegrity: Sendable {
         }
         let unresolved = metrics.rise.unresolved + metrics.fall.unresolved
         let incomplete = max(0, edges.count - metrics.rise.duration.count - metrics.fall.duration.count - unresolved)
-        if unresolved > 0 { notes.append("\(unresolved) 个 10%～90% 边沿不足 2 点，已从边沿时间和压摆率中排除") }
-        if incomplete > 0 { notes.append("有 \(incomplete) 个中点交越未形成完整的 10%～90% 边沿") }
+        if unresolved > 0 {
+            notes.append(L("Excluded 10%–90% edges shorter than two samples ({0}) from edge time and slew rate measurements.", unresolved))
+        }
+        if incomplete > 0 { notes.append(L("Midpoint crossings without a complete 10%–90% edge ({0}).", incomplete)) }
         let up = max(0, (levels.maximum - levels.high) / levels.swing) * 100
         let down = max(0, (levels.low - levels.minimum) / levels.swing) * 100
-        guard up.isFinite && down.isFinite else { throw ScopeError("参考电平跨度过小") }
+        guard up.isFinite && down.isFinite else { throw ScopeError(L("The reference levels are too close together.")) }
 
         let eye: EyeReport?
         if let clock = EyeClock.recover(edges, samples: samples.count, requested: requested, levels: levels, notes: &notes) {

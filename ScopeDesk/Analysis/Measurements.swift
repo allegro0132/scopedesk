@@ -40,12 +40,12 @@ enum ScopeDSP {
             guard (1...Waveform.maxSamples).contains(samples.count),
                   intervalS > 0, (1 / intervalS).isFinite,
                   (Double(samples.count) * intervalS).isFinite else {
-                throw ScopeError("分析需要 1…200 万个样点和有效的采样间隔")
+                throw ScopeError(L("Analysis requires 1–2,000,000 samples and a valid sample interval."))
             }
             let limit = ScopeDSP.magnitudeLimit(samples.count)
             var lo = Double.infinity, hi = -Double.infinity
             for sample in samples {
-                guard abs(sample) <= limit else { throw ScopeError("样点非有限或幅值超出分析范围") }
+                guard abs(sample) <= limit else { throw ScopeError(L("A sample is nonfinite or exceeds the analysis range.")) }
                 lo = min(lo, sample)
                 hi = max(hi, sample)
             }
@@ -108,7 +108,7 @@ enum ScopeDSP {
     }
 
     static func histogram(_ x: ArraySlice<Double>, bins: Int = 64) throws -> TraceHistogram {
-        guard (2...1024).contains(bins) else { throw ScopeError("直方图分箱数须为 2…1024") }
+        guard (2...1024).contains(bins) else { throw ScopeError(L("Choose 2–1,024 histogram bins.")) }
         let bounds = try Bounds(x)
         var counts = [Int](repeating: 0, count: bins)
         if bounds.span == 0 {

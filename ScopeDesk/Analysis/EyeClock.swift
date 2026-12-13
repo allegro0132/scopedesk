@@ -12,7 +12,7 @@ struct EyeClock: Sendable {
     static func recover(_ edges: [Double], samples: Int, requested: Double?, levels: SignalLevels,
                         notes: inout [String]) -> EyeClock? {
         guard edges.count >= 8, let first = edges.first else {
-            notes.append("中点交越不足 8 个，无法建立眼图")
+            notes.append(L("At least eight midpoint crossings are needed for an eye diagram."))
             return nil
         }
         let width: Double
@@ -20,21 +20,21 @@ struct EyeClock: Sendable {
             width = requested
         } else {
             guard levels.fractionNearRails >= 0.60 || levels.manual else {
-                notes.append("无法确认 NRZ 双电平，请检查输入并手动设置码率或每位点数")
+                notes.append(L("Cannot identify two NRZ levels. Check the input and set the bit rate or samples per bit."))
                 return nil
             }
             guard let estimate = estimatePeriod(edges) else {
-                notes.append("无法从跳变间隔估计稳定的码元周期，请指定码率或每位点数")
+                notes.append(L("Cannot infer a stable bit period from the transitions. Set the bit rate or samples per bit."))
                 return nil
             }
             width = estimate
         }
         guard width.isFinite, width >= 4 else {
-            notes.append("每位不足 4 点，眼图和抖动不可用")
+            notes.append(L("Eye and jitter measurements require at least four samples per bit."))
             return nil
         }
         guard Double(samples) / width >= 16 else {
-            notes.append("选区不足 16 UI，扩大选区后再查看眼图")
+            notes.append(L("Select at least 16 UI to display the eye diagram."))
             return nil
         }
         // Fit phase on the circle. An edge just before the nominal first
@@ -49,14 +49,16 @@ struct EyeClock: Sendable {
         }
         let lock = hypot(cosine, sine) / Double(edges.count)
         guard lock.isFinite, lock >= 0.45 else {
-            notes.append("跳变相位分散，无法锁定眼图，请核对码率或缩短选区")
+            notes.append(L("Transition phases are too spread out for eye lock. Check the bit rate or shorten the selection."))
             return nil
         }
         if requested == nil && multiples == 0 {
-            notes.append("跳变间隔单一，估计码率可能为实际码率的分频")
+            notes.append(L("All transitions have the same spacing. The estimated bit rate may be a submultiple of the actual rate."))
         }
-        if width < 10 { notes.append("每位少于 10 点，掩模命中和抖动受采样分辨率限制") }
-        if lock < 0.8 { notes.append("相位集中度较低，眼宽和抖动仅供参考") }
+        if width < 10 {
+            notes.append(L("Fewer than 10 samples per bit. Sampling resolution limits mask and jitter measurements."))
+        }
+        if lock < 0.8 { notes.append(L("Weak phase alignment. Treat eye width and jitter as estimates.")) }
         let phase = first + atan2(sine, cosine) / (2 * .pi) * width
         return EyeClock(width: width, origin: phase, lock: min(1, lock),
                         automatic: requested == nil, singleRun: multiples == 0)

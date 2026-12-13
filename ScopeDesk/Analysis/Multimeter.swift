@@ -26,29 +26,31 @@ struct DMMSettings: Equatable, Codable, Sendable {
     var upperLimit: Double?
 
     func validate(unit: String) throws {
-        guard !mode.needsVolts || unit == "V" else { throw ScopeError("换算电流、电阻、压降或分贝需要以 V 为单位的输入") }
+        guard !mode.needsVolts || unit == "V" else {
+            throw ScopeError(L("Current, resistance, voltage drop and decibel measurements require input in volts."))
+        }
         func positive(_ number: Double?) -> Bool { number.map { $0.isFinite && $0 > 0 } == true }
         guard mode.current ? positive(shuntOhms) : shuntOhms == nil else {
-            throw ScopeError("电流模式须指定正的分流电阻，其他模式请省略分流电阻")
+            throw ScopeError(L("Specify a positive shunt resistance only in current mode."))
         }
         guard mode.excitation ? positive(testCurrentA) : testCurrentA == nil else {
-            throw ScopeError("电阻、通断及二极管模式须指定已知的外部测试电流，其他模式请省略")
+            throw ScopeError(L("Specify the external test current only for resistance, continuity or diode measurements."))
         }
         if let leadOhms {
             guard mode.resistive, leadOhms >= 0, leadOhms.isFinite else {
-                throw ScopeError("引线电阻仅适用于电阻与通断测量，且不能为负数")
+                throw ScopeError(L("Lead resistance must be nonnegative and applies only to resistance and continuity measurements."))
             }
         }
         guard continuityOhms == nil || (mode == .continuity && positive(continuityOhms)) else {
-            throw ScopeError("通断阈值须为正数且仅用于通断测量")
+            throw ScopeError(L("Set a positive continuity threshold only in continuity mode."))
         }
         guard mode == .dBm ? positive(loadOhms) : loadOhms == nil else {
-            throw ScopeError("dBm 模式须指定正的负载阻抗，其他模式请省略")
+            throw ScopeError(L("Specify a positive load impedance only in dBm mode."))
         }
         guard [relative, fullScale, lowerLimit, upperLimit].compactMap({ $0 }).allSatisfy(\.isFinite),
               fullScale == nil || positive(fullScale),
               (lowerLimit ?? -.infinity) <= (upperLimit ?? .infinity) else {
-            throw ScopeError("请检查相对基准、显示量程和上下限")
+            throw ScopeError(L("Check the relative reference, display range and limits."))
         }
     }
 
@@ -143,11 +145,15 @@ struct DMMReport: Encodable, Sendable {
             try DMMReading(samples[range], index: i, settings: settings)
         }
         var messages = plan.warnings
-        if unit != "V" { messages.append("保留输入单位 \(unit)，没有换算成电压") }
-        if settings.mode.current { messages.append("按已知分流电阻上的压降换算电流") }
-        if settings.mode.excitation { messages.append("按外部恒流条件计算，工作台不提供测试电流") }
-        if settings.mode.decibels { messages.append("分贝读数采用去直流后的交流有效值") }
-        if series.unavailable > 0 { messages.append("\(series.unavailable) 个窗口没有有效读数，统计已排除") }
+        if unit != "V" { messages.append(L("Input remains in {0} without conversion to volts.", unit)) }
+        if settings.mode.current { messages.append(L("Current is calculated from the voltage drop across the specified shunt.")) }
+        if settings.mode.excitation {
+            messages.append(L("The calculation assumes an external constant current. ScopeDesk supplies no test current."))
+        }
+        if settings.mode.decibels { messages.append(L("Decibel readings use AC RMS with the DC component removed.")) }
+        if series.unavailable > 0 {
+            messages.append(L("Windows without valid readings ({0}) are excluded from statistics.", series.unavailable))
+        }
         warnings = messages
     }
 }

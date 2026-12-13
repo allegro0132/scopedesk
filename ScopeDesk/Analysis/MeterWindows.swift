@@ -8,10 +8,12 @@ struct MeterGate: Equatable, Codable, Sendable {
 
     func plan(_ indices: Range<Int>, intervalS: Double?, counter: Bool) throws -> MeterPlan {
         guard (1...Waveform.maxSamples).contains(indices.count), indices.lowerBound >= 0,
-              samples == nil || seconds == nil else { throw ScopeError("积分或闸门长度只能指定一种单位") }
+              samples == nil || seconds == nil else {
+            throw ScopeError(L("Use a single unit for the integration time or gate length."))
+        }
         if let dt = intervalS {
             guard dt > 0, (1 / dt).isFinite, (dt * Double(indices.count)).isFinite else {
-                throw ScopeError("无效采样间隔")
+                throw ScopeError(L("Invalid sample interval."))
             }
         }
         let extra = counter ? 1 : 0
@@ -19,17 +21,19 @@ struct MeterGate: Equatable, Codable, Sendable {
         var width = samples ?? max(1, available)
         if let seconds {
             guard let intervalS, seconds.isFinite, seconds > 0 else {
-                throw ScopeError("按秒设置窗口需要已知时基和正数时长")
+                throw ScopeError(L("A window in seconds requires a known timebase and a positive duration."))
             }
             let rounded = (seconds / intervalS).rounded()
-            guard let n = Int(exactly: rounded), n > 0 else { throw ScopeError("窗口时长不足一个采样间隔或超出范围") }
+            guard let n = Int(exactly: rounded), n > 0 else {
+                throw ScopeError(L("The window is shorter than one sample interval or exceeds the valid range."))
+            }
             width = n
         }
         guard (1...(Waveform.maxSamples - extra)).contains(width) else {
-            throw ScopeError("窗口长度须为正数，含边界样点时不能超过 200 万点")
+            throw ScopeError(L("Use 1–2,000,000 samples per window, including boundary samples."))
         }
         let duration = intervalS.map { Double(width) * $0 }
-        guard duration?.isFinite != false else { throw ScopeError("窗口时长超出范围") }
+        guard duration?.isFinite != false else { throw ScopeError(L("Window duration exceeds the valid range.")) }
         return MeterPlan(first: indices.lowerBound, width: width, durationS: duration, sharedBoundary: counter,
                          total: available / width, remainder: available % width)
     }
@@ -47,8 +51,12 @@ struct MeterPlan: Encodable, Sendable {
     }
 
     var warnings: [String] {
-        if total == 0 { return ["选区不足一个完整窗口，请缩短窗口或扩大测量范围"] }
-        if remainder > 0 { return ["末尾 \(remainder) 个\(sharedBoundary ? "采样间隔" : "样点")不足一窗，未参与统计"] }
+        if total == 0 { return [L("No complete window. Shorten the window or expand the selection.")] }
+        if remainder > 0 {
+            return [sharedBoundary
+                ? L("Trailing sample intervals ({0}) were excluded because they did not fill a window.", remainder)
+                : L("Trailing samples ({0}) were excluded because they did not fill a window.", remainder)]
+        }
         return []
     }
 }
@@ -116,7 +124,7 @@ struct MeterSeries<Row: MeterReading>: Encodable, Sendable {
     init(_ plan: MeterPlan, offset: Int, limit: Int, bins: Int, consumer: ((Row) -> Void)? = nil,
          read: (Int, Range<Int>) throws -> Row) throws {
         guard (0...Waveform.maxSamples).contains(offset), (0...1024).contains(limit),
-              (0...2048).contains(bins) else { throw ScopeError("仪表分页或分箱参数无效") }
+              (0...2048).contains(bins) else { throw ScopeError(L("Invalid meter page or bin count.")) }
         var totals = MeterMoments(), bucket = MeterMoments()
         var page = [Row](), last: Row?, history = [MeterBin]()
         let slots = min(bins, plan.total)
@@ -125,7 +133,7 @@ struct MeterSeries<Row: MeterReading>: Encodable, Sendable {
             let item = try read(i, plan.range(i))
             if i >= offset && page.count < limit { page.append(item) }
             if let v = item.value {
-                guard v.isFinite else { throw ScopeError("仪表读数超出数值范围") }
+                guard v.isFinite else { throw ScopeError(L("Meter reading exceeds the numeric range.")) }
                 totals.add(v)
                 if slots > 0 { bucket.add(v) }
             } else { missing += 1 }

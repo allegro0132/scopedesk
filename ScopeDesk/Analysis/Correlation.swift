@@ -13,7 +13,7 @@ extension ScopeDSP {
     static func compare(_ x: ArraySlice<Double>, _ y: ArraySlice<Double>,
                         intervalS: Double, maxLag: Int = 0) throws -> TraceComparison {
         guard x.count == y.count, (0...32_768).contains(maxLag) else {
-            throw ScopeError("通道比较需要两个等长选区，最大时移为 0…32768 点")
+            throw ScopeError(L("Select two equal-length ranges and a maximum lag of 0–32,768 samples."))
         }
         let bx = try Bounds(x, intervalS: intervalS)
         let by = try Bounds(y, intervalS: intervalS)

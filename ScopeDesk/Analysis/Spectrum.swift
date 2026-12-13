@@ -45,11 +45,11 @@ struct TraceSpectrum: Encodable, Sendable {
     func band(lowHz: Double, highHz: Double) throws -> SpectralBand {
         let nyquist = Double(fftSize / 2) * binHz
         guard lowHz.isFinite, highHz.isFinite, lowHz >= 0, highHz >= lowHz,
-              highHz <= nyquist + 4 * nyquist.ulp else { throw ScopeError("频带必须在 0 至奈奎斯特频率之间") }
+              highHz <= nyquist + 4 * nyquist.ulp else { throw ScopeError(L("Set the frequency band between 0 Hz and Nyquist.")) }
         let lo = lowHz / binHz, hi = highHz / binHz
         let first = max(0, Int(ceil(lo - 4 * lo.ulp)))
         let last = min(fftSize / 2, Int(floor(hi + 4 * hi.ulp)))
-        guard first <= last else { throw ScopeError("频带内没有 FFT 频点") }
+        guard first <= last else { throw ScopeError(L("No FFT bins in the selected band.")) }
         var peak = first
         for i in first...last where amplitudes[i] > amplitudes[peak] { peak = i }
         let scale = amplitudes[peak]
@@ -83,7 +83,7 @@ extension ScopeDSP {
         mutating func transform(inverse: Bool = false) throws {
             let exponent = vDSP_Length(real.count.trailingZeroBitCount)
             guard let setup = vDSP_create_fftsetupD(exponent, FFTRadix(kFFTRadix2)) else {
-                throw ScopeError("无法分配 FFT 工作区")
+                throw ScopeError(L("Cannot allocate the FFT workspace."))
             }
             defer { vDSP_destroy_fftsetupD(setup) }
             real.withUnsafeMutableBufferPointer { r in
@@ -100,7 +100,7 @@ extension ScopeDSP {
                          removeDC: Bool = true, maxFFT: Int = 65_536, peakCount: Int = 8) throws -> TraceSpectrum {
         guard (8...Waveform.maxSamples).contains(x.count),
               (8...1_048_576).contains(maxFFT), (0...64).contains(peakCount) else {
-            throw ScopeError("FFT 需要至少 8 点，变换上限 8…1048576，峰数 0…64")
+            throw ScopeError(L("FFT requires at least eight samples, a size limit of 8–1,048,576 and 0–64 peaks."))
         }
         let capacity = 1 << (Int.bitWidth - 1 - maxFFT.leadingZeroBitCount)
         let selected = x.prefix(capacity)

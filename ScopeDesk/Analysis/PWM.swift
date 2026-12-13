@@ -61,10 +61,10 @@ struct PWMReport: Encodable, Sendable {
               (settings.minDutyPercent...100).contains(settings.maxDutyPercent),
               (0...Double(Waveform.maxSamples)).contains(settings.minHighSamples),
               (0...Double(Waveform.maxSamples)).contains(settings.minLowSamples),
-              (0...100).contains(settings.tolerancePercent) else { throw ScopeError("PWM 限值、分页或分箱参数无效") }
+              (0...100).contains(settings.tolerancePercent) else { throw ScopeError(L("Invalid PWM limits, page or bin count.")) }
         if let nominal = settings.nominalHz {
             guard let dt = intervalS, nominal.isFinite, nominal > 0, nominal <= (1 / dt) / 2 else {
-                throw ScopeError("设定标称频率需要已知时基且频率不得超过采样率的一半")
+                throw ScopeError(L("A nominal frequency requires a known timebase and cannot exceed half the sample rate."))
             }
         }
         let rails = try SignalLevels(samples, intervalS: intervalS)
@@ -72,7 +72,7 @@ struct PWMReport: Encodable, Sendable {
         let band = settings.hysteresis ?? (rails.swing * 0.05)
         guard center.isFinite, band.isFinite, band >= 0, center > rails.minimum, center < rails.maximum,
               center + band <= rails.maximum, center - band >= rails.minimum else {
-            throw ScopeError("阈值和迟滞必须位于信号幅度范围内")
+            throw ScopeError(L("Keep the threshold and hysteresis within the signal range."))
         }
         self.levels = rails; self.threshold = center; self.hysteresis = band
         self.settings = settings; self.offset = offset
@@ -161,11 +161,11 @@ struct PWMReport: Encodable, Sendable {
         maxCycleToCycleSamples = largestChange
         maxCycleToCycleS = dt.flatMap { scale in largestChange.map { $0 * scale } }
         var notes = [String]()
-        if total == 0 { notes.append("没有完整周期，扩大选区或检查阈值") }
-        if intervalS == nil { notes.append("时基未确认，周期与脉宽以点数表示") }
-        if rails.fractionNearRails < 0.65 { notes.append("双电平不明显，请确认 PWM 波形与阈值") }
+        if total == 0 { notes.append(L("No complete cycle. Expand the selection or check the threshold.")) }
+        if intervalS == nil { notes.append(L("Unknown timebase. Period and pulse width are in samples.")) }
+        if rails.fractionNearRails < 0.65 { notes.append(L("The two levels are unclear. Check the PWM waveform and threshold.")) }
         if let hi = highSamples, let lo = lowSamples, min(hi.minimum, lo.minimum) < 2 {
-            notes.append("最短脉宽不足 2 点，可能漏检或受采样量化影响")
+            notes.append(L("The shortest pulse spans fewer than two samples and may be missed or affected by sampling resolution."))
         }
         warnings = notes
     }

@@ -41,24 +41,26 @@ struct SignalLevels: Codable, Sendable {
     init(_ samples: ArraySlice<Double>, intervalS: Double?, low: Double? = nil, high: Double? = nil) throws {
         let bounds = try ScopeDSP.Bounds(samples, intervalS: intervalS ?? 1)
         minimum = bounds.low; maximum = bounds.high
-        guard bounds.span > 0 else { throw ScopeError("信号为常量，没有可测量的电平变化") }
+        guard bounds.span > 0 else { throw ScopeError(L("A constant signal has no measurable level change.")) }
         let lower, upper: Double
         if let low, let high {
             let mid = low + (high - low) * 0.5
             guard low.isFinite, high.isFinite, low < high, (high - low).isFinite,
                   mid > minimum, mid < maximum, bounds.span / (high - low) < 1e6,
-                  (high - low) / bounds.span < 1e6 else { throw ScopeError("参考电平应按升序设置，且信号须穿过电平中点") }
+                  (high - low) / bounds.span < 1e6 else {
+                throw ScopeError(L("Set reference levels in ascending order. The signal must cross their midpoint."))
+            }
             lower = low; upper = high
             manual = true
         } else {
-            guard low == nil && high == nil else { throw ScopeError("参考电平需要同时指定高电平和低电平") }
+            guard low == nil && high == nil else { throw ScopeError(L("Specify both the high and low reference levels.")) }
             let histogram = PlateauHistogram(samples, low: bounds.low, high: bounds.high)
             (lower, upper) = histogram.fitted(to: samples).plateaus
             manual = false
         }
         guard upper > lower, lower + 0.1 * (upper - lower) > lower,
               upper - 0.1 * (upper - lower) < upper else {
-            throw ScopeError("无法分离两个电平，请指定参考电平或缩小测量范围")
+            throw ScopeError(L("Cannot separate the two levels. Set the reference levels or narrow the measurement range."))
         }
         self.low = lower; self.high = upper
         let tolerance = 0.10 * (upper - lower)

@@ -34,28 +34,28 @@ struct DDCPlan: Sendable {
     init(frame input: ScopeFrame, range: Range<Int>, channel: String, quadrature: String? = nil,
          settings: DDCSettings) throws {
         guard let dt = input.intervalS, let start = input.startS else {
-            throw ScopeError("数字下变频需要已知采样率与首点时间")
+            throw ScopeError(L("Digital downconversion requires a known sample rate and start time."))
         }
         guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= input.count,
               input.values[channel] != nil, quadrature != channel,
               quadrature.map({ input.values[$0] != nil }) ?? true else {
-            throw ScopeError("请选择有效的下变频选区与不重复的输入通道")
+            throw ScopeError(L("Select a valid downconversion range and distinct input channels."))
         }
         guard ["V", "FS", "code", "word"].contains(input.unit) else {
-            throw ScopeError("下变频支持 V、FS、code 或 word 输入")
+            throw ScopeError(L("Downconversion supports V, FS, code or word inputs."))
         }
         let d = settings.decimation, lo = settings.centerHz, hz = 1 / dt
         guard (1...65_536).contains(d), lo.isFinite, settings.phaseDegrees.isFinite,
               abs(lo) < hz * 0.5, (dt * Double(d)).isFinite else {
-            throw ScopeError("抽取倍数应为 1…65536，本振频率须在输入奈奎斯特区间内，相位与时基须有效")
+            throw ScopeError(L("Use decimation of 1–65,536, an LO within the input Nyquist band, a finite phase and a valid timebase."))
         }
         let clock = dt * Double(d)
         let rate = 1 / clock
-        guard (start * lo).isFinite else { throw ScopeError("下变频本振时间超出数值范围") }
+        guard (start * lo).isFinite else { throw ScopeError(L("Downconversion LO timing exceeds the numeric range.")) }
         let prior = input.metadata.details
         guard let parentCenter = Double(prior["centerHz"] ?? "0"), parentCenter.isFinite,
               (parentCenter + lo).isFinite, lo == 0 || parentCenter + lo != parentCenter else {
-            throw ScopeError("输入的中心频率无效或超出可表示范围")
+            throw ScopeError(L("The input center frequency is invalid or out of range."))
         }
         var edge = min(rate * 0.5, hz * 0.5 - abs(lo))
         if quadrature == nil { edge = min(edge, abs(lo)) }
@@ -67,19 +67,19 @@ struct DDCPlan: Sendable {
             guard channel == "I", quadrature == "Q", let b = prior["bandwidthHz"].flatMap(Double.init),
                   b > 0, b <= hz,
                   let angle = Double(prior["totalPhaseDegrees"] ?? prior["phaseDegrees"] ?? "0"), angle.isFinite else {
-                throw ScopeError("级联下变频需要前一级完整的 I、Q、有效带宽及源点步长")
+                throw ScopeError(L("Cascaded DDC requires I, Q, passband and source stride from the previous stage."))
             }
             edge = min(edge, b * 0.5 - abs(lo))
             phase = (phase + angle.remainder(dividingBy: 360)).remainder(dividingBy: 360)
         } else if mapping != nil {
-            guard channel == "M", quadrature == nil else { throw ScopeError("数学投影 M 须按实数输入下变频") }
+            guard channel == "M", quadrature == nil else { throw ScopeError(L("Downconvert math projection M as a real input.")) }
         }
         guard edge > 0 else {
-            throw ScopeError("实输入须选择非零中频，复输入的本振须落在前一级有效通带内")
+            throw ScopeError(L("Real input requires a nonzero IF. For complex input, place the LO within the previous passband."))
         }
         let width = settings.bandwidthHz ?? 1.6 * edge
         guard width.isFinite, width * 0.5 > 0, width * 0.5 < edge else {
-            throw ScopeError("双边通带宽度须大于零并小于 \(2 * edge) Hz，给镜像和抗混叠滤波留出过渡带")
+            throw ScopeError(L("Use a full passband width between 0 and {0} Hz to allow for image and alias rejection.", 2 * edge))
         }
         let half = try DDCFilter.requiredRadius(rate: hz, pass: width * 0.5, stop: edge, count: range.count)
         // A center is usable only if the entire odd symmetric kernel lies
@@ -88,21 +88,21 @@ struct DDCPlan: Sendable {
         let first = begin + (d - (input.first + begin) % d) % d
         let lastAllowed = range.upperBound - 1 - half
         guard first <= lastAllowed else {
-            throw ScopeError("选区中没有与原始抽取网格对齐的完整滤波窗口，请扩大选区")
+            throw ScopeError(L("No complete filter window aligns with the source decimation grid. Expand the selection."))
         }
         let count = 1 + (lastAllowed - first) / d
         let last = first + (count - 1) * d
         guard stride <= Int.max / d, input.first + last + half <= (Int.max - previousRadius) / stride,
               (input.first + first - half) * stride >= previousRadius,
               (dt / Double(stride)) > 0 else {
-            throw ScopeError("下变频源点坐标或抽取步长超出范围")
+            throw ScopeError(L("Downconversion source position or decimation stride is out of range."))
         }
         var axis = input.metadata
         let time = ScopeFrame.shiftedStart(first, startS: start, intervalS: dt,
                                            residualS: axis.startCorrection?.residualS ?? 0, into: &axis)
         guard time.isFinite, time + clock > time, (time + Double(count) * clock).isFinite,
               count < 2 || time + Double(count - 1) * clock > time + Double(count - 2) * clock else {
-            throw ScopeError("下变频输出时间轴无效或精度不足")
+            throw ScopeError(L("The downconverted time axis is invalid or lacks precision."))
         }
         self.settings = settings
         inputStartS = start
@@ -247,11 +247,11 @@ private struct DDCFilter {
         let transition = (stop - pass) / rate
         let estimate = ceil((Self.attenuation - 7.95) / (2.285 * 4 * Double.pi * transition))
         guard estimate.isFinite, estimate <= Double((Waveform.maxSamples - 1) / 2) else {
-            throw ScopeError("下变频过渡带过窄，滤波器超过记录上限，请缩小带宽或降低抽取倍数")
+            throw ScopeError(L("The transition band is too narrow for the filter length limit. Reduce bandwidth or decimation."))
         }
         let n = max(16, Int(estimate))
         guard 2 * n + 1 <= count else {
-            throw ScopeError("下变频滤波器需要至少 \(2 * n + 1) 个输入点，请扩大选区、缩小带宽或降低抽取倍数")
+            throw ScopeError(L("DDC needs {0} input samples or more. Expand the range or reduce bandwidth or decimation.", 2 * n + 1))
         }
         return n
     }
@@ -277,7 +277,7 @@ private struct DDCFilter {
             sum.add(2 * h)
         }
         let gain = sum.value
-        guard gain.isFinite && gain > 0 else { throw ScopeError("下变频滤波器归一化失败") }
+        guard gain.isFinite && gain > 0 else { throw ScopeError(L("Cannot normalize the downconversion filter.")) }
         for i in kernel.indices { kernel[i] /= gain }
         coefficients = kernel
     }
