@@ -5,6 +5,52 @@ import Foundation
         do { try block(); fatalError("invalid input accepted") } catch {}
     }
 
+    static func radioHold() throws {
+        let options = RFSettings(fftSize: 256, overlap: 0, lowHz: 30_000, highHz: 190_000)
+        func tone(_ n: Int, _ bin: Double, _ gain: Double, center: Double? = 91e6,
+                  clock: Double = 1e-6) throws -> ScopeFrame {
+            let x = (0..<n).map { gain * cos(2 * .pi * bin * Double($0) / 256) }
+            var info = ScopeFrame.Metadata(format: "csv", origin: "file", totalSamples: n)
+            info.details["centerHz"] = center.map { String($0) }
+            return try ScopeFrame(channels: ["A0"], values: ["A0": x], unit: "V",
+                                  startS: 0, intervalS: clock, source: "test", metadata: info)
+        }
+        func measure(_ frame: ScopeFrame, _ settings: RFSettings) throws -> RFReport {
+            try RFReport(frame.values["A0"]![...], unit: frame.unit, intervalS: frame.clock(), settings: settings)
+        }
+        let first = try tone(256, 16, 1)
+        let second = try tone(3 * 256 + 17, 32, 2)
+        let a = try measure(first, options)
+        var noImage = options
+        noImage.waterfallRows = 0
+        let b = try measure(second, noImage)
+        var hold = try RFHold(a, frame: first)
+        try hold.include(b, frame: second)
+        precondition(hold.frames == 2 && hold.segments == 4 && hold.peakBin == 32)
+        let joined = first.values["A0"]! + second.values["A0"]!
+        let all = try RFReport(joined[...], unit: "V", intervalS: 1e-6, settings: options)
+        for i in 0..<all.binCount {
+            precondition(abs(hold.meanPower[i] - all.meanPower[i]) < 1e-13)
+            precondition(hold.maxPower[i] == all.maxPower[i] && hold.minPower[i] == all.minPower[i])
+        }
+        let largest = try tone(512, 80, 10)
+        try hold.include(measure(largest, options), frame: largest)
+        precondition(hold.peakBin == 32 && hold.maxPower[80] > hold.maxPower[32])
+        let quiet = try tone(500, 32, 0)
+        let empty = try RFHold(measure(quiet, options), frame: quiet)
+        precondition(empty.peakBin == nil)
+        var different = options
+        different.window = .blackman
+        let original = hold.meanPower
+        reject { try hold.include(measure(second, different), frame: second) }
+        for bad in try [tone(256, 16, 1, center: 90e6), tone(256, 16, 1, center: nil),
+                        tone(256, 16, 1, clock: 4e-7), tone(128, 16, 1)] {
+            reject { try hold.include(measure(bad, options), frame: bad) }
+        }
+        precondition(hold.frames == 3 && hold.segments == 6 && hold.meanPower == original)
+        print("RF hold: segment-weighted power, extrema, selected peak and incompatible grids passed")
+    }
+
     static func radioRoll() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
@@ -172,6 +218,7 @@ import Foundation
     }
 
     static func main() throws {
+        try radioHold()
         let samples: [Double] = [1, 1, 100, -20, -12, -30, 23, 12, 5, 7, 9]
         let index = PeakIndex(samples)
         let peaks = try index.peakWindows(0..<11, width: 4, limit: 3)

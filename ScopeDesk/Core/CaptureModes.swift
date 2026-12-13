@@ -27,31 +27,35 @@ extension ScopeFrame {
     /// Frequency settings are independent of capture position. Averages may
     /// align different records by page index, while Roll must also check
     /// continuity of the source, parent coordinates and absolute clock.
-    fileprivate func matchesRadio(of other: ScopeFrame, mapping: DDCMapping?, incoming: DDCMapping?) -> Bool {
-        let a = metadata.details, b = other.metadata.details
-        if a["centerHz"] != nil || b["centerHz"] != nil {
-            guard let hz = a["centerHz"].flatMap(Double.init), hz.isFinite,
-                  hz == b["centerHz"].flatMap(Double.init) else { return false }
-        }
-        let sigmf = metadata.format == "sigmf" || other.metadata.format == "sigmf" ||
-            a["datatype"] != nil || b["datatype"] != nil
-        if sigmf {
-            guard metadata.format == other.metadata.format, a["datatype"] == b["datatype"] else { return false }
-        }
-        if mapping != nil || incoming != nil {
-            guard metadata.format == other.metadata.format, let mapping, let incoming,
-                  mapping.sourceStride == incoming.sourceStride, mapping.sourceDelaySamples == incoming.sourceDelaySamples,
-                  mapping.inputStride == incoming.inputStride,
-                  ["inputFormat", "inputChannel", "inputType", "quadrature", "loHz", "phaseDegrees",
-                   "totalPhaseDegrees", "phaseReference", "bandwidthHz", "stopbandHz", "filterTaps",
-                   "filter", "mixerGain", "ddcProjection"].allSatisfy({ a[$0] == b[$0] }) else { return false }
-        }
-        if metadata.format == "math" && (mapping != nil || sigmf) {
-            guard ["operation", "channel", "other", "width", "cutoffHz"].allSatisfy({ a[$0] == b[$0] }) else {
-                return false
+    struct RadioProfile: Equatable, Sendable {
+        let centerHz: Double?
+        let format: String?
+        let sourceStride, delay, inputStride: Int?
+        let settings: [String?]
+
+        init?(_ frame: ScopeFrame, mapping: DDCMapping?) {
+            let values = frame.metadata.details
+            centerHz = values["centerHz"].flatMap(Double.init)
+            guard values["centerHz"] == nil || centerHz?.isFinite == true else { return nil }
+            let sigmf = frame.metadata.format == "sigmf" || values["datatype"] != nil
+            format = sigmf || mapping != nil ? frame.metadata.format : nil
+            sourceStride = mapping?.sourceStride
+            delay = mapping?.sourceDelaySamples
+            inputStride = mapping?.inputStride
+            var keys = sigmf ? ["datatype"] : []
+            if mapping != nil {
+                keys += ["inputFormat", "inputChannel", "inputType", "quadrature", "loHz", "phaseDegrees",
+                         "totalPhaseDegrees", "phaseReference", "bandwidthHz", "stopbandHz", "filterTaps",
+                         "filter", "mixerGain", "ddcProjection"]
             }
+            if format == "math" { keys += ["operation", "channel", "other", "width", "cutoffHz"] }
+            settings = keys.map { values[$0] }
         }
-        return true
+    }
+
+    fileprivate func matchesRadio(of other: ScopeFrame, mapping: DDCMapping?, incoming: DDCMapping?) -> Bool {
+        guard let profile = RadioProfile(self, mapping: mapping) else { return false }
+        return profile == RadioProfile(other, mapping: incoming)
     }
 
     func sameStream(as other: ScopeFrame) -> Bool {
