@@ -1,0 +1,10 @@
+#!/bin/bash
+# Offline only. Do not access the system extension or any card.
+source "$(dirname "$0")/swift.sh"
+check() {
+    local suite="$1"
+    shift
+    "${compiler[@]}" "${base[@]}" "$@" "ScopeDesk/Tests/${suite}Tests.swift" -o "$out/test-$suite"
+    "$out/test-$suite"
+}
+check Index ScopeDesk/Core/SampleIndex.swift ScopeDesk/Core/TriggerSearch.swift

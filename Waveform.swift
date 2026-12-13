@@ -1,0 +1,282 @@
+import Foundation
+
+/// A single, uniformly sampled timebase. Values are volts at the input.
+/// No implicit alignment or interpolation between independently clocked cards.
+struct Waveform {
+    static let maxSamples = 2_000_000
+    let startS: Double
+    let intervalS: Double
+    let volts: [String: [Double]]
+    let count: Int
+
+    init(startS: Double, intervalS: Double, volts: [String: [Double]]) throws {
+        guard let count = volts.values.first?.count, (1...Self.maxSamples).contains(count) else {
+            throw ScopeError("每个通道须有 1 至 200 万个样点")
+        }
+        // Keep squared samples and their complete sum representable.
+        let limit = sqrt(Double.greatestFiniteMagnitude / Double(count) / 2)
+        guard
+              startS.isFinite, intervalS.isFinite, intervalS > 0, (1 / intervalS).isFinite,
+              (startS + Double(count) * intervalS).isFinite, startS + intervalS > startS,
+              Set(volts.keys).isSubset(of: ScopeSettings.names),
+              volts.values.allSatisfy({ $0.count == count && $0.allSatisfy { $0.isFinite && abs($0) <= limit } })
+        else { throw ScopeError("波形的时间轴、通道或电压数据无效") }
+        self.startS = startS
+        self.intervalS = intervalS
+        self.volts = volts
+        self.count = count
+    }
+
+    // CSV is intentionally a strict numeric exchange format. A gap in the
+    // timestamps must not silently change frequency or trigger measurements.
+    static func csv(_ url: URL) throws -> Waveform {
+        guard let raw = String(data: try boundedFile(url, maxMiB: 128), encoding: .utf8) else {
+            throw ScopeError("请使用 UTF-8 编码的 CSV")
+        }
+        var times = [Double]()
+        var names = [String]()
+        var columns = [[Double]]()
+        var failure: ScopeError?
+        var line = 0
+        raw.enumerateLines { text, stop in
+            line += 1
+            if text.isEmpty { return }
+            guard text.utf8.count <= 512 else {
+                failure = ScopeError("CSV 第 \(line) 行过长")
+                stop = true
+                return
+            }
+            let fields = text.split(separator: ",", maxSplits: 5, omittingEmptySubsequences: false)
+                .map { field -> Substring in
+                    if field.first?.isWhitespace == true || field.last?.isWhitespace == true {
+                        return Substring(field.trimmingCharacters(in: .whitespaces))
+                    }
+                    return field
+                }
+            if names.isEmpty {
+                names = fields.dropFirst().map(String.init)
+                guard fields.first == "time_s" || fields.first == "\u{feff}time_s",
+                      !names.isEmpty, Set(names).count == names.count,
+                      Set(names).isSubset(of: ScopeSettings.names) else {
+                    failure = ScopeError("首列应为 time_s，后接不重复的 A0、A1、B0 或 B1 电压列")
+                    stop = true
+                    return
+                }
+                columns = Array(repeating: [], count: names.count)
+                return
+            }
+            let values = fields.compactMap { Double($0) }
+            guard fields.count == names.count + 1, values.count == fields.count, values.allSatisfy(\.isFinite),
+                  times.last.map({ values[0] > $0 }) ?? true else {
+                failure = ScopeError("CSV 第 \(line) 行列数、数值或时间顺序异常")
+                stop = true
+                return
+            }
+            if times.count >= Self.maxSamples {
+                failure = ScopeError("一次最多读取 200 万行，请截取一段波形")
+                stop = true
+                return
+            }
+            times.append(values[0])
+            for i in names.indices { columns[i].append(values[i + 1]) }
+        }
+        if let failure { throw failure }
+        guard times.count >= 2, let first = times.first, let last = times.last else {
+            throw ScopeError("CSV 至少需要两个采样点")
+        }
+        let interval = (last - first) / Double(times.count - 1)
+        for (i, time) in times.enumerated() {
+            let error = abs(time - (first + Double(i) * interval))
+            if error > max(interval * 1e-5, 4 * max(first.ulp, last.ulp)) {
+                throw ScopeError("采样间隔不均匀或有丢点，样点 \(i) 超出允许误差")
+            }
+        }
+        return try Waveform(startS: first, intervalS: interval,
+                            volts: Dictionary(uniqueKeysWithValues: zip(names, columns)))
+    }
+
+    // NI-SCOPE FetchBinary16 exports already have per-waveform coefficients.
+    // They are not raw PCI payloads. Never infer a 10-bit alignment or gain.
+    struct Binary16: Decodable {
+        struct Trace: Decodable {
+            let gain: Double
+            let offset: Double
+            let codes: [Int16]
+        }
+        let startS: Double
+        let intervalS: Double
+        let channels: [String: Trace]
+
+        func scaled() throws -> Waveform {
+            guard !channels.isEmpty, Set(channels.keys).isSubset(of: ScopeSettings.names) else {
+                throw ScopeError("Binary16 通道名仅允许 A0、A1、B0、B1")
+            }
+            let volts = try channels.mapValues { trace -> [Double] in
+                guard trace.codes.count <= Waveform.maxSamples else {
+                    throw ScopeError("每个 Binary16 通道最多 200 万点")
+                }
+                guard trace.gain.isFinite, trace.gain != 0, trace.offset.isFinite else {
+                    throw ScopeError("Binary16 必须提供实际的增益和偏移系数")
+                }
+                return trace.codes.map { Double($0) * trace.gain + trace.offset }
+            }
+            return try Waveform(startS: startS, intervalS: intervalS, volts: volts)
+        }
+    }
+
+    static func load(_ url: URL) throws -> Waveform {
+        if url.pathExtension.lowercased() == "json" {
+            return try JSONDecoder().decode(Binary16.self, from: boundedFile(url, maxMiB: 32)).scaled()
+        }
+        return try csv(url)
+    }
+
+    struct Window {
+        let range: Range<Int>
+        let reference: Int
+        let channels: [String]
+    }
+
+    var whole: Window { Window(range: 0..<count, reference: 0, channels: volts.keys.sorted()) }
+
+    func windows(_ settings: ScopeSettings) throws -> [Window] {
+        _ = try settings.plan()
+        let names = settings.enabled
+        let missing = names.filter { volts[$0] == nil }
+        guard missing.isEmpty else {
+            throw ScopeError("文件缺少 \(missing.joined(separator: "、"))，请先在输入设置中停用这些通道")
+        }
+        let samples = settings.samples, pre = settings.pretrigger, trigger = settings.trigger
+        if settings.mode == .continuous {
+            // A file ends with a valid, possibly partial block. All blocks
+            // retain the original timebase. No artificial retrigger or gaps.
+            return stride(from: 0, to: count, by: samples).map { start in
+                Window(range: start..<min(start + samples, count), reference: 0, channels: names)
+            }
+        }
+        guard samples <= count else { throw ScopeError("波形短于所需的单条记录") }
+        guard [.immediate, .edge, .hysteresis].contains(trigger.mode) else {
+            throw ScopeError("文件回放仅支持立即触发、模拟通道边沿和迟滞触发")
+        }
+        func sampleCeiling(_ seconds: Double) -> Int {
+            let ticks = min(Double(count + 1), seconds / intervalS)
+            let nearest = ticks.rounded()
+            return Int(nearest > 0 && abs(ticks - nearest) <= 4 * ticks.ulp ? nearest : ceil(ticks))
+        }
+        // Place the first stored sample at or after (event + delay - pre * dt).
+        // The reference continues to identify the original event, including
+        // when a delay moves it outside the selected record.
+        let shift = sampleCeiling(trigger.delayS) - pre
+        let hold = sampleCeiling(trigger.holdoffS)
+        var results = [Window]()
+        var earliest = max(0, -shift)
+        func accept(_ index: Int) {
+            let start = index + shift
+            results.append(Window(range: start..<(start + samples), reference: index, channels: names))
+            // Enforce non-overlap and holdoff in the file's actual timebase.
+            earliest = index + max(samples, hold)
+        }
+        let lastAllowed = count - samples - shift
+        if trigger.mode == .immediate {
+            while earliest <= lastAllowed && results.count < settings.records { accept(earliest) }
+        } else {
+            guard let trace = volts[trigger.source] else { throw ScopeError("文件中没有该模拟触发源") }
+            var detector = EdgeDetector(trigger)
+            for i in trace.indices {
+                if i > lastAllowed || results.count == settings.records { break }
+                if detector.push(trace[i]), i >= earliest { accept(i) }
+            }
+        }
+        guard results.count == settings.records else {
+            throw ScopeError("只找到 \(results.count) / \(settings.records) 条完整记录，请调整触发或记录长度")
+        }
+        return results
+    }
+
+    func measurements(_ window: Window) -> [String: Measurement] {
+        var result = [String: Measurement]()
+        for name in window.channels {
+            if let values = volts[name] { result[name] = Measurement(values[window.range], intervalS: intervalS) }
+        }
+        return result
+    }
+
+    func export(_ window: Window, relative: Bool) -> Data {
+        let traces = window.channels.compactMap { volts[$0] }
+        var output = "time_s," + window.channels.joined(separator: ",") + "\n"
+        for i in window.range {
+            let time = relative ? Double(i - window.reference) * intervalS : startS + Double(i) * intervalS
+            output += String(time)
+            for trace in traces { output += "," + String(trace[i]) }
+            output += "\n"
+        }
+        return Data(output.utf8)
+    }
+}
+
+/// Normalize falling edges to rising edges. After a crossing, rearm only
+/// once the signal has returned past the hysteresis boundary.
+struct EdgeDetector {
+    private let sign: Double
+    private let level: Double
+    private let arm: Double
+    private var armed = false
+    private var previous: Double?
+
+    init(_ trigger: Trigger) {
+        sign = trigger.slope == .rising ? 1 : -1
+        level = trigger.levelV * sign
+        arm = trigger.armLevelV * sign
+    }
+
+    mutating func push(_ value: Double) -> Bool {
+        let v = sign * value
+        defer { previous = v }
+        if v <= arm && v < level { armed = true }
+        if armed, let previous, previous < level, v >= level {
+            armed = false
+            return true
+        }
+        return false
+    }
+}
+
+struct Measurement: Encodable, Equatable {
+    let minimumV: Double
+    let maximumV: Double
+    let peakToPeakV: Double
+    let meanV: Double
+    let rmsV: Double
+    let frequencyHz: Double?
+
+    init(_ samples: ArraySlice<Double>, intervalS: Double) {
+        var low = Double.infinity, high = -Double.infinity, sum = 0.0, squares = 0.0
+        for v in samples {
+            low = min(low, v)
+            high = max(high, v)
+            sum += v
+            squares += v * v
+        }
+        minimumV = low
+        maximumV = high
+        peakToPeakV = high - low
+        meanV = sum / Double(samples.count)
+        rmsV = sqrt(squares / Double(samples.count))
+
+        // Mid-level rising edges with 5% rearm and linear interpolation.
+        let mid = (high + low) / 2
+        var detector = EdgeDetector(Trigger(mode: .hysteresis, levelV: mid, hysteresisV: (high - low) * 0.05))
+        var first = 0.0, last = 0.0, crossings = 0
+        for i in samples.indices where detector.push(samples[i]) {
+            let before = samples[i - 1]
+            last = Double(i - 1) + (mid - before) / (samples[i] - before)
+            if crossings == 0 { first = last }
+            crossings += 1
+        }
+        if crossings >= 2, last > first {
+            frequencyHz = Double(crossings - 1) / (last - first) / intervalS
+        } else {
+            frequencyHz = nil
+        }
+    }
+}

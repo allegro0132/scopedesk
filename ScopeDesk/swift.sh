@@ -1,0 +1,10 @@
+#!/bin/bash
+# Source from the build/test entry points. Keep build products out of PXIeHost.app.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+out="$PWD/build/ScopeDesk"
+mkdir -p "$out/modules"
+compiler=(xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -swift-version 5
+          -warnings-as-errors -module-cache-path "$out/modules")
+base=(Scope.swift Acquisition.swift Waveform.swift CaptureQueue.swift CaptureArchive.swift)
