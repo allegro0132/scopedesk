@@ -102,7 +102,12 @@ struct IQReport: Encodable, Sendable {
         let floor = peak * pow(10, settings.phaseFloorDB / 20)
         phaseFloor = floor
 
-        let thresholds = (0...12).map { rms * pow(10, Double($0) / 20) }
+        // An exactly constant envelope can straddle the rounded RMS by
+        // a few ulps. Do not classify roundoff as a 0 dB exceedance.
+        let thresholds = (0...12).map { index -> Double in
+            let t = rms * pow(10, Double(index) / 20)
+            return t + 8 * t.ulp
+        }
         var counts = [Int](repeating: 0, count: thresholds.count)
         var last: Double?, phases = 0, valid = 0, mean = 0.0, variance = 0.0
         var lo = 1.0, hi = -1.0

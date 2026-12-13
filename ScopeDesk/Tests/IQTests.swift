@@ -18,6 +18,12 @@ import Foundation
         near(a.envelopeRMS, 3); near(a.envelopePeak, 3); near(a.paprDB, 0)
         near(a.iDC, 2.5); near(a.qDC, 0.2); near(a.qOverIDB, 0); near(a.correlation, 0)
         near(a.meanCyclesPerSample, 1 / 16); near(a.meanFrequencyHz, 10000)
+        let theta = (0..<1024).map { 2 * Double.pi * 100 * Double($0) / 1024 }
+        let flat = try IQReport(theta.map(cos)[...], theta.map(sin)[...], unit: "FS", intervalS: 1 / 1024)
+        precondition(flat.ccdf.count == 13 && flat.ccdf.allSatisfy { $0.count == 0 })
+        let change = [1.0, 1 + 1e-12, 1 - 1e-12]
+        let perturbed = try IQReport(change[...], [0, 0, 0][...], unit: "V", intervalS: 1)
+        precondition(perturbed.ccdf[0].count == 1)
         precondition(a.point(13).frequencyHz == nil && a.validFrequencyCount == n - 1 && a.validPhaseCount == n)
         precondition(a.firstSample == 13 && a.samplesUsed == n && a.imageRejectionDB == nil)
         for k in r.dropFirst() {

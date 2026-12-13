@@ -127,6 +127,12 @@ enum RFSpectrumTests {
                 precondition(e.peak?.bin == (nyquist ? n / 2 : 0))
                 close(e.totalPower, 1)
                 close(e.peak!.tonePower, 1)
+                let bin = nyquist ? n / 2 - 1 : 1
+                let cycle = 2 * Double.pi * Double(bin) / Double(n)
+                let near = (0..<n).map { cos(cycle * Double($0)) }
+                let p = try RFReport(near[...], unit: "V", intervalS: dt, settings: config)
+                precondition(p.peak?.bin == bin)
+                if window != .blackman { close(p.peak!.toneDBm!, 10) }
             }
         }
         let phi = (0..<n).map { 2 * Double.pi * Double($0) / Double(n) }

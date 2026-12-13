@@ -19,7 +19,7 @@ struct RFSettings: Equatable, Codable, Sendable {
     var waterfallColumns = 512
     var fullScale: Double?
 
-    fileprivate func validate(_ unit: String) throws {
+    func validate(_ unit: String) throws {
         guard (16...262_144).contains(fftSize), fftSize.nonzeroBitCount == 1 else {
             throw ScopeError("频谱 FFT 长度需为 16…262144 之间的 2 的幂")
         }
@@ -204,17 +204,16 @@ private struct RFAxis: Sendable {
         guard let maximum = powers[first...last].max(), maximum > 0 else { return [] }
         let cutoff = maximum * 1e-24
         let periodic = complex && first == 0 && last == bins - 1
-        func magnitude(_ i: Int) -> Double {
-            // Compare the underlying DFT before one-sided folding at DC/Nyquist.
-            (complex || i == 0 || i == bins - 1) ? powers[i] : powers[i] * 0.5
-        }
+        // The markers, ranking and trace all use the same bin powers.
+        // Unfolding only the interior bins creates false DC/Nyquist peaks
+        // for a windowed real sinusoid one bin away from either endpoint.
         var top = [Int]()
         for i in first...last {
             let p = powers[i]
             guard p > cutoff, top.count < limit || p > powers[top[limit - 1]] else { continue }
-            let before = i > first ? magnitude(i - 1) : (periodic ? magnitude(last) : -1)
-            let after = i < last ? magnitude(i + 1) : (periodic ? magnitude(first) : -1)
-            guard magnitude(i) > before && magnitude(i) >= after else { continue }
+            let before = i > first ? powers[i - 1] : (periodic ? powers[last] : -1)
+            let after = i < last ? powers[i + 1] : (periodic ? powers[first] : -1)
+            guard p > before && p >= after else { continue }
             let position = top.firstIndex { powers[$0] < p } ?? top.count
             top.insert(i, at: position)
             if top.count > limit { top.removeLast() }
