@@ -349,8 +349,9 @@ final class DeskModel: ObservableObject {
         if initial.source == .simulation && initial == lastRequest {
             initial.offset = frame.first + frame.count
         } else if initial.source == .simulation { initial.offset = 0 }
-        let useMath = appliedMath?.reference == nil && initial.source == lastRequest?.source && initial.file == lastRequest?.file &&
-            initial.splitLanes == lastRequest?.splitLanes ? appliedMath : nil
+        let sameInputs = lastRequest.map { initial.hasSameInputs(as: $0) } ?? false
+        if lastRequest != nil && !sameInputs { armed = false }
+        let useMath = appliedMath?.reference == nil && sameInputs ? appliedMath : nil
         let search = armed ? trigger : nil, triggerName = triggerChannel
         let sharing = loop && shareRun
         let follow = loop && initial.source == .file && initial.followLatest

@@ -43,6 +43,21 @@ struct DeskTests {
         precondition(model.activeReference == nil && model.error == nil)
         model.clearReference()
         precondition(model.reference == nil)
+        model.apply(.init(operation: .subtract))
+        try await wait { !model.locked }
+        model.armed = true
+        model.triggerChannel = "A0"
+        model.request.simulation.channels = ["B0": ScopeSimulation().channels["B0"]!]
+        model.acquire()
+        try await wait { !model.locked }
+        precondition(model.channels == ["B0"] && model.error == nil && !model.armed && model.appliedMath == nil)
+        var device = DeskRequest()
+        device.source = .device
+        var changed = device
+        changed.card = "B"
+        precondition(changed.hasSameInputs(as: device))
+        changed.cache = .dma
+        precondition(!changed.hasSameInputs(as: device))
     }
 
     /// Use the same selection, annotation and export methods as the buttons.
@@ -228,6 +243,10 @@ struct DeskTests {
         await model.refreshAnalysis()
         let rawReport = try String(decoding: model.selection.report(model.current!), as: UTF8.self)
         precondition(!rawReport.contains("frequencyHz") && !rawReport.contains("intervalS"))
+        if model.current?.comparison != nil || rawReport.contains("\"comparison\"") {
+            print("Unexpected self-comparison after switching from a channel pair to one raw trace")
+            exit(1)
+        }
 
         let dma = root.appendingPathComponent("dma.raw")
         try (0..<512).map { UInt16($0).littleEndian }.withUnsafeBytes { Data($0) }.write(to: dma)

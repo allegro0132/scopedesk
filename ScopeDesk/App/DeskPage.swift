@@ -74,6 +74,20 @@ struct DeskRequest: Equatable {
     var card = "A"
     var cache = ScopeCacheKind.normal
 
+    /// Trigger levels and expressions are tied to channel names and units.
+    /// Editing timing, page size or amplitude alone keeps them applicable.
+    func hasSameInputs(as previous: Self) -> Bool {
+        guard source == previous.source else { return false }
+        switch source {
+        case .simulation:
+            return Set(simulation.channels.keys) == Set(previous.simulation.channels.keys)
+        case .file:
+            return file == previous.file && raw == previous.raw && splitLanes == previous.splitLanes
+        case .device:
+            return cache == previous.cache && raw == previous.raw && splitLanes == previous.splitLanes
+        }
+    }
+
     func acquire() throws -> ScopeFrame {
         switch source {
         case .simulation: return try .simulate(simulation, first: offset)
@@ -265,7 +279,7 @@ struct DeskPage {
             }
         case .time, .xy: break
         }
-        if key.compare && channels.contains(key.other) && unit(key.channel) == unit(key.other) {
+        if key.compare && key.channel != key.other && channels.contains(key.other) && unit(key.channel) == unit(key.other) {
             result.comparison = try ScopeDSP.compare(x, values(key.other, range), intervalS: dt, maxLag: key.lag)
         }
         if let ref = key.reference {
