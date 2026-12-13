@@ -1,6 +1,8 @@
 # ScopeDesk 射频实验
 
-这些文件由 ScopeDesk 的离线模拟源生成，可以在没有 PXIe 板卡的 Mac 上复查。解压后在 ScopeDesk 按 ⌘O 打开快照。
+[English](README.en.md)
+
+这些文件由 ScopeDesk 的离线模拟源生成，可以在没有 PXIe 板卡的 Mac 上复查。解压后在 ScopeDesk 里按 ⌘O 打开快照。
 
 ## 实验一　从实中频到 16-QAM
 
@@ -21,7 +23,7 @@
 
 ## 通过 MCP 复查
 
-将本地 stdio 服务 `scopedesk-mcp` 的参数设为 `--root` 和本文件夹的绝对路径。下面的调用使用相对于该目录的文件名。
+将本地 stdio 服务 `scopedesk-mcp` 的参数设为 `--root` 和本文件夹的绝对路径。要使用简体中文工具说明，可加上 `--language zh-Hans`。下面的调用使用相对于该目录的文件名。
 
 ```json
 {"name":"scope_open","arguments":{"source":"file","file":"IF.scope"}}

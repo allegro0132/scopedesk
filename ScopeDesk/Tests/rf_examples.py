@@ -87,12 +87,13 @@ def verify(client, root):
 
 
 def check(root):
-    client = Client('--root', root.resolve())
-    try:
-        verify(client, root)
-    finally:
-        client.close()
-    print('RF examples: IF to 40941 exact IQ pairs, 4079 symbols, source positions, '
+    for language in ('en', 'zh-Hans'):
+        client = Client('--root', root.resolve(), '--language', language)
+        try:
+            verify(client, root)
+        finally:
+            client.close()
+    print('RF examples (en and zh-Hans): IF to 40941 exact IQ pairs, 4079 symbols, source positions, '
           'error vectors and 79 zero-span windows passed')
 
 
@@ -100,7 +101,8 @@ def generate(output=None):
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / 'ScopeDesk-RF'
         subprocess.run([BUILD / 'test-Desk', '--export-rf', folder], check=True)
-        shutil.copyfile(Path(__file__).with_name('RFExamples.md'), folder / 'README.md')
+        for name in ('README.md', 'README.en.md'):
+            shutil.copyfile(Path(__file__).with_name('RFExamples') / name, folder / name)
         check(folder)
         if output is not None:
             shutil.copytree(folder, output)
