@@ -49,7 +49,7 @@ extension LogicDecode {
     }
 }
 
-private enum ClassicCAN {
+enum ClassicCAN {
     static func usable(_ baud: Double, _ data: LogicSignal) -> Bool {
         (1...1_000_000).contains(baud) && (4...Double(Waveform.maxSamples)).contains(data.rateHz / baud)
     }
@@ -89,15 +89,19 @@ private enum ClassicCAN {
         /// Follow the observed edge at each transition to avoid accumulating
         /// rounding errors on non-integer samples/bit. Reject edges deep inside
         /// a bit cell rather than silently sampling past glitches.
-        mutating func raw() throws -> Int {
-            var end = cursor + period
+        // FD uses the same edge tracking with a different cell duration at
+        // BRS, during the data phase and at the CRC delimiter.
+        mutating func raw(width: Double? = nil, tolerance: Double? = nil) throws -> Int {
+            let width = width ?? period
+            let tolerance = tolerance ?? width * 0.30
+            var end = cursor + width
             if nextEdge < data.edges.count {
                 let edge = Double(data.edges[nextEdge])
-                if edge < end - period * 0.30 {
+                if edge < end - tolerance {
                     cursor = edge
                     throw Fault.timing
                 }
-                if edge <= end + period * 0.30 {
+                if edge <= end + tolerance {
                     end = edge
                     nextEdge += 1
                 }
@@ -295,7 +299,7 @@ private enum ClassicCAN {
     }
 }
 
-private extension ClassicCAN {
+extension ClassicCAN {
     /// Fit a bit grid to at most 2048 distributed run lengths. Only runs of
     /// one through five bits are expected in the stuffed region. Ignore idle
     /// gaps and weight single-bit runs to disfavor integer rate aliases.

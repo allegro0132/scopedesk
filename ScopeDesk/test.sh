@@ -16,6 +16,7 @@ check Serial ScopeDesk/Logic/{LogicTypes,Serial}.swift
 check Industrial ScopeDesk/Logic/{LogicTypes,Serial,Industrial}.swift
 check Synchronous ScopeDesk/Logic/{LogicTypes,Synchronous}.swift
 check CAN ScopeDesk/Logic/{LogicTypes,CAN}.swift
+check CANFD ScopeDesk/Logic/{LogicTypes,CAN,CANFD}.swift
 check PulseCodes ScopeDesk/Logic/{LogicTypes,PulseCodes}.swift
 check Peripheral ScopeDesk/Logic/{LogicTypes,Peripheral}.swift
 check Acquisition ScopeDesk/Acquisition/*.swift
