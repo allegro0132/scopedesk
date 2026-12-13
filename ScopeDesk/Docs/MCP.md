@@ -197,6 +197,26 @@ args = ["--shared"]
 - `trend.power` 按时间排列，长度为本页实际 `segmentCount`。`totalSegments` 为总段数，页内第 `j` 项对应选区的第 `firstSegment+j` 段，均从 0 编号。该段的首点为输入帧内的 `firstSample+j×hopSamples`，长度为 `fftSize`，可用作 `scope_samples` 的 `first`、`count`。段中心相对**选区起点**的时刻为 `firstTimeS+j×stepS` 秒。
 - 上例中首段从输入帧第 100 点开始，中心距选区起点 `2047.5/4000000` 秒，相邻段间隔 `2048/4000000` 秒。重叠段共享样点，短脉冲受窗长影响。计算定义见[零扫宽说明](RFSpectrum.md)。
 
+### 跨帧功率保持
+
+在 `scope_rf` 的 `holdFrameIds` 中列出另外 1…7 个已打开的帧 ID。每个 ID 只能出现一次，也不能重复主帧。各帧可以来自不同时间和来源。每帧独立分段，不会把上一帧末尾与下一帧开头拼成 FFT 窗口。适合比较异步采集的谱线或捕获间歇信号，无需对齐相位。
+
+下例两次采集 62.5 kHz 正弦波，峰值分别为 1 V 和 3 V。按 32 点矩形窗、无重叠分析，两帧分别贡献 2 段和 4 段。
+
+```jsonl
+{"name":"scope_open","arguments":{"source":"demo","frequencyHz":62500,"amplitudeV":1,"count":64}}
+{"name":"scope_open","arguments":{"source":"demo","frequencyHz":62500,"amplitudeV":3,"first":9001,"count":128}}
+{"name":"scope_rf","arguments":{"frameId":"f1","holdFrameIds":["f2"],"channel":"A0","fftSize":32,"window":"rectangular","overlap":0,"firstBin":2,"binCount":1,"traces":["meanPower","minPower","maxPower"],"fields":["peak"]}}
+```
+
+主帧的 `traces.meanPower[0]` 约为 0.5 V²。跨帧的 `hold.traces.meanPower[0]` 约为 `(2×0.5 + 4×4.5)/6 = 3.1667` V²，最小和最大保持分别为 0.5 V² 和 4.5 V²。
+
+- 各帧使用相同的 `channel`、可选的 `quadrature`、页内 `first` 和分析设置。给出 `count` 时，每一帧都须有足够样点。省略时分别取至各帧末尾。时基、单位、实际 FFT 长度、调谐中心以及适用的 SigMF 格式和 DDC 参数须一致。短帧导致实际 FFT 长度改变时可以显式降低 `fftSize`。两帧都未记录中心时，调用方需核实频带。
+- 顶层 `rf`、`traces`、`waterfall`、`trend` 和源点映射均描述主帧。`hold.frameIds` 先列主帧，再按请求顺序列出附加帧。`frames` 是参与帧数，`segmentsPerFrame` 是各帧完整 FFT 段数，`segments` 为总段数。
+- `hold.peakBin` 是指定分析频带内最大保持功率首次达到峰值的频点编号，`peakHz` 为基带频率，`peakPower` 为该频点的均方功率。V 输入且已指定阻抗时另有 `peakDBm`。频带内全零时省略峰值字段。
+- 指定 `binCount` 才返回 `hold.traces`。两张迹线表共享顶层的频点坐标、`nextBin` 和列选择，每张表各限 4096 个数。`meanPower` 和 `psd` 按完整段数加权，最大和最小保持取全部段逐频点的极值。`fields` 只筛选主帧摘要。
+- 保持结果只属于本次请求。分页时重复传入同一组 ID，省略 `holdFrameIds` 即恢复单帧分析。任何一帧不兼容、已关闭或被淘汰时，整个保持请求报错，避免静默漏帧。
+
 ### I/Q 轨迹、符号与误差位置
 
 `scope_iq` 返回两分量的直流、交流平衡估计、包络、PAPR、CCDF 和相位增量。`removeDC` 和 `conjugate` 默认关闭。`phaseFloorDB` 相对峰值，默认 −60，范围 −300…0。门限以下没有相位，瞬时频率不会跨空点。未知时基仍提供 `cyclesPerSample`，省略 Hz 统计。详见 [I/Q 分析](IQ.md)。
@@ -278,7 +298,7 @@ args = ["--shared"]
 
 ## 容量与兼容性
 
-每帧缓存最近一次 `scope_rf`、`scope_iq` 或 `scope_vsa` 报告。保持输入与计算设置不变，只修改 `fields`、输出列或分页位置可以复用结果。频谱、瀑布图、零扫宽和符号数组共用 32 MiB 缓存预算。清理这些可重算的数组不会使帧 ID 失效。`scope_ddc` 每次创建一个新的独立帧，后续分析请复用返回的 ID。
+每帧缓存最近一次 `scope_rf`、`scope_iq` 或 `scope_vsa` 报告。保持输入与计算设置不变，只修改 `fields`、输出列或分页位置可以复用结果。频谱、瀑布图、零扫宽和符号数组共用 32 MiB 缓存预算。跨帧功率保持逐帧合并已有频谱，缺少缓存时只为主帧生成请求的瀑布图。清理这些可重算的数组不会使帧 ID 失效。`scope_ddc` 每次创建一个新的独立帧，后续分析请复用返回的 ID。
 
 每个进程串行处理请求，最近使用的 8 帧和 1600 万标量为缓存上限，超出时淘汰最久未访问的帧并返回 `evicted`。单行请求上限 64 KiB，单次工具结果 JSON 上限 1 MiB。协议支持 2025-11-25、2025-06-18、2025-03-26、2024-11-05。前两个版本为大于 1024 字节的结果提供完整结构化对象和简短文本，其余版本返回完整紧凑 JSON 文本。业务错误设置 `isError`，不终止会话。
 

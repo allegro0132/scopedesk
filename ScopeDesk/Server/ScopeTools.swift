@@ -113,12 +113,75 @@ final class ScopeTools {
 
     /// The least recently used derived arrays can be recomputed without
     /// evicting immutable source frames or invalidating the client's IDs.
-    private func trimRF() {
-        var bytes = handles.reduce(0) { $0 + $1.rf.byteCost }
+    private func trimRF(reserving temporary: Int = 0) {
+        var bytes = handles.reduce(temporary) { $0 + $1.rf.byteCost }
         for h in handles where bytes > 32 * 1024 * 1024 && h.rf.byteCost > 0 {
             bytes -= h.rf.byteCost
             h.rf.release()
         }
+    }
+
+    /// Validate every additional ID and local range before running an FFT.
+    /// The frames are immutable. They need no shared clock origin or trigger.
+    private func holdInputs(_ ids: [String], primary: Handle, first: Int, count: Int?,
+                            channel: String, quadrature: String?) throws -> [(Handle, Range<Int>)] {
+        guard !ids.contains(primary.id) else { throw ScopeError("holdFrameIds 不能重复主帧") }
+        return try ids.map { id in
+            guard let handle = handles.first(where: { $0.id == id }) else {
+                throw ScopeError("Unknown or evicted holdFrameId: " + id)
+            }
+            let frame = handle.data.frame
+            let n = count ?? (frame.count - first)
+            guard n >= 16, first + n <= frame.count else {
+                throw ScopeError("保持频谱的帧 \(id) 选区越界或不足 16 点")
+            }
+            guard frame.channels.contains(channel), quadrature.map(frame.channels.contains) ?? true else {
+                throw ScopeError("保持频谱的帧 \(id) 缺少指定通道")
+            }
+            return (handle, first..<(first + n))
+        }
+    }
+
+    /// Keep the primary spectrum most recent. Merge and release references
+    /// one at a time so a multi-page query never pins eight large reports.
+    private func heldSpectrum(primary: Handle, others: [(Handle, Range<Int>)], channel: String,
+                              quadrature: String?, args: JSONObject) throws -> JSONObject {
+        guard let reference = primary.rf.currentSpectrum else { throw ScopeError("主帧频谱不可用") }
+        var hold = try RFHold(reference, frame: primary.data.frame)
+        var segments = [reference.segmentCount]
+        let traces = reference.meanPower.capacity + reference.minPower.capacity + reference.maxPower.capacity
+        let reserved = traces * MemoryLayout<Double>.stride
+        // Check metadata against the reference grid before transforming any
+        // companions. RFHold.include also checks each actual report below.
+        for (handle, range) in others {
+            let frame = handle.data.frame
+            guard hold.matches(reference, frame: frame) else {
+                throw ScopeError("保持频谱的帧 \(handle.id) 与主帧的时基、单位或射频设置不一致")
+            }
+            let grid = try RFMeasurementGrid(count: range.count, intervalS: frame.clock(),
+                                             complex: quadrature != nil, unit: frame.unit, settings: reference.settings)
+            guard grid.size == reference.fftSize else {
+                throw ScopeError("保持频谱的帧 \(handle.id) 与主帧的实际 FFT 长度不一致")
+            }
+        }
+        for (handle, range) in others {
+            guard let index = handles.firstIndex(where: { $0 === handle }) else { throw ScopeError("保持帧已失效") }
+            handles.remove(at: index)
+            handles.insert(handle, at: handles.count - 1)
+            // On a miss the auxiliary spectrum contains only three traces
+            // and one scalar per segment. It replaces this handle's cache.
+            let count = 1 + (range.count - reference.fftSize) / reference.hopSamples
+            let bytes = (traces + count) * MemoryLayout<Double>.stride
+            trimRF(reserving: reserved + max(0, bytes - handle.rf.byteCost))
+            let frame = handle.data.frame
+            let report = try handle.rf.holdSpectrum(reference.settings, frame: frame, range: range,
+                                                     channel: channel, quadrature: quadrature)
+            try hold.include(report, frame: frame)
+            segments.append(report.segmentCount)
+            trimRF(reserving: reserved)
+        }
+        return try RFTools.holdPage(hold, reference: reference, frameIds: [primary.id] + others.map { $0.0.id },
+                                    segments: segments, args: args)
     }
 
     /// Never execute a snapshot hint. Construct a new call for this handle
@@ -419,9 +482,19 @@ final class ScopeTools {
         switch name {
         case "scope_rf", "scope_iq", "scope_vsa":
             defer { trimRF() }
+            let quadrature = args["quadrature"] as? String
+            let extras = try (args["holdFrameIds"] as? [String]).map {
+                try holdInputs($0, primary: handle, first: first, count: args["count"] as? Int,
+                               channel: channel, quadrature: quadrature)
+            }
             let page = try handle.rf.analyze(name, args: args, x: x, channel: channel, frame: frame,
                                              parentFrameId: handle.mappedParent)
             result.merge(page) { _, new in new }
+            if let extras {
+                trimRF()
+                result["hold"] = try heldSpectrum(primary: handle, others: extras, channel: channel,
+                                                  quadrature: quadrature, args: args)
+            }
         case "scope_ddc":
             let output = try RFTools.downconvert(args, channel: channel, frame: frame, range: range)
             result = try retain(output.frame, mappedParent: id)

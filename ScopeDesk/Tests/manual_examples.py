@@ -54,6 +54,13 @@ def check(name, args, result):
     if name == "rf" and args.get("segmentCount"):
         page = result["trend"]
         assert len(page["power"]) == args["segmentCount"] and page["firstSample"] == args["first"]
+    if name == "rf" and args.get("holdFrameIds"):
+        held = result["hold"]
+        assert held["segmentsPerFrame"] == [2, 4] and held["peakBin"] == 2
+        assert math.isclose(result["traces"]["meanPower"][0], 0.5)
+        assert math.isclose(held["traces"]["meanPower"][0], 19 / 6)
+        assert math.isclose(held["traces"]["minPower"][0], 0.5)
+        assert math.isclose(held["traces"]["maxPower"][0], 4.5)
 
 
 def main():

@@ -19,6 +19,7 @@ extension ScopeTool {
             "peakCount": .integer(0, 64), "lowHz": .number, "highHz": .number, "occupiedPercent": .number,
             "channelCenterHz": .number, "channelWidthHz": .number, "channelSpacingHz": .number, "fullScale": .number,
             "waterfallRows": .integer(0, 512), "waterfallColumns": .integer(1, 2048),
+            "holdFrameIds": .channelList(7),
             "firstBin": .integer(0, 262_143), "binCount": .integer(1, 4096), "traces": .selection(traceNames),
             "firstRow": .integer(0, 511), "rowCount": .integer(1, 512),
             "firstColumn": .integer(0, 2047), "columnCount": .integer(1, 2048),
@@ -71,7 +72,11 @@ extension ScopeTool {
                 a baseband measurement band. Traces and waterfall span the full axis. rf.trend summarizes \
                 zero-span band power per complete FFT segment. Request segmentCount for trend.power, \
                 firstSegment defaults to 0 and trend.nextSegment continues. trend.firstSample is frame-local, \
-                firstTimeS is the segment midpoint relative to the selection. Each page allows 4096 values.
+                firstTimeS is the segment midpoint relative to the selection. Each page allows 4096 values. \
+                Optional holdFrameIds adds 1-7 other distinct open frames on the same RF grid. Each uses the \
+                same channels and first/count (omitted count uses its remaining samples). hold summarizes all \
+                frames including the primary. hold.traces follows the same bin page, weighting mean and PSD \
+                by complete Welch segments. Other results describe the primary only.
                 """, rf, required),
             ScopeTool("scope_iq", """
                 I=channel and Q=quadrature. iq reports DC, AC imbalance estimates, envelope, PAPR, CCDF and \
@@ -154,6 +159,39 @@ struct RFTools {
 
     mutating func release() { cache = nil }
 
+    var currentSpectrum: RFReport? {
+        if case let .spectrum(report) = cache?.payload { return report }
+        return nil
+    }
+
+    private mutating func loadSpectrum(_ settings: RFSettings, key: Key, frame: ScopeFrame,
+                                       x: ArraySlice<Double>, y: ArraySlice<Double>?) throws -> RFReport {
+        cache = nil
+        let report = try RFReport(x, quadrature: y, unit: frame.unit, intervalS: frame.clock(), settings: settings)
+        cache = (key, .spectrum(report), try encodedObject(report))
+        return report
+    }
+
+    /// Power holds use no auxiliary waterfall. Reuse any already-computed
+    /// grid for these samples, but never advertise a missing grid as cached.
+    mutating func holdSpectrum(_ settings: RFSettings, frame: ScopeFrame, range: Range<Int>,
+                               channel: String, quadrature: String?) throws -> RFReport {
+        var options = settings
+        func key(_ config: RFSettings) -> Key {
+            Key(channel: channel, quadrature: quadrature, range: range, analysis: .spectrum(config))
+        }
+        if let report = currentSpectrum {
+            options.waterfallRows = report.settings.waterfallRows
+            options.waterfallColumns = report.settings.waterfallColumns
+            if cache?.key == key(options) { return report }
+        }
+        options.waterfallRows = 0
+        options.waterfallColumns = settings.waterfallColumns
+        let x = try frame.samples(channel, range)
+        let y = try quadrature.map { try frame.samples($0, range) }
+        return try loadSpectrum(options, key: key(options), frame: frame, x: x, y: y)
+    }
+
     /// The public input schema has already rejected unknown fields and
     /// type mismatches. Decode onto the same defaults used by the workbench.
     private static func settings<T: Codable>(_ defaults: T, _ args: JSONObject) throws -> T {
@@ -205,8 +243,7 @@ struct RFTools {
             cache = nil
             switch action {
             case .spectrum(let settings):
-                let report = try RFReport(x, quadrature: y, unit: frame.unit, intervalS: frame.clock(), settings: settings)
-                cache = (key, .spectrum(report), try encodedObject(report))
+                _ = try loadSpectrum(settings, key: key, frame: frame, x: x, y: y)
             case .iq(let settings):
                 guard let y else { throw ScopeError("请指定 Q 通道") }
                 let report = try IQReport(x, y, unit: frame.unit, intervalS: frame.intervalS, settings: settings)
@@ -306,7 +343,23 @@ struct RFTools {
         if end < total { result["next"] = end }
     }
 
-    private static func spectrumPage(_ r: RFReport, first: Int, args: JSONObject, into result: inout JSONObject) throws {
+    static func holdPage(_ hold: RFHold, reference: RFReport, frameIds: [String], segments: [Int],
+                         args: JSONObject) throws -> JSONObject {
+        var result: JSONObject = ["frameIds": frameIds, "frames": hold.frames, "segments": hold.segments,
+                                  "segmentsPerFrame": segments]
+        if let k = hold.peakBin {
+            let power = hold.maxPower[k]
+            result["peakBin"] = k
+            result["peakHz"] = reference.frequencyHz(k)
+            result["peakPower"] = power
+            result["peakDBm"] = reference.dBm(power)
+        }
+        try tracePage(reference, hold: hold, args: args, into: &result)
+        return result
+    }
+
+    private static func tracePage(_ r: RFReport, hold: RFHold? = nil, args: JSONObject,
+                                  into result: inout JSONObject) throws {
         if let size = args["binCount"] as? Int {
             let begin = args["firstBin"] as? Int ?? 0
             let traces = args["traces"] as? [String] ?? ["meanPower"]
@@ -316,14 +369,15 @@ struct RFTools {
             for key in traces {
                 let source: [Double]
                 switch key {
-                case "maxPower", "maxPSD": source = r.maxPower
-                case "minPower", "minPSD": source = r.minPower
-                default: source = r.meanPower
+                case "maxPower", "maxPSD": source = hold?.maxPower ?? r.maxPower
+                case "minPower", "minPSD": source = hold?.minPower ?? r.minPower
+                default: source = hold?.meanPower ?? r.meanPower
                 }
                 let view = source[begin..<end]
                 data[key] = key == "psd" || key.hasSuffix("PSD") ? view.map { $0 / r.binHz } : Array(view)
             }
             result["traces"] = data
+            guard hold == nil else { return } // Both tables use the same top-level bin coordinates.
             result["firstBin"] = begin
             result["firstHz"] = r.frequencyHz(begin)
             result["binHz"] = r.binHz
@@ -331,6 +385,10 @@ struct RFTools {
             result["totalBins"] = r.binCount
             if end < r.binCount { result["nextBin"] = end }
         }
+    }
+
+    private static func spectrumPage(_ r: RFReport, first: Int, args: JSONObject, into result: inout JSONObject) throws {
+        try tracePage(r, args: args, into: &result)
         if let size = args["rowCount"] as? Int {
             let grid = r.waterfall
             let row = args["firstRow"] as? Int ?? 0, col = args["firstColumn"] as? Int ?? 0

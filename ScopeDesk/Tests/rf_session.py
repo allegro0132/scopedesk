@@ -29,6 +29,8 @@ def discovery(c):
     catalog = {tool["name"]: tool["inputSchema"] for tool in c.rpc("tools/list")["tools"]}
     assert set(catalog["scope_open"]["properties"]["rf"]["enum"]) == {"multitone", "iq", "qamIF", *DIGITAL}
     props = catalog["scope_rf"]["properties"]
+    assert props["holdFrameIds"] == dict(type="array", minItems=1, maxItems=7, uniqueItems=True,
+                                         items=dict(type="string", minLength=1, maxLength=32))
     assert "trend" in props["fields"]["items"]["enum"]
     assert props["firstSegment"] == dict(type="integer", minimum=0, maximum=999_992)
     assert props["segmentCount"] == dict(type="integer", minimum=1, maximum=4096)
@@ -171,6 +173,93 @@ def trend(c):
         c.call("rf", error=True, **dict(args, **bad))
 
 
+def hold(c):
+    # Different origins, phases and lengths. Seven complete 32-sample FFTs
+    # contribute, with no FFT formed across a boundary between acquisitions.
+    ids = [c.call("open", source="demo", first=start, count=n, frequencyHz=hz,
+                  amplitudeV=amp, phaseDeg=phase)["frameId"]
+           for start, n, hz, amp, phase in [(0, 71, 62500, 1, 0), (9001, 135, 62500, 3, 73), (51, 39, 125000, 6, 90)]]
+    settings = dict(channel="A0", first=7, fftSize=32, overlap=0, window="rectangular",
+                    lowHz=31250, highHz=93750, impedanceOhms=50)
+    columns = ["meanPower", "minPower", "maxPower", "psd", "minPSD", "maxPSD"]
+    args = dict(settings, frameId=ids[0], holdFrameIds=ids[1:])
+    compact = c.call("rf", **args, fields=["band"])
+    summary = compact["hold"]
+    assert "traces" not in summary and c.last_bytes < 1800
+    assert summary["frameIds"] == ids and summary["frames"] == 3 and summary["segments"] == 7
+    assert summary["segmentsPerFrame"] == [2, 4, 1]
+    assert summary["peakBin"] == 2 and summary["peakHz"] == 62500
+    close(summary["peakPower"], 4.5)
+    close(summary["peakDBm"], 10 * math.log10(90))
+    # Auxiliaries may have fewer rows and segments than the primary. Only
+    # the primary should page those arrays or validate their page offsets.
+    main_page = dict(firstRow=1, rowCount=1, firstSegment=1, segmentCount=1, binCount=17, traces=columns)
+    joined = c.call("rf", **args, **main_page)
+    held = joined.pop("hold")
+    assert joined == c.call("rf", **settings, frameId=ids[0], **main_page)
+    one = [c.call("rf", **settings, frameId=k, binCount=17, traces=columns, rowCount=1) for k in ids]
+    for block in one:
+        assert block["waterfall"]["rows"] > 0 and "hold" not in block
+    for name in columns:
+        for j, value in enumerate(held["traces"][name]):
+            points = [report["traces"][name][j] for report in one]
+            expected = sum(p * n for p, n in zip(points, [2, 4, 1])) / 7
+            if name.startswith("max"):
+                expected = max(points)
+            if name.startswith("min"):
+                expected = min(points)
+            close(value, expected, 1e-18)
+    close(held["traces"]["maxPower"][4], 18)  # Stronger out-of-band tone.
+    small = c.call("rf", **args, count=32, firstBin=2, binCount=1)
+    assert small["hold"]["segmentsPerFrame"] == [1, 1, 1] and small["nextBin"] == 3
+    assert list(small["hold"]["traces"]) == ["meanPower"]
+    close(small["hold"]["traces"]["meanPower"][0], 5/3)
+    end = c.call("rf", **dict(args, holdFrameIds=ids[:0:-1]), firstBin=small["nextBin"], binCount=4096)
+    assert end["hold"]["frameIds"] == [ids[0], ids[2], ids[1]] and "nextBin" not in end
+    assert len(end["hold"]["traces"]["meanPower"]) == 14
+    assert c.call("rf", **args, fields=["band"]) == compact
+    for bad in [[], ids[1], [None], [False], [3], [""], ["z" * 33], ["f0"], [ids[0]],
+                [ids[1], ids[1]], ids[1:] + [ids[0]], [f"id{i}" for i in range(8)]]:
+        c.call("rf", **dict(args, holdFrameIds=bad), error=True)
+    c.call("rf", **args, count=33, error=True)
+    for changes in [dict(count=22), dict(count=31), dict(rateHz=2e6), dict(rf="iq")]:
+        other = c.call("open", source="demo", **changes)["frameId"]
+        c.call("rf", **dict(args, holdFrameIds=[other]), error=True)
+        c.call("close", frameId=other)
+    c.call("close", frameId=ids[1])
+    c.call("rf", **args, error=True)
+    # A failed request must not leak a partial aggregate into a single page.
+    assert c.call("rf", **settings, frameId=ids[0], **main_page) == joined
+    only_a0 = c.call("open", source="demo", rf="multitone", count=8192)
+    pair = c.call("open", source="demo", rateHz=4e6, count=8192)
+    c.call("rf", frameId=pair["frameId"], channel="A0", quadrature="A1",
+           holdFrameIds=[only_a0["frameId"]], error=True)
+
+    # Different asynchronous signal sources on the same complex grid.
+    src = c.call("open", source="demo", rf="iq", first=133, count=8192)
+    extra = c.call("open", source="demo", rf="qpsk", first=7, count=16384)
+    opts = dict(src["rf"], holdFrameIds=[extra["frameId"]], binCount=4096, traces=columns)
+    whole = c.call("rf", **opts)
+    assert whole["rf"]["isComplex"] and whole["hold"]["segmentsPerFrame"] == [3, 7]
+    assert "peakDBm" not in whole["hold"] and whole["nextBin"] == 4096 // len(columns)
+    assert sum(map(len, whole["hold"]["traces"].values())) <= 4096
+    assert c.last_bytes < 300_000
+    part = c.call("rf", **opts, firstBin=whole["nextBin"])
+    assert part["firstBin"] == whole["nextBin"] and part["hold"]["peakHz"] == whole["hold"]["peakHz"]
+    c.call("iq", frameId=src["frameId"], channel="I", quadrature="Q", holdFrameIds=[extra["frameId"]], error=True)
+
+    # All eight slots can participate. A closed or evicted ID cannot be
+    # resolved from a cached report, even when the numeric inputs match.
+    zeros = [c.call("open", source="demo", count=64, shape="dc")["frameId"] for _ in range(8)]
+    opts = dict(frameId=zeros[0], channel="A0", holdFrameIds=zeros[1:])
+    silent = c.call("rf", **opts)["hold"]
+    assert silent == dict(frameIds=zeros, frames=8, segments=8, segmentsPerFrame=[1]*8)
+    ninth = c.call("open", source="demo", count=64, shape="dc")
+    assert ninth["evicted"] == [zeros[1]]
+    c.call("rf", **opts, error=True)
+    assert "hold" not in c.call("rf", frameId=zeros[0], channel="A0")
+
+
 def iq(c):
     src = c.call("open", source="demo", rf="iq", first=337, count=8000)
     full = suggested(c, src, "iq")
@@ -265,6 +354,11 @@ def conversion(c):
     close(peak["parentSample"], d["inputFirst"] + 4 * peak["sample"])
     close(peak["timeS"], peak["sourceSample"] / 4e6)
     iq_args = dict(frameId=child["frameId"], channel="I", quadrature="Q")
+    delayed = suggested(c, src, "ddc", first=2048, count=40000)
+    phase = suggested(c, src, "ddc", phaseDegrees=90)
+    held = c.call("rf", **iq_args, fftSize=512, holdFrameIds=[delayed["frameId"]], binCount=4)
+    assert held["sourceMap"] == mapping and held["hold"]["frames"] == 2
+    c.call("rf", **iq_args, fftSize=512, holdFrameIds=[delayed["frameId"], phase["frameId"]], error=True)
     span = c.call("rf", **iq_args, first=113, fftSize=512, rowCount=2, firstSegment=1, segmentCount=1)
     assert span["sourceMap"] == mapping and span["waterfall"]["sampleRanges"] == [[113, 512], [369, 512]]
     assert span["trend"]["firstSample"] == 369
@@ -408,11 +502,23 @@ def sigmf():
             f = c.call("rf", **args)
             assert f["centerHz"] == 96e6 and f["rf"]["peak"]["frequencyHz"] == 62500
             c.call("rf", **args, impedanceOhms=50, error=True)
+            name = "timed.sigmf-meta"
+            other = c.call("open", source="file", file=name, first=700)
+            held = c.call("rf", **args, fftSize=1024, holdFrameIds=[other["frameId"]])
+            assert held["centerHz"] == 96e6 and held["hold"]["peakHz"] == 62500
+            # Existing handles remain immutable when the same file is retuned.
+            retuned = json.loads((root / name).read_text())
+            retuned["captures"][0]["core:frequency"] = 97e6
+            (root / name).write_text(json.dumps(retuned))
+            changed = c.call("open", source="file", file=name, first=700)
+            c.call("rf", **args, fftSize=1024, holdFrameIds=[changed["frameId"]], error=True)
+            assert c.call("rf", **args, fftSize=1024, holdFrameIds=[other["frameId"]]) == held
             derived = c.call("ddc", **args, decimation=2, centerHz=62500, bandwidthHz=200000)
             assert derived["centerHz"] == 96062500
             mirrored = suggested(c, derived, "rf")
             assert mirrored["rf"]["peak"]["frequencyHz"] == 0
             unknown = c.call("open", source="file", file="noClock.sigmf-meta")
+            c.call("rf", **args, fftSize=1024, holdFrameIds=[unknown["frameId"]], error=True)
             args["frameId"] = unknown["frameId"]
             u = c.call("iq", **args, offset=1, limit=1, columns=["cyclesPerSample", "frequencyHz", "timeS"])
             assert not u["clockKnown"] and "meanFrequencyHz" not in u["iq"]
@@ -467,6 +573,19 @@ def large(c):
         retained.append((args, c.call("rf", **args)))
     assert all(reply["waterfall"]["rows"] == 512 for _, reply in retained)
     assert c.call("rf", **retained[0][0]) == retained[0][1]
+    # A hold may exceed the cache budget if all five waterfalls were kept.
+    # Only the primary returns paged grids, and no transform is pinned.
+    stack = dict(retained[0][0], holdFrameIds=[args["frameId"] for args, _ in retained[1:]],
+                 binCount=4096, segmentCount=4096, traces=["meanPower", "maxPower"],
+                 rowCount=512, firstColumn=0, columnCount=2048)
+    held = c.call("rf", **stack)
+    assert c.last_bytes < 410_000 and held["hold"]["frames"] == 5
+    assert held["hold"]["segments"] == 5 * held["trend"]["totalSegments"]
+    assert len(held["waterfall"]["power"]) == 4096
+    close(sum(held["hold"]["traces"]["meanPower"]), sum(r["rf"]["totalPower"] for _, r in retained) / 5)
+    assert c.call("rf", **stack) == held
+    for args, expected in retained:
+        assert c.call("rf", **args) == expected
     # A large fitted symbol array is paged without serializing all decisions.
     source = c.call("open", source="demo", rf="qpsk", count=2_000_000)
     args = dict(source["analysis"]["arguments"], maxSymbols=200_000, fields=["symbolCount", "peakEVM"])
@@ -482,6 +601,7 @@ if __name__ == "__main__":
         discovery(client)
         spectrum(client)
         trend(client)
+        hold(client)
         iq(client)
         symbols(client)
         conversion(client)
@@ -496,4 +616,4 @@ if __name__ == "__main__":
         finally:
             client.close()
     sigmf()
-    print("RF MCP passed: Welch pages, zero-span trends, waterfall tiles, IQ, VSA peak locations, DDC maps and SigMF")
+    print("RF MCP passed: Welch pages, multi-frame holds, zero span, waterfall, IQ, VSA peaks, DDC maps and SigMF")

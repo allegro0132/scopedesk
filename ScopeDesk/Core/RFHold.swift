@@ -47,9 +47,14 @@ struct RFHold: Sendable {
         segments = report.segmentCount
     }
 
+    func matches(_ report: RFReport, frame: ScopeFrame) -> Bool {
+        guard let other = try? Grid(report, frame: frame) else { return false }
+        return grid == other && meanPower.count == report.binCount &&
+            band == report.band.firstBin...report.band.lastBin
+    }
+
     mutating func include(_ report: RFReport, frame: ScopeFrame) throws {
-        guard try grid == Grid(report, frame: frame), meanPower.count == report.binCount,
-              band == report.band.firstBin...report.band.lastBin else {
+        guard matches(report, frame: frame) else {
             throw ScopeError("保持频谱须有相同的时基、单位、调谐中心、DDC 参数、FFT 网格和测量设置")
         }
         guard segments <= Int.max - report.segmentCount else { throw ScopeError("保持段数超出计数范围") }
