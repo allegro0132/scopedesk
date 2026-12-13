@@ -67,6 +67,9 @@ private func matchesFlash<T: Equatable>(_ values: [T], high: T, low: T) -> Bool 
 }
 
 extension ScopeFrame {
+    /// Both the original capture and the longer transfer are still in use.
+    static let dmaByteCounts: Set<Int> = [1_024, 4_096]
+
     static func fifoCSV(_ data: Data, name: String, record: Int, raw: Bool) throws -> ScopeFrame {
         guard var text = String(data: data, encoding: .utf8) else { throw ScopeError("FIFO CSV 须为 UTF-8") }
         if text.first == "\u{feff}" { text.removeFirst() }
@@ -123,9 +126,10 @@ extension ScopeFrame {
 
     static func dmaFrame(_ words: [UInt16], source: String, origin: String,
                          details: [String: String]) throws -> ScopeFrame {
-        guard words.count == 512 else { throw ScopeError("DMA 数据须为 512 个 16 位字") }
+        guard dmaByteCounts.contains(words.count * 2) else { throw ScopeError("DMA 数据须为 512 或 2048 个 16 位字") }
         var fields = details
         fields["encoding"] = "uint16LE"
+        fields["bytes"] = String(words.count * 2)
         return try ScopeFrame(channels: ["DMA"], values: ["DMA": words.map(Double.init)], unit: "word",
                               startS: nil, intervalS: nil, source: source,
                               metadata: Metadata(format: "dma", origin: origin, totalSamples: words.count,
@@ -137,15 +141,32 @@ extension ScopeFrame {
         return try decodeCache(report, card: card, kind: kind, raw: raw)
     }
 
+    /// Recognize a saved report without treating missing status as a raw import.
+    static func savedReport(_ data: Data, name: String, raw: Bool) throws -> ScopeFrame? {
+        struct Header: Decodable {
+            let card: String
+            let source: String?
+            let observedBytes: Int?
+        }
+        guard data.count <= 1_048_576, let header = try? JSONDecoder().decode(Header.self, from: data) else {
+            return nil
+        }
+        let kind: ScopeCacheKind = header.observedBytes != nil ? .dma :
+            (header.source == "internalFlash11" ? .pattern : .normal)
+        return try decodeCache(data, card: header.card, kind: kind, raw: raw, filename: name)
+    }
+
     /// The host validates the driver transaction. Check its identity, format,
     /// status and payload again before making a frame available to the agent.
-    static func decodeCache(_ data: Data, card: String, kind: ScopeCacheKind, raw: Bool = false) throws -> ScopeFrame {
+    static func decodeCache(_ data: Data, card: String, kind: ScopeCacheKind, raw: Bool = false,
+                            filename: String? = nil) throws -> ScopeFrame {
         _ = try kind.arguments(card: card)
         guard !data.isEmpty, data.count <= 1_048_576 else { throw ScopeError("缓存报告大小无效") }
         func validID(_ id: String) -> Bool {
             id.hasPrefix("0x") && id.utf8.count <= 18 && (UInt64(id.dropFirst(2), radix: 16) ?? 0) > 0
         }
         let decoder = JSONDecoder()
+        let origin = filename == nil ? "cache" : "file"
         switch kind {
         case .normal, .pattern:
             let r = try decoder.decode(FIFOReport.self, from: data)
@@ -157,7 +178,7 @@ extension ScopeFrame {
             }
             let fifo = FIFORecord(card: card, source: r.source, sequence: r.sequence, rawWords: r.rawWords, codes: r.codes)
             try fifo.validate()
-            return try fifo.frame("\(card) · FIFO #\(r.sequence)", origin: "cache", raw: raw,
+            return try fifo.frame(filename ?? "\(card) · FIFO #\(r.sequence)", origin: origin, raw: raw,
                                   extra: ["registryID": r.registryID])
         case .dma:
             let r = try decoder.decode(DMAReport.self, from: data)
@@ -165,14 +186,24 @@ extension ScopeFrame {
                 "offset10": (1023, 341), "offset10Left": (1023 << 6, 341 << 6),
                 "signed10": (511, 853), "signed10Left": (511 << 6, 853 << 6)
             ]
-            guard r.card == card, validID(r.registryID), r.verified, r.observedBytes == 1024,
+            guard r.card == card, validID(r.registryID), r.verified, r.error == nil,
+                  dmaByteCounts.contains(r.observedBytes), r.observedBytes == r.rawWords16.count * 2,
+                  (r.transferLimit ?? r.observedBytes) == r.observedBytes,
                   r.transferVerified, r.internalPatternVerified, let symbols = encodings[r.testEncoding],
                   matchesFlash(r.rawWords16, high: symbols.0, low: symbols.1) else {
                 throw ScopeError("DMA 缓存不完整、身份不符或图样未通过验证")
             }
-            return try dmaFrame(r.rawWords16, source: "\(card) · DMA", origin: "cache",
-                                details: ["card": card, "registryID": r.registryID,
-                                          "source": "internalFlash11", "testEncoding": r.testEncoding])
+            var details = ["card": card, "registryID": r.registryID,
+                           "source": "internalFlash11", "testEncoding": r.testEncoding]
+            // A report describes a single slot. Keep its hardware record number
+            // separate from the one-based page selector of this file.
+            if r.record != nil || r.slotStartBytes != nil {
+                guard let record = r.record, (1...2).contains(record), let offset = r.slotStartBytes,
+                      offset == (record - 1) * 16_384 else { throw ScopeError("DMA 段号和槽位起点不一致") }
+                details["dmaRecord"] = String(record)
+                details["slotStartBytes"] = String(offset)
+            }
+            return try dmaFrame(r.rawWords16, source: filename ?? "\(card) · DMA", origin: origin, details: details)
         }
     }
 }
@@ -191,5 +222,7 @@ private struct DMAReport: Decodable {
     let card, registryID, testEncoding: String
     let verified, transferVerified, internalPatternVerified: Bool
     let observedBytes: Int
+    let transferLimit, record, slotStartBytes: Int?
+    let error: String?
     let rawWords16: [UInt16]
 }

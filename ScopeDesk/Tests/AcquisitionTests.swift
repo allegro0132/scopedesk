@@ -286,6 +286,11 @@ enum AcquisitionTests {
             try ScopeFrame.decodeCache(JSONSerialization.data(withJSONObject: values), card: card, kind: kind)
         }
         let cached = try mock(report)
+        let saved = dir.appendingPathComponent("report.json")
+        try JSONSerialization.data(withJSONObject: report).write(to: saved)
+        let reloaded = try ScopeFrame.load(saved)
+        try check(reloaded.metadata.origin == "file" && reloaded.source == "report.json" && reloaded.values == cached.values)
+        try check(try ScopeFrame.load(saved, raw: true).values["FIFO"] == raw.map(Double.init))
         try check(cached.metadata.origin == "cache" && cached.metadata.details["registryID"] == "0x1234")
         try check(cached.values["FIFO"] == normal.map(Double.init) && cached.intervalS == nil)
         try rejects(mock(report, card: "B"))
@@ -331,6 +336,28 @@ enum AcquisitionTests {
         reportDMA["transferVerified"] = true
         reportDMA["rawWords16"] = Array(symbols.dropLast()) + [1]
         try rejects(mock(reportDMA, .dma))
+        let long: [UInt16] = (0..<2048).map { $0 / 4 % 11 == $0 % 4 ? 54592 : 32704 }
+        try long.map(\.littleEndian).withUnsafeBytes { Data($0) }.write(to: dma)
+        let full = try ScopeFrame.load(dma)
+        try check(full.count == 2048 && full.values["DMA"] == long.map(Double.init))
+        reportDMA["rawWords16"] = long
+        try rejects(mock(reportDMA, .dma))
+        reportDMA["observedBytes"] = 4096
+        reportDMA["transferLimit"] = 4096
+        reportDMA["record"] = 2
+        reportDMA["slotStartBytes"] = 16384
+        try JSONSerialization.data(withJSONObject: reportDMA).write(to: saved)
+        let page = try ScopeFrame.load(saved, first: 2032, limit: 512)
+        try check(page.first == 2032 && page.count == 16 && page.values["DMA"] == long.suffix(16).map(Double.init))
+        try check(page.metadata.origin == "file" && page.metadata.details["dmaRecord"] == "2" && page.intervalS == nil)
+        let failures: [String: Any] = ["slotStartBytes": 0, "record": 3, "transferLimit": 1024,
+                                       "error": "incomplete", "rawWords16": Array(long.dropLast()) + [1]]
+        for (key, value) in failures {
+            var changed = reportDMA
+            changed[key] = value
+            try JSONSerialization.data(withJSONObject: changed).write(to: saved)
+            try rejects(ScopeFrame.load(saved, limit: 1))
+        }
         try rejects(ScopeFrame.decodeCache(Data(repeating: 0, count: 1_048_577), card: "A", kind: .dma))
     }
 
@@ -368,11 +395,18 @@ enum AcquisitionTests {
         for card in ["A", "B"] {
             let paths = ["v12-\(card)-pattern.csv", "v13/v13-\(card)-normal-1.csv", "v13/v13-\(card)-pattern.csv",
                          "v14/v14-\(card)-normal-1.csv", "v14/v14-\(card)-pattern.csv", "v14/v14-\(card)-response.csv",
-                         "v28-\(card)-wave.raw"]
+                         "v28-\(card)-wave.raw", "v31-\(card)-wave.raw"]
             for path in paths where fm.fileExists(atPath: base.appendingPathComponent(path).path) {
                 let input = try ScopeFrame.load(base.appendingPathComponent(path))
                 try check(input.intervalS == nil && input.startS == nil)
-                if path.hasSuffix(".raw") { try check(input.unit == "word" && input.count == 512) }
+                if path.hasSuffix(".raw") {
+                    try check(input.unit == "word" && input.count == (path.hasPrefix("v28") ? 512 : 2048))
+                    let report = URL(fileURLWithPath: "build/" + path.replacingOccurrences(of: ".raw", with: ".json"))
+                    if fm.fileExists(atPath: report.path) {
+                        let checked = try ScopeFrame.load(report)
+                        try check(checked.values == input.values && checked.metadata.details["card"] == card)
+                    }
+                }
                 else { try check(input.unit == "code" && input.count == 96 && input.metadata.details["card"] == card) }
             }
         }

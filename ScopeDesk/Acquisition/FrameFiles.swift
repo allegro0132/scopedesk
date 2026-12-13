@@ -26,8 +26,10 @@ extension ScopeFrame {
             let wave = try Waveform.csv(url)
             return try voltage(wave, source: name, format: "csv").page(first, limit)
         case "json":
-            guard record == 1 else { throw ScopeError("Binary16 JSON 只有一段") }
-            let input = try JSONDecoder().decode(Waveform.Binary16.self, from: boundedFile(url, maxMiB: 32))
+            guard record == 1 else { throw ScopeError("波形 JSON 只有一段") }
+            let data = try boundedFile(url, maxMiB: 32)
+            if let report = try savedReport(data, name: name, raw: raw) { return try report.page(first, limit) }
+            let input = try JSONDecoder().decode(Waveform.Binary16.self, from: data)
             if !raw {
                 return try voltage(input.scaled(), source: name, format: "binary16").page(first, limit)
             }
@@ -46,7 +48,7 @@ extension ScopeFrame {
         case "raw":
             guard record == 1 else { throw ScopeError("DMA 原始文件只有一段") }
             let data = try boundedFile(url, maxMiB: 1)
-            guard data.count == 1_024 else { throw ScopeError("DMA 原始文件须为 1024 字节") }
+            guard dmaByteCounts.contains(data.count) else { throw ScopeError("DMA 原始文件须为 1024 或 4096 字节") }
             let words = data.withUnsafeBytes { bytes in
                 stride(from: 0, to: data.count, by: 2).map {
                     UInt16(littleEndian: bytes.loadUnaligned(fromByteOffset: $0, as: UInt16.self))
@@ -54,7 +56,7 @@ extension ScopeFrame {
             }
             return try dmaFrame(words, source: name, origin: "file", details: [:]).page(first, limit)
         default:
-            throw ScopeError("支持 CSV、Binary16 JSON、PXCAP 或 1024 字节 DMA RAW")
+            throw ScopeError("支持 CSV、波形 JSON、PXCAP 或 DMA RAW")
         }
     }
 

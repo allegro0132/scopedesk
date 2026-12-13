@@ -137,6 +137,10 @@ def files(root):
     assert metrics['minimum'] == 22 and metrics['maximum'] == 121 and 'area' not in metrics
     c.call('spectrum', error=True, frameId=uid, channel='DMA')
     c.call('math', error=True, frameId=uid, channel='DMA', op='derivative')
+    (root / 'long.raw').write_bytes(struct.pack('<2048H', *range(2048)))
+    tail = c.call('open', source='file', file='long.raw', first=2040)
+    assert tail['count'] == 8 and not tail['clockKnown']
+    assert c.call('samples', frameId=tail['frameId'], mode='raw')['samples']['DMA'] == list(range(2040, 2048))
     generated = c.call('open', source='file', file='signal.scope', first=2)
     assert generated['sourceFirst'] == 75 and generated['count'] == 8190
     reply = c.rpc('tools/call', name='scope_samples', arguments={'mode': 'raw', 'frameId': generated['frameId']})

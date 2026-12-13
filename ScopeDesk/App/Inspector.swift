@@ -141,7 +141,7 @@ struct DeskInspector: View {
                          ? "请让采集程序原子替换同名文件。只更新指定页，更新快于刷新时可能跳过中间版本。"
                          : "段号从 1 开始，点号从 0 开始。回放从指定页开始，逐页读取到文件结束。")
             } else {
-                DeskHint("支持电压 CSV、Binary16 JSON、PXCAP、FIFO CSV、DMA RAW 和工作台快照。")
+                DeskHint("支持 CSV、Binary16 或宿主波形 JSON、PXCAP、DMA RAW 和工作台快照。")
             }
         }
     }
