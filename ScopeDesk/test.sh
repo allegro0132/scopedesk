@@ -15,6 +15,7 @@ check LogicInput ScopeDesk/Acquisition/ScopeFrame.swift ScopeDesk/Logic/{LogicTy
 check Serial ScopeDesk/Logic/{LogicTypes,Serial}.swift
 check Synchronous ScopeDesk/Logic/{LogicTypes,Synchronous}.swift
 check CAN ScopeDesk/Logic/{LogicTypes,CAN}.swift
+check PulseCodes ScopeDesk/Logic/{LogicTypes,PulseCodes}.swift
 check Acquisition ScopeDesk/Acquisition/*.swift
 check CaptureMode ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift
 check Instrument ScopeDesk/Acquisition/*.swift ScopeDesk/App/Instrument.swift
