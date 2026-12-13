@@ -12,6 +12,7 @@ check Protocol ScopeDesk/Protocol/*.swift
 check Analysis ScopeDesk/Analysis/*.swift
 check LogicInput ScopeDesk/Acquisition/ScopeFrame.swift ScopeDesk/Logic/{LogicTypes,LogicInput}.swift
 check Serial ScopeDesk/Logic/{LogicTypes,Serial}.swift
+check Synchronous ScopeDesk/Logic/{LogicTypes,Synchronous}.swift
 check Acquisition ScopeDesk/Acquisition/*.swift
 check CaptureMode ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift
 check Instrument ScopeDesk/Acquisition/*.swift ScopeDesk/App/Instrument.swift
