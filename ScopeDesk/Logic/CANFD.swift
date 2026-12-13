@@ -3,7 +3,7 @@ import Foundation
 extension LogicDecode {
     /// ISO CAN FD on one recessive-high RXD trace. Each speed can be set
     /// independently. A frame with BRS clear always uses the nominal speed.
-    static func canFD(_ data: LogicSignal, options: LogicOptions, offset: Int, limit: Int) throws -> LogicOutput {
+    static func canFD(_ data: LogicSignal, options: LogicOptions, offset: Int, limit: Int, consumer: LogicEventConsumer? = nil) throws -> LogicOutput {
         guard options.bus == .canfd, (1...Waveform.maxSamples).contains(data.count),
               data.rateHz.isFinite, data.rateHz > 0, data.bits.allSatisfy({ $0 <= 1 }),
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
@@ -19,7 +19,7 @@ extension LogicDecode {
             }
         }
         let starts = ClassicCAN.starts(in: data)
-        var output = LogicOutput(offset: offset, limit: limit)
+        var output = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         output.details["protocol"] = "ISO CAN FD"
         guard let clock = ISOFD.choose(data, starts, options) else {
             output.details["reason"] = data.edges.isEmpty ? "noTransitions" : "baudUnknown"
@@ -46,7 +46,7 @@ extension LogicDecode {
             }
             previousEnd = frame.complete ? frame.end : nil
             stats.add(frame)
-            let keep = output.total >= offset && output.events.count < limit
+            let keep = output.wantsEvent
             output.append(frame.event(detailed: keep))
         }
         output.baud = clock.baud

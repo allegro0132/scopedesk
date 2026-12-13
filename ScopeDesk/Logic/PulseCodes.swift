@@ -1,12 +1,12 @@
 import Foundation
 
 extension LogicDecode {
-    static func pulse(_ data: LogicSignal, options: LogicOptions, offset: Int, limit: Int) throws -> LogicOutput {
+    static func pulse(_ data: LogicSignal, options: LogicOptions, offset: Int, limit: Int, consumer: LogicEventConsumer? = nil) throws -> LogicOutput {
         guard (1...Waveform.maxSamples).contains(data.count), data.rateHz.isFinite, data.rateHz > 0,
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
             throw ScopeError("脉冲协议的输入或事件范围无效")
         }
-        var out = LogicOutput(offset: offset, limit: limit)
+        var out = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         switch options.bus {
         case .nec:
             guard data.rateHz >= 20_000 else { throw ScopeError("NEC 解调信号建议至少 20 kS/s") }
@@ -162,7 +162,7 @@ private struct WS2812Reader {
             complete += 1
             if errors.isEmpty { good += 1 }
         } else { entry.errors.append("truncated") }
-        if output.total >= output.offset && output.events.count < output.limit {
+        if output.wantsEvent {
             entry.fields = ["frame": String(transaction), "pixel": String(ordinal), "bits": String(bit),
                             "aligned": String(aligned)]
             if bit == 24 {

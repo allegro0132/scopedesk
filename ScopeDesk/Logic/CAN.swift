@@ -2,13 +2,13 @@ import Foundation
 
 extension LogicDecode {
     /// Classical CAN on an already thresholded RXD trace. Recessive = 1.
-    static func can(_ data: LogicSignal, options: LogicOptions, offset: Int, limit: Int) throws -> LogicOutput {
+    static func can(_ data: LogicSignal, options: LogicOptions, offset: Int, limit: Int, consumer: LogicEventConsumer? = nil) throws -> LogicOutput {
         guard options.bus == .can, (1...Waveform.maxSamples).contains(data.count),
               data.rateHz.isFinite, data.rateHz > 0,
               data.bits.allSatisfy({ $0 <= 1 }), (0...Waveform.maxSamples).contains(offset),
               (0...4096).contains(limit) else { throw ScopeError("CAN 输入、采样率或分页范围无效") }
         let starts = ClassicCAN.starts(in: data)
-        var output = LogicOutput(offset: offset, limit: limit)
+        var output = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         output.details["protocol"] = "Classic CAN"
         let baud: Double
         if let manual = options.baud {
@@ -291,7 +291,7 @@ enum ClassicCAN {
             lastEnd = frame.complete ? frame.end : nil
             evidence.add(frame)
             if !probe {
-                let keep = output.total >= output.offset && output.events.count < output.limit
+                let keep = output.wantsEvent
                 output.append(frame.event(detailed: keep))
             }
         }

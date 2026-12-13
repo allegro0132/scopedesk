@@ -1,5 +1,10 @@
 import Foundation
 
+private final class EventCollector: LogicEventConsumer, @unchecked Sendable {
+    var events = [LogicEvent]()
+    func consume(_ event: LogicEvent) { events.append(event) }
+}
+
 @main enum LogicAnalysisTests {
     static func main() throws {
         var failures = [String]()
@@ -21,6 +26,11 @@ import Foundation
             let options = bus.options(channels: frame.channels, example: true)
             let analysis = try LogicAnalysis(frame: frame, range: range, options: options, limit: 1)
             let info = analysis.report
+            let collector = EventCollector()
+            let streamed = try analysis.input.decode(options, offset: 0, limit: 0, consumer: collector)
+            let reference = try analysis.input.decode(options, offset: 0, limit: 4096)
+            precondition(streamed.events.isEmpty && streamed.total == collector.events.count)
+            precondition(collector.events == reference.events && reference.total == info.total, bus.rawValue)
             if !quiet { print(bus.title, frame.count, info.total, info.errorCount, info.baud ?? -1, info.details) }
             guard info.errorCount == 0, info.total > 0, info.events.count == 1,
                   info.confidence > 0.69 else { failures.append(bus.rawValue + " decode"); continue }

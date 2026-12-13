@@ -1,7 +1,7 @@
 import Foundation
 
 extension LogicDecode {
-    static func industrial(_ data: LogicSignal, options: LogicOptions, offset: Int, limit: Int) throws -> LogicOutput {
+    static func industrial(_ data: LogicSignal, options: LogicOptions, offset: Int, limit: Int, consumer: LogicEventConsumer? = nil) throws -> LogicOutput {
         guard [.modbus, .dmx512].contains(options.bus), data.rateHz.isFinite, data.rateHz > 0,
               (1...Waveform.maxSamples).contains(data.count), data.bits.allSatisfy({ $0 <= 1 }),
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
@@ -22,7 +22,7 @@ extension LogicDecode {
         }
 
         let line = SerialLine(data, config)
-        var out = LogicOutput(offset: offset, limit: limit)
+        var out = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         out.details = ["format": line.format, "idle": "high"]
         if let baud = config.baud {
             guard baud.isFinite, baud > 0, (data.rateHz / baud).isFinite, data.rateHz / baud >= 4 else {
@@ -88,7 +88,7 @@ private struct RTUFrame {
     }
 
     func emit(_ out: inout LogicOutput, silenceBefore: Bool, silenceAfter: Bool) {
-        let visible = out.total >= out.offset && out.events.count < out.limit
+        let visible = out.wantsEvent
         var item = LogicEvent(first: first, count: end - first, kind: "frame", value: "RTU", errors: errors)
         if visible {
             item.bytes = bytes
@@ -277,7 +277,7 @@ private struct DMXPacket {
     }
 
     mutating func add(_ word: SerialWord, to out: inout LogicOutput) {
-        let visible = out.total >= out.offset && out.events.count < out.limit
+        let visible = out.wantsEvent
         var item = LogicEvent(first: word.first, count: word.count, kind: slot == 0 ? "startCode" : "slot", value: "")
         if slot == 0 {
             header(&item, visible: visible)
@@ -314,7 +314,7 @@ private struct DMXPacket {
                               errors: ["missingStartCode"])
         if short(marker.count, 88) { item.errors.append("shortBreak") }
         if Double(marker.count) >= rate { item.errors.append("timeout") }
-        if out.total >= out.offset && out.events.count < out.limit {
+        if out.wantsEvent {
             item.fields["packet"] = String(number)
             item.fields["breakUS"] = String(micros(marker.count))
         }

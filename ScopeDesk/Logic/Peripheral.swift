@@ -2,13 +2,13 @@ import Foundation
 
 extension LogicDecode {
     static func peripheral(_ data: LogicSignal, clock: LogicSignal?, select: LogicSignal?,
-                           options: LogicOptions, offset: Int, limit: Int) throws -> LogicOutput {
+                           options: LogicOptions, offset: Int, limit: Int, consumer: LogicEventConsumer? = nil) throws -> LogicOutput {
         guard (1...Waveform.maxSamples).contains(data.count), (0...4096).contains(limit), offset >= 0,
               data.rateHz.isFinite, data.rateHz > 0, data.rateHz <= 1e15,
               (Double(data.count) / data.rateHz).isFinite else {
             throw ScopeError("请检查总线选区、采样率和分页范围")
         }
-        var result = LogicOutput(offset: offset, limit: limit)
+        var result = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         switch options.bus {
         case .onewire:
             let wire = WirePulses(data)
@@ -180,7 +180,7 @@ private struct OneWireDecoder {
                 else if !seen { faults.append("missingPresence") }
                 var event = LogicEvent(first: p.first, count: p.end - p.first, kind: "reset", value: "RESET",
                                        errors: faults)
-                if out.wantsPeripheral {
+                if out.wantsEvent {
                     event.fields = tags
                     event.fields["lowUS"] = String(p.us)
                     event.fields["present"] = String(seen)
@@ -192,7 +192,7 @@ private struct OneWireDecoder {
                     var response = LogicEvent(first: next.first, count: next.end - next.first,
                                               kind: "presence", value: "PRESENCE")
                     if next.end == wire.line.count { response.errors = ["truncatedPresence"] }
-                    if out.wantsPeripheral {
+                    if out.wantsEvent {
                         response.fields = tags
                         response.fields["delayUS"] = String(Double(next.first - p.end) * tick)
                         response.fields["lowUS"] = String(next.us)
@@ -236,7 +236,7 @@ private struct OneWireDecoder {
             }
             if speed == .standard { slowSlots += 1 } else { fastSlots += 1 }
             if timing { invalid = true; timingFaults += 1 }
-            if out.wantsPeripheral {
+            if out.wantsEvent {
                 offsets.append(p.first - first)
                 lows.append(end - p.first)
             }
@@ -304,7 +304,7 @@ private struct OneWireDecoder {
             let a = bits > 0 || clipped ? first : end - 1
             var event = LogicEvent(first: a, count: end - a, kind: errors.isEmpty ? "bits" : "partial",
                                    value: "…", errors: errors)
-            if out.wantsPeripheral {
+            if out.wantsEvent {
                 event.fields = tags
                 event.fields["slots"] = String(bits)
                 event.fields["wireBits"] = wireBits
@@ -329,7 +329,7 @@ private struct OneWireDecoder {
     }
 
     private mutating func accept(end: Int, into out: inout LogicOutput) {
-        let visible = out.wantsPeripheral
+        let visible = out.wantsEvent
         var event = LogicEvent(first: first, count: end - first, kind: "data", value: "")
         var byte = raw
         if invalid { event.errors.append("slotTiming") }
@@ -414,10 +414,6 @@ private struct OneWireDecoder {
     }
 }
 
-private extension LogicOutput {
-    var wantsPeripheral: Bool { total >= offset && events.count < limit }
-}
-
 // MARK: - I²S
 
 /// Count rising SCK edges per WS level. Left and right slots may have
@@ -491,7 +487,7 @@ private struct AudioLayout {
                 event.errors.append("slotWidth")
             }
             if unstable { event.errors.append("dataChangedOnSample") }
-            if out.wantsPeripheral {
+            if out.wantsEvent {
                 event.fields = ["channel": side ? "right" : "left", "frame": String(frameIndex),
                                 "bits": String(min(bits, width)), "slotBits": String(bits)]
                 if inferred { event.fields["startObserved"] = "false" }

@@ -2,7 +2,7 @@ import Foundation
 
 extension LogicDecode {
     static func usb(_ data: LogicSignal, secondary: LogicSignal, options: LogicOptions,
-                    offset: Int, limit: Int) throws -> LogicOutput {
+                    offset: Int, limit: Int, consumer: LogicEventConsumer? = nil) throws -> LogicOutput {
         guard options.bus == .usbls || options.bus == .usbfs,
               (1...Waveform.maxSamples).contains(data.count), data.count == secondary.count,
               data.rateHz == secondary.rateHz, data.rateHz.isFinite, data.rateHz <= 1e15,
@@ -15,7 +15,7 @@ extension LogicDecode {
             throw ScopeError(low ? "USB LS 采样率至少为 6 MS/s" : "USB FS 采样率至少为 48 MS/s")
         }
         var decoder = USBDecoder(low: low, period: data.rateHz / baud,
-                                 output: LogicOutput(offset: offset, limit: limit))
+                                 output: LogicOutput(offset: offset, limit: limit, consumer: consumer))
         decoder.output.baud = baud
         try decoder.run(data, secondary)
         return decoder.output
@@ -207,7 +207,7 @@ private struct USBDecoder {
     var packet = USBPacket()
     var token: Token?
     var valid = 0, checked = 0, payload = 0, resets = 0, keepAlive = 0, stuffed = 0
-    var visible: Bool { output.total >= output.offset && output.events.count < output.limit }
+    var visible: Bool { output.wantsEvent }
 
     mutating func run(_ plus: LogicSignal, _ minus: LogicSignal) throws {
         var reader = USBRuns(plus: plus, minus: minus, low: low, skew: Int(period * 0.30))

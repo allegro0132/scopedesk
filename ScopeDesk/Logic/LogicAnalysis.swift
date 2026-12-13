@@ -88,33 +88,33 @@ extension ScopeFrame {
 }
 
 extension LogicInput {
-    func decode(_ options: LogicOptions, offset: Int, limit: Int) throws -> LogicOutput {
+    func decode(_ options: LogicOptions, offset: Int, limit: Int, consumer: LogicEventConsumer? = nil) throws -> LogicOutput {
         let data = try signal(options.data, inverted: options.inverted)
         switch options.bus {
         case .uart, .rs232, .lin:
-            return try LogicDecode.serial(data, options: options, offset: offset, limit: limit)
+            return try LogicDecode.serial(data, options: options, offset: offset, limit: limit, consumer: consumer)
         case .can:
-            return try LogicDecode.can(data, options: options, offset: offset, limit: limit)
+            return try LogicDecode.can(data, options: options, offset: offset, limit: limit, consumer: consumer)
         case .canfd:
-            return try LogicDecode.canFD(data, options: options, offset: offset, limit: limit)
+            return try LogicDecode.canFD(data, options: options, offset: offset, limit: limit, consumer: consumer)
         case .spi, .i2c:
             let spi = options.bus == .spi
             return try LogicDecode.synchronous(data, clock: signal(options.clock),
                                                secondary: spi ? options.secondary.map { try signal($0) } : nil,
                                                select: spi ? options.select.map { try signal($0) } : nil,
-                                               options: options, offset: offset, limit: limit)
+                                               options: options, offset: offset, limit: limit, consumer: consumer)
         case .onewire, .i2s:
             let audio = options.bus == .i2s
             return try LogicDecode.peripheral(data, clock: audio ? signal(options.clock) : nil,
                                               select: audio ? options.select.map { try signal($0) } : nil,
-                                              options: options, offset: offset, limit: limit)
+                                              options: options, offset: offset, limit: limit, consumer: consumer)
         case .modbus, .dmx512:
-            return try LogicDecode.industrial(data, options: options, offset: offset, limit: limit)
+            return try LogicDecode.industrial(data, options: options, offset: offset, limit: limit, consumer: consumer)
         case .nec, .ws2812:
-            return try LogicDecode.pulse(data, options: options, offset: offset, limit: limit)
+            return try LogicDecode.pulse(data, options: options, offset: offset, limit: limit, consumer: consumer)
         case .usbls, .usbfs:
             guard let minus = options.secondary else { throw ScopeError("USB 需要同时选择 D+ 和 D−") }
-            return try LogicDecode.usb(data, secondary: signal(minus), options: options, offset: offset, limit: limit)
+            return try LogicDecode.usb(data, secondary: signal(minus), options: options, offset: offset, limit: limit, consumer: consumer)
         }
     }
 }

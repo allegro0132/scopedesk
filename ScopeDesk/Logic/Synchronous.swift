@@ -3,14 +3,14 @@ import Foundation
 extension LogicDecode {
     static func synchronous(_ data: LogicSignal, clock: LogicSignal, secondary: LogicSignal?,
                             select: LogicSignal?, options: LogicOptions,
-                            offset: Int, limit: Int) throws -> LogicOutput {
+                            offset: Int, limit: Int, consumer: LogicEventConsumer? = nil) throws -> LogicOutput {
         guard (1...Waveform.maxSamples).contains(data.count), data.rateHz.isFinite, data.rateHz > 0,
               (Double(data.count) / data.rateHz).isFinite,
               offset >= 0, (0...4096).contains(limit),
               [clock, secondary, select].compactMap({ $0 }).allSatisfy({
                   $0.count == data.count && $0.rateHz == data.rateHz
               }) else { throw ScopeError("同步总线需要同一采样时基、等长通道、非负起点与 0…4096 个事件") }
-        var result = LogicOutput(offset: offset, limit: limit)
+        var result = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         switch options.bus {
         case .i2c:
             decodeI2C(data, clock, into: &result)
@@ -40,7 +40,7 @@ private extension LogicOutput {
     mutating func emitSync(_ kind: String, _ first: Int, _ last: Int, errors: [String] = [],
                            _ format: () -> (String, [String: String], [Int])) {
         var event = LogicEvent(first: first, count: last - first + 1, kind: kind, value: "", errors: errors)
-        if total >= offset, events.count < limit {
+        if wantsEvent {
             (event.value, event.fields, event.bytes) = format()
         }
         append(event)

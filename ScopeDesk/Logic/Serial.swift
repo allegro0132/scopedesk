@@ -1,7 +1,7 @@
 import Foundation
 
 extension LogicDecode {
-    static func serial(_ data: LogicSignal, options: LogicOptions, offset: Int, limit: Int) throws -> LogicOutput {
+    static func serial(_ data: LogicSignal, options: LogicOptions, offset: Int, limit: Int, consumer: LogicEventConsumer? = nil) throws -> LogicOutput {
         guard [.uart, .rs232, .lin].contains(options.bus), data.rateHz.isFinite, data.rateHz > 0,
               (1...Waveform.maxSamples).contains(data.count), data.bits.allSatisfy({ $0 <= 1 }),
               (0...Waveform.maxSamples).contains(offset), (0...4096).contains(limit) else {
@@ -12,7 +12,7 @@ extension LogicDecode {
             throw ScopeError("串口仅支持 5 至 8 位数据和 1 或 2 位停止位")
         }
         let line = SerialLine(data, options)
-        var out = LogicOutput(offset: offset, limit: limit)
+        var out = LogicOutput(offset: offset, limit: limit, consumer: consumer)
         out.details = ["format": line.format, "idle": line.inverted ? "low" : "high"]
         if let baud = options.baud {
             guard baud.isFinite, baud > 0, (data.rateHz / baud).isFinite, data.rateHz / baud >= 4 else {
@@ -249,7 +249,7 @@ struct SerialReader {
         var distinct = Set<Int>()
         var syncAfterBreak = false, afterBreak = false
         while let word = next() {
-            let visible = out.total >= out.offset && out.events.count < out.limit
+            let visible = out.wantsEvent
             var event = LogicEvent(first: word.first, count: word.count, kind: "byte", value: "")
             switch word.kind {
             case .byte:

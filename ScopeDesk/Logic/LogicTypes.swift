@@ -70,9 +70,17 @@ struct LogicEvent: Codable, Sendable, Equatable {
     var errors: [String] = []
 }
 
+/// Synchronous event stream used by transaction decoders and file export.
+/// A consumer sees every event in order. The decoder does not buffer them.
+protocol LogicEventConsumer: AnyObject, Sendable {
+    func consume(_ event: LogicEvent)
+}
+
 struct LogicOutput: Sendable {
     let offset: Int
     let limit: Int
+    let consumer: LogicEventConsumer?
+    var wantsEvent: Bool { consumer != nil || (total >= offset && events.count < limit) }
     private(set) var events = [LogicEvent]()
     private(set) var total = 0
     private(set) var errorCount = 0
@@ -81,13 +89,15 @@ struct LogicOutput: Sendable {
     var confidence = 0.0
     var details = [String: String]()
 
-    init(offset: Int = 0, limit: Int = 256) {
+    init(offset: Int = 0, limit: Int = 256, consumer: LogicEventConsumer? = nil) {
         self.offset = offset
         self.limit = limit
+        self.consumer = consumer
     }
 
     mutating func append(_ event: LogicEvent) {
-        if total >= offset && events.count < limit { events.append(event) }
+        if let consumer { consumer.consume(event) }
+        else if wantsEvent { events.append(event) }
         if !event.errors.isEmpty {
             if firstErrorOffset == nil { firstErrorOffset = total }
             errorCount += 1
