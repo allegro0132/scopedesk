@@ -15,6 +15,7 @@ check IQ ScopeDesk/Analysis/Measurements.swift ScopeDesk/RF/IQ.swift
 check RFSpectrum ScopeDesk/Analysis/{Measurements,Spectrum}.swift ScopeDesk/RF/RFSpectrum.swift
 check DDC ScopeDesk/Acquisition/ScopeFrame.swift ScopeDesk/Analysis/{Measurements,Spectrum}.swift ScopeDesk/RF/DDC.swift
 check VSA ScopeDesk/Analysis/{Measurements,Spectrum}.swift ScopeDesk/RF/VSA.swift
+check RFDemo ScopeDesk/Acquisition/ScopeFrame.swift ScopeDesk/Analysis/{Measurements,Spectrum}.swift "${rf[@]}"
 check Multimeter ScopeDesk/Analysis/*.swift
 check FrequencyCounter ScopeDesk/Analysis/*.swift
 check PhasePortrait ScopeDesk/Analysis/*.swift
