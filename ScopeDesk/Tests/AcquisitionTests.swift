@@ -1,0 +1,416 @@
+import Foundation
+
+/// Standalone, offline. The only child process is this test executable.
+@main
+enum AcquisitionTests {
+    static func check(_ result: @autoclosure () throws -> Bool, line: UInt = #line) throws {
+        if try !result() { throw ScopeError("AcquisitionTests.swift:\(line) check failed") }
+    }
+
+    static func rejects<T>(_ operation: @autoclosure () throws -> T, line: UInt = #line) throws {
+        do { _ = try operation() }
+        catch { return }
+        throw ScopeError("AcquisitionTests.swift:\(line) invalid input accepted")
+    }
+
+    static func frames() throws {
+        let metadata = ScopeFrame.Metadata(format: "math", origin: "simulation", totalSamples: 7)
+        let frame = try ScopeFrame(channels: ["M", "N"], values: ["M": [1, 2, 3], "N": [4, 5, 6]],
+                                   unit: "V·s", startS: -0.75, intervalS: 0.25, source: "test",
+                                   first: 4, metadata: metadata)
+        try check(try JSONDecoder().decode(ScopeFrame.Metadata.self, from: json(metadata)) == metadata)
+        let page = try frame.slice(1..<3, channels: ["N", "M"])
+        try check(page.first == 5 && page.startS == -0.5 && page.count == 2 && page.metadata == metadata)
+        try check(String(decoding: page.csv(), as: UTF8.self) == "time_s,N_V·s,M_V·s\n-0.5,5,2\n-0.25,6,3\n")
+        try check(try page.slice(1..<2, channels: ["N"]).values == ["N": [6]])
+        try rejects(frame.slice(1..<1))
+        try rejects(frame.slice(-1..<1))
+        try rejects(frame.slice(1..<4))
+        try rejects(frame.slice(0..<2, channels: ["M", "M"]))
+        try rejects(frame.slice(0..<2, channels: []))
+        try rejects(frame.slice(0..<2, channels: ["A0"]))
+        func make(_ values: [Double] = [1, 2], name: String = "M", unit: String = "V/s",
+                  offset: Int = 0, time: Double? = 0, step: Double? = 1) throws -> ScopeFrame {
+            try ScopeFrame(channels: [name], values: [name: values], unit: unit, startS: time, intervalS: step,
+                           source: "test", first: offset, metadata: metadata)
+        }
+        for unit in ["1", "V²", "V/s", "V·s", "code²", "word × s"] { _ = try make(unit: unit) }
+        for unit in ["V,extra", "V\ncode", "V\t", "", " ", "\"V\"", "=2+2"] { try rejects(make(unit: unit)) }
+        for name in ["A1,B0", "=SUM", "X\nY", ""] { try rejects(make(name: name)) }
+        try rejects(make([]))
+        try rejects(make([.nan]))
+        try rejects(make([.infinity]))
+        try rejects(make(offset: -1))
+        try rejects(make(offset: 6))
+        try rejects(make(offset: .max))
+        try rejects(make(time: nil))
+        try rejects(make(step: nil))
+        try rejects(make(step: 0))
+        try rejects(make(time: 1e30))
+        try rejects(make(step: .leastNonzeroMagnitude))
+    }
+
+    static func simulation() throws {
+        let demo = try ScopeFrame.simulate()
+        try check(demo.channels == ScopeSettings.names && demo.metadata.origin == "simulation")
+        try check(demo.count == 8192 && demo.intervalS == 1e-6 && demo.startS == 0 && demo.unit == "V")
+        var settings = ScopeSimulation(rateHz: 8, samples: 8, channels: ["A0": .init(frequencyHz: 1, endHz: 2, sweepS: 0.5)])
+        func samples(_ shape: ScopeSimulation.Shape) throws -> [Double] {
+            settings.channels["A0"]?.shape = shape
+            return try ScopeFrame.simulate(settings).values["A0"]!
+        }
+        try check(try samples(.triangle) == [-1, -0.5, 0, 0.5, 1, 0.5, 0, -0.5])
+        try check(try samples(.square) == [1, 1, 1, 1, -1, -1, -1, -1])
+        try check(try samples(.pulse) == [1, 1, 0, 0, 0, 0, 0, 0])
+        try check(try samples(.sawtooth) == [-1, -0.75, -0.5, -0.25, 0, 0.25, 0.5, 0.75])
+        let sine = try samples(.sine)
+        try check(abs(sine[2] - 1) < 1e-12 && abs(sine[6] + 1) < 1e-12)
+        let sweep = try samples(.sweep)
+        for n in 0..<8 {
+            let t = Double(n % 4) / 8
+            let cycles = Double(n / 4) * 0.75 + t + t * t
+            try check(abs(sweep[n] - sin(2 * .pi * cycles)) < 1e-12)
+        }
+        settings.channels["A0"]?.phaseDeg = -90
+        settings.channels["A0"]?.amplitudeV = 2
+        settings.channels["A0"]?.offsetV = 0.4
+        try check(abs(try samples(.sine)[0] + 1.6) < 1e-12)
+        try check(try samples(.dc) == Array(repeating: 0.4, count: 8))
+
+        for shape in ScopeSimulation.Shape.allCases {
+            let input = ScopeSimulation.Signal(shape: shape, frequencyHz: 131, amplitudeV: 0.8, phaseDeg: 37,
+                                               duty: 0.6, noiseV: 0.01, endHz: 311, sweepS: 0.023)
+            var config = ScopeSimulation(rateHz: 2_048, samples: 511, channels: ["A0": input, "B1": input])
+            let full = try ScopeFrame.simulate(config, first: 1_233)
+            try check(full.values["A0"] != full.values["B1"])
+            config.channels.removeValue(forKey: "A0")
+            config.samples = 147
+            let tail = try ScopeFrame.simulate(config, first: 1_597)
+            try check(tail.values["B1"] == Array(full.values["B1"]!.suffix(147)))
+            try check(tail.startS == 1_597 / 2_048.0 && tail.first == 1_597 && tail.metadata.totalSamples == 1_744)
+            try check(tail.values["B1"]!.allSatisfy { abs($0) <= 0.81 })
+            config.seed = .max
+            try check(try ScopeFrame.simulate(config, first: 1_597).values != tail.values)
+        }
+        try rejects(ScopeFrame.simulate(first: -1))
+        try rejects(ScopeFrame.simulate(first: .max))
+        try rejects(ScopeSimulation(samples: 0).validate())
+        try rejects(ScopeSimulation(samples: 2_000_001).validate())
+        try rejects(ScopeSimulation(rateHz: .nan).validate())
+        try rejects(ScopeSimulation(channels: [:]).validate())
+        try rejects(ScopeSimulation(channels: ["C1": .init()]).validate())
+        let invalid: [ScopeSimulation.Signal] = [
+            .init(frequencyHz: 0), .init(frequencyHz: 500_000), .init(amplitudeV: -1), .init(noiseV: -1),
+            .init(phaseDeg: .infinity), .init(shape: .pulse, duty: 1), .init(shape: .pulse, duty: 0),
+            .init(shape: .sweep, endHz: 500_000), .init(shape: .sweep, sweepS: 1e-7)
+        ]
+        for signal in invalid { try rejects(ScopeSimulation(channels: ["B0": signal]).validate()) }
+    }
+
+    static func files(_ dir: URL) throws {
+        let csv = dir.appendingPathComponent("voltage.CSV")
+        try Data("time_s,B0,A1\n-1,0,-2\n0,10,3\n1,-10,2\n2,11,9\n".utf8).write(to: csv)
+        let partial = try ScopeFrame.load(csv, first: 1, limit: 10)
+        try check(partial.channels == ["A1", "B0"] && partial.values["B0"] == [10, -10, 11])
+        try check(partial.metadata.totalSamples == 4 && partial.startS == 0 && partial.intervalS == 1)
+        try check(partial.first == 1 && partial.unit == "V" && partial.source == "voltage.CSV")
+        try rejects(ScopeFrame.load(csv, raw: true))
+        try rejects(ScopeFrame.load(csv, record: 2))
+        try rejects(ScopeFrame.load(csv, first: .max))
+        try rejects(ScopeFrame.load(csv, first: -1))
+        try rejects(ScopeFrame.load(csv, limit: 0))
+        try rejects(ScopeFrame.load(csv, limit: .max))
+        try partial.csv().write(to: csv)
+        try check(try ScopeFrame.load(csv).values == partial.values)
+        try Data("time_s,A0\n-2,0\n0,1\n1,2\n".utf8).write(to: csv)
+        try rejects(ScopeFrame.load(csv))
+        let file = dir.appendingPathComponent("digitizer.json")
+        let text = #"{"startS":-1,"intervalS":0.5,"channels":{"A1":{"gain":-0.25,"offset":2,"codes":[1,4,-8]}}}"#
+        try Data(text.utf8).write(to: file)
+        let volts = try ScopeFrame.load(file)
+        try check(volts.unit == "V" && volts.values == ["A1": [1.75, 1, 4]])
+        let raw = try ScopeFrame.load(file, first: 1, limit: 1, raw: true)
+        try check(raw.unit == "code" && raw.values == ["A1": [4]] && raw.startS == -0.5)
+        try check(raw.metadata.totalSamples == 3 && raw.intervalS == 0.5)
+        try check(String(decoding: raw.csv(), as: UTF8.self) == "time_s,A1_code\n-0.5,4\n")
+        try rejects(ScopeFrame.load(file, first: .max, raw: true))
+        try rejects(ScopeFrame.load(file, record: 2))
+        try Data(text.replacingOccurrences(of: "-0.25", with: "0").utf8).write(to: file)
+        try rejects(ScopeFrame.load(file, raw: true))
+        try rejects(ScopeFrame.load(file))
+        try rejects(ScopeFrame.load(dir))
+    }
+
+    static func exportedCSV(_ dir: URL) throws {
+        let url = dir.appendingPathComponent("export.csv")
+        func write(_ text: String) throws { try Data(text.utf8).write(to: url) }
+        try write("sample,A0_code,B1_code\n1050,-32768,0\n1051,-1,1\n1052,0,32767\n")
+        let page = try ScopeFrame.load(url, first: 1, limit: 2)
+        try check(page.first == 1051 && page.values == ["A0": [-1, 0], "B1": [1, 32767]])
+        try check(page.metadata.totalSamples == 1053 && page.metadata.details["availableSamples"] == "3")
+        try check(page.metadata.details["firstSample"] == "1050" && page.startS == nil && page.intervalS == nil)
+        try page.csv().write(to: url)
+        let back = try ScopeFrame.load(url, raw: true)
+        try check(back.first == page.first && back.values == page.values && back.intervalS == nil)
+        try write("\u{feff}time_s,A0_code\r\n0.1,-2\r\n0.2,0\r\n0.3,5\r\n")
+        let timed = try ScopeFrame.load(url, first: 1, limit: 1)
+        try check(abs(timed.startS! - 0.2) < 1e-15 && abs(timed.intervalS! - 0.1) < 1e-15)
+        try check(timed.unit == "code" && timed.values["A0"] == [0])
+        try write("time_s,M_V/s\n-1,-1.75\n-0.5,2.125\n")
+        let math = try ScopeFrame.load(url)
+        try check(math.metadata.format == "math" && math.unit == "V/s" && math.values["M"] == [-1.75, 2.125])
+        try rejects(ScopeFrame.load(url, raw: true))
+        try write("sample,FIFO_word\n18,4123456789\n")
+        let fifo = try ScopeFrame.load(url)
+        try check(fifo.first == 18 && fifo.unit == "word" && fifo.values["FIFO"] == [4123456789])
+        for bad in ["sample,A1_code\n10,1\n12,2", "sample,A1_code\n-1,0", "sample,A1_code\n\(Int.max),0",
+                    "sample,A1_code,A1_code\n0,0,1", "sample,\n0,1", "sample,FIFO_code\n0,1024",
+                    "sample,A0_code\n0,1.5", "sample,B1_code\n0,-32769", "sample,DMA_word\n0,65536",
+                    "time_s,FIFO_code\n0,10\n1,11", "time_s,A0_code\n0,0\n1,1\n3,2",
+                    "sample,M_V/s\n0,nan", "time_s,M\n0,1", "sample,X_word\n0,12"] {
+            try write(bad)
+            try rejects(ScopeFrame.load(url, limit: 1))
+        }
+    }
+
+    static func writeArchive(_ url: URL, continuous: Bool, scaled: Bool) throws {
+        var s = ScopeSettings.preset(continuous ? .continuous : .finite)
+        for ch in ["A1", "B0", "B1"] { s.channels[ch]?.enabled = false }
+        s.samples = continuous ? 1024 : 128
+        s.pretrigger = continuous ? 0 : 16
+        s.records = continuous ? 1 : 2
+        s.trigger = Trigger(mode: .immediate)
+        let epoch = CaptureEpoch(id: 9, lockedBoards: ["A"], triggerLine: "", ticksPerSecond: 10_000_000_000,
+                                 phaseCorrection: ["A": 0], maxSkewTicks: 0)
+        let header = CaptureHeader(origin: .fixture, settings: s, epoch: epoch, rateHz: try s.plan().candidateRateHz,
+                                   scales: scaled ? ["A0": .init(gain: 0.25, offset: -2)] : nil)
+        let writer = try CaptureWriter(url, header: header)
+        for i in 0...1 {
+            let n = continuous && i == 1 ? 7 : s.samples
+            let values = (0..<n).map { Int16(i * s.samples + $0 - 10).littleEndian }
+            let part = CapturePart(board: "A", epochID: epoch.id, sequence: UInt64(i), record: continuous ? 0 : i,
+                                   offset: continuous ? UInt64(i * s.samples) : 0, points: n,
+                                   triggerTick: continuous ? 100 : UInt64(100 + i),
+                                   referenceLocked: true, end: i == 1, bytes: values.withUnsafeBytes { Data($0) })
+            try writer.receive(part)
+        }
+        _ = try writer.finish()
+    }
+
+    static func archives(_ dir: URL) throws {
+        let url = dir.appendingPathComponent("finite.pxcap")
+        try writeArchive(url, continuous: false, scaled: true)
+        let volts = try ScopeFrame.load(url, record: 2, first: 16, limit: 3)
+        try check(volts.startS == 0 && volts.count == 3 && volts.first == 16 && volts.intervalS == 1 / 2.5e9)
+        try check(volts.metadata.record == 2 && volts.metadata.records == 2 && volts.metadata.totalSamples == 128)
+        try check(volts.metadata.origin == "fixture" && volts.metadata.details["triggerTickA"] == "101")
+        try check(volts.metadata.details["sha256"]?.count == 64 && volts.metadata.details["hasScale"] == "true")
+        try check(volts.unit == "V" && volts.values == ["A0": [31.5, 31.75, 32]])
+        let codes = try ScopeFrame.load(url, record: 2, first: 16, limit: 3, raw: true)
+        try check(codes.unit == "code" && codes.values == ["A0": [134, 135, 136]])
+        try check(codes.intervalS == volts.intervalS && codes.startS == volts.startS)
+        try rejects(ScopeFrame.load(url, record: 3))
+        try rejects(ScopeFrame.load(url, first: 128))
+        var bad = try Data(contentsOf: url)
+        bad[bad.count - 33] ^= 1
+        try bad.write(to: url)
+        try rejects(ScopeFrame.load(url, record: 1, limit: 1))
+        let continuous = dir.appendingPathComponent("continuous.pxcap")
+        try writeArchive(continuous, continuous: true, scaled: false)
+        let last = try ScopeFrame.load(continuous, first: 1_023)
+        try check(last.metadata.totalSamples == 1_031 && last.count == 8 && last.metadata.records == 1)
+        try check(last.values["A0"] == (1013...1020).map(Double.init) && last.unit == "code")
+        try check(last.intervalS == 1e-7 && last.startS == 1_023 / 1e7)
+        let csv = dir.appendingPathComponent("archive-raw.csv")
+        try CaptureArchive.raw(continuous, first: 1_023).csv().write(to: csv)
+        let exported = try ScopeFrame.load(csv)
+        try check(exported.first == last.first && exported.values == last.values && exported.intervalS == nil)
+        try last.csv().write(to: csv)
+        let timed = try ScopeFrame.load(csv)
+        try check(timed.values == last.values && timed.startS == last.startS && abs(timed.intervalS! - 1e-7) < 1e-18)
+    }
+
+    static func diagnostics(_ dir: URL) throws {
+        let file = dir.appendingPathComponent("capture.csv")
+        let normal = (0..<96).map { 473 + ($0 % 5) }
+        let raw = normal.map { UInt32($0 ^ 512) | 0x83000000 }
+        let header = "card,source,sequence,index,word,code10"
+        let rows = (0..<96).map { "A,normal,3,\($0),\(raw[$0]),\(normal[$0])" }
+        let text = "\u{feff}" + ([header] + rows).joined(separator: "\r\n") + "\r\n"
+        try Data(text.utf8).write(to: file)
+        let fifo = try ScopeFrame.load(file, first: 2, limit: 2)
+        try check(fifo.unit == "code" && fifo.values == ["FIFO": [475, 476]])
+        try check(fifo.metadata.details["sequence"] == "3" && fifo.metadata.totalSamples == 96)
+        try check(fifo.startS == nil && fifo.intervalS == nil && fifo.first == 2)
+        try check(String(decoding: fifo.csv(), as: UTF8.self) == "sample,FIFO_code\n2,475\n3,476\n")
+        let words = try ScopeFrame.load(file, raw: true)
+        try check(words.unit == "word" && words.values["FIFO"] == raw.map(Double.init))
+        let exported = dir.appendingPathComponent("fifo-export.csv")
+        try fifo.csv().write(to: exported)
+        try check(try ScopeFrame.load(exported).first == 2)
+        try words.csv().write(to: exported)
+        try check(try ScopeFrame.load(exported).values == words.values)
+        try rejects(ScopeFrame.load(file, record: 2))
+        for mutation in ["A,normal,3,94,9,1", rows[0], "B,normal,3,95,\(raw[95]),\(normal[95])",
+                         "A,normal,3,95,4294967295,511", "A,normal,3,95,1,100"] {
+            try Data(text.replacingOccurrences(of: rows[95], with: mutation).utf8).write(to: file)
+            try rejects(ScopeFrame.load(file, first: 0, limit: 1))
+        }
+        let flash = (0..<96).map { $0 / 4 % 11 == $0 % 4 ? 341 : 1023 }
+        let v12 = (0..<96).map { "B,internalFlash11,\($0),\(flash[$0] ^ 512),\(flash[$0])" }
+        let legacy = (["card,source,index,word,code10"] + v12).joined(separator: "\n")
+        try Data(legacy.utf8).write(to: file)
+        let pattern = try ScopeFrame.load(file)
+        try check(pattern.values["FIFO"] == flash.map(Double.init) && pattern.metadata.details["card"] == "B")
+        let corrupt = legacy.replacingOccurrences(of: "95,511,1023", with: "95,853,341")
+        try Data(corrupt.utf8).write(to: file)
+        try rejects(ScopeFrame.load(file))
+        let sequences = [",32768", "0,33280", "0,32256", ",32768", "1,33280", "1,32256", ",32768"]
+        var response = "card,sequence,offsetChannel,offsetCode,index,lane,word,code10\n"
+        for (r, params) in sequences.enumerated() {
+            for i in 0..<96 { response += "B,\(r + 1),\(params),\(i),\(i % 4),\(raw[i]),\(normal[i])\n" }
+        }
+        try Data(response.utf8).write(to: file)
+        let selected = try ScopeFrame.load(file, record: 5)
+        try check(selected.metadata.records == 7 && selected.metadata.record == 5)
+        try check(selected.metadata.details["offsetChannel"] == "1" && selected.metadata.details["offsetCode"] == "33280")
+        try Data(response.replacingOccurrences(of: "B,7,,32768,95,3,", with: "B,7,,32768,95,1,").utf8).write(to: file)
+        try rejects(ScopeFrame.load(file, record: 1))
+
+        let report: [String: Any] = [
+            "card": "A", "registryID": "0x1234", "verified": true, "released": true,
+            "comparatorRestored": true, "pciRestored": true, "wordsRead": 96,
+            "source": "normal", "sequence": 3, "rawWords": raw, "codes": normal
+        ]
+        func mock(_ values: [String: Any], _ kind: ScopeCacheKind = .normal, card: String = "A") throws -> ScopeFrame {
+            try ScopeFrame.decodeCache(JSONSerialization.data(withJSONObject: values), card: card, kind: kind)
+        }
+        let cached = try mock(report)
+        try check(cached.metadata.origin == "cache" && cached.metadata.details["registryID"] == "0x1234")
+        try check(cached.values["FIFO"] == normal.map(Double.init) && cached.intervalS == nil)
+        try rejects(mock(report, card: "B"))
+        try rejects(mock(report, .pattern))
+        let invalid: [String: Any] = [
+            "card": "C", "registryID": "0x0", "verified": false, "released": false,
+            "comparatorRestored": false, "pciRestored": false, "error": "incomplete",
+            "source": "offsetResponse", "wordsRead": 95, "rawWords": [99], "codes": flash, "sequence": 65
+        ]
+        for (key, value) in invalid {
+            var changed = report
+            changed[key] = value
+            try rejects(mock(changed))
+        }
+        var patternReport = report
+        patternReport["source"] = "internalFlash11"
+        patternReport["sequence"] = 0
+        patternReport["rawWords"] = flash.map { $0 ^ 512 }
+        patternReport["codes"] = flash
+        patternReport["patternMatched"] = true
+        try check(try mock(patternReport, .pattern).values == pattern.values)
+
+        let dma = dir.appendingPathComponent("dma.raw")
+        let symbols: [UInt16] = (0..<512).map { $0 / 4 % 11 == $0 % 4 ? 54592 : 32704 }
+        let bytes = symbols.map(\.littleEndian).withUnsafeBytes { Data($0) }
+        try bytes.write(to: dma)
+        let transfer = try ScopeFrame.load(dma)
+        try check(transfer.values["DMA"] == symbols.map(Double.init) && transfer.unit == "word")
+        try check(transfer.startS == nil && transfer.intervalS == nil && transfer.metadata.details["card"] == nil)
+        try transfer.csv().write(to: exported)
+        try check(try ScopeFrame.load(exported).values == transfer.values)
+        try bytes.dropLast().write(to: dma)
+        try rejects(ScopeFrame.load(dma))
+        var reportDMA: [String: Any] = [
+            "card": "A", "registryID": "0x1234", "verified": true, "transferVerified": true,
+            "observedBytes": 1024, "internalPatternVerified": true, "testEncoding": "signed10Left",
+            "rawWords16": symbols
+        ]
+        let loaded = try mock(reportDMA, .dma)
+        try check(loaded.values == transfer.values && loaded.metadata.details["testEncoding"] == "signed10Left")
+        reportDMA["transferVerified"] = false
+        try rejects(mock(reportDMA, .dma))
+        reportDMA["transferVerified"] = true
+        reportDMA["rawWords16"] = Array(symbols.dropLast()) + [1]
+        try rejects(mock(reportDMA, .dma))
+        try rejects(ScopeFrame.decodeCache(Data(repeating: 0, count: 1_048_577), card: "A", kind: .dma))
+    }
+
+    static func transport() throws {
+        for card in ["A", "B"] {
+            for kind in ScopeCacheKind.allCases {
+                let arguments = try kind.arguments(card: card)
+                try check(arguments == (kind == .dma ? ["dma-wave", card] : ["fifo", card, kind.rawValue]))
+                try check(ScopeHost.accepts(arguments))
+            }
+        }
+        try rejects(ScopeCacheKind.dma.arguments(card: "A extra"))
+        for args in [[], ["activate"], ["single-c", "0x12"], ["single-a", "0"], ["fifo", "B", "pattern", "out.csv"],
+                     ["dma-wave-a-once", "0x10"], ["status", "dump"], ["fifo", "C", "normal"]] {
+            try check(!ScopeHost.accepts(args))
+        }
+        // The mock produces more than one pipe buffer on both streams. A
+        // wait-before-read implementation would deadlock.
+        func child(_ argument: String) -> Process {
+            let task = Process()
+            task.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+            task.arguments = [argument]
+            return task
+        }
+        try check(try ScopeHost.collect(child("pipes")) == Data(repeating: 72, count: 262_144))
+        try check(try ScopeHost.collect(child("status")) == Data("{}".utf8))
+        try rejects(ScopeHost.collect(child("error")))
+        try rejects(ScopeHost.collect(child("large")))
+        try rejects(ScopeHost.collect(child("timeout"), timeout: 0.05))
+    }
+
+    static func history() throws {
+        let base = URL(fileURLWithPath: "docs")
+        let fm = FileManager.default
+        for card in ["A", "B"] {
+            let paths = ["v12-\(card)-pattern.csv", "v13/v13-\(card)-normal-1.csv", "v13/v13-\(card)-pattern.csv",
+                         "v14/v14-\(card)-normal-1.csv", "v14/v14-\(card)-pattern.csv", "v14/v14-\(card)-response.csv",
+                         "v28-\(card)-wave.raw"]
+            for path in paths where fm.fileExists(atPath: base.appendingPathComponent(path).path) {
+                let input = try ScopeFrame.load(base.appendingPathComponent(path))
+                try check(input.intervalS == nil && input.startS == nil)
+                if path.hasSuffix(".raw") { try check(input.unit == "word" && input.count == 512) }
+                else { try check(input.unit == "code" && input.count == 96 && input.metadata.details["card"] == card) }
+            }
+        }
+    }
+
+    static func main() throws {
+        switch CommandLine.arguments.dropFirst().first {
+        case "pipes":
+            FileHandle.standardError.write(Data(repeating: 69, count: 262_144))
+            FileHandle.standardOutput.write(Data(repeating: 72, count: 262_144))
+            return
+        case "status":
+            FileHandle.standardOutput.write(Data("{}".utf8))
+            exit(2)
+        case "error":
+            FileHandle.standardError.write(Data("mock failure".utf8))
+            exit(1)
+        case "large":
+            FileHandle.standardOutput.write(Data(repeating: 32, count: 1_048_577))
+            return
+        case "timeout":
+            Thread.sleep(forTimeInterval: 1)
+            return
+        default:
+            break
+        }
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: root) }
+        try frames()
+        try simulation()
+        try files(root)
+        try exportedCSV(root)
+        try archives(root)
+        try diagnostics(root)
+        try transport()
+        try history()
+        print("ScopeDesk acquisition tests passed")
+    }
+}
