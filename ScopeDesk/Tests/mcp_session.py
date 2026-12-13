@@ -57,7 +57,8 @@ class Client:
 def demo():
     c = Client()
     catalog = c.rpc('tools/list')['tools']
-    assert len(catalog) == len({t['name'] for t in catalog}) == 20
+    assert len(catalog) == len({t['name'] for t in catalog}) == 24
+    assert {'scope_rf', 'scope_iq', 'scope_vsa', 'scope_ddc'} <= {t['name'] for t in catalog}
     assert all(t['inputSchema']['additionalProperties'] is False for t in catalog)
     assert c.call('list')['sources'] == ['demo']
     for source in ['cache', 'shared', 'file']:

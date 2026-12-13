@@ -34,10 +34,13 @@ final class ScopeTools {
         var signals = SignalTools()
         var meters = MeterTools()
         var audio = AudioTools()
+        var rf = RFTools()
+        let ddcParent: String?
 
-        init(_ id: String, _ data: IndexedFrame) {
+        init(_ id: String, _ data: IndexedFrame, ddcParent: String?) {
             self.id = id
             self.data = data
+            self.ddcParent = ddcParent
         }
 
         func measurement(_ channel: String, range: Range<Int>) throws -> TraceMetrics {
@@ -80,10 +83,13 @@ final class ScopeTools {
                                   "source": frame.source, "clockKnown": frame.intervalS != nil]
         result["startS"] = frame.startS
         result["intervalS"] = frame.intervalS
+        if let center = frame.metadata.details["centerHz"].flatMap(Double.init), center.isFinite {
+            result["centerHz"] = center
+        }
         return result
     }
 
-    private func retain(_ frame: ScopeFrame) throws -> JSONObject {
+    private func retain(_ frame: ScopeFrame, ddcParent: String? = nil) throws -> JSONObject {
         guard frame.channels.count * frame.count <= 16_000_000 else {
             throw ScopeError("波形超出缓存容量，请缩短读取范围或减少声道")
         }
@@ -93,13 +99,26 @@ final class ScopeTools {
         var result = info(id, frame)
         result["metadata"] = try encodedObject(frame.metadata)
         result["analysis"] = suggestion(id, frame)
+        if frame.metadata.format == "ddc" {
+            result["sourceMap"] = try RFOrigin(frame, parentFrameId: ddcParent).object
+        }
         var evicted = [String]()
         while handles.count >= 8 || handles.reduce(value.sampleCost, { $0 + $1.data.sampleCost }) > 16_000_000 {
             evicted.append(handles.removeFirst().id)
         }
-        handles.append(Handle(id, value))
+        handles.append(Handle(id, value, ddcParent: ddcParent))
         if !evicted.isEmpty { result["evicted"] = evicted }
         return result
+    }
+
+    /// The least recently used derived arrays can be recomputed without
+    /// evicting immutable source frames or invalidating the client's IDs.
+    private func trimRF() {
+        var bytes = handles.reduce(0) { $0 + $1.rf.byteCost }
+        for h in handles where bytes > 32 * 1024 * 1024 && h.rf.byteCost > 0 {
+            bytes -= h.rf.byteCost
+            h.rf.release()
+        }
     }
 
     /// Never execute a snapshot hint. Construct a new call for this handle
@@ -118,6 +137,11 @@ final class ScopeTools {
         let name: String
         let names: [String]
         switch hint.action {
+        case .rf, .iq, .vsa, .ddc:
+            guard let (tool, channels, values) = try? RFTools.hint(hint, frame: frame) else { return nil }
+            name = tool
+            names = channels
+            args.merge(values) { prior, _ in prior }
         case .audio(let channel, let settings):
             guard let dt = frame.intervalS, hint.count >= 8,
                   (try? settings.validate(unit: frame.unit, intervalS: dt)) != nil,
@@ -219,6 +243,19 @@ final class ScopeTools {
         }
         switch args["source"] as? String {
         case "demo":
+            if let raw = args["rf"] as? String, let example = RFDemo(rawValue: raw) {
+                try allow(["rf", "first", "count", "noiseV", "seed"])
+                let frame = try RFTools.demo(example, first: first, count: count, args: args)
+                var value = try retain(frame)
+                if frame.count >= 16 {
+                    var rf = try encodedObject(example.rfSettings)
+                    rf["frameId"] = value["frameId"]
+                    rf["channel"] = frame.channels[0]
+                    if !example.real { rf["quadrature"] = "Q" }
+                    value["rf"] = rf
+                }
+                return value
+            }
             if let name = args["protocol"] as? String, let bus = LogicBus(rawValue: name) {
                 try allow(bus == .i2s ? ["protocol", "first", "count", "tone"] : ["protocol", "first", "count"])
                 let tone = args["tone"] as? Bool ?? false
@@ -384,6 +421,19 @@ final class ScopeTools {
             return other.data.frame
         }
         switch name {
+        case "scope_rf", "scope_iq", "scope_vsa":
+            defer { trimRF() }
+            let page = try handle.rf.analyze(name, args: args, x: x, channel: channel, frame: frame,
+                                             parentFrameId: handle.ddcParent)
+            result.merge(page) { _, new in new }
+        case "scope_ddc":
+            let output = try RFTools.downconvert(args, channel: channel, frame: frame, range: range)
+            result = try retain(output.frame, ddcParent: id)
+            result["ddc"] = output.summary
+            result["centerHz"] = output.centerHz
+            result["parentFrameId"] = id
+            result["parentFirst"] = first
+            result["parentCount"] = count
         case "scope_audio":
             result["audio"] = try handle.audio.analyze(args, x: x, channel: channel, frame: frame)
         case "scope_dmm":

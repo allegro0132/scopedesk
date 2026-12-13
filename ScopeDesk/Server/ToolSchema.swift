@@ -116,6 +116,7 @@ struct ScopeTool {
             "shape": .string(ScopeSimulation.Shape.allCases.map(\.rawValue)), "noiseV": .number, "seed": .integer(0, 1 << 52),
             "offsetV": .number, "phaseDeg": .number, "duty": .number, "endHz": .number, "sweepS": .number]
         open["protocol"] = protocols
+        open["rf"] = .string(RFDemo.allCases.map(\.rawValue))
         open["tone"] = .flag
         if sources.contains("file") {
             open["file"] = .string()
@@ -139,7 +140,10 @@ struct ScopeTool {
                 shape=audio defaults to 48 kHz, 32768 points, 1 kHz, 1% H2, 0.5% H3 and 100 µV peak noise. \
                 Alternatively set protocol on demo for a logic example and suggested decode arguments. \
                 Use protocol=i2s with tone=true for a 1024-frame 48 kHz example instead of the short framing test. \
+                Or set rf on demo for RF/IQ signals with optional first, count, noiseV and seed. \
+                Follow analysis for the suggested tool call. rf=qamIF uses scope_ddc then scope_vsa. \
                 file: basename, record (1-based), optional raw. WAV uses PCM0...PCM7 in FS, no raw. \
+                Open SigMF pairs by .sigmf-meta name, first/count are sampling instants. \
                 shared: pass last revision as ifChanged to skip unchanged data. \
                 cache: card and kind, read only. For file/demo/shared first is a zero-based offset. \
                 Optional lanes=true splits complete untimed FIFO/DMA word groups into L0..L3 by stride 4. \
@@ -197,6 +201,6 @@ struct ScopeTool {
                              "maximumWidth": points, "length": points, "pretrigger": offset, "delay": offset,
                              "offset": offset, "limit": .integer(1, 256)]), ["frameId", "channel", "level"]),
             ScopeTool("scope_close", "Release a frame handle from this session's cache.", ["frameId": frame], ["frameId"])
-        ] + logicTools(bounds) + signalTools(bounds) + meterTools(bounds) + audioTools(bounds)
+        ] + logicTools(bounds) + signalTools(bounds) + meterTools(bounds) + audioTools(bounds) + rfTools(bounds)
     }
 }

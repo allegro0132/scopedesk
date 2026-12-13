@@ -30,7 +30,7 @@ args = ["--shared"]
 | 可选参数 | 权限与范围 |
 | --- | --- |
 | `--shared` | 允许打开 `~/Library/Application Support/ScopeDesk/latest.scope`。发布新快照后重新调用 `scope_open` 取得新 ID。已经打开的帧仍保留原内容 |
-| `--root /absolute/path` | 仅列出和读取指定目录顶层的 CSV、JSON、PXCAP、RAW、WAV 和 SCOPE 文件。使用专用波形目录，文件名也会提供给客户端。不接受隐藏文件、路径分隔符、子目录和符号链接。优先使用 APFS 克隆，无法克隆时只复制不超过 512 MiB 的文件，调用结束后删除临时副本 |
+| `--root /absolute/path` | 仅列出和读取指定目录顶层的 CSV、JSON、PXCAP、RAW、WAV、SCOPE 和 SigMF。SigMF 按 `.sigmf-meta` 名称打开同目录同名数据对。使用专用波形目录，文件名也会提供给客户端。不接受隐藏文件、路径分隔符、子目录和符号链接。优先使用 APFS 克隆，无法克隆时每个临时副本限 512 MiB，调用结束后删除 |
 | `--cache` | 开放两卡已验证的 FIFO 和 DMA 缓存。缓存读取之间至少相隔 500 ms。没有配置、写寄存器和单次触发工具 |
 | `--mirror-text` | 对只消费文本内容的客户端，完整镜像较大结果。其余情况优先读取 `structuredContent` |
 
@@ -143,6 +143,66 @@ args = ["--shared"]
 - `scope_audio` 也可分析电压、WAV、已知时基的原始码与数学通道。按 `fields` 筛选指标，`warnings` 与实际选区信息保留。不发送频谱长数组。若需与界面一致的频点，用同一通道、范围和 FFT 上限调用 `scope_spectrum`，指定 `window:"blackman"` 和 `removeDC:true`。详情见 [单音分析参数和定义](Audio.md)。
 - 模拟源支持 `{"source":"demo","shape":"audio"}`。默认采样率 48 kHz、32768 点，A0 基波 1 kHz、峰值 1 V，叠加 1% 二次、0.5% 三次谐波和峰值 100 µV 均匀噪声。`noiseV:0` 时理论 THD 约 1.118034%。
 
+## 射频频谱与矢量信号
+
+`scope_open` 的 `source:"demo"` 可选 `rf`。模拟窗口支持 `first`、`count`、`noiseV` 和 `seed`，采样率固定。`first` 是数据源中的绝对点号。相同种子、噪声峰值和绝对点号给出相同样点。`rf` 不与 `protocol` 或普通波形设置混用。
+
+| `rf` | 输入 | 建议的第一步 |
+| --- | --- | --- |
+| `multitone` | A0，4 MS/s，含三载波和扫频 | `scope_rf`，1 MHz 主信道、80 kHz 宽、125 kHz 间距、50 Ω |
+| `iq` | I、Q，1 MS/s，含调幅、调频与不平衡 | `scope_iq`，去直流后分析包络与相位 |
+| `qamIF` | A0，4 MS/s，1 MHz 中频 | `scope_ddc`，随后在新帧上用 `scope_vsa` |
+| `bpsk`、`qpsk`、`psk8`、`qam16`、`qam64`、`qam256` | I、Q，1 MS/s，100 ksymbol/s | `scope_vsa`，调制方式随示例选择 |
+
+完整示例返回 `analysis`，可直接作为下一次 `tools/call` 的参数。16 个样点以上还会返回 `rf` 参数，可直接传给 `scope_rf`。过短的中频选区无法容纳下变频滤波器时改为建议查看频谱。下例假定两个实际返回的帧 ID 分别为 `f1`、`f2`。
+
+```jsonl
+{"name":"scope_open","arguments":{"source":"demo","rf":"qamIF","seed":5160}}
+{"name":"scope_ddc","arguments":{"frameId":"f1","channel":"A0","centerHz":1000000,"bandwidthHz":300000,"decimation":4}}
+{"name":"scope_vsa","arguments":{"frameId":"f2","channel":"I","quadrature":"Q","modulation":"qam16","symbolRateHz":100000,"rrcRollOff":0.35,"rrcSpan":12,"fields":["evmRMSPercent","merDB","frequencyOffsetHz","peakEVM"]}}
+{"name":"scope_iq","arguments":{"frameId":"f2","channel":"I","quadrature":"Q","limit":8,"columns":["sample","parentSample","sourceSample","magnitude","frequencyHz"]}}
+```
+
+四个工具的 `first`、`count` 始终指定输入帧内的分析窗口。`channel` 为主通道。指定 `quadrature` 后按 `channel + j × quadrature` 解释，两路须不同。`scope_iq` 和 `scope_vsa` 要求两路。用 `fields` 筛选 `rf`、`iq`、`vsa`、`ddc` 摘要，`warnings` 与 `reliable` 在适用时保留。未定义的摘要指标省略，数值表中的空值写作 `null`。
+
+### 频谱、保持迹线和时频矩阵
+
+`scope_rf` 要求已知时间轴。实数只保留正半轴及直流，复数保留有符号双边频率。`rf.peak.frequencyHz` 等均为基带频率。有已知调谐中心时，顶层 `centerHz` 加基带频率即绝对频率。未提供物理调谐中心时，DDC 累加的是相对原点的频移。
+
+```jsonl
+{"name":"scope_open","arguments":{"source":"demo","rf":"multitone","noiseV":0}}
+{"name":"scope_rf","arguments":{"frameId":"f1","channel":"A0","impedanceOhms":50,"channelCenterHz":1000000,"channelWidthHz":80000,"channelSpacingHz":125000,"fields":["peak","band","occupied","channel"]}}
+{"name":"scope_rf","arguments":{"frameId":"f1","channel":"A0","firstBin":1020,"binCount":9,"traces":["meanPower","maxPower","minPower","psd"],"fields":["binHz","rbwHz"]}}
+{"name":"scope_rf","arguments":{"frameId":"f1","channel":"A0","waterfallRows":64,"waterfallColumns":128,"firstRow":0,"rowCount":8,"fields":["waterfall"]}}
+```
+
+- 默认 4096 点周期 Hann 窗，重叠比例 0.5，保留直流。`fftSize` 取 16…262144 间的 2 的幂。`rbwHz` 可按目标等效噪声带宽选长度，优先于 `fftSize`。实际值见 `rf.rbwHz`，刻度间距见 `rf.binHz`。`lowHz`、`highHz` 选择峰值与积分范围，`occupiedPercent` 默认 99。`fullScale` 为每个分量的过载阈值。邻道相对于主信道的功率比见 `rf.channel.lowerDBc` 和 `upperDBc`。
+- `power` 是原单位平方，复包络总均方按 `mean(I²+Q²)/2` 标度。仅 V 输入且显式给出正值 `impedanceOhms` 时返回 dBm。单频点 `power` 与孤立且对准频点的谱线估计 `tonePower` 含义不同。积分、窗增益和带宽定义见[射频频谱说明](RFSpectrum.md)。
+- 默认只回摘要。指定 `binCount` 请求顶层 `traces` 字典，默认只含 `meanPower`，可同时选 `maxPower`、`minPower`、`psd`、`maxPSD`、`minPSD`。每页合计最多 4096 个数字。返回的 `firstHz + j × binHz` 对应页内第 `j` 个值。若有 `nextBin`，下次沿用原设置并传 `firstBin:nextBin`。
+- `waterfallRows`、`waterfallColumns` 设置全带网格，默认 128×512，行数设 0 可关闭。指定 `rowCount` 才读取顶层 `waterfall`。`power` 按行拉平，每格取跨帧和频点的最大单频点均方，最早时间和最低频率在前。`rows`、`columns` 是完整网格大小，`rowCount`、`columnCount` 是当前块尺寸。每块最多 4096 格。可选 `firstColumn`、`columnCount` 横向分块，按 `nextColumn`、`nextRow` 继续，切换行块时重置列起点。
+- `sampleRanges[j]` 是当前行在输入帧内的 `[first,count]`，可以直接交给 `scope_samples`。网格第 `k` 列覆盖 `[floor(k·B/C),floor((k+1)·B/C))` 的频点，`B=binCount`，`C=columns`，`k=firstColumn+页内列号`。频点 `b` 的中心为 `minHz+b·binHz`。谱线与瀑布图分页始终基于完整频率轴。
+
+### I/Q 轨迹、符号与误差位置
+
+`scope_iq` 返回两分量的直流、交流平衡估计、包络、PAPR、CCDF 和相位增量。`removeDC` 和 `conjugate` 默认关闭。`phaseFloorDB` 相对峰值，默认 −60，范围 −300…0。门限以下没有相位，瞬时频率不会跨空点。未知时基仍提供 `cyclesPerSample`，省略 Hz 统计。详见 [I/Q 分析](IQ.md)。
+
+`scope_vsa` 在有时基的 I、Q 上执行判决导向分析。`modulation` 默认 `qpsk`，`symbolRateHz` 默认 100000，每符号 2…4096 点。可手动覆盖 `timingOffsetSamples`、`frequencyOffsetHz`、`phaseOffsetDeg`、`gain`。指定 `rrcRollOff` 启用匹配滤波，`rrcSpan` 为 4…32 的偶数。`maxSymbols` 默认 65536，范围 16…262144。先检查 `reliable` 和 `warnings`。盲判决的误差无法证明已正确恢复发送比特。详见[矢量信号分析](VSA.md)。
+
+两个工具省略 `limit` 或传 0 只返回摘要和 `total`。指定正值后返回按 `order` 排列的行数组，`points` 每页最多 512 点，`symbols` 每页最多 256 个符号。用 `columns` 限定列，按 `offset:next` 继续。`sample` 是当前帧内位置，符号位置可含小数。`timeS`、`sourceSample` 和 `parentSample` 分别是原始时间轴、原记录点号和直接父帧内位置。无可用映射时相应单元为空。
+
+`vsa.peakEVM`、`peakMagnitudeError`、`peakPhaseError` 给出三种最大绝对误差对应的完整符号与坐标。将其中的 `index` 作为 `offset`，保持拟合参数和分析窗口不变即可查看该符号。需要局部原始波形时，在目标帧内以 `sample` 或 `parentSample` 为中心选取整数范围。
+
+### 下变频与源点映射
+
+`scope_ddc` 的 `centerHz` 是相对输入中心的有符号本振频率，实数输入须非零。`bandwidthHz` 为双边通带总宽，须为滤波器留出过渡带。`decimation` 为 1…65536 的整数，`phaseDegrees` 为本振在零时刻的相位。输出为独立的新 I、Q 帧。匹配 `qamIF` 示例设置时返回 `scope_vsa` 建议，常规输出建议 `scope_rf`，少于 16 点时可用 `scope_iq`。
+
+`parentFrameId`、`parentFirst` 和 `parentCount` 标识输入窗口。`ddc.inputFirst` 是去除滤波边缘并对齐抽取网格后留下的第一个父帧点。新帧顶层 `sourceFirst` 为抽取网格上的序号。`sourceMap` 总是以该帧第 0 点为基准，即使后续分析窗口从中间开始。第 `j` 点对应下列坐标。
+
+- 直接父帧内的 `inputFirst + j × inputStride`。
+- 原始记录的 `sourceFirst + j × sourceStride`，这里取 `sourceMap` 内的字段。`sourceDelaySamples` 为累计滤波半宽，单位是原始点。
+
+子帧可在父帧关闭后继续使用，重新打开快照不会引用旧进程的父帧 ID。映射和边界见 [DDC](DDC.md)。导入 [SigMF](SigMF.md) 时传 `{"source":"file","file":"capture.sigmf-meta"}`。复数据按采样时刻计数。没有时间轴时仅可执行不依赖采样率的分析。
+
 ## 数字万用表与频率计数器
 
 `scope_dmm` 与 `scope_counter` 需要 `frameId` 和 `channel`。可选 `first`、`count` 限定范围，`gateS` 或 `gateSamples` 划分窗口。计频器按采样间隔计数，N 个间隔共 N+1 个点。返回 `dmm` 或 `counter` 中的 `plan`、`latest`、`statistics` 和告警。默认不传逐窗列表。可传 `bins`、`fields`、`offset`、`limit` 提取趋势和需要的读数。见[仪表模式、示例与外部参数说明](Meters.md)。
@@ -177,7 +237,7 @@ args = ["--shared"]
 {"name":"scope_integrity","arguments":{"frameId":"f1","channel":"A0","bitRateHz":25000,"maskWidthUI":0.4,"maskHeight":0.4,"eventType":"tie"}}
 ```
 
-建议只描述当前帧的测量、直方图、XY、频谱、协议解码、单音分析、数字万用表、计频器、PWM 或完整性分析。服务重新绑定帧 ID，检查工具参数和通道，不自动调用。协议设置保留引脚、阈值、极性、速率和格式。Agent 可按需增减返回字段、分箱或事件页大小。未指定的自动测量参数会在已发布数据上重新估计。
+建议只描述当前帧的测量、直方图、XY、频谱、协议解码、单音分析、射频频谱、I/Q、数字下变频、调制分析、数字万用表、计频器、PWM 或完整性分析。服务重新绑定帧 ID，检查工具参数和通道，不自动调用。协议设置保留引脚、阈值、极性、速率和格式。Agent 可按需增减返回字段、分箱或事件页大小。未指定的自动测量参数会在已发布数据上重新估计。
 
 手动发布的帧只包含选区。运行时共享的帧包含整个输入页，建议中的 `first`、`count` 标识原测量范围。分析尚未就绪、只发布了与分析无关的通道、另选快照的一部分或更改通道布局时，建议可能缺失。此时仍可自行选择工具，例如用 `scope_detect` 检查协议。旧快照可继续打开。
 
@@ -200,6 +260,8 @@ args = ["--shared"]
 `otherFrameId` 默认使用当前帧，`otherFirst` 默认使用 `first`。输入须有相同单位、相同采样间隔且选区足够长。两者都无时基时只按点号比较。配对不会自动移动数据、插值或假定跨卡同步。返回两边的源点号便于核对，数学通道沿用第一帧的时间轴。相同点号未必对应同一物理时刻。
 
 ## 容量与兼容性
+
+每帧缓存最近一次 `scope_rf`、`scope_iq` 或 `scope_vsa` 报告。保持输入与计算设置不变，只修改 `fields`、输出列或分页位置可以复用结果。频谱、瀑布图和符号数组共用 32 MiB 缓存预算。清理这些可重算的数组不会使帧 ID 失效。`scope_ddc` 每次创建一个新的独立帧，后续分析请复用返回的 ID。
 
 每个进程串行处理请求，最近使用的 8 帧和 1600 万标量为缓存上限，超出时淘汰最久未访问的帧并返回 `evicted`。单行请求上限 64 KiB，单次工具结果 JSON 上限 1 MiB。协议支持 2025-11-25、2025-06-18、2025-03-26、2024-11-05。前两个版本为大于 1024 字节的结果提供完整结构化对象和简短文本，其余版本返回完整紧凑 JSON 文本。业务错误设置 `isError`，不终止会话。
 

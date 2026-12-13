@@ -45,7 +45,7 @@ check Acquisition ScopeDesk/Acquisition/*.swift
 check WaveAudio ScopeDesk/Acquisition/{ScopeFrame,WaveAudio}.swift
 check SigMF ScopeDesk/Acquisition/*.swift ScopeDesk/Core/Snapshot.swift ScopeDesk/Server/FileLibrary.swift
 check ArchiveReplay ScopeDesk/Acquisition/*.swift
-check CaptureMode ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift ScopeDesk/Logic/LogicTypes.swift
+check CaptureMode ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift ScopeDesk/Logic/LogicTypes.swift "${rf[@]}"
 check Instrument ScopeDesk/Acquisition/*.swift ScopeDesk/App/Instrument.swift
 "${compiler[@]}" "${core[@]}" ScopeDesk/App/EventExport.swift \
     ScopeDesk/Tests/SignalExportTests.swift -o "$out/test-SignalExport"

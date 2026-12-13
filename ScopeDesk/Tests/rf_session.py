@@ -1,0 +1,308 @@
+"""Offline stdio tests for RF reports, DDC handles and indexed I/Q or symbol pages."""
+import json
+import math
+from pathlib import Path
+import struct
+import sys
+import tempfile
+
+sys.dont_write_bytecode = True
+from mcp_session import Client
+
+
+DIGITAL = ("bpsk", "qpsk", "psk8", "qam16", "qam64", "qam256")
+
+
+def close(actual, expected, tolerance=1e-9):
+    assert math.isclose(actual, expected, rel_tol=1e-10, abs_tol=tolerance), (actual, expected)
+
+
+def suggested(c, source, name, **changes):
+    hint = source["analysis"]
+    assert hint["name"] == "scope_" + name and hint["arguments"]["frameId"] == source["frameId"]
+    return c.call(name, **dict(hint["arguments"], **changes))
+
+
+def discovery(c):
+    catalog = {tool["name"]: tool["inputSchema"] for tool in c.rpc("tools/list")["tools"]}
+    assert set(catalog["scope_open"]["properties"]["rf"]["enum"]) == {"multitone", "iq", "qamIF", *DIGITAL}
+    for tool in ("rf", "ddc", "iq", "vsa"):
+        schema = catalog["scope_" + tool]
+        assert ("quadrature" in schema["required"]) == (tool in {"iq", "vsa"})
+        assert schema["additionalProperties"] is False and "fields" in schema["properties"]
+    for bad in [dict(protocol="spi"), dict(shape="sine"), dict(noiseV=-1), dict(seed=True),
+                dict(rateHz=1e6), dict(noiseV=101), dict(first=1 << 52)]:
+        c.call("open", source="demo", rf="iq", error=True, **bad)
+    c.call("open", source="demo", rf="other", error=True)
+    opts = dict(source="demo", rf="qamIF", noiseV=.05, seed=27)
+    a = c.call("open", **opts, first=333, count=512)
+    b = c.call("open", **opts, first=401, count=111)
+    raw = c.call("samples", frameId=a["frameId"], mode="raw", first=68, count=111)["samples"]
+    assert raw == c.call("samples", frameId=b["frameId"], mode="raw")["samples"]
+    assert a["sourceFirst"] == 333 and b["sourceFirst"] == 401
+    tiny = c.call("open", source="demo", rf="multitone", count=10)
+    assert "rf" not in tiny and "analysis" not in tiny
+
+
+def spectrum(c):
+    src = c.call("open", source="demo", rf="multitone", noiseV=0, first=73)
+    selected = src["rf"]
+    assert selected == src["analysis"]["arguments"]
+    whole = suggested(c, src, "rf")
+    assert "traces" not in whole and "waterfall" not in whole and c.last_bytes < 10_000
+    r = whole["rf"]
+    assert r["binCount"] == 2049 and r["peak"]["bin"] == 1024 and r["segmentCount"] == 79
+    close(r["binHz"], 4e6 / 4096)
+    close(r["rbwHz"], r["binHz"] * 1.5)
+    close(r["channel"]["lowerDBc"], -20, .001)
+    close(r["channel"]["upperDBc"], -30, .001)
+    close(r["channel"]["main"]["dBm"], 10 * math.log10(2.5), .001)
+    reduced = c.call("rf", **selected, fields=["peak"])
+    assert set(reduced["rf"]) == {"peak", "warnings"} and reduced["rf"]["peak"] == r["peak"]
+    assert c.last_bytes < 1300
+    names = ["meanPower", "psd", "maxPower", "minPower", "maxPSD", "minPSD"]
+    columns = {k: [] for k in names}
+    start = 0
+    while True:
+        page = c.call("rf", **selected, firstBin=start, binCount=4096, traces=names, fields=["binHz"])
+        assert page["firstBin"] == start and page["totalBins"] == 2049
+        assert len(names) * page["binCount"] <= 4096 and c.last_bytes < 200_000
+        close(page["firstHz"], start * r["binHz"])
+        for key in names:
+            assert len(page["traces"][key]) == page["binCount"]
+            columns[key].extend(page["traces"][key])
+        if "nextBin" not in page:
+            break
+        start = page["nextBin"]
+    assert len(columns["meanPower"]) == r["binCount"]
+    close(sum(columns["meanPower"]), r["totalPower"])
+    for p, density, hi, lo, high_density, low_density in zip(*(columns[k] for k in names)):
+        assert lo <= p <= hi
+        for level, psd in [(p, density), (hi, high_density), (lo, low_density)]:
+            close(psd * r["binHz"], level, 1e-20)
+    matrix = c.call("rf", **selected, first=29, rowCount=512, fields=["waterfall"])["waterfall"]
+    assert matrix["rowCount"] == matrix["nextRow"] == 8 and matrix["columnCount"] == 512
+    assert matrix["sampleRanges"][0] == [29, 4096] and matrix["sampleRanges"][1] == [2077, 4096]
+    assert len(matrix["power"]) == 4096 and matrix["aggregation"] == "maximum"
+    tile = c.call("rf", **selected, first=29, rowCount=3, firstRow=2, firstColumn=5, columnCount=9)["waterfall"]
+    assert tile["nextColumn"] == 14 and tile["nextRow"] == 5
+    for row in range(3):
+        base = (row + 2) * 512 + 5
+        assert tile["power"][row*9:(row+1)*9] == matrix["power"][base:base+9]
+    args = dict(selected, first=17, count=20000, waterfallRows=3, waterfallColumns=7)
+    grid = c.call("rf", **args, rowCount=3)["waterfall"]
+    assert grid["sampleRanges"] == [[17, 6144], [4113, 8192], [10257, 8192]]
+    frames = []
+    for n in range(2):
+        single = c.call("rf", **selected, first=17+n*2048, count=4096, binCount=2049)
+        frames.append(single["traces"]["meanPower"])
+    for col in range(7):
+        lo, hi = col * 2049 // 7, (col + 1) * 2049 // 7
+        close(grid["power"][col], max(max(a[lo:hi]) for a in frames), 1e-20)
+    for changes in [dict(firstBin=1), dict(traces=["meanPower"]), dict(firstColumn=1),
+                    dict(binCount=3, traces=["psd", "psd"]), dict(binCount=2, firstBin=2049),
+                    dict(rowCount=1, waterfallRows=0), dict(rowCount=1, firstRow=79), dict(rowCount=1, firstColumn=512),
+                    dict(fftSize=143), dict(rbwHz=0), dict(overlap=.99), dict(fullScale=-1), dict(removeDC=1),
+                    dict(occupiedPercent=100), dict(channelSpacingHz=1), dict(impedanceOhms=0), dict(fields=["wrong"])]:
+        c.call("rf", error=True, **dict(selected, **changes))
+    changed = c.call("rf", **dict(selected, rbwHz=1000, overlap=.25, fullScale=.1, lowHz=850000,
+                                   highHz=900000, occupiedPercent=90))["rf"]
+    assert changed["fftSize"] == 8192 and changed["peak"]["frequencyHz"] == 875000
+    assert changed["clippedSamples"] > 0 and changed["occupied"]["percent"] == 90
+    assert c.call("rf", **selected)["rf"] == r
+
+
+def iq(c):
+    src = c.call("open", source="demo", rf="iq", first=337, count=8000)
+    full = suggested(c, src, "iq")
+    assert full["total"] == 8000 and "points" not in full
+    a = full["iq"]
+    close(a["iDC"], .035, 1e-5)
+    close(a["qDC"], -.018, 1e-5)
+    assert 124900 < a["meanFrequencyHz"] < 125100 and len(a["ccdf"]) == 13
+    first = suggested(c, src, "iq", first=31, count=41, limit=13)
+    second = suggested(c, src, "iq", first=31, count=41, offset=first["next"], limit=30)
+    assert second["iq"] == first["iq"] and "next" not in second and second["total"] == 41
+    assert first["points"][0][0] == 31 and first["points"][0][-1] is None
+    assert second["points"][0][0] == 44 and second["points"][0][-1] is not None
+    point = suggested(c, src, "iq", first=31, count=41, offset=13, limit=1, conjugate=True,
+                      columns=["sourceSample", "timeS", "sample", "q", "frequencyHz"], fields=["envelopePeak"])
+    p = point["points"][0]
+    assert p[0] == 337 + 44 and p[2] == 44 and "ccdf" not in point["iq"]
+    close(p[1], 381e-6)
+    close(p[3], -second["points"][0][2])
+    close(p[4], -second["points"][0][-1])
+    gated = suggested(c, src, "iq", phaseFloorDB=0, limit=2, columns=["phaseDeg", "frequencyHz"])
+    assert gated["points"] == [[None, None]] * 2 and gated["iq"]["validPhaseCount"] == 0
+    for changes in [dict(quadrature="I"), dict(quadrature="missing"), dict(conjugate=1), dict(phaseFloorDB=1),
+                    dict(columns=["phaseDeg"]), dict(limit=1, offset=8001), dict(limit=1, columns=["decision"])]:
+        c.call("iq", error=True, **dict(src["analysis"]["arguments"], **changes))
+    for name in ["iq", "vsa"]:
+        c.call(name, error=True, frameId=src["frameId"], channel="I")
+
+
+def symbols(c):
+    for modulation in DIGITAL:
+        src = c.call("open", source="demo", rf=modulation, first=97)
+        base = suggested(c, src, "vsa", first=21, count=30000)
+        v = base["vsa"]
+        assert "symbols" not in base and v["reliable"] and v["settings"]["modulation"] == modulation
+        assert base["total"] == v["symbolCount"] and v["symbolCount"] >= 2999
+        assert abs(v["frequencyOffsetHz"] - 420) < 1 and v["evmRMSPercent"] < 2
+        assert c.last_bytes < 8000
+        for name, value, field in [("peakEVM", "evmPercent", "evmPeakPercent"),
+                                   ("peakMagnitudeError", "magnitudeErrorPercent", "magnitudeErrorPeakPercent"),
+                                   ("peakPhaseError", "phaseErrorDeg", "phaseErrorPeakDeg")]:
+            peak = v[name]
+            close(abs(peak[value]), v[field])
+            page = suggested(c, src, "vsa", first=21, count=30000, offset=peak["index"], limit=1,
+                             fields=[name], columns=["index", "sample", "sourceSample", "timeS", value])
+            assert set(page["vsa"]) == {name, "warnings", "reliable"}
+            assert page["symbols"][0] == [peak[k] for k in page["order"]]
+            close(peak["sample"] + 97, peak["sourceSample"])
+            close(peak["sourceSample"] / 1e6, peak["timeS"])
+        start = suggested(c, src, "vsa", maxSymbols=32, limit=29)
+        end = suggested(c, src, "vsa", maxSymbols=32, offset=start["next"], limit=32)
+        assert end["total"] == 32 and len(end["symbols"]) == 3 and "next" not in end
+        assert start["order"] == end["order"] and end["symbols"][-1][0] == 31
+    args = src["analysis"]["arguments"]
+    silent = c.call("vsa", **args, count=10, limit=1)
+    assert not silent["vsa"]["reliable"] and silent["symbols"] == [] and silent["total"] == 0
+    assert "peakEVM" not in silent["vsa"] and silent["vsa"]["warnings"]
+    for changes in [dict(modulation="qam4"), dict(symbolRateHz=900000), dict(gain=0), dict(maxSymbols=15),
+                    dict(rrcSpan=5), dict(rrcRollOff=1.5), dict(frequencyOffsetHz=-500000),
+                    dict(timingOffsetSamples=11), dict(quadrature="I"), dict(limit=300), dict(offset=0),
+                    dict(limit=1, columns=["i", "i"]), dict(fields=["symbols"])]:
+        c.call("vsa", error=True, **dict(args, **changes))
+
+
+def conversion(c):
+    src = c.call("open", source="demo", rf="qamIF", first=143, count=50000)
+    args = src["analysis"]["arguments"]
+    assert args["bandwidthHz"] == 300000 and args["centerHz"] == 1e6
+    for changes in [dict(centerHz=0), dict(decimation=0), dict(decimation=65537), dict(quadrature="A0"),
+                    dict(centerHz=2e6), dict(bandwidthHz=1e6), dict(count=12), dict(fields=["gain"])]:
+        c.call("ddc", error=True, **dict(args, **changes))
+    child = suggested(c, src, "ddc", first=51, count=40791)
+    assert child["channels"] == ["I", "Q"] and child["frameId"] != src["frameId"]
+    assert child["parentFrameId"] == src["frameId"] and child["parentFirst"] == 51 and child["parentCount"] == 40791
+    d = child["ddc"]
+    mapping = child["sourceMap"]
+    assert d["outputRateHz"] == 1e6 and child["centerHz"] == d["centerHz"] == 1e6
+    assert d["sourceFirst"] == 143 + d["inputFirst"] == 4 * child["sourceFirst"]
+    assert d["inputFirst"] == 51 + d["trimLeft"] and d["sourceStride"] == d["inputStride"] == 4
+    assert d["sourceDelaySamples"] == d["delaySamples"] == (d["filterTaps"] - 1) // 2
+    assert d["trimLeft"] + (child["count"] - 1) * 4 + 1 + d["trimRight"] == child["parentCount"]
+    close(child["startS"], d["sourceFirst"] / 4e6)
+    for key in ["sourceFirst", "sourceStride", "sourceDelaySamples", "inputFirst", "inputStride"]:
+        assert mapping[key] == d[key]
+    report = suggested(c, child, "vsa")
+    assert report["sourceMap"] == mapping and report["centerHz"] == 1e6
+    v = report["vsa"]
+    assert v["settings"]["rrcRollOff"] == .35 and v["settings"]["modulation"] == "qam16"
+    assert v["reliable"] and v["evmRMSPercent"] < 2 and v["matchedFilterTaps"] == 121
+    peak = v["peakEVM"]
+    close(peak["sourceSample"], peak["parentSample"] + 143)
+    close(peak["parentSample"], d["inputFirst"] + 4 * peak["sample"])
+    close(peak["timeS"], peak["sourceSample"] / 4e6)
+    iq_args = dict(frameId=child["frameId"], channel="I", quadrature="Q")
+    span = c.call("rf", **iq_args, first=113, fftSize=512, rowCount=2)
+    assert span["sourceMap"] == mapping and span["waterfall"]["sampleRanges"] == [[113, 512], [369, 512]]
+    iq_page = c.call("iq", **iq_args, first=73, offset=21, limit=1, columns=["sample", "parentSample", "sourceSample"])
+    assert iq_page["points"] == [[94, d["inputFirst"] + 94 * 4, d["sourceFirst"] + 94 * 4]]
+    next_frame = c.call("ddc", **iq_args, first=37, decimation=2, centerHz=10000, bandwidthHz=110000,
+                        fields=["filterTaps", "delaySamples"])
+    assert set(next_frame["ddc"]) == {"filterTaps", "delaySamples"}
+    later = next_frame["sourceMap"]
+    assert next_frame["centerHz"] == 1_010_000 and later["sourceStride"] == 8
+    assert later["sourceFirst"] == mapping["sourceFirst"] + later["inputFirst"] * 4
+    assert later["sourceDelaySamples"] == d["delaySamples"] + next_frame["ddc"]["delaySamples"] * 4
+    assert later["parentFrameId"] == child["frameId"]
+    c.call("close", frameId=child["frameId"])
+    c.call("close", frameId=src["frameId"])
+    assert suggested(c, next_frame, "rf")["rf"]["isComplex"]
+    c.call("vsa", **child["analysis"]["arguments"], error=True)
+    c.call("ddc", frameId=next_frame["frameId"], channel="I", quadrature="Q", centerHz=60000, error=True)
+
+
+def sigmf():
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        points = b"".join(struct.pack("<ff", math.cos(j * math.tau / 16), math.sin(j * math.tau / 16))
+                          for j in range(4096))
+        for name, timed in [("timed", True), ("noClock", False)]:
+            g = {"core:version": "1.2.0", "core:datatype": "cf32_le", "core:offset": 123}
+            if timed:
+                g["core:sample_rate"] = 1_000_000
+            header = {"global": g, "captures": [{"core:sample_start": 123, "core:frequency": 96e6}], "annotations": []}
+            (root / (name + ".sigmf-meta")).write_text(json.dumps(header))
+            (root / (name + ".sigmf-data")).write_bytes(points)
+        c = Client("--root", root)
+        try:
+            assert set(c.call("list")["files"]) == {"timed.sigmf-meta", "noClock.sigmf-meta"}
+            timed = c.call("open", source="file", file="timed.sigmf-meta", first=29)
+            args = dict(frameId=timed["frameId"], channel="I", quadrature="Q")
+            assert timed["unit"] == "FS" and timed["sourceFirst"] == 152 and timed["centerHz"] == 96e6
+            f = c.call("rf", **args)
+            assert f["centerHz"] == 96e6 and f["rf"]["peak"]["frequencyHz"] == 62500
+            c.call("rf", **args, impedanceOhms=50, error=True)
+            derived = c.call("ddc", **args, decimation=2, centerHz=62500, bandwidthHz=200000)
+            assert derived["centerHz"] == 96062500
+            mirrored = suggested(c, derived, "rf")
+            assert mirrored["rf"]["peak"]["frequencyHz"] == 0
+            unknown = c.call("open", source="file", file="noClock.sigmf-meta")
+            args["frameId"] = unknown["frameId"]
+            u = c.call("iq", **args, offset=1, limit=1, columns=["cyclesPerSample", "frequencyHz", "timeS"])
+            assert not u["clockKnown"] and "meanFrequencyHz" not in u["iq"]
+            close(u["points"][0][0], 1/16, 1e-8)
+            assert u["points"][0][1:] == [None, None]
+            for name in ["rf", "vsa", "ddc"]:
+                c.call(name, **args, error=True)
+        finally:
+            c.close()
+
+
+def large(c):
+    src = c.call("open", source="demo", rf="iq", count=2_000_000)
+    options = dict(src["rf"], waterfallRows=512, waterfallColumns=2048, fftSize=2048)
+    page = c.call("rf", **options, fields=["waterfall"], rowCount=512)
+    assert c.last_bytes < 150_000 and len(page["waterfall"]["power"]) == 4096
+    end = c.call("rf", **options, firstRow=511, rowCount=1)
+    assert "nextRow" not in end["waterfall"]
+    first, count = end["waterfall"]["sampleRanges"][0]
+    assert first + count == end["rf"]["samplesUsed"] <= 2_000_000
+    final = suggested(c, src, "iq", offset=1_999_999, limit=1)
+    assert final["points"][0][0] == 1_999_999 and "next" not in final
+    # Five 512×2048 grids exceed the derived-data budget, but their source
+    # frames still fit. Reopening a discarded transform must reproduce it.
+    retained = []
+    for seed in range(5):
+        handle = c.call("open", source="demo", rf="iq", count=600_000, seed=seed, noiseV=.001)
+        args = dict(handle["rf"], fftSize=2048, waterfallRows=512, waterfallColumns=2048,
+                    rowCount=1, firstColumn=113, columnCount=10, fields=["totalPower"])
+        retained.append((args, c.call("rf", **args)))
+    assert all(reply["waterfall"]["rows"] == 512 for _, reply in retained)
+    assert c.call("rf", **retained[0][0]) == retained[0][1]
+    # A large fitted symbol array is paged without serializing all decisions.
+    source = c.call("open", source="demo", rf="qpsk", count=2_000_000)
+    args = dict(source["analysis"]["arguments"], maxSymbols=200_000, fields=["symbolCount", "peakEVM"])
+    report = c.call("vsa", **args)
+    assert report["total"] >= 199_999 and c.last_bytes < 3000
+    tail = c.call("vsa", **args, offset=report["total"]-1, limit=256)
+    assert len(tail["symbols"]) == 1 and tail["symbols"][0][0] == report["total"]-1
+
+
+if __name__ == "__main__":
+    client = Client()
+    try:
+        discovery(client)
+        spectrum(client)
+        iq(client)
+        symbols(client)
+        conversion(client)
+        if "--large" in sys.argv:
+            large(client)
+    finally:
+        client.close()
+    sigmf()
+    print("RF MCP passed: Welch pages, waterfall tiles, IQ, VSA peak locations, DDC maps and SigMF")
