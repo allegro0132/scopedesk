@@ -8,7 +8,8 @@ mkdir -p "$out/modules"
 compiler=(xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -swift-version 5
           -warnings-as-errors -module-cache-path "$out/modules")
 base=(Scope.swift Acquisition.swift Waveform.swift CaptureQueue.swift CaptureArchive.swift)
-core=("${base[@]}" ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift)
+logic=(ScopeDesk/Logic/{LogicTypes,LogicInput}.swift)
+core=("${base[@]}" ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift "${logic[@]}")
 server=("${core[@]}" ScopeDesk/Protocol/*.swift ScopeDesk/Server/*.swift)
 modelSources=("${core[@]}" ScopeDesk/App/{DeskModel,DeskPage,Report,Instrument,LaunchConfig}.swift)
 appSources=("${modelSources[@]}" ScopeDesk/Assets/Pulse.swift ScopeDesk/App/{AnalysisControls,AnalysisPlot,Inspector,Theme,TimePlot,Workspace}.swift)

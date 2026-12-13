@@ -1,0 +1,87 @@
+import Foundation
+
+/// Thresholds are in source units. A logic decode never changes the timebase
+/// or voltage calibration of the analog frame that supplied the samples.
+struct LogicInput: Sendable {
+    let range: Range<Int>
+    let rateHz: Double
+    let suppliedRate: Bool
+    let levels: [String: Double]
+    let signals: [String: LogicSignal]
+    let hysteresis: Double
+
+    init(frame: ScopeFrame, range: Range<Int>, channels: [String], options: LogicOptions) throws {
+        guard range.lowerBound >= 0, !range.isEmpty, range.upperBound <= frame.count,
+              !channels.isEmpty, channels.count <= 4, Set(channels).count == channels.count,
+              Set(channels).isSubset(of: frame.channels) else {
+            throw ScopeError("请选择不重复的逻辑信号与有效样点范围")
+        }
+        let rate: Double
+        if let dt = frame.intervalS {
+            guard options.rateHz == nil else { throw ScopeError("此帧已有采样率，不可重复指定") }
+            rate = 1 / dt
+        } else if let requested = options.rateHz {
+            rate = requested
+        } else { throw ScopeError("原始帧没有时基，请提供已确认的逻辑采样率") }
+        guard rate.isFinite, rate > 0, rate <= 1e15, (Double(frame.count) / rate).isFinite,
+              options.threshold?.isFinite != false, options.hysteresis.isFinite, options.hysteresis >= 0 else {
+            throw ScopeError("采样率、电平阈值或迟滞无效")
+        }
+
+        var spans = [String: (Double, Double)]()
+        var low = Double.infinity, high = -Double.infinity
+        for name in channels {
+            guard let column = frame.values[name] else { throw ScopeError("未找到逻辑通道") }
+            var lo = Double.infinity, hi = -Double.infinity
+            for x in column[range] { lo = min(lo, x); hi = max(hi, x) }
+            spans[name] = (lo, hi)
+            low = min(low, lo)
+            high = max(high, hi)
+        }
+        var levels = [String: Double]()
+        var inputs = [String: LogicSignal]()
+        for name in channels {
+            guard let column = frame.values[name], let (lo, hi) = spans[name] else {
+                throw ScopeError("未找到逻辑通道")
+            }
+            // Static chip-select or return lines share the other traces'
+            // midpoint. A constant single trace has no decodable transitions.
+            let center = lo == hi ? (low + high) * 0.5 : (lo + hi) * 0.5
+            let level = options.threshold ?? center
+            let up = level + options.hysteresis, down = level - options.hysteresis
+            guard up.isFinite, down.isFinite else { throw ScopeError("逻辑阈值超出范围") }
+            var binary = [UInt8]()
+            binary.reserveCapacity(range.count)
+            var bit: UInt8 = column[range.lowerBound] > level ? 1 : 0
+            for x in column[range] {
+                if x > up { bit = 1 }
+                else if x <= down { bit = 0 }
+                binary.append(bit)
+            }
+            levels[name] = level
+            inputs[name] = LogicSignal(bits: binary, rateHz: rate)
+        }
+        self.range = range
+        self.rateHz = rate
+        self.suppliedRate = frame.intervalS == nil
+        self.levels = levels
+        self.signals = inputs
+        self.hysteresis = options.hysteresis
+    }
+
+    func signal(_ name: String, inverted: Bool = false) throws -> LogicSignal {
+        guard let input = signals[name] else { throw ScopeError("逻辑通道 \(name) 不可用") }
+        if !inverted { return input }
+        return LogicSignal(bits: input.bits.map { 1 - $0 }, rateHz: rateHz)
+    }
+
+    /// Only start positions are rebased. Pixel positions or wall-clock time
+    /// are never used to map decoded bytes back onto the original capture.
+    func rebase(_ event: LogicEvent) throws -> LogicEvent {
+        guard event.first >= 0, event.count > 0, event.count <= range.count,
+              event.first <= range.count - event.count else { throw ScopeError("协议事件超出解码选区") }
+        var item = event
+        item.first += range.lowerBound
+        return item
+    }
+}

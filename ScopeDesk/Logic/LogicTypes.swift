@@ -1,0 +1,91 @@
+import Foundation
+
+enum LogicBus: String, CaseIterable, Codable, Sendable {
+    case uart, rs232, i2c, spi, can, lin
+}
+
+enum LogicParity: String, CaseIterable, Codable, Sendable {
+    case none, even, odd
+}
+
+struct LogicOptions: Equatable, Codable, Sendable {
+    var bus: LogicBus = .uart
+    var data = "A0"
+    var clock = "A1"
+    var secondary: String?
+    var select: String?
+    var threshold: Double?
+    var hysteresis = 0.0
+    var rateHz: Double?
+    var inverted = false
+    var baud: Double?
+    var dataBits = 8
+    var parity: LogicParity = .none
+    var stopBits = 1
+    var spiMode = 0
+    var lsbFirst = false
+    var activeHigh = false
+    var wordBits = 8
+
+    var names: [String] {
+        switch bus {
+        case .uart, .rs232, .lin, .can: return [data]
+        case .i2c: return [data, clock]
+        case .spi: return [data, clock] + [secondary, select].compactMap { $0 }
+        }
+    }
+}
+
+/// A zero-based logic trace over the selected source range. Edges are
+/// indices of the first sample at the new level. No edge at index zero.
+struct LogicSignal: Sendable {
+    let bits: [UInt8]
+    let rateHz: Double
+    let edges: [Int]
+    var count: Int { bits.count }
+    subscript(_ i: Int) -> Bool { bits[i] != 0 }
+
+    init(bits: [UInt8], rateHz: Double) {
+        self.bits = bits
+        self.rateHz = rateHz
+        var edges = [Int]()
+        for i in bits.indices.dropFirst() where bits[i] != bits[i - 1] { edges.append(i) }
+        self.edges = edges
+    }
+}
+
+/// Decoders use indices relative to their input. The caller translates
+/// positions to frame and source coordinates once, after paging.
+struct LogicEvent: Codable, Sendable, Equatable {
+    var first: Int
+    var count: Int
+    var kind: String
+    var value: String
+    var fields: [String: String] = [:]
+    var bytes: [Int] = []
+    var errors: [String] = []
+}
+
+struct LogicOutput: Sendable {
+    let offset: Int
+    let limit: Int
+    private(set) var events = [LogicEvent]()
+    private(set) var total = 0
+    private(set) var errorCount = 0
+    var baud: Double?
+    var confidence = 0.0
+    var details = [String: String]()
+
+    init(offset: Int = 0, limit: Int = 256) {
+        self.offset = offset
+        self.limit = limit
+    }
+
+    mutating func append(_ event: LogicEvent) {
+        if total >= offset && events.count < limit { events.append(event) }
+        if !event.errors.isEmpty { errorCount += 1 }
+        total += 1
+    }
+}
+
+enum LogicDecode {}
