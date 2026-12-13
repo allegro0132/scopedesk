@@ -19,7 +19,7 @@ extension ScopeFrame {
                 return try fifoCSV(boundedFile(url, maxMiB: 1), name: name, record: record, raw: raw).page(first, limit)
             }
             guard record == 1 else { throw ScopeError("波形 CSV 只有一段") }
-            if header.hasPrefix("sample,") || header.contains("_code") || header.hasPrefix("time_s,M") {
+            if header.hasPrefix("sample,") || header.contains("_code") || header.contains("_mean-") || header.hasPrefix("time_s,M") {
                 return try exportedCSV(url, header: header, first: first, limit: limit, raw: raw)
             }
             guard !raw else { throw ScopeError("电压 CSV 无法还原 ADC 原始码") }

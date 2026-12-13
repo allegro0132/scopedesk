@@ -96,7 +96,9 @@ struct ScopeFrame: Sendable {
     /// samples keep their original indices, including after a page or slice.
     func csv() -> Data {
         let columns = channels.compactMap { values[$0] }
-        let names = channels.map { unit == "V" ? $0 : "\($0)_\(unit)" }
+        let averaged = metadata.details["averages"] != nil && ["code", "word"].contains(unit)
+        let suffix = averaged ? "mean-" + unit : unit
+        let names = channels.map { unit == "V" ? $0 : "\($0)_\(suffix)" }
         let header = [intervalS == nil ? "sample" : "time_s"] + names
         var out = Data((header.joined(separator: ",") + "\n").utf8)
         for i in 0..<count {

@@ -25,9 +25,12 @@ extension ScopeFrame {
         let units = Set(labels.map { $0.count == 1 ? "V" : String($0[1]) })
         let math = names == ["M"]
         guard timed || fields.first == "sample", (1...4).contains(names.count), Set(names).count == names.count,
-              first < Waveform.maxSamples, units.count == 1, let unit = units.first else {
+              first < Waveform.maxSamples, units.count == 1, let suffix = units.first else {
             throw ScopeError("CSV 表头、单位或选区无效")
         }
+        let averaged = ["mean-code", "mean-word"].contains(suffix)
+        let unit = averaged ? String(suffix.dropFirst(5)) : suffix
+        guard !averaged || !raw else { throw ScopeError("平均值无法还原单帧原始码") }
         let valid: ClosedRange<Int>?
         if math && !raw {
             valid = nil
@@ -68,7 +71,8 @@ extension ScopeFrame {
             for i in names.indices {
                 guard let x = Double(fields[i + 1]), x.isFinite else { return fail() }
                 if let valid {
-                    guard let value = Int(exactly: x), valid.contains(value) else { return fail() }
+                    guard x >= Double(valid.lowerBound), x <= Double(valid.upperBound),
+                          averaged || Int(exactly: x) != nil else { return fail() }
                 }
                 if rows >= first && rows < first + limit { columns[i].append(x) }
             }
@@ -90,6 +94,7 @@ extension ScopeFrame {
             dt = step
         }
         var details = ["firstSample": String(base), "availableSamples": String(rows)]
+        if averaged { details["acquisition"] = "average"; details["averages"] = "unknown" }
         if Set(names).isSubset(of: laneNames) {
             details["layout"] = "stride4"
             details["indexRule"] = "word = 4 * sample + lane"
