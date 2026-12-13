@@ -46,6 +46,13 @@ private final class EventCollector: LogicEventConsumer, @unchecked Sendable {
                                       source: "input", first: 64,
                                       metadata: .init(format: "csv", origin: "file", totalSamples: frame.count + 64))
             let result = try evaluate(anon, expected: bus)
+            if [.swd, .swo, .jtag, .spiflash, .i2creg, .smbus, .pmbus].contains(bus) {
+                let scan = try LogicDetection(frame: anon, range: range, channels: Array(names.reversed()), settings: .init())
+                guard let picked = scan.identified, picked.options.bus == bus,
+                      picked.options.names == names else { failures.append(bus.rawValue + " swapped"); continue }
+                if bus == .spiflash { precondition(scan.candidates.contains { $0.options.bus == .spi }) }
+                if bus.twoWire { precondition(scan.candidates.contains { $0.options.bus == .i2c }) }
+            }
             if let picked = result.identified {
                 let check = try LogicAnalysis(frame: anon, range: range, options: picked.options).report
                 if check.errorCount != 0 || check.total != info.total || check.events.first?.bytes != info.events[0].bytes {
@@ -65,6 +72,13 @@ private final class EventCollector: LogicEventConsumer, @unchecked Sendable {
         }
         let analog = try ScopeFrame.simulate()
         _ = try evaluate(analog, expected: nil)
+        let tap = try ScopeFrame.logicExample(.jtag)
+        var lines = tap.values
+        lines["A0"] = Array(repeating: 0.0, count: tap.count)
+        let idOnly = try ScopeFrame(channels: tap.channels, values: lines, unit: "V", startS: 0,
+                                    intervalS: tap.intervalS, source: "constant TDI", first: 0,
+                                    metadata: .init(format: "csv", origin: "file", totalSamples: tap.count))
+        _ = try evaluate(idOnly, expected: .jtag)
         let clock = try ScopeFrame.logicExample(.i2c)
         let swapped = try LogicDetection(frame: clock, range: 0..<clock.count, channels: ["A1", "A0"],
                                          settings: .init())

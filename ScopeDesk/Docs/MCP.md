@@ -92,6 +92,25 @@ args = ["--shared"]
 
 - [USB 低速与全速](USB.md) 的协议名为 `usbls`、`usbfs`，`data` 和 `secondary` 分别指定同时采集的 D+ 和 D−，默认前两路。选 [USB-C PD](PowerDelivery.md) 时传 `usbpd`，`data` 取活动 CC 线，默认根据前导码估计速率。即使从中间一页读取 Request、Accept 或 PS_RDY，解码也会在整个请求选区中查找之前的协商上下文。
 
+### 调试端口与高层事务
+
+| `protocol` | 引脚与参数 |
+| --- | --- |
+| [`swd`](DebugPort.md) | `data` 为 SWDIO，`clock` 为 SWCLK。`turnaround` 为 1…4，默认 1 |
+| [`jtag`](DebugPort.md) | `data`、`clock`、`secondary`、`select` 依次为 TDI、TCK、TDO、TMS，需要四路 |
+| [`swo`](TracePort.md) | `data` 为单路 SWO，`swoEncoding` 为 `nrz` 或 `manchester`。可选 `baud` 表示每秒数据位数 |
+| [`spiflash`](SPIFlash.md) | `data`、`clock` 和 `select` 对应 MOSI、SCK 和 CS。`secondary` 可接 MISO。手工只传 `select` 可省略 MISO。`spiMode` 为 0 或 3，`activeHigh` 默认 false，`addressBytes` 默认 3，也可设为 4 |
+| [`i2creg`](Management.md) | `data` 为 SDA，`clock` 为 SCL。`registerBytes` 默认 1，可选 1…4。`registerLittleEndian` 与 `dataLittleEndian` 分别控制指针和数据字节序 |
+| [`smbus`、`pmbus`](Management.md) | 同 SDA、SCL。`pec` 为 `auto`、`required` 或 `off`。PMBus 可根据器件手册指定 `pmbusLinear` 与 `pmbusVoutExponent`（−16…15） |
+
+在新会话中，以下调用依次打开模拟源、读取 1.25 V 的电压结果和核对底层 I²C。实际使用时用打开操作返回的 `frameId` 替换 `f1`。保留同一 `first`、`count` 并按 `offset` 翻页，可沿用页外已解出的 PAGE、QUERY、VOUT_MODE 或地址模式。
+
+```json
+{"name":"scope_open","arguments":{"source":"demo","protocol":"pmbus"}}
+{"name":"scope_decode","arguments":{"frameId":"f1","protocol":"pmbus","offset":2,"limit":1}}
+{"name":"scope_decode","arguments":{"frameId":"f1","protocol":"i2c","limit":0}}
+```
+
 ## 跨帧比较
 
 同帧的两路信号可用 `scope_xy` 查看[李萨如图与相位](XY.md)。默认返回 32 × 32 格的摘要。显式指定 `side`（2 到 64）才返回密度数组及坐标轴范围。数组每行按 X 递增，底行在前，所有计数之和等于选区点数。两路满足同频正弦拟合条件时才有 `phaseDegrees`，正值表示 `other` 超前于 `channel`。

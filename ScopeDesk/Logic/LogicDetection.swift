@@ -41,7 +41,9 @@ struct LogicDetection: Sendable {
                 ["crcMatched", "validFrames", "validPackets", "validBytes", "framingErrors", "valid",
                  "bytes", "frames", "transactions", "completeSegments", "baudSource", "sampleEdge",
                  "alignment", "ambiguousModes", "words", "pixels", "resets", "presence", "switched",
-                 "frameRateHz", "wordBits", "repeats", "ambiguity", "payloadBytes", "completedNegotiations"].contains(key)
+                 "frameRateHz", "wordBits", "repeats", "ambiguity", "payloadBytes", "completedNegotiations",
+                 "idcodes", "captureIRMatches", "syncs", "modeSwitches", "stimulusPackets", "validTransactions",
+                 "pairedReads", "repeatedReads", "knownCommands", "engineeringValues"].contains(key)
             }
             best[options.bus] = LogicCandidate(options: options, baud: out.baud,
                                                dataBaud: out.details["dataBaud"].flatMap(Double.init),
@@ -60,6 +62,11 @@ struct LogicDetection: Sendable {
             try Task.checkCancellation()
             for bus in LogicBus.allCases where !bus.clocked && !bus.usbPair {
                 probe(configuration(bus, data))
+                if bus == .swo {
+                    var encoded = configuration(bus, data)
+                    encoded.swoEncoding = .manchester
+                    probe(encoded)
+                }
             }
             for clock in available where clock != data {
                 guard let line = input.signals[clock], line.edges.count >= 6 else { continue }
@@ -74,6 +81,15 @@ struct LogicDetection: Sendable {
                 var twoWire = configuration(.i2c, data)
                 twoWire.clock = clock
                 probe(twoWire)
+                if let wire = best[.i2c], wire.options == twoWire, wire.confidence >= 0.40 {
+                    for kind in [LogicBus.i2creg, .smbus, .pmbus] {
+                        twoWire.bus = kind
+                        probe(twoWire)
+                    }
+                }
+                var debug = configuration(.swd, data)
+                debug.clock = clock
+                probe(debug)
                 for pin in others {
                     guard let selector = input.signals[pin], selector.edges.count * 8 <= line.edges.count else { continue }
                     var audio = configuration(.i2s, data)
@@ -98,16 +114,58 @@ struct LogicDetection: Sendable {
                     for mode in idle ? [2, 3] : [0, 1] {
                         spi.spiMode = mode
                         probe(spi)
+                        if pin != nil && (mode == 0 || mode == 3) {
+                            var flash = spi
+                            flash.bus = .spiflash
+                            probe(flash)
+                        }
                     }
                 }
             }
         }
-        // Modbus, LIN and DMX intentionally use a UART-like physical line.
-        // Prefer verified higher-level framing on the same signal.
+        // An IDCODE scan can keep TDI permanently at zero. TCK, TMS and
+        // TDO still need activity to support a useful identification.
+        if channels.count == 4 && available.count >= 3 {
+            for clock in available {
+                guard let line = input.signals[clock], line.edges.count >= 32 else { continue }
+                for mode in available where mode != clock {
+                    guard let control = input.signals[mode], control.edges.count < line.edges.count else { continue }
+                    for output in available where output != clock && output != mode {
+                        guard let data = channels.first(where: { $0 != clock && $0 != mode && $0 != output }),
+                              available.contains(data) || input.signals[data]?.edges.isEmpty == true else { continue }
+                        var tap = configuration(.jtag, data)
+                        tap.clock = clock
+                        tap.select = mode
+                        tap.secondary = output
+                        probe(tap)
+                    }
+                }
+            }
+        }
+        // A register read is also an I²C transaction. Use additional
+        // semantic evidence only on the same wires. Keep both options.
+        func prefer(_ upper: LogicBus, over lower: LogicBus) {
+            guard let interpretation = best[upper], let physical = best[lower],
+                  interpretation.confidence >= 0.82,
+                  interpretation.options.clock == physical.options.clock,
+                  interpretation.options.data == physical.options.data ||
+                    (upper == .spiflash && interpretation.options.secondary == physical.options.data) else { return }
+            best[lower]?.confidence = min(physical.confidence, interpretation.confidence - 0.09)
+        }
+        prefer(.spiflash, over: .spi)
+        prefer(.i2creg, over: .i2c)
+        for lower in [LogicBus.i2creg, .i2c] { prefer(.smbus, over: lower) }
+        if let power = best[.pmbus], (Int(power.evidence["engineeringValues"] ?? "") ?? 0) > 0 {
+            for lower in [LogicBus.smbus, .i2creg, .i2c] { prefer(.pmbus, over: lower) }
+        } else if let power = best[.pmbus] {
+            best[.pmbus]?.confidence = min(0.67, power.confidence)
+        }
+        // A regular serial clock and a short return trace can also look
+        // like UART. Prefer verified framing using that line in any role.
         for bus in [LogicBus.uart, .rs232] {
             guard let raw = best[bus] else { continue }
             if best.values.contains(where: {
-                $0.options.data == raw.options.data && $0.options.bus != .uart &&
+                $0.options.names.contains(raw.options.data) && $0.options.bus != .uart &&
                 $0.options.bus != .rs232 && $0.confidence >= 0.80
             }) {
                 best[bus]?.confidence *= 0.45
@@ -137,14 +195,13 @@ struct LogicDetection: Sendable {
     /// plausible square clocks. Manual threshold selection bypasses this test.
     private static func digital(_ column: [Double], _ range: Range<Int>) -> Bool {
         var lo = Double.infinity, hi = -Double.infinity
-        let step = max(1, range.count / 8192)
-        for i in stride(from: range.lowerBound, to: range.upperBound, by: step) {
+        for i in range {
             lo = min(lo, column[i]); hi = max(hi, column[i])
         }
         guard hi > lo else { return false }
         let delta = (hi - lo) * 0.15
         var rails = 0, count = 0
-        for i in stride(from: range.lowerBound, to: range.upperBound, by: step) {
+        for i in range {
             if column[i] <= lo + delta || column[i] >= hi - delta { rails += 1 }
             count += 1
         }

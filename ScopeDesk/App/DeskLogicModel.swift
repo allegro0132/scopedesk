@@ -64,6 +64,19 @@ extension DeskModel {
         setup.rateHz = logic.rateHz
         setup.threshold = logic.threshold
         setup.hysteresis = logic.hysteresis
+        if bus.twoWire && logic.bus.twoWire {
+            setup.clock = logic.clock
+            setup.inverted = logic.inverted
+            if [.smbus, .pmbus].contains(bus) { setup.pec = logic.pec }
+        }
+        if [.spi, .spiflash].contains(bus) && [.spi, .spiflash].contains(logic.bus) {
+            setup.clock = logic.clock
+            setup.inverted = logic.inverted
+            setup.secondary = logic.secondary
+            setup.select = logic.select
+            setup.activeHigh = logic.activeHigh
+            setup.spiMode = [0, 3].contains(logic.spiMode) ? logic.spiMode : 0
+        }
         logic = setup
         busView = ScopeViewport(gateRange)
     }

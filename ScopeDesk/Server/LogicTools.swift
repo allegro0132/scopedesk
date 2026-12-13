@@ -13,6 +13,11 @@ extension ScopeTool {
             "baud": .number, "dataBaud": .number, "dataBits": .integer(5, 8), "stopBits": .integer(1, 2),
             "parity": .string(LogicParity.allCases.map(\.rawValue)), "spiMode": .integer(0, 3),
             "lsbFirst": .flag, "activeHigh": .flag, "wordBits": .integer(1, 32),
+            "turnaround": .integer(1, 4), "swoEncoding": .string(SWOEncoding.allCases.map(\.rawValue)),
+            "addressBytes": .integer(3, 4), "registerBytes": .integer(1, 4),
+            "registerLittleEndian": .flag, "dataLittleEndian": .flag,
+            "pec": .string(LogicPEC.allCases.map(\.rawValue)),
+            "pmbusLinear": .flag, "pmbusVoutExponent": .integer(-16, 15),
             "offset": .integer(0, Waveform.maxSamples), "limit": .integer(0, 128)
         ]) { _, b in b }
         return [
@@ -23,9 +28,13 @@ extension ScopeTool {
                 """, detect, ["frameId"]),
             ScopeTool("scope_decode", """
                 Decode events on the selected frame window. data defaults to first input, clock to second. \
-                SPI: optional secondary=MISO, select=CS. I2S: select=WS. USB LS/FS: data=D+, secondary=D−. \
-                Serial defaults to 8N1 and auto baud. \
-                CAN FD: baud is nominal, dataBaud is the switched rate. Only supply rateHz for untimed data. \
+                SPI uses optional secondary=MISO, select=CS. SPI Flash requires CS and mode 0 or 3. \
+                Pass secondary with explicit select to include MISO. I2S uses select=WS. USB LS/FS uses data=D+, secondary=D−. \
+                JTAG uses data=TDI, clock=TCK, secondary=TDO, select=TMS. SWD uses data=SWDIO, clock=SWCLK, turnaround=1. \
+                SWO accepts swoEncoding and baud. Serial defaults to 8N1 and auto baud. \
+                I2C register addresses default to one byte with big-endian data. SMBus and PMBus default to pec=auto. \
+                Only set pmbusLinear for known LINEAR11 readings or pmbusVoutExponent for known LINEAR16 scaling. \
+                CAN FD uses nominal baud and switched dataBaud. Only supply rateHz for untimed data. \
                 limit=0 returns summary and firstErrorOffset. Default 16 events, pass next as offset. \
                 Event first/count are frame-local and directly usable with scope_samples.
                 """, decode, ["frameId", "protocol"])
@@ -61,13 +70,43 @@ struct LogicTools {
         config["protocol"] = options.bus.rawValue
         config["data"] = options.data
         if options.bus.clocked { config["clock"] = options.clock }
-        if options.bus.usbPair { config["secondary"] = options.secondary }
-        if options.bus == .spi {
+        if options.bus.configurableBaud { config["baud"] = options.baud }
+        if options.bus == .canfd { config["dataBaud"] = options.dataBaud }
+        switch options.bus {
+        case .usbls, .usbfs:
             config["secondary"] = options.secondary
+        case .spi, .spiflash:
+            config["secondary"] = options.secondary
+            config["select"] = options.select
             config["spiMode"] = options.spiMode
             if options.select != nil { config["activeHigh"] = options.activeHigh }
+            if options.bus == .spiflash { config["addressBytes"] = options.addressBytes }
+            else {
+                if options.wordBits != 8 { config["wordBits"] = options.wordBits }
+                if options.lsbFirst { config["lsbFirst"] = true }
+            }
+        case .i2s:
+            config["select"] = options.select
+            if [16, 24, 32].contains(options.wordBits) { config["wordBits"] = options.wordBits }
+        case .swd:
+            config["turnaround"] = options.turnaround
+        case .swo:
+            config["swoEncoding"] = options.swoEncoding.rawValue
+        case .jtag:
+            config["secondary"] = options.secondary
+            config["select"] = options.select
+        case .i2creg:
+            config["registerBytes"] = options.registerBytes
+            if options.registerLittleEndian { config["registerLittleEndian"] = true }
+            if options.dataLittleEndian { config["dataLittleEndian"] = true }
+        case .smbus, .pmbus:
+            config["pec"] = options.pec.rawValue
+            if options.bus == .pmbus {
+                if options.pmbusLinear { config["pmbusLinear"] = true }
+                config["pmbusVoutExponent"] = options.pmbusVoutExponent
+            }
+        default: break
         }
-        if options.bus == .spi || options.bus == .i2s { config["select"] = options.select }
         return config
     }
 
@@ -89,11 +128,27 @@ struct LogicTools {
         if bus.configurableBaud { allowed.insert("baud") }
         if bus == .canfd { allowed.insert("dataBaud") }
         if bus.serialFormat { allowed.formUnion(["dataBits", "stopBits", "parity"]) }
-        if bus == .spi {
+        switch bus {
+        case .spi:
             allowed.formUnion(["wordBits", "spiMode", "lsbFirst", "secondary", "select"])
             if args["select"] != nil { allowed.insert("activeHigh") }
+        case .spiflash:
+            allowed.formUnion(["spiMode", "secondary", "select", "activeHigh", "addressBytes"])
+        case .i2s:
+            allowed.formUnion(["wordBits", "select"])
+        case .swd:
+            allowed.insert("turnaround")
+        case .swo:
+            allowed.insert("swoEncoding")
+        case .jtag:
+            allowed.formUnion(["secondary", "select"])
+        case .i2creg:
+            allowed.formUnion(["registerBytes", "registerLittleEndian", "dataLittleEndian"])
+        case .smbus, .pmbus:
+            allowed.insert("pec")
+            if bus == .pmbus { allowed.formUnion(["pmbusLinear", "pmbusVoutExponent"]) }
+        default: break
         }
-        if bus == .i2s { allowed.formUnion(["wordBits", "select"]) }
         if let invalid = args.keys.first(where: { !allowed.contains($0) }) {
             throw ScopeError("\(invalid) does not apply to \(name) with these inputs")
         }
@@ -101,7 +156,10 @@ struct LogicTools {
         configureInput(args, &options)
         options.data = args["data"] as? String ?? options.data
         options.clock = args["clock"] as? String ?? options.clock
-        options.secondary = args["secondary"] as? String ?? options.secondary
+        // An explicit CS without MISO is a one-way capture, even if another
+        // frame channel exists outside the subset scanned by scope_detect.
+        let oneWay = bus == .spiflash && args["select"] != nil && args["secondary"] == nil
+        options.secondary = oneWay ? nil : args["secondary"] as? String ?? options.secondary
         options.select = args["select"] as? String ?? options.select
         options.baud = args["baud"] as? Double
         options.dataBaud = args["dataBaud"] as? Double
@@ -111,9 +169,32 @@ struct LogicTools {
         options.spiMode = args["spiMode"] as? Int ?? 0
         options.lsbFirst = args["lsbFirst"] as? Bool ?? false
         options.activeHigh = args["activeHigh"] as? Bool ?? false
+        if let value = args["turnaround"] as? Int { options.turnaround = value }
+        if let value = args["swoEncoding"] as? String, let encoding = SWOEncoding(rawValue: value) {
+            options.swoEncoding = encoding
+        }
+        if let value = args["addressBytes"] as? Int { options.addressBytes = value }
+        if let value = args["registerBytes"] as? Int { options.registerBytes = value }
+        options.registerLittleEndian = args["registerLittleEndian"] as? Bool ?? false
+        options.dataLittleEndian = args["dataLittleEndian"] as? Bool ?? false
+        if let value = args["pec"] as? String, let policy = LogicPEC(rawValue: value) { options.pec = policy }
+        options.pmbusLinear = args["pmbusLinear"] as? Bool ?? false
+        options.pmbusVoutExponent = args["pmbusVoutExponent"] as? Int
         if let width = args["wordBits"] as? Int {
             guard bus != .i2s || [16, 24, 32].contains(width) else { throw ScopeError("I2S wordBits must be 16, 24 or 32") }
             options.wordBits = width
+        }
+        if bus == .spiflash {
+            guard options.select != nil, [0, 3].contains(options.spiMode) else {
+                throw ScopeError("SPI Flash requires select=CS and spiMode 0 or 3")
+            }
+        }
+        if bus == .jtag && (options.secondary == nil || options.select == nil) {
+            throw ScopeError("JTAG requires TDI, TCK, TDO and TMS")
+        }
+        let pins = Set(options.names)
+        guard pins.count == options.names.count && pins.isSubset(of: frame.channels) else {
+            throw ScopeError("Select distinct pins from this frame's channels")
         }
         return options
     }

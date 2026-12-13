@@ -170,6 +170,13 @@ struct DeskTests {
             precondition(report.total > 0 && report.errorCount == 0 && report.events.count <= 96)
             let json = try JSONSerialization.jsonObject(with: desk.selection.report(desk.current!)) as! [String: Any]
             precondition((json["logic"] as? [String: Any])?["total"] as? Int == report.total)
+            if bus == .spiflash || bus == .pmbus {
+                let pins = desk.logic.names
+                desk.changeBus(bus == .spiflash ? .spi : .i2c)
+                await desk.refreshAnalysis()
+                precondition(desk.logic.names == pins && desk.logicReport?.errorCount == 0)
+                precondition((desk.logicReport?.total ?? 0) > report.total)
+            }
         }
         desk.showLogicDemo(.canfd)
         try await wait { !desk.locked }

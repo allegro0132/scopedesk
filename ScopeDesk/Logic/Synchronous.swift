@@ -466,9 +466,10 @@ extension LogicDecode {
                 hold(0, 0, 30, cs: 1)
             }
             hold(0, 0, 30, cs: 1)
-            transfer([0x9f, 0, 0, 0], [0, 0xef, 0x40, 0x17])
-            transfer([0x05, 0], [0, 0x02])
-            transfer([0x03, 0, 0, 0x10, 0, 0], [0, 0, 0, 0, 0xa5, 0x5a])
+            // Generic duplex register traffic. Flash opcodes have their own demo.
+            transfer([0x8a, 0, 0, 0], [0, 0x41, 0x40, 0x17])
+            transfer([0x19, 0x42], [0, 0x02])
+            transfer([0xb2, 0, 0, 0, 0, 0], [0, 0x49, 0x60, 0x12, 0xa5, 0x5a])
             return ["A0": data, "A1": clock, "B0": secondary, "B1": select]
         default: return [:]
         }

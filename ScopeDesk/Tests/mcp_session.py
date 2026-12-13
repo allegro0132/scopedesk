@@ -126,13 +126,130 @@ def demo():
     c.close()
 
 
+def extended_logic(c, frame, scan):
+    """Replay the detector's actual arguments, including lower-layer candidates."""
+    fid, protocol = frame['frameId'], frame['decode']['protocol']
+    candidates = {item['protocol']: item for item in scan['candidates']}
+    for name, item in candidates.items():
+        args = item['decode']
+        assert args['frameId'] == fid and args['protocol'] == name and 'channels' not in args
+        replay = c.call('decode', **args, limit=0)
+        assert replay['total'] == item['total'] and replay['errorCount'] == item['errorCount'], (item, replay)
+    layers = {'swo': {'uart'}, 'spiflash': {'spi'}, 'i2creg': {'i2c'},
+              'smbus': {'i2c'}, 'pmbus': {'i2c', 'smbus'}}
+    assert layers.get(protocol, set()).issubset(candidates), candidates
+
+    def decode(error=False, **overrides):
+        return c.call('decode', error=error, **{**frame['decode'], **overrides})
+
+    page = decode(limit=32)
+    events, info = page['events'], page['details']
+    assert events == c.call('decode', **candidates[protocol]['decode'], limit=32)['events']
+    assert events == c.call('decode', frameId=fid, protocol=protocol, limit=32)['events']
+    assert page['channels'] == frame['channels']
+    decode(error=True, data='absent')
+    decode(error=True, parity='odd')
+    if protocol != 'swo':
+        decode(error=True, clock='A0')
+        decode(error=True, baud=1_000_000)
+    if protocol == 'swd':
+        assert info['turnaround'] == '1' and info['validFrames'] == '4'
+        assert events[3]['fields']['register'] == 'DPIDR' and events[3]['fields']['data'] == '0x2BA01477'
+        assert events[-1]['fields']['resultRegister'] == 'IDR'
+        assert decode(turnaround=4, limit=0)['details']['turnaround'] == '4'
+        for value in (0, 5, True, 1.5):
+            decode(error=True, turnaround=value)
+        decode(error=True, secondary='B0')
+        for other in ('jtag', 'spiflash'):
+            c.call('decode', frameId=fid, protocol=other, error=True)
+    elif protocol == 'swo':
+        assert info['encoding'] == 'nrz' and info['text0'] == 'ScopeDesk SWO\r\n' and page['baud'] == 1_000_000
+        assert events[1]['fields']['text'] == 'S' and events[-1]['fields']['deltaTicks'] == '201'
+        assert decode(baud=1_000_000)['details']['baudSource'] == 'specified'
+        assert decode(swoEncoding='manchester', baud=1_000_000, limit=0)['details']['encoding'] == 'manchester'
+        for bad in [dict(clock='A1'), dict(swoEncoding='invalid'), dict(baud=0),
+                    dict(swoEncoding='manchester', baud=2_000_000), dict(turnaround=1)]:
+            decode(error=True, **bad)
+    elif protocol == 'jtag':
+        assert [e['kind'] for e in events] == ['reset', 'dr', 'ir', 'dr']
+        assert events[1]['fields']['idcode'] == '0x03822093' and events[2]['fields']['tdi'] == '0x3F'
+        for bad in [dict(secondary='B1'), dict(select='A1'), dict(secondary='B2'),
+                    dict(spiMode=0), dict(turnaround=1), dict(activeHigh=True)]:
+            decode(error=True, **bad)
+    elif protocol == 'spiflash':
+        assert events[0]['bytes'] == [0xEF, 0x40, 0x18] and info['miso'] == 'observed'
+        assert bytes(events[2]['bytes']) == b'ScopeDesk' and events[2]['fields']['address'] == '0x001230'
+        assert events[3]['fields']['signature'] == 'SFDP'
+        assert decode(addressBytes=4, limit=0)['details']['initialAddressBytes'] == '4'
+        assert decode(spiMode=3, limit=0)['details']['mode'] == '3'
+        for bad in [dict(select='B0'), dict(secondary='A0'), dict(addressBytes=2), dict(addressBytes=5),
+                    dict(spiMode=1), dict(spiMode=2), dict(lsbFirst=True), dict(wordBits=16)]:
+            decode(error=True, **bad)
+        # A fourth physical frame pin must not silently turn a three-pin scan into duplex.
+        pins = ['A0', 'A1', 'B1']
+        restricted = c.call('detect', frameId=fid, channels=pins, threshold=1.5, hysteresis=0.05,
+                            first=0, count=frame['count'])
+        one_way = next(x['decode'] for x in restricted['candidates'] if x['protocol'] == 'spiflash')
+        assert 'secondary' not in one_way and one_way['select'] == 'B1'
+        assert one_way['threshold'] == 1.5 and one_way['hysteresis'] == 0.05
+        assert one_way['first'] == 0 and one_way['count'] == frame['count']
+        result = c.call('decode', **one_way)
+        assert result['channels'] == pins and result['details']['miso'] == 'unavailable'
+        assert all(not e['bytes'] for e in result['events'])
+    elif protocol == 'i2creg':
+        assert info['pairedReads'] == '3' and events[1]['fields']['link'] == 'repeatedStart'
+        assert events[2]['fields']['ambiguity'] == 'separatePointer' and events[1]['bytes'] == [0x12, 0x34]
+        assert decode(dataLittleEndian=True)['events'][1]['fields']['raw'] == '0x3412'
+        wide = decode(registerBytes=2, registerLittleEndian=True)['events'][0]
+        assert wide['fields']['register'] == '0x1210' and wide['bytes'] == [0x34]
+        for bad in [dict(registerBytes=0), dict(registerBytes=5), dict(registerLittleEndian=1),
+                    dict(dataLittleEndian='yes'), dict(pec='auto'), dict(addressBytes=3)]:
+            decode(error=True, **bad)
+    elif protocol == 'smbus':
+        assert info['crcMatched'] == '8' and events[0]['kind'] == 'quick'
+        assert events[3]['fields']['pec'] == '0xD8' and events[3]['fields']['raw'] == '0x868C'
+        assert events[5]['kind'] == 'processCall' and events[-1]['kind'] == 'blockProcessCall'
+        assert decode(pec='required')['errorCount'] == 0
+        assert decode(pec='off')['details']['crcMatched'] == '0'
+        for bad in [dict(pec=True), dict(pec='bad'), dict(pmbusLinear=True), dict(pmbusVoutExponent=-8)]:
+            decode(error=True, **bad)
+    elif protocol == 'pmbus':
+        assert info['engineeringValues'] == '4' and info['knownCommands'] == '11'
+        assert events[2]['fields']['formatSource'] == 'VOUT_MODE' and events[4]['fields']['formatSource'] == 'QUERY'
+        assert [e['fields']['engineeringValue'] for e in events if 'engineeringValue' in e['fields']] == [
+            '1.25', '3.25', '25.5', '12.0']
+        assert events[9]['fields']['flags'] == 'TEMPERATURE,VOUT' and events[-1]['fields']['text'] == 'LAB'
+        # Select just one command, removing the captured format/page context.
+        def isolated(i, **settings):
+            event = events[i]
+            return decode(first=event['first'] - 1, count=event['count'] + 1, **settings)['events'][0]['fields']
+        assert isolated(2)['ambiguity'] == 'needVoutMode'
+        assert isolated(2, pmbusVoutExponent=-8)['engineeringValue'] == '2.5'
+        assert isolated(4)['ambiguity'] == 'needNumericFormat'
+        assert isolated(4, pmbusLinear=True)['engineeringValue'] == '3.25'
+        assert decode(pec='required', offset=6, limit=1)['events'] == [events[6]]
+        for bad in [dict(pec='bad'), dict(pmbusLinear=1), dict(pmbusVoutExponent=-17),
+                    dict(pmbusVoutExponent=16), dict(registerBytes=1)]:
+            decode(error=True, **bad)
+
+
 def logic():
     c = Client()
     cases = dict(uart=16, rs232=17, i2c=19, spi=18, can=2, canfd=2, lin=2, modbus=2,
                  onewire=32, i2s=16, dmx512=513, nec=2, ws2812=4, usbls=15, usbfs=15, usbpd=8)
+    extended = dict(swd=7, swo=20, jtag=4, spiflash=4, i2creg=4, smbus=9, pmbus=11)
+    cases.update(extended)
     catalog = {t['name']: t['inputSchema']['properties'] for t in c.rpc('tools/list')['tools']}
     for tool in ('scope_open', 'scope_decode'):
         assert set(catalog[tool]['protocol']['enum']) == set(cases)
+    decoder = catalog['scope_decode']
+    for key, low, high in [('turnaround', 1, 4), ('addressBytes', 3, 4), ('registerBytes', 1, 4),
+                           ('pmbusVoutExponent', -16, 15)]:
+        assert decoder[key] == dict(type='integer', minimum=low, maximum=high)
+    assert set(decoder['swoEncoding']['enum']) == {'nrz', 'manchester'}
+    assert set(decoder['pec']['enum']) == {'auto', 'required', 'off'}
+    for key in ('registerLittleEndian', 'dataLittleEndian', 'pmbusLinear'):
+        assert decoder[key]['type'] == 'boolean'
     c.call('open', source='demo', protocol='spi', frequencyHz=80, error=True)
     c.call('open', source='demo', protocol='unknown', error=True)
     for protocol, expected in cases.items():
@@ -174,6 +291,8 @@ def logic():
             assert event['fields']['message'] == 'Source_Capabilities'
             request = c.call('decode', frameId=fid, protocol=protocol, offset=2, limit=1)['events'][0]
             assert request['fields']['voltageMV'] == '9000' and request['fields']['operatingCurrentMA'] == '2000'
+        if protocol in extended:
+            extended_logic(c, frame, scan)
         if protocol == 'uart':
             assert event['bytes'] == [83] and page['baud'] == 115200
             for bad in [dict(limit=129), dict(baud=0), dict(data='bad'), dict(rateHz=1000),

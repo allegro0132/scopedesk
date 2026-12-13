@@ -16,6 +16,10 @@
 
 评分用于排序，不能视为统计概率。最高分至少 0.70 且比次高分高 0.06 才自动应用。短片段、串口重复字节、无片选 SPI、总线空闲及多个协议并存时可能无法唯一确定。串口探测使用常用 8N1，其他格式可手动选择。SPI 探测按 8 位高位在前尝试，MOSI 和 MISO 的物理方向需人工核对。相近层次的协议可能共享同一波形，例如带校验的 Modbus RTU 与 UART。
 
+自动探测同时考察线路和事务。探测 SWD 时默认换向为 1 拍，SWO 尝试 NRZ 和 Manchester，JTAG 允许 TDI 保持静态。探测 SPI Flash 需要活动的 CS。I²C 寄存器按 1 字节指针尝试，重复读、连续有效的 PEC 和有格式依据的 PMBus 测量会提高对应解释的优先级。仅出现常见命令码时保留 PMBus 候选，避免把通用 SMBus 设备当成电源控制器。卡片上只列出前三项，MCP 可返回更多候选。
+
+同一记录允许切换解码层次。在 SPI Flash 与 SPI 之间切换会保留引脚、片选极性和兼容的模式。在 I²C、I²C 寄存器、SMBus 和 PMBus 之间切换会保留 SDA、SCL 和极性。改变选区会清空此前的设备状态。若要保留前置命令和寄存器配置，请在完整选区内翻页或缩放数字图。
+
 ## 支持范围和示例
 
 | 协议 | 输入与结果 |
@@ -28,3 +32,7 @@
 | [NEC、WS2812](PulseCodes.md) | 解调后的红外接收信号、重复码和 GRB 像素 |
 | [USB LS / FS](USB.md) | 同步 D+ 和 D−，令牌包、数据包、握手包、SETUP 和 CRC |
 | [USB-C PD](PowerDelivery.md) | 活动 CC 线，BMC、4b5b、消息、PDO、RDO 和协商上下文 |
+| [SWD、JTAG](DebugPort.md) | SWDIO、SWCLK 上的请求、应答、校验、寄存器访问和流水读。JTAG 的 TAP 状态、IR、DR 与 IDCODE |
+| [SWO](TracePort.md) | 单路 NRZ 或 Manchester。ITM 端口、文本、DWT 硬件包、时间戳和溢出 |
+| [SPI Flash](SPIFlash.md) | 单线 SPI NOR 命令、地址、数据、JEDEC ID、SFDP 表头与状态寄存器 |
+| [I²C 寄存器、SMBus、PMBus](Management.md) | 可选指针长度与字节序、组合读写、PEC、块传输、标准命令、状态位和线性工程量 |

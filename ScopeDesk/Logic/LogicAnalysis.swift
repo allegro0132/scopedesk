@@ -19,14 +19,22 @@ extension LogicBus {
         case .usbls: return "USB LS"
         case .usbfs: return "USB FS"
         case .usbpd: return "USB-C PD"
+        case .swd: return "SWD"
+        case .swo: return "SWO"
+        case .jtag: return "JTAG"
+        case .spiflash: return "SPI Flash"
+        case .i2creg: return "I²C 寄存器"
+        case .smbus: return "SMBus"
+        case .pmbus: return "PMBus"
         }
     }
 
-    var clocked: Bool { self == .spi || self == .i2c || self == .i2s }
+    var twoWire: Bool { self == .i2c || self == .i2creg || self == .smbus || self == .pmbus }
+    var clocked: Bool { twoWire || self == .spi || self == .spiflash || self == .i2s || self == .swd || self == .jtag }
     var usbPair: Bool { self == .usbls || self == .usbfs }
     var serialFormat: Bool { self == .uart || self == .rs232 || self == .modbus }
     var configurableBaud: Bool {
-        serialFormat || self == .can || self == .canfd || self == .lin || self == .onewire || self == .usbpd
+        serialFormat || self == .can || self == .canfd || self == .lin || self == .onewire || self == .usbpd || self == .swo
     }
 
     var exampleRate: Double {
@@ -46,9 +54,13 @@ extension LogicBus {
         if let first = channels.first { setup.data = first }
         setup.clock = clocked ? channels.dropFirst().first ?? "" : ""
         if usbPair { setup.secondary = channels.dropFirst().first }
-        if self == .spi && example {
+        if (self == .spi && example) || self == .jtag || self == .spiflash {
             setup.secondary = channels.dropFirst(2).first
             setup.select = channels.dropFirst(3).first
+            if self == .spiflash && setup.select == nil {
+                setup.select = setup.secondary
+                setup.secondary = nil
+            }
         }
         if self == .i2s {
             setup.select = channels.dropFirst(2).first
@@ -73,6 +85,10 @@ extension ScopeFrame {
         case .nec, .ws2812: lines = LogicDecode.pulseExample(bus)
         case .usbls, .usbfs: lines = LogicDecode.usbExample(bus)
         case .usbpd: lines = LogicDecode.powerDeliveryExample()
+        case .swd, .jtag: lines = LogicDecode.debugPortExample(bus)
+        case .swo: lines = LogicDecode.tracePortExample()
+        case .spiflash: lines = LogicDecode.spiFlashExample()
+        case .i2creg, .smbus, .pmbus: lines = LogicDecode.managementExample(bus)
         }
         guard let n = lines.values.first?.count, n > 0, lines.values.allSatisfy({ $0.count == n }),
               (1...Waveform.maxSamples).contains(count ?? n),
@@ -120,6 +136,21 @@ extension LogicInput {
             return try LogicDecode.usb(data, secondary: signal(minus), options: options, offset: offset, limit: limit, consumer: consumer)
         case .usbpd:
             return try LogicDecode.powerDelivery(data, options: options, offset: offset, limit: limit, consumer: consumer)
+        case .swd, .jtag:
+            return try LogicDecode.debugPort(data, clock: signal(options.clock),
+                                             secondary: options.bus == .jtag ? options.secondary.map { try signal($0) } : nil,
+                                             select: options.bus == .jtag ? options.select.map { try signal($0) } : nil,
+                                             options: options, offset: offset, limit: limit, consumer: consumer)
+        case .swo:
+            return try LogicDecode.tracePort(data, options: options, offset: offset, limit: limit, consumer: consumer)
+        case .spiflash:
+            return try LogicDecode.spiFlash(data, clock: signal(options.clock),
+                                            secondary: options.secondary.map { try signal($0) },
+                                            select: options.select.map { try signal($0) },
+                                            options: options, offset: offset, limit: limit, consumer: consumer)
+        case .i2creg, .smbus, .pmbus:
+            return try LogicDecode.management(data, clock: signal(options.clock), options: options, offset: offset,
+                                              limit: limit, consumer: consumer)
         }
     }
 }

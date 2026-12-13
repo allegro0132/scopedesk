@@ -1,8 +1,16 @@
 import Foundation
 
+enum LogicPEC: String, CaseIterable, Codable, Sendable {
+    case auto, required, off
+}
+
+enum SWOEncoding: String, CaseIterable, Codable, Sendable {
+    case nrz, manchester
+}
+
 enum LogicBus: String, CaseIterable, Codable, Sendable {
     case uart, rs232, i2c, spi, can, lin, canfd, modbus, onewire, i2s, dmx512, nec, ws2812
-    case usbls, usbfs, usbpd
+    case usbls, usbfs, usbpd, swd, swo, jtag, spiflash, i2creg, smbus, pmbus
 }
 
 enum LogicParity: String, CaseIterable, Codable, Sendable {
@@ -28,14 +36,23 @@ struct LogicOptions: Equatable, Codable, Sendable {
     var lsbFirst = false
     var activeHigh = false
     var wordBits = 8
+    var registerBytes = 1
+    var registerLittleEndian = false
+    var dataLittleEndian = false
+    var pec = LogicPEC.auto
+    var pmbusLinear = false
+    var pmbusVoutExponent: Int?
+    var swoEncoding = SWOEncoding.nrz
+    var addressBytes = 3
+    var turnaround = 1
 
     var names: [String] {
         switch bus {
-        case .uart, .rs232, .lin, .can, .canfd, .modbus, .onewire, .dmx512, .nec, .ws2812, .usbpd: return [data]
+        case .swd, .i2c, .i2creg, .smbus, .pmbus: return [data, clock]
+        case .jtag, .spiflash, .spi: return [data, clock] + [secondary, select].compactMap { $0 }
+        case .uart, .rs232, .lin, .can, .canfd, .modbus, .onewire, .dmx512, .nec, .ws2812, .usbpd, .swo: return [data]
         case .i2s: return [data, clock] + [select].compactMap { $0 }
-        case .i2c: return [data, clock]
         case .usbls, .usbfs: return [data] + [secondary].compactMap { $0 }
-        case .spi: return [data, clock] + [secondary, select].compactMap { $0 }
         }
     }
 }

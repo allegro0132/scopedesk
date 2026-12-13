@@ -22,6 +22,10 @@ check PulseCodes ScopeDesk/Logic/{LogicTypes,PulseCodes}.swift
 check Peripheral ScopeDesk/Logic/{LogicTypes,Peripheral}.swift
 check USB ScopeDesk/Logic/{LogicTypes,USB}.swift
 check PowerDelivery ScopeDesk/Logic/{LogicTypes,PowerDelivery}.swift
+check DebugPort ScopeDesk/Logic/{LogicTypes,DebugPort}.swift
+check TracePort ScopeDesk/Logic/{LogicTypes,Serial,TracePort}.swift
+check SPIFlash ScopeDesk/Logic/{LogicTypes,Synchronous,SPIFlash}.swift
+check Management ScopeDesk/Logic/{LogicTypes,Synchronous,Management}.swift
 check LogicAnalysis ScopeDesk/Acquisition/{ScopeFrame,ScopeSimulation}.swift "${logic[@]}"
 check Acquisition ScopeDesk/Acquisition/*.swift
 check ArchiveReplay ScopeDesk/Acquisition/*.swift

@@ -3,8 +3,11 @@ import SwiftUI
 extension LogicBus {
     var dataPin: String {
         switch self {
-        case .spi: return "MOSI"
-        case .i2c: return "SDA"
+        case .spi, .spiflash: return "MOSI"
+        case .i2c, .i2creg, .smbus, .pmbus: return "SDA"
+        case .jtag: return "TDI"
+        case .swd: return "SWDIO"
+        case .swo: return "SWO"
         case .i2s: return "SD"
         case .can, .canfd, .uart, .lin, .modbus, .dmx512: return "RXD"
         case .rs232: return "RS-232"
@@ -34,14 +37,23 @@ extension LogicBus {
         case .usbls: return "USB 低速 · 1.5 Mbit/s。同步采集 D+ 和 D−，至少 6 MS/s。"
         case .usbfs: return "USB 全速 · 12 Mbit/s。同步采集 D+ 和 D−，至少 48 MS/s。"
         case .usbpd: return "USB-C 供电协商 · 选择有通信的 CC 线。解码 BMC、消息头、数据对象与 CRC-32。"
+        case .swd: return "在 SWCLK 上升沿读取请求、ACK 和数据校验。换向设置需与目标一致。"
+        case .swo: return "解析 ITM 刺激端口、硬件包和时间戳。NRZ 每位至少 4 点，Manchester 每位至少 8 点。"
+        case .jtag: return "跟踪 TAP 状态与 IR、DR 扫描。选区内无复位时假设从 Idle 开始。"
+        case .spiflash: return "单线 SPI NOR · 必须选择 CS。MISO 可选，未接时仅解析命令、地址和写入数据。"
+        case .i2creg: return "将写入的地址指针与后续读操作配对。请按器件手册选择指针字节数和字节序。"
+        case .smbus: return "按操作长度和 PEC 检查常见事务。已知器件需要校验时请选择必需。"
+        case .pmbus: return "结合 PAGE、QUERY 和 VOUT_MODE 解释测量值。仅在器件确认格式时手工设置。"
         }
     }
 
+    var clockPin: String { twoWire ? "SCL" : self == .jtag ? "TCK" : self == .swd ? "SWCLK" : "SCK" }
+
     func pin(_ name: String, _ options: LogicOptions) -> String {
         if name == options.data { return dataPin }
-        if clocked && name == options.clock { return self == .i2c ? "SCL" : "SCK" }
-        if name == options.secondary { return usbPair ? "D−" : "MISO" }
-        if name == options.select { return self == .i2s ? "WS" : "CS" }
+        if clocked && name == options.clock { return clockPin }
+        if name == options.secondary { return usbPair ? "D−" : self == .jtag ? "TDO" : "MISO" }
+        if name == options.select { return self == .i2s ? "WS" : self == .jtag ? "TMS" : "CS" }
         return ""
     }
 }
@@ -86,9 +98,13 @@ struct DeskLogicControls: View {
             DeskDivider()
             DeskSection("信号分配", "arrow.left.arrow.right") {
                 pin(bus.dataPin, $desk.logic.data)
-                if bus.clocked { pin(bus == .i2c ? "SCL" : "SCK", $desk.logic.clock) }
+                if bus.clocked { pin(bus.clockPin, $desk.logic.clock) }
                 if bus.usbPair { optionalPin("D−", $desk.logic.secondary) }
-                if bus == .spi {
+                if bus == .jtag {
+                    optionalPin("TDO", $desk.logic.secondary)
+                    optionalPin("TMS", $desk.logic.select)
+                }
+                if bus == .spi || bus == .spiflash {
                     optionalPin("MISO", $desk.logic.secondary)
                     optionalPin("CS", $desk.logic.select)
                     if desk.logic.select != nil { Toggle("片选高有效", isOn: $desk.logic.activeHigh) }
@@ -131,7 +147,7 @@ struct DeskLogicControls: View {
 
     private func optionalPin(_ title: String, _ name: Binding<String?>) -> some View {
         Picker(title, selection: name) {
-            Text(bus == .i2s ? "请选择" : "未接").tag(String?.none)
+            Text(bus == .i2s || bus == .jtag || (bus == .spiflash && title == "CS") ? "请选择" : "未接").tag(String?.none)
             ForEach(names, id: \.self) { Text($0).tag(String?.some($0)) }
         }
     }
@@ -158,6 +174,7 @@ struct DeskLogicControls: View {
 
     private var parameters: some View {
         DeskSection("解码参数", "slider.horizontal.3") {
+            extendedFormat
             if bus.configurableBaud {
                 let nominal = desk.logicReport?.baud ?? defaultRate
                 Toggle(bus == .canfd ? "自动仲裁速率" : "自动估计速率",
@@ -211,11 +228,57 @@ struct DeskLogicControls: View {
         }
     }
 
+    @ViewBuilder private var extendedFormat: some View {
+        if bus == .swo {
+            Picker("编码", selection: $desk.logic.swoEncoding) {
+                Text("NRZ").tag(SWOEncoding.nrz)
+                Text("Manchester").tag(SWOEncoding.manchester)
+            }.pickerStyle(.segmented)
+        }
+        if bus == .swd {
+            Picker("换向周期", selection: $desk.logic.turnaround) {
+                ForEach(1...4, id: \.self) { Text(String($0)).tag($0) }
+            }.pickerStyle(.segmented)
+        }
+        if bus == .spiflash {
+            Picker("SPI 模式", selection: $desk.logic.spiMode) {
+                Text("0").tag(0)
+                Text("3").tag(3)
+            }.pickerStyle(.segmented)
+            Picker("初始地址", selection: $desk.logic.addressBytes) {
+                Text("3 字节").tag(3)
+                Text("4 字节").tag(4)
+            }.pickerStyle(.segmented)
+        }
+        if bus == .i2creg {
+            Picker("指针字节", selection: $desk.logic.registerBytes) {
+                ForEach(1...4, id: \.self) { Text(String($0)).tag($0) }
+            }.pickerStyle(.segmented)
+            if desk.logic.registerBytes > 1 { Toggle("地址小端序", isOn: $desk.logic.registerLittleEndian) }
+            Toggle("数据小端序", isOn: $desk.logic.dataLittleEndian)
+        }
+        if bus == .smbus || bus == .pmbus {
+            Picker("PEC", selection: $desk.logic.pec) {
+                Text("自动").tag(LogicPEC.auto)
+                Text("必需").tag(LogicPEC.required)
+                Text("关闭").tag(LogicPEC.off)
+            }.pickerStyle(.segmented)
+        }
+        if bus == .pmbus {
+            Toggle("确认测量字采用 LINEAR11", isOn: $desk.logic.pmbusLinear)
+            Picker("VOUT 指数", selection: $desk.logic.pmbusVoutExponent) {
+                Text("从报文读取").tag(Int?.none)
+                ForEach(-16...15, id: \.self) { Text(String($0)).tag(Int?.some($0)) }
+            }
+        }
+    }
+
     private var defaultRate: Double {
         switch bus {
         case .can, .canfd: return 500_000
         case .onewire: return 15_000
         case .usbpd: return 300_000
+        case .swo: return 1_000_000
         case .lin, .modbus: return 19_200
         default: return 115_200
         }

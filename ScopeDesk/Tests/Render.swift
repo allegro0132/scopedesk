@@ -134,10 +134,14 @@ enum Render {
         model.stop()
         pump(0.25)
         precondition(model.frame.count == 4096 && model.error == nil && !model.running)
-        for bus in [LogicBus.spi, .canfd, .usbpd, .usbfs, .i2c, .dmx512, .uart] {
+        for bus in [LogicBus.spi, .canfd, .usbpd, .usbfs, .i2c, .dmx512, .uart, .swd, .swo, .jtag,
+                    .spiflash, .i2creg, .smbus, .pmbus] {
             model.showLogicDemo(bus)
             pump(0.4)
             if bus == .usbpd || bus == .usbfs || bus == .i2c { model.focusLogicEvent(2) }
+            if [.swd, .smbus].contains(bus) { model.focusLogicEvent(3) }
+            if [.swo, .jtag, .i2creg].contains(bus) { model.focusLogicEvent(1) }
+            if [.spiflash, .pmbus].contains(bus) { model.focusLogicEvent(2) }
             if bus == .dmx512 { model.turnLogicPage(480) }
             if bus == .uart {
                 model.identifyBus()
