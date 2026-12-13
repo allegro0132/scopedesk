@@ -1,6 +1,7 @@
 #!/bin/bash
 source "$(dirname "$0")/../swift.sh"
-"${compiler[@]}" "${core[@]}" ScopeDesk/Tests/SnapshotTests.swift -o "$out/test-Snapshot"
+"${compiler[@]}" "${core[@]}" ScopeDesk/Server/{FileLibrary,ScopeTools,ToolSchema}.swift \
+    ScopeDesk/Tests/SnapshotTests.swift -o "$out/test-Snapshot"
 "$out/test-Snapshot"
 "${compiler[@]}" "${server[@]}" -o "$out/scopedesk-mcp-test"
 SCOPEDESK_SERVER="$out/scopedesk-mcp-test" python3 ScopeDesk/Tests/mcp_session.py

@@ -29,7 +29,7 @@
 ```jsonl
 {"name":"scope_list","arguments":{}}
 {"name":"scope_open","arguments":{"source":"demo","frequencyHz":15625}}
-{"name":"scope_measure","arguments":{"frameId":"f1","channels":["A0"]}}
+{"name":"scope_measure","arguments":{"frameId":"f1","channels":["A0"],"fields":["rms","frequencyHz"]}}
 {"name":"scope_spectrum","arguments":{"frameId":"f1","channel":"A0","peakCount":3}}
 {"name":"scope_events","arguments":{"frameId":"f1","channel":"A0","level":0,"length":32,"pretrigger":8,"limit":1}}
 {"name":"scope_samples","arguments":{"frameId":"f1","channels":["A0"],"mode":"raw","first":56,"count":32}}
@@ -39,6 +39,8 @@
 
 - 打开来源可以改用 `{"source":"shared"}`、`{"source":"file","file":"run.pxcap","record":2,"first":0,"count":65536}` 或 `{"source":"cache","card":"A","kind":"normal"}`。缓存类型为 `normal`、`pattern`、`dma`。支持的输入可用 `raw:true` 读取原始码。模拟源的波形参数用于 A0，`rateHz` 用于全部通道，降低采样率时默认频率随之等比例缩小。
 - 每次 `scope_open` 创建不可变页。段号从 1 开始。打开后所有工具的 `first`、事件索引和包络索引都从该页的 0 开始，窗口为左闭右开。页起点 `sourceFirst` 加上局部索引即源记录点号。各查询响应里的 `sourceFirst` 和 `startS` 已移动到查询窗口起点。
+- 读取共享快照时保存返回的 `revision`。下次发送 `{"source":"shared","ifChanged":"上次的 revision 值"}`。当版本相同时只返回 `unchanged:true` 与版本号，不创建新帧，也不重新读取样点。需要换页时省略 `ifChanged`。版本号仅用于判断文件是否替换，每次新读取仍完整校验 SHA-256。
+- `scope_measure.fields` 限定返回指标，例如 `["rms","frequencyHz"]`。每帧缓存最近一个选区的各通道测量和最近一次 FFT。改变频谱分页位置无需重复计算。切换通道、窗函数、选区或其他变换参数会重新计算 FFT。
 - `scope_samples` 默认返回每路 128 个等宽区间的极值及其位置，最多 1024 个区间。先根据包络或事件定位，再用 `mode:"raw"` 读取原始精度样点。每页所有通道最多 4096 个数，继续时传 `first:next` 和 `count:remaining`。
 - `scope_measure`、`scope_histogram`、`scope_compare`、`scope_spectrum` 和 `scope_math` 均用全精度选区，口径见[测量说明](Analysis.md)。FFT 默认只回峰值，指定 `firstBin` 和 `binCount` 读取幅度。数学运算返回新帧，通道名为 `M`。时基未知时 `clockKnown` 为 false，时间和频率字段缺省，依赖时钟的运算会报错。
 - `scope_events` 返回完整记录的总数和匹配页。电平与迟滞量使用通道单位，其他参数使用点数。上升或下降沿以达到阈值的第一个点为事件，脉宽按两次反向穿越的点号差计算。记录从事件加延迟再减预触发位置开始。只保留完整、互不重叠且满足释抑的记录。翻页使用 `offset:next`。
@@ -46,3 +48,5 @@
 每个进程串行处理请求，最近使用的 8 帧和 1600 万标量为缓存上限，超出时淘汰最久未访问的帧并返回 `evicted`。单行请求上限 64 KiB，单次工具结果 JSON 上限 1 MiB。协议支持 2025-11-25、2025-06-18、2025-03-26、2024-11-05。前两个版本为大于 1024 字节的结果提供完整结构化对象和简短文本，其余版本返回完整紧凑 JSON 文本。业务错误设置 `isError`，不终止会话。
 
 `.scope` 是单页无损快照，含来源、采样间隔、偏移、IEEE 754 双精度样点和 SHA-256。发布使用权限为 0600 的临时文件并原子替换。校验无法鉴别发布者身份。形如 `fixture` 或 `simulation` 的来源并非实卡测量。撤回共享后，已读入其他进程或另存的结果仍会存在。
+
+执行 `bash ScopeDesk/test.sh` 和 `bash ScopeDesk/build.sh --mcp-only` 后可运行 `python3 ScopeDesk/Tests/mcp_session.py --large`。脚本以四路各 200 万点的模拟信号，测量建帧、筛选字段、FFT 翻页和局部读取的真实管道往返时间与字节数。该测试不测量实卡带宽。

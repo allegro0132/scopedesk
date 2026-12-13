@@ -6,16 +6,61 @@ final class ScopeTools {
     private let library: FileLibrary?
     private let sources: [String]
     private let catalog: [ScopeTool]
-    private var handles = [(id: String, data: IndexedFrame)]()
+    private let sharedURL: URL?
+    private var handles = [Handle]()
     private var serial = 0
     private var lastCacheRead: TimeInterval = -.infinity
     var descriptors: [JSONObject] { catalog.map(\.descriptor) }
 
-    init(root: URL? = nil, shared: Bool = false, cache: Bool = false) throws {
+    /// One measured range and one transform per frame. A change of selection
+    /// replaces them, so paging a spectrum has constant memory cost.
+    private final class Handle {
+        struct FFTKey: Equatable {
+            let channel: String
+            let range: Range<Int>
+            let window: FFTWindow
+            let removeDC: Bool
+            let maxFFT: Int
+            let peakCount: Int
+        }
+        let id: String
+        let data: IndexedFrame
+        private var transform: (FFTKey, TraceSpectrum)?
+        private var measuredRange: Range<Int>?
+        private var metrics = [String: TraceMetrics]()
+
+        init(_ id: String, _ data: IndexedFrame) {
+            self.id = id
+            self.data = data
+        }
+
+        func measurement(_ channel: String, range: Range<Int>) throws -> TraceMetrics {
+            if measuredRange != range {
+                metrics.removeAll(keepingCapacity: true)
+                measuredRange = range
+            }
+            if let hit = metrics[channel] { return hit }
+            let m = try ScopeDSP.measure(data.frame.samples(channel, range), intervalS: data.frame.intervalS ?? 1)
+            metrics[channel] = m
+            return m
+        }
+
+        func spectrum(_ key: FFTKey) throws -> TraceSpectrum {
+            if let (current, hit) = transform, current == key { return hit }
+            let spec = try ScopeDSP.spectrum(data.frame.samples(key.channel, key.range),
+                                             intervalS: data.frame.clock(), window: key.window,
+                                             removeDC: key.removeDC, maxFFT: key.maxFFT, peakCount: key.peakCount)
+            transform = (key, spec)
+            return spec
+        }
+    }
+
+    init(root: URL? = nil, sharedURL: URL? = nil, cache: Bool = false) throws {
         library = try root.map(FileLibrary.init)
+        self.sharedURL = sharedURL
         var enabled = ["demo"]
         if root != nil { enabled.append("file") }
-        if shared { enabled.append("shared") }
+        if sharedURL != nil { enabled.append("shared") }
         if cache { enabled.append("cache") }
         sources = enabled
         catalog = ScopeTool.catalog(sources: enabled)
@@ -40,7 +85,7 @@ final class ScopeTools {
         while handles.count >= 8 || handles.reduce(value.sampleCost, { $0 + $1.data.sampleCost }) > 16_000_000 {
             evicted.append(handles.removeFirst().id)
         }
-        handles.append((id, value))
+        handles.append(Handle(id, value))
         if !evicted.isEmpty { result["evicted"] = evicted }
         return result
     }
@@ -51,8 +96,10 @@ final class ScopeTools {
         var result: JSONObject = ["sources": sources, "files": Array(page), "total": names.count,
                                   "frames": handles.map { info($0.id, $0.data.frame) }]
         if offset + page.count < names.count { result["next"] = offset + page.count }
-        if sources.contains("shared") {
-            result["snapshotAvailable"] = FileManager.default.fileExists(atPath: ScopeSnapshot.sharedURL.path)
+        if let sharedURL {
+            let revision = ScopeSnapshot.revision(of: sharedURL)
+            result["snapshotAvailable"] = revision != nil
+            result["revision"] = revision
         }
         return result
     }
@@ -102,8 +149,15 @@ final class ScopeTools {
             return try retain(library.load(file, record: args["record"] as? Int ?? 1,
                                            first: first, limit: count ?? Waveform.maxSamples, raw: raw))
         case "shared":
-            try allow(["first", "count"])
-            return try retain(.open(ScopeSnapshot.sharedURL, first: first, limit: count ?? Waveform.maxSamples))
+            try allow(["first", "count", "ifChanged"])
+            guard let sharedURL else { throw ScopeError("Sharing disabled") }
+            if let previous = args["ifChanged"] as? String, previous == ScopeSnapshot.revision(of: sharedURL) {
+                return ["unchanged": true, "revision": previous]
+            }
+            let frame = try ScopeFrame.open(sharedURL, first: first, limit: count ?? Waveform.maxSamples)
+            var result = try retain(frame)
+            result["revision"] = frame.metadata.details["revision"]
+            return result
         case "cache":
             try allow(["card", "kind", "raw"])
             guard let card = args["card"] as? String,
@@ -150,9 +204,11 @@ final class ScopeTools {
         }
         if name == "scope_measure" {
             var metrics = JSONObject()
+            let selected = args["fields"] as? [String]
             for channel in names {
-                let m = try ScopeDSP.measure(frame.samples(channel, range), intervalS: frame.intervalS ?? 1)
-                metrics[channel] = try m.summary(timed: frame.intervalS != nil)
+                let values = try handle.measurement(channel, range: range).summary(timed: frame.intervalS != nil)
+                if let selected { metrics[channel] = values.filter { selected.contains($0.key) } }
+                else { metrics[channel] = values }
             }
             result["measurements"] = metrics
             result["channels"] = names
@@ -183,10 +239,10 @@ final class ScopeTools {
             result["parentFrameId"] = id
         case "scope_spectrum":
             let window = FFTWindow(rawValue: args["window"] as? String ?? "") ?? .hann
-            let spectrum = try ScopeDSP.spectrum(x, intervalS: frame.clock(), window: window,
-                                                 removeDC: args["removeDC"] as? Bool ?? true,
-                                                 maxFFT: args["maxFFT"] as? Int ?? 65_536,
-                                                 peakCount: args["peakCount"] as? Int ?? 8)
+            let spectrum = try handle.spectrum(.init(channel: channel, range: range, window: window,
+                                                     removeDC: args["removeDC"] as? Bool ?? true,
+                                                     maxFFT: args["maxFFT"] as? Int ?? 65_536,
+                                                     peakCount: args["peakCount"] as? Int ?? 8))
             result.merge(try spectrum.summary()) { _, new in new }
             if let n = args["binCount"] as? Int {
                 let start = args["firstBin"] as? Int ?? 0

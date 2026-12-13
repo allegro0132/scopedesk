@@ -27,7 +27,8 @@ enum ScopeServerMain {
                 default: throw ScopeError(usage)
                 }
             }
-            let tools = try ScopeTools(root: root, shared: flags.contains("--shared"), cache: flags.contains("--cache"))
+            let tools = try ScopeTools(root: root, sharedURL: flags.contains("--shared") ? ScopeSnapshot.sharedURL : nil,
+                                       cache: flags.contains("--cache"))
             try MCPServer(tools: tools.descriptors, mirrorText: flags.contains("--mirror-text"), call: tools.call).run()
         } catch {
             FileHandle.standardError.write(Data(("scopedesk-mcp: " + error.localizedDescription + "\n").utf8))

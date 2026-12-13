@@ -10,6 +10,11 @@ enum ToolField {
     case number
     case flag
     case names
+    case metrics
+    private static let measures = ["count", "minimum", "maximum", "peakToPeak", "mean", "rms", "acRMS",
+                                   "midLevel", "risingEdges", "fallingEdges", "periodS", "frequencyHz",
+                                   "positiveWidthS", "negativeWidthS", "dutyCycle", "riseTimeS", "fallTimeS",
+                                   "jitterRmsS", "crestFactor", "area"]
 
     var schema: JSONObject {
         switch self {
@@ -20,6 +25,9 @@ enum ToolField {
             return ["type": "integer", "minimum": lo, "maximum": hi]
         case .number: return ["type": "number"]
         case .flag: return ["type": "boolean"]
+        case .metrics:
+            return ["type": "array", "items": ["type": "string", "enum": Self.measures],
+                    "minItems": 1, "maxItems": Self.measures.count, "uniqueItems": true]
         case .names:
             return ["type": "array", "items": ["type": "string", "minLength": 1, "maxLength": 32],
                     "minItems": 1, "maxItems": 4, "uniqueItems": true]
@@ -38,6 +46,9 @@ enum ToolField {
             return (lo...hi).contains(i)
         case .number: return !boolean && n?.doubleValue.isFinite == true
         case .flag: return boolean
+        case .metrics:
+            guard let names = value as? [String], !names.isEmpty else { return false }
+            return names.count == Set(names).count && Set(names).isSubset(of: Self.measures)
         case .names:
             guard let names = value as? [String] else { return false }
             return (1...4).contains(names.count) && Set(names).count == names.count &&
@@ -94,17 +105,18 @@ struct ScopeTool {
             open["kind"] = .string(ScopeCacheKind.allCases.map(\.rawValue))
         }
         if sources.contains("file") || sources.contains("cache") { open["raw"] = .flag }
+        if sources.contains("shared") { open["ifChanged"] = .string() }
         return [
             ScopeTool("scope_list", "List enabled sources, files (100 per page) and immutable frames in this session.",
                       ["offset": .integer(0, 10_000)]),
             ScopeTool("scope_open", """
                 Load once and reuse frameId. demo: four synthetic channels, optional A0 parameters. \
-                file: basename, record (1-based), optional raw. shared: latest published snapshot. \
+                file: basename, record (1-based), optional raw. shared: pass last revision as ifChanged to skip unchanged data. \
                 cache: card and kind, read only. For file/demo/shared first is a zero-based offset. \
                 All downstream ranges are local to the returned frame. No clock means sample indices only.
                 """, open, ["source"]),
-            ScopeTool("scope_measure", "Time-domain statistics, pulse widths, jitter and edges. Omit first/count for full frame.",
-                      window(["channels": .names]), ["frameId"]),
+            ScopeTool("scope_measure", "Time-domain statistics, pulse widths, jitter and edges. Select fields for small replies. Omit first/count for full frame.",
+                      window(["channels": .names, "fields": .metrics]), ["frameId"]),
             ScopeTool("scope_samples", """
                 Default envelope preserves extrema with their indices in up to 128 bins. \
                 mode=raw for exact samples (4096 scalar values per page, use next). first is frame-local.

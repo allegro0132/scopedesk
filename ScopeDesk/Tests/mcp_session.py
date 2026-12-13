@@ -7,6 +7,8 @@ import select
 import struct
 import subprocess
 import tempfile
+import sys
+import time
 
 BUILD = Path(__file__).resolve().parents[2] / 'build' / 'ScopeDesk'
 SERVER = Path(os.environ.get('SCOPEDESK_SERVER', BUILD / 'scopedesk-mcp'))
@@ -34,6 +36,7 @@ class Client:
             assert block, self.process.poll()
             data.extend(block)
         reply = json.loads(data)
+        self.last_bytes = len(data)
         assert reply['id'] == self.serial and 'result' in reply, reply
         return reply['result']
 
@@ -65,6 +68,12 @@ def demo():
     assert frame['sourceFirst'] == 64 and frame['clockKnown'] and frame['channels'] == ['A0', 'A1', 'B0', 'B1']
     m = c.call('measure', frameId=fid, channels=['A0'])['measurements']['A0']
     assert math.isclose(m['frequencyHz'], 15625) and math.isclose(m['rms'], 2 ** -0.5)
+    compact = c.call('measure', frameId=fid, fields=['rms', 'frequencyHz'])
+    assert compact['measurements']['A0'] == {key: m[key] for key in ['frequencyHz', 'rms']}
+    scoped = c.call('measure', frameId=fid, fields=['count'], count=15)
+    assert scoped['measurements']['A0'] == {'count': 15}
+    for invalid in [['mean', 'mean'], ['other'], [], 0]:
+        c.call('measure', error=True, frameId=fid, fields=invalid)
     hits = c.call('events', frameId=fid, channel='A0', level=0, length=32, pretrigger=8, limit=2)
     assert hits['total'] == 127 and hits['next'] == 2 and hits['matches'][0]['first'] == 56
     args = dict(frameId=fid, mode='raw', first=56, count=32, channels=['A0'])
@@ -75,6 +84,10 @@ def demo():
     assert graph['envelope']['A0'][0] == [48, -1, 16, 1]
     peak = c.call('spectrum', frameId=fid, channel='A0', binCount=32, firstBin=128)
     assert peak['peaks'][0]['bin'] == 128 and math.isclose(peak['amplitudes'][0], 1)
+    page = c.call('spectrum', frameId=fid, channel='A0', binCount=32, firstBin=peak['nextBin'])
+    assert page['peaks'] == peak['peaks'] and page['firstBin'] == 160
+    different = c.call('spectrum', frameId=fid, channel='A0', maxFFT=1024, window='blackman')
+    assert different['fftSize'] == 1024 and different['peaks'][0]['bin'] == 16
     assert sum(c.call('histogram', frameId=fid, channel='A1')['histogram']['counts']) == 8192
     comparison = c.call('compare', frameId=fid, channel='A0', other='A0', maxLag=128)['comparison']
     assert comparison['correlation'] == 1 and comparison['lagSamples'] == 0
@@ -131,8 +144,39 @@ def files(root):
     c.close()
 
 
+def large():
+    c = Client()
+    sizes = {}
+
+    def measure(label, tool, **args):
+        start = time.monotonic()
+        item = c.call(tool, **args)
+        duration = (time.monotonic() - start) * 1000
+        sizes[label] = c.last_bytes
+        print(f'{label:<24} {duration:9.2f} ms  {c.last_bytes:8} bytes')
+        return item
+
+    frame = measure('4 x 2M simulation', 'open', source='demo', count=2_000_000)
+    fid = frame['frameId']
+    full = measure('4 x 2M measurements', 'measure', frameId=fid)
+    selected = measure('4 x 2 fields', 'measure', frameId=fid, fields=['rms', 'frequencyHz'])
+    assert sizes['4 x 2 fields'] < sizes['4 x 2M measurements']
+    assert full['measurements']['A0']['rms'] == selected['measurements']['A0']['rms']
+    assert math.isclose(selected['measurements']['A0']['frequencyHz'], 1000)
+    args = dict(frameId=fid, channel='A0', maxFFT=1_048_576, binCount=32, peakCount=3)
+    first = measure('1M FFT, 32 bins', 'spectrum', **args)
+    next_page = measure('next 32 bins', 'spectrum', **args, firstBin=first['nextBin'])
+    assert first['peaks'] == next_page['peaks'] and first['fftSize'] == 1_048_576
+    envelope = measure('64 bins per channel', 'samples', frameId=fid, bins=64)
+    assert len(envelope['envelope']['B0']) == 64
+    measure('32 exact samples', 'samples', frameId=fid, mode='raw', count=32, channels=['A0'])
+    c.close()
+
+
 if __name__ == '__main__':
     demo()
     with tempfile.TemporaryDirectory() as folder:
         files(Path(folder))
+    if '--large' in sys.argv:
+        large()
     print('MCP integration passed: 10 tools, exact samples, spectra, cache eviction, isolated files, snapshots')

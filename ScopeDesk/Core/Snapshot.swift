@@ -11,6 +11,19 @@ enum ScopeSnapshot {
     }
     private static let magic = Data("SDSCOPE1".utf8)
     private static let maxHeader = 65_536
+    // Publication replaces the inode. This opaque change token is only a
+    // polling hint. Opening any new frame still verifies the entire SHA-256.
+    private static func revision(_ info: stat) -> String {
+        let state = [String(info.st_dev), String(info.st_ino), String(info.st_size),
+                     String(info.st_ctimespec.tv_sec), String(info.st_ctimespec.tv_nsec)].joined(separator: "-")
+        return SHA256.hash(data: Data(state.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func revision(of url: URL) -> String? {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return nil }
+        return revision(info)
+    }
     private struct Header: Codable {
         let channels: [String]
         let count: Int
@@ -101,6 +114,7 @@ enum ScopeSnapshot {
         let hash = Data(digest.finalize())
         guard try file.read(upToCount: 33) == hash else { throw ScopeError("快照 SHA-256 校验失败") }
         var metadata = header.metadata
+        metadata.details["revision"] = revision(info)
         metadata.details["publishedAt"] = String(header.publishedAt)
         metadata.details["snapshotCount"] = String(header.count)
         metadata.details["snapshotSHA256"] = hash.map { String(format: "%02x", $0) }.joined()
