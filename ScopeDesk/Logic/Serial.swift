@@ -44,7 +44,8 @@ extension LogicDecode {
     }
 }
 
-private struct SerialLine {
+// Shared sampling primitives for UART, LIN and asynchronous industrial buses.
+struct SerialLine {
     let signal: LogicSignal
     let inverted: Bool
     let bits: Int
@@ -153,7 +154,7 @@ private struct SerialLine {
     }
 }
 
-private struct SerialWord {
+struct SerialWord {
     enum Kind { case byte, lineBreak, partial }
     let first: Int
     let end: Int
@@ -165,7 +166,7 @@ private struct SerialWord {
     var count: Int { end - first }
 }
 
-private struct SerialReader {
+struct SerialReader {
     let line: SerialLine
     let period: Double
     let edgeLimit: Int
@@ -303,7 +304,7 @@ private struct SerialReader {
     }
 }
 
-private func serialHex(_ byte: Int) -> String { String(format: "0x%02X", byte) }
+func serialHex(_ byte: Int) -> String { String(format: "0x%02X", byte) }
 
 private struct LINPacket {
     let start: SerialWord

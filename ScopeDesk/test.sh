@@ -13,6 +13,7 @@ check Analysis ScopeDesk/Analysis/*.swift
 check PhasePortrait ScopeDesk/Analysis/*.swift
 check LogicInput ScopeDesk/Acquisition/ScopeFrame.swift ScopeDesk/Logic/{LogicTypes,LogicInput}.swift
 check Serial ScopeDesk/Logic/{LogicTypes,Serial}.swift
+check Industrial ScopeDesk/Logic/{LogicTypes,Serial,Industrial}.swift
 check Synchronous ScopeDesk/Logic/{LogicTypes,Synchronous}.swift
 check CAN ScopeDesk/Logic/{LogicTypes,CAN}.swift
 check PulseCodes ScopeDesk/Logic/{LogicTypes,PulseCodes}.swift
