@@ -7,4 +7,5 @@ source "$(dirname "$0")/../swift.sh"
 export SCOPEDESK_SERVER="$out/scopedesk-mcp-test"
 python3 ScopeDesk/Tests/mcp_session.py
 python3 ScopeDesk/Tests/signal_reference.py
+python3 ScopeDesk/Tests/meter_reference.py
 python3 ScopeDesk/Tests/audio_reference.py

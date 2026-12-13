@@ -44,3 +44,7 @@
 ```
 
 更多说明见 [MCP 使用指南](MCP.md)。测量术语可参考 [Keysight 34405A 手册](https://www.keysight.com/us/en/assets/9018-05456/service-manuals/9018-05456.pdf#page=56) 和 [53200A 计频器资料](https://www.keysight.com/content/dam/keysight/en/doc/ungate/data-sheets/5990-6283.pdf#page=7)。
+
+## 独立校验
+
+[仪表参考测试](../Tests/meter_reference.py) 在 Python 中生成带直流、缓慢变化和纹波的电压，以及两路独立的分段线性时钟。先指定高低电平交越时刻，再按 192 kS/s 采样，写成 CSV 交给独立 MCP 进程。每种模式分 313 窗，对照有效值、换算、边沿时间、抖动、直接与倒数读数、分箱趋势和统计。测试覆盖非零文件偏移、非零选区起点、末尾残段与跨页读取。可以在构建后执行 `python3 ScopeDesk/Tests/meter_reference.py`。
