@@ -105,11 +105,55 @@ def serial(client, root):
     print(f'Independent TDM fixture matched {count * len(selected)} signed PCM samples and three fitted tones')
 
 
+def multichannel(client, root):
+    # Verify the upper TDM slot limit end to end. The three-bit delay is
+    # explicit and wraps into the previous frame's otherwise unused padding.
+    count, slots, width, bits, delay = 72, 32, 24, 20, 3
+    scale = 1 << (bits - 1)
+    words = [[((i * 12869 + j * 99317) % (2 * scale)) - scale
+              for i in range(count)] for j in range(slots)]
+    words[31][0:4] = [-scale, scale - 1, -1, 0]
+    length = slots * width
+    hz = RATE * length * 4
+    with (root / 'wide.csv').open('w') as output:
+        output.write('time_s,A0,A1,B0\n0,0,0,0\n')
+        tick = 1
+        for cycle in range(delay + length * count):
+            fs = int(cycle % length == 0 and cycle < length * count)
+            frame, phase = divmod(cycle - delay, length)
+            slot, bit = divmod(phase, width)
+            sd = (words[slot][frame] >> (bits - 1 - bit)) & 1 if frame >= 0 and bit < bits else 0
+            for clock in (0, 0, 1, 1):
+                output.write(f'{tick / hz},{sd},{clock},{fs}\n')
+                tick += 1
+    bus = client.call('open', source='file', file='wide.csv')
+    pins = dict(frameId=bus['frameId'], protocol='tdm', data='A0', clock='A1', select='B0',
+                slots=slots, slotBits=width, wordBits=bits, bitDelay=delay)
+    report = client.call('decode', **pins, offset=count * slots - 1, limit=1)
+    assert report['errorCount'] == 0 and report['total'] == count * slots
+    assert report['events'][0]['fields']['slot'] == '31' and report['events'][0]['fields']['bits'] == '20'
+    client.call('pcm', **pins, error=True)
+    client.call('pcm', **pins, slotIndices=list(range(9)), error=True)
+    for group in range(4):
+        chosen = list(range(31 - group, -1, -4))
+        pcm = client.call('pcm', **pins, slotIndices=chosen)
+        assert pcm['channels'] == [f'PCM{n}' for n in chosen] and pcm['count'] == count
+        assert pcm['metadata']['details']['sourceFirst'] == str(1 + 4 * delay + 2)
+        assert pcm['analysis']['arguments']['channel'] == pcm['channels'][0]
+        near(pcm['intervalS'], 1 / RATE, 1e-14)
+        raw = client.call('samples', frameId=pcm['frameId'], mode='raw')['samples']
+        for n in chosen:
+            assert raw[f'PCM{n}'] == [value / scale for value in words[n]]
+        client.call('close', frameId=pcm['frameId'])
+    print(f'32-slot TDM matched {slots * count} signed 20-bit samples in four reordered groups')
+
+
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as folder:
         c = Client('--root', folder)
         try:
             wav(c, Path(folder))
             serial(c, Path(folder))
+            multichannel(c, Path(folder))
         finally:
             c.close()
