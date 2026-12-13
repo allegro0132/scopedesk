@@ -378,6 +378,50 @@ struct DeskTests {
         try save("spectrum.csv", .spectrum)
         model.exportMath = true
         try save("math.scope", .snapshot)
+
+        // Exercise the same user-facing selection and export paths. Include
+        // records with a nonzero source origin AND a nonzero gate origin.
+        let desk = DeskModel()
+        func export(_ name: String, rows: DeskOutput) throws {
+            for output: DeskOutput in [.snapshot, .report, rows] {
+                let url = folder.appendingPathComponent(name + "." + output.ext)
+                try desk.selection.write(output, to: url, analysis: desk.current)
+            }
+        }
+        for view: DeskPlot in [.pwm, .integrity] {
+            desk.showSignalDemo(view)
+            try await wait { !desk.locked }
+            desk.acquire()
+            try await wait { !desk.locked }
+            precondition(desk.frame.first > 0 && desk.error == nil)
+            desk.setGate(.cursors)
+            desk.a = 301
+            desk.b = 7_812
+            if view == .pwm {
+                desk.pwm.minDutyPercent = 25
+                desk.pwm.maxDutyPercent = 75
+                desk.pwm.issuesOnly = true
+                desk.pwm.nominalHz = 10_000
+            } else {
+                desk.integrity.bitRateHz = 25_000
+                desk.integrity.maskWidthUI = 0.96
+                desk.integrity.maskHeight = 0.90
+            }
+            await desk.refreshAnalysis()
+            if view == .pwm { try export("pwm", rows: .cycles) }
+            else { try export("integrity", rows: .mask) }
+        }
+        for bus in LogicBus.allCases {
+            desk.showLogicDemo(bus)
+            try await wait { !desk.locked }
+            if bus == .dmx512 || bus == .pmbus {
+                desk.acquire()
+                try await wait { !desk.locked }
+                precondition(desk.frame.first > 0)
+            }
+            await desk.refreshAnalysis()
+            try export("logic-" + bus.rawValue, rows: .decoded)
+        }
     }
 
     static func main() async throws {

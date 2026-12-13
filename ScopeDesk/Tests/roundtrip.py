@@ -53,6 +53,89 @@ def verify(client, root):
             result = client.call('compare', frameId=fid, channel=channel, other=channel, otherFrameId=item['frameId'])
             assert result['comparison']['rmsDifference'] == 0
 
+    def exported(name):
+        page = capture(name + '.scope')
+        report = json.loads((root / (name + '.json')).read_text())
+        assert all(page[key] == report[key] for key in ('sourceFirst', 'count', 'startS', 'intervalS'))
+        with (root / (name + '.csv')).open() as file:
+            rows = list(csv.DictReader(file))
+        return page, report, rows
+
+    # An exported selection keeps absolute source positions, but local sample
+    # indices in the newly opened snapshot start at zero.
+    def check_region(row, event, page, report):
+        assert int(row['first']) == event['first'] + report['first']
+        assert int(row['sourceFirst']) == event['first'] + page['sourceFirst']
+        assert int(row['count']) == event['count']
+        assert math.isclose(float(row['time_s']), page['startS'] + event['first'] * page['intervalS'])
+        assert math.isclose(float(row['duration_s']), event['count'] * page['intervalS'])
+
+    for name in ('pwm', 'integrity'):
+        page, report, rows = exported(name)
+        assert report['sourceFirst'] > report['first'] > 0 and report['gate'] == 'cursors'
+        expected = report[name]
+        params = dict(frameId=page['frameId'], channel=report['primary'], **expected['settings'])
+        actual = client.call(name, **params, limit=96)[name]
+        assert actual['levels'] == expected['levels']
+        if name == 'pwm':
+            assert 0 < len(rows) == actual['matches'] == expected['issueCount'] < expected['total']
+            for field in ('dutyPercent', 'periodS', 'frequencyHz', 'highSamples', 'lowSamples'):
+                assert actual[field] == expected[field]
+            for row, cycle in zip(rows, actual['cycles']):
+                check_region(row, cycle, page, report)
+                assert int(row['index']) == cycle['index']
+                assert row['issues'].split('|') == cycle['issues']
+                assert float(row['dutyPercent']) == cycle['dutyPercent']
+                assert float(row['crossingSample']) == report['first'] + cycle['crossingSample']
+                assert math.isclose(float(row['crossing_s']), page['startS'] + cycle['crossingSample'] * page['intervalS'])
+                assert float(row['frequency_Hz']) == cycle['frequencyHz']
+            assert len(actual['cycles']) == len(rows)
+        else:
+            eye, reference = actual['eye'], expected['eye']
+            assert eye['maskHits'] == reference['maskHits'] == sum(int(r['count']) for r in rows)
+            assert len(rows) == eye['maskEvents'] == reference['maskEvents'] > 0
+            for field in ('eyeHeight', 'eyeWidthUI', 'jitterRmsUI', 'jitterPeakToPeakS', 'uiSamples'):
+                assert math.isclose(eye[field], reference[field], rel_tol=1e-9)
+            for direction in ('rising', 'falling'):
+                assert math.isclose(actual[direction]['durationS']['mean'], expected[direction]['durationS']['mean'])
+            assert math.isclose(eye['crossingSample'] + report['first'], reference['crossingSample'])
+            for start in range(0, len(rows), 96):
+                if start:
+                    eye = client.call(name, **params, limit=96, offset=start)[name]['eye']
+                assert len(eye['violations']) == min(len(rows) - start, 96)
+                for row, hit in zip(rows[start:], eye['violations']):
+                    check_region(row, hit, page, report)
+                    assert float(row['minimum']) == hit['minimum'] and float(row['maximum']) == hit['maximum']
+
+    protocols = set(next(t for t in client.rpc('tools/list')['tools'] if t['name'] == 'scope_decode')
+                    ['inputSchema']['properties']['protocol']['enum'])
+    assert protocols == {f.stem[6:] for f in root.glob('logic-*.scope')}
+    for protocol in sorted(protocols):
+        page, report, rows = exported('logic-' + protocol)
+        expected = report['logic']
+        scan = client.call('detect', frameId=page['frameId'])
+        assert scan['protocol'] == protocol == expected['options']['bus']
+        params = scan['candidates'][0]['decode']
+        events = []
+        while True:
+            block = client.call('decode', **params, offset=len(events), limit=96)
+            assert block['total'] == expected['total'] == len(rows)
+            assert block['errorCount'] == expected['errorCount'] == 0
+            assert all(block.get(key) == expected.get(key) for key in ('baud', 'dataBaud', 'rateHz')), protocol
+            if not events:
+                assert block['events'] == expected['events'], protocol
+            events.extend(block['events'])
+            if 'next' not in block:
+                break
+            assert block['events'] and block['next'] == len(events) <= len(rows)
+        assert len(events) == len(rows)
+        for i, (row, event) in enumerate(zip(rows, events)):
+            check_region(row, event, page, report)
+            assert row['protocol'] == protocol and int(row['index']) == i
+            assert row['kind'] == event['kind'] and row['errors'] == '|'.join(event['errors'])
+            assert json.loads(row['fields_json']) == event['fields']
+            assert list(bytes.fromhex(row['bytes_hex'])) == event['bytes']
+
 
 if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as folder:
@@ -62,4 +145,4 @@ if __name__ == '__main__':
             verify(client, Path(folder))
         finally:
             client.close()
-    print('Workbench to MCP passed: trigger origin, cursor gate, metrics, comparison, FFT, math and exact CSV samples')
+    print('Workbench to MCP passed: trigger, cursors, metrics, FFT, math, CSV, PWM, eye masks and every logic decoder')
