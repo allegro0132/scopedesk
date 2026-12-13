@@ -12,4 +12,4 @@ logic=(ScopeDesk/Logic/{LogicTypes,LogicInput,LogicAnalysis,LogicDetection,Seria
 core=("${base[@]}" ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift "${logic[@]}")
 server=("${core[@]}" ScopeDesk/Protocol/*.swift ScopeDesk/Server/*.swift)
 modelSources=("${core[@]}" ScopeDesk/App/{DeskModel,DeskPage,DeskCapture,DeskLogicModel,DeskSignalModel,EventExport,Report,Instrument,LaunchConfig}.swift)
-appSources=("${modelSources[@]}" ScopeDesk/Assets/Pulse.swift ScopeDesk/App/{AnalysisControls,AnalysisPlot,Inspector,Theme,TimePlot,Workspace,LogicControls,LogicEvents,LogicPlot,SignalControls,SignalPlot,SignalReadouts}.swift)
+appSources=("${modelSources[@]}" ScopeDesk/Assets/Pulse.swift ScopeDesk/App/{AnalysisControls,AnalysisPlot,Inspector,Theme,TimePlot,Workspace,LogicControls,LogicEvents,LogicPlot,SignalControls,SignalPlot,SignalReadouts,TimingPlot}.swift)

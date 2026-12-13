@@ -1,10 +1,10 @@
 import Foundation
 
 enum DeskOutput {
-    case csv, relativeCSV, snapshot, report, spectrum, peaks, decoded, cycles, mask
+    case csv, relativeCSV, snapshot, report, spectrum, peaks, decoded, cycles, mask, timing
     var ext: String {
         switch self {
-        case .csv, .relativeCSV, .spectrum, .peaks, .decoded, .cycles, .mask: return "csv"
+        case .csv, .relativeCSV, .spectrum, .peaks, .decoded, .cycles, .mask, .timing: return "csv"
         case .snapshot: return "scope"
         case .report: return "json"
         }
@@ -129,6 +129,12 @@ struct DeskSelection {
             }
             try DeskSignalCSV.pwm(page.values(key.channel, key.range), frame: page.sourceFrame(key.channel),
                                   channel: key.channel, report: report, to: url)
+        case .timing:
+            guard let analysis, analysis.key == key, let report = analysis.integrity, report.timing != nil else {
+                throw ScopeError("请先完成 TIE 分析")
+            }
+            try DeskSignalCSV.timing(page.values(key.channel, key.range), frame: page.sourceFrame(key.channel),
+                                     channel: key.channel, report: report, to: url)
         case .mask:
             guard let analysis, analysis.key == key, let report = analysis.integrity, report.eye != nil else {
                 throw ScopeError("请先完成眼图分析")

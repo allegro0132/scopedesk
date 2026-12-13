@@ -1,5 +1,11 @@
 import Foundation
 
+enum IntegrityView: String, CaseIterable {
+    case eye = "眼图"
+    case edges = "边沿叠加"
+    case timing = "TIE 趋势"
+}
+
 extension DeskModel {
     struct SignalPage {
         let id: UUID
@@ -39,7 +45,7 @@ extension DeskModel {
         setup.simulation.channels = ["A0": ScopeSimulation.signalPreset(shape, rateHz: setup.simulation.rateHz)]
         signalPage = nil
         signalReturn = nil
-        showEdgeProfile = false
+        integrityView = .eye
         showMaskEvents = false
         if view == .pwm { pwm = .init() } else { integrity = .init() }
         loadExample(setup, view: view, panel: 2)
@@ -56,6 +62,15 @@ extension DeskModel {
         b = Int((cycle.crossingSample + cycle.periodSamples).rounded())
         let precise = cycle.periodS.map { String(format: "%.8g s", $0) } ?? String(format: "%.8g 点", cycle.periodSamples)
         status = "PWM #\(cycle.index + 1) · 插值周期 \(precise) · 游标取最近样点"
+    }
+
+    func showTimingInTime(_ item: TimingEvent) {
+        guard plot == .integrity, !locked else { return }
+        showSignalInTime(item.first, item.count)
+        guard plot == .time else { return }
+        let direction = item.rising ? "上升沿" : "下降沿"
+        let delta = String(format: "%+.6g UI", item.tieUI)
+        status = "\(direction) #\(item.index + 1) · TIE \(delta) · 游标标出交越两侧样点"
     }
 
     /// Inspect with the time cursors without losing the measurement gate

@@ -206,6 +206,14 @@ struct DeskTests {
         await desk.refreshAnalysis()
         let e = desk.current!.integrity!.eye!
         precondition(e.maskHits == 0 && desk.current?.eyeImage?.width == 640 && desk.current?.eyeImage?.height == 320)
+        let timing = desk.current!.integrity!.timing!
+        precondition(timing.total == desk.current!.integrity!.crossings && !timing.trend.isEmpty)
+        desk.integrityView = .timing
+        desk.showTimingInTime(timing.worst)
+        precondition(desk.plot == .time && desk.a == timing.worst.first && desk.b == desk.a + 1)
+        desk.restoreSignalView()
+        precondition(desk.plot == .integrity && desk.integrityView == .timing && desk.gate == .record)
+        desk.integrityView = .eye
         desk.integrity.bitRateHz = 25_000
         desk.integrity.maskWidthUI = 1
         desk.integrity.maskHeight = 0.85
@@ -409,7 +417,10 @@ struct DeskTests {
             }
             await desk.refreshAnalysis()
             if view == .pwm { try export("pwm", rows: .cycles) }
-            else { try export("integrity", rows: .mask) }
+            else {
+                try export("integrity", rows: .mask)
+                try desk.selection.write(.timing, to: folder.appendingPathComponent("timing.csv"), analysis: desk.current)
+            }
         }
         for bus in LogicBus.allCases {
             desk.showLogicDemo(bus)

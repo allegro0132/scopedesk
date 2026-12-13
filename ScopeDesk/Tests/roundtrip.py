@@ -106,6 +106,22 @@ def verify(client, root):
                 for row, hit in zip(rows[start:], eye['violations']):
                     check_region(row, hit, page, report)
                     assert float(row['minimum']) == hit['minimum'] and float(row['maximum']) == hit['maximum']
+            with (root / 'timing.csv').open() as file:
+                edges = list(csv.DictReader(file))
+            assert len(edges) == actual['crossings'] == expected['timing']['total'] > 0
+            for start in range(0, len(edges), 32):
+                timing = client.call(name, **params, fields=['timing'], offset=start, limit=32)['integrity']['timing']
+                assert timing['worst']['index'] == expected['timing']['worst']['index']
+                assert len(timing['events']) == min(len(edges) - start, 32)
+                for row, event in zip(edges[start:], timing['events']):
+                    check_region(row, event, page, report)
+                    assert int(row['index']) == event['index'] and row['rising'] == str(event['rising']).lower()
+                    for kind in ('crossing', 'reference'):
+                        pos = event[kind + 'Sample']
+                        assert math.isclose(float(row[kind + 'Sample']), pos + report['first'])
+                        assert math.isclose(float(row[kind + '_s']), page['startS'] + pos * page['intervalS'])
+                    assert math.isclose(float(row['tieUI']), event['tieUI'], abs_tol=1e-12)
+                    assert math.isclose(float(row['tie_s']), event['tieS'], abs_tol=1e-16)
 
     protocols = set(next(t for t in client.rpc('tools/list')['tools'] if t['name'] == 'scope_decode')
                     ['inputSchema']['properties']['protocol']['enum'])

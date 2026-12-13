@@ -319,7 +319,8 @@ struct DeskPage {
                                        offset: key.signalOffset, limit: 96, bins: 768)
         case .integrity:
             let analysis = try SignalIntegrity(x, intervalS: frame.intervalS, settings: key.integrity ?? .init(),
-                                               offset: key.signalOffset, limit: 96, side: 320, interpolate: true)
+                                               offset: key.signalOffset, limit: 96, side: 320, interpolate: true,
+                                               timing: .init(bins: 512))
             result.integrity = analysis.report
             result.edges = EdgeProfile(x, report: analysis.report)
             if let grid = analysis.grid {

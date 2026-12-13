@@ -94,6 +94,7 @@ struct DeskWorkspace: View {
                 }
                 if desk.current?.integrity?.eye != nil {
                     Button("导出眼图掩模越界区间 CSV…") { desk.export(.mask) }
+                    Button("导出逐边沿 TIE CSV…") { desk.export(.timing) }
                 }
                 if desk.current?.spectrum != nil {
                     Button("导出频谱 CSV…") { desk.export(.spectrum) }

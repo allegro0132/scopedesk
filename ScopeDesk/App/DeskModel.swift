@@ -52,7 +52,7 @@ final class DeskModel: ObservableObject {
     }
     @Published var signalPage: SignalPage?
     @Published var signalReturn: SignalReturn?
-    @Published var showEdgeProfile = false
+    @Published var integrityView = IntegrityView.eye
     @Published var showMaskEvents = false
     @Published var gate = DeskGate.record
     @Published var primary = "A0"

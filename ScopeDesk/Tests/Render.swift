@@ -178,9 +178,16 @@ enum Render {
         pump(0.45)
         try render("integrity")
         precondition(model.current?.integrity?.eye?.maskHits == 0)
-        model.showEdgeProfile = true
+        model.integrityView = .edges
         try render("edges", 1130, 735)
-        model.showEdgeProfile = false
+        model.integrityView = .timing
+        try render("tie", 1130, 735)
+        guard let peak = model.current?.integrity?.timing?.worst else { throw ScopeError("缺失 TIE 结果") }
+        model.showTimingInTime(peak)
+        precondition(model.b - model.a == 1)
+        try render("tie-time", 1130, 735)
+        model.restoreSignalView()
+        model.integrityView = .eye
         model.integrity.maskWidthUI = 0.96
         model.integrity.maskHeight = 0.9
         model.showMaskEvents = true

@@ -123,16 +123,22 @@ struct SignalPlot: View {
     }
 
     private func integrity(_ r: IntegrityReport) -> some View {
-        let edge = desk.showEdgeProfile || r.eye == nil
+        let edge = desk.integrityView == .edges || r.eye == nil
+        let timing = desk.integrityView == .timing ? r.timing : nil
         return VStack(spacing: 0) {
             HStack(spacing: 16) {
                 if r.eye != nil {
-                    Picker("视图", selection: $desk.showEdgeProfile) {
-                        Text("眼图").tag(false)
-                        Text("边沿叠加").tag(true)
-                    }.labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 160)
+                    Picker("视图", selection: $desk.integrityView) {
+                        ForEach(IntegrityView.allCases, id: \.self) { view in Text(view.rawValue).tag(view) }
+                    }.labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 225)
                 } else { Text("边沿叠加").foregroundStyle(DeskColor.accent) }
-                if edge {
+                if let timing {
+                    Text("↑ 均值 " + compact(timing.risingUI.mean, "UI")).foregroundStyle(DeskColor.accent)
+                    Text("↓ 均值 " + compact(timing.fallingUI.mean, "UI")).foregroundStyle(DeskColor.blue)
+                    Spacer(minLength: 0)
+                    Button("定位最大偏差") { desk.showTimingInTime(timing.worst) }
+                        .buttonStyle(.plain).foregroundStyle(DeskColor.amber).disabled(desk.locked)
+                } else if edge {
                     Label("上升沿", systemImage: "arrow.up.right").foregroundStyle(DeskColor.accent)
                     Label("下降沿", systemImage: "arrow.down.right").foregroundStyle(DeskColor.blue)
                     Spacer()
@@ -145,9 +151,19 @@ struct SignalPlot: View {
                         .foregroundStyle(eye.maskHits == 0 ? DeskColor.blue : DeskColor.amber)
                 }
             }.font(mono(11.5)).lineLimit(1).minimumScaleFactor(0.78).padding(.horizontal, 16).frame(height: 38)
+            if let timing {
+                TimingPlot(desk: desk, range: range, trace: timing)
+            } else {
+                waveform(r, edge: edge)
+            }
+        }
+    }
+
+    private func waveform(_ r: IntegrityReport, edge: Bool) -> some View {
+        VStack(spacing: 0) {
             if edge, let profile = data.edges, profile.count > 0 {
                 chart { context, g in drawEdges(&context, g, r, profile) }
-            } else if let eye = r.eye, let image = data.eyeImage, let bounds = data.eyeRange {
+            } else if !edge, let eye = r.eye, let image = data.eyeImage, let bounds = data.eyeRange {
                 chart { context, g in drawEye(&context, g, r, eye, image, bounds) }
             } else {
                 message("边沿数据不足", r.warnings.last ?? "请扩大选区或检查通道")
