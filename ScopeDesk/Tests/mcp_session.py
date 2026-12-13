@@ -129,7 +129,7 @@ def demo():
 def logic():
     c = Client()
     cases = dict(uart=16, rs232=17, i2c=19, spi=18, can=2, canfd=2, lin=2, modbus=2,
-                 onewire=32, i2s=16, dmx512=513, nec=2, ws2812=4)
+                 onewire=32, i2s=16, dmx512=513, nec=2, ws2812=4, usbls=15, usbfs=15)
     catalog = {t['name']: t['inputSchema']['properties'] for t in c.rpc('tools/list')['tools']}
     for tool in ('scope_open', 'scope_decode'):
         assert set(catalog[tool]['protocol']['enum']) == set(cases)
@@ -164,6 +164,11 @@ def logic():
             assert tail['events'][0]['fields']['slot'] == '512'
             middle = c.call('decode', **frame['decode'], offset=232, limit=128)
             assert middle['next'] == 360 and len(middle['events']) == 128
+        if protocol in ('usbls', 'usbfs'):
+            assert best['decode']['data'] == 'A0' and best['decode']['secondary'] == 'A1'
+            setup = c.call('decode', frameId=fid, protocol=protocol, offset=2, limit=1)['events'][0]
+            assert setup['fields']['request'] == 'GET_DESCRIPTOR' and setup['fields']['wLength'] == '8'
+            c.call('decode', frameId=fid, protocol=protocol, secondary='A0', error=True)
         if protocol == 'uart':
             assert event['bytes'] == [83] and page['baud'] == 115200
             for bad in [dict(limit=129), dict(baud=0), dict(data='bad'), dict(rateHz=1000),

@@ -16,10 +16,13 @@ extension LogicBus {
         case .dmx512: return "DMX512"
         case .nec: return "NEC 红外"
         case .ws2812: return "WS2812"
+        case .usbls: return "USB LS"
+        case .usbfs: return "USB FS"
         }
     }
 
     var clocked: Bool { self == .spi || self == .i2c || self == .i2s }
+    var usbPair: Bool { self == .usbls || self == .usbfs }
     var serialFormat: Bool { self == .uart || self == .rs232 || self == .modbus }
     var configurableBaud: Bool {
         serialFormat || self == .can || self == .canfd || self == .lin || self == .onewire
@@ -29,6 +32,7 @@ extension LogicBus {
         switch self {
         case .nec: return 1_000_000
         case .ws2812: return 20_000_000
+        case .usbls, .usbfs: return 96_000_000
         default: return 10_000_000
         }
     }
@@ -38,7 +42,8 @@ extension LogicBus {
     func options(channels: [String], example: Bool = false) -> LogicOptions {
         var setup = LogicOptions(bus: self)
         if let first = channels.first { setup.data = first }
-        setup.clock = channels.dropFirst().first ?? ""
+        setup.clock = clocked ? channels.dropFirst().first ?? "" : ""
+        if usbPair { setup.secondary = channels.dropFirst().first }
         if self == .spi && example {
             setup.secondary = channels.dropFirst(2).first
             setup.select = channels.dropFirst(3).first
@@ -64,6 +69,7 @@ extension ScopeFrame {
         case .onewire, .i2s: lines = LogicDecode.peripheralExample(bus)
         case .modbus, .dmx512: lines = LogicDecode.industrialExample(bus)
         case .nec, .ws2812: lines = LogicDecode.pulseExample(bus)
+        case .usbls, .usbfs: lines = LogicDecode.usbExample(bus)
         }
         guard let n = lines.values.first?.count, n > 0, lines.values.allSatisfy({ $0.count == n }),
               (1...Waveform.maxSamples).contains(count ?? n),
@@ -106,6 +112,9 @@ extension LogicInput {
             return try LogicDecode.industrial(data, options: options, offset: offset, limit: limit)
         case .nec, .ws2812:
             return try LogicDecode.pulse(data, options: options, offset: offset, limit: limit)
+        case .usbls, .usbfs:
+            guard let minus = options.secondary else { throw ScopeError("USB 需要同时选择 D+ 和 D−") }
+            return try LogicDecode.usb(data, secondary: signal(minus), options: options, offset: offset, limit: limit)
         }
     }
 }

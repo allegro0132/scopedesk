@@ -23,7 +23,8 @@ extension ScopeTool {
                 """, detect, ["frameId"]),
             ScopeTool("scope_decode", """
                 Decode events on the selected frame window. data defaults to first input, clock to second. \
-                SPI: optional secondary=MISO, select=CS. I2S: select=WS. Serial defaults to 8N1 and auto baud. \
+                SPI: optional secondary=MISO, select=CS. I2S: select=WS. USB LS/FS: data=D+, secondary=D−. \
+                Serial defaults to 8N1 and auto baud. \
                 CAN FD: baud is nominal, dataBaud is the switched rate. Only supply rateHz for untimed data. \
                 limit=0 returns summary and firstErrorOffset. Default 16 events, pass next as offset. \
                 Event first/count are frame-local and directly usable with scope_samples.
@@ -60,6 +61,7 @@ struct LogicTools {
         config["protocol"] = options.bus.rawValue
         config["data"] = options.data
         if options.bus.clocked { config["clock"] = options.clock }
+        if options.bus.usbPair { config["secondary"] = options.secondary }
         if options.bus == .spi {
             config["secondary"] = options.secondary
             config["spiMode"] = options.spiMode
@@ -83,6 +85,7 @@ struct LogicTools {
         var allowed: Set<String> = ["frameId", "first", "count", "data", "threshold", "hysteresis", "rateHz",
                                     "inverted", "protocol", "offset", "limit"]
         if bus.clocked { allowed.insert("clock") }
+        if bus.usbPair { allowed.insert("secondary") }
         if bus.configurableBaud { allowed.insert("baud") }
         if bus == .canfd { allowed.insert("dataBaud") }
         if bus.serialFormat { allowed.formUnion(["dataBits", "stopBits", "parity"]) }
@@ -98,7 +101,7 @@ struct LogicTools {
         configureInput(args, &options)
         options.data = args["data"] as? String ?? options.data
         options.clock = args["clock"] as? String ?? options.clock
-        options.secondary = args["secondary"] as? String
+        options.secondary = args["secondary"] as? String ?? options.secondary
         options.select = args["select"] as? String ?? options.select
         options.baud = args["baud"] as? Double
         options.dataBaud = args["dataBaud"] as? Double

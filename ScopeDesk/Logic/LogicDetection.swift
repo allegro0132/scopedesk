@@ -41,7 +41,7 @@ struct LogicDetection: Sendable {
                 ["crcMatched", "validFrames", "validPackets", "validBytes", "framingErrors", "valid",
                  "bytes", "frames", "transactions", "completeSegments", "baudSource", "sampleEdge",
                  "alignment", "ambiguousModes", "words", "pixels", "resets", "presence", "switched",
-                 "frameRateHz", "wordBits", "repeats", "ambiguity"].contains(key)
+                 "frameRateHz", "wordBits", "repeats", "ambiguity", "payloadBytes"].contains(key)
             }
             best[options.bus] = LogicCandidate(options: options, baud: out.baud,
                                                dataBaud: out.details["dataBaud"].flatMap(Double.init),
@@ -58,11 +58,18 @@ struct LogicDetection: Sendable {
         }
         for data in available {
             try Task.checkCancellation()
-            for bus in LogicBus.allCases where !bus.clocked {
+            for bus in LogicBus.allCases where !bus.clocked && !bus.usbPair {
                 probe(configuration(bus, data))
             }
             for clock in available where clock != data {
                 guard let line = input.signals[clock], line.edges.count >= 6 else { continue }
+                if input.rateHz >= 6_000_000 {
+                    for speed in [LogicBus.usbls, .usbfs] {
+                        var usb = configuration(speed, data)
+                        usb.secondary = clock
+                        probe(usb)
+                    }
+                }
                 let others = available.filter { $0 != data && $0 != clock }
                 var twoWire = configuration(.i2c, data)
                 twoWire.clock = clock
