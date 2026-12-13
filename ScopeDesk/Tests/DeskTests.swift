@@ -595,6 +595,7 @@ struct DeskTests {
         precondition(next.rf?.fftSize == 2048 && desk.frame.first == RFDemo.multitone.length)
         desk.radio.ddc.centerHz = 0
         let id = desk.page.id
+        guard case .failure = desk.ddcPreview else { fatalError("real DC preview must fail") }
         desk.downconvert()
         try await wait { !desk.locked }
         precondition(desk.page.id == id && !desk.hasDDC && desk.error != nil)
@@ -623,8 +624,11 @@ struct DeskTests {
         desk.b = 149_623
         desk.radio.markerA = 1_010_000
         let parent = desk.page.id, gate = desk.gateRange, serial = desk.serial
+        let design = try desk.ddcPreview.get()
+        precondition(design.filterTaps == 79 && design.bandwidthHz == 300_000 && design.outputRateHz == 1e6)
         desk.downconvert(to: .vsa)
         let v = try await ready()
+        precondition(design.outputCount == desk.frame.count && design.outputFirst == desk.frame.first)
         precondition(desk.hasDDC && desk.ddcDepth == 1 && desk.centerHz == 1e6)
         precondition(desk.frame.channels == ["I", "Q"] && desk.radio.complex && desk.gate == .record)
         precondition(desk.primary == "I" && desk.secondary == "Q" && desk.serial == serial)

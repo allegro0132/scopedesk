@@ -822,8 +822,8 @@ extension DeskModel {
 
     func downconvert(to target: DeskPlot = .iq) {
         guard !locked, plot.radio, target.radio else { return }
-        guard frame.channels.contains(primary), !usesQuadrature || radioPair else {
-            error = "DDC 需要原始通道。复输入还需选择不同的 I、Q 两路。"
+        if case .failure(let problem) = ddcPreview {
+            error = problem.localizedDescription
             return
         }
         let source = frame, query = key, options = radio.ddc

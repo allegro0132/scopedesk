@@ -11,8 +11,9 @@ struct DDCSettings: Codable, Equatable, Sendable {
     var phaseDegrees: Double = 0
 }
 
-struct DDCResult: Sendable {
-    let frame: ScopeFrame
+/// Constant-work preflight for interactive edits and snapshot hints. No
+/// samples, FIR coefficients or transform buffers are retained by a plan.
+struct DDCPlan: Sendable {
     let settings: DDCSettings
     let inputRateHz, outputRateHz: Double
     let centerHz, bandwidthHz, stopbandHz: Double
@@ -21,8 +22,14 @@ struct DDCResult: Sendable {
     /// are exactly settings.decimation points apart on that page.
     let inputFirst: Int
     /// Original record index of output point zero and original points per output.
-    let sourceFirst, sourceStride: Int
+    let sourceFirst, sourceStride, sourceDelaySamples: Int
+    let sourceIntervalS: Double
     let trimLeft, trimRight: Int
+    let outputFirst, outputCount: Int
+    let outputStartS, outputIntervalS, totalPhaseDegrees: Double
+    fileprivate let outputCorrection: ScopeFrame.Metadata.StartCorrection?
+    fileprivate let inputStartS, inputIntervalS: Double
+    fileprivate let realProjection: Bool
 
     init(frame input: ScopeFrame, range: Range<Int>, channel: String, quadrature: String? = nil,
          settings: DDCSettings) throws {
@@ -30,14 +37,13 @@ struct DDCResult: Sendable {
             throw ScopeError("数字下变频需要已知采样率与首点时间")
         }
         guard !range.isEmpty, range.lowerBound >= 0, range.upperBound <= input.count,
-              let x = input.values[channel], quadrature != channel,
+              input.values[channel] != nil, quadrature != channel,
               quadrature.map({ input.values[$0] != nil }) ?? true else {
             throw ScopeError("请选择有效的下变频选区与不重复的输入通道")
         }
         guard ["V", "FS", "code", "word"].contains(input.unit) else {
             throw ScopeError("下变频支持 V、FS、code 或 word 输入")
         }
-        let y = quadrature.flatMap { input.values[$0] }
         let d = settings.decimation, lo = settings.centerHz, hz = 1 / dt
         guard (1...65_536).contains(d), lo.isFinite, settings.phaseDegrees.isFinite,
               abs(lo) < hz * 0.5, (dt * Double(d)).isFinite else {
@@ -45,13 +51,14 @@ struct DDCResult: Sendable {
         }
         let clock = dt * Double(d)
         let rate = 1 / clock
+        guard (start * lo).isFinite else { throw ScopeError("下变频本振时间超出数值范围") }
         let prior = input.metadata.details
         guard let parentCenter = Double(prior["centerHz"] ?? "0"), parentCenter.isFinite,
               (parentCenter + lo).isFinite, lo == 0 || parentCenter + lo != parentCenter else {
             throw ScopeError("输入的中心频率无效或超出可表示范围")
         }
         var edge = min(rate * 0.5, hz * 0.5 - abs(lo))
-        if y == nil { edge = min(edge, abs(lo)) }
+        if quadrature == nil { edge = min(edge, abs(lo)) }
         let mapping = try input.ddcMapping()
         let stride = mapping?.sourceStride ?? 1
         let previousRadius = mapping?.sourceDelaySamples ?? 0
@@ -65,7 +72,7 @@ struct DDCResult: Sendable {
             edge = min(edge, b * 0.5 - abs(lo))
             phase = (phase + angle.remainder(dividingBy: 360)).remainder(dividingBy: 360)
         } else if mapping != nil {
-            guard channel == "M", y == nil else { throw ScopeError("数学投影 M 须按实数输入下变频") }
+            guard channel == "M", quadrature == nil else { throw ScopeError("数学投影 M 须按实数输入下变频") }
         }
         guard edge > 0 else {
             throw ScopeError("实输入须选择非零中频，复输入的本振须落在前一级有效通带内")
@@ -74,9 +81,7 @@ struct DDCResult: Sendable {
         guard width.isFinite, width * 0.5 > 0, width * 0.5 < edge else {
             throw ScopeError("双边通带宽度须大于零并小于 \(2 * edge) Hz，给镜像和抗混叠滤波留出过渡带")
         }
-        try Task.checkCancellation()
-        let filter = try DDCFilter(rate: hz, pass: width * 0.5, stop: edge, count: range.count)
-        let half = filter.radius
+        let half = try DDCFilter.requiredRadius(rate: hz, pass: width * 0.5, stop: edge, count: range.count)
         // A center is usable only if the entire odd symmetric kernel lies
         // inside the selection. Anchor the decimator to record sample zero.
         let begin = range.lowerBound + half
@@ -87,13 +92,21 @@ struct DDCResult: Sendable {
         }
         let count = 1 + (lastAllowed - first) / d
         let last = first + (count - 1) * d
-        let grid = (input.first + first) / d
         guard stride <= Int.max / d, input.first + last + half <= (Int.max - previousRadius) / stride,
               (input.first + first - half) * stride >= previousRadius,
               (dt / Double(stride)) > 0 else {
             throw ScopeError("下变频源点坐标或抽取步长超出范围")
         }
+        var axis = input.metadata
+        let time = ScopeFrame.shiftedStart(first, startS: start, intervalS: dt,
+                                           residualS: axis.startCorrection?.residualS ?? 0, into: &axis)
+        guard time.isFinite, time + clock > time, (time + Double(count) * clock).isFinite,
+              count < 2 || time + Double(count - 1) * clock > time + Double(count - 2) * clock else {
+            throw ScopeError("下变频输出时间轴无效或精度不足")
+        }
         self.settings = settings
+        inputStartS = start
+        inputIntervalS = dt
         inputRateHz = hz
         outputRateHz = rate
         centerHz = parentCenter + lo
@@ -104,37 +117,72 @@ struct DDCResult: Sendable {
         inputFirst = first
         sourceStride = stride * d
         sourceFirst = (input.first + first) * stride
+        sourceDelaySamples = previousRadius + half * stride
+        sourceIntervalS = dt / Double(stride)
         trimLeft = first - range.lowerBound
         trimRight = range.upperBound - 1 - last
+        outputFirst = (input.first + first) / d
+        outputCount = count
+        outputStartS = time
+        outputIntervalS = clock
+        outputCorrection = axis.startCorrection
+        totalPhaseDegrees = phase
+        realProjection = (mapping != nil && input.metadata.format == "math") || prior["phaseReference"] == "realProjection"
+    }
+}
 
-        let mixer = try DDCMixer(x: x, y: y, start: start, tail: input.metadata.startCorrection?.residualS ?? 0,
-                                 interval: dt, settings: settings)
-        let result = try filter.apply(mixer, at: first - half, stride: d, count: count)
+struct DDCResult: Sendable {
+    let frame: ScopeFrame
+    let plan: DDCPlan
+    var settings: DDCSettings { plan.settings }
+    var inputRateHz: Double { plan.inputRateHz }
+    var outputRateHz: Double { plan.outputRateHz }
+    var centerHz: Double { plan.centerHz }
+    var bandwidthHz: Double { plan.bandwidthHz }
+    var stopbandHz: Double { plan.stopbandHz }
+    var filterTaps: Int { plan.filterTaps }
+    var delaySamples: Int { plan.delaySamples }
+    var inputFirst: Int { plan.inputFirst }
+    var sourceFirst: Int { plan.sourceFirst }
+    var sourceStride: Int { plan.sourceStride }
+    var trimLeft: Int { plan.trimLeft }
+    var trimRight: Int { plan.trimRight }
+
+    init(frame input: ScopeFrame, range: Range<Int>, channel: String, quadrature: String? = nil,
+         settings: DDCSettings) throws {
+        let p = try DDCPlan(frame: input, range: range, channel: channel, quadrature: quadrature, settings: settings)
+        plan = p
+        try Task.checkCancellation()
+        let d = settings.decimation
+        // The plan checked both channel names against this immutable page.
+        let mixer = DDCMixer(x: input.values[channel]!, y: quadrature.flatMap { input.values[$0] },
+                             tail: input.metadata.startCorrection?.residualS ?? 0, plan: p)
+        let filter = try DDCFilter(plan: p)
+        let result = try filter.apply(mixer, at: p.inputFirst - p.delaySamples, stride: d, count: p.outputCount)
         var fields = [
-            "inputFormat": input.metadata.format, "inputChannel": channel, "inputType": y == nil ? "real" : "iq",
-            "inputRateHz": String(hz), "outputRateHz": String(rate), "centerHz": String(centerHz),
-            "loHz": String(lo), "phaseDegrees": String(settings.phaseDegrees), "totalPhaseDegrees": String(phase),
-            "bandwidthHz": String(width), "stopbandHz": String(edge), "decimation": String(d),
-            "filter": "Kaiser", "filterTaps": String(filterTaps), "delaySamples": String(half),
-            "delayS": String(Double(half) * dt), "designAttenuationDB": String(DDCFilter.attenuation),
-            "trimLeft": String(trimLeft), "trimRight": String(trimRight),
+            "inputFormat": input.metadata.format, "inputChannel": channel, "inputType": quadrature == nil ? "real" : "iq",
+            "inputRateHz": String(p.inputRateHz), "outputRateHz": String(p.outputRateHz), "centerHz": String(p.centerHz),
+            "loHz": String(settings.centerHz), "phaseDegrees": String(settings.phaseDegrees),
+            "totalPhaseDegrees": String(p.totalPhaseDegrees),
+            "bandwidthHz": String(p.bandwidthHz), "stopbandHz": String(p.stopbandHz), "decimation": String(d),
+            "filter": "Kaiser", "filterTaps": String(p.filterTaps), "delaySamples": String(p.delaySamples),
+            "delayS": String(Double(p.delaySamples) * p.inputIntervalS), "designAttenuationDB": String(DDCFilter.attenuation),
+            "trimLeft": String(p.trimLeft), "trimRight": String(p.trimRight),
             "rangeFirst": String(range.lowerBound), "rangeCount": String(range.count),
-            "inputFirst": String(first), "inputStride": String(d), "inputSourceFirst": String(input.first + first),
-            "sourceFirst": String(sourceFirst), "sourceStride": String(sourceStride),
-            "sourceDelaySamples": String(previousRadius + half * stride),
-            "sourceIntervalS": String(dt / Double(stride)), "mixerGain": y == nil ? "2" : "1"
+            "inputFirst": String(p.inputFirst), "inputStride": String(d), "inputSourceFirst": String(input.first + p.inputFirst),
+            "sourceFirst": String(p.sourceFirst), "sourceStride": String(p.sourceStride),
+            "sourceDelaySamples": String(p.sourceDelaySamples),
+            "sourceIntervalS": String(p.sourceIntervalS), "mixerGain": quadrature == nil ? "2" : "1"
         ]
         fields["quadrature"] = quadrature
-        if (mapping != nil && input.metadata.format == "math") || prior["phaseReference"] == "realProjection" {
-            fields["phaseReference"] = "realProjection"
-        }
-        var metadata = ScopeFrame.Metadata(format: "ddc", origin: input.metadata.origin,
+        if p.realProjection { fields["phaseReference"] = "realProjection" }
+        let metadata = ScopeFrame.Metadata(format: "ddc", origin: input.metadata.origin,
                                            record: input.metadata.record, records: input.metadata.records,
-                                           totalSamples: 1 + (input.metadata.totalSamples - 1) / d, details: fields)
-        let time = input.shiftedStart(first, into: &metadata)
+                                           totalSamples: 1 + (input.metadata.totalSamples - 1) / d, details: fields,
+                                           startCorrection: p.outputCorrection)
         frame = try ScopeFrame(channels: ["I","Q"], values: ["I": result.i, "Q": result.q], unit: input.unit,
-                               startS: time, intervalS: clock, source: input.source,
-                               first: grid, metadata: metadata)
+                               startS: p.outputStartS, intervalS: p.outputIntervalS, source: input.source,
+                               first: p.outputFirst, metadata: metadata)
     }
 }
 
@@ -145,13 +193,13 @@ private struct DDCMixer {
     let y: [Double]?
     let origin, step, residual, cosine, sine: Double
 
-    init(x: [Double], y: [Double]?, start: Double, tail: Double, interval: Double, settings: DDCSettings) throws {
+    init(x: [Double], y: [Double]?, tail: Double, plan: DDCPlan) {
         self.x = x
         self.y = y
-        let hz = settings.centerHz
+        let hz = plan.settings.centerHz
+        let start = plan.inputStartS, interval = plan.inputIntervalS
         let base = start * hz
-        guard base.isFinite else { throw ScopeError("下变频本振时间超出数值范围") }
-        let phase = settings.phaseDegrees.remainder(dividingBy: 360) / 360
+        let phase = plan.settings.phaseDegrees.remainder(dividingBy: 360) / 360
         // Add the timestamp tail only after reducing the rounded epoch
         // product to fractional turns. Adding it to start would lose it.
         origin = base.remainder(dividingBy: 1) + (-base).addingProduct(start, hz).remainder(dividingBy: 1)
@@ -195,7 +243,7 @@ private struct DDCFilter {
     let radius: Int
     private let coefficients: [Double]
 
-    init(rate: Double, pass: Double, stop: Double, count: Int) throws {
+    static func requiredRadius(rate: Double, pass: Double, stop: Double, count: Int) throws -> Int {
         let transition = (stop - pass) / rate
         let estimate = ceil((Self.attenuation - 7.95) / (2.285 * 4 * Double.pi * transition))
         guard estimate.isFinite, estimate <= Double((Waveform.maxSamples - 1) / 2) else {
@@ -205,9 +253,14 @@ private struct DDCFilter {
         guard 2 * n + 1 <= count else {
             throw ScopeError("下变频滤波器需要至少 \(2 * n + 1) 个输入点，请扩大选区、缩小带宽或降低抽取倍数")
         }
+        return n
+    }
+
+    init(plan: DDCPlan) throws {
+        let n = plan.delaySamples
         radius = n
         // The ideal sinc cutoff is halfway through the transition band.
-        let width = pass / rate + stop / rate
+        let width = (plan.bandwidthHz * 0.5) / plan.inputRateHz + plan.stopbandHz / plan.inputRateHz
         let beta = 0.1102 * (Self.attenuation - 8.7)
         let normal = Self.bessel(beta * beta / 4)
         var kernel = [Double](repeating: 0, count: 2 * n + 1)

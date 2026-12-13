@@ -169,6 +169,15 @@ extension DeskModel {
     var radioPair: Bool {
         primary != secondary && frame.channels.contains(primary) && frame.channels.contains(secondary)
     }
+    var ddcPreview: Result<DDCPlan, Error> {
+        Result {
+            guard frame.channels.contains(primary), !usesQuadrature || radioPair else {
+                throw ScopeError("DDC 需要原始通道。复输入还需选择不同的 I、Q 两路。")
+            }
+            return try DDCPlan(frame: frame, range: gateRange, channel: primary,
+                               quadrature: usesQuadrature ? secondary : nil, settings: radio.ddc)
+        }
+    }
     var selectedVectorSample: Double? {
         guard let data = current, let index = radio.index(data) else { return nil }
         if let iq = data.iq { return Double(iq.firstSample + index) }

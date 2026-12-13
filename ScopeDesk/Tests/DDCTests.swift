@@ -21,8 +21,18 @@ import Foundation
 
     private static func convert(_ input: ScopeFrame, _ settings: DDCSettings,
                                 range: Range<Int>? = nil) throws -> DDCResult {
-        try DDCResult(frame: input, range: range ?? 0..<input.count, channel: input.channels[0],
-                      quadrature: input.channels.dropFirst().first, settings: settings)
+        let gate = range ?? 0..<input.count
+        let i = input.channels[0], q = input.channels.dropFirst().first
+        let result = try DDCResult(frame: input, range: gate, channel: i, quadrature: q, settings: settings)
+        let preview = try DDCPlan(frame: input, range: gate, channel: i, quadrature: q, settings: settings)
+        let output = result.frame
+        try check(preview.outputCount == output.count && preview.outputFirst == output.first)
+        try check(preview.outputStartS == output.startS && preview.outputIntervalS == output.intervalS)
+        try check(preview.trimLeft + (output.count - 1) * settings.decimation + 1 + preview.trimRight == gate.count)
+        try check(preview.sourceFirst == output.first * preview.sourceStride)
+        let map = try output.ddcMapping()
+        try check(map?.inputFirst == preview.inputFirst && map?.sourceDelaySamples == preview.sourceDelaySamples)
+        return result
     }
 
     /// Compare against the analytic complex tone at each reported, compensated time.
@@ -57,6 +67,7 @@ import Foundation
         try check(result.outputRateHz == 1e6 && result.bandwidthHz == 300e3 && result.stopbandHz == 500e3)
         try check(result.filterTaps == 79 && result.delaySamples == 39 && result.sourceStride == 4)
         try check(result.inputFirst == 113 && result.sourceFirst == 1036 && out.first == 259)
+        try check(result.plan.outputCount == 6009 && result.plan.trimLeft == 42 && result.plan.trimRight == 41)
         try check(out.startS == start + Double(result.inputFirst) * input.intervalS!)
         try check(result.trimLeft >= 39 && result.trimRight >= 39 && result.trimLeft < 43 && result.trimRight < 43)
         try check(result.trimLeft + 1 + (out.count - 1) * 4 + result.trimRight == gate.count)
@@ -104,6 +115,12 @@ import Foundation
         try check(fields["inputSourceFirst"] == String(parent.first * 5))
         try check(fields["rangeFirst"] == String(19 * 5) && fields["rangeCount"] == String(input.count - 48 * 5))
         let chain = try convert(parent, second, range: 41..<(parent.count - 17))
+        let preview = chain.plan
+        try check(preview.outputCount == 2363 && preview.filterTaps == 109 && preview.inputFirst == 95)
+        try check(preview.trimLeft == 54 && preview.trimRight == 56 && preview.outputFirst == 52)
+        try check(preview.sourceFirst == 780 && preview.sourceStride == 15 && preview.sourceDelaySamples == 371)
+        try check(preview.inputRateHz == 480_000 && preview.outputRateHz == 160_000 && preview.stopbandHz == 80_000)
+        try check(preview.totalPhaseDegrees == 20 && preview.centerHz == 12_279_912.875)
         try check(chain.sourceStride == 15 && chain.sourceFirst == chain.frame.first * 15)
         try check(chain.sourceFirst == (parent.first + chain.inputFirst) * 5)
         try check(chain.frame.metadata.details["inputStride"] == "3" && chain.centerHz == all.centerHz - 20_000)
@@ -243,7 +260,7 @@ import Foundation
     }
 
     private static func rejection() throws {
-        func reject(_ body: () throws -> DDCResult, line: UInt = #line) {
+        func reject<T>(_ body: () throws -> T, line: UInt = #line) {
             do {
                 _ = try body()
                 fatalError("invalid DDC accepted \(line)")
@@ -256,6 +273,7 @@ import Foundation
                   .init(bandwidthHz: -2), .init(bandwidthHz: 999_999.999), .init(bandwidthHz: 1e6),
                   .init(bandwidthHz: 250_000, decimation: 4), .init(phaseDegrees: .infinity),
                   .init(decimation: 0), .init(decimation: 65_537), .init(decimation: Int.max)] {
+            reject { try DDCPlan(frame: input, range: 0..<input.count, channel: "A0", quadrature: "A1", settings: s) }
             reject { try convert(input, s) }
         }
         reject { try convert(input, .init(), range: 0..<4) }
@@ -268,6 +286,9 @@ import Foundation
         reject { try DDCResult(frame: input, range: 0..<4096, channel: "A0", quadrature: "A0", settings: .init()) }
         reject { try DDCResult(frame: input, range: 0..<4096, channel: "A0", quadrature: "X", settings: .init()) }
         let previous = try convert(input, .init(bandwidthHz: 100_000)).frame
+        reject { try DDCPlan(frame: previous, range: 0..<previous.count, channel: "I", quadrature: "Q",
+                             settings: .init(centerHz: 40_000, bandwidthHz: 25_000)) }
+        reject { try DDCPlan(frame: previous, range: 0..<previous.count, channel: "I", settings: .init(centerHz: 10_000)) }
         reject { try convert(previous, .init(centerHz: 60_000)) }
         reject { try convert(previous, .init(centerHz: 40_000, bandwidthHz: 25_000)) }
         reject { try DDCResult(frame: previous, range: 0..<4096, channel: "Q", quadrature: "I", settings: .init()) }
@@ -278,6 +299,7 @@ import Foundation
         }
         var invalid = previous.metadata
         invalid.details["sourceStride"] = String(Int.max)
+        reject { try DDCPlan(frame: damaged(invalid), range: 0..<4096, channel: "I", quadrature: "Q", settings: .init()) }
         reject { try convert(damaged(invalid), .init(decimation: 2)) }
         for key in ["sourceStride", "sourceFirst", "inputStride", "inputFirst", "inputSourceFirst",
                     "sourceDelaySamples", "trimLeft", "trimRight"] {
@@ -292,13 +314,19 @@ import Foundation
         }
         let aligned = DDCSettings(centerHz: 1e6, bandwidthHz: 300e3, decimation: 4)
         let real = try record(data, hz: 4e6)
+        reject { try DDCPlan(frame: real, range: 0..<79, channel: "A0", settings: aligned) }
+        let single = try DDCPlan(frame: real, range: 1..<80, channel: "A0", settings: aligned)
+        try check(single.inputFirst == 40 && single.outputCount == 1)
         reject { try convert(real, aligned, range: 0..<79) }
         try check(try convert(real, aligned, range: 1..<80).frame.count == 1)
         // This real square wave has a fundamental larger than its peak
         // sample. Reject the transformed axis if it exceeds the frame bound.
         let peak = 0.98 * ScopeDSP.magnitudeLimit(8192)
         let high = try record((0..<8192).map { $0 % 4 < 2 ? peak : -peak })
-        reject { try convert(high, .init(centerHz: 250_000, bandwidthHz: 260_000, phaseDegrees: -45)) }
+        let hot = DDCSettings(centerHz: 250_000, bandwidthHz: 260_000, phaseDegrees: -45)
+        // The preview has no access to the filtered sample extrema.
+        try check(try DDCPlan(frame: high, range: 0..<high.count, channel: "A0", settings: hot).outputCount > 0)
+        reject { try convert(high, hot) }
     }
 
     private static func large() throws {
@@ -309,11 +337,11 @@ import Foundation
         try check(result.frame.count == 499_981 && result.sourceFirst == 40)
         try tone(result, hz: 25_000, phase: 0)
         let dc = try record([Double](repeating: 1, count: n), [Double](repeating: -0.5, count: n), hz: 10e6)
-        for d in [1, 4096, 65_536] {
+        for (d, taps, count) in [(1, 5355, 1_994_646), (4096, 274_027, 421), (65_536, 1_753_767, 4)] {
             let fs = 10e6 / Double(d)
             let width: Double? = d == 1 ? fs * 0.9975 : d == 4096 ? nil : fs * 0.50
             let r = try convert(dc, .init(bandwidthHz: width, decimation: d))
-            try check(r.frame.count > 0 && r.sourceStride == d)
+            try check(r.plan.filterTaps == taps && r.frame.count == count && r.sourceStride == d)
             try check(r.frame.values["I"]!.allSatisfy { abs($0 - 1) < 1e-10 })
             try check(r.frame.values["Q"]!.allSatisfy { abs($0 + 0.5) < 1e-10 })
             print("DDC \(d)× \(r.filterTaps) taps, \(r.frame.count) valid outputs")

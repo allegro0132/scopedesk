@@ -193,8 +193,8 @@ struct RadioControls: View {
     }
 
     private var ddc: some View {
-        let real = !desk.usesQuadrature
-        let allowed = desk.frame.channels.contains(desk.primary) && (real || desk.radioPair) && rate != nil
+        let preview = desk.ddcPreview
+        let allowed = (try? preview.get()) != nil
         return DeskSection("数字下变频 · DDC", "arrow.down.right.and.arrow.up.left") {
             HStack(spacing: 8) {
                 Button("DDC → I/Q") { desk.downconvert(to: .iq) }
@@ -207,10 +207,16 @@ struct RadioControls: View {
                 Button { desk.downconvert(to: .rf) } label: { Image(systemName: "chart.xyaxis.line") }
                     .help("查看下变频后的双边频谱")
             }.controlSize(.regular).disabled(desk.locked || !allowed)
-            if !allowed { DeskHint("选择带时基的原始通道。复输入需选不同的 I 与 Q。") }
-            if let rate, desk.radio.ddc.decimation > 0 {
-                read("输入 → 输出", compact(rate, "S/s") + " → " + compact(rate / Double(desk.radio.ddc.decimation), "S/s"),
+            switch preview {
+            case .success(let plan):
+                read("输入 → 输出", compact(plan.inputRateHz, "S/s") + " → " + compact(plan.outputRateHz, "S/s"),
                      color: DeskColor.accent)
+                read("双边通带 · FIR", compact(plan.bandwidthHz, "Hz") + " · \(plan.filterTaps) 抽头")
+                read("有效输出", "\(plan.outputCount) 对 I/Q")
+                    .help("按抽取网格对齐，左端去除 \(plan.trimLeft) 点，右端去除 \(plan.trimRight) 点。")
+            case .failure(let problem):
+                Label(problem.localizedDescription, systemImage: "exclamationmark.triangle")
+                    .font(.caption).foregroundStyle(DeskColor.amber).fixedSize(horizontal: false, vertical: true)
             }
             if desk.plot == .rf {
                 ddcFields
