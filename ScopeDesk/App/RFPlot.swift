@@ -29,8 +29,9 @@ private struct RFLayout {
     let top: Double
     let depth: Double
     let trace, water: CGRect
-    let columns, rows: Int
-    let offset: Double
+    let rows: Int
+    let ticks: [RadioTick]
+    let relativeAxis: Bool
     let report: RFReport
     let scale: RFScale
     let markerA, markerB: Int?
@@ -42,7 +43,6 @@ private struct RFLayout {
         grid = g
         bins = range
         scale = options.scale
-        offset = center
         markerA = options.bin(.a, report)
         markerB = options.bin(.b, report)
         maxHold = options.showMax
@@ -62,9 +62,12 @@ private struct RFLayout {
         case .trace, .zero: trace = g.rect; water = .zero
         case .waterfall: trace = .zero; water = g.rect
         }
-        let step = report.binHz * Double(range.count - 1)
-        let start = center + report.frequencyHz(range.lowerBound)
-        columns = abs(start) > step * 10 || g.width < 700 ? 5 : 8
+        let span = report.binHz * Double(range.count - 1)
+        let first = report.frequencyHz(range.lowerBound)
+        // At a very narrow zoom, show offsets so two different ticks
+        // cannot have the same rounded absolute frequency.
+        relativeAxis = abs(center) / span > 1e5 || !(center + first).isFinite
+        ticks = RadioTick.ticks(start: relativeAxis ? first : center + first, span: span, width: g.width)
         rows = trace.height < 178 ? 4 : (trace.height < 255 ? 5 : 8)
     }
 
@@ -81,27 +84,20 @@ private struct RFLayout {
         let u = (point.y - water.minY) / water.height
         return min(report.waterfall.rows - 1, Int(u * Double(report.waterfall.rows)))
     }
-    func frequencyLabel(_ u: Double) -> String {
-        let start = offset + report.frequencyHz(bins.lowerBound)
-        let delta = report.binHz * Double(bins.count - 1)
-        let value = start + u * delta
-        let ratio = max(abs(start), abs(start + delta)) / delta
-        let digits = ratio > 1e5 ? 11 : (ratio > 10 ? 8 : 5)
-        return compact(abs(value) < 1e-12 * delta ? 0 : value, "Hz", digits: digits)
-    }
-
     func axes(_ c: inout GraphicsContext) {
         var lines = Path()
-        for k in 0...columns {
-            let u = Double(k) / Double(columns), p = grid.x(u)
+        for tick in ticks {
+            let p = grid.x(tick.fraction)
             if trace.height > 0 {
                 lines.move(to: CGPoint(x: p, y: trace.minY))
                 lines.addLine(to: CGPoint(x: p, y: trace.maxY))
             }
-            grid.label(frequencyLabel(u), p, grid.rect.maxY + 14, &c,
-                       anchor: k == 0 ? .leading : k == columns ? .trailing : .center)
+            let label = (relativeAxis ? "Δ " : "") + compact(tick.value, "Hz", digits: tick.digits)
+            let half = CGFloat(label.count) * 3.15
+            grid.label(label, min(grid.rect.maxX - half, max(grid.left + half, p)), grid.rect.maxY + 14, &c)
         }
         guard trace.height > 0 else { return }
+        lines.addRect(trace)
         for k in 0...rows {
             let u = Double(k) / Double(rows), p = trace.minY + trace.height * u
             lines.move(to: CGPoint(x: trace.minX, y: p))
@@ -224,7 +220,8 @@ struct RFPlot: View {
                     .onEnded { event in
                         defer { drag = nil }
                         guard layout.grid.rect.contains(event.startLocation) else { return }
-                        if let drag, drag.upperBound > drag.lowerBound, abs(event.translation.width) >= 5 {
+                        if let drag, layout.bins.contains(drag.lowerBound), layout.bins.contains(drag.upperBound),
+                           drag.upperBound > drag.lowerBound, abs(event.translation.width) >= 5 {
                             desk.radio.zoom = report.frequencyHz(drag.lowerBound)...report.frequencyHz(drag.upperBound)
                         } else {
                             desk.radio.mark(layout.bin(event.location), report)
@@ -285,9 +282,16 @@ struct RFPlot: View {
     }
 
     private func markerLabel(_ name: String, _ bin: Int?, _ color: Color) -> some View {
-        let value = bin.map { compact(hz + report.frequencyHz($0), "Hz", digits: 8) + "  " +
+        let value = bin.map { frequency($0) + "  " +
             radioDB(report.level(report.meanPower[$0], scale: desk.radio.scale), "") } ?? "—"
         return Text(name + "  " + value).foregroundStyle(color)
+    }
+
+    private func frequency(_ bin: Int) -> String {
+        let f = report.frequencyHz(bin)
+        if abs(hz) / report.binHz > 1e13 { return "Δ " + compact(f, "Hz", digits: 10) }
+        let digits = abs(hz) / report.binHz > 1e7 ? 14 : 9
+        return compact(hz + f, "Hz", digits: digits)
     }
 
     @ViewBuilder private var markers: some View {
@@ -296,7 +300,7 @@ struct RFPlot: View {
                 ForEach(RFMarker.allCases, id: \.self) { Text($0.rawValue).tag($0) }
             }.labelsHidden().pickerStyle(.segmented).frame(width: 70).controlSize(.small)
             if let cursor, report.meanPower.indices.contains(cursor) {
-                Text(compact(hz + report.frequencyHz(cursor), "Hz", digits: 9))
+                Text(frequency(cursor))
                 if let row, (0..<grid.rows).contains(row), grid.columns > 0 {
                     let col = ((cursor + 1) * grid.columns - 1) / report.binCount
                     let p = grid.power[row * grid.columns + col]
@@ -319,7 +323,7 @@ struct RFPlot: View {
                 }
             }
             Spacer(minLength: 2)
-            if desk.radio.waterfallRow != nil {
+            if let row = desk.radio.waterfallRow, (0..<grid.rows).contains(row) {
                 Button("时域定位") { desk.locateWaterfall() }.buttonStyle(.plain)
                     .foregroundStyle(DeskColor.accent).disabled(desk.locked)
             } else {

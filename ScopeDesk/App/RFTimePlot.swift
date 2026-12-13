@@ -64,7 +64,8 @@ struct RFTimePlot: View {
                 .onEnded { event in
                     defer { drag = nil }
                     guard g.rect.contains(event.startLocation) else { return }
-                    if let drag, drag.lowerBound < drag.upperBound {
+                    if let drag, drag.lowerBound < drag.upperBound,
+                       range.contains(drag.lowerBound), range.contains(drag.upperBound) {
                         desk.radio.trendZoom = drag.lowerBound..<(drag.upperBound + 1)
                         if !drag.contains(selected) {
                             desk.radio.trendIndex = index.extrema(drag.lowerBound..<(drag.upperBound + 1)).high
@@ -88,23 +89,28 @@ struct RFTimePlot: View {
             let value = rms ? sqrt(power) : report.level(power) ?? top - height
             return g.y(min(1, max(0, (top - value) / height)))
         }
-        let steps = min(6, max(1, bins.count - 1))
-        g.grid(&c, rows: 5, columns: steps)
+        var grid = Path()
+        grid.addRect(g.rect)
         for k in 0...5 {
             let f = Double(k) / 5
+            grid.move(to: CGPoint(x: g.left, y: g.y(f)))
+            grid.addLine(to: CGPoint(x: g.x(1), y: g.y(f)))
             g.label(compact(top - f * height, digits: 4), g.left - 8, g.y(f), &c, anchor: .trailing)
         }
         if bins.count > 1 {
             let start = trend.timeS(bins.lowerBound)
             let duration = trend.timeS(bins.upperBound - 1) - start
-            for k in 0...steps {
-                let f = Double(k) / Double(steps)
-                g.label(compact(start + duration * f, "s", digits: 6), g.x(f), g.rect.maxY + 14, &c,
-                        anchor: k == 0 ? .leading : k == steps ? .trailing : .center)
+            for tick in RadioTick.ticks(start: start, span: duration, width: g.width) {
+                let p = g.x(tick.fraction), text = compact(tick.value, "s", digits: tick.digits)
+                grid.move(to: CGPoint(x: p, y: g.top))
+                grid.addLine(to: CGPoint(x: p, y: g.y(1)))
+                let half = CGFloat(text.count) * 3.15
+                g.label(text, min(g.rect.maxX - half, max(g.left + half, p)), g.rect.maxY + 14, &c)
             }
         } else {
             g.label("仅有一个完整 FFT 段，可缩小 FFT 长度查看功率变化", g.x(0.5), g.y(0.7), &c, size: 12)
         }
+        c.stroke(grid, with: .color(.white.opacity(0.11)), lineWidth: 0.8)
         var line = Path()
         for pair in index.envelope(bins, bins: Int(g.width * 1.4)) {
             let first = CGPoint(x: x(pair.first), y: y(index.samples[pair.first]))

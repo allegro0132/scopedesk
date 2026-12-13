@@ -88,7 +88,7 @@ struct RadioBar: View {
                     .buttonStyle(Chip(color: DeskColor.blue, active: desk.radio.showMin, inset: 6))
             }.help("当前测量范围内所有 FFT 段的平均、最大和最小功率")
         }
-        Picker("图表", selection: $desk.radio.display) {
+        Picker("图表", selection: Binding(get: { desk.radio.display }, set: { desk.radio.switchDisplay($0) })) {
             ForEach(RFDisplay.allCases, id: \.self) { Text($0.rawValue).tag($0) }
         }.labelsHidden().pickerStyle(.segmented).frame(width: 204)
         Button {
@@ -126,6 +126,9 @@ struct RadioControls: View {
             if desk.radio.display == .zero {
                 zeroSpan
                 DeskDivider()
+            } else if let report = desk.current?.rf {
+                axis(report)
+                DeskDivider()
             }
             ddc
             DeskDivider()
@@ -140,6 +143,56 @@ struct RadioControls: View {
         if desk.frame.metadata.format == "ddc" {
             DeskDivider()
             conversion
+        }
+    }
+
+    private func axis(_ report: RFReport) -> some View {
+        let view = RFViewport(report, zoom: desk.radio.zoom)
+        return DisclosureGroup(isExpanded: $desk.radio.editAxis) {
+            VStack(spacing: 10) {
+                number("视图中心", Binding(get: { view.center }, set: { hz in
+                    if hz.isFinite { desk.radio.zoom = view.changed(center: hz) }
+                }), "Hz")
+                number("扫宽", Binding(get: { view.span }, set: { width in
+                    if width.isFinite && width > 0 { desk.radio.zoom = view.changed(span: width) }
+                }), "Hz")
+                HStack {
+                    Button("缩小") { desk.radio.zoom = view.changed(span: view.span * 2) }
+                        .disabled(desk.radio.zoom == nil)
+                    Button("放大") { desk.radio.zoom = view.changed(span: view.span / 2) }
+                        .disabled(view.span <= 2 * report.binHz)
+                    Button("全带") { desk.radio.zoom = nil }.disabled(desk.radio.zoom == nil)
+                    Spacer()
+                    Button("显示 A–B") { desk.radio.zoom = desk.radio.selection(report) }
+                        .disabled(desk.radio.selection(report) == nil)
+                }
+                ForEach(RFMarker.allCases, id: \.self) { marker in
+                    number("标记 " + marker.rawValue, Binding(get: {
+                        desk.radio.bin(marker, report).map(report.frequencyHz) ?? view.center
+                    }, set: { hz in
+                        guard hz.isFinite else { return }
+                        desk.radio.marker = marker
+                        desk.radio.mark(report.nearestBin(hz), report)
+                    }), "Hz")
+                }
+                HStack {
+                    Button("A 移至中心") {
+                        if let index = desk.radio.bin(.a, report) {
+                            desk.radio.zoom = view.changed(center: report.frequencyHz(index))
+                        }
+                    }.disabled(desk.radio.bin(.a, report) == nil)
+                    Button("自动寻峰") { desk.radio.markerA = nil; desk.radio.markerB = nil }
+                    Spacer()
+                }
+                DeskHint("按基带偏移输入。标记吸附到最近频点，视图中心和扫宽只改变显示。")
+            }.padding(.top, 10)
+        } label: {
+            HStack {
+                Text("中心与扫宽").font(.system(size: 12, weight: .semibold))
+                Spacer()
+                Text(compact(view.center, "Hz") + " · " + compact(view.span, "Hz"))
+                    .font(mono(11)).lineLimit(1).minimumScaleFactor(0.8).foregroundStyle(DeskColor.muted)
+            }
         }
     }
 
@@ -270,7 +323,7 @@ struct RadioControls: View {
                 ForEach(FFTWindow.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
             }
             Picker("分段重叠", selection: $desk.radio.rf.overlap) {
-                ForEach([0.0, 0.25, 0.5, 0.75, 0.875], id: \.self) { v in
+                ForEach(Array(Set([0.0, 0.25, 0.5, 0.75, 0.875, desk.radio.rf.overlap])).sorted(), id: \.self) { v in
                     Text(compact(v * 100) + "%").tag(v)
                 }
             }

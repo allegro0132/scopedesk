@@ -51,7 +51,9 @@ enum Render {
             model.radio.display = .trace
             model.radio.showMin = true
             model.radio.markerB = 1_125_000
+            model.radio.editAxis = true
             try render("rf-zoom", 1130, 735)
+            model.radio.editAxis = false
             model.radio.display = .waterfall
             model.radio.zoom = nil
             model.radio.waterfallRow = 37

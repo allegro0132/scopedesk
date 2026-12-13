@@ -10,6 +10,70 @@ enum RFMarker: String, CaseIterable { case a = "A", b = "B" }
 enum IQTrace: String, CaseIterable { case envelope = "包络", frequency = "瞬时频率", phase = "相位" }
 enum VSATrace: String, CaseIterable { case evm = "EVM", magnitude = "幅度误差", phase = "相位误差" }
 
+/// Work in relative frequency so a narrow span remains well defined for
+/// SigMF captures with a large center. Only the rendered labels are tuned.
+struct RFViewport {
+    let bounds: ClosedRange<Double>
+    let center, span: Double
+    private let step: Double
+
+    init(_ report: RFReport, zoom: ClosedRange<Double>?) {
+        let band = report.minHz...(report.sampleRateHz / 2)
+        bounds = band
+        step = report.binHz
+        let visible: ClosedRange<Double>
+        if let zoom, zoom.overlaps(band),
+           report.nearestBin(zoom.upperBound) > report.nearestBin(zoom.lowerBound) {
+            visible = zoom.clamped(to: band)
+        } else {
+            visible = band
+        }
+        span = visible.upperBound - visible.lowerBound
+        center = visible.lowerBound + span / 2
+    }
+
+    /// Editing center keeps the current span where possible. Editing span
+    /// can move the center at the edges. Reserve two distinct plotted bins.
+    func changed(center newCenter: Double? = nil, span newSpan: Double? = nil) -> ClosedRange<Double>? {
+        let requested = newCenter ?? center, width = newSpan ?? span
+        let lo = bounds.lowerBound, hi = bounds.upperBound
+        guard requested.isFinite, width.isFinite, width > 0 else { return nil }
+        let hz = min(hi - step, max(lo + step, requested))
+        var half = min((hi - lo) * 0.5, max(step, width * 0.5))
+        if newCenter != nil { half = min(half, hz - lo, hi - hz) }
+        guard half < (hi - lo) * 0.5 else { return nil }
+        let c = max(lo + half, min(hi - half, hz))
+        return max(lo, c - half)...min(hi, c + half)
+    }
+}
+
+/// Major tick locations for a linear frequency or time axis. Generate
+/// each by index rather than repeated addition to avoid accumulated drift.
+struct RadioTick {
+    let fraction, value: Double
+    let digits: Int
+
+    static func ticks(start: Double, span: Double, width: Double) -> [Self] {
+        guard span > 0, start.isFinite, span.isFinite, width.isFinite else { return [] }
+        let magnitude = max(abs(start), abs(start + span)) / span
+        let digits = magnitude > 1e10 ? 15 : magnitude > 1e5 ? 12 : magnitude > 10 ? 9 : 6
+        let slots = min(16, max(2, (width / Double(48 + 6 * digits)).rounded(.down)))
+        let raw = span / slots
+        let decade = pow(10, floor(log10(raw)))
+        let step = ([1.0, 2, 2.5, 5, 10].first { $0 * decade >= raw * (1 - 1e-12) } ?? 10) * decade
+        guard step.isNormal, (start / step).isFinite else { return [] }
+        let initial = floor(start / step)
+        var ticks = [RadioTick]()
+        for k in 0...(Int(slots) + 2) {
+            let value = (initial + Double(k)) * step
+            let position = (value - start) / span
+            guard position >= -1e-9, position <= 1 + 1e-9, ticks.last?.value != value else { continue }
+            ticks.append(.init(fraction: min(1, max(0, position)), value: value, digits: digits))
+        }
+        return ticks
+    }
+}
+
 extension VSAModulation {
     var title: String { RFDemo(rawValue: rawValue)?.title ?? rawValue.uppercased() }
 }
@@ -44,6 +108,7 @@ struct DeskRadio {
                 trendZoom = nil
                 trendIndex = nil
                 waterfallRow = nil
+                if rf.waterfallRows == 0 && display != .zero { display = .trace }
             }
         }
     }
@@ -59,6 +124,7 @@ struct DeskRadio {
     var referenceDB: Double?
     var spanDB = 100.0
     var zoom: ClosedRange<Double>?
+    var editAxis = false
     var marker = RFMarker.a
     var markerA, markerB: Double?
     var waterfallRow: Int?
@@ -71,6 +137,13 @@ struct DeskRadio {
     var iqIndex, symbolIndex: Int?
     var showTrajectory = false
     var errorPlane = false
+
+    mutating func switchDisplay(_ next: RFDisplay) {
+        if rf.waterfallRows == 0 && (next == .both || next == .waterfall) {
+            rf.waterfallRows = RFSettings().waterfallRows
+        }
+        display = next
+    }
 
     func view(for plot: DeskPlot) -> AnalysisHint.RadioView? {
         switch plot {

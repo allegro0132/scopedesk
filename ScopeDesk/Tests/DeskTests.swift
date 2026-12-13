@@ -568,6 +568,20 @@ struct DeskTests {
         precondition(abs(report.level(report.peak!.power, scale: .tone)! - 3.9794) < 0.001)
         precondition(rf.rfPreview?.image?.height == 79 && rf.rfPreview?.image?.width == 512)
         precondition(desk.radio.selection(report) == 875_000...1_000_000)
+        var axis = RFViewport(report, zoom: nil)
+        precondition(axis.center == 1e6 && axis.span == 2e6)
+        precondition(axis.changed(span: 440_000) == 780_000...1_220_000)
+        precondition(axis.changed(center: 300_000) == 0...600_000)
+        let clipped = axis.changed(center: -1_000_000)!
+        precondition(clipped == 0...(2 * report.binHz))
+        let ticks = RadioTick.ticks(start: 780_000, span: 440_000, width: 690)
+        precondition(ticks.map(\.value) == [8e5, 9e5, 1e6, 1.1e6, 1.2e6])
+        precondition(ticks[2].fraction == 0.5)
+        var visual = desk.radio
+        visual.rf.waterfallRows = 0
+        precondition(visual.display == .trace)
+        visual.switchDisplay(.waterfall)
+        precondition(visual.display == .waterfall && visual.rf.waterfallRows > 0)
         desk.radio.zoom = 810_000...1_240_000
         desk.radio.marker = .b
         desk.radio.mark(report.nearestBin(1_125_000), report)
@@ -617,6 +631,18 @@ struct DeskTests {
         desk.plot = .rf
         let complex = try await ready()
         precondition(complex.rf!.isComplex && complex.rf!.minHz == -500_000 && complex.rf!.peak!.dBm == nil)
+        axis = RFViewport(complex.rf!, zoom: nil)
+        precondition(axis.center == 0 && axis.span == 1e6)
+        let edge = axis.changed(center: 900_000)!
+        visual.zoom = edge
+        precondition(edge.upperBound == 500_000 && visual.range(complex.rf!).count == 2)
+        axis = RFViewport(complex.rf!, zoom: -200_000...100_000)
+        precondition(axis.changed(center: -100_000) == -250_000...50_000 && axis.changed(span: 1e6) == nil)
+        for span in [1e-12, 0.31, 100, 1e12] {
+            let marks = RadioTick.ticks(start: -0.45 * span, span: span, width: 700)
+            precondition(marks.count >= 3 && marks.contains { $0.value == 0 })
+            precondition(zip(marks, marks.dropFirst()).allSatisfy { $0.fraction < $1.fraction })
+        }
         desk.showRadioDemo(.qamIF)
         _ = try await ready()
         desk.setGate(.cursors)
