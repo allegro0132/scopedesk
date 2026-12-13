@@ -170,7 +170,10 @@ struct DeskInspector: View {
                     if shape == .nrz {
                         DeskHint("127 位周期码型，带有限边沿时间、振铃和确定性抖动。建议每位采集至少 20 点。")
                     }
-                    if shape != .dc { number("峰值", signal.amplitudeV, "V") }
+                    if shape == .audio {
+                        DeskHint("在正弦基波上叠加 1% 的二次谐波与 0.5% 的三次谐波，理论 THD 约为 1.118%。")
+                    }
+                    if shape != .dc { number(shape == .audio ? "基波峰值" : "峰值", signal.amplitudeV, "V") }
                     number("偏置", signal.offsetV, "V")
                     number("噪声峰值", signal.noiseV, "V")
                 }

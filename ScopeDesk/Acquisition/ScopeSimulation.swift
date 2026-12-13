@@ -4,7 +4,7 @@ import Foundation
 /// of the digitizer's range and decimation table.
 struct ScopeSimulation: Codable, Equatable, Sendable {
     enum Shape: String, Codable, CaseIterable, Sendable {
-        case sine, square, triangle, sawtooth, pulse, pwm, nrz, sweep, noise, dc
+        case sine, square, triangle, sawtooth, pulse, pwm, nrz, audio, sweep, noise, dc
     }
 
     struct Signal: Codable, Equatable, Sendable {
@@ -37,7 +37,7 @@ struct ScopeSimulation: Codable, Equatable, Sendable {
         }
         let limit = sqrt(Double.greatestFiniteMagnitude / Double(samples) / 2)
         for (name, s) in channels {
-            let peak = s.amplitudeV * (s.shape == .nrz ? 1 + Self.ringing : 1)
+            let peak = s.amplitudeV * (s.shape == .nrz ? 1 + Self.ringing : s.shape == .audio ? 1.015 : 1)
             guard [s.amplitudeV, s.offsetV, s.phaseDeg, s.duty, s.noiseV, s.frequencyHz,
                    s.endHz, s.sweepS].allSatisfy(\.isFinite),
                   s.amplitudeV >= 0, s.noiseV >= 0, peak + abs(s.offsetV) + s.noiseV <= limit else {
@@ -48,6 +48,9 @@ struct ScopeSimulation: Codable, Equatable, Sendable {
             }
             if s.shape == .nrz, s.frequencyHz > rateHz / 4 {
                 throw ScopeError("\(name) NRZ 码率每位至少需要 4 个采样点")
+            }
+            if s.shape == .audio, s.frequencyHz >= rateHz / 6 {
+                throw ScopeError("\(name) 音频测试信号的三次谐波须低于采样率的一半")
             }
             if s.shape == .pulse || s.shape == .pwm, !(s.duty > 0 && s.duty < 1) {
                 throw ScopeError("\(name) 脉冲占空比须在 0 和 1 之间")
@@ -135,6 +138,10 @@ struct ScopeSimulation: Codable, Equatable, Sendable {
             case .sine:
                 let cycles = t * start
                 v = sin(2 * .pi * (cycles - floor(cycles) + phase))
+            case .audio:
+                let cycles = t * start
+                let theta = 2 * Double.pi * (cycles - floor(cycles) + phase)
+                v = sin(theta) + 0.01 * sin(2 * theta) + 0.005 * sin(3 * theta)
             case .pwm, .nrz:
                 // Reduce the absolute sample before adding phase so a large
                 // seek cannot erase the fractional phase of the waveform.

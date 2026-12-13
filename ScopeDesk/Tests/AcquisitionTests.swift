@@ -88,7 +88,7 @@ enum AcquisitionTests {
             let tail = try ScopeFrame.simulate(config, first: 1_597)
             try check(tail.values["B1"] == Array(full.values["B1"]!.suffix(147)))
             try check(tail.startS == 1_597 / 2_048.0 && tail.first == 1_597 && tail.metadata.totalSamples == 1_744)
-            let peak = shape == .nrz ? 0.8 * 1.06 + 0.01 : 0.81
+            let peak = shape == .nrz ? 0.8 * 1.06 + 0.01 : shape == .audio ? 0.8 * 1.015 + 0.01 : 0.81
             try check(tail.values["B1"]!.allSatisfy { abs($0) <= peak })
             config.seed = .max
             try check(try ScopeFrame.simulate(config, first: 1_597).values != tail.values)
@@ -101,6 +101,7 @@ enum AcquisitionTests {
         try rejects(ScopeSimulation(channels: [:]).validate())
         try rejects(ScopeSimulation(channels: ["C1": .init()]).validate())
         let invalid: [ScopeSimulation.Signal] = [
+            .init(shape: .audio, frequencyHz: 200_000),
             .init(frequencyHz: 0), .init(frequencyHz: 500_000), .init(amplitudeV: -1), .init(noiseV: -1),
             .init(phaseDeg: .infinity), .init(shape: .pulse, duty: 1), .init(shape: .pulse, duty: 0),
             .init(shape: .pwm, duty: 0), .init(shape: .pwm, duty: 1), .init(shape: .pwm, duty: .nan),

@@ -69,6 +69,7 @@ extension ScopeSimulation.Shape {
         case .pulse: return "脉冲"
         case .pwm: return "PWM 调制"
         case .nrz: return "NRZ · PRBS7"
+        case .audio: return "音频测试音"
         case .sweep: return "线性扫频"
         case .noise: return "均匀噪声"
         case .dc: return "直流"

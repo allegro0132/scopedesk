@@ -5,6 +5,8 @@ extension ScopeSimulation {
     /// first view. The user can override every parameter of either preset.
     static func signalPreset(_ shape: Shape, rateHz: Double) -> Signal {
         switch shape {
+        case .audio:
+            return Signal(shape: shape, frequencyHz: min(1000, rateHz / 48), noiseV: 0.0001)
         case .pwm:
             return Signal(shape: shape, frequencyHz: rateHz / 100, amplitudeV: 3.3, duty: 0.5)
         case .nrz:

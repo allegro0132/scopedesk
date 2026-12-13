@@ -10,6 +10,7 @@ check() {
 check Index ScopeDesk/Core/SampleIndex.swift ScopeDesk/Core/TriggerSearch.swift
 check Protocol ScopeDesk/Protocol/*.swift
 check Analysis ScopeDesk/Analysis/*.swift
+check Audio ScopeDesk/Analysis/{Measurements,Spectrum,Audio}.swift
 check Multimeter ScopeDesk/Analysis/*.swift
 check FrequencyCounter ScopeDesk/Analysis/*.swift
 check PhasePortrait ScopeDesk/Analysis/*.swift
@@ -34,6 +35,7 @@ check FlexRay ScopeDesk/Logic/{LogicTypes,FlexRay}.swift
 check MIL1553 ScopeDesk/Logic/{LogicTypes,MIL1553}.swift
 check ARINC429 ScopeDesk/Logic/{LogicTypes,ARINC429}.swift
 check LogicAnalysis ScopeDesk/Acquisition/{ScopeFrame,ScopeSimulation}.swift ScopeDesk/Analysis/PlateauHistogram.swift "${logic[@]}"
+check LogicPCM ScopeDesk/Acquisition/ScopeFrame.swift ScopeDesk/Analysis/{Measurements,PlateauHistogram,Spectrum,Audio}.swift "${logic[@]}"
 check Acquisition ScopeDesk/Acquisition/*.swift
 check WaveAudio ScopeDesk/Acquisition/{ScopeFrame,WaveAudio}.swift
 check ArchiveReplay ScopeDesk/Acquisition/*.swift
