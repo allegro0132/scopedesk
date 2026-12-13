@@ -488,6 +488,47 @@ enum AcquisitionTests {
             try rejects(ScopeFrame.load(saved, limit: 1))
         }
         try rejects(ScopeFrame.decodeCache(Data(repeating: 0, count: 1_048_577), card: "A", kind: .dma))
+
+        // Normal ADC reports have no pattern encoding. Verify actual wire
+        // values even when the JSON booleans claim a successful transfer.
+        let adcWords: [UInt16] = (0..<2048).map { UInt16($0 % 1024) << 6 }
+        var adc = reportDMA
+        adc["internalPatternVerified"] = false
+        adc["testEncoding"] = nil
+        adc["normalADC"] = true
+        adc["signed10Aligned"] = true
+        adc["distinctWords"] = 1024
+        adc["rawWords16"] = adcWords
+        let normalDMA = try mock(adc, .dma)
+        try check(normalDMA.unit == "code" && normalDMA.metadata.details["source"] == "normalADC")
+        try check(normalDMA.values["DMA"]?[511] == 511 && normalDMA.values["DMA"]?[512] == -512)
+        try check(normalDMA.values["DMA"]?.last == -1 && normalDMA.intervalS == nil)
+        try JSONSerialization.data(withJSONObject: adc).write(to: saved)
+        try check(try ScopeFrame.load(saved, raw: true).values["DMA"] == adcWords.map(Double.init))
+        for capture in [normalDMA, try normalDMA.slice(508..<520).splittingLanes()] {
+            try capture.csv().write(to: exported)
+            let back = try ScopeFrame.load(exported)
+            try check(back.values == capture.values && back.first == capture.first && back.unit == "code")
+            try check(back.metadata.details["encoding"] == "signed10" && back.csv() == capture.csv())
+        }
+        for invalid in ["sample,DMA_signed10\n0,512\n", "sample,L1_signed10\n0,-513\n", "sample,L2_code\n0,-1\n",
+                        "sample,FIFO_signed10\n0,0\n", "time_s,DMA_signed10\n0,0\n1,5\n"] {
+            try Data(invalid.utf8).write(to: exported)
+            try rejects(ScopeFrame.load(exported))
+        }
+        for pair: (String, Any) in [("distinctWords", 2), ("testEncoding", "signed10Left"),
+                                    ("normalADC", false), ("internalPatternVerified", true), ("signed10Aligned", false),
+                                    ("rawWords16", Array(adcWords.dropLast()) + [1])] {
+            var bad = adc
+            bad[pair.0] = pair.1
+            try rejects(mock(bad, .dma))
+        }
+        adc["rawWords16"] = long
+        adc["distinctWords"] = 2
+        try rejects(mock(adc, .dma))
+        adc["rawWords16"] = Array(repeating: 0, count: 2048)
+        adc["distinctWords"] = 1
+        try rejects(mock(adc, .dma))
     }
 
     static func transport() throws {
@@ -522,9 +563,12 @@ enum AcquisitionTests {
         let base = URL(fileURLWithPath: "docs")
         let fm = FileManager.default
         for card in ["A", "B"] {
-            let paths = ["v12-\(card)-pattern.csv", "v13/v13-\(card)-normal-1.csv", "v13/v13-\(card)-pattern.csv",
+            var paths = ["v12-\(card)-pattern.csv", "v13/v13-\(card)-normal-1.csv", "v13/v13-\(card)-pattern.csv",
                          "v14/v14-\(card)-normal-1.csv", "v14/v14-\(card)-pattern.csv", "v14/v14-\(card)-response.csv",
                          "v28-\(card)-wave.raw", "v31-\(card)-wave.raw"]
+            for version in 35...42 {
+                paths += ["v\(version)-\(card)-wave.raw", "v\(version)-\(card)-wave2.raw"]
+            }
             for path in paths where fm.fileExists(atPath: base.appendingPathComponent(path).path) {
                 let input = try ScopeFrame.load(base.appendingPathComponent(path))
                 try check(input.intervalS == nil && input.startS == nil)
@@ -532,8 +576,15 @@ enum AcquisitionTests {
                     try check(input.unit == "word" && input.count == (path.hasPrefix("v28") ? 512 : 2048))
                     let report = URL(fileURLWithPath: "build/" + path.replacingOccurrences(of: ".raw", with: ".json"))
                     if fm.fileExists(atPath: report.path) {
-                        let checked = try ScopeFrame.load(report)
+                        let checked = try ScopeFrame.load(report, raw: true)
                         try check(checked.values == input.values && checked.metadata.details["card"] == card)
+                        if ["v37", "v38", "v39"].contains(String(path.prefix(3))) {
+                            let codes = try ScopeFrame.load(report)
+                            try check(codes.unit == "code" && codes.intervalS == nil && codes.count == 2048)
+                            let expected = input.values["DMA"]!.map { Double(Int16(bitPattern: UInt16($0)) >> 6) }
+                            try check(codes.values["DMA"] == expected)
+                            try check(codes.metadata.details["dmaRecord"] == (path.hasSuffix("2.raw") ? "2" : "1"))
+                        }
                     }
                 }
                 else { try check(input.unit == "code" && input.count == 96 && input.metadata.details["card"] == card) }

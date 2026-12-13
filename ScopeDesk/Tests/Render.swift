@@ -94,6 +94,17 @@ enum Render {
         precondition(model.frame.channels == ScopeFrame.laneNames && model.frame.count == 512 && model.error == nil)
         model.viewport.set(first: 0, count: 88)
         try render("lanes")
+        let normal = URL(fileURLWithPath: "build/v37-A-wave.json")
+        if FileManager.default.fileExists(atPath: normal.path) {
+            model.open(normal)
+            pump(0.3)
+            model.request.splitLanes = true
+            model.acquire()
+            pump(0.3)
+            precondition(model.frame.channels == ScopeFrame.laneNames && model.frame.count == 512 && model.error == nil)
+            precondition(model.frame.unit == "code" && model.frame.metadata.details["encoding"] == "signed10")
+            try render("recorded-adc")
+        }
         model.request = DeskRequest()
         model.inspector = 2
         model.compare = false

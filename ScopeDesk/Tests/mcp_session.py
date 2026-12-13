@@ -509,6 +509,30 @@ def files(root):
     assert generated['sourceFirst'] == 75 and generated['count'] == 8190
     reply = c.rpc('tools/call', name='scope_samples', arguments={'mode': 'raw', 'frameId': generated['frameId']})
     assert json.loads(reply['content'][0]['text']) == reply['structuredContent']
+
+    # Bare .raw files never imply an encoding. A separately verified host
+    # report describes the signed ADC codes and the hardware slot explicitly.
+    report = dict(card='B', registryID='0xab', record=2, slotStartBytes=262144,
+                  observedBytes=4096, transferLimit=4096, verified=True, transferVerified=True,
+                  internalPatternVerified=False, normalADC=True, signed10Aligned=True, distinctWords=1024,
+                  rawWords16=[(i % 1024) << 6 for i in range(2048)])
+    adc = root / 'adc.json'
+    adc.write_text(json.dumps(report))
+    page = dict(source='file', file=adc.name, first=508, count=12)
+    codes = c.call('open', **page, lanes=True)
+    assert codes['unit'] == 'code' and codes['sourceFirst'] == 127 and not codes['clockKnown']
+    fields = codes['metadata']['details']
+    assert fields['dmaRecord'] == '2' and fields['slotStartBytes'] == '262144' and fields['card'] == 'B'
+    assert fields['encoding'] == 'signed10' and fields['wireEncoding'] == 'signed10Left'
+    assert c.call('samples', frameId=codes['frameId'], mode='raw')['samples'] == {
+        f'L{i}': [508 + i, -512 + i, -508 + i] for i in range(4)}
+    words = c.call('open', **page, raw=True)
+    assert words['unit'] == 'word' and words['metadata']['details']['encoding'] == 'uint16LE'
+    assert c.call('samples', frameId=words['frameId'], mode='raw')['samples']['DMA'] == report['rawWords16'][508:520]
+    for change in [dict(transferVerified=False), dict(normalADC=False), dict(testEncoding='signed10Left'),
+                   dict(rawWords16=[0] * 2048, distinctWords=1), dict(rawWords16=report['rawWords16'][:-1] + [1])]:
+        adc.write_text(json.dumps(dict(report, **change)))
+        c.call('open', **page, error=True, raw=True)
     c.close()
 
 

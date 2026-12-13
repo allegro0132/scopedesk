@@ -69,7 +69,6 @@ private func matchesFlash<T: Equatable>(_ values: [T], high: T, low: T) -> Bool 
 extension ScopeFrame {
     /// Both the original capture and the longer transfer are still in use.
     static let dmaByteCounts: Set<Int> = [1_024, 4_096]
-    static let laneNames = ["L0", "L1", "L2", "L3"]
 
     var canSplitLanes: Bool {
         intervalS == nil && (channels == ["FIFO"] || channels == ["DMA"]) && ["code", "word"].contains(unit)
@@ -157,12 +156,13 @@ extension ScopeFrame {
     }
 
     static func dmaFrame(_ words: [UInt16], source: String, origin: String,
-                         details: [String: String]) throws -> ScopeFrame {
+                         details: [String: String], signedCodes: Bool = false) throws -> ScopeFrame {
         guard dmaByteCounts.contains(words.count * 2) else { throw ScopeError("DMA 数据须为 512 或 2048 个 16 位字") }
         var fields = details
-        fields["encoding"] = "uint16LE"
+        fields["encoding"] = signedCodes ? "signed10" : "uint16LE"
         fields["bytes"] = String(words.count * 2)
-        return try ScopeFrame(channels: ["DMA"], values: ["DMA": words.map(Double.init)], unit: "word",
+        let samples = signedCodes ? words.map { Double(Int16(bitPattern: $0) >> 6) } : words.map(Double.init)
+        return try ScopeFrame(channels: ["DMA"], values: ["DMA": samples], unit: signedCodes ? "code" : "word",
                               startS: nil, intervalS: nil, source: source,
                               metadata: Metadata(format: "dma", origin: origin, totalSamples: words.count,
                                                  details: fields))
@@ -221,12 +221,34 @@ extension ScopeFrame {
             guard r.card == card, validID(r.registryID), r.verified, r.error == nil,
                   dmaByteCounts.contains(r.observedBytes), r.observedBytes == r.rawWords16.count * 2,
                   (r.transferLimit ?? r.observedBytes) == r.observedBytes,
-                  r.transferVerified, r.internalPatternVerified, let symbols = encodings[r.testEncoding],
-                  matchesFlash(r.rawWords16, high: symbols.0, low: symbols.1) else {
-                throw ScopeError("DMA 缓存不完整、身份不符或图样未通过验证")
+                  r.transferVerified else {
+                throw ScopeError("DMA 缓存不完整、身份不符或传输未通过验证")
             }
-            var details = ["card": card, "registryID": r.registryID,
-                           "source": "internalFlash11", "testEncoding": r.testEncoding]
+            let distinct = Set(r.rawWords16).count
+            let aligned = r.rawWords16.allSatisfy { $0 & 63 == 0 }
+            guard (r.distinctWords ?? distinct) == distinct, (r.signed10Aligned ?? aligned) == aligned else {
+                throw ScopeError("DMA 码字种类或对齐状态与报告不符")
+            }
+            var details = ["card": card, "registryID": r.registryID, "distinctWords": String(distinct)]
+            let normal = r.normalADC == true
+            if normal {
+                // Only a verified host report can identify a normal ADC
+                // record. Never infer encoding from low zero bits alone.
+                guard r.signed10Aligned == true, distinct >= 2, r.distinctWords == distinct,
+                      !r.internalPatternVerified, r.testEncoding == nil,
+                      !encodings.values.contains(where: { matchesFlash(r.rawWords16, high: $0.0, low: $0.1) }) else {
+                    throw ScopeError("DMA 正常 ADC 记录未通过码字、左对齐或图样排除检查")
+                }
+                details["source"] = "normalADC"
+                details["wireEncoding"] = "signed10Left"
+            } else {
+                guard r.internalPatternVerified, let encoding = r.testEncoding, let symbols = encodings[encoding],
+                      matchesFlash(r.rawWords16, high: symbols.0, low: symbols.1) else {
+                    throw ScopeError("DMA 内部图样未通过验证")
+                }
+                details["source"] = "internalFlash11"
+                details["testEncoding"] = encoding
+            }
             // A report describes a single slot. Keep its hardware record number
             // separate from the one-based page selector of this file.
             if r.record != nil || r.slotStartBytes != nil {
@@ -236,7 +258,8 @@ extension ScopeFrame {
                 details["dmaRecord"] = String(record)
                 details["slotStartBytes"] = String(offset)
             }
-            return try dmaFrame(r.rawWords16, source: filename ?? "\(card) · DMA", origin: origin, details: details)
+            return try dmaFrame(r.rawWords16, source: filename ?? "\(card) · DMA " + (normal ? "ADC" : "图样"),
+                                origin: origin, details: details, signedCodes: normal && !raw)
         }
     }
 }
@@ -252,7 +275,10 @@ private struct FIFOReport: Decodable {
 }
 
 private struct DMAReport: Decodable {
-    let card, registryID, testEncoding: String
+    let card, registryID: String
+    let testEncoding: String?
+    let normalADC, signed10Aligned: Bool?
+    let distinctWords: Int?
     let verified, transferVerified, internalPatternVerified: Bool
     let observedBytes: Int
     let transferLimit, record, slotStartBytes: Int?

@@ -31,7 +31,7 @@ args = ["--shared"]
 | --- | --- |
 | `--shared` | 允许打开 `~/Library/Application Support/ScopeDesk/latest.scope`。发布新快照后重新调用 `scope_open` 取得新 ID。已经打开的帧仍保留原内容 |
 | `--root /absolute/path` | 仅列出和读取指定目录顶层的 CSV、JSON、PXCAP、RAW 和 SCOPE 文件。使用专用波形目录，文件名也会提供给客户端。不接受隐藏文件、路径分隔符、子目录和符号链接。优先使用 APFS 克隆，无法克隆时只复制不超过 512 MiB 的文件，调用结束后删除临时副本 |
-| `--cache` | 开放两卡已验证的 FIFO 和 DMA 图样缓存。缓存读取之间至少相隔 500 ms。没有配置、写寄存器和单次触发工具 |
+| `--cache` | 开放两卡已验证的 FIFO 和 DMA 缓存。缓存读取之间至少相隔 500 ms。没有配置、写寄存器和单次触发工具 |
 | `--mirror-text` | 对只消费文本内容的客户端，完整镜像较大结果。其余情况优先读取 `structuredContent` |
 
 启用 `--cache` 时，可向 `scope_list` 传 `{"includeStatus":true}`。返回的 `status.cards` 按卡列出 `reportedCaches`、正常记录的 `fifoSequence` 和 DMA 的 `dmaBytes`，未报告的字段省略。可据此选择 `scope_open` 的 `card` 和 `kind`。状态只反映上一次检查，打开页时会验证实际数据。状态刷新与波形读取分别限为每 500 ms 一次。普通 `scope_list` 不调用宿主。
@@ -54,6 +54,7 @@ args = ["--shared"]
 - 打开来源可以改用 `{"source":"shared"}`、`{"source":"file","file":"run.pxcap","record":2,"first":0,"count":65536}` 或 `{"source":"cache","card":"A","kind":"normal"}`。缓存类型为 `normal`、`pattern`、`dma`。支持的输入可用 `raw:true` 读取原始码。模拟源的波形参数用于 A0，`rateHz` 用于全部通道，降低采样率时默认频率随之等比例缩小。
 - 每次 `scope_open` 创建不可变页。段号从 1 开始。打开后所有工具的 `first`、事件索引和包络索引都从该页的 0 开始，窗口为左闭右开。页起点 `sourceFirst` 加上局部索引即源记录点号。各查询响应里的 `sourceFirst` 和 `startS` 已移动到查询窗口起点。
 - 对文件、共享快照或只读缓存里的单路 FIFO 或 DMA，打开时可加 `"lanes":true`。例如 `{"source":"file","file":"wave.raw","first":400,"count":800,"lanes":true}` 返回 L0…L3 各 200 点，`sourceFirst` 为 100。原始字序号为 `4 × (sourceFirst + 局部索引) + 支路号`，物理通道和时基未知。已拆分的快照直接打开即可。
+- 通过校验的正常 ADC DMA 宿主报告默认返回有符号 10 位码，`metadata.details.encoding` 为 `signed10`。在 `scope_open` 传 `"raw":true` 可保留 16 位原始字。内部图样及裸 RAW 一律按原始字读取。`scope_samples` 的 `mode:"raw"` 取已打开帧的逐点值，不改变开帧时的编码选择。详见[采集与输入格式](Acquisition.md)。
 - 读取共享快照时保存返回的 `revision`。下次发送 `{"source":"shared","ifChanged":"上次的 revision 值"}`。当版本相同时只返回 `unchanged:true` 与版本号，不创建新帧，也不重新读取样点。需要换页时省略 `ifChanged`。版本号仅用于判断文件是否替换，每次新读取仍完整校验 SHA-256。
 - `scope_measure.fields` 限定返回指标，例如 `["rms","frequencyHz"]`。每帧缓存最近一个选区的各通道测量和最近一次 FFT。改变频谱分页位置无需重复计算。切换通道、窗函数、选区或其他变换参数会重新计算 FFT。
 - 给 `scope_spectrum` 同时传 `lowHz`、`highHz` 可直接测量频带，例如 `{"frameId":"f1","channel":"A0","lowHz":15400,"highHz":15800}`。返回 `band.rms`、最强频点及实际纳入的端点。更换频带可复用 FFT，省略 `binCount` 时不传幅度数组。`noiseBandwidthHz` 为窗的等效噪声带宽，计算见[频带测量](Analysis.md#频带测量)。

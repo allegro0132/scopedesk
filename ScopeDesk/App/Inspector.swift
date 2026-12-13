@@ -256,10 +256,13 @@ struct DeskInspector: View {
             Picker("缓存", selection: $desk.request.cache) {
                 Text("正常 FIFO").tag(ScopeCacheKind.normal)
                 Text("内部图样").tag(ScopeCacheKind.pattern)
-                Text("DMA 图样").tag(ScopeCacheKind.dma)
+                Text("DMA 波形").tag(ScopeCacheKind.dma)
             }
             if desk.request.cache != .dma {
                 Toggle("保留 32 位原始字", isOn: $desk.request.raw)
+            } else {
+                Toggle("正常 ADC 保留 16 位原始字", isOn: $desk.request.raw)
+                DeskHint("有正常 ADC 标记的报告可查看 10 位有符号码。内部图样始终显示原始字。")
             }
             lanes
             HStack {
@@ -277,7 +280,7 @@ struct DeskInspector: View {
                     LabeledContent("内部图样", value: card.patternReported ? "已报告" : "未就绪")
                     LabeledContent("偏置响应", value: card.responseReported ? "已报告" : "未就绪")
                     LabeledContent("正常 FIFO", value: card.normalReported ? "第 \(card.sequence) / 64 帧" : "未就绪")
-                    LabeledContent("DMA 图样缓存", value: card.dmaBytes.map { "\($0) 字节" } ?? "未就绪")
+                    LabeledContent("DMA 波形缓存", value: card.dmaBytes.map { "\($0) 字节" } ?? "未就绪")
                     DeskHint("状态取自上次检查。读取时会重新核验缓存内容。")
                 }
                 ForEach(status.errors.indices, id: \.self) { i in

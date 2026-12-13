@@ -3,6 +3,7 @@ import Foundation
 /// A page in one record. Index 0 means source sample 'first', at 'startS'.
 /// Never attach a fictitious sampling rate to a register or a DMA dump.
 struct ScopeFrame: Sendable {
+    static let laneNames = ["L0", "L1", "L2", "L3"]
     struct Metadata: Codable, Equatable, Sendable {
         var format: String
         var origin: String
@@ -97,7 +98,9 @@ struct ScopeFrame: Sendable {
     func csv() -> Data {
         let columns = channels.compactMap { values[$0] }
         let averaged = metadata.details["averages"] != nil && ["code", "word"].contains(unit)
-        let suffix = averaged ? "mean-" + unit : unit
+        let signedDMA = unit == "code" && metadata.details["encoding"] == "signed10" &&
+            (channels == ["DMA"] || Set(channels).isSubset(of: Self.laneNames))
+        let suffix = (averaged ? "mean-" : "") + (signedDMA ? "signed10" : unit)
         let names = channels.map { unit == "V" ? $0 : "\($0)_\(suffix)" }
         let header = [intervalS == nil ? "sample" : "time_s"] + names
         var out = Data((header.joined(separator: ",") + "\n").utf8)

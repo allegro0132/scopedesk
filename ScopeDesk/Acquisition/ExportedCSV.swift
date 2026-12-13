@@ -28,11 +28,17 @@ extension ScopeFrame {
               first < Waveform.maxSamples, units.count == 1, let suffix = units.first else {
             throw ScopeError("CSV 表头、单位或选区无效")
         }
-        let averaged = ["mean-code", "mean-word"].contains(suffix)
-        let unit = averaged ? String(suffix.dropFirst(5)) : suffix
+        let averaged = ["mean-code", "mean-word", "mean-signed10"].contains(suffix)
+        let signedDMA = suffix == "signed10" || suffix == "mean-signed10"
+        let unit = signedDMA ? "code" : averaged ? String(suffix.dropFirst(5)) : suffix
         guard !averaged || !raw else { throw ScopeError("平均值无法还原单帧原始码") }
         let valid: ClosedRange<Int>?
-        if math && !raw {
+        if signedDMA {
+            guard !timed, names == ["DMA"] || Set(names).isSubset(of: laneNames) else {
+                throw ScopeError("signed10 CSV 需要 DMA 序列或拆分后的支路")
+            }
+            valid = -512...511
+        } else if math && !raw {
             valid = nil
         } else if Set(names).isSubset(of: ScopeSettings.names), unit == "code" {
             valid = Int(Int16.min)...Int(Int16.max)
@@ -94,6 +100,7 @@ extension ScopeFrame {
             dt = step
         }
         var details = ["firstSample": String(base), "availableSamples": String(rows)]
+        if signedDMA { details["encoding"] = "signed10" }
         if averaged { details["acquisition"] = "average"; details["averages"] = "unknown" }
         if Set(names).isSubset(of: laneNames) {
             details["layout"] = "stride4"
