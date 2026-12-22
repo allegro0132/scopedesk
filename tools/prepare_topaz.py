@@ -18,7 +18,7 @@ def verified(data):
     return data
 
 
-DESK_BUILDS = (274, 275, 276, 277, 278, 279, 280, 285, 286, 287, 288, 289, 290, 291)
+DESK_BUILDS = (274, 275, 276, 277, 278, 279, 280, 285, 286, 287, 288, 289, 290, 291, 292)
 
 
 def completed_desk(cards, version):
@@ -40,6 +40,15 @@ def completed_desk(cards, version):
         if path.is_symlink() or not path.is_file():
             raise ValueError("缺少原始会话回执")
         return json.loads(path.read_bytes())
+    if version == 292:
+        from tools.verify_pfi_session import audit
+        library = Path(os.environ.get("TOPAZ_PFI_LIBRARY") or
+                       Path.home() / "Library/Application Support/ScopeDesk/SD200")
+        expected = json.loads((project / "docs/v292-p6139b.json").read_bytes())
+        if not identical(load("2-end").get("cards"), cards) or not identical(
+                audit(root, library, version=292, p6139b=True), expected):
+            raise ValueError("v292 探头回环、断线对照或最终双卡状态不一致")
+        return
     if version == 291:
         from tools.verify_pfi_session import audit
         library = Path(os.environ.get("TOPAZ_PFI_LIBRARY") or

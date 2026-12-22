@@ -1,0 +1,248 @@
+{
+  "attenuation": 10,
+  "autoDetected": false,
+  "bandwidthMHz": 20,
+  "coupling": "DC",
+  "externalTimebaseVerified": false,
+  "externalVoltageVerified": false,
+  "input": "CH0",
+  "nominalGroupNS": 400,
+  "ohms": 1000000,
+  "operatorProbe": "P6139B",
+  "output": "PFI1",
+  "rangeMV": 1000,
+  "rounds": [
+    {
+      "cards": [
+        {
+          "activeCodes": [
+            [
+              0,
+              2
+            ],
+            [
+              1,
+              2
+            ],
+            [
+              0,
+              2
+            ],
+            [
+              1,
+              2
+            ]
+          ],
+          "card": "A",
+          "checks": 30,
+          "durationUS": 66132,
+          "frameSHA256": "d749f091ba52c4e8174d2574f523650fe96e95e1c01101a48c7a89cfd704a78e",
+          "frames": 652,
+          "matchedLanes": [],
+          "onsetUS": 128658,
+          "restored": true,
+          "retainedBytes": 20029440,
+          "routeEcho": 0
+        },
+        {
+          "activeCodes": [
+            [
+              1,
+              2
+            ],
+            [
+              1,
+              2
+            ],
+            [
+              1,
+              3
+            ],
+            [
+              1,
+              2
+            ]
+          ],
+          "card": "B",
+          "checks": 30,
+          "durationUS": 65909,
+          "frameSHA256": "d2d0e2786c62b7e36af9510d842f9f3d9c336d6d979a6be40d6386f8ac425531",
+          "frames": 652,
+          "matchedLanes": [],
+          "onsetUS": 124526,
+          "restored": true,
+          "retainedBytes": 20029440,
+          "routeEcho": 0
+        }
+      ],
+      "closedSHA256": "016d2db056d8a3af964d21461b266027f68ee2644292931e974138a20f6084cd",
+      "connection": "open",
+      "receiptSHA256": "a2ac0be012e0e4c741e299de4654d12a704b8765cc3e6398c6bf351ba8760ddc",
+      "round": 1,
+      "saved": false
+    },
+    {
+      "cards": [
+        {
+          "activeCodes": [
+            [
+              3,
+              310
+            ],
+            [
+              0,
+              2
+            ],
+            [
+              3,
+              310
+            ],
+            [
+              0,
+              2
+            ]
+          ],
+          "card": "A",
+          "checks": 32,
+          "durationUS": 64502,
+          "frameSHA256": "0324674dcba7fa7c9015627e945bf2b16a3415b359b69d10d3794624c8d20e16",
+          "frames": 652,
+          "fullTrace": [
+            {
+              "amplitudeMV": 325.4603617824614,
+              "duty": 0.5,
+              "finalHighGroups": 10,
+              "frequencyHz": 1000.0,
+              "fullCycles": 64,
+              "highCode": 310,
+              "highGroups": [
+                1250,
+                1250
+              ],
+              "highMV": 328.64075619727373,
+              "lane": 0,
+              "lowCode": 3,
+              "lowMV": 3.1803944148123264,
+              "periodGroups": [
+                2500,
+                2500
+              ],
+              "railSamples": 0
+            },
+            {
+              "amplitudeMV": 325.4603617824614,
+              "duty": 0.5,
+              "finalHighGroups": 11,
+              "frequencyHz": 1000.0,
+              "fullCycles": 64,
+              "highCode": 310,
+              "highGroups": [
+                1250,
+                1250
+              ],
+              "highMV": 328.64075619727373,
+              "lane": 2,
+              "lowCode": 3,
+              "lowMV": 3.1803944148123264,
+              "periodGroups": [
+                2500,
+                2500
+              ],
+              "railSamples": 0
+            }
+          ],
+          "matchedLanes": [
+            0,
+            2
+          ],
+          "onsetUS": 147174,
+          "probe": {
+            "attenuation": 10,
+            "average": {
+              "earlyHighMV": 320.374877984068,
+              "earlyLowMV": 10.968716529168887,
+              "fallDeviationPct": 2.802018587097532,
+              "lateHighMV": 329.51801499002613,
+              "lateLowMV": 1.7855926892661955,
+              "lateSpanMV": 327.73242230075994,
+              "riseDeviationPct": -2.7898173990511905
+            },
+            "earlyUS": [
+              4,
+              24
+            ],
+            "estimatedTipVpp": 3.2773242230075996,
+            "lanes": [
+              {
+                "earlyHighMV": 320.38166945130797,
+                "earlyLowMV": 10.968716529168887,
+                "fallDeviationPct": 2.799524789436674,
+                "lateHighMV": 329.50860632321564,
+                "lateLowMV": 1.7942725156899542,
+                "lateSpanMV": 327.7143338075257,
+                "riseDeviationPct": -2.7850282793147945
+              },
+              {
+                "earlyHighMV": 320.36808651682804,
+                "earlyLowMV": 10.968716529168887,
+                "fallDeviationPct": 2.80451238475839,
+                "lateHighMV": 329.5274236568366,
+                "lateLowMV": 1.7769128628424369,
+                "lateSpanMV": 327.7505107939942,
+                "riseDeviationPct": -2.7946065187875866
+              }
+            ],
+            "lateUS": [
+              400,
+              450
+            ],
+            "model": "P6139B",
+            "nominalCodeStepMV": 1.0601314716041088,
+            "selectedByOperator": true
+          },
+          "restored": true,
+          "retainedBytes": 20029440,
+          "routeEcho": 0
+        },
+        {
+          "activeCodes": [
+            [
+              1,
+              3
+            ],
+            [
+              1,
+              3
+            ],
+            [
+              1,
+              3
+            ],
+            [
+              1,
+              3
+            ]
+          ],
+          "card": "B",
+          "checks": 32,
+          "durationUS": 64845,
+          "frameSHA256": "0b29b072b25a23719704427e426af11793155e634631b4f8f11bee9ba6712c59",
+          "frames": 652,
+          "matchedLanes": [],
+          "onsetUS": 156190,
+          "restored": true,
+          "retainedBytes": 20029440,
+          "routeEcho": 0
+        }
+      ],
+      "closedSHA256": "e0f2c65885f2659b553f50caec42fcbdfa974e651066400a000c306bd6470557",
+      "connection": "A",
+      "receiptSHA256": "ba9286f8778518672bb2eb0437b2ccc6b9f3ae9ea6146478449e4f92793c8fba",
+      "round": 2,
+      "saved": true
+    }
+  ],
+  "simultaneous": false,
+  "storage": "memory",
+  "version": 292
+}

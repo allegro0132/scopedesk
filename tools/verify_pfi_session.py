@@ -72,7 +72,8 @@ def verify_member(item, ordinal, sw, card, expected_lanes, folder, version, pass
     return fields, result
 
 
-def audit(root, library, *, version=291, p6139b=False):
+def audit(root, library, *, version=291, p6139b=False, open_control=False):
+    require(not open_control or version == 292 and p6139b, "unsupported open control")
     require(version in (291,292) and (version == 291 or p6139b), "unknown wiring series")
     def read(name):
         path = root/(name+".json")
@@ -81,14 +82,17 @@ def audit(root, library, *, version=291, p6139b=False):
         return json.loads(path.read_bytes())
 
     require(root.is_dir() and root.resolve(strict=True) == root.absolute() and
-            library.is_dir() and library.resolve(strict=True) == library.absolute(), "unsafe directory")
+            (open_control or library is not None and library.is_dir() and
+             library.resolve(strict=True) == library.absolute()), "unsafe directory")
     setup = verify(root, version=version, probe_loopback=version == 291)
     require(identical(read("verified-setup"), setup), "setup changed")
     old, previous = read("analog-complete"), read("host-analog-complete")
     rounds, ids = [], set()
     series = [("open","open"),("A","coax-ch1"),("B","coax-ch1")]
     if version == 292:
-        series = [("open","p6139b-open"),("A","p6139b-ch0")]
+        series = [("open","p6139b-open")]
+        if not open_control:
+            series.append(("A","p6139b-ch0"))
     elif p6139b:
         # v291 did not store a factor. Bind the separate operator note to
         # the fourth run only, never infer attenuation from waveform height.
@@ -146,16 +150,23 @@ def audit(root, library, *, version=291, p6139b=False):
             result.update(parentSHA256=digest(result), attachmentSHA256=digest(note), rounds=rounds[3:])
         else:
             result["rangeMV"] = 1000
-        result.update(input="CH0", operatorProbe="P6139B", attenuation=10, autoDetected=False)
+        if open_control:
+            result.update(input=None, probeConnected=False, preset="P6139B", presetFactor=10)
+        else:
+            result.update(input="CH0", operatorProbe="P6139B", attenuation=10, autoDetected=False)
     return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("receipts", type=Path)
-    parser.add_argument("library", type=Path)
+    parser.add_argument("library", type=Path, nargs="?")
     parser.add_argument("--version", type=int, choices=(291,292), default=291)
     parser.add_argument("--p6139b", action="store_true")
+    parser.add_argument("--open-control", action="store_true", help="check just the v292 disconnected first round")
     args = parser.parse_args()
-    data = audit(args.receipts,args.library, version=args.version, p6139b=args.p6139b)
+    if args.library is None and not args.open_control:
+        parser.error("missing recording library")
+    data = audit(args.receipts,args.library, version=args.version, p6139b=args.p6139b,
+                 open_control=args.open_control)
     print(json.dumps(data, indent=2, sort_keys=True, allow_nan=False))
