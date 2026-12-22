@@ -242,7 +242,7 @@ struct RingRequest {
         if pfi1 {
             guard memory != nil,seconds==1,layout == .ordinary,position == .zero,
                   stepKey==nil,waitKey==nil,finiteSource==PXIeRingAfterFront,
-                  before.cards.count==2,before.cards.allSatisfy({RingFront.settings($0.probe)==10000})
+                  PFI1Burst.ready(before.cards.map(\.probe)) != nil
             else {throw StreamFrontPlan.invalid}
         }
         let current=try Self.selected(before,card:name,seconds:seconds,stepKey:stepKey,waitKey:waitKey,doubleWindow:doubleWindow,bulk:bulk)

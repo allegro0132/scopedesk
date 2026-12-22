@@ -4,8 +4,15 @@ import AppKit
 final class ScopeDeskEntry: NSObject, NSApplicationDelegate {
     static func main() {
         if Array(CommandLine.arguments.dropFirst()) == ["--check"] {
-            guard let build = try? DeskLauncher.check(), let version = build.linkVersion else { exit(1) }
-            print("PXIeHost", build.number, "ScopeDesk", version)
+            do {
+                let build = try DeskLauncher.check().build
+                guard let version=build.linkVersion else { throw DeskLauncher.Failure.installation }
+                print("PXIeHost", build.number, "ScopeDesk", version)
+            } catch {
+                let message = ((error as? DeskLauncher.Failure) ?? .installation).message
+                FileHandle.standardError.write(Data((message+"\n").utf8))
+                exit(1)
+            }
             return
         }
         let app = NSApplication.shared

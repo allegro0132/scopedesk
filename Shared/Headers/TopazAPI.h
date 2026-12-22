@@ -455,6 +455,7 @@ enum {
     // Distinct one-second request. Requires an explicit output tag, a
     // checked 10 Vpp front and the ordinary single-card stream journal.
     PXIePFI1One = 0x3ef00, PXIePFI1Tag = 0x50464931u,
+    PXIePFI1Passive = 0x3ef01, PXIePFI1PassiveTag = 0x50313058u,
     PXIeRingFour = 0x3f000,
     PXIeRingTen,
     PXIeRingThirty,
@@ -565,7 +566,8 @@ enum {
     PXIeFastAPI = 0x5160011cu,
     PXIeSetupBudgetAPI = 0x5160011du,
     PXIePFI1API = 0x5160011eu,
-    PXIeStampAPI = 0x5160011e,
+    PXIePFI1PassiveAPI = 0x5160011fu,
+    PXIeStampAPI = 0x5160011f,
     PXIeShortChoiceAPI = 0x516000f4,
     PXIeWideAPI = 0x5160000c,
     PXIeLinkAPI = 0x5160000b,

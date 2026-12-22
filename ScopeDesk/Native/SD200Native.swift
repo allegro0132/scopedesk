@@ -457,10 +457,11 @@ struct SD200RAMStream {
     static let probeCommand="desk-pfi1-burst"
     struct ProbeRequest {
         let cards,wiring:String
+        var factor:Int {wiring.hasPrefix("p6139b-") ? 10:1}
         init(_ args:[String]) throws {
             guard (5...6).contains(args.count),args[0]==SD200RAMStream.probeCommand,
                   ["A","B","AB"].contains(args[3]),
-                  ["open","coax-ch0","coax-ch1"].contains(args[4]),
+                  ["open","coax-ch0","coax-ch1","p6139b-open","p6139b-ch0","p6139b-ch1"].contains(args[4]),
                   args.count==5 || args[5]=="--save" else {throw SD200Plan.changed}
             cards=args[3]
             wiring=args[4]
@@ -519,9 +520,9 @@ struct SD200RAMStream {
         }
 
         func plan(for target:SD200Target,card:String,session:UUID,probe:ProbeRequest?=nil) throws -> SD200Plan {
-            if probe != nil {
+            if let probe {
                 guard seconds==1,!both,!shared,layout == .ordinary,target.version>=291,
-                      target.cards.count==2,target.cards.allSatisfy({RingFront.settings($0.probe)==10000})
+                      PFI1Burst.ready(target.cards.map(\.probe))==probe.factor
                 else {throw SD200Plan.changed}
             } else {
                 guard target.cards.allSatisfy({RingFront.settings($0.probe)==1000}) else {throw SD200Plan.changed}

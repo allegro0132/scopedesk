@@ -9,13 +9,21 @@ struct ProbePulse {
     static constexpr uint32_t pin=0x20a34, counter=0x20e20;
     static constexpr uint32_t select=0x30, drive=0x100|select;
     static constexpr uint32_t window=64, durationUS=64000, limitUS=100000;
-    static constexpr uint32_t firstUS=98000, latestUS=140000;
+    static constexpr uint32_t firstUS=98000, latestUS=240000;
     uint32_t stage=0,echo=0,startedUS=0,stoppedUS=0,checks=0,reads=0,writes=0;
+    bool passive=false;
     bool routed=false,started=false,stopped=false,released=false,restored=false;
 
-    static bool request(uint64_t word,unsigned round,unsigned source,unsigned key) {
-        return round && round<=PXIeRingRounds && source==PXIeRingAfterFront && key==10000 &&
-            word==((uint64_t(PXIePFI1Tag)<<32)|(uint64_t(source)<<PXIeRingSourceShift)|round);
+    // The tenfold setting requires its own method and upper word. Reject
+    // load, coupling, position and channel-specific preset tags on both.
+    static bool setting(unsigned key,bool probe) {
+        if (!probe) return key==pxieTomicLivePreset(10000,20);
+        return key==pxieTomicLivePreset(1000,20) || key==pxieTomicLivePreset(1000,300);
+    }
+    static bool request(uint64_t word,unsigned round,unsigned source,unsigned key,bool probe=false) {
+        const uint64_t token=probe ? PXIePFI1PassiveTag:PXIePFI1Tag;
+        return round && round<=PXIeRingRounds && source==PXIeRingAfterFront && setting(key,probe) &&
+            word==((token<<32)|(uint64_t(source)<<PXIeRingSourceShift)|round);
     }
     bool ok() const {
         return stage==6 && routed && started && stopped && released && restored &&
@@ -97,6 +105,7 @@ struct ProbePulse {
     }
     template<class Put> bool publish(unsigned round,Put put) const {
         return put("PXIePFI1Round",round) && put("PXIePFI1Stage",stage) &&
+            put("PXIePFI1ProbeX",passive ? 10:1) &&
             put("PXIePFI1Ready",ok()) && put("PXIePFI1Routed",routed) &&
             put("PXIePFI1Echo",echo) && put("PXIePFI1Started",started) &&
             put("PXIePFI1Stopped",stopped) && put("PXIePFI1Released",released) &&

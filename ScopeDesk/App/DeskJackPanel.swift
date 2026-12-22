@@ -89,14 +89,17 @@ struct DeskJackPanel:View {
     @State private var choice:DeskSMBJack
     @State private var clocks=DeskClockLayout()
     @State private var loopbackChecked=false
+    @State private var outputFactor=1
     @State private var job:DeskProbeJob?
     @State private var result:DeskProbeResult?
     @State private var failed=false
 
-    init(desk:DeskModel,selection:DeskSMBSelection) {
+    init(desk:DeskModel,selection:DeskSMBSelection,measured:DeskProbeResult?=nil,initialFactor:Int=1) {
         self.desk=desk
         self.selection=selection
         _choice=State(initialValue:selection.jack)
+        _outputFactor=State(initialValue:initialFactor)
+        _result=State(initialValue:measured)
     }
 
     var body:some View {
@@ -130,7 +133,9 @@ struct DeskJackPanel:View {
                 }
             }
             Text(choice.purpose).font(.system(size:17,weight:.semibold))
-            details
+            if choice == .pfi1,let result,let trace=result.trace {
+                DeskProbePlot(trace:trace).id(result.probe.retainedSHA256)
+            } else {details}
             if choice.clock && selection.slot != nil {DeskClockPreview(draft:$clocks)}
             if choice == .pfi1,let slot=selection.slot {
                 if result==nil && job==nil {output(slot)}
@@ -147,6 +152,8 @@ struct DeskJackPanel:View {
         .tint(DeskColor.accent)
         .task(id:job?.id) {await run()}
         .onChange(of:choice) {_ in loopbackChecked=false}
+        .onChange(of:outputFactor) {_ in loopbackChecked=false}
+        .onChange(of:desk.hardware?.cards) {_ in loopbackChecked=false}
         .onDisappear {job?.stop()}
         .onChange(of:selection.current(in:desk.devices)) { valid in if !valid {end()} }
     }
@@ -199,25 +206,34 @@ struct DeskJackPanel:View {
             HStack {
                 Label(L("PFI 1 · timed loopback"),systemImage:"waveform.path").font(.headline)
                 Spacer()
-                Text(verbatim:"10 Vpp   ·   1 MΩ   ·   DC   ·   20 MHz").font(mono(12))
+                Picker(L("Wiring"),selection:$outputFactor) {
+                    Text(L("Coax 1×")).tag(1)
+                    Text(verbatim:"P6139B 10×").tag(10)
+                }.labelsHidden().pickerStyle(.segmented).frame(width:248)
             }
-            if desk.probePlan(selection) != nil {
-                Text(L("Use one SMB–BNC cable from PFI 1 to CH 0 or CH 1 on the same card, or leave the output open. Remove other sources and terminators."))
+            if let plan=desk.probePlan(selection,factor:outputFactor) {
+                let band=plan.target.cards.first?.probe["AnalogBandwidthMHz"] ?? 20
+                Text(verbatim:"\(outputFactor==10 ? 1:10) Vpp   ·   1 MΩ   ·   DC   ·   \(band) MHz").font(mono(12))
+                Text(outputFactor==10
+                    ? L("Use a P6139B 10× probe on the same card or leave PFI 1 open. Connect ground first. No direct cable, external source or terminator.")
+                    : L("Use one SMB–BNC cable from PFI 1 to CH 0 or CH 1 on the same card, or leave the output open. Remove other sources and terminators."))
                     .font(.callout).fixedSize(horizontal:false,vertical:true)
                 HStack {
                     Toggle(L("I checked the cable and high impedance"),isOn:$loopbackChecked).toggleStyle(.checkbox)
                     Spacer()
                     Button(L("Output 64 ms and capture · {0}",slot)) {
-                        guard loopbackChecked,choice == .pfi1,desk.probePlan(selection) != nil else {return}
+                        guard loopbackChecked,choice == .pfi1,desk.probePlan(selection,factor:outputFactor) != nil else {return}
                         loopbackChecked=false
-                        desk.captureProbe(selection)
+                        desk.captureProbe(selection,factor:outputFactor)
                         end()
                     }.buttonStyle(.borderedProminent).disabled(!loopbackChecked)
                 }
                 Text(L("One second in RAM. The driver releases PFI 1 before DMA resumes."))
                     .font(.caption).foregroundStyle(DeskColor.muted)
             } else {
-                Text(L("Keep cables disconnected for setup. Prepare both cards at 10 Vpp, 20 MHz, DC, 1 MΩ. Capture A first, then B. Requires the signed v291 host or later."))
+                Text(outputFactor==10
+                    ? L("Disconnect cables for setup. Prepare both cards at 1 Vpp, DC, 1 MΩ, both at 20 or both at 300 MHz. Use P6139B 10× only. Capture A before B. Requires signed v292 or later.")
+                    : L("Keep cables disconnected for setup. Prepare both cards at 10 Vpp, 20 MHz, DC, 1 MΩ. Capture A first, then B. Requires the signed v291 host or later."))
                     .font(.callout).fixedSize(horizontal:false,vertical:true).foregroundStyle(DeskColor.muted)
             }
         }.padding(12).background(DeskColor.well,in:RoundedRectangle(cornerRadius:9))
@@ -231,6 +247,7 @@ struct DeskJackPanel:View {
         HStack(spacing:9) {
             Label(L("Stream · card {0}",slot),systemImage:"waveform").font(.headline)
             Spacer()
+            if result != nil {Button(L("Back to wiring")) {result=nil;loopbackChecked=false}}
             if let job {
                 Button(L("Stop analysis")) {job.stop();self.job=nil}
             } else {
@@ -344,6 +361,113 @@ private struct DeskProbeProgress:View {
                 } else {ProgressView().progressViewStyle(.linear)}
             }
         }
+    }
+}
+
+/// Five milliseconds of actual ADC values. Each horizontal screen column
+/// retains both extrema so a short transient is not hidden by decimation.
+struct DeskProbePlot:View {
+    let trace:DeskProbeTrace
+    @State private var selected:Int?
+    @State private var legacyFactor=1
+
+    private var lane:Int {selected ?? trace.matched.first ?? 0}
+    private var color:Color {DeskColor.trace("L"+String(lane))}
+    private var scale:CenteredLevels.Scale? {trace.scales?.first {$0.columns.contains(lane)}}
+    private var factor:Int {trace.probeX ?? legacyFactor}
+    private func tick(_ value:Double)->String {
+        guard let scale else {return String(format:"%.0f",value)}
+        let mv=value*scale.mvPerCode+scale.zeroMV
+        return abs(mv)<1000 ? String(format:"%.1f mV",mv):String(format:"%.2f V",mv/1000)
+    }
+    private func plot(_ values:[Int16])->some View {
+        let a=Double(values.min() ?? 0),b=Double(values.max() ?? 0)
+        let pad=max(4,(b-a)*0.12),bottom=a-pad,top=b+pad
+        let ink=color
+        return HStack(spacing:7) {
+            VStack(alignment:.trailing) {
+                Text(verbatim:tick(top))
+                Spacer()
+                Text(verbatim:tick((top+bottom)/2))
+                Spacer()
+                Text(verbatim:tick(bottom))
+            }.font(mono(10)).foregroundStyle(DeskColor.muted).frame(width:70,alignment:.trailing)
+            Canvas { context,size in
+                let w=size.width,h=size.height
+                var graticule=Path()
+                for i in 0...10 {
+                    let x=w*CGFloat(i)/10
+                    graticule.move(to:CGPoint(x:x,y:0))
+                    graticule.addLine(to:CGPoint(x:x,y:h))
+                }
+                for i in 0...4 {
+                    let y=h*CGFloat(i)/4
+                    graticule.move(to:CGPoint(x:0,y:y))
+                    graticule.addLine(to:CGPoint(x:w,y:y))
+                }
+                context.stroke(graticule,with:.color(DeskColor.line),lineWidth:1)
+                let n=max(1,min(values.count,Int(w*2)))
+                func y(_ code:Int16)->CGFloat {h*CGFloat((top-Double(code))/(top-bottom))}
+                var path=Path()
+                for i in 0..<n {
+                    let chunk=values[(i*values.count/n)..<((i+1)*values.count/n)]
+                    guard let first=chunk.first,let last=chunk.last,
+                          let low=chunk.min(),let high=chunk.max() else {continue}
+                    let x=w*(CGFloat(i)+0.5)/CGFloat(n)
+                    let p=CGPoint(x:x,y:y(first))
+                    if i==0 {path.move(to:p)} else {path.addLine(to:p)}
+                    path.addLine(to:CGPoint(x:x,y:y(low)))
+                    path.addLine(to:CGPoint(x:x,y:y(high)))
+                    path.addLine(to:CGPoint(x:x,y:y(last)))
+                }
+                context.stroke(path,with:.color(ink),lineWidth:1.25)
+            }
+        }
+        .frame(height:110)
+        .accessibilityElement(children:.ignore)
+        .accessibilityLabel(L("Recorded ADC waveform · L{0} · 5 ms",lane))
+    }
+
+    @ViewBuilder private func readout(_ level:DeskProbeTrace.Level) -> some View {
+        HStack(spacing:8) {
+            Text(verbatim:String(format:"%.2f mVpp",level.spanMV)).foregroundStyle(color)
+            if factor==10 {
+                Text(verbatim:String(format:"≈ %.3f Vpp  ·  10×",level.spanMV/100)).foregroundStyle(DeskColor.accent)
+            }
+        }.font(mono(12,.semibold))
+        Text(L("Early vs late · high {0}% · low {1}% · {2} cycles",
+               String(format:"%+.2f",level.risingPercent),String(format:"%+.2f",level.fallingPercent),level.cycles))
+            .font(.caption).monospacedDigit().foregroundStyle(DeskColor.muted)
+            .help(L("Mean at 4–24 µs compared with 400–450 µs after each edge, as a fraction of late plateau separation."))
+    }
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:7) {
+            HStack(spacing:6) {
+                Picker("ADC",selection:Binding(get:{lane},set:{selected=$0})) {
+                    ForEach(0..<4,id:\.self) { i in
+                        Text(verbatim:"L"+String(i)+(trace.matched.contains(i) ? " •":"")).tag(i)
+                    }
+                }.labelsHidden().pickerStyle(.segmented).frame(maxWidth:236)
+                Spacer(minLength:1)
+                if trace.probeX==nil && trace.levels[lane] != nil {
+                    Picker(L("Display ratio"),selection:$legacyFactor) {
+                        Text(verbatim:"1×").tag(1)
+                        Text(verbatim:"10×").tag(10)
+                    }.labelsHidden().pickerStyle(.segmented).frame(width:95)
+                    .help(L("The original recording has no probe ratio. Only the displayed estimate changes."))
+                } else if trace.probeX==10 {
+                    Text(verbatim:"P6139B 10×").font(mono(10,.semibold))
+                }
+            }
+            plot(trace.columns[lane])
+            HStack {
+                Text(scale==nil ? L("ADC codes"):L("Input estimate"))
+                Spacer()
+                Text(verbatim:"\(trace.rangeMV/1000) Vpp · \(trace.bandMHz) MHz · 500 µs/div")
+            }.font(mono(10)).foregroundStyle(DeskColor.muted)
+            if let level=trace.levels[lane] {readout(level)}
+        }.padding(10).background(DeskColor.well,in:RoundedRectangle(cornerRadius:8))
     }
 }
 

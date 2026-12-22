@@ -60,9 +60,22 @@ struct BurstBus {
 };
 int main() {
     static_assert(PXIePFI1One<PXIeRingFour && PXIePFI1One>PXIeStreamFirst);
+    static_assert(PXIePFI1Passive<PXIeRingFour && PXIePFI1Passive!=PXIePFI1One);
     for (unsigned n=1;n<=PXIeRingRounds;++n) {
+        const uint64_t tx=(uint64_t(PXIePFI1PassiveTag)<<32)|Journal::sequence(PXIeRingAfterFront,n);
+        for (unsigned k=0;k<65536;++k) {
+            assert(ProbePulse::request(tx,n,PXIeRingAfterFront,k,true)==(k==1000 || k==33768));
+            assert(!ProbePulse::request(tx,n,PXIeRingAfterFront,k,false));
+        }
+        for (unsigned k:{1000u,33768u}) {
+            for (unsigned bit=0;bit<64;++bit)
+                assert(!ProbePulse::request(tx^(1ull<<bit),n,PXIeRingAfterFront,k,true));
+            for (unsigned bit=16;bit<32;++bit)
+                assert(!ProbePulse::request(tx,n,PXIeRingAfterFront,k|(1u<<bit),true));
+        }
         const uint64_t seq=(uint64_t(PXIePFI1Tag)<<32)|Journal::sequence(PXIeRingAfterFront,n);
         assert(ProbePulse::request(seq,n,PXIeRingAfterFront,10000));
+        assert(!ProbePulse::request(seq,n,PXIeRingAfterFront,1000,true));
         for (unsigned b=0;b<64;++b)
             assert(!ProbePulse::request(seq^(1ull<<b),n,PXIeRingAfterFront,10000));
         assert(!ProbePulse::request(seq,n-1,PXIeRingAfterFront,10000));
@@ -77,7 +90,7 @@ int main() {
         ProbePulse p{};
         assert(b.tryOnce(p) && p.reads==148 && p.writes==5 && p.checks==36 && p.echo==(echo?0x130u:0u));
         unsigned fields=0;
-        assert(p.publish(1,[&](const char *,uint32_t){++fields;return true;}) && fields==14);
+        assert(p.publish(1,[&](const char *,uint32_t){++fields;return true;}) && fields==15);
         for (unsigned i=1;i<=p.reads;++i) {
             for (bool unplug:{false,true}) {
                 ProbePulse x{};
@@ -104,10 +117,23 @@ int main() {
         b.pci=cmd;
         assert(!b.tryOnce(p) && !b.write);
     }
-    for (uint64_t epoch:{0u,60000u,102001u,200001u}) {
+    for (unsigned start:{98000u,140000u,239999u,240000u}) {
+        ProbePulse p{};
+        BurstBus b;
+        p.passive=true;
+        b.time=100000+start;
+        assert(b.tryOnce(p)==(start<240000) && b.write==(start<240000 ? 5u:0u));
+        unsigned factor=0;
+        assert(p.publish(1,[&](const char *label,uint64_t value){
+            if (!__builtin_strcmp(label,"PXIePFI1ProbeX")) factor=unsigned(value);
+            return true;
+        }));
+        assert(factor==10);
+    }
+    for (uint64_t epoch:{102001u,200001u}) {
         ProbePulse p{};
         BurstBus b;
         assert(!b.tryOnce(p,epoch) && !b.write);
     }
-    std::printf("PFI 1: %u read faults and removals, clock faults, 1024 token mutations, PCI gates passed\n",count);
+    std::printf("PFI 1: %u read faults and removals, clock faults, 3072 token mutations, all passive keys and PCI gates passed\n",count);
 }

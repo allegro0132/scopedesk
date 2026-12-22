@@ -12,7 +12,7 @@ struct PresetBus:Controller {
     unsigned settling=0,statusReads=0,badRead=0,xorBits=1;
     unsigned activity=0,issue=0,observations=0,settles=0,seenAtArm=0,total=0,failAt=0,afterLost=0;
     bool removed=false;
-    unsigned pulse=0,probeWrites=0;
+    unsigned pulse=0,probeWrites=0,probeMv=0,probeBand=0;
     uint32_t route=0;
     bool driving=false;
     void delayUS(unsigned us) {
@@ -55,7 +55,8 @@ struct PresetBus:Controller {
     void MemoryWrite32(unsigned b,unsigned a,uint32_t v) {
         if (pulse && (a==0x20a34 || a==0x20e20)) {
             assert(!removed && cmd==2 && arm && reads==64 && serial.selectors==3 &&
-                   !serial.loadMask && serial.spanMV==10000 && serial.bandMHz==20);
+                   !serial.loadMask && serial.spanMV==probeMv && serial.bandMHz==probeBand &&
+                   ((probeMv==10000 && probeBand==20) || (probeMv==1000 && (probeBand==20 || probeBand==300))));
             const uint32_t seq[]={0x130,2,1,0x30,0};
             assert(probeWrites<5 && seq[probeWrites]==v &&
                    a==((probeWrites==1 || probeWrites==2)?0x20e20u:0x20a34u));

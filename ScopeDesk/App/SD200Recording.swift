@@ -181,6 +181,12 @@ enum SD200Recording {
         if case .manual = self { return ManualFile.referencePage }
         if case .returnStep = self { return ReturnFile.referencePage }
         if case .long(let f) = self { return f.referencePage }
+        if case .stream(let file,_,_,_) = self,let pulse=file.report.front?.pfi1,
+           let regions=try? StreamProbe.Burst.windows(pulse),file.report.periodNS==400 {
+            // Center on the verified 50 ms measurement, not the quiet lead-in.
+            let center=regions[1].lowerBound+regions[1].count/2
+            return min(file.pages,1+center/(RingOverview.pageGroups))
+        }
         return 1
     }
 

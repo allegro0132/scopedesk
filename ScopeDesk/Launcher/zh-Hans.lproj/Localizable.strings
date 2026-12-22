@@ -1,3 +1,4 @@
 "host.installation" = "请检查 /Applications/PXIeHost.app 是否为含 ScopeDesk 的本机签名版本。";
 "host.running" = "正在运行的 PXIeHost 与已安装版本不符。请在采集结束后退出原程序，再打开 ScopeDesk。";
+"host.stale" = "ScopeDesk 正在运行 PXIeHost v%1$ld，已安装 v%2$ld。请先保存录制和草稿，退出旧工作台后再打开 ScopeDesk。";
 "host.opening" = "无法打开内置工作台。请在访达中检查 PXIeHost。";

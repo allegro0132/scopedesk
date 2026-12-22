@@ -25,7 +25,7 @@ DMA_MAP = os.getenv('TOPAZ_DMA_MAP') == '1'
 DMA_LINK = os.getenv('TOPAZ_DMA_LINK') == '1'
 DMA_WIDE = os.getenv('TOPAZ_DMA_WIDE') == '1'
 DMA_STAMP = os.getenv('TOPAZ_DMA_STAMP') == '1'
-VERSION = (('291', '1.290') if DMA_STAMP else ('17', '1.16') if DMA_WIDE else ('16', '1.15') if DMA_LINK else ('15', '1.14') if DMA_MAP else ('14', '1.13') if RESPONSE else ('13', '1.12') if FIFO else ('11', '1.10') if TOMIC else
+VERSION = (('292', '1.291') if DMA_STAMP else ('17', '1.16') if DMA_WIDE else ('16', '1.15') if DMA_LINK else ('15', '1.14') if DMA_MAP else ('14', '1.13') if RESPONSE else ('13', '1.12') if FIFO else ('11', '1.10') if TOMIC else
            ('9', '1.8') if CLIENT and SURVEY else ('7', '1.6') if CLIENT else ('4', '1.3'))
 
 

@@ -1,0 +1,181 @@
+{
+  "attachmentSHA256": "f632757115b4113a1092119c8ab5e0cc3b840bbf29fe7ac2a0ea02b2575caa8f",
+  "attenuation": 10,
+  "autoDetected": false,
+  "bandwidthMHz": 20,
+  "coupling": "DC",
+  "externalTimebaseVerified": false,
+  "externalVoltageVerified": false,
+  "input": "CH0",
+  "nominalGroupNS": 400,
+  "ohms": 1000000,
+  "operatorProbe": "P6139B",
+  "output": "PFI1",
+  "parentSHA256": "9e9ceca41f43db33816f131e9affc4cd79fa198b50efa5e3861ad636d05088ea",
+  "rangeMV": 10000,
+  "rounds": [
+    {
+      "cards": [
+        {
+          "activeCodes": [
+            [
+              2,
+              33
+            ],
+            [
+              1,
+              2
+            ],
+            [
+              2,
+              33
+            ],
+            [
+              1,
+              2
+            ]
+          ],
+          "card": "A",
+          "checks": 32,
+          "durationUS": 64428,
+          "frameSHA256": "658dcad9cfcdef5160785ca063e90d41d1de855532cb7b814b19720119cdbe08",
+          "frames": 652,
+          "fullTrace": [
+            {
+              "amplitudeMV": 331.66170213371515,
+              "duty": 0.5,
+              "finalHighGroups": 1076,
+              "frequencyHz": 1000.0,
+              "fullCycles": 64,
+              "highCode": 33,
+              "highGroups": [
+                1250,
+                1250
+              ],
+              "highMV": 353.05923130363226,
+              "lane": 0,
+              "lowCode": 2,
+              "lowMV": 21.397529169917107,
+              "periodGroups": [
+                2500,
+                2500
+              ],
+              "railSamples": 0
+            },
+            {
+              "amplitudeMV": 331.66170213371515,
+              "duty": 0.5,
+              "finalHighGroups": 1077,
+              "frequencyHz": 1000.0,
+              "fullCycles": 64,
+              "highCode": 33,
+              "highGroups": [
+                1250,
+                1250
+              ],
+              "highMV": 353.05923130363226,
+              "lane": 2,
+              "lowCode": 2,
+              "lowMV": 21.397529169917107,
+              "periodGroups": [
+                2500,
+                2500
+              ],
+              "railSamples": 0
+            }
+          ],
+          "matchedLanes": [
+            0,
+            2
+          ],
+          "onsetUS": 137220,
+          "probe": {
+            "attenuation": 10,
+            "average": {
+              "earlyHighMV": 340.371165178658,
+              "earlyLowMV": 27.758279052068247,
+              "fallDeviationPct": 2.7405925561341977,
+              "lateHighMV": 348.859966204036,
+              "lateLowMV": 18.71013324073283,
+              "lateSpanMV": 330.1498329633032,
+              "riseDeviationPct": -2.5711143595186363
+            },
+            "earlyUS": [
+              4,
+              24
+            ],
+            "estimatedTipVpp": 3.301498329633032,
+            "lanes": [
+              {
+                "earlyHighMV": 340.63194756541634,
+                "earlyLowMV": 27.66633654391626,
+                "fallDeviationPct": 2.7009334808743835,
+                "lateHighMV": 348.69279800739605,
+                "lateLowMV": 18.754934317432344,
+                "lateSpanMV": 329.9378636899637,
+                "riseDeviationPct": -2.443141975834073
+              },
+              {
+                "earlyHighMV": 340.1103827918996,
+                "earlyLowMV": 27.850221560220234,
+                "fallDeviationPct": 2.780251631394012,
+                "lateHighMV": 349.027134400676,
+                "lateLowMV": 18.665332164033316,
+                "lateSpanMV": 330.3618022366427,
+                "riseDeviationPct": -2.6990867432031997
+              }
+            ],
+            "lateUS": [
+              400,
+              450
+            ],
+            "model": "P6139B",
+            "nominalCodeStepMV": 10.698764584958553,
+            "selectedByOperator": true
+          },
+          "restored": true,
+          "retainedBytes": 20029440,
+          "routeEcho": 0
+        },
+        {
+          "activeCodes": [
+            [
+              1,
+              2
+            ],
+            [
+              1,
+              2
+            ],
+            [
+              1,
+              2
+            ],
+            [
+              1,
+              2
+            ]
+          ],
+          "card": "B",
+          "checks": 32,
+          "durationUS": 64527,
+          "frameSHA256": "b0a5f528cd2f0e869a9dcaf67808c5ded90d4b09da06f30e3cbee0da18c04e09",
+          "frames": 652,
+          "matchedLanes": [],
+          "onsetUS": 136054,
+          "restored": true,
+          "retainedBytes": 20029440,
+          "routeEcho": 0
+        }
+      ],
+      "closedSHA256": "b2dc4e5df803bb1d733ef4ad484ef377fa883c8456d8e9049b37e6d7d25a4d93",
+      "connection": "A",
+      "receiptSHA256": "2aa568cf56275a13118de4876d6b5eace36853b03eb0b3bc39b109d3674e08a7",
+      "round": 4,
+      "saved": true
+    }
+  ],
+  "simultaneous": false,
+  "storage": "memory",
+  "version": 291
+}

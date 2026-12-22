@@ -268,7 +268,7 @@ def verify_118_stop(p,result,through,collect):
 
 
 def verify_binding(root,version,through='live',*,collect=False):
-    require(type(version) is int and 118<=version<=291,'unsupported conditioned stream version')
+    require(type(version) is int and 118<=version<=292,'unsupported conditioned stream version')
     require(not collect or through!='live','collect one completed stream at a time')
     root=Path(root)
     p=NativePair(version,root)

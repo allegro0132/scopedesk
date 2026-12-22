@@ -1430,7 +1430,8 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
     if (!entitled(this)) return kIOReturnNotPermitted;
     bool sequenced = false;
 #ifdef PXIE_DMA_STAMP
-    const bool probeBurst=selector==PXIePFI1One;
+    const bool passiveProbe=selector==PXIePFI1Passive;
+    const bool probeBurst=selector==PXIePFI1One || passiveProbe;
     if (probeBurst) selector=PXIeRingOne;
     const bool depth=selector==PXIeDepthBatch || selector==PXIeDepthReceipt;
     const bool joint=(selector>=PXIeJointBegin && selector<=PXIeJointSixteenCommit) ||
@@ -2520,9 +2521,10 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
             if (selector!=PXIeRingOne || !singleFront || state->checked!=2 || prior ||
                 !state->inputLease.fresh() || state->tick || !state->trim || !state->trim->ok() ||
                 state->recordings.attempted!=state->recordings.closed ||
-                !stream::ProbePulse::request(args->scalarInput[2],state->recordings.closed+1,source,front.key()))
+                !stream::ProbePulse::request(args->scalarInput[2],state->recordings.closed+1,source,front.key(),passiveProbe))
                 return kIOReturnNotReady;
             front.probeRequested=true;
+            front.probe.passive=passiveProbe;
             if (!front.canProbe()) return kIOReturnNotReady;
         }
         const bool bulk=PXIeBulkMethod(unsigned(selector));

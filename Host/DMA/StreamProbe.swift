@@ -339,7 +339,7 @@ extension StreamProbe {
             let r=file.report
             guard let pulse=r.front?.pfi1,r.checkedInputClock,r.seconds==1,
                   r.layout == .ordinary,r.periodNS==400,pulse.round==r.round,
-                  r.front?.fields["RingFrontKey"]==10000 else {throw StreamProbe.invalid}
+                  pulse.matches(r.front?.fields["RingFrontKey"],version:r.probeVersion) else {throw StreamProbe.invalid}
             var read=0
             return try scan(pulse,groups:r.groups) { take in
                 try file.visitRetained { bytes in

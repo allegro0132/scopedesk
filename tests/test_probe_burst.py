@@ -3,7 +3,7 @@ import struct
 import unittest
 
 from tools import verify_probe_burst as burst
-from tools.probe_waveform import samples, transitions
+from tools.probe_waveform import samples, transitions, plateau, plateau_rows, plateau_svg, p6139b
 from tools import verify_ring as ring
 
 
@@ -20,6 +20,59 @@ def sample():
 
 
 class Gated(unittest.TestCase):
+    def test_explicit_ratio(self):
+        for key, factor in [(10000,1),(1000,10),(33768,10)]:
+            x = sample()
+            x["probeVersion"] = 292
+            x["front"]["fields"]["RingFrontKey"] = key
+            pulse = x["front"]["pfi1"]
+            pulse.update(probeX=factor,startUS=239999,stopUS=303999)
+            self.assertEqual(ring.probe_fields(x)["PFI1ProbeX"], factor)
+            for bad in (True, None, 0, 11-factor, 1.0, 10.0):
+                pulse["probeX"] = bad
+                with self.assertRaises(ValueError):
+                    ring.probe_fields(x)
+            del pulse["probeX"]
+            with self.assertRaises(ValueError):
+                ring.probe_fields(x)
+            pulse["probeX"] = factor
+            x["probeVersion"] = 291
+            with self.assertRaises(ValueError):
+                ring.probe_fields(x)
+
+    def test_plateau(self):
+        edges = dict(fullCycles=2, risingGroups=[0,2500,5000], fallingGroups=[1250,3750,6250])
+        one = [300]*100 + [330]*1150 + [10]*100 + [0]*1150
+        v = plateau(one*2 + [511]*1251,edges,1,-3)
+        self.assertAlmostEqual(v["lateSpanMV"],330.0)
+        self.assertAlmostEqual(v["riseDeviationPct"],-100/11)
+        self.assertAlmostEqual(v["fallDeviationPct"],100/33)
+        edges["fallingGroups"][0] = 1000
+        with self.assertRaises(ValueError):
+            plateau(one*2,edges,1,0)
+
+    def test_aligned_means(self):
+        from xml.etree import ElementTree as xml
+        one = [300]*100+[330]*1150+[10]*100+[0]*1150
+        traces = [[0]*i+one*2+[330]*50+[0]*100 for i in (100,101)]
+        lanes = [dict(lane=i*2,railSamples=0,**transitions(v,0,330)) for i,v in enumerate(traces)]
+        a = dict(lanes=lanes,estimatedInput=0,card="A",rangeMV=1000,bandMHz=20,
+                 frameSHA256="a"*64,scales=[dict(mvPerCode=1,zeroMV=-3)])
+        with self.assertRaises(ValueError):
+            plateau_rows(a,traces)
+        a["probe"] = p6139b(a,traces)
+        rows = plateau_rows(a,traces)
+        self.assertEqual(len(rows),250)
+        self.assertEqual(rows[2][:4],(4,6,297,7))
+        self.assertAlmostEqual(rows[2][4],-100/11)
+        self.assertAlmostEqual(rows[2][5],100/33)
+        self.assertEqual(rows[-1],(498,500,327,-3,0,0))
+        svg = xml.fromstring(plateau_svg(a,rows))
+        self.assertEqual(len(svg.findall("{*}polyline")),2)
+        lanes[1]["railSamples"] = 1
+        with self.assertRaises(ValueError):
+            plateau_rows(a,traces)
+
     def test_bounded_receipt(self):
         x = sample()
         fields = ring.probe_fields(x)

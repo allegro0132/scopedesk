@@ -349,6 +349,34 @@ import CryptoKit
             z[change.0]=change.1
             precondition(PFI1Burst.read(z)==nil)
         }
+        if target.version>=292 {
+            let hiZ=try SD200Target(status(a,b))
+            for wire in ["p6139b-open","p6139b-ch0","p6139b-ch1"] {
+                let probe=try SD200RAMStream.ProbeRequest(cmd+["AB",wire])
+                precondition(probe.factor==10)
+                let shot=try mode.plan(for:hiZ,card:"A",session:mem.id,probe:probe)
+                precondition(shot.pfi1 && shot.action == .stream("A",1,1,"front"))
+                _=try shot.arguments(before:status(a,b),folder:mem.folder)
+                for incompatible in [invalid,target] {
+                    rejected {_=try mode.plan(for:incompatible,card:"A",session:mem.id,probe:probe)}
+                }
+            }
+            rejected {_=try mode.plan(for:hiZ,card:"A",session:mem.id,probe:request)}
+            for (key,multiplier) in [(10000,1),(1000,10),(33768,10)] {
+                let gate=PFI1Burst(round:2,echo:0,startUS:239999,stopUS:303999,checks:32,probeX:multiplier)
+                let proof=gate.registry.merging(["ProbeVersion":292,"RingRound":2,"RingFrontKey":key,"RingLimit":PXIeRingOneCount]) {_,v in v}
+                precondition(PFI1Burst.read(proof)==gate)
+                for change in [("ProbeVersion",291),("PFI1ProbeX",11-multiplier),("RingFrontKey",17384),
+                               ("PFI1StartUS",240000),("PFI1StopUS",339999)] {
+                    var changed=proof
+                    changed[change.0]=change.1
+                    precondition(PFI1Burst.read(changed)==nil)
+                }
+                var missing=proof
+                missing["PFI1ProbeX"]=nil
+                precondition(PFI1Burst.read(missing)==nil)
+            }
+        }
         let groups=600000
         let scan=try StreamProbe.Burst.scan(pulse,groups:groups) { take in
             let high=UInt64(330)<<6

@@ -196,11 +196,126 @@ extension StreamProbe.Lane {
     }
 }
 
+/// Small verified excerpts for the SMB panel and the replay inspector.
+/// Keeping a result must never pin a whole RAM session or require a live card.
+struct DeskProbeTrace:Sendable {
+    struct Level:Sendable {
+        let spanMV,risingPercent,fallingPercent:Double
+        let cycles:Int
+    }
+    let firstGroup:Int
+    let columns:[[Int16]]
+    let scales:[CenteredLevels.Scale]?
+    let levels:[Level?]
+    let matched:[Int]
+    let probeX:Int?
+    let rangeMV,bandMHz:Int
+
+    static func plateau(_ values:[Int16],_ lane:StreamProbe.Lane,
+                        _ scale:CenteredLevels.Scale) -> Level? {
+        let low=lane.lowQuartileCode,high=lane.highQuartileCode,span=high-low
+        guard lane.candidate,lane.railSamples==0,values.count==lane.groups,
+              span>=16,scale.columns.contains(lane.lane) else {return nil}
+        let negative=low+span*35/100,positive=high-span*35/100
+        var above:Bool?,rise:Int?,fall:Int?,count=0
+        var hi0=0,hi1=0,lo0=0,lo1=0
+        func sum(_ i:Int,_ n:Int)->Int {
+            values[i..<(i+n)].reduce(0) {$0+Int($1)}
+        }
+        // Same hysteresis as StreamProbe. The last incomplete pulse,
+        // power-up edge and the first 4 µs of each plateau are excluded.
+        for i in values.indices {
+            let value=Int(values[i])
+            if above != true && value>=positive {
+                if above==false {
+                    if let a=rise {
+                        guard let b=fall,a+1125<=b,b+1125<=i else {return nil}
+                        hi0+=sum(a+10,50)
+                        lo0+=sum(b+10,50)
+                        hi1+=sum(a+1000,125)
+                        lo1+=sum(b+1000,125)
+                        count+=1
+                    }
+                    rise=i
+                    fall=nil
+                }
+                above=true
+            } else if above != false && value<=negative {
+                if above==true {fall=i}
+                above=false
+            }
+        }
+        guard count==lane.completeCycles,count>=45,hi1>lo1 else {return nil}
+        let delta=Double(hi1-lo1)
+        return Level(spanMV:scale.mvPerCode*delta/Double(count*125),
+                     risingPercent:(Double(hi0)*2.5-Double(hi1))*100/delta,
+                     fallingPercent:(Double(lo0)*2.5-Double(lo1))*100/delta,cycles:count)
+    }
+
+    init(_ file:RingFile,burst:StreamProbe.Burst) throws {
+        let report=file.report
+        guard let front=report.front,front.pfi1==burst.trigger,burst.startGroups.count==3,
+              burst.active.groups==125000,burst.active.lanes.count==4,
+              burst.startGroups[1]>=0,burst.startGroups[1]<=report.groups-burst.active.groups
+        else {throw StreamProbe.invalid}
+        let start=burst.startGroups[1],end=start+burst.active.groups
+        let size=RingOverview.pageGroups
+        var data=Array(repeating:[Int16](),count:4)
+        for number in (1+start/size)...(1+(end-1)/size) {
+            try Task.checkCancellation()
+            let page=try file.page(number)
+            let a=max(0,start-page.firstGroup),b=min(page.columns[0].count,end-page.firstGroup)
+            guard a<b else {throw StreamProbe.invalid}
+            for i in 0..<4 {data[i].append(contentsOf:page.columns[i][a..<b])}
+        }
+        guard data.allSatisfy({$0.count==end-start}) else {throw StreamProbe.invalid}
+        let estimates=try? StreamLevels(file)
+        let hits=burst.matchedLanes
+        matched=hits
+        scales=estimates?.scales
+        levels=burst.active.lanes.map { lane in
+            guard hits.contains(lane.lane),
+                  let scale=estimates?.scales.first(where:{$0.columns.contains(lane.lane)})
+            else {return nil}
+            return Self.plateau(data[lane.lane],lane,scale)
+        }
+        rangeMV=front.rangeMV
+        bandMHz=front.bandMHz
+        probeX=burst.trigger.probeX
+        // Four 5 ms traces, 100 kB total. Include a quarter of a cycle
+        // before a matched rising edge so the first transition is visible.
+        let rise=burst.active.lanes[hits.first ?? 0].firstRisingGroup ?? 625
+        let offset=max(0,min(data[0].count-12500,rise+10*2500-625))
+        firstGroup=start+offset
+        columns=data.map {Array($0[offset..<(offset+12500)])}
+    }
+}
+
+struct DeskProbeMeasurement:Sendable {
+    let report:StreamProbe
+    let burst:StreamProbe.Burst?
+    let trace:DeskProbeTrace?
+
+    init(_ file:RingFile,progress:((_ done:Int,_ total:Int)throws->Void)?=nil) throws {
+        if file.report.front?.pfi1 != nil {
+            let gated=try StreamProbe.Burst.measure(file,progress:progress)
+            report=gated.active
+            burst=gated
+            trace=try DeskProbeTrace(file,burst:gated)
+        } else {
+            report=try StreamProbe.measure(file,progress:progress)
+            burst=nil
+            trace=nil
+        }
+    }
+}
+
 struct DeskProbeResult:Sendable {
     let source:DeskProbeSource
     let fixture:Bool
     let probe:StreamProbe
     var burst:StreamProbe.Burst?=nil
+    var trace:DeskProbeTrace?=nil
 }
 
 /// Local progress only. Never read the connected device or feed the
@@ -230,13 +345,13 @@ final class DeskProbeJob:@unchecked Sendable,Identifiable {
             try observe(.decode)
             self.lock.withLock {self.progress=(n,total)}
         }
-        let burst=file.report.front?.pfi1==nil ? nil:try StreamProbe.Burst.measure(file,progress:update)
-        let measured=try burst?.active ?? StreamProbe.measure(file,progress:update)
+        let measured=try DeskProbeMeasurement(file,progress:update)
         try Task.checkCancellation()
         if let index {
             guard try boundedFile(source.url,maxMiB:1)==index else {throw StreamProbe.invalid}
         }
         try observe(.measurements)
-        return .init(source:source.identity,fixture:file.report.origin=="fixture",probe:measured,burst:burst)
+        return .init(source:source.identity,fixture:file.report.origin=="fixture",probe:measured.report,
+                     burst:measured.burst,trace:measured.trace)
     }
 }

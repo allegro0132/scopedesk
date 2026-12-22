@@ -22,7 +22,7 @@ host=/Applications/PXIeHost.app/Contents/MacOS/PXIeHost
 
 这个小程序的标识是 `com.allegro.ScopeDesk.Launcher`，只负责启动，不包含驱动、采集逻辑或文件关联。独立版的标识是 `com.allegro.ScopeDesk`，可以用来单独分析文件。双击录制文件时，在「打开方式」中选择 PXIeHost 或独立版。两种程序不会把录制路径传给启动入口。
 
-[启动入口源码](../ScopeDesk/Launcher/DeskLauncher.swift)和[宿主校验](../ScopeDesk/Acquisition/DeskHostIdentity.swift)共用固定路径和签名要求。入口核对宿主名称、原生界面标记、版本字段、团队签名和正在运行的进程。它自身只做本机临时签名，没有访问 DriverKit 的授权。用户客户端和板卡握手由签名宿主完成。系统里若有另一份同标识的宿主，先结束采集，再退出多余的程序。
+[启动入口源码](../ScopeDesk/Launcher/DeskLauncher.swift)和[宿主校验](../ScopeDesk/Acquisition/DeskHostIdentity.swift)共用固定路径和签名要求。入口核对宿主名称、原生界面标记、版本字段、团队签名和正在运行的进程。第 3 版启动入口还会比较已载入进程与安装包的代码签名标识。升级后旧窗口若仍在运行，会显示两个版本号并保留旧工作台，不会自动退出或启动另一份。请先保存录制和草稿，再退出原窗口所属的 PXIeHost 并重新打开 ScopeDesk。它自身只做本机临时签名，没有访问 DriverKit 的授权。用户客户端和板卡握手由签名宿主完成。系统里若有另一份同标识的宿主，先结束采集，再退出多余的程序。
 
 在其他已部署签名宿主的开发机上，下面的命令依次用于编译、检查当前窗口复用，以及首次安装。安装时若个人应用目录已有同名项目，将保留原项目并退出。
 

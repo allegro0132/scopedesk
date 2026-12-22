@@ -1896,7 +1896,8 @@ private struct SD200DuoClock:View {
 private struct SD200ProbeReadout:View {
     let file:RingFile
     @State private var scan:UUID?
-    @State private var report:StreamProbe?
+    @State private var measurement:DeskProbeMeasurement?
+    @State private var expanded=false
     @State private var failed=false
     @State private var copied:Bool?
 
@@ -1907,7 +1908,7 @@ private struct SD200ProbeReadout:View {
 
     @MainActor private func analyze() async {
         guard let current=scan else {return}
-        let worker=Task.detached(priority:.utility) { [file] in try StreamProbe.measure(file) }
+        let worker=Task.detached(priority:.utility) { [file] in try DeskProbeMeasurement(file) }
         let result=await withTaskCancellationHandler {
             await worker.result
         } onCancel: {
@@ -1915,7 +1916,7 @@ private struct SD200ProbeReadout:View {
         }
         guard !Task.isCancelled,scan==current else {return}
         switch result {
-        case .success(let value): report=value
+        case .success(let value): measurement=value
         case .failure: failed=true
         }
         scan=nil
@@ -1942,10 +1943,18 @@ private struct SD200ProbeReadout:View {
     }
 
     var body:some View {
-        DisclosureGroup(L("1 kHz square wave · {0}",file.report.card)) {
+        DisclosureGroup(L("1 kHz square wave · {0}",file.report.card),isExpanded:$expanded) {
             VStack(alignment:.leading,spacing:7) {
                 DeskHint(L("Scan the recorded ADC columns using nominal time. This does not enable PFI or verify the source, timebase, or input mapping."))
-                if let report {
+                if let measurement {
+                    let report=measurement.report
+                    if let trace=measurement.trace {
+                        DeskProbePlot(trace:trace)
+                        let hits=trace.matched.map{"L"+String($0)}.joined(separator:" · ")
+                        DeskHint(hits.isEmpty ? L("No ADC column followed the output gate"):
+                            L("Quiet before and after · matched {0}",hits))
+                        DeskHint(L("The table and CSV cover 50 ms inside the burst. Both quiet windows are 50 ms."))
+                    }
                     ForEach(report.lanes,id:\.lane) { lane in column(lane) }
                     Button(L("Copy square wave CSV")) {
                         let board=NSPasteboard.general
@@ -1967,6 +1976,11 @@ private struct SD200ProbeReadout:View {
                     Button(L("Check recorded waveform")) {scan=UUID()}
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
+        }
+        .onAppear {
+            guard file.report.front?.pfi1 != nil,measurement==nil,scan==nil,!failed else {return}
+            expanded=true
+            scan=UUID()
         }
         .task(id:scan) {await analyze()}
         .onDisappear {scan=nil}

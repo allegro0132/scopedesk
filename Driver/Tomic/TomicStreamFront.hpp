@@ -97,7 +97,7 @@ template<class PCI,class Timer> struct Front {
     ProbePulse probe{};
     bool canProbe() const {
         return probeRequested && !paired && !gate.tag && !tag && !watching && !profile.loadMask &&
-            !profile.acMask && profile.key()==10000 && !serial.uncertain && !probe.stage;
+            !profile.acMask && ProbePulse::setting(profile.key(),probe.passive) && !serial.uncertain && !probe.stage;
     }
     bool probeBurst(uint64_t epoch) {
         if (!canProbe() || !prepared || phase!=3 || serial.touched!=3 || !atArm ||
@@ -210,7 +210,7 @@ template<class PCI,class Timer> struct Front {
         if (profile.loadMask ? !record::inputMatches(readyStatus,profile.loadMask) ||
             !record::inputMatches(releasedStatus,0) : (readyStatus || releasedStatus)) return false;
         if (probeRequested && (!probe.ok() || tag || gate.tag || paired || watching ||
-            profile.key()!=10000 || profile.acMask || profile.loadMask)) return false;
+            !ProbePulse::setting(profile.key(),probe.passive) || profile.acMask || profile.loadMask)) return false;
         const unsigned activeWait=internalStep()?120000:0;
         if (pairMoves!=(internalStep()?4u:0u)) return false;
         const unsigned extra=gate.extraWrites()+(watching?22:0)+7*pairMoves;

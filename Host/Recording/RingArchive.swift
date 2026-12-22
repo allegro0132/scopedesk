@@ -196,22 +196,43 @@ struct RingStep:Equatable {
 /// Neither a zero readback nor the route shadow establishes pin voltage.
 struct PFI1Burst:Codable,Equatable,Sendable {
     let round,echo,startUS,stopUS,checks:Int
+    // v291 saved no attenuation declaration. Do not infer the cable type
+    // from a signal's amplitude or from the configured full scale.
+    var probeX:Int?=nil
+    static func available(_ key:Int?,version:Int) -> Int? {
+        if version>=291 && key==10000 {return 1}
+        if version>=292 && (key==1000 || key==33768) {return 10}
+        return nil
+    }
+    static func ready(_ boards:[[String:Int]]) -> Int? {
+        guard boards.count==2,let version=boards[0]["ProbeVersion"],boards[1]["ProbeVersion"]==version,
+              let key=RingFront.settings(boards[0]),RingFront.settings(boards[1])==key else {return nil}
+        return available(key,version:version)
+    }
+    func matches(_ key:Int?,version:Int) -> Bool {
+        guard valid,let x=Self.available(key,version:version) else {return false}
+        return version>=292 ? probeX==x:probeX==nil
+    }
     var valid:Bool {
         (1...16).contains(round) && (echo==0 || echo==0x130) && (5...36).contains(checks) &&
-        (98000..<140000).contains(startUS) && (startUS+64000..<startUS+100000).contains(stopUS)
+        (probeX==nil || probeX==1 || probeX==10) &&
+        (98000..<(probeX==nil ? 140000:240000)).contains(startUS) &&
+        (startUS+64000..<startUS+100000).contains(stopUS)
     }
     var registry:[String:Int] {
-        ["PFI1Round":round,"PFI1Stage":6,"PFI1Ready":1,"PFI1Routed":1,"PFI1Echo":echo,
+        var v=["PFI1Round":round,"PFI1Stage":6,"PFI1Ready":1,"PFI1Routed":1,"PFI1Echo":echo,
          "PFI1Started":1,"PFI1Stopped":1,"PFI1Released":1,"PFI1Restored":1,"PFI1StartUS":startUS,
          "PFI1StopUS":stopUS,"PFI1Checks":checks,"PFI1Reads":4*checks+4,"PFI1Writes":5]
+        v["PFI1ProbeX"]=probeX
+        return v
     }
     static func read(_ p:[String:Int]) -> Self? {
         guard let round=p["PFI1Round"],let echo=p["PFI1Echo"],let start=p["PFI1StartUS"],
               let stop=p["PFI1StopUS"],let checks=p["PFI1Checks"],p["RingRound"]==round,
-              p["RingFrontKey"]==10000,p["RingLimit"]==PXIeRingOneCount,
-              p["ProbeVersion",default:0]>=291 else {return nil}
-        let x=Self(round:round,echo:echo,startUS:start,stopUS:stop,checks:checks)
-        return x.valid && p.filter({$0.key.hasPrefix("PFI1")})==x.registry ? x:nil
+              p["RingLimit"]==PXIeRingOneCount,let v=p["ProbeVersion"] else {return nil}
+        let x=Self(round:round,echo:echo,startUS:start,stopUS:stop,checks:checks,probeX:p["PFI1ProbeX"])
+        guard x.matches(p["RingFrontKey"],version:v),p.filter({$0.key.hasPrefix("PFI1")})==x.registry else {return nil}
+        return x
     }
 }
 
@@ -350,7 +371,7 @@ struct RingFront:Codable,Equatable {
     var rangeMV:Int {Int(preset(0).rangeMV)}
     var bandMHz:Int {Int(preset(0).bandMHz)}
     func valid(version:Int)->Bool {
-        (pfi1==nil || (version>=291 && pfi1?.valid==true && fields["RingFrontKey"]==10000)) &&
+        (pfi1==nil || pfi1?.matches(fields["RingFrontKey"],version:version)==true) &&
         binding>0 && version>=118 && version<=Int(PXIeStampAPI)-0x51600000+5 &&
         tableSHA256.utf8.count==64 && tableSHA256.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)} &&
         Self.validFields(fields,key:presetKey,version:version)

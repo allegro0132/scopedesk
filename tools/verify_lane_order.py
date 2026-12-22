@@ -82,7 +82,7 @@ def depth(suffix, size, fixture=False):
     if suffix == '.pxmanual':
         for n in choices[suffix]:
             if any(size == verify_full_analog.HEADER + verify_manual.large.body_bytes(verify_manual.large.pages(n, v))
-                   for v in (287, 288, 289, 290, 291)):
+                   for v in (287, 288, 289, 290, 291, 292)):
                 return n
     members = 2 if suffix == '.pxjoint' else 1
     for n in choices[suffix]:

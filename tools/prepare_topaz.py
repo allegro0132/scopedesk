@@ -45,8 +45,14 @@ def completed_desk(cards, version):
         library = Path(os.environ.get("TOPAZ_PFI_LIBRARY") or
                        Path.home() / "Library/Application Support/ScopeDesk/SD200")
         expected = json.loads((project / "docs/v291-pfi.json").read_bytes())
-        if not identical(load("3-end").get("cards"), cards) or not identical(audit(root, library), expected):
+        passive = (root / "4-end.json").exists() or (root / "attachment-4.json").exists()
+        final = "4-end" if passive else "3-end"
+        if not identical(load(final).get("cards"), cards) or not identical(audit(root, library), expected):
             raise ValueError("v291 回环记录或最终双卡状态不一致")
+        if passive:
+            expected = json.loads((project / "docs/v291-p6139b.json").read_bytes())
+            if not identical(audit(root, library, p6139b=True), expected):
+                raise ValueError("v291 探头记录或倍率不一致")
         return
     if version == 290:
         from tools.verify_ram import audit

@@ -22,6 +22,23 @@ enum DeskLauncherChecks {
             draft.removeValue(forKey: key)
             precondition(DeskHostBuild(draft)?.linkVersion == nil)
         }
+        let build=DeskHostBuild(info)!
+        let disk=DeskLauncher.Image(build:build,codeID:Data(repeating:17,count:20))!
+        precondition(DeskLauncher.Image(build:build,codeID:Data())==nil)
+        try disk.check(disk)
+        do {
+            try disk.check(DeskLauncher.Image(build:build,codeID:Data(repeating:19,count:20))!)
+            preconditionFailure("A different binary with the same version was accepted")
+        } catch DeskLauncher.Failure.running {}
+        var newInfo=info
+        newInfo["CFBundleVersion"]="292"
+        newInfo["SD200DeskLinkVersion"]=292
+        let installed=DeskLauncher.Image(build:DeskHostBuild(newInfo)!,codeID:Data(repeating:22,count:20))!
+        do {
+            try installed.check(disk)
+            preconditionFailure("An older process would have been activated")
+        } catch DeskLauncher.Failure.stale(280,292) {}
+        print("Verified the running code identity, including changed binaries and stale installations")
         print("Checked fixed host path and rejected 16 invalid or incomplete host descriptions")
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--resources" {
             let root = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
@@ -30,9 +47,13 @@ enum DeskLauncherChecks {
                 guard let bundle = Bundle(url: root.appendingPathComponent(locale + ".lproj")) else {
                     throw DeskLauncher.Failure.installation
                 }
-                for key in ["host.installation", "host.running", "host.opening"] {
+                for key in ["host.installation", "host.running", "host.opening", "host.stale"] {
                     let line = bundle.localizedString(forKey: key, value: nil, table: nil)
                     precondition(!line.isEmpty && line != key && seen.insert(line).inserted)
+                    if key=="host.stale" {
+                        let warning=String(format:line,280,292)
+                        precondition(warning.contains("280") && warning.contains("292"))
+                    }
                 }
             }
             print("Verified English and Simplified Chinese launcher messages")

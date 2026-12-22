@@ -1833,7 +1833,7 @@ struct SD200Plan {
             #if PXIE_NATIVE_DESK
             guard memory != nil,case .stream(_,1,_,"front")=action,position == .zero,
                   trigger==nil,sense==nil,target.version>=291,target.cards.count==2,
-                  target.cards.allSatisfy({RingFront.settings($0.probe)==10000})
+                  PFI1Burst.ready(target.cards.map(\.probe)) != nil
             else {throw Self.changed}
             #else
             throw Self.changed

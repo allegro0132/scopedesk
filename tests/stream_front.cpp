@@ -13,6 +13,7 @@ template<unsigned periodNS=1000> static unsigned exercise(unsigned method,unsign
     auto &c=*hw;
     c.ringMode=true;
     c.pulse=pulse;
+    if (pulse) {c.probeMv=mv; c.probeBand=band;}
     c.streamPeriodNS=periodNS;
     c.clockPair=PXIeClockRounds(method)!=0 || periodNS==400 || periodNS==2000 ||
                 periodNS==4000 || periodNS==10000;
@@ -97,6 +98,11 @@ template<unsigned periodNS=1000> static unsigned exercise(unsigned method,unsign
     assert(front.resolve(&cal,&sweep,tag) && !front.resolve(&cal,&sweep));
     assert(front.tag==tag && front.key()==key && sweep.profile.sameInputs(original));
     front.probeRequested=pulse!=0;
+    if (pulse) {
+        front.probe.passive=mv==10000;
+        assert(!front.canProbe());
+        front.probe.passive=mv==1000;
+    }
     assert(front.canProbe()==(pulse!=0));
     for (unsigned k=0;k<2;++k) {
         const auto pos=k?second:first;
@@ -371,6 +377,13 @@ int main(int argc,char **argv) {
         }
         assert(book.closed==4);
         std::puts("PFI 1, 10 Vpp DC high Z: two gated and two silent records, 2608 DMA windows");
+        for (unsigned band:{20u,300u}) {
+            Journal ten{};
+            for (unsigned pulse:{0u,2u,1u,0u})
+                exercise<400>(PXIeRingOne,1000,band,0,0,0,&ten,nullptr,0,0,0,0,0,0,0,0,pulse);
+            assert(ten.closed==4);
+        }
+        std::puts("P6139B, 1 Vpp high Z at 20 MHz and 300 MHz: 5216 DMA windows");
         return 0;
     }
     if (argc==3 && std::string(argv[1])=="--front-clock") {

@@ -208,7 +208,7 @@ def validate_header(doc,fixture):
                 {'table','front','words','trim'}),'unexpected card fields')
         w,table=c['words'],c['table']
         rid,ver=table['registryID'],table['version']
-        require(type(ver) is int and 106<=ver<=291 and
+        require(type(ver) is int and 106<=ver<=292 and
                 type(w) is list and len(w)==144 and all(type(n) is int and 0<=n<1<<64 for n in w),
                 name+' bootstrap')
         api=0x51600000+ver-5
@@ -409,7 +409,7 @@ def verify_binding(root,version=106,*,final=True,collect=False):
         from collect_desk import read_record
         from verify_calibration import NativePair, final_checks
         from verify_analog import verify_binding as trials, verify_desk_front
-    require(106<=version<=291 and not (final and collect),'unsupported paired session')
+    require(106<=version<=292 and not (final and collect),'unsupported paired session')
     p=NativePair(version,Path(root))
     result=trials(root,version,'front-b',pair=p)
     result['frontResponses']=verify_desk_front(p,result)

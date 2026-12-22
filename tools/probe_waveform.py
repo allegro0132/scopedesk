@@ -4,6 +4,7 @@ from array import array
 import csv
 from hashlib import sha256
 import json
+import math
 from pathlib import Path
 import sys
 from xml.sax.saxutils import escape
@@ -53,7 +54,8 @@ def verify(path):
     levels, = read(path)
     require(levels["card"] == report["card"] and levels["version"] == report["probeVersion"] and
             levels["frameSHA256"] == report["sha256"] and levels["divisor"] == 500 and
-            levels["rangeMV"] == 10000 and levels["bandMHz"] == 20 and
+            (levels["rangeMV"],levels["bandMHz"],report["front"]["pfi1"].get("probeX",1)) in
+            ((10000,20,1),(1000,20,10),(1000,300,10)) and
             levels["tableSHA256"] == report["front"]["tableSHA256"], "capture and estimates disagree")
     hits = burst["matchedLanes"]
     require(hits in ([0,2], [1,3]), "expected exactly one gated pair of ADC columns")
@@ -84,9 +86,137 @@ def verify(path):
     traces.append(samples(raw, control))
     return dict(card=report["card"], version=report["probeVersion"], origin=report["origin"],
                 frameSHA256=report["sha256"], retainedSHA256=sha256(raw).hexdigest(),
-                nominalGroupNS=400, trigger=burst["trigger"], matchingColumns=hits,
+                nominalGroupNS=400, rangeMV=levels["rangeMV"], bandMHz=levels["bandMHz"],
+                trigger=burst["trigger"], matchingColumns=hits,
                 controlColumn=control, estimatedInput=channel, timebaseVerified=False,
                 calibrated=False, scales=levels["scales"], lanes=lanes), traces
+
+
+def plateau(values, edges, step, zero):
+    """Compare 4–24 µs and 400–450 µs after each transition, leaving the last high out."""
+    cycles = edges["fullCycles"]
+    rise = edges["risingGroups"][:-1]
+    fall = edges["fallingGroups"][:-1]
+    periods = edges["risingGroups"][1:]
+    require(cycles > 0 and len(rise) == len(fall) == cycles and
+            all(a+1125 <= b and b+1125 <= c for a,b,c in zip(rise,fall,periods)),
+            "too short for a plateau comparison")
+
+    def mean(edge, start, count):
+        return zero+step*sum(sum(values[i+start:i+start+count]) for i in edge)/(cycles*count)
+
+    high0, low0 = mean(rise,10,50), mean(fall,10,50)
+    high1, low1 = mean(rise,1000,125), mean(fall,1000,125)
+    span = high1-low1
+    require(span > 0, "unresolved plateaus")
+    return dict(earlyHighMV=high0, earlyLowMV=low0, lateHighMV=high1, lateLowMV=low1,
+                lateSpanMV=span, riseDeviationPct=(high0-high1)*100/span,
+                fallDeviationPct=(low0-low1)*100/span)
+
+
+def p6139b(analysis, traces):
+    """The operator supplies the 10X ratio. Nothing here changes the saved ADC codes."""
+    levels = []
+    for lane, values in zip(analysis["lanes"], traces):
+        scale = analysis["scales"][lane["lane"] % 2]
+        levels.append(plateau(values, lane, scale["mvPerCode"], scale["zeroMV"]))
+    require(len(levels) == 2, "both ADC lanes needed")
+    metrics = {k: (levels[0][k]+levels[1][k])/2 for k in levels[0]}
+    return dict(model="P6139B", attenuation=10, selectedByOperator=True, earlyUS=[4,24], lateUS=[400,450],
+                lanes=levels, average=metrics, estimatedTipVpp=metrics["lateSpanMV"]*0.01,
+                nominalCodeStepMV=analysis["scales"][analysis["estimatedInput"]]["mvPerCode"])
+
+
+def plateau_rows(analysis, traces):
+    """Average the two ADC lanes, aligning each high/low phase to its own edge.
+
+    Rows are non-overlapping 2 µs means. Only complete high/low pairs enter
+    the result. A common end time avoids padding across an early transition.
+    """
+    require(analysis.get("probe", {}).get("attenuation") == 10 and
+            len(analysis["lanes"]) == 2 and len(traces) >= 2, "a P6139B measurement is required")
+    metrics = analysis["probe"]["average"]
+    periods = []
+    shortest = 1250
+    for lane, data in zip(analysis["lanes"], traces):
+        require(not lane["railSamples"], "clipped measurement")
+        rise, fall = lane["risingGroups"], lane["fallingGroups"]
+        require(len(rise) == len(fall) == lane["fullCycles"]+1 and
+                0 <= rise[0] < rise[-1] < len(data), "wrong cycle count")
+        for a,b,c in zip(rise,fall,rise[1:]):
+            shortest = min(shortest,b-a,c-b)
+        periods.append((data,rise[:-1],fall[:-1]))
+    require(shortest >= 1125, "not enough plateau data")
+    scale = analysis["scales"][analysis["estimatedInput"]]
+    span = metrics["lateSpanMV"]
+    require(span > 0, "missing amplitude")
+    rows = []
+    for start in range(0, shortest-4, 5):
+        high = low = 0.0
+        for data,rise,fall in periods:
+            def mv(indices):
+                total = sum(sum(data[i+start:i+start+5]) for i in indices)
+                return scale["zeroMV"]+scale["mvPerCode"]*total/(5*len(indices))
+            high += mv(rise)/2
+            low += mv(fall)/2
+        rows.append((start*2//5, start*2//5+2, high, low,
+                     100*(high-metrics["lateHighMV"])/span, 100*(low-metrics["lateLowMV"])/span))
+    return rows
+
+
+def plateau_svg(analysis, rows):
+    """Reveal slow settling apart from edge shape and nominal probe ratio."""
+    probe = analysis["probe"]
+    metrics = probe["average"]
+    pale, faint, grid = "#edf6ff", "#a5b6cb", "#2a384b"
+    green, orange = "#4ce3c4", "#ffc25f"
+    parts = ['<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="800" viewBox="0 0 1440 800">',
+             '<rect width="1440" height="800" fill="#0b111c"/>']
+    def label(x,y,value,sz=17,color=faint,anchor="start"):
+        parts.append(f'<text x="{x}" y="{y}" font-family="Helvetica Neue, Hiragino Sans GB, sans-serif" '
+                     f'font-size="{sz}" fill="{color}" text-anchor="{anchor}">{escape(str(value))}</text>')
+    def line(x,y,u,v,color=grid):
+        parts.append(f'<path d="M{x} {y}L{u} {v}" stroke="{color}" fill="none"/>')
+    card, channel = analysis["card"], analysis["estimatedInput"]
+    label(60,48,f"ScopeDesk    /    PXIe-5160    /    {card}    /    CH {channel}",18,green)
+    label(1380,48,f"{analysis['rangeMV']//1000} Vpp    ·    1 MΩ    ·    DC    ·    {analysis['bandMHz']} MHz",18,faint,"end")
+    label(60,104,"P6139B  10×     /     方波平台偏差",33,pale)
+    label(1380,100,"以各自边沿后 400–450 µs 的平均电平为基线",19,faint,"end")
+    line(60,130,1380,130)
+    for x,key,value,ink in [(60,"输入端平台差",f"{metrics['lateSpanMV']:.2f} mV",pale),
+                            (390,"探尖电压估算",f"{probe['estimatedTipVpp']:.3f} Vpp",pale),
+                            (720,"上升后 4–24 µs",f"{metrics['riseDeviationPct']:+.2f}%",green),
+                            (1050,"下降后 4–24 µs",f"{metrics['fallDeviationPct']:+.2f}%",orange)]:
+        label(x,169,key)
+        label(x,211,value,31,ink)
+
+    subset = [r for r in rows if r[0]>=4]
+    limit = max(1, math.ceil(max(abs(v) for r in subset for v in r[4:])*2.2)/2)
+    def x(us):
+        return round(115+us*2.5,2)
+    def y(pct):
+        return round(460-pct*177/limit,2)
+    for start,end,name in [(4,24,"前段"),(400,450,"基线")]:
+        parts.append(f'<rect x="{x(start)}" width="{x(end)-x(start)}" y="283" height="354" '
+                     'fill="#9cc8fc" fill-opacity="0.13"/>')
+        label(x((start+end)/2),268,name,16,faint,"middle")
+    for i in range(11):
+        u = x(i*50)
+        line(u,283,u,637)
+        label(u,669,i*50,16,faint,"middle")
+    for i in range(-2,3):
+        pct = i*limit/2
+        line(x(0),y(pct),x(500),y(pct),grid if i else "#66788f")
+        label(98,y(pct)+6,f"{pct:g}%",16,faint,"end")
+    for col,ink in [(4,green),(5,orange)]:
+        points = " ".join(f"{x(r[0]+1)},{y(r[col])}" for r in subset)
+        parts.append(f'<polyline points="{points}" stroke="{ink}" stroke-width="2.5" '
+                     'stroke-linejoin="round" fill="none"/>')
+    label(740,709,"距上升沿或下降沿的标称时间  /  µs",18,pale,"middle")
+    count = "、".join(f"L{r['lane']} × {r['fullCycles']}" for r in analysis["lanes"])
+    label(60,759,f"{count} 周期    ·    每点平均 2 µs    ·    偏差以输入端平台差归一化    ·    已略去前 4 µs")
+    label(1380,759,analysis["frameSHA256"][:16],16,faint,"end")
+    return "".join(parts)+"</svg>"
 
 
 def detail(analysis):
@@ -107,6 +237,7 @@ def trace_svg(analysis, traces):
     row = analysis["lanes"][0]
     hit = analysis["matchingColumns"][0]
     card = analysis["card"]
+    probe = analysis.get("probe")
     control = analysis["controlColumn"]
     pale, faint, grid = "#edf6ff", "#a5b6cb", "#2a384b"
     green, orange = "#4ce3c4", "#ffc25f"
@@ -133,8 +264,8 @@ def trace_svg(analysis, traces):
         for level in range(5):
             y = screen(level)
             line(left,y,left+width,y,grid if level else "#4a637e")
-            label(left-18,y+6,str(level),16,faint,align="end")
-        label(54,top+height/2+5,"V",17,faint,align="middle")
+            label(left-18,y+6,str(level*100 if probe else level),16,faint,align="end")
+        label(41,top+height/2+5,"mV" if probe else "V",17,faint,align="middle")
         label(left+width+35,top+height+26,"ms",16,faint,align="middle")
         for lane, data, color in [(hit,traces[0],green),(control,traces[2],orange)]:
             factor = analysis["scales"][lane%2]
@@ -146,21 +277,27 @@ def trace_svg(analysis, traces):
                 indices = sorted({0,chunk.index(min(chunk)),chunk.index(max(chunk)),len(chunk)-1})
                 for j in indices:
                     x = round(left+width*(a+j-first)/count, 2)
-                    y = screen((chunk[j]*factor["mvPerCode"]+factor["zeroMV"])/1000)
+                    y = screen((chunk[j]*factor["mvPerCode"]+factor["zeroMV"])/(100 if probe else 1000))
                     points.append(f"{x},{y}")
             add(f'<polyline points="{" ".join(points)}" fill="none" stroke="{color}" '
                 f'stroke-width="1.65" stroke-linejoin="round" stroke-opacity="0.95"/>')
 
     label(56,48,"ScopeDesk     /     NI PXIe-5160     /     "+card,17,green,600)
-    label(1380,48,"10 Vpp     ·     1 MΩ     ·     DC     ·     20 MHz",18,faint,500,"end")
-    label(56,100,f"PFI 1  →  CH {hit}     同卡回环实测",35,pale,600)
+    label(1380,48,f"{analysis['rangeMV']//1000} Vpp     ·     1 MΩ     ·     DC     ·     {analysis['bandMHz']} MHz",18,faint,500,"end")
+    route = f"PFI 1  →  P6139B  10×  →  CH {hit}" if probe else f"PFI 1  →  CH {hit}     同卡回环实测"
+    label(56,100,route,35,pale,600)
     label(1380,95,f"ADC  L{hit}  +  L{hit+2}      /      {row['fullCycles']} 个完整周期",19,pale,500,"end")
     line(56,127,1384,127)
+    if probe:
+        amplitude = ("CH 输入 · 平台电压差",f"{probe['average']['lateSpanMV']:.1f} mV")
+        voltages = ("探尖 · 10× 估算",f"{probe['estimatedTipVpp']:.3f} Vpp")
+    else:
+        amplitude = ("平台电压差 · 估算",f"{row['amplitudeMV']/1000:.3f} V")
+        voltages = ("低 / 高电平 · 估算",f"{row['lowMV']/1000:.3f} / {row['highMV']/1000:.3f} V")
     for n,(title,value) in enumerate([
             ("频率 · 标称时基",f"{row['frequencyHz']/1000:.3f} kHz"),
             ("占空比",f"{row['duty']*100:.2f}%"),
-            ("平台电压差 · 估算",f"{row['amplitudeMV']/1000:.3f} V"),
-            ("低 / 高电平 · 估算",f"{row['lowMV']/1000:.3f} / {row['highMV']/1000:.3f} V")]):
+            amplitude, voltages]):
         x = 56+328*n
         label(x,162,title,17,faint)
         label(x,202,value,30,pale,600)
@@ -174,7 +311,9 @@ def trace_svg(analysis, traces):
     edge = row["risingGroups"][0]
     plot(605,154,edge-50000,250000,10,edge)
     line(56,819,1384,819)
-    label(56,855,"按本卡校准表换算   ·   标称组间隔 400 ns   ·   完整周期统计已排除关断时的末尾脉冲",17,faint)
+    note = ("纵轴为 CH 输入   ·   取边沿后 400–450 µs 均值   ·   标称组间隔 400 ns   ·   探头倍率由操作者指定"
+            if probe else "按本卡校准表换算   ·   标称组间隔 400 ns   ·   完整周期统计已排除关断时的末尾脉冲")
+    label(56,855,note,17,faint)
     label(1380,855,analysis["frameSHA256"][:16],16,faint,400,"end")
     add("</svg>")
     return "\n".join(parts)+"\n"
@@ -185,9 +324,17 @@ def main():
     parser.add_argument("stream", type=Path)
     parser.add_argument("--csv", type=Path, help="write the 5 ms detail as ADC codes")
     parser.add_argument("--svg", type=Path, help="write a trace with calibration-table estimates")
+    parser.add_argument("--probe", choices=["P6139B"], help="account for an operator-confirmed passive 10X probe")
+    parser.add_argument("--plateau-csv", type=Path, help="write two-lane means in 2 µs intervals")
+    parser.add_argument("--plateau-svg", type=Path, help="plot high/low deviations from the late plateau")
     args = parser.parse_args()
     a, traces = verify(args.stream)
-    targets = [x for x in (args.csv, args.svg) if x]
+    factor = a["trigger"].get("probeX")
+    require(not (args.probe and factor == 1), "operator selection contradicts the saved wiring")
+    if args.probe or factor == 10:
+        a["probe"] = p6139b(a, traces)
+    rows = plateau_rows(a, traces) if args.plateau_csv or args.plateau_svg else None
+    targets = [x for x in (args.csv, args.svg, args.plateau_csv, args.plateau_svg) if x]
     require(len(set(x.resolve() for x in targets)) == len(targets) and
             all(not p.exists() and not p.is_symlink() for p in targets), "choose unused output paths")
     if args.svg:
@@ -195,6 +342,14 @@ def main():
             out.write(trace_svg(a, traces))
     if args.csv:
         export_csv(args.csv, a, traces)
+    if args.plateau_svg:
+        with args.plateau_svg.open("x", encoding="utf-8") as out:
+            out.write(plateau_svg(a, rows))
+    if args.plateau_csv:
+        with args.plateau_csv.open("x", newline="", encoding="utf-8") as out:
+            writer = csv.writer(out)
+            writer.writerow(["startUS","endExclusiveUS","highMV","lowMV","highDeviationPct","lowDeviationPct"])
+            writer.writerows(rows)
     print(json.dumps(a, indent=2, allow_nan=False))
 
 

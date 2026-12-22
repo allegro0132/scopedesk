@@ -245,11 +245,32 @@ enum DeskDevicePanels {
                 #if PXIE_NATIVE_DESK
                 let available=key.hasPrefix("pfi1-active-")
                 let plan=model.probePlan(a)
-                guard (plan != nil)==available,model.probePlan(b)==nil,
+                let passive=model.probePlan(a,factor:10)
+                guard (passive != nil) == (!available && (model.hardware?.cards.first?.probe["ProbeVersion"] ?? 0)>=292),
+                      passive?.pfi1 != false,model.probePlan(b,factor:10)==nil,model.probePlan(a,factor:2)==nil,
+                      (plan != nil)==available,model.probePlan(b)==nil,
                       !available || (plan?.pfi1==true && plan?.action == .stream("A",1,1,"front"))
                 else {throw ScopeError(key)}
                 #endif
-                content=AnyView(DeskJackPanel(desk:model,selection:a)
+                var reading:DeskProbeResult?
+                if key.hasPrefix("pfi1-replay-"),let path=ProcessInfo.processInfo.environment["SD200_PFI_FIXTURE"] {
+                    let url=URL(fileURLWithPath:path)
+                    guard let source=DeskProbeSource(url,card:"A") else {throw ScopeError(key)}
+                    let answer=try await Task.detached {try DeskProbeJob(source).read()}.value
+                    let item=try SD200Recording.open(url)
+                    guard let trace=answer.trace,let gate=answer.burst,trace.matched==[0,2],
+                          trace.levels[0] != nil,trace.levels[2] != nil,
+                          trace.levels[1]==nil,trace.levels[3]==nil,
+                          trace.columns.count==4,trace.columns.allSatisfy({$0.count==12500}),
+                          trace.probeX==gate.trigger.probeX,item.focus>1,item.focus<=item.pages,
+                          (item.focus-1)*RingOverview.pageGroups<=gate.startGroups[1]+62500,
+                          gate.startGroups[1]+62500<item.focus*RingOverview.pageGroups
+                    else {throw ScopeError(key)}
+                    print("PFI1 replay",item.focus,trace.firstGroup,trace.levels.compactMap{$0})
+                    reading=answer
+                }
+                let ratio=key.hasPrefix("pfi1-passive-") ? 10:1
+                content=AnyView(DeskJackPanel(desk:model,selection:a,measured:reading,initialFactor:ratio)
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
                     .background(DeskColor.background))
             } else if library,let path=ProcessInfo.processInfo.environment["SD200_RAM_FIXTURE"] {
@@ -436,6 +457,10 @@ enum DeskDevicePanels {
         func paths(_ language:String) async throws {
             _=try await snapshot("pfi1-active-"+language,loopback)
             _=try await snapshot("pfi1-unavailable-"+language,ready)
+            _=try await snapshot("pfi1-passive-"+language,ready)
+            if ProcessInfo.processInfo.environment["SD200_PFI_FIXTURE"] != nil {
+                _=try await snapshot("pfi1-replay-"+language,ready,map:false)
+            }
             let status:[(String,[Endpoint],DeskSignalChoice)]=[
                 ("local",legacy,.init(path:.local,slot:.b)),
                 ("edge",ready,.init(path:.local)),

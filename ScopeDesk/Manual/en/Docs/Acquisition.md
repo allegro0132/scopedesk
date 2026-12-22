@@ -110,6 +110,12 @@ Click CLK IN, CLK OUT, PFI 0 or PFI 1 on a PXIe-5160 to see its functions. Two- 
 3. When both cards have stopped without errors, use one SMB–BNC coaxial cable to connect PFI 1 to CH 0 or CH 1 on the same card. Remove external terminators and all other sources. Repeat only the dedicated loopback procedure in step 2. Remove the cable before preparing again, changing input settings or making any ordinary capture.
 4. Select **Check open stream**. A match requires stable cycles during output and quiet baselines on both sides. Confirm physical wiring separately. The frequency uses the nominal timebase. Neither frequency nor estimated voltage establishes calibration.
 
+**P6139B 10× passive probe** (signed host, v292 and later)
+
+1. With all cables disconnected, prepare all four inputs at 1 Vpp, DC, 1 MΩ, zero offset and 20 MHz. Alternatively set all four to 300 MHz. Select **P6139B 10×** and run the open controls on A and B as above. **Never connect the output directly by coax in this mode.**
+2. With both outputs off and no errors, plug the probe BNC into CH 0 or CH 1 on the same card. Use a suitable adapter or fixed test point. Connect ground to the PFI 1 shield first, then the tip to the signal. Keep needles out of the SMB jack. Leave all other cables disconnected. Check the probe setting and high impedance, then repeat the timed captures in order. Remove the tip first, followed by ground and BNC.
+3. Replay opens on the output interval. Select an ADC column for a 5 ms waveform, input plateau separation and the estimated 10× tip voltage. Early deviations compare the means 4–24 µs and 400–450 µs after each edge, divided by the late plateau separation. Without verified front-end data the graph uses raw codes. Probe selection is manual. For v291 recordings the display starts at 1× and lets you select 10×. This leaves the file and hardware unchanged.
+
 For a two-channel module in this chassis, select PFI 1 and choose **Check open stream** to analyze a recording directly in RAM. Use **Choose recording** for a saved `.pxstream` or a paired `AB.pxduo`. Selecting B analyzes the B member of the pair even if you were viewing A. **Stop analysis** stops the scan. Closing the panel preserves the original trace and settings.
 
 The table reports complete cycles, nominal frequency and duty for each ADC column. Hover for reasons a column did not match, or copy all the results as CSV. A match alone cannot identify the source, confirm wiring or calibrate the timebase.
