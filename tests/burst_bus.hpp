@@ -1,6 +1,6 @@
 #pragma once
 #include "edge_fast_bus.hpp"
-#include "../TomicEdgeBurst.hpp"
+#include "../Driver/Tomic/TomicEdgeBurst.hpp"
 #include <array>
 
 namespace burst=topaz::analog::burst;

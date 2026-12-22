@@ -18,4 +18,4 @@
 
 5160 的每组数据含四个 16 位字，算术右移 6 位得到有符号码。面板按字位置显示。输入通道顺序、增益、时基和跨卡偏斜仍待外部校验，当前不换算为伏特或时间。
 
-相关代码见[测量与降采样](../Playback.swift)、[面板](../PlaybackView.swift)和[逐点核对](../tests/PlaybackTests.swift)。
+相关代码见[测量与降采样](../Host/Recording/Playback.swift)、[面板](../Host/UI/PlaybackView.swift)和[逐点核对](../tests/PlaybackTests.swift)。

@@ -1,6 +1,6 @@
 #include "record_bus.hpp"
 #include "wave_bus.hpp"
-#include "../LiveStream.hpp"
+#include "../Driver/DMA/LiveStream.hpp"
 
 struct ActiveBoard : WaveBus {
     ActiveBoard() { seek=0; initial=8192; }

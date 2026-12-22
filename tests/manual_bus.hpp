@@ -2,7 +2,7 @@
 #include <array>
 #include "cross_event_bus.hpp"
 #include "passive_bus.hpp"
-#include "../TomicManual.hpp"
+#include "../Driver/Tomic/TomicManual.hpp"
 
 namespace manual=analog::manual;
 struct ManualBus final:CrossBus<false> {

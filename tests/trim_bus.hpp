@@ -1,6 +1,6 @@
 #pragma once
 #include "analog_bus.hpp"
-#include "../TomicReadback.hpp"
+#include "../Driver/Tomic/TomicReadback.hpp"
 #include <fstream>
 #include <memory>
 using namespace topaz::tomic;

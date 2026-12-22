@@ -2,7 +2,7 @@
 #include "record_bus.hpp"
 #include <memory>
 #include "wave_bus.hpp"
-#include "../StreamBlocks.hpp"
+#include "../Driver/DMA/StreamBlocks.hpp"
 namespace seq=topaz::stream;
 struct Controller: RecordBus {
     unsigned failure=0, reads=0;

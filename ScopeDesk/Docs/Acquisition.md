@@ -12,7 +12,7 @@
 | 电压 CSV | V | 无法反推 ADC 码 | UTF-8，首列 `time_s`，其余列为 A0、A1、B0、B1 的非空子集，最多 128 MiB |
 | [I/Q CSV](SigMF.md#csv-与-wav) | V、FS、code 或 word | 按列后缀读入 | 双列共用时间轴，如 `time_s,I,Q` 或 `time_s,I_FS,Q_FS`。用 I 作实部，Q 作虚部 |
 | Binary16 JSON | V | 有符号 16 位码 | `startS`、`intervalS` 与每路 `gain`、`offset`、`codes`，最多 32 MiB |
-| [PXCAP](../../CaptureArchive.swift) | 有标定为 V，否则为有符号 16 位码 | 始终可选原始码 | 记录的采样时钟和触发原点，支持分段和跨块分页 |
+| [PXCAP](../../Shared/CaptureArchive.swift) | 有标定为 V，否则为有符号 16 位码 | 始终可选原始码 | 记录的采样时钟和触发原点，支持分段和跨块分页 |
 | 原始码 CSV | code 或 word | 原样 | `sample` 为索引，`time_s` 为已知时基。保留通道名和单位后缀 |
 | 96 字 FIFO CSV、宿主报告 JSON 或缓存 | code | 无符号 32 位原始字 | 字序号。支持旧版内部图样、带序号的正常记录和图样，以及七帧偏置响应 CSV |
 | DMA RAW、内部图样报告或缓存 | word | 无符号 16 位原始字 | 1024、4096 或 16640 字节，按小端读出 512、2048 或 8320 个字。裸文件只确定长度和字序 |

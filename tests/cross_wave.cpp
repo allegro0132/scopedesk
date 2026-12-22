@@ -1,5 +1,5 @@
 #include "wave_bus.hpp"
-#include "../CrossIndex.hpp"
+#include "../Driver/Trigger/CrossIndex.hpp"
 
 // Separate slot geometry for common PXI reference captures. Only the
 // event decoder can supply a seek. Never accept geometry in an RPC.

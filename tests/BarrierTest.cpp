@@ -1,4 +1,4 @@
-#include "../TriggerBarrier.h"
+#include "../Shared/Headers/TriggerBarrier.h"
 #include <cassert>
 #include <cstdio>
 using namespace topaz::cross;

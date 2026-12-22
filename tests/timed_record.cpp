@@ -1,6 +1,6 @@
 #include "record_bus.hpp"
 #include "events_bus.hpp"
-#include "../FiniteSeries.hpp"
+#include "../Driver/DMA/FiniteSeries.hpp"
 #include "wave_bus.hpp"
 
 // Two views of a single PCI device. The DMA fixture owns the PCI command

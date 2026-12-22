@@ -1,5 +1,5 @@
 #include "edge_fast_bus.hpp"
-#include "../TomicFullProtocol.hpp"
+#include "../Driver/Tomic/TomicFullProtocol.hpp"
 #include <fstream>
 #include <cstring>
 

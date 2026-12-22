@@ -3,7 +3,7 @@
 # user client, start a process in /Applications, or read from a device.
 source "$(dirname "$0")/../swift.sh"
 source ScopeDesk/Native/test-sources.sh
-link=(ScopeDesk/App/{DeskDiscovery,DeskStreamSession,DeskDuoSession}.swift Chassis.swift Transport.swift "${testNativeSources[@]}")
+link=(ScopeDesk/App/{DeskDiscovery,DeskStreamSession,DeskDuoSession}.swift Host/Chassis.swift Host/Transport.swift "${testNativeSources[@]}")
 dir="$out/native-test"
 mkdir -p "$dir"
 if [[ "${1:-}" != --reuse ]]; then

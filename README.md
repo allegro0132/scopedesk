@@ -4,6 +4,20 @@
 
 在 Apple Silicon Mac 上，签名的 PXIeHost 内置 ScopeDesk，直接调用 DriverKit 驱动。两张 PXIe-5160 分别位于 PXIe-8379 下游端口 2 和 3，记为 A、B。每卡有两个模拟输入，[能力表](docs/inventory.md#如何解读)报告两组 1,024 MiB 存储器。初始化、采集、DMA 和回放都在本机完成。运行时无需另一台主机。
 
+## 代码目录
+
+| 目录 | 内容 |
+| --- | --- |
+| [Driver](Driver/) | DriverKit 扩展和 IIG 接口，按 Topaz、Tomic、DMA 和触发功能分目录 |
+| [Shared](Shared/) | 宿主与 ScopeDesk 共用的采集和波形模型，跨语言接口在 [Headers](Shared/Headers/) |
+| [Host](Host/) | PXIeHost 入口、设备通信、模拟前端、DMA、触发、录制回放和界面 |
+| [ScopeDesk](ScopeDesk/) | 桌面应用、原生集成、分析、协议服务及其测试 |
+| [tests](tests/) | 驱动和宿主的 C++、Swift、Python 测试及夹具 |
+| [tools](tools/) | 设备检查、数据验证和离线分析工具 |
+| [docs](docs/) | 设计记录、验证报告和回放数据 |
+
+从仓库根目录运行 `bash build.sh` 构建项目，运行 `bash test.sh` 执行默认离线测试。单独运行 Python 测试可用 `python3 -m unittest discover -s tests`。
+
 ## 在 Mac 上使用
 
 当前版本用于**断开外部信号的机内验证**。先按下列步骤确认当前绑定，再查看[各模式的实卡进展](#两种采集模式)、[已验证的回放包](#已能直接查看的双卡数据)或[版本记录](#近期版本与验证记录)。编译出的新功能要等对应版本的签名宿主和扩展均已启用，才能操作板卡。

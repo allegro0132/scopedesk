@@ -1,5 +1,5 @@
 #include "band_fixture.hpp"
-#include "../TomicSense.h"
+#include "../Shared/Headers/TomicSense.h"
 #include <cstdio>
 
 static void coverage() {

@@ -1,5 +1,5 @@
 #pragma once
-#include "../DMALink.hpp"
+#include "../Driver/DMA/DMALink.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>

@@ -1,7 +1,7 @@
 #pragma once
 #include "edge_bus.hpp"
 #include "events_bus.hpp"
-#include "../TomicEdgeDMA.hpp"
+#include "../Driver/Tomic/TomicEdgeDMA.hpp"
 
 struct EdgeBus: EventsBus {
     InputBus board;

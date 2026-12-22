@@ -1,0 +1,56 @@
+#pragma once
+#include "../../Shared/Headers/TopazAPI.h"
+
+// Positions are group counts before the hardware reference, not command
+// words. Only fixed-input captures accept a nonzero option.
+namespace topaz::record {
+// Only a full-rate fixed-input comparator can extend the interval.
+// In a shared capture B verifies spacing without programming a delay.
+struct Holdoff {
+    unsigned code=0;
+    constexpr unsigned us() const { return code && code<=4 ? 2500u<<(code-1) : 0; }
+    constexpr unsigned ticks() const { return us()*625u/4u; }
+    // Only an explicitly selected single-arm window extends the budget.
+    // Older requests and shared receivers keep the original profiles.
+    constexpr bool valid(unsigned slots,unsigned window=0) const {
+        if (window>2 || (window && PXIeStampAPI<PXIeInputWindowAPI)) return false;
+        if (!code) return true;
+        if (code>4 || PXIeStampAPI<0x516000a2u ||
+            (slots!=2 && slots!=4 && slots!=8 && slots!=16)) return false;
+        const bool extended=window && PXIeStampAPI>=PXIeInputLongHoldAPI;
+        if (slots==16 && !extended) return false;
+        const unsigned limit=!extended ? PXIeInputDefaultUS :
+            window==1 ? PXIeInputMediumUS:PXIeInputLongUS;
+        const uint64_t span=PXIeCrossPreTicks+PXIeCrossPostTicks;
+        return span+(slots-1)*uint64_t(ticks())<uint64_t(limit)*625/4;
+    }
+    constexpr bool joint() const { return valid(2) && (!code || PXIeStampAPI>=0x516000adu); }
+    constexpr unsigned tag(unsigned base) const { return base|(code<<16); }
+};
+static_assert(Holdoff{}.ticks()==0 && Holdoff{1}.ticks()==390625 && Holdoff{4}.ticks()==3125000);
+// Only paired fixed inputs may change the shared wait. Bind both
+// request tags and both immutable receipts to the same preset.
+constexpr bool jointWindow(unsigned window) {
+    return window<=2 && (!window || PXIeStampAPI>=PXIeJointWindowAPI);
+}
+constexpr unsigned timedMarker(unsigned base,unsigned window) {
+    return base | (window*PXIeInputWindowTag);
+}
+static_assert((PXIeJointWindowUnit<<8)==PXIeInputWindowTag);
+struct Origin {
+    unsigned code=0;
+    static constexpr unsigned groups=PXIeDepthPre+PXIeDepthPost;
+    constexpr bool valid() const { return code<=3 && (!code || PXIeStampAPI>=0x51600099u); }
+    constexpr bool joint() const {return valid() && (!code || PXIeStampAPI>=0x516000a0u);}
+    constexpr unsigned before() const { return code ? code*(groups/4) : unsigned(PXIeDepthPre); }
+    constexpr unsigned lead() const { return before()/8; }
+    constexpr unsigned trail() const { return (groups-before())/8+9; }
+    constexpr unsigned marker(unsigned base) const { return base+(code<<8); }
+    constexpr bool operator==(Origin other) const {return code==other.code;}
+};
+static_assert(Origin::groups==2639936 && Origin::groups%64==0 &&
+              Origin{}.lead()==PXIeCrossPreTicks && Origin{}.trail()==PXIeCrossPostTicks &&
+              Origin{1}.lead()==82498 && Origin{1}.trail()==247503 &&
+              Origin{2}.lead()==164996 && Origin{2}.trail()==165005 &&
+              Origin{3}.lead()==247494 && Origin{3}.trail()==82507);
+}

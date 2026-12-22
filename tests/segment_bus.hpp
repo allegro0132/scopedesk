@@ -1,7 +1,7 @@
 #pragma once
 #include "passive_bus.hpp"
 #include "band_fixture.hpp"
-#include "../TomicInput.hpp"
+#include "../Driver/Tomic/TomicInput.hpp"
 #include <array>
 #include <cstring>
 

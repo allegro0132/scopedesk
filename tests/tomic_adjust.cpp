@@ -1,5 +1,5 @@
 // All operations use synthetic settings and a virtual serial interface.
-#include "../TomicAdjust.hpp"
+#include "../Driver/Tomic/TomicAdjust.hpp"
 #include <array>
 #include <cassert>
 #include <cstdio>

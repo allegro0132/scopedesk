@@ -1,6 +1,6 @@
 #pragma once
 #include "burst_bus.hpp"
-#include "../TomicJointBurst.hpp"
+#include "../Driver/Tomic/TomicJointBurst.hpp"
 
 namespace quad=topaz::analog::jointBurst;
 namespace bx=topaz::cross;

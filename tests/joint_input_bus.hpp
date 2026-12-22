@@ -3,7 +3,7 @@
 #include "passive_bus.hpp"
 #include "trim_bus.hpp"
 #include "band_fixture.hpp"
-#include "../TomicJointInput.hpp"
+#include "../Driver/Tomic/TomicJointInput.hpp"
 namespace ji=analog::jointInput;
 
 // A and B sample the same edge instants but use different epochs.

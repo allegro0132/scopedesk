@@ -2,7 +2,7 @@
 #include <iostream>
 #include "edge_fast_bus.hpp"
 #include "cross_event_bus.hpp"
-#include "../TomicCoupled.hpp"
+#include "../Driver/Tomic/TomicCoupled.hpp"
 namespace co=analog::coupled;
 
 // Simulate clocks with different origins at the nominal 156.25 MHz.

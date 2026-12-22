@@ -1,6 +1,6 @@
 #pragma once
 #include "link_bus.hpp"
-#include "../FiniteRecord.hpp"
+#include "../Driver/DMA/FiniteRecord.hpp"
 namespace rec=topaz::record;
 
 struct RecordBus: LinkBus {

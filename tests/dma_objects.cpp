@@ -1,9 +1,9 @@
 // Real MapBackend and link machine, test-only facsimiles of the four
 // DriverKit calls, and a virtual PCI device. Never link DriverKit here.
 #include "stream_bus.hpp"
-#include "../DMAWindowObjects.hpp"
+#include "../Driver/DMA/DMAWindowObjects.hpp"
 #define PXIE_FAKE_DMA_OBJECTS 1
-#include "../DriverKitDMA.hpp"
+#include "../Driver/DMA/DriverKitDMA.hpp"
 
 using Objects=WindowObjects<MapBackend>;
 template<class Block>

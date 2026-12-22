@@ -1,5 +1,5 @@
 #pragma once
-#include "../TopazSurvey.hpp"
+#include "../Driver/Topaz/TopazSurvey.hpp"
 #include <array>
 #include <cassert>
 #include <cstdio>

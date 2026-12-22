@@ -4,10 +4,10 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include "../TopazAPI.h"
-#include "../TriggerBarrier.h"
-#include "../PreviewFeed.h"
-#include "../StreamRing.h"
+#include "../Shared/Headers/TopazAPI.h"
+#include "../Shared/Headers/TriggerBarrier.h"
+#include "../Shared/Headers/PreviewFeed.h"
+#include "../Shared/Headers/StreamRing.h"
 
 int main(int argc, char **argv) {
     if (argc != 2) return 2;

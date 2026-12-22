@@ -1,4 +1,4 @@
-#include "../TomicTriggerFilter.h"
+#include "../Shared/Headers/TomicTriggerFilter.h"
 #include <cassert>
 #include <cmath>
 #include <cstring>

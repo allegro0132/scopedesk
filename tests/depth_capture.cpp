@@ -1,5 +1,5 @@
 #include "stream_bus.hpp"
-#include "../DepthCapture.hpp"
+#include "../Driver/DMA/DepthCapture.hpp"
 namespace dp=topaz::depth;
 
 static dp::Plan geometry(unsigned ticks,bool fixture=false) {

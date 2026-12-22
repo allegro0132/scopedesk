@@ -1,4 +1,4 @@
-#include "../TomicTrigBNC.h"
+#include "../Shared/Headers/TomicTrigBNC.h"
 #include <cassert>
 #include <climits>
 #include <cmath>

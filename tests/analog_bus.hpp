@@ -1,6 +1,6 @@
 #pragma once
 #include "record_bus.hpp"
-#include "../TopazAnalog.hpp"
+#include "../Driver/Topaz/TopazAnalog.hpp"
 #include <utility>
 namespace analog=topaz::analog;
 using AnalogCal=topaz::calibration::Result;

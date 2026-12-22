@@ -1,3 +1,10 @@
 build/
 __pycache__/
 *.provisionprofile
+
+# Local Swift compiler outputs and capture history
+/*.swiftmodule
+/*.swiftdoc
+/*.swiftsourceinfo
+/*-1.abi.json
+/--history

@@ -1,4 +1,4 @@
-#include "../CrossIndex.hpp"
+#include "../Driver/Trigger/CrossIndex.hpp"
 #include <cassert>
 #include <cstdio>
 using namespace topaz::cross;

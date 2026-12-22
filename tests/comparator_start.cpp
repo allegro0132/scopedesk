@@ -1,5 +1,5 @@
 #include "edge_bus.hpp"
-#include "../TomicComparatorStart.hpp"
+#include "../Driver/Tomic/TomicComparatorStart.hpp"
 namespace start=topaz::analog::comparator;
 
 struct ComparatorBus:InputBus {

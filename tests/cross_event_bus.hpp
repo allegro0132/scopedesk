@@ -1,7 +1,7 @@
 #pragma once
 #include "cross_bus.hpp"
 #include "events_bus.hpp"
-#include "../CrossEvents.hpp"
+#include "../Driver/Trigger/CrossEvents.hpp"
 
 // One PCI configuration space and one monotonic clock serve the trigger,
 // the engine and the stream. No notifications are delivered to the ADC.

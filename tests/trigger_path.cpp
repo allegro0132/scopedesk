@@ -1,5 +1,5 @@
 #include "record_bus.hpp"
-#include "../TriggerPath.hpp"
+#include "../Driver/Trigger/TriggerPath.hpp"
 namespace trig=topaz::trigger;
 struct Receiver: RecordBus {
     unsigned fault=0, writesMux=0, pulsesIn=0;

@@ -125,17 +125,17 @@ case "${1:-panels}" in
     tables)
         [[ $# == 3 ]] || exit 2
         product=$(mktemp -d "$out/tables.XXXXXX")
-        "${compiler[@]}" -O -whole-module-optimization -import-objc-header PXIeSupport.h \
-            Scope.swift Acquisition.swift Calibration.swift TomicSettings.swift TomicTrimReport.swift \
-            AnalogReport.swift SenseReport.swift ScopeDesk/App/DeskEdgeDraft.swift \
+        "${compiler[@]}" -O -whole-module-optimization -import-objc-header Shared/Headers/PXIeSupport.h \
+            Shared/Scope.swift Shared/Acquisition.swift Host/Analog/Calibration.swift Host/Analog/TomicSettings.swift Host/Analog/TomicTrimReport.swift \
+            Host/Analog/AnalogReport.swift Host/Analog/SenseReport.swift ScopeDesk/App/DeskEdgeDraft.swift \
             ScopeDesk/Tests/{DeskTableFixture,DeskEdgeSweep}.swift -o "$product/levels"
         "$product/levels" "$2" "$3"
         ;;
     topology)
         [[ $# == 1 ]] || exit 2
         product=$(mktemp -d "$out/bus.XXXXXX")
-        "${compiler[@]}" -D PXIE_DMA_STAMP -import-objc-header PXIeSupport.h \
-            Chassis.swift Transport.swift Scope.swift Acquisition.swift ScopeDesk/Tests/DeskBusInventory.swift \
+        "${compiler[@]}" -D PXIE_DMA_STAMP -import-objc-header Shared/Headers/PXIeSupport.h \
+            Host/Chassis.swift Host/Transport.swift Shared/Scope.swift Shared/Acquisition.swift ScopeDesk/Tests/DeskBusInventory.swift \
             -o "$product/check"
         "$product/check"
         ;;

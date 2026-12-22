@@ -1,6 +1,6 @@
 #pragma once
 #include "link_bus.hpp"
-#include "../DMAWave.hpp"
+#include "../Driver/DMA/DMAWave.hpp"
 
 struct WaveBus : LinkBus {
     unsigned initial=Wave::limit, payloadBytes=Wave::limit, stride=PXIeRecordStride;

@@ -1,4 +1,4 @@
-#include "../TopazCapabilities.hpp"
+#include "../Driver/Topaz/TopazCapabilities.hpp"
 #include <cassert>
 #include <cstdio>
 #include <array>

@@ -1,7 +1,7 @@
 #include "passive_bus.hpp"
 #include "trim_bus.hpp"
 #include "band_fixture.hpp"
-#include "../TomicInput.hpp"
+#include "../Driver/Tomic/TomicInput.hpp"
 #include <fstream>
 
 namespace rx=passive;

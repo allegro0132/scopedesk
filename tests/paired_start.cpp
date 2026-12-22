@@ -1,6 +1,6 @@
 #include "stream_bus.hpp"
 #include "selector_echo.hpp"
-#include "../PairedStart.hpp"
+#include "../Driver/Trigger/PairedStart.hpp"
 #include <cstring>
 #include <memory>
 

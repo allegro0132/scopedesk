@@ -10,16 +10,16 @@ if [[ "${3:-}" == --sanitize ]]; then
     flags+=(-g -fsanitize=address,undefined -fno-sanitize-recover=all)
 fi
 xcrun --sdk macosx swiftc -O -warnings-as-errors -module-cache-path "$out/modules" \
-    -import-objc-header tests/JointFixture.h Scope.swift Acquisition.swift JointBarrier.swift tests/JointExchangeTest.swift \
+    -import-objc-header tests/JointFixture.h Shared/Scope.swift Shared/Acquisition.swift Host/Trigger/JointBarrier.swift tests/JointExchangeTest.swift \
     -o "$out/check-joint-barrier"
 "$out/check-joint-barrier"
 xcrun --sdk macosx clang++ "${flags[@]}" tests/tomic_packets.cpp -o "$out/joint-wire"
 "$out/joint-wire" "$fixture/joint.bin" 52
 xcrun --sdk macosx swiftc -O -warnings-as-errors -module-cache-path "$out/modules" \
-    -import-objc-header PXIeSupport.h Scope.swift Acquisition.swift Calibration.swift TomicSettings.swift TomicTrimReport.swift \
-    AnalogReport.swift AnalogTiming.swift AnalogCapture.swift DMALink.swift DMAWave.swift DMAStamp.swift DMAEvents.swift \
-    FiniteRecord.swift StreamBlocks.swift FullAnalog.swift FullEdgeReadout.swift FullAnalogFile.swift SenseReport.swift PassiveFile.swift InputReport.swift ManualReport.swift BurstReport.swift CenteredLevels.swift \
-    CrossTrigger.swift CrossTiming.swift PairedAnalog.swift tests/PairedTest.swift \
+    -import-objc-header Shared/Headers/PXIeSupport.h Shared/Scope.swift Shared/Acquisition.swift Host/Analog/Calibration.swift Host/Analog/TomicSettings.swift Host/Analog/TomicTrimReport.swift \
+    Host/Analog/AnalogReport.swift Host/Analog/AnalogTiming.swift Host/Analog/AnalogCapture.swift Host/DMA/DMALink.swift Host/DMA/DMAWave.swift Host/DMA/DMAStamp.swift Host/DMA/DMAEvents.swift \
+    Host/DMA/FiniteRecord.swift Host/DMA/StreamBlocks.swift Host/Analog/FullAnalog.swift Host/Analog/FullEdgeReadout.swift Host/Recording/FullAnalogFile.swift Host/Analog/SenseReport.swift Host/Recording/PassiveFile.swift Host/Analog/InputReport.swift Host/Analog/ManualReport.swift Host/Analog/BurstReport.swift Host/Analog/CenteredLevels.swift \
+    Host/Trigger/CrossTrigger.swift Host/Trigger/CrossTiming.swift Host/Analog/PairedAnalog.swift tests/PairedTest.swift \
     -o "$out/check-joint"
 "$out/check-joint" "$fixture" "$fixture/joint.bin" "$fixture/test-AB.pxjoint"
 python3 -B tests/verify_paired.py "$fixture/test-AB.pxjoint"
@@ -31,10 +31,10 @@ xcrun --sdk macosx clang++ "${flags[@]}" tests/joint_input.cpp -o "$out/check-sh
 xcrun --sdk macosx clang++ "${flags[@]}" tests/joint_input_wire.cpp -o "$out/shared-wire"
 "$out/shared-wire" "$fixture/shared.bin"
 xcrun --sdk macosx swiftc -O -warnings-as-errors -module-cache-path "$out/modules" \
-    -import-objc-header PXIeSupport.h Scope.swift Acquisition.swift Calibration.swift TomicSettings.swift TomicTrimReport.swift \
-    AnalogReport.swift AnalogTiming.swift AnalogCapture.swift DMALink.swift DMAWave.swift DMAStamp.swift DMAEvents.swift \
-    FiniteRecord.swift StreamBlocks.swift FullAnalog.swift FullEdgeReadout.swift FullAnalogFile.swift SenseReport.swift PassiveFile.swift InputReport.swift ManualReport.swift BurstReport.swift CenteredLevels.swift \
-    CrossTrigger.swift CrossTiming.swift PairedAnalog.swift tests/JointInputTest.swift \
+    -import-objc-header Shared/Headers/PXIeSupport.h Shared/Scope.swift Shared/Acquisition.swift Host/Analog/Calibration.swift Host/Analog/TomicSettings.swift Host/Analog/TomicTrimReport.swift \
+    Host/Analog/AnalogReport.swift Host/Analog/AnalogTiming.swift Host/Analog/AnalogCapture.swift Host/DMA/DMALink.swift Host/DMA/DMAWave.swift Host/DMA/DMAStamp.swift Host/DMA/DMAEvents.swift \
+    Host/DMA/FiniteRecord.swift Host/DMA/StreamBlocks.swift Host/Analog/FullAnalog.swift Host/Analog/FullEdgeReadout.swift Host/Recording/FullAnalogFile.swift Host/Analog/SenseReport.swift Host/Recording/PassiveFile.swift Host/Analog/InputReport.swift Host/Analog/ManualReport.swift Host/Analog/BurstReport.swift Host/Analog/CenteredLevels.swift \
+    Host/Trigger/CrossTrigger.swift Host/Trigger/CrossTiming.swift Host/Analog/PairedAnalog.swift tests/JointInputTest.swift \
     -o "$out/check-shared-file"
 "$out/check-shared-file" "$fixture/shared.bin" "$fixture"
 python3 -B tests/verify_joint_input.py "$fixture"

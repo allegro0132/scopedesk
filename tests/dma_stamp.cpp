@@ -1,5 +1,5 @@
 #include "link_bus.hpp"
-#include "../DMAStamp.hpp"
+#include "../Driver/DMA/DMAStamp.hpp"
 struct StampBus : LinkBus {
     unsigned impulse=0, pops=0, fired=0, streamStarts=0, ack=0;
     unsigned words=1, fault=0, prefix=0, routes=0;

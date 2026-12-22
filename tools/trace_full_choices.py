@@ -17,7 +17,7 @@ from trace_offset_builder import Offset
 
 def check(directory, span):
     root=Path(__file__).resolve().parents[1]
-    api=int(re.search(r'PXIeStampAPI = (0x[0-9a-f]+)',(root/'TopazAPI.h').read_text())[1],16)
+    api=int(re.search(r'PXIeStampAPI = (0x[0-9a-f]+)',(root/'Shared/Headers/TopazAPI.h').read_text())[1],16)
     width=.090 if span==2. and api>=0x51600066 else 0.
     flag={1:'--emit', 2:'--emit-2', 5:'--emit-5', 10:'--emit-wide'}[span]
     lines=subprocess.check_output([root/'build/tests/tomic_trigger',flag],text=True).splitlines()

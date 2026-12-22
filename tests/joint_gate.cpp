@@ -1,6 +1,6 @@
 #include "edge_bus.hpp"
 #include "trim_bus.hpp"
-#include "../TomicJointGate.hpp"
+#include "../Driver/Tomic/TomicJointGate.hpp"
 #include <memory>
 #include <string>
 #include <cstring>

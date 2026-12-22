@@ -1,6 +1,6 @@
 #pragma once
 #include "analog_bus.hpp"
-#include "../TomicEdge.hpp"
+#include "../Driver/Tomic/TomicEdge.hpp"
 #include <fstream>
 
 namespace trig=topaz::trigger;

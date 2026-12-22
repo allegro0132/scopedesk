@@ -3,7 +3,7 @@
 #include "passive_bus.hpp"
 #include "band_fixture.hpp"
 #include "trim_bus.hpp"
-#include "../TomicJointBurstSession.hpp"
+#include "../Driver/Tomic/TomicJointBurstSession.hpp"
 #include <fstream>
 #include <cstring>
 #include <cassert>

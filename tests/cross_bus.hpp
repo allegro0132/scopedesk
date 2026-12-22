@@ -1,6 +1,6 @@
 #pragma once
 #include "record_bus.hpp"
-#include "../CrossTrigger.hpp"
+#include "../Driver/Trigger/CrossTrigger.hpp"
 
 namespace cross = topaz::cross;
 namespace trig = topaz::trigger;

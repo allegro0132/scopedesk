@@ -13,7 +13,7 @@ from tools.calibration_map import layout, control_keys, Key, HIGH_Z, DC
 
 
 def preflight(exe, data):
-    source = (Path(__file__).resolve().parents[1]/'TopazAPI.h').read_text()
+    source = (Path(__file__).resolve().parents[1]/'Shared/Headers/TopazAPI.h').read_text()
     api = int(re.search(r'PXIeStampAPI = (0x[0-9a-f]+)',source)[1],16)
     current = api-0x51600000+5
     emitted = subprocess.run([exe], input=data, capture_output=True, check=True, timeout=15)

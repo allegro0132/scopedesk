@@ -1,4 +1,4 @@
-#include "../TopazDevice.hpp"
+#include "../Driver/Topaz/TopazDevice.hpp"
 #include <cassert>
 #include <cstdio>
 using F = pxie::FPGAProbe;

@@ -1,6 +1,6 @@
 #pragma once
 #include "link_bus.hpp"
-#include "../DMAEvents.hpp"
+#include "../Driver/DMA/DMAEvents.hpp"
 
 struct EventsBus : LinkBus {
     unsigned grants=0,starts=0,reset=0,routes=0,waits=0,fault=0,num=2;

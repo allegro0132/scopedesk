@@ -1,6 +1,6 @@
 #include "record_bus.hpp"
 #include "events_bus.hpp"
-#include "../TimedRecord.hpp"
+#include "../Driver/DMA/TimedRecord.hpp"
 
 // Test views share the command state and monotonic clock. A DMA descriptor
 // requires two matching hardware counts. STOP must follow link cleanup.

@@ -1,7 +1,7 @@
 #include "manual_bus.hpp"
 #include "band_fixture.hpp"
 #include "trim_bus.hpp"
-#include "../TomicInput.hpp"
+#include "../Driver/Tomic/TomicInput.hpp"
 #include <fstream>
 
 static constexpr uint64_t id=456;

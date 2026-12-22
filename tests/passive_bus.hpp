@@ -1,6 +1,6 @@
 #pragma once
 #include "edge_fast_bus.hpp"
-#include "../TomicPassive.hpp"
+#include "../Driver/Tomic/TomicPassive.hpp"
 
 namespace passive=analog::passive;
 using Status=passive::Status;

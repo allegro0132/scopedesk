@@ -50,7 +50,7 @@ PFI 1 的输出节点是 13，对应 0x20a34。内部的 `ChuckTDC/PFI1` 节点�
 python3 -B tools/probe_response.py docs/v81-stream/v81-session.json
 python3 -B tools/probe_response.py ./recording/A.pxstream
 python3 -B tools/probe_response.py ./recording/AB.pxduo
-python3 -B -m unittest -v test_probe_response.py
+python3 -B -m unittest -v tests/test_probe_response.py
 ```
 
 [分析器](../tools/probe_response.py)核验保留数据、重叠区、计数和 SHA-256。短流包含两卡。长流支持单卡 .pxstream 和双卡 .pxduo。双卡先复核配对、两份成员及各自摘要，再分别按各卡实际偏移统计，独立建立阈值。已标记为模拟数据的长流需显式指定 `--fixture`。窗口交界处的重叠样本只计算一次。每组保留四个原始字序号，16 位小端有符号字算术右移 6 位。输出中所有组号都从文件起点计数。

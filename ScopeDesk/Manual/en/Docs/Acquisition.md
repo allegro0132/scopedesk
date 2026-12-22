@@ -12,7 +12,7 @@ The app and MCP use the same [ScopeFrame](../../../Acquisition/ScopeFrame.swift)
 | Voltage CSV | V | ADC codes cannot be recovered | UTF-8, first column `time_s`, then any nonempty subset of A0, A1, B0, B1. Up to 128 MiB. |
 | [I/Q CSV](SigMF.md#csv-and-wav) | V, FS, code, or word | Read from column suffixes | Two columns on one time axis, e.g. `time_s,I,Q` or `time_s,I_FS,Q_FS`. I is real, Q imaginary. |
 | Binary16 JSON | V | Signed 16-bit codes | `startS`, `intervalS`, and per-channel `gain`, `offset`, `codes`. Up to 32 MiB. |
-| [PXCAP](../../../../CaptureArchive.swift) | V if calibrated, otherwise signed 16-bit codes | Original codes always available | Recorded sampling clock and trigger origin. Supports segments and pages across block boundaries. |
+| [PXCAP](../../../../Shared/CaptureArchive.swift) | V if calibrated, otherwise signed 16-bit codes | Original codes always available | Recorded sampling clock and trigger origin. Supports segments and pages across block boundaries. |
 | Code CSV | code or word | As stored | `sample` gives the index, `time_s` a known clock. Channel names and unit suffixes are retained. |
 | 96-word FIFO CSV, host JSON, or cache | code | Unsigned 32-bit words | Word number. Supports legacy internal patterns, numbered normal and pattern records, and seven-frame offset-response CSV. |
 | DMA RAW, internal pattern report, or cache | word | Unsigned 16-bit words | 1024, 4096, or 16640 bytes give 512, 2048, or 8320 little-endian words. A bare file establishes length and word order only. |

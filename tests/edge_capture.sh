@@ -18,9 +18,9 @@ done
 "$out/edge_dma" "$out/edge.bin"
 "$out/edge_fast"
 xcrun --sdk macosx swiftc -warnings-as-errors -module-cache-path "$out/modules" \
-    -import-objc-header PXIeSupport.h Scope.swift Acquisition.swift Calibration.swift TomicSettings.swift TomicTrimReport.swift \
-    AnalogReport.swift AnalogTiming.swift AnalogCapture.swift DMALink.swift DMAWave.swift DMAStamp.swift DMAEvents.swift \
-    FiniteRecord.swift StreamBlocks.swift tests/AnalogCaptureTest.swift -o "$out/check-packet"
+    -import-objc-header Shared/Headers/PXIeSupport.h Shared/Scope.swift Shared/Acquisition.swift Host/Analog/Calibration.swift Host/Analog/TomicSettings.swift Host/Analog/TomicTrimReport.swift \
+    Host/Analog/AnalogReport.swift Host/Analog/AnalogTiming.swift Host/Analog/AnalogCapture.swift Host/DMA/DMALink.swift Host/DMA/DMAWave.swift Host/DMA/DMAStamp.swift Host/DMA/DMAEvents.swift \
+    Host/DMA/FiniteRecord.swift Host/DMA/StreamBlocks.swift tests/AnalogCaptureTest.swift -o "$out/check-packet"
 "$out/check-packet" "$out"
 python3 -B tests/verify_edge_record.py "$out"
 # Deliberately choose an input and polarity independent of the card.

@@ -1,4 +1,4 @@
-#include "../DMAMap.hpp"
+#include "../Driver/DMA/DMAMap.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>

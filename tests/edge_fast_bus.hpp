@@ -1,7 +1,7 @@
 #pragma once
 #include "edge_events_bus.hpp"
 #include "stream_bus.hpp"
-#include "../TomicFullEdge.hpp"
+#include "../Driver/Tomic/TomicFullEdge.hpp"
 #include <type_traits>
 #include <memory>
 namespace fast=analog::fullRate;

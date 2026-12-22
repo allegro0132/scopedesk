@@ -1,6 +1,6 @@
 #include "band_fixture.hpp"
-#include "../TomicSense.h"
-#include "../StreamRing.h"
+#include "../Shared/Headers/TomicSense.h"
+#include "../Shared/Headers/StreamRing.h"
 #include <climits>
 #include <cstdio>
 #include <cstring>

@@ -1,6 +1,6 @@
 #include "edge_bus.hpp"
 #include "band_fixture.hpp"
-#include "../TomicSense.h"
+#include "../Shared/Headers/TomicSense.h"
 #include <cstdio>
 #include <cstring>
 

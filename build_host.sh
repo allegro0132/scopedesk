@@ -30,8 +30,8 @@ if 'PXIeClientProperties' in info['IOKitPersonalities']['PXIeProbe']:
         role = match[1] if match else None
     # The last entry is the one matching the compiled stamp client.
     # Its ABI number and the Swift version must describe the same build.
-    stamp, = re.findall(r'^\s*PXIeStampAPI\s*=\s*(0x[0-9A-Fa-f]{8}),', Path('TopazAPI.h').read_text(), re.M)
-    client, = re.findall(r'^\s*static let version = (\d+)\s+static let api = UInt64\(PXIeStampAPI\)', Path('TopazClient.swift').read_text(), re.M)
+    stamp, = re.findall(r'^\s*PXIeStampAPI\s*=\s*(0x[0-9A-Fa-f]{8}),', Path('Shared/Headers/TopazAPI.h').read_text(), re.M)
+    client, = re.findall(r'^\s*static let version = (\d+)\s+static let api = UInt64\(PXIeStampAPI\)', Path('Host/TopazClient.swift').read_text(), re.M)
     if not 18 <= int(client) < 65536 or int(stamp, 16) != 0x51600000 + int(client) - 5:
         raise SystemExit('当前源码的驱动和宿主协议不一致')
     releases = ['1.6','1.8','1.10','1.12','1.13','1.14','1.15','1.16',f'1.{int(client)-1}']
@@ -71,8 +71,7 @@ if [[ "${TOPAZ_DMA_STAMP:-0}" == 1 && "${TOPAZ_CARD:-}" == AB && "${1:-}" != --t
         cp build/PXIeAccessCheck build/PXIeHost.app/Contents/Helpers/
     fi
 fi
-hostSources=( Host.swift Chassis.swift Transport.swift Acquisition.swift CaptureQueue.swift CaptureArchive.swift DMAMapping.swift DMALink.swift DMAStamp.swift DMAEvents.swift FiniteRecord.swift DMAWave.swift StreamBlocks.swift DirectCapture.swift Scope.swift Waveform.swift Firmware.swift TopazClient.swift LaunchExchange.swift TriggerPath.swift CrossTrigger.swift CrossTiming.swift TriggerBarrier.swift JointBarrier.swift ReadOnlyFeed.swift StartProof.swift RingArchive.swift DuoRecording.swift RingReader.swift DuoReader.swift NativePrepare.swift FifoSnapshot.swift OffsetResponse.swift
-    ScopeApp.swift ScopeInspector.swift TraceArea.swift Playback.swift PlaybackView.swift FrontEnd.swift Calibration.swift TomicSettings.swift TomicTrimReport.swift AnalogReport.swift AnalogTiming.swift AnalogCapture.swift FullAnalog.swift FullEdgeReadout.swift FullAnalogFile.swift PairedAnalog.swift SenseReport.swift PassiveFile.swift InputReport.swift ManualReport.swift BurstReport.swift CenteredLevels.swift StreamLevels.swift StreamProbe.swift DuoClock.swift StreamResponse.swift TickReport.swift LaunchReport.swift ComparatorStart.swift JointGate.swift LaneExport.swift DepthArchive.swift DepthRequest.swift)
+hostSources=(Shared/*.swift Host/*.swift Host/{Analog,DMA,Recording,Trigger,UI}/*.swift)
 if [[ "${TOPAZ_DESK:-0}" == 1 ]]; then
     [[ "${TOPAZ_DMA_STAMP:-0}" == 1 && "${TOPAZ_CLIENT:-0}" == 1 && "${TOPAZ_CARD:-}" == AB ]] || {
         echo "内置 ScopeDesk 需要双卡 DMA 宿主" >&2
@@ -82,17 +81,17 @@ if [[ "${TOPAZ_DESK:-0}" == 1 ]]; then
     if [[ "${1:-}" == --test-desk ]]; then
         mkdir -p build/tests
         xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -module-cache-path "$PWD/build/modules" \
-            -import-objc-header PXIeSupport.h "${swiftFlags[@]}" "${hostSources[@]}" -o build/tests/desk-files
+            -import-objc-header Shared/Headers/PXIeSupport.h "${swiftFlags[@]}" "${hostSources[@]}" -o build/tests/desk-files
         exit
     fi
     if [[ "${1:-}" == --typecheck ]]; then
         xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -module-cache-path "$PWD/build/modules" \
-            -typecheck -import-objc-header PXIeSupport.h "${swiftFlags[@]}" "${hostSources[@]}"
+            -typecheck -import-objc-header Shared/Headers/PXIeSupport.h "${swiftFlags[@]}" "${hostSources[@]}"
         exit
     fi
 fi
 xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -module-cache-path "$PWD/build/modules" \
-    -import-objc-header PXIeSupport.h "${swiftFlags[@]}" "${hostSources[@]}" -o build/PXIeHost
+    -import-objc-header Shared/Headers/PXIeSupport.h "${swiftFlags[@]}" "${hostSources[@]}" -o build/PXIeHost
 if [[ "${1:-}" == --refresh ]]; then
     cp build/PXIeHost build/PXIeHost.app/Contents/MacOS/PXIeHost
     if [[ "$TOPAZ_DESK" == 1 ]]; then

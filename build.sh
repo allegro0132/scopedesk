@@ -9,7 +9,7 @@ if [[ "$#" != 0 ]]; then echo "Usage: bash build.sh [--host-only]" >&2; exit 2; 
 sdk=$(xcrun --sdk driverkit --show-sdk-path)
 mkdir -p build
 flags=(-target arm64-apple-driverkit22.0 -isysroot "$sdk" -std=c++17 -fno-exceptions -fno-rtti -Ibuild)
-sources=(PXIeProbe.cpp build/PXIeProbe.iig.cpp)
+sources=(Driver/PXIeProbe.cpp build/PXIeProbe.iig.cpp)
 classes=(PXIeProbe)
 iigFlags=(-D__IIG=1)
 if [[ "${TOPAZ_DMA_STAMP:-0}" == 1 ]]; then
@@ -66,7 +66,7 @@ if [[ "${TOPAZ_CLIENT:-0}" == 1 ]]; then
     flags+=(-O2 -DPXIE_TOPAZ_CLIENT=1 "-I$stage" "-Wl,-sectcreate,__TEXT,__pxiecfg,$stage/topaz.cfg")
     iigFlags+=(-DPXIE_TOPAZ_CLIENT=1)
     classes+=(PXIeClient)
-    sources+=(PXIeClient.cpp build/PXIeClient.iig.cpp)
+    sources+=(Driver/PXIeClient.cpp build/PXIeClient.iig.cpp)
 elif [[ "${IDENTIFY_ATTACHED:-0}" == 1 ]]; then
     ids=$(python3 -c 'import pxie; print(*pxie.identification_ids(pxie.check(pxie.scan())))')
     read -r entry_a entry_b <<< "$ids"
@@ -77,7 +77,7 @@ if [[ "${CHECK_FPGA:-0}" == 1 ]]; then
     flags+=(-DPXIE_CHECK_FPGA=1)
 fi
 for cls in "${classes[@]}"; do
-    xcrun --sdk driverkit iig --def "$cls.iig" --header "build/$cls.h" --impl "build/$cls.iig.cpp" -- \
+    xcrun --sdk driverkit iig --def "Driver/$cls.iig" --header "build/$cls.h" --impl "build/$cls.iig.cpp" -- \
         "${iigFlags[@]}" -x c++ -isysroot "$sdk" -std=c++17
 done
 xcrun --sdk driverkit clang++ "${flags[@]}" "${sources[@]}" -framework DriverKit -framework PCIDriverKit -o build/PXIeProbe

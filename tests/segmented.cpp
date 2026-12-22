@@ -1,5 +1,5 @@
-#include "../TomicSegments.hpp"
-#include "../TomicPairIndex.hpp"
+#include "../Driver/Tomic/TomicSegments.hpp"
+#include "../Driver/Tomic/TomicPairIndex.hpp"
 #include <array>
 #include <cassert>
 #include <cstdint>
