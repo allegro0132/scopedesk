@@ -20,7 +20,7 @@ struct Mapping {
     bool prepared = false;
     uint32_t capacity = page;
     bool capacityOK(bool links) const {
-        return capacity==page || (!links && capacity==PXIeWaveBufferBytes);
+        return capacity==page || (!links && (capacity==PXIeWaveBufferBytes || capacity==PXIeBulkBufferBytes || capacity==PXIeLargeBufferBytes || capacity==PXIeEightBufferBytes));
     }
 
     bool valid(bool links) const {

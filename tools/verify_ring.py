@@ -18,6 +18,39 @@ SIZE=STEP+OVERLAP
 FRAME=SIZE+320+16
 DOUBLE_SIZE=2*STEP+OVERLAP
 DOUBLE_LIMIT=326
+BULK_SIZE=16*STEP+OVERLAP
+LARGE_SIZE=64*STEP+OVERLAP
+EIGHT_SIZE=256*STEP+OVERLAP
+STOPPED_PAIR_SIZE=7040256
+# Each R03 through R06 physical limit identifies one period (ns).
+FAST_PERIOD={163:100,204:80,255:64,407:40}
+STANDARD_TURNS={655:100,817:80,1021:64,1634:40}
+LARGE_PERIOD={518:32,691:24,829:20,1039:16}
+EIGHT_PERIOD={108:40,219:20,276:16,91:12}
+TURN_PERIOD={**STANDARD_TURNS,**LARGE_PERIOD,**EIGHT_PERIOD}
+BULK_PERIOD={**FAST_PERIOD,**TURN_PERIOD}
+TURN_DEADLINE=4_480_000
+
+
+def bulk_seconds(limit):
+    # The D15 profile crosses two slot boundaries within one second.
+    return 4 if limit in TURN_PERIOD and limit != 91 else 1
+
+
+def turn_deadline(limit):
+    if limit == 91:
+        return 1_200_000
+    return 4_240_000 if limit in (1039,276) else TURN_DEADLINE
+
+
+def bulk_size(limit):
+    return EIGHT_SIZE if limit in EIGHT_PERIOD else LARGE_SIZE if limit in LARGE_PERIOD else BULK_SIZE
+
+
+def bulk_version(limit):
+    return 289 if limit == 91 else 287 if limit in EIGHT_PERIOD else 285 if limit in LARGE_PERIOD else 283 if limit in TURN_PERIOD else 281
+
+
 FIXED=Struct('<80I')
 TAIL=Struct('<QQ')
 LIMITS={6:782,9:586,15:391,5:3256,1:652,2:1303,12:7813,3:1303,18:7813,4:1042,10:2605,30:7813,45:11722,180:46890,900:46890,8:1042,60:7813,16:1042,120:7813,20:1042,150:7813,40:1042,300:7813}
@@ -33,6 +66,22 @@ FLOW_PROFILES={45:(184,384000000,48000000),180:(186,1536000000,192000000),
                900:(186,1536000000,960000000)}
 FLOW_EDGES=tuple((lap*SPAN//STEP+3*(lap-1),lap*SPAN) for lap in range(1,6))
 FLOW_PARTS={i+j:(j,pos) for i,pos in FLOW_EDGES for j in range(4)}
+TURN_EDGES=tuple((lap*SPAN//(16*STEP)+3*(lap-1),lap*SPAN) for lap in (1,2))
+TURN_PARTS={i+j:(j,pos) for i,pos in TURN_EDGES for j in range(4)}
+LARGE_EDGES=tuple((lap*SPAN//(64*STEP)+3*(lap-1),lap*SPAN) for lap in range(1,8))
+LARGE_PARTS={i+j:(j,pos) for i,pos in LARGE_EDGES for j in range(4)}
+EIGHT_EDGES=tuple((lap*SPAN//(256*STEP)+3*(lap-1),lap*SPAN) for lap in range(1,8))
+EIGHT_PARTS={i+j:(j,pos) for i,pos in EIGHT_EDGES for j in range(4)}
+
+
+def boundaries(stride):
+    if stride==256*STEP:
+        return EIGHT_EDGES,EIGHT_PARTS
+    if stride==64*STEP:
+        return LARGE_EDGES,LARGE_PARTS
+    if stride==16*STEP:
+        return TURN_EDGES,TURN_PARTS
+    return FLOW_EDGES,FLOW_PARTS
 
 
 def flow_limits(seconds):
@@ -62,7 +111,68 @@ def check_clock_state(row, seconds, ordinal):
           StreamClockRatio=0x02000000 | divider, RingFrontKey=10000 + (tag<<16))
 
 
-def check_stream_order(old,first,seconds,step=False,*,passive=False,wide=False):
+def bulk_clock(report, state):
+    """Recover the active method and preview range from a checked R03 through R06 stream."""
+    limit = state.get("RingLimit")
+    selectors = {163:49,204:50,255:51,407:52,655:53,817:54,1021:55,1634:56,518:57,691:58,829:59,1039:60,108:61,219:62,276:63,91:64}
+    require(limit in selectors and state.get("RingWindowBytes")==bulk_size(limit) and
+            report["probeVersion"]>=bulk_version(limit) and report["seconds"]==bulk_seconds(limit) and
+            state.get("RingFrontKey")==1000 and state.get("RingSource")==4 and
+            not {"pairedArm","sharedStart"}.intersection(report) and
+            not {"RingFrontStepTag","RingFrontEdgeTag","RingFrontGate","RingDuo"}.intersection(state),
+            "unexpected bulk clock mode")
+    divider = BULK_PERIOD[limit]*5//4
+    n = report["stats"]["frames"]
+    require(1<=n<=limit and n==state.get("StreamCompleted") and state.get("StreamDivisor")==divider and
+            state.get("StreamClockSteps")==31 and state.get("StreamClockRatio")==0x02000000|divider and
+            state.get("RingEarly")==int(n<limit), "incomplete bulk clock receipt")
+
+    stride=bulk_size(limit)-OVERLAP
+    edges,_=boundaries(stride)
+
+    def logical(k):
+        require(not any(edge<k<edge+4 for edge,_ in edges), "partial turn in preview")
+        return (k-3*sum(k>=edge+4 for edge,_ in edges))*(stride//STEP)
+
+    count=logical(n)
+    require(count*STEP==report["stats"]["retainedBytes"], "wrong bulk preview size")
+    return selectors[limit],divider,count,logical(limit)
+
+
+def completed_turn(position, expected=None):
+    """Check the retained geometry or infer a clock family from an untagged stop."""
+    if type(position) is not int or position % 64:
+        return None
+    for limit,period in TURN_PERIOD.items():
+        if expected is not None and limit != expected:
+            continue
+        stride = bulk_size(limit)-OVERLAP
+        ns = stride//8*period
+        blocks = (bulk_seconds(limit)*1_000_000_000 + ns - 1)//ns
+        if blocks*stride+OVERLAP+64+GUARD <= position < 8000*turn_deadline(limit)//period:
+            return limit
+    return None
+
+
+def check_stream_order(old,first,seconds,step=False,*,passive=False,wide=False,bulk=None):
+    require((not old.get("RingRound") or (old.get("RingLimit") in BULK_PERIOD)==(bulk is not None)) and
+            (first is None or (first.get("RingLimit") in BULK_PERIOD)==(bulk is not None)), "mixed bulk capture")
+    if bulk is not None:
+        prior = old.get("RingLimit")
+        if prior in TURN_PERIOD:
+            require(bulk in TURN_PERIOD and old.get('RingEarly')==0 and
+                    old.get("StreamCompleted")==prior and completed_turn(old.get("StreamStable"),prior)==prior and
+                    old.get("RingClosed")==old.get("RingRound") and 1<=old.get("RingRound",0)<16,
+                    "previous turn incomplete")
+        if first is not None:
+            target = prior if prior in TURN_PERIOD else None
+            require(completed_turn(first.get("RingPrevious"),target)==target,
+                    "different prior turn rate")
+        require(bulk in BULK_PERIOD and seconds==bulk_seconds(bulk) and
+                not (step or passive or wide) and
+                (first is None or (first.get("RingWindowBytes")==bulk_size(bulk) and first.get("RingLimit")==bulk and
+                 first.get("RingRound")==old.get("RingRound",0)+1 and first.get("RingFrontKey")==1000 and
+                 first.get("StreamDivisor")==BULK_PERIOD[bulk]*5//4)), "bulk order or clock")
     require(old.get('RingLimit')!=DOUBLE_LIMIT and (first is None or
             (first.get('RingLimit')==DOUBLE_LIMIT)==wide),'mixed or repeated wide capture')
     if wide:
@@ -101,26 +211,28 @@ def check_stream_order(old,first,seconds,step=False,*,passive=False,wide=False):
                 first.get('StreamDivisor')==PERIOD_NS[seconds]*5//4,'mismatched circular profiles')
 
 
-def physical_start(i,circular):
+def physical_start(i,circular,stride=STEP):
     if not circular:
-        return i*STEP
-    if i in FLOW_PARTS:
-        part,boundary=FLOW_PARTS[i]
-        return boundary-SIZE if part<2 else boundary
-    return (i-3*sum(i>=edge+4 for edge,_ in FLOW_EDGES))*STEP
+        return i*stride
+    edges,parts=boundaries(stride)
+    if i in parts:
+        part,boundary=parts[i]
+        return boundary-stride-OVERLAP if part<2 else boundary
+    return (i-3*sum(i>=edge+4 for edge,_ in edges))*stride
 
 
-def logical_block(i,circular,codes,carry):
-    if not circular or i not in FLOW_PARTS:
+def logical_block(i,circular,codes,carry,stride=STEP):
+    _,parts=boundaries(stride)
+    if not circular or i not in parts:
         require(not carry,'pending circular prefix')
-        return codes[:STEP],b''
-    part,boundary=FLOW_PARTS[i]
-    tail=boundary%STEP
+        return codes[:stride],b''
+    part,boundary=parts[i]
+    tail=boundary%stride
     require(len(carry)==(tail if part>=2 else 0),'missing or extra circular prefix')
     if part==1:
         return b'',codes[-tail:]
     if part==3:
-        return carry+codes[:STEP-tail],b''
+        return carry+codes[:stride-tail],b''
     return b'',carry
 
 
@@ -135,7 +247,7 @@ def point(words,deadline=DEADLINE,ceiling=SPAN):
     return a,b,c,f
 
 
-def link(d,tag,*,size=SIZE,engine=1,repeated_analog=False,routed=False,repeated_local=False,records=2,repeated_listener=False):
+def link(d,tag,*,size=SIZE,engine=1,repeated_analog=False,routed=False,repeated_local=False,records=2,repeated_listener=False,pair_buffer=False):
     # Engine 1 waveform or engine 2 event readout. Status, BME, buffer integrity, stopped masks, finite count,
     # fetched link and PCI restoration must all agree on every window.
     require(type(records) is int and (records==2 or
@@ -144,10 +256,11 @@ def link(d,tag,*,size=SIZE,engine=1,repeated_analog=False,routed=False,repeated_
     require(not repeated_local or routed,tag+" local replay")
     require(not repeated_listener or (routed and not repeated_local and not repeated_analog and
             records==4 and engine==2 and size==128),tag+" joint receiver")
+    require(not pair_buffer or (engine==1 and records==2 and not routed and size==STOPPED_PAIR_SIZE),tag+' pair buffer')
     if routed:
         require(engine==2 and size==32*records and not repeated_analog,tag+' routed event size')
     else:
-        require((engine==1 and size in (SIZE,16640,DOUBLE_SIZE)) or (engine==2 and size==40*records),tag+' engine/size')
+        require((engine==1 and (pair_buffer or size in (SIZE,16640,DOUBLE_SIZE,BULK_SIZE,LARGE_SIZE,EIGHT_SIZE))) or (engine==2 and size==40*records),tag+' engine/size')
     minimum, writes=(200,(79,81)) if engine==1 else (232,(73,75))
     require(d[:6]==(0,12,0xeff,1,3,3) and d[8]>=minimum and d[9] in writes
             and d[10:14]==(0,0,65535,65535) and d[14]&0x0e008003==2 and not d[15]
@@ -170,13 +283,15 @@ def wave(d,w,index,tag):
     wave_at(d,w,1|(index*STEP//128<<9),tag)
 
 
-def wave_at(d,w,expected,tag,*,size=SIZE,ring_version=0,joint_window=False):
+def wave_at(d,w,expected,tag,*,size=SIZE,ring_version=0,joint_window=False,completed_buffer=False):
     polls=w[12]&0x7fff
     deferred=bool(w[12]&0x8000)
+    require(not completed_buffer or (size in (BULK_SIZE,STOPPED_PAIR_SIZE) and not ring_version and not joint_window),tag+' completed Buffer context')
     require(not joint_window or (size==SIZE and not ring_version),tag+' joint seek context')
-    can_wait = joint_window or (ring_version>=220 and size in (SIZE,DOUBLE_SIZE))
+    can_wait = joint_window or (ring_version>=220 and size in (SIZE,DOUBLE_SIZE,BULK_SIZE,LARGE_SIZE,EIGHT_SIZE))
     require(not deferred or (can_wait and polls>=2), tag+' deferred seek')
-    require(size in (SIZE,16640) or (size==DOUBLE_SIZE and ring_version>=268),tag+" waveform size")
+    require(size in (SIZE,16640) or (size==DOUBLE_SIZE and ring_version>=268) or (size==BULK_SIZE and (completed_buffer or ring_version>=281))
+            or (size==STOPPED_PAIR_SIZE and completed_buffer) or (size==LARGE_SIZE and ring_version>=285) or (size==EIGHT_SIZE and ring_version>=287),tag+" waveform size")
     require(w[0]==4095 and w[1]==expected and w[2] in (0,4096)
             and w[3:6]==(4096,4096,w[2]) and d[9]==(79 if w[2] else 81),tag+' route/offset')
     require(w[6] in (0,512) and (w[7]==512 or w[6]==w[7]==0) and w[8:10]==(w[6],0)
@@ -185,7 +300,7 @@ def wave_at(d,w,expected,tag,*,size=SIZE,ring_version=0,joint_window=False):
             and w[14:16]==(0,size) and all(x&0x470f==0x101 for x in w[16:18])
             and sum(w[18:20])<=size and w[20:22]==(0,size) and 1<=w[22]<=1024 and w[23]==size//8
             and w[24]&~0x40000==0x402 and 1<=w[25]<=512 and w[26]==w[27]==0x9999c010
-            and w[28] in (0x13,0xd3) and w[29]&0x0c008fff==1 and w[30:]==(size,65536),
+            and w[28] in (0x13,0xd3) and w[29]&0x0c008fff==1 and w[30:]==(size,8388608 if size in (EIGHT_SIZE,STOPPED_PAIR_SIZE) else 2097152 if size==LARGE_SIZE else 524288 if size==BULK_SIZE else 65536),
             tag+' credits/seek')
     return polls if deferred else None
 
@@ -370,7 +485,7 @@ def inspect_no_start(path,fixture=False,*,table=None,paired=False):
             data==json.dumps(r,sort_keys=True,separators=(',',':'),allow_nan=False).encode(),
             'noncanonical edge report')
     rid=r['registryID']
-    require(type(r['probeVersion']) is int and 207<=r['probeVersion']<=280 and r['card'] in ('A','B') and
+    require(type(r['probeVersion']) is int and 207<=r['probeVersion']<=290 and r['card'] in ('A','B') and
             type(rid) is str and len(rid)<=18 and 0<int(rid,16)<1<<64 and hex(int(rid,16))==rid,
             'edge report identity')
     zeros=('firstEndUS firstProgress firstReceiveUS frames lastAcknowledgement lastEndUS lastProgress '
@@ -643,10 +758,17 @@ def start_evidence(report):
 def control(report,n,first,last,stats):
     s,v,t=map(pairs,(report['summary'],report['control'],report['trace']))
     wide=s[11][0]==DOUBLE_LIMIT
-    limit=DOUBLE_LIMIT if wide else LIMITS[report['seconds']]
-    stride=2*STEP if wide else STEP
-    div=PERIOD_NS[report['seconds']]*5//4
+    bulk=BULK_PERIOD.get(s[11][0])
+    limit=s[11][0] if bulk else DOUBLE_LIMIT if wide else LIMITS[report['seconds']]
+    stride=bulk_size(limit)-OVERLAP if bulk else 2*STEP if wide else STEP
+    div=(bulk or PERIOD_NS[report['seconds']])*5//4
     minimum,ceiling,deadline=flow_limits(report['seconds'])
+    fast_turn=limit in TURN_PERIOD
+    if fast_turn:
+        deadline=turn_deadline(limit)
+        ceiling=8000*deadline//bulk
+    elif bulk:
+        deadline=DEADLINE*bulk//1000
     flow=minimum>0
     extended=minimum==186
     start=point([x for k in s[6:9] for x in k],deadline)
@@ -669,13 +791,20 @@ def control(report,n,first,last,stats):
             'pairedArm' not in report and 'sharedStart' not in report and
             not {'RingFrontStepTag','RingFrontEdgeTag','RingFrontGate'}.intersection(
                 report.get('front',{}).get('fields',{})))
+    if bulk:
+        require(report['seconds']==bulk_seconds(limit) and report['probeVersion']>=bulk_version(limit) and single and
+                tag==0 and report['front']['fields']['RingFrontKey']==1000 and
+                1<=n<=limit and 1<=stats['peakOutstanding']<=4,'bulk selection')
     if wide:
         require(report['seconds']==1 and report['probeVersion']>=268 and single and
                 prior==tag==previous==0 and report['front']['fields']['RingFrontKey']==1000 and
                 1<=stats['peakOutstanding']<=32,'wide selection')
-    clock_pair=timing or (single and report['seconds'] in (1,2,12,8,60,16,120,40,300))
+    clock_pair=timing or (single and (fast_turn or report['seconds'] in (1,2,12,8,60,16,120,40,300)))
     ratio=(0x02000000|div) if clock_pair else div
     words=[(31,ratio),(0xe801e848,0x6801e848),(0x32000000|div,0x0a000000|div)] if clock_pair else [(0,0)]*3
+    if fast_turn:
+        require(stable-physical_start(n-1,True,stride)<SPAN-GUARD,
+                'overwritten bulk final window')
     if flow:
         last_start=physical_start(n-1,True)
         require(source in (0,4) and not prior and not previous and
@@ -684,7 +813,7 @@ def control(report,n,first,last,stats):
     require(source in range(5) and (not source or report['probeVersion']>=87)
             and ('front' in report)==(source==4),'finite source')
     if source==4:
-        require(118<=report['probeVersion']<=280 and ('pairedArm' not in report or report['probeVersion']>=121) and t[15]==(0,0),
+        require(118<=report['probeVersion']<=290 and ('pairedArm' not in report or report['probeVersion']>=121) and t[15]==(0,0),
                 'fixed-front stream version or record count')
         front=front_fields(report,final[1])
         if 'start' in front:
@@ -696,8 +825,10 @@ def control(report,n,first,last,stats):
     require(baseline,'unexpected completed records before stream')
     repeat=report['probeVersion']>=84
     if repeat:
-        require(prior<16 and (previous==0 if not prior else
-                SIZE+GUARD+64<=previous<SPAN and previous%64==0) and stable%64==0,
+        small=(bulk_size(limit) if bulk else SIZE)+GUARD+64<=previous<SPAN and previous%64==0
+        prior_limit=completed_turn(previous)
+        complete=fast_turn and prior_limit is not None and report['probeVersion']>=bulk_version(prior_limit)
+        require(prior<16 and (previous==0 if not prior else small or complete) and stable%64==0,
                 'preceding round/position')
     else:
         require(prior==previous==0,'unexpected prior')
@@ -707,7 +838,7 @@ def control(report,n,first,last,stats):
     require(s[:2]==[(n,n),(stats["matches"],1)] and stable==s[2][1] and final[2]<=stable<ceiling
             and s[3:6]==[(div,1),(stride,OVERLAP),(SPAN,deadline)] and s[10:13]==[
                 (encoded,previous),(limit,int(n<limit)),(stats['peakOutstanding'],stats['lastAcknowledgement'])]
-            and start[1]<=first[0] and start[2]<SIZE+GUARD+64+int(stepped)*STEP and start[2]<first[2]
+            and start[1]<=first[0] and start[2]<(bulk_size(limit) if bulk else SIZE)+GUARD+64+int(stepped)*STEP and start[2]<first[2]
             and last[2]<final[2] and stats['lastEndUS']<=final[0], 'controller summary')
     startup,cursors=s[9]
     polls,seen=v[7]
@@ -729,7 +860,12 @@ def control(report,n,first,last,stats):
             and 3<=idle<=384 and serial>=4 and config>=4 and mask&3==2 and
             reads==92+extra_reads+5*(n+1)+polls+idle+serial+config<=(300000 if extended else 75000 if flow else 50000) and
             writes==49+n+extra_writes+2*(polls+idle)+2*clock_pair<=(150000 if extended else 37500 if flow else 25000),'controller polling and register accounting')
-    require(v[:2]==[(0,10),(0x7c7f,1)] and v[3][1]==0 and final[1]<=v[3][0]<deadline+150000
+    total_limit=deadline+150000
+    if limit==91 and report['probeVersion']>=290:
+        setup=report['front']['fields']['RingFrontSetupUS']
+        require(type(setup) is int and 0<setup<160000, 'unverified D15 setup interval')
+        total_limit+=setup
+    require(v[:2]==[(0,10),(0x7c7f,1)] and v[3][1]==0 and final[1]<=v[3][0]<total_limit
             and v[4]==(0,0) and v[5][0]==1 and v[5][1] in (3,5) and v[6]==(5,1) and seen in (32,40)
             and v[8:15]==[(first[2],0),(0,0),(final[2],0),(0,0),(final[3],ratio),(0xd3,0),(65535,65535)]
             and all(x&~0x40000==0x402 for x in v[15]),'controller shutdown')
@@ -743,8 +879,8 @@ def control(report,n,first,last,stats):
                 StreamStable=stable,StreamStopped=65535,StreamRetained=0,StreamRestored=1,
                 StreamReads=reads,StreamWrites=writes,RingLimit=limit,RingEarly=int(n<limit),
                 RingHighWater=stats['peakOutstanding'],RingAck=stats['lastAcknowledgement'])
-    if wide:
-        fields['RingWindowBytes']=DOUBLE_SIZE
+    if wide or bulk:
+        fields['RingWindowBytes']=stride+OVERLAP
     if timing or single:
         fields.update(StreamClockSteps=31 if clock_pair else 0,StreamClockRatio=ratio)
     if repeat:
@@ -762,11 +898,16 @@ def inspect(path,fixture=False,*,paired=False,turns=None,retained_block=None,fin
         header=f.read(HEADER)
         length=int.from_bytes(header[8:16],'little')
         wide=header[:8]==b'SD200R02'
-        stride=STEP*(2 if wide else 1)
+        eight=header[:8]==b'SD200R06'
+        large=eight or header[:8]==b'SD200R05'
+        fast_turn=large or header[:8]==b'SD200R04'
+        bulk=fast_turn or header[:8]==b'SD200R03'
+        units=256 if eight else 64 if large else 16 if bulk else 2 if wide else 1
+        stride=STEP*units
         size=stride+OVERLAP
         frame_length=size+320+16
-        slots=32 if wide else 64
-        require(len(header)==HEADER and (wide or header[:8]==b'SD200R01') and 0<length<=HEADER-48,'file header')
+        slots=4 if large else 64//units
+        require(len(header)==HEADER and (wide or bulk or header[:8]==b'SD200R01') and 0<length<=HEADER-48,'file header')
         data=header[48:48+length]
         require(not any(header[48+length:]) and sha256(data).digest()==header[16:48],'header checksum')
         entire.update(header)
@@ -793,7 +934,7 @@ def inspect(path,fixture=False,*,paired=False,turns=None,retained_block=None,fin
                              'referenceSource','registryID','seconds','sha256','stats','summary',
                              'synchronized','timebaseVerified','trace'},'noncanonical fixed-front stream')
         if paired:
-            require(108<=r['probeVersion']<=280 and
+            require(108<=r['probeVersion']<=290 and
                     (r['seconds']==8 or (r['probeVersion']>=148 and r['seconds'] in (16,40,60,120,300)) or
                      (r['probeVersion']>=166 and r['seconds'] in (4,10,30)) or
                      (r['probeVersion']>=170 and r['seconds'] in (20,150)) or
@@ -814,17 +955,29 @@ def inspect(path,fixture=False,*,paired=False,turns=None,retained_block=None,fin
             require(not paired and r['probeVersion']>=268 and r['seconds']==1 and
                     'front' in r and not step and 'sharedStart' not in r and
                     r['front']['fields']['RingFrontKey']==1000,'wide front-end selection')
-        limit=DOUBLE_LIMIT if wide else LIMITS[r['seconds']]
-        require(pairs(r['summary'])[11][0]==limit,'wrong physical window count')
-        ns=PERIOD_NS[r['seconds']]
+        limit=pairs(r['summary'])[11][0]
+        if bulk:
+            require(limit in (EIGHT_PERIOD if eight else LARGE_PERIOD if large else STANDARD_TURNS if fast_turn else FAST_PERIOD) and not paired and
+                    r['probeVersion']>=bulk_version(limit) and r['seconds']==bulk_seconds(limit) and
+                    'front' in r and not step and 'sharedStart' not in r and
+                    r['front']['fields']['RingFrontKey']==1000,'bulk front-end selection')
+        else:
+            require(limit==(DOUBLE_LIMIT if wide else LIMITS[r['seconds']]),'wrong physical window count')
+        ns=BULK_PERIOD[limit] if bulk else PERIOD_NS[r['seconds']]
         minimum,ceiling,deadline=flow_limits(r['seconds'])
+        if fast_turn:
+            minimum,deadline=bulk_version(limit),turn_deadline(limit)
+            ceiling=8000*deadline//ns
+        elif bulk:
+            deadline=DEADLINE*ns//1000
         flow=minimum>0
+        edges,parts=boundaries(stride)
         require(not flow or r['probeVersion']>=(199 if paired else minimum),'invalid circular profile')
         n=r['stats']['frames']
         require(type(n) is int and 1<=n<=limit,'wrong frame count')
-        require(not flow or not any(edge<n<edge+4 for edge,_ in FLOW_EDGES),'unfinished circular boundary')
-        passed=sum(n>=edge+4 for edge,_ in FLOW_EDGES) if flow else 0
-        logical=n*2 if wide else n-3*passed
+        require(not flow or not any(edge<n<edge+4 for edge,_ in edges),'unfinished circular boundary')
+        passed=sum(n>=edge+4 for edge,_ in edges) if flow else 0
+        logical=(n-3*passed)*units
         stats=dict(frames=n,matches=n-1-passed,retainedBytes=logical*STEP)
         prev=None
         carry=b''
@@ -839,9 +992,9 @@ def inspect(path,fixture=False,*,paired=False,turns=None,retained_block=None,fin
             raw=f.read(frame_length)
             require(len(raw)==frame_length,tag+' truncated')
             words=FIXED.unpack_from(raw)
-            absolute=i*stride if wide else physical_start(i,flow)
+            absolute=physical_start(i,flow,stride)
             offset=absolute%SPAN
-            pace=FLOW_PARTS[i][1] if flow and i in FLOW_PARTS else absolute
+            pace=parts[i][1] if flow and i in parts else absolute
             begin,end=words[2:4]
             cursor=point(words[4:10],deadline,ceiling)
             require(not step or cursor[3]==0xc03,tag+' input state on gated stream')
@@ -851,7 +1004,7 @@ def inspect(path,fixture=False,*,paired=False,turns=None,retained_block=None,fin
             if ns!=1000 or flow:
                 require((cursor[0]+1-start_delay)*1000>=(1152+(pace+stride)//8)*ns, 'premature decimated window')
             if flow:
-                require(cursor[2]-physical_start(max(i-1,0),True)<SPAN-GUARD,'overwritten circular window')
+                require(cursor[2]-physical_start(max(i-1,0),True,stride)<SPAN-GUARD,'overwritten circular window')
             if wide:
                 require(end < 1500000+((1152+(pace+stride)//8)*ns+999)//1000,'wide read lag')
             require(words[:2]==(i,offset) and last_end<=cursor[0]<=cursor[1]<=begin<end<deadline
@@ -876,11 +1029,11 @@ def inspect(path,fixture=False,*,paired=False,turns=None,retained_block=None,fin
             codes=raw[320:-16]
             require(not codes[::2].translate(ALIGN).strip(b'\0') and codes!=codes[:2]*(size//2),tag+' ADC')
             if prev is not None:
-                common=OVERLAP if wide else physical_start(i-1,flow)+size-absolute
+                common=physical_start(i-1,flow,stride)+size-absolute
                 if common:
                     require(0<common<=size and codes[:common]==prev[-common:],tag+' overlap')
                 else:
-                    require(flow and i in FLOW_PARTS and FLOW_PARTS[i][0]==2 and not offset,tag+' missing seam')
+                    require(flow and i in parts and parts[i][0]==2 and not offset,tag+' missing seam')
             else:
                 first=cursor
                 stats.update(firstProgress=cursor[2],firstEndUS=end,firstReceiveUS=arrival)
@@ -894,12 +1047,9 @@ def inspect(path,fixture=False,*,paired=False,turns=None,retained_block=None,fin
                 # Like retained_block, publish results only after inspect
                 # returns and the file-level digest has been checked.
                 observe_frame(raw)
-            if wide:
-                blocks=(codes[:STEP],codes[STEP:2*STEP])
-            else:
-                kept,carry=logical_block(i,flow,codes,carry)
-                blocks=(kept,) if kept else ()
-            for kept in blocks:
+            payload,carry=logical_block(i,flow,codes,carry,stride)
+            for j in range(0,len(payload),STEP):
+                kept=payload[j:j+STEP]
                 require(len(kept)==STEP,'wrong number of retained samples')
                 emitted+=1
                 retained.update(kept)
@@ -932,7 +1082,7 @@ def inspect(path,fixture=False,*,paired=False,turns=None,retained_block=None,fin
     details=dict(stats,elapsedUS=r['control'][3],groups=logical*STEP//8,requestedSeconds=r['seconds'],
                  stoppedEarly=n<limit,retainedSHA256=retained.hexdigest(),fileSHA256=entire.hexdigest(),
                  frameSHA256=digest.hexdigest(),finalOverlapSHA256=sha256(prev[-OVERLAP:]).hexdigest())
-    if wide:
+    if units>1:
         details.update(logicalWindows=logical,windowBytes=size)
     if flow:
         details.update(logicalWindows=logical,slotRollovers=int(passed),duplicateReads=2*passed)
@@ -946,7 +1096,10 @@ def inspect(path,fixture=False,*,paired=False,turns=None,retained_block=None,fin
     if 'front' in r:
         details.update(front=front_fields(r,pairs(r['summary'])[13][1]))
     if final_samples is not None:
-        final_samples(codes[-SIZE:] if wide else codes)
+        stop=stride
+        if fast_turn and n-1 in parts:
+            stop-=parts[n-1][1]%stride
+        final_samples(codes[stop-STEP:stop+OVERLAP] if units>1 else codes)
     return r,delta,details
 
 
@@ -995,7 +1148,8 @@ def finish_stream(pair,result,status,through,source):
             report,extra,details=inspect(directory/f'{n}.pxstream')
             check(report,n,registryID=rid,card=n,probeVersion=version)
             require(same(report,read('report')),n+' stale evidence')
-            check_stream_order(pair.last[n],pair.last['A'] if n=='B' else None,report['seconds'],'start' in details.get('front',{}),wide='RingWindowBytes' in extra)
+            check_stream_order(pair.last[n],pair.last['A'] if n=='B' else None,report['seconds'],'start' in details.get('front',{}),wide=extra.get('RingWindowBytes')==DOUBLE_SIZE,
+                               bulk=extra['RingLimit'] if extra.get('RingWindowBytes') in (BULK_SIZE,LARGE_SIZE,EIGHT_SIZE) else None)
             if version>=87:
                 check(extra,n,RingSource=source,StreamPrior=1 if source==3 else source)
             if number==1:

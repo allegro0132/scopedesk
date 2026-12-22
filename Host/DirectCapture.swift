@@ -180,18 +180,8 @@ struct DirectOutput {
 extension StreamFrontPlan {
     static func read(_ chassis:Chassis) throws -> [Self] {
         guard RingReport.predecessor(chassis.cards.map(\.probe))==PXIeRingAfterFront else {throw invalid}
-        try TopazClient.validateTrims(chassis)
-        let plans=try TopazClient.allCases.map { role in
-            let c=try role.target(chassis,cold:false)
-            let p=Self(binding:try Chassis.driverBinding(c.registryID),table:try role.calibration(),
-                       trim:try role.adcTrim(),front:try role.analogTest(.front))
-            let t=try p.qualified()
-            guard t.card==role.name,t.registryID=="0x"+String(c.registryID,radix:16),
-                  p.front.preset==TomicFrontPreset(snapshot:c.probe),
-                  p.front.published.allSatisfy({c.probe[$0.key]==$0.value}) else {throw invalid}
-            return p
-        }
-        guard plans.count==2,plans[0].binding != plans[1].binding,try Chassis.scan()==chassis else {throw invalid}
+        let plans=try TopazClient.captureFronts(chassis)
+        for plan in plans {_=try plan.qualified()}
         return plans
     }
 }
@@ -204,8 +194,10 @@ struct RingRequest {
     var stepKey:Int?=nil
     var waitKey:Int?=nil
     var doubleWindow:Bool=false
-    var layout:RingLayout {RingLayout(doubleWindow:doubleWindow)}
+    var bulk:BulkRate?=nil
+    var layout:RingLayout {bulk.map(RingLayout.init(bulk:)) ?? RingLayout(doubleWindow:doubleWindow)}
     var priorArgument:String? {
+        if let bulk {return bulk.token}
         if doubleWindow {return "wide"}
         if waitKey != nil {return "wait"}
         if stepKey != nil {return "step"}
@@ -224,14 +216,14 @@ struct RingRequest {
     }
     let ids:[String:String]
 
-    static func selected(_ chassis:Chassis,card:String,seconds:Int,stepKey:Int?=nil,waitKey:Int?=nil,doubleWindow:Bool=false) throws -> Self {
+    static func selected(_ chassis:Chassis,card:String,seconds:Int,stepKey:Int?=nil,waitKey:Int?=nil,doubleWindow:Bool=false,bulk:BulkRate?=nil) throws -> Self {
         let ids=try DirectRequest.checkedIDs(chassis)
         guard RingReport.limit(seconds)>0,let role=TopazClient(rawValue:card),
               let source=RingReport.predecessor(chassis.cards.map(\.probe)),
-              let next=RingReport.nextRound(chassis.cards.map(\.probe),card:card,seconds:seconds,stepKey:stepKey,waitKey:waitKey,doubleWindow:doubleWindow) else {
-            throw ScopeError("本轮不可录制。每轮先 A 后 B，两卡都须完成文件和停机确认")
+              let next=RingReport.nextRound(chassis.cards.map(\.probe),card:card,seconds:seconds,stepKey:stepKey,waitKey:waitKey,doubleWindow:doubleWindow,bulk:bulk) else {
+            throw ScopeError("本轮不可录制。每轮先 A 后 B，两卡都须完成数据和停机确认")
         }
-        return Self(role:role,seconds:seconds,round:next,finiteSource:source,stepKey:stepKey,waitKey:waitKey,doubleWindow:doubleWindow,ids:ids)
+        return Self(role:role,seconds:seconds,round:next,finiteSource:source,stepKey:stepKey,waitKey:waitKey,doubleWindow:doubleWindow,bulk:bulk,ids:ids)
     }
 
     func run(directory:URL,stop:StreamStop,position:TomicPosition = .zero,
@@ -240,20 +232,27 @@ struct RingRequest {
         guard waitKey==nil else {throw StreamFrontPlan.invalid}
         return try capture(directory:directory,stop:stop,position:position,previewScale:previewScale,preview:preview).waveform()
     }
-    func capture(directory:URL,stop:StreamStop,position:TomicPosition = .zero,
-                 previewScale:(([StreamPreviewScale])->Void)?=nil,
+    func capture(directory:URL,stop:StreamStop,position:TomicPosition = .zero,memory:StreamMemory?=nil,
+                 lastPreviewOnly:Bool=false,previewScale:(([StreamPreviewScale])->Void)?=nil,
                  preview:@escaping @Sendable (ScopeUpdate)->Void={_ in}) throws -> RingOutcome {
         let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
-                                                           reason:"PXIe-5160 连续流写盘和停机校验")
+                                                           reason:"PXIe-5160 连续流接收和停机校验")
         defer {ProcessInfo.processInfo.endActivity(activity)}
         let before=try Chassis.scan(), name=role.name, manager=FileManager.default
-        let current=try Self.selected(before,card:name,seconds:seconds,stepKey:stepKey,waitKey:waitKey,doubleWindow:doubleWindow)
+        let current=try Self.selected(before,card:name,seconds:seconds,stepKey:stepKey,waitKey:waitKey,doubleWindow:doubleWindow,bulk:bulk)
         guard current.round==round,current.finiteSource==finiteSource,ids==current.ids,let id=ids[name],!stop.requested else {throw ScopeError("已取消或双卡身份改变")}
         let encoder=JSONEncoder()
         encoder.outputFormatting=[.sortedKeys]
         func path(_ file:String)->URL {directory.appendingPathComponent(file)}
+        guard memory.map({$0.folder==directory && !$0.ready}) ?? directory.isFileURL else {throw StreamMemory.invalid}
         func save<T:Encodable>(_ x:T,_ part:String) throws {
-            try encoder.encode(x).write(to:path(name+"-"+part+".json"),options:.withoutOverwriting)
+            let bytes=try encoder.encode(x),key=name+"-"+part+".json"
+            if let memory {try memory.put(bytes,key)}
+            else {try bytes.write(to:path(key),options:.withoutOverwriting)}
+        }
+        func saved(_ key:String) throws -> Data {
+            if let memory {return try memory.data(key)}
+            return try Data(contentsOf:path(key))
         }
         func bindings() throws -> [UInt64] {try before.cards.map {try Chassis.driverBinding($0.registryID)}}
         let tokens=try bindings()
@@ -263,8 +262,8 @@ struct RingRequest {
             guard plans.map(\.binding)==tokens else {throw StreamFrontPlan.invalid}
         }
         let preset=plans.isEmpty ? nil:plans[index]
-        if doubleWindow {
-            guard position == .zero,seconds==1,round==1,stepKey==nil,waitKey==nil,
+        if doubleWindow || bulk != nil {
+            guard position == .zero,seconds==(bulk?.seconds ?? 1),!doubleWindow || round==1,stepKey==nil,waitKey==nil,
                   let preset,try preset.checkedKey(position)==1000 else {throw StreamFrontPlan.invalid}
         }
         if let preset {
@@ -280,13 +279,19 @@ struct RingRequest {
             }
         } else if position != .zero {throw StreamFrontPlan.invalid}
         if name=="A" {
-            try manager.createDirectory(at:directory,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
-            try encoder.encode(tokens).write(to:path("bindings.json"),options:.withoutOverwriting)
+            if let memory {
+                guard memory.empty else {throw StreamMemory.invalid}
+                try memory.put(encoder.encode(tokens),"bindings.json")
+            } else {
+                try manager.createDirectory(at:directory,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+                try encoder.encode(tokens).write(to:path("bindings.json"),options:.withoutOverwriting)
+            }
         } else {
-            let first=try RingReport.reopen(directory,card:"A",noStart:before.cards[0].probe["RingNoStart"]==1)
+            let quiet=before.cards[0].probe["RingNoStart"]==1
+            let first=try memory?.outcome("A",noStart:quiet).report ?? RingReport.reopen(directory,card:"A",noStart:quiet)
             if !plans.isEmpty {
                 try plans[0].checkPrevious(first,board:before.cards[0].probe)
-                guard try encoder.encode(plans[0])==Data(contentsOf:path("A-front.json")) else {
+                guard try encoder.encode(plans[0])==saved("A-front.json") else {
                     throw StreamFrontPlan.invalid
                 }
             }
@@ -294,24 +299,27 @@ struct RingRequest {
                   (first.stimulus?.internalKey != nil)==(stepKey != nil),
                   (first.stimulus?.waitKey != nil)==(waitKey != nil),first.card=="A",first.round==round,first.finiteSource==finiteSource,first.probeVersion==TopazClient.version,first.registryID==ids["A"],
                   first.checkRegistry(before.cards[0].probe),
-                  try encoder.encode(first)==Data(contentsOf:path("A-report.json")),
-                  try encoder.encode(before)==Data(contentsOf:path("A-closed.json")),
-                  try encoder.encode(tokens)==Data(contentsOf:path("bindings.json")),
-                  !manager.fileExists(atPath:path("A-INCOMPLETE.txt").path)
+                  try encoder.encode(first)==saved("A-report.json"),
+                  try encoder.encode(before)==saved("A-closed.json"),
+                  try encoder.encode(tokens)==saved("bindings.json"),
+                  memory != nil || !manager.fileExists(atPath:path("A-INCOMPLETE.txt").path)
             else {throw ScopeError("需选择本次绑定的 A 卡录制目录并完整通过回读检查")}
         }
         guard !stop.requested,try tokens==bindings(),try before==Chassis.scan() else {
             throw ScopeError("已取消或采集准备期间机箱状态改变")
         }
-        let reserve=Int64(RingWriter.requiredSpace(seconds:seconds,both:false,layout:layout))
-        let values=try directory.resourceValues(forKeys:[.volumeAvailableCapacityKey])
-        guard let capacity=values.volumeAvailableCapacity,Int64(capacity)>=reserve else {
-            throw ScopeError("可用磁盘空间不足或无法获取，请至少预留 \(reserve/1048576+1) MiB")
+        if memory==nil {
+            let reserve=Int64(RingWriter.requiredSpace(seconds:seconds,both:false,layout:layout))
+            try StreamMemory.require(RingWriter.requiredMemory(seconds:seconds,both:false,layout:layout))
+            let values=try directory.resourceValues(forKeys:[.volumeAvailableCapacityKey])
+            guard let capacity=values.volumeAvailableCapacity,Int64(capacity)>=reserve else {
+                throw ScopeError("可用磁盘空间不足或无法获取，请至少预留 \(reserve/1048576+1) MiB")
+            }
         }
         try save(before,"before")
         do {
             if let preset {try save(preset,"front")}
-            let writer=try RingWriter(folder:directory,card:name,id:id,seconds:seconds,version:TopazClient.version,layout:layout)
+            let writer=try RingWriter(folder:directory,card:name,id:id,seconds:seconds,version:TopazClient.version,layout:layout,memory:memory)
             let prior=before.cards[index].probe["StreamStable",default:0]
             func unchanged(_ current:Chassis)->Bool {
                 func settings(_ e:Endpoint)->[String:Int] {
@@ -333,19 +341,20 @@ struct RingRequest {
                 }
                 try save(report,"report")
             }
-            let file=try role.longStream(confirmation:id,seconds:seconds,round:round,finiteSource:finiteSource,preset:preset,position:position,stepKey:stepKey,waitKey:waitKey,writer:writer,stop:stop,preview:preview)
+            let file=try role.longStream(confirmation:id,seconds:seconds,round:round,finiteSource:finiteSource,preset:preset,position:position,stepKey:stepKey,waitKey:waitKey,writer:writer,stop:stop,
+                                           lastPreviewOnly:lastPreviewOnly,preview:preview)
             let closed=try Chassis.scan()
             guard try DirectRequest.checkedIDs(closed)==ids,try tokens==bindings(),unchanged(closed),
                   file.report.checkRegistry(closed.cards[index].probe),
                   RingReport.predecessor(closed.cards.map(\.probe))==finiteSource,
                   RingReport.closedRound(closed.cards[index].probe,source:finiteSource)==round else {
-                throw ScopeError("本轮文件已保存，驱动确认状态未通过复核")
+                throw ScopeError("本轮记录的驱动确认状态未通过复核")
             }
             try save(closed,"closed")
             return file
         } catch {
             if let snapshot=try? Chassis.scan() {try? save(snapshot,"failed")}
-            try? Data((error.localizedDescription+"\n").utf8).write(to:path(name+"-INCOMPLETE.txt"),options:.withoutOverwriting)
+            if memory==nil {try? Data((error.localizedDescription+"\n").utf8).write(to:path(name+"-INCOMPLETE.txt"),options:.withoutOverwriting)}
             throw error
         }
     }

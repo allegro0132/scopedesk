@@ -63,7 +63,7 @@ final class FullRecordInput {
     }
 
     func read(_ bytes:Int) throws -> Data {
-        guard bytes>0,bytes<=FullAnalogAudit.size else {throw FullAnalogSource.invalid}
+        guard bytes>0,bytes<=FullAnalogAudit.size || bytes==FullReadLayout.pair.pageBytes(at:1) else {throw FullAnalogSource.invalid}
         var page=Data(count:bytes)
         try page.withUnsafeMutableBytes {try fill($0,bytes:bytes)}
         return page
@@ -217,15 +217,20 @@ struct FullCaptureFile<Source:FullCaptureSource> {
 
     static func open(_ url:URL) throws -> Self {
         let file=try FullRecordInput(url)
-        guard allowedDepths.contains(where:{file.count==byteCount($0.pages)}) else { throw invalid }
+        let layouts:[FullReadLayout]=marker==ManualSource.fileMarker ? [.regular,.legacyPair,.segmented,.pair]:[.regular]
+        guard allowedDepths.contains(where:{ depth in
+            layouts.contains { $0.allows(depth) && file.count==headerSize+$0.bodyBytes(depth) }
+        }) else { throw invalid }
         let header=try Header.decode(file.read(headerSize))
         var audit=try header.source.audit(replay:true)
-        guard file.count==byteCount(audit.totalPages) else {throw invalid}
+        guard let depth=InputDepth(rawValue:audit.records.count),audit.layout.allows(depth),
+              file.count==headerSize+audit.layout.bodyBytes(depth) else {throw invalid}
         let observe=SD200ReadStage.observer
         let card=observe == nil ? "":header.source.provenance.cards.first ?? ""
         try observe?(.pages(card,0,audit.totalPages))
         for i in 0..<audit.totalPages {
-            try autoreleasepool {try audit.accept(file.read(FullAnalogAudit.size))}
+            let size=audit.layout.pageBytes(at:i)
+            try autoreleasepool {try audit.accept(file.read(size))}
             try observe?(.pages(card,i+1,audit.totalPages))
         }
         let (summary,retained)=try audit.result()
@@ -274,7 +279,8 @@ struct FullCaptureFile<Source:FullCaptureSource> {
         }
         let (summary,_)=try audit.result()
         let header=try Header(source:source,summary:summary).bytes()
-        guard try handle.offset()==byteCount(audit.totalPages) else { throw invalid }
+        guard let depth=InputDepth(rawValue:audit.records.count),audit.layout.allows(depth),
+              try handle.offset()==headerSize+audit.layout.bodyBytes(depth) else { throw invalid }
         try handle.seek(toOffset:0)
         try handle.write(contentsOf:header)
         try handle.synchronize()
@@ -286,7 +292,7 @@ struct FullCaptureFile<Source:FullCaptureSource> {
 
     private func check() throws -> FullRecordInput.Identity {
         let file=try FullRecordInput(url)
-        guard file.count==Self.byteCount(report.pages) else {throw Self.invalid}
+        guard file.identity.size==opened.size else {throw Self.invalid}
         try file.hashRemaining()
         guard try file.finish()==digest else {throw Self.invalid}
         return file.identity

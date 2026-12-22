@@ -103,6 +103,9 @@ struct SD200FastHistory {
 struct SD200Continuation {
     let cards:[InstrumentStatus.Card]
     let folder:URL
+    // Only set for a directory explicitly saved by this app. Never read
+    // an alternate search root from a recording or a driver receipt.
+    var exportRoot:URL?=nil
 
     func destination(for target:SD200Target, fallback:URL?) -> URL? {
         target.cards==cards ? folder:fallback

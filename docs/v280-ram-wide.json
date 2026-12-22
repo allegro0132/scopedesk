@@ -1,0 +1,51 @@
+{
+  "measurements": [
+    {
+      "cards": [
+        {
+          "card": "A",
+          "divider": 500,
+          "elapsedUS": 1715312,
+          "frames": 326,
+          "highWater": 1,
+          "hostBytesPerSecond": 19999138,
+          "medianFetchUS": 2053,
+          "medianMasterUS": 616,
+          "medianPacingUS": 886,
+          "nominalBytesPerSecond": 20000000,
+          "overlaps": 325,
+          "payloadBytes": 20029440,
+          "payloadBytesPerSecond": 19996995
+        },
+        {
+          "card": "B",
+          "divider": 500,
+          "elapsedUS": 1725911,
+          "frames": 326,
+          "highWater": 1,
+          "hostBytesPerSecond": 20020032,
+          "medianFetchUS": 2084,
+          "medianMasterUS": 625,
+          "medianPacingUS": 867,
+          "nominalBytesPerSecond": 20000000,
+          "overlaps": 325,
+          "payloadBytes": 20029440,
+          "payloadBytesPerSecond": 20006733
+        }
+      ],
+      "closedSHA256": "bef27e2c954ef9960628914ae10a063c6119af7c471c143f37fb06295a98c250",
+      "mode": "wide",
+      "receiptSHA256": "3e3d6e3b16ea0d8f1f8ac601cdde289b77954bca167fc25031a8e6ec615e86d3",
+      "recordingFilesObserved": 480,
+      "round": 1
+    }
+  ],
+  "physicalChannelsVerified": false,
+  "setupSHA256": "88c2fda793dba15276e90929e8d8749e99cfd4a8d76e340fff1be2de2d6b06e2",
+  "simultaneous": false,
+  "storage": "memory",
+  "timebaseVerified": false,
+  "version": 280,
+  "voltageVerified": false,
+  "waveformSaved": false
+}

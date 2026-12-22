@@ -143,6 +143,12 @@ class VirtualScope:
         return struct.unpack(fmt[size], self.u.mem_read(ptr, size))[0]
 
     def alloc(self, n=0x100):
+        # The legacy fixture heap ends before the emulator stack. Map one
+        # separate non-executable range for the 8 MiB virtual allocations.
+        if n in (7040256, 7077888, 7864576, 7929856):
+            addr = 0x4000000
+            self.u.mem_map(addr, 8 << 20, UC_PROT_READ | UC_PROT_WRITE)
+            return addr
         a = self.heap
         self.heap += (n + 31) & ~31
         if self.heap >= RAM + 0x700000:

@@ -103,7 +103,7 @@ On the two-channel model, select CLK IN or CLK OUT to preview the clock paths. C
 
 Click CLK IN, CLK OUT, PFI 0 or PFI 1 on a PXIe-5160 to see its functions. Two- and four-channel units have all four jacks. This panel shows [NI specifications](https://www.ni.com/docs/en-US/bundle/pxie-5160-specs/page/specs.html) and leaves the clock, termination and trigger source alone. The diagram on PFI 1 depicts a nominal 1 kHz probe compensation signal with 50% duty cycle. The nominal output impedance is 50 Ω. Do not connect it directly to a 50 Ω input. This driver leaves the output disabled. Keep the cables unplugged.
 
-For a two-channel module in this chassis, select PFI 1 and choose **Check open stream** or **Choose recording**. Select that card’s .pxstream file or the paired `AB.pxduo`. Selecting B analyzes the B member of the pair even if you were viewing A. **Stop analysis** stops the scan. Closing the panel preserves the original trace and settings.
+For a two-channel module in this chassis, select PFI 1 and choose **Check open stream** to analyze a recording directly in RAM. Use **Choose recording** for a saved `.pxstream` or a paired `AB.pxduo`. Selecting B analyzes the B member of the pair even if you were viewing A. **Stop analysis** stops the scan. Closing the panel preserves the original trace and settings.
 
 The table reports complete cycles, nominal frequency and duty for each ADC column. Hover for reasons a column did not match, or copy all the results as CSV. A match alone cannot identify the source, confirm wiring or calibrate the timebase.
 
@@ -131,7 +131,7 @@ Select CH0 or CH1 on a two-input 5160. Choose **A · Calibration map** or **B ·
 
 For streams recorded one card at a time, ScopeDesk keeps the A session folder for the next B recording. If only B can continue when the app reopens, automatic discovery selects B. Wide windows and circular recordings keep the duration from A. Continue clock checks in the signed PXIeHost app. The standalone viewer shows the next card and round.
 
-If the session is no longer selected, ScopeDesk checks A receipts in the 256 most recently modified session folders in the local SD200 library. Click **Use this session** for a single match. If there are copies or the recording is older, click **Choose A folder…** and select the original folder in the library. Keep the stop report if A timed out. Choosing a folder does not start a recording. Check the cables again before requesting B. The driver verifies the complete A files before starting B. Earlier driver sessions remain available for playback only.
+If you released A from RAM and no saved session is selected, ScopeDesk checks A receipts in the 256 most recently modified session folders in the local SD200 library. Click **Use this session** for a single match. If there are copies or the recording is older, click **Choose A folder…** and select the original folder in the library. Keep the stop report if A timed out. Choosing a folder does not start a recording. Check the cables again before requesting B. The driver verifies the complete A files before starting B. Earlier driver sessions remain available for playback only.
 
 **Analog inputs for this capture**
 
@@ -157,15 +157,49 @@ Select the input edge and trigger channel, or a shared reference from A to B. Pi
 
 Each block represents one record of 2,639,936 ADC groups, nominally 2.112 ms. Time between records is excluded. Waveform DMA starts after the full set arrives. The shared reference view includes both cards in its page and space totals. Sample phase remains unverified. Editing a diagram leaves the trigger disarmed. The offline calculator has separate settings.
 
+**Full-bandwidth Buffer readout**
+
+Choose 1 Vpp with full bandwidth, DC coupling and zero offset. The impedance of each input determines the requested analog path. The 50 Ω setting has a typical bandwidth of 500 MHz. At 1 Vpp, the 1 MΩ setting uses the 300 MHz path. A probe can limit bandwidth further. Keep all external leads disconnected during these internal checks.
+
+Under Devices, expand **Compare input and probe bandwidth** to compare terminations before preparing the cards. In Buffer modes with adjustable termination, a checkmark shows the selected path after preparation. Optionally enter each probe’s rated bandwidth in MHz with up to three decimal places. A yellow mark indicates a lower probe rating. This comparison does not predict the combined response or change hardware settings or waveform scaling. Update or clear the ratings when changing probes. Rebinding the devices clears them automatically.
+
+Local references allow two, four, eight or sixteen records. Starting with v288, a two-record capture at these settings takes eight reads. Each record gets a separate reference check followed by three waveform reads. Allow about 41 MiB for the file. You can still review older recordings. Buffer finishes the records on the card and then transfers the full set. Each record retains 2,639,936 ADC groups. A local reference does not establish the edge trigger level, the timebase or the analog response.
+
+**Compare sine amplitudes in playback**
+
+Open a local reference, fixed input edge or passive input recording with at least two segments. Use the waveform button above the plot. Pick the reference and comparison segments from that recording, then choose **Measure tones**. This check reads the recording without sending any commands to the instrument.
+
+Each input shows sine frequency, ADC peak, estimated peak-to-peak voltage, maximum fit residual and amplitude change. The change in dB is 20 times the base-10 logarithm of the peak ratio. The panel identifies the affected page if the signal clips, is too weak, fits a sine poorly or varies in frequency or amplitude.
+
+To check frequency response, the source amplitudes at the input must match. The result includes cable and probe effects. Frequency assumes 2.5 GS/s per input. The channel mapping and sample order still need verification. A single frequency point cannot establish the instrument bandwidth.
+
+**Capturing to Mac memory**
+
+Stream keeps its original samples in Mac memory by default. You can inspect the recording as soon as the driver has stopped and ScopeDesk has checked the final data. Press ⇧⌘M for **In-memory recordings**. Choose **Save to disk** for the local library or use the folder button to choose another location. Saving checks the copy before publishing it and leaves the original in memory. For analysis alone, export NPY directly from RAM. **Release** or quitting the app discards unsaved samples.
+
+Expand **acquisition timing** for each card to compare the intervals between the first and last DMA completions and Mac arrivals. Check the 95th percentile of the read duration, the peak lead of the board write cursor and the maximum number of pending slots. A single completed block gives no interval rate. Starting with v290 you can also check how long the driver spent setting up and restoring the inputs. The average for the entire driver cycle divides the useful sample bytes by the elapsed time including both steps. Playback, saving and export are excluded. For double and larger windows, compare the nominal time per read with the mean time from reading the cursor through DMA completion. The budget accounts for extra reads at rollovers. The remaining time also has to cover checks and waiting. After a successful save the library shows the waveform write and sync time, the readback check and the total time separately. The write rate includes file headers and repeated bytes.
+
+With a supported driver, a single card can use the 1 or 4 second high-rate options at 80, 100, 125 or 200 MB/s nominal. Use 1 Vpp, 20 MHz, DC coupling, high impedance and zero offset on both inputs. Complete A then B at the same rate and duration. A pair of completed runs allows another measurement. Once you start a 4 second run, later runs on the same binding can use the 4 second rates or, from v289, the 1 second option with 8 MiB buffers. The throughput display counts received data. Stop can finish the current overlap check before returning.
+
+Extension v285 adds experimental 4 second rates with 2 MiB DMA buffers. The 250, 333.33, 400 and 500 MB/s labels give the nominal rate for both inputs combined. At 500 MB/s allow about 2.12 GB of RAM per card. The standalone viewer reserves space for another copy during handoff. Check sustained throughput at a lower rate first. Selecting a faster rate keeps the recording in memory. The input filter stays at 20 MHz. Use full-rate segmented capture for wideband signals.
+
+With extension v286, both cards on this Mac completed four-second RAM captures in sequence at 250, 333.33 and 400 MB/s. Both passed three consecutive rounds at 400 MB/s. Start with 400 MB/s in the 2 MiB row to check your receive rate. Setup and final verification add time outside the receive interval.
+
+Starting with v287, the **4 s · 8 MiB DMA** row offers 200, 400 or 500 MB/s. For 500 MB/s choose 8 MiB. Each card needs 276 reads. The 2 MiB setting may miss the deadline at this rate. In the v287 bench test the cards ran in sequence, three times each, with measured receive rates of 499.61–500.38 MB/s. This is the combined raw data rate for both inputs. The front end still uses a 20 MHz filter. Each card delivers about 2.01 GB of samples and requires about 2.38 GB of RAM in the integrated app. The standalone viewer reserves a second copy. Check the measured rate in the RAM library. To keep a file, stop acquisition, press ⇧⌘M and choose **Save to Disk**. Recordings made with the 8 MiB buffer use SD200R06 and require a compatible version of ScopeDesk.
+
+With extension v289, choose **1 s · 8 MiB DMA** for a short high-rate capture. The 666.67 MB/s label gives the nominal data rate across both inputs. Samples accumulate on the board and the Mac may still be receiving data when sampling ends. Each card delivers 668.47 MB of samples and needs about 923 MB of RAM in the integrated app. Check the receive rate and cursor lead in the RAM library to see whether transfers kept pace. For a longer check, start with 500 MB/s at 4 seconds with 8 MiB buffers. Both settings keep data in memory by default.
+
 **Choosing a stream duration**
 
-Choose **Stream** on the device page. Pick a duration in seconds next to the FPGA divider. A longer bar indicates a higher nominal data rate. Durations on the same row keep the same divider. An ADC group consists of four signed words. Input mapping requires separate verification. In dual-card mode, group rate is per card while payload rate and storage are totals. Select the shared start again after changing the dual duration. The space check includes the maximum waveform size plus 4 MiB per card. Click **Free on disk** to refresh the estimate. The host checks the actual directory again before writing.
+Choose **Stream** on the device page. Pick a duration in seconds next to the FPGA divider. A longer bar indicates a higher nominal data rate. Durations on the same row keep the same divider. An ADC group consists of four signed words. Input mapping requires separate verification. In dual-card mode, the group rate is per card. The data rate and required RAM cover both cards. Select the shared start again after changing the dual duration. The estimate includes allocation rounding, frame metadata and 4 MiB of headroom per card. Click **Available RAM** to refresh the estimate. The host checks again before arming.
 
-For example, both 20 and 900 seconds on two cards use ÷6250 and a nominal total of 3.2 MB/s. The 900-second option requires about 2945 MB of free space. These are targets. The verified files give the actual duration and sustained throughput. If the driver is unavailable, expand **Estimate stream rate and storage** below the two-input 5160 offline preset. This calculator leaves the live acquisition settings untouched.
+When continuing on B, **Required RAM** includes the cost of loading A. The integrated app shares a recording already in memory. The standalone app budgets an additional copy for the signed host. If you choose a saved A session, the estimate also includes reading A into memory, based on the number of frames A actually completed. The original folder stays unchanged. B always starts in RAM.
 
-Open **Find a duration** and enter a whole number from 1 to 900 seconds. **Highest rate** favors the highest nominal payload rate among the presets that meet the minimum duration and fit on disk. **Least space** minimizes required bytes. Ties favor shorter durations. In dual-card mode, **Shared starts only** filters durations without enabling the bus. For example, a 125-second minimum with this filter suggests 150 seconds if it fits.
+For example, both 20 and 900 seconds on two cards use ÷6250 and a nominal total of 3.2 MB/s. At 900 seconds, the integrated app reserves 3,178 MB for the two cards. The standalone app allows for a temporary second copy during transfer and needs a 6,355 MB budget. Check the verified recording for actual duration and throughput. If the driver is unavailable, expand **Estimate stream rate and memory** below the two-input 5160 offline preset. This calculator leaves the live acquisition settings untouched.
 
-**Use duration** checks free space again. If the suggestion changes, review the new value and click again. You can inspect estimates even when available space is unknown. Changing duration resets path edits and restores independent starts for two cards. Resuming on B limits the list to permitted durations. Offline, **Preview duration** changes the estimate only. These controls never start a recording.
+Open **Find a duration** and enter a whole number from 1 to 900 seconds. **Highest rate** favors the highest nominal payload rate among the presets that meet the minimum duration and fit in memory. **Least RAM** minimizes the memory requirement. Ties favor shorter durations. In dual-card mode, **Shared starts only** filters durations without enabling the bus. For example, a 125-second minimum with this filter suggests 150 seconds if it fits.
+
+**Use duration** checks available RAM again. If the suggestion changes, review the new value and click again. You can inspect estimates even when available RAM is unknown. Changing duration resets path edits and restores independent starts for two cards. Resuming on B limits the list to permitted durations. Offline, **Preview duration** changes the estimate only. These controls never start a recording.
 
 **Dual-card start path**
 
@@ -182,21 +216,29 @@ Check that PXI_Trig0 is free before using a shared start. Sample phase remains u
 
 **During capture**
 
-The settings panel identifies the module eligible for the next step. **View card A** or **View card B** changes the selection without running a command. During joint front-end preparation the embedded application shows each table, ADC trim and front-end check. Supported single-card full-rate operations show DMA page progress and the latest complete record. Zoom in to see 2,048 groups around its reference. Streaming shows complete windows, with a matched window number on the two cards. Check the start or reference trigger mode. Sharing an event does not establish sample phase.
+The settings panel identifies the module eligible for the next step. **View card A** or **View card B** changes the selection without running a command. During joint front-end preparation the embedded application shows each table, ADC trim and front-end check. Supported single-card full-rate operations show DMA page progress and the latest complete record. Zoom in to see 2,048 groups around the reference or a 20 ns view with 51 points per input pair taken directly from the checked ADC codes. Previews are provisional until the final checks pass. Streaming shows complete windows, with a matched window number on the two cards. Check the start or reference trigger mode. Sharing an event does not establish sample phase.
 
-When stopping a stream, wait for the current window. Operation time includes waiting and transfer. Previews are provisional until shutdown and verification of the recording and receipt. The standalone application waits for the signed host and has no live preview during the operation.
+When stopping a stream, wait for the current window. Operation time includes waiting and transfer. Previews are provisional until shutdown and verification of the recording and receipt. With a compatible signed host, the standalone app previews streams at about eight updates per second. A busy display can skip updates. Each preview uses the latest complete window, and the in-memory recording retains every verified frame. With an older host, the standalone app displays the recording after capture.
+
+The expanded preview divides 3,840 groups per column into 960 intervals and shows the minimum and maximum of each set of four. Paired inputs combine the two corresponding columns over the same intervals. The compact preview uses 128 intervals. Measurements still use the full window.
+
+You can cancel a continuation while the standalone app sends the previous recording to the host. With a host that forwards frames during capture, **Received in ScopeDesk RAM** shows the incoming payload. The embedded app shows **Captured in host RAM**. These totals count complete windows and exclude headers and overlap. Dual-card totals count both cards through their latest matched window. The figures are provisional.
+
+If a transfer is still in progress after capture, **Receiving the recording in RAM** tracks the total number of bytes, including frames received earlier, overlap, headers and the receipt. Keep the window open until verification finishes. Receiving the recording does not save a waveform file.
 
 **Recording replay**
 
 While opening a large recording, the progress bar counts stored DMA pages or stream frames per card. Level conversion counts segments separately. The count restarts for each card and pass. This is a file check. Choose **Cancel opening** to stop at the next checkpoint and keep your earlier trace, page, zoom and cursors.
 
-After both cards finish a stream, return to **Devices** and select an analog input. In **Saved dual-card stream**, drag the time slider and choose **Open card A** or **Open card B**. Nominal times start at each card’s own sample origin. The last page ends at the last retained sample interval, even if you stopped early. Long recordings also have single-page controls.
+After both cards finish a stream, press ⇧⌘M for playback. If you saved a pair in the local library, return to **Devices** and select an analog input. In **Saved dual-card stream**, drag the time slider and choose **Open card A** or **Open card B**. Nominal times start at each card’s own sample origin. The last page ends at the last retained sample interval, even if you stopped early. Long recordings also have single-page controls.
 
 The device page checks the index, stream headers and receipts in the latest 256 session folders for a match with both connected cards. Opening a recording verifies both waveforms in full. If the driver binding changes or you move the recording, use **Open SD200** to select `AB.pxduo`. Keep the two `.pxstream` files and the JSON files in that folder.
 
 After opening an SD200 file, use the left and right toolbar arrows or ⌘[ and ⌘] to move between records at full rate or pages in a stream. Changing records keeps an open internal step view. In a paired stream (`AB.pxduo`), switching cards retains the page and, for matching layouts, the zoom and cursors. Equal sample indices alone do not establish phase alignment. After visiting **Device settings**, choose **Back to trace** to restore the recording, card, cursors and visible range. Navigation reads the file only. To read a driver cache, open the device page and select an available buffer.
 
 Use the controls above the time trace to change cards, segments and pages. “A · Segment 1” contains both inputs from the first segment on card A. The target icon beside the page controls returns to the reference page. For streams, the jump-back button returns to the first page. Quick views clear averaging and fine timing. The inspector lets you reapply these settings.
+
+On a full-rate recording, click **20 ns** to jump from any page to the current segment’s reference and view the input pairs. Use the arrow to select 4, 10, 20, 40, 100 or 500 ns. Click the minus magnifier to restore the full page. At a nominal spacing of 400 ps, a 20 ns window includes 51 points counting both endpoints. The selected duration carries over when you change segments or switch between input pairs and estimated mV. Near a page boundary the window shifts to fit that page. The orange dashed line marks the first candidate sample of the reference group. A fine trigger estimate has its own marker. Sample order and timing still need external verification.
 
 | View | Reading and limits |
 | --- | --- |
@@ -304,9 +346,9 @@ Version 91 adds Full rate · A0 rising · two long records and Full rate · B1 f
 
 Each file is about 51 MiB and contains the numeric calibration data of one card. Older files are available for replay only. Press ⇧⌘O to open a full-rate analog file (`.pxfast`). Select record 1 or 2 from the same card. Each contains 2,639,936 groups on 22 pages. The reference is at zero-based index 80,000 on page 11. ScopeDesk rechecks the original file when you switch pages. Synthetic files are marked as offline fixtures. The four columns display raw codes. Version 99 captured two rising edges on A0 and two falling edges on B1. All 88 pages passed replay checks. Transition width is the number of groups between the 10% and 90% crossings of the internal step, in reverse order for falling edges. The readout uses blocks of 16 groups at full rate and 4 for short windows. It stays blank if a crossing is ambiguous or the interval is shorter than two blocks. The internal bias slew rate affects the result, so this measurement cannot determine the input bandwidth.
 
-With all cables disconnected, you can also choose Both front ends after the six calibration, ADC trim and front-end checks. Verify the range and bandwidth displayed for each card. The cards record concurrently and take turns transferring windows. The default duration is eight seconds at a divisor of 2500. Stop retains complete pairs. Open `AB.pxduo` next to both member files and keep the front-end reports for verification. Each card has an independent time origin.
+With all cables disconnected, you can also choose Both front ends after the six calibration, ADC trim and front-end checks. Verify the range and bandwidth displayed for each card. The cards record concurrently and take turns transferring windows. The default duration is eight seconds at a divisor of 2500. Stop retains complete pairs. Press ⇧⌘M to review the pair or choose **Export NPY · A+B…** to export both cards. Each card has an independent time origin.
 
-From v146 on, concurrent recording with verified front ends supports individual input offsets, coupling and termination. Keep both front-end JSON files beside the recording to view table estimates in millivolts. Missing evidence leaves the display in raw codes.
+From v146 on, concurrent recording with verified front ends supports individual input offsets, coupling and termination. RAM recordings include both front-end reports for millivolt estimates. If you save to disk, keep both JSON files beside the recording. Missing evidence leaves the display in raw codes.
 
 From v148 on, choose 8, 16, 40, 60, 120 or 300 seconds for concurrent recording. The 8 and 60 s choices use a nominal 2 µs per group, 16 and 120 s use 4 µs, and 40 and 300 s use 10 µs. One group contains four raw columns. Preview and Stop retain complete window pairs. The 300 s pair has been verified in simulation only.
 
@@ -318,7 +360,7 @@ From v154, after chassis setup, open **Prepare both analog front ends** and enab
 
 Starting with v199, choose 45, 180 or 900 seconds for concurrent recording. The nominal group interval is 1 µs for 45 and 180 seconds, and 5 µs for 900 seconds. The two member files total about 734 MB for 45 seconds or 2.94 GB for either longer run. Allow extra space for verification and exports.
 
-When a window wraps, the driver reads the tail twice and the head twice. After pressing Stop, wait for both cards to deliver a complete window before quitting. Open `AB.pxduo` and switch cards for playback. Each card has its own time origin. Concurrent recording does not provide a shared trigger.
+When a window wraps, the driver reads the tail twice and the head twice. After pressing Stop, wait for both cards to deliver a complete window. Switch cards in the RAM recording for playback. Save before quitting if you need to keep it. Each card has its own time origin. Concurrent recording does not provide a shared trigger.
 
 ### Four shared internal steps
 
@@ -373,7 +415,7 @@ With v213 or later, isolate the chassis, keep external cables disconnected and l
 1. Choose a 20 second dual stream at divisor 6250. Enable the shared start from A on PXI_Trig0, then select “Wait for an analog edge on A”.
 2. Select A0 or A1, a slope and a level from −40 to +40 mV in 5 mV steps. Check the trip and rearm levels estimated from A’s table. Press Wait.
 3. If no edge arrives, both cards stop. Open `AB-no-start.json` with the two individual stop reports and both front-end files in the same folder. “Return to the previous trace” brings back the earlier recording.
-4. If both writers advance, open `AB.pxduo` and switch between A and B. Each card has its own scale. The trigger belongs to A. Sample origins remain independent and relative phase is unverified.
+4. If both writers advance, switch between A and B in the RAM recording. Open a saved copy through `AB.pxduo`. Each card has its own scale. The trigger belongs to A. Sample origins remain independent and relative phase is unverified.
 
 This disconnected check leaves PFI idle. It injects no test step and does not rearm automatically after the 40 ms wait.
 
@@ -381,7 +423,7 @@ This disconnected check leaves PFI idle. It injects no test step and does not re
 
 In v204 or later, choose **20 s · ÷6250** in the dual-card stream controls, then enable **Use one start from A on PXI_Trig0**. Disconnect all external instruments and keep other devices off PXI_Trig0. Either keep the initial inputs or read both calibration tables, apply ADC adjustments and verify both front ends. Skip the separate shared start check before recording. It uses the current driver binding.
 
-A sends one start after both cards are waiting. Alternating waveform transfers begin after both write cursors advance and A disables its output. Stop keeps complete pairs of windows. Keep `AB.pxduo` alongside both `.pxstream` files and open the manifest. Replay indicates the shared start. Each card retains its own sample origin. Equal indices do not establish inter-card delay. Leave the option off for independent starts.
+A sends one start after both cards are waiting. Alternating waveform transfers begin after both write cursors advance and A disables its output. Stop keeps complete pairs of windows. If you save the recording, keep `AB.pxduo` alongside both `.pxstream` files and open the manifest. Replay indicates the shared start. Each card retains its own sample origin. Equal indices do not establish inter-card delay. Leave the option off for independent starts.
 
 ### Inspect the trigger and rearm levels
 
@@ -393,7 +435,7 @@ Switch between raw codes and estimated millivolts on a 20 s recording. The 40 s 
 
 Starting with v210, select **Wait for input edge** and either 20 s or 40 s on a single card. The nominal interval is 5 µs at 20 s and 10 µs at 40 s. The two settings retain the same number of points. Use the same duration on A and then B within a round. Each card waits for its own edge.
 
-Leave the cables disconnected. A quiet wait saves a no-start report without a waveform. The duration covers recording after startup. Physical input response and timing still require verification.
+Leave the cables disconnected. A quiet wait leaves a no-start report in RAM without a waveform. The duration covers recording after startup. Physical input response and timing still require verification.
 
 ### Set near-zero levels and hardware hysteresis
 
@@ -573,9 +615,9 @@ Acquisition uses mode 4. Mode 0 is read-only. The comparison shows the zero DAC,
 
 Disconnect all external cables. Ensure PXI_Trig0 is free. Set both inputs on both cards to 1 Vpp, 20 MHz, DC, 1 MΩ and zero offset. Read the calibration tables and complete the front-end checks. Choose the 20 s dual stream, use a shared start from A and select the wait for an analog edge. Explicitly enable “Generate an internal step on A”. An ordinary wait leaves the offsets fixed.
 
-Choose A0 or A1 and rising (−40 mV) or falling (+40 mV). Review the trigger and rearm estimates from the card's table. A restores the other input first, confirms that the controller is still waiting and then restores the selected input. B only listens. If both cards time out, the software saves a stop report without waveform data. Stop the session and retain diagnostics on any mismatch or fault.
+Choose A0 or A1 and rising (−40 mV) or falling (+40 mV). Review the trigger and rearm estimates from the card's table. A restores the other input first, confirms that the controller is still waiting and then restores the selected input. B only listens. If both cards time out, ScopeDesk keeps only a stop report in RAM. Stop the session and retain diagnostics on any mismatch or fault.
 
-Open AB.pxduo with its companion files in the same folder. Both cards show raw codes. The first groups on A can include settling. Thresholds are estimates. A shared start does not establish sample phase.
+Select the pair in RAM or open a saved `AB.pxduo` with its companion files. Both cards show raw codes. The first groups on A can include settling. Thresholds are estimates. A shared start does not establish sample phase.
 
 ### Viewing both voltage estimates during a recording
 
@@ -641,7 +683,7 @@ The 3 s and 18 s single-card choices use divisor 750. Each group contains four r
 
 ### Streaming across the end of a slot
 
-The single-card 45 s profile uses a nominal 1 µs per group. Record A first and B second, once each. You can select separate front ends. B stays idle while A records. A stop request lets any boundary check in progress finish. Files preserve all transfers. Display, statistics and export count each sample once. A complete file contains 45,000,960 groups. Both cards have passed the rollover test at this duration.
+The single-card 45 s profile uses a nominal 1 µs per group. Record A first and B second, once each. You can select separate front ends. B stays idle while A records. A stop request lets any boundary check in progress finish. The RAM recording keeps all transfers. Display, statistics and export count each sample once. A complete recording contains 45,000,960 groups. Both cards have passed the rollover test at this duration.
 
 ### Four-edge comparator self-test
 
@@ -659,7 +701,7 @@ In Acquire → Device, check both cards and choose an available mode and capture
 
 - Check the calibration table for each card. Expand the preview to inspect compensation, thresholds and limits for each input. Previewing settings leaves the cards unchanged. After applying the ADC adjustments, expand readback details to inspect the four cores. The last front-end check lists the span and bandwidth for each input.
 - Under Full rate, Input edge waits for a threshold crossing. Internal edge tests change an internal offset to produce triggers. Local references leave the analog comparator idle. Shared references do not establish sample phase alignment.
-- Under Stream, choose a duration and divider. The panel shows the raw ADC data rate and the maximum waveform file size. Allow additional space for manifests, calibration copies and write buffers.
+- Under Stream, choose a duration and divider. The panel shows the nominal ADC data rate, waveform size and RAM budget. Reserve disk space when saving or exporting a copy.
 
 Changing either menu never starts an acquisition. Check the card, span, trigger and duration before starting. Readbacks and stored recordings keep their own settings.
 
@@ -687,13 +729,13 @@ A compares the input signal and B listens on the backplane. The driver checks th
 
 ### Check a recorded 1 kHz square wave
 
-Open a stream or `AB.pxduo`, expand **1 kHz square wave** under a card’s stream statistics and select **Check recorded waveform**. You can stop a long scan at any time. Each column shows complete cycles, frequency on the nominal timebase, duty cycle, quartiles and rail counts. Any failed checks appear under that column. **Copy square wave CSV** includes the readings and a digest of the retained samples.
+Open a stream from memory or disk, expand **1 kHz square wave** under a card’s stream statistics and select **Check recorded waveform**. This also works on the four-second high-speed profiles. You can stop a long scan at any time. Each column shows complete cycles, frequency on the nominal timebase, duty cycle, quartiles and rail counts. Any failed checks appear under that column. **Copy square wave CSV** includes the readings and a digest of the retained samples.
 
-The check only reads the recording. It leaves PFI off. A match cannot identify the source or confirm termination, voltage accuracy or the timebase. The desk measures each card separately. L0 through L3 identify DMA columns.
+The check counts transitions across window boundaries and buffer rollovers, skipping duplicate reads. It leaves PFI off. A match cannot identify the source or confirm termination, voltage accuracy or the timebase. The desk measures each card separately. L0 through L3 identify DMA columns.
 
 ### Compare write cursor rates
 
-Open a concurrent recording from `AB.pxduo` and expand **Two-card cursor rates**. The desk compares only the time span covered by both cards. Positive values mean B advanced faster. Compare the fitted value with the endpoint estimate, maximum residual and the range implied by cursor order. The comparison requires at least eight complete reads per card. Trigger times, phases and sample origins remain independent.
+Open a concurrent recording from RAM or a saved `AB.pxduo` and expand **Two-card cursor rates**. The desk compares only the time span covered by both cards. Positive values mean B advanced faster. Compare the fitted value with the endpoint estimate, maximum residual and the range implied by cursor order. The comparison requires at least eight complete reads per card. Trigger times, phases and sample origins remain independent.
 
 ### Identify which input moved each column
 
@@ -815,7 +857,7 @@ Load a stream or a dual-card manifest and expand Transfer timing. The retained r
 
 ### Front checks in a stream
 
-Keep A-front.json or B-front.json beside the waveform. For two cards, keep both files and open AB.pxduo. The preflight uses FIFO column order. The recording can use a different order, offset or termination. Verified raw ADC codes remain available if the matching front files are missing.
+RAM recordings include front-end evidence. If you save the waveform, keep `A-front.json` or `B-front.json` beside it. For two cards, keep both files and open `AB.pxduo`. The preflight uses FIFO column order. The recording can use a different order, offset or termination. Verified raw ADC codes remain available if the matching front files are missing.
 
 ### Requests with the same comparator codes
 
@@ -847,7 +889,11 @@ Enter an input edge target in mV, choose **Find nearest**, then expand **Show th
 
 ### Export both inputs for the complete stream
 
-Open a stream with a verified two-input layout, click **Export complete stream as NPY…** and choose a folder. ScopeDesk creates a new `.pxadc` directory. A paired export includes both cards. Each card gets one NPY array with two signed ADC codes per row across all pages. The JSON index lists the trigger source, divisor, length and available conversion coefficients. Each card keeps its own time origin. A common start does not establish sample alignment. Keep the original recording for verification.
+Press ⇧⌘M for **In-memory recordings**. Streams with a supported two-input layout offer **Export NPY · A…** or **Export NPY · B…** for separately recorded cards. Choose **Export NPY · A+B…** for a concurrent pair. You can also click **Export complete stream as NPY…** during playback. Select a folder to check the recording and export directly from RAM. You can skip saving the original first.
+
+The export and **Save to disk** have separate progress and cancel buttons. You can export A while continuing on B. Cancellation and name conflicts leave the RAM recording intact. Click **Show NPY export** to see the result. Use **Save to disk** separately to reopen the original recording, verify receipts or resume after quitting.
+
+The new `.pxadc` directory contains `index.json` and one NPY array per selected card. Each row contains two signed little-endian 16-bit ADC codes in the candidate 0/2 and 1/3 layout. Each retained group supplies two rows. All pages are included, with overlapping reads counted once. The index lists the trigger source, divisor, length and available conversion coefficients. Each card keeps its own time origin. A common start does not establish sample alignment.
 
 ### Find a page in a long stream
 

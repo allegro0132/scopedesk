@@ -48,11 +48,13 @@ struct StreamBlocks: Encodable {
         var valid:Bool { fits(ring:false) }
         func fits(ring:Bool,periodNS:Int=1000,flowLimit:Int=0) -> Bool {
             let circular=flowLimit != 0,extended=flowLimit==PXIeLongFlowLimit
-            guard !circular || (ring && (extended || flowLimit==PXIeFlowLimit) &&
+            let turn=PXIeTurnForLimit(UInt32(exactly:flowLimit) ?? 0)
+            guard !circular || (turn != 0 && ring && periodNS==PXIeRingPeriodNS(turn)) ||
+                  (ring && (extended || flowLimit==PXIeFlowLimit) &&
                 (periodNS==1000 || (extended && periodNS==5000))) else {return false}
-            guard periodNS==1000 || (ring && [400,600,2000,4000,5000,10000].contains(periodNS)) else {return false}
-            let extent=extended ? PXIeLongFlowCursorLimit : circular ? PXIeFlowCursorLimit : ring ? PXIeRingStride : PXIeStreamStride
-            let limit=circular ? Int(PXIeFlowDeadline(UInt32(flowLimit),UInt32(periodNS*5/4))) : ring ? (PXIeRingDeadlineUS/1000)*periodNS : PXIeStreamDeadlineUS
+            guard periodNS==1000 || PXIeLargeMethod(turn) != 0 || (ring && [40,64,80,100,400,600,2000,4000,5000,10000].contains(periodNS)) else {return false}
+            let extent=turn != 0 ? Int(PXIeTurnCursorLimit(UInt32(flowLimit))) : extended ? PXIeLongFlowCursorLimit : circular ? PXIeFlowCursorLimit : ring ? PXIeRingStride : PXIeStreamStride
+            let limit=turn != 0 ? Int(PXIeTurnDeadline(UInt32(flowLimit))) : circular ? Int(PXIeFlowDeadline(UInt32(flowLimit),UInt32(periodNS*5/4))) : ring ? (PXIeRingDeadlineUS/1000)*periodNS : PXIeStreamDeadlineUS
             return state==5 && status&256==0 && completedRecords==0 &&
                 (64..<(extent-PXIeStreamGuard)).contains(rawBytes) &&
                 beforeUS<=afterUS && afterUS<limit
@@ -224,7 +226,7 @@ struct StreamBlocks: Encodable {
     }
 
     static func pairedClockTrace(_ t:[UInt64],divisor:Int=500) -> Bool {
-        [500,2500,5000,12500].contains(divisor) &&
+        [15,20,25,30,40,50,80,100,125,500,2500,5000,12500].contains(divisor) &&
             t.count == 16 && pair(t[11]) == [31,0x02000000 | divisor] &&
             pair(t[12]) == [0xe801e848,0x6801e848] &&
             pair(t[13]) == [0x32000000 | divisor,0x0a000000 | divisor]
@@ -232,7 +234,7 @@ struct StreamBlocks: Encodable {
 
     // Shared final-state and exact register accounting for both transports.
     static func controller(_ s:[UInt64],_ v:[UInt64],_ t:[UInt64],count n:Int,
-                           firstBytes:Int,last previous:Point,ring:Bool,periodNS:Int=1000,flowLimit:Int=0,frontClock:Bool=false,doubleWindow:Bool=false,
+                           firstBytes:Int,last previous:Point,ring:Bool,periodNS:Int=1000,flowLimit:Int=0,frontClock:Bool=false,doubleWindow:Bool=false,bulkWindow:Bool=false,
                            startTag:Int=0,startVersion:Int=0,startPolls:Int=0,gateChecks:Int=0,stepTrace:[UInt64]=[]) -> Bool {
         let extended=flowLimit==PXIeLongFlowLimit,circular=flowLimit != 0
         guard s.count==16,v.count==16,t.count==16,
@@ -240,8 +242,9 @@ struct StreamBlocks: Encodable {
               (1...(circular ? flowLimit:PXIeRingMaxCount)).contains(n), firstBytes>0 else {return false}
         let lo=Self.low,hi=Self.high,pair=Self.pair
         let extent=ring ? PXIeRingStride : PXIeStreamStride
-        let maxReads=extended ? PXIeLongFlowMaxReads:circular ? PXIeFlowMaxReads:ring ? PXIeRingMaxReads : PXIeStreamMaxReads
-        let maxWrites=extended ? PXIeLongFlowMaxWrites:circular ? PXIeFlowMaxWrites:ring ? PXIeRingMaxWrites : PXIeStreamMaxWrites
+        let turn=PXIeTurnForLimit(UInt32(exactly:flowLimit) ?? 0) != 0
+        let maxReads=turn ? PXIeRingMaxReads:extended ? PXIeLongFlowMaxReads:circular ? PXIeFlowMaxReads:ring ? PXIeRingMaxReads : PXIeStreamMaxReads
+        let maxWrites=turn ? PXIeRingMaxWrites:extended ? PXIeLongFlowMaxWrites:circular ? PXIeFlowMaxWrites:ring ? PXIeRingMaxWrites : PXIeStreamMaxWrites
         let startupPolls=lo(s[9]),cursorPolls=hi(s[9]),priorFiniteRounds=lo(s[10])
         let stoppedPosition=lo(s[2]),stablePosition=hi(s[2]),divisor=lo(s[3])
         let registerReads=lo(v[2]),registerWrites=hi(v[2]),elapsedUS=lo(v[3])
@@ -250,13 +253,22 @@ struct StreamBlocks: Encodable {
             pair(t[10])==(startupPolls==1 ? [0x105,0] : [0x103,startupPolls*256+5]) &&
             lo(t[9])==(startupPolls==1 ? 1 : 2)
         let clockSelector=ring ? PXIeClockSelectorForLimit(UInt32(truncatingIfNeeded:s[11])):0
-        guard doubleWindow==(ring && lo(s[11])==PXIeDoubleCount) else {return false}
+        let bulk=PXIeBulkForLimit(UInt32(truncatingIfNeeded:s[11]))
+        let large=PXIeLargeMethod(bulk)
+        let block=Int(PXIeSweepBlock(large))
+        guard doubleWindow==(ring && lo(s[11])==PXIeDoubleCount),
+              bulkWindow==(ring && bulk != 0),bulkWindow==(periodNS<400) else {return false}
+        if bulkWindow {
+            guard startVersion>=(bulk==PXIeRingEight667 ? 289:large==PXIeSweep8M ? 287:large != 0 ? 285:turn ? 283:281),frontClock,periodNS==PXIeRingPeriodNS(bulk),
+                  turn==(PXIeTurnMethod(bulk) != 0),turn ? flowLimit==lo(s[11]):!circular,
+                  divisor==PXIeRingDivisor(bulk),n<=lo(s[11]),lo(s[4])==block else {return false}
+        }
         if doubleWindow {
             guard startVersion>=268,frontClock,periodNS==400,divisor==500,n<=PXIeDoubleCount,
                   s[10]==0x400,lo(s[4])==PXIeDoubleBlockBytes else {return false}
         }
         if frontClock {
-            guard ring,!circular,clockSelector==0,stepTrace.isEmpty,startTag==0,
+            guard ring,!circular || turn,clockSelector==0,stepTrace.isEmpty,startTag==0,
                   ((lo(s[10])>>8)&255)==PXIeRingAfterFront,
                   let d=UInt32(exactly:divisor),let requested=UInt32(exactly:lo(s[11])),
                   PXIeFrontClockShape(d,requested) != 0,periodNS==divisor*4/5 else {return false}
@@ -321,9 +333,11 @@ struct StreamBlocks: Encodable {
         }
         let timing=lo(v[5])==1 && [3,5].contains(hi(v[5])) && pair(v[6])==[5,1] &&
             [32,40].contains(hi(v[7])) && pair(v[12])==[previous.status,readback] &&
-            pair(t[6])==[PXIeRecordPoints,extent] && pair(t[7])==[divisor,doubleWindow ? PXIeDoubleBlockBytes:PXIeStreamBlockBytes] &&
+            pair(t[6])==[PXIeRecordPoints,extent] && pair(t[7])==[divisor,bulkWindow ? block:doubleWindow ? PXIeDoubleBlockBytes:PXIeStreamBlockBytes] &&
             t[8]==UInt64(0xf004 | (PXIeStreamBiasProof<<8)) && hi(t[9])==0 && baseline
-        let final=stoppedPosition==stablePosition && stablePosition>=previous.rawBytes && stablePosition<(extended ? PXIeLongFlowCursorLimit:circular ? PXIeFlowCursorLimit:extent) &&
+        let ceiling=turn ? Int(PXIeTurnCursorLimit(UInt32(flowLimit))) : extended ? PXIeLongFlowCursorLimit:circular ? PXIeFlowCursorLimit:extent
+        let final=stoppedPosition==stablePosition && stablePosition>=previous.rawBytes && stablePosition<ceiling &&
+            (!turn || (PXIeSweepComplete(UInt32(n),large) != 0 && PXIeTurnWithin(UInt32(n-1),UInt32(stablePosition),UInt32(flowLimit)) != 0)) &&
             v[8]==UInt64(firstBytes) && v[9]==0 && v[10]==UInt64(previous.rawBytes) && v[11]==0
         return counts &&
             clean && timing && final && pair(v[0])==[0,10] && pair(v[1])==[0x7c7f,1] && hi(v[3])==0 && v[4]==0

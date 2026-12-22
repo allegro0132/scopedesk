@@ -306,6 +306,182 @@ import CryptoKit
         precondition(checked==128)
         print("SD200 16-record waits: eight manual requests, 128 terminal observations, no fifth arm")
     }
+    private static func bulkWindows(_ a:[String:Int],_ b:[String:Int],
+                                    closed:(Int,Int)->[String:Int],
+                                    status:([String:Int],[String:Int])->InstrumentStatus) throws {
+        let initial=status(a,b)
+        let target=try SD200Target(initial)
+        let mem=StreamMemory()
+        var count=0
+        for both in [false,true] {
+            for duration in both ? RingReport.duoDurations:RingReport.durations {
+                for pulse in [false,true] {
+                    let name=(both ? "duo-":"")+String(duration)+(pulse ? "-pxi0":"")
+                    if pulse && (!both || ![20,150,900].contains(duration)) {
+                        rejected { _=try SD200RAMStream.Mode(name) }
+                        continue
+                    }
+                    let mode=try SD200RAMStream.Mode(name)
+                    let plan=try mode.plan(for:target,card:"A",session:mem.id)
+                    precondition(mode.seconds==duration && mode.both==both && mode.shared==pulse)
+                    precondition(both ? plan.action == .duo && plan.duoStart==pulse && plan.duoSeconds==duration :
+                                 plan.action == .stream("A",duration,1,"front"))
+                    let args=try plan.arguments(before:initial,folder:mem.folder)
+                    let helper=try SD200MemoryHost.plan(args,target:target)
+                    let decoded=try helper.arguments(before:initial,folder:mem.folder)
+                    precondition(decoded==args)
+                    rejected { _=try mode.plan(for:target,card:"B",session:mem.id) }
+                    count+=1
+                }
+            }
+        }
+        precondition(count==36)
+        for mode in ["","-","01","5","7","0012","1s-50","1s-0200","4s-80-8m","4s-500-8M","4s-0500-8m","1s-666-8m","4s-667-8m","1s-667","duo-","duo-1s-80","duo-4-pxi0",
+                     "duo-01","duo-20-PXI0","duo-20-pxi0-pxi0","duo-20-","duo-20--save","duo-000"," 20"] {
+            rejected { _=try SD200RAMStream.Mode(mode) }
+        }
+        print("RAM modes: 19 sequential, 14 concurrent, 3 shared starts, no extra routing or ambiguous durations")
+        var cards=[a,b]
+        var previous=0
+        let modes=BulkRate.allCases.filter {$0.minimumVersion<=target.version}
+        // Exercise the final arm gate as well as the desk's action parser.
+        // In particular 1s-200 -> 4s-80 is a valid fifth round on hardware.
+        let wide=RingLayout(doubleWindow:true)
+        precondition(wide.acceptsWindow(seconds:1,version:268,round:1,frontKey:1000))
+        precondition(!wide.acceptsWindow(seconds:4,version:285,round:1,frontKey:1000))
+        precondition(!wide.acceptsWindow(seconds:1,version:267,round:1,frontKey:1000))
+        precondition(!wide.acceptsWindow(seconds:1,version:285,round:2,frontKey:1000))
+        precondition(!RingLayout.ordinary.acceptsWindow(seconds:4,version:285,round:1,frontKey:1000))
+        for rate in BulkRate.allCases {
+            let layout=RingLayout(bulk:rate)
+            for duration in [0,1,2,4,5,45] {
+                for version in [280,281,282,283,284,285,286,287,288,289] {
+                    for r in [0,1,5,PXIeRingRounds,PXIeRingRounds+1] {
+                        for key in [1000,2000] {
+                            let ok=duration==rate.seconds && version>=rate.minimumVersion &&
+                                r>0 && r<=PXIeRingRounds && key==1000
+                            precondition(layout.acceptsWindow(seconds:duration,version:version,round:r,frontKey:key)==ok)
+                        }
+                    }
+                }
+            }
+        }
+        print("RAM arm gate: 16 profiles, 9600 duration/version/round/key combinations")
+        for (n,rate) in modes.enumerated() {
+            let round=n+1,seconds=rate.seconds
+            let memory=StreamMemory()
+            let largeLaps:[BulkRate:Int]=[.large250:3,.large333:4,.large400:5,.large500:7,
+                                             .eight200:2,.eight400:5,.eight500:7,.eight667:2]
+            let rolls=largeLaps[rate] ?? (rate.turns ? (rate == .turn200 ? 2:1):0)
+            let width=rate.eight ? 7864320:rate.large ? 1966080:491520
+            let stable=(rate.count-3*rolls)*width+32768
+            if rate == .eight667 {
+                precondition(rate.acceptsTerminal(stable) && BulkRate.terminal(at:stable)==rate)
+                precondition(!rate.acceptsTerminal(800_000_000) && rate.acceptsTerminal(799_999_936))
+                precondition(!rate.acceptsTerminal(668_467_200))
+            } else if rate.eight {
+                let narrow:[BulkRate:(BulkRate,Int)]=[.eight200:(.turn200,800194560),
+                    .eight400:(.large400,1600389120),.eight500:(.large500,2001469440)]
+                let (prior,minimum)=narrow[rate]!
+                precondition(prior.divisor==rate.divisor && prior.acceptsTerminal(minimum+32768))
+                precondition(!rate.acceptsTerminal(minimum+32768) && rate.acceptsTerminal(stable))
+                precondition(BulkRate.terminal(at:stable)==prior)
+            }
+            for (i,card) in ["A","B"].enumerated() {
+                let before=status(cards[0],cards[1])
+                let target=try SD200Target(before)
+                let step=SD200Action.stream(card,seconds,round,rate.token)
+                let menu=SD200SingleStreams(target,preferred:seconds)
+                let choices=SD200SingleStreams.RateChoices(menu.actions,preferred:i==0 ? rate:nil)
+                precondition(choices.selected==rate && choices.optional==(i==0 && round==1))
+                let previousTurn=n>0 && modes[n-1].turns
+                let sameDuration=modes.filter {$0.seconds==seconds && (!previousTurn || $0.turns)}
+                precondition(choices.available==(i==0 ? sameDuration:[rate]))
+                precondition(choices.layout(for:seconds).divisor(seconds)==rate.divisor && choices.layout(for:seconds).limit(seconds)==rate.count)
+                for other in RingReport.durations where other != seconds {
+                    precondition(choices.layout(for:other).divisor(other)==RingReport.divider(other))
+                }
+                precondition(menu.actions.contains(step) && SD200Operation(step) == .single)
+                let monitor=["desk-monitor-disconnected",card,"0xa","0xb",rate.token] +
+                    (i==0 ? []:[memory.id.uuidString])
+                let mode=try SD200RAMStream.Mode(rate.token)
+                let selected=try mode.plan(for:target,card:card,session:memory.id)
+                precondition(selected.action==step && mode.layout.bulk==rate)
+                let request=try SD200FrontStreamRequest(monitor,target:target)
+                precondition(request.action==step && request.monitored && request.position == .zero)
+                precondition(SD200StreamMonitor(step) != nil)
+                let p=SD200Plan(target:target,action:step)
+                let args=try p.arguments(before:before,folder:memory.folder)
+                precondition(args==["stream-disconnected",card,String(seconds),"0xa","0xb",memory.folder.path,String(round),rate.token])
+                func decoded(_ words:[String]) throws -> SD200Action {
+                    let result=try SD200MemoryHost.plan(words,target:target)
+                    guard try result.arguments(before:before,folder:memory.folder)==words else {throw SD200Plan.changed}
+                    return result.action
+                }
+                let action=try decoded(args)
+                precondition(action==step)
+                rejected {_=try decoded([])}
+                rejected {_=try decoded(args+["0","0","50r0"])}
+                rejected {_=try decoded(args+["1","0"])}
+                rejected {_=try SD200FrontStreamRequest(monitor+["0","0"],target:target)}
+                for (k,v) in [(0,"manual-disconnected"),(1,i==0 ? "B":"A"),(2,"01"),(3,"0xc"),
+                              (4,"0xa"),(5,"/tmp"),(6,String(round+1)),(7,"1s-500")] {
+                    var wrong=args
+                    wrong[k]=v
+                    rejected {_=try decoded(wrong)}
+                }
+                var receipt=closed(1000,round)
+                let count=rate.count
+                receipt.merge(["RingWindowBytes":width+256,"StreamClockSteps":31,"StreamClockRatio":0x02000000|rate.divisor,
+                               "StreamDivisor":rate.divisor,"RingLimit":count,"StreamWrites":67,
+                               "RingPrevious":previous,"StreamStable":stable,"RingEarly":0,"StreamEntered":count,
+                               "StreamCompleted":count,"StreamMatches":count-1-rolls,"RingAck":count-1]) {_,v in v}
+                cards[i].merge(receipt) {_,v in v}
+                precondition(RingReport.closedRound(cards[i],source:4)==round)
+                for (key,value) in [("RingWindowBytes",61696),("RingHighWater",5),("RingSource",0),
+                                    ("StreamStable",143360),("StreamDivisor",500),("RingDuo",1),("RingClosed",0)] {
+                    var bad=cards[i]
+                    bad[key]=value
+                    precondition(RingReport.closedRound(bad,source:4)==nil)
+                }
+            }
+            previous=stable
+            if rate.turns {
+                for method in modes {
+                    let next=RingReport.nextRound(cards,card:"A",seconds:method.seconds,bulk:method)
+                    precondition(next==(method.turns && round<PXIeRingRounds ? round+1:nil))
+                }
+                for index in cards.indices {
+                    var stopped=cards
+                    stopped[index].merge(["RingEarly":1,"StreamStable":width+32768,"StreamEntered":1,
+                        "StreamCompleted":1,"StreamMatches":0,"RingAck":0,"RingHighWater":1]) {_,v in v}
+                    precondition(RingReport.closedRound(stopped[index],source:4)==round)
+                    precondition(RingReport.nextRound(stopped,card:"A",seconds:rate.seconds,bulk:rate)==nil)
+                }
+                if n>4 {
+                    if rate == .turn100 {
+                        var future=cards[0]
+                        future["ProbeVersion"]=284
+                        future["RingPrevious"]=1000734720+32768
+                        precondition(RingReport.closedRound(future,source:4)==nil)
+                    }
+                    var mismatch=cards
+                    // Untagged stops retain the clock family, even when two DMA widths
+                    // can reach it. Forge a different clock, not a different counter.
+                    let forged=modes[n-1].divisor==50 ? 320471040:800194560
+                    mismatch[0]["RingPrevious"]=forged+32768
+                    precondition(RingReport.closedRound(mismatch[0],source:4)==round)
+                    precondition(RingReport.nextRound(mismatch,card:"A",seconds:rate.seconds,bulk:rate)==nil,rate.token)
+                    for invalid in [268435456,320471040,358400000,399999936,896000000,Int.max] {
+                        mismatch[0]["RingPrevious"]=invalid
+                        precondition(RingReport.closedRound(mismatch[0],source:4)==nil)
+                    }
+                }
+            }
+        }
+        print("Bulk RAM controls:",modes.count,"rates and durations, fixed A/B order, native and anonymous pipe commands checked")
+    }
+
     private static func wideWindows(_ a:[String:Int],_ b:[String:Int],folder:URL,
                                       closed:(Int,Int)->[String:Int],
                                       status:([String:Int],[String:Int])->InstrumentStatus) throws {
@@ -2316,7 +2492,7 @@ import CryptoKit
             precondition(whereTo.nextRail(after:0)==whereTo.railPages.first)
         }
         let turns=overview.boundaryPages
-        precondition(overview.nextBoundary(after:0)==turns.first && file.report.frames==file.report.logicalWindows+3*turns.count)
+        precondition(overview.nextBoundary(after:0)==turns.first && file.report.frames==file.report.logicalWindows/file.report.layout.units+3*turns.count)
         for page in Set([1,file.pages,1+file.pages/2]+turns) {
             let data=try file.page(page)
             let p=pages[page-1]
@@ -2600,6 +2776,8 @@ import CryptoKit
         }
         precondition(ScopeFrame.meanBinUS(1,divisor:500)=="0.4" && ScopeFrame.meanBinUS(2,divisor:750)=="1.2")
         precondition(ScopeFrame.meanBinUS(5,divisor:12500)=="50")
+        precondition(ScopeFrame.meanBinUS(1,divisor:20)=="0.016" && ScopeFrame.meanBinUS(1,divisor:30)=="0.024")
+        precondition(ScopeFrame.meanBinUS(1,divisor:50)=="0.04" && ScopeFrame.meanBinUS(4,divisor:80)=="0.256")
         for value in ["Pair02D0500_signed10","Pair02D500_code","Pair13D1_signed10","Pair13D1250_mean-signed10",
                       "Pair02D1250_mV-est-ab","Pair02D1250_signed10,Pair13D500_signed10",
                       "Pair02D1250_signed10,L1_signed10","Pair02D1250_signed10,Pair23_signed10",
@@ -2981,6 +3159,12 @@ import CryptoKit
                 }
                 let bytes=(both ? 2:1)*(16384+31312*RingReport.limit(seconds))
                 precondition(cost?.bytes==bytes && cost?.mb==(bytes+999999)/1000000)
+                #if PXIE_NATIVE_DESK
+                precondition(SD200StreamCost.copies==1)
+                #else
+                precondition(SD200StreamCost.copies==2)
+                #endif
+                precondition(cost?.requiredSpace==SD200StreamCost.copies*RingWriter.requiredMemory(seconds:seconds,both:both))
                 precondition(cost?.throughput.isEmpty==false)
             }
         }
@@ -4212,6 +4396,84 @@ import CryptoKit
             }
         }
         do {
+            var row=front.merging(fields){_,v in v}
+            row["AnalogBandwidthMHz"]=300
+            let pair=try SD200Target(status(row))
+            let preset=TomicFrontPreset(snapshot:row)!
+            precondition(pair.version>=282 && preset.rangeMV==1000 && preset.bandMHz==300)
+            for mask in 0...3 {
+                let pos=TomicPosition(0,0,loadMask:mask)!
+                let key=pos.localKey(preset:preset.field,version:pair.version)!
+                let one=SD200Plan(target:pair,action:.manual("A"),position:pos)
+                let args=try one.arguments(before:status(row),folder:folder)
+                precondition(args==[ManualReport.command,"A","0xa","0xb",folder.path]+pos.arguments)
+                precondition(one.finitePreview()?.totalPages==8)
+                func done(_ count:Int) -> [String:Int] {
+                    let report=ManualReport.publication(key:key,range:1000,polls:8,elapsed:3000,
+                                                        transfers:count,receiver:0x3c076)
+                    return row.merging(report){_,v in v}
+                }
+                let a=done(8)
+                rejected { _=try SD200Target(status(done(88),other:row)) }
+                let next=try SD200Target(status(a,other:row))
+                precondition(next.actions(seconds:4)==[.manual("B")])
+                let two=SD200Plan(target:next,action:.manual("B"),position:pos)
+                precondition(two.finitePreview()?.totalPages==8)
+                let again=try SD200Target(status(a))
+                precondition(again.actions(seconds:4)==[.manual("A")])
+                let repeatPlan=SD200Plan(target:again,action:.manual("A"),position:pos)
+                precondition(repeatPlan.finitePreview()?.totalPages==8)
+                for name in ["InputPages","InputTransfers","InputFrames"] {
+                    var torn=a
+                    torn[name]=name=="InputPages" ? 106:1378
+                    rejected { _=try SD200Target(status(torn,other:row)) }
+                }
+                rejected { _=try SD200Target(status(done(1378),other:row)) }
+            }
+            for pos in [TomicPosition(0,0,acMask:1)!,TomicPosition(-1,0)!,TomicPosition(0,2,loadMask:1)!] {
+                let other=SD200Plan(target:pair,action:.manual("A"),position:pos)
+                precondition(other.finitePreview()?.totalPages==InputDepth.two.pages)
+            }
+            let edge=SD200Plan(target:pair,action:.input("A"))
+            precondition(edge.finitePreview()?.totalPages==InputDepth.two.pages)
+            for d in [InputDepth.four,.eight,.sixteen] {
+                let n=d.rawValue
+                for mask in 0...3 {
+                    let pos=TomicPosition(0,0,loadMask:mask)!
+                    let key=pos.localKey(preset:preset.field,version:pair.version)!
+                    let deeper=SD200Plan(target:pair,action:.manual("A"),position:pos,localDepth:d)
+                    let args=try deeper.arguments(before:status(row),folder:folder)
+                    precondition(args==[ManualReport.slotsCommand,"A","0xa","0xb",folder.path,"\(n)r"]+pos.arguments)
+                    precondition(deeper.finitePreview()?.totalPages==n*45)
+                    let fallback=SD200Plan(target:pair,action:.manual("A"),
+                                           position:TomicPosition(0,0,acMask:1,loadMask:mask)!,localDepth:d)
+                    precondition(fallback.finitePreview()?.totalPages==d.pages)
+                    func result(_ count:Int)->[String:Int] {
+                        let published=ManualReport.publication(key:key,range:1000,polls:4*n,
+                                elapsed:d.localMinimumUS+1000,transfers:count,receiver:0x3c076,depth:d)
+                        return row.merging(published){_,v in v}
+                    }
+                    for transfers in [n*60,n*60+2,n*63] {
+                        let published=result(transfers)
+                        precondition(published["InputPages"]==n*45 && published["InputFrames"]==n*60)
+                        let other=try SD200Target(status(published,other:row))
+                        precondition(other.actions(seconds:4)==[.manual("B")])
+                        let b=SD200Plan(target:other,action:.manual("B"),position:pos,localDepth:d)
+                        precondition(b.finitePreview()?.totalPages==n*45)
+                    }
+                    for bad in [n*60-1,n*63+1,n*689,88] {
+                        rejected { _=try SD200Target(status(result(bad),other:row)) }
+                    }
+                    for name in ["InputFrames","InputPages"] {
+                        var changed=result(n*60)
+                        changed[name]=name=="InputFrames" ? n*689:n*53
+                        rejected { _=try SD200Target(status(changed,other:row)) }
+                    }
+                }
+            }
+            print("Buffer controls passed for 2, 4, 8, 16 records with all four loads. Mixed receipts rejected.")
+        }
+        do {
             let second=TomicFrontPreset(rangeMV:50000,bandMHz:300)!
             let start=SD200Plan(target:afterB,action:fa,rangeMV:50,bandMHz:175,secondPreset:second)
             let args=try start.arguments(before:status(adjusted),folder:folder)
@@ -4700,6 +4962,7 @@ import CryptoKit
                         rejected { _=try SD200FrontStreamRequest(["desk-front-stream-disconnected","A","0xa","0xb","6"],target:setup.current) }
                     }
                     if rangeA==1000 && rangeB==1000 && version>=228 {
+                        if version>=281 {try bulkWindows(x,y,closed:closed,status:{status($0,other:$1)})}
                         if version>=268 {try wideWindows(x,y,folder:folder,closed:closed,status:{status($0,other:$1)})}
                         try ordinaryClocks(x,y,folder:folder,closed:closed,status:{status($0,other:$1)})
                         if onlyOrdinary {return}

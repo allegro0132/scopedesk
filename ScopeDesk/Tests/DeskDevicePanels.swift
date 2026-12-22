@@ -25,8 +25,10 @@ enum DeskDevicePanels {
             let resume=key.hasPrefix("resume-")
             let archive=folder.appendingPathComponent("sessions",isDirectory:true)
             let model=DeskModel(streamLibrary:resume ? archive:nil)
-            let w = wide ? 1350 : 1130
-            let h = key.hasPrefix("paths-") || key.hasPrefix("rates-") ? 1320:key.hasPrefix("front-grid-memory") || key.hasPrefix("reconnect-") ? 1060:
+            let library=key.hasPrefix("ram-library-")
+            let w = library ? 720:wide ? 1350 : 1130
+            let savedLibrary=key.hasPrefix("ram-library-saved-")
+            let h = library ? (savedLibrary ? 760:480):key.hasPrefix("paths-") || key.hasPrefix("rates-") ? 1320:key.hasPrefix("front-grid-memory") || key.hasPrefix("reconnect-") ? 1060:
                 ["tables-segments","shared-segments","resume-available","resume-selected"].contains(key) ? 1110:wide ? 842:735
             var deskStatus=F.status(nodes)
             if key.contains("extra-pci") {deskStatus.otherTunnelFunctions=1}
@@ -96,6 +98,11 @@ enum DeskDevicePanels {
                         model.focusDevice(index,input:index == 2 ? 1:0,trigger:trigger)
                     }
                 }
+                if key.hasPrefix("buffer-ready-") {
+                    model.applyFrontStart(.buffer,rows:model.frontRows)
+                    guard model.frontRows.map({$0.band(0)})==[300,300],!model.armed,!model.sdDisconnected
+                    else {throw ScopeError(key)}
+                }
                 if key.hasPrefix("front-grid") {
                     try editBothCards()
                     guard model.frontRows.map({$0.band(1)})==[175,300],
@@ -153,6 +160,13 @@ enum DeskDevicePanels {
                     let seconds=key=="rates-dual-step" ? 20:key=="rates-dual-edge" ? 150:both ? 900:1
                     model.selectStreamDuration(seconds,for:target,plan:initial)
                     guard let plan=model.streamPlan(target),plan.seconds==seconds else {throw ScopeError(key)}
+                    if key.hasPrefix("rates-bulk-") || key.hasPrefix("rates-turn-") || key.hasPrefix("rates-large-") || key.hasPrefix("rates-eight-") || key.hasPrefix("rates-fast-") {
+                        let rate:BulkRate=key.hasPrefix("rates-fast-") ? .eight667:key.hasPrefix("rates-eight-") ? .eight500:key.hasPrefix("rates-large-") ? .large500:key.hasPrefix("rates-turn-") ? .turn200:.mb200
+                        guard model.streamRates(target,plan:plan)?.available==BulkRate.allCases else {throw ScopeError(key+" · rates")}
+                        model.selectStreamRate(rate,for:target,plan:plan)
+                        guard let high=model.streamPlan(target),high.bulk==rate,high.seconds==rate.seconds,
+                              !model.armed,!model.sdDisconnected,model.sdTransfer==nil else {throw ScopeError(key)}
+                    }
                     if both {
                         guard let routes=model.duoRoutes(target,plan:plan),!routes.offline,
                               routes.tablesAvailable == !tables.isEmpty else {throw ScopeError(key+" · unavailable")}
@@ -207,7 +221,79 @@ enum DeskDevicePanels {
                       !model.armed,!model.sdDisconnected,model.sdTransfer==nil else {throw ScopeError(key)}
             }
             let content:AnyView
-            if key.hasPrefix("range-") {
+            if key.hasPrefix("bandwidth-") {
+                let rows=[DeskBandwidthInput(id:"A0",rangeMV:1000,filter:300,ohms:50),
+                          DeskBandwidthInput(id:"A1",rangeMV:2000,filter:300,ohms:1000000),
+                          DeskBandwidthInput(id:"B0",rangeMV:10000,filter:175,ohms:1000000),
+                          DeskBandwidthInput(id:"B1",rangeMV:500,filter:20,ohms:50)]
+                let values=["A0":"500","A1":"100","B1":"25"]
+                let binding=model.devices.observation.binding
+                for (id,text) in values {model.devices.setProbeRating(text,input:id,for:binding)}
+                precondition(model.devices.probeRatings==values)
+                content=AnyView(VStack(alignment:.leading,spacing:15) {
+                    Text(verbatim:"NI SD200  ·  PXIe-5160  ·  Buffer")
+                        .font(.system(size:18,weight:.semibold))
+                    DeskBandwidthGuide(desk:model,inputs:rows,expanded:true)
+                }.padding(22).frame(width:wide ? 930:704)
+                    .background(DeskColor.panel,in:RoundedRectangle(cornerRadius:12))
+                    .frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .foregroundStyle(DeskColor.ink).background(DeskColor.background).tint(DeskColor.accent))
+            } else if library,let path=ProcessInfo.processInfo.environment["SD200_RAM_FIXTURE"] {
+                let url=URL(fileURLWithPath:path)
+                let data=try Data(contentsOf:url)
+                var offset=0
+                let ram=StreamMemory()
+                let sidecar=url.deletingLastPathComponent().appendingPathComponent("A-front.json")
+                if FileManager.default.fileExists(atPath:sidecar.path) {
+                    try ram.put(Data(contentsOf:sidecar),"A-front.json")
+                }
+                try RingFile.readImage(card:"A",into:ram,bytes:data.count) { count in
+                    guard count<=data.count-offset else {throw StreamMemory.invalid}
+                    defer {offset+=count}
+                    return data.subdata(in:offset..<(offset+count))
+                }
+                try ram.seal()
+                guard ram.wave("A")?.report.origin=="fixture",offset==data.count,
+                      let status=model.hardware else {throw ScopeError(key)}
+                try model.rememberMemory(ram,status:status)
+                if savedLibrary {
+                    let temporary=FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+                        .appendingPathComponent(UUID().uuidString,isDirectory:true)
+                    try FileManager.default.createDirectory(at:temporary,withIntermediateDirectories:false)
+                    defer {try? FileManager.default.removeItem(at:temporary)}
+                    let entry=model.memoryRecords[0]
+                    guard entry.saveTiming==nil,entry.arrayURL==nil else {throw ScopeError(key)}
+                    let export=entry.arrayName("A").map {temporary.appendingPathComponent($0)}
+                    let wave=ram.wave("A")!
+                    let absent=wave.report.front != nil && wave.image?.front==nil
+                    guard absent==(export==nil) else {throw ScopeError(key+" eligibility")}
+                    model.saveMemory(entry,in:temporary)
+                    if let export {
+                        guard entry.arrayKeys==["A"],export.lastPathComponent.hasPrefix("SD200-fixture-A-")
+                        else {throw ScopeError(key+" target")}
+                        model.exportMemoryArrays(entry,card:"A",to:export)
+                        guard model.memoryRecords[0].arrayProgress != nil,model.memoryRecords[0].progress != nil,
+                              !model.locked else {throw ScopeError(key+" jobs")}
+                    }
+                    // The unoptimized app validates every code of a 285 MiB record
+                    // while a second worker saves the archive on the same volume.
+                    for _ in 0..<24000 {
+                        if !model.memoryRecords[0].saving {break}
+                        try await Task.sleep(nanoseconds:5_000_000)
+                    }
+                    guard !model.memoryRecords[0].saving else {throw ScopeError(key+" export timeout")}
+                    if let export {
+                        guard model.memoryRecords[0].arrayURL==export,model.memoryRecords[0].arrayCards=="A",
+                              FileManager.default.fileExists(atPath:export.appendingPathComponent("A.npy").path)
+                        else {throw ScopeError(key+" NPY "+(model.memoryRecords[0].arrayError ?? "missing"))}
+                    }
+                    guard let row=model.memoryRecords.first,row.saved != nil,row.arrayError==nil,row.failure==nil,
+                          let timing=row.saveTiming,timing.waveformBytes==data.count,timing.waveforms==1
+                    else {throw ScopeError(key)}
+                }
+                content=AnyView(DeskRAMLibrary(desk:model,timingExpanded:savedLibrary)
+                    .foregroundStyle(DeskColor.ink).background(DeskColor.background).tint(DeskColor.accent))
+            } else if key.hasPrefix("range-") {
                 if key.contains("-one-") {
                     guard let row=model.frontRows.first(where:{$0.id==model.devices.selectedCard}) else {throw ScopeError(key)}
                     model.editFront(row,input:model.devices.input,.separate(true))
@@ -230,7 +316,7 @@ enum DeskDevicePanels {
                 guard let status=model.hardware,let target=try? SD200Target(status) else {throw ScopeError(key)}
                 model.devices.preferred = .dual
                 guard let plan=model.streamPlan(target),plan.both else {throw ScopeError(key)}
-                let limit=RingWriter.requiredSpace(seconds:150,both:true)
+                let limit=SD200StreamCost.copies*RingWriter.requiredMemory(seconds:150,both:true)
                 let desired=DeskStreamFinder.Filter(minimum:"125",priority:.rate,shared:true)
                 let short=DeskStreamFinder.Filter(minimum:"901",priority:.space,shared:true)
                 let offline=DeskStreamFinder.Filter(minimum:"14",priority:.space,shared:false)
@@ -263,7 +349,27 @@ enum DeskDevicePanels {
             } else if let action {
                 guard let status=model.hardware, let target=try? SD200Target(status) else { throw ScopeError(key) }
                 let plan=SD200Plan(target:target,action:action)
-                let stream=waiting ? SD200StreamMonitor(action):nil
+                let staged=key.hasPrefix("pipe-live")
+                let stream=waiting ? SD200StreamMonitor(action,forward:staged):nil
+                if key.hasPrefix("pipe-"),let stream {
+                    let shape=RingLayout(bulk:.large500)
+                    if staged || key.hasPrefix("pipe-receive") {
+                        var raw=Data(capacity:PXIeStreamWindowBytes)
+                        for i in 0..<(PXIeStreamWindowBytes/2) {
+                            let x=Double(i/4)/3840.0,lane=Double(i%4)
+                            let code=Int16(300*sin(2*Double.pi*(x*(4+lane)+lane/8)))
+                            var sample=(code << 6).littleEndian
+                            withUnsafeBytes(of:&sample) {raw.append(contentsOf:$0)}
+                        }
+                        let window=staged ? 640*shape.units:shape.logicalLimit(4)
+                        stream.push(.init(name:"A",index:window-1,target:shape.logicalLimit(4),
+                                          divisor:shape.divisor(4),bytes:raw,hostBytesPerSecond:498378144))
+                        if staged {try stream.received(windows:window)}
+                        else {stream.showHandoff(.init(receiving:true,done:1255516672,total:2043390269))}
+                    } else {
+                        stream.showHandoff(.init(receiving:false,done:795872512,total:2043388592))
+                    }
+                }
                 let full=waiting ? plan.finitePreview():nil
                 let run=DeskTransfer(plan,step:step,startsCold:key.hasPrefix("guided-"))
                 content=AnyView(DeskTransferWorkspace(run:run,stream:stream,full:full,stopping:false)
@@ -299,6 +405,7 @@ enum DeskDevicePanels {
             print(key,rep.pixelsWide,rep.pixelsHigh,png.count)
             return png
         }
+        _=try await snapshot("bandwidth-zh",F.prepared(front:true))
         let first = try await snapshot("dual-zh",pair)
         let second = try await snapshot("input-b",pair,index:2,wide:true)
         let third = try await snapshot("controller",pair,index:0)
@@ -378,12 +485,25 @@ enum DeskDevicePanels {
         _ = try await snapshot("reconnect-zh",pair,index:2,wide:true)
         _ = try await snapshot("finder-zh",ready)
         _ = try await snapshot("rates-single",ready)
+        _ = try await snapshot("rates-bulk-zh",ready,wide:true)
+        _ = try await snapshot("rates-turn-zh",ready,wide:true)
+        _ = try await snapshot("rates-large-zh",ready,wide:true)
+        _ = try await snapshot("rates-eight-zh",ready,wide:true)
+        _ = try await snapshot("rates-fast-zh",ready,wide:true)
+        _ = try await snapshot("buffer-ready-zh",pair,wide:true)
+        if ProcessInfo.processInfo.environment["SD200_RAM_FIXTURE"] != nil {
+            _ = try await snapshot("ram-library-zh",ready)
+            _ = try await snapshot("ram-library-saved-zh",ready)
+        }
         _ = try await snapshot("rates-dual",ready,wide:true)
         _ = try await snapshot("calibration",ready,action:.trim("B"),step:3)
         _ = try await snapshot("guided-cold",pair,action:.prepare,step:0)
         _ = try await snapshot("guided-trim",ready,action:.trim("B"),step:4)
         _ = try await snapshot("host-wait",ready,action:.duo)
         _ = try await snapshot("stream-wait",ready,action:.duo,waiting:true)
+        _ = try await snapshot("pipe-live-zh",ready,action:.stream("A",4,1,BulkRate.large500.token),waiting:true)
+        _ = try await snapshot("pipe-receive-zh",ready,wide:true,action:.stream("A",4,1,BulkRate.large500.token),waiting:true)
+        _ = try await snapshot("pipe-send-zh",ready,action:.stream("B",4,1,BulkRate.large500.token),waiting:true)
         _ = try await snapshot("dma-wait",ready,action:.burst("A"),waiting:true)
         precondition(first != second && first != third)
         _ = try await snapshot("trig-old",legacy,index:2,trigger:true)
@@ -403,6 +523,7 @@ enum DeskDevicePanels {
         _ = try await snapshot("empty",[])
         _ = try await snapshot("simulator",[],map:false)
         language.choose(.english)
+        _=try await snapshot("bandwidth-en",ready,wide:true)
         try await paths("en")
         _=try await snapshot("controller-ready-en",ready,index:0)
         _=try await snapshot("controller-old-en",legacy,index:0)
@@ -417,6 +538,16 @@ enum DeskDevicePanels {
         _ = try await snapshot("reconnect-en",pair,index:2)
         _ = try await snapshot("finder-en",ready)
         _ = try await snapshot("rates-dual-en",ready)
+        _ = try await snapshot("rates-bulk-en",ready)
+        _ = try await snapshot("rates-turn-en",ready)
+        _ = try await snapshot("rates-large-en",ready)
+        _ = try await snapshot("rates-eight-en",ready)
+        _ = try await snapshot("rates-fast-en",ready)
+        _ = try await snapshot("buffer-ready-en",pair)
+        if ProcessInfo.processInfo.environment["SD200_RAM_FIXTURE"] != nil {
+            _ = try await snapshot("ram-library-en",ready)
+            _ = try await snapshot("ram-library-saved-en",ready)
+        }
         _ = try await snapshot("threshold-outside",legacy)
         _ = try await snapshot("range-both-en",pair,index:2)
         _ = try await snapshot("range-over-en",legacy)

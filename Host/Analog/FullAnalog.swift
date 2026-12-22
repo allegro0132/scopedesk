@@ -177,17 +177,36 @@ struct FullAnalogRecord {
         for w in 0..<Self.windows { _=try plan(w) }
     }
 
-    func plan(_ window: Int) throws -> Plan {
-        guard (0..<Self.windows).contains(window) else { throw FullAnalogSource.invalid }
-        let short=window==0
-        let length=short ? PXIeWaveBytes:PXIeStreamWindowBytes
-        let logical=short ? anchor:base+min(Self.tail,(window-1)*PXIeStreamBlockBytes)
+    func plan(_ window: Int,layout:FullReadLayout = .regular) throws -> Plan {
+        let buffer=layout != .regular, count=layout.readsPerSlot-1
+        guard layout.allows(depth),(0...count).contains(window),
+              !buffer || (depth != .one && origin == .standard && tdcWord==0 && first%8==0 &&
+                          (depth != .two || written<=depth.span) &&
+                          base+Self.bytes+128<=written && written-base<=depth.span)
+        else {throw FullAnalogSource.invalid}
+        let short=window==0, segmented=buffer && depth != .two
+        let length,logical,end:Int
+        if segmented {
+            let group=PXIeSegmentGroup(UInt64(base),UInt32(depth.span))
+            let read=PXIeSegmentAt(group,UInt32(window))
+            guard read.length>0 else {throw FullAnalogSource.invalid}
+            length=Int(read.length)
+            logical=base+Int(read.offset)
+            end=window==count ? (first+Self.groups)*8:base+Int(PXIeSegmentAt(group,UInt32(window+1)).offset)
+        } else {
+            let stride=layout == .pair ? PXIePairBufferBlock:buffer ? PXIeBulkBlockBytes:PXIeStreamBlockBytes
+            let payload=layout == .pair ? PXIePairBufferWindow:buffer ? PXIeBulkWindowBytes:PXIeStreamWindowBytes
+            let tail=buffer ? Self.bytes+128-payload:Self.tail
+            length=short ? PXIeWaveBytes:payload
+            logical=short ? anchor:base+min(tail,(window-1)*stride)
+            end=window==count ? (first+Self.groups)*8:base+min(tail,window*stride)
+        }
         let skip=window<=1 ? first*8-base:0
-        let end=window==PXIeDepthCount ? (first+Self.groups)*8 : base+min(Self.tail,window*PXIeStreamBlockBytes)
         let keep=short ? 8*PXIeRecordPoints:end-logical-skip
         let pos=logical%depth.span, remaining=depth.span-pos
         guard logical%128==0,keep>0,skip>=0,skip+keep<=length else { throw FullAnalogSource.invalid }
         let reads: [Read]
+        if buffer && (!segmented || length==PXIeBulkWindowBytes) && remaining<length {throw FullAnalogSource.invalid}
         if remaining>=length {
             reads=[Read(seek:pos,skip:0,keep:length)]
         } else {
@@ -206,8 +225,9 @@ struct FullAnalogRecord {
     }
 }
 
-/// A complete page contains thirteen logical requests. Physical reads
-/// straddling a slot are stored as two independently verifiable packets.
+/// Large transfers own a whole page. A multi-slot Buffer also uses two
+/// pages of narrow reads near the slot boundary. Split requests always
+/// carry two complete, independently verifiable transactions.
 struct FullAnalogAudit {
     static let frame=PXIeDepthFrameBytes
     static let size=128+16*frame
@@ -234,7 +254,12 @@ struct FullAnalogAudit {
     private var redundancy=[(Int,Data)]()
     private var steps=[[Int]]()
     private var total: Int { retained.reduce(0) { $0+$1.count } }
-    var totalPages:Int { records.count*(FullAnalogRecord.windows/13) }
+    var layout:FullReadLayout {FullReadLayout(marker:marker)}
+    private var segmented:Bool {layout == .segmented}
+    private var buffer:Bool {layout != .regular}
+    private var readsPerSlot:Int {layout.readsPerSlot}
+    private var pagesPerSlot:Int {layout.pagesPerSlot}
+    var totalPages:Int { records.count*pagesPerSlot }
 
     init(_ source: FullAnalogSource,replay:Bool=false) throws {
         self.source=Endpoint(entry:source.entry,card:source.card,id:source.table.registryID,
@@ -302,7 +327,7 @@ struct FullAnalogAudit {
         for i in records.indices { retained[i].reserveCapacity(FullAnalogRecord.bytes) }
     }
 
-    init(manual entry:UInt64,card:String,api:UInt64,records:[FullAnalogRecord],tail:[UInt64]=[0,0,0]) throws {
+    init(manual entry:UInt64,card:String,api:UInt64,records:[FullAnalogRecord],tail:[UInt64]=[0,0,0],key:UInt64=0) throws {
         guard entry>0,["A","B"].contains(card),api>=0x5160006f,api<=UInt64(PXIeStampAPI),
               let depth=InputDepth(rawValue:records.count),let format=depth.localMarker,
               depth.localAllowed(Int(api)-0x51600000+5),
@@ -315,7 +340,12 @@ struct FullAnalogAudit {
         self.records=records
         source=Endpoint(entry:entry,card:card,id:"0x"+String(entry,radix:16),
                         input:2,rising:false,key:nil,tail:tail)
-        marker=api | (UInt64(format)<<32)
+        let layout=FullReadLayout(api:api,depth:depth,key:key)
+        if layout != .regular {
+            guard tail[0]==0 || tail[0]>>32==key else {throw Self.invalid}
+            for r in records { _=try r.plan(layout.readsPerSlot-1,layout:layout) }
+        }
+        marker=api | (UInt64(layout.marker ?? format)<<32)
         retained=Array(repeating:Data(),count:records.count)
         for i in records.indices {retained[i].reserveCapacity(FullAnalogRecord.bytes)}
     }
@@ -343,7 +373,7 @@ struct FullAnalogAudit {
     }
 
     private var centered:Bool {
-        InputDepth(marker:marker) != nil || InputDepth(local:marker) != nil || InputOrigin(jointWord:marker) != nil
+        buffer || InputDepth(marker:marker) != nil || InputDepth(local:marker) != nil || InputOrigin(jointWord:marker) != nil
     }
 
     static func words(_ bytes: Data, _ offset: Int, _ count: Int) -> [UInt64] {
@@ -356,35 +386,51 @@ struct FullAnalogAudit {
     mutating func accept(_ page: Data) throws {
         guard !failed, accepted<totalPages else { throw Self.invalid }
         failed=true
-        guard page.count==Self.size else { throw Self.invalid }
+        guard page.count==layout.pageBytes(at:accepted) else { throw Self.invalid }
         // Normalize slices with nonzero startIndex before indexing.
         let data=page.startIndex==0 ? page:Data(page)
         let v=Self.words(data,0,16)
-        let seq=accepted+1, index=accepted/53
-        guard v[0]==marker, v[1]==source.entry,v[2]==seq,(13...16).contains(v[3]),
-              v[4]==seq*13, v[5]==UInt64(transfers)+v[3], v[9]==(seq==totalPages ? 1:0),
+        let seq=accepted+1, index=accepted/pagesPerSlot
+        let first,logical:Int
+        if segmented {
+            let r=records[index]
+            let group=PXIeSegmentGroup(UInt64(r.base),UInt32(r.depth.span))
+            let range=PXIeSegmentPageAt(group,UInt32(accepted%pagesPerSlot))
+            first=index*readsPerSlot+Int(range.first)
+            logical=Int(range.count)
+            guard logical>0,Int(range.first)+logical<=readsPerSlot else {throw Self.invalid}
+        } else {
+            logical=buffer ? 1:13
+            first=accepted*logical
+        }
+        let single=buffer && logical==1 && (!segmented || first%readsPerSlot != 0)
+        let limit=single ? 1:16
+        let frame=single ? data.count-128:Self.frame
+        guard v[0]==marker, v[1]==source.entry,v[2]==seq,(UInt64(logical)...UInt64(limit)).contains(v[3]),
+              v[4]==first+logical, v[5]==UInt64(transfers)+v[3], v[9]==(seq==totalPages ? 1:0),
               v[10]==source.input,v[11]==(source.rising ? 1:0),
               v[12]==(source.key ?? 0),Array(v[13...])==source.tail
         else { throw Self.invalid }
         var n=0
-        for j in 0..<13 {
-            let number=accepted*13+j, local=number%FullAnalogRecord.windows
-            let plan=try records[index].plan(local)
+        for j in 0..<logical {
+            let number=first+j, local=number%readsPerSlot
+            let plan=try records[index].plan(local,layout:layout)
             var assembled=Data()
             for (part,read) in plan.reads.enumerated() {
                 guard n<Int(v[3]) else { throw Self.invalid }
-                let pos=128+Self.frame*n
+                let pos=128+frame*n
                 let f=Self.words(data,pos,40)
                 guard f[0]==marker,f[1]==source.entry,f[2]==Self.packed(seq,number),
                       f[3]==Self.packed(part,plan.reads.count),f[4]==plan.logical,
                       f[5]==Self.packed(read.seek,plan.length),f[6]==Self.packed(plan.skip,plan.keep),
                       f[7]==Self.packed(index,transfers) else { throw Self.invalid }
                 let start=pos+320,end=start+plan.length
-                guard data[end..<(pos+Self.frame)].allSatisfy({$0==0}) else { throw Self.invalid }
+                guard end<=pos+frame,data[end..<(pos+frame)].allSatisfy({$0==0}) else { throw Self.invalid }
                 let wave=try DMAWave(archive:data[start..<end],card:source.card,id:source.id,
                     link:Array(f[8..<24]),details:Array(f[24..<40]),record:index+1,
                     stream:local>0,routedSeek:read.seek,depth:local>0,records:records.count,
-                    jointWindow:local>0 && marker>>32 == UInt64(PXIeJointBurstMarker) &&
+                    bulkWindow:buffer && (plan.length==PXIeBulkWindowBytes || plan.length==PXIePairBufferWindow),
+                    pairWindow:layout == .pair && local>0,jointWindow:local>0 && marker>>32 == UInt64(PXIeJointBurstMarker) &&
                         marker&0xffff_ffff >= UInt64(PXIeJointSeekAPI))
                 if wave.deferredSeek == true { waitedSeeks+=1 }
                 guard wave.payloadQualified,wave.slotOffsetBytes==read.seek,
@@ -405,7 +451,7 @@ struct FullAnalogAudit {
             try consume(assembled,plan,index,local)
         }
         guard n==v[3], total==v[6], maxUS==v[7], totalUS==v[8],
-              data[(128+n*Self.frame)...].allSatisfy({$0==0}) else { throw Self.invalid }
+              data[(128+n*frame)...].allSatisfy({$0==0}) else { throw Self.invalid }
         accepted=seq
         hasher.update(data:data)
         failed=false
@@ -421,7 +467,7 @@ struct FullAnalogAudit {
         }
         guard plan.logical+plan.skip==record.first*8+retained[slot].count else { throw Self.invalid }
         if local>1 {
-            let last=try record.plan(local-1)
+            let last=try record.plan(local-1,layout:layout)
             let overlap=last.logical+last.length-plan.logical
             guard overlap>0, overlap<bytes.count,bytes.prefix(overlap)==prior.suffix(overlap) else {
                 throw ScopeError("Adjacent full-rate windows have different samples in their overlap.")
@@ -430,7 +476,7 @@ struct FullAnalogAudit {
         }
         retained[slot].append(bytes[plan.skip..<plan.skip+plan.keep])
         prior=bytes
-        if local==PXIeDepthCount {
+        if local==readsPerSlot-1 {
             // A reference window may straddle two DMA windows. Compare the
             // entire witness against the assembled, de-duplicated payload.
             let offset=record.anchor-record.first*8
@@ -496,8 +542,8 @@ struct FullAnalogAudit {
 
     func result() throws -> (Summary,[Data]) {
         let n=records.count
-        guard !failed, accepted==totalPages, anchors==n, seams==n*(PXIeDepthCount-1),
-              total==n*FullAnalogRecord.bytes, splits<=3*n, transfers==n*FullAnalogRecord.windows+splits,
+        guard !failed, accepted==totalPages, anchors==n, seams==n*(readsPerSlot-2),
+              total==n*FullAnalogRecord.bytes, splits<=(buffer && !segmented ? 0:3*n), transfers==n*readsPerSlot+splits,
               steps.count==(centered ? 0:n) else { throw Self.invalid }
         let digest=hasher.finalize().map { String(format:"%02x",$0) }.joined()
         return (Summary(pages:accepted,physicalReads:transfers,splitWindows:splits,seams:seams,anchors:anchors,
@@ -564,6 +610,22 @@ enum FullAnalogTrial {
 }
 
 
+/// Nominal 400 ps per sample in the full-rate candidate pair layout.
+/// A window of N sample intervals always includes both endpoints.
+enum FullRateSpan:Int,CaseIterable,Sendable {
+    case ns4=4, ns10=10, ns20=20, ns40=40, ns100=100, ns500=500
+    var intervals:Int {rawValue*5/2}
+    var samples:Int {intervals+1}
+
+    // Keep the full duration and the reference visible when a page edge
+    // is closer than half the requested span (e.g. 50% pretrigger).
+    func window(reference:Int,count:Int) -> Range<Int>? {
+        guard count>=samples,reference>=0,reference<count else {return nil}
+        let first=max(0,min(count-samples,reference-intervals/2))
+        return first..<(first+samples)
+    }
+}
+
 /// All data comes from signed, checked DMA pages. A plot is provisional until
 /// the separate driver commit, file re-read and binding checks have succeeded.
 /// Reading the monitor can never advance an acquisition.
@@ -605,6 +667,24 @@ final class FullReadMonitor: @unchecked Sendable {
     struct Plot: Equatable, Sendable {
         let number, referenceGroup: Int
         let record, detail: Envelope
+        // One immutable, unbinned view, independent of both envelopes.
+        // Keep the order provisional, as in the full-record decoder.
+        static let span=FullRateSpan.ns20
+        let samples:[SIMD2<Int16>]
+
+        fileprivate init(_ raw:UnsafeRawBufferPointer,number:Int,referenceGroup:Int) {
+            self.number=number
+            self.referenceGroup=referenceGroup
+            record=Envelope(raw,0..<FullAnalogRecord.groups)
+            let half=PXIeRecordPoints/2
+            detail=Envelope(raw,(referenceGroup-half)..<(referenceGroup+half))
+            let start=referenceGroup*2-Self.span.intervals/2
+            samples=(start..<(start+Self.span.samples)).map { i in
+                let index=i%2
+                let group=raw.loadUnaligned(fromByteOffset:(i/2)*8,as:SIMD4<Int16>.self)
+                return SIMD2(group[index],group[index+2]) &>> 6
+            }
+        }
     }
 
     struct Snapshot: Equatable, Sendable {
@@ -616,13 +696,15 @@ final class FullReadMonitor: @unchecked Sendable {
     let card: String
     let entry: UInt64
     let depth: InputDepth
+    let totalPages:Int
     private let lock = NSLock()
     private var page = 0
     private var last: Plot?
     private var failed = false
 
-    init?(card: String, entry: UInt64, depth: InputDepth) {
-        guard entry>0,card=="A" || card=="B" else { return nil }
+    init?(card: String, entry: UInt64, depth: InputDepth, layout:FullReadLayout = .regular) {
+        guard entry>0,card=="A" || card=="B",layout.allows(depth) else { return nil }
+        totalPages=layout.pages(depth)
         self.card=card
         self.entry=entry
         self.depth=depth
@@ -632,7 +714,7 @@ final class FullReadMonitor: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         guard !failed else { return nil }
-        return Snapshot(card:card,pages:page,totalPages:depth.pages,records:depth.rawValue,plot:last)
+        return Snapshot(card:card,pages:page,totalPages:totalPages,records:depth.rawValue,plot:last)
     }
 
     func invalidate() {
@@ -645,7 +727,7 @@ final class FullReadMonitor: @unchecked Sendable {
     fileprivate func publish(page next: Int, plot: Plot?) {
         lock.lock()
         defer { lock.unlock() }
-        guard !failed, next==page+1, next<=depth.pages else {
+        guard !failed, next==page+1, next<=totalPages else {
             failed=true
             last=nil
             return
@@ -660,7 +742,7 @@ extension FullAnalogAudit {
     /// file. Capture and validation are independent of preview availability.
     func preview(_ monitor: FullReadMonitor) {
         guard !failed, source.card==monitor.card, source.entry==monitor.entry,
-              records.count==monitor.depth.rawValue, totalPages==monitor.depth.pages,
+              records.count==monitor.depth.rawValue, totalPages==monitor.totalPages,
               accepted>0, accepted<=totalPages else {
             monitor.invalidate()
             return
@@ -676,14 +758,13 @@ extension FullAnalogAudit {
         let center=records[index].origin.before
         let half=PXIeRecordPoints/2
         guard retained[index].count==FullAnalogRecord.bytes,
+              FullReadMonitor.Plot.span.samples<=half*2,
               center>=half, center<=FullAnalogRecord.groups-half else {
             monitor.invalidate()
             return
         }
         let plot=retained[index].withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
-            FullReadMonitor.Plot(number:completed,referenceGroup:center,
-                                 record:.init(raw,0..<FullAnalogRecord.groups),
-                                 detail:.init(raw,(center-half)..<(center+half)))
+            FullReadMonitor.Plot(raw,number:completed,referenceGroup:center)
         }
         monitor.publish(page:accepted,plot:plot)
     }

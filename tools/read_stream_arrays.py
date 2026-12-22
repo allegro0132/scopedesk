@@ -35,10 +35,12 @@ def read(folder, card, first, count, *, fixture=False, mv=False, nominal=False):
             and all(meta[k] is False for k in ('timebaseVerified','sampleOrderVerified','physicalChannelsVerified',
                                               'phaseVerified','calibrated','voltageVerified')), 'unexpected export format or origin')
     d = meta['divisor']
-    require(type(d) is int and d in (500,750,1250,2500,5000,6250,12500)
-            and meta['nominalIntervalNS']==d*2//5, 'invalid clock')
+    minimum = {15: 289, 20: 285, 25: 285, 30: 285, 40: 285}
+    require(type(d) is int and d in (15,20,25,30,40,50,80,100,125,500,750,1250,2500,5000,6250,12500)
+            and (d not in minimum or (type(meta.get('probeVersion')) is int and meta['probeVersion'] >= minimum[d]))
+            and type(meta['nominalIntervalNS']) is int and meta['nominalIntervalNS']==d*2//5, 'invalid clock')
     names = [m['card'] for m in meta['cards']]
-    require(names in (['A'],['B'],['A','B']) and card in names and (len(names)==2)==('duoManifestSHA256' in meta),
+    require(names in (['A'],['B'],['A','B']) and card in names and (d>=500 or len(names)==1) and (len(names)==2)==('duoManifestSHA256' in meta),
             'missing or ambiguous card')
     selected = None
     size = None

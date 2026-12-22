@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// Exercise the same slot resolution, file-only worker and panel used by
+/// Exercise the same slot resolution, offline worker and panel used by
 /// the four SMB buttons. No watcher is started and no I/O client is opened.
 @main @MainActor
 enum DeskJackChecks {
@@ -80,6 +80,28 @@ enum DeskJackChecks {
             if name=="single-B" {try await resultView(result,output,"quiet")}
             print(name,result.probe.groups,"groups",result.probe.candidateLanes,"candidate lanes")
         }
+        // Focus the opposite card in a RAM pair and analyze the selected
+        // jack. A result must release the payload and retain only identity.
+        let memory=try RAMStreamInput.snapshot(pair)
+        guard let fromRAM=DeskProbeSource(try memory.selecting("A"),card:"B"),
+              !fromRAM.url.isFileURL,DeskProbeSource(fromRAM.url,card:"B")==nil
+        else {throw StreamProbe.invalid}
+        let result=try await Task.detached {try DeskProbeJob(fromRAM).read()}.value
+        precondition(result.probe==expected && result.source==fromRAM)
+        do {_=try result.source.open();preconditionFailure("Retained a RAM payload")}
+        catch is CancellationError {throw StreamProbe.invalid} catch {}
+        let cancel=DeskProbeJob(fromRAM)
+        cancel.stop()
+        do {_=try cancel.read();preconditionFailure("Cancelled RAM scan completed")}
+        catch is CancellationError {}
+        let inMemory=try RAMStreamInput.snapshot(file)
+        guard let retained=DeskProbeSource(inMemory,card:"B"),
+              DeskProbeSource(inMemory,card:"A")==nil else {throw StreamProbe.invalid}
+        let singleScan=try await Task.detached {try DeskProbeJob(retained).read()}.value
+        guard let current=try file.streamFile.map({try StreamProbe.measure($0)}),
+              singleScan.probe==current else {throw StreamProbe.invalid}
+        try await resultView(result,output,"ram-duo-B")
+        print("RAM probe matched disk for single B and paired B from A view, cancelled safely and released images")
         try await positive(output)
         print("SMB selection, model restrictions, data integrity, cancellation and 1 kHz checks passed")
     }

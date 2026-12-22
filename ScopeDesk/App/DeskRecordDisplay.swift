@@ -111,24 +111,55 @@ enum DeskPeriodNotice:Equatable {
 struct DeskStreamTiming:Equatable {
     struct Row:Equatable,Identifiable {
         let value:RingBudget
+        let slots:Int
+        let receiveUS:Int?
+        let received:Int?
+        let controllerUS:Int
+        let setupUS,releaseUS:Int?
+        let cadence:DeskReadCadence?
+        init(_ file:RingFile) {
+            cadence=DeskReadCadence(file.report.layout,reads:file.report.frames)
+            value=file.budget
+            slots=file.report.layout.slots
+            let s=file.report.stats
+            received=file.report.hostBytesPerSecond
+            receiveUS=received != nil ? s.lastReceiveUS-s.firstReceiveUS:nil
+            // The validated control receipt includes ARM and STOP, even when
+            // the host retained only one logical block. It excludes saving.
+            controllerUS=Int(file.report.control[3])
+            setupUS=file.report.front?.fields["RingFrontSetupUS"]
+            releaseUS=file.report.front?.fields["RingFrontReleaseUS"]
+        }
+        // Board cursor lead is separate from pending host acknowledgements.
+        var stages:[Int] {
+            [value.beforeCursor.totalUS,value.cursorRead.totalUS+value.afterCursor.totalUS,nonMaster,master]
+        }
+        var intervalUS:Int? {retained==nil ? nil:span}
+        var nominalBlockUS:Double {Double(value.nominalBlockNS)/1000}
         var id:String {value.card}
         var retained:Int? {value.payloadBytesPerSecond}
         var nominal:Int {value.nominalBytesPerSecond}
         var span:Int {value.lastEndUS-value.firstEndUS}
         // Master is nested inside fetch. It must not be added again.
         var preRead:Int {value.beforeCursor.totalUS+value.cursorRead.totalUS+value.afterCursor.totalUS}
+        var cursorToEndUS:Int {value.cursorRead.totalUS+value.afterCursor.totalUS+read}
         var read:Int {value.fetch.totalUS}
         var nonMaster:Int {read-value.master.totalUS}
         var master:Int {value.master.totalUS}
         var total:Int {preRead+read}
+        var driverRate:Int? {
+            guard controllerUS>=total,controllerUS>0 else {return nil}
+            let (bytes,overflow)=value.retainedBytes.multipliedReportingOverflow(by:1_000_000)
+            return overflow ? nil:bytes/controllerUS
+        }
     }
     let rows:[Row]
     var simulation:Bool {rows.contains{$0.value.origin != "directDMA"}}
-    var maximum:Int {rows.reduce(1) { max($0,$1.nominal,$1.retained ?? 0) }}
+    var maximum:Int {rows.reduce(1) { max($0,$1.nominal,$1.retained ?? 0,$1.received ?? 0,$1.driverRate ?? 0) }}
     init?(_ item:SD200Recording) {
         switch item {
-        case .stream(let file,_,_,_):rows=[Row(value:file.budget)]
-        case .duo(let pair,_,_,_,_):rows=[Row(value:pair.a.budget),Row(value:pair.b.budget)]
+        case .stream(let file,_,_,_):rows=[Row(file)]
+        case .duo(let pair,_,_,_,_):rows=[Row(pair.a),Row(pair.b)]
         default:return nil
         }
         guard rows.allSatisfy({ $0.nonMaster>=0 && $0.preRead>=0 && $0.master>=0 &&
@@ -221,6 +252,41 @@ extension DeskModel {
         return display.show ? display:nil
     }
 
+    var bufferReferenceIndex:Int? {
+        guard match==nil,viewport.bounds==0..<frame.count else {return nil}
+        return replayedSD200?.bufferReference(in:frame,page:sdPage)
+    }
+
+    var bufferSpan:FullRateSpan? {
+        guard let i=bufferReferenceIndex else {return nil}
+        return FullRateSpan.allCases.first { $0.window(reference:i,count:frame.count)==viewport.range }
+    }
+
+    /// Zoom the current page without decoding or resampling it.
+    func showBufferWindow(_ range:Range<Int>) {
+        guard range.lowerBound>=0,range.upperBound<=frame.count,!range.isEmpty,
+              viewport.bounds==0..<frame.count else {return}
+        viewport.set(first:range.lowerBound,count:range.count)
+        if !range.contains(a) || !range.contains(b) {placeCursors()}
+    }
+
+    func resetBufferWindow(from view:DeskRecordDisplay) {
+        guard !locked,plot == .time,match==nil,recordingDisplay==view,view.fullPairs else {return}
+        viewport=ScopeViewport(recordRange)
+        placeCursors()
+    }
+
+    func focusBuffer(_ span:FullRateSpan,from view:DeskRecordDisplay) {
+        guard !locked,plot == .time,match==nil,recordingDisplay==view,
+              view.fullPairs,view.clock,view.reference>0 else {return}
+        if let i=bufferReferenceIndex,let range=span.window(reference:i,count:frame.count) {
+            showBufferWindow(range)
+        } else {
+            openSD200(page:view.reference,previewPairs:true,nominalClock:true,
+                      estimateMV:sdEstimatedMV,tdcOrigin:sdTDCOrigin,bufferZoom:span)
+        }
+    }
+
     /// Quick views replace the page layout in a single decode. Clearing
     /// rolling means and fine time together avoids mixed time coordinates.
     func displayRecord(_ view:DeskRecordDisplay,_ mode:DeskRecordDisplay.Mode) {
@@ -228,7 +294,8 @@ extension DeskModel {
         let paired=mode != .raw
         openSD200(page:view.number,previewPairs:paired && view.fullPairs,
                   nominalClock:paired && view.clock,estimateMV:mode == .millivolts,
-                  tdcOrigin:false,streamMean:0,streamPairs:paired && view.streamPairs)
+                  tdcOrigin:false,streamMean:0,streamPairs:paired && view.streamPairs,
+                  bufferZoom:paired && view.fullPairs ? bufferSpan:nil)
     }
 
     func selectJointGroup(_ group:Int,from view:DeskRecordDisplay) {

@@ -255,7 +255,12 @@ struct DeskDevices {
     var jump:DeskDeviceJump?
     var saved: [Int: DeskInputPreset] = [:]
     var back: DeskDeviceReturn?
-    var observation = DeskObservation(.idle)
+    // Probe ratings are display annotations for this exact connection.
+    // They never enter a saved front-end preset, a driver call or a file.
+    var probeRatings=[String:String]()
+    var observation = DeskObservation(.idle) {
+        didSet {if oldValue.binding != observation.binding {probeRatings.removeAll()}}
+    }
     var automatic = true
     var displaying = false
     var scanning = false
@@ -620,6 +625,7 @@ extension DeskModel {
             if sdDisconnected { sdDisconnected = false }
             if confirmSingle { confirmSingle = false }
         }
+        if changed || !next.state.linked { if sdRate != nil {sdRate=nil} }
         if !same { devices.updateDraftBuffer(for:next,changed:changed) }
         if changed && request.monitorCache { request.monitorCache = false }
         if hardware != next.trusted { hardware = next.trusted }
@@ -731,7 +737,34 @@ extension DeskModel {
     func streamPlan(_ target:SD200Target) -> DeskStreamPlan? {
         guard hardware?.cards==target.cards, devices.displaying, request.source == .device,
               devices.observation.trusted == hardware else {return nil}
-        return DeskStreamPlan(target,preferred:devices.preferred,single:sdSeconds,duo:devices.pair)
+        return DeskStreamPlan(target,preferred:devices.preferred,single:sdSeconds,duo:devices.pair,bulk:sdRate,
+                              importBytes:streamImportBytes(target))
+    }
+
+    /// Offer the supported rates directly on the device page, including
+    /// when the user is looking at a different duration. B can only follow A.
+    func streamRates(_ target:SD200Target,plan:DeskStreamPlan)->SD200SingleStreams.RateChoices? {
+        guard !plan.both,target.version>=281,target.frontTests==2,
+              devices.selectedCard != nil,!devices.trigger,devices.displaying,
+              request.source == .device,hardware?.cards==target.cards,
+              devices.observation.trusted==hardware else {return nil}
+        let active=SD200Operations(target.actions(seconds:plan.seconds),preferred:devices.preferred)
+        guard active.selected == .single else {return nil}
+        let choices=[1,4].flatMap { n in
+            target.actions(seconds:n).filter {SD200Operation($0) == .single}
+        }
+        let rates=SD200SingleStreams.RateChoices(choices,preferred:plan.bulk)
+        return rates.available.isEmpty ? nil:rates
+    }
+
+    func selectStreamRate(_ rate:BulkRate?,for target:SD200Target,plan:DeskStreamPlan,seconds:Int=1) {
+        let duration=rate?.seconds ?? seconds
+        guard !locked,!waitingForDevice,!devices.scanning,streamPlan(target)==plan,
+              let rates=streamRates(target,plan:plan),
+              rate.map(rates.available.contains) ?? rates.standard.contains(duration),
+              rate != plan.bulk || plan.seconds != duration else {return}
+        sdSeconds=duration
+        sdRate=rate
     }
 
     func selectStreamDuration(_ seconds:Int, for target:SD200Target, plan:DeskStreamPlan) {

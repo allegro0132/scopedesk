@@ -85,7 +85,7 @@ void check(unsigned count) {
     assert(!Objects::eligible(true,PXIeRingOne,0x8d03e8));
     assert(Objects::eligible(true,PXIeRingDoubleOne,1000));
     assert(!Objects::eligible(false,PXIeRingDoubleOne,1000) && !Objects::eligible(true,PXIeRingDoubleOne,10000));
-    for (unsigned i=0;i<=PXIeRingLast;++i) if (i!=PXIeRingOne && i!=PXIeRingDoubleOne) assert(!Objects::eligible(true,i,1000));
+    for (unsigned i=0;i<=PXIeRingLast;++i) if (i!=PXIeRingOne && i!=PXIeRingDoubleOne) assert(Objects::eligible(true,i,1000)==bool(PXIeBulkMethod(i)));
     {
         Scenario s;
         for (unsigned i=0;i<count;++i) s.pass();

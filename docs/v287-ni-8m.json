@@ -1,0 +1,326 @@
+{
+  "driver": "26.8",
+  "full": true,
+  "hardwareWrites": 0,
+  "physicalChannelsVerified": false,
+  "profiles": [
+    {
+      "creditBytes": 7864576,
+      "divisor": 50,
+      "fetchWriteSHA256": "ad2ee5c27849265c906c362791bbace3b6e4d1fba5eccd0fcfd13a63177b3437",
+      "fetches": 108,
+      "groups": 100270080,
+      "inputPoints": 1966080,
+      "limit": 108,
+      "logicalBlocks": 102,
+      "operations": 3132,
+      "retainedBytes": 802160640,
+      "rollovers": 2,
+      "seconds": 4,
+      "setup": [
+        [
+          "0x20134",
+          "0xe801e848"
+        ],
+        [
+          "0x20424",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0x32000032"
+        ],
+        [
+          "0x2042c",
+          "0x1"
+        ],
+        [
+          "0x20290",
+          "0x1900"
+        ],
+        [
+          "0x20294",
+          "0x0"
+        ],
+        [
+          "0x20298",
+          "0x1a91"
+        ],
+        [
+          "0x2029c",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0xa000032"
+        ],
+        [
+          "0x202a0",
+          "0x2"
+        ],
+        [
+          "0x202a4",
+          "0x0"
+        ]
+      ],
+      "slotBytes": 268435456
+    },
+    {
+      "creditBytes": 7864576,
+      "divisor": 40,
+      "fetchWriteSHA256": "5cb7d561d0b34c74877395351e323fae564ae90c2493510831a934e8586b4234",
+      "fetches": 137,
+      "groups": 125829120,
+      "inputPoints": 1966080,
+      "limit": 137,
+      "logicalBlocks": 128,
+      "operations": 3973,
+      "retainedBytes": 1006632960,
+      "rollovers": 3,
+      "seconds": 4,
+      "setup": [
+        [
+          "0x20134",
+          "0xe801e848"
+        ],
+        [
+          "0x20424",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0x32000028"
+        ],
+        [
+          "0x2042c",
+          "0x1"
+        ],
+        [
+          "0x20290",
+          "0x1400"
+        ],
+        [
+          "0x20294",
+          "0x0"
+        ],
+        [
+          "0x20298",
+          "0x1541"
+        ],
+        [
+          "0x2029c",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0xa000028"
+        ],
+        [
+          "0x202a0",
+          "0x2"
+        ],
+        [
+          "0x202a4",
+          "0x0"
+        ]
+      ],
+      "slotBytes": 268435456
+    },
+    {
+      "creditBytes": 7864576,
+      "divisor": 30,
+      "fetchWriteSHA256": "fe5babbfcfdb2cbd6b7bdeb9532376226b0718d8e2e73ea47a0fd3df7fe99c00",
+      "fetches": 182,
+      "groups": 167116800,
+      "inputPoints": 1966080,
+      "limit": 182,
+      "logicalBlocks": 170,
+      "operations": 5278,
+      "retainedBytes": 1336934400,
+      "rollovers": 4,
+      "seconds": 4,
+      "setup": [
+        [
+          "0x20134",
+          "0xe801e848"
+        ],
+        [
+          "0x20424",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0x3200001e"
+        ],
+        [
+          "0x2042c",
+          "0x1"
+        ],
+        [
+          "0x20290",
+          "0xf00"
+        ],
+        [
+          "0x20294",
+          "0x0"
+        ],
+        [
+          "0x20298",
+          "0xff1"
+        ],
+        [
+          "0x2029c",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0xa00001e"
+        ],
+        [
+          "0x202a0",
+          "0x2"
+        ],
+        [
+          "0x202a4",
+          "0x0"
+        ]
+      ],
+      "slotBytes": 268435456
+    },
+    {
+      "creditBytes": 7864576,
+      "divisor": 25,
+      "fetchWriteSHA256": "7d242675bca3d4b1f223822eac7267febc7679fafd15e7b2f6073c726470a260",
+      "fetches": 219,
+      "groups": 200540160,
+      "inputPoints": 1966080,
+      "limit": 219,
+      "logicalBlocks": 204,
+      "operations": 6351,
+      "retainedBytes": 1604321280,
+      "rollovers": 5,
+      "seconds": 4,
+      "setup": [
+        [
+          "0x20134",
+          "0xe801e848"
+        ],
+        [
+          "0x20424",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0x32000019"
+        ],
+        [
+          "0x2042c",
+          "0x1"
+        ],
+        [
+          "0x20290",
+          "0xc80"
+        ],
+        [
+          "0x20294",
+          "0x0"
+        ],
+        [
+          "0x20298",
+          "0xd49"
+        ],
+        [
+          "0x2029c",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0xa000019"
+        ],
+        [
+          "0x202a0",
+          "0x2"
+        ],
+        [
+          "0x202a4",
+          "0x0"
+        ]
+      ],
+      "slotBytes": 268435456
+    },
+    {
+      "creditBytes": 7864576,
+      "divisor": 20,
+      "fetchWriteSHA256": "5eb83baaf90069ce1dcd5137e9b0c256131cfbd604fa01d84254e99c6e9c70fe",
+      "fetches": 276,
+      "groups": 250675200,
+      "inputPoints": 1966080,
+      "limit": 276,
+      "logicalBlocks": 255,
+      "operations": 8004,
+      "retainedBytes": 2005401600,
+      "rollovers": 7,
+      "seconds": 4,
+      "setup": [
+        [
+          "0x20134",
+          "0xe801e848"
+        ],
+        [
+          "0x20424",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0x32000014"
+        ],
+        [
+          "0x2042c",
+          "0x1"
+        ],
+        [
+          "0x20290",
+          "0xa00"
+        ],
+        [
+          "0x20294",
+          "0x0"
+        ],
+        [
+          "0x20298",
+          "0xaa1"
+        ],
+        [
+          "0x2029c",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0xa000014"
+        ],
+        [
+          "0x202a0",
+          "0x2"
+        ],
+        [
+          "0x202a4",
+          "0x0"
+        ]
+      ],
+      "slotBytes": 268435456
+    }
+  ],
+  "registerReadbackVerified": false,
+  "sampleOrderVerified": false,
+  "transitions": [
+    [],
+    [
+      "0xe801e848"
+    ],
+    [],
+    [
+      "0x6801e848"
+    ],
+    []
+  ]
+}

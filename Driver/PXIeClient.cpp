@@ -61,6 +61,7 @@ struct PXIeClient_IVars {
     topaz::depth::Cursor depth{};
     IOBufferMemoryDescriptor *fullMemory=nullptr;
     topaz::analog::fullRate::Page *fullPage=nullptr;
+    topaz::analog::fullRate::PairPage *pairPage=nullptr;
     topaz::analog::fullRate::Controller *full=nullptr;
     topaz::analog::passive::Controller *receiver=nullptr;
     topaz::analog::passive::InputController<1> *single=nullptr;
@@ -68,6 +69,10 @@ struct PXIeClient_IVars {
     topaz::analog::passive::InputController<8> *eight=nullptr;
     topaz::analog::passive::InputController<16> *sixteen=nullptr;
     topaz::analog::passive::LocalController *baseline=nullptr;
+    topaz::analog::passive::BufferController *buffer=nullptr;
+    topaz::analog::passive::BufferedSlots<4> *buffer4=nullptr;
+    topaz::analog::passive::BufferedSlots<8> *buffer8=nullptr;
+    topaz::analog::passive::BufferedSlots<16> *buffer16=nullptr;
     topaz::analog::passive::LocalSlots<4> *local4=nullptr;
     topaz::analog::passive::BurstController *burst=nullptr;
     topaz::analog::passive::TrainController<8> *burst8=nullptr;
@@ -126,6 +131,10 @@ void PXIeClient::free()
         delete ivars->eight;
         delete ivars->sixteen;
         delete ivars->baseline;
+        delete ivars->buffer;
+        delete ivars->buffer4;
+        delete ivars->buffer8;
+        delete ivars->buffer16;
         delete ivars->local4;
         delete ivars->burst;
         delete ivars->burst8;
@@ -438,6 +447,45 @@ namespace fast=topaz::analog::fullRate;
 namespace coupled=topaz::analog::coupled;
 namespace jointBurst=topaz::analog::jointBurst;
 
+// The host can request an ordinal, never a DMA coordinate. Only the three
+// completed-record page paths below instantiate this connection, after
+// their method lock and sequence check. Every physical read rechecks the
+// card, opens a fresh DMA mapping, stops the engine and restores PCI.
+class BufferConnection {
+    PXIeProbe *probe;
+    PXIeProbe_IVars *state;
+    Port port;
+    bool opened=false;
+public:
+    using Backend=topaz::dma::MapBackend;
+    explicit BufferConnection(PXIeProbe *p):probe(p),state(p->ivars),port{state->pci,0,{}} {}
+    ~BufferConnection() {if (opened) port.pci->Close(probe);}
+    BufferConnection(const BufferConnection &)=delete;
+    BufferConnection &operator=(const BufferConnection &)=delete;
+    Backend *&retained() const {return state->quarantine;}
+    bool available() const {
+        return __atomic_load_n(&state->online,__ATOMIC_ACQUIRE) && state->verified && state->compatible &&
+               port.pci && state->pci==port.pci;
+    }
+    bool identify(topaz::dma::link::Result &result) {
+        if (!opened) {
+            if (mach_timebase_info(&port.scale)!=KERN_SUCCESS || !port.scale.numer || !port.scale.denom)
+                return false;
+            const auto status=port.pci->Open(probe);
+            if (status!=kIOReturnSuccess) {result.code=uint32_t(status);return false;}
+            opened=true;
+        }
+        return available() && validTarget(port.pci,port.bar,state);
+    }
+    Backend *create() const {return new Backend(port.pci,&state->online);}
+    template<class Wave,class Window>
+    void transfer(Wave &wave,Window &window) {
+        topaz::dma::link::Test test(port.pci,port.bar,port,window,wave.bus,&wave);
+        test.run(available() && !retained() && window.online());
+    }
+};
+using BufferInput=topaz::dma::CompletedPage<BufferConnection,fast::Page::capacity>;
+
 // The counter and analog trim paths both consume a fresh calibrated card.
 static bool freshCalibrated(PXIeProbe_IVars *state) {
     auto pci=state->pci;
@@ -650,9 +698,9 @@ template<class C> static bool publishInput(PXIeProbe *probe,const C &run) {
     return ok;
 }
 
-template<bool local,class Controller,class Run>
+template<bool local,class Controller>
 static kern_return_t inputLocked(PXIeClient_IVars *client,PXIeProbe *probe,uint64_t selector,
-                                  IOUserClientMethodArguments *args,Controller *&run,Run input) {
+                                  IOUserClientMethodArguments *args,Controller *&run) {
     constexpr uint64_t begin=local?PXIeManualBegin:PXIeInputBegin;
     constexpr uint64_t next=local?PXIeManualPage:PXIeInputPage;
     constexpr uint64_t finish=local?PXIeManualCommit:PXIeInputCommit;
@@ -666,11 +714,15 @@ static kern_return_t inputLocked(PXIeClient_IVars *client,PXIeProbe *probe,uint6
     if (!lease.fresh() && (lease.internal!=local || lease.stimulus!=Controller::stimulus)) return kIOReturnNotReady;
     if (selector==check)
         return lease.query(s->attachment.entry,out) ? kIOReturnSuccess:kIOReturnNotReady;
-    if (!client->fullPage || !client->fullMemory || client->jointMemory || client->joint || client->jointBurst || client->jointEight || client->jointSixteen ||
+    auto *mapped=[&]() -> typename Controller::Page * {
+        if constexpr (Controller::pairBuffer) return client->pairPage;
+        else return client->fullPage;
+    }();
+    if (!mapped || !client->fullMemory || client->jointMemory || client->joint || client->jointBurst || client->jointEight || client->jointSixteen ||
         client->jointFour || client->jointInputEight || client->jointInputSixteen || client->full ||
         !s->pci || !s->verified || !s->compatible || s->quarantine ||
         !__atomic_load_n(&s->online,__ATOMIC_ACQUIRE)) return kIOReturnNotReady;
-    auto &page=*client->fullPage;
+    auto &page=*mapped;
     const uint64_t request=args->scalarInput[2];
     bool ok=false;
     if (selector==begin) {
@@ -733,10 +785,8 @@ static kern_return_t inputLocked(PXIeClient_IVars *client,PXIeProbe *probe,uint6
         if (!run || run->entry!=s->attachment.entry || !run->owns(lease)) return kIOReturnNotReady;
         if (selector==next) {
             if (!run->batch.mayRead(s->attachment.entry,request)) return kIOReturnNotReady;
-            auto read=[&](auto &wave) {
-                return __atomic_load_n(&s->online,__ATOMIC_ACQUIRE) && !s->quarantine &&
-                    s->verified && s->compatible && input(wave)==kIOReturnSuccess;
-            };
+            BufferInput input(probe);
+            auto read=[&](auto &wave) {return input.read(wave);};
             ok=run->advance(lease,page,s->attachment.entry,request,out,read);
         } else if (selector==finish) {
             if (request!=Controller::pages+1) return kIOReturnBadArgument;
@@ -750,7 +800,7 @@ static kern_return_t inputLocked(PXIeClient_IVars *client,PXIeProbe *probe,uint6
         s->verified=s->compatible=false;
     }
     if ((!ok || selector!=next || lease.phase==receiver::Phase::received ||
-         run->batch.delivered()%fast::Page::perSlot==0) && !publishInput(probe,*run)) {
+         run->batch.delivered()%Controller::perSlot==0) && !publishInput(probe,*run)) {
         run->abort(lease,page,fast::Failure::publish);
         s->verified=s->compatible=false;
         return kIOReturnError;
@@ -841,9 +891,8 @@ static bool publishFull(PXIeProbe *probe,const fast::Controller &run) {
 
 // The start call arms one two-segment acquisition. The next 106 calls
 // can only read completed slots, in sequence, through the same connection.
-template<class Run>
 static kern_return_t fullCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint64_t selector,
-                                 IOUserClientMethodArguments *args,Run input) {
+                                 IOUserClientMethodArguments *args) {
     auto s=probe->ivars;
     MethodLock lock(s,selector);
     if (!lock.flag) return kIOReturnBusy;
@@ -898,10 +947,8 @@ static kern_return_t fullCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint6
         const auto sequence=args->scalarInput[2];
         if (selector==PXIeFullPage) {
             if (!run->batch.mayRead(s->attachment.entry,sequence)) return kIOReturnNotReady;
-            auto read=[&](auto &wave) {
-                return __atomic_load_n(&s->online,__ATOMIC_ACQUIRE) && !s->quarantine &&
-                    s->verified && s->compatible && input(wave)==kIOReturnSuccess;
-            };
+            BufferInput input(probe);
+            auto read=[&](auto &wave) {return input.read(wave);};
             ok=run->advance(phase,page,s->attachment.entry,sequence,out,read);
         } else {
             if (selector!=PXIeFullCommit || sequence!=PXIeFullBatches+1) return kIOReturnBadArgument;
@@ -1072,9 +1119,9 @@ template<unsigned N> static bool publishSteps(PXIeProbe *probe,const jointBurst:
     return ok;
 }
 
-template<unsigned steps,unsigned fixed=0,class Controller,class Run>
+template<unsigned steps,unsigned fixed=0,class Controller>
 static kern_return_t jointCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint64_t selector,
-                                  IOUserClientMethodArguments *args,Controller *&run,Run input) {
+                                  IOUserClientMethodArguments *args,Controller *&run) {
     constexpr bool burst=steps!=0;
     static_assert(!burst || (!fixed && fast::stepBegin(steps)));
     static_assert(!fixed || fast::fixedBegin(fixed));
@@ -1196,10 +1243,8 @@ static kern_return_t jointCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint
         }
         if (selector==fetch) {
             if (!run->pages.mayRead(s->attachment.entry,sequence)) return kIOReturnNotReady;
-            auto read=[&](auto &wave) {
-                return __atomic_load_n(&s->online,__ATOMIC_ACQUIRE) && !s->quarantine &&
-                    s->verified && s->compatible && input(wave)==kIOReturnSuccess;
-            };
+            BufferInput input(probe);
+            auto read=[&](auto &wave) {return input.read(wave);};
             ok=run->advance(phase,page,s->attachment.entry,sequence,out,read);
         } else {
             if (selector!=finish) return kIOReturnBadArgument;
@@ -1250,9 +1295,11 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
     if (!entitled(this)) return kIOReturnNotPermitted;
 #ifdef PXIE_DMA_STAMP
     const bool preview=type==PXIeFeedMemory;
-    const bool payload=type==PXIeRingMemory;
+    const int large=type==PXIeEightMemory ? PXIeSweep8M:type==PXIeLargeMemory ? PXIeSweep2M:PXIeSweep512K;
+    const bool payload=type==PXIeRingMemory || large;
     const bool rolling=payload || type==PXIeRingControlMemory;
-    const bool full=type==PXIeFullMemory;
+    const bool pairBuffer=type==PXIePairBufferMemory;
+    const bool full=pairBuffer || type==PXIeFullMemory;
     const bool joint=type==PXIeJointControlMemory;
     const bool comparatorGate=type==PXIeGateMemory;
     const bool startGate=type==PXIeLaunchMemory || comparatorGate;
@@ -1279,6 +1326,7 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
         !(comparatorGate ? canTestGate(state):freshCalibrated(state)))) return kIOReturnNotReady;
     if (full && ivars->fullMemory) {
         // Unmap after success or fault requires the identical descriptor.
+        if (pairBuffer!=(ivars->pairPage!=nullptr)) return kIOReturnBusy;
         ivars->fullMemory->retain();
         *options=kIOUserClientMemoryReadOnly;
         *memory=ivars->fullMemory;
@@ -1314,7 +1362,8 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
         }
     } else if (ivars->depthMemory) return kIOReturnBusy;
     else if (rolling) {
-        if (ivars->feedMemory || ivars->ticketMemory) return kIOReturnBusy;
+        if (ivars->feedMemory || ivars->ticketMemory ||
+            (payload && ivars->ringMemory && large!=ivars->ring.largeMapping)) return kIOReturnBusy;
     } else if (ivars->ringMemory || ivars->controlMemory ||
                (preview ? ivars->ticketMemory!=nullptr : ivars->feedMemory!=nullptr)) return kIOReturnBusy;
     auto &descriptor=startGate ? ivars->launchMemory : joint ? ivars->jointMemory : full ? ivars->fullMemory : depth ? ivars->depthMemory : rolling ? (payload ? ivars->ringMemory : ivars->controlMemory) :
@@ -1335,7 +1384,7 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
         if (!streamOrigin(state,rolling,prior,source) ||
             (!rolling && !preview && (prior || state->checked!=2))) return kIOReturnNotReady;
         }
-        const uint64_t bytes=depth ? uint64_t(PXIeDepthMemoryBytes) : rolling ? (payload ? uint64_t(PXIeRingBytes) : uint64_t(PXIeRingPage)) :
+        const uint64_t bytes=pairBuffer ? uint64_t(PXIeEightBufferBytes) : depth ? uint64_t(PXIeDepthMemoryBytes) : rolling ? (payload ? uint64_t(large==PXIeSweep8M ? PXIeEightBytes:large ? PXIeLargeBytes:PXIeRingBytes) : uint64_t(PXIeRingPage)) :
                                        (preview ? uint64_t(PXIeFeedBytes) : uint64_t(PXIeBarrierBytes));
         IOBufferMemoryDescriptor *d=nullptr;
         auto rc=IOBufferMemoryDescriptor::Create(kIOMemoryDirectionInOut,bytes,0,&d);
@@ -1353,9 +1402,13 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
             ivars->launchControl=reinterpret_cast<PXIeBarrier*>(range.address);
         }
         else if (joint) ivars->jointControl=reinterpret_cast<PXIeBarrier*>(range.address);
+        else if (pairBuffer) ivars->pairPage=reinterpret_cast<fast::PairPage*>(range.address);
         else if (full) ivars->fullPage=reinterpret_cast<fast::Page*>(range.address);
         else if (depth) ivars->depth.frames=reinterpret_cast<topaz::depth::Frame*>(range.address);
-        else if (payload) ivars->ring.header=reinterpret_cast<PXIeRingHeader*>(range.address);
+        else if (payload) {
+            ivars->ring.largeMapping=large;
+            ivars->ring.header=reinterpret_cast<PXIeRingHeader*>(range.address);
+        }
         else if (rolling) ivars->ring.control=reinterpret_cast<PXIeRingControl*>(range.address);
         else if (preview) ivars->feed.base=reinterpret_cast<PXIeFeedHeader*>(range.address);
         else ivars->barrier.page=reinterpret_cast<PXIeBarrier*>(range.address);
@@ -1447,50 +1500,63 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 topaz::analog::burst::requestedSlots(args->scalarInput[2]):
                 state->inputLease.stimulus ? state->inputLease.target:0;
             switch (steps) {
-                case 4: return inputLocked<true>(ivars,probe,selector,args,ivars->burst,runInput);
-                case 8: return inputLocked<true>(ivars,probe,selector,args,ivars->burst8,runInput);
-                case 16: return inputLocked<true>(ivars,probe,selector,args,ivars->burst16,runInput);
+                case 4: return inputLocked<true>(ivars,probe,selector,args,ivars->burst);
+                case 8: return inputLocked<true>(ivars,probe,selector,args,ivars->burst8);
+                case 16: return inputLocked<true>(ivars,probe,selector,args,ivars->burst16);
                 case 0: break;
                 default: return kIOReturnBadArgument;
             }
             const unsigned n=selector==PXIeManualBegin ?
                 topaz::analog::manual::requestedSlots(args->scalarInput[2]):state->inputLease.target;
+            // A continuation is pinned to the validated arm receipt. A page
+            // sequence number must never be interpreted as an analog request.
+            const auto key=uint32_t(selector==PXIeManualBegin ? args->scalarInput[2]:
+                                    state->inputLease.receipt[2]);
+            if (pxieTomicBufferLayout(PXIeStampAPI,n,key)) {
+                switch (n) {
+                    case 2: return inputLocked<true>(ivars,probe,selector,args,ivars->buffer);
+                    case 4: return inputLocked<true>(ivars,probe,selector,args,ivars->buffer4);
+                    case 8: return inputLocked<true>(ivars,probe,selector,args,ivars->buffer8);
+                    case 16: return inputLocked<true>(ivars,probe,selector,args,ivars->buffer16);
+                    default: return kIOReturnBadArgument;
+                }
+            }
             switch (n) {
-                case 2: return inputLocked<true>(ivars,probe,selector,args,ivars->baseline,runInput);
-                case 4: return inputLocked<true>(ivars,probe,selector,args,ivars->local4,runInput);
-                case 8: return inputLocked<true>(ivars,probe,selector,args,ivars->local8,runInput);
-                case 16: return inputLocked<true>(ivars,probe,selector,args,ivars->local16,runInput);
+                case 2: return inputLocked<true>(ivars,probe,selector,args,ivars->baseline);
+                case 4: return inputLocked<true>(ivars,probe,selector,args,ivars->local4);
+                case 8: return inputLocked<true>(ivars,probe,selector,args,ivars->local8);
+                case 16: return inputLocked<true>(ivars,probe,selector,args,ivars->local16);
                 default: return kIOReturnBadArgument;
             }
         }
         const unsigned n=selector==PXIeInputBegin ?
             receiver::requestedSlots(args->scalarInput[2]):state->inputLease.target;
         switch (n) {
-            case 2: return inputLocked<false>(ivars,probe,selector,args,ivars->receiver,runInput);
-            case 1: return inputLocked<false>(ivars,probe,selector,args,ivars->single,runInput);
-            case 4: return inputLocked<false>(ivars,probe,selector,args,ivars->four,runInput);
-            case 8: return inputLocked<false>(ivars,probe,selector,args,ivars->eight,runInput);
-            case 16: return inputLocked<false>(ivars,probe,selector,args,ivars->sixteen,runInput);
+            case 2: return inputLocked<false>(ivars,probe,selector,args,ivars->receiver);
+            case 1: return inputLocked<false>(ivars,probe,selector,args,ivars->single);
+            case 4: return inputLocked<false>(ivars,probe,selector,args,ivars->four);
+            case 8: return inputLocked<false>(ivars,probe,selector,args,ivars->eight);
+            case 16: return inputLocked<false>(ivars,probe,selector,args,ivars->sixteen);
             default:return kIOReturnBadArgument;
         }
     }
     if (joint) {
         if (selector>=PXIeJointInputSixteenBegin)
-            return jointCommand<0,16>(ivars,probe,selector,args,ivars->jointInputSixteen,runInput);
+            return jointCommand<0,16>(ivars,probe,selector,args,ivars->jointInputSixteen);
         if (selector>=PXIeJointInputEightBegin)
-            return jointCommand<0,8>(ivars,probe,selector,args,ivars->jointInputEight,runInput);
+            return jointCommand<0,8>(ivars,probe,selector,args,ivars->jointInputEight);
         if (selector>=PXIeJointSixteenBegin)
-            return jointCommand<16>(ivars,probe,selector,args,ivars->jointSixteen,runInput);
+            return jointCommand<16>(ivars,probe,selector,args,ivars->jointSixteen);
         if (selector>=PXIeJointEightBegin)
-            return jointCommand<8>(ivars,probe,selector,args,ivars->jointEight,runInput);
+            return jointCommand<8>(ivars,probe,selector,args,ivars->jointEight);
         if (selector>=PXIeJointFourBegin)
-            return jointCommand<0,4>(ivars,probe,selector,args,ivars->jointFour,runInput);
+            return jointCommand<0,4>(ivars,probe,selector,args,ivars->jointFour);
         if (selector>=PXIeJointBurstBegin)
-            return jointCommand<4>(ivars,probe,selector,args,ivars->jointBurst,runInput);
-        return jointCommand<0>(ivars,probe,selector,args,ivars->joint,runInput);
+            return jointCommand<4>(ivars,probe,selector,args,ivars->jointBurst);
+        return jointCommand<0>(ivars,probe,selector,args,ivars->joint);
     }
     if (selector>=PXIeFullBegin && selector<=PXIeFullCommit)
-        return fullCommand(ivars,probe,selector,args,runInput);
+        return fullCommand(ivars,probe,selector,args);
     if (selector>=PXIeGateBegin && selector<=PXIeGateTimes) {
         namespace gate=topaz::analog::jointgate;
         using Error=topaz::record::Error;
@@ -2444,6 +2510,10 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         const unsigned clockSelector=PXIeClockSelectorForLimit(windowLimit);
         const bool singleFront=conditioned && windowLimit && !stepStart &&
             !PXIeDuoSelector(unsigned(selector)) && !PXIeFlowSelector(unsigned(selector));
+        const bool bulk=PXIeBulkMethod(unsigned(selector));
+        if (bulk && (!singleFront || front.key()!=1000 || prior || state->checked!=2 ||
+            !state->inputLease.fresh() || state->recordings.closed!=state->recordings.attempted ||
+            windowLimit!=PXIeRingLimit(unsigned(selector)))) return kIOReturnNotReady;
         if (selector==PXIeRingDoubleOne && (!singleFront || front.key()!=1000 || prior ||
             state->recordings.attempted || state->recordings.closed || state->recordings.previous ||
             state->checked!=2 || !state->inputLease.fresh())) return kIOReturnNotReady;
@@ -2470,8 +2540,9 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 }
                 using Backend=topaz::dma::MapBackend;
                 {
-                    topaz::dma::WindowObjects<Backend> objects;
-                    const bool reuse=singleFront && !prior && !session->priorRecordings &&
+                    topaz::dma::WindowObjects<Backend> objects(bulk && session->priorRecordings,
+                        PXIeTurnMethod(unsigned(selector)) ? windowLimit:0);
+                    const bool reuse=singleFront && !prior && (bulk || !session->priorRecordings) &&
                         objects.eligible(singleFront,selector,front.key());
                     auto fetch=[&](auto &w) {
                         auto make=[&](){return new Backend(pci,&state->online);};
@@ -2527,6 +2598,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                      front.gate.publish([&](const char *key,uint64_t value){return put(fields,key,value);}) &&
                      put(fields,"PXIeRingFrontReady",front.ok()))) &&
                     (!windowLimit || (put(fields,"PXIeRingLimit",windowLimit) &&
+                     (!bulk || put(fields,"PXIeRingWindowBytes",PXIeSweepBlock(PXIeLargeMethod(unsigned(selector)))+PXIeStreamOverlap)) &&
                      (selector!=PXIeRingDoubleOne || put(fields,"PXIeRingWindowBytes",PXIeDoubleWindowBytes)) &&
                      (!ivars->ring.duo || (put(fields,"PXIeRingDuo",1) &&
                       put(fields,"PXIeRingTickets",ivars->ring.granted))) &&
@@ -2578,7 +2650,8 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 state->edge || state->edgeRecords || state->jointSession || state->cross.attempted ||
                 state->sense || state->tick || !state->inputLease.fresh()))
                 return kIOReturnNotReady;
-            if (feed || !ivars->ringMemory || !ivars->controlMemory)
+            if (feed || !ivars->ringMemory || !ivars->controlMemory ||
+                ivars->ring.largeMapping!=PXIeLargeMethod(unsigned(selector)))
                 return kIOReturnNotReady;
             uint32_t role=0;
             if (PXIeDuoPulseMethod(unsigned(selector)) || sharedEdge) {
@@ -2607,6 +2680,22 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 delete extended;
                 return kIOReturnSuccess;
             };
+            if (selector==PXIeRingEight200) return startRing(new stream::Series<true,40,true,false,false,true>{});
+            if (selector==PXIeRingEight400) return startRing(new stream::Series<true,20,true,false,false,true>{});
+            if (selector==PXIeRingEight500) return startRing(new stream::Series<true,16,true,false,false,true>{});
+            if (selector==PXIeRingEight667) return startRing(new stream::Series<true,12,true,false,false,true>{});
+            if (selector==PXIeRingLarge250) return startRing(new stream::Series<true,32,true>{});
+            if (selector==PXIeRingLarge333) return startRing(new stream::Series<true,24,true>{});
+            if (selector==PXIeRingLarge400) return startRing(new stream::Series<true,20,true>{});
+            if (selector==PXIeRingLarge500) return startRing(new stream::Series<true,16,true>{});
+            if (selector==PXIeRingTurn80) return startRing(new stream::Series<true,100,true>{});
+            if (selector==PXIeRingTurn100) return startRing(new stream::Series<true,80,true>{});
+            if (selector==PXIeRingTurn125) return startRing(new stream::Series<true,64,true>{});
+            if (selector==PXIeRingTurn200) return startRing(new stream::Series<true,40,true>{});
+            if (selector==PXIeRingBulk80) return startRing(new stream::Series<true,100>{});
+            if (selector==PXIeRingBulk100) return startRing(new stream::Series<true,80>{});
+            if (selector==PXIeRingBulk125) return startRing(new stream::Series<true,64>{});
+            if (selector==PXIeRingBulk200) return startRing(new stream::Series<true,40>{});
             if (selector==PXIeRingDoubleOne) return startRing(new stream::Series<true,400,false,false,true>{});
             if (selector==PXIeRing180 || selector==PXIeRingDuo180) return startRing(new stream::Series<true,1000,true,true>{});
             if (selector==PXIeRing900 || selector==PXIeRingDuo900 || selector==PXIeRingDuoStart900 ||

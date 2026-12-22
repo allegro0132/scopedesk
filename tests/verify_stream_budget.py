@@ -21,8 +21,13 @@ def compare(host, path, fixture):
         assert b['peakOutstanding'] >= 1 and b['master']['count'] == b['frames']
         parts = ['beforeCursor', 'cursorRead', 'afterCursor', 'fetch']
         assert sum(b[k]['totalUS'] for k in parts) == b['lastEndUS']
-        if b['logicalWindows'] > 1:
-            assert b['blockInterval']['count'] == b['logicalWindows']-1
+        # One timing point per retained transfer, including transfers
+        # assembled from a repeated tail and head. Each spans 1–256 views.
+        stride, remainder = divmod(10*b['nominalBlockNS'], b['divisor'])
+        retained, gap = divmod(b['retainedBytes'], stride)
+        assert not remainder and not gap and b['logicalWindows']*30720 == b['retainedBytes']
+        if retained > 1:
+            assert b['blockInterval']['count'] == retained-1
             assert b['blockInterval']['totalUS'] == b['lastEndUS']-b['firstEndUS']
     return result
 
@@ -35,6 +40,33 @@ def denied(host, path):
     except (ValueError, OSError):
         return
     raise AssertionError('invalid input accepted '+str(path))
+
+
+def check_eight(host, source):
+    """R06 must agree on width, timing, and both sides of a wrapped read."""
+    row, = compare(host, source, True)
+    assert row["frames"] == 38 and row["logicalWindows"] == 8960 and row["rollovers"] == 1
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / 'A.pxstream'
+        copyfile(source, path)
+        stride = 7864912
+        for offset in [7, 16384+stride+4, 16384+34*stride+320,
+                       16384+37*stride+320+7864576-1, path.stat().st_size-1]:
+            with path.open('r+b') as f:
+                f.seek(offset)
+                original = f.read(1)
+                assert len(original)==1 and (offset != 7 or original == b'6')
+                f.seek(offset)
+                f.write(b'5' if offset==7 else bytes([original[0]^64]))
+            denied(host, path)
+            with path.open('r+b') as f:
+                f.seek(offset)
+                f.write(original)
+        assert compare(host, path, True) == [row]
+        with path.open('r+b') as f:
+            f.truncate(path.stat().st_size-1)
+        denied(host, path)
+    print('R06 host and Python checks passed. Rejected six corruptions.')
 
 
 def main():
@@ -56,6 +88,7 @@ def main():
     if args.fixtures:
         assert len(args.files) == 2
         root, duo = args.files
+        check_eight(args.host, root/"saved-eight"/"A.pxstream")
         streams = ('quick','valid','held-5','sweep-1','changes-4','changes-12','rate750-3')
         pairs = ('time4','time10','time16','time20','time45','time180','time900','front','brief','complete','stop')
         files = [root/f/'A.pxstream' for f in streams] + [duo/f/'AB.pxduo' for f in pairs]

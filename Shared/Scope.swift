@@ -24,9 +24,9 @@ enum SD200Diagnostics {
     }
 }
 
-/// Invoked only by a file reader running in an explicit desktop replay
-/// scope. Real acquisitions and independent readers never inherit its
-/// cancellation request. Counts refer to a verification pass, not DMA.
+/// Invoked by file readers in a replay or save verification scope.
+/// Counts refer to a verification pass. Cancellation stays local to this
+/// task and cannot stop a real acquisition or an independent reader.
 enum SD200ReadStage:Equatable,Sendable {
     case header
     case pages(String,Int,Int)

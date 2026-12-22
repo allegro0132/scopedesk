@@ -46,11 +46,22 @@ struct DeskWorkspace: View {
             if desk.sdStop != nil || desk.sdTransfer?.canStopAfterStep==true {
                 HStack(spacing: 12) {
                     ProgressView().controlSize(.small)
-                    Text(desk.status)
-                    Spacer()
-                    Button(desk.sdTransfer?.canStopAfterStep==true ? L("Stop after this step"):L("Stop after this window")) {
-                        desk.stop()
-                    }.disabled(desk.sdStopping)
+                    TimelineView(.periodic(from:.now,by:0.25)) { _ in
+                        let handoff=desk.sdStreamMonitor?.handoff
+                        HStack(spacing:12) {
+                            Text(desk.status)
+                            Spacer()
+                            if handoff?.receiving==true {
+                                Label(L("Capture finished · transferring to memory"),systemImage:"memorychip")
+                                    .foregroundStyle(DeskColor.muted)
+                            } else {
+                                Button(handoff != nil ? L("Cancel before capture") :
+                                        desk.sdTransfer?.canStopAfterStep==true ? L("Stop after this step"):L("Stop after this window")) {
+                                    desk.stop()
+                                }.disabled(desk.sdStopping)
+                            }
+                        }
+                    }
                 }.padding(.horizontal, 16).padding(.vertical, 8)
             }
             if desk.sdStartReport==nil && desk.sdOpening==nil {
@@ -74,6 +85,7 @@ struct DeskWorkspace: View {
         .onChange(of: desk.running) { running in
             if !running, desk.current == nil { Task { await desk.refreshAnalysis() } }
         }
+        .sheet(isPresented:$desk.showingStreamMemory) {DeskRAMLibrary(desk:desk)}
         .sheet(isPresented:$desk.showingPairLibrary,onDismiss:{
             if desk.chooseAfterLibrary {
                 desk.chooseAfterLibrary=false
@@ -455,7 +467,9 @@ struct DeskWorkspace: View {
                     .buttonStyle(Chip(color: DeskColor.blue, active: desk.cursors)).keyboardShortcut("k")
                 Button { desk.viewport.magnify(0.5) } label: { Image(systemName: "minus.magnifyingglass") }
                     .disabled(desk.viewport.travel == 0)
-                Text(compact(desk.viewport.zoom, digits: 3) + "×").font(mono(11)).frame(minWidth: 31)
+                let zoom=desk.viewport.zoom
+                Text((zoom>=1000 ? String(format:"%.0f",zoom):compact(zoom,digits:3))+"×")
+                    .font(mono(11)).frame(minWidth:31)
                 Button { desk.viewport.magnify(2) } label: { Image(systemName: "plus.magnifyingglass") }
                     .disabled(desk.viewport.range.count == 1)
                 Button {
@@ -474,9 +488,15 @@ struct DeskWorkspace: View {
         HStack(spacing: 9) {
             if desk.busy || desk.detecting { ProgressView().controlSize(.mini) }
             else { Image(systemName: "waveform.path").foregroundStyle(DeskColor.accent) }
-            let message=desk.recordingDisplay?.sourceLabel(desk.status) ?? desk.status
+            let message=desk.recordingDisplay?.sourceLabel(desk.localizedStatus) ?? desk.localizedStatus
             Text(desk.devices.displaying && !desk.busy ? desk.devices.state.title : message).lineLimit(1)
             Spacer()
+            if !desk.memoryRecords.isEmpty {
+                Button {desk.showingStreamMemory=true} label:{
+                    Label(DeskStreamPlan.storage(desk.memoryBytes),systemImage:"memorychip")
+                }.buttonStyle(.plain).foregroundStyle(DeskColor.accent)
+                    .help(L("In-memory recordings")).accessibilityIdentifier("desk.stream.memory")
+            }
             if desk.sdTransfer != nil {
                 Text(L("Keep external cables disconnected.")).foregroundStyle(DeskColor.muted)
             } else if desk.devices.displaying {
@@ -590,5 +610,359 @@ private struct MeasurementsTable: View {
     private func cell(_ value: Double?, _ unit: String) -> some View {
         Text(compact(value, unit)).font(mono(11.8)).gridColumnAlignment(.leading)
             .help(compact(value, unit, digits: 10))
+    }
+}
+
+/// Archive and NPY jobs are separate from acquisition and from each other.
+private struct DeskSaveProgress:View {
+    let progress:StreamSaveProgress
+    var arrays=false
+
+    private func caption(_ state:StreamSaveProgress.Snapshot)->String {
+        if arrays {
+            if state.stopping {return L("Cancelling NPY export…")}
+            switch state.stage {
+            case .preparing:return L("Preparing NPY export…")
+            case .checking(let card,let done,let total):return L("Checking {0} · {1}%",card,done*100/max(total,1))
+            case .writing(let card,let done,let total):return L("Writing NPY {0} · {1}%",card,done*100/max(total,1))
+            case .publishing:return L("Finishing NPY export…")
+            }
+        }
+        if state.stopping {return L("Cancelling save…")}
+        switch state.stage {
+        case .preparing:return L("Saving and checking…")
+        case .writing(let card,let done,let count):return L("Saving {0} · {1}/{2}",card,done,count)
+        case .checking(let card,let done,let count):return L("Checking {0} · {1}/{2}",card,done,count)
+        case .publishing:return L("Finishing save…")
+        }
+    }
+
+    var body:some View {
+        TimelineView(.periodic(from:.now,by:0.15)) { _ in
+            let state=progress.snapshot
+            HStack(spacing:7) {
+                switch state.stage {
+                case .writing(_,let done,let count),.checking(_,let done,let count):
+                    ProgressView(value:Double(done),total:Double(count))
+                        .progressViewStyle(.circular).controlSize(.small)
+                default:ProgressView().controlSize(.small)
+                }
+                Text(caption(state)).font(.callout.monospacedDigit())
+                if state.stage != .publishing {
+                    Button {progress.requestStop()} label:{
+                        Label(arrays ? L("Cancel NPY export"):L("Cancel save"),systemImage:"xmark.circle").labelStyle(.iconOnly)
+                    }
+                    .help(L("Cancel saving this copy. Keep the recording in RAM."))
+                    .accessibilityIdentifier(arrays ? "desk.stream.cancelNPY":"desk.stream.cancelSave")
+                    .disabled(state.stopping)
+                }
+            }
+        }
+    }
+}
+
+/// NPY files are an analysis export. Show them alongside the archive
+/// controls without implying that the original recording has been saved.
+struct DeskNPYStatus:View {
+    let entry:DeskRAMRecord
+
+    var body:some View {
+        if let progress=entry.arrayProgress {
+            DeskSaveProgress(progress:progress,arrays:true)
+        } else if let url=entry.arrayURL,let cards=entry.arrayCards {
+            Button {NSWorkspace.shared.activateFileViewerSelecting([url])} label:{
+                Label(L("Show NPY export · {0}",cards),systemImage:"folder")
+            }
+            .help(url.path).accessibilityIdentifier("desk.stream.showNPY")
+        }
+        if let error=entry.arrayError {
+            Text(L("NPY export failed · {0}",error)).font(.callout)
+                .foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
+        }
+    }
+}
+
+struct DeskRAMSaveButton:View {
+    @ObservedObject var desk:DeskModel
+    let entry:DeskRAMRecord
+
+    var body:some View {
+        if let url=entry.saved {
+            Button {NSWorkspace.shared.activateFileViewerSelecting([url])} label:{
+                Label(L("Show session in Finder"),systemImage:"folder")
+            }
+        } else if let progress=entry.progress {
+            DeskSaveProgress(progress:progress)
+        } else {
+            Button {desk.saveMemory(entry)} label:{
+                Label(L("Save to disk"),systemImage:"square.and.arrow.down")
+            }.accessibilityIdentifier("desk.stream.save")
+            Button {desk.chooseMemoryFolder(entry)} label:{
+                Label(L("Save in another folder…"),systemImage:"folder.badge.plus").labelStyle(.iconOnly)
+            }
+            .accessibilityIdentifier("desk.stream.saveElsewhere")
+            .help(L("Save in another folder…"))
+        }
+    }
+}
+
+private func streamDuration(_ us:Double)->String {
+    if us<1000 {return String(format:"%.0f µs",us)}
+    if us<1_000_000 {return String(format:"%.2f ms",us/1000)}
+    return String(format:"%.3f s",us/1_000_000)
+}
+
+private struct DeskRAMTimingView:View {
+    let timing:DeskStreamTiming.Row
+    @State var expanded:Bool
+    private var budget:RingBudget {timing.value}
+    private var labels:[String] {
+        [L("Before cursor"),L("Cursor to read"),L("Other read time"),L("Bus master")]
+    }
+    private var colors:[Color] {[DeskColor.blue,DeskColor.holdMean,DeskColor.amber,DeskColor.accent]}
+
+    private func duration(_ us:Int?)->String {
+        guard let us else {return "—"}
+        return streamDuration(Double(us))
+    }
+
+    private func metric(_ title:String,_ value:String) -> some View {
+        VStack(alignment:.leading,spacing:3) {
+            Text(title).font(.caption).foregroundStyle(DeskColor.muted)
+            Text(verbatim:value).font(mono(12,.medium))
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+
+    private func perRead(_ ns:Int) -> String {
+        let sign=ns<0 ? "−":""
+        if abs(ns)<1000 {return sign+String(abs(ns))+" ns"}
+        if abs(ns)<1_000_000 {return sign+String(format:"%.1f µs",Double(abs(ns))/1000)}
+        return sign+String(format:"%.3f ms",Double(abs(ns))/1_000_000)
+    }
+
+    private func cadence(_ c:DeskReadCadence) -> some View {
+        let margin=c.remainingNS(cursorToEndUS:timing.cursorToEndUS)
+        return VStack(alignment:.leading,spacing:7) {
+            HStack {
+                metric(L("Nominal per read"),perRead(c.budgetNS))
+                metric(L("Cursor to DMA end"),perRead(timing.cursorToEndUS*1000/c.reads))
+                metric(L("Left per read"),perRead(margin))
+                    .foregroundStyle(margin<=0 ? DeskColor.amber:DeskColor.ink)
+                metric(L("Extra bytes read"),c.extraBytes.formatted(.number.grouping(.automatic))+" B")
+            }
+            Text(margin<=0
+                ? L("Reads used up the nominal interval. Check the board lead and try a lower rate for sustained capture.")
+                : L("The per-read budget includes boundary checks. The remaining time also covers validation and waiting."))
+                .fixedSize(horizontal:false,vertical:true).font(.caption)
+                .foregroundStyle(margin<=0 ? DeskColor.amber:DeskColor.muted)
+        }.accessibilityIdentifier("desk.stream.readTime."+budget.card)
+    }
+
+    private var phaseBar:some View {
+        let total=Double(max(1,timing.total))
+        let parts=timing.stages
+        return VStack(alignment:.leading,spacing:7) {
+            GeometryReader { frame in
+                HStack(spacing:0) {
+                    ForEach(0..<4,id:\.self) { i in
+                        colors[i].frame(width:max(0,frame.size.width)*Double(parts[i])/total)
+                    }
+                }.clipShape(Capsule())
+            }.frame(height:7).accessibilityHidden(true)
+            HStack(spacing:6) {
+                ForEach(0..<4,id:\.self) { i in
+                    VStack(alignment:.leading,spacing:3) {
+                        HStack(spacing:5) {
+                            Circle().fill(colors[i]).frame(width:7,height:7)
+                            Text(labels[i]).font(.caption)
+                        }
+                        Text(verbatim:duration(parts[i])+String(format:"  %.0f%%",Double(parts[i])*100/total))
+                            .font(mono(11,.medium))
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                }
+            }
+        }
+    }
+
+    var body:some View {
+        DisclosureGroup(isExpanded:$expanded) {
+            VStack(alignment:.leading,spacing:11) {
+                HStack {
+                    Text(L("Driver through last DMA · {0}",duration(timing.total))).fontWeight(.medium)
+                    Spacer()
+                    Text(L("{0} reads · {1} wraps",budget.frames,budget.rollovers))
+                }.monospacedDigit()
+                phaseBar
+                Divider()
+                HStack {
+                    metric(L("Block period"),streamDuration(timing.nominalBlockUS))
+                    metric(L("Read P95"),duration(budget.fetch.p95US))
+                    metric(L("Block interval P95"),duration(budget.blockInterval?.p95US))
+                    metric(L("Pending slots · peak"),"\(budget.peakOutstanding) / \(timing.slots)")
+                }
+                HStack {
+                    metric(L("DMA interval"),duration(timing.intervalUS))
+                    metric(L("Mac receive interval"),duration(timing.receiveUS))
+                    metric(L("Board lead · peak"),String(format:"%.2f MB",Double(budget.maxLeadBytes)/1e6))
+                    metric(L("Deadline margin"),duration(budget.remainingUS))
+                }
+                if let rate=timing.driverRate {
+                    HStack {
+                        metric(L("Input setup"),duration(timing.setupUS))
+                        metric(L("Input restore"),duration(timing.releaseUS))
+                        metric(L("Driver cycle"),duration(timing.controllerUS))
+                        metric(L("Cycle average"),String(format:"%.2f MB/s",Double(rate)/1e6))
+                    }
+                    .help(L("Retained bytes divided by driver time from preparation through restore. Excludes app work and disk I/O."))
+                }
+                if let c=timing.cadence {
+                    Divider()
+                    cadence(c)
+                }
+                Text(L("Intervals run from the first complete block to the last. Board lead is measured beyond the read guard. Saving is timed separately."))
+                    .fixedSize(horizontal:false,vertical:true).foregroundStyle(DeskColor.muted)
+            }.padding(11).background(DeskColor.well,in:RoundedRectangle(cornerRadius:7))
+        } label:{
+            HStack {
+                Text(L("Card {0} · acquisition timing",budget.card))
+                if budget.origin != "directDMA" {Text(L("Simulated data")).foregroundStyle(DeskColor.amber)}
+                Spacer()
+                Text(L("Nominal {0} MB/s",String(format:"%.2f",Double(budget.nominalBytesPerSecond)/1e6)))
+                    .monospacedDigit().foregroundStyle(DeskColor.muted)
+            }
+        }.font(.callout)
+        .accessibilityIdentifier("desk.stream.timing.\(budget.card)")
+    }
+}
+
+private struct DeskSavedTimingView:View {
+    let timing:StreamSaveTiming
+    let separateA:Bool
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:5) {
+            HStack {
+                Image(systemName:"externaldrive.badge.checkmark").foregroundStyle(DeskColor.accent)
+                Text(separateA ? L("Separate A copy"):L("Verified disk copy")).fontWeight(.medium)
+                Spacer()
+                Text(L("Total {0}",streamDuration(Double(timing.elapsedUS))))
+            }
+            HStack {
+                if let rate=timing.waveformBytesPerSecond {
+                    Text(L("Write and sync {0} · {1} MB/s",streamDuration(Double(timing.writeUS)),
+                           String(format:"%.1f",Double(rate)/1e6)))
+                }
+                Spacer()
+                Text(L("Verify {0}",streamDuration(Double(timing.verifyUS))))
+            }.foregroundStyle(DeskColor.muted)
+        }.font(.callout.monospacedDigit())
+        .help(L("Write rate includes waveform headers and overlaps. Verification reopens the copy and checks it against RAM."))
+        .accessibilityIdentifier(separateA ? "desk.stream.saveTimingA":"desk.stream.saveTiming")
+    }
+}
+
+struct DeskRAMLibrary:View {
+    @ObservedObject var desk:DeskModel
+    var timingExpanded=false
+    @State private var release:DeskRAMRecord?
+    @Environment(\.dismiss) private var dismiss
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:16) {
+            HStack {
+                Label(L("In-memory recordings"),systemImage:"memorychip").font(.title2.bold())
+                Spacer()
+                Text(DeskStreamPlan.storage(desk.memoryBytes)).font(.title3.monospacedDigit())
+                Button(L("Done")) {dismiss()}.keyboardShortcut(.cancelAction)
+            }
+            Text(L("Stream data stays in RAM until you release it or quit. Save a verified copy in the SD200 library or choose another folder."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Divider()
+            if desk.memoryRecords.isEmpty {
+                Spacer()
+                Label(L("Completed streams will appear here."),systemImage:"waveform")
+                    .frame(maxWidth:.infinity).foregroundStyle(.secondary)
+                Spacer()
+            } else {
+                ScrollView {
+                    LazyVStack(alignment:.leading,spacing:12) {
+                        ForEach(desk.memoryRecords) { entry in row(entry) }
+                    }
+                }
+            }
+        }.padding(22).frame(minWidth:640,idealWidth:720,minHeight:400,idealHeight:520)
+        .alert(L("Release this recording?"),isPresented:Binding(get:{release != nil},set:{if !$0 {release=nil}}),
+               presenting:release) { entry in
+            Button(L("Cancel"),role:.cancel) {}
+            Button(L("Release"),role:.destructive) {desk.releaseMemory(entry)}
+        } message:{ _ in Text(L("This recording has no saved copy. Releasing it discards the original stream.")) }
+    }
+
+    private func row(_ entry:DeskRAMRecord)->some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack {
+                Image(systemName:entry.saved==nil ? "memorychip":"checkmark.circle.fill")
+                    .foregroundStyle(entry.saved==nil ? DeskColor.blue:DeskColor.accent)
+                Text(entry.captured,style:.time).font(.headline)
+                Text(String(entry.id.uuidString.prefix(8))).font(.caption.monospaced()).foregroundStyle(.secondary)
+                Text(entry.paired ? L("Dual-card stream"):entry.cards.joined(separator:" + "))
+                Spacer()
+                Text(DeskStreamPlan.storage(entry.bytes)).monospacedDigit()
+            }
+            ForEach(entry.reports,id:\.card) { r in
+                HStack(spacing:12) {
+                    if let f=entry.memory.wave(r.card) {
+                        Button(L("Open {0}",r.card)) {desk.reviewMemory(entry,card:r.card)}
+                            .disabled(desk.locked || desk.waitingForDevice)
+                        Text(L("{0} groups",r.groups)).monospacedDigit()
+                        if let rate=f.budget.payloadBytesPerSecond {
+                            Text(String(format:"DMA · %.2f MB/s",Double(rate)/1e6)).monospacedDigit()
+                                .help(L("Measured payload throughput between DMA completions"))
+                        }
+                        if let rate=r.hostBytesPerSecond {
+                            Text(L("Mac · {0} MB/s",(Double(rate)/1e6).formatted(.number.precision(.fractionLength(2)))))
+                                .monospacedDigit()
+                                .help(L("Average payload rate on this card since the first DMA arrived in Mac memory."))
+                        }
+                        Spacer()
+                        if r.stoppedEarly {Text(L("Stopped early")).foregroundStyle(DeskColor.amber)}
+                    } else {
+                        Text(L("Card {0} · no start observed",r.card))
+                    }
+                }.font(.callout)
+                if let f=entry.memory.wave(r.card) {
+                    DeskRAMTimingView(timing:DeskStreamTiming.Row(f),expanded:timingExpanded)
+                }
+            }
+            if let timing=entry.saveTimingA {DeskSavedTimingView(timing:timing,separateA:true)}
+            if let timing=entry.saveTiming {DeskSavedTimingView(timing:timing,separateA:false)}
+            HStack {
+                DeskRAMSaveButton(desk:desk,entry:entry)
+                if let first=entry.savedA {
+                    Button(L("Show separate A copy")) { NSWorkspace.shared.activateFileViewerSelecting([first]) }
+                }
+                Spacer()
+                Button(L("Release")) {
+                    if entry.saved==nil {release=entry} else {desk.releaseMemory(entry)}
+                }.disabled(desk.locked || entry.saving)
+            }
+            if entry.arrayProgress != nil || !entry.arrayKeys.isEmpty || entry.arrayURL != nil {
+                HStack {
+                    if entry.arrayProgress==nil {
+                        ForEach(entry.arrayKeys,id:\.self) { card in
+                            Button(L("Export NPY · {0}…",entry.paired ? "A+B":card)) {
+                                desk.chooseMemoryArrays(entry,card:card)
+                            }
+                            .help(L("Export directly from RAM. The original recording and its receipts stay in memory."))
+                            .accessibilityIdentifier("desk.stream.exportNPY."+(entry.paired ? "AB":card))
+                        }
+                    }
+                    DeskNPYStatus(entry:entry)
+                }
+            }
+            if let error=entry.failure {
+                Text(error).foregroundStyle(DeskColor.amber).font(.callout).fixedSize(horizontal:false,vertical:true)
+            }
+        }.padding(14).background(DeskColor.panel,in:RoundedRectangle(cornerRadius:10))
     }
 }

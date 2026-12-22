@@ -1,4 +1,10 @@
+#define PXIE_TEST_BULK 1
 #include "manual_bus.hpp"
+#include <iostream>
+#include <type_traits>
+#ifdef PXIE_TEST_PAGES
+#include "page_bus.hpp"
+#endif
 #include "band_fixture.hpp"
 #include "trim_bus.hpp"
 #include "../Driver/Tomic/TomicInput.hpp"
@@ -24,13 +30,15 @@ struct LocalSlotsWave: WaveBus {
     }
 };
 
-template<unsigned N>
-static void test(const AnalogCal &cal,const analog::Sweep &s,unsigned damage,std::ofstream &file,unsigned position=0) {
-    using Local=passive::LocalSlots<N>;
+template<unsigned N,bool bulk=false>
+static void test(const AnalogCal &cal,const analog::Sweep &s,unsigned damage,std::ostream *file,unsigned position=0) {
+    using Local=std::conditional_t<bulk,passive::BufferedSlots<N>,passive::LocalSlots<N>>;
+    constexpr unsigned frames=bulk ? 60:689;
+    constexpr unsigned late=bulk ? 72:701;
     using Outcome=manual::SlotReport<N>;
     constexpr auto marker=N==4?PXIeLocalFourMarker:N==8?PXIeLocalEightMarker:PXIeLocalSixteenMarker;
     constexpr uint64_t tag=uint64_t(N==4 ? PXIeLocalFourRequest:N==8 ? PXIeLocalEightRequest:PXIeLocalSixteenRequest)<<32;
-    static_assert(Local::headerWords==Outcome::wordCount && Local::pages==53*N &&
+    static_assert(Local::headerWords==Outcome::wordCount && Local::pages==(bulk ? 45:53)*N &&
                   Local::headerWords==(N==4 ? 78:N==8 ? 106:162));
     const auto key=position ? position:s.profile.key();
     auto handle=std::make_unique<Local>();
@@ -119,52 +127,80 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,unsigned damage,std
         corrupt=out; corrupt.timing.events[2*i]^=1ull<<61;
         assert(!corrupt.ok());
     }
-    const bool save=file.is_open() && damage==18;
-    if (save) file.write(reinterpret_cast<const char *>(receipt),sizeof receipt);
+    const bool save=file && damage==18;
+    if (save) file->write(reinterpret_cast<const char *>(receipt),sizeof receipt);
     unsigned steps=0;
-    auto read=[&](auto &w) {
-        assert(w.resuming==bool(steps) && !d.cmd && d.masters==1 && d.board.pulses==N);
-        assert(w.slotSpan==2*PXIeCrossStride/N && w.slot<N && w.seek+w.limit<=w.slotSpan);
-        if (++steps==(damage==21 ? 2u:damage==22 ? 701u:0u)) return false;
-        LocalSlotsWave bus;
-        bus.initial=bus.payloadBytes=w.limit;
-        bus.stride=w.slotSpan; bus.slot=w.slot; bus.seek=w.seek;
-        if (w.resuming) bus.reg(0x24800)=0x402;
-        assert(w.begin());
-        Test probe(&bus,7,bus,bus,w.bus,&w);
-        probe.run(true);
-        assert(!bus.cmd && bus.completed==3 && w.qualified());
-        return true;
-    };
     for (unsigned seq=1;seq<=Local::pages;++seq) {
+#ifdef PXIE_TEST_PAGES
+        FakePage<LocalSlotsWave> chassis;
+        FakePage<LocalSlotsWave>::Page dma(&chassis);
+#endif
+        auto read=[&](auto &w) {
+            assert(w.resuming==bool(steps) && !d.cmd && d.masters==1 && d.board.pulses==N);
+            assert(w.slotSpan==2*PXIeCrossStride/N && w.slot<N && w.seek+w.limit<=w.slotSpan);
+            if (++steps==(damage==21 ? 2u:damage==22 ? late:0u)) return false;
+#ifdef PXIE_TEST_PAGES
+            auto &bus=*chassis.bus;
+#else
+            auto hw=std::make_unique<LocalSlotsWave>();
+            auto &bus=*hw;
+#endif
+            bus.extent=w.extent;
+            bus.verifyBulkHead=w.limit==PXIeBulkWindowBytes;
+            if (w.resuming) bus.reg(0x24800)=0x402;
+#ifdef PXIE_TEST_PAGES
+            assert(dma.read(w) && !bus.cmd && bus.completed==3 && w.qualified());
+            assert(mock.buffers==3 && mock.commands==3 && mock.completes==chassis.issued*3);
+            bus.~LocalSlotsWave();
+            new (&bus) LocalSlotsWave{};
+            memset(bus.data,0xa5,sizeof bus.data);
+#else
+            bus.initial=bus.payloadBytes=w.limit;
+            bus.stride=w.slotSpan; bus.slot=w.slot; bus.seek=w.seek;
+            assert(w.begin());
+            Test probe(&bus,7,bus,bus,w.bus,&w);
+            probe.run(true);
+            assert(!bus.cmd && bus.completed==3 && w.qualified());
+#endif
+            return true;
+        };
         assert(!lease.query(id,answer) && !lease.permits(PXIeInputPage));
         assert(!stranger->advance(lease,page,id,seq,answer,read));
         assert(!ctl.advance(lease,page,id+1,seq,answer,read) && !ctl.advance(lease,page,id,seq+1,answer,read));
         assert(!ctl.commit(lease,page,id,Local::pages+1,answer));
         if (!ctl.advance(lease,page,id,seq,answer,read)) {
-            assert((damage==21 && steps==2) || (damage==22 && steps==701));
+            assert((damage==21 && steps==2) || (damage==22 && steps==late));
             failed();
             return;
         }
         assert(!std::memcmp(page.receipt,answer,sizeof answer) && answer[2]==seq && answer[9]==(seq==Local::pages));
-        assert((answer[0]>>32)==marker && !answer[13] && !answer[14] && !answer[15]);
-        if (save) file.write(reinterpret_cast<const char *>(&page),sizeof page);
+        assert((answer[0]>>32)==(bulk ? PXIeSegmentBufferMarker:marker) && !answer[13] && !answer[14] && !answer[15]);
+        if (save) file->write(reinterpret_cast<const char *>(&page),sizeof page);
     }
-    assert(steps>=N*689 && steps<=N*692 && (damage!=18 || steps>N*689));
+    assert(steps>=N*frames && steps<=N*(frames+3) && (damage!=18 || steps>N*frames));
+    assert(ctl.session.framesRead()==N*frames && ctl.session.transfers()==steps);
     assert(!ctl.commit(lease,page,id,107,saved) && ctl.commit(lease,page,id,Local::pages+1,saved));
     assert(!ctl.commit(lease,page,id,Local::pages+1,saved) && saved[9]==PXIeFullCommitted);
     assert(!lease.repeatable() && !lease.permits(PXIeManualBegin) && !stranger->begin(lease,id,token));
     assert(lease.query(id,saved) && !std::memcmp(saved,receipt,sizeof saved));
     lease.target=2;
     assert(!lease.query(id,saved));
-    std::printf("Local %u slots, %u event bytes, %u pages, %u physical reads\n",N,N*32,Local::pages,steps);
+    std::fprintf(file==&std::cout ? stderr:stdout,"Local %u slots, %u event bytes, %u pages, %u physical reads\n",N,N*32,Local::pages,steps);
 }
 
 int main(int argc,char **argv) {
-    std::ofstream file;
-    assert(argc==1 || argc==2);
-    if (argc==2) file.open(argv[1],std::ios::binary);
-    auto write=[&](const auto &t) {if (argc==2) file.write(reinterpret_cast<const char *>(&t),sizeof t);};
+    const bool bulk=argc>=2 && !std::strcmp(argv[1],"--buffer");
+    assert(argc==1 || argc==2 || (bulk && argc==3));
+    std::ofstream output;
+    std::ostream *file=nullptr;
+    if (bulk && argc==3) {
+        if (!std::strcmp(argv[2],"-")) file=&std::cout;
+        else {output.open(argv[2],std::ios::binary);file=&output;}
+    } else if (!bulk && argc==2) {
+        output.open(argv[1],std::ios::binary);
+        file=&output;
+    }
+    auto write=[&](const auto &t) {if (file) file->write(reinterpret_cast<const char *>(&t),sizeof t);};
     auto cal=terminatedBands(withBands(fixture()));
     auto chip=std::make_unique<Chip>();
     auto trim=exercise(*chip,cal,true);
@@ -173,6 +209,18 @@ int main(int argc,char **argv) {
     cal.encode(meta,id);
     write(meta);write(cal.image);
     trim.encode(meta,id);write(meta);
+    if (bulk) {
+        const auto s=frontCheck(cal,1000,300);
+        s.encode(meta,id);write(meta);
+        for (const auto &f:s.frame) write(f.raw);
+        for (unsigned n:{21u,22u,18u}) {
+            test<4,true>(cal,s,n,file,pxieTomicManualKey(s.profile.key(),0,0,0,3));
+            test<8,true>(cal,s,n,file,pxieTomicManualKey(s.profile.key(),0,0,0,2));
+            test<16,true>(cal,s,n,file,pxieTomicManualKey(s.profile.key(),0,0,0,1));
+        }
+        assert(!file || file->good());
+        return 0;
+    }
     auto s=frontCheck(cal,1000,20);
     s.encode(meta,id);write(meta);
     for (const auto &f:s.frame) write(f.raw);
@@ -186,6 +234,6 @@ int main(int argc,char **argv) {
     test<4>(cal,s,29,file);
     test<8>(cal,s,29,file);
     std::puts("Local latch: 15 isolated state 14 observations, 9 aborts before DMA");
-    if (argc==2) assert(file.good());
+    if (file) assert(file->good());
     std::puts("Local slots: 4, 8 and 16, separate loads, single arm, split checks, 63 injected faults");
 }

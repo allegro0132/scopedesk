@@ -17,8 +17,7 @@ struct DMAWave: Encodable {
     let timebaseVerified = false
     let channelMappingVerified = false
     let transferLimit: Int
-    let descriptorBytes = PXIeWaveBufferBytes
-    let inputBufferBytes = PXIeWaveBufferBytes
+    let descriptorBytes,inputBufferBytes:Int
     let slotOffsetBytes: Int
     let flags: Int
     let route: [String]
@@ -103,7 +102,7 @@ struct DMAWave: Encodable {
     static func pattern(_ words: [UInt16]) -> String? {
         // Require all four subsequences and all complete and partial
         // cycles to agree. No searching for a short matching subwindow.
-        guard [PXIeWaveBytes/2,PXIeStreamWindowBytes/2,PXIeDoubleWindowBytes/2].contains(words.count) else { return nil }
+        guard [PXIeWaveBytes/2,PXIeStreamWindowBytes/2,PXIeDoubleWindowBytes/2,PXIeBulkWindowBytes/2,PXIeLargeWindowBytes/2,PXIeEightWindowBytes/2,PXIePairBufferWindow/2].contains(words.count) else { return nil }
         let symbols = Set(words)
         guard symbols.count==2 else { return nil }
         for (name,shift,xor) in [("offset10",0,0),("offset10Left",6,0),
@@ -149,14 +148,18 @@ struct DMAWave: Encodable {
     /// or fabricated selectors are necessary to verify its payload.
     init(archive bytes:Data, card:String, id:String, link:[UInt64], details:[UInt64],
          record:Int=1, stream:Bool, routedSeek:Int?=nil, ring:Bool=false,
-         depth:Bool=false, records:Int=2, doubleWindow:Bool=false, jointWindow:Bool=false) throws {
-        guard (!doubleWindow || (ring && stream && !depth && records==2 && routedSeek==nil && record==1)),
-              bytes.count==(doubleWindow ? PXIeDoubleWindowBytes:stream ? PXIeStreamWindowBytes:PXIeWaveBytes) else {
+         depth:Bool=false, records:Int=2, doubleWindow:Bool=false, bulkWindow:Bool=false, pairWindow:Bool=false, jointWindow:Bool=false) throws {
+        let completed = bulkWindow && !ring && stream && depth && [2,4,8,16].contains(records) &&
+                        routedSeek != nil && !jointWindow
+        guard !pairWindow || (completed && records==2),
+              !(bulkWindow && doubleWindow), (!(doubleWindow || bulkWindow) || completed ||
+              (ring && stream && !depth && records==2 && routedSeek==nil && record==1)),
+              bytes.count==(pairWindow ? PXIePairBufferWindow:bulkWindow ? PXIeBulkWindowBytes:doubleWindow ? PXIeDoubleWindowBytes:stream ? PXIeStreamWindowBytes:PXIeWaveBytes) else {
             throw ScopeError("缓存块不完整")
         }
         try self.init(card:card,id:id,link:link,details:details,record:record,normal:true,split:false,
-                      stream:stream,routedSeek:routedSeek,ring:ring,depth:depth,records:records,doubleWindow:doubleWindow,
-                      jointWindow:jointWindow,unpack:{ limit in
+                      stream:stream,routedSeek:routedSeek,ring:ring,depth:depth,records:records,doubleWindow:doubleWindow,bulkWindow:bulkWindow,
+                      pairWindow:pairWindow,jointWindow:jointWindow,unpack:{ limit in
             try Self.unpackFrame(bytes,limit:limit)
         })
     }
@@ -170,7 +173,7 @@ struct DMAWave: Encodable {
     }
 
     static func unpackFrame(_ bytes:Data,limit:Int) throws -> [UInt16] {
-        guard bytes.count==limit,limit==PXIeDoubleWindowBytes || limit==PXIeStreamWindowBytes || limit==PXIeWaveBytes else {
+        guard bytes.count==limit,limit==PXIePairBufferWindow || limit==PXIeEightWindowBytes || limit==PXIeLargeWindowBytes || limit==PXIeBulkWindowBytes || limit==PXIeDoubleWindowBytes || limit==PXIeStreamWindowBytes || limit==PXIeWaveBytes else {
             throw ScopeError("缓存块不完整")
         }
         return try bytes.withUnsafeBytes { (source:UnsafeRawBufferPointer) in
@@ -198,20 +201,34 @@ struct DMAWave: Encodable {
         return (true,present.reduce(0) {$0+$1.nonzeroBitCount})
     }
 
-    private init(card:String,id:String,link:[UInt64],details v:[UInt64],record:Int,
-                 normal:Bool,split:Bool,stream:Bool,routedSeek:Int?,ring:Bool,depth:Bool,
-                 records:Int,doubleWindow:Bool=false,jointWindow:Bool=false,unpack:(Int) throws -> [UInt16]) throws {
+    // One validator for transfer evidence. The stream reader also checks
+    // the on-wire words directly, without building a second array of codes.
+    private struct Transfer {
+        let dma:DMALink
+        let ready:Bool
+        let descriptorBytes,limit,slot,offset:Int
+    }
+
+    private static func transfer(card:String,id:String,link:[UInt64],details v:[UInt64],record:Int,
+                                 normal:Bool,split:Bool,stream:Bool,routedSeek:Int?,ring:Bool,depth:Bool,
+                                 records:Int,doubleWindow:Bool,bulkWindow:Bool,pairWindow:Bool=false,jointWindow:Bool,largeWindow:Bool=false,eightWindow:Bool=false,turn:UInt32?=nil) throws -> Transfer {
+        guard !pairWindow || (bulkWindow && !largeWindow && !eightWindow && depth && !jointWindow && !ring && records==2 && turn==nil),
+              !eightWindow || largeWindow,!largeWindow || (bulkWindow && ring && turn != nil && !jointWindow && !depth),
+              !(bulkWindow && doubleWindow),!(bulkWindow || doubleWindow) ||
+              (ring && records==2) ||
+              (bulkWindow && depth && !jointWindow && [2,4,8,16].contains(records))
+        else { throw ScopeError("缓存块不完整") }
         guard records==2 || ([1,4,8,16].contains(records) && routedSeek != nil && !ring && normal && !split)
         else {throw ScopeError("波形记录段数无效")}
         let large=ring || routedSeek != nil
         let slotSpan=ring ? PXIeRingStride : routedSeek != nil ? 2*PXIeCrossStride/records : (stream ? PXIeStreamStride : PXIeRecordStride)
         let seekShift=large ? PXIeCrossSeekShift+records.trailingZeroBitCount-1 : 16
         let slotMask=large ? records-1 : 255
-        transferLimit=doubleWindow ? PXIeDoubleWindowBytes:stream ? PXIeStreamWindowBytes : PXIeWaveBytes
-        let d=try DMALink(card:card,id:id,values:link,wide:true,wave:true,split:split,stream:stream,doubleWindow:doubleWindow)
+        let descriptorBytes=pairWindow || eightWindow ? PXIeEightBufferBytes:largeWindow ? PXIeLargeBufferBytes:bulkWindow ? PXIeBulkBufferBytes:PXIeWaveBufferBytes
+        let transferLimit=pairWindow ? PXIePairBufferWindow:eightWindow ? PXIeEightWindowBytes:largeWindow ? PXIeLargeWindowBytes:bulkWindow ? PXIeBulkWindowBytes:doubleWindow ? PXIeDoubleWindowBytes:stream ? PXIeStreamWindowBytes : PXIeWaveBytes
+        let d=try DMALink(card:card,id:id,values:link,wide:true,wave:true,split:split,stream:stream,doubleWindow:doubleWindow,bulkWindow:bulkWindow,largeWindow:largeWindow,eightWindow:eightWindow,pairWindow:pairWindow)
         func lo(_ i: Int) -> Int { Int(UInt32(truncatingIfNeeded:v[i])) }
         func hi(_ i: Int) -> Int { Int(v[i]>>32) }
-        func hex(_ i: Int) -> String { String(format:"0x%08X",UInt32(i)) }
         guard v.count==PXIeWaveScalars, (1...records).contains(record), lo(0)<=4095,
               !ring || (stream && !split && normal && routedSeek==nil && record==1),
               !depth || (stream && !ring && routedSeek != nil),
@@ -220,16 +237,94 @@ struct DMAWave: Encodable {
               !jointWindow || (depth && records==4 && !doubleWindow && !split && normal),
               lo(6)&0x7fff<=256, lo(6)&0x8000==0 || ((ring || jointWindow) && lo(6)&0x7fff>=2),
               lo(11)<=1024, hi(11)<=transferLimit/8, hi(12)<=512,
-              lo(15)==transferLimit, hi(15)==PXIeWaveBufferBytes
+              lo(15)==transferLimit, hi(15)==descriptorBytes
         else { throw ScopeError("波形 DMA 报告长度或计数不匹配") }
-        self.card=card
-        self.record=record
-        slotStartBytes=(record-1)*slotSpan
-        slotOffsetBytes=(hi(0)>>seekShift)*128
+        let slotOffsetBytes=(hi(0)>>seekShift)*128
+        if let turn {
+            let mode=Int32(eightWindow ? PXIeSweep8M:largeWindow ? PXIeSweep2M:PXIeSweep512K)
+            guard bulkWindow,ring,turn<PXIeSweepCount(mode),
+                  slotOffsetBytes==PXIeSweepAt(turn,mode).seek else {
+                throw ScopeError("高速 DMA 回卷地址与采集进度不一致")
+            }
+        } else if bulkWindow && ring && (slotOffsetBytes%PXIeBulkBlockBytes != 0 ||
+                          slotOffsetBytes/PXIeBulkBlockBytes>=PXIeBulkMaxCount) {
+            throw ScopeError("高速 DMA 的读取位置异常")
+        }
         if doubleWindow && (slotOffsetBytes%PXIeDoubleBlockBytes != 0 ||
                             slotOffsetBytes/PXIeDoubleBlockBytes>=PXIeDoubleCount) {
             throw ScopeError("大窗口 DMA 的读取位置异常")
         }
+        let routeOK = [0,4096].contains(lo(1)) && hi(1)==4096 && lo(2)==4096 && hi(2)==lo(1) &&
+            d.registerWrites==(lo(1)==0 ? 81 : 79)+(split ? PXIeLiveGrants-1 : 0)
+        let packetOK = [0,512].contains(lo(3)) && lo(3)==lo(4) && (hi(3)==512 || hi(3)==0 && lo(3)==0)
+        let creditOK = lo(7)==0 && hi(7)==transferLimit && lo(9)+hi(9)<=transferLimit &&
+            lo(10)==0 && hi(4)==0 && hi(10)==transferLimit && hi(11)==transferLimit/8
+        let streamOK = (hi(5) & ~0x40000)==0x401 && (lo(8)&0x470f)==0x101 &&
+            (hi(8)&0x470f)==0x101 && (lo(12) & ~0x40000)==0x402 && (hi(14)&0x0c008fff)==1
+        let seekStates = split ? [0x13,0xd3] : [0x13,0x93,0xd3]
+        let stateOK = lo(5)>0 && lo(6)&0x7fff>0 && lo(11)>0 && hi(12)>0 &&
+            seekStates.contains(lo(6)>>16) && seekStates.contains(hi(6)) && [0x13,0xd3].contains(lo(14)) && lo(13)==0x9999c010 && hi(13)==lo(13)
+        let ready = d.verified && lo(0)==4095 && hi(0)&255==1 && routeOK && packetOK && creditOK && streamOK && stateOK
+        return Transfer(dma:d,ready:ready,descriptorBytes:descriptorBytes,limit:transferLimit,
+                        slot:(record-1)*slotSpan,offset:slotOffsetBytes)
+    }
+
+    /// Every 64-bit canary has different low six bits in its four lanes.
+    /// Thus a complete alignment check also excludes every intact canary.
+    /// Three different codes rule out the two-symbol test pattern. Streams
+    /// with fewer codes still undergo the full pattern check, including tails.
+    static func normalRingCodes(_ bytes:Data) throws -> Bool {
+        let size=bytes.count
+        guard size==PXIeStreamWindowBytes || size==PXIeDoubleWindowBytes || size==PXIeBulkWindowBytes || size==PXIeLargeWindowBytes || size==PXIeEightWindowBytes
+        else {return false}
+        return try bytes.withUnsafeBytes { (src:UnsafeRawBufferPointer) in
+            var bits:UInt64=0
+            for i in stride(from:0,to:size,by:8) {
+                bits |= src.loadUnaligned(fromByteOffset:i,as:UInt64.self)
+            }
+            guard UInt64(littleEndian:bits)&0x003f003f003f003f==0 else {return false}
+            let a=src.loadUnaligned(as:UInt16.self)
+            var b=a
+            for i in stride(from:2,to:size,by:2) {
+                let v=src.loadUnaligned(fromByteOffset:i,as:UInt16.self)
+                if a != v {
+                    if b==a {b=v}
+                    else if b != v {return true}
+                }
+            }
+            guard a != b else {return false}
+            return try Self.pattern(Self.unpackFrame(bytes,limit:size))==nil
+        }
+    }
+
+    static func checkRing(_ bytes:Data,card:String,id:String,link:[UInt64],details:[UInt64],
+                          offset:Int,doubleWindow:Bool,bulkWindow:Bool,largeWindow:Bool=false,eightWindow:Bool=false,turn:UInt32?=nil) throws -> (masterUS:Int,wait:Int?) {
+        let t=try transfer(card:card,id:id,link:link,details:details,record:1,normal:true,split:false,
+                           stream:true,routedSeek:nil,ring:true,depth:false,records:2,
+                           doubleWindow:doubleWindow,bulkWindow:bulkWindow,jointWindow:false,largeWindow:largeWindow,eightWindow:eightWindow,turn:turn)
+        guard t.ready,t.slot==0,t.offset==offset,bytes.count==t.limit,try normalRingCodes(bytes)
+        else {throw ScopeError("流式窗口的 DMA 状态或码值校验失败")}
+        let seeks=Int(details[6]&0xffff)
+        return (t.dma.busMasterWindowUS,seeks&0x8000==0 ? nil:seeks&0x7fff)
+    }
+
+    private init(card:String,id:String,link:[UInt64],details v:[UInt64],record:Int,
+                 normal:Bool,split:Bool,stream:Bool,routedSeek:Int?,ring:Bool,depth:Bool,
+                 records:Int,doubleWindow:Bool=false,bulkWindow:Bool=false,pairWindow:Bool=false,jointWindow:Bool=false,unpack:(Int) throws -> [UInt16]) throws {
+        let t=try Self.transfer(card:card,id:id,link:link,details:v,record:record,normal:normal,split:split,
+                                stream:stream,routedSeek:routedSeek,ring:ring,depth:depth,records:records,
+                                doubleWindow:doubleWindow,bulkWindow:bulkWindow,pairWindow:pairWindow,jointWindow:jointWindow)
+        let d=t.dma,ready=t.ready
+        descriptorBytes=t.descriptorBytes
+        inputBufferBytes=t.descriptorBytes
+        transferLimit=t.limit
+        slotStartBytes=t.slot
+        slotOffsetBytes=t.offset
+        func lo(_ i: Int) -> Int { Int(UInt32(truncatingIfNeeded:v[i])) }
+        func hi(_ i: Int) -> Int { Int(v[i]>>32) }
+        func hex(_ i: Int) -> String { String(format:"0x%08X",UInt32(i)) }
+        self.card=card
+        self.record=record
         registryID=id
         dma=d
         flags=lo(0)
@@ -249,17 +344,6 @@ struct DMAWave: Encodable {
         memoryState=[hi(6),lo(14)].map(hex)
         gate=[lo(13),hi(13)].map(hex)
         engineState=hex(hi(14))
-        let routeOK = [0,4096].contains(lo(1)) && hi(1)==4096 && lo(2)==4096 && hi(2)==lo(1) &&
-            d.registerWrites==(lo(1)==0 ? 81 : 79)+(split ? PXIeLiveGrants-1 : 0)
-        let packetOK = [0,512].contains(lo(3)) && lo(3)==lo(4) && (hi(3)==512 || hi(3)==0 && lo(3)==0)
-        let creditOK = lo(7)==0 && hi(7)==transferLimit && lo(9)+firstCount<=transferLimit &&
-            lo(10)==0 && hi(4)==0 && observedBytes==transferLimit && changedWords64==transferLimit/8
-        let streamOK = (hi(5) & ~0x40000)==0x401 && (lo(8)&0x470f)==0x101 &&
-            (hi(8)&0x470f)==0x101 && (lo(12) & ~0x40000)==0x402 && (hi(14)&0x0c008fff)==1
-        let seekStates = split ? [0x13,0xd3] : [0x13,0x93,0xd3]
-        let stateOK = primePolls>0 && seekPolls>0 && transferPolls>0 && resetPolls>0 &&
-            seekStates.contains(lo(6)>>16) && seekStates.contains(hi(6)) && [0x13,0xd3].contains(lo(14)) && lo(13)==0x9999c010 && hi(13)==lo(13)
-        let ready = d.verified && flags==4095 && hi(0)&255==1 && routeOK && packetOK && creditOK && streamOK && stateOK
         let raw=ready ? try unpack(transferLimit):[]
         rawWords16=raw
         let proof=Self.properties(raw)

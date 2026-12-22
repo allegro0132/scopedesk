@@ -744,7 +744,7 @@ def waveform(length):
     return dict(role=0, engine=1, bytes=length, ops=seq)
 
 
-def fetch(block, seek_status=0xD3, points=1024, records=1, index=0, slot_bytes=16384, busy=(), window=None, acquiring=False, seek_confirm=None, *, columns=4, resident=None):
+def fetch(block, seek_status=0xD3, points=1024, records=1, index=0, slot_bytes=16384, busy=(), window=None, acquiring=False, seek_confirm=None, *, columns=4, resident=None, bulk_turn=False):
     """Run actual k734 and k717 against a stub memory/clock service.
 
     Bridge their input channel calls to NI k682/k683/k681 in an isolated
@@ -791,6 +791,9 @@ def fetch(block, seek_status=0xD3, points=1024, records=1, index=0, slot_bytes=1
         assert block<=slot_bytes and slot_bytes%128==0 and records<=count==capacity//slot_bytes
         assert [q.g(q.b+offset,4) for offset in (0xb0,0xb4,0xb8,0xbc)]==[count,words,2,capacity]
         assert q.g(q.tcfg+0x18)==records
+    if bulk_turn:
+        assert window is not None and acquiring
+        assert (points, columns, block) in ((122880, 2, 491776), (491520, 2, 1966336), (1966080, 2, 7864576))
     if window is None:
         q = Board()
         assert columns==4
@@ -801,9 +804,25 @@ def fetch(block, seek_status=0xD3, points=1024, records=1, index=0, slot_bytes=1
         # An aligned two-input fetch uses two 16-bit samples per point.
         # The same payload can be addressed as four raw words per group.
         double_window = (points, columns, block) == (7680, 4, 61696)
-        if double_window:
+        eight = (points, columns, block) == (1966080, 2, 7864576)
+        large = eight or (points, columns, block) == (491520, 2, 1966336)
+        bulk_window = (points, columns, block) == (122880, 2, 491776) or (large and bulk_turn)
+        pair_window = (points, columns, block) == (880000, 4, 7040256)
+        completed_bulk = (points, columns, block) == (61440, 4, 491776)
+        if completed_bulk or pair_window:
+            assert not pair_window or records == 2
+            assert not acquiring and records in (2, 4, 8, 16) and records*slot_bytes == 1 << 29 and resident is None
+            assert 0 <= position <= (slot_bytes-block)//8 and position % 16 == 0
+        elif double_window or bulk_window:
             assert acquiring and records == 2 and index == 0 and slot_bytes == 1 << 28
-            assert resident is None and position % points == 0 and 0 <= position < 326 * points
+            if bulk_turn:
+                start = position * 4
+                assert bulk_window and resident is None and 0 <= start < (255 if eight else 1018 if large else 1628) * (block-256)
+                assert not start % 128 and start % slot_bytes <= slot_bytes - block
+                assert not position % points or start % slot_bytes in (0, slot_bytes - block)
+            else:
+                limit = 407 if bulk_window else 326
+                assert resident is None and position % points == 0 and 0 <= position < limit * points
         else:
             assert columns in (2,4) and (points*columns,block) in ((8192,16640),(15360,30976))
         assert resident is not None or records!=2 or slot_bytes in (262144,1048576,16777216,268435456)

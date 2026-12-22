@@ -488,9 +488,9 @@ struct Transfer final: dma::EventBatch<slots> {
         if (!out.ok()) r.fail(Error::count);
     }
 };
-template<unsigned slots>
+template<unsigned slots,class Reader=fast::SlotReader<slots>>
 class SlotSession {
-    fast::SlotReader<slots> reader{};
+    Reader reader{};
     SlotReport<slots> result{};
     bool attempted=false,started=false;
 public:
@@ -520,8 +520,8 @@ public:
         }
         return started;
     }
-    template<class Get>
-    bool next(unsigned n,fast::Frame &out,Get get) {
+    template<class Frame,class Get>
+    bool next(unsigned n,Frame &out,Get get) {
         // A manual acquisition accepts arbitrary ADC content. Its proof
         // is the trigger record, address plan, repeated samples and anchors.
         return ready() && reader.next(n,out,get);

@@ -3,6 +3,46 @@ import Foundation
 @main struct FrontRingTests {
     static func main() throws {
         let root=URL(fileURLWithPath:CommandLine.arguments[1])
+        if CommandLine.arguments.count==3 && ["--large-forward","--turn-forward","--large-stalled"].contains(CommandLine.arguments[2]) {
+            return try liveTurnMemory(root,large:CommandLine.arguments[2] != "--turn-forward",
+                                      forward:true,slow:CommandLine.arguments[2]=="--large-stalled")
+        }
+        if CommandLine.arguments.count==3 && ["--large-feed","--large-local"].contains(CommandLine.arguments[2]) {
+            return try liveTurnMemory(root,large:true,replay:CommandLine.arguments[2]=="--large-feed")
+        }
+        if CommandLine.arguments.count==3 {
+            let mode=CommandLine.arguments[2]
+            if ["--fast-feed","--fast-local","--fast-forward","--fast-stalled"].contains(mode) {
+                return try liveTurnMemory(root,large:true,eight:true,forward:["--fast-forward","--fast-stalled"].contains(mode),
+                                          slow:mode=="--fast-stalled",replay:mode=="--fast-feed",fast:true)
+            }
+            if ["--fast","--fast-save"].contains(mode) {
+                return try bulkWindow(root,turns:true,saveTurn:mode=="--fast-save",large:true,eight:true,d15:true)
+            }
+        }
+        if CommandLine.arguments.count==3 && ["--eight-feed","--eight-forward","--eight-local","--eight-stalled"].contains(CommandLine.arguments[2]) {
+            let mode=CommandLine.arguments[2]
+            return try liveTurnMemory(root,large:true,eight:true,forward:["--eight-forward","--eight-stalled"].contains(mode),
+                                      slow:mode=="--eight-stalled",replay:mode=="--eight-feed")
+        }
+        if CommandLine.arguments.count==3 && ["--eight","--eight-save"].contains(CommandLine.arguments[2]) {
+            return try bulkWindow(root,turns:true,saveTurn:CommandLine.arguments[2]=="--eight-save",large:true,eight:true)
+        }
+        if CommandLine.arguments.count==3 && ["--large","--large-save"].contains(CommandLine.arguments[2]) {
+            return try bulkWindow(root,turns:true,saveTurn:CommandLine.arguments[2]=="--large-save",large:true)
+        }
+        if CommandLine.arguments.count==3 && CommandLine.arguments[2]=="--turn-feed" {
+            return try liveTurnMemory(root)
+        }
+        if CommandLine.arguments.count==3 && ["--turns","--turns-save"].contains(CommandLine.arguments[2]) {
+            return try bulkWindow(root,turns:true,saveTurn:CommandLine.arguments[2]=="--turns-save")
+        }
+        if CommandLine.arguments.count==3 && CommandLine.arguments[2]=="--bulk" {
+            return try bulkWindow(root)
+        }
+        if CommandLine.arguments.count==3 && CommandLine.arguments[2]=="--bulk-queued" {
+            return try bulkWindow(root,queued:true)
+        }
         if CommandLine.arguments.count==4 && CommandLine.arguments[2]=="--double-window" {
             return try doubleWindow(root,URL(fileURLWithPath:CommandLine.arguments[3]))
         }

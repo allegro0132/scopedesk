@@ -5,15 +5,20 @@ import Foundation
 extension FrontRingTests {
     final class DoubleViews: @unchecked Sendable {
         // The worker is the only writer. The caller reads after run() joins.
-        var seen=0
+        var seen=0,callbacks=0
+        var rate:Int?
+        var compact=false
         var previousEnd=0,previousRaw=0
         func accept(_ u:ScopeUpdate,stop:StreamStop,frames:Int,raw:Data,base:Int) {
+            callbacks+=1
+            rate=u.hostBytesPerSecond
+            if compact {seen+=1}
             let i=seen/2
             let pos=base+i*RingLayout.wide.incoming+320+(seen%2)*PXIeStreamBlockBytes
             precondition(u.data==raw[pos..<(pos+PXIeStreamWindowBytes)])
             precondition(u.index==seen && u.target==652 && u.divisor==500 && u.card=="A")
             precondition(u.previewClock?.method==PXIeRingDoubleOne && u.previewClock?.limit==326)
-            if seen%2==0 {
+            if compact || seen%2==0 {
                 precondition(u.atUS>previousEnd && u.progress>previousRaw)
             } else {
                 precondition(u.atUS==previousEnd && u.progress==previousRaw)
@@ -54,8 +59,8 @@ extension FrontRingTests {
             let summary=words(h+32)
             precondition(front.valid(version:version) && front.presetKey==1000)
             if n==33 {precondition(h+592==raw.count)}
-            func session(_ mode:String) throws -> RingFile {
-                let d=try folder("\(n)-"+mode)
+            func session(_ mode:String,memory:StreamMemory?=nil) throws -> RingFile {
+                let d=try memory?.folder ?? folder("\(n)-"+mode)
                 let buf=UnsafeMutableRawPointer.allocate(byteCount:PXIeRingBytes,alignment:16)
                 defer {buf.deallocate()}
                 buf.initializeMemory(as:UInt8.self,repeating:0,count:PXIeRingBytes)
@@ -64,9 +69,10 @@ extension FrontRingTests {
                 ack.initialize(to:PXIeRingControl())
                 defer {ack.deinitialize(count:1);ack.deallocate()}
                 let writer=try RingWriter(folder:d,card:"A",id:"0x1c8",seconds:1,version:version,
-                                          layout:mode=="narrow" ? .ordinary:.wide)
+                                          layout:mode=="narrow" ? .ordinary:.wide,memory:memory)
                 let stop=StreamStop(),views=DoubleViews()
-                let reader=RingReader(testing:header,control:ack,writer:writer,stop:stop,registry:456)
+                views.compact=memory != nil
+                let reader=RingReader(testing:header,control:ack,writer:writer,stop:stop,registry:456,lastPreviewOnly:views.compact)
                 let result=try reader.run({views.accept($0,stop:stop,frames:n,raw:raw,base:base)},front:{front}) {
                     header.pointee.api=UInt64(PXIeStampAPI)
                     header.pointee.registry=456
@@ -96,6 +102,11 @@ extension FrontRingTests {
                             FixtureRingState(header,UInt32(PXIeRingRejected))
                             return summary
                         }
+                        if memory==nil && mode=="ok" && (i==0 || i==n-1) {
+                            let pending=d.appendingPathComponent("A.incomplete")
+                            let size=try pending.resourceValues(forKeys:[.fileSizeKey]).fileSize
+                            precondition(size==0 && !FileManager.default.fileExists(atPath:d.appendingPathComponent("A.pxstream").path))
+                        }
                         p.initializeMemory(as:UInt8.self,repeating:255,count:width)
                     }
                     if n<326 {
@@ -107,9 +118,40 @@ extension FrontRingTests {
                     return mode=="result" ? []:summary
                 }
                 precondition(views.seen==2*n && views.previousEnd==result.report.stats.lastEndUS)
+                precondition(views.callbacks==(views.compact ? n:2*n) && views.rate==result.report.hostBytesPerSecond)
                 reject {try reader.run({_ in}) {summary}}
                 return result
             }
+            // Both the complete recording and the two short stops must play
+            // after the producer has overwritten every acknowledged slot.
+            let ram=StreamMemory()
+            let directory=try FileManager.default.contentsOfDirectory(atPath:root.path).sorted()
+            let live=try session("ok",memory:ram)
+            let unchanged=try FileManager.default.contentsOfDirectory(atPath:root.path).sorted()
+            precondition(directory==unchanged && !live.url.isFileURL && ram.byteCount==16384+n*62032)
+            let saved=root.resolvingSymlinksInPath().appendingPathComponent("memory-\(n)")
+            reject {try ram.export(to:saved)}
+            reject {try ram.put(Data([1]),"../bad.json")}
+            try ram.seal()
+            reject {try ram.seal()}
+            reject {try ram.put(Data([1]),"before.json")}
+            reject {try ram.export(to:saved) {_,_ in throw StreamMemory.invalid}}
+            precondition(!FileManager.default.fileExists(atPath:saved.path))
+            try ram.export(to:saved)
+            reject {try ram.export(to:saved)}
+            let disk=try RingFile.open(saved.appendingPathComponent("A.pxstream"))
+            precondition(disk.report==live.report && disk.overview==live.overview && disk.budget==live.budget)
+            for i in 1...live.pages {
+                let screen=try live.page(i),copy=try disk.page(i)
+                precondition(screen.columns==copy.columns)
+            }
+            var kept=0
+            try live.visitRetained { chunk in
+                let pos=base+kept*width+320
+                precondition(chunk==raw[pos..<(pos+PXIeDoubleBlockBytes)])
+                kept+=1
+            }
+            precondition(kept==n)
             let file=try session("ok")
             let r=file.report
             precondition(r.origin=="fixture" && r.layout == .wide && r.frameLimit==326 && r.frames==n)
@@ -148,6 +190,12 @@ extension FrontRingTests {
             }
             precondition(reads==n)
             if n==33 {
+                let broken=StreamMemory()
+                reject {try session("seam",memory:broken)}
+                reject {try broken.seal()}
+                var image=live.image!.frames
+                image[0][8]^=1
+                reject {try RingFile(verify:live.url,image:RingImage(header:live.image!.header,frames:image,front:nil))}
                 for mode in ["clock","overflow","narrow","limit","seek","limitWord","link","cursor",
                              "marker","suffix","padding","seam","result"] {
                     reject {try session(mode)}
@@ -166,6 +214,9 @@ extension FrontRingTests {
                 }
             }
         }
+        precondition(StreamMemory.allowance(physical:4<<30,available:10<<20)==0)
+        precondition(StreamMemory.allowance(physical:4<<30,available:4<<30)<2<<30)
+        print("RAM streams: no capture directory, all pages and windows, explicit save, collision, failure and retry")
         print("Wide D500 host: 360 physical reads, 720 previews, 11,059,200 exact ADC codes, 20 rejections")
     }
 }

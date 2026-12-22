@@ -60,12 +60,12 @@ struct DMALink: Encodable {
     }
 
     init(card: String, id: String, values v: [UInt64], wide: Bool = false, stamp: Bool = false, wave: Bool = false,
-         eventReadout: Bool = false, split: Bool = false, rearmed: Bool = false, stream: Bool = false, doubleWindow:Bool=false, completionLatch:Bool=false, repeatedAnalog:Bool=false,repeatedLocal:Bool=false,repeatedListener:Bool=false,eventRecords:Int=2) throws {
+         eventReadout: Bool = false, split: Bool = false, rearmed: Bool = false, stream: Bool = false, doubleWindow:Bool=false, bulkWindow:Bool=false, largeWindow:Bool=false, eightWindow:Bool=false, pairWindow:Bool=false, completionLatch:Bool=false, repeatedAnalog:Bool=false,repeatedLocal:Bool=false,repeatedListener:Bool=false,eventRecords:Int=2) throws {
         let selected = stamp ? 2 : 1
         engine = selected
         guard !repeatedListener || (card=="B" && eventRecords==4 && !repeatedLocal && !repeatedAnalog),
               eventRecords==2 || ([1,4,8,16].contains(eventRecords) && eventReadout && completionLatch && (!rearmed || repeatedAnalog || repeatedListener)),
-              (!completionLatch || eventReadout), !(repeatedLocal && repeatedAnalog), (repeatedAnalog || repeatedLocal || repeatedListener)==(completionLatch && rearmed), (!doubleWindow || stream), (!stream || wave && !split), (!rearmed || eventReadout), (!split || wave), (!eventReadout || stamp), (!stamp || !wave), (!(stamp || wave) || wide), v.count == PXIeLinkScalars, ["A","B"].contains(card) else {
+              (!completionLatch || eventReadout), !(repeatedLocal && repeatedAnalog), (repeatedAnalog || repeatedLocal || repeatedListener)==(completionLatch && rearmed), (!doubleWindow || stream && !bulkWindow), (!bulkWindow || stream), (!largeWindow || bulkWindow), (!eightWindow || largeWindow), (!pairWindow || (bulkWindow && !largeWindow)), (!stream || wave && !split), (!rearmed || eventReadout), (!split || wave), (!eventReadout || stamp), (!stamp || !wave), (!(stamp || wave) || wide), v.count == PXIeLinkScalars, ["A","B"].contains(card) else {
             throw ScopeError("取链检查返回长度或卡号错误")
         }
         func lo(_ i: Int) -> Int { Int(UInt32(truncatingIfNeeded: v[i])) }
@@ -134,7 +134,7 @@ struct DMALink: Encodable {
             (evidence & 1 == 0 || status[0] & 0x4000 == 0)
         let ioOK = eventReadout ? ([72,74].contains(registerWrites-(completionLatch ? 1 : 0)) && registerReads >= 222 &&
             (8...UInt64((5*eventRecords+1)*8)).contains(v[PXIeLinkCount]) && v[PXIeLinkCount]%8==0 && busMasterWindowUS < 50000) : wave ? ([79,81].contains(registerWrites-(split ? PXIeLiveGrants-1 : 0)) && registerReads >= 200 &&
-            transferredBytes == UInt64(doubleWindow ? PXIeDoubleWindowBytes : stream ? PXIeStreamWindowBytes : PXIeWaveBytes) && busMasterWindowUS < 50000) : stamp ? ((79...84).contains(registerWrites) && registerReads >= 300 &&
+            transferredBytes == UInt64(pairWindow ? PXIePairBufferWindow:eightWindow ? PXIeEightWindowBytes:largeWindow ? PXIeLargeWindowBytes:bulkWindow ? PXIeBulkWindowBytes : doubleWindow ? PXIeDoubleWindowBytes : stream ? PXIeStreamWindowBytes : PXIeWaveBytes) && busMasterWindowUS < 50000) : stamp ? ((79...84).contains(registerWrites) && registerReads >= 300 &&
             [8,16,24,32,40].contains(v[PXIeLinkCount]) && busMasterWindowUS < 50000) :
             (registerWrites == (wide ? 57 : 54) && registerReads >= (wide ? 149 : 136) && transferredBytes == 0)
         verified = step == 12 && fault == 0 && v[PXIeLinkStatus] == 0 && v[PXIeLinkFault] == 0 &&

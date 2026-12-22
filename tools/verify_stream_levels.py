@@ -16,7 +16,7 @@ if __package__:
     from .verify_analog import unpack_sweep, validate_report
     from .verify_trim import verify as adc_readback
     from .verify_duo import encoded, regular
-    from .verify_ring import inspect, inspect_no_start, front_fields, pairs, wait_selector, check_clock_state
+    from .verify_ring import inspect, inspect_no_start, front_fields, pairs, wait_selector, check_clock_state, bulk_clock, BULK_SIZE, LARGE_SIZE, EIGHT_SIZE
     from .verify_sense import settings
 else:
     from verify_levels import conversion, same
@@ -26,7 +26,7 @@ else:
     from verify_analog import unpack_sweep, validate_report
     from verify_trim import verify as adc_readback
     from verify_duo import encoded, regular
-    from verify_ring import inspect, inspect_no_start, front_fields, pairs, wait_selector, check_clock_state
+    from verify_ring import inspect, inspect_no_start, front_fields, pairs, wait_selector, check_clock_state, bulk_clock, BULK_SIZE, LARGE_SIZE, EIGHT_SIZE
     from verify_sense import settings
 
 
@@ -247,7 +247,11 @@ def evidence(path,fixture=False):
         # Normal single-card streams support independent calibrated
         # channels only with their exact rate and clock receipt.
         selected={1:500,2:500,12:500,8:2500,60:2500,16:5000,120:5000,40:12500,300:12500}
-        if raw['seconds'] in selected:
+        if state.get('RingWindowBytes') in (BULK_SIZE,LARGE_SIZE, EIGHT_SIZE):
+            _,div,views,_=bulk_clock(raw,state)
+            require(codes["divisor"]==div and codes["groups"]==views*3840,"bulk clock or retained samples")
+            clock_pair=True
+        elif raw['seconds'] in selected:
             div=selected[raw['seconds']]
             require(codes['divisor']==state['StreamDivisor']==div and state.get('StreamClockSteps')==31 and
                     state.get('StreamClockRatio')==(0x02000000|div),'invalid single-stream clock receipt')

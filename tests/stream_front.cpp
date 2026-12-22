@@ -340,7 +340,9 @@ static void normalClocks(FILE *file) {
     normalRate<1000>(book,PXIeRingFour,file,complete);
     unsigned checks=0;
     for (unsigned s=PXIeRingFour;s<=PXIeRingLast;++s) {
-        const bool pair=s==PXIeRingDoubleOne || s==PXIeRingOne || s==PXIeRingTwo || s==PXIeRingTwelve || s==PXIeRingEight ||
+        const bool pair=s==PXIeRingBulk80 || s==PXIeRingBulk100 || s==PXIeRingBulk125 || s==PXIeRingBulk200 ||
+            s==PXIeRingTurn80 || s==PXIeRingTurn100 || s==PXIeRingTurn125 || s==PXIeRingTurn200 ||
+            s==PXIeRingDoubleOne || s==PXIeRingOne || s==PXIeRingTwo || s==PXIeRingTwelve || s==PXIeRingEight ||
             s==PXIeRingSixty || s==PXIeRingSixteen || s==PXIeRing120 || s==PXIeRingForty || s==PXIeRing300;
         assert(bool(PXIeFrontClockMethod(s))==pair);
         ++checks;

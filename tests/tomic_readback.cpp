@@ -56,6 +56,8 @@ int main(int argc,char **argv) {
             n==PXIeRingThree || n==PXIeRingEighteen || n==PXIeRingFortyFive || n==PXIeRing180 || n==PXIeRing900 || (n>=PXIeRingClockFive && n<=PXIeRingClockFifteen) ||
             n==PXIeRingDuoFortyFive || n==PXIeRingDuo180 || n==PXIeRingDuo900 || n==PXIeRingDuoStartTwenty || n==PXIeRingStepForty || n==PXIeRingWaitForty || n==PXIeRingWaitTwenty ||
             n==PXIeRingDuoGateTwenty || n==PXIeRingDuoStepTwenty || n==PXIeRingDoubleOne ||
+            n==PXIeRingBulk80 || n==PXIeRingBulk100 || n==PXIeRingBulk125 || n==PXIeRingBulk200 ||
+            n==PXIeRingTurn80 || n==PXIeRingTurn100 || n==PXIeRingTurn125 || n==PXIeRingTurn200 ||
             n==PXIeRingDuoStart150 || n==PXIeRingDuoStart900 ||
             n==PXIeRingDuoGate150 || n==PXIeRingDuoGate900 ||
             n==PXIeRingDuoFour || n==PXIeRingDuoTen || n==PXIeRingDuoThirty ||

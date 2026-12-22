@@ -146,15 +146,19 @@ struct Controller {
 
     // Each private DMA object must survive until the reader has copied its
     // evidence and payload. Only the verified CPU bytes enter the page.
-    template<unsigned slots> struct WaveBuffers {
-        using Long=typename SlotReader<slots>::Deep;
-        using Short=typename SlotReader<slots>::Witness;
+    template<unsigned slots,class WindowReader=SlotReader<slots>> struct WaveBuffers {
+        using Long=typename WindowReader::Deep;
+        using Short=typename WindowReader::Witness;
         WaveBuffers()=default;
         WaveBuffers(const WaveBuffers &)=delete;
         WaveBuffers &operator=(const WaveBuffers &)=delete;
         Long *longWave=nullptr;
         Short *shortWave=nullptr;
-        ~WaveBuffers() { delete longWave; delete shortWave; }
+        // The multi-slot Buffer uses the original routed 30 KiB transfer
+        // near a wrap. Keep this object separate from its 480 KiB peer.
+        typename SlotReader<slots>::Deep *compactWave=nullptr;
+        ~WaveBuffers() { delete longWave; delete shortWave; delete compactWave; }
+        template<class W> static W *&select(WaveBuffers &s,const W *) { return s.compactWave; }
         static Long *&select(WaveBuffers &s,const Long *) { return s.longWave; }
         static Short *&select(WaveBuffers &s,const Short *) { return s.shortWave; }
         template<class W,class Run>

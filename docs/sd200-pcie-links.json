@@ -1,0 +1,84 @@
+{
+  "branches": {
+    "A": {
+      "bridge": {
+        "bdf": "4:2:0",
+        "device": "10b5:8632",
+        "generation": 1,
+        "lanes": 4,
+        "maxGeneration": 1,
+        "maxLanes": 4
+      },
+      "endpoint": {
+        "bdf": "7:0:0",
+        "device": "1093:c4c4",
+        "generation": 1,
+        "lanes": 4,
+        "maxGeneration": 1,
+        "maxLanes": 4
+      },
+      "port": 2
+    },
+    "B": {
+      "bridge": {
+        "bdf": "4:3:0",
+        "device": "10b5:8632",
+        "generation": 1,
+        "lanes": 4,
+        "maxGeneration": 1,
+        "maxLanes": 4
+      },
+      "endpoint": {
+        "bdf": "6:0:0",
+        "device": "1093:c4c4",
+        "generation": 1,
+        "lanes": 4,
+        "maxGeneration": 1,
+        "maxLanes": 4
+      },
+      "port": 3
+    },
+    "management": {
+      "bridge": {
+        "bdf": "4:4:0",
+        "device": "10b5:8632",
+        "generation": 1,
+        "lanes": 1,
+        "maxGeneration": 2,
+        "maxLanes": 4
+      },
+      "endpoint": {
+        "bdf": "5:0:0",
+        "device": "1093:727e",
+        "generation": 1,
+        "lanes": 1,
+        "maxGeneration": 1,
+        "maxLanes": 1
+      },
+      "port": 4
+    }
+  },
+  "payloadMeasured": false,
+  "switchUplink": [
+    {
+      "bdf": "2:3:0",
+      "device": "8086:1513",
+      "generation": 2,
+      "lanes": 4,
+      "maxGeneration": 2,
+      "maxLanes": 4
+    },
+    {
+      "bdf": "3:0:0",
+      "device": "10b5:8632",
+      "generation": 2,
+      "lanes": 4,
+      "maxGeneration": 2,
+      "maxLanes": 4
+    }
+  ],
+  "thunderbolt": {
+    "mode": "thunderbolt_one",
+    "reportedSpeed": "10 Gb/s"
+  }
+}

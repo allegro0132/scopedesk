@@ -107,7 +107,7 @@ enum TopazClient: String, CaseIterable {
     #if PXIE_DMA_MAP
     #if PXIE_DMA_LINK
     #if PXIE_DMA_STAMP
-    static let version = 280
+    static let version = 290
     static let api = UInt64(PXIeStampAPI)
     var streamCommand: String { "stream-blocks-\(name.lowercased())-once" }
     var repeatCommand: String { "live-repeat-\(name.lowercased())-once" }
@@ -555,7 +555,7 @@ enum TopazClient: String, CaseIterable {
     }
 
     func longStream(confirmation:String,seconds:Int,round:Int,finiteSource:Int,preset:StreamFrontPlan?,position:TomicPosition = .zero,stepKey:Int?=nil,waitKey:Int?=nil,writer:RingWriter,stop:StreamStop,
-                    preview:@escaping @Sendable (ScopeUpdate)->Void) throws -> RingOutcome {
+                    lastPreviewOnly:Bool=false,preview:@escaping @Sendable (ScopeUpdate)->Void) throws -> RingOutcome {
         let chassis=try Chassis.scan()
         let card=try target(chassis,cold:false)
         let marker:Int
@@ -571,17 +571,18 @@ enum TopazClient: String, CaseIterable {
             else {throw StreamFrontPlan.invalid}
             marker=tag
         } else {marker=0}
-        let wide=writer.layout.doubleWindow
-        if wide {
-            guard Self.version>=268,seconds==1,round==1,marker==0,position == .zero,
-                  finiteSource==PXIeRingAfterFront,let preset,try preset.checkedKey(position)==1000
+        let wide=writer.layout.doubleWindow,bulk=writer.layout.bulk
+        if wide || bulk != nil {
+            guard marker==0,position == .zero,finiteSource==PXIeRingAfterFront,let preset,
+                  writer.layout.acceptsWindow(seconds:seconds,version:Self.version,round:round,
+                                              frontKey:try preset.checkedKey(position))
             else {throw StreamFrontPlan.invalid}
         }
-        let selector=wide ? PXIeRingDoubleOne:marker==0 ? RingReport.selector(seconds):
+        let selector=marker==0 ? writer.layout.method(seconds):
             waitKey != nil ? RingStep.waitSelector(seconds,version:Self.version) ?? 0:PXIeRingStepForty
         guard selector>0, RingReport.accepts(seconds,version:card.probe["ProbeVersion"] ?? 0),
               confirmation==Self.id(card),chassis.adcAlignmentOK,
-              RingReport.nextRound(chassis.cards.map(\.probe),card:name,seconds:seconds,stepKey:stepKey,waitKey:waitKey,doubleWindow:wide)==round,
+              RingReport.nextRound(chassis.cards.map(\.probe),card:name,seconds:seconds,stepKey:stepKey,waitKey:waitKey,doubleWindow:wide,bulk:bulk)==round,
               RingReport.predecessor(chassis.cards.map(\.probe))==finiteSource,
               chassis.cards.allSatisfy({ e in
                   let p=e.probe
@@ -603,7 +604,8 @@ enum TopazClient: String, CaseIterable {
         let conn=try connection(card)
         defer {IOServiceClose(conn)}
         try checkPages(conn,card)
-        let reader=try RingReader(conn,registry:card.registryID,card:name,seconds:seconds,writer:writer,stop:stop)
+        let reader=try RingReader(conn,registry:card.registryID,card:name,seconds:seconds,writer:writer,stop:stop,
+                                  lastPreviewOnly:lastPreviewOnly)
         let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
                                                  appropriateFor:nil,create:true)
         let dir=round==1 ? "PXIeHost/Stream":"PXIeHost/Stream-R\(round)"
@@ -633,7 +635,7 @@ enum TopazClient: String, CaseIterable {
         }
         let receipt=try call(conn,card,PXIeRingCommit,count:5,sequence:sequence)
         guard receipt==[Self.api,card.registryID,UInt64(round),UInt64(r.frames),r.summary[2]&0xffffffff] else {
-            throw ScopeError("驱动没有确认本轮已保存的窗口和停止位置")
+            throw ScopeError("驱动没有确认本轮窗口和停止位置")
         }
         return file
     }
@@ -819,6 +821,39 @@ enum TopazClient: String, CaseIterable {
               result.failure != 0 || result.verified(against:profile), try bindings()==tokens else { throw invalid }
         return result
     }
+    /// A capture uses a new connection to each card. Read the three
+    /// immutable reports on that connection, without issuing a start
+    /// command or retaining a cache across calls. A route, service or
+    /// published field changing anywhere in the pair invalidates it.
+    static func captureFronts(_ initial:Chassis) throws -> [StreamFrontPlan] {
+        let invalid=StreamFrontPlan.invalid
+        let roles=Self.allCases
+        guard roles.map(\.name)==["A","B"],initial.adcAlignmentOK,initial.cards.count==2,
+              TomicTrimReport.count(RingReport.trimContext(initial.cards.map(\.probe)))==2 else {throw invalid}
+        let bindings=try initial.cards.map {try Chassis.driverBinding($0.registryID)}
+        guard Set(bindings).count==2,!bindings.contains(0) else {throw invalid}
+        let plans=try roles.enumerated().map { i,role -> StreamFrontPlan in
+            let card=try role.target(initial,cold:false)
+            guard card.serviceID==bindings[i],card.registryID==initial.cards[i].registryID else {throw invalid}
+            let conn=try role.connection(card)
+            defer {IOServiceClose(conn)}
+            guard try role.query(conn,card).consumed else {throw invalid}
+            let table=try role.calibrationReport(conn,card,start:false)
+            guard let profile=TomicProfile(table,card:role.name,registryID:id(card)) else {throw invalid}
+            let trim=try TomicTrimReport(profile:profile,meta:role.call(conn,card,PXIeTrimQuery,count:16))
+            let test=AnalogTest.front
+            let reply=try role.call(conn,card,test.selector(start:false),count:16)
+            let words=try role.readPage(conn,card,test.page,test.byteCount)
+            let front=try AnalogReport(test:test,profile:profile,meta:reply,words:words)
+            let plan=StreamFrontPlan(binding:bindings[i],table:table,trim:trim,front:front)
+            _=try plan.captureProfile(role.name,id(card),binding:bindings[i],row:card.probe)
+            return plan
+        }
+        guard try Chassis.scan()==initial,
+              try initial.cards.map({try Chassis.driverBinding($0.registryID)})==bindings else {throw invalid}
+        return plans
+    }
+
     static func validateTrims(_ chassis:Chassis) throws {
         guard let n=TomicTrimReport.count(RingReport.trimContext(chassis.cards.map(\.probe))), n==0 || n==2 else {
             throw TomicTrimReport.invalid
@@ -1287,7 +1322,6 @@ enum TopazClient: String, CaseIterable {
               folder.isFileURL,!manager.fileExists(atPath:path.path),
               try folder.resourceValues(forKeys:[.isDirectoryKey]).isDirectory==true,
               let capacity=try folder.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,
-              capacity>=InputFile.headerSize+depth.pages*FullAnalogAudit.size+8*1024*1024,
               PXIeInputWords==64,PXIeFullBytes==FullAnalogAudit.size,
               PXIeFullBatches==FullAnalogAudit.pages else {throw invalid}
         func bindings() throws -> [String] {
@@ -1295,21 +1329,17 @@ enum TopazClient: String, CaseIterable {
         }
         let bound=try bindings()
         guard Set(bound).count==2,!bound.contains("0x0") else {throw invalid}
-        try Self.validateTrims(initial)
-        var tables=[CalibrationReport](),fronts=[AnalogReport](),trims=[TomicTrimReport]()
+        let plans=try Self.captureFronts(initial)
+        let tables=plans.map(\.table),fronts=plans.map(\.front),trims=plans.map(\.trim)
         for (i,id) in ids.enumerated() {
-            guard let role=Self(rawValue:i==0 ? "A":"B"),
-                  DMAMapping.published(pair[i]),DMALink.published(pair[i],wide:true),
-                  DMAStamp.published(pair[i]) else {throw invalid}
-            let table=try role.calibration(),front=try role.analogTest(.front),trim=try role.adcTrim()
-            guard let profile=TomicProfile(table,card:role.name,registryID:id),
-                  ((manual && !burst) || profile.tdc.map({$0.lowerBound>=60 && $0.upperBound<=200 && $0.lowerBound<$0.upperBound})==true),
-                  trim.verified(against:profile),front.test == .front,front.card==role.name,
-                  front.preset==TomicFrontPreset(snapshot:pair[i]),front.verified(against:profile),
-                  front.published.allSatisfy({pair[i][$0.key]==$0.value}) else {throw invalid}
-            tables.append(table)
-            fronts.append(front)
-            trims.append(trim)
+            guard DMAMapping.published(pair[i]),DMALink.published(pair[i],wide:true),
+                  DMAStamp.published(pair[i]),bound[i]=="0x"+String(plans[i].binding,radix:16),
+                  tables[i].registryID==id else {throw invalid}
+            if !manual || burst {
+                let calibrated=try plans[i].qualified()
+                guard let tdc=calibrated.tdc,tdc.lowerBound>=60,tdc.upperBound<=200,tdc.lowerBound<tdc.upperBound
+                else {throw invalid}
+            }
         }
         if index==1 {
             guard let prior=Self(rawValue:"A") else {throw invalid}
@@ -1343,12 +1373,16 @@ enum TopazClient: String, CaseIterable {
             _=try SenseReport.budget(profile,position:position)
             request=key
         }
+        let layout=manual && !change && !burst
+            ? FullReadLayout(api:UInt64(PXIeStampAPI),depth:depth,key:UInt64(request)):.regular
+        let expectedPages=layout.pages(depth)
+        guard layout.allows(depth),capacity>=InputFile.headerSize+layout.bodyBytes(depth)+8*1024*1024 else {throw invalid}
         let conn=try connection(card)
         defer {IOServiceClose(conn)}
         guard try query(conn,card).consumed else {throw invalid}
-        let test=try RingMapping(conn,payload:true,depth:true,full:true)
+        let test=try RingMapping(conn,payload:true,depth:true,full:true,pairBuffer:layout == .pair)
         try test.finishDepth("固定偏置接收前")
-        let map=try RingMapping(conn,payload:true,depth:true,full:true)
+        let map=try RingMapping(conn,payload:true,depth:true,full:true,pairBuffer:layout == .pair)
         defer {map.close()}
         let latest=try Chassis.scan()
         guard let address=UnsafeRawPointer(bitPattern:UInt(map.address)),try bindings()==bound,
@@ -1384,7 +1418,7 @@ enum TopazClient: String, CaseIterable {
             let complete=try FullCaptureFile<S>.write(to:path,source:source,preview:preview,read:{ page in
                 let next=manual ? PXIeManualPage:PXIeInputPage
                 let ack=try call(conn,card,next,count:16,sequence:UInt64(page))
-                let data=Data(bytes:address,count:PXIeFullBytes)
+                let data=Data(bytes:address,count:layout.pageBytes(at:page-1))
                 guard FullAnalogAudit.words(data,0,16)==ack else {throw invalid}
                 receipt=ack
                 return data
@@ -1393,7 +1427,8 @@ enum TopazClient: String, CaseIterable {
                 guard receipt.count==16,receipt[9]==1,try bindings()==bound else {throw invalid}
                 receipt[9]=2
                 let finish=manual ? PXIeManualCommit:PXIeInputCommit
-                let accepted=try call(conn,card,finish,count:16,sequence:UInt64(depth.pages+1))
+                guard receipt[2]==expectedPages else {throw invalid}
+                let accepted=try call(conn,card,finish,count:16,sequence:UInt64(expectedPages+1))
                 guard accepted==receipt else {throw invalid}
             })
             guard try FullCaptureFile<S>.open(path).report==complete else {throw invalid}
@@ -1674,6 +1709,14 @@ enum TopazClient: String, CaseIterable {
         return result
     }
 
+    private func calibrationReport(_ conn:io_connect_t,_ card:Endpoint,start:Bool) throws -> CalibrationReport {
+        let key=start ? PXIeCalibrationStart:PXIeCalibrationQuery
+        let reply=try call(conn,card,key,count:PXIeCalibrationScalars)
+        return try CalibrationReport(card:name,entry:card.registryID,meta:reply) {
+            try readPage(conn,card,$0,$1)
+        }
+    }
+
     private func readCalibration(confirmation:String?,includeHistory:Bool) throws -> (CalibrationReport,CalibrationHistory?) {
         // The summary has no start path. Read both replies on one connection.
         guard !includeHistory || confirmation == nil else { throw CalibrationHistory.invalid }
@@ -1700,11 +1743,7 @@ enum TopazClient: String, CaseIterable {
         let conn = try connection(card)
         defer { IOServiceClose(conn) }
         guard try query(conn,card).consumed else { throw ScopeError("驱动尚未准备") }
-        let key = confirmation == nil ? PXIeCalibrationQuery : PXIeCalibrationStart
-        let reply = try call(conn,card,key,count:PXIeCalibrationScalars)
-        let r = try CalibrationReport(card:name,entry:card.registryID,meta:reply) {
-            try readPage(conn,card,$0,$1)
-        }
+        let r = try calibrationReport(conn,card,start:confirmation != nil)
         var history: CalibrationHistory?
         if includeHistory {
             guard r.verified, r.published.allSatisfy({card.probe[$0.key] == $0.value})
@@ -2090,7 +2129,7 @@ extension TopazClient {
     /// window at a time. Both front ends must qualify before either reservation.
     static func pairedStream(ids:[String],folder:URL,stop:StreamStop,conditioned:Bool=false,
                              seconds:Int=DuoRecording.seconds,positions:DuoPositions = .zero,sharedStart:Bool=false,gateKey:Int?=nil,
-                             pass:Int=1,previous:DuoRecording?=nil,
+                             pass:Int=1,previous:DuoRecording?=nil,memory:StreamMemory?=nil,
                              previewScale:(([StreamPreviewScale])->Void)?=nil,
                              preview:@escaping @Sendable (ScopeUpdate)->Void={_ in}) throws -> DuoOutcome {
         let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
@@ -2109,12 +2148,17 @@ extension TopazClient {
                 !sharedStart && gateKey==nil && positions == .zero && DuoRecording.nextIndependent(cards.map(\.probe))==pass,
               roles.allSatisfy({initial.startupByCard[$0.name]?.referenceSource=="PXI_Clk10"}),
               cards.allSatisfy({DMAMapping.published($0.probe) && DMALink.published($0.probe,wide:true)
-                    && DMAStamp.published($0.probe)}),
-              folder.isFileURL,try folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]).isDirectory==true,
-              try folder.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink != true,
-              try fm.contentsOfDirectory(atPath:folder.path).isEmpty,
-              let capacity=try folder.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,
-              capacity>=space else {throw invalid}
+                    && DMAStamp.published($0.probe)}) else {throw invalid}
+        try StreamMemory.require(RingWriter.requiredMemory(seconds:seconds,both:true))
+        if let memory {
+            guard memory.folder==folder,memory.empty else {throw invalid}
+        } else {
+            guard folder.isFileURL,try folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]).isDirectory==true,
+                  try folder.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink != true,
+                  try fm.contentsOfDirectory(atPath:folder.path).isEmpty,
+                  let capacity=try folder.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,
+                  capacity>=space else {throw invalid}
+        }
         try initial.verifyTriggerTopology()
         func bindings() throws -> [UInt64] {try cards.map {try Chassis.driverBinding($0.registryID)}}
         let tokens=try bindings()
@@ -2167,8 +2211,9 @@ extension TopazClient {
         guard left != right else {throw invalid}
         let conn=[left,right]
         func save<T:Encodable>(_ value:T,_ stem:String) throws {
-            let path=folder.appendingPathComponent(stem+".json")
-            try DuoRecording.bytes(value).write(to:path,options:.withoutOverwriting)
+            let bytes=try DuoRecording.bytes(value)
+            if let memory {try memory.put(bytes,stem+".json")}
+            else {try bytes.write(to:folder.appendingPathComponent(stem+".json"),options:.withoutOverwriting)}
         }
         func verify(_ reports:[RingReport]?,closed:Int=0) throws -> Chassis {
             let now=try Chassis.scan()
@@ -2192,7 +2237,7 @@ extension TopazClient {
         let readers=try (0...1).map { i -> DuoReader in
             try roles[i].checkPages(conn[i],cards[i])
             let writer=try RingWriter(folder:folder,card:roles[i].name,id:ids[i],
-                                      seconds:seconds,version:Self.version)
+                                      seconds:seconds,version:Self.version,memory:memory)
             return try DuoReader(connection:conn[i],id:cards[i].registryID,name:roles[i].name,writer:writer)
         }
         try save(tokens,"bindings")
@@ -2224,7 +2269,9 @@ extension TopazClient {
             },sharedStart:sharedStart,gateKey:gateKey,gateTags:gateTags,gatePositions:gatePositions,quiet:gateKey==nil ? nil:expired,perform:calls)
             let reports:[RingReport],index:DuoRecording.Index?
             if let waiting {
-                guard let gateKey,files.isEmpty,try DuoNoStart.open(folder,key:gateKey)==waiting else {throw invalid}
+                guard let gateKey,files.isEmpty else {throw invalid}
+                let receipt=try memory.map{try DuoNoStart.fromMemory($0,key:gateKey,published:false)} ?? DuoNoStart.open(folder,key:gateKey)
+                guard receipt==waiting else {throw invalid}
                 reports=waiting.cards
                 index=nil
             } else {
@@ -2245,10 +2292,12 @@ extension TopazClient {
             }
             if let waiting {
                 try save(waiting,"AB-no-start")
-                guard try DuoNoStart.published(folder,key:waiting.comparatorKey)==waiting else {throw invalid}
+                let proof=try memory.map{try DuoNoStart.fromMemory($0,key:waiting.comparatorKey)} ?? DuoNoStart.published(folder,key:waiting.comparatorKey)
+                guard proof==waiting else {throw invalid}
                 return .quiet(waiting)
             }
             guard let index else {throw invalid}
+            if let memory {return .waveform(try DuoRecording.fromMemory(memory,publishing:index))}
             return .waveform(try DuoRecording.publish(folder,expected:index))
         } catch {
             if let status=try? Chassis.scan() {try? save(status,"failed")}

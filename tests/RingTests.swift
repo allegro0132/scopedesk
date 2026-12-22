@@ -136,6 +136,15 @@ struct RingTests {
             return
         }
 
+        if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--ram-save-900" {
+            try runFlow(URL(fileURLWithPath:CommandLine.arguments[2]),seconds:900,inMemory:true,saveCopy:true)
+            return
+        }
+        if CommandLine.arguments.count==3 && ["--ram-45","--ram-180","--ram-900"].contains(CommandLine.arguments[1]) {
+            let seconds=Int(CommandLine.arguments[1].dropFirst(6))!
+            try runFlow(URL(fileURLWithPath:CommandLine.arguments[2]),seconds:seconds,inMemory:true)
+            return
+        }
         if CommandLine.arguments.count==3 && ["--flow-180","--flow-900","--flow-last-turn"].contains(CommandLine.arguments[1]) {
             try runFlow(URL(fileURLWithPath:CommandLine.arguments[2]),seconds:CommandLine.arguments[1]=="--flow-180" ? 180:900)
             return

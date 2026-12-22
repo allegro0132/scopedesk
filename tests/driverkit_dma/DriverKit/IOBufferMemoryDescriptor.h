@@ -13,7 +13,7 @@ enum : uint32_t {
 };
 
 struct MockDriver {
-    ::Window *bus=nullptr;
+    ::WaveBus *bus=nullptr;
     uint32_t online=1;
     unsigned buffers=0,commands=0,addresses=0,prepares=0,completes=0;
     unsigned freed=0,active=0,attempt=0,fail=0,segmentFault=0,turn=0;
@@ -28,7 +28,7 @@ struct IOBufferMemoryDescriptor {
     static uint32_t Create(unsigned direction,unsigned size,unsigned alignment,IOBufferMemoryDescriptor **out) {
         const unsigned slot=mock.buffers;
         assert(slot<3 && !alignment && !*out && !mock.bus->cmd);
-        assert(direction==(slot ? 2u:1u) && size==(slot ? page:unsigned(PXIeWaveBufferBytes)));
+        assert(direction==(slot ? 2u:1u) && size==(slot ? page:mock.bus->extent));
         if (mock.stop()) return kIOReturnNoMemory;
         *out=new IOBufferMemoryDescriptor{mock.buffers++,size};
         return 0;

@@ -1,19 +1,56 @@
 #pragma once
 #include "DMALink.hpp"
 #include "../../Shared/Headers/StreamFlow.h"
+#include "../../Shared/Headers/BulkFlow.h"
 
 namespace topaz::dma {
+// Metadata has a shorter lifetime than the two private streaming buffers.
+// Reset the whole state together without zeroing an 8 MiB array on each read.
+struct WaveState {
+    static constexpr unsigned engine=1;
+    uint32_t slot=0, seek=PXIeWaveSeekBytes;
+    bool resuming=false, activeWindow=false, circular=false, multiTurn=false;
+    uint32_t streamBlock=0;
+    link::Result bus;
+    StreamRoute<engine> route;
+    uint32_t flags=0;
+    uint32_t sizeOld=missing, sizeRead=missing, sizeFinal=missing;
+    uint32_t primePolls=0, resetPolls=0, seekPolls=0, polls=0;
+    uint32_t firstSeek=0, controller=missing, finalController=missing, streamStart=missing, streamEnd=missing;
+    uint32_t status=missing, before=missing, grantedBytes=missing, left=missing, firstLeft=missing;
+    uint32_t observed=0, changed=0, finalCredit=missing, firstCount=missing;
+    uint32_t initialGate=missing, finalGate=missing, primedStatus=missing, doneState=missing;
+    bool sizeTouched=false, streamTouched=false, primed=false;
+    // The controller opts in only for complete, four-slot joint steps.
+    // Bit 15 in their long-window and active ring receipts records a wait.
+    // Bits 9...14 remain reserved. The two ready states remain unmodified.
+    bool deferred53=false, jointWindow=false;
+};
+
 // One bounded read per completed slot. NI k730 includes a
 // 256-byte allowance for positioning and alignment in this configuration.
-template<bool blocks,bool routed,bool ring,bool wrappedAnchor,unsigned slots,bool doubled>
-struct WaveTransfer {
+template<bool blocks,bool routed,bool ring,bool wrappedAnchor,unsigned slots,bool doubled,bool bulk,int large>
+struct WaveTransfer : WaveState {
     static_assert(slots==2 || ((slots==1 || slots==4 || slots==8 || slots==16) && routed && !ring && (blocks || wrappedAnchor)));
     static_assert(!ring || (blocks && !routed));
     static_assert(!wrappedAnchor || (!blocks && routed && !ring));
+    static_assert(!(doubled && bulk));
     static_assert(!doubled || (blocks && ring && !routed && !wrappedAnchor && slots==2));
+    // A 480 KiB DMA window can also read a stopped local record.
+    // It has no active producer, stream index, or circular addressing.
+    static_assert(!bulk || (blocks && (ring!=routed) && !wrappedAnchor &&
+                           (slots==2 || (routed && (slots==4 || slots==8 || slots==16)))));
+    // Only the stopped pair may route a large grant by slot. Active
+    // stream selectors cannot substitute this shorter transaction.
+    static constexpr bool stoppedPair=routed && large==PXIeSweep8M;
+    static_assert(!large || (bulk && slots==2 && ((ring && !routed) || (stoppedPair && !ring))));
+    static_assert(large==PXIeSweep512K || large==PXIeSweep2M || large==PXIeSweep8M);
+    static constexpr bool bulkWindow=bulk,eight=large==PXIeSweep8M;
+    static constexpr int largeWindow=large;
+    static constexpr unsigned maxTurns=eight ? PXIeEightMaxCount:large ? PXIeLargeMaxCount:PXIeTurnMaxCount;
     static constexpr bool doubleWindow=doubled;
-    static constexpr unsigned blockBytes=doubled ? PXIeDoubleBlockBytes:PXIeStreamBlockBytes;
-    static constexpr unsigned engine=1, limit=blocks ? blockBytes+PXIeStreamOverlap : unsigned(PXIeWaveBytes), extent=PXIeWaveBufferBytes;
+    static constexpr unsigned blockBytes=stoppedPair ? PXIePairBufferBlock:eight ? PXIeEightBlockBytes:large ? PXIeLargeBlockBytes:bulk ? PXIeBulkBlockBytes:doubled ? PXIeDoubleBlockBytes:PXIeStreamBlockBytes;
+    static constexpr unsigned limit=blocks ? blockBytes+PXIeStreamOverlap : unsigned(PXIeWaveBytes), extent=eight ? PXIeEightBufferBytes:large ? PXIeLargeBufferBytes:bulk ? PXIeBulkBufferBytes:PXIeWaveBufferBytes;
     static constexpr unsigned slotSpan=ring ? unsigned(PXIeRingStride) : routed ? 2u*PXIeCrossStride/slots :
                                        blocks ? unsigned(PXIeStreamStride) : unsigned(PXIeRecordStride);
     // The 512 MiB acquisition aperture always takes 22 bits in
@@ -25,7 +62,7 @@ struct WaveTransfer {
     static_assert(PXIeRecordSegments==2 && PXIeCrossSeekShift==9 &&
                   (PXIeCrossStride-1)/128 <= (UINT32_MAX>>PXIeCrossSeekShift));
     static constexpr unsigned lastSelector=PXIeWaveFirst+limit/128-1;
-    static_assert(limit<(doubled ? unsigned(PXIeDoubleHeadBytes):extent/2) && PXIeWaveSeekBytes%128==0 && PXIeWaveSeekBytes+limit<=PXIeRecordStride);
+    static_assert(limit<(eight ? unsigned(PXIeEightHeadBytes):large ? unsigned(PXIeLargeHeadBytes):bulk ? unsigned(PXIeBulkHeadBytes):doubled ? unsigned(PXIeDoubleHeadBytes):extent/2) && PXIeWaveSeekBytes%128==0 && PXIeWaveSeekBytes+limit<=slotSpan);
     static constexpr uint32_t stream=0x24800, credit=0x24810, packet=0x24818;
     static constexpr unsigned words=limit/8;
     static_assert(words==PXIeWaveScalars*(lastSelector-PXIeWaveFirst+1));
@@ -35,12 +72,15 @@ struct WaveTransfer {
         restored=1024, copied=2048
     };
     static constexpr uint32_t success=(copied<<1)-1;
-    uint32_t slot=0, seek=PXIeWaveSeekBytes;
-    bool resuming=false, activeWindow=false, circular=false, multiTurn=false;
-    uint32_t streamBlock=0;
     bool afterReadout() const { return slot>0 || resuming; }
     bool validSeek() const {
         if (slot>=slots || (multiTurn && !circular)) return false;
+        if constexpr (bulk && ring) {
+            if (!activeWindow || slot || multiTurn || (streamBlock && !resuming) ||
+                seek>slotSpan-limit || seek%128) return false;
+            return circular ? streamBlock<maxTurns && seek==PXIeSweepAt(streamBlock,large).seek :
+                !large && streamBlock<PXIeBulkMaxCount && seek==streamBlock*blockBytes;
+        }
         if constexpr (doubled)
             return activeWindow && !slot && !circular && !multiTurn && streamBlock<PXIeDoubleCount &&
                 resuming==(streamBlock!=0) && seek==streamBlock*blockBytes && seek<=slotSpan-limit;
@@ -63,7 +103,7 @@ struct WaveTransfer {
         if (activeWindow) return !slot && !seek;
         return !(seek%128) && seek<=slotSpan-limit && (PXIeRecordWaitReference || seek==PXIeWaveSeekBytes);
     }
-    static_assert(PXIeWaveLast<PXIeWaveSelectorStride && limit<=PXIeRecordStride);
+    static_assert(PXIeWaveLast<PXIeWaveSelectorStride && limit<=slotSpan);
     static bool select(uint64_t selector, uint32_t &index, uint32_t &method) {
         static_assert(!blocks && slots==2);
         if (selector>=PXIeRecordSegments*PXIeWaveSelectorStride) return false;
@@ -74,21 +114,13 @@ struct WaveTransfer {
         method=m;
         return true;
     }
-    link::Result bus;
-    StreamRoute<engine> route;
-    uint32_t flags=0;
-    uint32_t sizeOld=missing, sizeRead=missing, sizeFinal=missing;
-    uint32_t primePolls=0, resetPolls=0, seekPolls=0, polls=0;
-    uint32_t firstSeek=0, controller=missing, finalController=missing, streamStart=missing, streamEnd=missing;
-    uint32_t status=missing, before=missing, grantedBytes=missing, left=missing, firstLeft=missing;
-    uint32_t observed=0, changed=0, finalCredit=missing, firstCount=missing;
-    uint32_t initialGate=missing, finalGate=missing, primedStatus=missing, doneState=missing;
     uint64_t payload[words]{};
-    bool sizeTouched=false, streamTouched=false, primed=false;
-    // The controller opts in only for complete, four-slot joint steps.
-    // Bit 15 in their long-window and active ring receipts records a wait.
-    // Bits 9...14 remain reserved. The two ready states remain unmodified.
-    bool deferred53=false, jointWindow=false;
+    // Only a full, verified copy can set 'copied'. Never expose the private
+    // bytes left by the previous use of the slot if any check fails.
+    void resetStreamWindow() {
+        static_assert(bulk && ring);
+        static_cast<WaveState &>(*this)=WaveState{};
+    }
     bool jointSeek() const {
         return jointWindow && blocks && routed && !ring && slots==4 && !activeWindow &&
                resuming && !circular && !multiTurn && limit==PXIeStreamWindowBytes;
@@ -134,14 +166,7 @@ struct WaveTransfer {
     // transport failure, a constant fill or the test pattern as noise.
     bool normalValid() const {
         if (!ok()) return false;
-        const uint16_t first=uint16_t(payload[0]);
-        bool varied=false;
-        for (unsigned i=0;i<limit/2;++i) {
-            const uint16_t v=uint16_t(payload[i/4]>>(16*(i%4)));
-            if (v&63) return false;
-            if (v!=first) varied=true;
-        }
-        return varied && !patternValid();
+        return dma::payload::classify(payload)==dma::payload::Codes::varied && !patternValid();
     }
     bool qualified() const {
         return (routed || PXIeRecordNormalADC) ? normalValid() : patternValid();
@@ -248,9 +273,12 @@ struct WaveTransfer {
                 if (!seekReady(controller)) return false;
                 firstSeek=controller;
                 if (!io.get(0x21030,controller) || !io.backend.online() || io.timer.nowUS()-start>=10000) return false;
-                // A transient confirmation invalidates the first sample too.
-                // The ring path still requires a clean confirmation directly.
-                if (controller==0x53 && jointSeek()) {
+                // v285 A, large read 358: 0x13 followed by 0x53 before
+                // credit or master. Discard both samples. Share the single
+                // deferral with the first read and keep the original seek,
+                // poll count, deadline and final idle checks.
+                if (controller==0x53 && (jointSeek() ||
+                    (large && ring && activeWindow && circular && !multiTurn))) {
                     if (!deferSeek(io)) return false;
                     firstSeek=0;
                     continue;
@@ -367,18 +395,9 @@ struct WaveTransfer {
         // Publish a copy only after CompleteDMA and all three guard checks.
         if (!countOK(bytes) || flags!=(success^copied) || bus.fault!=link::Fault::none ||
             bus.completed!=3 || !(bus.flags&link::intact)) return false;
-        for (unsigned i=0;i<words;++i) {
-            bool different=false;
-            for (unsigned j=i*8;j<i*8+8;++j)
-                different|=data[j]!=link::Pages::canary(j);
-            if (!different) return false;
-            ++changed;
-        }
-        for (unsigned i=0;i<words;++i) {
-            uint64_t word=0;
-            for (unsigned j=0;j<8;++j) word|=uint64_t(data[i*8+j])<<(8*j);
-            payload[i]=word;
-        }
+        if (changed) return false;
+        changed=dma::payload::checkedCopy(data,payload);
+        if (changed!=words) return false;
         flags|=copied;
         return true;
     }

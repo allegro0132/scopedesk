@@ -10,12 +10,20 @@ using namespace topaz::dma::link;
 struct LinkBus {
     // Each fresh DMA mapping can assign a different address to the same buffer.
     unsigned input=0x34444000, list=0x34220000, head=0x34228000;
+#ifdef PXIE_TEST_EIGHT
+    uint8_t data[3][PXIeEightBufferBytes]{};
+#elif defined(PXIE_TEST_LARGE)
+    uint8_t data[3][PXIeLargeBufferBytes]{};
+#elif defined(PXIE_TEST_BULK)
+    uint8_t data[3][PXIeBulkBufferBytes]{};
+#else
     uint8_t data[3][PXIeWaveBufferBytes]{};
+#endif
     std::vector<uint32_t> mem = std::vector<uint32_t>(0x40000/4);
     uint16_t cmd=0;
     uint64_t time=0;
     unsigned engineNumber=1, chan=0x2100, extent=page;
-    bool verifyDoubleHead=false;
+    bool verifyDoubleHead=false,verifyBulkHead=false;
     bool ioMasterGate=false, queuedWithoutCredit=false;
     unsigned expectedIdle=waveOff;
     bool wide=false, skipReady=false, noMA=false, noNext=false;
@@ -155,7 +163,12 @@ struct LinkBus {
         if (i && wide) {
             uint64_t h[4]={48,list,extent/2,input};
             uint64_t t[6]={1ull<<63,0,extent/4,input+extent/2,extent/4,input+extent*3/4};
-            if (verifyDoubleHead) {
+            if (verifyBulkHead) {
+                assert((extent==524288 || extent==2097152 || extent==8388608) && engineNumber==1 && !verifyDoubleHead);
+                h[2]=extent-2048;
+                t[2]=t[4]=1024;
+                t[3]=input+extent-2048; t[5]=input+extent-1024;
+            } else if (verifyDoubleHead) {
                 assert(extent==65536 && engineNumber==1);
                 h[2]=63488;
                 t[2]=t[4]=1024;

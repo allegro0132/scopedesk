@@ -2,6 +2,7 @@
 #include "TopazAPI.h"
 #include "TriggerBarrier.h"
 #include "StreamFlow.h"
+#include "BulkFlow.h"
 #include "TomicTables.h"
 #include "TomicSense.h"
 #include <stddef.h>
@@ -14,12 +15,20 @@
 enum {
     PXIeRingMemory=0x5160f002u,
     PXIeRingControlMemory=0x5160f003u,
+    PXIeLargeMemory=0x5160f007u,
+    PXIeEightMemory=0x5160f008u,
     PXIeRingSlots=64,
     PXIeRingSlotBytes=32768,
+    PXIeBulkSlots=PXIeRingSlots/PXIeBulkUnits,
+    PXIeBulkSlotBytes=PXIeRingSlotBytes*PXIeBulkUnits,
     PXIeDoubleSlots=PXIeRingSlots/2,
     PXIeDoubleSlotBytes=PXIeRingSlotBytes*2,
     PXIeRingPage=16384,
     PXIeRingBytes=PXIeRingPage+PXIeRingSlots*PXIeRingSlotBytes,
+    PXIeLargeSlotBytes=PXIeRingSlotBytes*PXIeLargeUnits,
+    PXIeLargeBytes=PXIeRingPage+PXIeBulkSlots*PXIeLargeSlotBytes,
+    PXIeEightSlotBytes=PXIeRingSlotBytes*PXIeEightUnits,
+    PXIeEightBytes=PXIeRingPage+PXIeBulkSlots*PXIeEightSlotBytes,
     PXIeRingRunning=1, PXIeRingDone=2, PXIeRingRejected=3, PXIeRingNoStart=4,
     PXIeRingWords=40,
     // These locations are inside existing CPU pages. The first record
@@ -49,6 +58,18 @@ typedef struct PXIeDoubleFrame {
     uint64_t progress[8], link[16], details[16];
     uint64_t data[PXIeDoubleWindowBytes/8];
 } PXIeDoubleFrame;
+typedef struct PXIeBulkFrame {
+    uint64_t progress[8], link[16], details[16];
+    uint64_t data[PXIeBulkWindowBytes/8];
+} PXIeBulkFrame;
+typedef struct PXIeLargeFrame {
+    uint64_t progress[8], link[16], details[16];
+    uint64_t data[PXIeLargeWindowBytes/8];
+} PXIeLargeFrame;
+typedef struct PXIeEightFrame {
+    uint64_t progress[8], link[16], details[16];
+    uint64_t data[PXIeEightWindowBytes/8];
+} PXIeEightFrame;
 
 // With the inputs disconnected, both programmed excursions return to
 // center. Restrict the threshold to the crossed side, with a 40 mV
@@ -304,8 +325,30 @@ static inline int PXIeRingClockPoint(unsigned round,uint64_t key) {
     return pxieTomicPosition(key,PXIeStampAPI,&p) && !p.acMask &&
            p.preset==pxieTomicLivePreset(10000,20) && p.first==first && p.second==second;
 }
+static inline unsigned PXIeBulkForLimit(unsigned limit) {
+    switch (limit) {
+    case PXIeBulk80Count: return PXIeRingBulk80;
+    case PXIeBulk100Count: return PXIeRingBulk100;
+    case PXIeBulk125Count: return PXIeRingBulk125;
+    case PXIeBulk200Count: return PXIeRingBulk200;
+    default: return PXIeTurnForLimit(limit);
+    }
+}
+static inline int PXIeBulkMethod(unsigned selector) {
+    return (selector>=PXIeRingBulk80 && selector<=PXIeRingBulk200) || PXIeTurnMethod(selector);
+}
 static inline unsigned PXIeRingPeriodNS(unsigned selector) {
     switch (selector) {
+    case PXIeRingLarge250: return 32;
+    case PXIeRingLarge333: return 24;
+    case PXIeRingEight200: return 40;
+    case PXIeRingEight400: case PXIeRingLarge400: return 20;
+    case PXIeRingEight500: case PXIeRingLarge500: return 16;
+    case PXIeRingEight667: return 12;
+    case PXIeRingBulk80: case PXIeRingTurn80: return 100;
+    case PXIeRingBulk100: case PXIeRingTurn100: return 80;
+    case PXIeRingBulk125: case PXIeRingTurn125: return 64;
+    case PXIeRingBulk200: case PXIeRingTurn200: return 40;
     case PXIeRingDoubleOne: case PXIeRingOne: case PXIeRingTwo: case PXIeRingTwelve: case PXIeRingClockFive: return 400;
     case PXIeRingThree: case PXIeRingEighteen: return 600;
     case PXIeRingFortyFive: case PXIeRing180: case PXIeRingDuoFortyFive: case PXIeRingDuo180:
@@ -335,6 +378,22 @@ static inline unsigned PXIeRingLimit(unsigned selector) {
     case PXIeRingClockSix: return PXIeClockSixCount;
     case PXIeRingClockNine: return PXIeClockNineCount;
     case PXIeRingClockFifteen: return PXIeClockFifteenCount;
+    case PXIeRingLarge250: return PXIeLarge250Count;
+    case PXIeRingLarge333: return PXIeLarge333Count;
+    case PXIeRingLarge400: return PXIeLarge400Count;
+    case PXIeRingLarge500: return PXIeLarge500Count;
+    case PXIeRingEight200: return PXIeEight200Count;
+    case PXIeRingEight400: return PXIeEight400Count;
+    case PXIeRingEight500: return PXIeEight500Count;
+    case PXIeRingEight667: return PXIeEight667Count;
+    case PXIeRingTurn80: return PXIeTurn80Count;
+    case PXIeRingTurn100: return PXIeTurn100Count;
+    case PXIeRingTurn125: return PXIeTurn125Count;
+    case PXIeRingTurn200: return PXIeTurn200Count;
+    case PXIeRingBulk80: return PXIeBulk80Count;
+    case PXIeRingBulk100: return PXIeBulk100Count;
+    case PXIeRingBulk125: return PXIeBulk125Count;
+    case PXIeRingBulk200: return PXIeBulk200Count;
     case PXIeRingDoubleOne: return PXIeDoubleCount;
     case PXIeRingOne: return PXIeRingOneCount;
     case PXIeRingTwo: case PXIeRingThree: return PXIeRingTwoCount;
@@ -352,6 +411,8 @@ static inline unsigned PXIeRingLimit(unsigned selector) {
 // position checks. Keep the selector, limit and divider coupled. The
 // passive comparator, shared starts and raw ADC paths have separate proofs.
 static inline int PXIeFrontClockShape(unsigned divisor,unsigned limit) {
+    const unsigned bulk=PXIeBulkForLimit(limit);
+    if (bulk) return divisor==PXIeRingDivisor(bulk);
     if (divisor==500)
         return limit==PXIeDoubleCount || limit==PXIeRingOneCount || limit==PXIeRingTwoCount || limit==PXIeRingMaxCount;
     return (divisor==2500 || divisor==5000 || divisor==12500) &&
@@ -368,6 +429,10 @@ static inline unsigned PXIeRingSetupPair(unsigned before,unsigned after) {
 }
 static inline int PXIeFrontClockMethod(unsigned selector) {
     switch (selector) {
+    case PXIeRingEight200: case PXIeRingEight400: case PXIeRingEight500: case PXIeRingEight667:
+    case PXIeRingLarge250: case PXIeRingLarge333: case PXIeRingLarge400: case PXIeRingLarge500:
+    case PXIeRingTurn80: case PXIeRingTurn100: case PXIeRingTurn125: case PXIeRingTurn200:
+    case PXIeRingBulk80: case PXIeRingBulk100: case PXIeRingBulk125: case PXIeRingBulk200:
     case PXIeRingDoubleOne: case PXIeRingOne: case PXIeRingTwo: case PXIeRingTwelve:
     case PXIeRingEight: case PXIeRingSixty: case PXIeRingSixteen:
     case PXIeRing120: case PXIeRingForty: case PXIeRing300:
@@ -429,6 +494,8 @@ static inline int PXIeReadLiveClock(const PXIeRingHeader *h,uint64_t registry,
     PXIeTomicPosition position;
     if (v->api!=h->api || v->registry!=registry || v->method!=method || v->limit!=h->limit ||
         v->divisor!=h->divisor || v->round<1 || v->round>PXIeRingRounds ||
+        (method==PXIeRingEight667 && h->api<PXIeFastAPI) ||
+        (PXIeBulkMethod(method) && (h->api<PXIeBulkAPI || v->frontKey!=1000)) ||
         (method==PXIeRingDoubleOne && (h->api<PXIeDoubleAPI || v->frontKey!=1000 || v->round!=1)) ||
         v->source!=PXIeRingAfterFront || v->steps!=15 || v->ratio!=(0x02000000u|h->divisor) ||
         v->normalADC!=PXIeStreamNormalADC || !pxieTomicRingPosition(v->frontKey,h->api,&position)) return 0;
@@ -474,7 +541,7 @@ static inline const PXIeRingFrame *PXIeRingRead(const PXIeRingHeader *h,const PX
                                                uint64_t registry,uint32_t expected,uint32_t index) {
     const uint32_t state=PXIeRingState(h);
     if (!h || !c || !registry || (state!=PXIeRingRunning && state!=PXIeRingDone) ||
-        h->api!=PXIeStampAPI || h->registry!=registry || h->limit!=expected || !expected || expected==PXIeDoubleCount ||
+        h->api!=PXIeStampAPI || h->registry!=registry || h->limit!=expected || !expected || expected==PXIeDoubleCount || PXIeBulkForLimit(expected) ||
         (expected>PXIeRingMaxCount && !PXIeFlowCount(expected)) || index>=expected || PXIeRingCopied(c)!=index) return NULL;
     const uint32_t total=PXIeRingCount(h);
     if (total>expected || total<=index || total-index>PXIeRingSlots) return NULL;
@@ -484,6 +551,32 @@ static inline const PXIeRingFrame *PXIeRingRead(const PXIeRingHeader *h,const PX
     if (PXIeFlowCount(expected) && !PXIeFlowDeadline(expected,h->divisor)) return NULL;
     const uint32_t seek=PXIeFlowCount(expected) ? PXIeFlowSeek(index):index*PXIeStreamBlockBytes;
     return f->progress[0]==(((uint64_t)seek<<32)|index) ? f : NULL;
+}
+static inline const uint8_t *PXIeBulkSlot(const PXIeRingHeader *h,const PXIeRingControl *c,
+                                           uint64_t registry,unsigned selector,uint32_t index,uint64_t storage) {
+    if (!h || !c || !registry || !PXIeBulkMethod(selector)) return NULL;
+    const uint32_t state=PXIeRingState(h),expected=PXIeRingLimit(selector);
+    if ((state!=PXIeRingRunning && state!=PXIeRingDone) ||
+        h->api!=PXIeStampAPI || h->api<PXIeBulkAPI || h->registry!=registry || h->duo ||
+        h->divisor!=PXIeRingDivisor(selector) || h->limit!=expected || index>=expected ||
+        PXIeRingCopied(c)!=index) return NULL;
+    const uint32_t total=PXIeRingCount(h);
+    if (total>expected || total<=index || total-index>PXIeBulkSlots) return NULL;
+    const uint8_t *base=(const uint8_t *)h+PXIeRingPage;
+    const int large=PXIeLargeMethod(selector);
+    const int eight=large==PXIeSweep8M;
+    const uint32_t bytes=eight ? PXIeEightBytes:large ? PXIeLargeBytes:PXIeRingBytes;
+    if (storage!=bytes || (selector==PXIeRingEight667 && h->api<PXIeFastAPI) ||
+        (large && h->api<(eight ? PXIeEightAPI:PXIeLargeAPI))) return NULL;
+    const uint8_t *f=base+(index%PXIeBulkSlots)*(eight ? PXIeEightSlotBytes:large ? PXIeLargeSlotBytes:PXIeBulkSlotBytes);
+    const uint32_t seek=PXIeTurnMethod(selector) ? PXIeSweepAt(index,large).seek:index*PXIeBulkBlockBytes;
+    uint64_t tag;
+    __builtin_memcpy(&tag,f,sizeof(tag));
+    return tag==(((uint64_t)seek<<32)|index) ? f : NULL;
+}
+static inline const PXIeBulkFrame *PXIeBulkRead(const PXIeRingHeader *h,const PXIeRingControl *c,
+                                                uint64_t registry,unsigned selector,uint32_t index) {
+    return (const PXIeBulkFrame *)PXIeBulkSlot(h,c,registry,selector,index,PXIeRingBytes);
 }
 // The wide layout consumes the same wired CPU storage. Never let a narrow
 // reader infer a frame address from an untrusted or ambiguous slot size.
@@ -509,6 +602,13 @@ static inline int PXIeRingAcknowledge(PXIeRingControl *c,uint32_t index) {
 }
 #ifdef __cplusplus
 namespace topaz::stream {
+static_assert(offsetof(PXIeLargeFrame,data)==8*PXIeRingWords && sizeof(PXIeLargeFrame)<=PXIeLargeSlotBytes);
+static_assert(PXIeLargeBytes==PXIeRingPage+4u*2097152u);
+static_assert(offsetof(PXIeEightFrame,data)==8*PXIeRingWords && sizeof(PXIeEightFrame)<=PXIeEightSlotBytes);
+static_assert(PXIeEightBytes==PXIeRingPage+4u*8388608u);
+static_assert(offsetof(PXIeBulkFrame,data)==8*PXIeRingWords && sizeof(PXIeBulkFrame)<=PXIeBulkSlotBytes);
+static_assert(PXIeBulkSlots==4 && PXIeBulkSlots*PXIeBulkSlotBytes==PXIeRingBytes-PXIeRingPage);
+static_assert(PXIeBulkMaxCount*PXIeBulkBlockBytes+PXIeStreamOverlap+PXIeStreamGuard<256000000);
 static_assert(sizeof(PXIeRingHeader)<=PXIeRingPage && sizeof(PXIeRingControl)<=PXIeRingPage);
 static_assert(offsetof(PXIeRingFrame,data)==8*PXIeRingWords && sizeof(PXIeRingFrame)<=PXIeRingSlotBytes);
 static_assert(offsetof(PXIeDoubleFrame,data)==8*PXIeRingWords && sizeof(PXIeDoubleFrame)<=PXIeDoubleSlotBytes);
@@ -535,10 +635,13 @@ struct Producer {
     // Keep the value actually recorded on the last released frame.
     unsigned publishedAck=0;
     bool stopping=false,duo=false;
+    // Established only by the DriverKit descriptor allocation. A large
+    // window cannot be published through a previous 512 KiB slot layout.
+    int largeMapping=PXIeSweep512K;
     uint32_t granted=0,heldTag=0,liveClockMethod=0;
     // These fields are private to this fresh client. They are never read
     // from the two host-visible pages.
-    unsigned duoPrior=0,duoStop=0;
+    unsigned duoPrior=0,duoStop=0,priorTurn=0;
     uint64_t armedAt=0,armReturned=0;
 
     // An allowed divisor and length can still belong to another request.
@@ -663,11 +766,12 @@ struct Producer {
 
     bool begin(uint64_t id,unsigned selector,uint32_t role=0,uint32_t stimulus=0) {
         const auto n=PXIeRingLimit(selector);
-        if ((PXIeDuoGateMethod(selector) ? !PXIeDuoGateMatches(selector,role):
+        if (largeMapping!=PXIeLargeMethod(selector) ||
+            (PXIeDuoGateMethod(selector) ? !PXIeDuoGateMatches(selector,role):
             PXIeDuoPulseMethod(selector) ? !PXIeDuoStartTag(role):role!=0) || gateQuiet ||
             !PXIeRingGateMatches(selector,stimulus) ||
             stepTag || stepSelector || stepProof[0] || stepProof[1] || stepProof[2] ||
-            launchTag || launched || launchClosed || duoPrior || duoStop ||
+            launchTag || launched || launchClosed || duoPrior || duoStop || priorTurn ||
             !id || !n || !header || !control || next || PXIeRingState(header) ||
             PXIeRingCount(header) || PXIeRingCopied(control) || PXIeRingStopping(control) ||
             PXIeDuoReleased(control) || PXIeDuoCancelled(control) || PXIeDuoOffer(header) ||
@@ -692,7 +796,8 @@ struct Producer {
     // The entire allocation was cleared at mapping creation. Other modes
     // leave this area untouched and cannot supply scale evidence.
     void liveClock(unsigned round,unsigned key,unsigned centers,unsigned steps,unsigned ratio) {
-        if ((liveClockMethod==PXIeRingDoubleOne && (round!=1 || key!=1000)) ||
+        if ((PXIeBulkMethod(liveClockMethod) && (key!=1000 || !round || round>PXIeRingRounds)) ||
+            (liveClockMethod==PXIeRingDoubleOne && (round!=1 || key!=1000)) ||
             !liveClockMethod || next || duo || flowSelector || stepTag || launchTag || !header ||
             !PXIeFrontClockMethod(liveClockMethod) || (key>>16)!=heldTag ||
             header->limit!=PXIeRingLimit(liveClockMethod) || header->divisor!=PXIeRingDivisor(liveClockMethod) ||
@@ -701,19 +806,32 @@ struct Producer {
         *v={header->api,header->registry,liveClockMethod,header->limit,header->divisor,round,key,centers,
             PXIeRingAfterFront,steps,ratio,PXIeStreamNormalADC};
     }
-    bool available(unsigned index) {
-        if (PXIeRingState(header)!=PXIeRingRunning || !control || index!=next ||
+    enum class Credit { invalid, pending, ready };
+    // A valid full bulk queue may be observed while pacing. It is never
+    // itself permission to perform a DMA or overwrite the next slot.
+    Credit credit(unsigned index) {
+        const bool bulk=PXIeBulkMethod(liveClockMethod);
+        if (!header || PXIeRingState(header)!=PXIeRingRunning || !control || index!=next ||
+            largeMapping!=PXIeLargeMethod(liveClockMethod) ||
+            bool(PXIeBulkForLimit(header->limit))!=bulk ||
+            (bulk && (duo || flowSelector || stepTag || launchTag || heldTag || header->duo ||
+                header->divisor!=PXIeRingDivisor(liveClockMethod) || header->api<PXIeBulkAPI ||
+                header->limit!=PXIeRingLimit(liveClockMethod))) ||
             index>=header->limit || (header->limit==PXIeDoubleCount)!=(liveClockMethod==PXIeRingDoubleOne) ||
             (liveClockMethod==PXIeRingDoubleOne && (duo || flowSelector || stepTag || launchTag || heldTag ||
                 header->duo || header->divisor!=500 || header->api<PXIeDoubleAPI)) ||
             (flowSelector ? !flowMatches() : (header->limit>PXIeRingMaxCount || index>=PXIeRingMaxCount)) ||
-            (stepTag && !stepShape()) || (duo && !pairMatches())) return false;
+            (stepTag && !stepShape()) || (duo && !pairMatches())) return Credit::invalid;
         const unsigned ack=PXIeRingCopied(control), stop=PXIeRingStopping(control);
-        if (ack<acknowledged || ack>next || stop>1 || (stopping && !stop)) return false;
+        if (ack<acknowledged || ack>next || stop>1 || (stopping && !stop)) return Credit::invalid;
         acknowledged=ack;
         stopping=stop;
-        return next-ack<(liveClockMethod==PXIeRingDoubleOne ? PXIeDoubleSlots:PXIeRingSlots);
+        const unsigned slots=bulk ? PXIeBulkSlots:
+            liveClockMethod==PXIeRingDoubleOne ? PXIeDoubleSlots:PXIeRingSlots;
+        if (next-ack<slots) return Credit::ready;
+        return bulk && next-ack==slots ? Credit::pending:Credit::invalid;
     }
+    bool available(unsigned index) {return credit(index)==Credit::ready;}
     template<class Block,class Point>
     bool publish(unsigned index,const Block &block,const Point &point) {
         if (!available(index) || (stepTag && !stepReady()) || (duo && (stopping || !armedAt || armReturned<armedAt ||
@@ -721,11 +839,19 @@ struct Producer {
             PXIeDuoReleased(control)!=granted))) return false;
         auto *base=reinterpret_cast<uint8_t *>(header)+PXIeRingPage;
         constexpr bool wide=sizeof(block.wave.payload)==PXIeDoubleWindowBytes;
-        static_assert(wide || sizeof(block.wave.payload)==PXIeStreamWindowBytes);
+        constexpr int large=sizeof(block.wave.payload)==PXIeEightWindowBytes ? PXIeSweep8M:
+                            sizeof(block.wave.payload)==PXIeLargeWindowBytes ? PXIeSweep2M:PXIeSweep512K;
+        constexpr bool bulk=large || sizeof(block.wave.payload)==PXIeBulkWindowBytes;
+        static_assert(wide || bulk || sizeof(block.wave.payload)==PXIeStreamWindowBytes);
+        if (largeMapping!=large || bulk!=bool(PXIeBulkMethod(liveClockMethod)) ||
+            (bulk && block.wave.seek!=(PXIeTurnMethod(liveClockMethod) ? PXIeSweepAt(index,large).seek:index*PXIeBulkBlockBytes))) return false;
         if (wide!=(liveClockMethod==PXIeRingDoubleOne) ||
             (wide && block.wave.seek!=index*PXIeDoubleBlockBytes)) return false;
         auto *f=[&]{
-            if constexpr (wide) return reinterpret_cast<PXIeDoubleFrame *>(base+(index%PXIeDoubleSlots)*PXIeDoubleSlotBytes);
+            if constexpr (large==PXIeSweep8M) return reinterpret_cast<PXIeEightFrame *>(base+(index%PXIeBulkSlots)*PXIeEightSlotBytes);
+            else if constexpr (large) return reinterpret_cast<PXIeLargeFrame *>(base+(index%PXIeBulkSlots)*PXIeLargeSlotBytes);
+            else if constexpr (bulk) return reinterpret_cast<PXIeBulkFrame *>(base+(index%PXIeBulkSlots)*PXIeBulkSlotBytes);
+            else if constexpr (wide) return reinterpret_cast<PXIeDoubleFrame *>(base+(index%PXIeDoubleSlots)*PXIeDoubleSlotBytes);
             else return reinterpret_cast<PXIeRingFrame *>(base+(index%PXIeRingSlots)*PXIeRingSlotBytes);
         }();
         f->progress[0]=(uint64_t(block.wave.seek)<<32)|index;
@@ -737,7 +863,10 @@ struct Producer {
         f->progress[7]=stepTag ? stepProof[2]:armReturned;
         block.wave.meta(f->link);
         block.wave.details(f->details);
-        for (unsigned j=0;j<sizeof(f->data)/8;++j) f->data[j]=block.wave.payload[j];
+        // The driver owns the source. The read-only ring is a separate
+        // allocation and becomes visible only after the release below.
+        static_assert(sizeof(f->data)==sizeof(block.wave.payload));
+        __builtin_memcpy(f->data,block.wave.payload,sizeof(f->data));
         ++next;
         if (next-acknowledged>highWater) highWater=next-acknowledged;
         __atomic_store_n(&header->published,next,__ATOMIC_RELEASE);
@@ -762,7 +891,7 @@ struct Journal {
     bool duoSeries=false;
     uint64_t duoRegistry=0;
     uint32_t launchTag=0,stepTag=0,stepSelector=0;
-    unsigned clockSelector=0,frontClock=0;
+    unsigned clockSelector=0,frontClock=0,fullTurn=0;
     unsigned flowSelector=0;
     uint32_t heldTag=0;
 
@@ -778,8 +907,17 @@ struct Journal {
         return round<=PXIeRingRounds && (round ? (position>=64+PXIeStreamWindowBytes+PXIeStreamGuard &&
             position<PXIeRingStride && !(position&63)) : !position);
     }
+    static bool baseline(bool turns,unsigned round,unsigned position,unsigned method) {
+        if (!method) return possible(round,position);
+        return turns && round && round<PXIeRingRounds && PXIeTurnTerminal(method,position);
+    }
     bool ready() const {
-        return frontClock!=PXIeRingDoubleOne && !paired && !circular && !stepTag && !stepSelector && attempted==closed && closed<(clockSelector ? PXIeClockRounds(clockSelector):unsigned(PXIeRingRounds)) && possible(closed,previous) && accepts(source);
+        // Early 4 s stops are terminal, even before the first rollover.
+        const bool turns=PXIeTurnMethod(frontClock);
+        return (!turns || (fullTurn==frontClock && source==PXIeRingAfterFront)) &&
+            frontClock!=PXIeRingDoubleOne && !paired && !circular && !stepTag && !stepSelector &&
+            attempted==closed && closed<(clockSelector ? PXIeClockRounds(clockSelector):unsigned(PXIeRingRounds)) &&
+            baseline(turns,closed,previous,fullTurn) && accepts(source);
     }
     static constexpr bool fullDuoStop(unsigned position) {
         return possible(1,position) && position>=PXIeRingFourCount*PXIeStreamBlockBytes+
@@ -809,7 +947,12 @@ struct Journal {
         if (PXIeDuoGateMethod(selector) &&
             (!key || !conditioned || !PXIeDuoGateMatches(selector,role) ||
              !PXIeDuoGatePositions(role,tag,PXIeStampAPI) || closed)) return false;
-        if ((selector==PXIeRingDoubleOne && (!conditioned || tag || role || stimulus || closed || previous ||
+        // A fast series uses only fixed, centered 1 Vpp front-end settings.
+        // A new rate is accepted only after the preceding close handshake.
+        const bool bulk=PXIeBulkMethod(selector);
+        if ((closed && bulk!=bool(PXIeBulkMethod(frontClock))) || (fullTurn && !PXIeTurnMethod(selector)) ||
+            (bulk && (PXIeStampAPI<PXIeBulkAPI || !conditioned || frontKey!=1000 || tag || role || stimulus)) ||
+            (selector==PXIeRingDoubleOne && (!conditioned || tag || role || stimulus || closed || previous ||
              PXIeStampAPI<PXIeDoubleAPI)) ||
             !PXIeRingGateMatches(selector,stimulus) || (stimulus && (!conditioned || closed || tag || role)) ||
             (closed && PXIeClockRounds(clockSelector)!=timing) ||
@@ -824,6 +967,7 @@ struct Journal {
         stepSelector=stimulus ? selector:0;
         launchTag=role;
         p.heldTag=heldTag=tag;
+        p.priorTurn=fullTurn;
         clockSelector=timing ? selector:0;
         frontClock=conditioned && PXIeFrontClockMethod(selector) ? selector:0;
         if (paired) {
@@ -848,7 +992,8 @@ struct Journal {
              source!=PXIeRingAfterFront || launchTag || attempted>PXIeDuoRepeatLimit)) ||
             (closed && (!duoSeries || !fullDuoStop(priorStop))))) return false;
         if (attempted!=closed+1 || p.stepTag!=stepTag || p.stepSelector!=stepSelector || p.launchTag!=launchTag || p.heldTag!=heldTag || paired!=p.duo || !p.completeDuo() || source>PXIeRingAfterFront ||
-            round!=(sequence(source,attempted)|(uint64_t(heldTag)<<16)|(uint64_t((stepTag?stepTag:PXIeDuoGateRequest(launchTag))|PXIeDuoProfileBits(p.pairedSelector)|priorStop)<<32)) || !possible(closed,previous) ||
+            round!=(sequence(source,attempted)|(uint64_t(heldTag)<<16)|(uint64_t((stepTag?stepTag:PXIeDuoGateRequest(launchTag))|PXIeDuoProfileBits(p.pairedSelector)|priorStop)<<32)) ||
+            p.priorTurn!=fullTurn || !baseline(PXIeTurnMethod(frontClock),closed,previous,fullTurn) ||
             !registry || !h || (quiet ? PXIeRingState(h)!=PXIeRingNoStart:!p.next || PXIeRingState(h)!=PXIeRingDone) ||
             h->api!=PXIeStampAPI || h->registry!=registry || !p.control ||
             p.next>h->limit || p.next!=PXIeRingCount(h) || p.next!=PXIeRingCopied(p.control) ||
@@ -886,7 +1031,18 @@ struct Journal {
         }
         if (clockSelector!=PXIeClockSelectorForLimit(h->limit)) return false;
         const bool wide=frontClock==PXIeRingDoubleOne;
-        if (wide!=(h->limit==PXIeDoubleCount)) return false;
+        const bool bulk=PXIeBulkMethod(frontClock);
+        const int large=PXIeLargeMethod(frontClock);
+        const unsigned block=PXIeSweepBlock(large);
+        if (p.largeMapping!=large) return false;
+        if (wide!=(h->limit==PXIeDoubleCount) || bulk!=bool(PXIeBulkForLimit(h->limit))) return false;
+        if (bulk) {
+            PXIeRingLiveClock witness{};
+            if (p.liveClockMethod!=frontClock || heldTag || !PXIeReadLiveClock(h,registry,frontClock,&witness) ||
+                witness.round!=attempted || v[4]!=(uint64_t(PXIeStreamOverlap)<<32|block) ||
+                h->trace[7]!=(uint64_t(block)<<32|h->divisor) ||
+                !p.highWater || p.highWater>PXIeBulkSlots) return false;
+        }
         if (wide) {
             PXIeRingLiveClock witness{};
             if (attempted!=1 || previous || p.liveClockMethod!=frontClock || heldTag ||
@@ -909,6 +1065,13 @@ struct Journal {
                 h->trace[13]!=(uint64_t(0x0a000000u|d)<<32|(0x32000000u|d))) return false;
         }
         if (circular!=PXIeFlowCount(h->limit) || flowSelector!=p.flowSelector) return false;
+        if (PXIeTurnMethod(frontClock)) {
+            return !paired && !circular && !flowSelector && PXIeSweepComplete(p.next,large) &&
+                !(end&63) && PXIeTurnWithin(p.next-1,end,h->limit) &&
+                v[0]==(uint64_t(p.next)<<32|p.next) && v[1]==(1ull<<32|PXIeSweepMatches(p.next,large)) &&
+                v[2]==(uint64_t(end)<<32|end) && v[5]==(uint64_t(PXIeTurnDeadline(h->limit))<<32|PXIeRingStride) &&
+                v[10]==(uint64_t(previous)<<32|sequence(source,closed));
+        }
         if (circular) {
             return attempted==1 && paired==bool(PXIeDuoSelector(flowSelector)) && p.flowMatches() && !previous &&
                 PXIeFlowComplete(p.next) && !(end&63) && PXIeFlowWithin(p.next-1,end,h->limit) &&
@@ -918,12 +1081,13 @@ struct Journal {
                 v[3]==(1ull<<32|h->divisor) && v[11]==(uint64_t(p.next<h->limit)<<32|h->limit);
         }
         return v[0]==(uint64_t(p.next)<<32|p.next) && v[1]==(1ull<<32|(p.next-1)) &&
-            v[2]==(uint64_t(end)<<32|end) && end>=p.next*(wide ? PXIeDoubleBlockBytes:PXIeStreamBlockBytes)+PXIeStreamOverlap+PXIeStreamGuard+64 &&
+            v[2]==(uint64_t(end)<<32|end) && end>=p.next*(bulk ? PXIeBulkBlockBytes:wide ? PXIeDoubleBlockBytes:PXIeStreamBlockBytes)+PXIeStreamOverlap+PXIeStreamGuard+64 &&
             possible(attempted,end) && v[10]==(uint64_t(previous)<<32|uint64_t(heldTag)<<16|sequence(source,closed));
     }
     void finish(const Producer &p) {
         if (duoSeries && (p.next!=PXIeRingFourCount || p.stopping ||
                           PXIeRingStopping(p.control) || !p.pairMatches())) duoSeries=false;
+        fullTurn=PXIeTurnMethod(frontClock) && p.next==p.header->limit ? frontClock:0;
         previous=uint32_t(p.header->summary[2]);
         closed=attempted;
     }

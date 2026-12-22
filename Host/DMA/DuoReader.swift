@@ -59,7 +59,7 @@ final class DuoReader {
               PXIeDuoOffer(header)==index+2 || PXIeDuoOffer(header)==index+3,
               PXIeRingCount(header)==index+1,PXIeDuoReleased(control)==index+2
         else {throw DuoRecording.invalid}
-        let raw=Data(bytes:frame,count:RingWriter.frameBytes)
+        var raw=writer.copySlot(UnsafeRawPointer(frame))
         let time=JointExchange.now()
         guard time>=start else {throw DuoRecording.invalid}
         let (begin,end,progress,epoch,armed)=raw.withUnsafeBytes { p in
@@ -75,15 +75,17 @@ final class DuoReader {
         let interval=RingArmTime(beginUS:epoch,endUS:armed)
         guard index==0 || arm==interval else {throw DuoRecording.invalid}
         arm=interval
-        try writer.append(raw,receivedUS:time-start,published:UInt32(index+1))
+        try writer.appendOwned(&raw,receivedUS:time-start,published:UInt32(index+1))
         guard PXIeRingAcknowledge(control,UInt32(index))==1 else {throw DuoRecording.invalid}
-        let data=raw.subdata(in:PXIeRingWords*8..<raw.count)
+        writer.acknowledged(raw,index:index)
+        let data=raw.subdata(in:PXIeRingWords*8..<RingWriter.frameBytes)
         let completed=epoch+UInt64(end)
         // Preserve all physical reads, but publish only a verified logical
         // block, including its trailing overlap, to the live monitor.
         guard let block=try joiner.accept(index,data) else {return (nil,completed)}
         let point=ScopeUpdate(card:name,index:block.0,atUS:Int(end),progress:Int(progress),data:block.1,
-                              target:RingReport.logicalLimit(writer.seconds),divisor:divider)
+                              target:RingReport.logicalLimit(writer.seconds),divisor:divider,
+                              hostBytesPerSecond:writer.hostBytesPerSecond)
         return (point,completed)
     }
 

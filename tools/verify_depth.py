@@ -32,7 +32,7 @@ def load_header(data, fixture):
     r=json.loads(data[56:a])
     manifest=json.loads(data[a:b])
     version=manifest['probeVersion']
-    require(type(version) is int and (82 if fixture else 85)<=version<=280,'version')
+    require(type(version) is int and (82 if fixture else 85)<=version<=290,'version')
     ids=[manifest['cards'][c]['registryID'] for c in "AB"]
     require(len(set(ids))==2 and all(hex(int(x,16))==x and 0<int(x,16)<1<<64 for x in ids),'IDs')
     trial=manifest['sharedReference']

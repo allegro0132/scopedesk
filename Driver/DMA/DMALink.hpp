@@ -1,5 +1,7 @@
 #pragma once
 #include "DMAStreamRoute.hpp"
+#include "DMAPayload.hpp"
+#include "../../Shared/Headers/BulkFlow.h"
 
 namespace topaz::dma { struct Stamp; template<unsigned> struct EventBatch; using RecordEvents=EventBatch<2>; }
 
@@ -7,7 +9,7 @@ namespace topaz::dma { struct Stamp; template<unsigned> struct EventBatch; using
 // policy may use the same isolated engine, stop and unmap sequence.
 // The same state machine runs against PCIDriverKit and the fault-injection bus.
 namespace topaz::dma {
-template<bool blocks,bool routed=false,bool ring=false,bool wrappedAnchor=false,unsigned slots=PXIeRecordSegments,bool doubled=false> struct WaveTransfer;
+template<bool blocks,bool routed=false,bool ring=false,bool wrappedAnchor=false,unsigned slots=PXIeRecordSegments,bool doubled=false,bool bulk=false,int large=0> struct WaveTransfer;
 using Wave = WaveTransfer<false>;
 using CrossWave = WaveTransfer<false,true>;
 using AnalogAnchorWave = WaveTransfer<false,true,false,true>;
@@ -15,6 +17,8 @@ using DepthWave = WaveTransfer<true,true>;
 using StreamWave = WaveTransfer<true>;
 using RingWave = WaveTransfer<true,false,true>;
 using DoubleWave = WaveTransfer<true,false,true,false,2,true>;
+using BulkWave = WaveTransfer<true,false,true,false,2,false,true>;
+using LargeWave = WaveTransfer<true,false,true,false,2,false,true,true>;
 }
 namespace topaz::dma::link {
 constexpr uint32_t err = 1u<<27, last = 1u<<26, done = 1u<<15, ready = 1u<<14;
@@ -139,10 +143,19 @@ struct Pages {
     uint8_t headers[2][linkLimit]{};
     unsigned count=2;
     unsigned extent=page;
-    bool doubleWindow=false;
-    // A full grant never reaches the terminal link. The physical
-    // buffer stays at 64 KiB, and the head retains a 1,792-byte guard.
-    unsigned headBytes() const {return doubleWindow ? unsigned(PXIeDoubleHeadBytes):extent/2;}
+    bool doubleWindow=false,bulkWindow=false;
+    int largeWindow=PXIeSweep512K;
+    // No grant reaches the terminal link. Separately verify all bytes
+    // outside the grant, including the two unmodified 1 KiB tail entries.
+    unsigned headBytes() const {return largeWindow==PXIeSweep8M ? unsigned(PXIeEightHeadBytes):largeWindow ? unsigned(PXIeLargeHeadBytes):bulkWindow ? unsigned(PXIeBulkHeadBytes):
+        doubleWindow ? unsigned(PXIeDoubleHeadBytes):extent/2;}
+    static_assert(PXIePairBufferWindow==7040256 && PXIeEightHeadBytes-PXIePairBufferWindow==1346304);
+    static_assert(PXIeEightWindowBytes==7864576 && PXIeEightHeadBytes-PXIeEightWindowBytes==521984 &&
+                  PXIeEightBufferBytes-PXIeEightHeadBytes==2048);
+    static_assert(PXIeLargeWindowBytes==1966336 && PXIeLargeHeadBytes-PXIeLargeWindowBytes==128768 &&
+                  PXIeLargeBufferBytes-PXIeLargeHeadBytes==2048);
+    static_assert(PXIeBulkWindowBytes==491776 && PXIeBulkHeadBytes-PXIeBulkWindowBytes==30464 &&
+                  PXIeBulkBufferBytes-PXIeBulkHeadBytes==2048);
     static_assert(PXIeDoubleHeadBytes==63488 && PXIeDoubleHeadBytes-PXIeDoubleWindowBytes==
                   PXIeWaveBufferBytes/2-PXIeStreamWindowBytes && PXIeDoubleWindowBytes%128==0);
     unsigned first() const { return count-1; }
@@ -163,14 +176,21 @@ struct Pages {
         pxie::putLE64(bytes+24,iova(0));
         return true;
     }
-    static uint8_t canary(unsigned j) { return uint8_t(0x79 ^ j ^ (j>>8)); }
+    static uint8_t canary(unsigned j) { return payload::canary(j); }
     uint32_t iova(unsigned i) const { return uint32_t(data[i].parts[0].address); }
 
     template<class Backend>
     bool prepare(Backend &backend, Result &r) {
         count=r.wide?3u:2u;
-        if (doubleWindow && (!r.wide || extent!=PXIeWaveBufferBytes)) return r.fail(Fault::layout);
-        if (extent>page && (!r.wide || extent!=PXIeWaveBufferBytes)) return r.fail(Fault::layout);
+        if (largeWindow) {
+            if (!bulkWindow || doubleWindow || !r.wide ||
+                (largeWindow!=PXIeSweep2M && largeWindow!=PXIeSweep8M) ||
+                extent!=(largeWindow==PXIeSweep8M ? PXIeEightBufferBytes:PXIeLargeBufferBytes)) return r.fail(Fault::layout);
+        } else if (bulkWindow) {
+            if (doubleWindow || !r.wide || extent!=PXIeBulkBufferBytes) return r.fail(Fault::layout);
+        } else if ((doubleWindow || extent>page) && (!r.wide || extent!=PXIeWaveBufferBytes)) {
+            return r.fail(Fault::layout);
+        }
         for (unsigned i=0; i<count; ++i) {
             auto &m = data[i];
             const unsigned length=(!i && extent>page) ? extent : page;
@@ -182,8 +202,11 @@ struct Pages {
                 if (a>=b ? a-b<data[k].capacity : b-a<m.capacity) return r.fail(Fault::layout);
             }
             if (i && !build(i)) return r.fail(Fault::list);
-            for (unsigned j=0; j<length; ++j)
-                m.bytes[j] = i ? (j<linkLimit ? headers[i-1][j] : 0) : canary(j);
+            if (!i) payload::fill(m.bytes,length);
+            else {
+                __builtin_memcpy(m.bytes,headers[i-1],linkLimit);
+                __builtin_memset(m.bytes+linkLimit,0,length-linkLimit);
+            }
             r.code = backend.prepare(i,m);
             if (m.prepared) ++r.prepared;
             if (r.code || !m.prepared) return r.fail(Fault::prepare);
@@ -212,8 +235,8 @@ struct Pages {
             }
             m.prepared = false;
             ++r.completed;
-            for (unsigned j=i ? 0 : payloadBytes; j<((!i && extent>page) ? extent : page); ++j)
-                if (m.bytes[j] != (i ? (j<linkLimit ? headers[i-1][j] : 0) : canary(j))) clean = false;
+            if (i) clean&=payload::linkIntact<page>(m.bytes,headers[i-1]);
+            else clean&=payload::guardIntact(m.bytes,payloadBytes,extent>page ? extent:page);
         }
         if (!clean) r.fail(Fault::corrupt);
         else if (r.completed==count) r.flags |= intact;
@@ -231,13 +254,13 @@ template<class Flow> inline constexpr uint32_t prepareLimitUS=500000;
 template<class PCI, class Timer, class Backend, class Flow = Quiet>
 class Test {
     friend Flow;
-    template<bool,bool,bool,bool,unsigned,bool> friend struct topaz::dma::WaveTransfer; // shared engine-1 transfer
+    template<bool,bool,bool,bool,unsigned,bool,bool,int> friend struct topaz::dma::WaveTransfer; // shared engine-1 transfer
     template<unsigned> friend struct topaz::dma::EventBatch;
     friend struct topaz::dma::Stamp; // shared time-stamp priming and reset
     friend struct topaz::dma::StreamRoute<Flow::engine>;
     Flow *flow;
     static_assert(Flow::engine == 1 || Flow::engine == 2);
-    static_assert(Flow::limit <= PXIeWaveBufferBytes);
+    static_assert(Flow::limit<=PXIeWaveBufferBytes || (Flow::engine==1 && (Flow::limit==PXIeBulkWindowBytes || Flow::limit==PXIeLargeWindowBytes || Flow::limit==PXIeEightWindowBytes || Flow::limit==PXIePairBufferWindow)));
     static constexpr uint32_t base = 0x2000 + Flow::engine*256;
     PCI *pci;
     uint8_t bar;
@@ -547,11 +570,26 @@ public:
         if (!command(0)) { r.fail(Fault::command); return; }
         r.phase = Phase::buffers;
         if constexpr (Flow::limit) {
-            static_assert((Flow::extent<=page || (Flow::engine==1 && Flow::extent==PXIeWaveBufferBytes)) &&
+            static_assert((Flow::extent<=page || (Flow::engine==1 && (Flow::extent==PXIeWaveBufferBytes ||
+                          (Flow::limit==PXIeBulkWindowBytes && Flow::extent==PXIeBulkBufferBytes) ||
+                          ((Flow::limit==PXIeEightWindowBytes || Flow::limit==PXIePairBufferWindow) && Flow::extent==PXIeEightBufferBytes) ||
+                          (Flow::limit==PXIeLargeWindowBytes && Flow::extent==PXIeLargeBufferBytes)))) &&
                           Flow::extent>=Flow::limit && Flow::extent%32==0);
             if constexpr (Flow::limit==PXIeDoubleWindowBytes) {
                 static_assert(Flow::engine==1 && Flow::extent==PXIeWaveBufferBytes);
                 pages.doubleWindow=true;
+            }
+            if constexpr (Flow::limit==PXIeEightWindowBytes || Flow::limit==PXIePairBufferWindow) {
+                static_assert(Flow::engine==1 && Flow::extent==PXIeEightBufferBytes);
+                pages.bulkWindow=true;
+                pages.largeWindow=PXIeSweep8M;
+            } else if constexpr (Flow::limit==PXIeLargeWindowBytes) {
+                static_assert(Flow::engine==1 && Flow::extent==PXIeLargeBufferBytes);
+                pages.bulkWindow=true;
+                pages.largeWindow=PXIeSweep2M;
+            } else if constexpr (Flow::limit==PXIeBulkWindowBytes) {
+                static_assert(Flow::engine==1 && Flow::extent==PXIeBulkBufferBytes);
+                pages.bulkWindow=true;
             }
             pages.extent=Flow::extent;
         }

@@ -18,7 +18,7 @@ def verified(data):
     return data
 
 
-DESK_BUILDS = (274, 275, 276, 277, 278, 279)
+DESK_BUILDS = (274, 275, 276, 277, 278, 279, 280, 285, 286, 287, 288, 289)
 
 
 def completed_desk(cards, version):
@@ -40,6 +40,50 @@ def completed_desk(cards, version):
         if path.is_symlink() or not path.is_file():
             raise ValueError("缺少原始会话回执")
         return json.loads(path.read_bytes())
+    if version == 289:
+        # No file was published by the second run. Reconcile the one
+        # completed pair and the exact, fully quiescent stop on A.
+        from tools.verify_ram_stop import audit, session
+        _, _, last = session(version)
+        expected = json.loads((project / "docs/v289-ram.json").read_bytes())
+        if not identical(load(last + "-end").get("cards"), cards) or not identical(
+                audit(root, version), expected):
+            raise ValueError("双卡内存基线、高速档停机记录或设备状态不一致")
+        return
+    if version in (286, 287):
+        # The last three rounds have the same rate. Bind all five records
+        # to their actual ordinals and to both independent service snapshots.
+        from tools.verify_ram import audit
+        modes = (["4s-250", "4s-333", "4s-400", "4s-400", "4s-400"] if version == 286 else
+                 ["4s-200-8m", "4s-400-8m", "4s-500-8m", "4s-500-8m", "4s-500-8m"])
+        end = "5-" + modes[-1]
+        expected = json.loads((project / f"docs/v{version}-ram.json").read_bytes())
+        if not identical(load(end + "-end").get("cards"), cards):
+            raise ValueError("当前双卡服务与第五轮内存流记录不一致")
+        if not identical(audit(root, version, modes, include_timing=True), expected) or not identical(
+                audit(root, version, modes), load("verified-" + end)):
+            raise ValueError("内存流采集顺序、设备状态或计时记录与实测不一致")
+        return
+    if version in (285, 288):
+        # Only the four completed local Buffer commands identify this
+        # binding, including the independent end state of each card.
+        from tools.verify_buffer import audit as audit_buffer
+        last = "buffer-2-B"
+        if not identical(load(last).get("cards"), cards):
+            raise ValueError("目标卡与全带宽 Buffer 末次枚举不符")
+        library = Path.home() / "Library/Application Support/ScopeDesk/SD200"
+        expected = json.loads((project / f"docs/v{version}-buffer.json").read_bytes())
+        if not identical(audit_buffer(root, library, 4, command_times=True, version=version),
+                         expected, load("verified-" + last)):
+            raise ValueError("双卡全带宽 Buffer 记录、停机状态或时序与实测归档不符")
+        return
+    if version == 280:
+        from tools.verify_ram import audit
+        expected = json.loads((project / "docs/v280-ram-wide.json").read_bytes())
+        if not identical(load("wide-end").get("cards"), cards) or not identical(
+                audit(root, version, ["wide"]), expected, load("verified-ram")):
+            raise ValueError("双卡内存流回执与当前绑定或停机状态不一致")
+        return
     if version == 279:
         from tools.verify_desk_duo import audit as check_duo
         if not identical(load("duo-4").get("cards"), cards):

@@ -1,10 +1,36 @@
 import SwiftUI
 
+@MainActor
+final class DeskTermination:NSObject,NSApplicationDelegate {
+    weak var model:DeskModel?
+
+    func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
+        guard let model else {return .terminateNow}
+        if model.sdStop != nil || model.memoryRecords.contains(where:{$0.saving}) {
+            let alert=NSAlert()
+            alert.messageText=L("Wait for capture or saving to finish before quitting.")
+            alert.addButton(withTitle:L("OK"))
+            alert.runModal()
+            return .terminateCancel
+        }
+        let unsaved=model.memoryRecords.filter {$0.saved==nil}.count
+        guard unsaved>0 else {return .terminateNow}
+        let alert=NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText=L("Quit with unsaved recordings?")
+        alert.informativeText=L("Releasing {0} in-memory recordings will discard their original stream data.",unsaved)
+        alert.addButton(withTitle:L("Keep ScopeDesk open"))
+        alert.addButton(withTitle:L("Quit without saving"))
+        return alert.runModal()==NSApplication.ModalResponse.alertSecondButtonReturn ? .terminateNow:.terminateCancel
+    }
+}
+
 #if !PXIE_NATIVE_DESK
 @main
 #endif
 @MainActor
 struct ScopeDeskApp: App {
+    @NSApplicationDelegateAdaptor(DeskTermination.self) private var termination
     @StateObject private var language: DeskLanguage
     @StateObject private var desk: DeskModel
     @StateObject private var guide: GuideLibrary
@@ -22,6 +48,7 @@ struct ScopeDeskApp: App {
     var body: some Scene {
         Window("ScopeDesk", id: "scope") {
             DeskWorkspace(desk: desk, language: language)
+                .onAppear {termination.model=desk}
                 .task { await desk.watchDevices() }
         }
         .defaultSize(width: 1350, height: 842)

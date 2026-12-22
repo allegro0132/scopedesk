@@ -50,13 +50,24 @@ struct SD200OperationPicker: View {
 private struct SD200StreamSize: View {
     let seconds:Int
     let both:Bool
+    var layout:RingLayout = .ordinary
+    var importBytes:Int=0
     var body:some View {
-        if let cost=SD200StreamCost(seconds:seconds,both:both) {
+        if let cost=SD200StreamCost(seconds:seconds,both:both,layout:layout,importBytes:importBytes) {
             VStack(alignment:.leading,spacing:3) {
                 Text(both ? L("Two cards · {0} MB/s of ADC codes in total",cost.throughput)
                           : L("One card · {0} MB/s of ADC codes",cost.throughput))
-                Text(both ? L("Two files · up to {0} MB total",cost.mb)
-                          : L("One file per card · {0} MB maximum each",cost.mb))
+                if let rate=layout.bulk,let cadence=DeskReadCadence(rate) {
+                    Text(L("ADC payload · {0}",cadence.retainedSize))
+                    Text(L("With checks · {0} MB",cost.mb))
+                } else {
+                    Text(L("Waveform · {0} MB",cost.mb))
+                }
+                Text(L("RAM estimate · {0}",DeskStreamPlan.storage(cost.requiredSpace)))
+                if cost.importBytes>0 {
+                    Text(L("Includes {0} to load the previous recording.",DeskStreamPlan.storage(cost.importBytes)))
+                        .fixedSize(horizontal:false,vertical:true)
+                }
             }.font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
         }
     }
@@ -120,13 +131,14 @@ private struct DeskStreamResume: View {
                     Image(systemName:"checkmark.circle.fill").foregroundStyle(DeskColor.accent)
                     Text(L("A session · {0}",String(selected.lastPathComponent.prefix(8)))).font(mono(11))
                     Spacer()
-                    Button {
-                        NSWorkspace.shared.activateFileViewerSelecting([selected])
-                    } label: {
-                        Image(systemName:"folder")
-                    }.help(L("Show session in Finder"))
+                    if selected.isFileURL {
+                        Button {
+                            NSWorkspace.shared.activateFileViewerSelecting([selected])
+                        } label: {Image(systemName:"folder")}.help(L("Show session in Finder"))
+                    } else {Image(systemName:"memorychip").foregroundStyle(DeskColor.accent)}
                 }
-                DeskHint(L("The driver will verify A’s files before starting B."))
+                DeskHint(selected.isFileURL ? L("The driver will verify A’s files before starting B."):
+                         L("A is in memory. B will be added after checking A."))
             } else if let candidates {
                 if candidates.count==1,let item=candidates.first {
                     Text(L("A · round {0} · {1} s · {2}",item.round,item.seconds,item.shortName))
@@ -190,7 +202,8 @@ struct SD200Controls: View {
 
     var body: some View {
         if let item = desk.replayedSD200 {
-            DeskSection(L("SD200 · file playback"),"doc.waveform") {
+            DeskSection(item.file.isFileURL ? L("SD200 · file playback"):L("SD200 · memory playback"),
+                        item.file.isFileURL ? "doc.waveform":"memorychip") {
                 HStack {
                     Button { desk.showDevices() } label: {
                         Label(L("Device settings"),systemImage:"slider.horizontal.3")
@@ -198,8 +211,13 @@ struct SD200Controls: View {
                     Button(L("Open SD200…")) { desk.chooseSD200() }
                 }
                 playback(item)
-                Button(L("Show recording in Finder")) {
-                    NSWorkspace.shared.activateFileViewerSelecting([item.file])
+                if item.file.isFileURL {
+                    Button(L("Show recording in Finder")) {
+                        NSWorkspace.shared.activateFileViewerSelecting([item.file])
+                    }
+                } else if let entry=desk.shownMemory {
+                    DeskRAMSaveButton(desk:desk,entry:entry)
+                    Button(L("In-memory recordings")) {desk.showingStreamMemory=true}
                 }
             }
         } else { hardwareControls }
@@ -355,7 +373,8 @@ struct SD200Controls: View {
         let single=SD200SingleStreams(target,preferred:desk.sdSeconds)
         let seconds=single.seconds
         let menu=SD200Operations(single.actions,preferred:desk.devices.preferred)
-        let choices=menu.actions
+        let rates=SD200SingleStreams.RateChoices(menu.actions,preferred:desk.sdRate)
+        let choices=menu.actions.filter {$0.bulkRate==rates.selected}
         let continuing = !choices.isEmpty && choices.allSatisfy(DeskStreamSession.needsA)
         let needFolder = continuing && desk.streamDestination(target)==nil
         let availableDurations=RingReport.duoDurations(version:target.version)
@@ -607,7 +626,7 @@ struct SD200Controls: View {
             }
             #endif
             if choices.contains(where: { $0.seconds > 0 && $0 != .duo }) {
-                if !single.inProgress {
+                if !single.inProgress && single.durations.count>1 {
                     Picker(L("Single-card stream"), selection: Binding(get:{seconds},set:{desk.sdSeconds=$0})) {
                         ForEach(single.durations, id: \.self) { n in
                             if n==5 {
@@ -615,19 +634,30 @@ struct SD200Controls: View {
                             } else if n==6 {
                                 Text(L("Input clock check · 6, 9 and 15 s")).tag(n)
                             } else {
-                                Text(L("{0} s · ÷{1}", n, RingReport.divider(n))).tag(n)
+                                Text(L("{0} s · ÷{1}", n, rates.layout(for:n).divisor(n))).tag(n)
                             }
                         }
                     }
                 }
-                SD200StreamSize(seconds:seconds,both:false)
+                if !rates.available.isEmpty {
+                    Picker(L("Stream rate"),selection:Binding(get:{rates.selected},set:{desk.sdRate=$0})) {
+                        if rates.optional {Text(verbatim:"\(8000/RingReport.periodNS(seconds)) MB/s").tag(BulkRate?.none)}
+                        ForEach(rates.available,id:\.self) { rate in
+                            let label=rate == .large500 ? L("{0} · tight deadline",rate.menuLabel):rate.menuLabel
+                            Text(verbatim:label).tag(Optional(rate))
+                        }
+                    }
+                    .disabled(rates.available.count==1 && !rates.optional)
+                }
+                SD200StreamSize(seconds:seconds,both:false,layout:rates.layout(for:seconds),
+                                importBytes:desk.streamImportBytes(target))
                 if RingReport.wraps(seconds) {
                     DeskHint(L("Record A, then B at the same duration. A stop finishes the current boundary check. One round only."))
                 }
-                if single.clock==nil && !StreamLevels.hasTwoInputs(RingReport.divider(seconds)) {
-                    if RingReport.frontClock(seconds,version:target.version),
-                       choices.contains(where:{ if case .stream(_,seconds,_,let mode) = $0 {return mode=="front" || mode=="wide"}; return false }) {
-                        DeskHint(L("This single-card recording selects both inputs. Live values stay in codes until the saved clock and front-end checks pass."))
+                if single.clock==nil && !StreamLevels.hasTwoInputs(rates.layout(for:seconds).divisor(seconds)) {
+                    if rates.layout(for:seconds).hasFrontClock(seconds,version:target.version),
+                       choices.contains(where:{ if case .stream(_,seconds,_,let mode) = $0 {return mode=="front" || mode=="wide" || rates.selected != nil}; return false }) {
+                        DeskHint(L("Both inputs show live ADC codes. After capture, ScopeDesk checks the clock and front end in memory before estimating mV."))
                     } else {
                         DeskHint(L("Input mapping is unverified at this rate. Only raw codes are available."))
                     }
@@ -659,6 +689,11 @@ struct SD200Controls: View {
                         }
                     }
                     #endif
+                } else if let rate=action.bulkRate {
+                    DeskHint(rate.memoryHint)
+                    DeskHint(L("A then B at the same rate. High impedance DC · 1 Vpp · 20 MHz · zero offset. Keep both cards disconnected."))
+                    let plan=SD200Plan(target:target,action:action)
+                    Button(plan.title) {desk.captureSD200(plan)}.disabled(!desk.sdDisconnected || desk.sdProfiles.count != 2 || needFolder)
                 } else if case .stream(_,1,1,"wide")=action {
                     DeskHint(L("One round, A then B. Leave cables disconnected. Both inputs use 1 Vpp, 20 MHz, 1 MΩ DC and zero offset. Each DMA read supplies two preview blocks."))
                     let widePlan=SD200Plan(target:target,action:action)
@@ -710,7 +745,7 @@ struct SD200Controls: View {
                         DeskHint(L("Load the verified calibration tables to select an input threshold."))
                     }
                 } else if action == .duo,let pass=target.nextDuoRound {
-                    SD200StreamSize(seconds:20,both:true)
+                    SD200StreamSize(seconds:20,both:true,importBytes:desk.streamImportBytes(target))
                     DeskDuoRepeatControls(desk:desk,target:target,pass:pass)
                 } else if action == .duo {
                     if target.version>=148 {
@@ -1249,7 +1284,15 @@ struct SD200Controls: View {
                 }
             }.disabled(desk.locked)
             if item.supportsStreamArrays,let report=item.streamFile?.report {
-                Button(L("Export complete stream as NPY…")) { desk.exportSD200Arrays() }.disabled(desk.locked)
+                let memory=desk.shownMemory
+                if memory?.arrayProgress==nil {
+                    Button(L("Export complete stream as NPY…")) {desk.exportSD200Arrays()}
+                        .disabled(desk.locked).accessibilityIdentifier("desk.stream.exportNPY")
+                }
+                if let memory {
+                    DeskNPYStatus(entry:memory)
+                    DeskHint(L("Export directly from RAM. The original recording and its receipts stay in memory."))
+                }
                 DeskHint(L("Each card saves {0} rows of two raw ADC codes. The JSON index keeps separate clocks and any available scale estimates.",2*report.groups))
             }
             if desk.sdStreamPairs {
@@ -1508,7 +1551,7 @@ struct SD200Controls: View {
                 Text(front.tableSHA256).font(mono(10)).textSelection(.enabled)
             }
             Text(L("{0} DMA windows · ÷{1}", file.report.frames, file.report.divisor)).font(mono(11))
-            SD200TransferTiming(value:file.budget)
+            SD200TransferTiming(value:file.budget,hostBytesPerSecond:file.report.hostBytesPerSecond)
             if file.report.origin != "fixture", let fit=file.clock.fit {
                 Text(L("Write cursor · {0} groups/s",fit.groupsPerSecond.formatted(.number.precision(.fractionLength(1)))))
                     .font(mono(11)).textSelection(.enabled)
@@ -1523,6 +1566,7 @@ struct SD200Controls: View {
 
 private struct SD200TransferTiming:View {
     let value:RingBudget
+    let hostBytesPerSecond:Int?
     func rate(_ bytes:Int)->String { (Double(bytes)/1e6).formatted(.number.precision(.fractionLength(3))) }
     var body:some View {
         DisclosureGroup(L("Transfer timing · {0}",value.card)) {
@@ -1530,6 +1574,10 @@ private struct SD200TransferTiming:View {
                 if ["fixture","simulation"].contains(value.origin) {DeskHint(L("Simulated timing only."))}
                 if let actual=value.payloadBytesPerSecond,let d=value.blockInterval {
                     Text(L("Retained {0} · nominal {1} MB/s",rate(actual),rate(value.nominalBytesPerSecond)))
+                    if let hostBytesPerSecond {
+                        Text(L("Mac · {0} MB/s",rate(hostBytesPerSecond)))
+                            .help(L("Average payload rate on this card since the first DMA arrived in Mac memory."))
+                    }
                     Text(L("Block interval · median {0} · p95 {1} µs",d.medianUS,d.p95US))
                     DeskHint(L("Excludes the first block and duplicate bytes. Includes pacing and other card activity."))
                 }
@@ -1568,7 +1616,7 @@ private struct SD200AnalogShortcut: View {
                 if a.independent || b.independent {
                     DeskHint(L("Check both cards at 1 MΩ DC. Each input keeps its own range and filter. A can also trigger both cards on two hardware edges."))
                 } else {
-                    DeskHint(L("Range and bandwidth apply to both inputs on the selected card. 300 MHz requests the unfiltered high-impedance path."))
+                    DeskHint(L("Full bypasses the low-pass filter. After preparation, select 50 Ω for up to 500 MHz or 1 MΩ for up to 300 MHz. Probe bandwidth may be lower."))
                 }
                 if let start=desk.setupPlan(target) {
                     Button(start.startsCold ? L("Run seven preparation steps"):L("Run six preparation steps")) {
@@ -1896,7 +1944,7 @@ private struct SD200ProbeReadout:View {
     var body:some View {
         DisclosureGroup(L("1 kHz square wave · {0}",file.report.card)) {
             VStack(alignment:.leading,spacing:7) {
-                DeskHint(L("Scan the saved ADC columns using nominal time. This does not enable PFI or verify the source, timebase, or input mapping."))
+                DeskHint(L("Scan the recorded ADC columns using nominal time. This does not enable PFI or verify the source, timebase, or input mapping."))
                 if let report {
                     ForEach(report.lanes,id:\.lane) { lane in column(lane) }
                     Button(L("Copy square wave CSV")) {
@@ -2545,12 +2593,24 @@ private struct SD200PositionControl: View {
                         Text(String(n.rawValue)).tag(n)
                     }
                 }.pickerStyle(.segmented).disabled(!enabled)
-                if depth != .two {
-                    if depth == .sixteen && profile.version<219 {
-                        DeskHint(L("This record count has only been tested with simulated hardware."))
-                    }
-                    DeskHint(L("One arm · {0} DMA pages · about {1} MiB on disk. No repeat. The driver generates the references locally.",depth.pages,(65536+depth.pages*PXIeFullBytes+1048575)/1048576))
+                if depth == .sixteen && profile.version<219 {
+                    DeskHint(L("This record count has only been tested with simulated hardware."))
                 }
+            }
+            if case .manual=action,let key=choice.localKey(preset:profile.testPresetField,version:profile.version),
+               ManualReport.largeBuffer(version:profile.version,key:key,depth:depth) {
+                let layout=FullReadLayout(api:UInt64(0x51600000+profile.version-5),depth:depth,key:UInt64(key))
+                let reads=layout.transfers(depth)
+                let mib=(ManualFile.headerSize+layout.bodyBytes(depth)+1048575)/1048576
+                if depth == .two {
+                    DeskHint(L("Buffer · 2 records · {0} DMA reads · {1} MiB on disk. Each record keeps 2,639,936 ADC groups.",
+                               reads.lowerBound,mib))
+                } else {
+                    DeskHint(L("Buffer · {0} records · {1}–{2} DMA reads · {3} MiB on disk. One arm with local references. No repeat.",depth.rawValue,
+                               reads.lowerBound,reads.upperBound,mib))
+                }
+            } else if multi && depth != .two {
+                DeskHint(L("One arm · {0} DMA pages · about {1} MiB on disk. No repeat. The driver generates the references locally.",depth.pages,(65536+depth.pages*PXIeFullBytes+1048575)/1048576))
             }
             if term != 0 {
                 DeskHint(action.seconds==0 ?
@@ -2597,7 +2657,7 @@ private struct SD200RangeControl: View {
                     ? L("Check both inputs at 1 MΩ DC. After both cards pass, you can stream with these ranges and filters.")
                     : L("1 MΩ DC. Different settings enable the seven-frame test only. A new driver session is needed to choose another mode."))
             } else {
-                DeskHint(L("Range and bandwidth apply to both inputs on the selected card. 300 MHz requests the unfiltered high-impedance path."))
+                DeskHint(L("Full bypasses the low-pass filter. After preparation, select 50 Ω for up to 500 MHz or 1 MΩ for up to 300 MHz. Probe bandwidth may be lower."))
             }
         }
         if let plan=selectedPlan {
@@ -2652,7 +2712,7 @@ private struct SD200BandPicker:View {
     var body:some View {
         Picker(L("{0} · Analog bandwidth",name),selection:$band) {
             ForEach(TomicFrontPreset.bands,id:\.self) { mhz in
-                Text(verbatim:String(mhz)+" MHz").tag(mhz)
+                Text(verbatim:mhz==300 ? L("Full"):String(mhz)+" MHz").tag(mhz)
             }
         }.pickerStyle(.segmented)
     }

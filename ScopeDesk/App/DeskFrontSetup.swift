@@ -109,6 +109,24 @@ extension DeskModel {
     }
 }
 
+/// Two starting points for the four inputs. "Full" is the hardware
+/// low-pass bypass, encoded as 300 during high-impedance qualification.
+/// Neither preset selects a relay, starts a capture or saves preferences.
+enum DeskFrontStart:CaseIterable {
+    case buffer,stream
+
+    var draft:SD200FrontSelection {
+        let mhz=self == .buffer ? 300:20
+        return SD200FrontSelection(rangeMV:1000,bandMHz:mhz,secondMV:1000,secondMHz:mhz)
+    }
+
+    func matches(_ rows:[DeskFrontRow]) -> Bool {
+        rows.count==2 && rows.allSatisfy { row in
+            row.preset==DeskInputPreset(draft,port:row.preset.port)
+        }
+    }
+}
+
 /// One front-end draft per two-channel board. Completed rows describe the
 /// driver's actual front-end check and cannot be modified in this binding.
 struct DeskFrontRow:Identifiable,Equatable {
@@ -171,6 +189,18 @@ extension DeskModel {
             rows.append(DeskFrontRow(preset:preset,binding:binding,state:devices.state,verified:fixed))
         }
         return rows
+    }
+
+    func applyFrontStart(_ choice:DeskFrontStart,rows:[DeskFrontRow]) {
+        guard !locked,!waitingForDevice,!devices.rechecking,frontRows==rows,
+              rows.map(\.id)==["A","B"],rows.allSatisfy({!$0.verified}),
+              let a=DeskInputPreset(choice.draft,port:2)?.checked(2),
+              let b=DeskInputPreset(choice.draft,port:3)?.checked(3) else {return}
+        sdDisconnected=false
+        confirmSingle=false
+        devices.resetInputPaths()
+        devices.a=a
+        devices.b=b
     }
 
     func editFront(_ row:DeskFrontRow,input:Int,_ edit:DeskFrontRow.Edit) {

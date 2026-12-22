@@ -70,6 +70,19 @@ struct StreamFrontPlan:Codable,Equatable {
     let trim:TomicTrimReport
     let front:AnalogReport
 
+    /// Bind a complete live cache reply to one exact registry row.
+    /// This check also applies to Buffer, which can use a wider input filter.
+    func captureProfile(_ name:String,_ id:String,binding expected:UInt64?,row:[String:Int]) throws -> TomicProfile {
+        guard binding>0,binding==expected,row["PCICommand"]==0,row["ProbeVersion"]==table.version,
+              let p=TomicProfile(table,card:name,registryID:id),p.api==PXIeStampAPI,
+              table.published.allSatisfy({row[$0.key]==$0.value}),
+              trim.verified(against:p),trim.published.allSatisfy({row[$0.key]==$0.value}),
+              front.test == .front,front.card==name,front.registryID==id,
+              front.preset==TomicFrontPreset(snapshot:row),front.verified(against:p),
+              front.published.allSatisfy({row[$0.key]==$0.value}) else {throw Self.invalid}
+        return p
+    }
+
     func qualified(replay:Bool=false) throws -> TomicProfile {
         guard binding>0,let p=TomicProfile(table,card:table.card,registryID:table.registryID,
               use:replay ? .fastArchive(fixture:false):.live)?.qualified(front.preset),
@@ -176,13 +189,16 @@ struct StreamPreviewScale:Equatable,Sendable {
 }
 
 extension StreamPreviewClock {
-    func matches(_ plan:StreamPreviewScale,seconds:Int,round expected:Int,doubleWindow:Bool=false)->Bool {
-        let layout=RingLayout(doubleWindow:doubleWindow)
-        if doubleWindow && (plan.version<268 || seconds != 1 || round != 1 || frontKey != 1000) {return false}
+    func matches(_ plan:StreamPreviewScale,seconds:Int,round expected:Int,doubleWindow:Bool=false,bulk:BulkRate?=nil)->Bool {
+        let layout=bulk.map(RingLayout.init(bulk:)) ?? RingLayout(doubleWindow:doubleWindow)
+        if bulk != nil && doubleWindow {return false}
+        if bulk != nil || doubleWindow {
+            guard layout.acceptsWindow(seconds:seconds,version:plan.version,round:round,frontKey:frontKey) else {return false}
+        }
         guard api==PXIeStampAPI,plan.version>=231,plan.version==Int(api)-0x51600000+5,
-              RingReport.frontClock(seconds,version:plan.version),method==(doubleWindow ? PXIeRingDoubleOne:RingReport.selector(seconds)),
+              layout.hasFrontClock(seconds,version:plan.version),method==layout.method(seconds),
               source==PXIeRingAfterFront,steps==15,normalADC==PXIeStreamNormalADC,
-              divisor==RingReport.divider(seconds),ratio==(0x02000000 | divisor),limit==layout.limit(seconds),
+              divisor==layout.divisor(seconds),ratio==(0x02000000 | divisor),limit==layout.limit(seconds),
               (1...PXIeRingRounds).contains(round),round==expected,frontKey==plan.frontKey,registry>0,
               plan.registryID=="0x"+String(registry,radix:16),plan.scales.count==2 else {return false}
         return centers==(plan.scales[0].offsetDAC | (plan.scales[1].offsetDAC<<16))
@@ -360,7 +376,7 @@ struct StreamLevels:Encodable,Equatable {
     let unit="mV-est"
 
     static func data(_ file:RingFile) throws -> Data {
-        try sidecar(file.report,folder:file.url.deletingLastPathComponent())
+        try file.image?.front ?? sidecar(file.report,folder:file.url.deletingLastPathComponent())
     }
     private static func sidecar(_ report:RingReport,folder:URL) throws -> Data {
         let card=report.card
@@ -389,8 +405,13 @@ struct StreamLevels:Encodable,Equatable {
         let position:TomicPosition
         let digest:String
 
-        init(_ report:RingReport,folder:URL) throws {
-            let data=try StreamLevels.sidecar(report,folder:folder)
+        init(_ file:RingFile) throws {
+            try self.init(file.report,folder:file.url.deletingLastPathComponent(),bytes:file.image?.front)
+        }
+
+        init(_ report:RingReport,folder:URL,bytes:Data?=nil) throws {
+            let data=try bytes ?? StreamLevels.sidecar(report,folder:folder)
+            guard !data.isEmpty,data.count<=1048576 else {throw StreamFrontPlan.invalid}
             let plan=try JSONDecoder().decode(StreamFrontPlan.self,from:data)
             let encoder=JSONEncoder()
             encoder.outputFormatting=report.pairedArm==nil ? [.sortedKeys]:[.sortedKeys,.withoutEscapingSlashes]
@@ -404,8 +425,7 @@ struct StreamLevels:Encodable,Equatable {
         }
 
         static func pair(_ pair:DuoRecording) throws -> [Self] {
-            let folder=pair.url.deletingLastPathComponent()
-            let result=try [pair.a,pair.b].map {try Self($0.report,folder:folder)}
+            let result=try [pair.a,pair.b].map {try Self($0)}
             guard matches(result,pair:pair) else {throw StreamFrontPlan.invalid}
             return result
         }
@@ -431,7 +451,7 @@ struct StreamLevels:Encodable,Equatable {
               codes.card==report.card,codes.registryID==report.registryID,codes.origin==report.origin,
               codes.frameSHA256==report.sha256,codes.groups==report.groups,codes.lanes.count==4,
               let a=front.fields["RingFrontOffset0"],let b=front.fields["RingFrontOffset1"] else {throw StreamFrontPlan.invalid}
-        let (profile,position,digest)=try Self.context(report,folder:file.url.deletingLastPathComponent(),evidence:evidence)
+        let (profile,position,digest)=try Self.context(report,folder:file.url.deletingLastPathComponent(),evidence:evidence ?? Evidence(file))
         start=try report.stimulus != nil || front.gateSource ?
             StreamStartLevels.resolve(report,profile:profile,planSHA256:digest):nil
         let factors=try CenteredLevels.conversion(profile,position,UInt64(a)|(UInt64(b)<<16),layout:.decimated)

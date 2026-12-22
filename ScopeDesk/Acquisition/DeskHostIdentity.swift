@@ -27,6 +27,8 @@ enum DeskHostIdentity {
 struct DeskHostBuild: Equatable, Sendable {
     let number: Int
     let linkVersion: Int?
+    let streamPreview: Bool
+    let streamForward: Bool
 
     init?(_ info:[String:Any]) {
         guard info["CFBundleIdentifier"] as? String == DeskHostIdentity.identifier,
@@ -37,8 +39,12 @@ struct DeskHostBuild: Equatable, Sendable {
         if info["SD200NativeDesk"] as? Bool == true,
            let api = info["SD200DeskLinkVersion"] as? Int, (18..<65536).contains(api) {
             linkVersion = api
+            streamPreview = info["SD200RAMPreview"] as? String == "windows-1"
+            streamForward = streamPreview && info["SD200RAMForward"] as? String == "frames-1"
         } else {
             linkVersion = nil
+            streamPreview = false
+            streamForward = false
         }
     }
 

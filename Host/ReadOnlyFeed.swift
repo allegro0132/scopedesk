@@ -12,6 +12,7 @@ struct ScopeUpdate: Sendable {
     var target:Int=PXIeStreamBlocks
     var divisor:Int=PXIeStreamDivisor
     var previewClock:StreamPreviewClock?=nil
+    var hostBytesPerSecond:Int?=nil
 }
 
 final class ReadOnlyFeed: @unchecked Sendable {

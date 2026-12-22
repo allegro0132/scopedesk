@@ -49,6 +49,25 @@ struct DuoTiming:Codable,Equatable {
     }
 }
 
+extension StreamMemory {
+    func saveVerified(to folder:URL,progress:StreamSaveProgress?=nil) throws {
+        try export(to:folder,progress:progress) { stage,checked in
+            if note(DuoRecording.filename) != nil {
+                let pair=try DuoRecording.fromMemory(self)
+                let saved=try DuoRecording.inspect(stage.appendingPathComponent(DuoRecording.filename),copies:checked)
+                guard saved.index==pair.index else {throw Self.invalid}
+            } else if note(DuoNoStart.filename) != nil {
+                guard try DuoNoStart.published(stage)==DuoNoStart.fromMemory(self) else {throw Self.invalid}
+            } else {
+                for name in ["A","B"] where note(name+"-no-start.json") != nil {
+                    guard try RingReport.reopen(stage,card:name,noStart:true)==outcome(name,noStart:true).report
+                    else {throw Self.invalid}
+                }
+            }
+        }
+    }
+}
+
 /// The only entry point to a saved pair is its manifest. Member names are
 /// fixed, never paths supplied by a recording. Rebuild all timing bounds
 /// from the retained frames and compare the two canonical report digests.
@@ -247,7 +266,22 @@ struct DuoRecording {
                            stops:[a,b].map{Int($0.report.summary[2]&0xffffffff)})
     }
 
-    static func members(_ folder:URL) throws -> [RingFile] {
+    static func fromMemory(_ memory:StreamMemory, publishing expected:Index?=nil) throws -> Self {
+        guard let a=memory.wave("A"),let b=memory.wave("B"),
+              memory.note(DuoNoStart.filename)==nil,
+              memory.note("A-no-start.json")==nil,memory.note("B-no-start.json")==nil
+        else {throw invalid}
+        let index=try build(a,b)
+        let canonical=try bytes(index)
+        if let expected {
+            guard expected==index else {throw invalid}
+            try memory.put(canonical,filename)
+        }
+        guard try memory.data(filename)==canonical else {throw invalid}
+        return Self(url:memory.folder.appendingPathComponent(filename),index:index,a:a,b:b)
+    }
+
+    private static func members(_ folder:URL,copies:[String:RingFile]?=nil) throws -> [RingFile] {
         var info=stat()
         for name in ["A-no-start.json","B-no-start.json",DuoNoStart.filename] {
             guard lstat(folder.appendingPathComponent(name).path,&info) != 0,errno==ENOENT else {throw invalid}
@@ -257,16 +291,27 @@ struct DuoRecording {
             let v=try url.resourceValues(forKeys:[.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey])
             guard v.isRegularFile==true,v.isSymbolicLink != true,let n=v.fileSize,n>0,n<=RingWriter.maximumFileBytes
             else {throw invalid}
+            if let copies {
+                guard copies.count==2,let file=copies[card],file.url==url,file.image==nil,
+                      file.report.pairedArm != nil else {throw invalid}
+                return file
+            }
             return try RingFile.open(url,pairedMember:true)
         }
     }
 
     static func open(_ url:URL) throws -> Self {
+        try inspect(url,copies:nil)
+    }
+
+    // Only the in-process saver may supply freshly verified staged files.
+    // Every external open re-reads the complete members.
+    fileprivate static func inspect(_ url:URL,copies:[String:RingFile]?) throws -> Self {
         guard url.isFileURL,url.lastPathComponent==filename,
               try url.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink != true else {throw invalid}
         let raw=try boundedFile(url,maxMiB:1)
         guard raw.count<=4096 else {throw invalid}
-        let files=try members(url.deletingLastPathComponent())
+        let files=try members(url.deletingLastPathComponent(),copies:copies)
         let index=try build(files[0],files[1])
         guard try bytes(index)==raw else {throw invalid}
         return Self(url:url,index:index,a:files[0],b:files[1])
@@ -308,6 +353,17 @@ struct DuoNoStart: Codable, Equatable {
                  ids:r.compactMap{UInt64($0.registryID.dropFirst(2),radix:16)},expired:true,seconds:r[0].seconds)
         else {throw DuoRecording.invalid}
         return Self(cards:r,comparatorKey:key,waveformBytes:0,phaseVerified:false)
+    }
+
+    static func fromMemory(_ memory:StreamMemory,key:Int?=nil,published:Bool=true) throws -> Self {
+        guard memory.note(DuoRecording.filename)==nil else {throw DuoRecording.invalid}
+        let pair=try ["A","B"].map {try memory.outcome($0,noStart:true).report}
+        guard let choice=key ?? pair[0].sharedStart?.edgeKey else {throw DuoRecording.invalid}
+        let result=try checked(pair,key:choice)
+        if published {
+            guard try memory.data(filename)==DuoRecording.bytes(result) else {throw DuoRecording.invalid}
+        }
+        return result
     }
 
     static func published(_ folder:URL,key:Int?=nil) throws -> Self {

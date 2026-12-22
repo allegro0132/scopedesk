@@ -1,5 +1,6 @@
 #pragma once
 #include "../../Shared/Headers/StreamFlow.h"
+#include "../../Shared/Headers/BulkFlow.h"
 #include "DMALink.hpp"
 #include "../Tomic/TomicOrigin.hpp"
 
@@ -216,7 +217,7 @@ struct Result {
     }
 };
 
-enum class Layout { standard, shared, ring, circular, multiTurn };
+enum class Layout { standard, shared, ring, circular, multiTurn, bulkTurns };
 
 template<class PCI,class Timer,bool live=false,bool blocks=false,Layout layout=Layout::standard,unsigned periodNS=1000,
          bool restoreAnalog=false,unsigned slots=segments,bool jointListener=false,bool extendedSteps=false>
@@ -224,16 +225,20 @@ struct Capture {
     static_assert(!jointListener || ((slots==2 || slots==4 || slots==8 || slots==16) && layout==Layout::shared && !restoreAnalog));
     static_assert(slots==2 || ((slots==1 || slots==4 || slots==8 || slots==16) && layout==Layout::shared && (restoreAnalog || (slots>=4 && jointListener))));
     static constexpr bool multiTurn=layout==Layout::multiTurn, circular=multiTurn || layout==Layout::circular;
-    static constexpr bool shared=layout==Layout::shared, ring=layout==Layout::ring || circular;
+    static constexpr bool turns=layout==Layout::bulkTurns;
+    static constexpr bool shared=layout==Layout::shared, ring=layout==Layout::ring || circular || turns;
+    static constexpr bool largeTurns=turns && (periodNS==32 || periodNS==24 || periodNS==20 || periodNS==16 || periodNS==12);
+    static_assert(!turns || ((largeTurns || periodNS==100 || periodNS==80 || periodNS==64 || periodNS==40) &&
+                             live && blocks && slots==2 && !restoreAnalog));
     static_assert(!circular || ((periodNS==1000 || (multiTurn && periodNS==5000)) && slots==2 && !restoreAnalog));
-    static_assert(periodNS==1000 || (ring && (periodNS==400 || periodNS==600 || periodNS==2000 || periodNS==4000 || periodNS==5000 || periodNS==10000)));
+    static_assert(periodNS==1000 || (ring && (largeTurns || periodNS==40 || periodNS==64 || periodNS==80 || periodNS==100 || periodNS==400 || periodNS==600 || periodNS==2000 || periodNS==4000 || periodNS==5000 || periodNS==10000)));
     static_assert(!ring || (live && blocks && PXIeStreamNormalADC && !PXIeStreamBias));
     static_assert(!blocks || live);
     static_assert(!shared || (live && blocks && PXIeStreamNormalADC && !PXIeStreamBias));
     static constexpr uint32_t slotSpan=ring ? unsigned(PXIeRingStride) : shared ? 2u*PXIeCrossStride/slots : blocks ? unsigned(PXIeStreamStride) : span;
     static_assert(!extendedSteps || (shared && restoreAnalog && blocks && live && !jointListener && (slots==8 || slots==16)));
     static constexpr uint32_t maxCaptureUS=(extendedSteps || (jointListener && slots>4)) ?
-        PXIeBurstTotalUS+(slots-PXIeBurstCount)*PXIeBurstExtraUS : multiTurn ? (periodNS==5000 ? PXIeSlowFlowDeadlineUS:PXIeLongFlowDeadlineUS)+50000u : circular ? PXIeFlowDeadlineUS+50000u : ring ? (PXIeRingDeadlineUS/1000u)*periodNS+50000u : blocks ? PXIeStreamDeadlineUS+50000u : 250000u;
+        PXIeBurstTotalUS+(slots-PXIeBurstCount)*PXIeBurstExtraUS : turns ? (periodNS==12 ? PXIeFastDeadlineUS:periodNS==16 ? PXIeLarge500DeadlineUS:PXIeTurnDeadlineUS)+50000u : multiTurn ? (periodNS==5000 ? PXIeSlowFlowDeadlineUS:PXIeLongFlowDeadlineUS)+50000u : circular ? PXIeFlowDeadlineUS+50000u : ring ? (PXIeRingDeadlineUS/1000u)*periodNS+50000u : blocks ? PXIeStreamDeadlineUS+50000u : 250000u;
     // A disconnected two-input test may need 2 x 40.65 ms for DACs
     // and a final 10 ms selector settle after the controller is idle.
     static constexpr uint32_t cleanupUS=restoreAnalog ? 150000u:100000u;
@@ -267,11 +272,26 @@ struct Capture {
     bool clockPair=false;
     uint32_t rateWord() const {return rate|(clockPair ? 0x02000000u:0u);}
     uint64_t transferStart=0;
+    // Only D15 credits the measured, synchronous setup, once before ARM.
+    // The independent clock in Run::timely still starts at the arm command.
+    uint32_t frontSetupUS=0;
+    bool accountSetup(uint32_t us) {
+        static_assert(turns && periodNS==12);
+        const uint64_t now=timer.nowUS();
+        if (!us || us>=160000 || frontSetupUS || cleaning || now<start || now-start<us ||
+            now-start>=maxCaptureUS) return r.fail(Error::timeout);
+        frontSetupUS=us;
+        return true;
+    }
 
     bool available() {
         if (lost || !__atomic_load_n(online,__ATOMIC_ACQUIRE)) return r.fail(Error::offline);
         if (timed && !cleaning && timer.nowUS()-transferStart>=12000) return r.fail(Error::timeout);
-        return timer.nowUS()-(cleaning?cleanupStart:start)<(cleaning?cleanupUS:maxCaptureUS) || r.fail(Error::timeout);
+        uint32_t budget=cleaning ? cleanupUS:maxCaptureUS;
+        if constexpr (turns && periodNS==12) {
+            if (!cleaning) budget+=frontSetupUS;
+        }
+        return timer.nowUS()-(cleaning?cleanupStart:start)<budget || r.fail(Error::timeout);
     }
     bool get(uint32_t offset,uint32_t &v) {
         if (!available()) return false;
@@ -434,7 +454,7 @@ struct Capture {
             return r.fail(Error::context);
         if (edgeInput && !blocks) return r.fail(Error::context);
         if (clockPair && (!ring || circular || edgeInput || r.clockSteps ||
-            !(periodNS==400 || periodNS==2000 || periodNS==4000 || periodNS==10000)))
+            !(largeTurns || periodNS==40 || periodNS==64 || periodNS==80 || periodNS==100 || periodNS==400 || periodNS==2000 || periodNS==4000 || periodNS==10000)))
             return r.fail(Error::context);
         r.stage=Stage::input;
         // Reassert the same ADC data mode used after alignment, with
@@ -500,8 +520,10 @@ struct Capture {
         return stop(state,true);
     }
     bool once() { return prepare() && acquire(); }
-    bool arm(uint32_t previous=0) {
-        if (previous && (!live || previous>=slotSpan)) return r.fail(Error::context);
+    bool arm(uint32_t previous=0,uint32_t priorTurn=0) {
+        if (priorTurn) {
+            if (!turns || !r.rearmed || !PXIeTurnTerminal(priorTurn,previous)) return r.fail(Error::context);
+        } else if (previous && (!live || previous>=slotSpan)) return r.fail(Error::context);
         if (r.resumedJointSteps && (!shared || !live || !blocks || slots!=4 || extendedSteps ||
             previous || !r.rearmed || r.resumedInputDepth || r.quietCursor || jointListener==restoreAnalog ||
             PXIeStampAPI<PXIeJointRearmAPI)) return r.fail(Error::context);

@@ -85,13 +85,25 @@ struct ManualReport:Codable,Equatable {
         return TomicPosition(local:key,preset:p.field,version:version)
     }
 
+    static func largeBuffer(version:Int,key:Int,depth:InputDepth) -> Bool {
+        guard (116...Int(PXIeStampAPI)-0x51600000+5).contains(version), (0..<(1<<28)).contains(key) else {return false}
+        return pxieTomicBufferLayout(UInt64(0x51600000+version-5),UInt64(depth.rawValue),UInt64(key)) != 0
+    }
+    static func accepts(_ transfers:Int,version:Int,key:Int,depth:InputDepth) -> Bool {
+        guard largeBuffer(version:version,key:key,depth:depth) else {return depth.transfers.contains(transfers)}
+        let layout=FullReadLayout(api:UInt64(0x51600000+version-5),depth:depth,key:UInt64(key))
+        return layout.transfers(depth).contains(transfers)
+    }
     static func publication(key:Int,range:Int,polls:Int,elapsed:Int,transfers:Int,
                             round:Int=1,receiver:Int?=nil,depth:InputDepth = .two)->[String:Int] {
+        // Caller has already validated the version, preset and read count.
+        let choices:[FullReadLayout]=[.pair,.legacyPair,.segmented]
+        let layout=choices.first {$0.allows(depth) && $0.transfers(depth).contains(transfers)} ?? .regular
         var fields=["ManualSource":1,"InputReady":1,"InputPhase":4,"InputFailure":0,"InputReadFailure":0,
          "InputControl":0,"InputStage":10,"InputKey":key,"InputRangeMV":range,
          "InputRecords":depth.rawValue,"InputPolls":polls,"InputObservedUS":elapsed,
          "InputEventBytes":32*depth.rawValue,"InputMaster":1,"InputRestored":1,"InputRetained":0,
-         "InputPages":depth.pages,"InputFrames":depth.frames,"InputTransfers":transfers]
+         "InputPages":layout.pages(depth),"InputFrames":layout.readsPerSlot*depth.rawValue,"InputTransfers":transfers]
         if depth != .two {fields["InputTarget"]=depth.rawValue}
         if let receiver {
             fields["ManualRound"]=round
@@ -118,7 +130,7 @@ struct ManualReport:Codable,Equatable {
         guard v.count==16,profile.api>=0x5160006f,profile.api==lo(0),
               let depth=InputDepth(local:v[0]),v[1]>0,profile.registryID=="0x"+String(v[1],radix:16),
               ["A","B"].contains(profile.card),
-              depth.transfers.contains(transfers) else {throw invalid}
+              accepts(transfers,version:profile.version,key:lo(2),depth:depth) else {throw invalid}
         let step=lo(2)==ReturnChange.key(profile.card)
         guard depth == .two || !step else {throw invalid}
         let number=depth == .two ? 1+(hi(10)>>8):1,series=profile.version>=133 && !step
@@ -197,7 +209,7 @@ struct ManualReport:Codable,Equatable {
                       TomicPosition(local:key,preset:preset.field,version:version) != nil,
                   let polls=row["InputPolls"],depth.localPolls.contains(polls),
                   let elapsed=row["InputObservedUS"],(depth.localMinimumUS+extra..<depth.localLimitUS+extra).contains(elapsed),
-                  let n=row["InputTransfers"],depth.transfers.contains(n),
+                  let n=row["InputTransfers"],accepts(n,version:version,key:key,depth:depth),
                   let receiver=version>=133 && !step ? row["ManualReceiver"]:0,
                   let number=version>=133 && !step ? row["ManualRound"]:1,
                   (1...PXIeFullPasses).contains(number),number==1 || (depth == .two && receiver==0x3c076),
@@ -310,20 +322,24 @@ struct ManualSource:FullCaptureSource {
               UInt64(timing.dma.busMasterWindowUS)<=w[1]-w[0] else {throw ManualReport.invalid}
         var records=[FullAnalogRecord]()
         var reads=0
+        let key=v[2]&0xffff_ffff
+        let layout=FullReadLayout(api:p.api,depth:depth,key:key)
         for (k,segment) in timing.segments.enumerated() {
             let cursor=v[13+2*k]>>32
             let record=try FullAnalogRecord(receiver:segment,after:records.last?.reference,cursor:cursor,
                                             depth:depth,ordinal:k+1)
             guard record.reference-record.start>=cursor/64 else {throw ManualReport.invalid}
             records.append(record)
-            for i in 0..<FullAnalogRecord.windows { reads+=try record.plan(i).reads.count }
+            for i in 0..<layout.readsPerSlot {
+                reads+=try record.plan(i,layout:layout).reads.count
+            }
         }
         let meta=try ManualReport.decode(Array(v.prefix(16)),profile:p,transfers:reads)
         guard (meta.change != nil)==change,w[1]-w[0]>=UInt64(meta.elapsedUS+500),
               let last=records.last,let first=records.first,
               last.reference-first.start+UInt64(PXIeCrossPostTicks)<=UInt64(meta.elapsedUS-(change ? PXIeReturnSettleUS:0))*(depth == .sixteen ? 157:200)+512
         else {throw ManualReport.invalid}
-        return try FullAnalogAudit(manual:v[1],card:card,api:p.api,records:records,tail:tail)
+        return try FullAnalogAudit(manual:v[1],card:card,api:p.api,records:records,tail:tail,key:key)
     }
 }
 typealias ManualFile=FullCaptureFile<ManualSource>

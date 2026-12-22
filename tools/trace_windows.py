@@ -88,7 +88,7 @@ def allocation(q, points, lanes=4):
     q.p(f + 0x40, q.s)
     q.p(f + 0xD8, 1, 4)
     ptr = q.alloc(8)
-    buf = q.alloc(65536)
+    buf = q.alloc(max(65536, ((points * 2 * lanes + 256 + 65535) // 65536) * 65536))
     allocation = []
     for a, n in q.ext.items():
         if "getPointerEPi" in n or "getPageLockedPointer" in n:

@@ -60,6 +60,7 @@ bash tests/full_capture.sh "$out/edge" "$fast"
 bash tests/paired_capture.sh "$out/edge" "$fast"
 # This suite validates full DMA pages. Exercise the same optimized decoder as the native desk.
 check SD200 -O -whole-module-optimization "${sd200[@]}" ScopeDesk/Acquisition/*.swift
+bash ScopeDesk/Tests/buffer_tones.sh
 "$out/test-SD200" --short-choices "$out"/edge/test-?.pxedge "$out"/edge/short-*/test-?.pxedge
 "$out/test-SD200" "$out/edge/test-A.pxedge" "$out/edge/test-B.pxedge" "$fast/test-A.pxfast" "$fast/test-B.pxfast" "$fast/test-AB.pxjoint" "$fast/input-AB.pxjoint"
 "${compiler[@]}" "${core[@]}" ScopeDesk/App/EventExport.swift \
@@ -70,6 +71,15 @@ bash ScopeDesk/Tests/test-server.sh
     ScopeDesk/Tests/{DeskTests,DeskDeviceTests,DeskConfigurationTests}.swift -o "$out/test-Desk"
 "$out/test-Desk"
 "$out/test-Desk" --check-pairs "$fast/test-A.pxfast"
+if [[ -n "${SD200_RAM_FIXTURE:-}" ]]; then
+    "$out/test-Desk" --check-ram "$SD200_RAM_FIXTURE"
+fi
+# Optional, read-only input from a completed sequential A and B session
+# with front-end evidence. Both tests write to private temporary folders.
+if [[ -n "${SD200_RAM_ARRAYS:-}" ]]; then
+    "$out/test-Desk" --check-ram-arrays "$SD200_RAM_ARRAYS"
+    bash ScopeDesk/Tests/ram_arrays.sh "$SD200_RAM_ARRAYS" "$(dirname "$SD200_RAM_ARRAYS")/B.pxstream"
+fi
 "$out/test-Desk" --check-open "$out/edge/test-A.pxedge" "$out/edge/test-B.pxedge" "$fast/test-B.pxfast" "$fast/test-AB.pxjoint"
 "${compiler[@]}" -O -whole-module-optimization "${modelSources[@]}" ScopeDesk/Assets/Pulse.swift \
     ScopeDesk/App/{Theme,TimePlot,SD200WindowPreview}.swift tests/StreamPlanFixture.swift \

@@ -1,6 +1,75 @@
 import Foundation
 import CryptoKit
 
+private final class CopyPasses: @unchecked Sendable {
+    private let lock=NSLock()
+    private var counts=[String:Int]()
+    func step(_ stage:SD200ReadStage) {
+        if case .frames(let card,let i,_)=stage {
+            lock.withLock {
+                precondition(counts[card,default:0]==i)
+                counts[card]=i+1
+            }
+        }
+    }
+    var verified:[String:Int] {lock.withLock {counts}}
+}
+
+/// Read real A/B publications from the queued pipe until the mandatory
+/// zero tag, then accept the two closed headers without replaying frames.
+private final class LivePairCopy: @unchecked Sendable {
+    private let pipe=Pipe()
+    private let sink:RingForwarder
+    private let done=DispatchSemaphore(value:0)
+    private let copy:StreamMemory
+    private let marker=Data("done".utf8)
+
+    init(_ memory:StreamMemory,seconds:Int) throws {
+        let writer=pipe.fileHandleForWriting
+        precondition(fcntl(writer.fileDescriptor,F_SETNOSIGPIPE,1) != -1)
+        sink=RingForwarder(writer){preconditionFailure("Unexpected broken pair pipe")}
+        try memory.forward(to:sink)
+        copy=StreamMemory(id:memory.id)
+        let version=Int(PXIeStampAPI)-0x51600000+5
+        let inbox=try RingInbox(id:memory.id,part:.pair,identities:["A":"0x721","B":"0x722"],
+                                seconds:seconds,version:version,layout:.ordinary)
+        DispatchQueue.global(qos:.userInitiated).async { [self] in
+            defer {done.signal()}
+            let input=pipe.fileHandleForReading
+            func read(_ n:Int) throws -> Data {try StreamMemory.exactRead(input,count:n)}
+            while true {
+                let tag=try! read(8).withUnsafeBytes {UInt64(littleEndian:$0.loadUnaligned(as:UInt64.self))}
+                if tag==0 {break}
+                try! inbox.accept(tag,read:read)
+                let size=RingLayout.ordinary.frame
+                let common=inbox.received/size/2
+                precondition(inbox.windows==common)
+            }
+            try! inbox.closeFrames()
+            precondition(!copy.ready && copy.empty)
+            let response=try! copy.receive(.pair,reply:true,staged:inbox,read:read)
+            precondition(marker==response)
+            try! StreamMemory.checkEOF(input)
+            try! input.close()
+            try! copy.seal()
+        }
+    }
+
+    func verify(_ memory:StreamMemory,_ pair:DuoRecording) throws {
+        let output=pipe.fileHandleForWriting,counts=try sink.finish()
+        precondition(counts==["A":pair.a.report.frames,"B":pair.b.report.frames])
+        try output.write(contentsOf:Data(count:8))
+        try memory.send(.pair,result:marker,forwarded:counts) {try output.write(contentsOf:$0)}
+        try output.close()
+        precondition(done.wait(timeout:.now() + .seconds(8)) == .success)
+        let received=try DuoRecording.fromMemory(copy)
+        precondition(received.index==pair.index && copy.byteCount==memory.byteCount)
+        for (a,b) in [(pair.a,received.a),(pair.b,received.b)] {
+            precondition(a.report==b.report && a.image?.frames==b.image?.frames && a.overview==b.overview)
+        }
+    }
+}
+
 /// The virtual endpoints publish the exact C++ driver frames. Each waits
 /// for the production reader to grant its ticket and copy the prior frame.
 private final class Endpoint: @unchecked Sendable {
@@ -11,6 +80,8 @@ private final class Endpoint: @unchecked Sendable {
     let front:RingFront?
     let start:[UInt64]
     var sent=0,previews=0
+    var lastPreview=Data()
+    var hostRate:Int?
     var seamStop:StreamStop?
     init(_ i:Int,_ file:URL,seconds:Int=8) throws {
         self.seconds=seconds
@@ -57,8 +128,8 @@ private final class Endpoint: @unchecked Sendable {
         precondition((count==0 && !start.isEmpty && PXIeDuoGateChoice(start[0]>>32) != 0) || (!start.isEmpty && [3,65,PXIeFlowTail+4].contains(count)) || count==4 || count==RingReport.limit(seconds) || (seconds==45 && count==PXIeFlowTail+4))
     }
     deinit {c.deinitialize(count:PXIeRingPage/MemoryLayout<PXIeRingControl>.stride);c.deallocate();mem.deallocate()}
-    func reader(_ folder:URL) throws -> DuoReader {
-        let w=try RingWriter(folder:folder,card:name,id:"0x"+String(id,radix:16),seconds:seconds,version:Int(PXIeStampAPI)-0x51600000+5)
+    func reader(_ folder:URL,memory:StreamMemory?=nil) throws -> DuoReader {
+        let w=try RingWriter(folder:folder,card:name,id:"0x"+String(id,radix:16),seconds:seconds,version:Int(PXIeStampAPI)-0x51600000+5,memory:memory)
         return DuoReader(testing:UnsafePointer(h),c,id:id,name:name,writer:w)
     }
     func produce(_ issue:String) throws -> [UInt64] {
@@ -215,13 +286,18 @@ struct DuoTests {
             try paired(input:input,output:output)
             return
         }
+        let ramMode=CommandLine.arguments.dropFirst(3).first=="--ram"
         func run(_ issue:String,seconds:Int=8,full:Bool=false) throws -> DuoRecording {
             let timed=seconds != 8
             let early=(!timed || !full) && issue != "complete" && issue != "front" && issue != "loads"
             let shifted=(timed && ![10,40,60].contains(seconds)) || ["loads","brief","swappedPositions","missingTag","badProof"].contains(issue)
             let preset=shifted || ["front","short","lost","single","duplicate","wrong","mixed"].contains(issue)
-            let folder=output.appendingPathComponent(issue)
-            try fm.createDirectory(at:folder,withIntermediateDirectories:false)
+            let memory=ramMode ? StreamMemory():nil
+            let forwarding=try memory.flatMap { ram in
+                ["complete","front","stop","short"].contains(issue) ? try LivePairCopy(ram,seconds:seconds):nil
+            }
+            let folder=memory?.folder ?? output.appendingPathComponent(issue)
+            if !ramMode {try fm.createDirectory(at:folder,withIntermediateDirectories:false)}
             let tag=early ? "brief":"loads"
             let first=preset ? (early ? "shortA.bin":"frontA.bin"):(early ? "earlyA.bin":"a.bin")
             let second=preset && issue != "mixed" ? (early ? "shortB.bin":"frontB.bin"):(early ? "earlyB.bin":"b.bin")
@@ -235,7 +311,7 @@ struct DuoTests {
                     precondition(PXIeDuoReleased(a.c)==0 && PXIeDuoReleased(b.c)==0)
                 }
             }
-            let ra=try a.reader(folder),rb=try b.reader(folder)
+            let ra=try a.reader(folder,memory:memory),rb=try b.reader(folder,memory:memory)
             let stop=StreamStop()
             if issue=="joinedStop" {a.seamStop=stop}
             if issue=="cancel" {stop.request()}
@@ -253,6 +329,8 @@ struct DuoTests {
                         }
                     }
                 }
+                endpoint.lastPreview=sample.data
+                endpoint.hostRate=sample.hostBytesPerSecond
                 endpoint.previews+=1
                 if early && issue != "joinedStop" && sample.card=="A" && sample.index==3 {stop.request()}
             },fronts:{
@@ -286,10 +364,62 @@ struct DuoTests {
             reject {_=try DuoRecording.build(files[1],files[0])}
             reject {_=try DuoRecording.build(files[0],files[0])}
             reject {_=try RingFile.open(files[1].url)}
-            let saved=try DuoRecording.publish(folder,expected:index)
-            let pair=try DuoRecording.open(saved.url)
+            let pair:DuoRecording
+            if let memory {
+                // Pairing is all-or-nothing, even when both individual files are valid.
+                reject {_=try DuoRecording.fromMemory(memory)}
+                for (ep,file) in zip([a,b],files) {
+                    ep.mem.initializeMemory(as:UInt8.self,repeating:0xee,count:PXIeRingBytes)
+                    precondition(file.matchesLastPreview(ep.lastPreview))
+                    precondition(ep.hostRate==file.report.hostBytesPerSecond)
+                }
+                let sealed=try DuoRecording.fromMemory(memory,publishing:index)
+                try memory.seal()
+                reject {_=try DuoRecording.fromMemory(memory,publishing:index)}
+                precondition(sealed.index==index && memory.ready && !sealed.url.isFileURL)
+                try forwarding?.verify(memory,sealed)
+                let result=Data("pair".utf8)
+                var image=Data()
+                try memory.send(.pair,result:result){image.append($0)}
+                var offset=0
+                let peer=StreamMemory(id:memory.id)
+                let reply=try peer.receive(.pair,reply:true){n in
+                    guard offset+n<=image.count else {throw DuoRecording.invalid}
+                    defer {offset+=n}
+                    return image.subdata(in:offset..<(offset+n))
+                }
+                precondition(offset==image.count && result==reply)
+                try peer.seal()
+                pair=try DuoRecording.fromMemory(peer)
+                precondition(pair.a.matchesLastPreview(a.lastPreview) && pair.b.matchesLastPreview(b.lastPreview))
+                let contents=try fm.contentsOfDirectory(atPath:output.path)
+                precondition(contents.isEmpty)
+                if issue=="short" {
+                    let destination=output.appendingPathComponent("export")
+                    let passes=CopyPasses(),progress=StreamSaveProgress()
+                    try SD200ReadStage.$observer.withValue({passes.step($0)}) {
+                        try peer.saveVerified(to:destination,progress:progress)
+                    }
+                    precondition(passes.verified==["A":pair.a.report.frames+1,"B":pair.b.report.frames+1])
+                    precondition(progress.snapshot.stage == .publishing && !progress.requestStop())
+                    guard let timing=progress.timing else {throw StreamMemory.invalid}
+                    precondition(timing.waveforms==2 && timing.waveformBytes==pair.a.image!.count+pair.b.image!.count)
+                    precondition(timing.metadataBytes>0 && timing.metadataBytes+timing.waveformBytes==peer.byteCount)
+                    precondition(timing.writeUS>0 && timing.verifyUS>0 && timing.elapsedUS>=timing.writeUS+timing.verifyUS)
+                    precondition(timing.waveformBytesPerSecond==timing.waveformBytes*1_000_000/timing.writeUS)
+                    let collision=StreamSaveProgress()
+                    reject {try memory.saveVerified(to:destination,progress:collision)}
+                    precondition(collision.timing==nil)
+                    print("Pair in RAM",peer.byteCount,"bytes, explicit write/sync",timing.writeUS,"µs, verify",timing.verifyUS,"µs")
+                    let reopened=try DuoRecording.open(destination.appendingPathComponent(DuoRecording.filename))
+                    precondition(reopened.index==pair.index && reopened.a.report==pair.a.report && reopened.b.report==pair.b.report)
+                }
+            } else {
+                let saved=try DuoRecording.publish(folder,expected:index)
+                pair=try DuoRecording.open(saved.url)
+            }
             precondition(pair.index==index && pair.a.report==files[0].report && pair.b.report==files[1].report)
-            if early {reject {_=try DuoRecording.publish(folder,expected:index)}}
+            if early && !ramMode {reject {_=try DuoRecording.publish(folder,expected:index)}}
             for (i,member) in [pair.a,pair.b].enumerated() {
                 for page in 1...member.pages {
                     let p=try autoreleasepool {try member.page(page)}
@@ -299,6 +429,20 @@ struct DuoTests {
                 }
             }
             return pair
+        }
+        if ramMode {
+            for issue in ["reject","rate","seam","lost"] {reject {_=try run(issue)}}
+            let full=try run("complete")
+            let early=try run("stop")
+            reject {_=try DuoRecording.build(full.a,early.b)}
+            reject {_=try DuoRecording.build(early.a,full.b)}
+            let front=try run("front")
+            let short=try run("short")
+            reject {_=try DuoRecording.build(front.a,short.b)}
+            reject {_=try DuoRecording.build(short.a,front.b)}
+            print("Concurrent relay passed for both cards, including two early stops")
+            print("RAM A+B full and early stop, front ends, seam faults, partial pairs, memory exchange, replay and explicit save verified")
+            return
         }
         if CommandLine.arguments.dropFirst(3).first=="--series" {
             let first=try run("pass1",seconds:20,full:true)

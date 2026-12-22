@@ -28,12 +28,14 @@ done
 python3 -m unittest discover -s tests -p 'test_*.py' -q
 xcrun --sdk macosx clang++ "${cc[@]}" tests/tomic.cpp -o "$out/tomic-internal"
 "$out/tomic-internal"
-for test in interface_id links topaz topaz_device capabilities survey calibration tomic_tables tomic_timing tomic_health tomic_setup tomic_trig_bnc tomic_trigger_filter tomic_adjust tomic_readback tomic_caps tomic_trigger analog analog_edge bandwidth short_grid burst_grid sense_choice fine_input record_levels sense passive_window full_analog segmented tomic_pair tomic_coupled tomic adc fifo response dma_map dma_link dma_stamp dma_events dma_recovery finite_record timed_record dma_wave live_window stream_blocks stream_ring; do
+for test in interface_id links topaz topaz_device capabilities survey calibration tomic_tables tomic_timing tomic_health tomic_setup tomic_trig_bnc tomic_trigger_filter tomic_adjust tomic_readback tomic_caps tomic_trigger analog analog_edge bandwidth short_grid burst_grid sense_choice fine_input record_levels sense passive_window full_analog segmented tomic_pair tomic_coupled tomic adc fifo response dma_map dma_link dma_payload dma_stamp dma_events dma_recovery finite_record timed_record dma_wave live_window stream_blocks stream_ring bulk_turns bulk_seek; do
     xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 "tests/$test.cpp" -o "$out/$test"
     "$out/$test"
 done
 xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 -Itests/driverkit_dma tests/dma_objects.cpp -o "$out/dma-objects"
 "$out/dma-objects"
+xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 -Itests/driverkit_dma tests/dma_pages.cpp -o "$out/dma-pages"
+"$out/dma-pages"
 python3 -B tests/verify_health.py "$out/tomic_health"
 xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 tests/preflight_analog.cpp -o "$out/preflight_analog"
 if [[ -f build/verified-v108/v108-A-calibration.json ]]; then
@@ -102,18 +104,45 @@ xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -O -whole-module-optimi
     -module-cache-path "$PWD/build/modules" -import-objc-header tests/RingShim.h -D PXIE_TEST_PREVIEW \
     Shared/Scope.swift Shared/Acquisition.swift Shared/CaptureQueue.swift Shared/CaptureArchive.swift Shared/Waveform.swift Host/DMA/DMALink.swift Host/DMA/DMAStamp.swift \
     Host/DMA/DMAEvents.swift Host/DMA/DMAWave.swift Host/DMA/FiniteRecord.swift Host/Trigger/CrossTrigger.swift Host/Trigger/CrossTiming.swift Host/DMA/StreamBlocks.swift \
-    Host/Recording/Playback.swift Host/Recording/DepthArchive.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/ReadOnlyFeed.swift Host/DMA/RingReader.swift tests/FrontRingTests.swift tests/SweepRingTests.swift tests/DoubleRingTests.swift -o "$out/check-front"
+    Host/Recording/Playback.swift Host/Recording/DepthArchive.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/Recording/StreamMemory.swift Host/ReadOnlyFeed.swift Host/DMA/RingReader.swift Host/Recording/DuoRecording.swift Host/Trigger/JointBarrier.swift Host/Trigger/LaunchExchange.swift Host/DMA/DuoReader.swift Host/DMA/StreamProbe.swift tests/FrontRingTests.swift tests/SweepRingTests.swift tests/DoubleRingTests.swift tests/BulkRingTests.swift -o "$out/check-front"
 "$out/check-front" "$ringdir" "$ringdir/front.bin" "$ringdir/sweep.bin"
 "$out/stream-front" --front-clock "$ringdir/changes.bin"
 "$out/check-front" "$ringdir" --front-clock "$ringdir/changes.bin"
 xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 tests/double_window.cpp -o "$out/double-window"
 "$out/double-window" "$ringdir/wide.bin"
 "$out/check-front" "$ringdir" --double-window "$ringdir/wide.bin"
+xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 -Itests/driverkit_dma tests/bulk_window.cpp -o "$out/bulk-window"
+"$out/bulk-window" - | "$out/check-front" "$ringdir" --bulk
+"$out/bulk-window" --queued | "$out/check-front" "$ringdir" --bulk-queued
+python3 -B tests/verify_bulk_window.py "$ringdir/saved-bulk/A.pxstream"
+"$out/bulk-window" --turns
+"$out/bulk-window" --turn-feed | "$out/check-front" "$ringdir" --turn-feed
+"$out/bulk-window" --turn-pipe | "$out/check-front" "$ringdir" --turns-save
+python3 -B tests/verify_turn_archive.py "$ringdir/saved-turn/A.pxstream"
+"$out/bulk-window" --large
+"$out/bulk-window" --large-feed | "$out/check-front" "$ringdir" --large-feed
+"$out/bulk-window" --turn-feed | "$out/check-front" "$ringdir" --turn-forward
+"$out/bulk-window" --large-feed | "$out/check-front" "$ringdir" --large-forward
+"$out/bulk-window" --large-feed | "$out/check-front" "$ringdir" --large-stalled
+"$out/bulk-window" --large-pipe | "$out/check-front" "$ringdir" --large-save
+python3 -B tests/verify_turn_archive.py "$ringdir/saved-large/A.pxstream" --large
+"$out/bulk-window" --eight
+for flow in feed forward stalled; do
+    "$out/bulk-window" --eight-feed | "$out/check-front" "$ringdir" "--eight-$flow"
+done
+"$out/bulk-window" --eight-pipe | "$out/check-front" "$ringdir" --eight-save
+python3 -B tests/verify_turn_archive.py "$ringdir/saved-eight/A.pxstream" --eight
+"$out/bulk-window" --fast
+for flow in feed forward stalled; do
+    "$out/bulk-window" --fast-feed | "$out/check-front" "$ringdir" "--fast-$flow"
+done
+"$out/bulk-window" --fast-pipe | "$out/check-front" "$ringdir" --fast-save
+python3 -B tests/verify_turn_archive.py "$ringdir/saved-fast/A.pxstream" --fast
 xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -O -whole-module-optimization -warnings-as-errors \
     -module-cache-path "$PWD/build/modules" -import-objc-header tests/RingShim.h -D PXIE_TEST_PREVIEW \
     Shared/Scope.swift Shared/Acquisition.swift Shared/CaptureQueue.swift Shared/CaptureArchive.swift Shared/Waveform.swift Host/DMA/DMALink.swift Host/DMA/DMAStamp.swift \
     Host/DMA/DMAEvents.swift Host/DMA/DMAWave.swift Host/DMA/FiniteRecord.swift Host/Trigger/CrossTrigger.swift Host/Trigger/CrossTiming.swift Host/DMA/StreamBlocks.swift \
-    Host/Recording/Playback.swift Host/Recording/DepthArchive.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/ReadOnlyFeed.swift Host/DMA/RingReader.swift tests/FlowTest.swift tests/RingTests.swift -o "$out/check-ring"
+    Host/Recording/Playback.swift Host/Recording/DepthArchive.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/Recording/StreamMemory.swift Host/ReadOnlyFeed.swift Host/DMA/RingReader.swift tests/FlowTest.swift tests/RingTests.swift -o "$out/check-ring"
 "$out/check-ring" "$ringdir" "$out/ring.fixture" "$out/ring-again.fixture" "$out/ring-slow.fixture" "$out/ring-depth.fixture" "$out/ring-quick.fixture" "$out/ring-750.fixture" "$out/ring-750-stop.fixture"
 seekproof=$(mktemp -d "$out/seek-proof-XXXXXX")
 "$out/stream_ring" --marked-seeks > "$seekproof/wait.fixture"
@@ -126,6 +155,7 @@ python3 -B tests/verify_seek_evidence.py "$seekproof" "$out/check-ring"
 "$out/stream_ring" --flow-faults
 "$out/stream_ring" --flow-multi
 "$out/stream_ring" --flow | "$out/check-ring" --flow "$ringdir"
+"$out/stream_ring" --flow-stop | "$out/check-ring" --ram-45 "$ringdir"
 xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 tests/stream_duo.cpp -o "$out/stream_duo"
 duodir=$(mktemp -d "$out/duo-XXXXXX")
 "$out/stream_duo" "$duodir/a.bin" "$duodir/b.bin" "$duodir/earlyA.bin" "$duodir/earlyB.bin" \
@@ -139,7 +169,8 @@ xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -O -whole-module-optimi
     -module-cache-path "$PWD/build/modules" -import-objc-header tests/RingShim.h -D PXIE_TEST_PREVIEW \
     Shared/Scope.swift Shared/Acquisition.swift Shared/CaptureQueue.swift Shared/CaptureArchive.swift Shared/Waveform.swift Host/DMA/DMALink.swift Host/DMA/DMAStamp.swift \
     Host/DMA/DMAEvents.swift Host/DMA/DMAWave.swift Host/DMA/FiniteRecord.swift Host/Trigger/CrossTrigger.swift Host/Trigger/CrossTiming.swift Host/DMA/StreamBlocks.swift \
-    Host/Recording/Playback.swift Host/Recording/DepthArchive.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/ReadOnlyFeed.swift Host/DMA/RingReader.swift Host/Recording/DuoRecording.swift Host/Trigger/JointBarrier.swift Host/Trigger/LaunchExchange.swift Host/DMA/DuoReader.swift tests/DuoTests.swift -o "$out/check-duo"
+    Host/Recording/Playback.swift Host/Recording/DepthArchive.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/Recording/StreamMemory.swift Host/ReadOnlyFeed.swift Host/DMA/RingReader.swift Host/Recording/DuoRecording.swift Host/Trigger/JointBarrier.swift Host/Trigger/LaunchExchange.swift Host/DMA/DuoReader.swift tests/DuoTests.swift -o "$out/check-duo"
+"$out/check-duo" "$duodir" "$duodir/ram" --ram
 "$out/check-duo" "$duodir" "$duodir/replay"
 "$out/check-duo" "$duodir" "$duodir/series" --series
 python3 -B tests/check_duo_repeat.py "$duodir/series"
@@ -162,13 +193,14 @@ xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -O -whole-module-optimi
     -module-cache-path "$PWD/build/modules" -import-objc-header tests/RingShim.h -D PXIE_TEST_PREVIEW \
     Shared/Scope.swift Shared/Acquisition.swift Shared/CaptureQueue.swift Shared/CaptureArchive.swift Shared/Waveform.swift Host/DMA/DMALink.swift Host/DMA/DMAStamp.swift \
     Host/DMA/DMAEvents.swift Host/DMA/DMAWave.swift Host/DMA/FiniteRecord.swift Host/Trigger/CrossTrigger.swift Host/Trigger/CrossTiming.swift Host/DMA/StreamBlocks.swift \
-    Host/Recording/Playback.swift Host/Recording/DepthArchive.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/ReadOnlyFeed.swift Host/DMA/RingReader.swift Host/Recording/DuoRecording.swift Host/Trigger/JointBarrier.swift Host/Trigger/LaunchExchange.swift Host/DMA/DuoReader.swift Host/DMA/StreamProbe.swift tests/StreamProbeTest.swift -o "$out/check-probe"
+    Host/Recording/Playback.swift Host/Recording/DepthArchive.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/Recording/StreamMemory.swift Host/ReadOnlyFeed.swift Host/DMA/RingReader.swift Host/Recording/DuoRecording.swift Host/Trigger/JointBarrier.swift Host/Trigger/LaunchExchange.swift Host/DMA/DuoReader.swift Host/DMA/StreamProbe.swift tests/StreamProbeTest.swift -o "$out/check-probe"
+"$out/check-probe" --profiles
 python3 -B tests/verify_stream_probe.py "$out/check-probe" "$ringdir" "$duodir/replay"
 xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -O -whole-module-optimization -warnings-as-errors \
     -module-cache-path "$PWD/build/modules" -import-objc-header tests/RingShim.h -D PXIE_TEST_PREVIEW \
     Shared/Scope.swift Shared/Acquisition.swift Shared/CaptureQueue.swift Shared/CaptureArchive.swift Shared/Waveform.swift Host/DMA/DMALink.swift Host/DMA/DMAStamp.swift \
     Host/DMA/DMAEvents.swift Host/DMA/DMAWave.swift Host/DMA/FiniteRecord.swift Host/Trigger/CrossTrigger.swift Host/Trigger/CrossTiming.swift Host/DMA/StreamBlocks.swift \
-    Host/Recording/Playback.swift Host/Recording/DepthArchive.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/ReadOnlyFeed.swift Host/DMA/RingReader.swift Host/Recording/DuoRecording.swift Host/Trigger/JointBarrier.swift Host/Trigger/LaunchExchange.swift Host/DMA/DuoReader.swift Host/Trigger/DuoClock.swift tests/DuoClockTest.swift -o "$out/check-duo-clock"
+    Host/Recording/Playback.swift Host/Recording/DepthArchive.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/Recording/StreamMemory.swift Host/ReadOnlyFeed.swift Host/DMA/RingReader.swift Host/Recording/DuoRecording.swift Host/Trigger/JointBarrier.swift Host/Trigger/LaunchExchange.swift Host/DMA/DuoReader.swift Host/Trigger/DuoClock.swift tests/DuoClockTest.swift -o "$out/check-duo-clock"
 python3 -B tests/verify_duo_clock.py "$out/check-duo-clock" "$duodir/replay"
 (
     source ScopeDesk/swift.sh
@@ -225,7 +257,7 @@ xcrun --sdk macosx clang -Wall -Wextra -Werror -o "$out/deny" tests/deny_client.
     -framework IOKit -framework CoreFoundation
 swift=(-target arm64-apple-macosx13.0 -module-cache-path "$PWD/build/modules"
        -warnings-as-errors -import-objc-header Shared/Headers/PXIeSupport.h
-       Host/Chassis.swift Host/Transport.swift Shared/Acquisition.swift Shared/CaptureQueue.swift Shared/CaptureArchive.swift Host/DMA/DMAMapping.swift Host/DMA/DMALink.swift Host/DMA/DMAStamp.swift Host/DMA/DMAEvents.swift Host/DMA/FiniteRecord.swift Host/DMA/DMAWave.swift Host/DMA/StreamBlocks.swift Shared/Scope.swift Shared/Waveform.swift Host/Firmware.swift Host/TopazClient.swift Host/Trigger/LaunchExchange.swift Host/Trigger/TriggerPath.swift Host/Trigger/CrossTrigger.swift Host/Trigger/CrossTiming.swift Host/Trigger/TriggerBarrier.swift Host/Trigger/JointBarrier.swift Host/ReadOnlyFeed.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/Recording/DuoRecording.swift Host/DMA/RingReader.swift Host/DMA/DuoReader.swift Host/NativePrepare.swift Host/DMA/FifoSnapshot.swift Host/Analog/OffsetResponse.swift)
+       Host/Chassis.swift Host/Transport.swift Shared/Acquisition.swift Shared/CaptureQueue.swift Shared/CaptureArchive.swift Host/DMA/DMAMapping.swift Host/DMA/DMALink.swift Host/DMA/DMAStamp.swift Host/DMA/DMAEvents.swift Host/DMA/FiniteRecord.swift Host/DMA/DMAWave.swift Host/DMA/StreamBlocks.swift Shared/Scope.swift Shared/Waveform.swift Host/Firmware.swift Host/TopazClient.swift Host/Trigger/LaunchExchange.swift Host/Trigger/TriggerPath.swift Host/Trigger/CrossTrigger.swift Host/Trigger/CrossTiming.swift Host/Trigger/TriggerBarrier.swift Host/Trigger/JointBarrier.swift Host/ReadOnlyFeed.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/Recording/StreamMemory.swift Host/Recording/DuoRecording.swift Host/DMA/RingReader.swift Host/DMA/DuoReader.swift Host/NativePrepare.swift Host/DMA/FifoSnapshot.swift Host/Analog/OffsetResponse.swift)
 depth_sources=(Host/Analog/Calibration.swift Host/Analog/TomicSettings.swift Host/Analog/TomicTrimReport.swift Host/Analog/AnalogReport.swift Host/Analog/AnalogTiming.swift Host/Analog/AnalogCapture.swift Host/Analog/FullAnalog.swift Host/Analog/FullEdgeReadout.swift Host/Recording/FullAnalogFile.swift Host/Analog/PairedAnalog.swift Host/Analog/SenseReport.swift Host/Recording/PassiveFile.swift Host/Analog/InputReport.swift Host/Analog/ManualReport.swift Host/Analog/BurstReport.swift Host/Analog/CenteredLevels.swift Host/DMA/StreamLevels.swift Host/DMA/StreamProbe.swift Host/Trigger/DuoClock.swift Host/DMA/StreamResponse.swift Host/Analog/TickReport.swift Host/Trigger/LaunchReport.swift Host/Trigger/ComparatorStart.swift Host/Trigger/JointGate.swift Host/Recording/Playback.swift Host/DirectCapture.swift Host/Recording/DepthArchive.swift Host/DepthRequest.swift)
 xcrun --sdk macosx swiftc -O -whole-module-optimization "${swift[@]}" "${depth_sources[@]}" tests/StreamResponseTest.swift -o "$out/response-map"
 "$out/response-map"
@@ -306,6 +338,8 @@ rm "$spaced/segments-wait200.fixture"
 for receiver in return manual manual_wire termination local_slots burst burst_wire joint_burst_index joint_train_index joint_burst joint_burst_wire; do
     xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 "tests/$receiver.cpp" -o "$out/$receiver"
 done
+xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 -DPXIE_TEST_PAGES=1 -Itests/driverkit_dma tests/manual_wire.cpp -o "$out/manual-pooled"
+python3 -B tests/verify_page_reuse.py "$out/manual_wire" "$out/manual-pooled"
 "$out/termination"
 "$out/burst"
 burst_dir=$(mktemp -d "$out/comparator-XXXXXX")
@@ -482,6 +516,13 @@ for mode in ${extra[@]+"${extra[@]}"}; do
         cmp docs/trigger-filter-ni.json "$out/filter-ni.json"
         build/scope-venv/bin/python -B tools/trace_double_window.py build/ni-linux > "$ringdir/wide-ni.json"
         cmp docs/double-window-ni.json "$ringdir/wide-ni.json"
+        build/scope-venv/bin/python -B tools/trace_slow_sweep.py build/ni-linux --bulk --all > "$ringdir/bulk-ni.json"
+        cmp docs/bulk-window-ni.json "$ringdir/bulk-ni.json"
+        build/scope-venv/bin/python -B tools/trace_slow_sweep.py build/ni-linux --turns --verify docs/bulk-turn-ni.json
+        build/scope-venv/bin/python -B tools/trace_slow_sweep.py build/ni-linux --large --verify docs/large-turn-ni.json
+        build/scope-venv/bin/python -B tools/trace_slow_sweep.py build/ni-linux --eight --verify docs/v287-ni-8m.json
+        build/scope-venv/bin/python -B tools/trace_ram_seek.py build/ni-linux > "$ringdir/ram-seek-ni.json"
+        cmp docs/v285-ram-seek-ni.json "$ringdir/ram-seek-ni.json"
         build/scope-venv/bin/python -B tools/trace_edge_wait.py build/ni-linux "$out/segmented" "$extended/events.txt" > "$extended/ni.json"
         cmp docs/edge-wait-ni.json "$extended/ni.json"
         build/scope-venv/bin/python -B tools/trace_holdoff.py build/ni-linux --wait > "$spaced/ni.json"
@@ -667,7 +708,7 @@ xcrun --sdk macosx swiftc -warnings-as-errors -module-cache-path "$PWD/build/mod
 xcrun --sdk macosx swiftc -O -whole-module-optimization -warnings-as-errors -module-cache-path "$PWD/build/modules" \
     Shared/Scope.swift Shared/Acquisition.swift Shared/Waveform.swift Shared/CaptureQueue.swift Shared/CaptureArchive.swift \
     -import-objc-header Shared/Headers/PXIeSupport.h Host/DMA/DMALink.swift Host/DMA/DMAStamp.swift Host/DMA/DMAEvents.swift Host/DMA/FiniteRecord.swift Host/DMA/DMAWave.swift Host/Trigger/CrossTrigger.swift Host/Trigger/CrossTiming.swift \
-    Host/DMA/StreamBlocks.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/Recording/Playback.swift Host/Recording/DepthArchive.swift tests/PlaybackTests.swift -o "$out/check-playback"
+    Host/DMA/StreamBlocks.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/Recording/StreamMemory.swift Host/Recording/Playback.swift Host/Recording/DepthArchive.swift tests/PlaybackTests.swift -o "$out/check-playback"
 # Keep CLI tests separate from the GUI and from the signed development client.
 echo 'enum ScopeApp { static func main() { fatalError("headless tests") } }' > "$out/NoPanel.swift"
 xcrun --sdk macosx swiftc -O -whole-module-optimization "${swift[@]}" Host/Host.swift "${depth_sources[@]}" Host/UI/FrontEnd.swift Host/Recording/LaneExport.swift "$out/NoPanel.swift" -o "$out/cli"
@@ -720,6 +761,16 @@ source ScopeDesk/swift.sh
 "${compiler[@]}" -O -whole-module-optimization "${base[@]}" "${sd200[@]}" \
     ScopeDesk/Acquisition/*.swift tests/{StreamPlanFixture,StreamLevelsTest,StreamEdgeLevels}.swift -o "$runScale"
 )
+"$out/stream-plans" "$duodir/bulk-plans.bin" --bulk
+bulkcheck=$(mktemp -d "$ringdir/levels.XXXXXX")
+"$runScale" --bulk-levels "$duodir/bulk-plans.bin" "$ringdir" "$bulkcheck"
+python3 -B tests/verify_bulk_monitor.py "$bulkcheck"
+"$runScale" --large-levels "$duodir/bulk-plans.bin" "$ringdir" "$bulkcheck"
+python3 -B tests/verify_bulk_monitor.py "$bulkcheck" --large
+"$runScale" --eight-levels "$duodir/bulk-plans.bin" "$ringdir" "$bulkcheck"
+python3 -B tests/verify_bulk_monitor.py "$bulkcheck" --eight
+"$runScale" --fast-levels "$duodir/bulk-plans.bin" "$ringdir" "$bulkcheck"
+python3 -B tests/verify_bulk_monitor.py "$bulkcheck" --fast
 "$runScale" --wait 20 "$short_wait"
 "$runScale" --wait 40 "$waitdir"
 "$runScale" "$duodir/stream-plans.bin" "$ringdir" "$duodir/replay" "$duodir/level-check"
@@ -772,7 +823,7 @@ xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 tests/depth_captur
 xcrun --sdk macosx swiftc -O -whole-module-optimization -warnings-as-errors -module-cache-path "$PWD/build/modules" \
     Shared/Scope.swift Shared/Acquisition.swift Shared/Waveform.swift Shared/CaptureQueue.swift Shared/CaptureArchive.swift \
     -import-objc-header Shared/Headers/PXIeSupport.h Host/DMA/DMALink.swift Host/DMA/DMAStamp.swift Host/DMA/DMAEvents.swift Host/DMA/FiniteRecord.swift Host/DMA/DMAWave.swift Host/Trigger/CrossTrigger.swift Host/Trigger/CrossTiming.swift \
-    Host/DMA/StreamBlocks.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/Recording/Playback.swift Host/Recording/DepthArchive.swift tests/DepthTests.swift -o "$out/check-depth"
+    Host/DMA/StreamBlocks.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/Recording/StreamMemory.swift Host/Recording/Playback.swift Host/Recording/DepthArchive.swift tests/DepthTests.swift -o "$out/check-depth"
 "$out/check-depth" "$out/depth.fixture" "$pair-shared"/v*-session.json "$pair-depth"
 python3 -B tests/verify_analog_lanes.py --fixture "$out/cli" "$fast/test-A.pxedge" "$fast/test-B.pxfast" \
     "$out"/edge/short-*/test-?.pxedge

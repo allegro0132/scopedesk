@@ -113,6 +113,109 @@ enum DeskRecordChecks {
         return view
     }
 
+    static func checkFocus(_ desk:DeskModel,first:DeskRecordDisplay,output:URL,prefix:String,
+                           language:DeskLanguage) async throws {
+        guard first.fullPairs else {
+            desk.focusBuffer(.ns20,from:first)
+            precondition(!desk.busy && desk.recordingDisplay==first && desk.bufferSpan==nil)
+            return
+        }
+        desk.seekRecord(page:first.reference==1 ? 2:1,from:first)
+        let offReference=try await settle(desk)
+        precondition(offReference.number != first.reference && desk.bufferReferenceIndex==nil)
+        desk.focusBuffer(.ns20,from:offReference)
+        precondition(desk.busy)
+        desk.focusBuffer(.ns4,from:offReference)
+        var view=try await settle(desk)
+        guard view.mode == .inputs,view.reference==view.number,desk.bufferSpan == .ns20,
+              let index=desk.bufferReferenceIndex,desk.frame.time(index).map({abs($0)<1e-15})==true,
+              desk.sdRecording?.file.path != nil else {throw SD200Plan.changed}
+        let frame=desk.frame
+        for span in FullRateSpan.allCases {
+            desk.focusBuffer(span,from:view)
+            precondition(!desk.busy && desk.recordingDisplay==view && desk.bufferSpan==span)
+            let range=desk.viewport.range
+            precondition(range.count==span.samples && range.contains(index))
+            let seconds=desk.frame.time(range.upperBound-1)!-desk.frame.time(range.lowerBound)!
+            precondition(abs(seconds-Double(span.rawValue)*1e-9)<1e-15)
+            precondition(range.contains(desk.a) && range.contains(desk.b) && desk.frame.values==frame.values)
+        }
+        desk.resetBufferWindow(from:offReference)
+        desk.focusBuffer(.ns4,from:offReference)
+        precondition(!desk.busy && desk.bufferSpan == .ns500)
+        desk.focusBuffer(.ns20,from:view)
+        precondition(desk.viewport.range.count==51)
+        try await image(desk,language:language,width:1130,url:output.appendingPathComponent(prefix+"-20ns.png"))
+        if view.scale {
+            desk.displayRecord(view,.millivolts)
+            view=try await settle(desk)
+            precondition(view.mode == .millivolts && desk.bufferSpan == .ns20)
+        }
+        if let other=view.sections.last,other != view.section {
+            desk.selectRecord(other,from:view)
+            view=try await settle(desk)
+            precondition(view.section==other && desk.bufferSpan == .ns20)
+            if desk.replayNavigation?.allows(-1)==true {
+                desk.stepReplay(-1)
+                view=try await settle(desk)
+                precondition(view.section != other && desk.bufferSpan == .ns20)
+                desk.stepReplay(1)
+                view=try await settle(desk)
+                precondition(view.section==other && desk.bufferSpan == .ns20)
+            }
+        }
+        let originalMessage=desk.localizedStatus
+        language.choose(.english)
+        precondition(desk.localizedStatus != originalMessage && desk.localizedStatus.contains("page"))
+        try await image(desk,language:language,width:1130,url:output.appendingPathComponent(prefix+"-20ns-en.png"))
+        language.choose(.simplifiedChinese)
+        precondition(desk.localizedStatus==originalMessage)
+        desk.resetBufferWindow(from:view)
+        precondition(!desk.busy && desk.bufferSpan==nil && desk.viewport.range==desk.recordRange)
+        desk.displayRecord(view,.raw)
+        var restored=try await settle(desk)
+        if restored.section != first.section {
+            desk.selectRecord(first.section,from:restored)
+            restored=try await settle(desk)
+        }
+        precondition(restored.mode == .raw && restored.section==first.section && restored.number==first.reference)
+        print(prefix,"6 nominal spans, 51 points, mode and segment changes, stale controls and return passed")
+    }
+
+    /// Render the empty measurement sheet and both outcomes with no PCI
+    /// service. The displayed response is synthetic, independent of the file.
+    static func toneScreens(_ recording:SD200Recording,output:URL,language:DeskLanguage) async throws {
+        let sheet=DeskBufferTonePanel(recording:recording)
+        let initial=NSRect(x:0,y:0,width:746,height:510)
+        try await render(sheet.frame(width:initial.width,height:initial.height).background(DeskColor.panel),
+                         bounds:initial,url:output.appendingPathComponent("tone-selection.png"))
+        typealias T=DeskBufferTones
+        func signal(_ hz:Double,_ peak:Double,_ clipped:Bool=false) throws -> T.Segment {
+            var x=(0..<16384).map { (peak*sin(Double($0)*(2*Double.pi*hz/2.5e9))).rounded() }
+            if clipped {x[5]=511}
+            return try T.Segment([T.Fit.analyze(x)])
+        }
+        let reference=try signal(10e6,300)
+        let a=T.Channel(index:0,impedance:50,bandMHz:500,mVPerCode:0.98,reference:reference,
+                        comparison:try signal(500e6,212))
+        let b=T.Channel(index:1,impedance:1_000_000,bandMHz:300,mVPerCode:0.97,reference:reference,
+                        comparison:try signal(300e6,185,true))
+        precondition(a.changeDB != nil && b.changeDB==nil)
+        let report=T.Report(card:"A",reference:0,comparison:1,channels:[a,b])
+        let size=NSRect(x:0,y:0,width:746,height:378)
+        for english in [false,true] {
+            language.choose(english ? .english:.simplifiedChinese)
+            let ui=VStack(spacing:10) {
+                Text(verbatim:"SIMULATED  ·  BUFFER").font(mono(13)).foregroundStyle(DeskColor.amber)
+                DeskToneResultView(report:report)
+            }.padding(22).frame(width:size.width,height:size.height)
+                .background(DeskColor.panel).foregroundStyle(DeskColor.ink).environment(\.colorScheme,.dark)
+            try await render(ui,bounds:size,url:output.appendingPathComponent(english ? "tones-en.png":"tones-zh.png"))
+        }
+        language.choose(.simplifiedChinese)
+        print("Tone selection and stable/clipped bilingual comparison panels passed")
+    }
+
     static func check(_ url:URL,output:URL,index:Int,language:DeskLanguage) async throws {
         let desk=DeskModel(streamLibrary:nil)
         desk.openSD200(url)
@@ -120,6 +223,10 @@ enum DeskRecordChecks {
             throw ScopeError("Missing recording check view")
         }
         let first=try await settle(desk)
+        if index==0,let item=desk.sdRecording,DeskBufferTones.supports(item) {
+            try await toneScreens(item,output:output,language:language)
+            precondition(desk.recordingDisplay==first && desk.hardware==nil)
+        }
         let stored=desk.sdRecording?.clockProfiles ?? []
         for p in stored {
             let map=DeskCalibrationMap.recorded(p)
@@ -200,6 +307,7 @@ enum DeskRecordChecks {
             precondition(raw.mode == .raw && raw.number==first.number && !desk.sdNominalClock)
             precondition(desk.frame.values==reference.values && desk.frame.channels==reference.channels)
         }
+        try await checkFocus(desk,first:try await settle(desk),output:output,prefix:prefix,language:language)
         var current=try await settle(desk)
         desk.seekRecord(page:0,from:current)
         desk.seekRecord(page:current.total+1,from:current)

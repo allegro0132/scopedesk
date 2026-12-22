@@ -16,7 +16,7 @@ struct Controller: RecordBus {
     }
     void pause() { time+=failure==15 ? 35 : 10; }
     void delayUS(unsigned us) {
-        assert(cmd==2 && us>0 && (us<=5*streamPeriodNS || (us==30000 && !arm && PXIeStreamBias!=0)));
+        assert(cmd==2 && us>0 && (us<=5*streamPeriodNS || (streamPeriodNS<=100 && us<=2000) || (us==30000 && !arm && PXIeStreamBias!=0)));
         time+=failure==1 && arm ? 0 : us;
     }
     void MemoryRead32(unsigned b,unsigned a,uint32_t *v) {

@@ -385,6 +385,10 @@ struct DeskDeviceWorkspace: View {
                         desk.selectDuoRoute(value,from:options,for:target,plan:plan)
                     }.disabled(desk.locked || desk.waitingForDevice || devices.scanning)
                 }
+                if let rates=desk.streamRates(target,plan:plan) {
+                    DeskRateBar(desk:desk,target:target,plan:plan,rates:rates)
+                        .disabled(desk.locked || desk.waitingForDevice || devices.scanning)
+                }
                 DeskStreamPlanner(plan:plan,offline:false) { n in
                     desk.selectStreamDuration(n,for:target,plan:plan)
                 }.disabled(desk.locked || desk.waitingForDevice || devices.scanning)

@@ -60,6 +60,8 @@ class PacketStream {
         return false;
     }
 public:
+    using WindowReader=SlotReader<slots>;
+    static constexpr unsigned perSlot=Page::perSlot;
     bool bind(Owner &s,uint64_t registry,bool jointInput=false,record::Origin jointOrigin={},record::Holdoff holdoff={},unsigned window=0) {
         constexpr bool fixedOnly=marker==PXIeJointFourMarker || marker==PXIeJointInputEightMarker ||
                                  marker==PXIeJointInputSixteenMarker;

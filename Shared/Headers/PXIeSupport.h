@@ -3,6 +3,7 @@
 #include "CHInChLinks.h"
 #include "TopazFormat.h"
 #include "TopazAPI.h"
+#include "SegmentBuffer.h"
 #include "TomicTables.h"
 #include "TomicSense.h"
 #include "TomicSetup.h"

@@ -18,6 +18,8 @@ final class DeskModel: ObservableObject {
     let discovery: DeskDiscovery
     let streamLibrary:URL?
     @Published var showingPairLibrary=false
+    @Published var showingStreamMemory=false
+    @Published private(set) var memoryRecords=[DeskRAMRecord]()
     var chooseAfterLibrary=false
     @Published var driverCheck=DeskDriverCheck.idle
     var driverLookup:Task<Void,Never>?
@@ -105,8 +107,11 @@ final class DeskModel: ObservableObject {
     private var tableWorker: Task<(tables:[TomicProfile],launch:LaunchPair?),Error>?
     var readingTables:Bool { tableWorker != nil }
     @Published private(set) var sdProfiles: [TomicProfile] = []
+    @Published var sdRate:BulkRate? {
+        didSet { if sdRate != oldValue { devices.resetPositions() } }
+    }
     @Published var sdSeconds = 4 {
-        didSet { if sdSeconds != oldValue { devices.resetPositions() } }
+        didSet { if sdSeconds != oldValue { sdRate=nil;devices.resetPositions() } }
     }
     @Published private(set) var sdRecording: SD200Recording?
     @Published private(set) var sdOpening:DeskRecordingOpen?
@@ -776,6 +781,12 @@ final class DeskModel: ObservableObject {
             fixture=source.encodedOrigin=="fixture"
             name="SD200-"+source.displayOrigin+"-"+source.cards.joined()+"-"+origin.fileSHA256.prefix(12)+".pxsegments"
         } else if item.supportsStreamArrays,let file=item.streamFile {
+            if file.image != nil {
+                guard let entry=shownMemory,entry.memory.folder==item.file.deletingLastPathComponent(),
+                      entry.memory.wave(file.report.card)?.report==file.report else {return}
+                chooseMemoryArrays(entry,card:file.report.card)
+                return
+            }
             segmented=false
             fixture=file.report.origin=="fixture"
             let tag=(fixture ? "SD200-fixture-":"SD200-")+item.sections.joined()+"-"+file.report.sha256.prefix(12)
@@ -843,16 +854,31 @@ final class DeskModel: ObservableObject {
         sdPage = number
         plot = .time
         inspector = 0
+        status=pageStatus(item,number)
+        lastPageStatus=(next.id,status)
+    }
+
+    // Regenerate the page message in the active language, but never
+    // replace newer capture, error, save or analysis messages.
+    private var lastPageStatus:(id:UUID,text:String)?
+    var localizedStatus:String {
+        guard let saved=lastPageStatus,saved.id==page.id,status==saved.text,let item=sdRecording else {
+            return status
+        }
+        return pageStatus(item,sdPage)
+    }
+
+    private func pageStatus(_ item:SD200Recording,_ number:Int) -> String {
         if sdStepView {
-            status = L("SD200 · {0} · internal step · {1} ADC groups", item.section,FullEdgeReadout.stepWindow.count)
+            return L("SD200 · {0} · internal step · {1} ADC groups", item.section,FullEdgeReadout.stepWindow.count)
         } else if sdStreamPairs {
-            status = L("SD200 · {0} · page {1}/{2} · both inputs, all samples",item.section,number,item.pages)
+            return L("SD200 · {0} · page {1}/{2} · both inputs, all samples",item.section,number,item.pages)
         } else if sdStreamMean != 0 {
-            status = L("SD200 · {0} · page {1}/{2} · means over {3} groups",item.section,number,item.pages,sdStreamMean)
+            return L("SD200 · {0} · page {1}/{2} · means over {3} groups",item.section,number,item.pages,sdStreamMean)
         } else if sdEstimatedMV {
-            status = L("SD200 · {0} · page {1}/{2} · estimated mV", item.section, number, item.pages)
+            return L("SD200 · {0} · page {1}/{2} · estimated mV", item.section, number, item.pages)
         } else {
-            status = sdPreviewPairs
+            return sdPreviewPairs
                 ? L("SD200 · {0} · page {1}/{2} · interleave preview", item.section, number, item.pages)
                 : L("SD200 · {0} · page {1}/{2} · raw ADC codes", item.section, number, item.pages)
         }
@@ -895,7 +921,7 @@ final class DeskModel: ObservableObject {
                    tdcOrigin: Bool? = nil, series: [URL]? = nil, entry: Int? = nil, focusEdge: Bool = false,
                    stepView:Bool=false, streamMean:Int?=nil,streamPairs:Bool?=nil,matched:DeskJointSession?=nil,
                    duo:DeskDuoSession?=nil,jointGroup:Int?=nil,duoRound:Int?=nil,
-                   localPair:DeskLocalPair.Selection?=nil) {
+                   localPair:DeskLocalPair.Selection?=nil,bufferZoom:FullRateSpan?=nil) {
         guard !locked else { return }
         if let localPair {
             guard url==localPair.url,page==localPair.page,section==nil,series==nil,entry==nil,
@@ -955,6 +981,19 @@ final class DeskModel: ObservableObject {
             (previewPairs != nil || nominalClock != nil || tdcOrigin != nil)
         let adjacentStep=sdStepView && reuse && !focusEdge && page==nil && section != nil && entry==nil
         let whole=stepView || keepStep || adjacentStep
+        // Toolbar and inspector selections should retain the same
+        // reference duration as the section picker above the plot.
+        let segmentSpan:FullRateSpan?
+        if reuse,section != nil,page==nil,entry==nil,previewPairs==nil,nominalClock==nil,
+           estimateMV==nil,tdcOrigin==nil,!whole,!focusEdge {
+            segmentSpan=bufferSpan
+        } else {segmentSpan=nil}
+        let referenceSpan=bufferZoom ?? segmentSpan
+        if referenceSpan != nil {
+            guard reuse,entry==nil,jointGroup==nil,duoRound==nil,!focusEdge,!whole,match==nil,
+                  pairs,nominal,!pairedStream,meanWidth==0,let item=previous,item.supportsPairs,
+                  page==nil || page==item.focus else {return}
+        }
         // The two sides of a .pxduo share an index layout. Switching
         // compares the same sample offsets, without assuming phase lock.
         let peerPage: Int?
@@ -1049,6 +1088,14 @@ final class DeskModel: ObservableObject {
                 if let duo {
                     guard observed==devices.observation,duo.liveMatch==duoMatch else {throw SD200Plan.changed}
                 }
+                let bufferRange:Range<Int>?
+                if let referenceSpan {
+                    guard let i=item.bufferReference(in:next.frame,page:number),
+                          let span=referenceSpan.window(reference:i,count:next.frame.count) else {
+                        throw SD200Recording.invalid
+                    }
+                    bufferRange=span
+                } else {bufferRange=nil}
                 let edge:SD200Recording.EdgeFocus?
                 if focusEdge {
                     guard reuse,entry==nil,section==nil,page==nil,
@@ -1072,6 +1119,7 @@ final class DeskModel: ObservableObject {
                     b = view.2
                     cursors = view.3
                 }
+                if let bufferRange {showBufferWindow(bufferRange)}
                 if whole,let lane=item.internalStep?.lanes.first {
                     // Keep the source of the hardware trigger in view even
                     // if it was hidden on the page that led here.
@@ -1316,6 +1364,149 @@ final class DeskModel: ObservableObject {
 
     /// Prefer the pinned output of A even after browsing unrelated files.
     /// Retain support for reopening an A recording from the File menu.
+    var memoryBytes:Int {memoryRecords.reduce(0){$0+$1.bytes}}
+
+    var shownMemory:DeskRAMRecord? {
+        guard let f=sdRecording?.streamFile,f.image != nil else {return nil}
+        return memoryRecords.first(where:{$0.memory.folder==f.url.deletingLastPathComponent()})
+    }
+
+    func reviewMemory(_ entry:DeskRAMRecord,card:String) {
+        guard !locked,!waitingForDevice,
+              memoryRecords.contains(where:{$0.memory===entry.memory}) else {return}
+        showingStreamMemory=false
+        busy=true
+        Task {
+            defer {busy=false}
+            do {
+                let (item,next)=try await Task.detached(priority:.userInitiated) {
+                    let item=try entry.recording(card)
+                    return (item,try DeskPage(item.frame(page:item.focus)))
+                }.value
+                sdFolder=entry.saved
+                showSD200(item,item.focus,next)
+            } catch {self.error=error.scopeDescription}
+        }
+    }
+
+    func chooseMemoryFolder(_ entry:DeskRAMRecord) {
+        let picker=NSOpenPanel()
+        picker.canChooseFiles=false
+        picker.canChooseDirectories=true
+        picker.canCreateDirectories=true
+        picker.allowsMultipleSelection=false
+        picker.prompt=L("Save here")
+        picker.message=L("Choose a folder for a new, verified copy. The recording stays in RAM.")
+        guard picker.runModal() == .OK,let url=picker.url,url.isFileURL else {return}
+        saveMemory(entry,in:url.resolvingSymlinksInPath().standardizedFileURL)
+    }
+
+    func chooseMemoryArrays(_ entry:DeskRAMRecord,card:String) {
+        guard let name=entry.arrayName(card),
+              memoryRecords.contains(where:{$0.memory===entry.memory && $0.arrayProgress==nil}) else {return}
+        let panel=NSOpenPanel()
+        panel.title=L("Choose a folder for the complete stream")
+        panel.message=L("Export directly from RAM. The original recording and its receipts stay in memory.")
+        panel.canChooseDirectories=true
+        panel.canChooseFiles=false
+        panel.allowsMultipleSelection=false
+        panel.canCreateDirectories=true
+        guard panel.runModal() == .OK,let folder=panel.url,folder.isFileURL else {return}
+        exportMemoryArrays(entry,card:card,to:folder.appendingPathComponent(name))
+    }
+
+    /// The capture queue has no file dependency. Pin the chosen session
+    /// during export, even if the user starts B or opens another recording.
+    func exportMemoryArrays(_ entry:DeskRAMRecord,card:String,to url:URL) {
+        guard let i=memoryRecords.firstIndex(where:{$0.memory===entry.memory}),
+              memoryRecords[i].arrayProgress==nil,entry.arrayName(card) != nil,
+              let file=entry.memory.wave(card) else {return}
+        let progress=StreamSaveProgress(),id=entry.id
+        memoryRecords[i].arrayProgress=progress
+        memoryRecords[i].arrayError=nil
+        let fixture=file.report.origin=="fixture"
+        Task {
+            do {
+                try await Task.detached(priority:.utility) {
+                    let item=try entry.recording(card)
+                    _=try SD200StreamArrays.export(item,to:url,fixture:fixture,progress:progress)
+                }.value
+                guard let n=memoryRecords.firstIndex(where:{$0.id==id && $0.arrayProgress===progress}) else {return}
+                memoryRecords[n].arrayURL=url
+                memoryRecords[n].arrayCards=entry.paired ? "A+B":card
+                memoryRecords[n].arrayProgress=nil
+            } catch {
+                guard let n=memoryRecords.firstIndex(where:{$0.id==id && $0.arrayProgress===progress}) else {return}
+                memoryRecords[n].arrayProgress=nil
+                if !(error is CancellationError) {memoryRecords[n].arrayError=error.scopeDescription}
+            }
+        }
+    }
+
+    /// Saving reads a sealed image with no driver or registry access.
+    /// Retain the image even on failure.
+    func saveMemory(_ entry:DeskRAMRecord,in parent:URL?=nil) {
+        guard let i=memoryRecords.firstIndex(where:{$0.memory===entry.memory}),
+              memoryRecords[i].progress==nil,memoryRecords[i].saved==nil else {return}
+        let memory=entry.memory
+        let progress=StreamSaveProgress()
+        memoryRecords[i].progress=progress
+        memoryRecords[i].failure=nil
+        Task {
+            do {
+                let saved=try await Task.detached(priority:.utility) {
+                    let root=try parent ?? SD200Plan.root()
+                    // A may have been saved separately before B. Never replace
+                    // that verified snapshot or another session on the volume.
+                    let url=root.appendingPathComponent(UUID().uuidString,isDirectory:true)
+                    try memory.saveVerified(to:url,progress:progress)
+                    return url
+                }.value
+                guard let n=memoryRecords.firstIndex(where:{$0.id==memory.id && $0.progress===progress}) else {return}
+                memoryRecords[n].didSave(saved,source:memory)
+                if shownMemory?.memory===memory {sdFolder=saved}
+            } catch {
+                guard let n=memoryRecords.firstIndex(where:{$0.id==memory.id && $0.progress===progress}) else {return}
+                memoryRecords[n].progress=nil
+                if error is CancellationError {return}
+                memoryRecords[n].failure=error.scopeDescription
+                if !showingStreamMemory {self.error=error.scopeDescription}
+            }
+        }
+    }
+
+    func releaseMemory(_ entry:DeskRAMRecord) {
+        guard !locked,let i=memoryRecords.firstIndex(where:{$0.memory===entry.memory}),!memoryRecords[i].saving
+        else {return}
+        if shownMemory?.memory===entry.memory {
+            sdRecording=nil
+            sdDuoHistory=nil
+            status=L("Recording released. The displayed page remains available.")
+        }
+        if sdContinuation?.folder==entry.memory.folder {
+            sdContinuation=memoryRecords[i].saved.map {
+                SD200Continuation(cards:entry.closed.cards,folder:$0,exportRoot:$0.deletingLastPathComponent())
+            }
+        }
+        memoryRecords.remove(at:i)
+    }
+
+    func rememberMemory(_ memory:StreamMemory,status:InstrumentStatus) throws {
+        var entry=try DeskRAMRecord(memory,status:status)
+        // A and its B continuation share immutable pages. The combined
+        // session replaces A in the list without doubling the RAM budget.
+        if let i=memoryRecords.firstIndex(where:{$0.id==entry.id}) {
+            try entry.inheritSave(from:memoryRecords[i])
+            memoryRecords.remove(at:i)
+        }
+        memoryRecords.insert(entry,at:0)
+    }
+
+    func streamImportBytes(_ target:SD200Target) -> Int {
+        guard let status=hardware,status.cards==target.cards else {return 0}
+        return DeskRAMRecord.importEstimate(status:status,previous:streamDestination(target),entries:memoryRecords)
+    }
+
     func streamDestination(_ target:SD200Target) -> URL? {
         guard hardware?.cards==target.cards else {return nil}
         if let active=sdContinuation?.destination(for:target,fallback:nil) { return active }
@@ -1385,7 +1576,8 @@ final class DeskModel: ObservableObject {
 
     func captureSD200(_ plan: SD200Plan) {
         guard !locked, !waitingForDevice, sdDisconnected, request.source == .device,
-              hardware?.cards == plan.target.cards else { return }
+              let initial=hardware,initial.cards == plan.target.cards else { return }
+        let entries=memoryRecords
         let stop = SD200Stop()
         let previous:URL?
         if DeskStreamSession.needsA(plan.action) {
@@ -1399,10 +1591,14 @@ final class DeskModel: ObservableObject {
         }
         #if PXIE_NATIVE_DESK
         let finite=plan.finitePreview()
-        let monitor=SD200StreamMonitor(plan.action,duoSeconds:plan.duoSeconds,conditionedDuo:plan.conditionedDuo && plan.duoStep==nil)
+        let monitor=plan.streamPreview()
         #else
         let finite:FullReadMonitor?=nil
-        let monitor:SD200StreamMonitor?=nil
+        // Older hosts speak the original RAM protocol. Keep that path
+        // unchanged, including the no-retry rule for any command failure.
+        let observed=devices.observation
+        let live=observed.hasNativeWorkspace && observed.installed?.streamPreview==true && observed.trusted==initial
+        let monitor=live ? plan.streamPreview(forward:observed.installed?.streamForward==true):nil
         #endif
         sdStreamMonitor=monitor
         sdFullMonitor=finite
@@ -1417,7 +1613,11 @@ final class DeskModel: ObservableObject {
         armed = false
         busy = true
         status = plan.title
-        let library=streamLibrary
+        let library:URL?
+        if DeskStreamSession.needsA(plan.action),let hint=sdContinuation,
+           hint.folder==previous,hint.cards==initial.cards,let root=hint.exportRoot {
+            library=root
+        } else {library=streamLibrary}
         Task {
             defer {
                 finite?.invalidate()
@@ -1432,29 +1632,35 @@ final class DeskModel: ObservableObject {
                 scheduleInventory()
             }
             do {
-                let (result, next, profiles, runs) = try await Task.detached(priority: .userInitiated) {
-                    let result = try plan.run(previous: previous, stop: stop, monitor:monitor,finite:finite)
-                    let page = try result.recording.map { try DeskPage($0.frame(page: $0.focus)) }
+                let (result, memory, preview, profiles, runs) = try await Task.detached(priority: .userInitiated) {
+                    let (memory,priorPair)=try DeskRAMRecord.prepare(for:plan,status:initial,previous:previous,
+                                                                      entries:entries,library:library)
+                    let source=DeskStreamSession.needsA(plan.action) ? memory?.folder:previous
+                    let result = try plan.run(previous: source, stop: stop, monitor:monitor,finite:finite,
+                                              memory:memory,previousPair:priorPair)
+                    let page = Result {try result.recording.map { try DeskPage($0.frame(page: $0.focus)) }}
                     // A missing preview must never discard a committed record.
                     // Only refresh from the signed cache, never from a draft.
                     var loaded: [TomicProfile]?
                     switch plan.action {
-                    case .analog(.front,"B"), .fullEdge, .joint, .jointInput, .sense, .input, .manual, .burst, .returnStep, .tick, .launch, .gate, .startEdge, .stream(_,_,_,"front"), .stream(_,1,1,"wide"), .stream(_,40,1,"step"), .stream(_,_,1,"wait"):
+                    case .analog(.front,"B"), .fullEdge, .joint, .jointInput, .sense, .input, .manual, .burst, .returnStep, .tick, .launch, .gate, .startEdge, .stream:
                         if let target=try? SD200Target(result.status) {
                             loaded=try? SD200Plan.profiles(in:target)
                         }
                     default: break
                     }
                     var history:DeskDuoHistory?
-                    if plan.action == .duo,let library,let match=DeskDuoMatch(result.status),
+                    if memory==nil,plan.action == .duo,let library,let match=DeskDuoMatch(result.status),
                        let item=result.recording,let saved=try? DeskDuoHistory.live(match,in:library),
                        saved.current(item)==plan.duoRound {history=saved}
-                    return (result, page, loaded, history)
+                    return (result, memory, page, loaded, history)
                 }.value
                 hardware = result.status
+                if let memory {try rememberMemory(memory,status:result.status)}
                 if let profiles { sdProfiles=profiles }
                 sdContinuation=SD200Continuation(cards:result.status.cards,folder:result.folder)
-                sdFolder = result.folder
+                sdFolder = result.folder.isFileURL ? result.folder:nil
+                let next=try preview.get()
                 if !result.manuals.isEmpty {
                     sdTrims=result.readbacks
                     sdManuals=result.manuals
@@ -1473,7 +1679,7 @@ final class DeskModel: ObservableObject {
                     presentStartReport(DeskStartReport(levels:levels,paired:true,fromFile:false))
                 } else if let timeout=result.noStart {
                     sdTrims=result.readbacks
-                    status=L("Card {0} · no start observed. Saved a stop report. Any visible trace is from the previous recording.",timeout.card)
+                    status=L("Card {0} · no start observed. Stop report held in memory. The previous trace is unchanged.",timeout.card)
                     if let levels=result.quietLevels,levels.matches(timeout) {
                         presentStartReport(DeskStartReport(levels:levels,paired:false,fromFile:false))
                     }

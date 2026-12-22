@@ -6,7 +6,8 @@ import struct
 import tempfile
 import unittest
 
-from tools.probe_response import analyze, evaluate
+from tools.probe_response import analyze, evaluate, bounds, analyze_member
+from tools import verify_ring as ring
 
 
 def synth(period_us, cycles=48, glitch=None):
@@ -41,6 +42,65 @@ def inspect(data,period_us,groups=3840,digest=None):
 
 
 class TestProbeResponse(unittest.TestCase):
+    def test_eight_width_shares_period(self):
+        for ns, count in [(40,102), (20,204), (16,255)]:
+            self.assertEqual(bounds(ns,ring.EIGHT_SIZE),(count*983040,7864320))
+            self.assertLess(bounds(ns)[1],7864320)
+            with self.assertRaises(ValueError):
+                bounds(ns,ring.EIGHT_SIZE-64)
+        with self.assertRaises(ValueError):
+            bounds(24,ring.EIGHT_SIZE)
+
+    def test_new_group_periods(self):
+        # Include 24 ns, whose 1 kHz period is a fractional number of groups.
+        for ns in (12,16,20,24,32,40,64,80,100,400):
+            with self.subTest(ns=ns):
+                groups,width=bounds(ns)
+                self.assertEqual(width,ring.STEP*(2 if ns==400 else 16 if ns>=40 else 256 if ns==12 else 64))
+                if ns<400:
+                    duration=1_000_000_000 if ns==12 else 4_000_000_000
+                    self.assertLess((groups-width//8)*ns,duration)
+                    self.assertGreaterEqual(groups*ns,duration)
+                span=width//8
+                raw=bytearray(width)
+                for i in range(span):
+                    x=100 if i*ns%1_000_000<500_000 else -100
+                    struct.pack_into('<hhhh',raw,8*i,x*64,0,-x*64,-512*64)
+                result=analyze([raw],ns/1000,span,sha256(raw).hexdigest())
+                self.assertEqual(result['lanes'][1]['lowQuartileCode'],0)
+                self.assertEqual(result['lanes'][3]['railSamples'],span)
+                self.assertEqual(result['nominalPeriodGroups'],1_000_000/ns)
+                with self.assertRaises(ValueError):
+                    analyze([raw],ns/1000,groups+1,'')
+                with self.assertRaises(ValueError):
+                    analyze([raw+b'12345678'],ns/1000,span+1,'')
+        for ns in (1,2,8,11,13,19,31,36,90,250):
+            with self.assertRaises(ValueError):
+                bounds(ns)
+
+    def test_member_window(self):
+        # Only replay the bytes after the acquisition reader has verified
+        # the header. A changed duplicate or trailer must invalidate the scan.
+        with tempfile.TemporaryDirectory() as name:
+            p=Path(name)/'A.pxstream'
+            for width,ns,seconds in [(ring.DOUBLE_SIZE,400,1),(ring.BULK_SIZE,40,1),
+                                     (ring.BULK_SIZE,100,4),(ring.LARGE_SIZE,24,4),(ring.EIGHT_SIZE,20,4),(ring.EIGHT_SIZE,12,1)]:
+                raw=bytes(width-ring.OVERLAP)
+                whole=bytes(ring.HEADER+ring.FIXED.size)+raw+bytes(ring.OVERLAP+ring.TAIL.size)
+                p.write_bytes(whole)
+                info=dict(groups=len(raw)//8,frames=1,windowBytes=width,requestedSeconds=seconds,
+                          fileSHA256=sha256(whole).hexdigest(),retainedSHA256=sha256(raw).hexdigest())
+                if ns==12:
+                    with self.assertRaises(ValueError):
+                        analyze_member(p,info|dict(requestedSeconds=4),ns*5//4)
+                report=analyze_member(p,info,ns*5//4)
+                self.assertEqual(report['candidateLanes'],[])
+                with self.assertRaises(ValueError):
+                    analyze_member(p,info,ns*5//4+1)
+                p.write_bytes(whole[:-1]+b'\\1')
+                with self.assertRaises(ValueError):
+                    analyze_member(p,info,ns*5//4)
+
     def test_fractional_period(self):
         # A 1 kHz signal spans exactly 5000 groups every three cycles at
         # 600 ns. Use integer nanoseconds so the fixture never rounds a cycle.

@@ -139,7 +139,10 @@ struct DeskTriggerMarker:Equatable {
         let streams=SD200SingleStreams(now,preferred:sdSeconds)
         let menu=SD200Operations(streams.actions,preferred:mode)
         guard menu.selected==mode else {return}
-        if devices.preferred != mode,sdDisconnected {sdDisconnected=false}
+        if devices.preferred != mode {
+            if sdDisconnected {sdDisconnected=false}
+            sdRate=nil
+        }
         devices.preferred=mode
         inspector=0
         if mode == .sharedSteps,let draft=sharedDraft(now) {

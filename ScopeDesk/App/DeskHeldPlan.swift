@@ -165,6 +165,7 @@ extension DeskModel {
         sdDisconnected=false
         confirmSingle=false
         devices.resetInputPaths()
+        sdRate=nil
         devices.preferred=held.mode
         switch held.size {
         case .segments(let depth,let point):

@@ -19,7 +19,7 @@ def run(exe,*args,data=None):
 def patterns(exe,tmp):
     count=0
     errors=set()
-    for ns in (400,600,1000,2000,4000,5000,10000):
+    for ns in (16,20,24,32,40,64,80,100,400,600,1000,2000,4000,5000,10000):
         for mode,cycles in (('clean',41),('short',6),('defects',45),('edges',42)):
             size=cycles*1_000_000//ns+1
             words=array('h')

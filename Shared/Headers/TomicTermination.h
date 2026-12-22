@@ -25,6 +25,14 @@ static inline uint32_t pxieTomicManualKey(uint32_t preset,int32_t first,int32_t 
     return base && pxieTomicManualPosition(key,PXIeStampAPI,&p) ? key:0;
 }
 
+// Large windows are only for local, zero-offset, 1 Vpp DC records in
+// full bandwidth. Termination bits remain per input.
+static inline int pxieTomicBufferLayout(uint64_t api,uint64_t records,uint64_t key) {
+    return api>=PXIeBufferAPI && api<=PXIeStampAPI &&
+           (records==2 || (api>=PXIeSegmentBufferAPI && (records==4 || records==8 || records==16))) &&
+           (key&~(3ull<<26))==pxieTomicLivePreset(1000,300);
+}
+
 static inline uint32_t pxieTomicChannelLatch(uint32_t mv,uint32_t ac,uint32_t term,uint32_t i) {
     const uint32_t bit=1u<<i;
     return ((ac&bit ? 0u:2u) | (uint32_t)((term&bit) && mv>=2000))<<(2*i);

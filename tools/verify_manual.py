@@ -9,12 +9,14 @@ import struct
 from uuid import UUID
 
 if __package__:
+    from . import verify_buffer_pages as large
     from .verify_analog import unpack_sweep
     from .verify_sense import identical, trials, verify_desk_front, positions, Key, HIGH_Z, DC, cap_offset, transition_us
     from .verify_calibration import NativePair, final_checks, require, validate
     from .verify_full_analog import HEADER, PAGE, SLOT, PRE, read_pages, event_payload
     from .verify_input import centered_header
 else:
+    import verify_buffer_pages as large
     from verify_analog import unpack_sweep
     from verify_sense import identical, trials, verify_desk_front, positions, Key, HIGH_Z, DC, cap_offset, transition_us
     from verify_calibration import NativePair, final_checks, require, validate
@@ -151,8 +153,9 @@ def decode(words, data, name, rid, version, span, transfers, *, band, step=False
     a=[x&0xffffffff for x in words]
     b=[x>>32 for x in words]
     depth={0x5160f107:2,0x5160b104:4,0x5160b108:8,0x5160b110:16}.get(b[0])
+    buffer=not step and large.selected(version,a[2],depth)
     require(depth and (depth==2 or (version>=(197 if depth==16 else 182) and not step))
-            and 689*depth<=transfers<=692*depth,'local record depth or reads')
+            and (large.counts(depth,transfers,version) if buffer else 689*depth<=transfers<=692*depth),'local record depth or reads')
     deadline=20000 if depth==2 else 80000 if depth==16 else 40000
     positions_requested=(0,0) if step else offset_steps(a[2],version)
     if other is not None:
@@ -202,7 +205,8 @@ def decode(words, data, name, rid, version, span, transfers, *, band, step=False
     fields=dict(ManualSource=1,InputReady=1,InputPhase=4,InputFailure=0,InputReadFailure=0,
                 InputControl=0,InputStage=10,InputKey=a[2],InputRangeMV=span,
                 InputRecords=depth,InputPolls=polls,InputObservedUS=done,InputEventBytes=32*depth,
-                InputMaster=1,InputRestored=1,InputRetained=0,InputPages=53*depth,InputFrames=689*depth,
+                InputMaster=1,InputRestored=1,InputRetained=0,InputPages=large.pages(depth,version) if buffer else 53*depth,
+                InputFrames=large.frames(depth,version) if buffer else 689*depth,
                 InputTransfers=transfers)
     if depth!=2:
         fields['InputTarget']=depth
@@ -212,7 +216,7 @@ def decode(words, data, name, rid, version, span, transfers, *, band, step=False
                 rangeMV=span,bandMHz=band,elapsedUS=done,offsetDAC=offsets,compensation=caps,fields=fields,**changes)
 
 
-def read_file(file, *, session=None, retain=None, context=None, step=False):
+def read_file(file, *, session=None, retain=None, context=None, step=False, readout=None):
     src,summary,table,name,rid,version,data,ids,front,receipt=centered_header(file,b'SD200T01' if step else b'SD200M01')
     if 'sweepKey' in front:
         (mv,band),other=unpack_sweep(front['sweepKey'],version)
@@ -260,8 +264,15 @@ def read_file(file, *, session=None, retain=None, context=None, step=False):
         for k,suffix in [('table','calibration'),('trim','adc-trim'),('front','front')]:
             require(identical(src[k],p.read(name+'-'+suffix)),'wrong '+k)
     sections=[] if retain is not None else None
-    result=read_pages(file,summary,receipt[0],int(rid,16),slots,2,False,0,tail,retain=sections)
+    times=[] if readout is not None else None
+    if not step and large.selected(version,config['fields']['InputKey'],depth):
+        result,sections,times=large.read_buffer(file,receipt[0]&0xffffffff,int(rid,16),slots,tail)
+        require(identical(result,summary),'Buffer summary')
+    else:
+        result=read_pages(file,summary,receipt[0],int(rid,16),slots,2,False,0,tail,retain=sections,readout=times)
     require(not file.read(1),'trailing bytes')
+    if readout is not None:
+        readout.extend(times)
     if retain is not None:
         retain.extend(sections)
     if context is not None:
@@ -289,7 +300,8 @@ def collect_capture(base, target, token, session, expected, *, step=False):
     source=folder/(name+('.pxreturn' if step else '.pxmanual'))
     depth=report['fields']['InputRecords']
     require(depth in (2,4,8,16) and (not step or depth==2),'import record count')
-    size=HEADER+53*depth*PAGE
+    pages=large.pages(depth,p.version) if not step and large.selected(p.version,report['fields']['InputKey'],depth) else 53*depth
+    size=HEADER+large.body_bytes(pages)
     require(source.is_file() and not source.is_symlink() and source.stat().st_size==size,
             'ScopeDesk local file')
     with source.open('rb') as f:
@@ -480,7 +492,7 @@ def verify_binding(root,version,through='live',*,collect=False,step=False):
             base=Path.home()/'Library/Application Support/ScopeDesk/SD200'
             collect_capture(base,path,token,(p,name,report),wave,step=step)
         require(path.is_file() and not path.is_symlink() and
-                path.stat().st_size==HEADER+53*actual['fields']['InputRecords']*PAGE,'missing waveform')
+                path.stat().st_size==HEADER+large.body_bytes(actual['fields']['InputPages']),'missing waveform')
         with path.open('rb') as f:
             capture=read_file(f,session=(p,name,report),step=step)
         require(identical(wave,capture['summary']) and

@@ -45,9 +45,11 @@ import CryptoKit
     static func render(_ sample:FullReadMonitor.Snapshot,_ folder:URL,_ name:String) throws {
         for lang:ScopeLanguage in [.simplifiedChinese,.english] {
             ScopeStrings.shared.language=lang
-            for detail in [false,true] {
-                let key=name+(detail ? "-detail":"-overview")+"-"+lang.rawValue+".png"
-                let view=SD200FullSnapshot(sample:sample,detail:.constant(detail),fit:.constant(detail))
+            for mode in SD200FullView.allCases {
+                let detail=mode != .record
+                let tag=mode == .samples ? "samples":detail ? "detail":"overview"
+                let key=name+"-"+tag+"-"+lang.rawValue+".png"
+                let view=SD200FullSnapshot(sample:sample,mode:.constant(mode),fit:.constant(detail))
                     .frame(width:242).padding(14).background(DeskColor.panel).environment(\.colorScheme,.dark)
                 let renderer=ImageRenderer(content:view)
                 renderer.scale=2
@@ -55,7 +57,7 @@ import CryptoKit
                       let png=NSBitmapImageRep(cgImage:cg).representation(using:.png,properties:[:]),
                       png.count>6500 else {throw invalid}
                 try png.write(to:folder.appendingPathComponent(key),options:.withoutOverwriting)
-                let large=SD200FullSnapshot(sample:sample,detail:.constant(detail),fit:.constant(detail),expanded:true)
+                let large=SD200FullSnapshot(sample:sample,mode:.constant(mode),fit:.constant(detail),expanded:true)
                     .frame(width:1020).padding(20).background(DeskColor.panel).environment(\.colorScheme,.dark)
                 let wide=ImageRenderer(content:large)
                 wide.scale=2
@@ -120,6 +122,15 @@ import CryptoKit
         _=try input.finish()
         for (i,s) in peaks.enumerated() {
             guard let plot=s.plot,plot.number==i+1,plot.referenceGroup==audit.records[i].origin.before else {throw invalid}
+            guard plot.samples.count==51 else { throw invalid }
+            for (n,pair) in plot.samples.enumerated() {
+                let sample=2*plot.referenceGroup-25+n
+                for lane in 0...1 {
+                    let k=sample/2*8+lane*4+sample%2*2
+                    let code=Int(Int8(bitPattern:bytes[i][k+1]))*4+Int(bytes[i][k]>>6)
+                    guard code==pair[lane] else {throw invalid}
+                }
+            }
             try check(plot.record,raw:bytes[i],first:0,length:2639936)
             try check(plot.detail,raw:bytes[i],first:plot.referenceGroup-1024,length:2048)
         }

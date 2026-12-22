@@ -125,6 +125,23 @@ struct DeskFrontGrid:View {
                 }
                 .font(.callout).padding(.bottom,5)
             }
+            if rows.count==2,rows.allSatisfy({!$0.verified}) {
+                HStack(spacing:9) {
+                    Label(L("All four inputs · 1 Vpp"),systemImage:"slider.horizontal.3")
+                        .fontWeight(.medium)
+                    Spacer(minLength:4)
+                    ForEach(DeskFrontStart.allCases,id:\.self) { start in
+                        Button {
+                            desk.applyFrontStart(start,rows:rows)
+                        } label:{
+                            Label(start == .buffer ? L("Buffer · full bandwidth"):L("Stream · 20 MHz"),
+                                  systemImage:start.matches(rows) ? "checkmark.circle.fill":"circle")
+                        }
+                        .disabled(start.matches(rows))
+                        .accessibilityIdentifier(start == .buffer ? "desk.inputs.buffer":"desk.inputs.stream")
+                    }
+                }.controlSize(.small)
+            }
             HStack(spacing:12) {
                 Text(L("Input")).frame(width:35,alignment:.leading)
                 Text(L("Input range")+" · Vpp").frame(maxWidth:.infinity,alignment:.leading)
@@ -142,6 +159,13 @@ struct DeskFrontGrid:View {
                     }
                     mode(row)
                 }
+            }
+            if rows.contains(where:{$0.band(0)==300 || $0.band(1)==300}) {
+                Text(L("Full bypasses the low-pass filter. After preparation, select 50 Ω for up to 500 MHz or 1 MΩ for up to 300 MHz. Probe bandwidth may be lower."))
+                    .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+            }
+            if !rows.isEmpty,rows.contains(where:{!$0.verified}) {
+                DeskBandwidthGuide(desk:desk,inputs:rows.flatMap {row in (0...1).map {DeskBandwidthInput(row,input:$0)}})
             }
             HStack(spacing:10) {
                 Text(L("Linking copies CH0 to CH1 on the same card."))
@@ -239,14 +263,15 @@ private struct DeskFrontLine:View {
             }
             HStack(spacing:3) {
                 ForEach(TomicFrontPreset.bands,id:\.self) { mhz in
-                    cell(String(mhz),unit:"MHz",on:row.band(input)==mhz,edit:.band(mhz))
+                    cell(mhz==300 ? L("Full"):String(mhz),unit:mhz==300 ? "":"MHz",
+                         on:row.band(input)==mhz,edit:.band(mhz))
                 }
             }.frame(width:144)
         }
     }
 
     private func cell(_ label:String,unit:String,on:Bool,edit:DeskFrontRow.Edit) -> some View {
-        let help=path+" · "+label+" "+unit
+        let help=path+" · "+(unit.isEmpty ? L("Full bandwidth"):label+" "+unit)
         return Button {desk.editFront(row,input:input,edit)} label:{
             Text(verbatim:label)
                 .font(mono(12,on ? .bold:.medium)).lineLimit(1).minimumScaleFactor(0.8)

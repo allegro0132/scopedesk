@@ -1355,7 +1355,401 @@ struct DeskTests {
         print("Recording viewer: \(files.count) files, last pages and rejected opens passed")
     }
 
+    /// The anonymous pipe can mix droppable display packets and mandatory
+    /// acknowledged frames. Use complete, independently verified images for
+    /// the last packet and try to substitute frames and final manifests.
+    static func stagedRelay(_ source:StreamMemory,_ file:RingFile) throws {
+        let report=file.report,layout=report.layout,frames=file.image!.frames
+        let action=SD200Action.stream("A",report.seconds,report.round,
+                                      layout.doubleWindow ? "wide":layout.bulk?.token ?? "front")
+        let host=SD200StreamMonitor(action,forward:true)!
+        let viewer=SD200StreamMonitor(action,forward:true)!
+        let target=try SD200Target(DeskBusFixture.status(DeskBusFixture.prepared(front:true)))
+        let session=source.id
+        func fresh(_ registry:String?=nil) throws -> RingInbox {
+            try RingInbox(id:session,part:.a,identities:["A":registry ?? report.registryID],
+                          seconds:report.seconds,version:report.probeVersion,layout:layout)
+        }
+        let inbox=try fresh(),pipe=Pipe(),out=pipe.fileHandleForWriting,input=pipe.fileHandleForReading
+        precondition(fcntl(out.fileDescriptor,F_SETNOSIGPIPE,1) != -1)
+        let stop=SD200Stop(),relay=RingForwarder(out){stop.request()}
+        let done=DispatchSemaphore(value:0)
+        let reply=Data("sealed".utf8)
+        let last=report.logicalWindows-1
+        let raw=Data(repeating:0,count:PXIeStreamWindowBytes)
+        DispatchQueue.global(qos:.userInitiated).async {
+            defer {done.signal()}
+            do {
+                let result=try SD200PreviewPipe.whileCapturing(out,id:session,monitor:host,stop:stop,frames:relay) {
+                    for (index,frame) in frames.enumerated() {
+                        relay.enqueue(frame,card:"A",index:index)
+                    }
+                    host.push(.init(name:"A",index:last,target:layout.logicalLimit(report.seconds),
+                                    divisor:report.divisor,bytes:raw))
+                    return reply
+                }
+                try source.send(.a,result:result,forwarded:relay.finish()){try out.write(contentsOf:$0)}
+                try out.close()
+            } catch {preconditionFailure("Live stream helper failed: \(error)")}
+        }
+        let copy=StreamMemory(id:session)
+        try SD200PreviewPipe.receive(input,id:session,target:target,monitor:viewer,inbox:inbox)
+        precondition(viewer.snapshot().first?.index==last && inbox.completeFrames && !copy.ready && copy.empty)
+        precondition(inbox.received==frames.count*layout.frame && inbox.sizes==["A":source.byteCount])
+        precondition(viewer.volume?.bytes==report.stats.retainedBytes && viewer.volume?.staged==true)
+        precondition(viewer.volume?.target==layout.logicalLimit(report.seconds)*PXIeStreamBlockBytes)
+        let result=try copy.receive(.a,reply:true,staged:inbox){try StreamMemory.exactRead(input,count:$0)}
+        try StreamMemory.checkEOF(input)
+        try input.close()
+        precondition(result==reply && done.wait(timeout:.now()+4) == .success && !stop.requested)
+        try copy.seal()
+        guard let wave=copy.wave("A") else {throw StreamMemory.invalid}
+        precondition(wave.report==report && wave.image?.frames==frames && wave.overview==file.overview)
+        let page=try wave.page(wave.pages),original=try file.page(file.pages)
+        precondition(page.columns==original.columns)
+        if frames.count==1 {
+            var rejected=0
+            func refuse(_ work:()throws->Void) {
+                do {try work();preconditionFailure("Invalid RAM frame sequence accepted")}
+                catch {rejected+=1}
+            }
+            let tag=RingForwarder.tag("A")!
+            for bad in [tag+1,RingForwarder.tag("B")!,UInt64.max,0] {
+                refuse {try fresh().accept(bad){_ in preconditionFailure("Bad tag read the body")}}
+            }
+            refuse {try fresh().accept(tag){_ in Data(frames[0].dropLast())}}
+            let dup=try fresh()
+            try dup.accept(tag){_ in frames[0]}
+            refuse {try dup.accept(tag){_ in frames[0]}}
+            refuse {try dup.closeFrames()}
+            var trailer=Data()
+            try source.send(.a,result:reply,forwarded:["A":1]){trailer.append($0)}
+            refuse {try source.send(.a,result:reply,forwarded:[:]){_ in preconditionFailure()}}
+            func receive(_ staged:RingInbox?,_ data:Data,session id:UUID?=nil) throws {
+                var pos=0
+                let item=StreamMemory(id:id ?? session)
+                _=try item.receive(.a,reply:true,staged:staged){n in
+                    guard pos+n<=data.count else {throw StreamMemory.invalid}
+                    defer {pos+=n}
+                    return data.subdata(in:pos..<(pos+n))
+                }
+            }
+            func closed(_ bytes:Data?,registry:String?=nil)throws->RingInbox {
+                let test=try fresh(registry)
+                if let bytes {try test.accept(tag){_ in bytes}}
+                try test.closeFrames()
+                return test
+            }
+            refuse {try receive(nil,trailer)}
+            refuse {try receive(fresh(),trailer)}
+            refuse {try receive(closed(nil),trailer)}
+            refuse {try receive(closed(frames[0]),trailer,session:UUID())}
+            refuse {try receive(closed(frames[0],registry:"0xfff"),trailer)}
+            refuse {try receive(closed(frames[0]),trailer.dropLast())}
+            var old=trailer
+            old[7]=49  // SD200W01
+            refuse {try receive(closed(frames[0]),old)}
+            var corrupt=frames[0]
+            corrupt[PXIeRingWords*8+8]^=64
+            refuse {try receive(closed(corrupt),trailer)}
+            let ended=try closed(frames[0])
+            refuse {try ended.accept(tag){_ in frames[0]}}
+            refuse {try ended.closeFrames()}
+            print("Relay invalid framing, identity, count, checksum and closure:",rejected,"rejected")
+        }
+        print("Interleaved preview and verified relay",frames.count,"frames",source.byteCount,"bytes")
+    }
+
+    /// Uses an offline stream fixture produced by tests/bulk_window.cpp.
+    /// No default recording directory, AppKit panel or device is opened.
+    static func memoryLibrary(_ input:URL) async throws {
+        try readCadence()
+        let manager=FileManager.default
+        let root=manager.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try manager.createDirectory(at:root,withIntermediateDirectories:false)
+        defer {try? manager.removeItem(at:root)}
+        let original=try Data(contentsOf:input)
+        let ram=StreamMemory()
+        var offset=0
+        try RingFile.readImage(card:"A",into:ram,bytes:original.count) { count in
+            guard offset+count<=original.count else {throw StreamMemory.invalid}
+            defer {offset+=count}
+            return original.subdata(in:offset..<offset+count)
+        }
+        try ram.seal()
+        let model=DeskModel(streamLibrary:nil)
+        try model.rememberMemory(ram,status:DeskBusFixture.status(DeskBusFixture.prepared(front:true)))
+        let entry=model.memoryRecords[0]
+        precondition(model.memoryBytes==original.count && entry.cards==["A"] && !entry.saving)
+        guard let file=ram.wave("A") else {throw StreamMemory.invalid}
+        if file.report.front != nil {
+            let raw=try entry.recording("A")
+            precondition(entry.arrayKeys.isEmpty && !raw.supportsStreamArrays)
+            if file.report.hasPairedColumns {
+                let d=file.report.divisor
+                precondition(raw.supportsStreamPairs && raw.supportsStreamMean)
+                let page=try raw.frame(page:raw.pages,nominalClock:true,streamPairs:true)
+                precondition(page.intervalS==Double(d)/2.5e9 &&
+                             ScopeFrame.streamPairDivisor(for:page.channels)==d)
+                precondition(!page.metadata.details.keys.contains("levelEstimate"))
+            }
+            model.exportMemoryArrays(entry,card:"A",to:root.appendingPathComponent("incomplete.pxadc"))
+            precondition(!model.memoryRecords[0].saving)
+        }
+        try stagedRelay(ram,file)
+        let pending=DeskBusFixture.status(DeskDeviceTests.pendingNodes(1))
+        let staged=try DeskRAMRecord(ram,status:pending)
+        let reserve=(SD200StreamCost.copies-1)*RingWriter.requiredMemory(frames:file.report.frames,layout:file.report.layout)
+        precondition(DeskRAMRecord.importEstimate(status:pending,previous:ram.folder,entries:[staged])==reserve)
+        precondition(DeskRAMRecord.importEstimate(status:pending,previous:ram.folder,entries:[entry])==0)
+        precondition(DeskRAMRecord.importEstimate(status:pending,previous:StreamMemory().folder,entries:[staged])==0)
+        precondition(DeskRAMRecord.importEstimate(status:pending,previous:nil,entries:[staged])==0)
+        let timing=DeskStreamTiming.Row(file)
+        if let c=timing.cadence {
+            precondition(c.reads==file.report.frames && c.durationNS==file.report.stats.retainedBytes*file.report.divisor/10)
+            precondition(c.extraBytes==c.reads*file.report.layout.window-file.report.stats.retainedBytes)
+            precondition(timing.cursorToEndUS==timing.total-file.budget.beforeCursor.totalUS)
+        }
+        precondition(timing.stages.allSatisfy {$0>=0} && timing.stages.reduce(0,+)==timing.total)
+        precondition(timing.master==file.report.stats.totalMasterUS)
+        precondition(timing.total==file.report.stats.lastEndUS && timing.total>0)
+        precondition(timing.slots>=timing.value.peakOutstanding && timing.value.peakOutstanding>0)
+        precondition(timing.value.fetch.p95US<=timing.nonMaster+timing.master)
+        precondition((timing.intervalUS != nil)==(timing.value.blockInterval?.p95US != nil))
+        precondition((timing.receiveUS != nil)==(file.report.hostBytesPerSecond != nil))
+        precondition(timing.received==file.report.hostBytesPerSecond)
+        precondition(timing.controllerUS==Int(file.report.control[3]) && timing.controllerUS>=timing.total)
+        precondition(timing.driverRate==file.report.stats.retainedBytes*1_000_000/timing.controllerUS)
+        if let setup=timing.setupUS,let release=timing.releaseUS {
+            precondition(setup+release+timing.total<=timing.controllerUS)
+        }
+        precondition(entry.saveTiming==nil && entry.saveTimingA==nil)
+        func settle() async throws {
+            for _ in 0..<3000 {
+                if !model.locked && !model.memoryRecords.contains(where:{$0.saving}) {return}
+                try await Task.sleep(nanoseconds:5_000_000)
+            }
+            throw ScopeError("RAM test timed out")
+        }
+        model.reviewMemory(entry,card:"A")
+        try await settle()
+        precondition(model.shownMemory?.memory===ram && model.sdFolder==nil)
+        let before=try manager.contentsOfDirectory(atPath:root.path)
+        precondition(before.isEmpty)
+        let missing=root.appendingPathComponent("missing",isDirectory:true)
+        model.saveMemory(entry,in:missing)
+        try await settle()
+        precondition(model.memoryRecords[0].failure != nil && model.memoryRecords[0].saved==nil)
+        precondition(model.shownMemory?.memory===ram && model.memoryBytes==original.count)
+        model.saveMemory(entry,in:root)
+        guard let cancelling=model.memoryRecords[0].progress else {throw StreamMemory.invalid}
+        precondition(cancelling.requestStop() && cancelling.timing==nil)
+        try await settle()
+        let empty=try manager.contentsOfDirectory(atPath:root.path)
+        precondition(empty.isEmpty && model.memoryRecords[0].failure==nil && model.memoryRecords[0].saved==nil)
+        precondition(model.memoryRecords[0].saveTiming==nil && cancelling.timing==nil)
+        precondition(model.shownMemory?.memory===ram && model.memoryBytes==original.count)
+        model.saveMemory(entry,in:root)
+        model.releaseMemory(entry)
+        model.saveMemory(entry,in:root)
+        precondition(model.memoryRecords.count==1 && model.memoryRecords[0].saving)
+        try await settle()
+        guard let copy=model.memoryRecords.first?.saved,let result=model.memoryRecords.first?.saveTiming
+        else {throw StreamMemory.invalid}
+        precondition(result.waveforms==1 && result.waveformBytes==original.count && result.metadataBytes==0)
+        precondition(result.writeUS>0 && result.verifyUS>0 && result.elapsedUS>=result.writeUS+result.verifyUS)
+        precondition(result.waveformBytesPerSecond==original.count*1_000_000/result.writeUS)
+        precondition(model.memoryRecords.first?.saveTimingA==nil && DeskStreamTiming.Row(file)==timing)
+        print("RAM timing in µs",timing.stages,"write",result.writeUS,"verify",result.verifyUS,"total",result.elapsedUS)
+        let files=try manager.contentsOfDirectory(atPath:root.path)
+        let saved=try Data(contentsOf:copy.appendingPathComponent("A.pxstream"))
+        precondition(saved==original && files==[copy.lastPathComponent] && model.sdFolder==copy)
+        precondition(model.shownMemory?.failure==nil && model.memoryBytes==original.count)
+        model.releaseMemory(model.memoryRecords[0])
+        precondition(model.memoryRecords.isEmpty && model.memoryBytes==0 && model.shownMemory==nil)
+        let reopened=try RingFile.open(copy.appendingPathComponent("A.pxstream"))
+        precondition(reopened.report==ram.wave("A")?.report && reopened.overview==ram.wave("A")?.overview)
+        print("RAM library: review, failed destination, cancellation, retry, separate directory, in-flight release guard and replay passed")
+    }
+
+    /// A worker pins A while B completes on a separate copy. Releasing a
+    /// recording or marking a raw archive saved is independent of the NPY.
+    static func readCadence() throws {
+        let expected:[BulkRate:(Int,Int)]=[
+            .mb80:(6144000,41728),.mb100:(4915200,52224),.mb125:(3932160,65280),.mb200:(2457600,104192),
+            .turn80:(6115859,1642240),.turn100:(4897151,1683712),.turn125:(3920606,1735936),.turn200:(2448575,3367424),
+            .large250:(7727681,17827328),.large333:(5795810,23769856),
+            .large400:(4826263,29703424),.large500:(3852684,41553664),
+            .eight200:(37137066,47213568),.eight400:(18314169,118020864),.eight500:(14531895,165221376),
+            .eight667:(11018690,47209216)]
+        var checked=0,partial=0
+        for seconds in [1,4] {
+            let options=BulkRate.allCases.filter {$0.seconds==seconds}
+            precondition(Set(options.map(\.menuLabel)).count==options.count)
+        }
+        precondition(DeskReadCadence(.ordinary,reads:1)==nil)
+        guard let wide=DeskReadCadence(.wide,reads:326) else {throw StreamMemory.invalid}
+        precondition(wide.budgetNS==3072000 && wide.extraBytes==83456)
+        // Independent v280 receipt totals on the two cards.
+        precondition(wide.remainingNS(cursorToEndUS:5154+35429+663466)==912340)
+        for rate in BulkRate.allCases {
+            let layout=RingLayout(bulk:rate)
+            guard let entire=DeskReadCadence(rate),let want=expected[rate] else {throw StreamMemory.invalid}
+            let rounded=(rate.eight ? 481:rate.large ? 121:31)*16384
+            let reserve=(rate.eight ? 196:rate.large ? 52:28)*1048576
+            let one=16384+rate.count*(rounded+1024)+reserve
+            precondition(RingWriter.requiredMemory(seconds:rate.seconds,both:false,layout:layout)==one)
+            precondition(RingWriter.requiredMemory(frames:1,layout:layout)==16384+rounded+1024+reserve)
+            if rate == .large500 {precondition(one==2115386368)}
+            if rate == .eight500 {precondition(one==2380894208)}
+            if rate == .eight667 {precondition(one==922774528 && entire.retainedBytes==668467200)}
+            if rate == .turn200 {precondition(one==860964864)}
+            precondition(entire.budgetNS==want.0 && entire.extraBytes==want.1)
+            precondition(DeskReadCadence(layout,reads:0)==nil && DeskReadCadence(layout,reads:rate.count+1)==nil)
+            precondition(entire.remainingNS(cursorToEndUS:0)==entire.budgetNS)
+            precondition(entire.remainingNS(cursorToEndUS:entire.durationNS/1000+1)<0)
+            // Check all legal early stops, including each of the three
+            // positions at every wrap at which stopping is still forbidden.
+            let stride=rate.eight ? 7864320:rate.large ? 1966080:491520
+            var wraps=0
+            for reads in 1...rate.count {
+                let next=(wraps+1)*268435456/stride+3*wraps
+                let actual=DeskReadCadence(layout,reads:reads)
+                if reads>next && reads<next+4 {
+                    precondition(actual==nil)
+                    partial+=1
+                    continue
+                }
+                if reads==next+4 {wraps+=1}
+                let kept=(reads-3*wraps)*stride
+                precondition(actual?.extraBytes==reads*(stride+256)-kept)
+                precondition(actual?.durationNS==kept*rate.divisor/10)
+                checked+=1
+            }
+            precondition(rate.rollovers==wraps && rate.menuLabel.contains(rate.dmaSizeLabel))
+        }
+        precondition(partial==120)
+        print("Read cadence passed",checked,"complete prefixes,",partial,"partial rollovers rejected")
+    }
+
+    static func memoryArrayJobs(_ path:URL) async throws {
+        let fm=FileManager.default
+        let root=fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at:root,withIntermediateDirectories:false,attributes:[.posixPermissions:0o700])
+        defer {try? fm.removeItem(at:root)}
+        let dir=path.deletingLastPathComponent()
+        func load(_ card:String,into memory:StreamMemory) throws {
+            for name in [card+"-front.json",card+"-report.json",card+"-closed.json"] {
+                try memory.put(Data(contentsOf:dir.appendingPathComponent(name)),name)
+            }
+            let handle=try FileHandle(forReadingFrom:dir.appendingPathComponent(card+".pxstream"))
+            defer {try? handle.close()}
+            let size=try handle.seekToEnd()
+            try handle.seek(toOffset:0)
+            try RingFile.readImage(card:card,into:memory,bytes:Int(size)) { n in
+                guard let data=try handle.read(upToCount:n),data.count==n else {throw StreamMemory.invalid}
+                return data
+            }
+            try memory.seal()
+        }
+        let first=StreamMemory()
+        try first.put(Data(contentsOf:dir.appendingPathComponent("bindings.json")),"bindings.json")
+        try load("A",into:first)
+        let next=try first.continuingOnB()
+        try load("B",into:next)
+        let model=DeskModel(streamLibrary:nil)
+        let status=DeskBusFixture.status(DeskBusFixture.prepared(front:true))
+        try model.rememberMemory(first,status:status)
+        let a=model.memoryRecords[0]
+        precondition(a.arrayKeys==["A"] && a.arrayName("B")==nil &&
+                     a.arrayName("A")=="SD200-A-"+String(a.reports[0].sha256.prefix(12))+".pxadc")
+        let aURL=root.appendingPathComponent("A.pxadc")
+        let bURL=root.appendingPathComponent("B.pxadc")
+        func settle() async throws -> DeskRAMRecord {
+            for _ in 0..<6000 {
+                if !model.locked,let row=model.memoryRecords.first,!row.saving {return row}
+                try await Task.sleep(nanoseconds:5_000_000)
+            }
+            throw StreamMemory.invalid
+        }
+        model.exportMemoryArrays(a,card:"A",to:aURL)
+        guard let pending=model.memoryRecords[0].arrayProgress else {throw StreamMemory.invalid}
+        model.exportMemoryArrays(a,card:"A",to:bURL)
+        precondition(model.memoryRecords[0].arrayProgress===pending && pending.requestStop())
+        let cancelled=try await settle()
+        precondition(!model.locked && cancelled.saved==nil && cancelled.arrayError==nil)
+        guard try fm.contentsOfDirectory(atPath:root.path).isEmpty else {throw StreamMemory.invalid}
+        model.exportMemoryArrays(a,card:"A",to:aURL)
+        model.releaseMemory(a)
+        precondition(!model.locked && model.memoryRecords.count==1 && model.memoryRecords[0].saving)
+        let running=model.memoryRecords[0].arrayProgress
+        try model.rememberMemory(next,status:status)
+        precondition(running != nil && model.memoryRecords[0].arrayProgress===running && !model.locked)
+        model.reviewMemory(model.memoryRecords[0],card:"B")
+        let both=try await settle()
+        precondition(both.cards==["A","B"] && both.arrayURL==aURL && both.saved==nil && both.savedA==nil)
+        precondition(both.arrayKeys==["A","B"] && both.arrayCards=="A" && both.arrayName("AB")==nil)
+        precondition(model.shownMemory?.memory===next && model.sdRecording?.section=="B")
+        model.exportMemoryArrays(a,card:"A",to:bURL)
+        precondition(!model.memoryRecords[0].saving)
+        model.exportMemoryArrays(both,card:"B",to:aURL)
+        let collision=try await settle()
+        precondition(collision.arrayError != nil && collision.arrayURL==aURL && collision.saved==nil)
+        model.exportMemoryArrays(both,card:"B",to:bURL)
+        let completed=try await settle()
+        precondition(completed.arrayError==nil && completed.arrayURL==bURL && completed.saved==nil)
+        precondition(completed.saveTiming==nil && completed.saveTimingA==nil && completed.savedA==nil)
+        guard Set(try fm.contentsOfDirectory(atPath:root.path))==Set(["A.pxadc","B.pxadc"]) else {
+            throw StreamMemory.invalid
+        }
+        for (tag,dest) in [("A",aURL),("B",bURL)] {
+            guard Set(try fm.contentsOfDirectory(atPath:dest.path))==Set(["index.json",tag+".npy"]) else {
+                throw StreamMemory.invalid
+            }
+        }
+        precondition(completed.arrayCards=="B")
+        // Each worker has a separate stop request and outcome. Test both
+        // cancellation directions before yielding the main actor.
+        let one=root.appendingPathComponent("only-array.pxadc")
+        model.saveMemory(completed,in:root)
+        model.exportMemoryArrays(completed,card:"A",to:one)
+        guard let stopSave=model.memoryRecords[0].progress,let keep=model.memoryRecords[0].arrayProgress,
+              stopSave !== keep,stopSave.requestStop(),!keep.snapshot.stopping else {throw StreamMemory.invalid}
+        model.releaseMemory(completed)
+        let onlyArray=try await settle()
+        precondition(onlyArray.arrayURL==one && onlyArray.arrayCards=="A" && onlyArray.saved==nil)
+        precondition(onlyArray.failure==nil && onlyArray.arrayError==nil && model.sdFolder==nil)
+        let skipped=root.appendingPathComponent("cancelled.pxadc")
+        model.exportMemoryArrays(onlyArray,card:"B",to:skipped)
+        model.saveMemory(onlyArray,in:root)
+        guard let keepSave=model.memoryRecords[0].progress,let stop=model.memoryRecords[0].arrayProgress,
+              stop !== keepSave,stop.requestStop(),!keepSave.snapshot.stopping else {throw StreamMemory.invalid}
+        model.releaseMemory(onlyArray)
+        let onlyArchive=try await settle()
+        guard let archive=onlyArchive.saved,archive==model.sdFolder,onlyArchive.saveTiming?.waveforms==2,
+              onlyArchive.arrayURL==one,onlyArchive.arrayCards=="A",onlyArchive.failure==nil,
+              onlyArchive.arrayError==nil,Set(try fm.contentsOfDirectory(atPath:root.path)) ==
+                Set(["A.pxadc","B.pxadc","only-array.pxadc",archive.lastPathComponent])
+        else {throw StreamMemory.invalid}
+        for file in onlyArchive.reports {
+            let checked=try RingFile.open(archive.appendingPathComponent(file.card+".pxstream"))
+            guard file==checked.report else {throw StreamMemory.invalid}
+        }
+        model.releaseMemory(onlyArchive)
+        precondition(model.memoryRecords.isEmpty && model.memoryBytes==0)
+        print("RAM NPY workers: cancel, stale action, release guard, A to A+B handoff, B playback, conflict and retry")
+        print("Independent stops: kept A export after archive cancellation, kept both originals after B export cancellation")
+    }
+
     static func main() async throws {
+        if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-ram-arrays" {
+            try await memoryArrayJobs(URL(fileURLWithPath:CommandLine.arguments[2]))
+            return
+        }
+        if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--check-ram" {
+            try await memoryLibrary(URL(fileURLWithPath:CommandLine.arguments[2]))
+            return
+        }
         if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--check-open" {
             try await openRecordings(Array(CommandLine.arguments.dropFirst(2)))
             return

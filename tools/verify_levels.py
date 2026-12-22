@@ -10,11 +10,13 @@ import struct
 import sys
 
 if __package__:
+    from .verify_buffer_pages import PAGES as BUFFER_PAGES
     from .verify_reference_time import virtual_bindings
     from .verify_manual import read_file as read_manual, held_row
     from .verify_input import read_file, HEADER, PAGE, PRE, require
     from .verify_sense import positions, settings, Key, HIGH_Z, DC
 else:
+    from verify_buffer_pages import PAGES as BUFFER_PAGES
     from verify_reference_time import virtual_bindings
     from verify_manual import read_file as read_manual, held_row
     from verify_input import read_file, HEADER, PAGE, PRE, require
@@ -143,8 +145,11 @@ def measure(samples,lane,plan,pre=PRE):
 def read(source,*,extra=None):
     suffix=source.suffix.lower()
     depths=(1,2,4,8,16) if suffix=='.pxinput' else (2,4,8,16) if suffix=='.pxmanual' else (2,)
+    pages={53*n for n in depths}
+    if suffix=='.pxmanual':
+        pages.add(BUFFER_PAGES)
     require(suffix in ('.pxinput','.pxpassive','.pxmanual') and source.is_file() and not source.is_symlink()
-            and source.stat().st_size in (HEADER+53*n*PAGE for n in depths),'fixed input file required')
+            and source.stat().st_size in (HEADER+n*PAGE for n in pages),'fixed input file required')
     info={}
     retained=[]
     with source.open('rb') as f:

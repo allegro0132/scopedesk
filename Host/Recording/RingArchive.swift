@@ -4,7 +4,7 @@ import Darwin
 
 /// Immutable copy from the signed extension's CPU page. No pointers
 /// survive an acknowledgement. Never use live evidence to open a file.
-struct StreamPreviewClock:Equatable,Sendable,Encodable {
+struct StreamPreviewClock:Equatable,Sendable,Codable {
     let api,registry:UInt64
     let method,limit,divisor,round,frontKey,centers,source,steps,ratio,normalADC:Int
     init(_ v:PXIeRingLiveClock) {
@@ -335,15 +335,144 @@ struct RingFront:Codable,Equatable {
 // A D500 wide read yields exactly two ordinary 3,840-group preview blocks.
 // Physical counts refer to PCI transactions. Acknowledgements and checksums
 // cover the entire transaction, including the single 256-byte read-ahead.
-struct RingLayout: Equatable {
+/// The selector, divider and exact number of physical reads travel
+/// together. The client never chooses a byte count or a DMA address.
+enum BulkRate:String,CaseIterable,Sendable {
+    case mb80="1s-80",mb100="1s-100",mb125="1s-125",mb200="1s-200"
+    case turn80="4s-80",turn100="4s-100",turn125="4s-125",turn200="4s-200"
+    case large250="4s-250",large333="4s-333",large400="4s-400",large500="4s-500"
+    case eight200="4s-200-8m",eight400="4s-400-8m",eight500="4s-500-8m"
+    case eight667="1s-667-8m"
+    var token:String {rawValue}
+    init?(token:String) {self.init(rawValue:token)}
+    var selector:Int {
+        switch self {
+        case .mb80:return PXIeRingBulk80
+        case .mb100:return PXIeRingBulk100
+        case .mb125:return PXIeRingBulk125
+        case .mb200:return PXIeRingBulk200
+        case .turn80:return PXIeRingTurn80
+        case .turn100:return PXIeRingTurn100
+        case .turn125:return PXIeRingTurn125
+        case .turn200:return PXIeRingTurn200
+        case .large250:return PXIeRingLarge250
+        case .large333:return PXIeRingLarge333
+        case .large400:return PXIeRingLarge400
+        case .large500:return PXIeRingLarge500
+        case .eight200:return PXIeRingEight200
+        case .eight400:return PXIeRingEight400
+        case .eight500:return PXIeRingEight500
+        case .eight667:return PXIeRingEight667
+        }
+    }
+    static let short=allCases.filter {!$0.turns}
+    // A bare stop identifies a clock family. A retained selector also
+    // identifies the width, which has its own minimum stop position.
+    func acceptsTerminal(_ stop:Int) -> Bool {
+        guard turns,let raw=UInt32(exactly:stop) else {return false}
+        return PXIeTurnTerminal(UInt32(selector),raw) != 0
+    }
+    static func terminal(at stop:Int)->BulkRate? {
+        guard let raw=UInt32(exactly:stop) else {return nil}
+        return allCases.first { $0.turns && PXIeTurnTerminal(UInt32($0.selector),raw) != 0 }
+    }
+    var turns:Bool {PXIeTurnMethod(UInt32(selector)) != 0}
+    var seconds:Int {turns && self != .eight667 ? 4:1}
+    var large:Bool {PXIeLargeMethod(UInt32(selector)) != 0}
+    var eight:Bool {PXIeLargeMethod(UInt32(selector))==PXIeSweep8M}
+    var minimumVersion:Int {self == .eight667 ? 289:eight ? 287:large ? 285:turns ? 283:281}
+    var nominalRate:String {self == .eight667 ? "666.67":self == .large333 ? "333.33":String(megabytes)}
+    var megabytes:Int {8000/periodNS}
+    var count:Int {Int(PXIeRingLimit(UInt32(selector)))}
+    var divisor:Int {Int(PXIeRingDivisor(UInt32(selector)))}
+    var periodNS:Int {Int(PXIeRingPeriodNS(UInt32(selector)))}
+    init?(limit:Int) {
+        guard let n=UInt32(exactly:limit),let r=Self.allCases.first(where:{$0.selector==PXIeBulkForLimit(n)})
+        else {return nil}
+        self=r
+    }
+}
+
+struct RingLayout:Equatable,Sendable {
     let doubleWindow:Bool
-    var units:Int {doubleWindow ? 2:1}
-    var block:Int {doubleWindow ? PXIeDoubleBlockBytes:PXIeStreamBlockBytes}
+    let bulk:BulkRate?
+    init(doubleWindow:Bool) {self.doubleWindow=doubleWindow;bulk=nil}
+    init(bulk:BulkRate) {self.bulk=bulk;doubleWindow=false}
+    init(limit:Int) {
+        doubleWindow=limit==PXIeDoubleCount
+        bulk=BulkRate(limit:limit)
+    }
+    var turns:Bool {bulk?.turns==true}
+    var large:Bool {bulk?.large==true}
+    var eight:Bool {bulk?.eight==true}
+    var largeFlag:Int32 {Int32(eight ? PXIeSweep8M:large ? PXIeSweep2M:PXIeSweep512K)}
+    var storage:Int {eight ? PXIeEightBytes:large ? PXIeLargeBytes:PXIeRingBytes}
+    var units:Int {eight ? PXIeEightUnits:large ? PXIeLargeUnits:bulk != nil ? PXIeBulkUnits:doubleWindow ? 2:1}
+    var block:Int {units*PXIeStreamBlockBytes}
     var window:Int {block+PXIeStreamOverlap}
     var incoming:Int {PXIeRingWords*8+window}
     var frame:Int {incoming+16}
-    var slots:Int {doubleWindow ? PXIeDoubleSlots:PXIeRingSlots}
-    func limit(_ seconds:Int) -> Int {doubleWindow ? (seconds==1 ? PXIeDoubleCount:0):RingReport.limit(seconds)}
+    var slots:Int {large ? PXIeBulkSlots:PXIeRingSlots/units}
+    func limit(_ seconds:Int) -> Int {
+        if let bulk {return seconds==bulk.seconds ? bulk.count:0}
+        return doubleWindow ? (seconds==1 ? PXIeDoubleCount:0):RingReport.limit(seconds)
+    }
+    func divisor(_ seconds:Int) -> Int {bulk?.divisor ?? RingReport.divider(seconds)}
+    func periodNS(_ seconds:Int) -> Int {bulk?.periodNS ?? RingReport.periodNS(seconds)}
+    func deadline(_ seconds:Int) -> Int {turns ? Int(PXIeTurnDeadline(UInt32(limit(seconds)))):bulk.map{PXIeRingDeadlineUS/1000*$0.periodNS} ?? RingReport.deadline(seconds)}
+    func method(_ seconds:Int) -> Int {bulk?.selector ?? (doubleWindow ? PXIeRingDoubleOne:RingReport.selector(seconds))}
+    func logicalLimit(_ seconds:Int) -> Int {
+        if bulk != nil {return logicalPrefix(limit(seconds),circular:turns)}
+        return RingReport.logicalLimit(seconds)
+    }
+    func hasFrontClock(_ seconds:Int,version:Int) -> Bool {
+        if let bulk {return seconds==bulk.seconds && version>=bulk.minimumVersion}
+        return RingReport.frontClock(seconds,version:version)
+    }
+    /// The last check before a wide or bulk arm and the preview use the
+    /// same selector contract. Only the original double window is confined
+    /// to round one. A bulk selector owns its duration and minimum ABI.
+    func acceptsWindow(seconds:Int,version:Int,round:Int,frontKey:Int) -> Bool {
+        guard frontKey==1000,(1...PXIeRingRounds).contains(round) else {return false}
+        if doubleWindow {return version>=268 && seconds==1 && round==1}
+        return bulk != nil && hasFrontClock(seconds,version:version)
+    }
+    // Archives and progress expose the original 30 KiB views. A partial
+    // pair at a board turn must not be published as a completed view.
+    func logicalPrefix(_ frames:Int,circular:Bool) -> Int {
+        if turns {return Int(PXIeSweepLogical(UInt32(frames),largeFlag))*units}
+        return circular ? Int(PXIeFlowLogical(UInt32(frames))):frames*units
+    }
+    func readPrefix(_ views:Int,circular:Bool) -> Int {
+        if turns {return Int(PXIeSweepPrefix(UInt32(views/units),largeFlag))}
+        return circular ? Int(PXIeFlowPrefix(UInt32(views))):views/units
+    }
+    /// Each 32-block page authenticates the full corresponding read or
+    /// group of reads, even when one DMA block spans eight pages.
+    func pageReads(_ start:Int,_ end:Int,circular:Bool) -> Range<Int> {
+        let lo=start/units*units,hi=(end+units-1)/units*units
+        return readPrefix(lo,circular:circular)..<readPrefix(hi,circular:circular)
+    }
+    func retained(_ index:Int,circular:Bool) -> (skip:Int,keep:Int) {
+        let i=UInt32(index)
+        if turns {
+            let span=PXIeSweepAt(i,largeFlag)
+            return (Int(span.skip),Int(span.keep))
+        }
+        return circular ? (Int(PXIeFlowSkip(i)),Int(PXIeFlowKeep(i))):(0,block)
+    }
+    func previous(_ x:Int,version:Int) -> Bool {
+        if turns,let previous=BulkRate.terminal(at:x) {return version>=previous.minimumVersion}
+        return RingReport.plausibleStop(x,frames:bulk==nil ? 1:units)
+    }
+    func stable(_ x:Int,count:Int,seconds:Int) -> Bool {
+        if turns {
+            let bound=limit(seconds)
+            return bound>0 && (1...bound).contains(count) && x>=0 && x<=Int(UInt32.max) && x%64==0 &&
+                PXIeSweepComplete(UInt32(count),largeFlag) != 0 && PXIeTurnWithin(UInt32(count-1),UInt32(x),UInt32(bound)) != 0
+        }
+        return RingReport.plausibleStop(x,frames:count*units,flowLimit:RingReport.wraps(seconds) ? limit(seconds):0)
+    }
     static let ordinary=RingLayout(doubleWindow:false)
     static let wide=RingLayout(doubleWindow:true)
 }
@@ -374,7 +503,9 @@ struct RingReport: Codable, Equatable {
     }
 
     var frames: Int { stats.frames }
-    var layout:RingLayout {summary.count==16 && (summary[11]&0xffffffff)==PXIeDoubleCount ? .wide:.ordinary}
+    var layout:RingLayout {summary.count==16 ? RingLayout(limit:Int(summary[11]&0xffffffff)):.ordinary}
+    var periodNS:Int {layout.periodNS(seconds)}
+    var hostBytesPerSecond:Int? {stats.hostBytesPerSecond(block:layout.block)}
     var frameLimit:Int {layout.limit(seconds)}
     static func wraps(_ seconds:Int)->Bool { seconds==45 || seconds==180 || seconds==900 }
     static func wrappingDuration(_ state:[String:Int])->Int? {
@@ -382,15 +513,15 @@ struct RingReport: Codable, Equatable {
               let seconds=duration(limit:requested,divider:divisor),wraps(seconds) else {return nil}
         return seconds
     }
-    var circular:Bool { Self.wraps(seconds) }
+    var circular:Bool { layout.turns || Self.wraps(seconds) }
     var logicalWindows:Int {
         guard frames>0,frames<=frameLimit else {return 0}
-        return circular ? Int(PXIeFlowLogical(UInt32(frames))):frames*layout.units
+        return layout.logicalPrefix(frames,circular:circular)
     }
     var groups: Int { logicalWindows * PXIeStreamBlockBytes / 8 }
     var slotRollovers:Int {
         guard circular,logicalWindows>0 else {return 0}
-        return Int(PXIeFlowLaps(UInt32(frames)))
+        return Int(layout.turns ? PXIeSweepLaps(UInt32(frames),layout.largeFlag):PXIeFlowLaps(UInt32(frames)))
     }
     static func logicalLimit(_ seconds:Int)->Int {
         wraps(seconds) ? Int(PXIeFlowLogical(UInt32(limit(seconds)))):limit(seconds)
@@ -460,9 +591,9 @@ struct RingReport: Codable, Equatable {
     }
     var singleFrontClock:Bool {
         probeVersion>=228 && front != nil && pairedArm==nil && sharedStart==nil &&
-            !circular && front.map{!RingStep.present($0.fields)}==true
+            !Self.wraps(seconds) && front.map{!RingStep.present($0.fields)}==true
     }
-    var normalInputClock:Bool {singleFrontClock && Self.frontClock(seconds,version:probeVersion)}
+    var normalInputClock:Bool {singleFrontClock && layout.hasFrontClock(seconds,version:probeVersion)}
     // A duration alone never identifies the two ADC inputs.
     var checkedInputClock:Bool {
         guard Self.clockCheck(seconds) || normalInputClock,identityOK,validPrior,pairedArm==nil,sharedStart==nil,
@@ -511,8 +642,9 @@ struct RingReport: Codable, Equatable {
         default: return false
         }
     }
-    var divisor:Int {Self.divider(seconds)}
+    var divisor:Int {layout.divisor(seconds)}
     static func duration(limit:Int,divider:Int) -> Int? {
+        if let rate=BulkRate(limit:limit) {return rate.divisor==divider ? rate.seconds:nil}
         if limit==PXIeDoubleCount && divider==500 {return 1}
         if let matched=clockDurations.first(where:{Self.limit($0)==limit && Self.divider($0)==divider}) {return matched}
         return durations.first {Self.limit($0)==limit && Self.divider($0)==divider}
@@ -579,6 +711,14 @@ struct RingReport: Codable, Equatable {
               summary.count==16, control.count==16, trace.count==16,
               Int((summary[10]>>16)&0xffff)==(front?.tag ?? 0) else {return false}
         guard (summary[4]&0xffffffff)==layout.block else {return false}
+        if let rate=layout.bulk {
+            guard seconds==rate.seconds,probeVersion>=rate.minimumVersion,normalInputClock,finiteSource==PXIeRingAfterFront,
+                  front?.fields["RingFrontKey"]==1000,front?.tag==0,front?.gateTag==nil,
+                  stats.peakOutstanding>0,stats.peakOutstanding<=PXIeBulkSlots,
+                  summary[3]==(UInt64(1)<<32|UInt64(rate.divisor)),
+                  trace[7]==(UInt64(layout.block)<<32|UInt64(rate.divisor)),
+                  stats.retainedBytes==groups*8 else {return false}
+        }
         if layout.doubleWindow {
             guard seconds==1,probeVersion>=268,normalInputClock,summary[10]==0x400,
                   front?.fields["RingFrontKey"]==1000,front?.tag==0,front?.gateTag==nil,
@@ -636,16 +776,16 @@ struct RingReport: Codable, Equatable {
               Int((summary[10]>>16)&0xffff)==(front?.tag ?? 0),
               probeVersion>=87 || finiteSource==0,
               trace[15]==0 || (round==1 && (1...PXIeRingAfterDepth).contains(finiteSource) && trace[15]==UInt64(PXIeRecordSegments)) else {return false}
-        if circular {
+        if Self.wraps(seconds) {
             return Self.accepts(seconds,version:probeVersion) && round==1 && previousStop==0 && trace[14]==0 && trace[15]==0 &&
                 (finiteSource==0 || finiteSource==PXIeRingAfterFront) &&
                 Self.plausibleStop(Int(summary[2]&0xffffffff),frames:frames,flowLimit:Self.limit(seconds))
         }
         if probeVersion==83 {return summary[10]==0 && trace[14]==0}
-        guard (1...PXIeRingRounds).contains(round),Self.plausibleStop(Int(summary[2]&0xffffffff),frames:frames*layout.units)
+        guard (1...PXIeRingRounds).contains(round),layout.stable(Int(summary[2]&0xffffffff),count:frames,seconds:seconds)
         else {return false}
         if round==1 {return previousStop==0 && trace[14]==0}
-        return Self.plausibleStop(previousStop) && (trace[14]==0 || trace[14]==UInt64(previousStop))
+        return layout.previous(previousStop,version:probeVersion) && (trace[14]==0 || trace[14]==UInt64(previousStop))
     }
 
     static func depthCounts(_ boards:[[String:Int]]) -> [Int]? {
@@ -747,21 +887,23 @@ struct RingReport: Codable, Equatable {
         if p["RingNoStart"] != nil || RingStep.decode(p,version:version)?.quiet==true {
             return quietRegistry(p,version:version,source:source) ? 1:nil
         }
+        let layout=RingLayout(limit:p["RingLimit"] ?? 0)
         guard let round=p["RingRound"],(1...PXIeRingRounds).contains(round),p["RingClosed"]==round,
-              let prev=p["RingPrevious"],round==1 ? prev==0 : plausibleStop(prev),
+              let prev=p["RingPrevious"],round==1 ? prev==0 : layout.previous(prev,version:version),
               let count=p["StreamCompleted"],let limit=p["RingLimit"],
               let divider=p["StreamDivisor"],let seconds=duration(limit:limit,divider:divider),
               accepts(seconds,version:version),(1...limit).contains(count),
-              p["RingWindowBytes"]==(limit==PXIeDoubleCount ? PXIeDoubleWindowBytes:nil),
+              p["RingWindowBytes"]==(layout.units>1 ? layout.window:nil),
               !wraps(seconds) || (round==1 && (source==0 || source==PXIeRingAfterFront) &&
                 ((p["RingDuo"]==nil && p["RingTickets"]==nil) ||
                  (duoSelector(seconds,version:version) != nil && p["RingDuo"]==1 && p["RingTickets"]==count+1 &&
                   p["RingHighWater"]==1 && p["RingAck"]==count-1))),
               p["RingEarly"]==(count<limit ? 1:0),
-              let stable=p["StreamStable"],plausibleStop(stable,frames:count*(limit==PXIeDoubleCount ? 2:1),flowLimit:wraps(seconds) ? limit:0),
-              let high=p["RingHighWater"],(1...min(limit==PXIeDoubleCount ? PXIeDoubleSlots:PXIeRingSlots,count)).contains(high),
+              let stable=p["StreamStable"],layout.stable(stable,count:count,seconds:seconds),
+              let high=p["RingHighWater"],(1...min(layout.slots,count)).contains(high),
               let ack=p["RingAck"],(max(0,count-high)..<count).contains(ack),
-              p["StreamMatches"]==(wraps(seconds) ? Int(PXIeFlowMatches(UInt32(count))):count-1),p["StreamEntered"]==count,
+              p["StreamMatches"]==(layout.turns ? Int(PXIeSweepMatches(UInt32(count),layout.largeFlag)):
+                   wraps(seconds) ? Int(PXIeFlowMatches(UInt32(count))):count-1),p["StreamEntered"]==count,
               p["StreamReady"]==1,p["StreamRestored"]==1,p["StreamIdle"]==1,
               p["StreamStopped"]==65535,p["StreamFailure"]==0,p["StreamFlags"]==0x7c7f,
               p["StreamBias"]==0,p["StreamRetained"]==0,p["StreamPrior"]==finiteRounds(source),
@@ -779,12 +921,17 @@ struct RingReport: Codable, Equatable {
             p["RingDuo"] != nil || p["RingTickets"] != nil || p.keys.contains(where:{$0.hasPrefix("RingStart")})) {return nil}
         let sweep=clockCheck(seconds)
         let single=source==PXIeRingAfterFront && p["RingDuo"]==nil && !RingStep.present(p) && !wraps(seconds)
+        if let rate=layout.bulk {
+            guard version>=rate.minimumVersion,single,seconds==rate.seconds,p["RingFrontKey"]==1000,divider==rate.divisor,
+                  p["RingTickets"]==nil,p["RingFrontGate"]==nil,!p.keys.contains(where:{$0.hasPrefix("RingStart")})
+            else {return nil}
+        }
         if limit==PXIeDoubleCount {
             guard version>=268,single,seconds==1,round==1,p["RingFrontKey"]==1000,p["RingTickets"]==nil,
                   p["RingFrontGate"]==nil,!p.keys.contains(where:{$0.hasPrefix("RingStart")}) else {return nil}
         }
         if sweep && (!single || !clockPoint(round,key:p["RingFrontKey"],seconds:seconds)) {return nil}
-        if sweep || (single && frontClock(seconds,version:version)) {
+        if sweep || (single && layout.hasFrontClock(seconds,version:version)) {
             guard p["StreamClockSteps"]==31,p["StreamClockRatio"]==(0x02000000 | divider) else {return nil}
         } else if single && version>=228 {
             guard p["StreamClockSteps"]==0,p["StreamClockRatio"]==divider else {return nil}
@@ -812,15 +959,37 @@ struct RingReport: Codable, Equatable {
         }
     }
 
-    /// Only one card is eligible. While the prior caller is publishing to
-    /// disk, RingClosed still trails RingRound, so both cards stay blocked.
-    static func nextRound(_ boards:[[String:Int]],card:String,seconds:Int?=nil,stepKey:Int?=nil,waitKey:Int?=nil,doubleWindow:Bool=false)->Int? {
+    /// Only one card is eligible. The caller must validate its retained data
+    /// and close the round before either card can start again.
+    static func nextRound(_ boards:[[String:Int]],card:String,seconds:Int?=nil,stepKey:Int?=nil,waitKey:Int?=nil,doubleWindow:Bool=false,bulk:BulkRate?=nil)->Int? {
         guard let history=SingleHistory(boards) else {return nil}
-        return nextRound(history,card:card,seconds:seconds,stepKey:stepKey,waitKey:waitKey,doubleWindow:doubleWindow)
+        return nextRound(history,card:card,seconds:seconds,stepKey:stepKey,waitKey:waitKey,doubleWindow:doubleWindow,bulk:bulk)
     }
 
-    static func nextRound(_ history:SingleHistory,card:String,seconds:Int?=nil,stepKey:Int?=nil,waitKey:Int?=nil,doubleWindow:Bool=false)->Int? {
+    static func nextRound(_ history:SingleHistory,card:String,seconds:Int?=nil,stepKey:Int?=nil,waitKey:Int?=nil,doubleWindow:Bool=false,bulk:BulkRate?=nil)->Int? {
         let boards=history.boards,source=history.source,a=history.a,b=history.b
+        let rates=boards.map {BulkRate(limit:$0["RingLimit"] ?? 0)}
+        if let bulk {
+            // A and B each need their own completely closed turn. A later
+            // rate may be selected only after both finish the same profile.
+            func canContinue(_ i:Int)->Bool {
+                guard let rate=rates[i],rate.turns else {return true}
+                let row=boards[i]
+                return bulk.turns && row["RingEarly"]==0 && row["StreamCompleted"]==rate.count &&
+                    rate.acceptsTerminal(row["StreamStable"] ?? 0)
+            }
+            let priorA=BulkRate.terminal(at:boards[0]["RingPrevious"] ?? 0)
+            let priorB=BulkRate.terminal(at:boards[1]["RingPrevious"] ?? 0)
+            guard !doubleWindow,seconds==bulk.seconds,stepKey==nil,waitKey==nil,source==PXIeRingAfterFront,b<PXIeRingRounds,
+                  boards.allSatisfy({($0["ProbeVersion"] ?? 0)>=bulk.minimumVersion && $0["Recheck"]==2 && RingFront.settings($0)==1000}),
+                  boards[0]["ProbeVersion"]==boards[1]["ProbeVersion"],(a==0 || rates[0] != nil),(b==0 || rates[1] != nil),
+                  (card=="A" && a==b && rates[0]==rates[1] && priorA==priorB && canContinue(0) && canContinue(1)) ||
+                  (card=="B" && a==b+1 && rates[0]==bulk && canContinue(1) &&
+                   (rates[1]?.turns==true ? rates[1]?.acceptsTerminal(boards[0]["RingPrevious"] ?? 0)==true:priorA==nil))
+            else {return nil}
+            return b+1
+        }
+        guard !rates.contains(where:{$0 != nil}) else {return nil}
         if doubleWindow {
             guard seconds==1,stepKey==nil,waitKey==nil,source==PXIeRingAfterFront,b==0,
                   boards.allSatisfy({($0["ProbeVersion"] ?? 0)>=268 && $0["Recheck"]==2 && RingFront.settings($0)==1000}),
@@ -894,7 +1063,7 @@ struct RingReport: Codable, Equatable {
                       "StreamBias":0,"StreamDivisor":divisor,"StreamIdle":1,"StreamStopped":65535,
                       "StreamStable":Int(summary[2]&0xffffffff),"StreamRetained":0,"StreamRestored":1,
                       "StreamReads":Int(control[2]&0xffffffff),"StreamWrites":Int(control[2]>>32)]
-        if layout.doubleWindow {expected["RingWindowBytes"]=PXIeDoubleWindowBytes}
+        if layout.units>1 {expected["RingWindowBytes"]=layout.window}
         if quiet {expected["RingNoStart"]=1}
         if let front {
             // The sweep preset is the low half of the key. Retain the entire
@@ -1020,7 +1189,7 @@ extension RingReport {
                         $0.key.hasPrefix("Stream")}==required
     }
 
-    fileprivate func noStartData() throws -> Data {
+    func noStartData() throws -> Data {
         guard validNoStart else {throw RingFormat.invalid}
         let encoder=JSONEncoder()
         encoder.outputFormatting=[.sortedKeys]
@@ -1100,11 +1269,24 @@ struct RingStats: Codable, Equatable {
     fileprivate(set) var firstReceiveUS=0, lastReceiveUS=0, maxMasterUS=0, totalMasterUS=0
     fileprivate(set) var firstProgress=0, lastProgress=0, lastPublished=0, minMargin=Int.max
     fileprivate(set) var firstEndUS=0, lastEndUS=0, maxBatch=0
+
+    // The Mac clock is independent of the driver and ADC clocks. Exclude
+    // the already received first transfer and all duplicated overlap.
+    func hostBytesPerSecond(block:Int) -> Int? {
+        guard block>0,retainedBytes>block,firstReceiveUS>=0,lastReceiveUS>firstReceiveUS else {return nil}
+        let (value,overflow)=(retainedBytes-block).multipliedReportingOverflow(by:1_000_000)
+        guard !overflow else {return nil}
+        return value/(lastReceiveUS-firstReceiveUS)
+    }
 }
 
 private enum RingFormat {
     static let prefix=Data("SD200R01".utf8)
     static let widePrefix=Data("SD200R02".utf8)
+    static let bulkPrefix=Data("SD200R03".utf8)
+    static let turnPrefix=Data("SD200R04".utf8)
+    static let largePrefix=Data("SD200R05".utf8)
+    static let eightPrefix=Data("SD200R06".utf8)
     static let header=16384
     static let sampleOffset=PXIeRingWords*8
     static let incoming=sampleOffset+PXIeStreamWindowBytes
@@ -1122,7 +1304,7 @@ private enum RingFormat {
         encoder.outputFormatting=[.sortedKeys]
         let data=try encoder.encode(report)
         guard data.count<=header-48 else { throw invalid }
-        var out=report.layout.doubleWindow ? widePrefix:prefix
+        var out=report.layout.eight ? eightPrefix:report.layout.large ? largePrefix:report.layout.turns ? turnPrefix:report.layout.bulk != nil ? bulkPrefix:report.layout.doubleWindow ? widePrefix:prefix
         var n=UInt64(data.count).littleEndian
         withUnsafeBytes(of:&n) {out.append(contentsOf:$0)}
         out.append(digest(data))
@@ -1135,17 +1317,40 @@ private enum RingFormat {
         return bytes
     }
     static func readHeader(_ f:FileHandle) throws -> RingReport {
-        let bytes=try read(f,header)
+        try decodeHeader(read(f,header))
+    }
+    static func decodeHeader(_ bytes:Data) throws -> RingReport {
+        guard bytes.count==header,bytes.startIndex==0 else {throw invalid}
         let length=word(bytes,8)
-        guard bytes.prefix(8)==prefix || bytes.prefix(8)==widePrefix,length>0,length<=UInt64(header-48) else {throw invalid}
+        guard bytes.prefix(8)==prefix || bytes.prefix(8)==widePrefix || bytes.prefix(8)==bulkPrefix || bytes.prefix(8)==turnPrefix || bytes.prefix(8)==largePrefix || bytes.prefix(8)==eightPrefix,length>0,length<=UInt64(header-48) else {throw invalid}
         let end=48+Int(length)
         let payload=bytes.subdata(in:48..<end)
         guard digest(payload)==bytes[16..<48],bytes[end...].allSatisfy({$0==0}) else {throw invalid}
         let result=try JSONDecoder().decode(RingReport.self,from:payload)
-        guard result.identityOK,(bytes.prefix(8)==widePrefix)==result.layout.doubleWindow else {throw invalid}
+        guard result.identityOK,(bytes.prefix(8)==widePrefix)==result.layout.doubleWindow,
+              (bytes.prefix(8)==eightPrefix)==result.layout.eight,
+              (bytes.prefix(8)==largePrefix)==(result.layout.large && !result.layout.eight),
+              (bytes.prefix(8)==turnPrefix)==(result.layout.turns && !result.layout.large),
+              (bytes.prefix(8)==bulkPrefix)==(result.layout.bulk != nil && !result.layout.turns) else {throw invalid}
         if result.pairedArm != nil || result.front != nil || result.probeVersion>=118, try headerData(result) != bytes {throw invalid}
         return result
     }
+}
+
+/// The producer checks DMA metadata, raw codes, time and overlap before
+/// ACK. Its cumulative digest is only needed at STOP. Keep it in order on
+/// a separate queue, using the exact same private frames. The independent
+/// replay audit still computes its own digest synchronously.
+private final class RingDigestWorker: @unchecked Sendable {
+    private let queue=DispatchQueue(label:"com.allegro.sd200.ring.digest",qos:.userInitiated,
+                                    autoreleaseFrequency:.workItem)
+    private var hash=SHA256()
+
+    func submit(_ data:Data) {
+        queue.async { [weak self] in self?.hash.update(data:data) }
+    }
+
+    func digest()->String {queue.sync {RingFormat.hex(hash.finalize())}}
 }
 
 private struct RingAudit {
@@ -1153,12 +1358,14 @@ private struct RingAudit {
     let limit,periodNS:Int
     let layout:RingLayout
     private var hash=SHA256()
+    private let digestWorker:RingDigestWorker?
     private var sameStatus=true
     private var first:StreamBlocks.Point?
     private var last:StreamBlocks.Point?
     private var previousTail=Data()
-    private var circular:Bool {limit==PXIeFlowLimit || limit==PXIeLongFlowLimit}
+    private var circular:Bool {layout.turns || limit==PXIeFlowLimit || limit==PXIeLongFlowLimit}
     private var deadline:Int {
+        layout.turns ? Int(PXIeTurnDeadline(UInt32(limit))):
         circular ? Int(PXIeFlowDeadline(UInt32(limit),UInt32(periodNS*5/4))):PXIeRingDeadlineUS/1000*periodNS
     }
     private(set) var arm:RingArmTime?
@@ -1168,11 +1375,12 @@ private struct RingAudit {
     private(set) var turns=[RingTurn]()
     private(set) var stats=RingStats()
 
-    init(card:String,id:String,seconds:Int,layout:RingLayout = .ordinary) throws {
+    init(card:String,id:String,seconds:Int,layout:RingLayout = .ordinary,parallelDigest:Bool=false) throws {
+        digestWorker=parallelDigest ? RingDigestWorker():nil
         self.card=card;self.id=id
         self.layout=layout
         limit=layout.limit(seconds)
-        periodNS=RingReport.periodNS(seconds)
+        periodNS=layout.periodNS(seconds)
         guard periodNS>0,limit>0,["A","B"].contains(card) else { throw RingFormat.invalid }
     }
     static func low(_ x:UInt64) -> Int {Int(x&0xffffffff)}
@@ -1186,10 +1394,12 @@ private struct RingAudit {
         let v=(0..<PXIeRingWords).map {RingFormat.word(data,8*$0)}
         let position=StreamBlocks.Point(v,2)
         if let first,first.status != position.status {sameStatus=false}
-        let absolute=circular ? Int(PXIeFlowStart(UInt32(index))):index*layout.block
+        let i=UInt32(index)
+        let turn=layout.turns ? PXIeSweepAt(i,layout.largeFlag):nil
+        let absolute=turn.map {Int($0.start)} ?? (circular ? Int(PXIeFlowStart(i)):index*layout.block)
         let offset=absolute%PXIeRingStride
-        let pace=circular ? Int(PXIeFlowPace(UInt32(index))):absolute
-        let common=circular ? Int(PXIeFlowOverlap(UInt32(index))):PXIeStreamOverlap
+        let pace=turn.map {Int($0.pace)} ?? (circular ? Int(PXIeFlowPace(i)):absolute)
+        let common=turn.map {Int($0.overlap)} ?? (circular ? Int(PXIeFlowOverlap(i)):PXIeStreamOverlap)
         let begin=lo(v[1]), end=hi(v[1])
         let receipt=RingFormat.word(data,layout.incoming)
         let total=RingFormat.word(data,layout.incoming+8)
@@ -1221,7 +1431,10 @@ private struct RingAudit {
         }
         guard lo(v[0])==index, hi(v[0])==offset, position.fits(ring:true,periodNS:periodNS,flowLimit:circular ? limit:0),
               (periodNS==1000 && !circular) || position.beforeUS+1>=earliest,
-              !circular || PXIeFlowWithin(UInt32(max(0,index-1)),UInt32(position.rawBytes),UInt32(limit)) != 0,
+              !circular || (layout.turns ?
+                PXIeTurnWithin(UInt32(max(0,index-1)),UInt32(position.rawBytes),UInt32(limit)) != 0 &&
+                PXIeTurnWithin(i,UInt32(position.rawBytes),UInt32(limit)) != 0 :
+                PXIeFlowWithin(UInt32(max(0,index-1)),UInt32(position.rawBytes),UInt32(limit)) != 0),
               position.rawBytes>=pace+layout.window+PXIeStreamGuard+64,
               position.afterUS<=begin, begin<end,end<deadline,
               !layout.doubleWindow || (tag==0 && timing==nil && end<earliest+PXIeDoubleLagUS),
@@ -1233,31 +1446,27 @@ private struct RingAudit {
               receipt>=UInt64(stats.lastReceiveUS),receipt<UInt64(deadline+8_000_000) else {
             throw ScopeError("流式窗口 \(index+1) 的进度、交接或时序异常")
         }
-        let samples=data.subdata(in:RingFormat.sampleOffset..<layout.incoming)
+        let samples=data[RingFormat.sampleOffset..<layout.incoming]
         if index>0 && (common>previousTail.count || common>samples.count ||
-                       (common==0 && !(circular && PXIeFlowPart(UInt32(index))==2)) ||
+                       (common==0 && !(circular && (turn?.part ?? PXIeFlowPart(i))==2)) ||
                        samples.prefix(common) != previousTail.suffix(common)) {
             throw ScopeError("流式窗口 \(index+1) 重叠区不一致")
         }
-        let wave=try DMAWave(archive:samples,card:card,id:id,link:Array(v[8..<24]),
-                             details:Array(v[24..<40]),stream:true,ring:true,doubleWindow:layout.doubleWindow)
-        guard wave.payloadQualified,wave.slotStartBytes==0,wave.slotOffsetBytes==offset,
-              wave.transferLimit==layout.window else {
-            throw ScopeError("流式窗口 \(index+1) 的 DMA 状态或码值校验失败")
-        }
+        let wave=try DMAWave.checkRing(samples,card:card,id:id,link:Array(v[8..<24]),details:Array(v[24..<40]),
+                                       offset:offset,doubleWindow:layout.doubleWindow,bulkWindow:layout.bulk != nil,largeWindow:layout.large,eightWindow:layout.eight,turn:layout.turns ? i:nil)
         if first==nil {first=position;stats.firstProgress=position.rawBytes;stats.firstEndUS=end;stats.firstReceiveUS=Int(receipt)}
         if let t=timing {
             arm=t
             turns.append(RingTurn(beginUS:t.beginUS+UInt64(begin),endUS:t.beginUS+UInt64(end)))
         }
-        if wave.deferredSeek==true {stats.recordWait(wave.seekPolls)}
+        if let wait=wave.wait {stats.recordWait(wait)}
         stats.frames+=1
-        stats.retainedBytes+=circular ? Int(PXIeFlowKeep(UInt32(index))):layout.block
+        stats.retainedBytes+=layout.retained(index,circular:circular).keep
         if index>0 && common>0 {stats.matches+=1}
         stats.lastAcknowledgement=ack
         stats.peakOutstanding=max(stats.peakOutstanding,stats.frames-ack)
-        stats.maxMasterUS=max(stats.maxMasterUS,wave.dma.busMasterWindowUS)
-        stats.totalMasterUS+=wave.dma.busMasterWindowUS
+        stats.maxMasterUS=max(stats.maxMasterUS,wave.masterUS)
+        stats.totalMasterUS+=wave.masterUS
         stats.lastReceiveUS=Int(receipt)
         stats.lastPublished=Int(total)
         stats.maxBatch=max(stats.maxBatch,Int(total)-index)
@@ -1265,12 +1474,16 @@ private struct RingAudit {
         stats.lastProgress=position.rawBytes
         stats.minMargin=min(stats.minMargin,position.rawBytes-absolute-layout.window)
         last=position
-        previousTail=circular ? samples:Data(samples.suffix(PXIeStreamOverlap))
-        hash.update(data:data)
+        if layout.turns {
+            let commonNext=index+1<limit ? Int(PXIeSweepAt(i+1,layout.largeFlag).overlap):0
+            previousTail=Data(samples.suffix(commonNext))
+        } else {previousTail=circular ? Data(samples):Data(samples.suffix(PXIeStreamOverlap))}
+        if let digestWorker {digestWorker.submit(data)}
+        else {hash.update(data:data)}
         return position
     }
 
-    func digest() -> String { RingFormat.hex(hash.finalize()) }
+    func digest() -> String { digestWorker?.digest() ?? RingFormat.hex(hash.finalize()) }
 
     func verify(_ report:RingReport) throws {
         guard report.identityOK,card==report.card,id==report.registryID,stats==report.stats,
@@ -1278,10 +1491,11 @@ private struct RingAudit {
               startTag==(report.stimulus?.tag ?? report.sharedStart?.tag ?? 0),
               gateWords==Array((report.stimulus?.trace ?? []).dropFirst()),
               smallestDelay>=(report.stimulus?.delay ?? report.sharedStart?.delay ?? 0),
-              digest()==report.sha256,let first,let last,layout==report.layout,limit==report.frameLimit,periodNS==RingReport.periodNS(report.seconds)
+              digest()==report.sha256,let first,let last,layout==report.layout,limit==report.frameLimit,periodNS==report.periodNS
         else {throw RingFormat.invalid}
         let s=report.summary,lo=Self.low,hi=Self.high,n=stats.frames
         let fresh=StreamBlocks.Point(s,6),final=StreamBlocks.Point(s,13)
+        var totalLimit=deadline+150000
         if let front=report.front {
             if report.probeVersion>=174 && front.loadMask != 0 {
                 let expected=0xc03^front.loadMask
@@ -1294,6 +1508,10 @@ private struct RingAudit {
             }
             guard let before=front.fields["RingFrontSetupUS"],let after=front.fields["RingFrontReleaseUS"],
                   UInt64(before+after+final.afterUS+(report.stimulus?.stagedUS ?? 0))<=report.control[3] else {throw RingFormat.invalid}
+            if layout.bulk == .eight667 && report.probeVersion>=290 {
+                guard (1..<160000).contains(before) else {throw RingFormat.invalid}
+                totalLimit+=before
+            }
         }
         guard lo(s[0])==n,hi(s[0])==n,lo(s[1])==stats.matches,hi(s[1])==1,
               stats.retainedBytes==report.groups*8,
@@ -1302,79 +1520,157 @@ private struct RingAudit {
               (1...PXIeStreamStartupPolls).contains(lo(s[9])),report.validPrior,
               lo(s[11])==limit,hi(s[11])==(n<limit ? 1:0),
               lo(s[12])==stats.peakOutstanding,hi(s[12])==stats.lastAcknowledgement,
-              fresh.fits(ring:true,periodNS:periodNS),
-              fresh.rawBytes<64+PXIeStreamWindowBytes+PXIeStreamGuard+(report.sharedStart?.stepped==true ? layout.block:0),
+              fresh.fits(ring:true,periodNS:periodNS,flowLimit:layout.turns ? limit:0),
+              fresh.rawBytes<64+(layout.bulk != nil ? layout.window:PXIeStreamWindowBytes)+PXIeStreamGuard+(report.sharedStart?.stepped==true ? layout.block:0),
               fresh.afterUS<=first.beforeUS, fresh.rawBytes<first.rawBytes,
               last.rawBytes<final.rawBytes,stats.lastEndUS<=final.beforeUS,stats.lastPublished==n,
-              report.control[3]<UInt64(deadline+150000),
+              report.control[3]<UInt64(totalLimit),
               StreamBlocks.controller(s,report.control,report.trace,count:n,firstBytes:first.rawBytes,last:final,ring:true,periodNS:periodNS,
-                  flowLimit:circular ? limit:0,frontClock:report.normalInputClock,doubleWindow:layout.doubleWindow,
+                  flowLimit:circular ? limit:0,frontClock:report.normalInputClock,doubleWindow:layout.doubleWindow,bulkWindow:layout.bulk != nil,
                   startTag:report.sharedStart?.tag ?? 0,startVersion:report.probeVersion,
                   startPolls:report.sharedStart?.polls ?? 0,gateChecks:report.sharedStart?.gateChecks ?? 0,stepTrace:report.stimulus?.trace ?? [])
         else {throw ScopeError("连续流的起点、末尾、停机或 PCI 复原证据不一致")}
     }
 }
 
-/// One writer per connection. The partial file remains deliberately unreadable
-/// until a clean STOP, command restoration and independent disk pass succeed.
+/// One writer per connection. Neither the RAM image nor a legacy output
+/// file is published until STOP, PCI restoration and an independent pass.
 final class RingWriter {
     private var audit:RingAudit
     let seconds,version:Int
     private let folder,partial:URL
     private var file:FileHandle?
+    private let memory:StreamMemory?
+    private let review:RingReview?
+    private let relay:RingForwarder?
+    /// Only after PXIeRingAcknowledge. No I/O on the acquisition queue.
+    func acknowledged(_ bytes:Data,index:Int) {
+        relay?.enqueue(bytes,card:audit.card,index:index)
+    }
+    private var retained=[Data]()
+    private var finished=false
     var beforePublish:((RingReport) throws -> Void)?
     private(set) var failed=false
     var frames:Int { audit.stats.frames }
     var layout:RingLayout {audit.layout}
+    var hostBytesPerSecond:Int? {audit.stats.hostBytesPerSecond(block:layout.block)}
     static var frameBytes:Int { RingFormat.incoming }
 
     // Includes each frame trailer and the fixed per-file header.
     static func waveformBytes(seconds:Int,layout:RingLayout = .ordinary)->Int {
         RingFormat.header+layout.limit(seconds)*layout.frame
     }
-    // Exact preflight requirement for one run, including the space for
-    // reports and sidecars. UI estimates and both writers share this formula.
+    // Disk preflight for an explicitly requested archive, with sidecars.
     static func requiredSpace(seconds:Int,both:Bool,layout:RingLayout = .ordinary)->Int {
         (both ? 2:1) * (waveformBytes(seconds:seconds,layout:layout) + 4*1024*1024)
     }
-    static var maximumFileBytes:Int { RingFormat.header+PXIeLongFlowLimit*RingFormat.frame }
+    // Budget an arm64 allocation boundary per owned frame, plus per-frame
+    // hashes, positions, timing arrays, work items and the session metadata.
+    // The retained file length alone understates the cost of a RAM capture.
+    static func requiredMemory(frames:Int,layout:RingLayout) -> Int {
+        let granule=16*1024
+        let rounded=(layout.frame+granule-1)/granule*granule
+        // Streaming workspaces and the peak during verification are in
+        // addition to the immutable frames. Includes the four shared slots,
+        // two in-flight driver buffers and extra room for a digest pass.
+        // A standalone viewer budgets both ends of its pipe independently.
+        let transferMiB=layout.eight ? 192:layout.large ? 48:layout.bulk == nil ? 0:24
+        let transfer=transferMiB*1024*1024
+        return RingFormat.header+frames*(rounded+1024)+4*1024*1024+transfer
+    }
+    static func requiredMemory(seconds:Int,both:Bool,layout:RingLayout = .ordinary) -> Int {
+        (both ? 2:1)*requiredMemory(frames:layout.limit(seconds),layout:layout)
+    }
 
-    init(folder:URL,card:String,id:String,seconds:Int,version:Int,layout:RingLayout = .ordinary) throws {
-        guard RingReport.accepts(seconds,version:version),!layout.doubleWindow || (version>=268 && seconds==1) else {throw RingFormat.invalid}
-        audit=try RingAudit(card:card,id:id,seconds:seconds,layout:layout)
+    static var maximumFileBytes:Int {
+        max(RingFormat.header+PXIeLongFlowLimit*RingFormat.frame,
+            waveformBytes(seconds:4,layout:RingLayout(bulk:.eight500)))
+    }
+
+    init(folder:URL,card:String,id:String,seconds:Int,version:Int,layout:RingLayout = .ordinary,memory:StreamMemory?=nil) throws {
+        guard RingReport.accepts(seconds,version:version),!layout.doubleWindow || (version>=268 && seconds==1),
+              layout.bulk==nil || layout.hasFrontClock(seconds,version:version) else {throw RingFormat.invalid}
+        audit=try RingAudit(card:card,id:id,seconds:seconds,layout:layout,
+                            parallelDigest:memory != nil && layout.bulk != nil)
         self.folder=folder; self.seconds=seconds; self.version=version
         partial=folder.appendingPathComponent(card+".incomplete")
+        self.memory=memory
+        relay=memory?.forwarder
+        if let memory {
+            guard folder==memory.folder,!memory.ready,memory.wave(card)==nil,
+                  memory.note(card+"-no-start.json")==nil else {throw RingFormat.invalid}
+            try StreamMemory.require(Self.requiredMemory(seconds:seconds,both:false,layout:layout))
+            review=try RingReview(card:card,id:id,seconds:seconds,layout:layout)
+            return
+        }
+        review=nil
+        retained.reserveCapacity(layout.limit(seconds))
+        guard folder.isFileURL else {throw RingFormat.invalid}
         let fd=Darwin.open(partial.path,O_CREAT|O_EXCL|O_NOFOLLOW|O_WRONLY|O_CLOEXEC,0o600)
         guard fd>=0 else { throw ScopeError("无法创建连续流文件，请选择空目录") }
-        let handle=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
-        file=handle
-        try handle.write(contentsOf:Data(count:RingFormat.header))
+        // Explicit archive commands reserve a name for cancellation and
+        // collision handling only. No waveform I/O while either card runs.
+        file=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
     }
     deinit {try? file?.close()}
 
     func append(_ bytes:Data,receivedUS:UInt64,published:UInt32) throws {
-        guard let file,!failed,bytes.count==layout.incoming else {failed=true;throw RingFormat.invalid}
-        var data=bytes
+        guard !failed,!finished,bytes.count==layout.incoming else {failed=true;throw RingFormat.invalid}
+        var data=Data(capacity:layout.frame)
+        data.append(bytes)
+        try appendOwned(&data,receivedUS:receivedUS,published:published)
+    }
+
+    /// Copy directly from the mapped slot once, leaving room for the host
+    /// trailer. Its storage is also the preview source after acknowledgement.
+    func copySlot(_ raw:UnsafeRawPointer) -> Data {
+        var bytes=Data(capacity:layout.frame)
+        bytes.append(raw.assumingMemoryBound(to:UInt8.self),count:layout.incoming)
+        return bytes
+    }
+
+    func appendOwned(_ data:inout Data,receivedUS:UInt64,published:UInt32) throws {
+        guard !failed,!finished,data.count==layout.incoming,data.startIndex==0 else {
+            failed=true
+            throw RingFormat.invalid
+        }
         var values=(receivedUS.littleEndian,UInt64(published).littleEndian)
         withUnsafeBytes(of:&values) {data.append(contentsOf:$0)}
         do {
             try audit.accept(data)
-            try file.write(contentsOf:data)
+            if let review {review.submit(data)}
+            else {retained.append(data)}
         } catch {failed=true;throw error}
+    }
+
+    private func reservedOutput() throws -> FileHandle {
+        guard let f=file else {throw RingFormat.invalid}
+        var openInfo=stat(),entry=stat()
+        guard fstat(f.fileDescriptor,&openInfo)==0,lstat(partial.path,&entry)==0,
+              openInfo.st_nlink==1,openInfo.st_size==0,openInfo.st_uid==geteuid(),
+              openInfo.st_mode&S_IFMT==S_IFREG,openInfo.st_dev==entry.st_dev,openInfo.st_ino==entry.st_ino
+        else { throw RingFormat.invalid }
+        file=nil
+        return f
     }
 
     func finishNoStart(summary:[UInt64],control:[UInt64],trace:[UInt64],origin:String,
                        front:RingFront?,sharedStart:RingStart?=nil) throws -> RingReport {
-        guard let f=file,!failed,frames==0,!layout.doubleWindow else {throw RingFormat.invalid}
-        file=nil
-        defer {try? f.close()}
+        guard !finished,!failed,frames==0,layout.units==1 else {throw RingFormat.invalid}
+        finished=true
         let report=RingReport(origin:origin,card:audit.card,registryID:audit.id,probeVersion:version,
                               seconds:seconds,summary:summary,control:control,trace:trace,stats:audit.stats,
                               sha256:audit.digest(),referenceSource:"PXI_Clk10",calibrated:false,
                               timebaseVerified:false,synchronized:false,pairedArm:sharedStart?.arm ?? audit.arm,front:front,sharedStart:sharedStart)
         let data=try report.noStartData()
-        try f.truncate(atOffset:0)
-        try f.seek(toOffset:0)
+        if let memory {
+            guard try JSONDecoder().decode(RingReport.self,from:data)==report else {throw RingFormat.invalid}
+            try beforePublish?(report)
+            try memory.put(data,audit.card+"-no-start.json")
+            return report
+        }
+        let f=try reservedOutput()
+        defer {try? f.close()}
         try f.write(contentsOf:data)
         try f.synchronize()
         try f.close()
@@ -1389,16 +1685,29 @@ final class RingWriter {
     }
 
     func finish(summary:[UInt64],control:[UInt64],trace:[UInt64],origin:String="directDMA",front:RingFront?=nil,sharedStart:RingStart?=nil) throws -> RingFile {
-        guard let f=file,!failed else {throw RingFormat.invalid}
-        file=nil
-        defer {try? f.close()}
+        guard !finished,!failed else {throw RingFormat.invalid}
+        finished=true
         let report=RingReport(origin:origin,card:audit.card,registryID:audit.id,probeVersion:version,
                               seconds:seconds,summary:summary,control:control,trace:trace,stats:audit.stats,
                               sha256:audit.digest(),referenceSource:"PXI_Clk10",calibrated:false,
                               timebaseVerified:false,synchronized:false,pairedArm:audit.arm,front:front,sharedStart:sharedStart)
         try audit.verify(report)
-        try f.seek(toOffset:0)
+        if let memory {
+            let url=folder.appendingPathComponent(audit.card+".pxstream")
+            guard let review else {throw RingFormat.invalid}
+            let verified=try review.finish(url,header:RingFormat.headerData(report),
+                                           front:memory.note(audit.card+"-front.json"))
+            guard verified.report==report else {throw RingFormat.invalid}
+            try beforePublish?(report)
+            try memory.put(verified)
+            return verified
+        }
+        let f=try reservedOutput()
+        defer {try? f.close()}
+        guard retained.count==report.frames else { throw RingFormat.invalid }
         try f.write(contentsOf:RingFormat.headerData(report))
+        for frame in retained {try f.write(contentsOf:frame)}
+        retained=[]
         try f.synchronize()
         try f.close()
         let url=folder.appendingPathComponent(audit.card+".pxstream")
@@ -1455,7 +1764,7 @@ struct RingBudget: Encodable, Equatable, Sendable {
         private var priorEnd=0,blockEnd=0,previousMaster=0
         mutating func append(_ frame:Data,_ p:StreamBlocks.Point,_ stats:RingStats,circular:Bool,layout:RingLayout = .ordinary) {
             let i=UInt32(stats.frames-1)
-            let pace=circular ? Int(PXIeFlowPace(i)):Int(i)*layout.block
+            let pace=layout.turns ? Int(PXIeSweepAt(i,layout.largeFlag).pace):circular ? Int(PXIeFlowPace(i)):Int(i)*layout.block
             let begin=RingAudit.low(RingFormat.word(frame,8))
             let end=stats.lastEndUS
             before.append(p.beforeUS-priorEnd)
@@ -1468,7 +1777,7 @@ struct RingBudget: Encodable, Equatable, Sendable {
             // Space above the minimum safe write cursor at this latch.
             // This is not a measurement of bytes in the host's queue.
             lead.append(p.rawBytes-pace-layout.window-PXIeStreamGuard-64)
-            if !circular || PXIeFlowComplete(i+1) != 0 {
+            if !circular || (layout.turns ? PXIeSweepComplete(i+1,layout.largeFlag):PXIeFlowComplete(i+1)) != 0 {
                 if blockEnd != 0 {intervals.append(end-blockEnd)}
                 blockEnd=end
             }
@@ -1479,14 +1788,14 @@ struct RingBudget: Encodable, Equatable, Sendable {
             guard lead.count==r.frames,intervals.count==n,blockEnd==s.lastEndUS,
                   let first=lead.first,let last=lead.last,let low=lead.min(),let high=lead.max(),
                   low>=0,previousMaster==s.totalMasterUS else {throw RingFormat.invalid}
-            let deadline=RingReport.deadline(r.seconds)
-            let period=RingReport.periodNS(r.seconds),step=period*RingFormat.groups*r.layout.units
+            let deadline=r.layout.deadline(r.seconds)
+            let period=r.periodNS,step=period*RingFormat.groups*r.layout.units
             let elapsed=s.lastEndUS-s.firstEndUS
             guard n==0 || elapsed>0 else {throw RingFormat.invalid}
             // The initial arm, settle and first DMA are a one-off cost.
             // Never extrapolate a stopped, synthetic, gated or paired run.
             var estimates=[Projection]()
-            if r.origin=="directDMA",!r.layout.doubleWindow,!r.stoppedEarly,!r.circular,r.pairedArm==nil,
+            if r.origin=="directDMA",r.layout.units==1,!r.stoppedEarly,!r.circular,r.pairedArm==nil,
                r.sharedStart==nil,r.stimulus==nil,n>0 {
                 for seconds in RingReport.durations where seconds>r.seconds &&
                     !RingReport.wraps(seconds) && RingReport.accepts(seconds,version:r.probeVersion) &&
@@ -1591,15 +1900,6 @@ struct RingCodeLevels:Encodable,Equatable {
     private struct Counter {
         var lo=511,hi = -512,bottom=0,top=0
         var sum:Int64=0,squares:Int64=0
-        @inline(__always) mutating func add(_ raw:UInt64) {
-            let x=Int(Int16(truncatingIfNeeded:raw)>>6)
-            lo=min(x,lo)
-            hi=max(x,hi)
-            bottom += x == -512 ? 1:0
-            top += x == 511 ? 1:0
-            sum+=Int64(x)
-            squares+=Int64(x*x)
-        }
         // Pools two columns from one retained window. Add the integer
         // moments before computing AC RMS so differences of DC level count.
         func pooled(with other:Counter)->Counter {
@@ -1624,30 +1924,78 @@ struct RingCodeLevels:Encodable,Equatable {
         private var frames=0
         private var groups=0
         mutating func append(_ frame:Data,circular:Bool=false,layout:RingLayout = .ordinary) throws {
-            guard !layout.doubleWindow || !circular,frames<(circular ? PXIeLongFlowLimit:layout.doubleWindow ? PXIeDoubleCount:PXIeRingMaxCount),frame.count==layout.frame else {throw RingFormat.invalid}
-            let kept=circular ? Int(PXIeFlowKeep(UInt32(frames)))/8:layout.block/8
-            let skip=circular ? Int(PXIeFlowSkip(UInt32(frames))):0
-            if layout.doubleWindow {
-                try accumulate(frame,start:RingFormat.sampleOffset)
-                try accumulate(frame,start:RingFormat.sampleOffset+PXIeStreamBlockBytes)
-            } else if kept>0 {try accumulate(frame,start:RingFormat.sampleOffset+skip,count:kept)}
+            let limit=layout.bulk?.count ?? (circular ? PXIeLongFlowLimit:layout.doubleWindow ? PXIeDoubleCount:PXIeRingMaxCount)
+            guard layout.units==1 || layout.turns==circular,frames<limit,frame.count==layout.frame else {throw RingFormat.invalid}
+            let span=layout.retained(frames,circular:circular),kept=span.keep/8
+            // Tail and head lengths are not multiples of 30 KiB. Keep the
+            // same bound on each Int32 accumulation, including the residue.
+            for n in stride(from:0,to:kept,by:RingFormat.groups) {
+                try accumulate(frame,start:RingFormat.sampleOffset+span.skip+n*8,count:min(RingFormat.groups,kept-n))
+            }
             groups+=kept
             frames+=1
         }
-        fileprivate mutating func accumulate(_ frame:Data,start:Int,count:Int=RingFormat.groups) throws {
-            guard start>=0,start<=frame.count,(1...RingFormat.groups).contains(count),frame.count-start>=count*8 else {throw RingFormat.invalid}
-            try frame.withUnsafeBytes { (bytes:UnsafeRawBufferPointer) in
-                var bits:UInt64=0
-                for i in 0..<count {
-                    let offset=start+i*8
-                    let w=UInt64(littleEndian:bytes.loadUnaligned(fromByteOffset:offset,as:UInt64.self))
-                    bits |= w
-                    a.add(w)
-                    b.add(w>>16)
-                    c.add(w>>32)
-                    d.add(w>>48)
+        // A large block occupies either two or eight display pages. A
+        // physical tail or head may cross a page boundary itself. Split
+        // only the retained part, using bounded accumulators as above.
+        fileprivate mutating func appendLarge(_ frame:Data,layout:RingLayout,
+                                              total:inout Self,pages:inout [RingOverview.Page]) throws {
+            guard layout.large,let rate=layout.bulk,frames<rate.count,frame.count==layout.frame else {throw RingFormat.invalid}
+            let w=PXIeSweepAt(UInt32(frames),layout.largeFlag)
+            let kept=Int(w.keep),skip=Int(w.skip)
+            guard kept%8==0,skip%8==0,kept+skip<=layout.window,
+                  kept==0 || Int(w.start)+skip==groups*8 else {throw RingFormat.invalid}
+            frames+=1
+            var n=0
+            while n<kept/8 {
+                let room=RingOverview.pageGroups-groups%RingOverview.pageGroups
+                let count=min(room,RingFormat.groups,kept/8-n)
+                try accumulate(frame,start:RingFormat.sampleOffset+skip+n*8,count:count)
+                groups+=count
+                n+=count
+                if count==room {
+                    pages.append(try finishPage(into:&total,paired:false,layout:layout))
                 }
-                guard bits&0x003f003f003f003f==0 else {throw RingFormat.invalid}
+            }
+        }
+        fileprivate mutating func accumulate(_ frame:Data,start:Int,count:Int=RingFormat.groups) throws {
+            guard start>=0,start<=frame.count,(1...RingFormat.groups).contains(count),
+                  count<=Int(Int32.max)/(512*512),frame.count-start>=count*8 else {throw RingFormat.invalid}
+            // One vector per group, one accumulator per lane. The read is
+            // unaligned, including in the two halves of a board-memory wrap.
+            // 3,840 * 512² = 1,006,632,960. Even an entire block at the
+            // negative rail fits in Int32. Widen before pooling blocks.
+            try frame.withUnsafeBytes { (bytes:UnsafeRawBufferPointer) in
+                typealias Lanes=SIMD4<Int32>
+                var low=Lanes(repeating:511),high=Lanes(repeating:-512)
+                var bottom=Lanes.zero,top=Lanes.zero,sum=Lanes.zero,squares=Lanes.zero
+                var bits=SIMD4<Int16>.zero
+                let one=Lanes(repeating:1)
+                for i in 0..<count {
+                    let word=bytes.loadUnaligned(fromByteOffset:start+i*8,as:SIMD4<Int16>.self)
+                    #if _endian(little)
+                    let raw=word
+                    #else
+                    let raw=SIMD4<Int16>(word[0].littleEndian,word[1].littleEndian,word[2].littleEndian,word[3].littleEndian)
+                    #endif
+                    bits |= raw
+                    let x=Lanes(truncatingIfNeeded:raw &>> 6)
+                    low=low.replacing(with:x,where:x .< low)
+                    high=high.replacing(with:x,where:x .> high)
+                    bottom &+= Lanes.zero.replacing(with:one,where:x .== -512)
+                    top &+= Lanes.zero.replacing(with:one,where:x .== 511)
+                    sum &+= x
+                    squares &+= x &* x
+                }
+                guard bits & SIMD4<Int16>(repeating:63) == .zero else {throw RingFormat.invalid}
+                func lane(_ i:Int)->Counter {
+                    Counter(lo:Int(low[i]),hi:Int(high[i]),bottom:Int(bottom[i]),top:Int(top[i]),
+                            sum:Int64(sum[i]),squares:Int64(squares[i]))
+                }
+                a=a.pooled(with:lane(0))
+                b=b.pooled(with:lane(1))
+                c=c.pooled(with:lane(2))
+                d=d.pooled(with:lane(3))
             }
         }
         fileprivate func lanes(_ n:Int64)->[Lane] {
@@ -1659,15 +2007,31 @@ struct RingCodeLevels:Encodable,Equatable {
         }
         // The active counters cover one page, but frame and group ordinals
         // stay absolute so that a split ring read cannot reset the skip rule.
-        mutating func finishPage(into total: inout Self, paired: Bool) throws -> RingOverview.Page {
+        mutating func finishPage(into total: inout Self, paired: Bool,layout:RingLayout = .ordinary) throws -> RingOverview.Page {
             let count=groups-total.groups
-            guard count>0,count<=RingOverview.pageGroups,count%RingFormat.groups==0,
-                  total.groups%RingOverview.pageGroups==0,frames>total.frames else {throw RingFormat.invalid}
+            let groupsPerRead=RingFormat.groups*layout.units
+            guard count>0,count<=RingOverview.pageGroups,total.groups%RingOverview.pageGroups==0 else {throw RingFormat.invalid}
+            let first,reads:Int
+            let crossed:Bool
+            if layout.large {
+                guard count==RingOverview.pageGroups,frames>=total.frames else {throw RingFormat.invalid}
+                let range=layout.pageReads(total.groups/RingFormat.groups,groups/RingFormat.groups,circular:true)
+                guard range.contains(frames-1) else {throw RingFormat.invalid}
+                first=range.lowerBound
+                reads=range.count
+                crossed=total.groups*8/PXIeRingStride != (groups*8-1)/PXIeRingStride
+            } else {
+                guard count%groupsPerRead==0,frames>total.frames else {throw RingFormat.invalid}
+                first=total.frames
+                reads=frames-total.frames
+                crossed=reads>count/groupsPerRead
+            }
             let values=paired ? [a.pooled(with:c),b.pooled(with:d)]:[a,b,c,d]
             let bands=values.map { RingOverview.Band(low:$0.lo,high:$0.hi,atLowRail:$0.bottom,
                                                       atHighRail:$0.top,sum:$0.sum) }
             let page=RingOverview.Page(number:1+total.groups/RingOverview.pageGroups,
-                firstGroup:total.groups,groups:count,firstRead:total.frames,reads:frames-total.frames,bands:bands)
+                firstGroup:total.groups,groups:count,firstRead:first,reads:reads,bands:bands,
+                crossesBoundary:crossed)
             total.a=total.a.pooled(with:a)
             total.b=total.b.pooled(with:b)
             total.c=total.c.pooled(with:c)
@@ -1724,7 +2088,10 @@ struct RingOverview: Encodable, Equatable, Sendable {
         let number, firstGroup, groups, firstRead, reads: Int
         let bands: [Band]
         var end: Int { firstGroup+groups }
-        var crossesBoundary: Bool { reads > groups/RingFormat.groups }
+        // Only the page containing the slot boundary is marked. A large
+        // read (or a four-read group) may back two consecutive pages.
+        let crossesBoundary: Bool
+        private enum CodingKeys:String,CodingKey {case number,firstGroup,groups,firstRead,reads,bands}
         func mean(_ channel: Int) -> Double {
             Double(bands[channel].sum)/Double(groups*(4/bands.count))
         }
@@ -1768,13 +2135,16 @@ struct RingOverview: Encodable, Equatable, Sendable {
         for (i,row) in rows.enumerated() {
             let start=i*Self.pageGroups, n=min(Self.pageGroups,report.groups-start)
             let end=(start+n)/RingFormat.groups
-            let readEnd=report.circular ? Int(PXIeFlowPrefix(UInt32(end))):end/report.layout.units
+            let range=report.layout.pageReads(start/RingFormat.groups,end,circular:report.circular)
             guard row.number==i+1, row.firstGroup==start, row.groups==n, row.bands.count==layout.count,
-                  row.firstRead==seen, row.reads>0, seen+row.reads==readEnd, readEnd<=report.frames
+                  row.firstRead==range.lowerBound, row.reads>0, row.reads==range.count, range.upperBound<=report.frames,
+                  report.layout.large ? (seen==row.firstRead || seen==range.upperBound):seen==row.firstRead
             else {throw RingFormat.invalid}
-            seen=readEnd
+            seen=range.upperBound
         }
-        guard seen==report.frames else {throw RingFormat.invalid}
+        guard seen==report.frames,rows.filter(\.crossesBoundary).count==report.slotRollovers else {
+            throw RingFormat.invalid
+        }
         channels=try layout.enumerated().map { i, lanes in
             var lowest=0,highest=0,widest=0,rails=[Int]()
             var total=Band(low:511,high:-512,atLowRail:0,atHighRail:0,sum:0)
@@ -1809,7 +2179,232 @@ struct RingOverview: Encodable, Equatable, Sendable {
     }
 }
 
+/// Read either an immutable in-process image or the existing on-disk format.
+/// The same validator and frame hashes guard both playback paths.
+private final class RingSource {
+    private let image:RingImage?
+    private let file:FileHandle?
+    let report:RingReport
+    init(_ url:URL,image:RingImage?) throws {
+        self.image=image
+        if let image {
+            guard url.scheme=="sd200-ram" else {throw RingFormat.invalid}
+            file=nil
+            report=try RingFormat.decodeHeader(image.header)
+            guard image.frames.count==report.frames,url.lastPathComponent==report.card+".pxstream"
+            else {throw RingFormat.invalid}
+        } else {
+            guard url.isFileURL else {throw RingFormat.invalid}
+            let f=try FileHandle(forReadingFrom:url)
+            file=f
+            report=try RingFormat.readHeader(f)
+        }
+        try checkSize()
+        try seek(0)
+    }
+    deinit {try? file?.close()}
+    func checkSize() throws {
+        if let file, try file.seekToEnd() != UInt64(RingFormat.header+report.layout.frame*report.frames) {
+            throw RingFormat.invalid
+        }
+    }
+    func seek(_ i:Int) throws {
+        guard i>=0,i<=report.frames else {throw RingFormat.invalid}
+        try file?.seek(toOffset:UInt64(RingFormat.header+report.layout.frame*i))
+    }
+    func read(_ i:Int) throws -> Data {
+        if let file {return try RingFormat.read(file,report.layout.frame)}
+        guard let image,image.frames.indices.contains(i),image.frames[i].count==report.layout.frame
+        else {throw RingFormat.invalid}
+        return image.frames[i]
+    }
+}
+
+/// Both disk replay and acquisition perform a complete validation independent
+/// of the producer's RingAudit. The channel pairing is only known once the
+/// terminal clock and trigger evidence is available. Preserve all four lanes
+/// until then, including across a split at a device-memory boundary.
+private struct RingInspection {
+    private(set) var audit:RingAudit
+    private(set) var hashes=[Data]()
+    private(set) var positions=[StreamBlocks.Point]()
+    private(set) var budget=RingBudget.Builder()
+    private var codes=RingCodeLevels.Builder(),total=RingCodeLevels.Builder()
+    private var pages=[RingOverview.Page]()
+    private let circular:Bool
+
+    init(card:String,id:String,seconds:Int,layout:RingLayout) throws {
+        audit=try RingAudit(card:card,id:id,seconds:seconds,layout:layout)
+        circular=layout.turns || RingReport.wraps(seconds)
+    }
+
+    mutating func append(_ frame:Data) throws {
+        let point=try audit.accept(frame)
+        positions.append(point)
+        budget.append(frame,point,audit.stats,circular:circular,layout:audit.layout)
+        if audit.layout.large {
+            try codes.appendLarge(frame,layout:audit.layout,total:&total,pages:&pages)
+        } else {
+            try codes.append(frame,circular:circular,layout:audit.layout)
+            let blocks=audit.layout.logicalPrefix(positions.count,circular:circular)
+            if blocks>0 && blocks % RingFile.pageFrames==0 {
+                pages.append(try codes.finishPage(into:&total,paired:false,layout:audit.layout))
+            }
+        }
+        hashes.append(RingFormat.digest(frame))
+    }
+
+    mutating func finish(_ report:RingReport) throws -> (RingCodeLevels,RingOverview) {
+        try audit.verify(report)
+        guard hashes.count==report.frames,positions.count==report.frames,circular==report.circular else {
+            throw RingFormat.invalid
+        }
+        if report.logicalWindows % RingFile.pageFrames != 0 {
+            pages.append(try codes.finishPage(into:&total,paired:false,layout:audit.layout))
+        }
+        if report.hasPairedColumns {
+            pages=try pages.map { p in
+                let b=p.bands
+                guard b.count==4 else {throw RingFormat.invalid}
+                return RingOverview.Page(number:p.number,firstGroup:p.firstGroup,groups:p.groups,
+                    firstRead:p.firstRead,reads:p.reads,bands:[b[0].merged(b[2]),b[1].merged(b[3])],crossesBoundary:p.crossesBoundary)
+            }
+        }
+        let levels=try total.finish(report)
+        return (levels,try RingOverview(report,levels,pages))
+    }
+}
+
+/// All mutable state belongs to the serial queue. Enqueue only the private
+/// Data after the inline audit. The same immutable values form the image.
+/// The queue can never have more entries than the admitted capture length.
+/// Aborting a capture drops any remaining work and publishes nothing.
+private final class RingReview: @unchecked Sendable {
+    private let queue=DispatchQueue(label:"com.allegro.sd200.memory.review",qos:.userInitiated,
+                                    autoreleaseFrequency:.workItem)
+    private var inspection:RingInspection
+    private var frames=[Data]()
+    private var failure:Error?
+
+    init(card:String,id:String,seconds:Int,layout:RingLayout) throws {
+        inspection=try RingInspection(card:card,id:id,seconds:seconds,layout:layout)
+        frames.reserveCapacity(layout.limit(seconds))
+    }
+
+    func submit(_ frame:Data,releasing credit:DispatchSemaphore?=nil) {
+        queue.async { [weak self] in
+            defer {credit?.signal()}
+            guard let self,self.failure==nil else {return}
+            do {
+                try self.inspection.append(frame)
+                self.frames.append(frame)
+            } catch { self.failure=error }
+        }
+    }
+
+    func checkpoint() throws {
+        try queue.sync {if let failure {throw failure}}
+    }
+
+    func finish(_ url:URL,header:Data,front:Data?) throws -> RingFile {
+        try queue.sync {
+            if let failure {throw failure}
+            let image=RingImage(header:header,frames:frames,front:front)
+            let source=try RingSource(url,image:image)
+            return try RingFile(inspected:url,image:image,report:source.report,inspection:&inspection)
+        }
+    }
+}
+
+/// Provisional, viewer-only input. Stream order is authenticated by the
+/// fixed plan, per-card physical indices, the unchanged byte-level checks
+/// and the final signed helper's result. No frame becomes a RingFile
+/// until the terminal header and every per-frame check agree.
+final class RingInbox {
+    let id:UUID
+    let part:StreamMemory.Part
+    private let identities:[String:String]
+    private let version,seconds,limit:Int
+    private let layout:RingLayout
+    private var counts=[String:Int]()
+    private var reviews=[String:RingReview]()
+    private var failed=false,terminal=false
+    private let credits=DispatchSemaphore(value:4)
+    private(set) var received=0
+    private(set) var windows=0
+    var sizes:[String:Int] {counts.mapValues {RingFormat.header+$0*layout.frame}}
+
+    init(id:UUID,part:StreamMemory.Part,identities:[String:String],seconds:Int,
+         version:Int,layout:RingLayout) throws {
+        self.id=id
+        self.part=part
+        self.identities=identities
+        self.seconds=seconds
+        self.version=version
+        self.layout=layout
+        limit=layout.limit(seconds)
+        guard Set(identities.keys)==Set(part.cards),Set(identities.values).count==identities.count,
+              RingReport.accepts(seconds,version:version),limit>0,
+              !layout.doubleWindow || version>=268,
+              layout.bulk==nil || layout.hasFrontClock(seconds,version:version),
+              part != .pair || (layout == .ordinary && RingReport.duoSelector(seconds,version:version) != nil),
+              limit<=(RingWriter.maximumFileBytes-RingFormat.header)/layout.frame
+        else {throw StreamMemory.invalid}
+        try StreamMemory.require(RingWriter.requiredMemory(seconds:seconds,both:part == .pair,layout:layout))
+        for (card,registry) in identities {
+            reviews[card]=try RingReview(card:card,id:registry,seconds:seconds,layout:layout)
+        }
+    }
+
+    func accept(_ prefix:UInt64,read:(Int)throws->Data) throws {
+        guard !failed,!terminal else {throw StreamMemory.invalid}
+        failed=true
+        let tag=prefix & 0xffff_ffff_0000_0000
+        let index=Int(prefix & 0xffff_ffff)
+        guard let card=part.cards.first(where:{RingForwarder.tag($0)==tag}),
+              let review=reviews[card],index==counts[card,default:0],index<limit else {throw StreamMemory.invalid}
+        let frame=try read(layout.frame)
+        guard frame.startIndex==0,frame.count==layout.frame else {throw StreamMemory.invalid}
+        credits.wait()
+        review.submit(frame,releasing:credits)
+        counts[card]=index+1
+        // Don't advance for a partial four-read rollover or an unmatched
+        // A/B member. A provisional count is never a commit or a checksum.
+        let common=part == .pair ? min(counts["A"] ?? 0,counts["B"] ?? 0):index+1
+        let circular=layout.turns || RingReport.wraps(seconds)
+        windows=max(windows,layout.logicalPrefix(common,circular:circular))
+        received+=frame.count
+        failed=false
+    }
+
+    func closeFrames() throws {
+        guard !failed,!terminal else {throw StreamMemory.invalid}
+        terminal=true
+        failed=true
+        for review in reviews.values {try review.checkpoint()}
+        failed=false
+    }
+
+    var completeFrames:Bool {terminal && !failed}
+
+    func complete(card:String,into memory:StreamMemory,read:(Int)throws->Data) throws {
+        guard completeFrames,memory.id==id,!memory.ready,memory.wave(card)==nil,
+              let n=counts[card],let review=reviews.removeValue(forKey:card) else {throw StreamMemory.invalid}
+        failed=true
+        let header=try read(RingFormat.header)
+        let report=try RingFormat.decodeHeader(header)
+        guard report.card==card,report.registryID==identities[card],report.frames==n,
+              report.probeVersion==version,report.layout==layout,report.seconds==seconds,
+              (report.pairedArm != nil)==(part == .pair) else {throw StreamMemory.invalid}
+        let url=memory.folder.appendingPathComponent(card+".pxstream")
+        let file=try review.finish(url,header:header,front:memory.note(card+"-front.json"))
+        try memory.put(file)
+        failed=false
+    }
+}
+
 struct RingFile {
+    let image:RingImage?
     let levels:RingCodeLevels
     let overview:RingOverview
     fileprivate(set) var url:URL
@@ -1840,59 +2435,94 @@ struct RingFile {
         return file
     }
 
-    fileprivate init(verify url:URL) throws {
-        let f=try FileHandle(forReadingFrom:url)
-        defer { try? f.close() }
-        let report=try RingFormat.readHeader(f)
-        guard try f.seekToEnd()==UInt64(RingFormat.header+report.layout.frame*report.frames) else {throw RingFormat.invalid}
-        try f.seek(toOffset:UInt64(RingFormat.header))
-        var hashes=[Data]()
-        var positions=[StreamBlocks.Point]()
-        var codes=RingCodeLevels.Builder(), total=RingCodeLevels.Builder()
-        var rows=[RingOverview.Page]()
-        let paired=report.hasPairedColumns
-        func pageEnd(_ number:Int) -> Int {
-            let n=min(number*Self.pageFrames,report.logicalWindows)
-            return report.circular ? Int(PXIeFlowPrefix(UInt32(n))):n/report.layout.units
-        }
-        var end=pageEnd(1)
-        var budget=RingBudget.Builder()
-        var audit=try RingAudit(card:report.card,id:report.registryID,seconds:report.seconds,layout:report.layout)
+    /// Read a previously closed A session once before a continuation, or
+    /// receive an image from a trusted local host. The image is checked by
+    /// exactly the same validator used for disk replay and live DMA pages.
+    static func readImage(card:String,into memory:StreamMemory,bytes:Int,
+                          read:(Int)throws->Data) throws {
+        guard ["A","B"].contains(card),!memory.ready,memory.wave(card)==nil,
+              bytes>RingFormat.header,bytes<=RingWriter.maximumFileBytes else {throw RingFormat.invalid}
+        let header=try read(RingFormat.header)
+        let r=try RingFormat.decodeHeader(header)
+        guard r.card==card,r.frames>0,r.frames<=r.layout.limit(r.seconds),
+              bytes==RingFormat.header+r.layout.frame*r.frames else {throw RingFormat.invalid}
+        try StreamMemory.require(RingWriter.requiredMemory(frames:r.frames,layout:r.layout))
+        // Pipeline the same inspection as live RAM capture with the next
+        // read. Four credits bound the import backlog. The live DMA path
+        // never waits on these credits. Publish only after the final audit.
+        let review=try RingReview(card:r.card,id:r.registryID,seconds:r.seconds,layout:r.layout)
+        let credits=DispatchSemaphore(value:4)
         let observe=SD200ReadStage.observer
-        try observe?(.frames(report.card,0,report.frames))
-        for ordinal in 0..<report.frames {
-            try autoreleasepool {
-                let frame=try RingFormat.read(f,report.layout.frame)
-                let point=try audit.accept(frame)
-                positions.append(point)
-                budget.append(frame,point,audit.stats,circular:report.circular,layout:report.layout)
-                try codes.append(frame,circular:report.circular,layout:report.layout)
-                if ordinal+1==end {
-                    rows.append(try codes.finishPage(into:&total,paired:paired))
-                    end=pageEnd(rows.count+1)
-                }
-                hashes.append(RingFormat.digest(frame))
+        try observe?(.frames(r.card,0,r.frames))
+        for i in 0..<r.frames {
+            let frame=try autoreleasepool {try read(r.layout.frame)}
+            guard frame.count==r.layout.frame,frame.startIndex==0 else {throw RingFormat.invalid}
+            credits.wait()
+            review.submit(frame,releasing:credits)
+            if let observe {
+                // A cancellation callback must see only verified frames.
+                try review.checkpoint()
+                try observe(.frames(r.card,i+1,r.frames))
             }
-            try observe?(.frames(report.card,ordinal+1,report.frames))
         }
-        try audit.verify(report)
+        let url=memory.folder.appendingPathComponent(card+".pxstream")
+        let file=try review.finish(url,header:header,front:memory.note(card+"-front.json"))
+        try memory.put(file)
+    }
+
+    init(verify url:URL,image:RingImage?=nil) throws {
+        let f=try RingSource(url,image:image)
+        let r=f.report
+        var check=try RingInspection(card:r.card,id:r.registryID,seconds:r.seconds,layout:r.layout)
+        let observe=SD200ReadStage.observer
+        try observe?(.frames(r.card,0,r.frames))
+        for ordinal in 0..<r.frames {
+            try autoreleasepool { try check.append(f.read(ordinal)) }
+            try observe?(.frames(r.card,ordinal+1,r.frames))
+        }
+        try self.init(inspected:url,image:image,report:r,inspection:&check)
+    }
+
+    fileprivate init(inspected url:URL,image:RingImage?,report:RingReport,inspection:inout RingInspection) throws {
+        (levels,overview)=try inspection.finish(report)
+        self.image=image
         self.url=url
         self.report=report
-        self.hashes=hashes
-        self.pairedLatches=report.pairedArm==nil ? []:positions
-        let levels=try total.finish(report)
-        self.levels=levels
-        self.overview=try RingOverview(report,levels,rows)
-        self.turns=audit.turns
-        self.clock=try RingClock(report,points:positions)
-        self.budget=try budget.finish(report)
+        hashes=inspection.hashes
+        pairedLatches=report.pairedArm==nil ? []:inspection.positions
+        turns=inspection.audit.turns
+        clock=try RingClock(report,points:inspection.positions)
+        budget=try inspection.budget.finish(report)
+    }
+
+    /// Match the final live block to the sealed copy, including look-ahead
+    /// and the possible split at a board-memory boundary. Never re-enter DMA.
+    func matchesLastPreview(_ samples:Data)->Bool {
+        guard let image,let frame=image.frames.last,samples.count==PXIeStreamWindowBytes,
+              frame.count==report.layout.frame,hashes.last==RingFormat.digest(frame) else {return false}
+        let i=image.frames.count-1
+        let kept=report.layout.turns ? Int(PXIeSweepAt(UInt32(i),report.layout.largeFlag).keep):report.layout.block
+        guard kept>=PXIeStreamBlockBytes else {return false}
+        let start=RingFormat.sampleOffset+kept-PXIeStreamBlockBytes
+        let tail=frame[start..<(start+PXIeStreamWindowBytes)]
+        if report.circular && !report.layout.turns && PXIeFlowPart(UInt32(i))==3 {
+            guard i>=3 else {return false}
+            let previous=image.frames[i-2]
+            let n=Int(PXIeFlowKeep(UInt32(i-2)))
+            guard n>0,n<PXIeStreamBlockBytes,previous.count==frame.count,
+                  hashes[i-2]==RingFormat.digest(previous) else {return false}
+            return samples.prefix(n)==previous[(report.layout.incoming-n)..<report.layout.incoming] &&
+                   samples.dropFirst(n)==tail.dropLast(n)
+        }
+        return samples==tail
     }
 
     /// Run an offline measurement against the already checked file. Hash
     /// even the redundant boundary reads and expose each ADC group once.
+    /// Slices share an immutable frame. Their startIndex can be nonzero.
     func visitRetained(_ consume:(Data)throws->Void) throws {
-        let expected=UInt64(RingFormat.header+report.layout.frame*report.frames)
         func identity() throws -> [FileAttributeKey:AnyHashable] {
+            if image != nil {return [:]}
             let attrs=try FileManager.default.attributesOfItem(atPath:url.path)
             var values=[FileAttributeKey:AnyHashable]()
             for k in [FileAttributeKey.systemNumber,.systemFileNumber,.modificationDate,.size] {
@@ -1902,29 +2532,25 @@ struct RingFile {
             return values
         }
         let first=try identity()
-        let f=try FileHandle(forReadingFrom:url)
-        defer {try? f.close()}
-        guard hashes.count==report.frames,try f.seekToEnd()==expected else {throw RingFormat.invalid}
-        try f.seek(toOffset:0)
-        guard try RingFormat.readHeader(f)==report else {throw RingFormat.invalid}
-        try f.seek(toOffset:UInt64(RingFormat.header))
+        let f=try RingSource(url,image:image)
+        guard hashes.count==report.frames,f.report==report else {throw RingFormat.invalid}
         var groups=0
         for i in hashes.indices {
             try autoreleasepool {
-                let frame=try RingFormat.read(f,report.layout.frame)
+                let frame=try f.read(i)
                 guard RingFormat.digest(frame)==hashes[i] else {throw RingFormat.invalid}
-                let n=report.circular ? Int(PXIeFlowKeep(UInt32(i))):report.layout.block
-                let skip=report.circular ? Int(PXIeFlowSkip(UInt32(i))):0
+                let (skip,n)=report.layout.retained(i,circular:report.circular)
                 guard n%8==0,skip%8==0,n<=report.layout.block,skip+n<=report.layout.window
                 else {throw RingFormat.invalid}
                 if n>0 {
                     let start=RingFormat.sampleOffset+skip
-                    try consume(frame.subdata(in:start..<start+n))
+                    try consume(frame[start..<start+n])
                     groups+=n/8
                 }
             }
         }
-        guard groups==report.groups,try f.seekToEnd()==expected,try identity()==first
+        try f.checkSize()
+        guard groups==report.groups,try identity()==first
         else {throw RingFormat.invalid}
     }
 
@@ -1933,32 +2559,33 @@ struct RingFile {
     func page(_ number:Int) throws -> RingPage {
         guard (1...pages).contains(number) else {throw ScopeError("流式页号超出范围")}
         let start=(number-1)*Self.pageFrames, end=min(start+Self.pageFrames,report.logicalWindows)
-        let f=try FileHandle(forReadingFrom:url)
-        defer {try? f.close()}
-        guard try RingFormat.readHeader(f)==report,
-              try f.seekToEnd()==UInt64(RingFormat.header+report.layout.frame*report.frames) else {
+        let f=try RingSource(url,image:image)
+        guard f.report==report else {
             throw ScopeError("流式文件已改变，请重新打开")
         }
-        let firstRead=report.circular ? Int(PXIeFlowPhysical(UInt32(start))):start/report.layout.units
-        let endRead=report.circular ? Int(PXIeFlowPrefix(UInt32(end))):end/report.layout.units
-        guard firstRead<endRead,endRead<=report.frames else {throw RingFormat.invalid}
-        try f.seek(toOffset:UInt64(RingFormat.header+report.layout.frame*firstRead))
+        let range=report.layout.pageReads(start,end,circular:report.circular)
+        guard !range.isEmpty,range.upperBound<=report.frames else {throw RingFormat.invalid}
+        try f.seek(range.lowerBound)
+        var skipBytes=start%report.layout.units*PXIeStreamBlockBytes
+        var needed=(end-start)*PXIeStreamBlockBytes
         var columns=Array(repeating:[Int16](),count:4)
         for i in 0..<4 {columns[i].reserveCapacity((end-start)*RingFormat.groups)}
-        for i in firstRead..<endRead {
-            let frame=try RingFormat.read(f,report.layout.frame)
+        for i in range {
+            let frame=try f.read(i)
             guard RingFormat.digest(frame)==hashes[i] else {throw RingFormat.invalid}
-            let kept=report.circular ? Int(PXIeFlowKeep(UInt32(i))):report.layout.block
-            let skip=report.circular ? Int(PXIeFlowSkip(UInt32(i))):0
+            let (skip,kept)=report.layout.retained(i,circular:report.circular)
             guard kept%8==0,kept+skip<=report.layout.window else {throw RingFormat.invalid}
+            let omit=min(kept,skipBytes),take=min(needed,kept-omit)
+            skipBytes-=omit
+            needed-=take
             frame.withUnsafeBytes { (p:UnsafeRawBufferPointer) in
-                for j in 0..<(kept/2) {
-                    let v=p.loadUnaligned(fromByteOffset:RingFormat.sampleOffset+skip+j*2,as:Int16.self)
+                for j in 0..<(take/2) {
+                    let v=p.loadUnaligned(fromByteOffset:RingFormat.sampleOffset+skip+omit+j*2,as:Int16.self)
                     columns[j&3].append(Int16(littleEndian:v)>>6)
                 }
             }
         }
-        guard columns.allSatisfy({$0.count==(end-start)*RingFormat.groups}) else {throw RingFormat.invalid}
+        guard needed==0,skipBytes==0,columns.allSatisfy({$0.count==(end-start)*RingFormat.groups}) else {throw RingFormat.invalid}
         return RingPage(file:self,number:number,firstGroup:start*RingFormat.groups,columns:columns)
     }
 

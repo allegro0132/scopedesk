@@ -14,7 +14,7 @@ struct ScopeFrame: Sendable {
     // Each label preserves both original lane numbers and the number of
     // retained groups in a bin, including when a single trace is exported.
     static let streamMeanWidths = [1, 2, 4, 5, 10]
-    static let streamDivisors = [500, 750, 1250, 2500, 5000, 6250, 12500]
+    static let streamDivisors = [15, 20, 25, 30, 40, 50, 80, 100, 125, 500, 750, 1250, 2500, 5000, 6250, 12500]
 
     // The decimated stream has a different layout from a full-rate record.
     // Keep the divisor even on the sample-index axis and on a single trace.
@@ -37,9 +37,12 @@ struct ScopeFrame: Sendable {
                       "calibrated","voltageVerified"] { details[field]="false" }
     }
     static func meanBinUS(_ width:Int, divisor:Int) -> String {
-        // In tenths of a microsecond, every supported divisor is exact.
-        let tenths=width*(divisor/125)
-        return tenths%10==0 ? String(tenths/10):String(tenths/10)+"."+String(tenths%10)
+        // At 1.25 GHz the shortest supported bin is 12 ns. Keep the
+        // integer nanoseconds until display, including fractional µs.
+        let ns=width*divisor*4/5
+        var digits=String(1000+ns%1000).dropFirst()
+        while digits.last=="0" {digits=digits.dropLast()}
+        return String(ns/1000)+(digits.isEmpty ? "":"."+digits)
     }
     // Preserve v177 CSV labels. An explicit divisor distinguishes the
     // new layout even on a sample-index axis or with only one trace.

@@ -153,6 +153,32 @@ enum {
     PXIeDoubleHeadBytes = PXIeWaveBufferBytes-2048,
     PXIeDoubleLagUS = 1500000,
     PXIeDoubleAPI = 0x51600107u,
+    // NI 26.8 dual-input large read. One fixed, contiguous DMA segment.
+    PXIeBulkAPI = 0x51600114u,
+    PXIeBulkUnits = 16,
+    PXIeBulkBlockBytes = PXIeBulkUnits*PXIeStreamBlockBytes,
+    PXIeBulkWindowBytes = PXIeBulkBlockBytes+PXIeStreamOverlap,
+    PXIeBulkBufferBytes = 524288,
+    PXIeBulkHeadBytes = PXIeBulkBufferBytes-2048,
+    PXIeBulk80Count = 163, PXIeBulk100Count = 204,
+    PXIeBulk125Count = 255, PXIeBulk200Count = 407,
+    PXIeBulkMaxCount = PXIeBulk200Count,
+    // Four-second fast sweep. One 2 MiB mapping, one finite grant and
+    // a fixed 2 KiB terminal link. No sizes are supplied by the client.
+    PXIeLargeAPI = 0x51600118u,
+    PXIeLargeUnits = 64,
+    PXIeLargeBlockBytes = PXIeLargeUnits*PXIeStreamBlockBytes,
+    PXIeLargeWindowBytes = PXIeLargeBlockBytes+PXIeStreamOverlap,
+    PXIeLargeBufferBytes = 2097152,
+    PXIeLargeHeadBytes = PXIeLargeBufferBytes-2048,
+    // Engine 1 only. A fixed 256-block credit in an 8 MiB mapping.
+    // Four CPU slots keep the DMA pages private to the driver.
+    PXIeEightAPI = 0x5160011au,
+    PXIeEightUnits = 256,
+    PXIeEightBlockBytes = PXIeEightUnits*PXIeStreamBlockBytes,
+    PXIeEightWindowBytes = PXIeEightBlockBytes+PXIeStreamOverlap,
+    PXIeEightBufferBytes = 8388608,
+    PXIeEightHeadBytes = PXIeEightBufferBytes-2048,
     PXIeStreamSelectorStride = 512,
     PXIeStreamLast = PXIeWaveFirst+PXIeStreamWindowBytes/128-1,
     PXIeStreamDivisor = 1250,
@@ -351,6 +377,29 @@ enum {
     PXIeManualCommit,
     PXIeManualQuery,
     PXIeManualMarker = 0x5160f107u,
+    // Separate page format for two stopped slots. Each page covers one
+    // physical transaction with its own complete link and waveform proof.
+    PXIeBufferAPI = 0x51600115u,
+    PXIeBufferMarker = 0x5160bc02u,
+    PXIeBufferWindows = PXIeDepthCount / PXIeBulkUnits,
+    PXIeBufferPerSlot = PXIeBufferWindows + 1,
+    PXIeBufferPages = PXIeBufferPerSlot * 2,
+    // v288. Stopped two-record Buffer. Each record begins with one short
+    // witness, followed by three 8 MiB-backed reads of its measured extent.
+    PXIePairBufferAPI = 0x5160011bu,
+    PXIePairBufferMarker = 0x5160bc03u,
+    PXIePairBufferMemory = 0x5160f009u,
+    PXIePairBufferBlock = 7040000,
+    PXIePairBufferWindow = PXIePairBufferBlock + PXIeStreamOverlap,
+    PXIePairBufferPerSlot = 4,
+    PXIePairBufferPages = 2*PXIePairBufferPerSlot,
+    PXIePairProofBytes = 128+320,
+    // Completed local 4/8/16-slot capture. Page zero holds the witness.
+    // 42 large reads and 17 short windows use another 44 pages.
+    PXIeSegmentBufferAPI = 0x51600117u,
+    PXIeSegmentBufferMarker = 0x5160bc20u,
+    PXIeSegmentBufferPerSlot = 45,
+    PXIeSegmentBufferFrames = 60,
     // Fixed two-card START diagnostic. A alone drives PXI_Trig0.
     PXIeGateBegin = 0x3e054,
     PXIeGateQuery, PXIeGateSamples, PXIeGateStop, PXIeGateTimes,
@@ -456,7 +505,15 @@ enum {
     PXIeRingDuoStepTwenty,
     // Isolated 1 s at D500. Fixed window size and front end, no previous round.
     PXIeRingDoubleOne,
-    PXIeRingLast=PXIeRingDoubleOne,
+    // Wall-clock target in decimal MB/s, never a byte count from a client.
+    PXIeRingBulk80, PXIeRingBulk100, PXIeRingBulk125, PXIeRingBulk200,
+    // Fixed four-second bulk profiles. Counts include repeated turn witnesses.
+    PXIeRingTurn80, PXIeRingTurn100, PXIeRingTurn125, PXIeRingTurn200,
+    PXIeRingLarge250, PXIeRingLarge333, PXIeRingLarge400, PXIeRingLarge500,
+    PXIeRingEight200, PXIeRingEight400, PXIeRingEight500,
+    // D15. One second of two-input data with two rollover checks.
+    PXIeRingEight667,
+    PXIeRingLast=PXIeRingEight667,
     PXIeDuoStepAPI=0x516000dcu,
     PXIeDuoStepBase=0x2000u,
     PXIeDuoStepA=0x5160bc00u, PXIeDuoStepB=0x5160bd00u,
@@ -501,7 +558,10 @@ enum {
     PXIeDuoRepeatAPI = 0x51600112u,
     PXIeDuoRepeatLimit = 4,
     PXIeDuoReadyAPI = 0x51600113u,
-    PXIeStampAPI = 0x51600113,
+    PXIeTurnAPI = 0x51600116u,
+    PXIeFastAPI = 0x5160011cu,
+    PXIeSetupBudgetAPI = 0x5160011du,
+    PXIeStampAPI = 0x5160011d,
     PXIeShortChoiceAPI = 0x516000f4,
     PXIeWideAPI = 0x5160000c,
     PXIeLinkAPI = 0x5160000b,

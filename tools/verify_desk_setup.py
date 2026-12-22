@@ -1,4 +1,4 @@
-"""Reconcile the v274 through v280 ScopeDesk in-process setup, without PCI access.
+"""Reconcile the v274 through v282 ScopeDesk in-process setup, without PCI access.
 
 The in-process six-step analog command does not perform a second PCI scan
 between its steps. Check its six individual receipts, fresh cache reads and
@@ -40,7 +40,7 @@ class DeskInventory(NativePair):
     """Read the cold, signed host and independent inventories before setup."""
 
     def __init__(self, root, version=274):
-        require(type(version) is int and version in (274, 275, 276, 277, 278, 279, 280), "unrecognized setup version")
+        require(type(version) is int and version in (274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290), "unrecognized setup version")
         super().__init__(version, Path(root))
         self.prefix = ""
 
@@ -134,12 +134,14 @@ class DeskEvidence(DeskInventory):
                 "preparation boundary changed")
         return stages
 
-    def analog(self):
+    def analog(self, *, full_bandwidth=False):
+        require(not full_bandwidth or self.version >= 281, 'unsupported full bandwidth test')
+        band = 300 if full_bandwidth else 20
         for key in ("link-after-analog", "link-before-cache"):
             require(identical(self.read("link-prepared"), self.read(key)), key + " invalid link receipt")
         raw = self.read("analog")
         check(raw, "analog setup", armed=False, version=self.version, registryIDs=self.ids,
-              rangesMV=[1000]*4, bandsMHz=[20]*4)
+              rangesMV=[1000]*4, bandsMHz=[band]*4)
         folders = raw["folders"]
         require(len(folders) == len(set(folders)) == 6 and
                 all(str(UUID(Path(f).name)).upper() == Path(f).name for f in folders),
@@ -159,7 +161,7 @@ class DeskEvidence(DeskInventory):
             readbacks.append(trim)
             key = "front-"+name.lower()
             result["analog"][key], analog = validate_report(front, key, data, rid, self.version)
-            check(analog, key, AnalogRangeMV=1000, AnalogBandwidthMHz=20, AnalogFrames=7)
+            check(analog, key, AnalogRangeMV=1000, AnalogBandwidthMHz=band, AnalogFrames=7)
             for changes in (cal, fields, analog):
                 require(not self.last[name].keys() & changes.keys(), "settings applied twice")
                 self.last[name].update(changes)
@@ -212,13 +214,16 @@ class DeskEvidence(DeskInventory):
         return result
 
 
-def verify(root, paired=None, *, groups=None, version=274):
+def verify(root, paired=None, *, groups=None, version=274, full_bandwidth=False):
+    require(not full_bandwidth or paired is None and groups is None, 'unexpected full bandwidth capture')
     require(groups is None or (version >= 275 and paired is None and 1 <= len(groups) <= 4),
             "expected a single recording or a v275 or newer series")
     evidence = DeskEvidence(root, version)
     with contextlib.redirect_stdout(io.StringIO()):
         patterns = evidence.preparation()
-        verified = evidence.analog()
+        verified = evidence.analog(full_bandwidth=full_bandwidth)
+        if full_bandwidth:
+            verified.update(bandsMHz=[300]*4, preparationOhms=[1_000_000]*4, bandwidthMeasured=False)
     result = dict(probeVersion=evidence.version, transport="inProcess", ports=[2, 3], coldReader="PXIeHost",
                   negativeClientTests=2, preparationActions=20, analogActions=6, patternPackets=patterns,
                   pairedInventories=["prepared", "analog-complete"], analog=verified,
@@ -250,9 +255,12 @@ def verify(root, paired=None, *, groups=None, version=274):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("--version", type=int, choices=(274, 275, 276, 277, 278, 279, 280), default=274)
+    parser.add_argument("--version", type=int, choices=(274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290), default=274)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--full-bandwidth", action="store_true",
+                      help="require the full-bandwidth 1 MΩ setup for subsequent Buffer captures")
     mode.add_argument("--paired", type=Path, help="verify the subsequent real four-step AB.pxjoint")
     mode.add_argument("--groups", nargs="+", type=Path, help="verify consecutive four-record groups starting at 1")
     args = parser.parse_args()
-    print(json.dumps(verify(args.root, args.paired, groups=args.groups, version=args.version), indent=2))
+    print(json.dumps(verify(args.root, args.paired, groups=args.groups, version=args.version,
+                            full_bandwidth=args.full_bandwidth), indent=2))

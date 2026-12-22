@@ -76,12 +76,15 @@ class RecordingTypes(unittest.TestCase):
                 info = plistlib.loads((app / "Info.plist").read_bytes())
                 probe, = (app / "Library/SystemExtensions").glob("*.dext/Contents/Info.plist")
                 extension = plistlib.loads(probe.read_bytes())
-                for key in ("CFBundleDocumentTypes", "UTExportedTypeDeclarations", "SD200NativeDesk", "SD200DeskLinkVersion"):
+                for key in ("CFBundleDocumentTypes", "UTExportedTypeDeclarations", "SD200NativeDesk", "SD200DeskLinkVersion",
+                            "SD200RAMPreview", "SD200RAMForward"):
                     self.assertNotIn(key, extension)
                     self.assertEqual(key in info, native)
                 self.assertNotIn("UTImportedTypeDeclarations", info)
                 if native:
                     self.assertIs(info["SD200NativeDesk"], True)
+                    self.assertEqual(info["SD200RAMPreview"], "windows-1")
+                    self.assertEqual(info["SD200RAMForward"], "frames-1")
                     self.assertEqual(info["SD200DeskLinkVersion"], int(extension["CFBundleShortVersionString"].split(".")[1])+1)
                     self.assertEqual(info["CFBundleDocumentTypes"], self.plist()["CFBundleDocumentTypes"][1:])
                     self.assertEqual(info["UTExportedTypeDeclarations"], self.plist()["UTImportedTypeDeclarations"])

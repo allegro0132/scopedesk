@@ -25,7 +25,7 @@ DMA_MAP = os.getenv('TOPAZ_DMA_MAP') == '1'
 DMA_LINK = os.getenv('TOPAZ_DMA_LINK') == '1'
 DMA_WIDE = os.getenv('TOPAZ_DMA_WIDE') == '1'
 DMA_STAMP = os.getenv('TOPAZ_DMA_STAMP') == '1'
-VERSION = (('280', '1.279') if DMA_STAMP else ('17', '1.16') if DMA_WIDE else ('16', '1.15') if DMA_LINK else ('15', '1.14') if DMA_MAP else ('14', '1.13') if RESPONSE else ('13', '1.12') if FIFO else ('11', '1.10') if TOMIC else
+VERSION = (('290', '1.289') if DMA_STAMP else ('17', '1.16') if DMA_WIDE else ('16', '1.15') if DMA_LINK else ('15', '1.14') if DMA_MAP else ('14', '1.13') if RESPONSE else ('13', '1.12') if FIFO else ('11', '1.10') if TOMIC else
            ('9', '1.8') if CLIENT and SURVEY else ('7', '1.6') if CLIENT else ('4', '1.3'))
 
 
@@ -51,7 +51,8 @@ def desk_document_types():
             or any(not i.startswith("com.allegro.scopedesk.sd200.") for i in identifiers)):
         raise ValueError("Invalid SD200 document types")
     # The installer build number may differ from the supported driver ABI.
-    return dict(SD200NativeDesk=True, SD200DeskLinkVersion=int(VERSION[0]), CFBundleDocumentTypes=viewers,
+    return dict(SD200NativeDesk=True, SD200DeskLinkVersion=int(VERSION[0]),
+                SD200RAMPreview="windows-1", SD200RAMForward="frames-1", CFBundleDocumentTypes=viewers,
                 UTExportedTypeDeclarations=types)
 
 

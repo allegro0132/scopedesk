@@ -6,11 +6,11 @@ from shutil import copyfileobj
 from uuid import UUID
 
 if __package__:
-    from .verify_ring import inspect, inspect_no_start, same, pairs, match_front, front_fields, HEADER, FRAME, LIMITS, check_stream_order
+    from .verify_ring import inspect, inspect_no_start, same, pairs, match_front, front_fields, HEADER, FRAME, LIMITS, check_stream_order, DOUBLE_SIZE, BULK_SIZE, LARGE_SIZE, EIGHT_SIZE
     from .verify_calibration import NativePair, validate, require, check, final_checks
     from .verify_sense import trials, verify_desk_front
 else:
-    from verify_ring import inspect, inspect_no_start, same, pairs, match_front, front_fields, HEADER, FRAME, LIMITS, check_stream_order
+    from verify_ring import inspect, inspect_no_start, same, pairs, match_front, front_fields, HEADER, FRAME, LIMITS, check_stream_order, DOUBLE_SIZE, BULK_SIZE, LARGE_SIZE, EIGHT_SIZE
     from verify_calibration import NativePair, validate, require, check, final_checks
     from verify_sense import trials, verify_desk_front
 
@@ -99,7 +99,9 @@ def check_recording(directory,pair,name,index,token,status,version,round_no):
     require(same(entry['report'],raw) and same(part('report'),raw),'ScopeDesk file or host report changed')
     check(raw,'identity',card=name,registryID=rid,probeVersion=version)
     check_stream_order(old,pair.last['A'] if index else None,raw['seconds'],
-                       'RingFrontStepTag' in extra,passive='RingFrontEdgeTag' in extra,wide='RingWindowBytes' in extra)
+                       'RingFrontStepTag' in extra,passive='RingFrontEdgeTag' in extra,
+                       wide=extra.get('RingWindowBytes')==DOUBLE_SIZE,
+                       bulk=extra['RingLimit'] if extra.get('RingWindowBytes') in (BULK_SIZE,LARGE_SIZE, EIGHT_SIZE) else None)
     check(extra,'stream source',RingSource=4,StreamPrior=0,RingRound=round_no,RingClosed=round_no,
           RingPrevious=old.get('StreamStable',0))
     require(raw['front']['binding']==bindings[index],'stale service')
@@ -266,7 +268,7 @@ def verify_118_stop(p,result,through,collect):
 
 
 def verify_binding(root,version,through='live',*,collect=False):
-    require(type(version) is int and 118<=version<=280,'unsupported conditioned stream version')
+    require(type(version) is int and 118<=version<=290,'unsupported conditioned stream version')
     require(not collect or through!='live','collect one completed stream at a time')
     root=Path(root)
     p=NativePair(version,root)

@@ -1,4 +1,5 @@
 #pragma once
+#include <memory>
 #include "edge_fast_bus.hpp"
 #include "../Driver/Tomic/TomicPassive.hpp"
 
@@ -91,7 +92,9 @@ struct PassiveEvents:EdgeBus {
 };
 inline analog::Sweep frontCheck(const AnalogCal &cal,unsigned mv,unsigned band=20,
                                 unsigned mv1=0,unsigned band1=0) {
-    AnalogBus bus;
+    // The fake bus includes three full DMA buffers, up to 24 MiB.
+    auto storage=std::make_unique<AnalogBus>();
+    auto &bus=*storage;
     bus.spanMV=mv;
     bus.bandMHz=band;
     bus.span1MV=mv1;

@@ -79,6 +79,11 @@ def depth(suffix, size, fixture=False):
         choices.update({'.pxinput': (1, 2, 4, 8, 16), '.pxmanual': (2, 4, 8, 16), '.pxreturn': (2,), '.pxburst': (4, 8, 16)})
     if suffix not in choices:
         raise ValueError('unsupported recording type or source')
+    if suffix == '.pxmanual':
+        for n in choices[suffix]:
+            if any(size == verify_full_analog.HEADER + verify_manual.large.body_bytes(verify_manual.large.pages(n, v))
+                   for v in (287, 288, 289, 290)):
+                return n
     members = 2 if suffix == '.pxjoint' else 1
     for n in choices[suffix]:
         if size == members * (verify_full_analog.HEADER + n * 53 * verify_full_analog.PAGE):

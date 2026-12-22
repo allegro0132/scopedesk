@@ -12,7 +12,7 @@ import sys
 from trace_stream_fetch import Recovered
 from verify_front_stream import content, read, require, verify_binding
 from verify_preview import verify as verify_preview
-from verify_ring import inspect, same as exact
+from verify_ring import inspect, same as exact, bulk_clock, BULK_SIZE, LARGE_SIZE, EIGHT_SIZE, DOUBLE_SIZE, STEP, OVERLAP
 from verify_stream_codes import measurement, ordinary_clock, same
 from verify_stream_levels import read as read_levels
 
@@ -30,9 +30,14 @@ def recording(root, version, card, number, session, reader):
             and state["StreamClockSteps"] == 31 and not info["stoppedEarly"],
             "expected complete, ordinary dual-input monitor run")
     row = session.get("recordings", {}).get(desk["sessionID"], {}).get(card)
-    wide = "RingWindowBytes" in state
-    logical = info["frames"] * (2 if wide else 1)
-    if wide:
+    width = state.get("RingWindowBytes")
+    logical = info["frames"]
+    if width in (BULK_SIZE,LARGE_SIZE, EIGHT_SIZE):
+        _, _, logical, target = bulk_clock(report,state)
+        require(row and row.get("windowBytes")==width and row.get("logicalWindows")==logical==target,
+                "bulk monitor accounting")
+    elif width == DOUBLE_SIZE:
+        logical *= 2
         require(version >= 268 and number == 1 and row and row.get("windowBytes") == 61696
                 and row.get("logicalWindows") == logical == 652
                 and state["RingWindowBytes"] == 61696, "wide monitor accounting")
@@ -70,9 +75,9 @@ def recording(root, version, card, number, session, reader):
                 wholeMeanMV=[k["meanMV"] for k in level["lanes"]],
                 lastMeanMV=[k["mean"] for k in samples["estimates"]],
                 lastWindow=preview, maxMasterUS=stats["maxMasterUS"],
-                hostIntervalUS=duration, hostMBPerSecond=(size - (61440 if wide else 30720)) / duration)
-    if wide:
-        result.update(logicalWindows=logical, windowBytes=61696)
+                hostIntervalUS=duration, hostMBPerSecond=(size - (width-OVERLAP if width else STEP)) / duration)
+    if width:
+        result.update(logicalWindows=logical, windowBytes=width)
     return result
 
 

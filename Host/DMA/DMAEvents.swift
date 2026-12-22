@@ -261,6 +261,70 @@ struct JointStepLayout {
     }
 }
 
+/// Wire format of a completed analog acquisition. The timing proof and
+/// firmware API select the layout before the first read. File size and
+/// reported page counts alone never advertise a wider DMA transaction.
+enum FullReadLayout: Equatable, Sendable {
+    case regular, legacyPair, segmented, pair
+
+    init(api:UInt64, depth:InputDepth, key:UInt64) {
+        guard pxieTomicBufferLayout(api,UInt64(depth.rawValue),key) != 0 else { self = .regular; return }
+        self = depth != .two ? .segmented:api>=UInt64(PXIePairBufferAPI) ? .pair:.legacyPair
+    }
+    init(marker:UInt64) {
+        switch Int(marker>>32) {
+        case PXIePairBufferMarker: self = .pair
+        case PXIeBufferMarker: self = .legacyPair
+        case PXIeSegmentBufferMarker: self = .segmented
+        default: self = .regular
+        }
+    }
+    var marker:Int? {
+        switch self {
+        case .pair: return PXIePairBufferMarker
+        case .legacyPair: return PXIeBufferMarker
+        case .segmented: return PXIeSegmentBufferMarker
+        case .regular: return nil
+        }
+    }
+    var readsPerSlot:Int {
+        switch self {
+        case .regular: return PXIeDepthCount+1
+        case .segmented: return PXIeSegmentBufferFrames
+        case .legacyPair: return PXIeBufferPerSlot
+        case .pair: return PXIePairBufferPerSlot
+        }
+    }
+    var pagesPerSlot:Int {
+        switch self {
+        case .regular: return readsPerSlot/13
+        case .segmented: return PXIeSegmentBufferPerSlot
+        case .legacyPair, .pair: return readsPerSlot
+        }
+    }
+    func allows(_ depth:InputDepth) -> Bool {
+        switch self {
+        case .regular: return true
+        case .legacyPair, .pair: return depth == .two
+        case .segmented: return depth.rawValue>=4
+        }
+    }
+    func pages(_ depth:InputDepth) -> Int { pagesPerSlot*depth.rawValue }
+    func transfers(_ depth:InputDepth) -> ClosedRange<Int> {
+        let n=readsPerSlot*depth.rawValue
+        return n...(n+((self == .regular || self == .segmented) ? 3*depth.rawValue:0))
+    }
+    // Indices are zero based. The short reference occupies the first
+    // page of each record. Only its header, proof and payload are stored.
+    func pageBytes(at index:Int) -> Int {
+        guard self == .pair else { return PXIeFullBytes }
+        return PXIePairProofBytes+(index%PXIePairBufferPerSlot==0 ? PXIeWaveBytes:PXIePairBufferWindow)
+    }
+    func bodyBytes(_ depth:InputDepth) -> Int {
+        depth.rawValue*(pageBytes(at:0)+(pagesPerSlot-1)*pageBytes(at:1))
+    }
+}
+
 enum InputDepth:Int,CaseIterable {
     case one=1,two=2,four=4,eight=8,sixteen=16
     // A fixed bias wait and an internal step test never share a marker.
@@ -348,6 +412,7 @@ enum InputDepth:Int,CaseIterable {
     var frames:Int {rawValue*(PXIeDepthCount+1)}
     var pages:Int {frames/13}
     var transfers:ClosedRange<Int> {frames...(frames+3*rawValue)}
+
     var span:Int {2*PXIeCrossStride/rawValue}
     /// Even a cached receipt has to fit the sum of the record apertures.
     /// Use the same rounded-up bound as the driver. The complete archive

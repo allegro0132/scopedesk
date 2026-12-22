@@ -83,7 +83,7 @@ case "${1:-panels}" in
         [[ $# == 3 ]] || exit 2
         product=$(mktemp -d "$out/$1.XXXXXX")
         "${compiler[@]}" -Onone -whole-module-optimization "${appSources[@]}" \
-            ScopeDesk/Tests/{DeskDeviceTests,DeskTableFixture,DeskCalibrationChecks,DeskJackChecks}.swift -o "$product/check"
+            ScopeDesk/Tests/{DeskDeviceTests,DeskTableFixture,DeskCalibrationChecks,DeskJackChecks,RAMStreamInput}.swift -o "$product/check"
         if [[ $1 == calibration-map ]]; then
             "$product/check" --tables "$product/screens" "$2" "$3"
         else

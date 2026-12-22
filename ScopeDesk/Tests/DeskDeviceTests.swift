@@ -217,6 +217,54 @@ enum DeskDeviceTests {
         print("Guided prep: cold + warm, 7/6 operations, fresh handshake, split spans, rebind and stale actions rejected")
     }
 
+    static func checkBandwidthGuide() throws {
+        typealias F=DeskBusFixture
+        typealias B=DeskBandwidthInput
+        var comparisons=0
+        for mv in [50,100,200,500,1000,2000,5000,10000,20000,50000] {
+            for filter in [20,175,300] {
+                for centered in [false,true] {
+                    let input=B(id:"A1",rangeMV:mv,filter:filter,centered:centered)
+                    let low=input.rating(fifty:true),high=input.rating(fifty:false)!
+                    precondition((low != nil)==(mv<5000 || (centered && mv==5000)))
+                    if filter==300 {
+                        if let low {precondition(low.mhz==500 && low.kind == .typical && low.warranted==475)}
+                        precondition(high.mhz==300 && high.kind==(mv<=1000 ? .warranted:.nominal))
+                        precondition(high.warranted==(mv<=1000 ? 300:mv<=10000 ? 250:nil))
+                    } else {
+                        for test in [low,high].compactMap({$0}) {
+                            precondition(test.kind == .filter && test.mhz==filter && test.warranted==nil)
+                        }
+                    }
+                    for spec in [low,high].compactMap({$0}) {
+                        precondition(spec.probeIsLower(spec.mhz*1000-1))
+                        precondition(!spec.probeIsLower(spec.mhz*1000) && !spec.probeIsLower(nil))
+                    }
+                    comparisons+=1
+                }
+            }
+        }
+        for (text,value) in ["0.001":1,".25":250,"100":100000," 14.75 ":14750,"500.000":500000] {
+            precondition(B.probeKHz(text)==value)
+        }
+        for bad in ["","0","0.000","1.","-10","1,1","7.0001","1e4","inf","NaN","1..1",String(repeating:"9",count:80)] {
+            precondition(B.probeKHz(bad)==nil)
+        }
+        var devices=DeskDevices()
+        let state=F.status(F.prepared(front:true))
+        let live=F.feed(state).read(previous:nil,force:true)
+        devices.observation=live
+        let key=live.binding
+        devices.setProbeRating("100",input:"A1",for:key)
+        devices.setProbeRating("300",input:"A3",for:key)
+        devices.observation=live
+        precondition(devices.probeRatings==["A1":"100"])
+        devices.observation=DeskObservation(.paused)
+        devices.setProbeRating("300",input:"A1",for:key)
+        precondition(devices.probeRatings.isEmpty)
+        print("5160 bandwidth guide:",comparisons,"range/filter/offset combinations, probe limits, stale input and disconnect passed")
+    }
+
     static func checkFrontGrid() async throws {
         typealias F=DeskBusFixture
         let model=DeskModel()
@@ -283,6 +331,26 @@ enum DeskDeviceTests {
         }
         await model.refreshDevices(using:F.feed(F.status(pair)))
         guard model.frontRows.count==2,model.devices.state == .cold else {throw ScopeError("No cold front grid")}
+        let previous=model.frontRows
+        model.sdDisconnected=true
+        model.confirmSingle=true
+        model.applyFrontStart(.buffer,rows:previous)
+        let full=model.frontRows
+        precondition(DeskFrontStart.buffer.matches(full) && !DeskFrontStart.stream.matches(full))
+        precondition(!model.sdDisconnected && !model.confirmSingle && !model.armed && model.sdTransfer==nil)
+        for row in full {
+            precondition(!row.preset.separate)
+            for i in 0...1 {
+                precondition(row.range(i)==1000 && row.band(i)==300)
+                precondition(TomicPosition.zero.bandwidthMHz(row.band(i))[i]==300)
+                precondition(TomicPosition(0,0,loadMask:1<<i)!.bandwidthMHz(row.band(i))[i]==500)
+            }
+        }
+        model.applyFrontStart(.stream,rows:previous)
+        precondition(model.frontRows==full)
+        model.applyFrontStart(.stream,rows:full)
+        precondition(DeskFrontStart.stream.matches(model.frontRows) && model.devices.saved==saved)
+        precondition(model.devices.pathA.position == .zero && model.devices.pathB.position == .zero)
         let current=F.status(pair).cards[0]
         let warm=F.status(F.prepared()).cards[0]
         precondition(current.attachment==warm.attachment && current != warm)
@@ -310,6 +378,9 @@ enum DeskDeviceTests {
         await model.refreshDevices(using:F.feed(partial))
         model.focusDevice(2,input:1)
         guard model.frontRows.map(\.verified)==[true,false] else {throw ScopeError("No partial front grid")}
+        let partialRows=model.frontRows
+        model.applyFrontStart(.buffer,rows:partialRows)
+        precondition(model.frontRows==partialRows)
         let completed=model.frontRows[0]
         precondition(completed.range(0)==1000 && completed.band(0)==20)
         precondition(completed.applying(.range(100),input:0)==nil)
@@ -806,6 +877,14 @@ enum DeskDeviceTests {
             try fm.removeItem(at:marker)
             desk.useStreamSession(item)
             precondition(desk.streamDestination(target)==item.folder && desk.error==nil)
+            desk.devices.preferred = .single
+            let shape:RingLayout=seconds==1 ? .wide:.ordinary
+            let extra=SD200StreamCost.copies*(6*1_048_576+RingWriter.requiredMemory(frames:2,layout:shape))
+            guard let plan=desk.streamPlan(target) else {throw SD200Plan.changed}
+            precondition(desk.streamImportBytes(target)==extra && plan.cost.importBytes==extra)
+            precondition(plan.cost.requiredSpace==extra+SD200StreamCost.copies*RingWriter.requiredMemory(seconds:seconds,both:false,layout:shape))
+            precondition(plan.advice(minimum:"1",priority:.space,shared:false,free:plan.cost.requiredSpace-1) == .shortBy(1))
+            precondition(plan.hasRoom(plan.cost.requiredSpace) && !plan.hasRoom(plan.cost.requiredSpace-1))
             precondition(!desk.sdDisconnected && !desk.confirmSingle && desk.sdTransfer==nil && !desk.armed)
             desk.disconnectDevices()
             desk.useStreamSession(item)
@@ -850,6 +929,7 @@ enum DeskDeviceTests {
         try report.write(to:path("A-no-start.json"))
         precondition(locate()==nil)
         precondition(DeskStreamSession.find(folder,in:root,for:stopped)?.quiet==true)
+        precondition(DeskRAMRecord.importEstimate(status:stopped,previous:folder,entries:[])==SD200StreamCost.copies*7*1_048_576)
     }
 
     // A valid first ring receipt on A forces the next card and, for
@@ -886,10 +966,12 @@ enum DeskDeviceTests {
                 model.devices.preferred = .single
                 let plan=model.streamPlan(target)
                 precondition(plan?.seconds==seconds && plan?.wideOnly==wide && plan?.offers(4)==false)
+                let layout=SD200SingleStreams.RateChoices(slot.actions,preferred:nil).layout(for:seconds)
+                precondition(layout.doubleWindow==wide && layout.bulk==nil)
                 guard let planOnly=plan,planOnly.presets.count==1,planOnly.presets.first?.cost==planOnly.cost,
                       case .match(let only,true)=planOnly.advice(minimum:"1",priority:.rate,shared:false,free:.max)
                       else {throw SD200Plan.changed}
-                precondition(only.seconds==seconds && only.cost.requiredSpace==RingWriter.requiredSpace(seconds:seconds,both:false,layout:wide ? .wide:.ordinary))
+                precondition(only.seconds==seconds && only.cost.requiredSpace==SD200StreamCost.copies*RingWriter.requiredMemory(seconds:seconds,both:false,layout:wide ? .wide:.ordinary))
                 precondition(planOnly.advice(minimum:"1",priority:.rate,shared:true,free:.max) == .unavailable)
                 model.selectStreamDuration(4,for:target,plan:plan!)
                 precondition(model.streamPlan(target)==plan)
@@ -910,6 +992,192 @@ enum DeskDeviceTests {
         print("Reconnection: pending B at 1/5/6/45/180/900 seconds, retained selection, closed and invalid receipts")
     }
 
+    // Exercise the same stdout pipe, including a receiver which pauses
+    // before reading the first pair. Never touch the installed host or PCI.
+    static func checkPreviewPipe() throws {
+        typealias F=DeskBusFixture
+        let target=try SD200Target(F.status(F.prepared(front:true)))
+        let session=UUID(),reader=Pipe()
+        let out=reader.fileHandleForWriting,input=reader.fileHandleForReading
+        defer {try? input.close()}
+        let start=DispatchSemaphore(value:0),resume=DispatchSemaphore(value:0)
+        let progress=DispatchSemaphore(value:0),stop=SD200Stop()
+        let source=SD200StreamMonitor(.duo)!,received=SD200StreamMonitor(.duo)!
+        let raw=Data(repeating:0,count:PXIeStreamWindowBytes)
+        let marker=Data("SD200W01".utf8)
+        @Sendable func publish(_ slot:Int,_ name:String) {
+            source.push(.init(name:name,index:slot,target:1042,divisor:2500,bytes:raw,hostBytesPerSecond:4000000))
+        }
+        DispatchQueue.global(qos:.userInitiated).async {
+            defer {try? out.close()}
+            do {
+                let result=try SD200PreviewPipe.whileCapturing(out,id:session,monitor:source,stop:stop) {
+                    publish(0,"A")
+                    precondition(source.snapshot().isEmpty)
+                    publish(0,"B")
+                    start.signal()
+                    guard resume.wait(timeout:.now()+8) == .success else {throw StreamMemory.invalid}
+                    for i in 1...800 {publish(i,"A");publish(i,"B")}
+                    publish(801,"A")
+                    progress.signal()
+                    return marker
+                }
+                try out.write(contentsOf:result)
+            } catch {preconditionFailure("Preview sender: \(error)")}
+        }
+        precondition(start.wait(timeout:.now()+4) == .success)
+        var fd=pollfd(fd:input.fileDescriptor,events:Int16(POLLIN),revents:0)
+        // Wait for a real envelope before simulating UI backpressure.
+        precondition(poll(&fd,1,4000)>0 && fd.revents & Int16(POLLIN) != 0)
+        resume.signal()
+        precondition(progress.wait(timeout:.now()+4) == .success)
+        var messages=[Data]()
+        try SD200PreviewPipe.receive(id:session,target:target,monitor:received) { n in
+            let data=try StreamMemory.exactRead(input,count:n)
+            if n>8 {messages.append(data)}
+            return data
+        }
+        let tail=try StreamMemory.exactRead(input,count:marker.count)
+        try StreamMemory.checkEOF(input)
+        precondition(!stop.requested && tail==marker && messages.count>=2)
+        let pair=received.snapshot()
+        precondition(pair.map(\.name)==["A","B"] && pair.allSatisfy{$0.index==800 && $0.bytes==raw && $0.hostBytesPerSecond==4_000_000})
+        precondition(received.display().count==2)
+        precondition(received.volume?.bytes==801*2*PXIeStreamBlockBytes && received.volume?.staged==false)
+        let paired=SD200StreamMonitor(.duo,forward:true)!
+        precondition(paired.volume==nil)
+        try paired.received(windows:801)
+        precondition(paired.volume?.bytes==received.volume?.bytes && paired.volume?.staged==true)
+        for bad in [800,1043] {
+            do {try paired.received(windows:bad);preconditionFailure("Bad staged volume accepted")} catch {}
+        }
+        try paired.received(windows:1042)
+        precondition(paired.volume?.fraction==1)
+        func pack(_ bytes:Data)->[Data] {
+            var n=UInt64(bytes.count).littleEndian
+            return [withUnsafeBytes(of:&n){Data($0)},bytes]
+        }
+        let end=Data(count:8)
+        func decode(_ list:[Data],_ monitor:SD200StreamMonitor,_ key:UUID) throws {
+            var items=list[...]
+            try SD200PreviewPipe.receive(id:key,target:target,monitor:monitor) { n in
+                guard let d=items.popFirst(),d.count==n else {throw StreamMemory.invalid}
+                return d
+            }
+            precondition(items.isEmpty)
+        }
+        func reject(_ items:[Data],_ key:UUID?=nil) {
+            do {
+                try decode(items,SD200StreamMonitor(.duo)!,key ?? session)
+                preconditionFailure("Invalid preview accepted")
+            } catch {}
+        }
+        let first=pack(messages[0]),last=pack(messages.last!)
+        reject(first+[end],UUID())
+        reject(last+last+[end])
+        reject(last+first+[end])
+        reject([Data(repeating:255,count:8)])
+        reject([first[0]])
+        reject(pack(Data([0,1]))+[end])
+        var frame=try JSONSerialization.jsonObject(with:messages[0]) as! [String:Any]
+        let windows=frame["windows"] as! [[String:Any]]
+        precondition(windows[0]["index"] as? Int==0)
+        func corrupt(_ key:String,_ value:Any) throws {
+            var changed=windows
+            changed[1][key]=value
+            frame["windows"]=changed
+            reject(pack(try JSONSerialization.data(withJSONObject:frame))+[end])
+        }
+        try corrupt("name","A")
+        try corrupt("target",1043)
+        try corrupt("index",1)
+        try corrupt("divisor",500)
+        try corrupt("bytes",Data([1]).base64EncodedString())
+        try corrupt("hostBytesPerSecond",-1)
+        let idle=SD200StreamMonitor(.duo)!
+        try decode([end],idle,session)
+        precondition(idle.snapshot().isEmpty)
+        let old=try SD200PreviewPipe.whileCapturing(.nullDevice,id:session,monitor:nil,stop:stop) {marker}
+        precondition(old==marker && SD200PreviewPipe.ready(live:false)==Data("SD200OK1".utf8))
+        // The new host must see the complete start marker and EOF, even
+        // after the viewer has finished sending the predecessor.
+        func accepts(_ bytes:Data,live:Bool,forward:Bool=false) throws -> Bool {
+            let pipe=Pipe()
+            defer {try? pipe.fileHandleForReading.close()}
+            try pipe.fileHandleForWriting.write(contentsOf:bytes)
+            try pipe.fileHandleForWriting.close()
+            do {try SD200PreviewPipe.finishRequest(pipe.fileHandleForReading,live:live,forward:forward);return true}
+            catch {return false}
+        }
+        let begin=SD200PreviewPipe.begin
+        for n in 0...begin.count {
+            let attempt=try accepts(Data(begin.prefix(n)),live:true)
+            precondition(attempt==(n==begin.count))
+        }
+        let dirty=try accepts(begin+Data([0]),live:true),legacy=try accepts(Data(),live:false)
+        let wrong=try accepts(Data("SD200GO2".utf8),live:true)
+        precondition(legacy && !dirty && !wrong)
+        let advanced=SD200PreviewPipe.forwardBegin
+        for n in 0...advanced.count {
+            let attempt=try accepts(Data(advanced.prefix(n)),live:true,forward:true)
+            precondition(attempt==(n==advanced.count))
+        }
+        for bad in [begin,advanced+Data(count:1),advanced+advanced] {
+            let accepted=try accepts(bad,live:true,forward:true)
+            precondition(!accepted)
+        }
+        precondition(SD200PreviewPipe.ready(live:true,forward:true)==Data("SD200OK3".utf8))
+        let unexpected=Pipe(),lost=SD200Stop()
+        try unexpected.fileHandleForReading.close()
+        let write=unexpected.fileHandleForWriting
+        precondition(fcntl(write.fileDescriptor,F_SETNOSIGPIPE,1) != -1)
+        let relay=RingForwarder(write){lost.request()}
+        relay.enqueue(raw,card:"A",index:0)
+        do {_=try relay.finish();preconditionFailure("Lost RAM viewer accepted")}
+        catch {precondition(lost.requested)}
+        try write.close()
+        let broken=Pipe(),closed=SD200Stop()
+        try broken.fileHandleForReading.close()
+        precondition(fcntl(broken.fileHandleForWriting.fileDescriptor,F_SETNOSIGPIPE,1) != -1)
+        do {
+            _=try SD200PreviewPipe.whileCapturing(broken.fileHandleForWriting,id:session,monitor:source,stop:closed) {marker}
+            preconditionFailure("Broken preview must fail")
+        } catch {precondition(closed.requested)}
+        try broken.fileHandleForWriting.close()
+
+        // A 64-block preview needs the exact switched-clock and calibration
+        // identity. Drop the estimate on stale clocks, reject stale bindings.
+        let board=target.cards[0],rate=BulkRate.large500,shape=RingLayout(bulk:rate)
+        let switched=SD200StreamMonitor(.stream("A",4,1,rate.token))!
+        let scale:[[String:Any]]=(0...1).map { i in
+            ["input":i,"columns":[i,i+2],"offsetDAC":32768,"mvPerCode":1.0,"zeroMV":2.0]
+        }
+        var plan:[String:Any]=["card":"A","registryID":board.identity,"tableSHA256":String(repeating:"a",count:64),
+            "version":target.version,"frontKey":1000,"binding":board.serviceID!,"scales":scale]
+        var clock:[String:Any]=["api":PXIeStampAPI,"registry":board.registryID,"method":shape.method(4),
+            "limit":shape.limit(4),"divisor":rate.divisor,"round":1,"frontKey":1000,"centers":0x80008000,
+            "source":PXIeRingAfterFront,"steps":15,"ratio":0x02000000|rate.divisor,"normalADC":PXIeStreamNormalADC]
+        func scaleMessage(_ i:Int) throws -> [Data] {
+            let w:[String:Any]=["name":"A","index":i,"target":shape.logicalLimit(4),"divisor":rate.divisor,
+                "bytes":raw.base64EncodedString(),"previewClock":clock]
+            let body:[String:Any]=["id":session.uuidString,"windows":[w],"scales":[plan]]
+            return pack(try JSONSerialization.data(withJSONObject:body))+[end]
+        }
+        try decode(scaleMessage(63),switched,session)
+        let live=switched.display()
+        precondition(live.count==1 && live[0].estimates?.first?.mean==2 && live[0].binding==board.serviceID)
+        clock["centers"]=0
+        try decode(scaleMessage(127),switched,session)
+        precondition(switched.display().first?.estimates==nil && switched.display().first?.inputs==nil)
+        plan["binding"]=target.cards[1].serviceID!
+        do {
+            try decode(scaleMessage(191),switched,session)
+            preconditionFailure("Rebound scale")
+        } catch {precondition(switched.snapshot().first?.index==127)}
+        print("RAM preview: explicit start marker and EOF, broken pipe, calibration identity, switched clock and stale scale passed")
+        print("RAM preview: slow reader, 801 pairs, partial last pair, ordered framing, malformed data and old host passed")
+    }
+
     static func checkStreamAdvice() throws {
         var checks=0
         for both in [false,true] {
@@ -918,7 +1186,7 @@ enum DeskDeviceTests {
                 precondition(plan.advice(minimum:invalid,priority:.rate,shared:false,free:.max) == .invalid)
             }
             let menu=both ? RingReport.duoDurations:RingReport.durations
-            let bytes=Dictionary(uniqueKeysWithValues:menu.map { ($0,RingWriter.requiredSpace(seconds:$0,both:both)) })
+            let bytes=Dictionary(uniqueKeysWithValues:menu.map { ($0,SD200StreamCost.copies*RingWriter.requiredMemory(seconds:$0,both:both)) })
             let sizes=Array(Set(bytes.values.flatMap{[$0-1,$0]}+[Int.max,0]))
             for s in menu {
                 guard let row=plan.presets.first(where:{$0.seconds==s}) else {throw SD200Plan.changed}
@@ -994,6 +1262,13 @@ enum DeskDeviceTests {
                                 if duration==1 && RingReport.nextRound(states,card:card,seconds:1,doubleWindow:true)==1 {
                                     expected.append(.stream(card,1,1,"wide"))
                                 }
+                                if [1,4].contains(duration) && target.version>=281 {
+                                    for rate in BulkRate.allCases {
+                                        if let n=RingReport.nextRound(states,card:card,seconds:duration,bulk:rate) {
+                                            expected.append(.stream(card,duration,n,rate.token))
+                                        }
+                                    }
+                                }
                                 if RingStep.waitSelector(duration,version:target.version) != nil,
                                    RingReport.nextRound(states,card:card,seconds:duration,waitKey:1)==1 {
                                     expected.append(.stream(card,duration,1,"wait"))
@@ -1029,8 +1304,10 @@ enum DeskDeviceTests {
                 precondition(plan.selected.id==RingReport.divider(s) && plan.selected.seconds.contains(s))
                 let payload=Double(n)*plan.groupsPerSecond*8.0/1e6
                 precondition(abs(plan.cost.payloadMBps-payload)<1e-9 && plan.cost.payloadMBps==plan.selected.payloadMBps)
-                let required=n*(RingReport.limit(s)*(RingWriter.frameBytes+16)+16384+4*1024*1024)
-                precondition(plan.cost.requiredSpace==required && plan.cost.bytes+n*4194304==required)
+                let archive=n*(RingReport.limit(s)*(RingWriter.frameBytes+16)+16384+4*1024*1024)
+                let required=SD200StreamCost.copies*n*(RingReport.limit(s)*(32768+1024)+16384+4*1024*1024)
+                precondition(plan.cost.bytes+n*4194304==archive && RingWriter.requiredSpace(seconds:s,both:both)==archive)
+                precondition(plan.cost.requiredSpace==required && required>archive)
                 precondition(!plan.hasRoom(required-1) && plan.hasRoom(required))
                 precondition(plan.sharedAvailable==(both && [20,150,900].contains(s)))
                 count+=1
@@ -1043,6 +1320,8 @@ enum DeskDeviceTests {
         precondition(DeskStreamPlan.storage(213000002,roundUp:false)=="213 MB")
         precondition(DeskStreamPlan.storage(213000002)=="214 MB")
         precondition(DeskStreamPlan.storage(12_000_000_000)=="12 GB")
+        precondition(SD200StreamCost(seconds:1,both:false,importBytes:-1)==nil)
+        precondition(SD200StreamCost(seconds:1,both:false,importBytes:Int.max)==nil)
         precondition(SD200StreamCost(seconds:1,both:true,layout:.wide)==nil)
         precondition(SD200StreamCost(seconds:2,both:false,layout:.wide)==nil)
         let device=DeskModel(), pair=F.status(F.prepared(front:true))
@@ -1072,7 +1351,59 @@ enum DeskDeviceTests {
         precondition(!device.sdDisconnected && !device.armed && device.sdTransfer==nil)
         if let info=one.wideCost {
             precondition(info.bytes==RingWriter.waveformBytes(seconds:1,layout:.wide))
-            precondition(info.requiredSpace==info.bytes+4194304)
+            precondition(info.requiredSpace==SD200StreamCost.copies*(326*(65536+1024)+16384+4194304))
+        }
+        let faster=target.actions(seconds:1).compactMap(\.bulkRate)
+        if target.version>=281 {
+            let offered=BulkRate.allCases.filter {$0.minimumVersion<=target.version}
+            precondition(faster==offered.filter {$0.seconds==1})
+            precondition(faster.contains(.eight667)==(target.version>=289))
+            var shown=one
+            for rate in offered {
+                precondition(device.streamRates(target,plan:shown)?.available==offered)
+                device.devices.pathA=edited
+                device.selectStreamRate(rate,for:target,plan:shown)
+                guard let fast=device.streamPlan(target) else {throw SD200Plan.changed}
+                precondition(fast.bulk==rate && fast.cost.bytes==RingWriter.waveformBytes(seconds:rate.seconds,layout:RingLayout(bulk:rate)))
+                precondition(fast.selected.id==rate.divisor && fast.seconds==rate.seconds)
+                let pages=rate.eight ? 481:rate.large ? 121:31
+                let bytes=rate.count*(pages*16384+1024)+16384+(rate.eight ? 196:rate.large ? 52:28)*1024*1024
+                if rate == .large333 {
+                    precondition(rate.nominalRate=="333.33" && abs(fast.cost.payloadMBps-1000.0/3)<1e-8)
+                }
+                if rate == .eight667 {
+                    let timing=DeskReadCadence(rate)!
+                    precondition(rate.seconds==1 && rate.nominalRate=="666.67" && rate.rollovers==2)
+                    precondition(fast.cost.bytes==715723376 && abs(fast.cost.payloadMBps-2000.0/3)<1e-8)
+                    precondition(timing.retainedBytes==668_467_200 && timing.retainedSize=="668.47 MB")
+                    precondition(timing.retainedBytes+timing.extraBytes==91*7_864_576)
+                }
+                if rate == .eight500 {
+                    precondition(rate.count==276 && fast.cost.bytes==2170732096 && fast.cost.payloadMBps==500)
+                    let timing=DeskReadCadence(rate)!
+                    precondition(timing.retainedBytes==2_005_401_600 && timing.retainedSize=="2005.40 MB")
+                    precondition(timing.retainedBytes+timing.extraBytes==276*7_864_576)
+                    precondition(DeskReadCadence.alternative(for:.large500,among:offered) == .eight500)
+                    precondition(DeskReadCadence.alternative(for:.large500,among:[.large500]) == nil)
+                    precondition(DeskReadCadence.alternative(for:rate,among:offered) == nil)
+                }
+                if rate == .large500 {
+                    precondition(rate.count==1039 && fast.cost.bytes==2043388592 && fast.cost.payloadMBps==500)
+                }
+                precondition(fast.cost.requiredSpace==SD200StreamCost.copies*bytes)
+                let extra=bytes+1724
+                guard let resume=DeskStreamPlan(target,preferred:.single,single:rate.seconds,duo:DeskDuoChoice(),bulk:rate,importBytes:extra)
+                else {throw SD200Plan.changed}
+                precondition(resume.cost.bytes==fast.cost.bytes && resume.cost.importBytes==extra)
+                precondition(resume.cost.requiredSpace==fast.cost.requiredSpace+extra && resume.selected==fast.selected)
+                precondition(resume.advice(minimum:"1",priority:.rate,shared:false,free:resume.cost.requiredSpace-1) == .shortBy(1))
+                precondition(device.devices.pathA==baseline && device.analogPaths(target).isEmpty)
+                device.selectStreamRate(nil,for:target,plan:shown)
+                precondition(device.streamPlan(target)==fast)
+                shown=fast
+            }
+            device.selectStreamRate(nil,for:target,plan:shown)
+            precondition(device.streamPlan(target)==one)
         }
         device.selectStreamDuration(8,for:target,plan:first)
         precondition(device.sdSeconds==1)
@@ -1147,7 +1478,7 @@ enum DeskDeviceTests {
         device.disconnectDevices()
         device.selectStreamDuration(20,for:target,plan:dual)
         precondition(device.devices.pair == DeskDuoChoice())
-        print("Stream plans:",count,"timings, sizes, routing resets, disk boundaries and stale clicks")
+        print("Stream plans:",count,"timings, sizes, routing resets, RAM limits and stale clicks")
     }
 
     static func checkSegmentPlans() {
@@ -1263,6 +1594,7 @@ enum DeskDeviceTests {
         try await checkRegistration()
         checkSegmentPlans()
         try await checkPendingStream()
+        try checkPreviewPipe()
         try await checkStreamPlans()
         try await checkPreview()
         checkTriggerAxis()
@@ -1448,7 +1780,18 @@ enum DeskDeviceTests {
         package["SD200NativeDesk"]=true
         package["SD200DeskLinkVersion"]=F.version
         let hostBuild = DeskHostBuild(package)!
-        precondition(hostBuild.number==9000 && hostBuild.linkVersion==F.version)
+        precondition(hostBuild.number==9000 && hostBuild.linkVersion==F.version && !hostBuild.streamPreview)
+        package["SD200RAMPreview"]="windows-2"
+        precondition(DeskHostBuild(package)?.streamPreview==false)
+        package["SD200RAMPreview"]="windows-1"
+        precondition(DeskHostBuild(package)?.streamPreview==true && DeskHostBuild(package)?.streamForward==false)
+        package["SD200RAMForward"]="frames-1"
+        precondition(DeskHostBuild(package)?.streamForward==true)
+        package["SD200RAMPreview"]="unknown"
+        precondition(DeskHostBuild(package)?.streamForward==false)
+        package["SD200RAMPreview"]="windows-1"
+        package["SD200RAMForward"]="frames-2"
+        precondition(DeskHostBuild(package)?.streamForward==false)
         package["CFBundleIdentifier"]="unknown.app"
         precondition(DeskHostBuild(package)==nil)
         let oldCards = F.status([controller,F.card(2,fields:["ProbeVersion":240]),b])
@@ -1665,6 +2008,7 @@ enum DeskDeviceTests {
         let store = UserDefaults(suiteName:suite)!
         defer { store.removePersistentDomain(forName:suite) }
         try await checkGuidedSetup()
+        try checkBandwidthGuide()
         try await checkFrontGrid()
         try await checkReconnectDraft()
         try await checkPresets(store,online:online)

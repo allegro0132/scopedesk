@@ -8,6 +8,9 @@ struct DeskCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
+            Button(L("In-memory recordings")) {desk.showingStreamMemory=true}
+                .keyboardShortcut("m",modifiers:[.command,.shift])
+                .disabled(desk.showingPairLibrary || desk.showingStreamMemory)
             Button(L("Dual-card recordings")) {desk.showingPairLibrary=true}
                 .keyboardShortcut("o",modifiers:[.command,.option])
                 .disabled(desk.locked || desk.streamLibrary==nil || desk.showingPairLibrary)

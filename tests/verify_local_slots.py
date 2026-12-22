@@ -20,13 +20,15 @@ class NoPage(BytesIO):
         return super().read(n)
 
 
-def check(path, n):
+def check(path, n, *, buffer=False):
     with path.open('rb') as stream:
         report = read_file(stream)
     fields = report['receipt']['fields']
     assert fields['InputTarget'] == fields['InputRecords'] == n
-    assert fields['InputEventBytes'] == 32*n and fields['InputTransfers'] == 689*n+2
-    assert fields['InputPages'] == 53*n and fields['InputFrames'] == 689*n
+    frames, pages = (60, 45) if buffer else (689, 53)
+    assert fields['InputEventBytes'] == 32*n and fields['InputTransfers'] == frames*n+2
+    assert fields['InputPages'] == pages*n and fields['InputFrames'] == frames*n
+    assert report['summary']['seams'] == (frames-2)*n
     assert len(set(report['summary']['dataSHA256'])) == n
     assert 'round' not in report and report['summary']['splitWindows'] == 2
     triggers = expected(path)
@@ -97,5 +99,7 @@ def check(path, n):
 
 
 if __name__ == '__main__':
+    if not __debug__ or len(sys.argv) not in (2, 3) or (len(sys.argv)==3 and sys.argv[2] != '--buffer'):
+        raise SystemExit('usage: verify_local_slots.py FILES [--buffer]')
     for depth in (4, 8, 16):
-        check(Path(sys.argv[1])/f'local{depth}.pxmanual', depth)
+        check(Path(sys.argv[1])/f'local{depth}.pxmanual', depth, buffer=len(sys.argv)==3)

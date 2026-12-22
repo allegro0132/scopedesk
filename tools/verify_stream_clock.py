@@ -28,27 +28,42 @@ def measure(path,frames,frame_hash,divisor):
     starts=(8738,17479,26220,34961,43702)
     flow=(7813<frames<=46890 and divisor in (1250,6250) and
           not any(k<frames<k+4 for k in starts))
-    require((1<=frames<=7813 or flow) and divisor in (500,750,1250,2500,5000,6250,12500),'unsupported geometry')
+    require((1<=frames<=7813 or flow) and divisor in (15,20,25,30,40,50,80,100,125,500,750,1250,2500,5000,6250,12500),'unsupported geometry')
     digest=sha256()
     points=[]
     span=0
     with path.open('rb') as data:
         magic=data.read(8)
         wide=magic==b'SD200R02'
-        require(magic==b'SD200R01' or (wide and divisor==500 and frames<=326),'clock frame format')
-        frame_length=62032 if wide else FRAME
+        eight=magic==b'SD200R06'
+        large=eight or magic==b'SD200R05'
+        long_bulk=large or magic==b'SD200R04'
+        bulk=long_bulk or magic==b'SD200R03'
+        if large:
+            starts=tuple((k<<28)//(7864320 if eight else 1966080)+3*(k-1) for k in range(1,8))
+            flow=not any(k<frames<k+4 for k in starts)
+            limits={50:108,25:219,20:276,15:91} if eight else {40:518,30:691,25:829,20:1039}
+            require(flow and frames<=limits.get(divisor,0),'large clock sequence')
+        elif long_bulk:
+            starts=(546,1095)
+            flow=not any(k<frames<k+4 for k in starts)
+            require(flow and frames<={125:655,100:817,80:1021,50:1634}.get(divisor,0),'bulk clock sequence')
+        require((magic==b'SD200R01' and divisor>=500) or (wide and divisor==500 and frames<=326)
+                or long_bulk or (bulk and frames<={125:163,100:204,80:255,50:407}.get(divisor,0)),'clock frame format')
+        frame_length=7864912 if eight else 1966672 if large else 492112 if bulk else 62032 if wide else FRAME
+        step=7864320 if eight else 1966080 if large else 491520 if bulk else 61440 if wide else 30720
         data.seek(HEADER)
         for i in range(frames):
             frame=data.read(frame_length)
             require(len(frame)==frame_length,'missing frame')
             digest.update(frame)
             index,offset,_,_,a,b,p,done,state,status=struct.unpack_from('<10I',frame)
-            address=i*(61440 if wide else 30720)
+            address=i*step
             if flow and i>=starts[0]:
                 turns=sum(i>=k+4 for k in starts)
                 part=i-starts[turns] if turns<len(starts) else -1
-                address=((1<<28)-30976 if part in (0,1) else 0 if part in (2,3)
-                         else (i-3*turns)*30720-turns*(1<<28))
+                address=((1<<28)-step-256 if part in (0,1) else 0 if part in (2,3)
+                         else (i-3*turns)*step-turns*(1<<28))
             require(index==i and offset==address and a<=b and done==0 and state==5 and not status&256,
                     'invalid cursor or sequence')
             span=max(span,b-a)

@@ -63,10 +63,18 @@ struct StreamProbe: Encodable, Equatable, Sendable {
         var groups=0,clipped=0,plateau=0,cycles=0,highTime=0,duration=0
         var worstPeriod=0.0,worstWidth=0.0
 
-        init(seed:[Int16],nominal:Double) {
-            let ordered=seed.sorted()
-            low=Int(ordered[ordered.count/4])
-            high=Int(ordered[3*ordered.count/4])
+        init(histogram:ArraySlice<Int>,count:Int,nominal:Double) throws {
+            // The ADC has exactly 1024 possible codes. Select the same two
+            // zero-based ranks as a full sort without allocating lane arrays.
+            var cumulative=0,lo:Int?,hi:Int?
+            for (i,hits) in histogram.enumerated() {
+                cumulative+=hits
+                if lo==nil && cumulative>count/4 {lo=i-512}
+                if cumulative>3*count/4 {hi=i-512;break}
+            }
+            guard let lo,let hi else {throw StreamProbe.invalid}
+            low=lo
+            high=hi
             let span=high-low
             tolerance=max(3,span*12/100)
             negative=low+span*35/100
@@ -124,7 +132,7 @@ struct StreamProbe: Encodable, Equatable, Sendable {
     /// Buffer at most the first 32 nominal periods, never a whole long run.
     /// No edge state is reset at a window, page or slot rollover.
     struct Builder {
-        let expected,periodNS,seedCount:Int
+        let expected,periodNS,seedCount,maxBlock:Int
         let nominal:Double
         private var seed=Data()
         private var hash=SHA256()
@@ -132,9 +140,20 @@ struct StreamProbe: Encodable, Equatable, Sendable {
         private var groups=0
         private var failed=false
 
-        init(groups:Int,periodNS:Int) throws {
-            guard (1...180_000_000).contains(groups),[400,600,1000,2000,4000,5000,10000].contains(periodNS)
-            else {throw StreamProbe.invalid}
+        init(groups:Int,periodNS:Int,bulk:BulkRate?=nil) throws {
+            // The same divider is available with different transfer sizes.
+            // A recording carries its exact selector. Bare test input uses the original size.
+            if let rate=bulk ?? BulkRate.allCases.first(where:{$0.turns && $0.periodNS==periodNS}) {
+                guard rate.periodNS==periodNS else {throw StreamProbe.invalid}
+                let layout=RingLayout(bulk:rate)
+                guard (1...layout.logicalLimit(rate.seconds)*(PXIeStreamBlockBytes/8)).contains(groups)
+                else {throw StreamProbe.invalid}
+                maxBlock=layout.block
+            } else {
+                guard (1...180_000_000).contains(groups),[400,600,1000,2000,4000,5000,10000].contains(periodNS)
+                else {throw StreamProbe.invalid}
+                maxBlock=periodNS==400 ? 2*PXIeStreamBlockBytes:PXIeStreamBlockBytes
+            }
             expected=groups
             self.periodNS=periodNS
             nominal=1_000_000.0/Double(periodNS)
@@ -145,7 +164,7 @@ struct StreamProbe: Encodable, Equatable, Sendable {
         mutating func append(_ block:Data) throws {
             guard !failed else {throw StreamProbe.invalid}
             failed=true
-            guard !block.isEmpty,block.count<=PXIeStreamBlockBytes,block.count%8==0,
+            guard !block.isEmpty,block.count<=maxBlock,block.count%8==0,
                   groups+block.count/8<=expected else {throw StreamProbe.invalid}
             hash.update(data:block)
             groups+=block.count/8
@@ -156,13 +175,21 @@ struct StreamProbe: Encodable, Equatable, Sendable {
                 seed.append(block.prefix(offset))
                 if seed.count==seedCount*8 {
                     let stored=seed
-                    for k in 0..<4 {
-                        let column=stored.withUnsafeBytes { (p:UnsafeRawBufferPointer) in
-                            (0..<seedCount).map {
-                                Int16(littleEndian:p.loadUnaligned(fromByteOffset:$0*8+k*2,as:Int16.self))>>6
+                    var bins=Array(repeating:0,count:4*1024)
+                    try stored.withUnsafeBytes { (p:UnsafeRawBufferPointer) in
+                        for j in stride(from:0,to:p.count,by:8) {
+                            if j%131072==0 {try Task.checkCancellation()}
+                            let row=UInt64(littleEndian:p.loadUnaligned(fromByteOffset:j,as:UInt64.self))
+                            guard row & 0x003f003f003f003f == 0 else {throw StreamProbe.invalid}
+                            for lane in 0..<4 {
+                                let code=Int16(truncatingIfNeeded:row>>(lane*16))>>6
+                                bins[lane*1024+Int(code)+512]+=1
                             }
                         }
-                        detectors.append(Detector(seed:column,nominal:nominal))
+                    }
+                    for k in 0..<4 {
+                        detectors.append(try Detector(histogram:bins[(k*1024)..<((k+1)*1024)],
+                                                  count:seedCount,nominal:nominal))
                     }
                     seed=Data()
                     try scan(stored)
@@ -173,16 +200,22 @@ struct StreamProbe: Encodable, Equatable, Sendable {
         }
 
         private mutating func scan(_ block:Data) throws {
+            var a=detectors[0],b=detectors[1],c=detectors[2],d=detectors[3]
             try block.withUnsafeBytes { (p:UnsafeRawBufferPointer) in
                 for j in stride(from:0,to:p.count,by:8) {
+                    if j%131072==0 {try Task.checkCancellation()}
                     let row=UInt64(littleEndian:p.loadUnaligned(fromByteOffset:j,as:UInt64.self))
                     guard row & 0x003f003f003f003f == 0 else {throw StreamProbe.invalid}
-                    for k in 0..<4 {
-                        let raw=Int16(truncatingIfNeeded:row>>(k*16))
-                        detectors[k].consume(Int(raw>>6))
-                    }
+                    a.consume(Int(Int16(truncatingIfNeeded:row)>>6))
+                    b.consume(Int(Int16(truncatingIfNeeded:row>>16)>>6))
+                    c.consume(Int(Int16(truncatingIfNeeded:row>>32)>>6))
+                    d.consume(Int(Int16(truncatingIfNeeded:row>>48)>>6))
                 }
             }
+            detectors[0]=a
+            detectors[1]=b
+            detectors[2]=c
+            detectors[3]=d
         }
 
         func finish()->StreamProbe? {
@@ -200,7 +233,7 @@ struct StreamProbe: Encodable, Equatable, Sendable {
 
     static func measure(_ file:RingFile,progress:((_ checkedGroups:Int,_ totalGroups:Int)throws->Void)?=nil) throws -> Self {
         var checked=0
-        var builder=try Builder(groups:file.report.groups,periodNS:RingReport.periodNS(file.report.seconds))
+        var builder=try Builder(groups:file.report.groups,periodNS:file.report.periodNS,bulk:file.report.layout.bulk)
         try file.visitRetained { data in
             try Task.checkCancellation()
             try builder.append(data)

@@ -188,8 +188,9 @@ struct DeskTimingPanel:View {
                 Text(L("{0} DMA windows",v.frames)).foregroundStyle(DeskColor.muted)
             }
             if let actual=row.retained,let span=v.blockInterval {
-                meter(L("Retained"),actual,DeskColor.trace(row.id+"0"))
                 meter(L("Nominal"),row.nominal,DeskColor.muted)
+                meter(L("DMA"),actual,DeskColor.trace(row.id+"0"))
+                if let received=row.received {meter(L("Mac receive"),received,DeskColor.blue)}
                 HStack {
                     Text(L("{0} block intervals · {1}",span.count,ms(row.span)))
                     Spacer()
@@ -199,6 +200,10 @@ struct DeskTimingPanel:View {
                 meter(L("Nominal"),row.nominal,DeskColor.muted)
                 Text(L("At least two completed blocks are needed to measure payload rate."))
                     .foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
+            }
+            if let rate=row.driverRate {
+                meter(L("Driver cycle"),rate,DeskColor.holdMean)
+                    .help(L("Retained bytes divided by driver time from preparation through restore. Excludes app work and disk I/O."))
             }
             Divider()
             HStack {
@@ -342,12 +347,47 @@ struct DeskRecordPanel:View {
                 }
             }
             Spacer(minLength:0)
+            if let item=desk.sdRecording,DeskBufferTones.supports(item) {
+                DeskBufferToneButton(recording:item).id(view.pageID)
+            }
+            if view.fullPairs && view.clock {referenceZoom}
             if let timing=view.timing {DeskTimingButton(timing:timing).id(view.pageID)}
             if view.total>1 {pages}
         }
         .frame(height:31)
         .controlSize(.small)
         .disabled(desk.locked)
+    }
+
+    private var referenceZoom:some View {
+        let current=desk.bufferSpan
+        let note=L("Sample order and timebase are unverified. Near a page boundary the reference may be off center.")
+        return Menu {
+            Section(L("Nominal span at reference")) {
+                ForEach(FullRateSpan.allCases,id:\.rawValue) { span in
+                    let text=String(span.rawValue)+" ns"
+                    Button {desk.focusBuffer(span,from:view)} label:{
+                        if current==span {Label(text,systemImage:"checkmark")}
+                        else {Text(verbatim:text)}
+                    }
+                }
+            }
+            Divider()
+            Button(L("Full page")) {desk.resetBufferWindow(from:view)}
+                .disabled(desk.viewport.travel==0)
+        } label:{
+            HStack(spacing:4) {
+                Image(systemName:current==nil ? "plus.magnifyingglass":"minus.magnifyingglass")
+                Text(verbatim:String(current?.rawValue ?? 20)+" ns").font(mono(11,.medium))
+            }.foregroundStyle(current == nil ? DeskColor.ink:DeskColor.accent)
+        } primaryAction:{
+            if current==nil {desk.focusBuffer(.ns20,from:view)}
+            else {desk.resetBufferWindow(from:view)}
+        }
+        .fixedSize()
+        .help((current==nil ? L("Show 20 ns at the reference using input pairs and nominal timing."):L("Full page"))+" "+note)
+        .accessibilityLabel(current==nil ? L("Zoom to record reference"):L("Full page"))
+        .disabled(desk.match != nil)
     }
 
     private func explain(_ mode:DeskRecordDisplay.Mode) -> String {

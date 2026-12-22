@@ -1,5 +1,6 @@
 #pragma once
 #include "LiveStream.hpp"
+#include <new>
 #include "../../Shared/Headers/PreviewFeed.h"
 #include "../../Shared/Headers/StreamRing.h"
 #include "../Tomic/TomicStreamFront.hpp"
@@ -73,9 +74,13 @@ template<class Wave>
 struct Transfer {
     Wave wave;
     uint32_t begin=0, end=0;
+    uint32_t expectedSeek(unsigned index) const {
+        if (!wave.circular) return index*Wave::blockBytes;
+        return Wave::bulkWindow ? PXIeSweepAt(index,Wave::largeWindow).seek:PXIeFlowSeek(index);
+    }
     bool dataOK(unsigned index,bool prior) const {
         return wave.activeWindow && wave.slot==0 && wave.streamBlock==index &&
-               wave.seek==(wave.circular ? PXIeFlowSeek(index):index*Wave::blockBytes) && wave.resuming==(index!=0 || prior) && wave.validSeek() &&
+               wave.seek==expectedSeek(index) && wave.resuming==(index!=0 || prior) && wave.validSeek() &&
                (PXIeStreamNormalADC ? wave.normalValid() : wave.patternValid());
     }
     // Interpret the existing result after cleanup, without reading a
@@ -84,7 +89,7 @@ struct Transfer {
         const auto &w=wave;
         if (!w.activeWindow || w.slot || w.streamBlock!=index || w.resuming!=(index!=0 || prior))
             return BlockIssue::geometry;
-        if (w.seek!=(w.circular ? PXIeFlowSeek(index):index*Wave::blockBytes) || !w.validSeek()) return BlockIssue::seek;
+        if (w.seek!=expectedSeek(index) || !w.validSeek()) return BlockIssue::seek;
         if (!w.bus.wide || !w.bus.closed(true)) return BlockIssue::link;
         if (w.bus.masterUS>=dma::link::limitUS) return BlockIssue::master;
         if (!w.route.verified()) return BlockIssue::route;
@@ -97,14 +102,9 @@ struct Transfer {
         if (!w.seekProof() || !w.polls || !w.resetPolls || !w.primePolls) return BlockIssue::polls;
         if (!w.ok()) return BlockIssue::transport;
         if (PXIeStreamNormalADC) {
-            bool varied=false;
-            const uint16_t first=uint16_t(w.payload[0]);
-            for (unsigned i=0;i<Wave::limit/2;++i) {
-                const uint16_t value=uint16_t(w.payload[i/4]>>(16*(i%4)));
-                if (value&63) return BlockIssue::alignment;
-                if (value!=first) varied=true;
-            }
-            if (!varied) return BlockIssue::constant;
+            const auto codes=dma::payload::classify(w.payload);
+            if (codes==dma::payload::Codes::misaligned) return BlockIssue::alignment;
+            if (codes==dma::payload::Codes::constant) return BlockIssue::constant;
             if (w.patternValid()) return BlockIssue::pattern;
         } else if (!w.patternValid()) return BlockIssue::pattern;
         return BlockIssue::none;
@@ -112,15 +112,17 @@ struct Transfer {
     bool follows(const Transfer &prev) const {
         if (wave.circular!=prev.wave.circular || wave.multiTurn!=prev.wave.multiTurn) return false;
         const unsigned index=wave.streamBlock;
-        if (wave.circular && (!index || index>=(wave.multiTurn ? PXIeLongFlowLimit:PXIeFlowLimit) || prev.wave.streamBlock!=index-1)) return false;
-        const unsigned bytes=wave.circular ? PXIeFlowOverlap(index):overlap;
-        if (!bytes) return wave.circular && PXIeFlowPart(index)==2 &&
-            prev.wave.seek==PXIeRingStride-PXIeStreamWindowBytes && !wave.seek;
+        const unsigned max=Wave::bulkWindow ? Wave::maxTurns:wave.multiTurn ? PXIeLongFlowLimit:PXIeFlowLimit;
+        if (wave.circular && (!index || index>=max || prev.wave.streamBlock!=index-1)) return false;
+        const unsigned bytes=!wave.circular ? overlap : Wave::bulkWindow ?
+            PXIeSweepAt(index,Wave::largeWindow).overlap:PXIeFlowOverlap(index);
+        if (!bytes) return wave.circular && (Wave::bulkWindow ? PXIeSweepAt(index,Wave::largeWindow).part:PXIeFlowPart(index))==2 &&
+            prev.wave.seek==PXIeRingStride-Wave::limit && !wave.seek;
         if (bytes>Wave::limit || (bytes&7)) return false;
         const unsigned first=(Wave::limit-bytes)/8;
-        for (unsigned i=0;i<bytes/8;++i)
-            if (prev.wave.payload[first+i]!=wave.payload[i]) return false;
-        return true;
+        // A repeated tail or head can cover an entire 8 MiB window.
+        // Both arrays contain checked host words from closed mappings.
+        return !__builtin_memcmp(prev.wave.payload+first,wave.payload,bytes);
     }
 };
 
@@ -130,27 +132,59 @@ using DoubleBlock=Transfer<dma::DoubleWave>;
 
 // Short runs keep every window in the driver. In long runs only the two
 // windows needed for the next overlap check and the cursor history remain.
-template<bool rolling,unsigned intervalNS=1000,bool flow=false,bool extended=false,bool doubled=false>
+template<bool rolling,unsigned intervalNS=1000,bool flow=false,bool extended=false,bool doubled=false,bool eight=false>
 struct Series {
     static_assert(!extended || flow);
     static_assert(!doubled || (rolling && intervalNS==400 && !flow && !extended));
     static constexpr bool doubleWindow=doubled;
-    static constexpr unsigned blockStep=doubled ? PXIeDoubleBlockBytes:PXIeStreamBlockBytes;
+    static_assert(!eight || (rolling && flow && (intervalNS==40 || intervalNS==20 || intervalNS==16 || intervalNS==12)));
+    static constexpr int large=eight ? PXIeSweep8M:
+        rolling && (intervalNS==32 || intervalNS==24 || intervalNS==20 || intervalNS==16) ? PXIeSweep2M:PXIeSweep512K;
+    static_assert(!large || (flow && !extended && !doubled));
+    static constexpr bool bulk=large || (rolling && (intervalNS==100 || intervalNS==80 || intervalNS==64 || intervalNS==40));
+    static constexpr unsigned blockStep=eight ? PXIeEightBlockBytes:large ? PXIeLargeBlockBytes:bulk ? PXIeBulkBlockBytes:doubled ? PXIeDoubleBlockBytes:PXIeStreamBlockBytes;
     static constexpr unsigned boundary(unsigned i) {return 64+(i+1)*blockStep+overlap+margin;}
-    static_assert(!flow || (rolling && (intervalNS==1000 || (extended && intervalNS==5000))));
+    static constexpr bool turns=bulk && flow;
+    static_assert(!turns || !extended);
+    static_assert(!flow || turns || (rolling && (intervalNS==1000 || (extended && intervalNS==5000))));
     static constexpr bool multiTurn=extended;
     static constexpr bool circular=flow;
-    static_assert(intervalNS==1000 || (rolling && (intervalNS==400 || intervalNS==600 || intervalNS==2000 || intervalNS==4000 || intervalNS==5000 || intervalNS==10000)));
+    static_assert(bulk || intervalNS==1000 || (rolling && (intervalNS==400 || intervalNS==600 || intervalNS==2000 || intervalNS==4000 || intervalNS==5000 || intervalNS==10000)));
     static constexpr unsigned periodNS=intervalNS, divisor=periodNS*5u/4u;
-    static constexpr unsigned capacity=doubled ? unsigned(PXIeDoubleCount):extended ? unsigned(PXIeLongFlowLimit):flow ? unsigned(PXIeFlowLimit):rolling ? unsigned(PXIeRingMaxCount) : count;
+    static constexpr unsigned bulkCount=intervalNS==100 ? PXIeBulk80Count:intervalNS==80 ? PXIeBulk100Count:
+                                        intervalNS==64 ? PXIeBulk125Count:PXIeBulk200Count;
+    static constexpr unsigned turnCount=eight ? (intervalNS==12 ? PXIeEight667Count:intervalNS==40 ? PXIeEight200Count:intervalNS==20 ? PXIeEight400Count:PXIeEight500Count):
+                                        intervalNS==32 ? PXIeLarge250Count:intervalNS==24 ? PXIeLarge333Count:
+                                        intervalNS==20 ? PXIeLarge400Count:intervalNS==16 ? PXIeLarge500Count:
+                                        intervalNS==100 ? PXIeTurn80Count:intervalNS==80 ? PXIeTurn100Count:
+                                        intervalNS==64 ? PXIeTurn125Count:PXIeTurn200Count;
+    static constexpr unsigned capacity=turns ? turnCount:bulk ? bulkCount:doubled ? unsigned(PXIeDoubleCount):extended ? unsigned(PXIeLongFlowLimit):flow ? unsigned(PXIeFlowLimit):rolling ? unsigned(PXIeRingMaxCount) : count;
     static constexpr unsigned extent=rolling ? unsigned(PXIeRingStride) : span;
-    static constexpr unsigned cursorLimit=extended ? unsigned(PXIeLongFlowCursorLimit):flow ? unsigned(PXIeFlowCursorLimit):extent;
-    static constexpr unsigned timeout=extended ? unsigned(intervalNS==5000 ? PXIeSlowFlowDeadlineUS:PXIeLongFlowDeadlineUS):flow ? unsigned(PXIeFlowDeadlineUS):rolling ? (unsigned(PXIeRingDeadlineUS)/1000u)*periodNS : deadline;
-    static constexpr unsigned maxReads=extended ? unsigned(PXIeLongFlowMaxReads):flow ? unsigned(PXIeFlowMaxReads):rolling ? PXIeRingMaxReads : PXIeStreamMaxReads;
-    static constexpr unsigned maxWrites=extended ? unsigned(PXIeLongFlowMaxWrites):flow ? unsigned(PXIeFlowMaxWrites):rolling ? PXIeRingMaxWrites : PXIeStreamMaxWrites;
+    // Rereading each head and tail consumes time but never advances the
+    // pacing clock. The last ordinary block ends after the last rollover.
+    static constexpr unsigned pacedBlocks=eight ? capacity-3u*((intervalNS==40 || intervalNS==12) ? 2:intervalNS==20 ? 5:7):capacity;
+    static_assert(!eight || uint64_t(pacedBlocks)*blockStep/PXIeRingStride==(capacity-pacedBlocks)/3);
+    static constexpr unsigned turnDeadline=intervalNS==12 ? PXIeFastDeadlineUS:intervalNS==16 ? PXIeLarge500DeadlineUS:PXIeTurnDeadlineUS;
+    static constexpr unsigned cursorLimit=turns ? unsigned(uint64_t(turnDeadline)*8000u/intervalNS):
+        extended ? unsigned(PXIeLongFlowCursorLimit):flow ? unsigned(PXIeFlowCursorLimit):extent;
+    static constexpr unsigned timeout=turns ? turnDeadline:extended ? unsigned(intervalNS==5000 ? PXIeSlowFlowDeadlineUS:PXIeLongFlowDeadlineUS):flow ? unsigned(PXIeFlowDeadlineUS):rolling ? (unsigned(PXIeRingDeadlineUS)/1000u)*periodNS : deadline;
+    static constexpr unsigned maxReads=turns ? unsigned(PXIeRingMaxReads):extended ? unsigned(PXIeLongFlowMaxReads):flow ? unsigned(PXIeFlowMaxReads):rolling ? PXIeRingMaxReads : PXIeStreamMaxReads;
+    static constexpr unsigned maxWrites=turns ? unsigned(PXIeRingMaxWrites):extended ? unsigned(PXIeLongFlowMaxWrites):flow ? unsigned(PXIeFlowMaxWrites):rolling ? PXIeRingMaxWrites : PXIeStreamMaxWrites;
     static constexpr bool ring=rolling;
+    static uint32_t pace(unsigned i) {
+        return turns ? PXIeSweepAt(i,large).pace:flow ? PXIeFlowPace(i):blockStep*i;
+    }
+    static uint32_t ready(unsigned i) {
+        return turns ? PXIeSweepAt(i,large).ready:flow ? PXIeFlowReady(i):boundary(i);
+    }
+    static bool within(unsigned i,unsigned raw) {
+        return turns ? PXIeTurnWithin(i,raw,capacity):PXIeFlowWithin(i,raw,capacity);
+    }
+    static bool mayStop(unsigned n) {
+        return n && (turns ? PXIeSweepComplete(n,large):!flow || PXIeFlowComplete(n));
+    }
     // Select the transfer type at compile time, including the seek width.
-    using Item=Transfer<dma::WaveTransfer<true,false,rolling,false,2,doubled>>;
+    using Item=Transfer<dma::WaveTransfer<true,false,rolling,false,2,doubled,bulk,large>>;
     record::Result control;
     Point fresh{}, points[capacity+1]{};
     Item blocks[rolling ? 2 : count];
@@ -168,7 +202,7 @@ struct Series {
     uint32_t freshLimit() const {
         const bool test=dualGate() && producer->pairedSelector==PXIeRingDuoStepTwenty &&
             PXIeDuoStepRole(startProof.marker) && startProof.marker==producer->launchTag;
-        return target(test?1:0);
+        return bulk ? boundary(0):target(test?1:0);
     }
     bool stepStart() const {return rolling && producer && producer->stepTag;}
     bool quiet=false;
@@ -227,7 +261,7 @@ struct Series {
     bool clockPair() const {
         const unsigned which=clockSelector();
         if (which) return PXIeRingDivisor(which)==divisor;
-        return rolling && !flow && producer && !producer->duo && !stepStart() &&
+        return rolling && (!flow || turns) && producer && !producer->duo && !stepStart() &&
             finiteSource==PXIeRingAfterFront && PXIeFrontClockShape(divisor,requested);
     }
     bool jointProfile() const {
@@ -238,7 +272,13 @@ struct Series {
     }
     bool originOK() const {
         if constexpr (rolling) {
-            if (doubled!=(requested==PXIeDoubleCount)) return false;
+            if (doubled!=(requested==PXIeDoubleCount) || bulk!=bool(PXIeBulkForLimit(requested))) return false;
+            if constexpr (bulk) {
+                if (!producer || producer->liveClockMethod!=PXIeBulkForLimit(requested) || producer->heldTag ||
+                    producer->largeMapping!=large || requested!=capacity || producer->duo || stepStart() || jointStart() || !clockPair() ||
+                    priorFiniteRounds || finiteSource!=PXIeRingAfterFront ||
+                    !Journal::baseline(turns,priorRecordings,previousStop,producer->priorTurn)) return false;
+            }
             if (producer && producer->duo) {
                 if (priorRecordings!=producer->duoPrior || previousStop!=producer->duoStop) return false;
                 if (priorRecordings && (priorRecordings>=PXIeDuoRepeatLimit || !Journal::fullDuoStop(previousStop) ||
@@ -289,7 +329,9 @@ struct Series {
     bool valid() const {
         const auto &r=control;
         const unsigned n=completed;
-        if constexpr (flow) {
+        if constexpr (turns) {
+            if (quiet || !PXIeSweepComplete(n,large) || !within(n-1,stop1)) return false;
+        } else if constexpr (flow) {
             if (requested!=capacity || priorRecordings || previousStop ||
                 priorFiniteRounds || !producer || !producer->flowMatches() ||
                 producer->header->limit!=capacity || producer->header->divisor!=divisor) return false;
@@ -312,13 +354,13 @@ struct Series {
         if (quiet) return validQuiet();
         if (stepStart() && (!stepFresh() || n>capacity || points[n].status!=0xc03 || r.status!=0xc03)) return false;
         if (!originOK() || !n || n>requested || requested>capacity || entered!=n ||
-            matched!=(flow ? PXIeFlowMatches(n):n-1) ||
+            matched!=(turns ? PXIeSweepMatches(n,large):flow ? PXIeFlowMatches(n):n-1) ||
             !fresh.valid(extent,timeout) || fresh.raw>=freshLimit()) return false;
         if constexpr (rolling) {
             if (!producer || !producer->completeDuo() || producer->next!=n || !producer->highWater ||
-                producer->highWater>(doubled ? PXIeDoubleSlots:PXIeRingSlots) || requestedStop!=(n<requested) ||
+                producer->highWater>(bulk ? PXIeBulkSlots:doubled ? PXIeDoubleSlots:PXIeRingSlots) || requestedStop!=(n<requested) ||
                 (requestedStop && !producer->stopping) || priorRecordings>=PXIeRingRounds ||
-                !Journal::possible(priorRecordings,previousStop) || (previousStop && fresh.raw>=previousStop) ||
+                !Journal::baseline(turns,priorRecordings,previousStop,producer->priorTurn) || (previousStop && fresh.raw>=previousStop) ||
                 (r.initialRecords && (priorRecordings || !priorFiniteRounds)) || (r.initialRaw && r.initialRaw!=previousStop) ||
                 (!flow && !Journal::possible(priorRecordings+1,stop1))) return false;
             const auto load=producer->heldTag>>10;
@@ -326,8 +368,8 @@ struct Series {
                 !record::inputMatches(r.status,load) || points[n].status!=fresh.status)) return false;
             for (unsigned i=0;i<n;++i)
                 if (((load || stepStart() || dualGate()) && points[i].status!=fresh.status) ||
-                    points[i].raw<(flow ? PXIeFlowReady(i):boundary(i)) ||
-                    (flow && !PXIeFlowWithin(i,points[i+1].raw,capacity)) ||
+                    points[i].raw<ready(i) ||
+                    (flow && !within(i,points[i+1].raw)) ||
                     !points[i+1].later(points[i],cursorLimit,timeout)) return false;
         } else if (n!=count || requested!=count || requestedStop || producer || priorRecordings ||
                    previousStop || r.initialRaw) return false;
@@ -413,7 +455,8 @@ using LongSession=Series<true>;
 template<class PCI,class Timer,class State=Session>
 struct Run {
     static constexpr unsigned extent=State::cursorLimit, timeout=State::timeout;
-    static constexpr auto mode=State::multiTurn ? record::Layout::multiTurn : State::circular ? record::Layout::circular : State::ring ? record::Layout::ring : record::Layout::standard;
+    static constexpr auto mode=State::turns ? record::Layout::bulkTurns:
+        State::multiTurn ? record::Layout::multiTurn : State::circular ? record::Layout::circular : State::ring ? record::Layout::ring : record::Layout::standard;
     record::Capture<PCI,Timer,true,true,mode,State::periodNS> capture;
     State &s;
     record::Result &r;
@@ -486,11 +529,11 @@ struct Run {
     bool take(unsigned i,bool final=false) {
         auto &p=s.points[i];
         if (!sample(p) || !p.later(i ? s.points[i-1] : s.fresh,extent,timeout) ||
-            (!final && p.raw<(State::circular ? PXIeFlowReady(i):State::boundary(i)))) return r.fail(record::Error::count);
+            (!final && p.raw<State::ready(i))) return r.fail(record::Error::count);
         if constexpr (State::circular) {
             // The following latch brackets the entire preceding DMA, including
             // discarded bytes in the repeated reads at the turn.
-            if ((i && !PXIeFlowWithin(i-1,p.raw,State::capacity)) || (!final && !PXIeFlowWithin(i,p.raw,State::capacity)))
+            if ((i && !State::within(i-1,p.raw)) || (!final && !State::within(i,p.raw)))
                 return r.fail(record::Error::count);
         }
         return true;
@@ -535,6 +578,10 @@ struct Run {
         if (front && !front->apply()) {
             if (front->c.lost) capture.lost=true;
             return r.fail(Error::context);
+        }
+        if constexpr (State::turns && State::periodNS==12) {
+            if (!front || !front->prepared || front->phase!=3 || !capture.accountSetup(front->setupUS))
+                return r.fail(Error::context);
         }
         auto live=[&] { return capture.available(); };
         if constexpr (State::ring) {
@@ -587,7 +634,7 @@ struct Run {
             } else return r.fail(Error::context);
         } else {
             epoch=capture.timer.nowUS();
-            if (!capture.arm(s.previousStop)) return r.fail(Error::count);
+            if (!capture.arm(s.previousStop,State::turns ? s.producer->priorTurn:0)) return r.fail(Error::count);
             if constexpr (State::ring) {
                 if (s.producer->duo) {
                     s.producer->armedAt=epoch;
@@ -609,11 +656,18 @@ struct Run {
             (s.stepStart() && (!s.stepFresh() || s.fresh.before<front->gate.elapsedUS)) ||
             (s.jointStart() && (s.startupPolls!=1 || s.fresh.raw<s.startProof.moving[2].raw)))
             return r.fail(Error::count);
+        // At higher rates the ARM call itself may take longer than the
+        // 1,152-group lead. Anchor pacing to the first completed, active
+        // hardware latch. Keep absolute deadlines and the full cursor guard.
+        if constexpr (State::bulk) startDelay=s.fresh.after;
         for (unsigned i=0;i<s.requested;++i) {
             if constexpr (State::ring) {
                 s.stepAtStop=Step::credit;
-                if (!s.producer->available(i)) return r.fail(Error::count);
-                if (s.producer->stopping && i && (!State::circular || PXIeFlowComplete(i))) { s.requestedStop=true; break; }
+                // A full but valid bulk queue has the remaining scheduled
+                // wait to drain. Never extend a deadline or issue another
+                // hardware read while that credit is outstanding.
+                if (s.producer->credit(i)==Producer::Credit::invalid) return r.fail(Error::count);
+                if (s.producer->stopping && State::mayStop(i)) { s.requestedStop=true; break; }
             }
             // Each group is eight bytes at the selected nominal period.
             // Time alone is never considered evidence of valid payload.
@@ -621,8 +675,8 @@ struct Run {
             // Rounding each window accumulates drift on fractional us clocks.
             s.stepAtStop=Step::pace;
             constexpr uint64_t ns=State::periodNS;
-            static_assert(((1152+State::blockStep*State::capacity/8)*ns+999)/1000<timeout);
-            const auto start=State::circular ? PXIeFlowPace(i):State::blockStep*i;
+            static_assert(((1152+uint64_t(State::blockStep)*State::pacedBlocks/8)*ns+999)/1000<timeout);
+            const auto start=State::pace(i);
             const auto when=startDelay+uint32_t(((1152+(start+State::blockStep)/8)*ns+999)/1000);
             uint32_t now=elapsed();
             if constexpr (State::multiTurn || State::doubleWindow) {
@@ -636,7 +690,24 @@ struct Run {
                     if (now<when && when-now>quantum) return r.fail(Error::timeout);
                 }
             }
+            if constexpr (State::bulk) {
+                // An 8 MiB mapping can span more than 39 ms. The clock is always
+                // re-sampled between waits, with PCI bus mastering off.
+                while (now<when && when-now>2000) {
+                    capture.timer.delayUS(2000);
+                    const auto next=elapsed();
+                    if (next<=now || !timely()) return r.fail(Error::timeout);
+                    now=next;
+                }
+            }
             if (now<when) capture.timer.delayUS(when-now);
+            if constexpr (State::bulk) {
+                s.stepAtStop=Step::credit;
+                const auto credit=s.producer->credit(i);
+                if (credit==Producer::Credit::invalid) return r.fail(Error::count);
+                if (s.producer->stopping && State::mayStop(i)) { s.requestedStop=true; break; }
+                if (credit!=Producer::Credit::ready) return r.fail(Error::count);
+            }
             if constexpr (State::ring) {
                 if (s.producer->duo) {
                     // A turn is always awaited with bus mastering off,
@@ -654,14 +725,20 @@ struct Run {
             decoded=false;
             s.stepAtStop=Step::begin;
             auto &b=s.block(i);
-            if constexpr (State::ring) b=typename State::Item{};
+            if constexpr (State::bulk) {
+                // No full-size stack temporary. The DMA target is still
+                // freshly seeded. This private copy is readable only after
+                // a complete validated transfer into it.
+                b.wave.resetStreamWindow();
+                b.begin=b.end=0;
+            } else if constexpr (State::ring) b=typename State::Item{};
             auto &w=b.wave;
             w.activeWindow=true;
             w.streamBlock=i;
             w.resuming=i!=0 || r.rearmed;
             w.circular=State::circular;
             w.multiTurn=State::multiTurn;
-            w.seek=State::circular ? PXIeFlowSeek(i):i*State::blockStep;
+            w.seek=b.expectedSeek(i);
             if (!w.begin() || !timely()) return r.fail(Error::context);
             s.stepAtStop=Step::transfer;
             ++s.entered;
@@ -703,7 +780,7 @@ struct Run {
                 s.stepAtStop=Step::publish;
                 if (!feed->append(i,s.points[i].raw,b.end,w.payload)) return r.fail(Error::context);
             }
-            if (i && (!State::circular || PXIeFlowPart(i)!=2)) ++s.matched;
+            if (i && (!State::circular || (State::turns ? PXIeSweepAt(i,State::large).part:PXIeFlowPart(i))!=2)) ++s.matched;
             ++s.completed;
         }
         s.stepAtStop=Step::finalCursor;
@@ -729,14 +806,16 @@ struct Run {
         if constexpr (State::ring) {
             valid=valid && !feed && s.producer && s.requested<=State::capacity &&
                   State::doubleWindow==(s.requested==PXIeDoubleCount) &&
+                  State::bulk==bool(PXIeBulkForLimit(s.requested)) &&
+                  (!State::bulk || (front && front->key()==1000 && s.originOK())) &&
                   (!State::doubleWindow || (front && front->key()==1000 && s.originOK())) &&
                   (!s.jointStart() || (canStart && s.producer->duo && s.producer->startFresh() &&
                    s.jointProfile())) &&
                   (!s.producer->duo || (PXIeDuoShape(State::divisor,s.requested) &&
                    !s.priorFiniteRounds && (!s.priorRecordings ? !s.previousStop:front && front->key()==1000) &&
                    s.finiteSource==(front ? PXIeRingAfterFront:0))) &&
-                  s.priorRecordings<PXIeRingRounds && Journal::possible(s.priorRecordings,s.previousStop) &&
-                  (State::circular ? (s.requested==State::capacity && s.producer->flowMatches() &&
+                  s.priorRecordings<PXIeRingRounds && Journal::baseline(State::turns,s.priorRecordings,s.previousStop,s.producer->priorTurn) &&
+                  (State::circular && !State::turns ? (s.requested==State::capacity && s.producer->flowMatches() &&
                     !s.priorRecordings && !s.priorFiniteRounds && !s.previousStop) :
                    s.requested==PXIeRingMaxCount || s.clockPair() ||
                    (State::periodNS==400 ? (s.requested==PXIeRingOneCount || s.requested==PXIeRingTwoCount) :
@@ -794,6 +873,11 @@ struct Run {
         r.elapsed=us>UINT32_MAX ? UINT32_MAX : uint32_t(us);
         r.stage=Stage::final;
         if (r.error==record::Error::none) s.stepAtStop=Step::summary;
+        if constexpr (State::turns && State::periodNS==12) {
+            if (!front || capture.frontSetupUS!=front->setupUS ||
+                us>=uint64_t(timeout)+150000+capture.frontSetupUS)
+                r.fail(Error::timeout);
+        }
         s.accepted=s.valid() && (!front || front->ok());
         if (!s.accepted) r.fail(Error::context);
     }

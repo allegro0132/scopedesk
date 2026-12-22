@@ -155,6 +155,9 @@ extension DeskModel {
         if let interval = frame.intervalS, let event = match {
             return compact(Double(index - event.index) * interval, "s", digits: 5)
         }
+        if let i=bufferReferenceIndex,!sdTDCOrigin,let dt=frame.intervalS {
+            return compact(Double(index-i)*dt,"s",digits:5)
+        }
         if let t = frame.time(index) { return compact(t, "s", digits: 5) }
         return "#" + String(frame.first + index)
     }
@@ -215,13 +218,15 @@ struct TimePlot: View {
     private func draw(_ context: inout GraphicsContext, _ g: PlotGeometry,
                       _ view: ScopeViewport, _ lanes: [Lane], _ selected: Int?) {
         let range = view.range
+        let reference=desk.bufferReferenceIndex
         let guide=desk.sdShowHardwareTrigger ? desk.sdHardwareGuide:nil
         let marks=guide != nil && (desk.sdStepView || desk.frame.metadata.format==AnalogCapture.marker) ? (desk.sdRecording?.stepMarks(in:desk.frame) ?? []):[]
         let rows = desk.stacked ? (lanes.first?.divisions ?? 2) * lanes.count : 8
         g.grid(&context, rows: max(1, rows))
         let count = max(1, range.count - 1)
         func x(_ i: Int) -> CGFloat { g.x(Double(i - range.lowerBound) / Double(count)) }
-        let ticks = min(5, range.count - 1)
+        let gridTicks=desk.bufferSpan != nil && count%10==0 && g.width>=625 && !desk.sdTDCOrigin
+        let ticks = min(gridTicks ? 10:5,range.count-1)
         for k in 0...ticks {
             let i = view.index(at: Double(k) / Double(max(1, ticks)))
             g.label(desk.xValue(i), x(i), g.y(1) + 14, &context,
@@ -318,10 +323,23 @@ struct TimePlot: View {
                 trace.fill(symbol,with:.color(DeskColor.well))
                 trace.stroke(symbol,with:.color(tint),lineWidth:1.6)
             }
-            if range.count <= 64 {
+            if range.count<=64 || (reference != nil && range.count<=512 && g.width>=5*CGFloat(count)) {
                 for i in range {
                     let y = g.y(lane.y(lane.index.samples[i]))
                     trace.fill(Path(ellipseIn: CGRect(x: x(i) - 2, y: y - 2, width: 4, height: 4)), with: .color(lane.color))
+                }
+            }
+        }
+        if let reference,range.contains(reference) {
+            let u=x(reference)
+            let tdc=guide?.fraction(in:range).map {g.x($0)}
+            let nearHandle=desk.cursors && [desk.a,desk.b].contains {abs(x($0)-u)<16}
+            // The orange mark is the group reference. Keep the fine TDC
+            // marker legible if the two positions land on the same pixel.
+            if tdc.map({abs($0-u)>3}) ?? true {
+                g.rule(u,color:DeskColor.amber.opacity(0.74),&context,dashed:true)
+                if !nearHandle && tdc==nil && (desk.activeReference==nil || g.x(1)-u>132) {
+                    g.label("R",u,8,&context,color:DeskColor.amber,weight:.bold)
                 }
             }
         }
@@ -404,6 +422,15 @@ struct TimePlot: View {
                 }
             } else {
                 Text(desk.viewport.range.count == 1 ? L("Single point") : desk.duration(desk.viewport.range.count - 1, per: 10) + "/div")
+                if desk.bufferSpan != nil {
+                    ViewThatFits(in:.horizontal) {
+                        Text(L("Nominal 400 ps · {0} points",desk.viewport.range.count)).fixedSize()
+                        Text(verbatim:"400 ps · "+String(desk.viewport.range.count)).fixedSize()
+                        Text(verbatim:"400 ps").fixedSize()
+                    }
+                    .foregroundStyle(DeskColor.accent)
+                    .help(L("Nominal 400 ps · {0} points per input. Sample order and timebase are unverified.",desk.viewport.range.count))
+                }
                 ForEach(readings, id: \.name) { lane in
                     Text(lane.name + " " + compact(lane.division, desk.page.unit(lane.name)) + "/div")
                         .foregroundStyle(lane.color)

@@ -189,13 +189,13 @@ struct DeskJackPanel:View {
 
     @ViewBuilder private func analysis(_ slot:String)->some View {
         HStack(spacing:9) {
-            Label(L("Saved stream · card {0}",slot),systemImage:"waveform").font(.headline)
+            Label(L("Stream · card {0}",slot),systemImage:"waveform").font(.headline)
             Spacer()
             if let job {
                 Button(L("Stop analysis")) {job.stop();self.job=nil}
             } else {
                 if let source=DeskProbeSource(desk.sdRecording,card:slot) {
-                    Button(L("Check open stream")) {start(source)}.help(source.url.lastPathComponent)
+                    Button(L("Check open stream")) {start(source)}.help(source.label)
                 }
                 Button {choose(slot)} label:{Label(L("Choose recording…"),systemImage:"folder")}
             }
@@ -206,13 +206,13 @@ struct DeskJackPanel:View {
             DeskProbeTable(result:result)
         } else {
             if failed {
-                Text(L("Cannot verify the selected stream for card {0}. Check the card letter, file and both members of a pair.",slot))
+                Text(L("Cannot verify the stream for card {0}. Check the card selection and both members of a pair.",slot))
                     .foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
             }
-            Text(L("Select a single-card .pxstream or AB.pxduo with both streams. The previous trace stays open."))
+            Text(L("Check the open RAM recording or choose a saved .pxstream or AB.pxduo. The displayed waveform stays open."))
                 .foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
         }
-        Text(L("Scan the saved ADC columns using nominal time. This does not enable PFI or verify the source, timebase, or input mapping."))
+        Text(L("Scan the recorded ADC columns using nominal time. This does not enable PFI or verify the source, timebase, or input mapping."))
             .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
     }
 
@@ -287,7 +287,7 @@ private struct DeskProbeProgress:View {
             let counts=job.groups
             VStack(alignment:.leading,spacing:8) {
                 HStack {
-                    Text(job.source.url.lastPathComponent).font(mono(12)).lineLimit(1).truncationMode(.middle)
+                    Text(job.source.label).font(mono(12)).lineLimit(1).truncationMode(.middle)
                     Spacer()
                     if let (n,total)=counts {
                         Text(L("ADC groups · {0} / {1}",n,total))
@@ -317,7 +317,7 @@ struct DeskProbeTable:View {
     var body:some View {
         VStack(alignment:.leading,spacing:9) {
             HStack(spacing:10) {
-                Text(verbatim:result.source.url.lastPathComponent).font(mono(12))
+                Text(verbatim:result.source.label).font(mono(12))
                     .lineLimit(1).truncationMode(.middle)
                 if result.fixture {Text(L("Test fixture")).foregroundStyle(DeskColor.amber)}
                 Spacer()

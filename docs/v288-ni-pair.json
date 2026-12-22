@@ -1,0 +1,111 @@
+{
+  "allocationBytes": 8388608,
+  "creditBytes": 7040256,
+  "driver": "26.8",
+  "hardwareWrites": 0,
+  "legacyReadsPerRecord": 689,
+  "physicalDMA": false,
+  "readsPerRecord": 4,
+  "records": [
+    {
+      "case": "source",
+      "first": 83516480,
+      "firstSeek": 83516416,
+      "lastSeek": 97595776,
+      "operations": 116,
+      "reads": 4,
+      "slot": 0,
+      "traceSHA256": "ddf0845f1019e83efd1b70e485e8879a5b3ee599e50d6ed33fb57829863099a7",
+      "witness": 93748224,
+      "written": 104636672
+    },
+    {
+      "case": "source",
+      "first": 84110976,
+      "firstSeek": 84110976,
+      "lastSeek": 98190336,
+      "operations": 116,
+      "reads": 4,
+      "slot": 1,
+      "traceSHA256": "9aa1a5ee79b73053041f8437f619d4e9dd69a2b1f4381ed5d2e47a734142f53d",
+      "witness": 94342784,
+      "written": 105231168
+    },
+    {
+      "case": "receiver",
+      "first": 217805312,
+      "firstSeek": 217805312,
+      "lastSeek": 231884672,
+      "operations": 116,
+      "reads": 4,
+      "slot": 0,
+      "traceSHA256": "6bb3636095a97ed65ca58b2a2ff34a63566abf6ebc06723d7765bcf241efb748",
+      "witness": 228037120,
+      "written": 238925504
+    },
+    {
+      "case": "receiver",
+      "first": 84110976,
+      "firstSeek": 84110976,
+      "lastSeek": 98190336,
+      "operations": 116,
+      "reads": 4,
+      "slot": 1,
+      "traceSHA256": "9aa1a5ee79b73053041f8437f619d4e9dd69a2b1f4381ed5d2e47a734142f53d",
+      "witness": 94342784,
+      "written": 105231168
+    },
+    {
+      "case": "minimum",
+      "first": 0,
+      "firstSeek": 0,
+      "lastSeek": 14079360,
+      "operations": 116,
+      "reads": 4,
+      "slot": 0,
+      "traceSHA256": "b8cd85c5c926b1dab16c4d568d0ad8a9bced02d97a8807dadd0793bdfe61d1a8",
+      "witness": 10231808,
+      "written": 21119616
+    },
+    {
+      "case": "minimum",
+      "first": 64,
+      "firstSeek": 0,
+      "lastSeek": 14079360,
+      "operations": 116,
+      "reads": 4,
+      "slot": 1,
+      "traceSHA256": "81db3ba682af919f4cfd54ef05455dacadddf9222dd09f1ad2bfeb1df2f50998",
+      "witness": 10231808,
+      "written": 21119616
+    },
+    {
+      "case": "maximum",
+      "first": 247315840,
+      "firstSeek": 247315840,
+      "lastSeek": 261395200,
+      "operations": 116,
+      "reads": 4,
+      "slot": 0,
+      "traceSHA256": "82456f0d19351351ea6c35a9bdc18723dd9eedb34258ed27698fe3a8f2c07aa9",
+      "witness": 257547648,
+      "written": 268435456
+    },
+    {
+      "case": "maximum",
+      "first": 247315904,
+      "firstSeek": 247315840,
+      "lastSeek": 261395200,
+      "operations": 116,
+      "reads": 4,
+      "slot": 1,
+      "traceSHA256": "baea7ac494f53f5f79799e7e6a91a82d2b5fb92e57f831d0e7df1b44bbb6de38",
+      "witness": 257547648,
+      "written": 268435456
+    }
+  ],
+  "retainedBytesPerRecord": 21119488,
+  "slotBytes": 268435456,
+  "speedMeasured": false,
+  "virtual": true
+}

@@ -145,7 +145,7 @@ struct DeskStreamFinder:View {
                 Text(verbatim:"s")
                 Picker(L("Rank durations by"),selection:$filter.priority) {
                     Text(L("Highest rate")).tag(DeskStreamPlan.Priority.rate)
-                    Text(L("Least space")).tag(DeskStreamPlan.Priority.space)
+                    Text(L("Least RAM")).tag(DeskStreamPlan.Priority.space)
                 }.labelsHidden().pickerStyle(.segmented).fixedSize()
                 Spacer(minLength:1)
                 if plan.both {
@@ -160,7 +160,7 @@ struct DeskStreamFinder:View {
                 warning(L("No available duration matches. Lower the minimum or change the stream settings."))
             case .shortBy(let amount):
                 let bytes=amount.formatted()+" B"
-                warning(L("Free at least {0} more to fit the smallest matching recording.",
+                warning(L("Free at least {0} more RAM for the smallest matching recording.",
                           amount<1_000_000 ? bytes:DeskStreamPlan.storage(amount))).help(bytes)
             case .match(let preset,let known):
                 result(preset,known)
@@ -193,12 +193,114 @@ struct DeskStreamFinder:View {
             }
         }
         if !known {
-            warning(L("Available space is unknown. Refresh Free on disk to check this preset."))
+            warning(L("Refresh available memory to check this preset."))
         } else if !offline && !current {
             Text(plan.both ? L("Changing duration resets path edits and selects independent starts. Choose the start path again.")
                            : L("Changing duration resets path edits. It does not start recording."))
                 .foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
         }
+    }
+}
+
+/// A draft rate never arms the device or edits the physical front end.
+struct DeskRateBar:View {
+    @ObservedObject var desk:DeskModel
+    let target:SD200Target
+    let plan:DeskStreamPlan
+    let rates:SD200SingleStreams.RateChoices
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:9) {
+            ForEach([1,4],id:\.self) { seconds in
+                let options=rates.available.filter {$0.seconds==seconds && !$0.large}
+                if !options.isEmpty {
+                    HStack(spacing:8) {
+                        Label(L("{0} s · nominal MB/s",seconds),systemImage:"speedometer")
+                            .font(.callout.weight(.medium))
+                        Spacer(minLength:4)
+                        if rates.standard.contains(seconds) {item(nil,seconds:seconds)}
+                        ForEach(options,id:\.self) {item($0,seconds:seconds)}
+                    }
+                }
+            }
+            ForEach([false,true],id:\.self) { eight in
+                let choices=rates.available.filter {$0.large && $0.seconds==4 && $0.eight==eight}
+                if !choices.isEmpty {
+                    HStack(spacing:8) {
+                        Label(eight ? L("4 s · 8 MiB DMA"):L("4 s · 2 MiB DMA"),systemImage:"memorychip")
+                            .font(.callout.weight(.medium))
+                        Spacer(minLength:4)
+                        ForEach(choices,id:\.self) {item($0,seconds:4)}
+                    }
+                }
+            }
+            if rates.available.contains(.eight667) {
+                HStack(spacing:8) {
+                    Label(L("1 s · 8 MiB DMA"),systemImage:"memorychip")
+                        .font(.callout.weight(.medium))
+                    Spacer(minLength:4)
+                    item(.eight667,seconds:1)
+                }
+            }
+            if plan.bulk == .eight667 {
+                Label(L("1 s at 666.67 MB/s nominal. The onboard buffer can continue draining after the last sample."),systemImage:"timer")
+                    .foregroundStyle(DeskColor.ink).fixedSize(horizontal:false,vertical:true)
+            } else if plan.bulk == .large500 {
+                HStack(spacing:10) {
+                    Label(L("At 500 MB/s the 2 MiB profile may miss the read deadline."),systemImage:"exclamationmark.triangle")
+                        .foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
+                    if let alternative=DeskReadCadence.alternative(for:plan.bulk,among:rates.available) {
+                        Button(L("Use 8 MiB DMA")) {
+                            desk.selectStreamRate(alternative,for:target,plan:plan,seconds:alternative.seconds)
+                        }
+                        .accessibilityIdentifier("desk.stream.widerDMA")
+                    }
+                }
+            } else if plan.bulk == .eight500 {
+                Label(L("500 MB/s · 8 MiB DMA passed three 4 s runs per card in the v287 bench test."),systemImage:"checkmark.circle")
+                    .foregroundStyle(DeskColor.ink).fixedSize(horizontal:false,vertical:true)
+            } else if plan.bulk?.large==true {
+                Text(L("Experimental rate. Check available memory and confirm sustained throughput on this Mac before relying on it."))
+                    .foregroundStyle(DeskColor.ink)
+            }
+            if let rate=plan.bulk,let cadence=DeskReadCadence(rate) {
+                let interval=String(format:"%.3f",Double(cadence.budgetNS)/1e6)
+                Text(L("{0} DMA reads · {1} ms per read at nominal rate",cadence.reads,interval))
+                    .monospacedDigit().foregroundStyle(DeskColor.ink)
+                    .help(L("Average time per read includes extra reads at buffer boundaries."))
+                    .accessibilityIdentifier("desk.stream.nominalReadTime")
+            }
+            if !rates.optional && rates.available.count==1 {
+                Text(L("Card B follows the rate already used by A."))
+            } else {
+                Text(L("High rates use both inputs at 1 Vpp, 20 MHz and 1 MΩ DC. A and B run in sequence."))
+            }
+        }
+        .font(.caption).foregroundStyle(DeskColor.muted)
+        .padding(14).background(DeskColor.panel,in:RoundedRectangle(cornerRadius:12))
+    }
+
+    private func item(_ rate:BulkRate?,seconds:Int) -> some View {
+        let selected=plan.seconds==seconds && plan.bulk==rate
+        let mb=rate?.nominalRate ?? String(8000/RingReport.periodNS(seconds))
+        let suffix=rate?.eight==true ? ".8m":""
+        let name=L("{0} s · {1} MB/s",seconds,mb)
+        let label=rate?.large==true ? L("{0} · {1} MiB DMA",name,rate?.eight==true ? 8:2):name
+        let id="desk.stream.rate."+(seconds==1 ? "":"4s.")+(rate.map {String($0.megabytes)} ?? mb)+suffix
+        return Button {
+            desk.selectStreamRate(rate,for:target,plan:plan,seconds:seconds)
+        } label:{
+            Text(verbatim:mb).font(mono(13,selected ? .bold:.medium))
+                .frame(minWidth:46,minHeight:28)
+                .foregroundStyle(selected ? DeskColor.background:DeskColor.ink)
+                .background(selected ? DeskColor.accent:DeskColor.raised,in:RoundedRectangle(cornerRadius:6))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
+        .accessibilityAddTraits(selected ? .isSelected:[])
     }
 }
 
@@ -241,24 +343,41 @@ struct DeskStreamPlanner:View {
             HStack(alignment:.firstTextBaseline,spacing:12) {
                 value(L("Per card · M groups/s"),number(plan.groupsPerSecond/1e6))
                 Spacer()
-                value(L("Waveform limit"),DeskStreamPlan.storage(plan.cost.bytes))
+                if let rate=plan.bulk,let cadence=DeskReadCadence(rate) {
+                    value(L("ADC payload"),cadence.retainedSize)
+                    Spacer()
+                    value(L("With checks"),DeskStreamPlan.storage(plan.cost.bytes))
+                        .help(L("Includes repeated reads, frame headers and overlap."))
+                } else {
+                    value(L("Waveform size"),DeskStreamPlan.storage(plan.cost.bytes))
+                }
                 Spacer()
-                value(L("Required space"),DeskStreamPlan.storage(plan.cost.requiredSpace))
+                value(L("Required RAM"),DeskStreamPlan.storage(plan.cost.requiredSpace))
                 Spacer()
                 Button { refreshSpace() } label:{
                     HStack(spacing:5) {
-                        value(L("Free on disk"),free.map{DeskStreamPlan.storage($0,roundUp:false)} ?? "—")
+                        value(L("Available RAM"),free.map{DeskStreamPlan.storage($0,roundUp:false)} ?? "—")
                         Image(systemName:"arrow.clockwise").font(.caption)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
-                .help(L("Refresh available recording space"))
+                .help(L("Refresh available memory"))
                 .foregroundStyle(spaceWarning ? DeskColor.amber:DeskColor.ink)
             }
+            if plan.cost.importBytes>0 {
+                Text(L("Includes {0} to load the previous recording.",DeskStreamPlan.storage(plan.cost.importBytes)))
+                    .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+            }
             if spaceWarning {
-                Label(L("The selected recording may exceed available space. Choose a shorter duration or a lower data rate."),
+                Label(L("Memory may be insufficient. Shorten the recording or release an earlier one."),
                       systemImage:"exclamationmark.triangle")
                     .foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
             }
+            #if !PXIE_NATIVE_DESK
+            Text(L("The RAM estimate includes both the signed host and ScopeDesk while they transfer a recording."))
+                .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+            #endif
+            Label(L("Stream to Mac memory. Save to disk separately after capture."),systemImage:"memorychip")
+                .foregroundStyle(DeskColor.accent).fixedSize(horizontal:false,vertical:true)
             Text(caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
             DisclosureGroup(isExpanded:$finding) {
                 if finding {
@@ -288,8 +407,9 @@ struct DeskStreamPlanner:View {
                 ? L("Total for both cards. A shared start is available at this duration. Sample phase is unverified.")
                 : L("Total for both cards. Independent starts at this duration.")
         }
-        if plan.wideOnly { return L("Two preview blocks per transfer. The file limit includes headers and overlap.") }
-        if plan.wideCost != nil { return L("One or two preview blocks per transfer. The larger file limit is shown.") }
+        if let bulk=plan.bulk {return bulk.memoryHint}
+        if plan.wideOnly { return L("Two preview blocks per transfer. The memory estimate includes headers and overlap.") }
+        if plan.wideCost != nil { return L("One or two preview blocks per transfer. The larger memory estimate is shown.") }
         return L("Per run. An ADC group contains four signed words. Input mapping depends on the verified clock path.")
     }
 
@@ -374,7 +494,7 @@ struct DeskOfflineStreamPlanner:View {
                 }.padding(.top,10)
             }
         } label:{
-            Label(L("Estimate stream rate and storage"),systemImage:"externaldrive")
+            Label(L("Estimate stream rate and memory"),systemImage:"memorychip")
                 .font(.system(size:13,weight:.medium))
         }
         .task(id:editor?.held?.id) {

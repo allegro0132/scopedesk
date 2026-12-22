@@ -98,13 +98,28 @@ struct DeskSMBSelection:Identifiable,Sendable {
     }
 }
 
-/// Only names a saved stream. A previous B trace must not cause A's jack
+/// Select a sealed stream. A previous B trace must not cause A's jack
 /// to scan the wrong data. For a duo, recheck both members against the
 /// original index before analyzing one of them.
 struct DeskProbeSource:Sendable,Equatable {
     let url:URL
     let card:String
     private let expected:[RingReport]
+    private var retained:SD200Recording?
+
+    static func ==(a:Self,b:Self)->Bool {
+        a.url==b.url && a.card==b.card && a.expected==b.expected
+    }
+
+    /// A result needs identity and statistics only. Do not keep entire
+    /// DMA records alive after the in-memory session has been released.
+    var identity:Self {
+        var copy=self
+        copy.retained=nil
+        return copy
+    }
+
+    var label:String {url.isFileURL ? url.lastPathComponent:L("RAM · card {0}",card)}
 
     init?(_ url:URL,card:String) {
         guard url.isFileURL,["A","B"].contains(card),
@@ -127,9 +142,21 @@ struct DeskProbeSource:Sendable,Equatable {
             expected=[pair.a.report,pair.b.report]
         default:return nil
         }
+        if !url.isFileURL {
+            guard item.streamFile?.image != nil else {return nil}
+            retained=item
+        }
     }
 
     func open()throws->(file:RingFile,index:Data?) {
+        if !url.isFileURL {
+            guard let retained,retained.file==url else {throw StreamProbe.invalid}
+            let checked=try SD200Recording.recheckStream(retained)
+            let selected=try checked.selecting(card)
+            guard let file=selected.streamFile,file.image != nil,file.report.card==card,
+                  expected.contains(file.report) else {throw StreamProbe.invalid}
+            return (file,nil)
+        }
         let selected:RingFile
         var index:Data?
         if url.lastPathComponent==DuoRecording.filename {
@@ -207,6 +234,6 @@ final class DeskProbeJob:@unchecked Sendable,Identifiable {
             guard try boundedFile(source.url,maxMiB:1)==index else {throw StreamProbe.invalid}
         }
         try observe(.measurements)
-        return .init(source:source,fixture:file.report.origin=="fixture",probe:measured)
+        return .init(source:source.identity,fixture:file.report.origin=="fixture",probe:measured)
     }
 }

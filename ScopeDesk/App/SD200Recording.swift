@@ -94,12 +94,7 @@ enum SD200Recording {
         case "pxedge": return .edge(try EdgeFile(url),0)
         case "pxdepth": return .long(try DepthFile.open(url))
         case "pxduo":
-            let pair=try DuoRecording.open(url)
-            guard let saved=try? StreamLevels.Evidence.pair(pair) else {return .duo(pair,0)}
-            if pair.a.report.sharedStart?.stepped==true {
-                return .duo(pair,0,nil,try? StreamStartLevels.internalStart(pair,evidence:saved),saved)
-            }
-            return .duo(pair,0,try? StreamLevels.both(pair,evidence:saved),nil,saved)
+            return try pairedRecording(DuoRecording.open(url))
         case "pxstream":
             let file=try RingFile.open(url)
             return try streamRecording(file)
@@ -377,6 +372,23 @@ enum SD200Recording {
         return EdgeFocus(a:a,b:a+1,visible:start..<(start+count))
     }
 
+    /// The first candidate sample in the original reference group.
+    /// This is independent of the optional fractional comparator estimate.
+    func bufferReference(in frame:ScopeFrame,page:Int) -> Int? {
+        let info=frame.metadata.details
+        guard supportsPairs,page==focus,info["page"]==String(page),
+              frame.channels==ScopeFrame.pairNames || frame.channels==ScopeFrame.jointPairs,
+              frame.intervalS==1.0/2.5e9,info["divisor"]=="1",info["timingMode"]=="nominal",
+              info["layout"]=="candidate01_23",info["orderVerified"]=="false",
+              info["samplesPerGroup"]=="2",info["referenceIndexMeaning"]=="firstSampleOfGroup",
+              info["timeOrigin"]=="referenceGroup" || info["timeOrigin"]=="analogTDC",
+              info["timebaseVerified"]=="false",info["window"]==nil,
+              let index=Int(info["referenceIndex"] ?? ""),index>=0,index<frame.count,
+              frame.first>=0,frame.first<=2*pretriggerGroups,index==2*pretriggerGroups-frame.first
+        else {return nil}
+        return index
+    }
+
     var supportsTDCOrigin:Bool {
         if case .joint=self {return false}
         return analogReading != nil
@@ -389,14 +401,66 @@ enum SD200Recording {
 
     // The optional scale belongs to the files inspected on open. Switching
     // pages or members never looks up the currently installed driver.
+    static func pairedRecording(_ pair:DuoRecording,direct:Bool=false) throws -> Self {
+        guard let saved=try? StreamLevels.Evidence.pair(pair) else {
+            if direct && pair.index.fronts != nil {throw StreamFrontPlan.invalid}
+            return .duo(pair,0)
+        }
+        if pair.a.report.sharedStart?.stepped==true {
+            return .duo(pair,0,nil,try? StreamStartLevels.internalStart(pair,evidence:saved),saved)
+        }
+        return .duo(pair,0,try? StreamLevels.both(pair,evidence:saved),nil,saved)
+    }
+
+    /// Reopen a disk recording. An in-memory stream instead owns the
+    /// immutable frames and front-end evidence checked at close. Rebuild
+    /// reports from those images, without interpreting RAM URLs as paths.
+    static func recheckStream(_ item:SD200Recording) throws -> SD200Recording {
+        if item.file.isFileURL {
+            guard item.streamFile?.image==nil else {throw SD200Recording.invalid}
+            return try SD200Recording.open(item.file)
+        }
+        let folder=item.file.deletingLastPathComponent()
+        guard let id=UUID(uuidString:folder.lastPathComponent),folder==StreamMemory(id:id).folder
+        else {throw SD200Recording.invalid}
+        func verify(_ file:RingFile,paired:Bool) throws -> RingFile {
+            guard let image=file.image,file.url==folder.appendingPathComponent(file.report.card+".pxstream"),
+                  (file.report.pairedArm != nil)==paired,
+                  (file.report.front != nil)==(image.front != nil) else {throw SD200Recording.invalid}
+            try Task.checkCancellation()
+            let checked=try RingFile(verify:file.url,image:image)
+            guard checked.report==file.report else {throw SD200Recording.invalid}
+            return checked
+        }
+        switch item {
+        case .stream(let file,_,_,let prior):
+            let result=try SD200Recording.streamRecording(verify(file,paired:false),direct:true)
+            guard case .stream(_,_,_,let saved)=result,prior?.digest==saved?.digest
+            else {throw SD200Recording.invalid}
+            return result
+        case .duo(let pair,let selection,_,_,let prior):
+            guard (0...1).contains(selection),pair.url==folder.appendingPathComponent(DuoRecording.filename)
+            else {throw SD200Recording.invalid}
+            let a=try verify(pair.a,paired:true),b=try verify(pair.b,paired:true)
+            let index=try DuoRecording.build(a,b)
+            guard index==pair.index else {throw SD200Recording.invalid}
+            let rebuilt=DuoRecording(url:pair.url,index:index,a:a,b:b)
+            let result=try SD200Recording.pairedRecording(rebuilt,direct:true)
+            guard case .duo(_,_,_,_,let saved)=result,prior?.map(\.digest)==saved?.map(\.digest)
+            else {throw SD200Recording.invalid}
+            return result
+        default:throw SD200Recording.invalid
+        }
+    }
+
     static func streamRecording(_ file:RingFile,direct:Bool=false) throws -> Self {
         let r=file.report
         let folder=file.url.deletingLastPathComponent()
         let passive=r.probeVersion>=211 && r.stimulus?.passive==true
         let saved:StreamLevels.Evidence
-        do {saved=try StreamLevels.Evidence(r,folder:folder)}
+        do {saved=try StreamLevels.Evidence(file)}
         catch {
-            if direct && passive {throw error}
+            if direct && (passive || (file.image != nil && r.front != nil)) {throw error}
             return .stream(file)
         }
         if passive && r.seconds != 20 {
@@ -1190,7 +1254,7 @@ enum SD200Recording {
                 info["phaseVerified"]="false"
                 info["independentOrigins"]="true"
             } else {
-                format = file.report.layout.doubleWindow ? "SD200R02":"SD200R01"
+                format = file.report.layout.eight ? "SD200R06":file.report.layout.large ? "SD200R05":file.report.layout.turns ? "SD200R04":file.report.layout.bulk != nil ? "SD200R03":file.report.layout.doubleWindow ? "SD200R02":"SD200R01"
             }
             info["sharedTrigger"] = String(r.sharedStart != nil)
             if let step=r.stimulus {
@@ -1393,7 +1457,7 @@ enum SD200Recording {
         if nominalClock {
             // A nominal group tick comes from the recorded divisor and
             // mode-4 geometry. The cursor fit is diagnostic only.
-            guard let d=Int(info["divisor"] ?? ""), [1,500,750,1250,2500,5000,6250,12500].contains(d)
+            guard let d=Int(info["divisor"] ?? ""), d==1 || ScopeFrame.streamDivisors.contains(d)
             else { throw Self.invalid }
             let period=Double(d)/1.25e9
             if streamFile != nil {

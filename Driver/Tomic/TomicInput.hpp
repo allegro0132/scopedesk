@@ -1,6 +1,7 @@
 #pragma once
 #include "TomicPassive.hpp"
 #include "TomicManual.hpp"
+#include "TomicBuffer.hpp"
 #include "TomicEdgeBurst.hpp"
 #include "TomicFullProtocol.hpp"
 
@@ -149,16 +150,19 @@ struct Lease {
 
 // One service lease for both centered modes. A connection can only advance
 // the exact stream whose event proof it received.
-template<class Source,bool local,unsigned slots=2,bool train=false>
+template<class Source,bool local,unsigned slots=2,bool train=false,
+         class Packets=fast::PacketStream<Source,train ? burst::format(slots):local ? manual::format(slots):SlotOutcome<slots>::successMarker,slots>>
 struct ReaderController {
     static_assert(!train || (local && burst::validCount(slots)));
     static constexpr bool stimulus=train;
     static_assert(!local || slots==2 || slots==4 || slots==8 || slots==16);
-    static constexpr unsigned target=slots, pages=Page::perSlot*slots;
+    static constexpr unsigned target=slots, perSlot=Packets::perSlot, pages=perSlot*slots;
+    static constexpr bool pairBuffer=perSlot==PXIePairBufferPerSlot;
+    using Page=typename fast::PageFor<pairBuffer>::type;
     static constexpr unsigned headerWords=train ? burst::Limits<train ? slots:4>::words:local ? 50+7*slots : SlotOutcome<slots>::wordCount;
     static_assert(sizeof(Page)>=headerWords*8);
     Source session{};
-    fast::PacketStream<Source,train ? burst::format(slots):local?manual::format(slots):SlotOutcome<slots>::successMarker,slots> batch{};
+    Packets batch{};
     fast::Controller::LastRead last{};
     Failure error=Failure::none;
     uint64_t entry=0;
@@ -172,6 +176,10 @@ struct ReaderController {
     }
     bool begin(Lease &l,uint64_t id,uint64_t request) {
         if (!id || entry || !request) return false;
+        if constexpr (pairBuffer || perSlot==PXIeSegmentBufferPerSlot) {
+            static_assert(local && !train && ((slots==2)==(pairBuffer)));
+            if (!pxieTomicBufferLayout(PXIeStampAPI,slots,uint32_t(request))) return false;
+        }
         if constexpr (train) {
             if (!l.fresh() || l.internal || l.stimulus || l.history.completed || !l.history.valid() ||
                 l.nextCursor || l.nextReference || !burst::accepts(request,slots)) return false;
@@ -246,7 +254,7 @@ struct ReaderController {
     template<class Run>
     bool advance(Lease &l,Page &page,uint64_t id,uint64_t sequence,uint64_t *out,Run run) {
         if (!owns(l) || id!=entry || !out || l.phase!=Phase::reading || !batch.mayRead(id,sequence)) return false;
-        fast::Controller::WaveBuffers<slots> buffers;
+        fast::Controller::WaveBuffers<slots,typename Packets::WindowReader> buffers;
         auto get=[&](auto tag,unsigned slot,unsigned seek,bool resume) {
             last.requested(slot,seek);
             auto read=[&](auto &w) {
@@ -306,6 +314,11 @@ static_assert(PXIeSixteenRequest<16 && InputController<16>::pages==848 &&
               dma::EventBatch<16>::extent==2048 && fast::Segmented<16,true>::span==33554432);
 template<unsigned slots> using LocalSlots=ReaderController<manual::SlotSession<slots>,true,slots>;
 using LocalController=LocalSlots<2>;
+template<unsigned N> using BufferedSession=manual::SlotSession<N,fast::BufferSlots<N>>;
+template<unsigned N> using BufferedSlots=ReaderController<BufferedSession<N>,true,N,false,fast::BufferBatch<BufferedSession<N>,N>>;
+using BufferController=BufferedSlots<2>;
+static_assert(BufferedSlots<4>::pages==180 && BufferedSlots<8>::pages==360 && BufferedSlots<16>::pages==720);
+static_assert(BufferController::pages==PXIePairBufferPages && BufferController::headerWords==PXIeManualWords);
 static_assert(LocalSlots<16>::pages==848 && LocalSlots<16>::headerWords==162 &&
               fast::Segmented<16,false>::timeBytes==512);
 template<unsigned N> using TrainController=ReaderController<burst::TrainSession<N>,true,N,true>;

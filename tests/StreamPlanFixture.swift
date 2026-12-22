@@ -1,7 +1,7 @@
 import Foundation
 
 /// Only the virtual backplane test emits this exact sequence of front ends.
-func streamPlanFixtures(_ url:URL) throws -> [StreamFrontPlan] {
+func streamPlanFixtures(_ url:URL,bulk:Bool=false) throws -> [StreamFrontPlan] {
     let binary=try Data(contentsOf:url)
     var index=0
     func words(_ n:Int)->[UInt64] {
@@ -9,7 +9,7 @@ func streamPlanFixtures(_ url:URL) throws -> [StreamFrontPlan] {
         return FullAnalogAudit.words(binary,index,n)
     }
     var plans=[StreamFrontPlan]()
-    let spans=[10000,1000,10000,10000,1000,50,5000,1000,2000,50000,50,1000,2000]
+    let spans=bulk ? [1000]:[10000,1000,10000,10000,1000,50,5000,1000,2000,50000,50,1000,2000]
     let bands=[20,300,175,300,300,20,300,175,300,20,300,175,300]
     for i in spans.indices {
         let name=i==3 || i==8 || i==12 ? "B":"A"

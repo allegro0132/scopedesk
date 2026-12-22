@@ -45,7 +45,10 @@ enum SD200Action: Equatable {
             return L("Wide DMA test · {0} · 1 s · 326 reads",card)
         case .stream(let card, let duration, let round, "front"):
             return L("Record with verified front end · {0} · {1} s · round {2}",card,duration,round)
-        case .stream(let card, let duration, let round, _):
+        case .stream(let card, let duration, let round, let token):
+            if let rate=token.flatMap(BulkRate.init(token:)) {
+                return L("Stream {0} to memory · {1} s at {2} MB/s · round {3}",card,rate.seconds,rate.nominalRate,round)
+            }
             return L("Record {0} · {1} s · round {2}", card, duration, round)
         }
     }
@@ -64,6 +67,11 @@ enum SD200Action: Equatable {
         }
     }
 
+    var bulkRate:BulkRate? {
+        guard case .stream(_,let seconds,_,let token)=self,
+              let rate=token.flatMap(BulkRate.init(token:)),seconds==rate.seconds else {return nil}
+        return rate
+    }
     var positionCard:String? {
         switch self {
         case .manual(let name), .stream(let name,_,_,"front"):return name
@@ -339,6 +347,34 @@ struct SD200SingleStreams {
     var actions:[SD200Action] {menu.actions(seconds:seconds)}
     func actions(seconds:Int)->[SD200Action] {menu.actions(seconds:seconds)}
 
+    struct RateChoices:Equatable {
+        let available:[BulkRate]
+        let selected:BulkRate?
+        let optional:Bool
+        let standard:[Int]
+        private let onlyWide:Bool
+        func layout(for seconds:Int) -> RingLayout {
+            if let selected,selected.seconds==seconds {return RingLayout(bulk:selected)}
+            return seconds==1 && onlyWide ? .wide:.ordinary
+        }
+        init(_ actions:[SD200Action],preferred:BulkRate?) {
+            // The device menu groups actions by duration. Preserve the
+            // published rate order when a short profile also wraps.
+            let offered=Set(actions.compactMap(\.bulkRate))
+            available=BulkRate.allCases.filter(offered.contains)
+            let regular=actions.filter {$0.bulkRate==nil}
+            standard=Array(Set(regular.map(\.seconds))).sorted()
+            let one=regular.filter {$0.seconds==1}
+            onlyWide = !one.isEmpty && one.allSatisfy {
+                if case .stream(_,_,_,"wide")=$0 {return true}
+                return false
+            }
+            optional = !standard.isEmpty
+            if let preferred,available.contains(preferred) {selected=preferred}
+            else {selected=optional ? nil:available.first}
+        }
+    }
+
     init(_ target:SD200Target,preferred:Int) {
         let menu=SD200Target.Menu(target,includeDurations:true)
         self.menu=menu
@@ -357,6 +393,12 @@ struct SD200SingleStreams {
             clock=only
             durations=only.map{[$0.action.seconds]} ?? []
             seconds=only?.action.seconds ?? 0
+        } else if let rate=BulkRate(limit:states.first?["RingLimit"] ?? 0) {
+            clock=nil
+            let possible=[1,4].filter { n in menu.actions(seconds:n).contains {$0.bulkRate != nil} }
+            durations=possible.isEmpty ? [rate.seconds]:possible
+            seconds=durations.contains(preferred) ? preferred:
+                durations.contains(rate.seconds) ? rate.seconds:durations[0]
         } else if states.first?["RingLimit"]==PXIeDoubleCount {
             clock=nil
             durations=[1]
@@ -379,24 +421,51 @@ struct SD200SingleStreams {
     }
 }
 
-/// Nominal payload rate and a rounded-up bound on the waveform files.
-/// Sidecars and free-space reserves are handled by the actual writer.
+/// Keep raw payload, exact encoded waveform length and RAM preflight
+/// separate. The signed integrated app and standalone viewer have different
+/// ownership during the anonymous pipe handoff.
+extension BulkRate {
+    var rollovers:Int {
+        turns ? Int(PXIeSweepLaps(UInt32(count),RingLayout(bulk:self).largeFlag)):0
+    }
+    var dmaSizeLabel:String {eight ? "8 MiB":large ? "2 MiB":"512 KiB"}
+    var menuLabel:String {nominalRate+" MB/s · "+dmaSizeLabel}
+    var memoryHint:String {
+        if self == .eight667 {
+            return L("{0} DMA reads to RAM · {1} rollovers. Wait for both cards to finish before the next pass.",count,rollovers)
+        }
+        if turns {
+            return L("{0} DMA reads to memory · {1} rollovers. Stop finishes the current check. Complete both cards to start another 4 s pass.",count,rollovers)
+        }
+        return L("One card · {0} DMA reads · all 16 blocks per read stay in memory.",count)
+    }
+}
+
 struct SD200StreamCost: Equatable {
+    #if PXIE_NATIVE_DESK
+    static let copies=1
+    #else
+    static let copies=2
+    #endif
     let bytes:Int
     let mb:Int
     let payloadMBps:Double
+    let importBytes:Int
     let requiredSpace:Int
     var throughput:String {
         payloadMBps.formatted(.number.precision(.fractionLength(0...2)))
     }
-    init?(seconds:Int,both:Bool,layout:RingLayout = .ordinary) {
+    init?(seconds:Int,both:Bool,layout:RingLayout = .ordinary,importBytes:Int=0) {
         let modes=both ? RingReport.duoDurations:RingReport.durations+RingReport.clockDurations
-        guard modes.contains(seconds), !layout.doubleWindow || (!both && seconds==1) else {return nil}
+        guard modes.contains(seconds), layout.units==1 || (!both && layout.limit(seconds)>0) else {return nil}
         let count=both ? 2:1
         bytes=count*RingWriter.waveformBytes(seconds:seconds,layout:layout)
-        requiredSpace=RingWriter.requiredSpace(seconds:seconds,both:both,layout:layout)
+        let fresh=Self.copies*RingWriter.requiredMemory(seconds:seconds,both:both,layout:layout)
+        guard importBytes>=0,importBytes<=Int.max-fresh else {return nil}
+        self.importBytes=importBytes
+        requiredSpace=fresh+importBytes
         mb=(bytes+999_999)/1_000_000
-        payloadMBps=Double(count*8000)/Double(RingReport.periodNS(seconds))
+        payloadMBps=Double(count*8000)/Double(layout.periodNS(seconds))
     }
 }
 
@@ -408,19 +477,22 @@ final class SD200StreamMonitor: @unchecked Sendable {
     struct Envelope:Encodable {
         let low,high:Int
     }
-    struct Window:Sendable {
+    struct Window:Sendable,Codable {
         let name:String
         let index,target,divisor:Int
         let bytes:Data
         var previewClock:StreamPreviewClock?=nil
+        var hostBytesPerSecond:Int?=nil
 
         // Retain all signed extremes. Skip the final overlap, which is
         // the beginning of the next window and may still change.
-        func bins(_ lane:Int)->[Envelope] {
+        func bins(_ lane:Int,expanded:Bool=false)->[Envelope] {
             guard (0..<4).contains(lane),bytes.count==PXIeStreamWindowBytes else {return []}
+            // Four groups per bin in the full workspace. Compact views and
+            // diagnostic receipts retain the original 30-group envelopes.
+            let width=expanded ? 4:30
             return bytes.withUnsafeBytes { p in
-                let width=PXIeStreamBlockBytes/8/128
-                return (0..<128).map { j in
+                return (0..<(PXIeStreamBlockBytes/8/width)).map { j in
                     var lo=511,hi = -512
                     for i in j*width..<(j+1)*width {
                         let x=p.loadUnaligned(fromByteOffset:i*8+lane*2,as:Int16.self)
@@ -459,11 +531,10 @@ final class SD200StreamMonitor: @unchecked Sendable {
     struct Display {
         let window:Window
         let inputs:Inputs?
-        // Reuse the same 128 horizontal ranges as the unpaired view.
-        // Each extremum covers 30 groups, i.e. 60 points per input.
-        func inputBins(_ input:Int)->[Envelope] {
+        // Match the unpaired view, merging both lanes at every x.
+        func inputBins(_ input:Int,expanded:Bool=false)->[Envelope] {
             guard inputs != nil,(0...1).contains(input) else {return []}
-            return zip(window.bins(input),window.bins(input+2)).map { a,b in
+            return zip(window.bins(input,expanded:expanded),window.bins(input+2,expanded:expanded)).map { a,b in
                 Envelope(low:min(a.low,b.low),high:max(a.high,b.high))
             }
         }
@@ -508,7 +579,7 @@ final class SD200StreamMonitor: @unchecked Sendable {
         func matches(_ report:RingReport)->Bool {
             guard report.normalInputClock,report.probeVersion>=237,report.card==card,
                   let front=report.front,index==report.logicalWindows-1,index>=0,
-                  target==RingReport.limit(report.seconds),divisor==report.divisor,
+                  target==report.layout.logicalLimit(report.seconds),divisor==report.divisor,
                   codes.count==4,bins.count==4,bins.allSatisfy({$0.count==128})
             else {return false}
             guard let estimates else {return tableSHA256==nil && binding==nil && clock==nil}
@@ -518,7 +589,7 @@ final class SD200StreamMonitor: @unchecked Sendable {
             else {return false}
             return report.registryID=="0x"+String(clock.registry,radix:16) &&
                 clock.centers==low | (high<<16) && clock.limit==report.frameLimit &&
-                clock.method==(report.layout.doubleWindow ? PXIeRingDoubleOne:RingReport.selector(report.seconds))
+                clock.method==report.layout.method(report.seconds)
         }
     }
 
@@ -553,7 +624,7 @@ final class SD200StreamMonitor: @unchecked Sendable {
             let plan:StreamPreviewScale?
             if let context=switched {
                 if let scale=plans.first,plans.count==1,
-                   w.previewClock?.matches(scale,seconds:context.seconds,round:context.round,doubleWindow:context.wide)==true {
+                   w.previewClock?.matches(scale,seconds:context.seconds,round:context.round,doubleWindow:context.layout.doubleWindow,bulk:context.layout.bulk)==true {
                     plan=scale
                 } else {plan=nil}
             } else {
@@ -574,22 +645,52 @@ final class SD200StreamMonitor: @unchecked Sendable {
     }
     private let names:[String],count:Int,divider:Int
     private let allowsScales:Bool
-    private let switched:(seconds:Int,round:Int,wide:Bool)?
+    private let switched:(seconds:Int,round:Int,layout:RingLayout)?
     private var partial:Window?
     private var latest=[Window]()
+    private var transfer:SD200PreviewPipe.Handoff?
+    var handoff:SD200PreviewPipe.Handoff? {lock.withLock {transfer}}
+    func showHandoff(_ next:SD200PreviewPipe.Handoff?) {
+        lock.withLock {transfer=next}
+    }
 
-    init?(_ action:SD200Action,duoSeconds:Int=DuoRecording.seconds,conditionedDuo:Bool=false) {
+    struct Volume:Equatable,Sendable {
+        let bytes,target:Int
+        let staged:Bool
+        var fraction:Double {Double(bytes)/Double(target)}
+    }
+    private var delivered=0
+    var volume:Volume? {
+        lock.withLock {
+            let current=forward ? delivered:(latest.first?.index ?? -1)+1
+            guard current>0,current<=count else {return nil}
+            let unit=names.count*PXIeStreamBlockBytes
+            return Volume(bytes:current*unit,target:count*unit,staged:forward)
+        }
+    }
+    func received(windows:Int) throws {
+        try lock.withLock {
+            guard forward,windows>=delivered,windows<=count else {throw StreamMemory.invalid}
+            delivered=windows
+        }
+    }
+
+    let forward:Bool
+    init?(_ action:SD200Action,duoSeconds:Int=DuoRecording.seconds,conditionedDuo:Bool=false,forward:Bool=false) {
+        self.forward=forward
         switch action {
         case .stream(let card,let seconds,let round,let prior):
             guard ["A","B"].contains(card),RingReport.limit(seconds)>0 else {return nil}
-            let wide=prior=="wide"
+            let wide=prior=="wide",bulk=prior.flatMap(BulkRate.init(token:))
+            if let bulk,seconds != bulk.seconds || !(1...PXIeRingRounds).contains(round) {return nil}
+            let layout=bulk.map(RingLayout.init(bulk:)) ?? RingLayout(doubleWindow:wide)
             if wide && (seconds != 1 || round != 1) {return nil}
-            allowsScales=prior=="front" || wide
-            switched=allowsScales && RingReport.frontClock(seconds,version:PXIeStampAPI-0x51600000+5)
-                ? (seconds,round,wide):nil
+            allowsScales=prior=="front" || wide || bulk != nil
+            switched=allowsScales && layout.hasFrontClock(seconds,version:PXIeStampAPI-0x51600000+5)
+                ? (seconds,round,layout):nil
             names=[card]
-            count=RingReport.logicalLimit(seconds)
-            divider=RingReport.divider(seconds)
+            count=layout.logicalLimit(seconds)
+            divider=layout.divisor(seconds)
         case .duo:
             guard RingReport.duoDurations.contains(duoSeconds) else {return nil}
             names=["A","B"]
@@ -613,6 +714,34 @@ final class SD200StreamMonitor: @unchecked Sendable {
             partial=nil
         }
     }
+    // The sender only samples the latest coherent snapshot. Its queue
+    // never holds this lock while encoding a packet or writing the pipe.
+    func previewSnapshot()->([Window],[StreamPreviewScale]) {
+        lock.lock()
+        defer {lock.unlock()}
+        return (latest,scales)
+    }
+
+    // Standalone receives the entire pair in one publication. Require the
+    // same route, pacing and order as push(), even if previews were skipped.
+    func acceptPreview(_ windows:[Window],plans:[StreamPreviewScale]) throws {
+        guard windows.map(\.name)==names,let index=windows.first?.index,(0..<count).contains(index),
+              windows.allSatisfy({ w in
+                  w.index==index && w.target==count && w.divisor==divider &&
+                  w.bytes.count==PXIeStreamWindowBytes && (w.hostBytesPerSecond ?? 0)>=0
+              }),plans.isEmpty || (allowsScales && (StreamLevels.hasTwoInputs(divider) || switched != nil) &&
+                  plans.map(\.card)==names && Set(plans.map(\.binding)).count==names.count &&
+                  Set(plans.map(\.registryID)).count==names.count)
+        else {throw StreamMemory.invalid}
+        lock.lock()
+        defer {lock.unlock()}
+        guard (latest.first?.index ?? -1)<index,partial==nil,
+              latest.isEmpty || scales==plans else {throw StreamMemory.invalid}
+        configured=true
+        scales=plans
+        latest=windows
+    }
+
     func snapshot()->[Window] {
         lock.lock()
         defer {lock.unlock()}
@@ -796,6 +925,13 @@ struct SD200Target {
                             }
                             if seconds==1 && RingReport.nextRound(history,card:name,seconds:1,doubleWindow:true)==1 {
                                 choices.append(.stream(name,1,1,"wide"))
+                            }
+                            if version>=281 && (seconds==1 || seconds==4) {
+                                for rate in BulkRate.allCases where rate.seconds==seconds && version>=rate.minimumVersion {
+                                    if let n=RingReport.nextRound(history,card:name,seconds:seconds,bulk:rate) {
+                                        choices.append(.stream(name,seconds,n,rate.token))
+                                    }
+                                }
                             }
                             if RingStep.waitSelector(seconds,version:version) != nil,
                                RingReport.nextRound(history,card:name,seconds:seconds,waitKey:1)==1 {
@@ -1605,14 +1741,18 @@ struct SD200Plan {
     }
 
     private static func streamReadback(_ values:[Int:RingFront],in checked:SD200Target,
-                                       folder:URL,positions:DuoPositions) throws -> [TomicTrimReport] {
+                                       folder:URL,positions:DuoPositions,memory:StreamMemory?=nil) throws -> [TomicTrimReport] {
+        #if PXIE_NATIVE_DESK
+        let plans=try SD200Native.captureFronts(checked,stream:true)
+        let profiles=try plans.map { try $0.qualified() }
+        let readbacks=plans.map(\.trim)
+        let fronts=plans.map(\.front)
+        #else
         let profiles=try Self.profiles(in:checked)
         let readbacks=try Self.trims(in:checked,profiles:profiles)
         let fronts=try Self.reports(in:checked,profiles:profiles)
-        guard readbacks.count==2,fronts.count==2,profiles.count==2 else {throw Self.changed}
-        #if PXIE_NATIVE_DESK
-        let plans=try StreamFrontPlan.read(Chassis.scan())
         #endif
+        guard readbacks.count==2,fronts.count==2,profiles.count==2 else {throw Self.changed}
         for (i,receipt) in values {
             guard checked.cards.indices.contains(i) else {throw Self.changed}
             let position=positions[i]
@@ -1623,7 +1763,8 @@ struct SD200Plan {
                   receipt.steps(version:checked.version)==[position.first,position.second],receipt.acMask==position.acMask,
                   fronts[i].preset==TomicFrontPreset(snapshot:checked.cards[i].probe) else {throw Self.changed}
             #if PXIE_NATIVE_DESK
-            let saved=try boundedFile(folder.appendingPathComponent((i==0 ? "A":"B")+"-front.json"),maxMiB:1)
+            let key=(i==0 ? "A":"B")+"-front.json"
+            let saved=try memory?.data(key) ?? boundedFile(folder.appendingPathComponent(key),maxMiB:1)
             guard try JSONDecoder().decode(StreamFrontPlan.self,from:saved)==plans[i],
                   try plans[i].receipt(checked.cards[i].probe,position:position)==receipt else {throw Self.changed}
             #endif
@@ -1649,7 +1790,7 @@ struct SD200Plan {
             guard let report=SD200StopReport.fresh(kind,card:name,before:before,after:current) else {continue}
             lines.append(report.headline)
             lines.append(contentsOf:report.details)
-            if let saved=try? report.save(in:folder) {
+            if folder.isFileURL,let saved=try? report.save(in:folder) {
                 lines.append(L("First stop report saved in {0}",saved.path))
             }
         }
@@ -1668,51 +1809,81 @@ struct SD200Plan {
         default: return nil
         }
         guard name=="A" || name=="B",target.cards.count==2 else {return nil}
-        return FullReadMonitor(card:name,entry:target.cards[name=="A" ? 0:1].registryID,depth:depth)
+        let card=target.cards[name=="A" ? 0:1]
+        var layout=FullReadLayout.regular
+        if case .manual=action,let preset=TomicFrontPreset(snapshot:card.probe),
+           let key=position.localKey(preset:preset.field,version:target.version),
+           ManualReport.largeBuffer(version:target.version,key:key,depth:depth) {
+            layout=FullReadLayout(api:UInt64(0x51600000+target.version-5),depth:depth,key:UInt64(key))
+        }
+        return FullReadMonitor(card:name,entry:card.registryID,depth:depth,layout:layout)
+    }
+
+    func streamPreview(forward:Bool=false) -> SD200StreamMonitor? {
+        SD200StreamMonitor(action,duoSeconds:duoSeconds,conditionedDuo:conditionedDuo && duoStep==nil,forward:forward)
     }
 
     func run(previous: URL?, stop: SD200Stop, monitor:SD200StreamMonitor?=nil,
-             finite:FullReadMonitor?=nil) throws -> SD200Result {
+             finite:FullReadMonitor?=nil,memory:StreamMemory?=nil,previousPair:StreamMemory?=nil) throws -> SD200Result {
         try Self.checkedHost()
-        let root = try Self.root()
         let folder: URL
-        switch action {
-        case .depth, .fullEdge("B"), .stream("B", _, _, _):
-            guard let previous, previous.isFileURL,
-                  previous.resolvingSymlinksInPath().standardizedFileURL.path == previous.path,
-                  previous.deletingLastPathComponent().standardizedFileURL.path == root.path,
-                  UUID(uuidString:previous.lastPathComponent) != nil else {
-                throw ScopeError(L("Open the previous ScopeDesk SD200 session from this binding first."))
+        if let memory {
+            guard !memory.ready else {throw Self.changed}
+            switch action {
+            case .stream("B",_,_,_):
+                guard previous==memory.folder,!memory.empty,previousPair==nil else {throw Self.changed}
+            case .stream("A",_,_,_):
+                guard memory.empty,previousPair==nil else {throw Self.changed}
+            case .duo:
+                guard memory.empty,previousPair==nil || duoRound>1 else {throw Self.changed}
+            default: throw Self.changed
             }
-            folder = previous
-        default:
-            folder = root.appendingPathComponent(UUID().uuidString, isDirectory:true)
+            folder=memory.folder
+        } else {
+            guard previousPair==nil else {throw Self.changed}
+            let root = try Self.root()
+            switch action {
+            case .depth, .fullEdge("B"), .stream("B", _, _, _):
+                guard let previous, previous.isFileURL,
+                      previous.resolvingSymlinksInPath().standardizedFileURL.path == previous.path,
+                      previous.deletingLastPathComponent().standardizedFileURL.path == root.path,
+                      UUID(uuidString:previous.lastPathComponent) != nil else {
+                    throw ScopeError(L("Open the previous ScopeDesk SD200 session from this binding first."))
+                }
+                folder = previous
+            default:
+                folder = root.appendingPathComponent(UUID().uuidString, isDirectory:true)
+            }
         }
         let before = try InstrumentStatus.scan()
         let args = try arguments(before:before, folder:folder)
         guard !stop.requested else { throw Self.changed }
-        try createOutputDirectoryIfNeeded(folder)
+        if memory==nil {try createOutputDirectoryIfNeeded(folder)}
         #if PXIE_NATIVE_DESK
         let raw:Data
-        do { raw = try nativeReply(folder:folder,stop:stop,monitor:monitor,finite:finite) }
+        do { raw = try nativeReply(folder:folder,stop:stop,monitor:monitor,finite:finite,memory:memory,previousPair:previousPair) }
         catch { throw withDriverStop(error,in:folder,before:before) }
         #else
-        let process = Process()
-        process.executableURL = ScopeHost.executable
-        process.arguments = args
-        let raw: Data
-        if action == .duo {
-            raw = try ScopeHost.collect(process,timeout:Double(duoSeconds)+130,interrupt:{
-                stop.requested && FileManager.default.fileExists(atPath:folder.appendingPathComponent("B.incomplete").path)
-            })
-        } else if case .stream(let name, let seconds, _, _) = action {
-            let working = folder.appendingPathComponent(name + ".incomplete")
-            guard !FileManager.default.fileExists(atPath:working.path) else { throw Self.changed }
-            raw = try ScopeHost.collect(process, timeout:Double(seconds) + 130, interrupt: {
-                stop.requested && FileManager.default.fileExists(atPath:working.path)
-            })
+        let raw:Data
+        if let memory {
+            raw=try SD200MemoryTransfer().run(args,plan:self,memory:memory,prior:previousPair,stop:stop,monitor:monitor)
         } else {
-            raw = try ScopeHost.collect(process, timeout:120)
+            let process = Process()
+            process.executableURL = ScopeHost.executable
+            process.arguments = args
+            if action == .duo {
+                raw = try ScopeHost.collect(process,timeout:Double(duoSeconds)+130,interrupt:{
+                    stop.requested && FileManager.default.fileExists(atPath:folder.appendingPathComponent("B.incomplete").path)
+                })
+            } else if case .stream(let name, let seconds, _, _) = action {
+                let working = folder.appendingPathComponent(name + ".incomplete")
+                guard !FileManager.default.fileExists(atPath:working.path) else { throw Self.changed }
+                raw = try ScopeHost.collect(process, timeout:Double(seconds) + 130, interrupt: {
+                    stop.requested && FileManager.default.fileExists(atPath:working.path)
+                })
+            } else {
+                raw = try ScopeHost.collect(process, timeout:120)
+            }
         }
         #endif
         let after = try InstrumentStatus.scan()
@@ -1768,16 +1939,27 @@ struct SD200Plan {
             let index=name=="A" ? 0:1
             let result=try JSONDecoder().decode(ManualResult.self,from:raw)
             let record=result.report
+            #if PXIE_NATIVE_DESK
+            let plans=try SD200Native.captureFronts(checked,stream:false)
+            let profiles=try plans.map { try $0.qualified() }
+            #else
             let profiles=try Self.profiles(in:checked)
+            #endif
             manuals=try Self.manuals(in:checked,profiles:profiles)
             let keep:(String)->Bool={ !$0.hasPrefix("Input") && !$0.hasPrefix("Manual") }
             guard manuals.count==(localRound==1 ? index+1:2),manuals[index]==record,record.round==localRound,record.depth==localDepth,
                   checked.cards[1-index]==target.cards[1-index],
                   checked.cards[index].probe.filter({keep($0.key)})==target.cards[index].probe.filter({keep($0.key)})
             else {throw Self.changed}
+            #if PXIE_NATIVE_DESK
+            readbacks=plans.map(\.trim)
+            let fronts=plans.map(\.front)
+            let table=plans[index].table
+            #else
             readbacks=try Self.trims(in:checked,profiles:profiles)
             let fronts=try Self.reports(in:checked,profiles:profiles)
             let table=try Self.cachedTable(name,in:checked)
+            #endif
             let ext=changedOffset ? ".pxreturn":".pxmanual"
             let opened=try SD200Recording.open(folder.appendingPathComponent(name+ext))
             let source:ManualSource
@@ -1956,7 +2138,7 @@ struct SD200Plan {
             let rows=checked.cards.map(\.probe)
             if rows.contains(where:{$0["RingNoStart"] != nil}) {
                 guard let key=duoKey,duoStart,conditionedDuo,DuoRecording.completedWait(rows,key:key,seconds:duoSeconds) else {throw Self.changed}
-                let proof=try DuoNoStart.published(folder,key:key)
+                let proof=try memory.map{try DuoNoStart.fromMemory($0,key:key)} ?? DuoNoStart.published(folder,key:key)
                 guard try JSONDecoder().decode(DuoNoStart.self,from:raw)==proof,
                       proof.cards.map(\.registryID)==checked.cards.map(\.identity),
                       proof.cards.allSatisfy({$0.origin=="directDMA" && $0.probeVersion==checked.version && $0.seconds==duoSeconds}),
@@ -1964,8 +2146,8 @@ struct SD200Plan {
                 let fronts=proof.cards.compactMap(\.front)
                 guard fronts.count==2 else {throw Self.changed}
                 readbacks=try Self.streamReadback(Dictionary(uniqueKeysWithValues:zip(fronts.indices,fronts)),
-                                                  in:checked,folder:folder,positions:duoPaths)
-                let levels=try StreamStartLevels.load(proof.cards[0],folder:folder)
+                                                  in:checked,folder:folder,positions:duoPaths,memory:memory)
+                let levels=try StreamStartLevels.load(proof.cards[0],folder:folder,evidence:memory.map{try StreamLevels.Evidence(proof.cards[0],folder:folder,bytes:$0.data("A-front.json"))})
                 guard levels.matches(proof.cards[0]) else {throw Self.changed}
                 quietLevels=levels
                 duoNoStart=proof
@@ -1973,7 +2155,8 @@ struct SD200Plan {
                 break
             }
             let m=try JSONDecoder().decode(DuoRecording.Index.self,from:raw)
-            let item=try SD200Recording.open(folder.appendingPathComponent(DuoRecording.filename))
+            let item=try memory.map{try SD200Recording.pairedRecording(DuoRecording.fromMemory($0),direct:true)}
+                ?? SD200Recording.open(folder.appendingPathComponent(DuoRecording.filename))
             guard case .duo(let pair,0,_,_,_)=item,pair.index==m,m.duration==duoSeconds,m.round==duoRound,m.origin=="directDMA",m.timing.triggerShared==duoStart,
                   m.timing.start?.comparatorKey==duoKey,
                   m.registryIDs==checked.cards.map(\.identity),m.probeVersion==checked.version,
@@ -1987,7 +2170,7 @@ struct SD200Plan {
                 else {throw Self.changed}
             }
             if let receipts=m.fronts {
-                readbacks=try Self.streamReadback(Dictionary(uniqueKeysWithValues:zip(receipts.indices,receipts)),in:checked,folder:folder,positions:duoPaths)
+                readbacks=try Self.streamReadback(Dictionary(uniqueKeysWithValues:zip(receipts.indices,receipts)),in:checked,folder:folder,positions:duoPaths,memory:memory)
             }
             output=item
         case .jointInput:
@@ -2181,28 +2364,34 @@ struct SD200Plan {
             output = .long(f)
         case .stream(let name, let seconds, let round, let prior):
             guard let card=after.card(name) else {throw Self.changed}
-            let saved=try RingReport.outcome(folder,card:name,noStart:card.probe["RingNoStart"]==1)
+            let quiet=card.probe["RingNoStart"]==1
+            let saved=try memory?.outcome(name,noStart:quiet) ?? RingReport.outcome(folder,card:name,noStart:quiet)
             let r=saved.report
             guard try JSONDecoder().decode(RingReport.self, from:raw) == r, r.origin == "directDMA",
                   r.probeVersion == target.version, r.card == name, r.seconds == seconds, r.round == round,
                   (prior=="wide")==r.layout.doubleWindow,
-                  (prior=="wide" || prior=="front" || prior=="step" || prior=="wait")==(r.front != nil),
+                  action.bulkRate==r.layout.bulk,
+                  (action.bulkRate != nil || prior=="wide" || prior=="front" || prior=="step" || prior=="wait")==(r.front != nil),
                   r.stimulus?.internalKey==trigger?.key,r.stimulus?.waitKey==sense?.key,
                   card.identity == r.registryID,r.checkRegistry(card.probe, closed:true) else { throw Self.changed }
             if let receipt=r.front {
                 let choices=name=="A" ? DuoPositions(position,.zero):DuoPositions(.zero,position)
-                readbacks=try Self.streamReadback([(name=="A" ? 0:1):receipt],in:checked,folder:folder,positions:choices)
+                readbacks=try Self.streamReadback([(name=="A" ? 0:1):receipt],in:checked,folder:folder,positions:choices,memory:memory)
             }
             switch saved {
             case .file(let f):
                 output = try .streamRecording(f,direct:true)
             case .quiet(let report):
                 guard prior=="wait",report.validNoStart else {throw Self.changed}
-                if report.probeVersion>=211 {quietLevels=try StreamStartLevels.load(report,folder:folder)}
+                if report.probeVersion>=211 {
+                    let evidence=try memory.map{try StreamLevels.Evidence(report,folder:folder,bytes:$0.data(name+"-front.json"))}
+                    quietLevels=try StreamStartLevels.load(report,folder:folder,evidence:evidence)
+                }
                 noStart=report
                 output=nil
             }
         }
+        try memory?.seal()
         return SD200Result(status:after, folder:folder, recording:output, duoNoStart:duoNoStart, noStart:noStart, quietLevels:quietLevels, report:diagnostic, readbacks:readbacks,tickChecks:tickChecks,startCheck:startCheck,gateCheck:gateCheck,comparatorChecks:comparatorChecks,centerChecks:centerChecks,manuals:manuals,bursts:bursts,inputs:inputs)
     }
 }
@@ -2270,3 +2459,144 @@ extension FullTriggerChoice {
     }
 }
 
+
+#if !PXIE_NATIVE_DESK
+/// Keep samples off the filesystem even in the standalone app. Transfer a
+/// validated image using two unidirectional pipes. When supported, stage
+/// frames as they arrive and wait for the closed image before publication.
+/// A stream stop is cooperative and sent only after the helper is ready.
+private final class SD200MemoryTransfer: @unchecked Sendable {
+    private let process=Process()
+    private let lock=NSLock()
+    private var diagnostic=Data()
+    private var ready=false
+    private var sentStop=false
+    private var expired=false
+
+    private func capture(_ text:Data) {
+        lock.withLock {diagnostic.append(text.prefix(8192-diagnostic.count))}
+    }
+
+    private func poll(_ stop:SD200Stop,deadline:DispatchTime) {
+        guard process.isRunning else {return}
+        let decision=lock.withLock { ()->Int in
+            if expired {return 0}
+            if DispatchTime.now()>=deadline {expired=true;return 2}
+            if ready && !sentStop && stop.requested {sentStop=true;return 1}
+            return 0
+        }
+        if decision==1 && process.isRunning {process.interrupt()}
+        if decision==2 && process.isRunning {process.terminate()}
+    }
+
+    func run(_ args:[String],plan:SD200Plan,memory:StreamMemory,prior:StreamMemory?,stop:SD200Stop,
+             monitor:SD200StreamMonitor?) throws -> Data {
+        let part:StreamMemory.Part
+        switch plan.action {
+        case .stream("A",_,_,_):part = .a
+        case .stream("B",_,_,_):part = .b
+        case .duo:part = .pair
+        default:throw SD200Plan.changed
+        }
+        let seconds=part == .pair ? plan.duoSeconds:plan.action.seconds
+        let shape:RingLayout
+        if case .stream(_,_,_,"wide")=plan.action {shape = .wide}
+        else {shape=plan.action.bulkRate.map(RingLayout.init(bulk:)) ?? .ordinary}
+        // For a brief interval both processes can own the new recording.
+        // Importing a predecessor also requires one additional helper copy.
+        let importing=prior?.importBudget ?? memory.importBudget
+        guard let cost=SD200StreamCost(seconds:seconds,both:part == .pair,layout:shape,importBytes:importing)
+        else {throw SD200Plan.changed}
+        try StreamMemory.require(cost.requiredSpace)
+        let input=Pipe(),output=Pipe(),errors=Pipe(),finished=DispatchSemaphore(value:0)
+        let sender=input.fileHandleForWriting,reader=output.fileHandleForReading,diagnostics=errors.fileHandleForReading
+        process.executableURL=ScopeHost.executable
+        let forwarding=monitor?.forward==true
+        let staged:RingInbox?
+        if forwarding {
+            guard plan.target.cards.count==2 else {throw SD200Plan.changed}
+            let ids=Dictionary(uniqueKeysWithValues:part.cards.map { ($0,plan.target.cards[$0=="A" ? 0:1].identity) })
+            staged=try RingInbox(id:memory.id,part:part,identities:ids,seconds:seconds,
+                                 version:plan.target.version,layout:shape)
+        } else {staged=nil}
+        let command=forwarding ? SD200PreviewPipe.forwardCommand:
+            monitor==nil ? StreamMemory.pipeCommand:SD200PreviewPipe.command
+        process.arguments=[command,memory.id.uuidString,prior?.id.uuidString ?? "-"]+args
+        process.standardInput=input
+        process.standardOutput=output
+        process.standardError=errors
+        process.terminationHandler={_ in finished.signal()}
+        diagnostics.readabilityHandler={ [weak self] fd in
+            let chunk=fd.availableData
+            if chunk.isEmpty {fd.readabilityHandler=nil}
+            else {self?.capture(chunk)}
+        }
+        defer {
+            diagnostics.readabilityHandler=nil
+            try? diagnostics.close()
+            try? reader.close()
+            try? sender.close()
+        }
+        guard !stop.requested,fcntl(sender.fileDescriptor,F_SETNOSIGPIPE,1) != -1 else {throw SD200Plan.changed}
+        let timer=DispatchSource.makeTimerSource(queue:.global(qos:.userInitiated))
+        let deadline=DispatchTime.now() + .seconds(seconds+130)
+        timer.schedule(deadline:.now(),repeating:.milliseconds(40))
+        timer.setEventHandler { [weak self] in self?.poll(stop,deadline:deadline) }
+        try process.run()
+        timer.resume()
+        defer {timer.cancel()}
+        var cancelledBeforeStart=false
+        func checkStart() throws {
+            if monitor != nil && stop.requested {
+                cancelledBeforeStart=true
+                throw StreamMemory.invalid
+            }
+        }
+        do {
+            func send(_ source:StreamMemory,_ role:StreamMemory.Part) throws {
+                try source.send(role,progress:{ done,total in
+                    monitor?.showHandoff(.init(receiving:false,done:done,total:total))
+                }) { data in
+                    try checkStart()
+                    try sender.write(contentsOf:data)
+                }
+            }
+            if part == .b {try send(memory,.a)}
+            if let prior {try send(prior,.pair)}
+            if let monitor {
+                try checkStart()
+                try sender.write(contentsOf:forwarding ? SD200PreviewPipe.forwardBegin:SD200PreviewPipe.begin)
+                monitor.showHandoff(nil)
+            }
+            try sender.close()
+            let readyTag=SD200PreviewPipe.ready(live:monitor != nil,forward:forwarding)
+            guard try StreamMemory.exactRead(reader,count:readyTag.count)==readyTag else {throw SD200Plan.changed}
+            lock.withLock {ready=true}
+            if let monitor {
+                try SD200PreviewPipe.receive(reader,id:memory.id,target:plan.target,monitor:monitor,inbox:staged)
+                lock.withLock {ready=false}
+            }
+            let result=try memory.receive(part,reply:true,staged:staged,progress:{ done,total in
+                monitor?.showHandoff(.init(receiving:true,done:done,total:total))
+            }) {try StreamMemory.exactRead(reader,count:$0)}
+            try StreamMemory.checkEOF(reader)
+            guard finished.wait(timeout:deadline) == .success,process.terminationReason == .exit,
+                  process.terminationStatus==0 else {throw SD200Plan.changed}
+            return result
+        } catch {
+            try? sender.close()
+            try? reader.close()
+            if process.isRunning {
+                if finished.wait(timeout:.now() + .seconds(2)) != .success && process.isRunning {process.terminate()}
+            }
+            let (timeout,message)=lock.withLock {(expired,String(decoding:diagnostic,as:UTF8.self))}
+            if cancelledBeforeStart {
+                throw ScopeError(L("Capture canceled before arming. The previous recording is unchanged."))
+            }
+            if timeout {throw ScopeError(L("The host timed out. Check the card status before trying again. No automatic retry was made."))}
+            if !message.isEmpty {throw ScopeError(message.trimmingCharacters(in:.whitespacesAndNewlines))}
+            throw error
+        }
+    }
+}
+#endif

@@ -1,5 +1,51 @@
 import Foundation
 
+/// Time available per physical DMA at the configured ADC cadence.
+/// Repeated tail/head reads consume time but retain no extra samples.
+/// The two cards in these modes run in sequence, each on its own clock.
+struct DeskReadCadence:Equatable {
+    let reads:Int
+    let retainedBlocks:Int
+    let retainedBytes:Int
+    let extraBytes:Int
+    let durationNS:Int
+    var budgetNS:Int {durationNS/reads}
+
+    init?(_ layout:RingLayout,reads:Int) {
+        guard layout.bulk != nil || layout.doubleWindow else {return nil}
+        let seconds=layout.bulk?.seconds ?? 1
+        guard reads>0,reads<=layout.limit(seconds),
+              !layout.turns || PXIeSweepComplete(UInt32(reads),layout.largeFlag) != 0 else {return nil}
+        self.reads=reads
+        let logical=layout.logicalPrefix(reads,circular:layout.turns)
+        retainedBlocks=logical/layout.units
+        guard retainedBlocks>0,retainedBlocks<=reads,logical%layout.units==0 else {return nil}
+        retainedBytes=retainedBlocks*layout.block
+        extraBytes=reads*layout.window-retainedBytes
+        durationNS=(retainedBytes/8)*layout.periodNS(seconds)
+    }
+
+    init?(_ rate:BulkRate) {self.init(RingLayout(bulk:rate),reads:rate.count)}
+
+    var retainedSize:String {
+        String(format:"%.2f MB",Double(retainedBytes)/1e6)
+    }
+
+    /// Suggest a validated larger mapping only when the current pair can
+    /// still change rate. Never silently change the settings for card B.
+    static func alternative(for rate:BulkRate?, among rates:[BulkRate]) -> BulkRate? {
+        guard rate == .large500,rates.contains(.large500),rates.contains(.eight500) else {return nil}
+        return .eight500
+    }
+
+    // Round once, toward minus infinity so a deficit never displays as
+    // spare time. A positive value also has to cover validation and waits.
+    func remainingNS(cursorToEndUS:Int) -> Int {
+        let difference=durationNS-cursorToEndUS*1000
+        return difference>=0 ? difference/reads:-((-difference+reads-1)/reads)
+    }
+}
+
 /// Draft routing for the dual stream. A duration, mode or cable change
 /// invalidates all pending requests to drive the trigger bus.
 struct DeskDuoChoice: Equatable {
@@ -34,13 +80,14 @@ struct DeskStreamPlan: Equatable {
     let sharedAvailable:Bool
     let wideCost:SD200StreamCost?
     let wideOnly:Bool
+    let bulk:BulkRate?
 
     struct Preset: Equatable {
         let seconds:Int
         let groupNS:Int
         let cost:SD200StreamCost
         let sharedAvailable:Bool
-        var divider:Int { RingReport.divider(seconds) }
+        var divider:Int { groupNS*5/4 }
     }
     enum Priority: Int,CaseIterable { case rate,space }
     enum Advice: Equatable {
@@ -92,7 +139,7 @@ struct DeskStreamPlan: Equatable {
         self.init(seconds:seconds,both:both,version:SD200Target.versionNumber,choices:choices)
     }
 
-    init?(_ target:SD200Target,preferred:SD200Operation?,single:Int,duo:DeskDuoChoice) {
+    init?(_ target:SD200Target,preferred:SD200Operation?,single:Int,duo:DeskDuoChoice,bulk:BulkRate?=nil,importBytes:Int=0) {
         let preview=SD200SingleStreams(target,preferred:single)
         let menu=SD200Operations(preview.actions,preferred:preferred)
         guard let op=menu.selected, op.group == .stream else { return nil }
@@ -100,10 +147,14 @@ struct DeskStreamPlan: Equatable {
             guard menu.actions.contains(.duo) else { return nil }
             let fixed=target.nextDuoRound != nil
             self.init(seconds:duo.selected(target),both:true,version:target.version,
-                      choices:fixed ? [20]:RingReport.duoDurations(version:target.version),fixed:fixed)
+                      choices:fixed ? [20]:RingReport.duoDurations(version:target.version),fixed:fixed,importBytes:importBytes)
             return
         }
         guard !preview.inProgress, preview.clock==nil, !RingReport.clockCheck(preview.seconds) else {return nil}
+        if let rate=SD200SingleStreams.RateChoices(menu.actions,preferred:bulk).selected {
+            self.init(seconds:rate.seconds,both:false,version:target.version,choices:[rate.seconds],bulk:rate,importBytes:importBytes)
+            return
+        }
         let permitted=preview.durations.filter { n in
             !RingReport.clockCheck(n) && preview.actions(seconds:n).contains { SD200Operation($0)==op }
         }
@@ -116,18 +167,20 @@ struct DeskStreamPlan: Equatable {
             return false
         }
         self.init(seconds:preview.seconds,both:false,version:target.version,choices:permitted,
-                  wide:!wide.isEmpty,wideOnly:!wide.isEmpty && wide.count==one.count)
+                  wide:!wide.isEmpty,wideOnly:!wide.isEmpty && wide.count==one.count,importBytes:importBytes)
     }
 
-    private init?(seconds:Int,both:Bool,version:Int,choices:[Int],wide:Bool=false,wideOnly:Bool=false,fixed:Bool=false) {
+    private init?(seconds:Int,both:Bool,version:Int,choices:[Int],wide:Bool=false,wideOnly:Bool=false,fixed:Bool=false,bulk:BulkRate?=nil,importBytes:Int=0) {
         guard choices.contains(seconds), !choices.isEmpty,
               Set(choices).count==choices.count, choices.allSatisfy(RingReport.durations.contains) else {return nil}
-        let buckets=Dictionary(grouping:choices,by:RingReport.divider)
+        self.bulk=bulk
+        let layout=bulk.map(RingLayout.init(bulk:)) ?? .ordinary
+        let buckets=Dictionary(grouping:choices,by:layout.divisor)
         let rows=buckets.keys.sorted().compactMap { d -> Row? in
             guard let options=buckets[d]?.sorted(), let first=options.first, d>0,
-                  let spec=SD200StreamCost(seconds:first,both:both) else {return nil}
-            let period=RingReport.periodNS(first)
-            guard period>0,options.allSatisfy({RingReport.periodNS($0)==period}) else {return nil}
+                  let spec=SD200StreamCost(seconds:first,both:both,layout:layout) else {return nil}
+            let period=layout.periodNS(first)
+            guard period>0,options.allSatisfy({layout.periodNS($0)==period}) else {return nil}
             return Row(id:d,seconds:options,groupNS:period,payloadMBps:spec.payloadMBps)
         }
         guard rows.count==buckets.count, let selected=rows.first(where:{$0.seconds.contains(seconds)}) else {return nil}
@@ -135,15 +188,15 @@ struct DeskStreamPlan: Equatable {
         self.selected=selected
         self.seconds=seconds
         self.both=both
-        let double=wide ? SD200StreamCost(seconds:1,both:both,layout:.wide):nil
+        let double=wide ? SD200StreamCost(seconds:1,both:both,layout:.wide,importBytes:importBytes):nil
         guard !wide || (choices.contains(1) && double != nil) else {return nil}
         let presets=choices.compactMap { n -> Preset? in
-            guard let standard=SD200StreamCost(seconds:n,both:both) else {return nil}
+            guard let standard=SD200StreamCost(seconds:n,both:both,layout:layout,importBytes:importBytes) else {return nil}
             let bound:SD200StreamCost
             if n==1, let double, wideOnly || double.requiredSpace>standard.requiredSpace {
                 bound=double
             } else {bound=standard}
-            return Preset(seconds:n,groupNS:RingReport.periodNS(n),cost:bound,
+            return Preset(seconds:n,groupNS:layout.periodNS(n),cost:bound,
                           sharedAvailable:both && !fixed && RingReport.duoSelector(n,version:version,sharedStart:true) != nil)
         }
         guard presets.count==choices.count, let active=presets.first(where:{$0.seconds==seconds}) else {return nil}
@@ -161,19 +214,9 @@ struct DeskStreamPlan: Equatable {
         return String(n)+(unit==1_000_000_000 ? " GB":" MB")
     }
 
-    /// Nearest existing ancestor of the capture root. The estimate never
-    /// creates a directory. The writer checks its actual destination again.
-    static func freeBytes() -> Int? {
-        let fm=FileManager.default
-        guard let base=fm.urls(for:.applicationSupportDirectory,in:.userDomainMask).first else {return nil}
-        let root=base.appendingPathComponent("ScopeDesk/SD200",isDirectory:true)
-        for dir in [root,root.deletingLastPathComponent(),base] where fm.fileExists(atPath:dir.path) {
-            let values=try? dir.resourceValues(forKeys:[.isDirectoryKey,.volumeAvailableCapacityKey])
-            guard values?.isDirectory==true, let n=values?.volumeAvailableCapacity, n>=0 else {return nil}
-            return n
-        }
-        return nil
-    }
+    /// Reserve headroom for the OS and display. The signed host checks
+    /// the current allowance again before it arms the first channel.
+    static func freeBytes() -> Int? {StreamMemory.availableBytes()}
 }
 
 /// A drawing can only select a draft. The sidebar still builds and checks

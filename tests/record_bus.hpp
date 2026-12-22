@@ -148,7 +148,8 @@ struct RecordBus: LinkBus {
         case 0x21010: assert(v==((crossMode||ringMode)?536870912:blockMode?PXIeStreamStride*2:524288)); break;
         case 0x2102c: assert(v==1 && starts==2); v=0; break;
         case 0x20134:
-            assert(clockPair && cmd==2 && !arm && ringMode && (streamPeriodNS==400 || streamPeriodNS==2000 || streamPeriodNS==4000 || streamPeriodNS==10000));
+            assert(clockPair && cmd==2 && !arm && ringMode && (streamPeriodNS==12 || streamPeriodNS==16 || streamPeriodNS==20 || streamPeriodNS==24 ||
+                streamPeriodNS==32 || streamPeriodNS==40 || streamPeriodNS==64 || streamPeriodNS==80 || streamPeriodNS==100 || streamPeriodNS==400 || streamPeriodNS==2000 || streamPeriodNS==4000 || streamPeriodNS==10000));
             assert(clockWrites<2 && v==(clockWrites ? 0x6801e848u:0xe801e848u));
             ++clockWrites;
             break;

@@ -49,7 +49,7 @@ public:
     uint32_t refresh(unsigned i,bool list,Mapping &m) {
         if (i>=3 || !online() || !commands[i] || !buffers[i] || list!=(i!=0) ||
             m.prepared || m.bytes || sizes[i]!=m.capacity || !m.capacityOK(list) ||
-            sizes[i]!=(list ? page:unsigned(PXIeWaveBufferBytes))) return uint32_t(kIOReturnBadArgument);
+            (list ? sizes[i]!=page:(sizes[i]!=PXIeWaveBufferBytes && sizes[i]!=PXIeBulkBufferBytes && sizes[i]!=PXIeLargeBufferBytes && sizes[i]!=PXIeEightBufferBytes))) return uint32_t(kIOReturnBadArgument);
         IOAddressSegment cpu{};
         const auto rc=buffers[i]->GetAddressRange(&cpu);
         if (rc!=kIOReturnSuccess) return uint32_t(rc);

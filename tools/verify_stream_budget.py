@@ -40,8 +40,23 @@ def summarize(rows, stats, *, origin, card, registry, version, paired=False, gat
     seconds = stats['requestedSeconds']
     wraps, _, deadline = ring.flow_limits(seconds)
     ns = ring.PERIOD_NS[seconds]
-    units = 2 if stats.get('windowBytes') == ring.DOUBLE_SIZE else 1
+    width = stats.get('windowBytes')
+    if width in (ring.BULK_SIZE, ring.LARGE_SIZE, ring.EIGHT_SIZE):
+        ns = stats['divisor']*4//5
+        profiles = [limit for limit, period in ring.BULK_PERIOD.items()
+                    if ns == period and seconds == ring.bulk_seconds(limit)
+                    and width == ring.bulk_size(limit)]
+        ring.require(len(profiles) == 1 and not paired and ns*5 == stats['divisor']*4
+                     and version >= ring.bulk_version(profiles[0]), 'bulk format')
+        if profiles[0] in ring.TURN_PERIOD:
+            wraps, deadline = ring.bulk_version(profiles[0]), ring.turn_deadline(profiles[0])
+        else:
+            deadline = ring.DEADLINE*ns//1000
+        units = (width-ring.OVERLAP)//ring.STEP
+    else:
+        units = 2 if stats.get('windowBytes') == ring.DOUBLE_SIZE else 1
     stride = units*ring.STEP
+    _, parts = ring.boundaries(stride)
     before, latch, after, fetch, master, lead, ends = [], [], [], [], [], [], []
     previous = 0
     for i, offset, begin, end, start, stop, position, bus in rows:
@@ -51,7 +66,7 @@ def summarize(rows, stats, *, origin, card, registry, version, paired=False, gat
         fetch.append(end-begin)
         master.append(bus)
         previous = end
-        part, boundary = ring.FLOW_PARTS.get(i, (4, 0)) if wraps else (4, 0)
+        part, boundary = parts.get(i, (4, 0)) if wraps else (4, 0)
         # At a rollover the four reads all wait for the same slot boundary.
         pace = boundary if part < 4 else len(ends)*stride
         lead.append(position-pace-stride-ring.OVERLAP-ring.GUARD-64)

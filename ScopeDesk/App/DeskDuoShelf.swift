@@ -268,7 +268,15 @@ struct DeskDuoRepeatControls:View {
         let match:DeskDuoMatch?
         let attempt:Int
     }
+    private var inMemory:Bool {
+        guard let match else {return false}
+        return desk.memoryRecords.contains { entry in
+            entry.closed==match.status && entry.paired && entry.reports.count==2 &&
+            entry.reports.allSatisfy {$0.pairedArm != nil && !$0.stoppedEarly}
+        }
+    }
     private var available:Bool {
+        if inMemory {return true}
         guard let match,let hits,hits.count==1,let last=hits.first else {return false}
         return last.match==match && last.index.round==pass-1 && !last.index.stoppedEarly
     }
@@ -295,7 +303,7 @@ struct DeskDuoRepeatControls:View {
                 .font(.caption).foregroundStyle(DeskColor.muted)
             Text(L("Keep all cables disconnected. Stopping early ends this series."))
                 .font(.callout).foregroundStyle(DeskColor.ink)
-            if hits==nil {
+            if hits==nil && !inMemory {
                 HStack {ProgressView().controlSize(.small); Text(L("Checking both stream headers…"))}
             } else if !available {
                 Text(L("A single matching recording is required to continue."))

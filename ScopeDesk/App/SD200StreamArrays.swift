@@ -33,7 +33,7 @@ enum SD200ArrayIO {
     }
 
     static func publish<Result:Encodable>(_ url:URL, suffix:String, error:ScopeError,
-                                        build:(URL)throws->Result) throws -> Result {
+                                        progress:StreamSaveProgress?=nil,build:(URL)throws->Result) throws -> Result {
         try Task.checkCancellation()
         guard url.isFileURL, url.pathExtension==suffix, url.lastPathComponent.count>1+suffix.count,
               !FileManager.default.fileExists(atPath:url.path) else {throw error}
@@ -46,6 +46,7 @@ enum SD200ArrayIO {
         encoder.outputFormatting=[.prettyPrinted,.sortedKeys,.withoutEscapingSlashes]
         try write(staging.appendingPathComponent("index.json")) { try $0.write(contentsOf:encoder.encode(result)) }
         try Task.checkCancellation()
+        try progress?.update(.publishing)
         guard renamex_np(staging.path,url.path,UInt32(RENAME_EXCL))==0 else {throw error}
         published=true
         return result
@@ -93,8 +94,37 @@ struct SD200StreamArrays: Encodable, Equatable {
         ScopeError(L("Choose a writable folder and a new .pxadc name. Existing files are kept."))
     }
 
-    private static func writeCard(_ file: RingFile, _ levels: StreamLevels?, to folder: URL) throws -> Card {
+    /// Reuse one output page. Load relative to the slice, including on
+    /// odd byte boundaries, without modifying the evidence in the frame.
+    static func unpack(_ raw:Data,into samples:inout Data) throws {
+        guard !raw.isEmpty,raw.count%8==0 else {throw SD200Recording.invalid}
+        if samples.count != raw.count {samples=Data(count:raw.count)}
+        raw.withUnsafeBytes { (input:UnsafeRawBufferPointer) in
+            samples.withUnsafeMutableBytes { (output:UnsafeMutableRawBufferPointer) in
+                var i=0
+                #if _endian(little)
+                // Two complete groups per vector. Arithmetic shift preserves
+                // negative 10-bit codes. The last group can be unpaired.
+                while i+16<=input.count {
+                    let words=input.loadUnaligned(fromByteOffset:i,as:SIMD8<Int16>.self)
+                    output.storeBytes(of:words &>> 6,toByteOffset:i,as:SIMD8<Int16>.self)
+                    i+=16
+                }
+                #endif
+                while i<input.count {
+                    let word=input.loadUnaligned(fromByteOffset:i,as:Int16.self)
+                    let code=Int16(littleEndian:word) >> 6
+                    output.storeBytes(of:code.littleEndian,toByteOffset:i,as:Int16.self)
+                    i+=2
+                }
+            }
+        }
+    }
+
+    private static func writeCard(_ file: RingFile, _ levels: StreamLevels?, to folder: URL,
+                                  progress:StreamSaveProgress?) throws -> Card {
         let r = file.report
+        try progress?.update(.writing(r.card,0,r.groups))
         let prefix = try header(groups:r.groups)
         let name = r.card+".npy"
         var hash = SHA256()
@@ -108,17 +138,12 @@ struct SD200StreamArrays: Encodable, Equatable {
             try append(prefix)
             // Each retained group contains L0, L1, L2, L3, already in the
             // order of the two candidate rows. Only the alignment changes.
+            var samples=Data()
             try file.visitRetained { raw in
                 try Task.checkCancellation()
-                var samples = raw
-                samples.withUnsafeMutableBytes { (p: UnsafeMutableRawBufferPointer) in
-                    for j in stride(from:0,to:p.count,by:2) {
-                        let word = p.loadUnaligned(fromByteOffset:j,as:Int16.self)
-                        let code = Int16(littleEndian:word) >> 6
-                        p.storeBytes(of:code.littleEndian,toByteOffset:j,as:Int16.self)
-                    }
-                }
+                try unpack(raw,into:&samples)
                 try append(samples)
+                try progress?.update(.writing(r.card,(size-prefix.count)/8,r.groups))
             }
             guard size == prefix.count+8*r.groups, try f.offset() == UInt64(size) else {throw SD200Recording.invalid}
         }
@@ -129,18 +154,30 @@ struct SD200StreamArrays: Encodable, Equatable {
                     circular:r.circular,stoppedEarly:r.stoppedEarly,front:r.front,estimates:levels)
     }
 
-    static func export(_ item: SD200Recording, to url: URL, fixture: Bool = false) throws -> Self {
+    static func export(_ item: SD200Recording, to url: URL, fixture: Bool = false,
+                       progress:StreamSaveProgress?=nil) throws -> Self {
         guard item.supportsStreamArrays, let selected = item.streamFile,
               selected.report.origin == (fixture ? "fixture":"directDMA") else {throw SD200Recording.invalid}
-        return try SD200ArrayIO.publish(url,suffix:"pxadc",error:outputError) { staging in
-            try build(item, in:staging)
+        try progress?.begin()
+        let prior=SD200ReadStage.observer
+        let observer:SD200ReadStage.Observer={ stage in
+            try Task.checkCancellation()
+            if case .frames(let card,let n,let total)=stage {
+                try progress?.update(.checking(card,n,total))
+            }
+            try prior?(stage)
+        }
+        return try SD200ReadStage.$observer.withValue(observer) {
+            try SD200ArrayIO.publish(url,suffix:"pxadc",error:outputError,progress:progress) { staging in
+                try build(item,in:staging,progress:progress)
+            }
         }
     }
 
-    private static func build(_ item:SD200Recording, in staging:URL) throws -> Self {
+    private static func build(_ item:SD200Recording,in staging:URL,progress:StreamSaveProgress?) throws -> Self {
         // Reopen and compare both members, including plans, to the snapshot
         // on screen. Each DMA frame is checked again as the array is written.
-        let current = try SD200Recording.open(item.file)
+        let current = try SD200Recording.recheckStream(item)
         guard current.supportsStreamArrays, item.streamStart == current.streamStart else {throw SD200Recording.invalid}
         let files: [(RingFile, StreamLevels?)]
         let manifest: String?
@@ -169,19 +206,29 @@ struct SD200StreamArrays: Encodable, Equatable {
         default: throw SD200Recording.invalid
         }
         let r = files[0].0.report
-        let cards = try files.map { try writeCard($0.0,$0.1,to:staging) }
+        let cards = try files.map { try writeCard($0.0,$0.1,to:staging,progress:progress) }
         let result = Self(origin:r.origin,probeVersion:r.probeVersion,divisor:r.divisor,
                           nominalIntervalNS:r.divisor*2/5,start:trigger,duoManifestSHA256:manifest,cards:cards)
         return result
     }
 }
 
+extension RingFile {
+    /// A live RAM capture carries its own evidence. Missing attachments
+    /// remain reviewable as raw codes, without offering a doomed export.
+    var supportsArrayExport:Bool {
+        guard report.hasPairedColumns,ScopeFrame.streamDivisors.contains(report.divisor)
+        else {return false}
+        if let image {return (report.front != nil)==(image.front != nil)}
+        return url.isFileURL
+    }
+}
+
 extension SD200Recording {
     var supportsStreamArrays: Bool {
-        guard supportsStreamPairs else {return false}
         if case .duo(let pair,_,_,_,_) = self {
-            return pair.a.report.hasPairedColumns && pair.b.report.hasPairedColumns
+            return pair.a.supportsArrayExport && pair.b.supportsArrayExport
         }
-        return true
+        return streamFile?.supportsArrayExport==true
     }
 }

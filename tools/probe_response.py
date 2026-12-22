@@ -7,7 +7,6 @@ import argparse
 from array import array
 from hashlib import sha256
 from itertools import chain
-from math import ceil
 import json
 from pathlib import Path
 import re
@@ -26,10 +25,19 @@ else:
 class Lane:
     """Track crossing positions continuously across chunk boundaries."""
     def __init__(self, seed, nominal):
-        ordered=sorted(seed)
+        counts=[0]*1024
+        for value in seed:
+            counts[value+512]+=1
+        n=sum(counts)
+        def rank(index):
+            for code,hits in enumerate(counts,-512):
+                if index<hits:
+                    return code
+                index-=hits
+            raise ValueError("empty ADC distribution")
         self.nominal=nominal
-        self.low=ordered[len(ordered)//4]
-        self.high=ordered[3*len(ordered)//4]
+        self.low=rank(n//4)
+        self.high=rank(3*n//4)
         span=self.high-self.low
         self.tolerance=max(3,span*12//100)
         self.negative=self.low+span*35//100
@@ -112,19 +120,37 @@ class Lane:
                     worstWidthErrorGroups=self.worst_width if self.cycles else None)
 
 
-def analyze(chunks,period_us,expected_groups,digest):
+def bounds(ns, width=None):
+    """Retained group count and largest physical payload for each divider."""
+    if ns in ring.TURN_PERIOD.values():
+        candidates={ring.bulk_size(n):n for n,p in ring.TURN_PERIOD.items() if p==ns}
+        options=candidates.keys()
+        require(width is None or width in options, "unsupported bulk width")
+        stride=(min(options) if width is None else width)-ring.OVERLAP
+        groups=stride//8
+        seconds=ring.bulk_seconds(candidates[stride+ring.OVERLAP])
+        blocks=(seconds*1_000_000_000+groups*ns-1)//(groups*ns)
+        return blocks*groups,stride
+    require(ns in ring.PERIOD_NS.values(),'unsupported group period')
+    return 46875*3840,(2 if ns==400 else 1)*ring.STEP
+
+
+def analyze(chunks,period_us,expected_groups,digest,*,width=None):
     require((type(period_us) is int and period_us in (1,2,4,5,10)) or
-            (type(period_us) is float and period_us in (0.4,0.6)),'unsupported group period')
-    require(0<expected_groups<=46875*3840,'unsupported group count')
-    nominal=5000/3 if period_us==0.6 else 2500 if period_us==0.4 else 1000//period_us
+            (type(period_us) is float and (period_us in (0.4,0.6) or
+             any(period_us==ns/1000 for ns in ring.TURN_PERIOD.values()))),'unsupported group period')
+    ns=round(period_us*1000)
+    maximum,stride=bounds(ns,width)
+    require(type(expected_groups) is int and 0<expected_groups<=maximum,'unsupported group count')
+    nominal=1_000_000/ns if 1_000_000%ns else 1_000_000//ns
     it=iter(chunks)
     sample=bytearray()
-    seed_limit=min(expected_groups,ceil(nominal*32))
+    seed_limit=min(expected_groups,(32_000_000+ns-1)//ns)
     # Never restart the edge counter when a window ends. Include the full
     # first block even if it straddles the chosen quantile seed.
     while len(sample)<seed_limit*8:
         chunk=next(it,None)
-        require(chunk and len(chunk)%8==0 and len(chunk)<=ring.STEP,'missing or partial ADC groups')
+        require(chunk and len(chunk)%8==0 and len(chunk)<=stride,'missing or partial ADC groups')
         sample.extend(chunk)
     require(len(sample)<=expected_groups*8,'wrong sample count')
     def words(data):
@@ -137,7 +163,7 @@ def analyze(chunks,period_us,expected_groups,digest):
     h=sha256()
     count=0
     for data in chain((sample,),it):
-        require(data and len(data)%8==0,'partial ADC groups')
+        require(data and len(data)%8==0 and (data is sample or len(data)<=stride),'partial or oversized ADC groups')
         require(not data[::2].translate(ring.ALIGN).strip(b'\0'),'unaligned ADC words')
         h.update(data)
         count+=len(data)//8
@@ -155,23 +181,36 @@ def analyze(chunks,period_us,expected_groups,digest):
 def analyze_member(path,info,divider):
     # Only the complete recording reader supplies these sizes and digests.
     # Keep the readback bounded, without merging overlap or the two clocks.
-    ns=ring.PERIOD_NS[info['requestedSeconds']]
-    require(divider*4==ns*5 and (ns in (400,600) or ns%1000==0),'invalid stream divider')
+    width=info.get('windowBytes',ring.SIZE)
+    seconds=info['requestedSeconds']
+    stride=width-ring.OVERLAP
+    ns=divider*4//5
+    if width in (ring.BULK_SIZE,ring.LARGE_SIZE,ring.EIGHT_SIZE):
+        matches=[n for n,p in ring.BULK_PERIOD.items() if ns==p and
+                 width==ring.bulk_size(n) and seconds==ring.bulk_seconds(n)]
+        require(len(matches)==1 and stride==bounds(ns,width)[1],'bulk window or duration')
+        circular=matches[0] in ring.TURN_PERIOD
+    else:
+        require((width==ring.SIZE or (width==ring.DOUBLE_SIZE and seconds==1))
+                and ns==ring.PERIOD_NS[seconds],'recording window or duration')
+        circular=seconds in ring.FLOW_PROFILES
+    require(divider*4==ns*5,'invalid stream divider')
+    frame_size=width+ring.FIXED.size+ring.TAIL.size
     def read():
         full=sha256()
         with path.open('rb') as f:
             full.update(f.read(ring.HEADER))
             carry=b''
             for i in range(info['frames']):
-                frame=f.read(ring.FRAME)
-                require(len(frame)==ring.FRAME,'truncated window')
+                frame=f.read(frame_size)
+                require(len(frame)==frame_size,'truncated window')
                 full.update(frame)
-                kept,carry=ring.logical_block(i,info['requestedSeconds'] in ring.FLOW_PROFILES,frame[320:-16],carry)
+                kept,carry=ring.logical_block(i,circular,frame[ring.FIXED.size:-ring.TAIL.size],carry,stride)
                 if kept:
                     yield kept
             require(not carry,'incomplete circular window')
             require(not f.read(1) and full.hexdigest()==info['fileSHA256'],'stream changed during analysis')
-    return analyze(read(),ns/1000 if ns%1000 else ns//1000,info['groups'],info['retainedSHA256'])
+    return analyze(read(),ns/1000 if ns%1000 else ns//1000,info['groups'],info['retainedSHA256'],width=width)
 
 
 def from_stream(path,fixture=False):

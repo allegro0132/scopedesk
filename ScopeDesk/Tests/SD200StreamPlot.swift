@@ -85,12 +85,20 @@ extension SD200HardwarePlot {
             for lane in 0...1 {
                 check(pair.codes[lane],lane,paired:true)
                 if let plan {check(pair.estimates![lane],lane,plan.scales[lane],paired:true)}
-                let bins=d.inputBins(lane)
-                precondition(bins.count==128)
-                for (i,bin) in bins.enumerated() {
-                    let range=i*30..<(i+1)*30
-                    let raw=columns[lane][range]+columns[lane+2][range]
-                    precondition(bin.high==raw.max() && bin.low==raw.min())
+                for expanded in [false,true] {
+                    let bins=d.inputBins(lane,expanded:expanded)
+                    let width=expanded ? 4:30
+                    precondition(bins.count==(expanded ? 960:128) && bins.count*width==n)
+                    let first=d.window.bins(lane,expanded:expanded)
+                    let second=d.window.bins(lane+2,expanded:expanded)
+                    for (i,bin) in bins.enumerated() {
+                        let range=i*width..<(i+1)*width
+                        let a=columns[lane][range],b=columns[lane+2][range]
+                        precondition(first[i].low==a.min() && first[i].high==a.max())
+                        precondition(second[i].low==b.min() && second[i].high==b.max())
+                        let raw=a+b
+                        precondition(bin.high==raw.max() && bin.low==raw.min())
+                    }
                 }
             }
             compared+=1
@@ -270,7 +278,7 @@ extension SD200HardwarePlot {
         invalidOverlap[PXIeStreamBlockBytes-2] |= 1
         push(raw,"A",4,1,invalidOverlap)
         precondition(raw.display().isEmpty)
-        print("SD200 two-input preview:",compared,"paired comparisons,",compared*256,"bin checks")
+        print("SD200 two-input preview:",compared,"paired comparisons,",compared*2*(128+960),"bin checks")
         print("SD200 live preview: \(plans.count) plans, \(RingReport.durations.count) durations, \(RingReport.duoDurations.count) pairs, rails, overlap, timing and refusal checks")
         for path in args.dropFirst(4) {
             let url=URL(fileURLWithPath:path)

@@ -9,11 +9,11 @@ import json
 if __package__:
     from .verify_stream_codes import add_block, levels, ordinary_clock
     from .verify_stream_levels import verified_front, same
-    from .verify_ring import inspect, require, LIMITS, SIZE, STEP, same as exact
+    from .verify_ring import inspect, require, LIMITS, SIZE, STEP, same as exact, BULK_SIZE, LARGE_SIZE, EIGHT_SIZE, DOUBLE_SIZE, bulk_clock
 else:
     from verify_stream_codes import add_block, levels, ordinary_clock
     from verify_stream_levels import verified_front, same
-    from verify_ring import inspect, require, LIMITS, SIZE, STEP, same as exact
+    from verify_ring import inspect, require, LIMITS, SIZE, STEP, same as exact, BULK_SIZE, LARGE_SIZE, EIGHT_SIZE, DOUBLE_SIZE, bulk_clock
 
 # Ordinary selectors. The isolated 1 s wide request has its own frame count.
 METHODS = {1:(11,500), 2:(12,500), 12:(13,500), 8:(4,2500), 60:(5,2500),
@@ -23,15 +23,22 @@ METHODS = {1:(11,500), 2:(12,500), 12:(13,500), 8:(4,2500), 60:(5,2500),
 def expected(folder, report, state, window, *, raw=False):
     """Inputs already verified by verify_ring.inspect in the same pass."""
     v, seconds = report['probeVersion'], report['seconds']
-    require(v >= 237 and ordinary_clock(report,state) and seconds in METHODS and
-            len(window) == SIZE, 'preview requires an ordinary two-input front-end stream')
-    selector, div = METHODS[seconds]
-    wide = 'RingWindowBytes' in state
-    if wide:
-        require(seconds == 1 and v >= 268 and state['RingWindowBytes'] == 61696 and
-                state['RingFrontKey'] == 1000 and state['RingRound'] == 1, 'wide window clock')
-        selector = 48
-    count_limit = 326 if wide else LIMITS[seconds]
+    require(v >= 237 and ordinary_clock(report,state) and len(window) == SIZE,
+            'preview requires an ordinary two-input front-end stream')
+    width = state.get('RingWindowBytes')
+    if width in (BULK_SIZE,LARGE_SIZE, EIGHT_SIZE):
+        selector, div, count, target = bulk_clock(report,state)
+        count_limit = state['RingLimit']
+    else:
+        require(seconds in METHODS and width in (None,DOUBLE_SIZE), 'unsupported preview shape')
+        selector, div = METHODS[seconds]
+        if width == DOUBLE_SIZE:
+            require(seconds == 1 and v >= 268 and state['RingFrontKey'] == 1000 and
+                    state['RingRound'] == 1, 'wide window clock')
+            selector = 48
+        target = LIMITS[seconds]
+        count_limit = 326 if width else target
+        count = report['stats']['frames']*(2 if width else 1)
     ratio = (1 << 25) | div
     require(state.get('StreamClockSteps') == 31 and state.get('StreamClockRatio') == ratio and
             state.get('StreamDivisor') == div and state.get('RingLimit') == count_limit,
@@ -39,13 +46,12 @@ def expected(folder, report, state, window, *, raw=False):
     front = report['front']
     fields = front['fields']
     ordinal = state['RingRound']
-    count = report['stats']['frames']*(2 if wide else 1)
     code_bytes = window[:STEP]
     hist = [Counter() for _ in range(4)]
     add_block(hist,code_bytes)
     n = STEP // 8
     codes = levels(hist,report['card'],report['registryID'],report['origin'],report['sha256'],
-                   v,ordinal,div,n,count < LIMITS[seconds])
+                   v,ordinal,div,n,count < target)
     mv = verified_front(folder,codes,front,False,clock_pair=True,report=report)
     require(mv.get('unit') == 'mV-est' and len(mv['scales']) == 2, 'unverified preview plan')
     values = [q >> 6 for q, in iter_unpack('<h', code_bytes)]
@@ -70,7 +76,7 @@ def expected(folder, report, state, window, *, raw=False):
                     atMinRail=row['atMinRail'],atMaxRail=row['atMaxRail'])
 
     item = dict(card=report['card'],unit='code' if raw else 'mV-est',index=count-1,
-                target=LIMITS[seconds],divisor=div,groups=n,nominalMS=n*div*8e-7,
+                target=target,divisor=div,groups=n,nominalMS=n*div*8e-7,
                 windowSHA256=sha256(window).hexdigest(),bins=list(map(envelope,columns)),
                 codes=list(map(reading,codes['lanes'])),timebaseVerified=False,
                 voltageVerified=False,physicalChannelsVerified=False)

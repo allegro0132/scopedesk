@@ -9,6 +9,7 @@ import time
 
 MODELS = {0x76d0: 2, 0x76d1: 4}
 BAR0_BYTES = 256 * 1024
+MAX_PROBE_VERSION = 290
 
 
 def bdf_tuple(value):
@@ -128,7 +129,7 @@ def probe_matches(card):
     if 'ProbeVersion' in probe or 'IDStatus' in probe or 'Subsystem' in probe:
         vendor, product = (int(s, 16) for s in card['subsystem'].split(':'))
         link = probe.get('LinkStatus', 0)
-        if (probe.get('ProbeVersion') not in range(2, 281)
+        if (probe.get('ProbeVersion') not in range(2, MAX_PROBE_VERSION + 1)
                 or probe.get('Subsystem') != vendor | (product << 16)
                 or probe.get('BAR0Type') not in (0, 4, 8, 12)
                 or not 0 <= probe.get('PCICommand', -1) < 0xffff
@@ -184,7 +185,7 @@ def transfer_verified(card):
     version = p.get('ProbeVersion', 0)
     done = p.get('TopazDoneStatus' if version >= 7 else 'ConfigStatus', -1)
     signature = p.get('TopazSignature' if version >= 7 else 'FPGASignature')
-    return (identity_matches(card) and 5 <= version <= 280
+    return (identity_matches(card) and 5 <= version <= MAX_PROBE_VERSION
             and p.get('TopazStage') == 8 and p.get('TopazFailure') == 0
             and p.get('TopazRestored') == 1 and p.get('TopazWords') == 1_481_666
             and p.get('TopazDrains') == 185_209 and 0 <= done < 0xffffffff and done & 0x20 != 0
@@ -195,7 +196,7 @@ def transfer_verified(card):
 def fpga_matches(card):
     probe = card.get('probe') or {}
     status = probe.get('ConfigStatus', -1)
-    return (identity_matches(card) and probe.get('ProbeVersion') in range(4, 281)
+    return (identity_matches(card) and probe.get('ProbeVersion') in range(4, MAX_PROBE_VERSION + 1)
             and probe.get('CoreDescriptor') == 0x50489030
             and probe.get('IOPortDescriptor') == 0x02090004 and probe.get('DMABase') == 0x2000
             and probe.get('FPGAProbe') == 2 and 0 <= status < 0xffffffff and status & 0x20 != 0
@@ -207,7 +208,7 @@ def fpga_matches(card):
 def board_inventory(card):
     """Decode only a CRC-checked capability node on a still-verified service."""
     p = card.get('probe') or {}
-    if not fpga_matches(card) or p.get('ProbeVersion') not in range(9, 281) or any(p.get(k) != v for k, v in dict(
+    if not fpga_matches(card) or p.get('ProbeVersion') not in range(9, MAX_PROBE_VERSION + 1) or any(p.get(k) != v for k, v in dict(
             SurveyFailure=0, TableFailure=0, SurveyRestored=1).items()):
         return None
     count, nodes = p.get('TableReads', 0), p.get('TableNodes', 0)
@@ -237,7 +238,7 @@ def board_inventory(card):
 def board_startup(card):
     """Prefer only complete, internally consistent observations from this service."""
     p = card.get('probe') or {}
-    if (p.get('ProbeVersion') not in range(11, 281) or not transfer_verified(card) or not board_inventory(card)
+    if (p.get('ProbeVersion') not in range(11, MAX_PROBE_VERSION + 1) or not transfer_verified(card) or not board_inventory(card)
             or any(p.get(k) != v for k, v in dict(
                 TableCRC=0x625f, StartStage=14, StartFailure=0, StartRestored=1,
                 StartWrites=76 if p['ProbeVersion']>=68 else 75, StartFrames=27,
