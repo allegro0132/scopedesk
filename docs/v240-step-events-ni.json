@@ -1,0 +1,117 @@
+{
+  "ni": "26.8",
+  "virtualReplay": true,
+  "allFrames": true,
+  "timebaseVerified": false,
+  "externalTriggerVerified": false,
+  "files": [
+    {
+      "card": "A",
+      "version": 240,
+      "sourceSHA256": "e74df5d7e72b88acf5433873bb7e4c47dd0ba12404286ed40171fc55e92138a5",
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "sourceBindings": [
+        "0x1000cb777",
+        "0x1000cb778"
+      ],
+      "records": 4,
+      "tags": [
+        2,
+        3,
+        7,
+        5,
+        4,
+        2,
+        3,
+        7,
+        5,
+        4,
+        2,
+        3,
+        7,
+        5,
+        4,
+        2,
+        3,
+        7,
+        5,
+        4
+      ],
+      "firstGroups": [
+        45050766,
+        205269437,
+        207275932,
+        204997062
+      ],
+      "ticksByRecord": [
+        -19,
+        -19,
+        -19,
+        -19
+      ],
+      "slotBytes": 134217728,
+      "eventWords": 20,
+      "input": 1,
+      "rising": true,
+      "levelMV": 40,
+      "dmaCalls": 2756,
+      "splitFrames": 0,
+      "fetches": 2756,
+      "readoutOperations": 79924
+    },
+    {
+      "card": "B",
+      "version": 240,
+      "sourceSHA256": "03c98a22ceb22e1fa23810e50e01051bed449f855dcd285018b855c69af7e3a0",
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "sourceBindings": [
+        "0x1000cb777",
+        "0x1000cb778"
+      ],
+      "records": 4,
+      "tags": [
+        2,
+        3,
+        7,
+        5,
+        4,
+        2,
+        3,
+        7,
+        5,
+        4,
+        2,
+        3,
+        7,
+        5,
+        4,
+        2,
+        5,
+        3,
+        7,
+        4
+      ],
+      "firstGroups": [
+        45229871,
+        207080171,
+        207089686,
+        207160314
+      ],
+      "ticksByRecord": [
+        -19,
+        -19,
+        -19,
+        -19
+      ],
+      "slotBytes": 134217728,
+      "eventWords": 20,
+      "input": 0,
+      "rising": false,
+      "levelMV": -40,
+      "dmaCalls": 2756,
+      "splitFrames": 0,
+      "fetches": 2756,
+      "readoutOperations": 79924
+    }
+  ]
+}

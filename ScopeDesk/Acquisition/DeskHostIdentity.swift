@@ -1,0 +1,62 @@
+import Foundation
+import Security
+
+/// A single, fixed destination for the CLI client, native workspace and
+/// Finder launcher. This file contains no driver imports or process control.
+enum DeskHostIdentity {
+    static let bundle = URL(fileURLWithPath: "/Applications/PXIeHost.app", isDirectory: true)
+    static let executable = bundle.appendingPathComponent("Contents/MacOS/PXIeHost")
+    static let identifier = "com.allegro.pxiehost"
+
+    static func verifiedRule() -> SecRequirement? {
+        let requirement = "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"XMK4M33WP7\""
+        var signed: SecStaticCode?, rule: SecRequirement?
+        guard executable.resolvingSymlinksInPath().path == executable.path,
+              SecStaticCodeCreateWithPath(bundle as CFURL, [], &signed) == errSecSuccess,
+              SecRequirementCreateWithString(requirement as CFString, [], &rule) == errSecSuccess,
+              let signed, let rule,
+              SecStaticCodeCheckValidity(signed, SecCSFlags(rawValue: kSecCSStrictValidate), rule) == errSecSuccess
+        else { return nil }
+        return rule
+    }
+}
+
+/// Package information for troubleshooting only. The build number and
+/// active DEXT ABI can differ during an upgrade. Neither authenticates a
+/// host or allows opening a driver. A proof still requires checkedHost().
+struct DeskHostBuild: Equatable, Sendable {
+    let number: Int
+    let linkVersion: Int?
+
+    init?(_ info:[String:Any]) {
+        guard info["CFBundleIdentifier"] as? String == DeskHostIdentity.identifier,
+              info["CFBundleExecutable"] as? String == "PXIeHost",
+              let raw = info["CFBundleVersion"] as? String, let build = Int(raw),
+              (1...999999999).contains(build), String(build) == raw else { return nil }
+        number = build
+        if info["SD200NativeDesk"] as? Bool == true,
+           let api = info["SD200DeskLinkVersion"] as? Int, (18..<65536).contains(api) {
+            linkVersion = api
+        } else {
+            linkVersion = nil
+        }
+    }
+
+    static var plist: URL {
+        DeskHostIdentity.bundle.appendingPathComponent("Contents/Info.plist")
+    }
+
+    static func read() -> DeskHostBuild? {
+        let url = plist
+        guard url.resolvingSymlinksInPath().path == url.path,
+              let attributes = try? FileManager.default.attributesOfItem(atPath:url.path),
+              attributes[.type] as? FileAttributeType == .typeRegular,
+              let size = attributes[.size] as? NSNumber, (1...65536).contains(size.intValue),
+              let file = try? FileHandle(forReadingFrom:url) else { return nil }
+        defer { try? file.close() }
+        guard let data = try? file.read(upToCount:65537), data.count == size.intValue,
+              let info = try? PropertyListSerialization.propertyList(from:data,format:nil) as? [String:Any]
+        else { return nil }
+        return DeskHostBuild(info)
+    }
+}

@@ -1,0 +1,3 @@
+"host.installation" = "Check that /Applications/PXIeHost.app is the signed build with ScopeDesk.";
+"host.running" = "Another copy of PXIeHost is running. When capture has finished, quit it and reopen ScopeDesk.";
+"host.opening" = "Could not open the native workspace. Check PXIeHost in Finder.";

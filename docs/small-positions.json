@@ -1,0 +1,150 @@
+{
+  "boards": [
+    {
+      "card": "A",
+      "pairs": 729,
+      "profiles": [
+        {
+          "bandMHz": 20,
+          "comparisonSHA256": "ab90cfe363a989b3786f2e2b960d0d5bfa2907dbb0923a4691725d0c3c70c05b",
+          "largestRoundingMV": 0.00806457231004691,
+          "rangeMV": 100,
+          "settings": 81
+        },
+        {
+          "bandMHz": 175,
+          "comparisonSHA256": "5519b6e8d90b444813625e6f8b066ef967d5522d823440b85ccebacc25c3ea7d",
+          "largestRoundingMV": 0.00806457231004691,
+          "rangeMV": 100,
+          "settings": 81
+        },
+        {
+          "bandMHz": 300,
+          "comparisonSHA256": "627f5b2beb1ac6093f488dfba20363b0fd36e6ba093477b7db63dddc43485421",
+          "largestRoundingMV": 0.00806457231004691,
+          "rangeMV": 100,
+          "settings": 81
+        },
+        {
+          "bandMHz": 20,
+          "comparisonSHA256": "8897b340096c2ab10d06c068dcd42a39c995ae84a10ae566b65925a8f3aa3366",
+          "largestRoundingMV": 0.008783494114153294,
+          "rangeMV": 200,
+          "settings": 81
+        },
+        {
+          "bandMHz": 175,
+          "comparisonSHA256": "1f5cb20250d5883629750633d8e1d526a76171fadcde99cb9aaf3de4cdf0093c",
+          "largestRoundingMV": 0.008783494114153294,
+          "rangeMV": 200,
+          "settings": 81
+        },
+        {
+          "bandMHz": 300,
+          "comparisonSHA256": "0e9818ee83e2796383773284b9ab63d3f52b7e9e9e8ee60f3ace96fe41adc895",
+          "largestRoundingMV": 0.008783494114153294,
+          "rangeMV": 200,
+          "settings": 81
+        },
+        {
+          "bandMHz": 20,
+          "comparisonSHA256": "ad94c696c2ca7f79cb9097a956e03b085b82decab1db5afe7da595eda00c6054",
+          "largestRoundingMV": 0.00878278514985023,
+          "rangeMV": 500,
+          "settings": 81
+        },
+        {
+          "bandMHz": 175,
+          "comparisonSHA256": "7c637f7ea8265a805e93b76f2a6126084bd0f5f3b0f1593af1ef1a8b2b7267a9",
+          "largestRoundingMV": 0.00878278514985023,
+          "rangeMV": 500,
+          "settings": 81
+        },
+        {
+          "bandMHz": 300,
+          "comparisonSHA256": "9cef6e0abcd47a8838a817e0555af67f0bcab07410249c7e94df409238574e5a",
+          "largestRoundingMV": 0.00878278514985023,
+          "rangeMV": 500,
+          "settings": 81
+        }
+      ],
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "values": 165888
+    },
+    {
+      "card": "B",
+      "pairs": 729,
+      "profiles": [
+        {
+          "bandMHz": 20,
+          "comparisonSHA256": "7a8458496ff43a49b0f2caf2d28d275749fdcb75d9f8412c3337a5fb922153cd",
+          "largestRoundingMV": 0.010110875029889499,
+          "rangeMV": 100,
+          "settings": 81
+        },
+        {
+          "bandMHz": 175,
+          "comparisonSHA256": "20965d2ff022764f7f10d9d264eec6fcc2aec2dca584743eb8347b439979e2f1",
+          "largestRoundingMV": 0.010110875029889499,
+          "rangeMV": 100,
+          "settings": 81
+        },
+        {
+          "bandMHz": 300,
+          "comparisonSHA256": "6e632bf74aa5fd1d570bbced10e31fc2710aaffe656e3ce226938cbbbf67f656",
+          "largestRoundingMV": 0.010110875029889499,
+          "rangeMV": 100,
+          "settings": 81
+        },
+        {
+          "bandMHz": 20,
+          "comparisonSHA256": "9c8e5bb3e2af15ce94333f46c716293be0224994e62d4dedf59d596726e927e0",
+          "largestRoundingMV": 0.009878258144083857,
+          "rangeMV": 200,
+          "settings": 81
+        },
+        {
+          "bandMHz": 175,
+          "comparisonSHA256": "ed39ae4a07003c2fd625cd0933ab79f74c641f93897b7e6deb6386a7d3e8f25a",
+          "largestRoundingMV": 0.009878258144083857,
+          "rangeMV": 200,
+          "settings": 81
+        },
+        {
+          "bandMHz": 300,
+          "comparisonSHA256": "f7710024d308a459dc89cc4328cfc2bc1c772a35d4b6a0794b78c9badd96a62a",
+          "largestRoundingMV": 0.009878258144083857,
+          "rangeMV": 200,
+          "settings": 81
+        },
+        {
+          "bandMHz": 20,
+          "comparisonSHA256": "199592ed16e34db1e93a981ce0073b9fd3faef96d83ecb4eaf9498c8c22c8460",
+          "largestRoundingMV": 0.010251300674064823,
+          "rangeMV": 500,
+          "settings": 81
+        },
+        {
+          "bandMHz": 175,
+          "comparisonSHA256": "6d4ceb3caa3e1d7ac2c04c9f4a531b95690818a0da050ede646fa49edce10eac",
+          "largestRoundingMV": 0.010251300674064823,
+          "rangeMV": 500,
+          "settings": 81
+        },
+        {
+          "bandMHz": 300,
+          "comparisonSHA256": "3f7dc0e4b5f2870d01b6a0e5564ac76fad6d562e1433b75cd055809b1b8a666c",
+          "largestRoundingMV": 0.010251300674064823,
+          "rangeMV": 500,
+          "settings": 81
+        }
+      ],
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "values": 165888
+    }
+  ],
+  "deviceAccess": false,
+  "physicalInputsVerified": false,
+  "sourceSession": 108,
+  "voltageVerified": false
+}

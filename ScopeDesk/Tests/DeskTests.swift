@@ -1156,7 +1156,214 @@ struct DeskTests {
         precondition(desk.frame.values == iq && desk.centerHz == 1e6 && desk.frame.count == 40941)
     }
 
+    static func pairedPlayback(_ url:URL) async throws {
+        let desk=DeskModel()
+        func complete() async throws {
+            for _ in 0..<9000 {
+                if !desk.busy {
+                    if let message=desk.error { throw ScopeError(message) }
+                    return
+                }
+                try await Task.sleep(nanoseconds:10_000_000)
+            }
+            throw ScopeError("SD200 playback timed out")
+        }
+        desk.openSD200(url)
+        try await complete()
+        precondition(!desk.sdPreviewPairs && desk.sdPage==11 && desk.channels==ScopeFrame.laneNames)
+        precondition(desk.replayedSD200 != nil && !desk.canReadCache)
+        let first=desk.frame
+        guard let start=desk.replayNavigation else { throw ScopeError("Missing record navigation") }
+        precondition(!start.pages && start.index==1 && start.count==2 && !start.allows(-1))
+        desk.stepReplay(1)
+        try await complete()
+        precondition(desk.replayNavigation?.index==2)
+        let id=desk.page.id
+        desk.stepReplay(1)
+        desk.stepReplay(-2)
+        precondition(desk.page.id==id && !desk.busy)
+        desk.stepReplay(-1)
+        try await complete()
+        precondition(desk.frame.values==first.values && desk.frame.metadata==first.metadata)
+        desk.inspector=2
+        desk.showDevices()
+        precondition(desk.replayedSD200 == nil && desk.devices.displaying && !desk.canReadCache)
+        desk.returnFromDevices()
+        precondition(desk.replayedSD200 != nil && desk.inspector==2 && !desk.armed)
+        desk.inspector=0
+        let old=desk.frame
+        precondition(!desk.sdEstimatedMV)
+        let fixed=desk.sdRecording?.fixedLevels
+        if let levels=fixed {
+            desk.openSD200(page:desk.sdPage,estimateMV:true)
+            try await complete()
+            let mv=desk.frame
+            precondition(desk.sdEstimatedMV && mv.unit=="mV-est" && mv.channels==old.channels)
+            precondition(mv.metadata.details["tableSHA256"]==levels.tableSHA256)
+            precondition(mv.metadata.details["voltageVerified"]=="false" && mv.intervalS==nil)
+            for (i,name) in mv.channels.enumerated() {
+                let scale=levels.scales[i/2]
+                precondition(mv.values[name]![0]==old.values[name]![0]*scale.mvPerCode+scale.zeroMV)
+            }
+            let selected=try desk.selection.selected()
+            precondition(selected.unit=="mV-est" && selected.metadata.details["calibrated"]=="false")
+            let line=String(decoding:selected.csv().prefix(98),as:UTF8.self)
+            precondition(line.hasPrefix("sample,L0_mV-est"))
+            desk.openSD200(page:desk.sdPage,estimateMV:false)
+            try await complete()
+            precondition(!desk.sdEstimatedMV && desk.frame.values==old.values && desk.frame.metadata==old.metadata)
+        }
+        desk.openSD200(page:desk.sdPage,previewPairs:true)
+        try await complete()
+        precondition(desk.sdPreviewPairs && desk.sdPage==11 && desk.channels==["Pair01","Pair23"])
+        precondition(desk.frame.metadata.details["referenceIndex"]=="160000")
+        precondition(desk.frame.values["Pair01"]!.first==old.values["L0"]!.first)
+        precondition(desk.frame.values["Pair23"]![1]==old.values["L3"]!.first)
+        desk.openSD200(page:desk.sdPage,nominalClock:true,estimateMV:fixed != nil)
+        try await complete()
+        precondition(desk.sdNominalClock && desk.sdPreviewPairs && desk.frame.intervalS==4e-10)
+        precondition(desk.frame.metadata.details["timebaseVerified"]=="false")
+        let fine=desk.sdRecording?.supportsTDCOrigin==true
+        if fine {
+            let values=desk.frame.values
+            desk.openSD200(page:desk.sdPage,tdcOrigin:true)
+            try await complete()
+            precondition(desk.sdTDCOrigin && desk.sdNominalClock && desk.frame.values==values)
+        }
+        desk.openSD200(page:22)
+        try await complete()
+        precondition(desk.sdTDCOrigin==fine)
+        precondition(desk.sdPreviewPairs && desk.sdPage==22 && desk.frame.count==239872)
+        precondition(desk.sdEstimatedMV==(fixed != nil))
+        if fine {
+            let expected=desk.sdRecording!.analogReading!.pairEstimate!
+            desk.openSD200(focusEdge:true)
+            try await complete()
+            precondition(desk.sdPage==11 && desk.sdTDCOrigin && desk.sdPreviewPairs)
+            precondition(desk.sdEstimatedMV==(fixed != nil) && desk.viewport.range.count==256)
+            precondition(desk.a==160000+expected.withinGroup && desk.b==desk.a+1)
+            guard let marker=desk.sdHardwareGuide else {throw SD200Recording.invalid}
+            let before=desk.frame
+            precondition(desk.sdShowHardwareTrigger && marker.fraction(in:desk.viewport.range) != nil)
+            desk.sdShowHardwareTrigger=false
+            precondition(desk.frame.values==before.values && desk.frame.metadata==before.metadata)
+            desk.sdShowHardwareTrigger=true
+            precondition(desk.sdHardwareGuide==marker)
+            precondition(desk.viewport.range.contains(desk.a) && desk.viewport.range.contains(desk.b))
+            precondition(abs((desk.frame.startS!+Double(desk.a)*desk.frame.intervalS!)*1e12 +
+                             expected.nominalResidualPS)<1e-5)
+            desk.openSD200(previewPairs:false,focusEdge:true)
+            try await complete()
+            precondition(desk.sdPage==11 && !desk.sdPreviewPairs && desk.sdTDCOrigin)
+            precondition(desk.viewport.range.count==128 && desk.a==80000 && desk.b==80001)
+            desk.openSD200(previewPairs:true,focusEdge:true)
+            try await complete()
+        }
+        if let list=desk.sdRecording?.sections,list.count==2 {
+            desk.openSD200(section:list[1])
+            try await complete()
+            precondition(desk.sdTDCOrigin==fine && desk.sdPreviewPairs && desk.sdPage==11 && desk.frame.metadata.record==2)
+            if let levels=fixed {
+                precondition(desk.sdEstimatedMV && desk.frame.metadata.details["sha256"]==levels.slots[1].dataSHA256)
+            }
+        }
+        desk.openSD200(page:22,previewPairs:false)
+        try await complete()
+        precondition(!desk.sdPreviewPairs && desk.frame.count==119936 && desk.sdPage==22)
+        precondition(desk.sdNominalClock && desk.frame.intervalS==8e-10)
+        desk.openSD200(page:1,previewPairs:true)
+        try await complete()
+        precondition(desk.sdPreviewPairs && desk.frame.first==0)
+        desk.openSD200(url)
+        try await complete()
+        precondition(!desk.sdPreviewPairs && !desk.sdNominalClock && !desk.sdTDCOrigin && !desk.sdEstimatedMV && desk.frame.channels==ScopeFrame.laneNames)
+        precondition(desk.frame.values==old.values && desk.sdPage==11)
+        print("SD200 device pane: raw, pair preview, paging, record selection and reopen passed")
+    }
+
+
+    // The file URL path used by the document viewer must never start a live run.
+    static func openRecordings(_ files: [String]) async throws {
+        let scratch = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let desk = DeskModel(sharedURL: scratch)
+        // First open validates every saved byte, even when only one page will be displayed.
+        func completed(_ phase: String, _ url: URL) async throws {
+            let limit = ContinuousClock.now.advanced(by: .seconds(120))
+            while desk.locked {
+                if ContinuousClock.now >= limit {
+                    throw ScopeError("Timed out during \(phase) for \(url.lastPathComponent)")
+                }
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+        }
+        for path in files {
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            print("Open", url.lastPathComponent)
+            desk.open(url)
+            try await completed("open", url)
+            guard desk.error == nil, let item = desk.sdRecording,
+                  item.file.standardizedFileURL == url, !desk.armed, !desk.running,
+                  desk.sdPage == item.focus, let last = item.sections.last,
+                  desk.frame.count > 0, !desk.sdEstimatedMV else { throw SD200Recording.invalid }
+            if case .edge(let file,_) = item, file.capture.table.valid(for:.live) {
+                let table = file.capture.table
+                guard let profile = TomicProfile(table,card:table.card,registryID:table.registryID)?
+                    .qualified(file.capture.front.preset) else { throw SD200Recording.invalid }
+                DeskDeviceTests.checkTriggerLevels(profile)
+            }
+            desk.openSD200(section: last, page: item.pages)
+            try await completed("last page", url)
+            guard desk.error == nil, !desk.armed, !desk.running,
+                  desk.sdRecording?.section == last, desk.sdPage == item.pages,
+                  desk.frame.count > 0 else { throw SD200Recording.invalid }
+            if case .duo = item, item.pages > 1 {
+                let n = desk.frame.count
+                desk.viewport.set(first:n/4,count:max(1,n/2))
+                desk.cursors = true
+                desk.a = n/3
+                desk.b = n/2
+                let view = desk.viewport
+                let boundary = desk.page.id
+                desk.stepReplay(1)
+                guard !desk.locked, desk.page.id == boundary else { throw SD200Recording.invalid }
+                for side in ["A","B"] {
+                    desk.openSD200(section:side)
+                    try await completed("peer on same page",url)
+                    guard desk.error == nil, desk.request.card == side, desk.sdRecording?.section == side,
+                          desk.sdPage == item.pages, desk.replayNavigation?.pages == true,
+                          desk.replayNavigation?.index == item.pages, desk.viewport == view,
+                          desk.cursors, desk.a == n/3, desk.b == n/2, !desk.armed, !desk.running
+                    else { throw SD200Recording.invalid }
+                }
+                for step in [-1,1] {
+                    desk.stepReplay(step)
+                    try await completed("stream page",url)
+                    guard desk.error == nil, desk.sdRecording?.section == last,
+                          desk.sdPage == (step < 0 ? item.pages-1:item.pages)
+                    else { throw SD200Recording.invalid }
+                }
+            }
+            let prior = desk.page.id
+            desk.open(scratch.appendingPathExtension(url.pathExtension.uppercased()))
+            try await completed("rejection", url)
+            guard desk.error != nil, !desk.armed, !desk.running, desk.page.id == prior,
+                  desk.sdRecording?.file.standardizedFileURL == url,
+                  desk.sdPage == item.pages else { throw SD200Recording.invalid }
+            desk.error = nil
+        }
+        precondition(!FileManager.default.fileExists(atPath: scratch.path))
+        print("Recording viewer: \(files.count) files, last pages and rejected opens passed")
+    }
+
     static func main() async throws {
+        if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "--check-open" {
+            try await openRecordings(Array(CommandLine.arguments.dropFirst(2)))
+            return
+        }
+        if CommandLine.arguments.count==3, CommandLine.arguments[1]=="--check-pairs" {
+            try await pairedPlayback(URL(fileURLWithPath:CommandLine.arguments[2]))
+            return
+        }
         if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--export-rf" {
             try await exportRFExamples(URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true))
             return
@@ -1178,6 +1385,12 @@ struct DeskTests {
             return
         }
         languagePreferences()
+        try await checkSignalPaths()
+        try await checkHeldPlan()
+        try await checkTriggerJack()
+        try await checkRangeGuide()
+        try await checkBusMap()
+        try await DeskDeviceTests.run()
         let server = URL(fileURLWithPath: "/tmp/Scope Ω 1/\"test\"\\app/scopedesk-mcp")
         let config = try DeskLaunchConfig.json.text(server: server)
         let decoded = try JSONSerialization.jsonObject(with: Data(config.utf8)) as! [String: [String: [String: Any]]]

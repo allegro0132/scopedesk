@@ -1,0 +1,77 @@
+{
+  "boards": [
+    {
+      "card": "A",
+      "centered": 48,
+      "full": 12,
+      "kernelChecks": 4230,
+      "settings": [
+        {
+          "bandMHz": 20,
+          "conditioner": "0x10511f56dc",
+          "kernelChecks": 1410,
+          "maxSeparationCodes": 50.25690909991997,
+          "minSeparationCodes": 48.66990540267241,
+          "payloadSHA256": "116205958e5c02357e242708a56d5d40b0bf0e80823520a7317ae781eaf4e843",
+          "rangeMV": 50
+        },
+        {
+          "bandMHz": 175,
+          "conditioner": "0x10911f56dc",
+          "kernelChecks": 1410,
+          "maxSeparationCodes": 50.25690909991995,
+          "minSeparationCodes": 48.669905402672434,
+          "payloadSHA256": "9ac7ac3fcc27d5b533fbb2e1d9972a093555cfe8d921fc88aa42ed697ea8c87b",
+          "rangeMV": 50
+        },
+        {
+          "bandMHz": 300,
+          "conditioner": "0x10111f56dc",
+          "kernelChecks": 1410,
+          "maxSeparationCodes": 50.25690909991994,
+          "minSeparationCodes": 48.66990540267241,
+          "payloadSHA256": "44dd2cb188ee4671c50d289275b68ac2714df5ab428acb4b55f1f15ddc157a26",
+          "rangeMV": 50
+        }
+      ]
+    },
+    {
+      "card": "B",
+      "centered": 48,
+      "full": 12,
+      "kernelChecks": 4230,
+      "settings": [
+        {
+          "bandMHz": 20,
+          "conditioner": "0x10511f56dc",
+          "kernelChecks": 1410,
+          "maxSeparationCodes": 49.81032745982315,
+          "minSeparationCodes": 48.558689947619285,
+          "payloadSHA256": "46bf1c1eb7292be51d4e9e604086697b4fba29a5b9cb203d96feb2b667ed9e5e",
+          "rangeMV": 50
+        },
+        {
+          "bandMHz": 175,
+          "conditioner": "0x10911f56dc",
+          "kernelChecks": 1410,
+          "maxSeparationCodes": 49.810327459823135,
+          "minSeparationCodes": 48.558689947619264,
+          "payloadSHA256": "960e8e360a9c885927397be35289aa7a0a84cf477e0697c021c60114f52faf99",
+          "rangeMV": 50
+        },
+        {
+          "bandMHz": 300,
+          "conditioner": "0x10111f56dc",
+          "kernelChecks": 1410,
+          "maxSeparationCodes": 49.81032745982314,
+          "minSeparationCodes": 48.558689947619285,
+          "payloadSHA256": "aae2e5f214a4322e9386283f0633d03ef94d4cace7e1658e4d747850c9fa7220",
+          "rangeMV": 50
+        }
+      ]
+    }
+  ],
+  "physicalInputsVerified": false,
+  "selector": 10,
+  "session": 108
+}

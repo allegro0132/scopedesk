@@ -1,0 +1,434 @@
+{
+  "actualHardware": false,
+  "additionalTimingWrite": "0xe801e848",
+  "afterAlignment": {
+    "modes": [
+      0,
+      4
+    ],
+    "requests": [
+      0,
+      1,
+      1,
+      0,
+      0
+    ],
+    "writesAt0x20134": [
+      [],
+      [
+        "0xe801e848"
+      ],
+      [],
+      [
+        "0x6801e848"
+      ],
+      []
+    ]
+  },
+  "boardOperationsPerRate": 970,
+  "comparator": [
+    false,
+    true
+  ],
+  "comparedPrograms": 32,
+  "controls": 39,
+  "enabledInputs": 2,
+  "niScope": "26.8",
+  "offset0x1d0": "post",
+  "offset0x1d4": "pre",
+  "physicalLaneOrderVerified": false,
+  "records": [
+    1,
+    2,
+    4,
+    8
+  ],
+  "segmented": [
+    {
+      "counts": [
+        160000,
+        170001
+      ],
+      "rawPost": 1359936,
+      "rawPre": 1280000,
+      "twoColumnPost": 2719936,
+      "twoColumnPre": 2560000
+    },
+    {
+      "counts": [
+        82498,
+        247503
+      ],
+      "rawPost": 1979952,
+      "rawPre": 659984,
+      "twoColumnPost": 3959968,
+      "twoColumnPre": 1319968
+    },
+    {
+      "counts": [
+        164996,
+        165005
+      ],
+      "rawPost": 1319968,
+      "rawPre": 1319968,
+      "twoColumnPost": 2640000,
+      "twoColumnPre": 2639936
+    },
+    {
+      "counts": [
+        247494,
+        82507
+      ],
+      "rawPost": 659984,
+      "rawPre": 1979952,
+      "twoColumnPost": 1320032,
+      "twoColumnPre": 3959904
+    }
+  ],
+  "selectedOperationsPerProgram": 14,
+  "selectedSha256": "7f830183faa23a5c46cae2d4e8aec57d70194218d07dbce5d9be70b8d34fb396",
+  "uneven": {
+    "cases": [
+      {
+        "averagingAttribute": 0,
+        "cores": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "counts": [
+          33,
+          101
+        ],
+        "expertDivisor": 1,
+        "mode": 4,
+        "multiplier": 1,
+        "ratioWrites": [
+          "0x32000001",
+          "0xa000001"
+        ],
+        "request": 1,
+        "timingFactor": 16
+      },
+      {
+        "averagingAttribute": 1,
+        "cores": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "counts": [
+          33,
+          101
+        ],
+        "expertDivisor": 1,
+        "mode": 4,
+        "multiplier": 1,
+        "ratioWrites": [
+          "0x32000001",
+          "0xa000001"
+        ],
+        "request": 1,
+        "timingFactor": 16
+      },
+      {
+        "averagingAttribute": 0,
+        "cores": [
+          0,
+          2
+        ],
+        "counts": [
+          16032,
+          49970
+        ],
+        "expertDivisor": 250,
+        "mode": 0,
+        "multiplier": 2,
+        "ratioWrites": [
+          "0x320001f4",
+          "0xa0001f4"
+        ],
+        "request": 500,
+        "timingFactor": 8
+      },
+      {
+        "averagingAttribute": 1,
+        "cores": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "counts": [
+          16032,
+          49970
+        ],
+        "expertDivisor": 500,
+        "mode": 4,
+        "multiplier": 1,
+        "ratioWrites": [
+          "0x320001f4",
+          "0xa0001f4"
+        ],
+        "request": 500,
+        "timingFactor": 16
+      },
+      {
+        "averagingAttribute": 0,
+        "cores": [
+          0,
+          2
+        ],
+        "counts": [
+          24047,
+          74955
+        ],
+        "expertDivisor": 375,
+        "mode": 0,
+        "multiplier": 2,
+        "ratioWrites": [
+          "0x320002ee",
+          "0xa0002ee"
+        ],
+        "request": 750,
+        "timingFactor": 8
+      },
+      {
+        "averagingAttribute": 1,
+        "cores": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "counts": [
+          24047,
+          74955
+        ],
+        "expertDivisor": 750,
+        "mode": 4,
+        "multiplier": 1,
+        "ratioWrites": [
+          "0x320002ee",
+          "0xa0002ee"
+        ],
+        "request": 750,
+        "timingFactor": 16
+      },
+      {
+        "averagingAttribute": 0,
+        "cores": [
+          0,
+          2
+        ],
+        "counts": [
+          40079,
+          124923
+        ],
+        "expertDivisor": 625,
+        "mode": 0,
+        "multiplier": 2,
+        "ratioWrites": [
+          "0x320004e2",
+          "0xa0004e2"
+        ],
+        "request": 1250,
+        "timingFactor": 8
+      },
+      {
+        "averagingAttribute": 1,
+        "cores": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "counts": [
+          40079,
+          124923
+        ],
+        "expertDivisor": 1250,
+        "mode": 4,
+        "multiplier": 1,
+        "ratioWrites": [
+          "0x320004e2",
+          "0xa0004e2"
+        ],
+        "request": 1250,
+        "timingFactor": 16
+      },
+      {
+        "averagingAttribute": 0,
+        "cores": [
+          0,
+          2
+        ],
+        "counts": [
+          80157,
+          249845
+        ],
+        "expertDivisor": 1250,
+        "mode": 0,
+        "multiplier": 2,
+        "ratioWrites": [
+          "0x320009c4",
+          "0xa0009c4"
+        ],
+        "request": 2500,
+        "timingFactor": 8
+      },
+      {
+        "averagingAttribute": 1,
+        "cores": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "counts": [
+          80157,
+          249845
+        ],
+        "expertDivisor": 2500,
+        "mode": 4,
+        "multiplier": 1,
+        "ratioWrites": [
+          "0x320009c4",
+          "0xa0009c4"
+        ],
+        "request": 2500,
+        "timingFactor": 16
+      },
+      {
+        "averagingAttribute": 0,
+        "cores": [
+          0,
+          2
+        ],
+        "counts": [
+          160313,
+          499689
+        ],
+        "expertDivisor": 2500,
+        "mode": 0,
+        "multiplier": 2,
+        "ratioWrites": [
+          "0x32001388",
+          "0xa001388"
+        ],
+        "request": 5000,
+        "timingFactor": 8
+      },
+      {
+        "averagingAttribute": 1,
+        "cores": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "counts": [
+          160313,
+          499689
+        ],
+        "expertDivisor": 5000,
+        "mode": 4,
+        "multiplier": 1,
+        "ratioWrites": [
+          "0x32001388",
+          "0xa001388"
+        ],
+        "request": 5000,
+        "timingFactor": 16
+      },
+      {
+        "averagingAttribute": 0,
+        "cores": [
+          0,
+          2
+        ],
+        "counts": [
+          200391,
+          624611
+        ],
+        "expertDivisor": 3125,
+        "mode": 0,
+        "multiplier": 2,
+        "ratioWrites": [
+          "0x3200186a",
+          "0xa00186a"
+        ],
+        "request": 6250,
+        "timingFactor": 8
+      },
+      {
+        "averagingAttribute": 1,
+        "cores": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "counts": [
+          200391,
+          624611
+        ],
+        "expertDivisor": 6250,
+        "mode": 4,
+        "multiplier": 1,
+        "ratioWrites": [
+          "0x3200186a",
+          "0xa00186a"
+        ],
+        "request": 6250,
+        "timingFactor": 16
+      },
+      {
+        "averagingAttribute": 0,
+        "cores": [
+          0,
+          2
+        ],
+        "counts": [
+          400782,
+          1249220
+        ],
+        "expertDivisor": 6250,
+        "mode": 0,
+        "multiplier": 2,
+        "ratioWrites": [
+          "0x320030d4",
+          "0xa0030d4"
+        ],
+        "request": 12500,
+        "timingFactor": 8
+      },
+      {
+        "averagingAttribute": 1,
+        "cores": [
+          0,
+          1,
+          2,
+          3
+        ],
+        "counts": [
+          400782,
+          1249220
+        ],
+        "expertDivisor": 12500,
+        "mode": 4,
+        "multiplier": 1,
+        "ratioWrites": [
+          "0x320030d4",
+          "0xa0030d4"
+        ],
+        "request": 12500,
+        "timingFactor": 16
+      }
+    ],
+    "post": 1535,
+    "pre": 513
+  }
+}

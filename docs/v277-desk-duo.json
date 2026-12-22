@@ -1,0 +1,411 @@
+{
+  "probeVersion": 277,
+  "transport": "inProcess",
+  "ports": [
+    2,
+    3
+  ],
+  "coldReader": "pxie.py + PXIeHost",
+  "negativeClientTests": 2,
+  "preparationActions": 20,
+  "analogActions": 6,
+  "patternPackets": {
+    "A": {
+      "source": "internalFlash11",
+      "samples": 96,
+      "minCode": 341,
+      "maxCode": 1023,
+      "periodPerLane": 11,
+      "pulseCode": 341
+    },
+    "B": {
+      "source": "internalFlash11",
+      "samples": 96,
+      "minCode": 341,
+      "maxCode": 1023,
+      "periodPerLane": 11,
+      "pulseCode": 341
+    }
+  },
+  "pairedInventories": [
+    "before",
+    "prepared",
+    "analog-complete",
+    "duo"
+  ],
+  "analog": {
+    "tableBytes": [
+      28672,
+      28672
+    ],
+    "tableSHA256": [
+      "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+    ],
+    "adcCores": [
+      4,
+      4
+    ],
+    "screeningPerCard": 408,
+    "responses": [
+      {
+        "card": "A",
+        "columns": [
+          0,
+          1
+        ],
+        "initial": 0.8125,
+        "input": 0,
+        "measuredStep": 233.91666666666669,
+        "negative": -117.5,
+        "positive": 116.41666666666667,
+        "predictedStep": 235.80245810596566,
+        "returned": 0.7083333333333334
+      },
+      {
+        "card": "A",
+        "columns": [
+          2,
+          3
+        ],
+        "initial": 0.8125,
+        "input": 1,
+        "measuredStep": 224.29166666666669,
+        "negative": -110.9375,
+        "positive": 113.35416666666667,
+        "predictedStep": 227.11486978335168,
+        "returned": 1.125
+      },
+      {
+        "card": "B",
+        "columns": [
+          0,
+          1
+        ],
+        "initial": 2.0416666666666665,
+        "input": 0,
+        "measuredStep": 225.52083333333331,
+        "negative": -110.5625,
+        "positive": 114.95833333333333,
+        "predictedStep": 229.33562846030645,
+        "returned": 1.8541666666666667
+      },
+      {
+        "card": "B",
+        "columns": [
+          2,
+          3
+        ],
+        "initial": 2.1458333333333335,
+        "input": 1,
+        "measuredStep": 227.22916666666669,
+        "negative": -111.9375,
+        "positive": 115.29166666666667,
+        "predictedStep": 228.67642835580122,
+        "returned": 1.8125
+      }
+    ]
+  },
+  "externalChannelMappingVerified": false,
+  "voltageScaleVerified": false,
+  "armed": true,
+  "duo": {
+    "index": {
+      "format": "SD200U01",
+      "origin": "directDMA",
+      "probeVersion": 277,
+      "divisor": 6250,
+      "groupsPerCard": 4001280,
+      "registryIDs": [
+        "0x10000104a",
+        "0x10000104b"
+      ],
+      "frameSHA256": [
+        "0b24172b4e79d6113ee1279560a36b2e7c66db78346931188290a1d2d84843d0",
+        "87e4c2f8389ffc41a91ae1f2d3abd1b0c097265e9df6c69b14c4e209a43c0791"
+      ],
+      "reportSHA256": [
+        "732227a8abc3da2e79d61777e4cda17e88c15f8519ecdb4bca463762187be622",
+        "23dc159dfe29a881052af74ba17b37df9bde122a9d42f3d8a9b72410e8d38bb3"
+      ],
+      "timing": {
+        "arms": [
+          {
+            "beginUS": 53284566330,
+            "endUS": 53284566359
+          },
+          {
+            "beginUS": 53284566416,
+            "endUS": 53284566442
+          }
+        ],
+        "overlapUS": 20009451,
+        "minIdleUS": 399,
+        "maxTurnUS": 2137,
+        "windowsPerCard": 1042,
+        "triggerShared": false,
+        "phaseVerified": false
+      },
+      "stoppedEarly": false,
+      "referenceSource": "PXI_Clk10",
+      "calibrated": false,
+      "timebaseVerified": false,
+      "physicalChannelsVerified": false,
+      "requestedSeconds": 20,
+      "fronts": [
+        {
+          "binding": 4295143060,
+          "fields": {
+            "RingFrontAtArm": 24,
+            "RingFrontCap0": 35712,
+            "RingFrontCap1": 34576,
+            "RingFrontCommands": 20,
+            "RingFrontFailure": 0,
+            "RingFrontIdleChecks": 3,
+            "RingFrontKey": 1000,
+            "RingFrontOffset0": 31876,
+            "RingFrontOffset1": 32431,
+            "RingFrontPhase": 5,
+            "RingFrontReady": 1,
+            "RingFrontReadyPolls": 287,
+            "RingFrontReleaseUS": 94902,
+            "RingFrontReturned": 1,
+            "RingFrontSetupUS": 106410,
+            "RingFrontWaitUS": 193100,
+            "RingFrontWrites": 44
+          },
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        },
+        {
+          "binding": 4295143059,
+          "fields": {
+            "RingFrontAtArm": 24,
+            "RingFrontCap0": 37436,
+            "RingFrontCap1": 35438,
+            "RingFrontCommands": 20,
+            "RingFrontFailure": 0,
+            "RingFrontIdleChecks": 3,
+            "RingFrontKey": 1000,
+            "RingFrontOffset0": 32483,
+            "RingFrontOffset1": 31850,
+            "RingFrontPhase": 5,
+            "RingFrontReady": 1,
+            "RingFrontReadyPolls": 290,
+            "RingFrontReleaseUS": 95130,
+            "RingFrontReturned": 1,
+            "RingFrontSetupUS": 105827,
+            "RingFrontWaitUS": 193100,
+            "RingFrontWrites": 44
+          },
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ]
+    },
+    "manifestSHA256": "3912da043e31a4e4ddac0a0f5c8654200141cf73f1343ada6d0fbb374373edf2",
+    "cards": {
+      "A": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40384,
+        "firstEndUS": 27357,
+        "firstReceiveUS": 137096,
+        "lastReceiveUS": 20124202,
+        "lastProgress": 32020864,
+        "lastEndUS": 20014530,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9216,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 617,
+        "totalMasterUS": 550338,
+        "elapsedUS": 20219870,
+        "groups": 4001280,
+        "requestedSeconds": 20,
+        "stoppedEarly": false,
+        "retainedSHA256": "7ec74807cbd27767ab2b4efa07ff1b1f20660a449ebd463b687dfc5a1bae31cb",
+        "fileSHA256": "0a7b8dee55d39421e47186762206dc0802c8727c1067d645efc2c6482d340dd0",
+        "frameSHA256": "0b24172b4e79d6113ee1279560a36b2e7c66db78346931188290a1d2d84843d0",
+        "finalOverlapSHA256": "4d6ee95f22b62217080091d627842c93d32bf12af052903d1970faec649b94de",
+        "divisor": 6250,
+        "nominalGroupPeriodUS": 5,
+        "round": 1,
+        "previousStop": 0,
+        "retainedAtArm": 0,
+        "stable": 32024448,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            31876,
+            32431
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 106410,
+          "releaseUS": 94902,
+          "restored": true
+        },
+        "fields": {
+          "StreamReady": 1,
+          "StreamPrior": 0,
+          "StreamFailure": 0,
+          "StreamFlags": 31871,
+          "StreamEntered": 1042,
+          "StreamCompleted": 1042,
+          "StreamMatches": 1041,
+          "StreamDivisor": 6250,
+          "StreamIdle": 1,
+          "StreamBias": 0,
+          "StreamStable": 32024448,
+          "StreamStopped": 65535,
+          "StreamRetained": 0,
+          "StreamRestored": 1,
+          "StreamReads": 6485,
+          "StreamWrites": 3245,
+          "RingLimit": 1042,
+          "RingEarly": 0,
+          "RingHighWater": 1,
+          "RingAck": 1041,
+          "RingPrevious": 0,
+          "RingRound": 1,
+          "RingClosed": 1,
+          "RingSource": 4,
+          "RingFrontAtArm": 24,
+          "RingFrontCap0": 35712,
+          "RingFrontCap1": 34576,
+          "RingFrontCommands": 20,
+          "RingFrontFailure": 0,
+          "RingFrontIdleChecks": 3,
+          "RingFrontKey": 1000,
+          "RingFrontOffset0": 31876,
+          "RingFrontOffset1": 32431,
+          "RingFrontPhase": 5,
+          "RingFrontReady": 1,
+          "RingFrontReadyPolls": 287,
+          "RingFrontReleaseUS": 94902,
+          "RingFrontReturned": 1,
+          "RingFrontSetupUS": 106410,
+          "RingFrontWaitUS": 193100,
+          "RingFrontWrites": 44,
+          "RingDuo": 1,
+          "RingTickets": 1043
+        }
+      },
+      "B": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 44544,
+        "firstEndUS": 29872,
+        "firstReceiveUS": 139634,
+        "lastReceiveUS": 20126764,
+        "lastProgress": 32024576,
+        "lastEndUS": 20016893,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 12608,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 680,
+        "totalMasterUS": 552032,
+        "elapsedUS": 20222533,
+        "groups": 4001280,
+        "requestedSeconds": 20,
+        "stoppedEarly": false,
+        "retainedSHA256": "518ad53edade9d1b5fee3de39d0f666c0a88e58d8087244c4e131adc590efe5c",
+        "fileSHA256": "c22b17b4b7ff963c5fa6a282eac6468c728b94e5568db1128c6c09d52de1cb72",
+        "frameSHA256": "87e4c2f8389ffc41a91ae1f2d3abd1b0c097265e9df6c69b14c4e209a43c0791",
+        "finalOverlapSHA256": "8b869267f90936f8dd0194a22046ebfb165e604378d174dc0a93c7686e11917d",
+        "divisor": 6250,
+        "nominalGroupPeriodUS": 5,
+        "round": 1,
+        "previousStop": 0,
+        "retainedAtArm": 0,
+        "stable": 32028224,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            32483,
+            31850
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 105827,
+          "releaseUS": 95130,
+          "restored": true
+        },
+        "fields": {
+          "StreamReady": 1,
+          "StreamPrior": 0,
+          "StreamFailure": 0,
+          "StreamFlags": 31871,
+          "StreamEntered": 1042,
+          "StreamCompleted": 1042,
+          "StreamMatches": 1041,
+          "StreamDivisor": 6250,
+          "StreamIdle": 1,
+          "StreamBias": 0,
+          "StreamStable": 32028224,
+          "StreamStopped": 65535,
+          "StreamRetained": 0,
+          "StreamRestored": 1,
+          "StreamReads": 6486,
+          "StreamWrites": 3245,
+          "RingLimit": 1042,
+          "RingEarly": 0,
+          "RingHighWater": 1,
+          "RingAck": 1041,
+          "RingPrevious": 0,
+          "RingRound": 1,
+          "RingClosed": 1,
+          "RingSource": 4,
+          "RingFrontAtArm": 24,
+          "RingFrontCap0": 37436,
+          "RingFrontCap1": 35438,
+          "RingFrontCommands": 20,
+          "RingFrontFailure": 0,
+          "RingFrontIdleChecks": 3,
+          "RingFrontKey": 1000,
+          "RingFrontOffset0": 32483,
+          "RingFrontOffset1": 31850,
+          "RingFrontPhase": 5,
+          "RingFrontReady": 1,
+          "RingFrontReadyPolls": 290,
+          "RingFrontReleaseUS": 95130,
+          "RingFrontReturned": 1,
+          "RingFrontSetupUS": 105827,
+          "RingFrontWaitUS": 193100,
+          "RingFrontWrites": 44,
+          "RingDuo": 1,
+          "RingTickets": 1043
+        }
+      }
+    },
+    "codeCount": 32010240,
+    "retainedBytes": 64020480,
+    "bindings": [
+      4295143060,
+      4295143059
+    ],
+    "transport": "inProcess",
+    "pagesPerCard": 33
+  },
+  "selector": "20s",
+  "phaseVerified": false,
+  "timebaseVerified": false
+}

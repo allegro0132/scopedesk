@@ -1,0 +1,513 @@
+{
+  "archive": {
+    "directionVerified": false,
+    "physicalChannelsVerified": false,
+    "possibleOrders": [
+      [
+        0,
+        2,
+        1,
+        3
+      ],
+      [
+        0,
+        3,
+        1,
+        2
+      ],
+      [
+        1,
+        2,
+        0,
+        3
+      ],
+      [
+        1,
+        3,
+        0,
+        2
+      ]
+    ],
+    "records": [
+      {
+        "card": "A",
+        "dataSHA256": "72ba0c705263eb2a52f152b771764392894d1e75966da1bdf0bcf145debd6c08",
+        "directDelta": [
+          119.9249267578125,
+          118.383544921875
+        ],
+        "input": 0,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.14339043021191603
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.16113615053461666
+          }
+        ],
+        "pairDelta": [
+          238.3150634765625,
+          -0.006591796875
+        ],
+        "rising": true,
+        "round": 1,
+        "slot": 1
+      },
+      {
+        "card": "A",
+        "dataSHA256": "feb1447ce384b52e9f6855ea10e66ceba141c2608df4d587225b13014d732d6a",
+        "directDelta": [
+          119.880126953125,
+          118.3819580078125
+        ],
+        "input": 0,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.1498691015689642
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.16240776276404711
+          }
+        ],
+        "pairDelta": [
+          238.341552734375,
+          -0.0794677734375
+        ],
+        "rising": true,
+        "round": 1,
+        "slot": 2
+      },
+      {
+        "card": "B",
+        "dataSHA256": "ac3e10f823160b60c1110e866d890a5ac69f19e55b3ff9101c628ae1da078591",
+        "directDelta": [
+          -115.340087890625,
+          -115.39599609375
+        ],
+        "input": 1,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.14186483360876675
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.10662487970752622
+          }
+        ],
+        "pairDelta": [
+          0.1275634765625,
+          -230.8636474609375
+        ],
+        "rising": false,
+        "round": 1,
+        "slot": 1
+      },
+      {
+        "card": "B",
+        "dataSHA256": "2e6cee5d5fdf1edf97582f25ec329179751a5bae404c967a479f952e89ceca76",
+        "directDelta": [
+          -115.3140869140625,
+          -115.375732421875
+        ],
+        "input": 1,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.1381110148352021
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.10675803280713995
+          }
+        ],
+        "pairDelta": [
+          -0.014892578125,
+          -230.6749267578125
+        ],
+        "rising": false,
+        "round": 1,
+        "slot": 2
+      },
+      {
+        "card": "A",
+        "dataSHA256": "768c34f973ea8288ef652b847b6f54faf1249da23471c5a93598797dbe305152",
+        "directDelta": [
+          114.15087890625,
+          114.12109375
+        ],
+        "input": 1,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.14493176686629067
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.14522941922495494
+          }
+        ],
+        "pairDelta": [
+          0.012451171875,
+          228.259521484375
+        ],
+        "rising": true,
+        "round": 2,
+        "slot": 1
+      },
+      {
+        "card": "A",
+        "dataSHA256": "521e3498113106195a0cc6ece6ab9abb884ab3acf9a968fdbb25c12748a3daae",
+        "directDelta": [
+          114.2158203125,
+          113.9947509765625
+        ],
+        "input": 1,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.13973630603896173
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.14854000705448736
+          }
+        ],
+        "pairDelta": [
+          -0.13671875,
+          228.3472900390625
+        ],
+        "rising": true,
+        "round": 2,
+        "slot": 2
+      },
+      {
+        "card": "B",
+        "dataSHA256": "ab72943394c337a3f7bacb099a1ca396054566e2f19c8e2ba84d7ffa13787f99",
+        "directDelta": [
+          -115.2613525390625,
+          -115.35107421875
+        ],
+        "input": 0,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.14471066841430852
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.10863482018930737
+          }
+        ],
+        "pairDelta": [
+          -230.5274658203125,
+          -0.0849609375
+        ],
+        "rising": false,
+        "round": 2,
+        "slot": 1
+      },
+      {
+        "card": "B",
+        "dataSHA256": "61cffe1c64e51e0f4b56152231555c94e501deb59b33245ac4700a11d9dccb04",
+        "directDelta": [
+          -115.411865234375,
+          -115.331298828125
+        ],
+        "input": 0,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.14505850875442222
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.10747412465561504
+          }
+        ],
+        "pairDelta": [
+          -230.69140625,
+          -0.0517578125
+        ],
+        "rising": false,
+        "round": 2,
+        "slot": 2
+      },
+      {
+        "card": "A",
+        "dataSHA256": "f38e31c01c08b42b21da9793b8cfb27cbaa803bd2919e9687c677175d2845547",
+        "directDelta": [
+          -120.0078125,
+          -118.4765625
+        ],
+        "input": 0,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.13496264748639977
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.13766501988972227
+          }
+        ],
+        "pairDelta": [
+          -238.459716796875,
+          -0.024658203125
+        ],
+        "rising": false,
+        "round": 3,
+        "slot": 1
+      },
+      {
+        "card": "A",
+        "dataSHA256": "0a28d6edf651a594ec9d8289e300f2df790322acccf5f060d376b732ebe7e1e2",
+        "directDelta": [
+          -120.1639404296875,
+          -118.5189208984375
+        ],
+        "input": 0,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.13463719729344728
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.1384157626794417
+          }
+        ],
+        "pairDelta": [
+          -238.4893798828125,
+          -0.1934814453125
+        ],
+        "rising": false,
+        "round": 3,
+        "slot": 2
+      },
+      {
+        "card": "B",
+        "dataSHA256": "abfdab700b8a65abd8cb7eb40ce85b9a720abeb2bb22947cb7ddf0fafdd0de59",
+        "directDelta": [
+          115.32470703125,
+          115.4814453125
+        ],
+        "input": 1,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.13664654667888412
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.10589993375993834
+          }
+        ],
+        "pairDelta": [
+          0.050537109375,
+          230.755615234375
+        ],
+        "rising": true,
+        "round": 3,
+        "slot": 1
+      },
+      {
+        "card": "B",
+        "dataSHA256": "1649085f69b56dfc480f27f2a6dc8bfc9f8c720fb2859bd769a4e9807c0140f8",
+        "directDelta": [
+          115.169677734375,
+          115.3250732421875
+        ],
+        "input": 1,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.13789291740556622
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.1067642144519434
+          }
+        ],
+        "pairDelta": [
+          -0.06201171875,
+          230.5567626953125
+        ],
+        "rising": true,
+        "round": 3,
+        "slot": 2
+      },
+      {
+        "card": "A",
+        "dataSHA256": "93f18b5a42690f95bed125f5e18a0a57ce8cb2ea9f4dff9b84d38bf4b13e8294",
+        "directDelta": [
+          -114.16796875,
+          -114.03125
+        ],
+        "input": 1,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.15430099334002723
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.15974133670562243
+          }
+        ],
+        "pairDelta": [
+          0.0389404296875,
+          -228.2381591796875
+        ],
+        "rising": false,
+        "round": 4,
+        "slot": 1
+      },
+      {
+        "card": "A",
+        "dataSHA256": "fdc1542ca4d60e49ce410d1562e540b9b575c366f1dc1e3316d031d9a4cb57d9",
+        "directDelta": [
+          -114.2740478515625,
+          -114.097412109375
+        ],
+        "input": 1,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.1540065092577684
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.15513062972970254
+          }
+        ],
+        "pairDelta": [
+          -0.1124267578125,
+          -228.259033203125
+        ],
+        "rising": false,
+        "round": 4,
+        "slot": 2
+      },
+      {
+        "card": "B",
+        "dataSHA256": "71d441a9a4e0e7d2d72f5cdf56519ff887f00342a7beb8bd3c3e31d74763d122",
+        "directDelta": [
+          115.22802734375,
+          115.090087890625
+        ],
+        "input": 0,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.13387137263682594
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.10482555587981413
+          }
+        ],
+        "pairDelta": [
+          230.350341796875,
+          -0.0322265625
+        ],
+        "rising": true,
+        "round": 4,
+        "slot": 1
+      },
+      {
+        "card": "B",
+        "dataSHA256": "3f4ba1cd4bde4046dd77f6a6c013bf51bd002990c25eb769d92863b72fa4aeed",
+        "directDelta": [
+          115.16064453125,
+          114.937744140625
+        ],
+        "input": 0,
+        "lagComparison": [
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.1366409168792983
+          },
+          {
+            "after": 0,
+            "before": 128,
+            "covarianceDifference": 0.10373920442601761
+          }
+        ],
+        "pairDelta": [
+          230.248291015625,
+          -0.14990234375
+        ],
+        "rising": true,
+        "round": 4,
+        "slot": 2
+      }
+    ],
+    "session": 102,
+    "timebaseVerified": false
+  },
+  "dependenciesSimulated": true,
+  "deviceAccess": false,
+  "expert": {
+    "settings": 48,
+    "syntheticWords": 113036,
+    "twoInputKernel": [
+      4,
+      2,
+      2
+    ],
+    "twoInputUser": [
+      1,
+      1,
+      10,
+      2,
+      2,
+      2
+    ]
+  },
+  "kernel": {
+    "byteWindows": 480,
+    "layouts": 32,
+    "oddReferencePoints": 8192,
+    "setupOperations": 10208,
+    "slots": 120,
+    "timingCases": 16384,
+    "timingSHA256": "6668bb4d4f423b74a52a9e995e7e3aba32620d4a2b6c122e9db7aa3103bd0cd0"
+  },
+  "ni": "26.8"
+}

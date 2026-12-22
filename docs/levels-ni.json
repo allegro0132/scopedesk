@@ -1,0 +1,356 @@
+{
+  "boards": [
+    {
+      "card": "A",
+      "cases": [
+        {
+          "bandMHz": 20,
+          "input": 0,
+          "rangeMV": 1000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "1aa75ffa4acd9f5bcb45f849bdb486e94f3f05c4ca09d70e6b8e0678fee8b2e2"
+        },
+        {
+          "bandMHz": 20,
+          "input": 1,
+          "rangeMV": 1000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "9428891384200b68e90fd918710b528961258c7101091814fc629aa68ea222e6"
+        },
+        {
+          "bandMHz": 175,
+          "input": 0,
+          "rangeMV": 1000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "c1921fb209104782ed3d590a0448e94658131e3114e3f2983bf010d6cabb84b8"
+        },
+        {
+          "bandMHz": 175,
+          "input": 1,
+          "rangeMV": 1000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "df6b6836b0de452d9b8956b37e9fa582a04fd8197d5c535c7d3b5e722b472e91"
+        },
+        {
+          "bandMHz": 300,
+          "input": 0,
+          "rangeMV": 1000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "615467d1a2cf3701b73da0a9651829ff9a6d77a39610d22dcf14c83267cd360b"
+        },
+        {
+          "bandMHz": 300,
+          "input": 1,
+          "rangeMV": 1000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "85ac2e885d95dcaef1d982b39e62fa99c6cf7c11f80979ce2e656b5039f32654"
+        },
+        {
+          "bandMHz": 20,
+          "input": 0,
+          "rangeMV": 2000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "8ec7cbaa17f01ab5ccb3672151bdcb9f497876b23bee1397db3e20c61ada6219"
+        },
+        {
+          "bandMHz": 20,
+          "input": 1,
+          "rangeMV": 2000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "6f1ab24d1df41f204e6f126cd04e5b18a878fbd15c687ca588d268e1203a1ad9"
+        },
+        {
+          "bandMHz": 175,
+          "input": 0,
+          "rangeMV": 2000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "166b962fe5039b4c409c109fc32d66be1ab8dfb0d37d800161967910dabb6025"
+        },
+        {
+          "bandMHz": 175,
+          "input": 1,
+          "rangeMV": 2000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "0c6a8403e718bd345e4fe5867ade247e263f53bca069d046fe374062a46ad902"
+        },
+        {
+          "bandMHz": 300,
+          "input": 0,
+          "rangeMV": 2000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "69502f0d9a7206d2ff1aa94e312fceed6305de1133865460c581c648b7c7da88"
+        },
+        {
+          "bandMHz": 300,
+          "input": 1,
+          "rangeMV": 2000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "633f4925736694f5e4714b6432e5375b8641b64a82f6b472afd3b8c2aab56882"
+        },
+        {
+          "bandMHz": 20,
+          "input": 0,
+          "rangeMV": 5000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "c952109ce49ae5007874ae8ff36ef93d505ee626187b009c665faa6b1a905c13"
+        },
+        {
+          "bandMHz": 20,
+          "input": 1,
+          "rangeMV": 5000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "9dc784488fc5ea9cb08d23f8dd3ef576251b3a2e1b8d7426b3f50a318bb6a027"
+        },
+        {
+          "bandMHz": 175,
+          "input": 0,
+          "rangeMV": 5000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "d2ffa8d93370142c629f3c125604939e4c3f3895b73374fe1eacebbcd4035c5e"
+        },
+        {
+          "bandMHz": 175,
+          "input": 1,
+          "rangeMV": 5000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "842bd18f1c2299b3a563511667ace05b23417d62ab3a26a7b44fdf5c5c7d0459"
+        },
+        {
+          "bandMHz": 300,
+          "input": 0,
+          "rangeMV": 5000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "20f8d6b1e755216bb20ba6e90a3e0a8e02a48ee68223901ab36c0d31a1e06f0c"
+        },
+        {
+          "bandMHz": 300,
+          "input": 1,
+          "rangeMV": 5000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "7589b7b2c519aaaf81aa6daca243c9dcd2e5688071b88b7ee1ea26f5f378ba54"
+        },
+        {
+          "bandMHz": 20,
+          "input": 0,
+          "rangeMV": 10000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "3db842827db6af3246fb7c6d100e46a3fe474984279e21d78f84c443918c6d62"
+        },
+        {
+          "bandMHz": 20,
+          "input": 1,
+          "rangeMV": 10000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "c2bcc03a8a9b78f5ebc8ecdf6e69da3e1ab91cb7dddac54b1987b60af528a5e4"
+        },
+        {
+          "bandMHz": 175,
+          "input": 0,
+          "rangeMV": 10000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "9d9e6a951fc023d044ef231a14debf163f0985a75a62ebb9cf282bbc94dfe8a4"
+        },
+        {
+          "bandMHz": 175,
+          "input": 1,
+          "rangeMV": 10000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "e7c79951b2681a419b90d0dc7545356619c389dc8928a3c76de0f884902a72d3"
+        },
+        {
+          "bandMHz": 300,
+          "input": 0,
+          "rangeMV": 10000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "360416f53947ba12c3f138566da8ce2d0123646e023594264a591442cd6b2e5e"
+        },
+        {
+          "bandMHz": 300,
+          "input": 1,
+          "rangeMV": 10000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "3560cb7d86ea07913dc4f08d51acfce889779b8674ba3876b4967ecd882eb3d0"
+        }
+      ],
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+    },
+    {
+      "card": "B",
+      "cases": [
+        {
+          "bandMHz": 20,
+          "input": 0,
+          "rangeMV": 1000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "c45f276c836b290c137d58b1a30188c8ab985287e7c5b19685663d9b474bdd92"
+        },
+        {
+          "bandMHz": 20,
+          "input": 1,
+          "rangeMV": 1000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "c110a0c779d4af7988261198ce7cca4693f69a87ed3bb70d886d9a33a353cbf4"
+        },
+        {
+          "bandMHz": 175,
+          "input": 0,
+          "rangeMV": 1000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "94753fed3131f09f52bdd2286e3c09da13cdcc1188d2480c1644a47679c38219"
+        },
+        {
+          "bandMHz": 175,
+          "input": 1,
+          "rangeMV": 1000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "6b632ae84ccada101cd0c3bcc5828d532bffee529fcbf8145126e8e6a76f146f"
+        },
+        {
+          "bandMHz": 300,
+          "input": 0,
+          "rangeMV": 1000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "c9d247c26ce6612a747c0dad98ddfef69a524157f019342f12668741ac47e32e"
+        },
+        {
+          "bandMHz": 300,
+          "input": 1,
+          "rangeMV": 1000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "ec9b7ba55e7776e4f7c096dde9d849fbe8ac422e8c087e2e04e267bca60b1d8f"
+        },
+        {
+          "bandMHz": 20,
+          "input": 0,
+          "rangeMV": 2000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "3421ec813b1455acdf930a99a527e9c30427d3029a6ed39ffbb4fdb12f0f3e18"
+        },
+        {
+          "bandMHz": 20,
+          "input": 1,
+          "rangeMV": 2000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "1b8c7247e81ae5fd3ceecaf600091cdea39c8f26db8812fb1479240c757ea060"
+        },
+        {
+          "bandMHz": 175,
+          "input": 0,
+          "rangeMV": 2000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "6833b1679e5f844ec488c37234bf308777497c1f966c8911a63278a5d5491efd"
+        },
+        {
+          "bandMHz": 175,
+          "input": 1,
+          "rangeMV": 2000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "75d8a497575094c299b67296589b3514ad9a33442d5f2fd00ef8a94d51dd06e8"
+        },
+        {
+          "bandMHz": 300,
+          "input": 0,
+          "rangeMV": 2000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "ca978ed53829b39253ecf6b4653ed87e3a23c539052e702de196720b777135cf"
+        },
+        {
+          "bandMHz": 300,
+          "input": 1,
+          "rangeMV": 2000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "a86db39d130088b1654de0ba8acc4dfbd1d476170cf7c77443719427ed0a4488"
+        },
+        {
+          "bandMHz": 20,
+          "input": 0,
+          "rangeMV": 5000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "3c411dcc7e7e4403142c569befee7963dda8c609e1eecd32c0105c4aba376301"
+        },
+        {
+          "bandMHz": 20,
+          "input": 1,
+          "rangeMV": 5000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "9a5503c4fcc90ec55ecfcdf8b1df7a6967857bee935a67a5f1f59983bfcbd3df"
+        },
+        {
+          "bandMHz": 175,
+          "input": 0,
+          "rangeMV": 5000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "2704b73bacc7570f07d0a48ed770af2cbd09d29b264ff21ff4d969f737fb6f37"
+        },
+        {
+          "bandMHz": 175,
+          "input": 1,
+          "rangeMV": 5000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "945bead24f1224de9d1376b878e452db824349ff49c933e8682f775236dd1edf"
+        },
+        {
+          "bandMHz": 300,
+          "input": 0,
+          "rangeMV": 5000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "cb49441350ee252a63c2c9979b28371a172da315daea660873d48d1dab3edb88"
+        },
+        {
+          "bandMHz": 300,
+          "input": 1,
+          "rangeMV": 5000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "01169f667a7bd0c64f5d7c922782ffd6a5d50afdda2abdc9cc13ee4d2addaedd"
+        },
+        {
+          "bandMHz": 20,
+          "input": 0,
+          "rangeMV": 10000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "2cc11727723534119ffce35dbc91acc97c29de419962460a939fd7a62ebaa541"
+        },
+        {
+          "bandMHz": 20,
+          "input": 1,
+          "rangeMV": 10000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "91359bf965768b89e7ddf57ca55cd9656e23848c05ccdf5f5f045aac0c7611d6"
+        },
+        {
+          "bandMHz": 175,
+          "input": 0,
+          "rangeMV": 10000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "2ae0f49b7b8a4ce826f3889758719a3c930341fbe399034521658941121e9d02"
+        },
+        {
+          "bandMHz": 175,
+          "input": 1,
+          "rangeMV": 10000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "d14235b75c45236d33ca61fb66384fbc44ee0a20cc74adfdca5dd601aeaafd23"
+        },
+        {
+          "bandMHz": 300,
+          "input": 0,
+          "rangeMV": 10000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "97e8b27cb33aba20837b4624aead07b750e34f1f7d9b2806dffade16de7d346b"
+        },
+        {
+          "bandMHz": 300,
+          "input": 1,
+          "rangeMV": 10000,
+          "roundoffMV": 0.0,
+          "scalingSHA256": "08caec1e435c6a1e56f8970225f54b73f25abf910a0adf96c09947291ebec13f"
+        }
+      ],
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+    }
+  ],
+  "checked": 49152,
+  "physicalInputsVerified": false,
+  "session": 108,
+  "voltageVerified": false
+}

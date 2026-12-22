@@ -1,0 +1,28 @@
+{
+  "bundle": "com.allegro.pxiehost",
+  "build": 280,
+  "view": "ScopeDesk",
+  "controls": {
+    "auto": 1,
+    "bridge": 1,
+    "clock": 2,
+    "cold": 3,
+    "desk.jack.2.CH0": 1,
+    "desk.jack.2.CH1": 1,
+    "desk.jack.2.TRIG": 1,
+    "desk.jack.3.CH0": 1,
+    "desk.jack.3.CH1": 1,
+    "desk.jack.3.TRIG": 1,
+    "direct": 1,
+    "front": 1,
+    "library": 1,
+    "link": 2,
+    "mode": 1,
+    "module": 1,
+    "panel": 1,
+    "scan": 1,
+    "scope": 10,
+    "smb": 2,
+    "trigger": 2
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "probeVersion": 20,
+  "snapshots": 2,
+  "acquisitionSupported": false,
+  "cards": {
+    "A": {
+      "port": 2,
+      "registryID": "0x10001821b",
+      "cold": true,
+      "pciRestored": true,
+      "recovery": {
+        "afterMask": 0,
+        "beforeMask": 65535,
+        "busMasterRequested": false,
+        "card": "A",
+        "engineState": "0x1000C002",
+        "error": "confirm",
+        "finalMode": "0x19990010",
+        "initialMode": "0x19990010",
+        "lastOffset": "0x00002248",
+        "lastValue": "0x00000000",
+        "pciRestored": true,
+        "registerReads": 42,
+        "registerWrites": 0,
+        "registryID": "0x10001821b",
+        "verified": false
+      }
+    },
+    "B": {
+      "port": 3,
+      "registryID": "0x10001821c",
+      "cold": true,
+      "pciRestored": true,
+      "recovery": {
+        "attempted": false
+      }
+    }
+  }
+}

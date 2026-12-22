@@ -1,0 +1,86 @@
+{
+  "probeVersion": 11,
+  "snapshots": 11,
+  "perCard": {
+    "words": 1481666,
+    "drains": 185209,
+    "statusBeforeRestore": "0x00000020",
+    "signature": "Ohio",
+    "pciRestored": true
+  },
+  "cards": {
+    "A": {
+      "port": 2,
+      "elapsedUS": 1086425,
+      "handshake": [
+        "0x00000001",
+        "0x000000F6"
+      ],
+      "rechecks": 3,
+      "startup": {
+        "elapsedUS": 140948,
+        "writes": 75,
+        "Memory": "0x000000D3",
+        "ADC": "0x00010805",
+        "PLL": "0x00000008",
+        "Clock": "0x80000440"
+      },
+      "alignment": {
+        "elapsedUS": 709292,
+        "writes": 223,
+        "Memory": "0x000000D3",
+        "ADC": "0x000008E0",
+        "PLL": "0x00000000",
+        "Clock": "0x80000440",
+        "adcID": "0x041C",
+        "cycles": 100,
+        "deskew": "0x00000000"
+      },
+      "capabilityBytes": 148,
+      "crc16": "0x625F",
+      "hardwareVersion": 1,
+      "bankMiB": [
+        1024,
+        1024
+      ],
+      "adcStatus": "0x00010805"
+    },
+    "B": {
+      "port": 3,
+      "elapsedUS": 1086832,
+      "handshake": [
+        "0x00000001",
+        "0x000000F6"
+      ],
+      "rechecks": 3,
+      "startup": {
+        "elapsedUS": 140869,
+        "writes": 75,
+        "Memory": "0x000000D3",
+        "ADC": "0x00010805",
+        "PLL": "0x00000008",
+        "Clock": "0x80000440"
+      },
+      "alignment": {
+        "elapsedUS": 709394,
+        "writes": 223,
+        "Memory": "0x000000D3",
+        "ADC": "0x000008E0",
+        "PLL": "0x00000000",
+        "Clock": "0x80000440",
+        "adcID": "0x041C",
+        "cycles": 100,
+        "deskew": "0x00000000"
+      },
+      "capabilityBytes": 148,
+      "crc16": "0x625F",
+      "hardwareVersion": 1,
+      "bankMiB": [
+        1024,
+        1024
+      ],
+      "adcStatus": "0x00010805"
+    }
+  },
+  "acquisitionSupported": false
+}

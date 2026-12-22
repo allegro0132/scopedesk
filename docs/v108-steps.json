@@ -1,0 +1,122 @@
+{
+  "analogTrigger" : {
+    "divisor" : 1,
+    "input" : 0,
+    "levelMV" : 0,
+    "requestedBandwidthMHz" : 20,
+    "requestedRangeMV" : 1000,
+    "rising" : true
+  },
+  "calibrated" : false,
+  "encoding" : "signed10",
+  "internalSteps" : [
+    {
+      "column" : 0,
+      "deltaCodes" : 239.9599609375,
+      "equivalentMV" : 254.38910651473634,
+      "halfStepMinusReference" : 714.2407407406718,
+      "label" : "AB1",
+      "residualCodes" : 4.157502831534373,
+      "thresholdMinusReference" : -1542.214285714319,
+      "transitionBlockGroups" : 16,
+      "transitionGroups" : 286466.79428571416
+    },
+    {
+      "column" : 1,
+      "deltaCodes" : 236.944091796875,
+      "equivalentMV" : 251.19188872452014,
+      "halfStepMinusReference" : 1143.9774305555038,
+      "label" : "AB1",
+      "residualCodes" : 1.141633690909373,
+      "thresholdMinusReference" : -1441.227272727294,
+      "transitionBlockGroups" : 16,
+      "transitionGroups" : 286473.1118576387
+    },
+    {
+      "column" : 0,
+      "deltaCodes" : 240.232177734375,
+      "equivalentMV" : 254.6776921082028,
+      "halfStepMinusReference" : 584.15625,
+      "label" : "AB2",
+      "residualCodes" : 4.429719628409373,
+      "thresholdMinusReference" : -741.5909090908244,
+      "transitionBlockGroups" : 16,
+      "transitionGroups" : 274343.9171672079
+    },
+    {
+      "column" : 1,
+      "deltaCodes" : 237.1611328125,
+      "equivalentMV" : 251.42198073581312,
+      "halfStepMinusReference" : 2073.4315476189367,
+      "label" : "AB2",
+      "residualCodes" : 1.358674706534373,
+      "thresholdMinusReference" : -740.6904761905316,
+      "transitionBlockGroups" : 16,
+      "transitionGroups" : 280591.0150883838
+    }
+  ],
+  "offsetStepScale" : {
+    "activeCode" : 0,
+    "highDAC" : 2092,
+    "highMV" : 0,
+    "lowDAC" : 2036,
+    "lowMV" : -54.57706643339691,
+    "mvPerCode" : 1.0601314716041088,
+    "predictedMV" : 249.98160691974357,
+    "tableSHA256" : "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+  },
+  "paired" : {
+    "cards" : [
+      "A",
+      "B"
+    ],
+    "equalSpacing" : true,
+    "firstGroups" : [
+      [
+        53479248,
+        203292336
+      ],
+      [
+        996464,
+        203292336
+      ]
+    ],
+    "intervalDeltaTicks" : 0,
+    "referenceTicks" : [
+      [
+        12051361403,
+        12077103228
+      ],
+      [
+        11739251457,
+        11764993282
+      ]
+    ],
+    "retainedSHA256" : [
+      [
+        "6b03fd5cb279d54d38ed665edb5e62523a8bd11edd676fc4be232408a19bc04a",
+        "eb4edc1f067d437bcecdec24b1fea9c46345d86526590cb145398643053ad868"
+      ],
+      [
+        "08ec3dd3e93595f035bf2dd4d17e82f852fdd83c41087ede1e73af83918a7afd",
+        "146cfbb4eb30034c5bf0a907a16cf36db8a74a7b215d2e392237794982d39013"
+      ]
+    ],
+    "rowOrigin" : "segment",
+    "skewVerified" : false,
+    "tableSHA256" : [
+      "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+    ],
+    "triggerCard" : "A"
+  },
+  "parts" : [
+
+  ],
+  "physicalChannelsVerified" : false,
+  "source" : "v108-AB.pxjoint",
+  "sourceKind" : "joint",
+  "sourceSHA256" : "147a70a5aa2b24003aa72f6ebc46450b77bfed6387d612fed156795a44524117",
+  "timebaseVerified" : false,
+  "version" : 108
+}

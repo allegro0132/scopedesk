@@ -25,7 +25,8 @@ extension ScopeFrame {
                 return try fifoCSV(boundedFile(url, maxMiB: 1), name: name, record: record, raw: raw).page(first, limit)
             }
             guard record == 1 else { throw ScopeError(L("A waveform CSV file contains only one record.")) }
-            if header.hasPrefix("sample,") || header.hasPrefix("time_s,I,") || header.hasPrefix("time_s,Q,") ||
+            if header.hasPrefix("sample,") || header.hasPrefix("nominal_time_s,") ||
+               header.hasPrefix("time_s,I,") || header.hasPrefix("time_s,Q,") ||
                header.hasPrefix("time_s,I_") || header.hasPrefix("time_s,Q_") || header == "time_s,I" || header == "time_s,Q" ||
                header.contains("_code") || header.contains("_mean-") ||
                header.hasPrefix("time_s,M") || header.contains("_FS") {

@@ -54,11 +54,30 @@ check SigMF ScopeDesk/Acquisition/*.swift ScopeDesk/Core/Snapshot.swift ScopeDes
 check ArchiveReplay ScopeDesk/Acquisition/*.swift
 check CaptureMode ScopeDesk/Core/*.swift ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/*.swift ScopeDesk/Logic/LogicTypes.swift "${rf[@]}"
 check Instrument ScopeDesk/Acquisition/*.swift ScopeDesk/App/Instrument.swift
+bash tests/edge_capture.sh "$out/edge"
+fast=$(mktemp -d "$out/edge/full-XXXXXX")
+bash tests/full_capture.sh "$out/edge" "$fast"
+bash tests/paired_capture.sh "$out/edge" "$fast"
+# This suite validates full DMA pages. Exercise the same optimized decoder as the native desk.
+check SD200 -O -whole-module-optimization "${sd200[@]}" ScopeDesk/Acquisition/*.swift
+"$out/test-SD200" --short-choices "$out"/edge/test-?.pxedge "$out"/edge/short-*/test-?.pxedge
+"$out/test-SD200" "$out/edge/test-A.pxedge" "$out/edge/test-B.pxedge" "$fast/test-A.pxfast" "$fast/test-B.pxfast" "$fast/test-AB.pxjoint" "$fast/input-AB.pxjoint"
 "${compiler[@]}" "${core[@]}" ScopeDesk/App/EventExport.swift \
     ScopeDesk/Tests/SignalExportTests.swift -o "$out/test-SignalExport"
 "$out/test-SignalExport"
 bash ScopeDesk/Tests/test-server.sh
 "${compiler[@]}" "${modelSources[@]}" \
-    ScopeDesk/Tests/DeskTests.swift -o "$out/test-Desk"
+    ScopeDesk/Tests/{DeskTests,DeskDeviceTests,DeskConfigurationTests}.swift -o "$out/test-Desk"
 "$out/test-Desk"
+"$out/test-Desk" --check-pairs "$fast/test-A.pxfast"
+"$out/test-Desk" --check-open "$out/edge/test-A.pxedge" "$out/edge/test-B.pxedge" "$fast/test-B.pxfast" "$fast/test-AB.pxjoint"
+"${compiler[@]}" -O -whole-module-optimization "${modelSources[@]}" ScopeDesk/Assets/Pulse.swift \
+    ScopeDesk/App/{Theme,TimePlot,SD200WindowPreview}.swift tests/StreamPlanFixture.swift \
+    ScopeDesk/Tests/{SD200HardwarePlot,SD200StreamPlot}.swift -o "$out/test-SD200HardwarePlot"
+xcrun --sdk macosx clang++ -std=c++17 -O2 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \
+    tests/stream_plans.cpp -o "$out/test-stream-plans"
+"$out/test-stream-plans" "$fast/plans.bin"
+"$out/test-SD200HardwarePlot" --stream "$fast/plans.bin"
+"$out/test-SD200HardwarePlot" - "$out/edge/test-A.pxedge" "$out"/edge/short-2000/test-?.pxedge "$fast/test-A.pxfast" \
+    "$fast/test-AB.pxjoint" "$fast/input-AB.pxjoint"
 SCOPEDESK_SERVER="$out/scopedesk-mcp-test" python3 ScopeDesk/Tests/roundtrip.py

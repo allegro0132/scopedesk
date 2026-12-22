@@ -280,8 +280,8 @@ final class ScopeTools {
                 guard let board = status.card(name) else { continue }
                 var entry: JSONObject = ["card": name, "reportedCaches": board.reportedCaches]
                 entry["probeVersion"] = board.probe["ProbeVersion"]
-                entry["fifoSequence"] = board.normalReported ? board.sequence : nil
-                entry["dmaBytes"] = board.dmaBytes
+                entry["fifoSequence"] = !board.earlyCachesClosed && board.normalReported ? board.sequence : nil
+                entry["dmaBytes"] = board.earlyCachesClosed ? nil : board.dmaBytes
                 cards.append(entry)
             }
             result["status"] = ["probeOK": status.probeOK, "capabilitiesOK": status.capabilitiesOK,

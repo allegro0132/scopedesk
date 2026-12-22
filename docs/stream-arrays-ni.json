@@ -1,0 +1,1179 @@
+{
+  "adcCodes": 1936250880,
+  "arrays": 36,
+  "bytes": 3872506368,
+  "logicalWindows": 126058,
+  "niHashes": 72,
+  "phaseVerified": false,
+  "physicalChannelsVerified": false,
+  "physicalReads": 126088,
+  "readback": [
+    {
+      "adcCodes": 10014720,
+      "arraySHA256": [
+        "320561cf156a42c277a8c228af821f36096e2f71c5a3545fbf63bef66618c008"
+      ],
+      "bytes": 20029568,
+      "cards": [
+        "A"
+      ],
+      "divisor": 500,
+      "exportSeconds": 0.18296,
+      "frameSHA256": [
+        "13f9395ffcf93b12faec1938d97b68e79c0412ae37a87a9e096617e9e95df140"
+      ],
+      "indexSHA256": "25608a060d5245b53de2955437360938a79ecede339df930c53b92f527b361ae",
+      "linked": false,
+      "logicalWindows": 652,
+      "niArraySHA256": [
+        [
+          "a274dab6983f7485c41edd273e48aba2d255a641e6bafd9c69e805c607ad5b17",
+          "ccb96d56c2c8485a0e2937e4230b124b7c9a9bb49719bc01e71c53b281b634d0"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 652,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        5007360
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "1c832c2e155b9e0f1342323f432fa42bf68e11f017f2069ad6557e1aa92e1db9"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "B"
+      ],
+      "divisor": 12500,
+      "exportSeconds": 0.27636,
+      "frameSHA256": [
+        "d2e834c9f53b369f450fa1257ad0e74db2a0de5b252474bbf767204588f98685"
+      ],
+      "indexSHA256": "aad7d7e40987c4e5ffeb1592add073178e829de622934c1fb90d33f673a52e66",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "fcd66d9ad9afb045db4199bd0d414de82beac7119149489db3c696de5d5df133",
+          "07eab78aad4fc6bfec98cd173d621b244c5da7a39ac4fe72b00d827c682415b0"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 32010240,
+      "arraySHA256": [
+        "02d5c4db3776b7181d99f93ae84e113d8cfb3b5bd2971eb3ece46def76d846b1",
+        "836b77338cc9654edd2b303ba7c5a246012367b2f882d6c55d7563392bbd11c1"
+      ],
+      "bytes": 64020736,
+      "cards": [
+        "A",
+        "B"
+      ],
+      "divisor": 6250,
+      "exportSeconds": 0.54767,
+      "frameSHA256": [
+        "c6f7b3dc39abefff31c757f4b900f3603583dd0a7cfed3e7ea43a729fe2c0d7d",
+        "e53a7085abdb30a40dc909dbe2bdaea3ccc09c0d1bbe0c667b727976c3f58f74"
+      ],
+      "indexSHA256": "953d9f2486245ac9b321294c75dec467f025ddd45d8c2c8a78b1fe45b3ee990f",
+      "linked": true,
+      "logicalWindows": 2084,
+      "niArraySHA256": [
+        [
+          "2c0a300d83c1dc9288780216270431168f5b63689dd0c29783348e1e7bd831a8",
+          "5660e9a020e4deadf5b5c6bcc3b44d62c657bea6e0ecb0b86247bd7e9ff2c211"
+        ],
+        [
+          "43eb4787555a66d15f2aa4a2b6ae299f197f87848dbe9fb122f237b19b2e310b",
+          "7993309bdc0f8e9c3d76f3390499b885d18e85150b5fe0a0f148c915f1da215e"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 2084,
+      "probeVersion": 179,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560,
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "independent"
+    },
+    {
+      "adcCodes": 720000000,
+      "arraySHA256": [
+        "3e8c31fa370c129cfe421b5f032762198c8826a85d8dda4c1a0b3b442c0a670b"
+      ],
+      "bytes": 1440000128,
+      "cards": [
+        "A"
+      ],
+      "divisor": 1250,
+      "exportSeconds": 14.54847,
+      "frameSHA256": [
+        "73ec05dbc609efb686507340e76b666d45822e2d730689deee0a3f502df2635a"
+      ],
+      "indexSHA256": "ad1eb43799e99af2161962b5c69874a738e770e1743fe377a94822f0d309647d",
+      "linked": false,
+      "logicalWindows": 46875,
+      "niArraySHA256": [
+        [
+          "2d5f02a1cad5525f702e972aebf8927e339a124ea279c7306266a716eabc306f",
+          "d03dcfa685656625e88eb409b6829a46c81aa3e9f1ad03a8ca3d40b72c616751"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 46890,
+      "probeVersion": 186,
+      "rollovers": 5,
+      "rowsPerInput": [
+        360000000
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 720000000,
+      "arraySHA256": [
+        "a21ce45bd4b687f828617c4f0193b687309949fb926bc8400a4e8e1f4b479e4e"
+      ],
+      "bytes": 1440000128,
+      "cards": [
+        "B"
+      ],
+      "divisor": 1250,
+      "exportSeconds": 11.62371,
+      "frameSHA256": [
+        "69ef2c72301d2630a6b447b6ab5808730fcc95a90b1593ace1f90687cee5bc36"
+      ],
+      "indexSHA256": "12324b7a4c120c778e8b7807f19c5dbcfb4f22cd800c3b8f4c3a0fd1351ce0f5",
+      "linked": false,
+      "logicalWindows": 46875,
+      "niArraySHA256": [
+        [
+          "68c13dcdd3b6be05f25ca23a52a6ea240c10bff84e31f65b590cbb87daf7bc91",
+          "8cc2f77af081063dd556b19f1e5ee0ff6e0b92d3c4948a2c0a63a8f7bb6a5154"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 46890,
+      "probeVersion": 186,
+      "rollovers": 5,
+      "rowsPerInput": [
+        360000000
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 10014720,
+      "arraySHA256": [
+        "36c4e1f2cba1c76ee3b8f8615ecddef913020b4ef035140c7e9396250c8d2efd"
+      ],
+      "bytes": 20029568,
+      "cards": [
+        "B"
+      ],
+      "divisor": 500,
+      "exportSeconds": 0.1799,
+      "frameSHA256": [
+        "4abc19047f08e137a3f21ddf6526f69ea6bc49287a7e28f0758b7d3452f3d49e"
+      ],
+      "indexSHA256": "6a20bfb3559d0c7c5e996b8264def7684aa32d2e806e931e78108a6fc13f584e",
+      "linked": false,
+      "logicalWindows": 652,
+      "niArraySHA256": [
+        [
+          "37d14d69fb9bcd349413df3e9cd762060c84db309486830c815031c25dc7a57b",
+          "25e236ebec41b55e1826c30a8eac19c8443021bc13a891e146410c2a8351f9aa"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 652,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        5007360
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 10014720,
+      "arraySHA256": [
+        "9d8c123d3dfab731082d091a992fcb0c0d878c64d2e597af8da469b14d71c086"
+      ],
+      "bytes": 20029568,
+      "cards": [
+        "A"
+      ],
+      "divisor": 500,
+      "exportSeconds": 0.16295,
+      "frameSHA256": [
+        "e9fa20382eeb0b81825d387721fd882c0cd868da97aacf6a74c6c4a22957a2c0"
+      ],
+      "indexSHA256": "7b20cecfde22798d23fd9d43ea15d26e9b2d6569ae75d48afcfd34277abbbcc9",
+      "linked": false,
+      "logicalWindows": 652,
+      "niArraySHA256": [
+        [
+          "8caf27377c913aaef953222623847fcb6b137a75399b17ebee08b660d2c73982",
+          "7954bc0fd4204336c2905326e1114f244051789c5295a29b6f3a0da745ca4721"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 652,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        5007360
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 10014720,
+      "arraySHA256": [
+        "3eb24e1cba94a54ac7ce02382a2e4a2d16fd26107ced3c5dd261138fdadcfbf7"
+      ],
+      "bytes": 20029568,
+      "cards": [
+        "B"
+      ],
+      "divisor": 500,
+      "exportSeconds": 0.17151,
+      "frameSHA256": [
+        "a7f8ca6bd88bd46d57d99bb5e4945185b0a965e3e7e3ffb376885f367955a3a2"
+      ],
+      "indexSHA256": "797860b8aa6aff2410fc5666c11ba41f86954f493915f4d676ec1352724bb2cd",
+      "linked": false,
+      "logicalWindows": 652,
+      "niArraySHA256": [
+        [
+          "8356ffda2bd74561cdce107fdbdcd728dda8b1e1f5601b0d439a1ed4d77c4a85",
+          "1ccc2e54ec5251029007b81caab7de9146f1c27de0d6bb557252571c868139f8"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 652,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        5007360
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 10014720,
+      "arraySHA256": [
+        "a826c69b1441c0cb3894c437ee4c486c0d4bb3505494ed640c6adf544d393c1d"
+      ],
+      "bytes": 20029568,
+      "cards": [
+        "A"
+      ],
+      "divisor": 500,
+      "exportSeconds": 0.16689,
+      "frameSHA256": [
+        "9dd688530d55c5c4f58730a63372a67173567b1b5cb747082c67c5938002847c"
+      ],
+      "indexSHA256": "1f48568d7409f1fad1e92854a69b26472e249c0283ed4049e75ef1b692016448",
+      "linked": false,
+      "logicalWindows": 652,
+      "niArraySHA256": [
+        [
+          "29b81255a0091652e8e2f881f141f32c974d04bafec2cc2a5ad2389f6cd9518b",
+          "d5e0bea17f502126688df481ec42a81735b94aa68d61e7598a6619b56daa04d8"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 652,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        5007360
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 10014720,
+      "arraySHA256": [
+        "5fc4592fb513f3f12dd3977024c40d477f3ccdb7420b771f2d05ed537cacd1c5"
+      ],
+      "bytes": 20029568,
+      "cards": [
+        "B"
+      ],
+      "divisor": 500,
+      "exportSeconds": 0.16852,
+      "frameSHA256": [
+        "6899ebb63ce83617cc273ff8449397b1987fbf430d68427208f770f4a81e0c78"
+      ],
+      "indexSHA256": "baa6ce4f718a1d34de0322adab635fa9db81c8c13340ddab3dc36df56b43feba",
+      "linked": false,
+      "logicalWindows": 652,
+      "niArraySHA256": [
+        [
+          "58e9653671795438d8d91380b9d6a6dfa5fe30d0ac8f6bee9de592a0a0434ffc",
+          "039b6de53415d8bae1b1b901c0d1e166da2f2f904fc41e6c850aa1c33bc68c1f"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 652,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        5007360
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 10014720,
+      "arraySHA256": [
+        "f6b1bf5c33cd97dc5237f13ee51ec9f853c7b1748aeaddfa6bd337c2e4ff3f6b"
+      ],
+      "bytes": 20029568,
+      "cards": [
+        "A"
+      ],
+      "divisor": 500,
+      "exportSeconds": 0.18101,
+      "frameSHA256": [
+        "a9a44b70cf4c1354fba48245995bad9b95ca3537255415cfe9eaf8002b0fc0a4"
+      ],
+      "indexSHA256": "671fe435f0fff7b5ee7aec2a974a9602a3b78c30b14c3eb78fdf7f959b7b48dc",
+      "linked": false,
+      "logicalWindows": 652,
+      "niArraySHA256": [
+        [
+          "4a4a583c756118fa1c5e4a2ecd2207b429db155dad28e20814fef7345018bf59",
+          "5b23979686ac4b0d34f36617290f83af050b662fc829cc1bd8c718b3a31b5549"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 652,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        5007360
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 10014720,
+      "arraySHA256": [
+        "38ffbdb3619a8bb5e1d2046a53fbda0fa16c4f75af1a7c0ebe71a228386f1d0d"
+      ],
+      "bytes": 20029568,
+      "cards": [
+        "B"
+      ],
+      "divisor": 500,
+      "exportSeconds": 0.17989,
+      "frameSHA256": [
+        "7a4872920cd0fbab4078c36e72a53fcec4b4dbd31487d86565eebc878bc8c9cb"
+      ],
+      "indexSHA256": "80c85014be21240b73d6f505bf831e35c92992b45b83890c2e685b5cb5eaeefc",
+      "linked": false,
+      "logicalWindows": 652,
+      "niArraySHA256": [
+        [
+          "31e7b968c117bd67ad35b483c20f475409f17c5ed367a4b32af7434f94fe45e8",
+          "218eb1e2453e1d2f1ef85bab6854cfb8ca6504569bfaba91d0ee3ad2e33dc603"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 652,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        5007360
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "f2f6c6fca2bfb4f18b83247b4d3608bdadab7e8433414851462e6c7bc6c157b1"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "A"
+      ],
+      "divisor": 2500,
+      "exportSeconds": 0.2812,
+      "frameSHA256": [
+        "b746ede1265b501c9a38344806cd0247741bd5ef160a649959e51efe840e9363"
+      ],
+      "indexSHA256": "8d8024248cbf43aa9b8a79bb8e2fbd2946a6eb0bbe5107d09b030e615e1ddf5e",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "68c73c6367fd1ec611a1298fae54649a37e74ba5d34ca3a6a88a3f1f14d0f3ba",
+          "62e2828bdb10c9ec68e5a224a0527e7b04ca3f349807e75cbe18aafa2a7b3d42"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "16cae63b5fc59bec9c622b1cefabe702db119ec9327d2f2c7d9f26d492bddf1b"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "B"
+      ],
+      "divisor": 2500,
+      "exportSeconds": 0.27792,
+      "frameSHA256": [
+        "5c98054d4d19f71ecf03ed9fad4de409a9a831e30013a65c020bac2c2e63737e"
+      ],
+      "indexSHA256": "e3e2e7011e4881a27c2d94026ecdf332aa829fabc2964f90d3d19fca1517a6d9",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "19b85054c03b594b1e1469a65882ec7fbe14420c5dc8f4523550ebc3a569fe7c",
+          "4fa4d1539042a4a2d863e32b6a119c6753badef8b6fe150dd17bfd682be93a28"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "f37a1c4c5829731f1a351e376897a4633c6fdec0766120b2d7f0843e7e0a4916"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "A"
+      ],
+      "divisor": 2500,
+      "exportSeconds": 0.25672,
+      "frameSHA256": [
+        "9ae1729b59ea35395d980da754ab51213c6ed7eba5b76ab48d728a2a569ea081"
+      ],
+      "indexSHA256": "f9a45789b1a3d76c75876aea22c01efa522b3c44e975e003d9735bec4b587ad0",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "428f010a360fe4a8ee35b675543643ab83d9030c95fd77c34b9a17e18a05f2cd",
+          "28f9a152f964c29b6f1daeefe8d120489f3eac12baf4440b4340da161c3199b0"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "507abd397623e23408832435ae1db147b82eda1ac590aba9c3ff939a199f9d34"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "B"
+      ],
+      "divisor": 2500,
+      "exportSeconds": 0.25791,
+      "frameSHA256": [
+        "01259acfec397e7b92f37cc37c18a88d627e14cc39453f9476717cba477c520c"
+      ],
+      "indexSHA256": "ab74d4dc6170a6fa7dda0e89d016925f6533bf12aab9af6babb48e87d5198853",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "7a37c898842001fe8a66d2f2b1b1de66dfe56972e7e0a9539aca36ec4610e970",
+          "6e00be79f05204c1085d49122bd795a8329785ca4b8ea207381738e2ed28300c"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "07d32b85959c3100f52d4a86e846b6441d58aa9afc82d794839541d739a288b5"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "A"
+      ],
+      "divisor": 2500,
+      "exportSeconds": 0.25121,
+      "frameSHA256": [
+        "9ede1b7472114688a9dcca164b3133ec96d6c0051d2f92378b244f66ce41514a"
+      ],
+      "indexSHA256": "292de00cf22be353d0301e460db0ccdf44bbfe321f2d677e4e91878456a0ff4a",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "956f0733ceea95fdd9d64661d619aea623bc6477133cfbfbb100bed054e18188",
+          "25717fc05386e1b0bf3036186bd1e4338a2ccb13de6123e77f0aa78692ef4d2a"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "2667e71f12fdc0d33fee2f0069a5a1cf3f64891e0dad74dc79de088b6e23cc10"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "B"
+      ],
+      "divisor": 2500,
+      "exportSeconds": 0.25389,
+      "frameSHA256": [
+        "930957ae6c6564b17a6bb2d71ccde2a13c7ce61611a9157f22ef40987529a04c"
+      ],
+      "indexSHA256": "23d9d539bab4a38a5a69963e02bbe6119725a4f5ca0931f817ee92bdba5f448e",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "ba431cdc7571cbe7740ba0b5b79456faaa4461ace773cdccf03c7ac062bc87bc",
+          "4a7eea503dcf0d078e5036e3c985093e0dd6bdaed2f246fa07190d95a957df1c"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "ef2b6bcdaf5d53164edda8b9b945fa73cd2ce88ac625c61903c273be77b9c05a"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "A"
+      ],
+      "divisor": 2500,
+      "exportSeconds": 0.2834,
+      "frameSHA256": [
+        "2ae17d8313a5066abdea08103d3aa4be7f5b47c34cf1c4c839e63583659fcdc1"
+      ],
+      "indexSHA256": "20ebd08cd00dfea3d3efe12f623cd75ac35845bf56983e7b79da2ac86065503d",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "262dee6e2ba0390aa4451b476995b84aa31483cdce85c527c1b4815b3c2d4887",
+          "2619e80b6517ff5ea5cfefc273e682fcfd2c28a6b4f7d195015db217756b86e1"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "9839a5df1ceda02e9003ac9b466adf84d7b63154956a21ac4c4f16c35bffbfca"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "B"
+      ],
+      "divisor": 2500,
+      "exportSeconds": 0.28315,
+      "frameSHA256": [
+        "f2ac1e1b2994b59d0c8f1ae29848a1d6cb095287afa78eaec715de21b82eee62"
+      ],
+      "indexSHA256": "da719680c3278cca2a9487262de2816cb699b9130d9245f35eb0a483e9e89471",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "c7fc698ba9356d2e9b2cec600b05207a7169c75b1ff446da327c94e6038f196e",
+          "115cd377bb19b41ca4f50362e03b53beb5ad0ca13810772674af54045d59d6b9"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "8c57add98e695784c7f47c19d224d0e31cf435dc4d0ae0187657dd76ed3762ce"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "A"
+      ],
+      "divisor": 5000,
+      "exportSeconds": 0.28467,
+      "frameSHA256": [
+        "4ec6514dc8fb5cc73733c90cf6e65c7c1b46b6f0563692be2542350452205efe"
+      ],
+      "indexSHA256": "bf073e24f1a795351a1b832cb21e3072ae2ce85a7f3bb9c05a09f0776cd337fd",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "1c256f9d0f1ba2c7687cc14da30ab5dddee6fc80d3bb6d40a5536447101ed324",
+          "7c2a503a3e209dccc9c26f3b48d838cdde7c4735c47326071071a659ba842b77"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "0a2e703fd4e83298a87e67b8317dbcbcf6d135bf94d8a6f76987cfab0f50076c"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "B"
+      ],
+      "divisor": 5000,
+      "exportSeconds": 0.28187,
+      "frameSHA256": [
+        "38c35dd519f4d4470b5d8dcfed139f2af6f65d9409cdfd4ef4057a8157ebb571"
+      ],
+      "indexSHA256": "c4bfcf6496fea2636a49d90d8e65d1fa9905a4414408b6ce54275f9f1390c137",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "dfa10d21ae0996c0928c08ed6935dff738d42d9b26f3b62d4089736cd29aee56",
+          "786b790efe7b66932268c0d09c50cf7b7b728ddb799b8dcd4cfbeb6e4d6f056c"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "10528b2f9160b8c21236aa493a651d4a4ce038186f2bfcd0e2c646322cf26be9"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "A"
+      ],
+      "divisor": 5000,
+      "exportSeconds": 0.25523,
+      "frameSHA256": [
+        "38aca35a6e660c70a8aabd8f2a67532528697e443e762f41c0138a632f667bdc"
+      ],
+      "indexSHA256": "dd9c7c890e2eefff621d6b9063a6dbfbaaa7fcff6b0c6b93333f9f2c87fe128f",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "135b0e8369e81bc9dc2dde6d3e6224b2d70a662c85f42e3294c61e85d74841da",
+          "cda122e063319084d496fc9aa4889021fb559e216d2bd028cd03cbe5a325d0aa"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "e4f9c7e80c62557a0aa3e810084fcca1c93bbc1e286a126a2278c395729489e7"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "B"
+      ],
+      "divisor": 5000,
+      "exportSeconds": 0.26024,
+      "frameSHA256": [
+        "98b283ab90f3f7d951aad94b23fc7cfeae259576f41613778c547a15def61957"
+      ],
+      "indexSHA256": "be238b4812ce6860646fd8715e1e234a77619ab3d18dbcbcddf0be6506d7cec3",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "366d9f9f11645c3f78b9ca5d676c662a02bbb37244e6518718e8852b51da538c",
+          "9fab56a7394e31c249768c591d159e2e0be1a6224dd427c1000f45afcaecfac1"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "91fa4a8cb83f5915440ef189dfe9e74cece97a38de832dd5ee0be2fd6336891e"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "A"
+      ],
+      "divisor": 5000,
+      "exportSeconds": 0.25186,
+      "frameSHA256": [
+        "fbc7878a282c8e05bca909ee2815c6290a8795de2287c372e71a2955e155e0e8"
+      ],
+      "indexSHA256": "6912f28788082f8ab05782470a9d19ff6014eeb61c9c1b425187db8b986766f6",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "4ff0f88cf0902172710755a56ab3f8dceec939ccc2248a6c9a72b88acf2ca12b",
+          "d06ac432489b54892364fdf3045f9b8cd508a3b2e3c9a87888998b51c561bd19"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "47f9d3c395de10c0bd92890a527b8daf4dc3e0ef263295f691eac0561b5e8da4"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "B"
+      ],
+      "divisor": 5000,
+      "exportSeconds": 0.25273,
+      "frameSHA256": [
+        "151ddf2d468f59293cc7af2e5d92e6acc8bc0a10d69b5e02f3d6ce4b097266ee"
+      ],
+      "indexSHA256": "e35a9997a8a7964e5514be8e93d6a38fffb3bcf24b97c41c5008ea51ac7d8963",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "52d0ae029ee415b9617bb1a452addb52ac795bf32ff4b3d16396e90be4da85c4",
+          "7310b15ca46c0ba0a26a2bd50cba9651ab0b0aea0017dbd7c4e57a7c3fd09c43"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "e9db45b4250e7535c56a1713a951c7517abd43a064f190a7e306a8d78026a0b3"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "A"
+      ],
+      "divisor": 5000,
+      "exportSeconds": 0.27817,
+      "frameSHA256": [
+        "0eff99e1a7182798d566baa5bbb32575e7c972f9bfc368fba3cf223a951c5f59"
+      ],
+      "indexSHA256": "46e7c804e22446e8e093a8fb0e57f632c6f4153948a08d8a933d8bc7d44e2f80",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "d9032b2c49db614d8efb236fb31bdc5fbb280715cf0b61245ec20430f066ec20",
+          "d21398b567e1707c2a3da703b3abe782f5fecb6e0e5903b084f44deae522813b"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "2baef0ede28ffc669f29d56ef128089949310423d7a57768b27af607fea54c6a"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "B"
+      ],
+      "divisor": 5000,
+      "exportSeconds": 0.28479,
+      "frameSHA256": [
+        "8b90df4597c1a57fdfd92b0c9f212216599c215e448dceb14ea16a93b66ed85f"
+      ],
+      "indexSHA256": "69796353b83f075df1d97ba21dda31a3f920c405db7b182a6f826e31815e9f77",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "e455965d6100e1540a02b448bd2002101d15cdd81fd905222fb42fb9c95334f7",
+          "c0f66f4504c9e6b64a485b81e7db0da7bf1e009eaabc46dfdb88b3d1b89fbc07"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "60eea83d887c4980807820a5c46d652d94cd1da763418eba84933f106e75094e"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "A"
+      ],
+      "divisor": 12500,
+      "exportSeconds": 0.28411,
+      "frameSHA256": [
+        "264d72af47f44bbce698b7390fa95595c4a7b01badadb5f16b0ee7caa2b4630a"
+      ],
+      "indexSHA256": "ecae6e0e36f23b89a9f26c82a312263e4ec0aea6851aff73248c2f80d404fc67",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "584c56451ecb114adaa6df7e2854656bf168d973654d4e73e8fee2c488eca27a",
+          "957bc556695e760bcf6910d10179b5fe438dc5b74752ecb7ff393db34058bbe5"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "a6e707721b6b979bf5802e4c1f97a3c33eab1f04106713cd0a659353a5fee3d2"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "A"
+      ],
+      "divisor": 12500,
+      "exportSeconds": 0.25466,
+      "frameSHA256": [
+        "003ab7afa613987ad98ec700ebebeb2e0c756e6387e7c619f75bc63c1cb2e64d"
+      ],
+      "indexSHA256": "725cadb67951780e8c185e277f8de6da8b8d0df21c4ed6046df3014f9cdce13e",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "829b91c6357c0db9e84956326c2181ef04010ee3a6db40b379b7a80f923bd038",
+          "89a6e18b7d48617cda8b020f53de5698e29a6b2753e4e6fbe901c5db87d05070"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "b0699219b6cc9cdf4bfa05331ccb3efc37385df1bedbbb277393bb2e70b8e469"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "B"
+      ],
+      "divisor": 12500,
+      "exportSeconds": 0.29384,
+      "frameSHA256": [
+        "3a0cce0e2e422dc1623fddb2cc469bf5a5ddfa55e9483b86d309732cbc1bed2b"
+      ],
+      "indexSHA256": "fe579533bcd1db29ce7798bc0bf1884d919df5eec30a7adac29e22c28508cdf7",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "be5515caac01e97fe253eaf30454a568fdb677cd000a07dcbb832d6e68700e36",
+          "7aeb83997ee50bab5415cdfa808a77f0f03006630cde99785efc3b175e6003bc"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "4efff451574dabd2f1c468c50ec0ee0d3001eaf529cfe97876cd5750bdf1061e"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "A"
+      ],
+      "divisor": 12500,
+      "exportSeconds": 0.25916,
+      "frameSHA256": [
+        "0521087c1153ea1c141029b031fb9beecb2293f6b3845e162c367335a2b8bba8"
+      ],
+      "indexSHA256": "ad32a4de9eb36369d2c3ee617be928408b520566aadafadc1c091e05531bf1b9",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "e42d6d9e05f4cdee887f3e7a6ace8ca19b6ce45823bb306a1ed44ad822860150",
+          "ddc3b7b6b429e1c274d358da5c323320a88bf87973e06c7ad60080ca8283bdaf"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "3f08250819adedecb4a3216d687e132b61851fb76c33482a9d01a5acc2dbdb69"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "B"
+      ],
+      "divisor": 12500,
+      "exportSeconds": 0.2497,
+      "frameSHA256": [
+        "4e8286d9c64eb79fdeaf21bdb79175b05d2d1e7af7a8cb9ab27fea15393243ee"
+      ],
+      "indexSHA256": "3676ac46879bde98d199fc0b3b8622c9b3b3046573a2623b279bf4d55bbb3d7f",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "748a6963e9edf50ada1423b83c18070b711e58655272def8015df95b5fc91433",
+          "be97d73781a5446e08130903b65b5fcda2246047f45bfebbcad88dd2f7722650"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "4464e29f54aa6d5d126ca2aa0453415af9b32e2fa0b800b90c7fe370e554b97c"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "A"
+      ],
+      "divisor": 12500,
+      "exportSeconds": 0.2789,
+      "frameSHA256": [
+        "9fa438bf494347be3fdd111b0444ab70f7960d2362905f04df2b00cf4b214f40"
+      ],
+      "indexSHA256": "552a169273a932dff991a3e593ae1f97c323336e8472be050186ae70dcc541f4",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "84405d88df08951121b310c1d0392ce436f96f921348ba1f4327524b144cce5d",
+          "65e3a588cab4a4a28fcd0a7c68e6122253d6bff36f4aa5058a8f72c0d6c3ac57"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    },
+    {
+      "adcCodes": 16005120,
+      "arraySHA256": [
+        "75bfe97ceb6edea69635881bc36a0273cd251a9472cba42ea945d87dc6a4c3a2"
+      ],
+      "bytes": 32010368,
+      "cards": [
+        "B"
+      ],
+      "divisor": 12500,
+      "exportSeconds": 0.27437,
+      "frameSHA256": [
+        "e9b69a3d918875a55618e272fd791a103506ddcc7f69e63f1174a25c23106207"
+      ],
+      "indexSHA256": "9ba7e4e7066ea7d5ff20fe184d03359b1f16a8b115995031b9520e1f2894d818",
+      "linked": false,
+      "logicalWindows": 1042,
+      "niArraySHA256": [
+        [
+          "b86681787a9551c72f57bc2772865dc7ab03a622d85fb311047085712b00a5bf",
+          "18056fa041a95f41f3ac78377622b50618e40f4a14b9cc22932393e563b461c2"
+        ]
+      ],
+      "origin": "directDMA",
+      "physicalReads": 1042,
+      "probeVersion": 228,
+      "rollovers": 0,
+      "rowsPerInput": [
+        8002560
+      ],
+      "scaled": true,
+      "trigger": "local"
+    }
+  ],
+  "rollovers": 10,
+  "sampleOrderVerified": false,
+  "timebaseVerified": false,
+  "voltageVerified": false
+}

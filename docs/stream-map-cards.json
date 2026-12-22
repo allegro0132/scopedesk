@@ -1,0 +1,1423 @@
+{
+  "adcCodes": 1956280320,
+  "boundaries": 10,
+  "mapBands": 8080,
+  "pages": 3998,
+  "physicalChannelsVerified": false,
+  "reports": [
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 2,
+          "lowestPage": 17,
+          "railPages": [],
+          "widestPage": 2
+        },
+        {
+          "highestPage": 2,
+          "lowestPage": 8,
+          "railPages": [],
+          "widestPage": 8
+        },
+        {
+          "highestPage": 3,
+          "lowestPage": 11,
+          "railPages": [],
+          "widestPage": 3
+        },
+        {
+          "highestPage": 1,
+          "lowestPage": 4,
+          "railPages": [],
+          "widestPage": 1
+        }
+      ],
+      "columns": [
+        [
+          0
+        ],
+        [
+          1
+        ],
+        [
+          2
+        ],
+        [
+          3
+        ]
+      ],
+      "digest": "67e2fcb61aa170e6f300651eca8646f7a50c82f0e0034f0244b9cbafa93e3d10",
+      "divisor": 500,
+      "frameSHA256": "a9d6a7de91c29bdcd4b3ec92100e92ed8014ed5eba4335ce4cff57a39ad59065",
+      "groups": 2503680,
+      "lastPageGroups": 46080,
+      "origin": "directDMA",
+      "pages": 21,
+      "version": 137
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 1,
+          "lowestPage": 12,
+          "railPages": [],
+          "widestPage": 12
+        },
+        {
+          "highestPage": 1,
+          "lowestPage": 20,
+          "railPages": [],
+          "widestPage": 20
+        },
+        {
+          "highestPage": 1,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 1
+        },
+        {
+          "highestPage": 13,
+          "lowestPage": 9,
+          "railPages": [],
+          "widestPage": 9
+        }
+      ],
+      "columns": [
+        [
+          0
+        ],
+        [
+          1
+        ],
+        [
+          2
+        ],
+        [
+          3
+        ]
+      ],
+      "digest": "aa9747152c2b0d0c5e9f63cf03bf46433ad771ed4b095f3105c0e41b1801eb96",
+      "divisor": 500,
+      "frameSHA256": "39f7ba551c2218c2c7c32757ebb80f5b02493f4cae61fa102074bb40203fa67a",
+      "groups": 2503680,
+      "lastPageGroups": 46080,
+      "origin": "directDMA",
+      "pages": 21,
+      "version": 137
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 5,
+          "lowestPage": 6,
+          "railPages": [],
+          "widestPage": 6
+        },
+        {
+          "highestPage": 1,
+          "lowestPage": 7,
+          "railPages": [],
+          "widestPage": 7
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "565bff9c32eb2aa8562df0df3c6e7a8e9689a54338f78933ee980176a82cb009",
+      "divisor": 6250,
+      "frameSHA256": "c6f7b3dc39abefff31c757f4b900f3603583dd0a7cfed3e7ea43a729fe2c0d7d",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 179
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 2,
+          "lowestPage": 15,
+          "railPages": [],
+          "widestPage": 15
+        },
+        {
+          "highestPage": 2,
+          "lowestPage": 8,
+          "railPages": [],
+          "widestPage": 2
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "f63d2b203588101adc81efc5a1f404b008e7bb7da8e5f4f9ef6cba8b05fee61b",
+      "divisor": 6250,
+      "frameSHA256": "e53a7085abdb30a40dc909dbe2bdaea3ccc09c0d1bbe0c667b727976c3f58f74",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 179
+    },
+    {
+      "boundaryPages": [
+        274,
+        547,
+        820,
+        1093,
+        1366
+      ],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 313,
+          "lowestPage": 29,
+          "railPages": [],
+          "widestPage": 915
+        },
+        {
+          "highestPage": 24,
+          "lowestPage": 159,
+          "railPages": [],
+          "widestPage": 159
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "c1c10c8c45e0f8d3cd33043d5a926e5aeeb6fb6d0c888885142c94baad6ba7b3",
+      "divisor": 1250,
+      "frameSHA256": "73ec05dbc609efb686507340e76b666d45822e2d730689deee0a3f502df2635a",
+      "groups": 180000000,
+      "lastPageGroups": 103680,
+      "origin": "directDMA",
+      "pages": 1465,
+      "version": 186
+    },
+    {
+      "boundaryPages": [
+        274,
+        547,
+        820,
+        1093,
+        1366
+      ],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 600,
+          "lowestPage": 258,
+          "railPages": [],
+          "widestPage": 258
+        },
+        {
+          "highestPage": 48,
+          "lowestPage": 429,
+          "railPages": [],
+          "widestPage": 737
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "4b9e25fa8f57c108d7bf225c2e9fc6c3039cae6ebbcffb8521b5f48521238e9c",
+      "divisor": 1250,
+      "frameSHA256": "69ef2c72301d2630a6b447b6ab5808730fcc95a90b1593ace1f90687cee5bc36",
+      "groups": 180000000,
+      "lastPageGroups": 103680,
+      "origin": "directDMA",
+      "pages": 1465,
+      "version": 186
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 1,
+          "lowestPage": 8,
+          "railPages": [],
+          "widestPage": 1
+        },
+        {
+          "highestPage": 8,
+          "lowestPage": 16,
+          "railPages": [],
+          "widestPage": 8
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "9e108cb014f9bf966a62fe8ecd4db3e08b03f70b2705b6bb9aa3a50a1678fe90",
+      "divisor": 500,
+      "frameSHA256": "13f9395ffcf93b12faec1938d97b68e79c0412ae37a87a9e096617e9e95df140",
+      "groups": 2503680,
+      "lastPageGroups": 46080,
+      "origin": "directDMA",
+      "pages": 21,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 1,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 1
+        },
+        {
+          "highestPage": 1,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 1
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "72db880229319a40a0658927c5be78d4eea56f87f51ff0a0ce03729a8776906e",
+      "divisor": 500,
+      "frameSHA256": "4abc19047f08e137a3f21ddf6526f69ea6bc49287a7e28f0758b7d3452f3d49e",
+      "groups": 2503680,
+      "lastPageGroups": 46080,
+      "origin": "directDMA",
+      "pages": 21,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 9,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 9
+        },
+        {
+          "highestPage": 5,
+          "lowestPage": 10,
+          "railPages": [],
+          "widestPage": 5
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "a37c6cf1da946118dd613796a5708a4f41f7450464554c5528361a9ddab63b7f",
+      "divisor": 500,
+      "frameSHA256": "e9fa20382eeb0b81825d387721fd882c0cd868da97aacf6a74c6c4a22957a2c0",
+      "groups": 2503680,
+      "lastPageGroups": 46080,
+      "origin": "directDMA",
+      "pages": 21,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 1,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 1
+        },
+        {
+          "highestPage": 9,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 9
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "4ff184590791d824b441f4fe955202737b8c4cdcaee01922f61507079ed0d91f",
+      "divisor": 500,
+      "frameSHA256": "a7f8ca6bd88bd46d57d99bb5e4945185b0a965e3e7e3ffb376885f367955a3a2",
+      "groups": 2503680,
+      "lastPageGroups": 46080,
+      "origin": "directDMA",
+      "pages": 21,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 2,
+          "lowestPage": 17,
+          "railPages": [],
+          "widestPage": 17
+        },
+        {
+          "highestPage": 12,
+          "lowestPage": 11,
+          "railPages": [],
+          "widestPage": 11
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "7362e7acdb5f5cc1dedb24e1fba6906a4b9e6625e1fa1efdd2d3009e6fc5b281",
+      "divisor": 500,
+      "frameSHA256": "9dd688530d55c5c4f58730a63372a67173567b1b5cb747082c67c5938002847c",
+      "groups": 2503680,
+      "lastPageGroups": 46080,
+      "origin": "directDMA",
+      "pages": 21,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 7,
+          "lowestPage": 5,
+          "railPages": [],
+          "widestPage": 18
+        },
+        {
+          "highestPage": 2,
+          "lowestPage": 6,
+          "railPages": [],
+          "widestPage": 9
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "ef7c76c8c83a0b9209532d003dfaf6a0d6f3947c74e4490a4b75a24e78bfdfb9",
+      "divisor": 500,
+      "frameSHA256": "6899ebb63ce83617cc273ff8449397b1987fbf430d68427208f770f4a81e0c78",
+      "groups": 2503680,
+      "lastPageGroups": 46080,
+      "origin": "directDMA",
+      "pages": 21,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 2,
+          "lowestPage": 18,
+          "railPages": [],
+          "widestPage": 20
+        },
+        {
+          "highestPage": 7,
+          "lowestPage": 3,
+          "railPages": [],
+          "widestPage": 10
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "090d2019dd9fc6f96c43446ead6cc796f723eec57a9ffb6f3c8467e0f3c7177f",
+      "divisor": 500,
+      "frameSHA256": "a9a44b70cf4c1354fba48245995bad9b95ca3537255415cfe9eaf8002b0fc0a4",
+      "groups": 2503680,
+      "lastPageGroups": 46080,
+      "origin": "directDMA",
+      "pages": 21,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 1,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 1
+        },
+        {
+          "highestPage": 5,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 1
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "d447424c64b216634833c58fba9c77d91786216de85e8d46b5892fb3d6087859",
+      "divisor": 500,
+      "frameSHA256": "7a4872920cd0fbab4078c36e72a53fcec4b4dbd31487d86565eebc878bc8c9cb",
+      "groups": 2503680,
+      "lastPageGroups": 46080,
+      "origin": "directDMA",
+      "pages": 21,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 1,
+          "lowestPage": 17,
+          "railPages": [],
+          "widestPage": 17
+        },
+        {
+          "highestPage": 25,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 25
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "2a48d7c2ad6d2c279020b188506391ab8028605170e79b7236b64aad3afc2005",
+      "divisor": 2500,
+      "frameSHA256": "b746ede1265b501c9a38344806cd0247741bd5ef160a649959e51efe840e9363",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 3,
+          "lowestPage": 16,
+          "railPages": [],
+          "widestPage": 16
+        },
+        {
+          "highestPage": 1,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 1
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "798bcda130bb15fefcfe2dfab1d566dd58bbbd6057b2837960d2bfad8cee36f1",
+      "divisor": 2500,
+      "frameSHA256": "5c98054d4d19f71ecf03ed9fad4de409a9a831e30013a65c020bac2c2e63737e",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 11,
+          "lowestPage": 12,
+          "railPages": [],
+          "widestPage": 11
+        },
+        {
+          "highestPage": 2,
+          "lowestPage": 2,
+          "railPages": [],
+          "widestPage": 2
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "c0dae1522a139baf7760848be763fcb923055a413f43cce6101fb6ffdb4e269c",
+      "divisor": 2500,
+      "frameSHA256": "9ae1729b59ea35395d980da754ab51213c6ed7eba5b76ab48d728a2a569ea081",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 20,
+          "lowestPage": 25,
+          "railPages": [],
+          "widestPage": 1
+        },
+        {
+          "highestPage": 1,
+          "lowestPage": 19,
+          "railPages": [],
+          "widestPage": 19
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "210c4b94b53d95df534219d1f2f6b19e1f343ca3e95878eb4af54ce38b322ac4",
+      "divisor": 2500,
+      "frameSHA256": "01259acfec397e7b92f37cc37c18a88d627e14cc39453f9476717cba477c520c",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 4,
+          "lowestPage": 11,
+          "railPages": [],
+          "widestPage": 24
+        },
+        {
+          "highestPage": 1,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 1
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "190c93988d24320375965fecb7da9657f0b188b6cfa3aef745b72b159755939c",
+      "divisor": 2500,
+      "frameSHA256": "9ede1b7472114688a9dcca164b3133ec96d6c0051d2f92378b244f66ce41514a",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 2,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 6
+        },
+        {
+          "highestPage": 4,
+          "lowestPage": 3,
+          "railPages": [],
+          "widestPage": 4
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "26700c5aeb0a801184d6c5d8d3b55eb84df51337b36ea83f06572fbba4a927ee",
+      "divisor": 2500,
+      "frameSHA256": "930957ae6c6564b17a6bb2d71ccde2a13c7ce61611a9157f22ef40987529a04c",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 1,
+          "lowestPage": 4,
+          "railPages": [],
+          "widestPage": 4
+        },
+        {
+          "highestPage": 30,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 1
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "51f8de4256e156220f09e8e1e8747630126f80f7407b492237159a0d825ff096",
+      "divisor": 2500,
+      "frameSHA256": "2ae17d8313a5066abdea08103d3aa4be7f5b47c34cf1c4c839e63583659fcdc1",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 7,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 1
+        },
+        {
+          "highestPage": 3,
+          "lowestPage": 3,
+          "railPages": [],
+          "widestPage": 3
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "74ab8e0b54fc29f08e32225b08e46f639c1b25c8b7a5da8c3257587043773691",
+      "divisor": 2500,
+      "frameSHA256": "f2ac1e1b2994b59d0c8f1ae29848a1d6cb095287afa78eaec715de21b82eee62",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 16,
+          "lowestPage": 8,
+          "railPages": [],
+          "widestPage": 16
+        },
+        {
+          "highestPage": 11,
+          "lowestPage": 12,
+          "railPages": [],
+          "widestPage": 12
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "42ab3be2b4b97601d2805fcf480e738a3f3ccf28e713802f00f8e3067b0acca0",
+      "divisor": 5000,
+      "frameSHA256": "4ec6514dc8fb5cc73733c90cf6e65c7c1b46b6f0563692be2542350452205efe",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 22,
+          "lowestPage": 12,
+          "railPages": [],
+          "widestPage": 12
+        },
+        {
+          "highestPage": 7,
+          "lowestPage": 17,
+          "railPages": [],
+          "widestPage": 7
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "064905a566ae2c7376da373d7356275fda1e3640e8d8b5f51890f258898e11dc",
+      "divisor": 5000,
+      "frameSHA256": "38c35dd519f4d4470b5d8dcfed139f2af6f65d9409cdfd4ef4057a8157ebb571",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 30,
+          "lowestPage": 25,
+          "railPages": [],
+          "widestPage": 30
+        },
+        {
+          "highestPage": 11,
+          "lowestPage": 7,
+          "railPages": [],
+          "widestPage": 14
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "d2f654db69d7b59f1ee1d0f434b72578d5ae109e42b59a351ac0aae70fb4c593",
+      "divisor": 5000,
+      "frameSHA256": "38aca35a6e660c70a8aabd8f2a67532528697e443e762f41c0138a632f667bdc",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 6,
+          "lowestPage": 2,
+          "railPages": [],
+          "widestPage": 2
+        },
+        {
+          "highestPage": 13,
+          "lowestPage": 2,
+          "railPages": [],
+          "widestPage": 2
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "06b5cdb7a53a7f9c50c79b16bf2a1fa498e098fa77acfe828764409b57434656",
+      "divisor": 5000,
+      "frameSHA256": "98b283ab90f3f7d951aad94b23fc7cfeae259576f41613778c547a15def61957",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 1,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 1
+        },
+        {
+          "highestPage": 2,
+          "lowestPage": 8,
+          "railPages": [],
+          "widestPage": 2
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "6b14ac03e7499fb8cdcd614c747a78b671ada1939437cab35dbe15fbdd7c2bfb",
+      "divisor": 5000,
+      "frameSHA256": "fbc7878a282c8e05bca909ee2815c6290a8795de2287c372e71a2955e155e0e8",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 1,
+          "lowestPage": 11,
+          "railPages": [],
+          "widestPage": 11
+        },
+        {
+          "highestPage": 1,
+          "lowestPage": 2,
+          "railPages": [],
+          "widestPage": 12
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "66a41fa65ac4e5fd29818b118287e01baf31e33a9bc77d13cd888d5678dee4fa",
+      "divisor": 5000,
+      "frameSHA256": "151ddf2d468f59293cc7af2e5d92e6acc8bc0a10d69b5e02f3d6ce4b097266ee",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 1,
+          "lowestPage": 10,
+          "railPages": [],
+          "widestPage": 12
+        },
+        {
+          "highestPage": 7,
+          "lowestPage": 4,
+          "railPages": [],
+          "widestPage": 9
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "b6a56256d9e02b9c9564b54e700e110760e86f0f1cbc2f33bad2c4bee507a7a1",
+      "divisor": 5000,
+      "frameSHA256": "0eff99e1a7182798d566baa5bbb32575e7c972f9bfc368fba3cf223a951c5f59",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 1,
+          "lowestPage": 13,
+          "railPages": [],
+          "widestPage": 13
+        },
+        {
+          "highestPage": 14,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 1
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "32d91d47e58765703f0771d34877bba69eb0e2c854115666aecb7ba0bc58f617",
+      "divisor": 5000,
+      "frameSHA256": "8b90df4597c1a57fdfd92b0c9f212216599c215e448dceb14ea16a93b66ed85f",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 15,
+          "lowestPage": 2,
+          "railPages": [],
+          "widestPage": 2
+        },
+        {
+          "highestPage": 1,
+          "lowestPage": 4,
+          "railPages": [],
+          "widestPage": 1
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "cbd7238f5ac2fc87978241014790ce1163b154c27eb06ef5d59985277cf9f254",
+      "divisor": 12500,
+      "frameSHA256": "264d72af47f44bbce698b7390fa95595c4a7b01badadb5f16b0ee7caa2b4630a",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 2,
+          "lowestPage": 16,
+          "railPages": [],
+          "widestPage": 2
+        },
+        {
+          "highestPage": 1,
+          "lowestPage": 11,
+          "railPages": [],
+          "widestPage": 1
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "410fe1c8a8cae5c4da77b70e92821822048d4fa7224c6478c465a995b874c531",
+      "divisor": 12500,
+      "frameSHA256": "d2e834c9f53b369f450fa1257ad0e74db2a0de5b252474bbf767204588f98685",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 6,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 1
+        },
+        {
+          "highestPage": 1,
+          "lowestPage": 16,
+          "railPages": [],
+          "widestPage": 16
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "4ba5bccbdf0f58e8be127796f1f8ad79622a8def5216d0aac6bbbc644b8420f7",
+      "divisor": 12500,
+      "frameSHA256": "003ab7afa613987ad98ec700ebebeb2e0c756e6387e7c619f75bc63c1cb2e64d",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 29,
+          "lowestPage": 30,
+          "railPages": [],
+          "widestPage": 29
+        },
+        {
+          "highestPage": 24,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 24
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "90fa7cf020cc2d5c2118f64fe247f1f807c7c082aa55f3254088495cf5494a92",
+      "divisor": 12500,
+      "frameSHA256": "3a0cce0e2e422dc1623fddb2cc469bf5a5ddfa55e9483b86d309732cbc1bed2b",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 4,
+          "lowestPage": 13,
+          "railPages": [],
+          "widestPage": 13
+        },
+        {
+          "highestPage": 1,
+          "lowestPage": 1,
+          "railPages": [],
+          "widestPage": 1
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "4bdd4a4104df425d9f124f6c2b1fae27ca7b72f0fb2138a18b3d3aa53e12f6dc",
+      "divisor": 12500,
+      "frameSHA256": "0521087c1153ea1c141029b031fb9beecb2293f6b3845e162c367335a2b8bba8",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 12,
+          "lowestPage": 2,
+          "railPages": [],
+          "widestPage": 20
+        },
+        {
+          "highestPage": 11,
+          "lowestPage": 3,
+          "railPages": [],
+          "widestPage": 12
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "c7cc5afec4b63de06333eaffff24364a50e3e2734f627c4b95042a667e3f7b70",
+      "divisor": 12500,
+      "frameSHA256": "4e8286d9c64eb79fdeaf21bdb79175b05d2d1e7af7a8cb9ab27fea15393243ee",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "A",
+      "channels": [
+        {
+          "highestPage": 1,
+          "lowestPage": 6,
+          "railPages": [],
+          "widestPage": 29
+        },
+        {
+          "highestPage": 5,
+          "lowestPage": 10,
+          "railPages": [],
+          "widestPage": 5
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "1f92d455a2f74802cfe347c814a50de0b5b1d2605e65ce483f0c3c1bb1976ebb",
+      "divisor": 12500,
+      "frameSHA256": "9fa438bf494347be3fdd111b0444ab70f7960d2362905f04df2b00cf4b214f40",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    },
+    {
+      "boundaryPages": [],
+      "card": "B",
+      "channels": [
+        {
+          "highestPage": 2,
+          "lowestPage": 2,
+          "railPages": [],
+          "widestPage": 2
+        },
+        {
+          "highestPage": 1,
+          "lowestPage": 2,
+          "railPages": [],
+          "widestPage": 2
+        }
+      ],
+      "columns": [
+        [
+          0,
+          2
+        ],
+        [
+          1,
+          3
+        ]
+      ],
+      "digest": "0fd9c1e89bd362a5b34217acd97335162b0ffc621d0e1bad652c043a0173523e",
+      "divisor": 12500,
+      "frameSHA256": "e9b69a3d918875a55618e272fd791a103506ddcc7f69e63f1174a25c23106207",
+      "groups": 4001280,
+      "lastPageGroups": 69120,
+      "origin": "directDMA",
+      "pages": 33,
+      "version": 228
+    }
+  ],
+  "timebaseVerified": false,
+  "voltageVerified": false
+}

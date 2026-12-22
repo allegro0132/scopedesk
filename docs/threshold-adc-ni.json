@@ -1,0 +1,105 @@
+{
+  "applied": false,
+  "boards": [
+    {
+      "activeAndRearm": 2016,
+      "card": "A",
+      "coverage": {
+        "ac": 40,
+        "falling": 1008,
+        "fineRecords": 1024,
+        "h0": 504,
+        "h1": 504,
+        "h10": 504,
+        "h5": 504,
+        "offset": 80,
+        "rising": 1008,
+        "wide50": 32
+      },
+      "frontPaths": 64,
+      "integerCodes": 65536,
+      "maxScaleRoundoffMV": 1.1368683772161603e-13,
+      "previewVersion": 259,
+      "requests": {
+        "records": 1024,
+        "stream": 992
+      },
+      "settingsSHA256": "b72e9ccb17d06a49fa65f2424f9b08fbbb10e28bd65eaca07d046b555415e4a1",
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+    },
+    {
+      "activeAndRearm": 1008,
+      "card": "B",
+      "coverage": {
+        "ac": 16,
+        "falling": 504,
+        "fineRecords": 512,
+        "h0": 252,
+        "h1": 252,
+        "h10": 252,
+        "h5": 252,
+        "offset": 32,
+        "rising": 504,
+        "wide50": 16
+      },
+      "frontPaths": 64,
+      "integerCodes": 65536,
+      "maxScaleRoundoffMV": 2.2737367544323206e-13,
+      "previewVersion": 259,
+      "requests": {
+        "records": 512,
+        "stream": 496
+      },
+      "settingsSHA256": "729e5d0743f5f5b8a84e01b803b2c281d0ef75d03f8169b4245a08ec5c55b8e0",
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+    }
+  ],
+  "comparison": "virtual",
+  "model": "NI-SCOPE 26.8",
+  "session": 233,
+  "thresholdSteps": [
+    {
+      "adc": {
+        "largestResidualMV": 26.3963685354895,
+        "maximumSeparationCodes": 122.85649473541946,
+        "minimumSeparationCodes": 35.92927677068682,
+        "outside": 0,
+        "projections": 4032,
+        "smallestMarginMV": 24.844327057197557
+      },
+      "card": "A",
+      "edgeCodes": 835388,
+      "lower": 2016,
+      "otherRearm": 210,
+      "pairs": 1049680,
+      "previews": 2016,
+      "sameEdge": 424,
+      "samePair": 214,
+      "settings": 1157886,
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "upper": 2016
+    },
+    {
+      "adc": {
+        "largestResidualMV": 26.30334881030376,
+        "maximumSeparationCodes": 120.25428877445425,
+        "minimumSeparationCodes": 36.05503706743762,
+        "outside": 0,
+        "projections": 2016,
+        "smallestMarginMV": 25.26861701500067
+      },
+      "card": "B",
+      "edgeCodes": 419999,
+      "lower": 1008,
+      "otherRearm": 114,
+      "pairs": 526237,
+      "previews": 1008,
+      "sameEdge": 180,
+      "samePair": 66,
+      "settings": 579092,
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "upper": 1008
+    }
+  ],
+  "voltageVerified": false
+}

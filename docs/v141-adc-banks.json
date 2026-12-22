@@ -1,0 +1,99 @@
+{
+  "cards": {
+    "A": {
+      "adjustmentWordsChanged": 8,
+      "adjustments": [
+        {
+          "enabledADCs": [
+            0,
+            2
+          ],
+          "midpointWords": 12,
+          "mode": 0,
+          "words": 12
+        },
+        {
+          "enabledADCs": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "midpointWords": 4,
+          "mode": 4,
+          "words": 12
+        }
+      ],
+      "inputs": [
+        {
+          "changedBaseline": 42,
+          "changedCenter": 72,
+          "changedSpan": 72,
+          "frontRows": 72,
+          "input": 0,
+          "maxCenterDACDelta": 237,
+          "primaryADC": 0
+        },
+        {
+          "changedBaseline": 42,
+          "changedCenter": 58,
+          "changedSpan": 72,
+          "frontRows": 72,
+          "input": 1,
+          "maxCenterDACDelta": 37,
+          "primaryADC": 2
+        }
+      ],
+      "sha256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+    },
+    "B": {
+      "adjustmentWordsChanged": 8,
+      "adjustments": [
+        {
+          "enabledADCs": [
+            0,
+            2
+          ],
+          "midpointWords": 12,
+          "mode": 0,
+          "words": 12
+        },
+        {
+          "enabledADCs": [
+            0,
+            1,
+            2,
+            3
+          ],
+          "midpointWords": 4,
+          "mode": 4,
+          "words": 12
+        }
+      ],
+      "inputs": [
+        {
+          "changedBaseline": 42,
+          "changedCenter": 72,
+          "changedSpan": 72,
+          "frontRows": 72,
+          "input": 0,
+          "maxCenterDACDelta": 446,
+          "primaryADC": 0
+        },
+        {
+          "changedBaseline": 42,
+          "changedCenter": 72,
+          "changedSpan": 72,
+          "frontRows": 72,
+          "input": 1,
+          "maxCenterDACDelta": 555,
+          "primaryADC": 2
+        }
+      ],
+      "sha256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+    }
+  },
+  "hardwareModeChanged": false,
+  "probeVersion": 141,
+  "voltageScaleVerified": false
+}

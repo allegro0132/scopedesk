@@ -1,0 +1,85 @@
+#!/bin/bash
+set -eu
+cd "$(dirname "$0")"
+export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Developer}"
+if [[ "$#" == 1 && "$1" == --host-only ]]; then
+    exec bash build_host.sh --refresh
+fi
+if [[ "$#" != 0 ]]; then echo "Usage: bash build.sh [--host-only]" >&2; exit 2; fi
+sdk=$(xcrun --sdk driverkit --show-sdk-path)
+mkdir -p build
+flags=(-target arm64-apple-driverkit22.0 -isysroot "$sdk" -std=c++17 -fno-exceptions -fno-rtti -Ibuild)
+sources=(PXIeProbe.cpp build/PXIeProbe.iig.cpp)
+classes=(PXIeProbe)
+iigFlags=(-D__IIG=1)
+if [[ "${TOPAZ_DMA_STAMP:-0}" == 1 ]]; then
+    [[ "${TOPAZ_DMA_WIDE:-0}" == 1 ]] || { echo "时间戳回传要求双链验证" >&2; exit 1; }
+    flags+=(-DPXIE_DMA_STAMP=1)
+fi
+if [[ "${TOPAZ_DMA_WIDE:-0}" == 1 ]]; then
+    [[ "${TOPAZ_DMA_LINK:-0}" == 1 ]] || { echo "双链检查需要取链自检版本" >&2; exit 1; }
+    flags+=(-DPXIE_DMA_WIDE=1)
+fi
+if [[ "${TOPAZ_DMA_LINK:-0}" == 1 ]]; then
+    [[ "${TOPAZ_DMA_MAP:-0}" == 1 ]] || { echo "描述符检查需要缓冲映射自检" >&2; exit 1; }
+    flags+=(-DPXIE_DMA_LINK=1)
+fi
+if [[ "${TOPAZ_DMA_MAP:-0}" == 1 ]]; then
+    [[ "${TOPAZ_RESPONSE:-0}" == 1 ]] || { echo "映射测试要求偏置响应版本" >&2; exit 1; }
+    flags+=(-DPXIE_DMA_MAP=1)
+fi
+if [[ "${TOPAZ_RESPONSE:-0}" == 1 ]]; then
+    [[ "${TOPAZ_FIFO:-0}" == 1 && "${TOPAZ_CARD:-}" == AB ]] || { echo "偏置响应测试需要双卡 FIFO" >&2; exit 1; }
+    flags+=(-DPXIE_RESPONSE=1)
+fi
+if [[ "${TOPAZ_FIFO:-0}" == 1 ]]; then
+    [[ "${TOPAZ_TOMIC:-0}" == 1 ]] || { echo "FIFO 检查要求板级启动" >&2; exit 1; }
+    flags+=(-DPXIE_FIFO=1)
+fi
+if [[ "${TOPAZ_TOMIC:-0}" == 1 ]]; then
+    [[ "${TOPAZ_SURVEY:-0}" == 1 ]] || { echo "板级启动要求启用能力检查" >&2; exit 1; }
+    flags+=(-DPXIE_TOMIC=1)
+fi
+if [[ "${TOPAZ_SURVEY:-0}" == 1 ]]; then
+    [[ "${TOPAZ_CLIENT:-0}" == 1 ]] || { echo "能力表读取需要专用客户端" >&2; exit 1; }
+    flags+=(-DPXIE_SURVEY=1)
+fi
+if [[ "${TOPAZ_RECONNECT:-0}" == 1 ]]; then
+    [[ "${CHECK_FPGA:-0}" == 1 && "${IDENTIFY_ATTACHED:-0}" == 1 &&
+       ( "${TOPAZ_CLIENT:-0}" == 0 || "${TOPAZ_CARD:-}" == AB ) ]] || {
+        echo "机箱绑定需要双卡受限识别，客户端还需同时指定 AB" >&2; exit 1; }
+    chassis=$(mktemp -d build/binding.XXXXXX)
+    ids=$(python3 -c 'import pxie; print(*pxie.identification_ids(pxie.check(pxie.scan())))')
+    read -r entry_a entry_b <<< "$ids"
+    xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -module-cache-path "$chassis/modules" \
+        tools/identify_chassis.swift -o "$chassis/verify"
+    "$chassis/verify" "$entry_a" "$entry_b" "$chassis/TopazChassis.h"
+    flags+=(-DPXIE_PIN_CHASSIS=1 "-I$chassis")
+fi
+if [[ "${TOPAZ_CLIENT:-0}" == 1 ]]; then
+    [[ "${CHECK_FPGA:-0}" == 1 && "${IDENTIFY_ATTACHED:-0}" == 1 ]] || {
+        echo "FPGA 加载器要求 CHECK_FPGA=1 IDENTIFY_ATTACHED=1" >&2
+        exit 1
+    }
+    stage=$(mktemp -d build/topaz.XXXXXX)
+    python3 tools/prepare_topaz.py "${TOPAZ_IMAGE:?缺少已验证的 NI 映像}" "$stage" "${HOST_ID:?}" "${TEAM_ID:?}" "${TOPAZ_CARD:?须指定目标}"
+    flags+=(-O2 -DPXIE_TOPAZ_CLIENT=1 "-I$stage" "-Wl,-sectcreate,__TEXT,__pxiecfg,$stage/topaz.cfg")
+    iigFlags+=(-DPXIE_TOPAZ_CLIENT=1)
+    classes+=(PXIeClient)
+    sources+=(PXIeClient.cpp build/PXIeClient.iig.cpp)
+elif [[ "${IDENTIFY_ATTACHED:-0}" == 1 ]]; then
+    ids=$(python3 -c 'import pxie; print(*pxie.identification_ids(pxie.check(pxie.scan())))')
+    read -r entry_a entry_b <<< "$ids"
+    flags+=("-DPXIE_ENTRY_A=${entry_a}ULL" "-DPXIE_ENTRY_B=${entry_b}ULL")
+fi
+if [[ "${CHECK_FPGA:-0}" == 1 ]]; then
+    [[ "${IDENTIFY_ATTACHED:-0}" == 1 ]] || { echo "CHECK_FPGA 要求 IDENTIFY_ATTACHED=1" >&2; exit 1; }
+    flags+=(-DPXIE_CHECK_FPGA=1)
+fi
+for cls in "${classes[@]}"; do
+    xcrun --sdk driverkit iig --def "$cls.iig" --header "build/$cls.h" --impl "build/$cls.iig.cpp" -- \
+        "${iigFlags[@]}" -x c++ -isysroot "$sdk" -std=c++17
+done
+xcrun --sdk driverkit clang++ "${flags[@]}" "${sources[@]}" -framework DriverKit -framework PCIDriverKit -o build/PXIeProbe
+bash build_host.sh
+python3 bundle.py

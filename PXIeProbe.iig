@@ -1,0 +1,17 @@
+#ifndef PXIE_PROBE_IIG
+#define PXIE_PROBE_IIG
+#include <DriverKit/IOService.iig>
+#ifdef PXIE_TOPAZ_CLIENT
+#include <DriverKit/IOUserClient.iig>
+#endif
+class PXIeProbe : public IOService {
+public:
+    virtual kern_return_t Start(IOService *provider) override;
+#ifdef PXIE_TOPAZ_CLIENT
+    virtual bool init() override;
+    virtual void free() override;
+    virtual kern_return_t Stop(IOService *provider) override;
+    virtual kern_return_t NewUserClient(uint32_t type, IOUserClient **userClient) override;
+#endif
+};
+#endif

@@ -1,0 +1,28 @@
+{
+  "boards": [
+    {
+      "added": 49248,
+      "card": "A",
+      "fractionalMV": 37248,
+      "maxSetpointErrorPPM": 448.40604764598623,
+      "payloadSHA256": "5f2d8bf3e62ccc8ba5c10a707dbb6ff605dcb234ab392d4ce7586d765ed23476",
+      "requests": 82008,
+      "smallestActiveDACStep": 2,
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+    },
+    {
+      "added": 49248,
+      "card": "B",
+      "fractionalMV": 37248,
+      "maxSetpointErrorPPM": 445.73473220455014,
+      "payloadSHA256": "dd1215e37129e8e35ad8b8c91954a29fbafb0cc01ad6fddb41b78ca1858b969b",
+      "requests": 82008,
+      "smallestActiveDACStep": 2,
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+    }
+  ],
+  "deviceAccess": false,
+  "ni": "26.8",
+  "physicalInputsVerified": false,
+  "sourceSession": 108
+}

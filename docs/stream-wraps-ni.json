@@ -1,0 +1,95 @@
+{
+  "comparedCodes": 1472010240,
+  "files": [
+    {
+      "card": "A",
+      "divisor": 6250,
+      "frameSHA256": "c6f7b3dc39abefff31c757f4b900f3603583dd0a7cfed3e7ea43a729fe2c0d7d",
+      "groups": 4001280,
+      "niArraySHA256": [
+        "2c0a300d83c1dc9288780216270431168f5b63689dd0c29783348e1e7bd831a8",
+        "5660e9a020e4deadf5b5c6bcc3b44d62c657bea6e0ecb0b86247bd7e9ff2c211"
+      ],
+      "pages": 33,
+      "pairedRecording": true,
+      "physicalReads": 1042,
+      "rollovers": 0,
+      "scaleAvailable": true,
+      "seconds": 20,
+      "version": 179,
+      "windows": 1042
+    },
+    {
+      "card": "B",
+      "divisor": 6250,
+      "frameSHA256": "e53a7085abdb30a40dc909dbe2bdaea3ccc09c0d1bbe0c667b727976c3f58f74",
+      "groups": 4001280,
+      "niArraySHA256": [
+        "43eb4787555a66d15f2aa4a2b6ae299f197f87848dbe9fb122f237b19b2e310b",
+        "7993309bdc0f8e9c3d76f3390499b885d18e85150b5fe0a0f148c915f1da215e"
+      ],
+      "pages": 33,
+      "pairedRecording": true,
+      "physicalReads": 1042,
+      "rollovers": 0,
+      "scaleAvailable": true,
+      "seconds": 20,
+      "version": 179,
+      "windows": 1042
+    },
+    {
+      "card": "A",
+      "divisor": 1250,
+      "frameSHA256": "73ec05dbc609efb686507340e76b666d45822e2d730689deee0a3f502df2635a",
+      "groups": 180000000,
+      "niArraySHA256": [
+        "2d5f02a1cad5525f702e972aebf8927e339a124ea279c7306266a716eabc306f",
+        "d03dcfa685656625e88eb409b6829a46c81aa3e9f1ad03a8ca3d40b72c616751"
+      ],
+      "pages": 1465,
+      "pairedRecording": false,
+      "physicalReads": 46890,
+      "rollovers": 5,
+      "scaleAvailable": true,
+      "seconds": 180,
+      "version": 186,
+      "windows": 46875
+    },
+    {
+      "card": "B",
+      "divisor": 1250,
+      "frameSHA256": "69ef2c72301d2630a6b447b6ab5808730fcc95a90b1593ace1f90687cee5bc36",
+      "groups": 180000000,
+      "niArraySHA256": [
+        "68c13dcdd3b6be05f25ca23a52a6ea240c10bff84e31f65b590cbb87daf7bc91",
+        "8cc2f77af081063dd556b19f1e5ee0ff6e0b92d3c4948a2c0a63a8f7bb6a5154"
+      ],
+      "pages": 1465,
+      "pairedRecording": false,
+      "physicalReads": 46890,
+      "rollovers": 5,
+      "scaleAvailable": true,
+      "seconds": 180,
+      "version": 186,
+      "windows": 46875
+    }
+  ],
+  "kernelSettings": [
+    4,
+    2,
+    2
+  ],
+  "niSettings": [
+    1,
+    1,
+    10,
+    2,
+    2,
+    2
+  ],
+  "phaseVerified": false,
+  "physicalChannelsVerified": false,
+  "sampleOrderVerified": false,
+  "timebaseVerified": false,
+  "voltageVerified": false
+}

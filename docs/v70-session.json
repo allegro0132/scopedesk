@@ -1,0 +1,147 @@
+{
+  "probeVersion": 70,
+  "snapshots": 20,
+  "hostActionSnapshots": 17,
+  "referenceSource": "PXI_Clk10",
+  "synchronized": false,
+  "calibrated": false,
+  "timebaseVerified": false,
+  "bindings": {
+    "A": "0x10001821b",
+    "B": "0x10001821c"
+  },
+  "runs": [
+    {
+      "phase": "first",
+      "manifestSHA256": "e5f2d5d453a6c976523d34a61f5cb19f492670b39f15f7e337f09cf56110835d",
+      "cards": {
+        "A": {
+          "initial": [
+            0,
+            0
+          ],
+          "references": [
+            "5443299112",
+            "5443299690"
+          ],
+          "windows": [
+            {
+              "sha256": "f64145fa701bcec14f1921bd631fd0c32805188b88a3a605e8576e9bfe549834",
+              "firstGroup": 250,
+              "masterUS": 460
+            },
+            {
+              "sha256": "0155865122ba03fff75926e9d87da1b8c6001179ec4c154b26c24dce2f881770",
+              "firstGroup": 255,
+              "masterUS": 532
+            }
+          ]
+        },
+        "B": {
+          "initial": [
+            0,
+            0
+          ],
+          "references": [
+            "3942107814",
+            "3942108392"
+          ],
+          "windows": [
+            {
+              "sha256": "4e08f20b657abc62c4bc866cf0d09be64ceaaeac4c3c7f4731dba167ca32a562",
+              "firstGroup": 248,
+              "masterUS": 475
+            },
+            {
+              "sha256": "bf2e8dab0cc55266df68ddf69e1b4d70e6fe3586c2f2254c5642f4731cc5c391",
+              "firstGroup": 249,
+              "masterUS": 524
+            }
+          ]
+        }
+      }
+    },
+    {
+      "phase": "second",
+      "manifestSHA256": "fee3963faf2eed3d808750b7e07cd1e01b2725a1030fc124b4ab201d33a83ac4",
+      "cards": {
+        "A": {
+          "initial": [
+            0,
+            0
+          ],
+          "references": [
+            "6927783647",
+            "6927784225"
+          ],
+          "windows": [
+            {
+              "sha256": "b57757a364b7ef43320061c09471c0381b1c547b518f86a9e619cccb1ceb3891",
+              "firstGroup": 254,
+              "masterUS": 549
+            },
+            {
+              "sha256": "d9c6b4d194bc417fe15beaf0e52acc1e8e5afbd1ca3ceef95e5b45cb0b0a759c",
+              "firstGroup": 254,
+              "masterUS": 524
+            }
+          ]
+        },
+        "B": {
+          "initial": [
+            0,
+            0
+          ],
+          "references": [
+            "5432078535",
+            "5432079113"
+          ],
+          "windows": [
+            {
+              "sha256": "b761906110b03c8bf44efe65a73df6d9a596a156c23859b2d0e81a64566488a0",
+              "firstGroup": 255,
+              "masterUS": 532
+            },
+            {
+              "sha256": "29cc3703235dd281d6a13ca0e152f3bfb12292ce7e31103dab3f73c6f0413829",
+              "firstGroup": 248,
+              "masterUS": 455
+            }
+          ]
+        }
+      }
+    },
+    {
+      "phase": "stream",
+      "manifestSHA256": "f59fac8093aca8962dee214390409c92a9babea8ccb595731e22a699a173ad13",
+      "cards": {
+        "A": {
+          "initial": [
+            0,
+            0
+          ],
+          "sha256": "0aad19816184cfe1edf04a384255df7351659c1c47d3d03343e418e6eb4b1a58",
+          "tailSHA256": "62a27a8290cc5c5aea2988fa948c46b9bc44f058b9732becedfbf2ea0a9822df",
+          "windows": 264,
+          "matched": 263,
+          "masterMaxUS": 591,
+          "bytes": 8110080,
+          "elapsedUS": 1020635
+        },
+        "B": {
+          "initial": [
+            0,
+            0
+          ],
+          "sha256": "0a575c1a6b1727aadeb619c60ae55e9be9f3a84920a2cf0739e791bde914a02c",
+          "tailSHA256": "f85340ddb72af5d340697920d8afff1ac155ed99781b9adafbb64eea0d7151f0",
+          "windows": 264,
+          "matched": 263,
+          "masterMaxUS": 621,
+          "bytes": 8110080,
+          "elapsedUS": 1020742
+        }
+      }
+    }
+  ]
+}

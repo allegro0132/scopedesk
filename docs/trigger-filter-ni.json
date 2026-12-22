@@ -1,0 +1,20 @@
+{
+  "externalSignalVerified": false,
+  "hardwareAccess": false,
+  "niScope": "26.8.0",
+  "offline": true,
+  "runs": {
+    "synthetic": {
+      "checkedWritesAndWaits": 207,
+      "commands": "7a9a668f445189f0ac5000459af486d17c7ebf40fb7b417348af7156216258a1",
+      "inputChecks": 68,
+      "plans": 136,
+      "routeCommits": 22
+    }
+  },
+  "sources": [
+    "CH0",
+    "CH1",
+    "TRIG"
+  ]
+}

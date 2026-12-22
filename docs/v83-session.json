@@ -1,0 +1,73 @@
+{
+  "probeVersion": 83,
+  "preparationSteps": 20,
+  "ids": [
+    "0x10001821b",
+    "0x10001821c"
+  ],
+  "independentSnapshots": 6,
+  "hostSnapshots": 27,
+  "referenceSource": "PXI_Clk10",
+  "synchronized": false,
+  "timebaseVerified": false,
+  "calibrated": false,
+  "transport": "boundedRing",
+  "cards": {
+    "A": {
+      "frames": 1042,
+      "matches": 1041,
+      "retainedBytes": 32010240,
+      "firstProgress": 40960,
+      "firstEndUS": 7212,
+      "firstReceiveUS": 10592,
+      "lastReceiveUS": 4007720,
+      "lastProgress": 32021056,
+      "lastEndUS": 4004553,
+      "peakOutstanding": 1,
+      "maxBatch": 1,
+      "minMargin": 9152,
+      "lastAcknowledgement": 1041,
+      "lastPublished": 1042,
+      "maxMasterUS": 606,
+      "totalMasterUS": 548560,
+      "elapsedUS": 4008124,
+      "groups": 4001280,
+      "requestedSeconds": 4,
+      "stoppedEarly": false,
+      "retainedSHA256": "a37cbfef4e7f0f6694809513654843824df3cbac4e687bde59cc56242d3c7abb",
+      "fileSHA256": "34e365a444dcfee0cb0d7acf32933fe7fae041384aaac499ca7f4d9c3d2e7bdf",
+      "frameSHA256": "d6a08c0c4301dd057d909a6b9f41c2e63217b6fc9fbed4eed9d9b4e4ddafcba3",
+      "finalOverlapSHA256": "6bed04a14c81648fe6be2623b387ee7d657796f4964004c9d931566d74e0290c"
+    },
+    "B": {
+      "frames": 7813,
+      "matches": 7812,
+      "retainedBytes": 240015360,
+      "firstProgress": 40832,
+      "firstEndUS": 7153,
+      "firstReceiveUS": 10552,
+      "lastReceiveUS": 30008421,
+      "lastProgress": 240033280,
+      "lastEndUS": 30005247,
+      "peakOutstanding": 3,
+      "maxBatch": 2,
+      "minMargin": 9408,
+      "lastAcknowledgement": 7812,
+      "lastPublished": 7813,
+      "maxMasterUS": 643,
+      "totalMasterUS": 4109745,
+      "elapsedUS": 30008846,
+      "groups": 30001920,
+      "requestedSeconds": 30,
+      "stoppedEarly": false,
+      "retainedSHA256": "a79ad251b8badefc3f07109ebd6109db15a7c2d3305533da8f8e129f9f56efd9",
+      "fileSHA256": "3b9c34b81ef20e338e4901d90021e2b8f1f9125cf4d630d0cd190784da7fce22",
+      "frameSHA256": "26e1683f3a8dced5d2c11becd15c20c36d6d6b7e4c86f2c852d9fdeeb56ef962",
+      "finalOverlapSHA256": "54130e6ae2f8b82c0026eeadd80d4e1507af90e2f8711235b4250699df55476e"
+    }
+  },
+  "bindings": [
+    4295236144,
+    4295236143
+  ]
+}

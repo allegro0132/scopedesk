@@ -1,0 +1,356 @@
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Deliberately local to the SMB sheet. Both jacks show the same plan.
+struct DeskClockPreview:View {
+    @Binding var draft:DeskClockLayout
+    private var tint:Color {
+        if draft.conflict {return DeskColor.amber}
+        return draft.result == .testedSetup ? DeskColor.accent:DeskColor.muted
+    }
+    private var message:String {
+        switch draft.result {
+        case .testedSetup:return L("The driver uses PXI_Clk10 as a shared reference. ADC phase alignment is unverified.")
+        case .sharedControl:return L("PXI_Clk10 and CLK OUT share a control bit. This combination is unavailable.")
+        case .twoInputsOnOneJack:return L("CLK IN has one socket. Choose either a reference or a sample clock.")
+        case .unverifiedExport:return L("CLK OUT has a reference selector. Output from this source has not been verified.")
+        case .unverifiedClock:return L("Preview only. This clock source has not been verified on the connected cards.")
+        }
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:10) {
+            HStack(spacing:8) {
+                Label(L("Clock routing preview"),systemImage:"arrow.triangle.branch")
+                    .font(.callout.weight(.semibold))
+                Spacer()
+                Text(L("Preview only")).font(.caption).foregroundStyle(DeskColor.muted)
+                Button(L("Reset preview")) {draft=DeskClockLayout()}
+                    .controlSize(.small).disabled(draft==DeskClockLayout())
+                    .accessibilityIdentifier("desk.clock.reset")
+            }
+            Grid(alignment:.leading,horizontalSpacing:11,verticalSpacing:8) {
+                GridRow {
+                    Text(L("Reference clock")).font(.callout)
+                    Picker(L("Reference clock source"),selection:$draft.reference) {
+                        Text(verbatim:"PXI_Clk10").tag(DeskClockLayout.Reference.backplane)
+                        Text(L("Onboard")).tag(DeskClockLayout.Reference.board)
+                        Text(verbatim:"CLK IN").tag(DeskClockLayout.Reference.jack)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("desk.clock.reference")
+                    link(draft.reference == .jack && draft.sample == .jack)
+                    node("REF")
+                    link(draft.result == .sharedControl,live:draft.export)
+                    Toggle(isOn:$draft.export) {Text(verbatim:"CLK OUT").font(mono(12,.semibold))}
+                        .toggleStyle(.switch).controlSize(.small)
+                        .accessibilityLabel(L("Preview reference output"))
+                        .accessibilityIdentifier("desk.clock.export")
+                }
+                GridRow {
+                    Text(L("Sample clock")).font(.callout)
+                    Picker(L("Sample clock source"),selection:$draft.sample) {
+                        Text(L("Internal")).tag(DeskClockLayout.Sample.internalSource)
+                        Text(verbatim:"CLK IN").tag(DeskClockLayout.Sample.jack)
+                    }
+                    .pickerStyle(.segmented).labelsHidden().accessibilityIdentifier("desk.clock.sample")
+                    link(draft.reference == .jack && draft.sample == .jack)
+                    node("CLK")
+                    link(false)
+                    Text(verbatim:"CH0 + CH1").font(mono(12,.semibold)).foregroundStyle(DeskColor.muted)
+                }
+            }
+            HStack(alignment:.firstTextBaseline,spacing:7) {
+                Image(systemName:draft.conflict ? "exclamationmark.triangle":"info.circle")
+                Text(message).font(.callout).fixedSize(horizontal:false,vertical:true)
+            }
+            .foregroundStyle(tint)
+            .accessibilityElement(children:.combine)
+        }
+        .padding(12).background(DeskColor.well,in:RoundedRectangle(cornerRadius:9))
+    }
+    private func link(_ conflict:Bool,live:Bool=true)->some View {
+        Image(systemName:conflict ? "xmark.circle":live ? "arrow.right":"minus")
+            .foregroundStyle(conflict ? DeskColor.amber:live ? DeskColor.accent:DeskColor.muted)
+            .frame(width:18).accessibilityHidden(true)
+    }
+    private func node(_ name:String)->some View {
+        Text(verbatim:name).font(mono(12,.semibold)).frame(width:47,height:24)
+            .background(DeskColor.panel,in:RoundedRectangle(cornerRadius:5))
+            .overlay(RoundedRectangle(cornerRadius:5).stroke(DeskColor.line))
+    }
+}
+
+/// SMB pins are deliberately separate from the analog input editor.
+/// Inspecting them cannot change the active relay, reference or trigger.
+struct DeskJackPanel:View {
+    @ObservedObject var desk:DeskModel
+    let selection:DeskSMBSelection
+    @Environment(\.dismiss) private var dismiss
+    @State private var choice:DeskSMBJack
+    @State private var clocks=DeskClockLayout()
+    @State private var job:DeskProbeJob?
+    @State private var result:DeskProbeResult?
+    @State private var failed=false
+
+    init(desk:DeskModel,selection:DeskSMBSelection) {
+        self.desk=desk
+        self.selection=selection
+        _choice=State(initialValue:selection.jack)
+    }
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:15) {
+            HStack(spacing:10) {
+                Text(verbatim:"PXIe-5160").font(mono(18,.bold))
+                if let slot=selection.slot {Text(verbatim:slot).font(mono(15,.bold)).foregroundStyle(DeskColor.accent)}
+                if let port=selection.endpoint.port {Text(L("Port {0}",port)).foregroundStyle(DeskColor.muted)}
+                Spacer()
+                Text(L("SMB · view only")).font(.caption.bold()).foregroundStyle(DeskColor.muted)
+                Button(L("Done")) {end()}.keyboardShortcut(.cancelAction)
+            }
+            HStack(spacing:7) {
+                ForEach(DeskSMBJack.allCases) { pin in
+                    let chosen=choice==pin
+                    Button {
+                        if !chosen {job?.stop();job=nil;choice=pin}
+                    } label:{
+                        HStack(spacing:8) {
+                            Image(systemName:pin.clock ? "clock":"bolt.horizontal.circle")
+                            Text(verbatim:pin.rawValue).font(mono(13,.semibold))
+                        }
+                        .foregroundStyle(chosen ? DeskColor.background:DeskColor.muted)
+                        .frame(maxWidth:.infinity,minHeight:35)
+                        .background(chosen ? DeskColor.accent:DeskColor.well,in:RoundedRectangle(cornerRadius:7))
+                    }
+                    .buttonStyle(.plain).help(pin.purpose)
+                    .accessibilityAddTraits(chosen ? .isSelected:[])
+                }
+            }
+            Text(choice.purpose).font(.system(size:17,weight:.semibold))
+            details
+            if choice.clock && selection.slot != nil {DeskClockPreview(draft:$clocks)}
+            Text(L("Leave all cables disconnected. This driver does not route signals to or from these jacks."))
+                .font(.callout).foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
+            if choice == .pfi1,let slot=selection.slot {
+                DeskDivider()
+                analysis(slot)
+            }
+        }
+        .foregroundStyle(DeskColor.ink)
+        .padding(22).frame(width:730)
+        .background(DeskColor.panel)
+        .tint(DeskColor.accent)
+        .task(id:job?.id) {await run()}
+        .onDisappear {job?.stop()}
+        .onChange(of:selection.current(in:desk.devices)) { valid in if !valid {end()} }
+    }
+
+    @ViewBuilder private var details:some View {
+        switch choice {
+        case .clockIn:
+            row(L("External reference"),"10 MHz  ·  ±25 ppm")
+            row(L("External sample clock"),"1.25–2.5 GHz")
+            row(L("Input"),"AC  ·  50 Ω")
+        case .clockOut:
+            row(L("Output"),"3.3 V CMOS  ·  50 Ω")
+            Text(L("This jack exports a reference clock. It does not carry ADC samples."))
+                .foregroundStyle(DeskColor.muted)
+        case .pfi0,.pfi1:
+            if choice == .pfi1 {
+                HStack(alignment:.center,spacing:18) {
+                    DeskProbeTiming().frame(width:280,height:72)
+                    VStack(alignment:.leading,spacing:7) {
+                        Text(L("Nominal timing · no measurement")).font(.caption.weight(.medium)).foregroundStyle(DeskColor.muted)
+                        Text(verbatim:"1 kHz   ·   50%   ·   1 ms").font(mono(15,.semibold))
+                        Text(verbatim:"3.3 V CMOS   ·   50 Ω   ·   ±10 mA").font(mono(12)).foregroundStyle(DeskColor.muted)
+                    }
+                }
+                .padding(12).frame(maxWidth:.infinity,alignment:.leading)
+                .background(DeskColor.well,in:RoundedRectangle(cornerRadius:9))
+                Text(L("50 Ω is the nominal output impedance. Do not connect this output directly to a 50 Ω input."))
+                    .font(.callout).fixedSize(horizontal:false,vertical:true)
+            } else {
+                row(L("Digital trigger input"),"10 kΩ  ·  ≤25 MHz")
+                row(L("Event output"),"3.3 V CMOS  ·  ≤25 MHz")
+                Text(L("Probe compensation is available on PFI 1 only.")).foregroundStyle(DeskColor.muted)
+            }
+        }
+    }
+
+    private func row(_ label:String,_ value:String)->some View {
+        HStack {
+            Text(label).foregroundStyle(DeskColor.muted)
+            Spacer()
+            Text(verbatim:value).font(mono(13,.semibold))
+        }
+    }
+
+    private func end() {job?.stop();job=nil;dismiss()}
+
+    @ViewBuilder private func analysis(_ slot:String)->some View {
+        HStack(spacing:9) {
+            Label(L("Saved stream · card {0}",slot),systemImage:"waveform").font(.headline)
+            Spacer()
+            if let job {
+                Button(L("Stop analysis")) {job.stop();self.job=nil}
+            } else {
+                if let source=DeskProbeSource(desk.sdRecording,card:slot) {
+                    Button(L("Check open stream")) {start(source)}.help(source.url.lastPathComponent)
+                }
+                Button {choose(slot)} label:{Label(L("Choose recording…"),systemImage:"folder")}
+            }
+        }
+        if let job {
+            DeskProbeProgress(job:job)
+        } else if let result {
+            DeskProbeTable(result:result)
+        } else {
+            if failed {
+                Text(L("Cannot verify the selected stream for card {0}. Check the card letter, file and both members of a pair.",slot))
+                    .foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
+            }
+            Text(L("Select a single-card .pxstream or AB.pxduo with both streams. The previous trace stays open."))
+                .foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+        }
+        Text(L("Scan the saved ADC columns using nominal time. This does not enable PFI or verify the source, timebase, or input mapping."))
+            .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+    }
+
+    private func choose(_ slot:String) {
+        let dialog=NSOpenPanel()
+        dialog.allowedContentTypes=["pxstream","pxduo"].compactMap {UTType(filenameExtension:$0)}
+        if let folder=desk.sdFolder {dialog.directoryURL=folder}
+        guard dialog.runModal() == .OK,let url=dialog.url else {return}
+        guard let source=DeskProbeSource(url,card:slot) else {result=nil;failed=true;return}
+        start(source)
+    }
+
+    private func start(_ source:DeskProbeSource) {
+        guard selection.current(in:desk.devices),choice == .pfi1,selection.slot==source.card,job==nil else {return}
+        failed=false
+        result=nil
+        job=DeskProbeJob(source)
+    }
+
+    @MainActor private func run()async {
+        guard let running=job else {return}
+        let worker=Task.detached(priority:.utility) {try running.read()}
+        let reply=await withTaskCancellationHandler {
+            await worker.result
+        } onCancel:{
+            running.stop()
+            worker.cancel()
+        }
+        guard !Task.isCancelled,job?.id==running.id,selection.current(in:desk.devices) else {return}
+        switch reply {
+        case .success(let value): result=value
+        case .failure: failed=true
+        }
+        job=nil
+    }
+}
+
+/// Two ideal periods, without an amplitude scale or simulated ADC data.
+private struct DeskProbeTiming:View {
+    var body:some View {
+        GeometryReader { bounds in
+            let w=bounds.size.width/4
+            let h=bounds.size.height-22
+            Path { path in
+                for i in 0...4 {
+                    path.move(to:CGPoint(x:CGFloat(i)*w,y:0))
+                    path.addLine(to:CGPoint(x:CGFloat(i)*w,y:h))
+                }
+            }.stroke(DeskColor.muted.opacity(0.45),style:StrokeStyle(lineWidth:1,dash:[3,3]))
+            Path { path in
+                path.move(to:CGPoint(x:0,y:h-5))
+                for i in 0..<4 {
+                    let y=i.isMultiple(of:2) ? CGFloat(5):h-5
+                    path.addLine(to:CGPoint(x:CGFloat(i)*w,y:y))
+                    path.addLine(to:CGPoint(x:CGFloat(i+1)*w,y:y))
+                }
+                path.addLine(to:CGPoint(x:w*4,y:5))
+            }.stroke(DeskColor.accent,style:StrokeStyle(lineWidth:2,lineJoin:.round))
+            ForEach(0..<3) { i in
+                Text(verbatim:String(i)+" ms").font(mono(10)).foregroundStyle(DeskColor.muted)
+                    .position(x:w*CGFloat(2*i)+CGFloat(1-i)*14,y:h+12)
+            }
+        }.accessibilityHidden(true)
+    }
+}
+
+private struct DeskProbeProgress:View {
+    let job:DeskProbeJob
+    var body:some View {
+        TimelineView(.periodic(from:.now,by:0.15)) { _ in
+            let state=job.check.snapshot
+            let counts=job.groups
+            VStack(alignment:.leading,spacing:8) {
+                HStack {
+                    Text(job.source.url.lastPathComponent).font(mono(12)).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    if let (n,total)=counts {
+                        Text(L("ADC groups · {0} / {1}",n,total))
+                    } else if case .frames(let card,let n,let total)=state.stage {
+                        Text(L("Card {0} · frames {1} / {2}",card,n,total))
+                    } else {
+                        Text(L("Checking the recording…"))
+                    }
+                }.font(.caption.monospacedDigit())
+                if let (n,total)=counts {
+                    ProgressView(value:Double(n),total:Double(total))
+                } else if let pass=state.count {
+                    ProgressView(value:Double(pass.done),total:Double(pass.total))
+                } else {ProgressView().progressViewStyle(.linear)}
+            }
+        }
+    }
+}
+
+struct DeskProbeTable:View {
+    let result:DeskProbeResult
+    @State private var copied:Bool?
+    private func decimal(_ number:Double?,scale:Double=1)->String {
+        guard let number else {return "—"}
+        return String(format:"%.3f",number*scale)
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:9) {
+            HStack(spacing:10) {
+                Text(verbatim:result.source.url.lastPathComponent).font(mono(12))
+                    .lineLimit(1).truncationMode(.middle)
+                if result.fixture {Text(L("Test fixture")).foregroundStyle(DeskColor.amber)}
+                Spacer()
+                if let copied {Text(copied ? L("Square wave CSV copied."):L("Couldn’t copy square wave CSV.")).font(.caption)}
+                Button(L("Copy square wave CSV")) {
+                    let board=NSPasteboard.general
+                    board.clearContents()
+                    copied=board.setString(result.probe.csv(card:result.source.card),forType:.string)
+                }.controlSize(.small)
+            }
+            Grid(alignment:.leading,horizontalSpacing:16,verticalSpacing:8) {
+                GridRow {
+                    Text("ADC")
+                    Text(L("Complete cycles"))
+                    Text(L("Nominal Hz"))
+                    Text(L("Duty %"))
+                    Text(L("1 kHz check"))
+                }.font(.caption.bold()).foregroundStyle(DeskColor.muted)
+                ForEach(result.probe.lanes,id:\.lane) { lane in
+                    GridRow {
+                        Text(verbatim:"L"+String(lane.lane)).foregroundStyle(DeskColor.trace("L"+String(lane.lane)))
+                        Text(verbatim:String(lane.completeCycles))
+                        Text(verbatim:decimal(lane.nominalHz))
+                        Text(verbatim:decimal(lane.dutyFraction,scale:100))
+                        Text(lane.candidate ? L("Matches 1 kHz"):lane.deskReason?.deskExplanation ?? "—")
+                            .font(.system(size:12,weight:.medium))
+                            .foregroundStyle(lane.candidate ? DeskColor.accent:DeskColor.muted)
+                            .help(lane.reasons.map(\.deskExplanation).joined(separator:" · "))
+                    }.font(mono(12))
+                }
+            }
+            .padding(12).frame(maxWidth:.infinity,alignment:.leading)
+            .background(DeskColor.well,in:RoundedRectangle(cornerRadius:8))
+        }
+    }
+}

@@ -1,0 +1,25 @@
+{
+  "boards": [
+    {
+      "activeUnchanged": 68,
+      "backendSHA256": "9d428762bbef093a21d4d225abad5732f34c2e4d4f92a7d4b2e230d50db5ab05",
+      "card": "A",
+      "maxSeparationCodes": 70.35169035302356,
+      "minSeparationCodes": 67.91211794022881,
+      "pairs": 68,
+      "rearmChanged": 68,
+      "requestMV": 90
+    },
+    {
+      "activeUnchanged": 68,
+      "backendSHA256": "a3471a991676ee29b071b24f00f187bfd6fa67da65e7f71d026497ae9954b6d5",
+      "card": "B",
+      "maxSeparationCodes": 69.26387737779233,
+      "minSeparationCodes": 68.16176284839767,
+      "pairs": 68,
+      "rearmChanged": 68,
+      "requestMV": 90
+    }
+  ],
+  "session": 105
+}

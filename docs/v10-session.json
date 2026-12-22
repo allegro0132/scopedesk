@@ -1,0 +1,34 @@
+{
+  "probeVersion": 10,
+  "snapshots": 4,
+  "cardA": {
+    "loadUS": 1088651,
+    "crc": "0x625F",
+    "startup": {
+      "acquisitionSupported": false,
+      "card": "A",
+      "cycles": 0,
+      "elapsedUS": 50318,
+      "failure": "serial",
+      "frames": 0,
+      "operation": "startup",
+      "pciRestored": true,
+      "polls": 2913,
+      "registers": {
+        "0x1058": "0x00000000",
+        "0x20100": "0x00010805",
+        "0x20e08": "0x800004C0",
+        "0x20e14": "0x0000000D",
+        "lastOffset": "0x00001058",
+        "lastValue": "0x00000000"
+      },
+      "stage": "reference",
+      "verified": false,
+      "writes": 0
+    }
+  },
+  "cardB": {
+    "cold": true,
+    "unchanged": true
+  }
+}

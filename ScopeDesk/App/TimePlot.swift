@@ -215,6 +215,8 @@ struct TimePlot: View {
     private func draw(_ context: inout GraphicsContext, _ g: PlotGeometry,
                       _ view: ScopeViewport, _ lanes: [Lane], _ selected: Int?) {
         let range = view.range
+        let guide=desk.sdShowHardwareTrigger ? desk.sdHardwareGuide:nil
+        let marks=guide != nil && (desk.sdStepView || desk.frame.metadata.format==AnalogCapture.marker) ? (desk.sdRecording?.stepMarks(in:desk.frame) ?? []):[]
         let rows = desk.stacked ? (lanes.first?.divisions ?? 2) * lanes.count : 8
         g.grid(&context, rows: max(1, rows))
         let count = max(1, range.count - 1)
@@ -236,8 +238,13 @@ struct TimePlot: View {
             if desk.stacked || lane.name == desk.primary {
                 let middle = g.y(lane.position)
                 let small = g.height * lane.height < 32
-                g.label(lane.name, g.left - 8, small ? middle : middle - 8, &context, anchor: .trailing,
-                        color: lane.color, size: 11, weight: .bold)
+                // Keep rate and bin width in the legend and exported names.
+                // The fixed plot gutter fits only the two lane identifiers.
+                let stream = ScopeFrame.streamPairDivisor(for:[lane.name]) != nil ||
+                    ScopeFrame.streamMeanSpec(for:[lane.name]) != nil
+                let axisName = stream ? String(lane.name.prefix(6)):lane.name
+                g.label(axisName, g.left - 8, small ? middle : middle - 8, &context, anchor: .trailing,
+                        color: lane.color, size: lane.name.count >= 7 ? 10 : 11, weight: .bold)
                 if !small {
                     let offset = lane.center - lane.shift * 0.5 * lane.division * Double(lane.divisions)
                     let caption = compact(offset, desk.page.unit(lane.name) == "V" ? "V" : "", digits: 3)
@@ -263,6 +270,22 @@ struct TimePlot: View {
                              style: StrokeStyle(lineWidth: 1.35, dash: [6, 4]))
                 g.label("REF " + ref.name, g.x(1), 8, &context, anchor: .trailing, color: DeskColor.ink, size: 10)
             }
+            if let band=guide?.band,band.channels.contains(lane.name) {
+                // Render only the selected analog input. Both levels follow
+                // the same zoom, shift and clip as that input's ADC trace.
+                let fire=g.y(lane.y(band.active)),reset=g.y(lane.y(band.rearm))
+                let zone=CGRect(x:g.left,y:min(fire,reset),width:g.width,height:abs(fire-reset)).intersection(clip)
+                if !zone.isNull && zone.height>=1 {
+                    trace.fill(Path(zone),with:.color(DeskColor.accent.opacity(0.065)))
+                }
+                for (y,isEdge) in [(fire,true),(reset,false)] where y>=clip.minY && y<=clip.maxY {
+                    var line=Path()
+                    line.move(to:CGPoint(x:g.left,y:y))
+                    line.addLine(to:CGPoint(x:g.x(1),y:y))
+                    let style=StrokeStyle(lineWidth:isEdge ? 1.1:1,dash:isEdge ? []:[2,4])
+                    trace.stroke(line,with:.color(DeskColor.accent.opacity(isEdge ? 0.8:0.66)),style:style)
+                }
+            }
             if desk.inspector == 1 && lane.name == desk.triggerChannel {
                 let y = g.y(lane.y(desk.trigger.level))
                 var line = Path()
@@ -272,11 +295,55 @@ struct TimePlot: View {
             }
             trace.stroke(path, with: .color(lane.color.opacity(0.10)), lineWidth: 3.5)
             trace.stroke(path, with: .color(lane.color), lineWidth: lane.name == desk.primary ? 1.55 : 1.25)
+            for mark in marks where mark.channel==lane.name &&
+                mark.index>=Double(range.lowerBound) && mark.index<=Double(range.upperBound-1) {
+                let u=g.x((mark.index-Double(range.lowerBound))/Double(count)),v=g.y(lane.y(mark.code))
+                var symbol=Path()
+                let tint:Color
+                switch mark.kind {
+                case .start,.finish:
+                    symbol.addRect(CGRect(x:u-1.5,y:v-6,width:3,height:12))
+                    tint=DeskColor.amber
+                case .half:
+                    symbol.addEllipse(in:CGRect(x:u-4,y:v-4,width:8,height:8))
+                    tint=DeskColor.amber
+                case .threshold:
+                    symbol.move(to:CGPoint(x:u-5,y:v))
+                    symbol.addLine(to:CGPoint(x:u,y:v-5))
+                    symbol.addLine(to:CGPoint(x:u+5,y:v))
+                    symbol.addLine(to:CGPoint(x:u,y:v+5))
+                    symbol.closeSubpath()
+                    tint=DeskColor.ink
+                }
+                trace.fill(symbol,with:.color(DeskColor.well))
+                trace.stroke(symbol,with:.color(tint),lineWidth:1.6)
+            }
             if range.count <= 64 {
                 for i in range {
                     let y = g.y(lane.y(lane.index.samples[i]))
                     trace.fill(Path(ellipseIn: CGRect(x: x(i) - 2, y: y - 2, width: 4, height: 4)), with: .color(lane.color))
                 }
+            }
+        }
+        if let guide,let fraction=guide.fraction(in:range) {
+            let u=g.x(fraction)
+            g.rule(u,color:DeskColor.accent.opacity(0.9),&context)
+            var tip=Path()
+            tip.move(to:CGPoint(x:u-4,y:g.top))
+            tip.addLine(to:CGPoint(x:u+4,y:g.top))
+            tip.addLine(to:CGPoint(x:u,y:g.top+7))
+            tip.closeSubpath()
+            context.fill(tip,with:.color(DeskColor.accent))
+            if g.width>=154 && g.height>=70 {
+                // Prefer the header if its labels don't occupy that space.
+                let mx=fraction>0.5 ? u-44:u+44
+                let nearCursor=desk.cursors && [desk.a,desk.b].contains { abs(x($0)-mx)<40 }
+                let nearEvent=desk.match.map { abs(x($0.index)-mx)<40 } ?? false
+                let nearRef=desk.activeReference != nil && g.x(1)-mx<120
+                let badge=CGRect(x:mx-33,y:nearCursor || nearEvent || nearRef ? g.top+3:0,width:66,height:15)
+                context.fill(Path(roundedRect:badge,cornerRadius:3),with:.color(DeskColor.well.opacity(0.90)))
+                g.label("TDC "+guide.input+(guide.rising ? " ↑":" ↓"),mx,badge.midY,&context,
+                        color:DeskColor.accent,size:10,weight:.bold)
             }
         }
         if let event = desk.match, range.contains(event.index) {

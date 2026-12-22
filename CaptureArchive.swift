@@ -191,8 +191,10 @@ struct CaptureCodes {
             columns[name]=input.map { Double($0)*scale.gain+scale.offset }
         }
         let rate=summary.header.rateHz
-        let time=try summary.header.settings.plan().startS+Double(first)/rate
-        return try Waveform(startS:time,intervalS:1/rate,volts:columns)
+        let settings=summary.header.settings
+        _=try settings.plan()
+        return try Waveform(anchorS:settings.trigger.delayS,firstTick:Double(first)-Double(settings.pretrigger),
+                            intervalS:1/rate,volts:columns)
     }
 
     func csv() -> Data {

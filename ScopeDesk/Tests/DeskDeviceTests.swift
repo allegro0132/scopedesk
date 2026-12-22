@@ -1,0 +1,1700 @@
+import Foundation
+
+/// Virtual bus only. These fixtures never execute a host or read IOKit.
+enum DeskBusFixture {
+    static let version = SD200Target.versionNumber
+
+    static func bridge(_ id: UInt64 = 14) -> Endpoint {
+        Endpoint(registryID: id, switchID: 99, port: 4, bdf: "5:0:0", revision: 1,
+                 channels: 0, barBytes: 524288, resourced: true, generation: 1, lanes: 1, probe: [:])
+    }
+
+    static func card(_ slot: Int, entry: UInt64? = nil, service: UInt64? = nil, inputs: Int = 2,
+                     bus: Int? = nil, fields: [String:Int] = [:], active: Bool = true) -> Endpoint {
+        let bus = bus ?? (9 - slot)
+        var p = ["ProbeVersion":version, "Channels":inputs, "BDF":bus<<8, "Revision":0,
+                 "IDStatus":1, "ChipSignature":0xc0107ad0, "ChipSubsystem":0x76d01093,
+                 "Subsystem":0x76d01093, "ChassisPort":slot, "ConfigStatus":1, "FPGAProbe":1,
+                 "FPGASignature":0, "PCICommand":0, "DeviceControl":10271, "BAR0Bytes":262144,
+                 "BAR0Type":0, "LinkStatus":0x1041, "CoreDescriptor":0x50489030,
+                 "IOPortDescriptor":0x02090004, "DMABase":0x2000]
+        p.merge(fields) { _, new in new }
+        return Endpoint(registryID: entry ?? UInt64(10 + slot), switchID: 99, port: slot,
+                        bdf:"\(bus):0:0", revision:0, channels:inputs, barBytes:262144, resourced:true,
+                        generation:1, lanes:4, probe:active ? p : [:],
+                        serviceID:active ? (service ?? UInt64(100 + slot)) : nil)
+    }
+
+    // Emulate the published DEXT state after preparation and optionally
+    // after the separate per-input front-end checks.
+    static func prepared(front:Bool = false) -> [Endpoint] {
+        var fields = [
+            "ConfigStatus": 32, "ADCIdentifier": 0x41c, "AlignADC": 0x8e0, "PatternMatched": 1,
+            "PatternRestored": 1, "PatternCount": 96, "PatternFailure": 0, "Recheck": 2,
+            "RecheckRestored": 1, "MapFailure": 0, "MapRestored": 1, "MapReady": 1, "MapPrepared": 4,
+            "MapCompleted": 4, "MapReads": 42, "LinkFailure": 0, "LinkReady": 1, "LinkRestored": 1,
+            "LinkPrepared": 3, "LinkCompleted": 3, "LinkStopped": 65535, "LinkFlags": 0xeff, "LinkWrites": 57,
+            "LinkEvidence": 562, "StampFailure": 0, "StampReady": 1, "StampRestored": 1, "StampPrepared": 3,
+            "StampCompleted": 3, "StampStopped": 65535, "StampFlags": 30687, "StampReads": 338,
+            "StampWrites": 81, "StampBytes": 16, "StampRoute": 1, "StampDMA": 0xeff, "StampEvidence": 562
+        ]
+        if front {
+            fields.merge([
+                "CalFailure":0, "CalReady":1, "CalCount":28672, "CalMatched":63, "CalChanges":8,
+                "CalBase":8192, "CalRestored":1, "CalUniform":0,
+                "TrimStage":6, "TrimFailure":0, "TrimFlags":0x6003, "TrimAfter":15,
+                "TrimBefore":15, "TrimApplied":15, "TrimReady":1, "TrimRestored":1,
+                "TrimStatus":14, "TrimWrites":254,
+                "AnalogReady":1, "AnalogFailure":0, "AnalogFlags":0x4003, "AnalogReturned":1,
+                "AnalogStage":6, "AnalogFrames":7, "AnalogMask0":3, "AnalogMask1":12,
+                "AnalogRangeMV":1000, "AnalogBandwidthMHz":20
+            ]) { _,value in value }
+        }
+        return [bridge(),card(2,fields:fields),card(3,fields:fields)]
+    }
+
+    static func beforeTrim() -> [Endpoint] {
+        let rows=prepared(front:true)
+        return [bridge()]+[2,3].map { port in
+            card(port,fields:rows[port-1].probe.filter {
+                !$0.key.hasPrefix("Trim") && !$0.key.hasPrefix("Analog")
+            })
+        }
+    }
+
+    static func status(_ devices:[Endpoint]) -> InstrumentStatus {
+        let s = try! DeskDiscovery.decode(Chassis(devices))
+        if s.cards.count == 2 && s.cards.allSatisfy(\.patternReported) {
+            return .init(cards:s.cards,errors:s.errors,probeOK:s.probeOK,capabilitiesOK:s.capabilitiesOK,
+                         adcAlignmentOK:true,controllers:s.controllers)
+        }
+        return s
+    }
+    static func proof(_ status: InstrumentStatus) -> DeskLink {
+        DeskLink(version:version, entries:status.cards.map(\.identity),
+                 services:status.cards.compactMap(\.serviceID), consumed:status.cards.map { $0.probe["ConfigStatus"] == 32 })
+    }
+    static func feed(_ status: InstrumentStatus, link: DeskLink? = nil) -> DeskDiscovery {
+        .init(inventory:{ status }, stamp:{ [40] }, check:{}, connect:{ link ?? proof(status) })
+    }
+}
+
+private final class DeskBusCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var n = 0
+    func next() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        n += 1
+        return n
+    }
+}
+
+private final class DeskHandshakePause:@unchecked Sendable {
+    private let entered=DispatchSemaphore(value:0)
+    private let resume=DispatchSemaphore(value:0)
+    func block() {
+        entered.signal()
+        precondition(resume.wait(timeout:.now()+10) == .success)
+    }
+    func wait() async {
+        let started=await withCheckedContinuation { c in
+            DispatchQueue.global().async { c.resume(returning:self.entered.wait(timeout:.now()+10) == .success) }
+        }
+        precondition(started)
+    }
+    func finish() {resume.signal()}
+}
+
+@MainActor
+enum DeskDeviceTests {
+    /// Hold each step of the first scan while an IOKit notification is
+    /// delivered. Keep the old registry snapshot visible even after removal.
+    static func checkPendingBinding() async {
+        enum Stage:CaseIterable {case inventory,signature,query,postcheck,manual,arrival,unrelated,staleWatcher}
+        typealias F=DeskBusFixture
+        let first=F.status([F.bridge(),F.card(2),F.card(3)])
+        let next=F.status([F.bridge(),F.card(2,service:502),F.card(3)])
+        for stage in Stage.allCases {
+            let pause=DeskHandshakePause()
+            let inventories=DeskBusCounter(),queries=DeskBusCounter()
+            let remove=stage != .arrival && stage != .unrelated && stage != .staleWatcher
+            let manual=stage == .manual
+            let final=remove || stage == .arrival ? next:first
+            let model=DeskModel(discovery:F.feed(final),streamLibrary:nil)
+            let watch=UUID()
+            model.watchToken=watch
+            model.devices.followStartup=false
+            model.devices.automatic = !manual
+            let reader=DeskDiscovery(inventory:{
+                let n=inventories.next()
+                if (stage == .inventory && n==1) || (stage == .postcheck && n==3) {pause.block()}
+                return first
+            },stamp:{[40]},check:{
+                if stage == .signature || stage == .manual {pause.block()}
+            },connect:{
+                _=queries.next()
+                if [.query,.arrival,.unrelated,.staleWatcher].contains(stage) {pause.block()}
+                return F.proof(first)
+            })
+            let pending=Task {await model.refreshDevices(force:manual,using:reader)}
+            await pause.wait()
+            let id=stage == .staleWatcher ? UUID():watch
+            let removed:Set<UInt64>=stage == .arrival ? []:stage == .unrelated ? [0,501]:[102]
+            model.inventoryChanged(removed:removed,watch:id)
+            if stage == .arrival {
+                await model.deviceDebounce?.value
+                precondition(model.checkAfterDeviceRead && model.deviceRead != nil)
+            }
+            pause.finish()
+            await pending.value
+            let queryExpected = ![Stage.inventory,.signature,.manual].contains(stage)
+            precondition(queries.next()==(queryExpected ? 2:1))
+            precondition(model.deviceReadToken==nil && !model.checkAfterDeviceRead)
+            if remove {
+                precondition(model.retiredDeviceEntries==[102] && model.hardware==nil)
+                precondition(model.devices.state==(manual ? .paused:.interrupted))
+            } else {
+                precondition(model.retiredDeviceEntries.isEmpty && model.hardware==first)
+            }
+            if manual || stage == .staleWatcher {precondition(model.deviceDebounce==nil)}
+            await model.deviceDebounce?.value
+            precondition(model.hardware==(manual ? nil:final))
+            precondition(manual || model.retiredDeviceEntries.isEmpty)
+            precondition(!model.devices.displaying && !model.sdDisconnected && model.sdTransfer==nil)
+            model.watchToken=nil
+        }
+        print("Initial handshake: 8 hotplug cases including pre/post-query removals and a deferred arrival")
+    }
+
+    static func checkGuidedSetup() async throws {
+        typealias F=DeskBusFixture
+        let boot=F.status([F.bridge(),F.card(2),F.card(3)])
+        let prepared=F.status(F.prepared())
+        let after=F.feed(prepared).read(previous:nil,force:true)
+        let target=try SD200Target(boot)
+        let model=DeskModel(streamLibrary:nil)
+        await model.refreshDevices(using:F.feed(boot))
+        model.devices.a=SD200FrontSelection(rangeMV:200,bandMHz:175,independent:true,secondMV:500,secondMHz:300)
+        model.devices.b=SD200FrontSelection(rangeMV:5000,bandMHz:20)
+        guard let plan=model.setupPlan(target),plan.startsCold,plan.count==7 else {throw ScopeError("No guided setup")}
+        precondition(!model.sdDisconnected && model.sdTransfer==nil && !model.armed)
+        precondition((try? plan.analog(after:plan.origin))==nil)
+        let next=try plan.analog(after:after)
+        precondition(next.completed==0 && next.initial.cards==prepared.cards)
+        precondition(next.presets.map(\.rangeMV)==[200,5000] && next.presets[0].range(1)==500 &&
+                     next.presets[0].band(0)==175 && next.presets[0].band(1)==300)
+        let start=try next.plan()
+        precondition(start.action == .calibration("A"))
+        let actions:[SD200Action]=[.prepare,.calibration("A"),.calibration("B"),.trim("A"),.trim("B"),
+                                    .analog(.front,"A"),.analog(.front,"B")]
+        for (i,action) in actions.enumerated() {
+            let step=DeskTransfer(SD200Plan(target:target,action:action),step:i,startsCold:true)
+            precondition(step.preparationActions==actions && step.canStopAfterStep==(i<6))
+        }
+        let running=F.prepared()
+        let replacement=F.status([running[0],running[1],F.card(3,service:500,fields:running[2].probe)])
+        let other=F.feed(replacement).read(previous:nil,force:true)
+        precondition(other.state == .ready && other.binding != after.binding)
+        let completed=F.feed(F.status(F.prepared(front:true))).read(previous:nil,force:true)
+        let forged=DeskObservation(.ready,replacement,after.binding,other.proof)
+        let changed=DeskDiscovery(inventory:{prepared},stamp:{[41]},check:{},connect:{F.proof(prepared)})
+        for rejected in [other,forged,completed,changed.read(previous:nil,force:true),DeskObservation(.interrupted)] {
+            precondition((try? plan.analog(after:rejected))==nil)
+        }
+        model.devices.a.bandMHz=20
+        precondition(!plan.accepts(model.devices.observation,a:model.devices.a,b:model.devices.b))
+        model.devices.a.bandMHz=40
+        precondition(model.setupPlan(target)==nil)
+        model.devices.a.bandMHz=20
+        await model.refreshDevices(using:F.feed(prepared))
+        let warm=try SD200Target(prepared)
+        guard let six=model.setupPlan(warm),!six.startsCold,six.count==6 else {throw ScopeError("No warm setup")}
+        let sequence=try six.analog(after:after)
+        precondition(sequence.completed==0 && model.setupPlan(target)==nil)
+        model.disconnectDevices()
+        precondition(model.setupPlan(warm)==nil && !model.armed && model.sdTransfer==nil)
+        print("Guided prep: cold + warm, 7/6 operations, fresh handshake, split spans, rebind and stale actions rejected")
+    }
+
+    static func checkFrontGrid() async throws {
+        typealias F=DeskBusFixture
+        let model=DeskModel()
+        let pair=[F.bridge(),F.card(2),F.card(3)]
+        let legacy=F.status([pair[0],F.card(2,fields:["ProbeVersion":240]),
+                                      F.card(3,fields:["ProbeVersion":240])])
+        await model.refreshDevices(using:F.feed(legacy))
+        guard model.frontRows.map(\.id)==["A","B"] else {throw ScopeError("No offline front grid")}
+        let old=model.frontRows[0]
+        guard let planning=model.frontTriggerDraft else {throw ScopeError("No threshold planner")}
+        precondition(planning.profile==nil && planning.source=="A0" && planning.stepUV==500)
+        precondition(planning.match("0.249") == .nearby(0) && planning.match("-0.25") == .nearby(-1))
+        precondition(planning.match("0.25") == .nearby(1) && planning.match("-0.249") == .nearby(0))
+        precondition(planning.match("250.000") == .exact(500) && planning.match("-250") == .exact(-500))
+        precondition(planning.match("250.001") == .outside && planning.match("-250.001") == .outside)
+        precondition(planning.spans("40")==[200,500,1000,2000,5000,10000,20000])
+        precondition(planning.spans("0.025")==[50] && planning.spans("0.001").isEmpty)
+        precondition(planning.level(501)==nil && planning.level(Int.min)==nil && planning.estimate("0",rising:true)==nil)
+        for invalid in ["-","+",".","1e2","1,0","NaN","0.0001","12500.001","１２","010 5"] {
+            precondition(planning.match(invalid) == .invalid && planning.spans(invalid).isEmpty)
+        }
+        model.editFront(old,input:1,.range(500))
+        precondition(model.devices.a.rangeMV==500 && model.devices.a.secondMV==500)
+        model.editFront(old,input:1,.range(100))
+        precondition(model.devices.a.rangeMV==500)
+        model.editFront(model.frontRows[0],input:1,.separate(true))
+        model.editFront(model.frontRows[0],input:1,.range(5000))
+        model.editFront(model.frontRows[0],input:1,.band(300))
+        let split=model.frontRows[0]
+        precondition(split.range(1)==5000 && split.range(0)==500 && split.band(0)==20 && split.band(1)==300)
+        precondition(split.applying(.band(0),input:0)==nil && split.applying(.range(Int.max),input:1)==nil)
+        precondition(split.applying(.separate(true),input:2)==nil)
+        let saved=model.devices.saved
+        model.sdDisconnected=true
+        model.confirmSingle=true
+        model.copyFront(split,to:model.frontRows[1])
+        let b=model.frontRows[1]
+        precondition(!model.sdDisconnected && !model.confirmSingle && model.devices.saved==saved)
+        precondition(b.id=="B" && b.range(1)==5000 && b.band(1)==300 && b.preset.separate)
+        model.editFront(b,input:1,.separate(false))
+        precondition(model.devices.selectedCard=="B" && model.devices.input==1)
+        precondition(model.frontRows[1].range(1)==500 && model.frontRows[1].band(1)==20 && model.frontRows[0]==split)
+        model.copyFront(split,to:b)
+        precondition(!model.devices.b.independent)
+        var n=0
+        for r in TomicProfile.testRanges {
+            for mhz in TomicFrontPreset.bands {
+                for side in 0...1 {
+                    model.editFront(model.frontRows[0],input:side,.range(r))
+                    model.editFront(model.frontRows[0],input:side,.band(mhz))
+                    let row=model.frontRows[0]
+                    guard let plan=model.frontTriggerDraft else {throw SD200Plan.changed}
+                    precondition(plan.profile==nil && plan.input==side && plan.span==r && plan.band==mhz)
+                    for step in -500...500 {
+                        let text=plan.level(step)!
+                        precondition(plan.match(text) == .exact(step))
+                        precondition(SenseChoice.microvolts(text)==step*r/2)
+                    }
+                    precondition(row.range(side)==r && row.band(side)==mhz && row.preset.separate)
+                    precondition(!model.devices.b.independent && model.devices.b.rangeMV==500)
+                    n+=1
+                }
+            }
+        }
+        await model.refreshDevices(using:F.feed(F.status(pair)))
+        guard model.frontRows.count==2,model.devices.state == .cold else {throw ScopeError("No cold front grid")}
+        let current=F.status(pair).cards[0]
+        let warm=F.status(F.prepared()).cards[0]
+        precondition(current.attachment==warm.attachment && current != warm)
+        var changed=current
+        changed.serviceID=999
+        precondition(changed.attachment != current.attachment)
+        changed=current
+        changed.revision=2
+        precondition(changed.attachment != current.attachment)
+        changed=current
+        changed.lanes=1
+        precondition(changed.attachment != current.attachment)
+        changed=current
+        changed.resourced=false
+        precondition(changed.attachment != current.attachment)
+        let cold=model.frontRows
+        model.editFront(split,input:1,.range(100))
+        precondition(model.frontRows==cold)
+        model.focusDevice(2,trigger:true)
+        precondition(model.frontRows.isEmpty)
+        model.focusDevice(2,input:1)
+        let post=F.prepared(front:true)
+        let pending=post[2].probe.filter {!$0.key.hasPrefix("Analog")}
+        let partial=F.status([post[0],post[1],F.card(3,fields:pending)])
+        await model.refreshDevices(using:F.feed(partial))
+        model.focusDevice(2,input:1)
+        guard model.frontRows.map(\.verified)==[true,false] else {throw ScopeError("No partial front grid")}
+        let completed=model.frontRows[0]
+        precondition(completed.range(0)==1000 && completed.band(0)==20)
+        precondition(completed.applying(.range(100),input:0)==nil)
+        model.editFront(model.frontRows[1],input:0,.range(200))
+        model.copyFront(model.frontRows[1],to:completed)
+        precondition(model.frontRows[0]==completed && model.frontRows[1].range(0)==200)
+        model.copyFront(completed,to:model.frontRows[1])
+        precondition(model.frontRows[1].range(0)==1000)
+        await model.refreshDevices(using:F.feed(F.status(post)))
+        precondition(model.frontRows.isEmpty)
+        await model.refreshDevices(using:F.feed(F.status([F.bridge(),F.card(3)])))
+        model.focusDevice(1,input:0)
+        precondition(model.frontRows.map(\.id)==["B"])
+        await model.refreshDevices(using:F.feed(F.status([F.bridge(),F.card(3,inputs:4)])))
+        precondition(model.frontRows.isEmpty && !model.armed && !model.sdDisconnected)
+        print("Front setup:",n,"range/band edits, port copies, stale drafts, locked A, single B and model checks")
+    }
+
+    static func checkReconnectDraft() async throws {
+        typealias F=DeskBusFixture
+        let first=F.status([F.bridge(),F.card(2,fields:["ProbeVersion":240]),F.card(3,fields:["ProbeVersion":240])])
+        let inactive=F.status([F.bridge(),F.card(2,active:false),F.card(3,active:false)])
+        let online=F.status([F.bridge(),F.card(2,service:400),F.card(3,service:401)])
+        let again=F.status([F.bridge(),F.card(2,service:500),F.card(3,service:501)])
+        let a=SD200FrontSelection(rangeMV:50,bandMHz:175,independent:true,secondMV:2000,secondMHz:300)
+        let b=SD200FrontSelection(rangeMV:500,bandMHz:300)
+        let presets=[DeskInputPreset(a,port:2)!,DeskInputPreset(b,port:3)!]
+        func drafts(_ desk:DeskModel) {
+            desk.devices.a=a
+            desk.devices.b=b
+            desk.sdDisconnected=true
+            desk.confirmSingle=true
+            desk.devices.edgeA=DeskEdgePick(input:1,rising:false)
+        }
+        func reset(_ desk:DeskModel) -> Bool {
+            desk.frontRows.count==2 && desk.frontRows.allSatisfy {
+                $0.preset==DeskInputPreset(.init(),port:$0.preset.port)
+            } && !desk.sdDisconnected && !desk.confirmSingle
+        }
+
+        let desk=DeskModel()
+        await desk.refreshDevices(using:F.feed(first))
+        drafts(desk)
+        let saved=desk.devices.saved
+        // A DEXT exit can hide the inventory before both replacement
+        // services appear. No action is offered across that gap.
+        for _ in 0..<3 {desk.applyDeviceRead(.init(.interrupted),explicit:false)}
+        precondition(desk.draftOffer==nil && desk.hardware==nil)
+        await desk.refreshDevices(using:F.feed(inactive))
+        guard let old=desk.draftOffer else {throw ScopeError("Missing input draft after detachment")}
+        precondition(reset(desk) && old.previous.presets==presets)
+        await desk.refreshDevices(using:F.feed(online))
+        guard let offer=desk.draftOffer else {throw ScopeError("Missing input draft after discovery")}
+        precondition(old.previous==offer.previous && old != offer && desk.hardware==online)
+        precondition(reset(desk) && desk.devices.edgeA.input==0 && desk.devices.edgeA.rising)
+        precondition(!desk.resolveDraft(old,restore:true) && !desk.resolveDraft(old,restore:false))
+        desk.devices.scanning=true
+        precondition(!desk.resolveDraft(offer,restore:true))
+        desk.devices.scanning=false
+        desk.verifyAfterWake=true
+        precondition(!desk.resolveDraft(offer,restore:true))
+        desk.verifyAfterWake=false
+        desk.focusDevice(2,input:1)
+        await desk.refreshDevices(using:F.feed(online))
+        desk.sdDisconnected=true
+        desk.confirmSingle=true
+        precondition(desk.resolveDraft(offer,restore:true))
+        precondition(desk.frontRows.map(\.preset)==presets && desk.devices.saved==saved &&
+                     desk.devices.selectedCard=="B" && desk.devices.input==1)
+        precondition(!desk.sdDisconnected && !desk.confirmSingle && !desk.armed && !desk.busy &&
+                     !desk.running && desk.draftOffer==nil && !desk.resolveDraft(offer,restore:true))
+
+        await desk.refreshDevices(using:F.feed(again))
+        guard let another=desk.draftOffer else {throw ScopeError("Missing replacement draft")}
+        precondition(reset(desk) && !desk.resolveDraft(offer,restore:true))
+        precondition(desk.resolveDraft(another,restore:false) && reset(desk))
+        await desk.refreshDevices(using:F.feed(online))
+        precondition(desk.draftOffer==nil)
+        drafts(desk)
+        await desk.refreshDevices(using:F.feed(again))
+        let beforeEdit=desk.draftOffer!
+        desk.editFront(desk.frontRows[0],input:0,.band(175))
+        precondition(!desk.resolveDraft(beforeEdit,restore:true) && desk.draftOffer==nil)
+        precondition(desk.devices.a.bandMHz==175 && desk.devices.a.rangeMV==1000)
+        // A host-only change must also drop permissions and offer review.
+        let replaced=DeskDiscovery(inventory:{again},stamp:{[80]},check:{},connect:{F.proof(again)})
+        await desk.refreshDevices(using:replaced)
+        precondition(reset(desk) && desk.draftOffer?.previous.presets[0].bandMHz==175)
+        desk.disconnectDevices()
+        precondition(desk.devices.buffered==nil)
+
+        let others=[
+            F.status([F.bridge(101),F.card(2),F.card(3)]),
+            F.status([F.bridge(),F.card(2,entry:404),F.card(3)]),
+            F.status([F.bridge(),F.card(2),F.card(3,entry:405)]),
+            F.status([F.bridge(),F.card(2),F.card(3,bus:1)]),
+            F.status([F.bridge(),F.card(2,inputs:4),F.card(3)]),
+            F.status([F.bridge(),F.card(2),F.card(3,inputs:4)]),
+            F.status([F.bridge(),F.card(2)]),
+            F.status([F.bridge(),F.card(3)]),
+            F.status([F.card(2),F.card(3)]),F.status([]),
+            F.status(F.prepared(front:true))
+        ]
+        for status in others {
+            await desk.refreshDevices(using:F.feed(first))
+            drafts(desk)
+            await desk.refreshDevices(using:F.feed(inactive))
+            guard let stale=desk.draftOffer else {throw ScopeError("Missing stale offer fixture")}
+            await desk.refreshDevices(using:F.feed(status))
+            precondition(desk.devices.buffered==nil && !desk.resolveDraft(stale,restore:true))
+            await desk.refreshDevices(using:F.feed(online))
+            precondition(desk.draftOffer==nil && reset(desk))
+        }
+        drafts(desk)
+        desk.devices.b.rangeMV=777
+        await desk.refreshDevices(using:F.feed(again))
+        precondition(desk.devices.buffered==nil && reset(desk))
+        print("Reconnect drafts: late services, host change, explicit review, stale clicks and",others.count,"incompatible inventories passed")
+    }
+
+    static func checkPresets(_ store:UserDefaults,online:DeskDiscovery) async throws {
+        typealias F = DeskBusFixture
+        let legacy = F.status([F.bridge(),F.card(2,fields:["ProbeVersion":240]),
+                               F.card(3,fields:["ProbeVersion":240])])
+        let desk = DeskModel()
+        await desk.refreshDevices(using:F.feed(legacy))
+        precondition(desk.hardware == nil && desk.devices.state == .incompatible && desk.canDraftInput("A"))
+        let draft = SD200FrontSelection(rangeMV:2000,bandMHz:175,independent:true,secondMV:5000,secondMHz:300)
+        desk.devices.a = draft
+        guard let pair=desk.presetSelection,pair.rows.count==2,
+              let a=pair.only(pair.rows[0]),desk.changePreset(.save,a,preferences:store)
+        else {throw ScopeError("No editable 5160 pair")}
+        precondition(!desk.changePreset(.save,pair,preferences:store))
+        let saved = DeskInputPreset(draft,port:2)!
+        precondition(desk.devices.saved == [2:saved] && saved.checked(3)==nil)
+        let bytes = store.data(forKey:DeskInputPreset.key(2))!
+        store.set(bytes,forKey:DeskInputPreset.key(3))
+        desk.readInputPresets(preferences:store)
+        precondition(desk.devices.saved == [2:saved])
+        var fields = try JSONSerialization.jsonObject(with:bytes) as! [String:Any]
+        for (key,value) in [("model","PXIe-5160/4" as Any),("port",3),("rangeMV",Int.max),
+                            ("bandMHz",500),("secondMV",-1),("secondMHz",43),("separate",false)] {
+            let old = fields[key]!
+            fields[key] = value
+            store.set(try JSONSerialization.data(withJSONObject:fields),forKey:DeskInputPreset.key(2))
+            precondition(DeskInputPreset.read(2,preferences:store)==nil)
+            fields[key] = old
+        }
+        for malformed in [Data(),Data(repeating:1,count:513),Data("{}".utf8)] {
+            store.set(malformed,forKey:DeskInputPreset.key(2))
+            precondition(DeskInputPreset.read(2,preferences:store)==nil)
+        }
+        store.set(bytes,forKey:DeskInputPreset.key(2))
+        let restored = DeskModel()
+        restored.readInputPresets(preferences:store)
+        await restored.refreshDevices(using:online)
+        precondition(restored.devices.a.rangeMV==1000 && restored.devices.saved[2]==saved)
+        restored.sdDisconnected = true
+        restored.confirmSingle = true
+        guard let live=restored.presetSelection,let first=live.only(live.rows[0]) else {throw ScopeError("No preset")}
+        precondition(!restored.changePreset(.recall,live,preferences:store))
+        precondition(restored.sdDisconnected && restored.confirmSingle)
+        precondition(restored.changePreset(.recall,first,preferences:store))
+        precondition(DeskInputPreset(restored.devices.a,port:2)==saved)
+        precondition(!restored.sdDisconnected && !restored.confirmSingle && !restored.armed)
+        restored.focusDevice(2,input:1)
+        restored.devices.b.rangeMV = 200
+        guard let edited=restored.presetSelection,let second=edited.only(edited.rows[1]) else {throw ScopeError("No B")}
+        precondition(restored.changePreset(.save,second,preferences:store))
+        precondition(restored.devices.saved[3]?.rangeMV==200 && restored.devices.saved[3]?.secondMV==200)
+        guard let both=restored.presetSelection,let b=both.only(both.rows[1]) else {throw ScopeError("No presets")}
+        precondition(both.complete && both.current && !restored.changePreset(.forget,both,preferences:store))
+        precondition(restored.changePreset(.forget,b,preferences:store))
+        precondition(restored.devices.saved == [2:saved] && restored.devices.b.rangeMV==200)
+        // Two independent settings, one explicit recall. A stale control,
+        // a simultaneous overwrite in the other app or one bad card cannot
+        // leave a partial change or carry a permission across the edit.
+        guard let now=restored.presetSelection else {throw ScopeError("Lost preset selection")}
+        precondition(restored.changePreset(.save,now,preferences:store))
+        let dataB=store.data(forKey:DeskInputPreset.key(3))!
+        let old=restored.presetSelection!
+        restored.devices.a.rangeMV=500
+        restored.devices.b.rangeMV=1000
+        let pending=restored.presetSelection!
+        precondition(!pending.current && pending.complete)
+        precondition(!restored.changePreset(.recall,old,preferences:store))
+        restored.sdDisconnected=true
+        restored.confirmSingle=true
+        store.set(bytes,forKey:DeskInputPreset.key(3))
+        precondition(!restored.changePreset(.recall,pending,preferences:store))
+        precondition(restored.devices.a.rangeMV==500 && restored.devices.b.rangeMV==1000)
+        precondition(restored.sdDisconnected && restored.confirmSingle && !restored.presetSelection!.complete)
+        store.set(dataB,forKey:DeskInputPreset.key(3))
+        restored.readInputPresets(preferences:store)
+        restored.devicesSleeping=true
+        precondition(!restored.changePreset(.recall,pending,preferences:store))
+        restored.devicesSleeping=false
+        precondition(restored.changePreset(.recall,pending,preferences:store))
+        precondition(!restored.sdDisconnected && !restored.confirmSingle && !restored.armed)
+        precondition(restored.devices.a.rangeMV==2000 && restored.devices.a.secondMV==5000 &&
+                     restored.devices.b.rangeMV==200 && !restored.devices.b.independent &&
+                     restored.devices.selectedCard=="B" && restored.devices.input==1)
+        precondition(restored.presetSelection!.current)
+        precondition(!restored.changePreset(.save,pending,preferences:store))
+        await restored.refreshDevices(using:F.feed(F.status(F.prepared(front:true))))
+        precondition(restored.presetSelection==nil && !restored.changePreset(.recall,pending,preferences:store))
+        precondition(!restored.canDraftInput("A") && !restored.canDraftInput("B"))
+        await restored.refreshDevices(using:F.feed(F.status([F.bridge(),F.card(2,inputs:4)])))
+        precondition(restored.devices.selectedCard==nil && !restored.canDraftInput("A"))
+        print("5160 presets: paired save and recall, stale and concurrent edits, port binding, corrupt data and model limits passed")
+    }
+
+    static func checkTriggerAxis() {
+        precondition(DeskTriggerAxis(-5) == nil && DeskTriggerAxis(5) == nil)
+        for offset in -4...4 {
+            let axis = DeskTriggerAxis(offset)!
+            precondition(axis.steps(at:.nan) == nil && axis.steps(at:.infinity) == nil)
+            precondition(axis.steps(at:-1) == axis.limits.upperBound)
+            precondition(axis.steps(at:2) == axis.limits.lowerBound)
+            for n in -500...500 {
+                let legal = abs(2*n - offset*125) <= 1000
+                precondition(axis.limits.contains(n) == legal)
+                if legal {
+                    precondition(axis.steps(at:axis.fraction(Double(n))) == n)
+                }
+            }
+        }
+        var draft = DeskEdgePick(input:0,rising:true)
+        precondition(draft.steps(50)==320 && draft.steps(1000)==300)
+        for n in [-500,-1,0,1,500,Int.min,Int.max] {
+            let old=draft
+            draft.setSteps(n)
+            if (-500...500).contains(n) {
+                precondition(draft.steps(50)==n && draft.steps(1000)==n)
+            } else { precondition(draft==old) }
+        }
+        draft.inMillivolts=true
+        precondition(draft.steps(1000)==nil)
+        print("Trigger ruler: nine centers, 9009 positions, invalid values and mV mode passed")
+    }
+
+    static func checkTriggerLevels(_ profile:TomicProfile) {
+        let preset=profile.split ? TomicFrontPreset(encoded:UInt64(profile.testPresetField),api:profile.api) : nil
+        var count=0
+        for input in 0...1 {
+            let span=profile.range(input)
+            for rising in [false,true] {
+                for width in InputHysteresis.allCases {
+                    var pick=DeskEdgePick(input:input,rising:rising,hysteresis:width)
+                    for n in [-500,-366,-250,-1,0,1,250,366,500] {
+                        pick.setSteps(n)
+                        let result=DeskEdgeEstimate(pick,profile:profile)
+                        let request=SenseChoice.recordRequest(rangeMV:span,input:input,rising:rising,
+                                  steps:n,hysteresis:width,preset:preset,version:profile.version)
+                        guard let c=request, let p=profile.sensePlan(key:c.key,receiver:true),
+                              let budget=try? SenseReport.budget(profile),
+                              budget.centers[input]==Int(p.offsetDAC) else {
+                            precondition(result==nil)
+                            continue
+                        }
+                        guard let r=result else { preconditionFailure("Valid calibrated setpoint lost") }
+                        precondition(r.choice==c && c.levelUV==n*(span/2))
+                        precondition(r.triggerMV==(rising ? p.highV:p.lowV)*1000)
+                        precondition(r.rearmMV==(rising ? p.lowV:p.highV)*1000)
+                        precondition(r.triggerDAC==Int(rising ? p.highDAC:p.lowDAC))
+                        precondition(r.rearmDAC==Int(rising ? p.lowDAC:p.highDAC))
+                        precondition(DeskEdgeEstimate(c,profile:profile,path:.zero,input:input,
+                                                        rising:!rising,receiver:true)==nil)
+                        for direction in [-1,1] {
+                            if let next=pick.nextLevel(direction,profile:profile) {
+                                var neighbor=pick
+                                neighbor.setSteps(next)
+                                guard let q=DeskEdgeEstimate(neighbor,profile:profile) else {
+                                    preconditionFailure("Missing DAC step")
+                                }
+                                precondition(r.triggerDAC != q.triggerDAC && (next-n)*direction > 0)
+                            }
+                        }
+                        precondition(pick.nextLevel(0,profile:profile)==nil)
+                        count += 1
+                    }
+                }
+            }
+            var bad=DeskEdgePick(input:input,rising:false)
+            bad.offset0=5
+            precondition(DeskEdgeEstimate(bad,profile:profile)==nil)
+            bad.resetPath()
+            bad.inMillivolts=true
+            precondition(DeskEdgeEstimate(bad,profile:profile)==nil)
+            bad.setSteps(0)
+            bad.load0=true
+            bad.offset0=1
+            if profile.range(0)>=5000 {
+                precondition(DeskEdgeEstimate(bad,profile:profile)==nil)
+            }
+        }
+        precondition(count>0)
+        print("Trigger graph and record key",profile.card,profile.testRangeMV,"mV",count,"valid of 144 requests")
+    }
+
+    // Tiny nonuniform numeric rows. They exercise the production page
+    // decoder and checksums, not analog conversion or the operating system.
+    nonisolated static func table(_ name:String, _ id:UInt64, offset:Int = 8192) throws -> CalibrationReport {
+        var bytes=Data(count:CalibrationReport.bytes)
+        bytes[CalibrationReport.external.lowerBound]=1
+        bytes[CalibrationReport.internalTable.lowerBound]=2
+        let meta:[UInt64]=[UInt64(PXIeStampAPI),id,0,UInt64(offset),UInt64(bytes.count),8,100,7,63,0,
+                           0,0,0,65537,0,131074]
+        return try CalibrationReport(card:name,entry:id,meta:meta) { page,n in
+            let start=(page-PXIeCalibrationFirst)*n
+            var output=[UInt64](repeating:0,count:n/8)
+            _=output.withUnsafeMutableBytes {bytes[start..<(start+n)].copyBytes(to:$0)}
+            return output
+        }
+    }
+
+    static func checkPreview() async throws {
+        typealias F=DeskBusFixture
+        let devices=F.prepared(front:true), state=F.status(devices)
+        let a=try table("A",12), b=try table("B",13)
+        let fetches=DeskBusCounter()
+        var source=F.feed(state)
+        source.cachedCalibration={ name,_ in
+            let n=fetches.next()
+            precondition(name == (n % 2 == 1 ? "A":"B"))
+            return name == "A" ? a:b
+        }
+        let desk=DeskModel()
+        let page=desk.page.id
+        await desk.refreshDevices(using:source)
+        precondition(desk.tablePreview == .loaded && !desk.readingTables && desk.sdProfiles.map(\.card)==["A","B"])
+        precondition(desk.sdProfiles.map(\.registryID) == state.cards.map(\.identity))
+        precondition(desk.page.id==page && !desk.armed && !desk.sdDisconnected && !desk.running)
+        let linked=desk.devices.observation
+        desk.focusDevice(2,input:1)
+        await desk.refreshDevices(using:source)
+        await desk.refreshDevices(force:true,using:source)
+        precondition(desk.tablePreview == .loaded && desk.devices.selectedCard=="B" && fetches.next()==3)
+        desk.disconnectDevices()
+        precondition(desk.sdProfiles.isEmpty && desk.tablePreview == .idle)
+
+        var bad=F.feed(state)
+        let failures=DeskBusCounter()
+        bad.cachedCalibration={ name,_ in
+            _=failures.next()
+            return name=="A" ? a:try table(name,14)
+        }
+        let wrong=DeskModel()
+        await wrong.refreshDevices(using:bad)
+        await wrong.refreshDevices(using:bad)
+        precondition(wrong.sdProfiles.isEmpty && wrong.tablePreview == .unavailable && failures.next()==3)
+        precondition(wrong.error==nil && !wrong.locked && wrong.devices.state == .ready)
+        bad.cachedCalibration={ name,_ in name=="A" ? try table(name,12,offset:12288):b }
+        do { _=try linked.calibrationPreview(using:bad); preconditionFailure("Different table publication") }
+        catch {}
+
+        // Reject changing services, a replaced signed host or a new
+        // publication even under the original service. Do not fetch B.
+        let newer=F.status([devices[0],devices[1],F.card(3,service:777,fields:devices[2].probe)])
+        let old=F.status([devices[0],devices[1],F.card(3,fields:devices[2].probe.merging(["CalBase":12288]) {_,v in v})])
+        for i in 0...3 {
+            let scans=DeskBusCounter(), stamps=DeskBusCounter(), calls=DeskBusCounter()
+            let feed=DeskDiscovery(inventory:{
+                if scans.next()==1 { return state }
+                return i==0 ? newer:i==1 ? old:state
+            },stamp:{ stamps.next()==1 || i != 2 ? [40]:[41] },check:{
+                if i==3 { throw SD200Plan.changed }
+            },connect:{ preconditionFailure("No nested handshake") },cachedCalibration:{ name,_ in
+                _=calls.next()
+                return name=="A" ? a:b
+            })
+            do { _=try linked.calibrationPreview(using:feed); preconditionFailure("Stale binding") }
+            catch {}
+            precondition(calls.next() == (i==3 ? 1:2))
+        }
+
+        let sim=DeskModel()
+        sim.selectSource(.simulation)
+        var guarded=F.feed(state)
+        guarded.cachedCalibration={ _,_ in preconditionFailure("Unexpected cache access") }
+        await sim.refreshDevices(using:guarded)
+        precondition(!sim.devices.displaying && sim.sdProfiles.isEmpty)
+        var cold=F.feed(F.status([F.bridge(),F.card(2),F.card(3)]))
+        cold.cachedCalibration=guarded.cachedCalibration
+        await DeskModel().refreshDevices(using:cold)
+
+        let paused=DeskModel(), unlock=DispatchSemaphore(value:0)
+        var slow=F.feed(state)
+        slow.cachedCalibration={ name,_ in
+            precondition(name=="A")
+            guard unlock.wait(timeout:.now()+4) == .success else { throw SD200Plan.changed }
+            return a
+        }
+        let live=slow
+        let attempt=Task {await paused.refreshDevices(using:live)}
+        for _ in 0..<200 where !paused.readingTables {
+            try await Task.sleep(nanoseconds:5_000_000)
+        }
+        precondition(paused.readingTables && paused.tablePreview == .reading)
+        paused.scan(single:true)
+        precondition(!paused.busy)
+        paused.disconnectDevices()
+        unlock.signal()
+        await attempt.value
+        precondition(!paused.readingTables && paused.tablePreview == .idle && paused.sdProfiles.isEmpty)
+        precondition(paused.devices.state == .paused && paused.hardware==nil)
+        print("Calibration preview: checked metadata, dual cache, idle reuse, driver and host changes, cancellation")
+    }
+
+    static func writeStreamStub(_ nodes:[Endpoint],status:InstrumentStatus,seconds:Int,folder:URL) throws {
+        func path(_ name:String) -> URL {folder.appendingPathComponent(name)}
+        var saved=try JSONSerialization.jsonObject(with:JSONEncoder().encode(Chassis(nodes))) as! [String:Any]
+        saved["adcAlignmentOK"]=true
+        saved["inventoryByCard"]=nil
+        saved["transportByCard"]=nil
+        let closed=try JSONSerialization.data(withJSONObject:saved)
+        try closed.write(to:path("A-closed.json"))
+        let ids=status.cards.compactMap(\.serviceID)
+        let bindings=try JSONEncoder().encode(ids)
+        try bindings.write(to:path("bindings.json"))
+        let report=try JSONSerialization.data(withJSONObject:["card":"A","probeVersion":SD200Target.versionNumber,
+            "registryID":status.cards[0].identity,"origin":"directDMA","seconds":seconds])
+        try report.write(to:path("A-report.json"))
+        // A small dummy file is sufficient. Only the host may qualify its contents.
+        let wave=path("A.pxstream")
+        try Data([0xa0]).write(to:wave)
+    }
+
+    static func pendingNodes(_ seconds:Int) -> [Endpoint] {
+        typealias F=DeskBusFixture
+        let wide=seconds==1, clock=RingReport.clockCheck(seconds)
+        let mv=clock ? 10000:1000
+        let prepared=F.prepared(front:true)
+        var p=prepared[2].probe
+        p["AnalogRangeMV"]=mv
+        let divisor=RingReport.divider(seconds)
+        var first=prepared[1].probe
+        first["AnalogRangeMV"]=mv
+        first.merge([
+            "StreamReady":1,"StreamRestored":1,"StreamIdle":1,"StreamFlags":0x7c7f,
+            "StreamStopped":65535,"StreamFailure":0,"StreamBias":0,"StreamRetained":0,
+            "StreamPrior":0,"StreamCompleted":2,"StreamEntered":2,"StreamMatches":1,
+            "StreamDivisor":divisor,"StreamStable":wide ? 143360:75008,"StreamReads":146,
+            "StreamWrites":clock || wide ? 67:65,"RingSource":4,"RingEarly":1,
+            "RingLimit":wide ? 326:RingReport.limit(seconds),"RingHighWater":1,"RingAck":1,
+            "RingRound":1,"RingClosed":1,"RingPrevious":0,
+            "RingFrontKey":Int(pxieTomicLivePreset(UInt64(mv),20)),"RingFrontPhase":5,
+            "RingFrontReady":1,"RingFrontReturned":1,"RingFrontFailure":0,"RingFrontIdleChecks":3,
+            "RingFrontReadyPolls":32,"RingFrontOffset0":32600,"RingFrontOffset1":32580,
+            "RingFrontCap0":0,"RingFrontCap1":0,"RingFrontCommands":16,"RingFrontAtArm":20,
+            "RingFrontWrites":36,"RingFrontWaitUS":153100,"RingFrontSetupUS":82000,
+            "RingFrontReleaseUS":71560
+        ]) {_,v in v}
+        if wide { first["RingWindowBytes"]=61696 }
+        if wide || clock {
+            first["StreamClockSteps"]=31
+            first["StreamClockRatio"]=0x02000000|divisor
+        }
+        let a=F.card(2,fields:first)
+        let nodes=[F.bridge(),a,F.card(3,fields:p)]
+        return nodes
+    }
+
+    static func checkSessionLookup(_ nodes:[Endpoint],status:InstrumentStatus,seconds:Int) async throws {
+        let fm=FileManager.default
+        let root=fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString,isDirectory:true)
+        let folder=root.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try fm.createDirectory(at:folder,withIntermediateDirectories:true)
+        defer {try? fm.removeItem(at:root)}
+        func path(_ name:String) -> URL {folder.appendingPathComponent(name)}
+        try writeStreamStub(nodes,status:status,seconds:seconds,folder:folder)
+        let ids=status.cards.compactMap(\.serviceID)
+        let closed=try Data(contentsOf:path("A-closed.json"))
+        let bindings=try Data(contentsOf:path("bindings.json"))
+        let report=try Data(contentsOf:path("A-report.json"))
+        let wave=path("A.pxstream")
+        func locate()->DeskStreamSession? {DeskStreamSession.find(folder,in:root,for:status)}
+        guard let item=locate() else {preconditionFailure("Session candidate \(seconds)")}
+        precondition(!item.quiet && item.round==1 && item.seconds==seconds)
+        let matches=DeskStreamSession.candidates(in:root,for:status)
+        precondition(matches==[item],"Candidates \(matches.count), path \(matches.first?.folder.path==item.folder.path)")
+        if !RingReport.clockCheck(seconds) {
+            let desk=DeskModel(streamLibrary:root)
+            desk.devices.automatic=true
+            await desk.refreshDevices(using:DeskBusFixture.feed(status))
+            let target=try SD200Target(status)
+            precondition(desk.streamDestination(target)==nil)
+            desk.sdDisconnected=true
+            desk.confirmSingle=true
+            let marker=path("B-before.json")
+            try report.write(to:marker)
+            desk.useStreamSession(item)
+            precondition(desk.streamDestination(target)==nil && desk.error != nil)
+            try fm.removeItem(at:marker)
+            desk.useStreamSession(item)
+            precondition(desk.streamDestination(target)==item.folder && desk.error==nil)
+            precondition(!desk.sdDisconnected && !desk.confirmSingle && desk.sdTransfer==nil && !desk.armed)
+            desk.disconnectDevices()
+            desk.useStreamSession(item)
+            precondition(desk.hardware==nil && desk.devices.state == .paused)
+        }
+        let link=root.appendingPathComponent(UUID().uuidString)
+        try fm.createSymbolicLink(at:link,withDestinationURL:folder)
+        precondition(DeskStreamSession.find(link,in:root,for:status)==nil)
+        let other=root.appendingPathComponent(UUID().uuidString,isDirectory:true)
+        try fm.copyItem(at:folder,to:other)
+        precondition(DeskStreamSession.candidates(in:root,for:status).count==2)
+        try fm.removeItem(at:other)
+        for name in ["A-no-start.json","B.incomplete","B-before.json","B-closed.json","B-front.json","B.pxstream","A-INCOMPLETE.txt"] {
+            try Data([1]).write(to:path(name))
+            precondition(locate()==nil)
+            try fm.removeItem(at:path(name))
+        }
+        try JSONEncoder().encode(Array(ids.reversed())).write(to:path("bindings.json"))
+        precondition(locate()==nil)
+        try bindings.write(to:path("bindings.json"))
+        try Data(repeating:1,count:131073).write(to:path("A-report.json"))
+        precondition(locate()==nil)
+        try report.write(to:path("A-report.json"))
+        try fm.moveItem(at:path("A-closed.json"),to:path("other"))
+        try fm.createSymbolicLink(at:path("A-closed.json"),withDestinationURL:path("other"))
+        precondition(locate()==nil)
+        try fm.removeItem(at:path("A-closed.json"))
+        try closed.write(to:path("A-closed.json"))
+        precondition(locate()==item)
+        try fm.removeItem(at:wave)
+        precondition(locate()==nil)
+        var quiet=nodes
+        var p=nodes[1].probe
+        p["RingNoStart"]=1
+        quiet[1]=DeskBusFixture.card(2,fields:p)
+        let stopped=DeskBusFixture.status(quiet)
+        var q=try JSONSerialization.jsonObject(with:JSONEncoder().encode(Chassis(quiet))) as! [String:Any]
+        q["adcAlignmentOK"]=true
+        q["inventoryByCard"]=nil
+        q["transportByCard"]=nil
+        try JSONSerialization.data(withJSONObject:q).write(to:path("A-closed.json"))
+        try report.write(to:path("A-no-start.json"))
+        precondition(locate()==nil)
+        precondition(DeskStreamSession.find(folder,in:root,for:stopped)?.quiet==true)
+    }
+
+    // A valid first ring receipt on A forces the next card and, for
+    // wrapping recordings and double windows, the exact duration as well.
+    static func checkPendingStream() async throws {
+        typealias F=DeskBusFixture
+        for seconds in [1,5,6,45,180,900] {
+            let wide=seconds==1, clock=RingReport.clockCheck(seconds)
+            let nodes=pendingNodes(seconds)
+            let first=nodes[1].probe,p=nodes[2].probe,a=nodes[1]
+            let state=F.status(nodes)
+            try await checkSessionLookup(nodes,status:state,seconds:seconds)
+            guard let target=try? SD200Target(state) else {
+                preconditionFailure("Pending stream failed at \(seconds), \(state.errors)")
+            }
+            precondition(target.actions(seconds:4).isEmpty)
+            let model=DeskModel()
+            model.devices.automatic=true
+            await model.refreshDevices(using:F.feed(state))
+            let slot=SD200SingleStreams(target,preferred:4)
+            precondition(model.hardware==state && !model.armed && !model.sdDisconnected)
+            precondition(model.devices.selectedCard=="B" && model.request.card=="B" && model.devices.displaying)
+            if clock {
+                #if PXIE_NATIVE_DESK
+                precondition(slot.clock?.card=="B" && model.devices.state == .ready)
+                #else
+                precondition(slot.hostStep?.card=="B" && slot.hostStep?.action.seconds==seconds)
+                precondition(slot.durations.isEmpty && slot.clock==nil && slot.seconds==0)
+                precondition(model.devices.state == .hostContinuation)
+                #endif
+            } else {
+                precondition(slot.seconds==seconds && slot.durations==[seconds] && slot.hostStep==nil)
+                precondition(model.devices.state == .ready)
+                model.devices.preferred = .single
+                let plan=model.streamPlan(target)
+                precondition(plan?.seconds==seconds && plan?.wideOnly==wide && plan?.offers(4)==false)
+                guard let planOnly=plan,planOnly.presets.count==1,planOnly.presets.first?.cost==planOnly.cost,
+                      case .match(let only,true)=planOnly.advice(minimum:"1",priority:.rate,shared:false,free:.max)
+                      else {throw SD200Plan.changed}
+                precondition(only.seconds==seconds && only.cost.requiredSpace==RingWriter.requiredSpace(seconds:seconds,both:false,layout:wide ? .wide:.ordinary))
+                precondition(planOnly.advice(minimum:"1",priority:.rate,shared:true,free:.max) == .unavailable)
+                model.selectStreamDuration(4,for:target,plan:plan!)
+                precondition(model.streamPlan(target)==plan)
+                var second=first
+                for key in ["BDF","ChassisPort"] { second[key]=p[key] }
+                let end=F.status([F.bridge(),a,F.card(3,fields:second)])
+                precondition(F.feed(end).read(previous:nil,force:false).state == .finished)
+            }
+            model.focusDevice(1,input:1)
+            await model.refreshDevices(using:F.feed(state))
+            precondition(model.devices.selectedCard=="A" && model.devices.input==1)
+            var failed=first
+            failed["StreamFailure"]=1
+            let invalid=F.status([F.bridge(),F.card(2,fields:failed),F.card(3,fields:p)])
+            await model.refreshDevices(using:F.feed(invalid))
+            precondition(!model.devices.state.linked && model.hardware==nil)
+        }
+        print("Reconnection: pending B at 1/5/6/45/180/900 seconds, retained selection, closed and invalid receipts")
+    }
+
+    static func checkStreamAdvice() throws {
+        var checks=0
+        for both in [false,true] {
+            guard let plan=DeskStreamPlan(seconds:4,both:both) else {throw SD200Plan.changed}
+            for invalid in ["","0","9000","901","1.5","-1"," 8","8 ","+8","２","9s","⁰","100000000000000000000"] {
+                precondition(plan.advice(minimum:invalid,priority:.rate,shared:false,free:.max) == .invalid)
+            }
+            let menu=both ? RingReport.duoDurations:RingReport.durations
+            let bytes=Dictionary(uniqueKeysWithValues:menu.map { ($0,RingWriter.requiredSpace(seconds:$0,both:both)) })
+            let sizes=Array(Set(bytes.values.flatMap{[$0-1,$0]}+[Int.max,0]))
+            for s in menu {
+                guard let row=plan.presets.first(where:{$0.seconds==s}) else {throw SD200Plan.changed}
+                precondition(row.cost.requiredSpace==bytes[s] && row.groupNS==RingReport.periodNS(s))
+                precondition(row.sharedAvailable==(both && [20,150,900].contains(s)))
+            }
+            for shared in [true,false] {
+                for priority in DeskStreamPlan.Priority.allCases {
+                    let sorted=menu.filter { !shared || (both && [20,150,900].contains($0)) }.sorted { a,b in
+                        let x=priority == .rate ? RingReport.divider(a):bytes[a]!
+                        let y=priority == .rate ? RingReport.divider(b):bytes[b]!
+                        return x==y ? a<b:x<y
+                    }
+                    for minimum in 1...900 {
+                        let choices=sorted.filter{$0>=minimum}
+                        for free in sizes {
+                            let answer=plan.advice(minimum:String(minimum),priority:priority,shared:shared,free:free)
+                            checks+=1
+                            if let expected=choices.first(where:{bytes[$0]! <= free}) {
+                                guard case .match(let row,true)=answer, row.seconds==expected,
+                                      row.cost.requiredSpace==bytes[expected] else {throw SD200Plan.changed}
+                            } else if let smallest=choices.map({bytes[$0]!}).min() {
+                                precondition(answer == .shortBy(smallest-free))
+                            } else {precondition(answer == .unavailable)}
+                        }
+                    }
+                }
+            }
+            // Unknown measurements may be displayed but cannot be accepted.
+            guard case .match(let pick,false)=plan.advice(minimum:"17",priority:.rate,shared:false,free:nil)
+                else { throw SD200Plan.changed }
+            for n in [Int.min,-1] {
+                precondition(plan.advice(minimum:"17",priority:.rate,shared:false,free:n) == .match(pick,capacityKnown:false))
+            }
+            for n:Int? in [nil,0,pick.cost.requiredSpace-1] {
+                precondition(plan.confirmed(pick,minimum:"17",priority:.rate,shared:false,free:n)==nil)
+            }
+            precondition(plan.confirmed(pick,minimum:"17",priority:.rate,shared:false,free:Int.max)==pick.seconds)
+            precondition(plan.confirmed(pick,minimum:"900",priority:.rate,shared:false,free:Int.max)==nil)
+            guard case .match(let slow,true)=plan.advice(minimum:"17",priority:.space,shared:false,free:.max)
+                else {throw SD200Plan.changed}
+            precondition(slow.seconds != pick.seconds)
+            precondition(plan.confirmed(slow,minimum:"17",priority:.rate,shared:false,free:.max)==nil)
+        }
+        print("Stream advice:",checks,"duration, shared start and capacity checks")
+    }
+
+    /// The duration picker can reuse one pair of closed journals. Compare
+    /// it with fresh decisions on every card, including unavailable choices.
+    static func checkStreamMenu() throws {
+        typealias F=DeskBusFixture
+        let seconds=RingReport.durations+RingReport.clockDurations+[-1,0,59,901,Int.max]
+        var checks=0
+        for nodes in [[F.bridge(),F.card(2),F.card(3)],F.prepared(),F.beforeTrim(),F.prepared(front:true)] {
+            for other in [0,1] {
+                var status=F.status(nodes)
+                status.otherTunnelFunctions=other
+                let target=try SD200Target(status)
+                let preview=SD200SingleStreams(target,preferred:4)
+                precondition(preview.actions==target.actions(seconds:preview.seconds))
+                let states=target.cards.map(\.probe)
+                for duration in seconds {
+                    let list=preview.actions(seconds:duration)
+                    precondition(list==target.actions(seconds:duration))
+                    if other != 0 {precondition(!list.contains(.duo) && !list.contains(.prepare))}
+                    if target.frontTests==2 {
+                        var expected=[SD200Action]()
+                        if RingReport.durations.contains(duration) || RingReport.clockCheck(duration) {
+                            for card in ["A","B"] {
+                                if let n=RingReport.nextRound(states,card:card,seconds:duration) {
+                                    expected.append(.stream(card,duration,n,"front"))
+                                }
+                                if duration==1 && RingReport.nextRound(states,card:card,seconds:1,doubleWindow:true)==1 {
+                                    expected.append(.stream(card,1,1,"wide"))
+                                }
+                                if RingStep.waitSelector(duration,version:target.version) != nil,
+                                   RingReport.nextRound(states,card:card,seconds:duration,waitKey:1)==1 {
+                                    expected.append(.stream(card,duration,1,"wait"))
+                                }
+                                if duration==40, RingReport.nextRound(states,card:card,seconds:40,stepKey:1)==1 {
+                                    expected.append(.stream(card,40,1,"step"))
+                                }
+                            }
+                        }
+                        let streams=list.filter { if case .stream=$0 {return true};return false }
+                        precondition(streams==expected)
+                    }
+                    checks+=1
+                }
+            }
+        }
+        print("Stream menus:",checks,"independent choices, ordering and backplane restrictions passed")
+    }
+
+    static func checkStreamPlans() async throws {
+        try checkStreamAdvice()
+        try checkStreamMenu()
+        typealias F=DeskBusFixture
+        var count=0
+        for both in [false,true] {
+            let valid=both ? RingReport.duoDurations:RingReport.durations
+            for s in valid {
+                guard let plan=DeskStreamPlan(seconds:s,both:both) else {throw SD200Plan.changed}
+                let n=both ? 2:1
+                precondition(plan.both==both && plan.seconds==s && plan.offers(s))
+                let options=plan.rows.flatMap(\.seconds)
+                precondition(options.sorted()==valid.sorted() && plan.rows.map(\.id)==plan.rows.map(\.id).sorted())
+                precondition(plan.selected.id==RingReport.divider(s) && plan.selected.seconds.contains(s))
+                let payload=Double(n)*plan.groupsPerSecond*8.0/1e6
+                precondition(abs(plan.cost.payloadMBps-payload)<1e-9 && plan.cost.payloadMBps==plan.selected.payloadMBps)
+                let required=n*(RingReport.limit(s)*(RingWriter.frameBytes+16)+16384+4*1024*1024)
+                precondition(plan.cost.requiredSpace==required && plan.cost.bytes+n*4194304==required)
+                precondition(!plan.hasRoom(required-1) && plan.hasRoom(required))
+                precondition(plan.sharedAvailable==(both && [20,150,900].contains(s)))
+                count+=1
+            }
+            for invalid in [-1,0,5,6,9,15,59,901,Int.max] {
+                precondition(DeskStreamPlan(seconds:invalid,both:both)==nil)
+            }
+        }
+        precondition(DeskStreamPlan.storage(1)=="1 MB")
+        precondition(DeskStreamPlan.storage(213000002,roundUp:false)=="213 MB")
+        precondition(DeskStreamPlan.storage(213000002)=="214 MB")
+        precondition(DeskStreamPlan.storage(12_000_000_000)=="12 GB")
+        precondition(SD200StreamCost(seconds:1,both:true,layout:.wide)==nil)
+        precondition(SD200StreamCost(seconds:2,both:false,layout:.wide)==nil)
+        let device=DeskModel(), pair=F.status(F.prepared(front:true))
+        await device.refreshDevices(using:F.feed(pair))
+        let target=try SD200Target(pair)
+        device.devices.preferred = .single
+        guard let first=device.streamPlan(target), !first.both else { throw SD200Plan.changed }
+        let edited=SD200PathDraft(TomicPosition(-2,1,acMask:2,loadMask:1)!)
+        let baseline=SD200PathDraft()
+        device.devices.pathA=edited
+        device.devices.pathB=edited
+        device.devices.scanning=true
+        device.selectStreamDuration(1,for:target,plan:first)
+        device.devices.scanning=false
+        device.devices.trigger=true
+        device.selectStreamDuration(1,for:target,plan:first)
+        device.devices.trigger=false
+        device.selectStreamDuration(0,for:target,plan:first)
+        precondition(device.devices.pathA==edited && device.devices.pathB==edited)
+        precondition(device.sdSeconds==4)
+        device.selectStreamDuration(1,for:target,plan:first)
+        guard let one=device.streamPlan(target),device.sdSeconds==1 else {throw SD200Plan.changed}
+        precondition(device.devices.pathA==baseline && device.devices.pathB==baseline)
+        let wide=target.actions(seconds:1).contains {if case .stream(_,_,_,"wide")=$0{return true};return false}
+        precondition((one.wideCost != nil)==wide)
+        precondition(first.presets.first(where:{$0.seconds==1})?.cost==one.cost)
+        precondition(!device.sdDisconnected && !device.armed && device.sdTransfer==nil)
+        if let info=one.wideCost {
+            precondition(info.bytes==RingWriter.waveformBytes(seconds:1,layout:.wide))
+            precondition(info.requiredSpace==info.bytes+4194304)
+        }
+        device.selectStreamDuration(8,for:target,plan:first)
+        precondition(device.sdSeconds==1)
+        device.devices.preferred = .dual
+        guard let dual=device.streamPlan(target), dual.both else {throw SD200Plan.changed}
+        device.selectStreamDuration(20,for:target,plan:dual)
+        guard let joint=device.streamPlan(target),joint.seconds==20,joint.sharedAvailable else {throw SD200Plan.changed}
+        guard let live=device.duoRoutes(target,plan:joint), let preview=DeskDuoRoutes(joint,choice:device.devices.pair)
+        else {throw SD200Plan.changed}
+        precondition(live.allowed == [.independent,.pulse] && !live.tablesAvailable && !live.offline)
+        precondition(preview.offline && preview.allowed == DeskDuoRoute.allCases)
+        device.selectDuoRoute(.pulse,from:preview,for:target,plan:joint)
+        device.selectDuoRoute(.analog,from:live,for:target,plan:joint)
+        precondition(device.devices.pair.route == .independent)
+        device.devices.pathA=edited
+        device.selectDuoRoute(.pulse,from:live,for:target,plan:joint)
+        precondition(device.devices.pair.route == .pulse && device.devices.pathA==baseline)
+        precondition(!device.sdDisconnected && device.sdTransfer==nil && !device.armed)
+        device.selectDuoRoute(.independent,from:live,for:target,plan:joint)
+        precondition(device.devices.pair.route == .pulse)
+        device.devices.pair.edge=true
+        device.devices.pair.step=true
+        device.devices.pathA=edited
+        device.devices.pathB=edited
+        device.selectStreamDuration(10,for:target,plan:joint)
+        precondition(!device.devices.pair.shared && !device.devices.pair.edge && !device.devices.pair.step)
+        precondition(device.devices.pathA==baseline && device.devices.pathB==baseline)
+        device.sdDisconnected=true
+        device.devices.pathA=edited
+        device.devices.pathB=edited
+        device.sdDisconnected=false
+        precondition(device.devices.pathA==baseline && device.devices.pathB==baseline)
+        precondition(device.devices.pair.seconds==10 && device.sdSeconds==1 && !device.sdDisconnected && !device.armed)
+        device.selectDuoRoute(.pulse,from:live,for:target,plan:joint)
+        precondition(!device.devices.pair.shared)
+        for seconds in RingReport.duoDurations(version:F.version) {
+            guard let plan=DeskStreamPlan(seconds:seconds,both:true) else {throw SD200Plan.changed}
+            var sample=DeskDuoChoice()
+            sample.seconds=seconds
+            guard let start=DeskDuoRoutes(plan,choice:sample) else {throw SD200Plan.changed}
+            let count=seconds==20 ? 4:[150,900].contains(seconds) ? 3:1
+            precondition(start.allowed.count==count)
+            for a in start.allowed {
+                for b in start.allowed {
+                    sample.route=a;sample.route=b
+                    precondition(sample.route==b && sample.shared==b.shared && sample.edge==b.edge && sample.step==(b == .step))
+                }
+            }
+        }
+        device.devices.pair.shared=true
+        device.devices.preferred = .hardware
+        precondition(!device.devices.pair.shared && device.streamPlan(target)==nil)
+        let single=device.devices.edgeA
+        device.devices.preferred = .sharedInput
+        device.focusDevice(1,input:1)
+        device.chooseEdge("A",target:target)
+        device.devices.sharedEdge.setSteps(-12)
+        let shared=device.devices.sharedEdge
+        precondition(shared.input==1 && device.devices.preferred == .sharedInput && device.devices.edgeA==single)
+        device.focusDevice(2,input:0)
+        precondition(!device.canConfigureEdge("B",target:target))
+        device.chooseEdge("B",target:target)
+        precondition(device.devices.sharedEdge==shared && device.devices.preferred == .sharedInput)
+        device.focusSharedSource(target:target)
+        precondition(device.devices.selectedCard=="A" && device.devices.input==1 && device.devices.preferred == .sharedInput)
+        device.devices.sharedEdge.ac0=true
+        device.devices.pathB=edited
+        device.devices.preferred = .hardware
+        precondition(device.devices.pathB==baseline)
+        precondition(!device.devices.sharedEdge.ac0 && device.devices.edgeA==single)
+        precondition(!device.sdDisconnected && !device.armed && device.sdTransfer==nil)
+        device.disconnectDevices()
+        device.selectStreamDuration(20,for:target,plan:dual)
+        precondition(device.devices.pair == DeskDuoChoice())
+        print("Stream plans:",count,"timings, sizes, routing resets, disk boundaries and stale clicks")
+    }
+
+    static func checkSegmentPlans() {
+        let version=SD200Target.versionNumber
+        var cases=0
+        for joint in [false,true] {
+            let depths=DeskSegmentDraft.depths(version,joint:joint)
+            precondition(depths.map(\.rawValue)==(joint ? [2,4,8,16]:[1,2,4,8,16]))
+            for d in depths {
+                for pos in InputOrigin.allCases {
+                    var draft=DeskSegmentDraft()
+                    draft.select(d,version:version,joint:joint)
+                    draft.origin=pos
+                    guard let plan=DeskSegmentBudget(draft,version:version,joint:joint) else {preconditionFailure()}
+                    let n=d.rawValue*(joint ? 2:1)
+                    precondition(plan.cards==(joint ? 2:1) && plan.count==d.rawValue)
+                    precondition(plan.groups==2_639_936 && plan.codes==n*10_559_744)
+                    precondition(abs(plan.ms-2.1119488)<1e-9 && plan.before==pos.before && plan.after==pos.after)
+                    precondition(plan.pages==53*n)
+                    precondition(plan.bytes==plan.pages*FullAnalogAudit.size+plan.cards*65_536)
+                    precondition(plan.requiredSpace==plan.bytes+8_388_608)
+                    for width in [100.0,641.0,1276.0] {
+                        precondition(DeskSegmentBudget.nearest(width*plan.reference,width:width)==pos)
+                    }
+                    cases+=1
+                }
+            }
+        }
+        precondition(DeskSegmentBudget.nearest(-3,width:100) == .quarter)
+        precondition(DeskSegmentBudget.nearest(200,width:100) == .threeQuarters)
+        precondition(DeskSegmentBudget.nearest(.infinity,width:80)==nil)
+        precondition(DeskSegmentBudget.nearest(8,width:.nan)==nil)
+        precondition(DeskSegmentBudget.nearest(0,width:0)==nil)
+        var draft=DeskSegmentDraft()
+        draft.select(.one,version:version,joint:true)
+        precondition(draft.depth == .two)
+        draft.depth = .one
+        precondition(DeskSegmentBudget(draft,version:version,joint:true)==nil)
+        draft.depth = .sixteen
+        precondition(DeskSegmentBudget(draft,version:264,joint:true)==nil)
+        draft.depth = .two
+        draft.origin = .half
+        precondition(DeskSegmentBudget(draft,version:157,joint:false)==nil)
+        precondition(DeskSegmentBudget(draft,version:164,joint:true)==nil)
+        draft.holdoff = .us20000
+        draft.select(.sixteen,version:version,joint:false)
+        precondition(draft.holdoff == .off)
+        draft.deadline = .long
+        draft.renewal = .completed
+        var setup=DeskDevices()
+        setup.segmentsA=draft
+        setup.segmentsAB=draft
+        setup.preferred = .single
+        precondition(setup.segmentsA.depth == .sixteen && setup.segmentsA.origin == .half)
+        precondition(setup.segmentsA.renewal == .stop && setup.segmentsAB.deadline == .standard)
+        setup.clearSetup()
+        precondition(setup.segmentsA == DeskSegmentDraft() && setup.segmentsAB == DeskSegmentDraft())
+        print("Segment plans:",cases,"independent and paired windows, reference positions, pages and budgets")
+    }
+
+    static func checkRegistration() async throws {
+        typealias F=DeskBusFixture
+        let prefix="XMK4M33WP7\tcom.allegro.pxiehost.probe "
+        let good="*\t*\t"+prefix+"(1.3/241)\tPXIeProbe\t[activated enabled]"
+        let old="\t\t"+prefix+"(1.239/240)\tPXIeProbe\t[terminating for upgrade via delegate]"
+        let pending="\t*\t"+prefix+"(1.273/274)\tPXIeProbe\t[activated waiting for user]"
+        let other=good.replacingOccurrences(of:"XMK4M33WP7",with:"OTHERTEAMX")
+        let data=Data([other,old,good].joined(separator:"\n").utf8)
+        let listed=[DeskDriverEntry(build:241,state:.enabled),.init(build:240,state:.removing)]
+        precondition(DeskDriverEntry.parse(data)==listed)
+        precondition(DeskDriverEntry.parse(Data(pending.utf8))==[.init(build:274,state:.approval)])
+        for bad in [other,good+"\n"+good,"",good.replacingOccurrences(of:"probe ",with:"probe.other "),
+                    good.replacingOccurrences(of:"/241",with:"/0"),good.replacingOccurrences(of:"/241",with:"/00241"),
+                    good.replacingOccurrences(of:"/241",with:"/2147483648"),good.replacingOccurrences(of:"PXIeProbe\t",with:"x\t")] {
+            precondition(DeskDriverEntry.parse(Data(bad.utf8))==nil)
+        }
+        let unknown=good.replacingOccurrences(of:"[activated enabled]",with:"[new system state]")
+        precondition(DeskDriverEntry.parse(Data(unknown.utf8))==[.init(build:241,state:.unknown)])
+        precondition(DeskDriverEntry.parse(Data([0xff]))==nil)
+        let demo=DeskModel()
+        demo.devices.automatic=true
+        let oldState=F.status([F.bridge(),F.card(2,fields:["ProbeVersion":240]),F.card(3,fields:["ProbeVersion":240])])
+        var feed=F.feed(oldState)
+        let calls=DeskBusCounter()
+        feed.driverListing={ _=calls.next();return data }
+        await demo.refreshDevices(using:feed)
+        await demo.driverLookup?.value
+        precondition(demo.driverCheck == .observed(listed) && demo.hardware==nil && !demo.devices.state.linked)
+        for _ in 0..<3 {await demo.refreshDevices(using:feed)}
+        precondition(calls.next()==2 && demo.driverLookup==nil)
+        feed.driverListing={ throw SD200Plan.changed }
+        await demo.refreshDevices(force:true,using:feed)
+        await demo.driverLookup?.value
+        precondition(demo.driverCheck == .unavailable && demo.devices.state == .incompatible)
+        feed.driverListing={ Thread.sleep(forTimeInterval:0.03);return data }
+        await demo.refreshDevices(force:true,using:feed)
+        let late=demo.driverLookup
+        var current=F.feed(F.status([F.bridge(),F.card(2),F.card(3)]))
+        current.driverListing={ _=calls.next();return data }
+        await demo.refreshDevices(using:current)
+        await late?.value
+        precondition(calls.next()==3 && demo.driverCheck == .idle && demo.hardware != nil && demo.driverLookup==nil)
+        await demo.refreshDevices(using:feed)
+        let stopped=demo.driverLookup
+        demo.disconnectDevices()
+        await stopped?.value
+        precondition(demo.driverCheck == .idle && demo.driverLookup==nil && demo.hardware==nil)
+        print("Driver registration: two builds, filtered metadata, stale, disabled, no authorization or idle subprocess")
+    }
+
+    static func run() async throws {
+        await checkPendingBinding()
+        try await checkRegistration()
+        checkSegmentPlans()
+        try await checkPendingStream()
+        try await checkStreamPlans()
+        try await checkPreview()
+        checkTriggerAxis()
+        typealias F = DeskBusFixture
+        let controller = F.bridge(), a = F.card(2), b = F.card(3)
+        let status = F.status([b,controller,a])
+        let four=DeskModel(streamLibrary:nil)
+        let wide=F.status([controller,F.card(2,inputs:4),b])
+        await four.refreshDevices(using:F.feed(wide))
+        guard let oldWide=four.devices.observation.binding else {throw SD200Plan.changed}
+        let base=four.request
+        for j in 0...3 {
+            precondition(four.selectJack(1,input:j,trigger:false,expected:oldWide))
+            precondition(four.devices.current?.channels==4 && four.devices.input==j && !four.devices.trigger)
+            precondition(!four.selectJack(1,input:j,trigger:true,expected:oldWide))
+            precondition(four.request==base && !four.armed && four.devices.selectedCard==nil)
+            precondition(four.hardware==nil && four.devices.groupDraft==nil && !four.canDraftInput("A"))
+            precondition(DeskFourInputMode.selected.inputs(focused:j)==[j])
+            precondition(DeskFourInputMode.pair.inputs(focused:j)==[0,2])
+            precondition(DeskFourInputMode.all.inputs(focused:j)==[0,1,2,3])
+        }
+        // The controller card and module title are navigation, including
+        // on a four-input inventory. A driver replacement retires both.
+        precondition(four.showModule(0,binding:oldWide,endpoint:wide.controllers![0]))
+        precondition(four.showModule(1,binding:oldWide,endpoint:wide.cards[0]))
+        precondition(four.devices.input==3 && four.devices.current?.channels==4)
+        precondition(DeskFourInputMode.pair.maximumHz==2_500_000_000)
+        precondition(DeskFourInputMode.all.maximumHz==1_250_000_000)
+        for invalid in [-1,4,Int.max] {
+            precondition(DeskFourInputMode.all.inputs(focused:invalid).isEmpty)
+            precondition(!four.selectJack(1,input:invalid,trigger:false))
+        }
+        precondition(!four.selectJack(0,input:0,trigger:false) && four.devices.input==3)
+        await four.refreshDevices(using:F.feed(status))
+        precondition(four.devices.input==0 && !four.devices.trigger && four.hardware==status)
+        precondition(!four.showModule(1,binding:oldWide,endpoint:wide.cards[0]))
+        precondition(!four.showModule(1,binding:four.devices.observation.binding,endpoint:wide.cards[0]))
+        precondition(four.showModule(1,binding:four.devices.observation.binding,endpoint:status.cards[0]))
+        precondition(four.devices.input==0)
+        precondition(!four.selectJack(1,input:1,trigger:false,expected:oldWide))
+        precondition(!four.selectJack(1,input:3,trigger:false) && !four.selectJack(1,input:1,trigger:true))
+        precondition(four.selectJack(1,input:0,trigger:true) && four.devices.trigger)
+        print("4-CH inventory · CH0 to CH3, CH0+2 pair, rate ceilings, stale button rejected on 2-CH replacement")
+        let proof = F.proof(status)
+        precondition(DeskDiscovery.eligible(status) == nil && proof.matches(status))
+        let conditions: [([Endpoint],DeskDeviceState)] = [
+            ([],.empty), ([controller],.controller), ([a,b],.missingController),
+            ([controller,a],.single), ([controller,F.card(2,inputs:4),b],.unsupported),
+            ([controller,a,b,F.card(5)],.ambiguous), ([controller,a,a],.ambiguous),
+            ([controller,a,F.card(3,bus:7)],.ambiguous),
+            ([controller,F.card(2,active:false),b],.noService),
+            ([controller,a,F.card(3,service:102)],.noService),
+            ([controller,a,F.card(3,fields:["ProbeVersion":240])],.incompatible),
+            ([controller,a,F.card(3,fields:["IDStatus":2])],.changed),
+            ([controller,a,F.card(3,fields:["ChassisPort":2])],.changed),
+            ([controller,a,F.card(3,fields:["PCICommand":4])],.fault),
+            ([controller,a,F.card(3,fields:["MapFailure":1])],.fault)
+        ]
+        for (inventory,reason) in conditions {
+            let sample = F.status(inventory)
+            let feed = DeskDiscovery(inventory:{ sample }, stamp:{ [40] },
+                                     check:{ fatalError("host not expected") }, connect:{ fatalError("unexpected open") })
+            let reading = feed.read(previous:nil,force:true)
+            precondition(reading.state == reason && reading.trusted == nil && !proof.matches(sample),"\(reading.state) vs \(reason)")
+        }
+        let swapped = F.status([controller,F.card(2,service:202),b])
+        let moved = F.status([controller,F.card(2,entry:22),b])
+        for wrong in [swapped,moved] {
+            let stale = F.feed(wrong,link:proof).read(previous:nil,force:false)
+            precondition(stale.state == .accessDenied && stale.trusted == nil)
+            precondition(F.feed(wrong).read(previous:nil,force:false).trusted == wrong)
+        }
+        let before = DeskBusCounter()
+        let changed = DeskDiscovery(inventory:{ before.next() == 1 ? status : swapped },
+                                    stamp:{ [40] },check:{},connect:{ proof })
+        precondition(changed.read(previous:nil,force:false).state == .interrupted)
+        let missing = DeskDiscovery(inventory:{ status },stamp:{ [] },check:{ fatalError() },connect:{ fatalError() })
+        let bad = DeskDiscovery(inventory:{ status },stamp:{ [40] },
+                                check:{ throw SD200Plan.changed },connect:{ fatalError() })
+        precondition(missing.read(previous:nil,force:false).state == .hostMissing)
+        precondition(bad.read(previous:nil,force:false).state == .hostInvalid)
+        let counter = DeskBusCounter()
+        let denied = DeskDiscovery(inventory:{ status }, stamp:{ [40] }, check:{},
+                                   connect:{ _ = counter.next(); throw SD200Plan.changed })
+        let refused = denied.read(previous:nil,force:false)
+        precondition(denied.read(previous:refused,force:false).state == .accessDenied && counter.next() == 2)
+        // Simulated IOKit terminations while the previous inventory is still
+        // visible. Removing a DEXT alone is enough to retire the binding.
+        let old=DeskBinding(status,host:[40])
+        let known:Set<UInt64>=[12,13,14,99,102,103]
+        precondition(old.removedMembers([0,1,2,3,40,44]).isEmpty)
+        precondition(old.removedMembers(known.union([0,40,201]))==known)
+        let hotplug = DeskModel(discovery:F.feed(swapped))
+        let watch=UUID()
+        await hotplug.refreshDevices(using:F.feed(status))
+        hotplug.watchToken=watch
+        hotplug.sdDisconnected=true
+        hotplug.confirmSingle=true
+        hotplug.devices.pathB.term0=true
+        hotplug.devices.edgeA.load0=true
+        hotplug.inventoryChanged(removed:known,watch:UUID())
+        precondition(hotplug.deviceDebounce==nil)
+        hotplug.inventoryChanged(removed:[201,202],watch:watch)
+        precondition(hotplug.hardware==status && hotplug.sdDisconnected && hotplug.confirmSingle)
+        precondition(hotplug.devices.pathB.term0 && hotplug.devices.edgeA.load0)
+        hotplug.inventoryChanged(removed:[102,201,202],watch:watch)
+        precondition(hotplug.retiredDeviceEntries==[102] && hotplug.hardware==nil)
+        precondition(hotplug.devices.state == .verifying && hotplug.waitingForDevice)
+        precondition(!hotplug.sdDisconnected && !hotplug.confirmSingle && !hotplug.canReadCache)
+        precondition(!hotplug.devices.pathB.term0 && !hotplug.devices.edgeA.load0)
+        hotplug.deviceDebounce?.cancel()
+        hotplug.scan(single:true)
+        precondition(!hotplug.busy)
+        let staleFeed=DeskDiscovery(inventory:{status},stamp:{[40]},
+                                    check:{fatalError("retired host")},connect:{fatalError("retired service")})
+        for id in known {
+            precondition(staleFeed.read(previous:nil,force:true,retired:[id]).state == .interrupted)
+            precondition(staleFeed.read(previous:nil,force:false,automatic:false,retired:[id]).state == .paused)
+        }
+        await hotplug.refreshDevices(force:true,using:staleFeed)
+        precondition(hotplug.devices.state == .interrupted && hotplug.hardware==nil)
+        precondition(hotplug.retiredDeviceEntries==[102])
+        hotplug.inventoryChanged(removed:[],watch:watch)
+        await hotplug.deviceDebounce?.value
+        precondition(hotplug.hardware==swapped && hotplug.retiredDeviceEntries.isEmpty)
+        precondition(hotplug.devices.state == .cold && !hotplug.sdDisconnected)
+        hotplug.devices.automatic=false
+        hotplug.inventoryChanged(removed:[202],watch:watch)
+        hotplug.deviceDebounce?.cancel()
+        await hotplug.refreshDevices(using:F.feed(status))
+        precondition(hotplug.devices.state == .paused && hotplug.hardware==nil)
+        // Waking and foreground activation arrive in either order. A wave of
+        // notifications must renew a successful handshake exactly once.
+        let wakes = DeskBusCounter()
+        let bus = DeskDiscovery(inventory:{status},stamp:{[40]},check:{},connect:{ _ = wakes.next(); return proof })
+        let waking = DeskModel(discovery:bus)
+        waking.watchToken = UUID() // No IOKit observers in the offline suite.
+        await waking.refreshDevices()
+        waking.sdDisconnected = true
+        waking.confirmSingle = true
+        waking.focusDevice(2,input:1)
+        waking.devices.pair.shared=true
+        waking.devices.segmentsAB.holdoff = .us2500
+        waking.devices.edgeB.load0=true
+        waking.devices.pathA.second=2
+        waking.devices.pathB.term0=true
+        waking.suspendDevices()
+        precondition(waking.devices.pathA==SD200PathDraft() && waking.devices.pathB==SD200PathDraft())
+        precondition(waking.devices.state == .verifying && waking.waitingForDevice && waking.hardware==nil)
+        precondition(!waking.canReadCache && !waking.sdDisconnected && !waking.confirmSingle)
+        precondition(!waking.devices.pair.shared && !waking.devices.edgeB.load0 && waking.devices.segmentsAB.holdoff == .off)
+        await waking.refreshDevices(force:true,using:.init(inventory:{preconditionFailure("Read during sleep")},
+            stamp:{[]},check:{},connect:{throw SD200Plan.changed}))
+        waking.scheduleInventory()
+        precondition(waking.deviceDebounce==nil && waking.deviceRead==nil)
+        waking.scheduleInventory(woke:true)
+        precondition(waking.devices.state == .verifying && waking.hardware==nil)
+        waking.scan(single:true)
+        precondition(!waking.busy)
+        for _ in 0..<8 { waking.scheduleInventory() }
+        await waking.deviceDebounce?.value
+        precondition(!waking.sdDisconnected && !waking.confirmSingle && !waking.verifyAfterWake)
+        precondition(wakes.next() == 3 && waking.hardware == status && waking.devices.selectedCard == "B")
+        precondition(waking.devices.input == 1 && waking.deviceRead == nil)
+        // A manual connection is pinned to its service even after sleep.
+        waking.devices.automatic = false
+        waking.scheduleInventory(woke:true)
+        waking.deviceDebounce?.cancel()
+        await waking.refreshDevices(using:F.feed(swapped))
+        precondition(waking.devices.state == .paused && waking.hardware == nil)
+        // A queued "Connect once" may not win over a later disconnect.
+        waking.rescanDevices()
+        let queued = waking.requestedScan
+        waking.disconnectDevices()
+        await queued?.value
+        precondition(wakes.next() == 4 && waking.devices.state == .paused && waking.hardware == nil)
+        precondition(waking.requestedScan == nil && waking.deviceDebounce == nil)
+        var package:[String:Any] = ["CFBundleIdentifier":"com.allegro.pxiehost",
+            "CFBundleExecutable":"PXIeHost","CFBundleVersion":"241"]
+        let diagnostic = DeskHostBuild(package)!
+        precondition(diagnostic.number==241 && diagnostic.linkVersion==nil)
+        package["CFBundleVersion"]="9000"
+        package["SD200NativeDesk"]=true
+        package["SD200DeskLinkVersion"]=F.version
+        let hostBuild = DeskHostBuild(package)!
+        precondition(hostBuild.number==9000 && hostBuild.linkVersion==F.version)
+        package["CFBundleIdentifier"]="unknown.app"
+        precondition(DeskHostBuild(package)==nil)
+        let oldCards = F.status([controller,F.card(2,fields:["ProbeVersion":240]),b])
+        var oldDriver = F.feed(oldCards)
+        oldDriver.hostBuild = { hostBuild }
+        let mismatch = oldDriver.read(previous:nil,force:false)
+        precondition(mismatch.installed==hostBuild && mismatch.state == .incompatible && mismatch.trusted==nil)
+        var forged = denied
+        forged.hostBuild = { hostBuild }
+        let invalid = forged.read(previous:nil,force:true)
+        precondition(invalid.state == .accessDenied && invalid.trusted==nil)
+        precondition(!mismatch.hasNativeWorkspace && !invalid.hasNativeWorkspace)
+        var native=F.feed(status)
+        native.hostBuild={hostBuild}
+        let expected=native.read(previous:nil,force:true)
+        precondition(expected.hasNativeWorkspace)
+        let url=try native.nativeWorkspace(matching:expected)
+        precondition(url.path=="/Applications/PXIeHost.app" && url.isFileURL)
+        var rejected=native
+        rejected.hostBuild={diagnostic}
+        precondition(!rejected.read(previous:nil,force:true).hasNativeWorkspace)
+        precondition((try? rejected.nativeWorkspace(matching:expected))==nil)
+        rejected=DeskDiscovery(inventory:native.inventory,stamp:{[99]},check:native.check,
+                               connect:native.connect,hostBuild:native.hostBuild)
+        precondition((try? rejected.nativeWorkspace(matching:expected))==nil)
+        rejected=DeskDiscovery(inventory:native.inventory,stamp:native.stamp,check:{throw SD200Plan.changed},
+                               connect:native.connect,hostBuild:native.hostBuild)
+        precondition((try? rejected.nativeWorkspace(matching:expected))==nil)
+        #if !PXIE_NATIVE_DESK
+        let opening=DeskModel()
+        opening.devices.automatic=true
+        await opening.refreshDevices(using:native)
+        opening.sdDisconnected=true
+        opening.confirmSingle=true
+        let activations=DeskBusCounter()
+        await opening.openNativeWorkspace(using:native) { target in
+            precondition(activations.next()==1 && target==url)
+            precondition(opening.busy && !opening.sdDisconnected && !opening.confirmSingle)
+        }
+        precondition(activations.next()==2 && opening.error==nil && !opening.busy)
+        await opening.openNativeWorkspace(using:rejected) {_ in preconditionFailure("Host changed")}
+        precondition(opening.error != nil && !opening.busy)
+        opening.disconnectDevices()
+        await opening.openNativeWorkspace(using:native) {_ in preconditionFailure("Disconnected")}
+        #endif
+        let prepared = F.status(F.prepared())
+        // External preparation on an unchanged service invalidates the old
+        // "disconnected" consent and single-shot checkbox as well.
+        await waking.refreshDevices(force:true,using:F.feed(status))
+        waking.sdDisconnected = true
+        waking.confirmSingle = true
+        await waking.refreshDevices(using:F.feed(prepared))
+        precondition(!waking.sdDisconnected && !waking.confirmSingle && waking.hardware == prepared)
+        let warm = F.status(F.prepared(front:true))
+        precondition(F.feed(prepared).read(previous:nil,force:false).state == .ready)
+        let readyModel = DeskModel()
+        await readyModel.refreshDevices(using:F.feed(warm))
+        guard let ready = readyModel.hardware, let target = try? SD200Target(ready) else { throw SD200Plan.changed }
+        precondition(target.tables == 2 && target.adjusted == 2 && target.frontTests == 2)
+        readyModel.request.cache = .pattern
+        precondition(!readyModel.canReadCache && ready.cards.allSatisfy(\.earlyCachesClosed))
+        let early=DeskModel()
+        await early.refreshDevices(using:F.feed(prepared))
+        early.request.cache = .pattern
+        precondition(early.canReadCache)
+        readyModel.request.cache = .dma
+        precondition(!readyModel.canReadCache)
+        readyModel.request.monitorCache = true
+        await readyModel.refreshDevices(using:F.feed(warm))
+        precondition(!readyModel.request.monitorCache)
+        let nav = DeskModel.ReplayNavigation(sections:[],index:2,count:3)
+        precondition(nav.pages && nav.allows(-1) && nav.allows(1) && !nav.allows(0) && !nav.allows(2))
+        var request = DeskRequest()
+        request.source = .device
+        request.cache = .pattern
+        let flash = (0..<96).map { $0 / 4 % 11 == $0 % 4 ? 341 : 1023 }
+        func frame(_ id:String) throws -> ScopeFrame {
+            let report: [String: Any] = [
+                "card":"A", "registryID":id, "verified":true, "released":true, "patternMatched":true,
+                "comparatorRestored":true, "pciRestored":true, "wordsRead":96, "source":"internalFlash11",
+                "sequence":0, "rawWords":flash.map { $0 ^ 512 }, "codes":flash
+            ]
+            return try ScopeFrame.decodeCache(JSONSerialization.data(withJSONObject:report),card:"A",kind:.pattern)
+        }
+        let session = early.devices.observation
+        for origin in [session,readyModel.devices.observation] {
+            do {
+                _=try origin.readCache(request,using:F.feed(warm)) { _ in
+                    preconditionFailure("requested early diagnostics after ADC trim")
+                }
+                preconditionFailure("early diagnostics offered after ADC trim")
+            } catch {}
+        }
+        let stepped=DeskBusCounter()
+        let closing=DeskDiscovery(inventory:{stepped.next()==1 ? prepared:warm},stamp:{[40]},
+                                   check:{},connect:{fatalError("unexpected handshake")})
+        do {
+            _=try session.readCache(request,using:closing) { _ in try frame("0xc") }
+            preconditionFailure("accepted diagnostic after ADC trim on same binding")
+        } catch {}
+        let valid = try session.readCache(request,using:F.feed(prepared)) { _ in try frame("0xc") }
+        precondition(valid.metadata.details["registryID"] == "0xc")
+        do {
+            _ = try session.readCache(request,using:F.feed(prepared)) { _ in try frame("0xd") }
+            preconditionFailure("wrong cached card")
+        } catch {}
+        let count = DeskBusCounter()
+        let exchange = DeskDiscovery(inventory:{ count.next() == 1 ? prepared : swapped },stamp:{ [40] },
+                                     check:{},connect:{ fatalError("passive read attempted a handshake") })
+        do {
+            _ = try session.readCache(request,using:exchange) { _ in try frame("0xc") }
+            preconditionFailure("rebind during cache read")
+        } catch {}
+        precondition(InstrumentStatus.Memory(bankMiB:[1024,1024],declaredBytes:2_147_483_648,hardwareVersion:257).capacityMiB == 2048)
+        precondition(InstrumentStatus.Memory(bankMiB:[1024,0],declaredBytes:2_147_483_648,hardwareVersion:257).capacityMiB == nil)
+        readyModel.focusDevice(1,input:1)
+        precondition(readyModel.canConfigureEdge("A",target:target))
+        readyModel.chooseEdge("A",target:target)
+        precondition(readyModel.devices.edgeA == .init(input:1,rising:true) && readyModel.devices.preferred == .hardware)
+        precondition(!readyModel.sdDisconnected && !readyModel.busy && !readyModel.running)
+        let one=SD200Operations([.input("A")],preferred:.hardware)
+        let both=SD200Operations([.input("A"),.input("B")],preferred:.hardware)
+        let joint=SD200Operations([.jointInput],preferred:.sharedInput)
+        precondition(one.onlyCard=="A" && both.onlyCard==nil && joint.onlyCard==nil)
+        precondition(SD200Operations([.depth("B2")],preferred:.readout).onlyCard=="B")
+        precondition(SD200Action.prepare.singleCard==nil && SD200Action.duo.singleCard==nil)
+        readyModel.focusDevice(2,input:1)
+        readyModel.focusOperation(joint)
+        readyModel.focusOperation(both)
+        precondition(readyModel.devices.selectedCard=="B")
+        readyModel.focusOperation(one)
+        precondition(readyModel.devices.selectedCard=="A" && readyModel.devices.input==1)
+        precondition(!readyModel.armed && !readyModel.sdDisconnected && readyModel.sdTransfer==nil)
+        let previous=readyModel.devices.observation.binding
+        let edgeBefore=readyModel.devices.edgeA
+        guard let module=readyModel.hardware else {throw SD200Plan.changed}
+        for (i,row) in module.cards.enumerated() {
+            let inlet=i==0 ? 1:0
+            readyModel.focusDevice(1+i,input:inlet)
+            readyModel.focusDevice(1+i,trigger:true)
+            precondition(readyModel.showModule(0,binding:previous,endpoint:module.controllers![0]))
+            precondition(readyModel.showModule(1+i,binding:previous,endpoint:row))
+            precondition(!readyModel.devices.trigger && readyModel.devices.input==inlet)
+        }
+        precondition(readyModel.showModule(1,binding:previous,endpoint:module.cards[0]))
+        precondition(readyModel.devices.input==1 && readyModel.devices.edgeA==edgeBefore)
+        precondition(!readyModel.showModule(2,binding:nil,endpoint:module.cards[1]))
+        precondition(!readyModel.showModule(2,binding:previous,endpoint:module.cards[0]))
+        precondition(!readyModel.showModule(99,binding:previous,endpoint:module.cards[0]))
+        precondition(!readyModel.armed && !readyModel.sdDisconnected && readyModel.sdTransfer==nil)
+        print("Module focus: per-card channel restored across TRIG and bridge, no stale 4-CH, port or binding")
+        let launch=DeskTransfer(SD200Plan(target:target,action:.duo))
+        precondition(launch.action == .duo && !launch.label.isEmpty && launch.preparationStep==nil)
+        precondition(launch.timing == .independent)
+        precondition(DeskTransfer(SD200Plan(target:target,action:.duo,duoSeconds:20,duoStart:true)).timing == .sharedStart)
+        precondition(DeskTransfer(SD200Plan(target:target,action:.jointInput)).timing == .sharedReference)
+        precondition(DeskTransfer(SD200Plan(target:target,action:.manual("A"))).timing == nil)
+        readyModel.sdDisconnected = true
+        readyModel.devices.edgeA.load0 = true
+        readyModel.devices.edgeB.ac1 = true
+        readyModel.devices.edgeB.offset1 = -3
+        readyModel.sdDisconnected = false
+        precondition(!readyModel.devices.edgeA.load0 && !readyModel.devices.edgeB.ac1 &&
+                     readyModel.devices.edgeB.offset1 == 0)
+        readyModel.devices.edgeA.load1 = true
+        readyModel.devices.preferred = .single
+        precondition(!readyModel.devices.edgeA.load1)
+        readyModel.focusDevice(1,trigger:true)
+        readyModel.chooseEdge("A",target:target)
+        precondition(readyModel.devices.preferred == .single)
+        let model = DeskModel()
+        let seen = DeskBusCounter()
+        let online = DeskDiscovery(inventory:{ status },stamp:{ [40] },check:{},
+                                   connect:{ _ = seen.next(); return proof })
+        let page = model.page.id
+        for _ in 0..<4 { await model.refreshDevices(using:online) }
+        precondition(seen.next() == 2 && model.devices.state == .cold && model.hardware == status)
+        precondition(model.request.source == .device && model.devices.displaying && model.page.id == page)
+        precondition(!model.sdDisconnected && !model.confirmSingle && !model.running && !model.busy)
+        model.focusDevice(2,input:1)
+        precondition(model.request.card == "B" && model.devices.input == 1)
+        model.focusDevice(0)
+        precondition(model.devices.selectedCard == nil && model.request.card == "B")
+        model.focusDevice(2,trigger:true)
+        precondition(model.devices.trigger && model.devices.selectedCard == "B")
+        model.devices.a.rangeMV = 2000
+        model.sdDisconnected = true
+        model.confirmSingle = true
+        model.request.monitorCache = true
+        await model.refreshDevices(using:F.feed(swapped))
+        precondition(model.hardware == swapped && !model.confirmSingle && !model.sdDisconnected)
+        precondition(!model.request.monitorCache && model.devices.a.rangeMV == 1000)
+        await model.refreshDevices(using:F.feed(F.status([])))
+        precondition(model.hardware == nil && model.devices.state == .empty && model.page.id == page)
+        model.selectSource(.simulation)
+        await model.refreshDevices(using:online)
+        precondition(model.request.source == .simulation && !model.devices.displaying && model.hardware == status)
+        model.selectSource(.file)
+        await model.refreshDevices(using:F.feed(moved))
+        precondition(model.request.source == .file && model.page.id == page && !model.devices.displaying)
+        model.request.file = URL(fileURLWithPath:"/not-opened/trace.csv")
+        model.request.record = 7
+        model.request.offset = 234
+        model.capture.mode = .peak
+        model.inspector = 2
+        model.armed = true
+        let playback = model.request
+        model.showDevices()
+        model.focusDevice(2,input:1)
+        model.returnFromDevices()
+        precondition(!model.devices.displaying && model.request == playback && model.page.id == page)
+        precondition(model.armed && model.capture.mode == .peak && model.inspector == 2)
+        let suite = "ScopeDesk.DeviceTests." + UUID().uuidString
+        let store = UserDefaults(suiteName:suite)!
+        defer { store.removePersistentDomain(forName:suite) }
+        try await checkGuidedSetup()
+        try await checkFrontGrid()
+        try await checkReconnectDraft()
+        try await checkPresets(store,online:online)
+        // Recordings also present as .device. Preserve the playback card,
+        // inspector and lane selection without reviving an invalid monitor.
+        model.request.source = .device
+        model.request.card = "B"
+        model.request.monitorCache = true
+        model.request.raw = true
+        model.inspector = 3
+        model.showDevices()
+        model.focusDevice(1,input:0)
+        await model.refreshDevices(using:F.feed(swapped))
+        model.returnFromDevices()
+        precondition(model.request.card=="B" && model.request.raw && model.inspector==3)
+        precondition(!model.devices.displaying && !model.request.monitorCache && !model.armed)
+        model.setAutomatic(false,preferences:store)
+        await model.refreshDevices(using:online)
+        precondition(model.hardware == nil && model.devices.state == .paused && !store.bool(forKey:DeskModel.autoConnectKey))
+        await model.refreshDevices(force:true,using:online)
+        precondition(model.hardware == status && !model.devices.automatic)
+        await model.refreshDevices(using:F.feed(swapped))
+        precondition(model.hardware == nil && model.devices.state == .paused)
+        let delayed = DeskDiscovery(inventory:{ Thread.sleep(forTimeInterval:0.03); return status },
+                                    stamp:{ [40] }, check:{}, connect:{ proof })
+        let pending = Task { await model.refreshDevices(force:true,using:delayed) }
+        while !model.devices.scanning { await Task.yield() }
+        model.disconnectDevices()
+        await pending.value
+        precondition(model.devices.state == .paused && !model.devices.scanning && model.hardware == nil)
+        print("ScopeDesk discovery: topology, access, cold pair, rebind, stale replies, pause and source preservation passed")
+    }
+}

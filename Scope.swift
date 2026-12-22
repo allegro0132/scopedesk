@@ -6,6 +6,39 @@ struct ScopeError: LocalizedError {
     var errorDescription: String? { message }
 }
 
+/// A recorded pattern can remain valid evidence of ADC alignment for the
+/// entire binding. Later experiments restrict the selectors that can still
+/// access early diagnostics. DriverKit remains authoritative on every call.
+enum SD200Diagnostics {
+    static func closed(_ snapshot:[String:Int]) -> Bool {
+        ["Trim", "Tick", "Launch", "Sense"].contains { label in
+            snapshot[label+"Stage"] != nil || snapshot[label+"Ready"] != nil ||
+            snapshot[label+"Failure"] != nil
+        }
+    }
+
+    static func requireEarly(_ snapshot:[String:Int]) throws {
+        if closed(snapshot) {
+            throw ScopeError("当前采集阶段已关闭早期诊断缓存。请查看准备报告中的图样或打开本轮记录。")
+        }
+    }
+}
+
+/// Invoked only by a file reader running in an explicit desktop replay
+/// scope. Real acquisitions and independent readers never inherit its
+/// cancellation request. Counts refer to a verification pass, not DMA.
+enum SD200ReadStage:Equatable,Sendable {
+    case header
+    case pages(String,Int,Int)
+    case frames(String,Int,Int)
+    case conversion(String,Int,Int)
+    case decode
+    case measurements
+
+    typealias Observer = @Sendable (Self) throws -> Void
+    @TaskLocal static var observer:Observer?
+}
+
 enum Coupling: String, Codable, CaseIterable { case DC, AC }
 enum TriggerMode: String, Codable, CaseIterable { case immediate, edge, hysteresis, digital, software }
 enum Slope: String, Codable, CaseIterable { case rising, falling }
@@ -18,7 +51,7 @@ struct Channel: Codable, Equatable {
     var coupling: Coupling = .DC
     var bandwidthMHz = 0
 
-    // NI PXIe-5160 specifications, tables 9 and 10. Inputs are referenced
+    // NI PXIe-5160 specifications (374020H), tables 3 and 4. Inputs are referenced
     // to the BNC connector. These are full-scale spans, not volts/div.
     static let offsets: [Int: [Double: Double]] = [
         50: [0.05: 0.5, 0.1: 0.5, 0.2: 0.5, 0.5: 0.5, 1: 0.5, 2: 1.5, 5: 0],
@@ -140,7 +173,7 @@ struct ScopeSettings: Codable, Equatable {
         for board in ["A", "B"] {
             let count = channelCount(board)
             if count == 0 { continue }
-            let bytes = count * records * perRecord
+            let bytes = streaming == nil ? count * records * perRecord : StreamPlan.rawGroupBytesPerBoard / 2 * perRecord
             guard bytes <= 2 * 1024 * 1024 * 1024 else {
                 throw ScopeError("板卡 \(board) 的有限记录预算超过 2 GiB，请减少点数或记录数")
             }

@@ -1,0 +1,730 @@
+{
+  "probeVersion": 80,
+  "preparationSteps": 20,
+  "ids": [
+    "0x10001821b",
+    "0x10001821c"
+  ],
+  "independentSnapshots": 6,
+  "hostSnapshots": 27,
+  "trial": {
+    "announcedUS": 144572704958,
+    "errors": [],
+    "pair": {
+      "a": {
+        "busMasterRequested": true,
+        "card": "A",
+        "control": [
+          42949672960,
+          4295000063,
+          635655160055,
+          29789,
+          0,
+          12884901889,
+          4294967306,
+          4844723109928,
+          0,
+          2,
+          0,
+          2,
+          5368709123075,
+          211,
+          281470681808895,
+          1130306543551490
+        ],
+        "elapsedUS": 29789,
+        "history": [
+          3,
+          5,
+          6,
+          3,
+          5,
+          6,
+          10
+        ],
+        "path": [
+          4294967305,
+          8589934592,
+          0,
+          8195,
+          1056037968805888,
+          0,
+          8589934594,
+          12884901917,
+          144572708584,
+          144572713242,
+          144572711592,
+          144572734260,
+          144572738373,
+          511101108302,
+          8256,
+          4294975616
+        ],
+        "registerReads": 247,
+        "registerWrites": 148,
+        "registryID": "0x10001821b",
+        "source": true,
+        "times": [
+          144572714232,
+          144572722451,
+          144572722747,
+          144572722570,
+          144572722571,
+          144572724652,
+          144572732922,
+          144572733188,
+          144572733023,
+          144572733024,
+          144572704958,
+          144572735719,
+          144572737191,
+          0,
+          0,
+          0
+        ],
+        "trace": [
+          0,
+          68719476738,
+          906238099458,
+          9223376709779196128,
+          137438953476,
+          8589934656,
+          72057594037929984,
+          1250,
+          51539668996,
+          8589934599,
+          7718056231171,
+          23102629089030,
+          37409165154821,
+          10250,
+          0,
+          0
+        ],
+        "verified": true
+      },
+      "b": {
+        "busMasterRequested": true,
+        "card": "B",
+        "control": [
+          42949672960,
+          4295000063,
+          807453851917,
+          42724,
+          0,
+          12884901889,
+          4294967306,
+          4844723109952,
+          0,
+          2,
+          0,
+          2,
+          5368709123075,
+          211,
+          281470681808895,
+          1130306543551490
+        ],
+        "elapsedUS": 42724,
+        "history": [
+          3,
+          5,
+          6,
+          3,
+          5,
+          6,
+          10
+        ],
+        "path": [
+          4294967305,
+          8589934592,
+          0,
+          245879,
+          1056037968805888,
+          18446744069414584320,
+          8589934594,
+          12884901894,
+          144572699226,
+          144572703929,
+          0,
+          0,
+          144572741950,
+          0,
+          8576,
+          4294975680
+        ],
+        "registerReads": 269,
+        "registerWrites": 188,
+        "registryID": "0x10001821c",
+        "source": false,
+        "times": [
+          144572704958,
+          144572722448,
+          144572723147,
+          0,
+          0,
+          144572724657,
+          144572732694,
+          144572733371,
+          0,
+          0,
+          0,
+          144572739265,
+          144572740767,
+          144572735686,
+          144572739096,
+          13
+        ],
+        "trace": [
+          0,
+          68719476738,
+          906238099458,
+          9223376709779196128,
+          133143986180,
+          144115231025528897,
+          72057594037929984,
+          1250,
+          61444,
+          7,
+          7718056231171,
+          43993350022150,
+          64896955854085,
+          16394,
+          0,
+          0
+        ],
+        "verified": true
+      },
+      "observationWindowsUS": [
+        699,
+        677
+      ],
+      "referenceSource": "PXI_Clk10",
+      "sampleSkewCalibrated": false,
+      "triggerSource": "A \u2192 PXI_Trig0 \u2192 B",
+      "verified": true,
+      "waveformsTransferred": false
+    },
+    "receiverEvents": {
+      "baselineChecks": 2,
+      "card": "B",
+      "changedWords": 8,
+      "credits": [
+        0,
+        24,
+        24,
+        24
+      ],
+      "deferred": true,
+      "descriptorBytes": 256,
+      "dma": {
+        "addressMode64": true,
+        "addressModeRestored": true,
+        "afterStopMask": 65535,
+        "beforeStopMask": 65535,
+        "buffersIntact": true,
+        "buffersRetained": false,
+        "busMasterDisabled": true,
+        "busMasterEnabled": true,
+        "busMasterRequested": true,
+        "busMasterWindowUS": 1146,
+        "card": "B",
+        "completed": 3,
+        "dmaTransferVerified": true,
+        "driverStatus": "0x00000000",
+        "elapsedUS": 42724,
+        "engine": 2,
+        "engineStarted": true,
+        "engineStates": [
+          "0x10004002",
+          "0x10004002",
+          "0x1000C002"
+        ],
+        "engineStopped": true,
+        "evidence": 562,
+        "faultOffset": "0x00000000",
+        "faultValue": "0x00000000",
+        "fetchPolls": 1,
+        "inputAddressMatched": true,
+        "linkBytes": 32,
+        "linkCleared": true,
+        "linkFetched": true,
+        "mappedPageBytes": 16384,
+        "nextLinkBytes": 48,
+        "operations": [
+          "0x00000002",
+          "0x00000001",
+          "0x00000002"
+        ],
+        "pciRestored": true,
+        "prepared": 3,
+        "registerReads": 265,
+        "registerWrites": 75,
+        "registryID": "0x10001821c",
+        "stage": "finish",
+        "stopPolls": 1,
+        "streamStates": [
+          "0x00040402",
+          "0x00040402"
+        ],
+        "successorMatched": true,
+        "transferredBytes": 64,
+        "verified": true
+      },
+      "events": [
+        {
+          "kind": "StartOrAdvTrig",
+          "raw": "0x40000000ADF7428C",
+          "tag": 2,
+          "value61": "2918662796"
+        },
+        {
+          "kind": "RefTrig",
+          "raw": "0x60000000AE23B4D0",
+          "tag": 3,
+          "value61": "2921575632"
+        },
+        {
+          "kind": "SyncTrig",
+          "raw": "0xE0000000AE23B4D0",
+          "tag": 7,
+          "value61": "2921575632"
+        },
+        {
+          "kind": "StopCount",
+          "raw": "0x80000000000009A3",
+          "tag": 4,
+          "value61": "2467"
+        },
+        {
+          "kind": "StartOrAdvTrig",
+          "raw": "0x40000000AE264DFB",
+          "tag": 2,
+          "value61": "2921745915"
+        },
+        {
+          "kind": "RefTrig",
+          "raw": "0x60000000AE3CA0EF",
+          "tag": 3,
+          "value61": "2923208943"
+        },
+        {
+          "kind": "SyncTrig",
+          "raw": "0xE0000000AE3CA0EF",
+          "tag": 7,
+          "value61": "2923208943"
+        },
+        {
+          "kind": "StopCount",
+          "raw": "0x800000000000051B",
+          "tag": 4,
+          "value61": "1307"
+        }
+      ],
+      "flags": 13959,
+      "gate": [
+        2576990224,
+        2576990224
+      ],
+      "grantExhausted": false,
+      "hostWindowUS": [
+        144572703858,
+        144572740194
+      ],
+      "limitBytes": 88,
+      "memoryState": [
+        211,
+        211
+      ],
+      "observedBytes": 64,
+      "originalEvent": 2,
+      "originalTiming": 0,
+      "packet": [
+        0,
+        0
+      ],
+      "pairObserved": true,
+      "preArmCount": 16,
+      "preArmCredit": 0,
+      "primePolls": 1,
+      "referenceRaw": "0x60000000AE23B4D0",
+      "registryID": "0x10001821c",
+      "resetPolls": 1,
+      "route": [
+        0,
+        8192,
+        8192,
+        0
+      ],
+      "segments": [
+        {
+          "record": 1,
+          "reference": "2921575632",
+          "referenceMinusStart": "2912836",
+          "start": "2918662796",
+          "stopCount": "2467",
+          "sync": "2921575632"
+        },
+        {
+          "record": 2,
+          "reference": "2923208943",
+          "referenceMinusStart": "1463028",
+          "referenceSpacing": "1633311",
+          "start": "2921745915",
+          "stopCount": "1307",
+          "sync": "2923208943"
+        }
+      ],
+      "stableObservations": 2,
+      "startRaw": "0x40000000ADF7428C",
+      "statusAtCompletion": 3075,
+      "stopRaw": "0x80000000000009A3",
+      "streamState": [
+        263169,
+        262401,
+        262401,
+        263170
+      ],
+      "synchronizationVerified": false,
+      "tagMask": 156,
+      "timebaseVerified": false,
+      "transferPolls": 2,
+      "transferVerified": true,
+      "verified": true,
+      "zeroCreditChecks": 4
+    },
+    "receiverWindows": [
+      {
+        "discardAfter": 30,
+        "discardBefore": 2,
+        "firstGroup": 17618,
+        "groups": 2048,
+        "record": 1,
+        "referenceGroup": 1024,
+        "seekBytes": 140928
+      },
+      {
+        "discardAfter": 29,
+        "discardBefore": 3,
+        "firstGroup": 8339,
+        "groups": 2048,
+        "record": 2,
+        "referenceGroup": 1024,
+        "seekBytes": 66688
+      }
+    ],
+    "sourceEvents": {
+      "baselineChecks": 2,
+      "card": "A",
+      "changedWords": 8,
+      "credits": [
+        0,
+        24,
+        24,
+        24
+      ],
+      "deferred": true,
+      "descriptorBytes": 256,
+      "dma": {
+        "addressMode64": true,
+        "addressModeRestored": true,
+        "afterStopMask": 65535,
+        "beforeStopMask": 65535,
+        "buffersIntact": true,
+        "buffersRetained": false,
+        "busMasterDisabled": true,
+        "busMasterEnabled": true,
+        "busMasterRequested": true,
+        "busMasterWindowUS": 1125,
+        "card": "A",
+        "completed": 3,
+        "dmaTransferVerified": true,
+        "driverStatus": "0x00000000",
+        "elapsedUS": 29789,
+        "engine": 2,
+        "engineStarted": true,
+        "engineStates": [
+          "0x10004002",
+          "0x10004002",
+          "0x1000C002"
+        ],
+        "engineStopped": true,
+        "evidence": 562,
+        "faultOffset": "0x00000000",
+        "faultValue": "0x00000000",
+        "fetchPolls": 1,
+        "inputAddressMatched": true,
+        "linkBytes": 32,
+        "linkCleared": true,
+        "linkFetched": true,
+        "mappedPageBytes": 16384,
+        "nextLinkBytes": 48,
+        "operations": [
+          "0x00000002",
+          "0x00000001",
+          "0x00000002"
+        ],
+        "pciRestored": true,
+        "prepared": 3,
+        "registerReads": 258,
+        "registerWrites": 75,
+        "registryID": "0x10001821b",
+        "stage": "finish",
+        "stopPolls": 1,
+        "streamStates": [
+          "0x00040402",
+          "0x00040402"
+        ],
+        "successorMatched": true,
+        "transferredBytes": 64,
+        "verified": true
+      },
+      "events": [
+        {
+          "kind": "StartOrAdvTrig",
+          "raw": "0x40000000C0BDDCF0",
+          "tag": 2,
+          "value61": "3233668336"
+        },
+        {
+          "kind": "RefTrig",
+          "raw": "0x60000000C0D41A93",
+          "tag": 3,
+          "value61": "3235125907"
+        },
+        {
+          "kind": "SyncTrig",
+          "raw": "0xE0000000C0D41A93",
+          "tag": 7,
+          "value61": "3235125907"
+        },
+        {
+          "kind": "StopCount",
+          "raw": "0x8000000000000517",
+          "tag": 4,
+          "value61": "1303"
+        },
+        {
+          "kind": "StartOrAdvTrig",
+          "raw": "0x40000000C0D6B3BE",
+          "tag": 2,
+          "value61": "3235296190"
+        },
+        {
+          "kind": "RefTrig",
+          "raw": "0x60000000C0ED06B2",
+          "tag": 3,
+          "value61": "3236759218"
+        },
+        {
+          "kind": "SyncTrig",
+          "raw": "0xE0000000C0ED06B2",
+          "tag": 7,
+          "value61": "3236759218"
+        },
+        {
+          "kind": "StopCount",
+          "raw": "0x800000000000051B",
+          "tag": 4,
+          "value61": "1307"
+        }
+      ],
+      "flags": 13959,
+      "gate": [
+        2576990224,
+        2576990224
+      ],
+      "grantExhausted": false,
+      "hostWindowUS": [
+        144572713180,
+        144572736622
+      ],
+      "limitBytes": 88,
+      "memoryState": [
+        211,
+        211
+      ],
+      "observedBytes": 64,
+      "originalEvent": 2,
+      "originalTiming": 0,
+      "packet": [
+        0,
+        0
+      ],
+      "pairObserved": true,
+      "preArmCount": 16,
+      "preArmCredit": 0,
+      "primePolls": 1,
+      "referenceRaw": "0x60000000C0D41A93",
+      "registryID": "0x10001821b",
+      "resetPolls": 1,
+      "route": [
+        0,
+        8192,
+        8192,
+        0
+      ],
+      "segments": [
+        {
+          "record": 1,
+          "reference": "3235125907",
+          "referenceMinusStart": "1457571",
+          "start": "3233668336",
+          "stopCount": "1303",
+          "sync": "3235125907"
+        },
+        {
+          "record": 2,
+          "reference": "3236759218",
+          "referenceMinusStart": "1463028",
+          "referenceSpacing": "1633311",
+          "start": "3235296190",
+          "stopCount": "1307",
+          "sync": "3236759218"
+        }
+      ],
+      "stableObservations": 2,
+      "startRaw": "0x40000000C0BDDCF0",
+      "statusAtCompletion": 3075,
+      "stopRaw": "0x8000000000000517",
+      "streamState": [
+        263169,
+        262401,
+        262401,
+        263170
+      ],
+      "synchronizationVerified": false,
+      "tagMask": 156,
+      "timebaseVerified": false,
+      "transferPolls": 2,
+      "transferVerified": true,
+      "verified": true,
+      "zeroCreditChecks": 4
+    },
+    "sourceWindows": [
+      {
+        "discardAfter": 32,
+        "discardBefore": 0,
+        "firstGroup": 8304,
+        "groups": 2048,
+        "record": 1,
+        "referenceGroup": 1024,
+        "seekBytes": 66432
+      },
+      {
+        "discardAfter": 29,
+        "discardBefore": 3,
+        "firstGroup": 8339,
+        "groups": 2048,
+        "record": 2,
+        "referenceGroup": 1024,
+        "seekBytes": 66688
+      }
+    ],
+    "timing": {
+      "absoluteEpochShared": false,
+      "fitsHostObservations": true,
+      "intervalDifferenceBMinusA": 0,
+      "intervalTicksA": 1633311,
+      "intervalTicksB": 1633311,
+      "sampleSkewCalibrated": false,
+      "timebaseVerified": false,
+      "verified": true,
+      "windowsA": [
+        {
+          "discardAfter": 32,
+          "discardBefore": 0,
+          "firstGroup": 8304,
+          "groups": 2048,
+          "record": 1,
+          "referenceGroup": 1024,
+          "seekBytes": 66432
+        },
+        {
+          "discardAfter": 29,
+          "discardBefore": 3,
+          "firstGroup": 8339,
+          "groups": 2048,
+          "record": 2,
+          "referenceGroup": 1024,
+          "seekBytes": 66688
+        }
+      ],
+      "windowsB": [
+        {
+          "discardAfter": 30,
+          "discardBefore": 2,
+          "firstGroup": 17618,
+          "groups": 2048,
+          "record": 1,
+          "referenceGroup": 1024,
+          "seekBytes": 140928
+        },
+        {
+          "discardAfter": 29,
+          "discardBefore": 3,
+          "firstGroup": 8339,
+          "groups": 2048,
+          "record": 2,
+          "referenceGroup": 1024,
+          "seekBytes": 66688
+        }
+      ],
+      "withinOneGroup": true
+    },
+    "verified": true
+  },
+  "referenceSource": "PXI_Clk10",
+  "sampleSkewCalibrated": false,
+  "sharedTriggerVerified": true,
+  "waveformsTransferred": true,
+  "eventCards": [
+    "A",
+    "B"
+  ],
+  "sharedWindows": {
+    "A1": {
+      "sha256": "1a9c3e1d58b41abb3c35dc5c3d4fa4a69f5260291fe4b61bceae8f15f5485384",
+      "startGroup": 8304,
+      "referenceGroup": 1024,
+      "seek": 66432,
+      "words": 8192,
+      "low": 137,
+      "high": 158,
+      "croppedSHA256": "11bd24580e9e138d675161d0951c86bb6ba3f645f3195ce75e27e4c98cfbffdc"
+    },
+    "A2": {
+      "sha256": "a13ffbe92da38b4ce5eb078e550862d17958817994daecf6ea6dc0107afbab36",
+      "startGroup": 8339,
+      "referenceGroup": 1024,
+      "seek": 66688,
+      "words": 8192,
+      "low": 136,
+      "high": 158,
+      "croppedSHA256": "57a382f6430205ac087b18f23320afb6476864db29ee3041bcacbb1ef6834f3f"
+    },
+    "B1": {
+      "sha256": "7207bd6fde91c4a50fd29ae48ba0535d1b8de6e19a77c4348875ac07da407036",
+      "startGroup": 17618,
+      "referenceGroup": 1024,
+      "seek": 140928,
+      "words": 8192,
+      "low": 127,
+      "high": 162,
+      "croppedSHA256": "2ea1b35c2bc6e8670c983c16d2d49410d41d573da315b4a229cee873c8684374"
+    },
+    "B2": {
+      "sha256": "3f229e8280a5b9dd3152e67d4a4b9ef3265835cad6b6114bfd7755d4c8254092",
+      "startGroup": 8339,
+      "referenceGroup": 1024,
+      "seek": 66688,
+      "words": 8192,
+      "low": 126,
+      "high": 162,
+      "croppedSHA256": "095b5343bafad937148822151701b7d269c980e9ef79325e456be258ab339053"
+    }
+  },
+  "dmaBytes": 66560,
+  "adcWords": 32768,
+  "simultaneousSamplingCalibrated": false,
+  "calibrated": false,
+  "timebaseVerified": false
+}

@@ -4,7 +4,7 @@ import Foundation
 /// Fixed signed host and argument shapes. No shell, output path, executable
 /// override, inherited stdin, or automatic retry of a hardware operation.
 enum ScopeHost {
-    static let executable = URL(fileURLWithPath: "/Applications/PXIeHost.app/Contents/MacOS/PXIeHost")
+    static let executable = DeskHostIdentity.executable
 
     static func accepts(_ arguments: [String]) -> Bool {
         if arguments == ["status"] { return true }
@@ -20,6 +20,9 @@ enum ScopeHost {
 
     static func run(_ arguments: [String]) throws -> Data {
         guard accepts(arguments) else { throw ScopeError(L("Unsupported host command or target.")) }
+        #if PXIE_NATIVE_DESK
+        return try SD200Native.read(arguments)
+        #else
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw ScopeError(L("Could not find /Applications/PXIeHost.app. Check the host installation."))
         }
@@ -27,11 +30,12 @@ enum ScopeHost {
         task.executableURL = executable
         task.arguments = arguments
         return try collect(task)
+        #endif
     }
 
     /// Drain both pipes concurrently, with bounded output and wall time. The
     /// process is prepared by run() or by a self-contained pipe test.
-    static func collect(_ task: Process, timeout: Double = 10) throws -> Data {
+    static func collect(_ task: Process, timeout: Double = 10, interrupt: () -> Bool = { false }) throws -> Data {
         let pipes = [Pipe(), Pipe()]
         let finished = DispatchSemaphore(value: 0)
         task.standardInput = FileHandle.nullDevice
@@ -48,7 +52,12 @@ enum ScopeHost {
         var buffer = [UInt8](repeating: 0, count: 16_384)
         let deadline = DispatchTime.now() + timeout
         let expired = ScopeError(L("The host timed out. Check the card status before trying again. No automatic retry was made."))
+        var interrupted = false
         while fds.contains(where: { $0.fd >= 0 }) {
+            if !interrupted && interrupt() && task.isRunning {
+                task.interrupt()
+                interrupted = true
+            }
             guard DispatchTime.now() < deadline else { throw expired }
             let ready = fds.withUnsafeMutableBufferPointer { Darwin.poll($0.baseAddress, nfds_t($0.count), 100) }
             if ready < 0 && errno == EINTR { continue }

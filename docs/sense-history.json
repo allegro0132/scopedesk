@@ -1,0 +1,61 @@
+{
+  "frontChecks": [
+    {
+      "card": "A",
+      "rangeMV": 10000,
+      "settingsSHA256": "1523adabf3f42c24832a70ca52fc67e702b6fda8cbf423a4d46799e8e54cf6b0",
+      "sourceVersion": 100,
+      "syntheticSettings": 32
+    },
+    {
+      "card": "B",
+      "rangeMV": 10000,
+      "settingsSHA256": "5de749c4099e995951857a88d9671f271967462e389135a547e3697b15bbcb78",
+      "sourceVersion": 100,
+      "syntheticSettings": 32
+    },
+    {
+      "card": "A",
+      "rangeMV": 1000,
+      "settingsSHA256": "23c6737960f7a2d439b71b36aa584858f953b961881212c7c28f3a9610be4e8f",
+      "sourceVersion": 102,
+      "syntheticSettings": 32
+    },
+    {
+      "card": "B",
+      "rangeMV": 1000,
+      "settingsSHA256": "416a7fb49faf6d13177ace1ef126cbcaa0239ac750b868d47d2ef61a88289269",
+      "sourceVersion": 102,
+      "syntheticSettings": 32
+    },
+    {
+      "card": "A",
+      "rangeMV": 2000,
+      "settingsSHA256": "85535f952c369403e353958c0e85e50860117fadceea79141637cc8536fa8c51",
+      "sourceVersion": 105,
+      "syntheticSettings": 32
+    },
+    {
+      "card": "B",
+      "rangeMV": 5000,
+      "settingsSHA256": "2e2978abb0456eac5d29a59601177690de5de55461be48990b8557cadfdc5695",
+      "sourceVersion": 105,
+      "syntheticSettings": 32
+    },
+    {
+      "card": "A",
+      "rangeMV": 1000,
+      "settingsSHA256": "23c6737960f7a2d439b71b36aa584858f953b961881212c7c28f3a9610be4e8f",
+      "sourceVersion": 108,
+      "syntheticSettings": 32
+    },
+    {
+      "card": "B",
+      "rangeMV": 1000,
+      "settingsSHA256": "416a7fb49faf6d13177ace1ef126cbcaa0239ac750b868d47d2ef61a88289269",
+      "sourceVersion": 108,
+      "syntheticSettings": 32
+    }
+  ],
+  "origin": "virtual"
+}

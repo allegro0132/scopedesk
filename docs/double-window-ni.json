@@ -1,0 +1,52 @@
+{
+  "ni": "26.8",
+  "virtual": true,
+  "physicalDMA": false,
+  "divisor": 500,
+  "reads": 326,
+  "operations": 9454,
+  "memoryBytes": 65536,
+  "creditBytes": 61696,
+  "overlapBytes": 256,
+  "retainedBytes": 20029440,
+  "lastSeek": 19968000,
+  "seekStatuses": [
+    [
+      19,
+      19
+    ],
+    [
+      19,
+      147
+    ],
+    [
+      19,
+      211
+    ],
+    [
+      147,
+      19
+    ],
+    [
+      147,
+      147
+    ],
+    [
+      147,
+      211
+    ],
+    [
+      211,
+      19
+    ],
+    [
+      211,
+      147
+    ],
+    [
+      211,
+      211
+    ]
+  ],
+  "traceSHA256": "7e0798b3d71c8ed547252c550475585df7eec66867603eaad2177be86200e63a"
+}

@@ -1,0 +1,180 @@
+{
+  "unit": "code10",
+  "order": "index modulo 4",
+  "records": [
+    {
+      "card": "A",
+      "source": "internalFlash11",
+      "sequences": [
+        0
+      ],
+      "distinct": 1,
+      "lanes": [
+        {
+          "count": 24,
+          "minimum": 341,
+          "maximum": 1023,
+          "mean": 937.75,
+          "sd": 225.5503,
+          "rails": 21
+        },
+        {
+          "count": 24,
+          "minimum": 341,
+          "maximum": 1023,
+          "mean": 937.75,
+          "sd": 225.5503,
+          "rails": 21
+        },
+        {
+          "count": 24,
+          "minimum": 341,
+          "maximum": 1023,
+          "mean": 937.75,
+          "sd": 225.5503,
+          "rails": 21
+        },
+        {
+          "count": 24,
+          "minimum": 341,
+          "maximum": 1023,
+          "mean": 937.75,
+          "sd": 225.5503,
+          "rails": 21
+        }
+      ]
+    },
+    {
+      "card": "A",
+      "source": "normal",
+      "sequences": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "distinct": 4,
+      "lanes": [
+        {
+          "count": 96,
+          "minimum": 465,
+          "maximum": 469,
+          "mean": 466.7917,
+          "sd": 1.0985,
+          "rails": 0
+        },
+        {
+          "count": 96,
+          "minimum": 502,
+          "maximum": 506,
+          "mean": 504.125,
+          "sd": 0.927,
+          "rails": 0
+        },
+        {
+          "count": 96,
+          "minimum": 455,
+          "maximum": 461,
+          "mean": 457.9792,
+          "sd": 1.1545,
+          "rails": 0
+        },
+        {
+          "count": 96,
+          "minimum": 465,
+          "maximum": 471,
+          "mean": 467.7083,
+          "sd": 1.1807,
+          "rails": 0
+        }
+      ]
+    },
+    {
+      "card": "B",
+      "source": "internalFlash11",
+      "sequences": [
+        0
+      ],
+      "distinct": 1,
+      "lanes": [
+        {
+          "count": 24,
+          "minimum": 341,
+          "maximum": 1023,
+          "mean": 966.1667,
+          "sd": 188.4948,
+          "rails": 22
+        },
+        {
+          "count": 24,
+          "minimum": 341,
+          "maximum": 1023,
+          "mean": 966.1667,
+          "sd": 188.4948,
+          "rails": 22
+        },
+        {
+          "count": 24,
+          "minimum": 341,
+          "maximum": 1023,
+          "mean": 966.1667,
+          "sd": 188.4948,
+          "rails": 22
+        },
+        {
+          "count": 24,
+          "minimum": 341,
+          "maximum": 1023,
+          "mean": 966.1667,
+          "sd": 188.4948,
+          "rails": 22
+        }
+      ]
+    },
+    {
+      "card": "B",
+      "source": "normal",
+      "sequences": [
+        1,
+        2,
+        3,
+        4
+      ],
+      "distinct": 4,
+      "lanes": [
+        {
+          "count": 96,
+          "minimum": 444,
+          "maximum": 449,
+          "mean": 446.5104,
+          "sd": 0.9464,
+          "rails": 0
+        },
+        {
+          "count": 96,
+          "minimum": 516,
+          "maximum": 521,
+          "mean": 518.4062,
+          "sd": 0.8609,
+          "rails": 0
+        },
+        {
+          "count": 96,
+          "minimum": 473,
+          "maximum": 479,
+          "mean": 476.0,
+          "sd": 1.2332,
+          "rails": 0
+        },
+        {
+          "count": 96,
+          "minimum": 455,
+          "maximum": 460,
+          "mean": 457.6562,
+          "sd": 1.0976,
+          "rails": 0
+        }
+      ]
+    }
+  ]
+}

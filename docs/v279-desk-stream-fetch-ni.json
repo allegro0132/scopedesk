@@ -1,0 +1,238 @@
+[
+  {
+    "comparedCodes": 32010240,
+    "files": [
+      {
+        "card": "A",
+        "divisor": 6250,
+        "frameSHA256": "b43de1958fd6915c47d004ab44081ca46d77e816b9aea0e9d3dca11c17682972",
+        "groups": 4001280,
+        "niArraySHA256": [
+          "68777857d4f3ef8e30ad4962df955881768945617e8e49ed4882b2ef1e76c748",
+          "149f816481dc3274e7967e41fd33d225348e826c5f127475361d9877ae517be2"
+        ],
+        "pages": 33,
+        "pairedRecording": true,
+        "physicalReads": 1042,
+        "rollovers": 0,
+        "scaleAvailable": true,
+        "seconds": 20,
+        "version": 279,
+        "windows": 1042
+      },
+      {
+        "card": "B",
+        "divisor": 6250,
+        "frameSHA256": "f4274f5510816cf33458b24ca95a66c0994a3ad20335b52c8bbb024e10b36116",
+        "groups": 4001280,
+        "niArraySHA256": [
+          "365517c5dbe283ce36494137c070e9fbc24dfc9a11071bd13c37226674976a7a",
+          "c3259bb356c5a6c69e759acbd3dc96f8793e91a0d3bfc4ea4ac2c80d894e80db"
+        ],
+        "pages": 33,
+        "pairedRecording": true,
+        "physicalReads": 1042,
+        "rollovers": 0,
+        "scaleAvailable": true,
+        "seconds": 20,
+        "version": 279,
+        "windows": 1042
+      }
+    ],
+    "kernelSettings": [
+      4,
+      2,
+      2
+    ],
+    "niSettings": [
+      1,
+      1,
+      10,
+      2,
+      2,
+      2
+    ],
+    "phaseVerified": false,
+    "physicalChannelsVerified": false,
+    "sampleOrderVerified": false,
+    "timebaseVerified": false,
+    "voltageVerified": false
+  },
+  {
+    "comparedCodes": 32010240,
+    "files": [
+      {
+        "card": "A",
+        "divisor": 6250,
+        "frameSHA256": "11bae4f53c6daaafe8d430793bdf983ba89feaecfd2875e33b5433b169e0ec36",
+        "groups": 4001280,
+        "niArraySHA256": [
+          "16836ce24d38c933018951e245b48aa11fbf84172f890fb96683561f7c43cf25",
+          "b871286af3bd70d6171cd6cfc85e8bf4b8a24b7a2175edc6a02e5f5da7c76686"
+        ],
+        "pages": 33,
+        "pairedRecording": true,
+        "physicalReads": 1042,
+        "rollovers": 0,
+        "scaleAvailable": true,
+        "seconds": 20,
+        "version": 279,
+        "windows": 1042
+      },
+      {
+        "card": "B",
+        "divisor": 6250,
+        "frameSHA256": "b23da490d639707d66fc638c649c6789c7081aa6316349a856a68b6db2887ace",
+        "groups": 4001280,
+        "niArraySHA256": [
+          "0dd7d7700b8f2c99b8dfd2c7ab198eb4c4f44c4efcf2d80bbdb997ee98790c00",
+          "068fcc70b1545b9136a12d51e9ca1e1fbc89a01b91d557c7f93917534acc4fe1"
+        ],
+        "pages": 33,
+        "pairedRecording": true,
+        "physicalReads": 1042,
+        "rollovers": 0,
+        "scaleAvailable": true,
+        "seconds": 20,
+        "version": 279,
+        "windows": 1042
+      }
+    ],
+    "kernelSettings": [
+      4,
+      2,
+      2
+    ],
+    "niSettings": [
+      1,
+      1,
+      10,
+      2,
+      2,
+      2
+    ],
+    "phaseVerified": false,
+    "physicalChannelsVerified": false,
+    "sampleOrderVerified": false,
+    "timebaseVerified": false,
+    "voltageVerified": false
+  },
+  {
+    "comparedCodes": 32010240,
+    "files": [
+      {
+        "card": "A",
+        "divisor": 6250,
+        "frameSHA256": "48c8fc8f64f0b560d26b3e1f989cd74977b6b39c8953aac7a5cee72f96d5a355",
+        "groups": 4001280,
+        "niArraySHA256": [
+          "09bf134ebf9371197f945d729ac990dbdc636c74fcfb4d62c6dfaf2748ba482e",
+          "fd83687b681fef9420fc17039feb3965c2d19b9cf136594a1bbc42eff865e0e0"
+        ],
+        "pages": 33,
+        "pairedRecording": true,
+        "physicalReads": 1042,
+        "rollovers": 0,
+        "scaleAvailable": true,
+        "seconds": 20,
+        "version": 279,
+        "windows": 1042
+      },
+      {
+        "card": "B",
+        "divisor": 6250,
+        "frameSHA256": "2d58cdd10fd2a861a35ab2a241054995ee8b79bbf9b82f7aa5a6190665917e09",
+        "groups": 4001280,
+        "niArraySHA256": [
+          "ca342582227b5d40048f73ce114d752bdba17d2f7674422d86bdee104b393aca",
+          "3044e14a17bd73956642d463d8286e9e563c4d2a0ded41638b52c8505f691c0e"
+        ],
+        "pages": 33,
+        "pairedRecording": true,
+        "physicalReads": 1042,
+        "rollovers": 0,
+        "scaleAvailable": true,
+        "seconds": 20,
+        "version": 279,
+        "windows": 1042
+      }
+    ],
+    "kernelSettings": [
+      4,
+      2,
+      2
+    ],
+    "niSettings": [
+      1,
+      1,
+      10,
+      2,
+      2,
+      2
+    ],
+    "phaseVerified": false,
+    "physicalChannelsVerified": false,
+    "sampleOrderVerified": false,
+    "timebaseVerified": false,
+    "voltageVerified": false
+  },
+  {
+    "comparedCodes": 32010240,
+    "files": [
+      {
+        "card": "A",
+        "divisor": 6250,
+        "frameSHA256": "3d3a6537d3e1f3f7a3ab80df2a975834e282a20daa7bd0a2c1b6cc3c1695426f",
+        "groups": 4001280,
+        "niArraySHA256": [
+          "ac4d6e42420772bd14b7de68ff5bff352d5fddc086761f5e12d8ac585c351c56",
+          "f8486d12f73b8616c15ab2e1e3057c0496007865d91a35cfd18e7d0a8e3c6896"
+        ],
+        "pages": 33,
+        "pairedRecording": true,
+        "physicalReads": 1042,
+        "rollovers": 0,
+        "scaleAvailable": true,
+        "seconds": 20,
+        "version": 279,
+        "windows": 1042
+      },
+      {
+        "card": "B",
+        "divisor": 6250,
+        "frameSHA256": "3d3dbb903746ebd7ff673f60879c070d2348b1210b829f9db21979e4ca6a9f3e",
+        "groups": 4001280,
+        "niArraySHA256": [
+          "7e3e302ca359b18fab1016bab184ef7a67c4f9adcdc23c17980486c744d93c4c",
+          "34db569782d4f53f44dc6a26b84d404bfa33811da519ce14764687870145efdd"
+        ],
+        "pages": 33,
+        "pairedRecording": true,
+        "physicalReads": 1042,
+        "rollovers": 0,
+        "scaleAvailable": true,
+        "seconds": 20,
+        "version": 279,
+        "windows": 1042
+      }
+    ],
+    "kernelSettings": [
+      4,
+      2,
+      2
+    ],
+    "niSettings": [
+      1,
+      1,
+      10,
+      2,
+      2,
+      2
+    ],
+    "phaseVerified": false,
+    "physicalChannelsVerified": false,
+    "sampleOrderVerified": false,
+    "timebaseVerified": false,
+    "voltageVerified": false
+  }
+]

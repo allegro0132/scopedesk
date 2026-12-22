@@ -1,0 +1,126 @@
+{
+  "medianNS": {
+    "initial": 83534291,
+    "idle": 3658834,
+    "rescan": 79150500
+  },
+  "runs": [
+    {
+      "afterIdle": {
+        "build": 1,
+        "inventory": 8,
+        "link": 1,
+        "signature": 1,
+        "stamp": 8
+      },
+      "afterInitial": {
+        "build": 1,
+        "inventory": 3,
+        "link": 1,
+        "signature": 1,
+        "stamp": 3
+      },
+      "afterRescan": {
+        "build": 2,
+        "inventory": 11,
+        "link": 2,
+        "signature": 2,
+        "stamp": 11
+      },
+      "driver": 280,
+      "idleMedianNS": 3658834,
+      "idleNS": [
+        3711250,
+        3406500,
+        3720292,
+        3658834,
+        3568417
+      ],
+      "initialNS": 85910667,
+      "intervalSeconds": 4,
+      "rescanNS": 78121208,
+      "selectedInput": "B1",
+      "simulatedServiceRemovalRejected": true,
+      "state": "cold",
+      "transport": "standalone"
+    },
+    {
+      "afterIdle": {
+        "build": 1,
+        "inventory": 8,
+        "link": 1,
+        "signature": 1,
+        "stamp": 8
+      },
+      "afterInitial": {
+        "build": 1,
+        "inventory": 3,
+        "link": 1,
+        "signature": 1,
+        "stamp": 3
+      },
+      "afterRescan": {
+        "build": 2,
+        "inventory": 11,
+        "link": 2,
+        "signature": 2,
+        "stamp": 11
+      },
+      "driver": 280,
+      "idleMedianNS": 3712166,
+      "idleNS": [
+        3398083,
+        4188500,
+        4100833,
+        3384167,
+        3712166
+      ],
+      "initialNS": 82795958,
+      "intervalSeconds": 4,
+      "rescanNS": 79150500,
+      "selectedInput": "B1",
+      "simulatedServiceRemovalRejected": true,
+      "state": "cold",
+      "transport": "standalone"
+    },
+    {
+      "afterIdle": {
+        "build": 1,
+        "inventory": 8,
+        "link": 1,
+        "signature": 1,
+        "stamp": 8
+      },
+      "afterInitial": {
+        "build": 1,
+        "inventory": 3,
+        "link": 1,
+        "signature": 1,
+        "stamp": 3
+      },
+      "afterRescan": {
+        "build": 2,
+        "inventory": 11,
+        "link": 2,
+        "signature": 2,
+        "stamp": 11
+      },
+      "driver": 280,
+      "idleMedianNS": 3583084,
+      "idleNS": [
+        3348042,
+        3673833,
+        3329834,
+        3583084,
+        4228000
+      ],
+      "initialNS": 83534291,
+      "intervalSeconds": 4,
+      "rescanNS": 80166500,
+      "selectedInput": "B1",
+      "simulatedServiceRemovalRejected": true,
+      "state": "cold",
+      "transport": "standalone"
+    }
+  ]
+}

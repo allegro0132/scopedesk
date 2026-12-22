@@ -1,0 +1,170 @@
+{
+  "v86-ring-2/A.pxstream": {
+    "card": "A",
+    "cursorQuantumBytes": 64,
+    "divisor": 12500,
+    "firstMidUS": 50419,
+    "fit": {
+      "endpointPPM": 34.022046285997476,
+      "groupsPerSecond": 100003.25779636184,
+      "maxResidualGroups": 4.2189212390221655,
+      "relativePPM": 32.577963618329875,
+      "rmsResidualGroups": 2.2747232244167663
+    },
+    "frameSHA256": "d90e95ebb562a9e4ce9c4870f56f048e7b582b70b1369b5e1bec86d1ac129859",
+    "lastMidUS": 40024499,
+    "latches": 1042,
+    "maxReadUS": 26,
+    "nominalGroupsPerSecond": 100000,
+    "origin": "directDMA",
+    "timebaseVerified": false,
+    "version": 86
+  },
+  "v86-ring-2/B.pxstream": {
+    "card": "B",
+    "cursorQuantumBytes": 64,
+    "divisor": 12500,
+    "firstMidUS": 50420.5,
+    "fit": {
+      "endpointPPM": 32.60705440744083,
+      "groupsPerSecond": 100003.2527698202,
+      "maxResidualGroups": 6.096834966912866,
+      "relativePPM": 32.52769820205614,
+      "rmsResidualGroups": 2.4231467994004423
+    },
+    "frameSHA256": "2162ee63d1aa28627682f150a7af4c916170c5a64868c19ffe207e6cc79dc78a",
+    "lastMidUS": 300031519,
+    "latches": 7813,
+    "maxReadUS": 34,
+    "nominalGroupsPerSecond": 100000,
+    "origin": "directDMA",
+    "timebaseVerified": false,
+    "version": 86
+  },
+  "v86-ring/A.pxstream": {
+    "card": "A",
+    "cursorQuantumBytes": 64,
+    "divisor": 2500,
+    "firstMidUS": 10169.5,
+    "fit": {
+      "endpointPPM": 31.644987765311328,
+      "groupsPerSecond": 500016.22752894403,
+      "maxResidualGroups": 4.215940228838008,
+      "relativePPM": 32.455057888070016,
+      "rmsResidualGroups": 2.3108673131416952
+    },
+    "frameSHA256": "ca2e85cffe57eda18109f1c214ac9cdd81365cf56520f1efb55843b183dd0972",
+    "lastMidUS": 8005116.5,
+    "latches": 1042,
+    "maxReadUS": 19,
+    "nominalGroupsPerSecond": 500000,
+    "origin": "directDMA",
+    "timebaseVerified": false,
+    "version": 86
+  },
+  "v86-ring/B.pxstream": {
+    "card": "B",
+    "cursorQuantumBytes": 64,
+    "divisor": 5000,
+    "firstMidUS": 20259,
+    "fit": {
+      "endpointPPM": 31.64549441336817,
+      "groupsPerSecond": 250008.0935527584,
+      "maxResidualGroups": 4.234357937471941,
+      "relativePPM": 32.37421103352567,
+      "rmsResidualGroups": 2.2748682834209712
+    },
+    "frameSHA256": "b0903c0aba9ce366d240ee411ea447ccfd5ab0cd7463d38365bdba6fe134f40d",
+    "lastMidUS": 16009897,
+    "latches": 1042,
+    "maxReadUS": 19,
+    "nominalGroupsPerSecond": 250000,
+    "origin": "directDMA",
+    "timebaseVerified": false,
+    "version": 86
+  },
+  "v87-ring-2/A.pxstream": {
+    "card": "A",
+    "cursorQuantumBytes": 64,
+    "divisor": 2500,
+    "firstMidUS": 10064,
+    "fit": {
+      "endpointPPM": 33.83184547223195,
+      "groupsPerSecond": 500016.5049851478,
+      "maxResidualGroups": 4.278819681305322,
+      "relativePPM": 33.00997029564989,
+      "rmsResidualGroups": 2.3506547644938878
+    },
+    "frameSHA256": "09bde7a2ee22693a6dfc0037cbd1719a67986ad5fc813ecc70b9e59c4bbfde6b",
+    "lastMidUS": 8005489.5,
+    "latches": 1042,
+    "maxReadUS": 22,
+    "nominalGroupsPerSecond": 500000,
+    "origin": "directDMA",
+    "timebaseVerified": false,
+    "version": 87
+  },
+  "v87-ring-2/B.pxstream": {
+    "card": "B",
+    "cursorQuantumBytes": 64,
+    "divisor": 5000,
+    "firstMidUS": 20138,
+    "fit": {
+      "endpointPPM": 32.551774911349085,
+      "groupsPerSecond": 250008.27326380849,
+      "maxResidualGroups": 4.2264832116197795,
+      "relativePPM": 33.093055233912594,
+      "rmsResidualGroups": 2.325085636818527
+    },
+    "frameSHA256": "6c3921bb28a9588e0e45b5e27e3d40e0e9ab31b93f2675de77a1e707aea8aa8a",
+    "lastMidUS": 16010049.5,
+    "latches": 1042,
+    "maxReadUS": 19,
+    "nominalGroupsPerSecond": 250000,
+    "origin": "directDMA",
+    "timebaseVerified": false,
+    "version": 87
+  },
+  "v87-ring/A.pxstream": {
+    "card": "A",
+    "cursorQuantumBytes": 64,
+    "divisor": 1250,
+    "firstMidUS": 5140.5,
+    "fit": {
+      "endpointPPM": 32.52115501140018,
+      "groupsPerSecond": 1000033.1283757486,
+      "maxResidualGroups": 4.235241136979312,
+      "relativePPM": 33.1283757486478,
+      "rmsResidualGroups": 2.2807883601821635
+    },
+    "frameSHA256": "8391629a04d36a04f0379917cd0c3f965c32867b271c26ac93737f8de86958ff",
+    "lastMidUS": 4002538.5,
+    "latches": 1042,
+    "maxReadUS": 19,
+    "nominalGroupsPerSecond": 1000000,
+    "origin": "directDMA",
+    "timebaseVerified": false,
+    "version": 87
+  },
+  "v87-ring/B.pxstream": {
+    "card": "B",
+    "cursorQuantumBytes": 64,
+    "divisor": 1250,
+    "firstMidUS": 5149.5,
+    "fit": {
+      "endpointPPM": 34.397302350885894,
+      "groupsPerSecond": 1000032.9868608133,
+      "maxResidualGroups": 4.841570654185489,
+      "relativePPM": 32.98686081332214,
+      "rmsResidualGroups": 2.3227912638351125
+    },
+    "frameSHA256": "fa6339f87ba0c48d76c01af039cdac5ba1a54781d50ade93108314d517764dc5",
+    "lastMidUS": 4002556,
+    "latches": 1042,
+    "maxReadUS": 18,
+    "nominalGroupsPerSecond": 1000000,
+    "origin": "directDMA",
+    "timebaseVerified": false,
+    "version": 87
+  }
+}

@@ -1,0 +1,1803 @@
+{
+  "check": "Python 3.9.6, NumPy 1.26.2, per-record reconstructed wire SHA-256 and independent element comparison",
+  "engine": "ARM64 PXIeHost offline export",
+  "exportVersion": 274,
+  "files": [
+    {
+      "arrays": [
+        {
+          "arraySHA256": "be04aae2f5f722459e39f67f0c58cd2db77075f204dd53edb9500741b0b3e3a1",
+          "card": "A",
+          "physicalSHA256": [
+            "90242e154d2de8323f5b1e1626329cfd2e9545996b3a7009087dfaa3992ae11b",
+            "87192b63035da8b189a531b56ee1dbf43edf50ff8fc834c68d74987350cd4783"
+          ],
+          "tableSHA256": "b708b3e2b9c5242ff673ed466e4d195ca3b4db332d8162c39f024ae476b5d0c7"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.35148,
+      "fileSHA256": "4deeb4277a7eae765f73a43b248133d3458aa5cdbbdcbb6c5c35f5474de1a0a0",
+      "fixedRecords": 2,
+      "probeVersion": 253,
+      "recording": "A.pxpassive",
+      "recordsPerCard": 2,
+      "source": "fixture",
+      "test": "mock-A",
+      "trigger": {
+        "card": "A",
+        "input": 0,
+        "kind": "analogInputEdge",
+        "requestedMV": 1500,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "1dec2357ee172971a71e73cf3013171ed1cdc8716f2c37520798e8cf763fe079",
+          "card": "A",
+          "physicalSHA256": [
+            "5d39f2cd68ce13e28194b98dafc0605b6d441b9a4b4345a1c77e0db9c3c95d2b",
+            "3b115e7dea4f3be9c8c2097a3e394aa55a35233ecad783f10d3a9951f734054f"
+          ],
+          "tableSHA256": "b5a70b832cc0600910a35f0b2aa6db9a16ba0fa5c80c75a3c0b94e339bdbf44c"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.33509,
+      "fileSHA256": "08ef3ea7c99b44f5ba03853a38fe89ff41c8c2cce1b8983100755e091439b47a",
+      "fixedRecords": 0,
+      "probeVersion": 253,
+      "recording": "return-A.pxreturn",
+      "recordsPerCard": 2,
+      "source": "simulation",
+      "test": "mock-return-A",
+      "trigger": {
+        "card": "A",
+        "kind": "localWithOffsetStep"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "9f7a25e9c594db5c12cad2abfe3b799e455533d558aa1258cb7987c843e5a6cc",
+          "card": "B",
+          "physicalSHA256": [
+            "3a704165278b64b8a10bed81511dd9513b941c38ad38878f0aa9944b2bb1a112",
+            "247f2e38bce373e38088ef6d14219c9eb585b381a8706b714dbebc4f6033b7ef"
+          ],
+          "tableSHA256": "b5a70b832cc0600910a35f0b2aa6db9a16ba0fa5c80c75a3c0b94e339bdbf44c"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.32817,
+      "fileSHA256": "0fb39310783a14bc888b56eb000d5b825240e8f638a75b3a3a46e711f4133302",
+      "fixedRecords": 0,
+      "probeVersion": 253,
+      "recording": "return-B.pxreturn",
+      "recordsPerCard": 2,
+      "source": "simulation",
+      "test": "mock-return-B",
+      "trigger": {
+        "card": "B",
+        "kind": "localWithOffsetStep"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "66526a94df5ba05cbdf1b94c7df5370a35d30396ca74238ddb4807e5d79099e9",
+          "card": "A",
+          "physicalSHA256": [
+            "31ab2be71add66036a8894d1a588be47077910e7d68635a1eaa3c70522b9b3f7"
+          ],
+          "tableSHA256": "02d8abeef2fd5add45bb4027d8e31b4476fb05bdff84c1bf85c8c99f3192ba54"
+        }
+      ],
+      "codes": 10559744,
+      "completeRecords": 1,
+      "exportSeconds": 0.18206,
+      "fileSHA256": "b4fe218e29680695472a3ee72a219a3846bd1cd18a764996980d0de8ee763257",
+      "fixedRecords": 1,
+      "probeVersion": 253,
+      "recording": "single.pxinput",
+      "recordsPerCard": 1,
+      "source": "simulation",
+      "test": "mock-single",
+      "trigger": {
+        "card": "A",
+        "input": 0,
+        "kind": "analogInputEdge",
+        "requestedMV": 1,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "e1864d8a243ac4d02b272145dd2bf8d7d78a8e9f65ec9a4da2c6eec0e217ce71",
+          "card": "A",
+          "physicalSHA256": [
+            "d787ad86f561f434a2805af406dc9a629ee4bae7742f0b20e5d255375e8bc26e",
+            "58d6de84f11d3d198cdca99e3a14bfd53383c3bc15d51d140ae01992daed50ab"
+          ],
+          "tableSHA256": "02d8abeef2fd5add45bb4027d8e31b4476fb05bdff84c1bf85c8c99f3192ba54"
+        },
+        {
+          "arraySHA256": "42d95a0b47e36b7421a04ceb443b4f8a30578952fea8493f4faf7dcdae4fdb79",
+          "card": "B",
+          "physicalSHA256": [
+            "7c96276361222e13ce00242ef97bdff3a4c569a7c408c3f85016e722aaff42f5",
+            "7c96276361222e13ce00242ef97bdff3a4c569a7c408c3f85016e722aaff42f5"
+          ],
+          "tableSHA256": "5edc6241af944023f477c2fb69fd6be18bc89fc1243d8939c87e990de0bc9a3c"
+        }
+      ],
+      "codes": 42238976,
+      "completeRecords": 4,
+      "exportSeconds": 0.65087,
+      "fileSHA256": "5497fd15f6633a46a1674fe542f100a646fba6809992fd96b6038e22c7b148ce",
+      "fixedRecords": 4,
+      "probeVersion": 253,
+      "recording": "split.pxjoint",
+      "recordsPerCard": 2,
+      "source": "fixture",
+      "test": "mock-split",
+      "trigger": {
+        "card": "A",
+        "input": 1,
+        "kind": "analogInputEdge",
+        "receiverRoute": "PXI_Trig0",
+        "requestedMV": 1,
+        "rising": false
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "39ac721be3829fbb345d4ec94fb39aa27976e35945ac3a3318ca20a210254b51",
+          "card": "A",
+          "physicalSHA256": [
+            "ee207411a771e513048cf7ae2f487b9940440d4fefc4894729e6a0816cfc0919",
+            "da1143511df239694ce017dca8f8616a21db952e3e84ec32927a66decf6c4bd3",
+            "db8f7183f5ca3c647b1c4d5fa3565ea1b346afc3060628a12a64200a3682b87a",
+            "da1143511df239694ce017dca8f8616a21db952e3e84ec32927a66decf6c4bd3"
+          ],
+          "tableSHA256": "b5a70b832cc0600910a35f0b2aa6db9a16ba0fa5c80c75a3c0b94e339bdbf44c"
+        },
+        {
+          "arraySHA256": "3629fadba856e610ae774c9f8e6708f6decb77de690af52845117c5d3ffa1100",
+          "card": "B",
+          "physicalSHA256": [
+            "66ab48e4f94ee8fdfb6b2b1c7f0a99300c7e97504ebd8dd92c7ee51862ee55aa",
+            "53a244c65d8fa2b51d594f3df7ef79c73692606699edcbde4aeaf49d9bd11fa1",
+            "e62f6c12b4697785789f90f932b5ba5d9a8e91f5f7952e1d2da28f051a291014",
+            "53a244c65d8fa2b51d594f3df7ef79c73692606699edcbde4aeaf49d9bd11fa1"
+          ],
+          "tableSHA256": "e46973e2382e4e267e128755509308eee0f90939a6c2d5086aefde9e0c65f582"
+        }
+      ],
+      "codes": 84477952,
+      "completeRecords": 8,
+      "exportSeconds": 1.30211,
+      "fileSHA256": "521e8845b3877ead3624598642a0f781f665c914ae9b96bc3d3cd36f1406738f",
+      "fixedRecords": 0,
+      "probeVersion": 253,
+      "recording": "steps.pxjoint",
+      "recordsPerCard": 4,
+      "source": "fixture",
+      "test": "mock-steps",
+      "trigger": {
+        "card": "A",
+        "input": 0,
+        "kind": "internalAnalogStep",
+        "receiverRoute": "PXI_Trig0",
+        "requestedMV": 0,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "40cadcaf0ff730aa7da3877b7cb559342625b9bd57da65bb916e998d8863d18b",
+          "card": "A",
+          "physicalSHA256": [
+            "e3a8cf9a7318081ccefb0a073a72993e6879b05d3f238dbef6597cc047811474",
+            "956f2b55d67d9c0ea4dcc4dac78b1a2862ad8a7e5d00730762e843346bbba44f"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.30971,
+      "fileSHA256": "b2ec7052efcec4bf63f4f1d67ae740c6ded05b93ab6870d6f8a4ba7dc885e38f",
+      "fixedRecords": 0,
+      "probeVersion": 100,
+      "recording": "A.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v100-A",
+      "trigger": {
+        "card": "A",
+        "input": 0,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "42b5778c262e3f5bfd767211e7d179518b6211f2cf6bce5cab796759f4d64c1a",
+          "card": "B",
+          "physicalSHA256": [
+            "802994c43d46ebc58cbac3c5f1c9025eb9ceb8be52dbb3286432cdd6456ef118",
+            "30b30f8620adac697c202349fd4db1627e52490bde1d9557313da92f0a2fd0d0"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.3009,
+      "fileSHA256": "b83608c3019836e7b566870892716e07f504577c5dc27ce2637b92cb8f02bca5",
+      "fixedRecords": 0,
+      "probeVersion": 100,
+      "recording": "B.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v100-B",
+      "trigger": {
+        "card": "B",
+        "input": 1,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": false
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "18287a4855197265c6cbcdf3b3fac7833b11e755c95d9acdf69784f2b7485835",
+          "card": "A",
+          "physicalSHA256": [
+            "f46d118bb65a5cc5d8cb3108c51aea500208f4dde11c2ca40a34172550186f9e",
+            "755564fc5fb17ab445bb4fa3dd4367416bdb59a5c03a92e8c0f256ee3195e921"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.31051,
+      "fileSHA256": "daf459f10f48da87d1fbf9d038cfd4e0634d52a3f6f152239476916993243b3c",
+      "fixedRecords": 0,
+      "probeVersion": 101,
+      "recording": "A.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v101-A",
+      "trigger": {
+        "card": "A",
+        "input": 0,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "d2667aefccca6bb8de6c45bdfd357215e24c02a9d836e1fad0a9c1b24ed64982",
+          "card": "B",
+          "physicalSHA256": [
+            "e1e81ad100b4b37f3eb441bdcbf18365d877dbfbe3c0b71f9c3bda538611b468",
+            "cf363a41f4e487bc91acf55192df4a1cf5f3e50ecc5f1d72d1472ee4f8fc0dab"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.31343,
+      "fileSHA256": "91e753c40de79fcd8b208823672d2133fc5b0f8911f7cd5fbfd6c210847da03d",
+      "fixedRecords": 0,
+      "probeVersion": 101,
+      "recording": "B.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v101-B",
+      "trigger": {
+        "card": "B",
+        "input": 1,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": false
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "f7a9044d0535bc5be70b4f125e6aa6b5a1ee013a410181cfdad2630117c80636",
+          "card": "A",
+          "physicalSHA256": [
+            "768c34f973ea8288ef652b847b6f54faf1249da23471c5a93598797dbe305152",
+            "521e3498113106195a0cc6ece6ab9abb884ab3acf9a968fdbb25c12748a3daae"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.31729,
+      "fileSHA256": "562c53500944450440b3baa157ba80e46258ff6f3ed27dc9787c62ee0e85f79b",
+      "fixedRecords": 0,
+      "probeVersion": 102,
+      "recording": "A.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v102-2-A",
+      "trigger": {
+        "card": "A",
+        "input": 1,
+        "kind": "internalAnalogStep",
+        "requestedMV": 20,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "f975e579cf8507d5c1ad46a7c75612c451940b2e502c37219033e9f51b819bbc",
+          "card": "B",
+          "physicalSHA256": [
+            "ab72943394c337a3f7bacb099a1ca396054566e2f19c8e2ba84d7ffa13787f99",
+            "61cffe1c64e51e0f4b56152231555c94e501deb59b33245ac4700a11d9dccb04"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.31648,
+      "fileSHA256": "7d5a2e0c8e65b4255667144b5cce62e9ef6ec714a865112698c98173aaaaaa79",
+      "fixedRecords": 0,
+      "probeVersion": 102,
+      "recording": "B.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v102-2-B",
+      "trigger": {
+        "card": "B",
+        "input": 0,
+        "kind": "internalAnalogStep",
+        "requestedMV": -20,
+        "rising": false
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "7cc2723bd3d3cf63b1b574ed0c75f506e2fefd100611a11a87598e2112c4773e",
+          "card": "A",
+          "physicalSHA256": [
+            "f38e31c01c08b42b21da9793b8cfb27cbaa803bd2919e9687c677175d2845547",
+            "0a28d6edf651a594ec9d8289e300f2df790322acccf5f060d376b732ebe7e1e2"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.32177,
+      "fileSHA256": "b2ab5073fde192c2d6f09d780d5659ac1467a15d90680f5a7f4c80bbcca8a754",
+      "fixedRecords": 0,
+      "probeVersion": 102,
+      "recording": "A.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v102-3-A",
+      "trigger": {
+        "card": "A",
+        "input": 0,
+        "kind": "internalAnalogStep",
+        "requestedMV": -20,
+        "rising": false
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "fd06f18db55b6d29f721384fbe3ada772ff2814814116f67ed5c8ffd7602ef5d",
+          "card": "B",
+          "physicalSHA256": [
+            "abfdab700b8a65abd8cb7eb40ce85b9a720abeb2bb22947cb7ddf0fafdd0de59",
+            "1649085f69b56dfc480f27f2a6dc8bfc9f8c720fb2859bd769a4e9807c0140f8"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.31257,
+      "fileSHA256": "2ad11988367a9a177311514b89f4169d1e4ddf2825125443869d105e6fc0d0bc",
+      "fixedRecords": 0,
+      "probeVersion": 102,
+      "recording": "B.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v102-3-B",
+      "trigger": {
+        "card": "B",
+        "input": 1,
+        "kind": "internalAnalogStep",
+        "requestedMV": 20,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "6f0ea64fcc8969dc417ec61aa2d9d52323174d76b0c40fa343ac8427952e33e0",
+          "card": "A",
+          "physicalSHA256": [
+            "93f18b5a42690f95bed125f5e18a0a57ce8cb2ea9f4dff9b84d38bf4b13e8294",
+            "fdc1542ca4d60e49ce410d1562e540b9b575c366f1dc1e3316d031d9a4cb57d9"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.31093,
+      "fileSHA256": "a6b51a6543bfb9d900dd4e50e8491f960a2661b8e2223e708a0cc33eee9d66cd",
+      "fixedRecords": 0,
+      "probeVersion": 102,
+      "recording": "A.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v102-4-A",
+      "trigger": {
+        "card": "A",
+        "input": 1,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": false
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "546b02aba3d6dff133d891820f483f9822e5fa55a16b168ba38885ae47ba4d50",
+          "card": "B",
+          "physicalSHA256": [
+            "71d441a9a4e0e7d2d72f5cdf56519ff887f00342a7beb8bd3c3e31d74763d122",
+            "3f4ba1cd4bde4046dd77f6a6c013bf51bd002990c25eb769d92863b72fa4aeed"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.31326,
+      "fileSHA256": "78c51eaa3af8b7e09625d81d95143e22291efc77a2959d9a76bcde5b97850b19",
+      "fixedRecords": 0,
+      "probeVersion": 102,
+      "recording": "B.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v102-4-B",
+      "trigger": {
+        "card": "B",
+        "input": 0,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "988c016c5de6a4391e889a9bb9d8d5e0ef4f85acd0c576de162b1af24f86191f",
+          "card": "A",
+          "physicalSHA256": [
+            "72ba0c705263eb2a52f152b771764392894d1e75966da1bdf0bcf145debd6c08",
+            "feb1447ce384b52e9f6855ea10e66ceba141c2608df4d587225b13014d732d6a"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.3157,
+      "fileSHA256": "b4d2a41d0b6c2599b37a3760f45cfaa2a55b366ac527a0ce2aec8529e5312a5a",
+      "fixedRecords": 0,
+      "probeVersion": 102,
+      "recording": "A.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v102-A",
+      "trigger": {
+        "card": "A",
+        "input": 0,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "3d1e80b3cd60041cd3775835cb69c56bb046ac90a215765496664c841eaea077",
+          "card": "B",
+          "physicalSHA256": [
+            "ac3e10f823160b60c1110e866d890a5ac69f19e55b3ff9101c628ae1da078591",
+            "2e6cee5d5fdf1edf97582f25ec329179751a5bae404c967a479f952e89ceca76"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.31769,
+      "fileSHA256": "8fb8ba335759cbd3ba2569253c9f3060ae3d64beb48c8753f39747a3c3b559ce",
+      "fixedRecords": 0,
+      "probeVersion": 102,
+      "recording": "B.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v102-B",
+      "trigger": {
+        "card": "B",
+        "input": 1,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": false
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "cee449505cf0b847fcf0fb867f80d2097e39a25beac03de02869c9e22d3a60f0",
+          "card": "A",
+          "physicalSHA256": [
+            "a3d06efdc9f5ea80f5a6858c1377b7cf3cfaf2bdb552c86fea64ab1e7fb5d696",
+            "54bb215a97a551df33f66b2d3921a103200d05a1ab07ba835e737beb10c76a59"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.3167,
+      "fileSHA256": "50891377826c2b02dc7dfb87112cbe83e96a7a48e68172c113dfea4c82aff702",
+      "fixedRecords": 0,
+      "probeVersion": 105,
+      "recording": "A.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v105-A",
+      "trigger": {
+        "card": "A",
+        "input": 0,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "5455bbfc2ceb96119f33b8f07bd6ed76a61d123d3706ca272f0850743655973c",
+          "card": "B",
+          "physicalSHA256": [
+            "d8fe836b6a4a0b76a06619fc0ae47d9b3a3ab64f7e496872ee1c11d10963a2b8",
+            "ba74c45ea5c0846566d62ae3f8196910d606ec070e432845e0bdf83d4e6df358"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.33834,
+      "fileSHA256": "5a1c0a3b59f96d88ba718add7570694106c1b1b6bce5acdc4a5c74bdb11017ae",
+      "fixedRecords": 0,
+      "probeVersion": 105,
+      "recording": "B.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v105-B",
+      "trigger": {
+        "card": "B",
+        "input": 1,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": false
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "d6c8e8ea024362264afc9aabdc1885a39da509f2e15eba1802922b7361caa9ea",
+          "card": "A",
+          "physicalSHA256": [
+            "6b03fd5cb279d54d38ed665edb5e62523a8bd11edd676fc4be232408a19bc04a",
+            "eb4edc1f067d437bcecdec24b1fea9c46345d86526590cb145398643053ad868"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        },
+        {
+          "arraySHA256": "ac7eeae8867cb9be90860909dd55f993ccda438b9175a358bd2fe5c0f5ec67cc",
+          "card": "B",
+          "physicalSHA256": [
+            "08ec3dd3e93595f035bf2dd4d17e82f852fdd83c41087ede1e73af83918a7afd",
+            "146cfbb4eb30034c5bf0a907a16cf36db8a74a7b215d2e392237794982d39013"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 42238976,
+      "completeRecords": 4,
+      "exportSeconds": 0.59085,
+      "fileSHA256": "147a70a5aa2b24003aa72f6ebc46450b77bfed6387d612fed156795a44524117",
+      "fixedRecords": 0,
+      "probeVersion": 108,
+      "recording": "v108-AB.pxjoint",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v108-AB",
+      "trigger": {
+        "card": "A",
+        "input": 0,
+        "kind": "internalAnalogStep",
+        "receiverRoute": "PXI_Trig0",
+        "requestedMV": 0,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "71d83a4aca37065d5495da66e571f32c2f265600f9778243b4f5e048d3847c0e",
+          "card": "A",
+          "physicalSHA256": [
+            "e06af368c987ca354e405ad1e4f58fa6ba6e79c8444698339cd29ab0fe0f9ea2",
+            "c1e72a5de29f38dc323eb00052bc4d7703e85d7eb78c0ff0f73a0582e150ab10"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.31422,
+      "fileSHA256": "0ad78fd558a687dc2434752a7a918dcc0cae17cd8bae89d738d5d4536c67c69e",
+      "fixedRecords": 0,
+      "probeVersion": 110,
+      "recording": "A.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v110-2-A",
+      "trigger": {
+        "card": "A",
+        "input": 1,
+        "kind": "internalAnalogStep",
+        "requestedMV": 20,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "0bc999f2794d95bd065b65d495df59162da31a8e44e6ec090e744175eed0f79f",
+          "card": "B",
+          "physicalSHA256": [
+            "4fd35a96ef83efa4e89b7901d285cd18bc70171b1c832382ec6526f485bc0468",
+            "7220a1d16db3d98e8a377231801c5789e891304b661182dfc7f82ef6b28eab84"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.36686,
+      "fileSHA256": "8a3efc18c06703c64b34b87c8da2b8d6ab77f0e6603a61dcc53c3b0200b4fa4a",
+      "fixedRecords": 0,
+      "probeVersion": 110,
+      "recording": "B.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v110-2-B",
+      "trigger": {
+        "card": "B",
+        "input": 0,
+        "kind": "internalAnalogStep",
+        "requestedMV": -20,
+        "rising": false
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "328bb19d46b448e25e3bdef2d24cc85dc8dd6e7dc6d6c9f90cf240cbe9e8870e",
+          "card": "A",
+          "physicalSHA256": [
+            "470d57219a2e58ab97ed0db2d4f81b60e37cb35eb78e0358072badd340ede968",
+            "451c886bd6a0d97f51e371357c13acefaf39a3ed7f29843f42c0bf292bd9491b"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.31395,
+      "fileSHA256": "27eb967f052c55a931c1acfa53531d3a28f6db6d9b880f4f573068f8fb658d1d",
+      "fixedRecords": 0,
+      "probeVersion": 110,
+      "recording": "A.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v110-A",
+      "trigger": {
+        "card": "A",
+        "input": 0,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "c79854a816a10a9199afea1f9353466e410bd8295acc5ac1116443466d9b57ff",
+          "card": "B",
+          "physicalSHA256": [
+            "303b11df0589f817546671a6e7447ec09b58a78dcc86306eef74e719e2e8efdc",
+            "4291451bb8ea7626de770d5c6c055db1d098afaed5f83ed3591c308d6cdfcc54"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.31138,
+      "fileSHA256": "86a18ce7b0c9bb313b69cbf18a5d349d5e2ed8c9aff10939da0860ee9f982b90",
+      "fixedRecords": 0,
+      "probeVersion": 110,
+      "recording": "B.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v110-B",
+      "trigger": {
+        "card": "B",
+        "input": 1,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": false
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "3a8c778815f87c1a5384c7b2582841c4c5775a737501e88cd15e58f2cbc3b15d",
+          "card": "A",
+          "physicalSHA256": [
+            "08c5c90897235b0de19caddbf739c23f28677722575413153229f2128a9554dc",
+            "4317b2a78386527aa62a7eca6953815a499c99d2856ed992a47aaff5cd91b6f0"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        },
+        {
+          "arraySHA256": "f49b20ca5b306d3ec0d41bb62410e3eedb1608e69f6758834849289bc149e18d",
+          "card": "B",
+          "physicalSHA256": [
+            "866d2c17a916372fd0e99d674001edc1acfb4760970df2fb37f48e313ced83b2",
+            "56ec33d7907c32ea8e2539c65922e6df583bf915a65fab441bb1317cf0b4cf4f"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 42238976,
+      "completeRecords": 4,
+      "exportSeconds": 0.59811,
+      "fileSHA256": "3ed8f02fa4d496d3f55f83c5ea2fc42046aafb7c202a86d0295da88f67087370",
+      "fixedRecords": 0,
+      "probeVersion": 120,
+      "recording": "v120-AB.pxjoint",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v120-AB",
+      "trigger": {
+        "card": "A",
+        "input": 1,
+        "kind": "internalAnalogStep",
+        "receiverRoute": "PXI_Trig0",
+        "requestedMV": 20,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "0474be6e0842e0529f8430a1d601cceb0ac3c0c966160b7525f893961aa6ca21",
+          "card": "A",
+          "physicalSHA256": [
+            "2c8725d2935fa69ecf046559764986b6be4a6c4e2f0adb40c4844acc7577086c",
+            "12b880c158193ef94337663c7bf6054606159ae896656297008e81a7683478fa"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.35024,
+      "fileSHA256": "a54d8251acb5a6decb37c06f9657498a2c510eed9a24ce8e11bdbd1bb9395b2b",
+      "fixedRecords": 2,
+      "probeVersion": 128,
+      "recording": "v128-A.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v128-A",
+      "trigger": {
+        "card": "A",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "48f4d4e9d7ea7bef562e35aa08a8f3cb83e11f3083adddacef5bd5f92839ea90",
+          "card": "B",
+          "physicalSHA256": [
+            "4888c15edb5920a228242fdf3c25f9baf5bc351b6e3256580f1ddb7defd0f33a",
+            "84a3747f34908e9c9bee8931c473450c150d6dab9a133125a28539e1395ef44e"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.35097,
+      "fileSHA256": "98155c775ac98ce43bffe8f03b33bb0f0f7a7598c80790ca542a933cccb0a6e5",
+      "fixedRecords": 2,
+      "probeVersion": 128,
+      "recording": "v128-B.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v128-B",
+      "trigger": {
+        "card": "B",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "1ef135844c14a4baf13e63af3a39addf9e2e417d094bca1b14dfe30b504b82b7",
+          "card": "A",
+          "physicalSHA256": [
+            "bf359b668340a60b71c20648f0d64e9886ea72842a1feb966e0d568b0e8639b2",
+            "3250ee6ce8b3ad7e22b5d4bb9da2e3849a17d160bcf3f1c4cdfec8ed8958d20a"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.35127,
+      "fileSHA256": "1ba634aa2a35e47b279db25e3a93da85ce436d2a0d25e542ed9b7810414004cd",
+      "fixedRecords": 2,
+      "probeVersion": 130,
+      "recording": "v130-A.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v130-A",
+      "trigger": {
+        "card": "A",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "9e1f4e7b39d5ab23092cceb13e27600ca116aebb42d745e3e393ee33704b0ce1",
+          "card": "B",
+          "physicalSHA256": [
+            "9f604025e623c3f5d6c714757b2418ef96a889463bff15a51b5ce0f7feb6a7b8",
+            "a74d142efd96c0e97bcf3e82e28d77f305bccb5a0e2c46e5f7041e0b0f12614d"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.34728,
+      "fileSHA256": "c7ac34fae034a412f449200a5601653a28c624f906fc1588b5e1520145ddb306",
+      "fixedRecords": 2,
+      "probeVersion": 130,
+      "recording": "v130-B.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v130-B",
+      "trigger": {
+        "card": "B",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "64c888042b6979a3455082963a0be554967f2a313071dbb85fe64e74bfb4afac",
+          "card": "A",
+          "physicalSHA256": [
+            "f9a41f507adf305a8266b9c882748ad17f479fc5ef19ad07922a562c438baaa8",
+            "49a49eca343392db1cea39a221917315b651039d394c68c9abe29005b25b0d94"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        },
+        {
+          "arraySHA256": "e4805c51279df3ab74458a4147190dc017d118fdc5c878384ae8b688b0bb677b",
+          "card": "B",
+          "physicalSHA256": [
+            "506dcd3369e01c48d99a681da78e9dd0d5612f2384a4f60df8e7668a59d2faf9",
+            "1314a5aac5d898e94fdcf0c4615ea5609bc102bb3192ad8456c1851d60ff1917"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 42238976,
+      "completeRecords": 4,
+      "exportSeconds": 0.64831,
+      "fileSHA256": "46b86d5519bc0292efce8914436561085e8942844c5abf2f31c08255587ecef0",
+      "fixedRecords": 0,
+      "probeVersion": 132,
+      "recording": "v132-AB.pxjoint",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v132-AB",
+      "trigger": {
+        "card": "A",
+        "input": 1,
+        "kind": "internalAnalogStep",
+        "receiverRoute": "PXI_Trig0",
+        "requestedMV": 20,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "041e34260bd7adcbbed468429c5b1197736e001cec568c790167ec83adfc7949",
+          "card": "A",
+          "physicalSHA256": [
+            "29ab52d884d7b89906572cb08e047f944570b97c6ce25674ae9f4f5460633bed",
+            "3cba81b4896b92e7f4e6f576e3be5c5ac3db2e81c77ed53ede84a8c6a5421018"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.353,
+      "fileSHA256": "102abbd135246de19c1f5141a358e8016a81b52518a4daba9d56fd59ce3483ea",
+      "fixedRecords": 2,
+      "probeVersion": 133,
+      "recording": "v133-A-2.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v133-A-2",
+      "trigger": {
+        "card": "A",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "4535777e23a36fc1346a00161c2309d26e8298a8a1e1de70cf5bf34e86283d82",
+          "card": "A",
+          "physicalSHA256": [
+            "9fae73a2a042073b68e1eaaaf9506b88b78b088303e916af8de01c3edec111ae",
+            "ada724219e43ebf403d489e937ca19e7854c8b5256283d78964646603dc68fbc"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.33748,
+      "fileSHA256": "1c07ff3d0e25d9e23e44a969bc91cd894b5b3f3fc28ece1b3f5bdc6c489d0f43",
+      "fixedRecords": 2,
+      "probeVersion": 133,
+      "recording": "v133-A-3.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v133-A-3",
+      "trigger": {
+        "card": "A",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "2459d7bdd3c012b490314ea0e4328c30dda16d27812992febb091565ab58eac2",
+          "card": "A",
+          "physicalSHA256": [
+            "244ee835224e4a5a9436dc5d27bdad280fe70faaa2529c8b8677c6468a5835bb",
+            "6843349eef6a232c575328a659c54ea059de0109ce5f091d8a48a0c2934e72ea"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.34609,
+      "fileSHA256": "1694236e8d8c78f8f1ecf5518d5baecfaf60958dc1f9a417ae16545c25e329ee",
+      "fixedRecords": 2,
+      "probeVersion": 133,
+      "recording": "v133-A-4.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v133-A-4",
+      "trigger": {
+        "card": "A",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "11a48b38e8691383a5fa53853529ab68a7b90dbd336d6d62f93a4c87ba8cf2e7",
+          "card": "A",
+          "physicalSHA256": [
+            "0cd59232b0a69a8c82097b0488d0e5ae64c5a3939d2538f3898882e248b8bd5f",
+            "83a1c65bff49bca5e521689aad4db480e815514cc75cc3560804aef6ec262af5"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.34791,
+      "fileSHA256": "98ceed61f5512520fd224a4a9b0ea183a22178ca7a545807a36563fda13a866c",
+      "fixedRecords": 2,
+      "probeVersion": 133,
+      "recording": "v133-A.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v133-A",
+      "trigger": {
+        "card": "A",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "4b5a1b6bc55233324d027bc9d39a2cb13ba45a8d7cc7f8a2d53972f74d588a70",
+          "card": "B",
+          "physicalSHA256": [
+            "fbb06983d0e5b829d5f88d84681e2ef9118c9b05df6f8878775600b54002a915",
+            "5717ea47862fe96543edeba6a7d037d1fb7653b4efd20371acbe656696aca353"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.34716,
+      "fileSHA256": "e7c1ac015e35f9a876431181bf11bf6d2f07b426cba1d3f46232de79cdc86c1c",
+      "fixedRecords": 2,
+      "probeVersion": 133,
+      "recording": "v133-B-2.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v133-B-2",
+      "trigger": {
+        "card": "B",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "035b063536d278e0c29c437d7f92fa599e8bdff2c54350cce1e4668b27964723",
+          "card": "B",
+          "physicalSHA256": [
+            "dfba65a5fbcf9542a377a93405c340a3f03499fa652af66eaaba4da6c6aee5ed",
+            "720cd2261e148878dae440d918d0487e68f63beca500c995faa60b96f14065c3"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.34319,
+      "fileSHA256": "87ae0d0ec95b18be28e3627ff3a7de67a522490091a02043a3d455630849fefd",
+      "fixedRecords": 2,
+      "probeVersion": 133,
+      "recording": "v133-B-3.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v133-B-3",
+      "trigger": {
+        "card": "B",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "2c7f9b4b70fb8c7f1c678c741abceb7b547a315531a91e6ed71c50021a8e9981",
+          "card": "B",
+          "physicalSHA256": [
+            "4ac47b194d24b09833a588bfb8558d584b0ffc744c273d5f926ceba9187525d4",
+            "99e0174e1559f7ab8d30a014a491165b04e684bc68a4b947a979ca8509b94a84"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.35183,
+      "fileSHA256": "65836b42730f662f4f3f6673db8a7edb1425551f7cef293ce3b0f04644cb1dcb",
+      "fixedRecords": 2,
+      "probeVersion": 133,
+      "recording": "v133-B-4.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v133-B-4",
+      "trigger": {
+        "card": "B",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "ccde35a96936071086f693c3923e4ce649dbb7eda0c263b2ff80f8e4184028b3",
+          "card": "B",
+          "physicalSHA256": [
+            "4b8d0e626d81db920717f82831316245b0c0db943b88bb542ade55810cf31a8d",
+            "c8b96a522f375673025318f068b588625c8aab51db6d1bad851331f17cf27469"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.34585,
+      "fileSHA256": "cc49a4f223f7971d44910e2be1a82793d86550152765f73e42b9bf6482a71ad9",
+      "fixedRecords": 2,
+      "probeVersion": 133,
+      "recording": "v133-B.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v133-B",
+      "trigger": {
+        "card": "B",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "a88348771e8593dbeb66c676d08070d51412a0ac69c358b52c40a7e68282a9b7",
+          "card": "A",
+          "physicalSHA256": [
+            "885d927dd2f562c72b0a2b6e6fc98d8e7e4e9fc6acbd6de36e4954f55e0d1a98",
+            "8997b0dce211cbe9d945d6e17e50bbf9bc356df01064518f88f7575f633fe9d9"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.35049,
+      "fileSHA256": "ccf33af834e42a1dfa720c909de782aa6fb9453b9ea288597d078c52c5d47585",
+      "fixedRecords": 2,
+      "probeVersion": 135,
+      "recording": "v135-A.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v135-A",
+      "trigger": {
+        "card": "A",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "f169640a1d79455e21148b160afbb4a48c693797ff18a03d8bbcd0f4bb10b4e0",
+          "card": "B",
+          "physicalSHA256": [
+            "b4071420a7f10d519296cd25b3cd036fa12dc01ff4d1ffea91cf70f02217ae2b",
+            "c19fad2cf7755829f5dc213221eb8cd035215c58cafc2005c150857afe484f1a"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.34969,
+      "fileSHA256": "f692d85977dfe2df54f32f5431b15efd6ac6a1f4c88fb0d4b761dd8c1e193b9a",
+      "fixedRecords": 2,
+      "probeVersion": 135,
+      "recording": "v135-B.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v135-B",
+      "trigger": {
+        "card": "B",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "8deae1a0e3b106608ae8f5581ecce56bebdbe8e6c403bf56c4091e551cf06c96",
+          "card": "A",
+          "physicalSHA256": [
+            "e8d86f8cb6e9783c20d52a6957d76a44abc8a48b4ace2fff1bb422fae90bb4dd",
+            "3d59513bd1133b8ac7a8562c96351a7b5d7e5434ead9df343da29bf4b2ce43c0"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.34437,
+      "fileSHA256": "ccd277a8a20a103a8b92d8c1b3b8225addf1fef8979ea7ea50b8deb025e37f2a",
+      "fixedRecords": 2,
+      "probeVersion": 171,
+      "recording": "v171-A.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v171-A",
+      "trigger": {
+        "card": "A",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "f767405a67c88c8b1f258a7b394bf5dde6408e19fda42c5f8f2800682f84f968",
+          "card": "B",
+          "physicalSHA256": [
+            "4a697ff2e0876e2a90c27192b1a90b8fb0d5077e807503fd94a5d01538cf678d",
+            "9b0b0d49f9b582240241fc7ebbebd3e59ec2dc67f48adc37cee3d898bd05850b"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.35951,
+      "fileSHA256": "c8028d96016b4dea34f94c44b51ac3e3da39093c9700bb73b9647787d3d9bc86",
+      "fixedRecords": 2,
+      "probeVersion": 171,
+      "recording": "v171-B.pxmanual",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v171-B",
+      "trigger": {
+        "card": "B",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "42985635ccc6fd904fe2d3bc19ffcd9ed7e40a2a144ccada5ba9701358775878",
+          "card": "A",
+          "physicalSHA256": [
+            "10d449c6d727ed417fa80af21ab22c81bceb3b90b3f2b477b4aae1be9b29ba43",
+            "6f90e164dc8049b21092e5cc4025185e7fe79cc9d2dd82faa8df9c0f707883ac",
+            "83b1eeb9372f66b771845ce19cc2be26b93fa9c6354c712335c2c338df79c048",
+            "b20faacd48666896296ed0773972463fd3b248fef1e2a8f3c088d2784a8f831d"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 42238976,
+      "completeRecords": 4,
+      "exportSeconds": 0.70768,
+      "fileSHA256": "21d22014fc9bbe5e4491b81cfdf80cb29245268eda8a2e20a99a8ff5f5741b2e",
+      "fixedRecords": 4,
+      "probeVersion": 182,
+      "recording": "v182-A.pxmanual",
+      "recordsPerCard": 4,
+      "source": "directDMA",
+      "test": "v182-A",
+      "trigger": {
+        "card": "A",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "55f01baef18a2d06f6fe4bede803de14a2c32fd79dd3cd27d09e235188f4020f",
+          "card": "B",
+          "physicalSHA256": [
+            "d9e92fa0360a82167ff2a6d27df0c749aaaf3ebd6e905a8b295549806dd9ade7",
+            "2b79e74c592978407b8767c8b4725a718c81f2972fdb667423676a778cafcbb4",
+            "8bae5fc1e5afb055fd9b7d4a5a7682d6918165dbd5a56be77ede70e41fe8b4e7",
+            "defad706ba52319e01ba245734bb1a9e5723ee89da9f35554e343c9ab519b8d7",
+            "3c4957cae716f30b400c2d44eb594faee8785acdb3496483337eb36c41d6162b",
+            "82913074c2e5d83bc1af3f32cd4cc36b31138fdbebc411e3b326759ce3e7ecfc",
+            "a06d798e2df553f6e632ac0e94bec57cd767ebf45629f51cbba00f0c6d148f6f",
+            "558673ad47ae983f4aba7459c5d100371913fd6d97f3f863a50acdf2e0f40a98"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 84477952,
+      "completeRecords": 8,
+      "exportSeconds": 1.44876,
+      "fileSHA256": "024b910778fd4d759fb908595ceb083654bd9ad0027d1b92deca6282fab1fec0",
+      "fixedRecords": 8,
+      "probeVersion": 182,
+      "recording": "v182-B.pxmanual",
+      "recordsPerCard": 8,
+      "source": "directDMA",
+      "test": "v182-B",
+      "trigger": {
+        "card": "B",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "7412da6efac817031a44f97b35dc9733cd43dc4f009706e4d7282815a5a7d157",
+          "card": "A",
+          "physicalSHA256": [
+            "02b5c462a0a1bb56d3e4d4c5e38558c795fd2fb3fb545ea7d1900b10dec50b8f",
+            "19668f2950d811b2af397dcfed3f245603a2d307032c85362fe931c99f5b9df6",
+            "7d487ffac7ac76483a5f0d4fdcd38fbcb71d216863aa85456a927eecb1999a05",
+            "2491637edc393a17ea43317f85ccb81c60d336da8f2de6ac48f852f9580c90c9"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 42238976,
+      "completeRecords": 4,
+      "exportSeconds": 0.60646,
+      "fileSHA256": "cbde8f909341c52ce4a6557b13be56ba7dc33b217d13d842f3bc229fae37ad8b",
+      "fixedRecords": 0,
+      "probeVersion": 190,
+      "recording": "v190-A.pxburst",
+      "recordsPerCard": 4,
+      "source": "directDMA",
+      "test": "v190-A",
+      "trigger": {
+        "card": "A",
+        "input": 0,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "39444df3d9527da5bb5977fa24be2b030a17e6ed23159b686ac4657868f13515",
+          "card": "B",
+          "physicalSHA256": [
+            "12e9bf0fb2259310d02e2714c664a607589f725321c4f44057ea087db5cd9cac",
+            "3c90f0d27eb76bbd4fcefadc644ccdb8a15196b48b2ba7d034dbd295b1e9f8b7",
+            "a1181cb6e860a8866189c7914d0d5ff03a0cd655793769086351fc7265160b3c",
+            "e73b2e1fafb2495715f3865c412b917875972b59f6788b8564ab3d874c7657fe"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 42238976,
+      "completeRecords": 4,
+      "exportSeconds": 0.58431,
+      "fileSHA256": "8e601816e4f39ce14151a9597422d95d0768f18bb9c2ce31226be5dcc0ae4131",
+      "fixedRecords": 0,
+      "probeVersion": 190,
+      "recording": "v190-B.pxburst",
+      "recordsPerCard": 4,
+      "source": "directDMA",
+      "test": "v190-B",
+      "trigger": {
+        "card": "B",
+        "input": 1,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": false
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "9bdf547afa0f247c9fa43b9ba3df7780fb7275aeab0ea3107bd667afcff235d7",
+          "card": "A",
+          "physicalSHA256": [
+            "3ad2e3f63a288a80fd9450c968edfef7c5268a56f11164fae436df0bd8319f7d",
+            "e5f8370414c91850e1ab18acf1d368a529044e09844843e0ef14529680ccff8f",
+            "b7e09e3722c1d083dbb60bcbe183bdf5378c222bd6b307c1e8133437a070a3d8",
+            "557ef44b76b5d906cb258ec363eb797d61297be6e019b8a7eeb3c751c1a1094e",
+            "16868155ee9f676612d527f85925bc6cd441140b47e39226abcc1c4e2da41140",
+            "25476c4c9466ba2a1dae74cb810b05267ab549c375342260716bd0e3566fa727",
+            "2e315c04fe298c4b3429df6108ec2074eb09158f66a4d4ec631cf09a84f78a73",
+            "fa65fb0cf0f9f179bd80b886f35cd7cc4e6f2b2e01fb8abcc36956e0139c2d07",
+            "4d84038b35c8c38c64a74dc085993f3df5ce2684edd0ab7cf7fae888ce33ea7d",
+            "fdca630e4f77c7cd03b437fb21c1434200d79772ec35c3976d50edbd7fa709db",
+            "fd24d0425ed92ca583f3f38cc3f3d4bf52820f22a826e942f6c722cf0795bb8c",
+            "3af61a0b8d4cc7618ba551bdfa0f2f3952ab69d8cde8e44b69c181f260bea658",
+            "7c9da7912ac8ae033fb1d790a21910eff35ee90b03b4e9adb275e508bf858a96",
+            "861f4e42af2f4544f251d33729f2e0f8003129b742a882e095083a2ac244ca83",
+            "eddc390ecb41da7a51548bb401a64ad2844bc05796c06abdb8ac43bddfd4af8b",
+            "d8a4e2b7fef98c2512271967b5ac32046efd37792cb0b7e9cfbba143aa37c2e0"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 168955904,
+      "completeRecords": 16,
+      "exportSeconds": 2.82074,
+      "fileSHA256": "4be7723b59a1cc561a983352f2a3b3fbf2a8d5476eaed25df18205f749c84282",
+      "fixedRecords": 16,
+      "probeVersion": 197,
+      "recording": "v197-A.pxmanual",
+      "recordsPerCard": 16,
+      "source": "directDMA",
+      "test": "v197-A",
+      "trigger": {
+        "card": "A",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "b606abc2451c0ba0604add20a303c8f3a487145ea23c40202c4a626506b6b7f1",
+          "card": "A",
+          "physicalSHA256": [
+            "fe4d92ddd3b62e695644553d7347b76f9603a706d6b251e934101a48f991c802",
+            "908d7d96d823ffbeee1e072e321faf1b66cee6e90cecbe825dcb98c29fb7a0ba",
+            "a417192586e0571c49863ca9e23201ac95a3f95e4f92ecd00a91a662652c6560",
+            "176f2548b58150666324056d5accae717369f63614b3dd360cdb1c1e30ee0f4b",
+            "870078b84320d164de1d39f87e3f9f256640fdcb9e4231c94642b66d8bae2a32",
+            "2c44fc2554879e1abf953dda637846fe8a99003b85bffe50e246e5d5e4f9c700",
+            "18948a77a8dbb86d8adb7af0a613cbe3cb7f55b741bbf930bbb8210fdb3b956e",
+            "75449505f34be35f16d6012d7d1242b6c4fd7d30432dc7d99cd48b490a2bdba8",
+            "ccc51d12d0f3be1bbca8300f9abcc0383937ce93265a328d7d565317a76fbc3a",
+            "ba926e414652482ffec90690a98db3acd38437e7da66d5fb15098e3963b48277",
+            "e074c63e5b1959a74b27b29a32aa5761089fa6c42cf7a89e9dbdfdd14f26bf82",
+            "1a0e50227aa045abf0ae15e52ad047354f0c1dce58c18b65c6e63050a7a7e6f3",
+            "74eea86bc7ddeaca9ce04acac77961f1b0997fd93ab6c7c0a80213c0fda8f9a0",
+            "757f63139dc3695a23fdbfc8fd235977e4f44a0421904225e49c7862a48af11c",
+            "9c6a84489f0af828c2aea4b5aca08c97a0aba38c2827c0f605ef8be4107d8e29",
+            "89c6e291e317b2dc31d7d5518a2077e3dcfada66bf7dca1eedf03af091e0c52a"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 168955904,
+      "completeRecords": 16,
+      "exportSeconds": 2.69256,
+      "fileSHA256": "7ee5bd77b5e847e10ff889c78fdf7317eb907810874b95a8229547f9027acc17",
+      "fixedRecords": 16,
+      "probeVersion": 219,
+      "recording": "v219-A.pxmanual",
+      "recordsPerCard": 16,
+      "source": "directDMA",
+      "test": "v219-A",
+      "trigger": {
+        "card": "A",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "aa3744ee0deeacef0283f157bfb5d8013f3a71b4a4f094df5a139703d8406501",
+          "card": "B",
+          "physicalSHA256": [
+            "d3f564e0455b03a3f827a2d98648f7a6dd96336eca01bc5445aa7db457769ebf",
+            "281474f500231f033bd127d3dcbf9fee27a65a031c375a5e09004eb6b3bab250",
+            "1ca5abc0c93ab14b2226ebd55e30602bf40224599821d8b8b0ec3d7fedba9c4f",
+            "c72880de321755dc47e835f96ef6ec7f6ae378e8f289c0494f928b74bd8c72a7",
+            "ffacda87e53beb5d14a37a6ad63f8f690fe1ee4b5dc06b26e820897e422d18bc",
+            "f2f19b8dadcae92eefe2ca16f0eaf1e71da446e73bae0b1f70662b51594064d3",
+            "79350c57aaff5034a7efc9bf8afbf804d4caf9e63f7d0faf8b0b8974f10be720",
+            "bdcd0dca90095abbde2f3a1bae5ad41284c84e5ff9572dd50346fc1f5237acf4",
+            "fadd05df3e4cdee8f93083898df9799706d43007ccda1ff3bf228140b540aef1",
+            "0293393d37ee0a1bb0272c5239926d6916e651eea25ddc45cfe9c40ea3a51f52",
+            "3121b6430a4b98735da2611a6d52eba645fc39c5bc87419cccf92e66e5fa2eec",
+            "639fb602bddc749d0db93814be37adb8907d12711bf6a555d163dba7a517556f",
+            "8c2f4ec01efeb8a224af5474a04fe4f009a77b3671d1ee9fb304d8982bf998ae",
+            "9e9cfb0e9a5fe8259469bebab785f7ccbecab6a808ba4134b3e87199d5f7eae1",
+            "04295f6c5d57840e47371adc33fa1f9e5ec5924b1f23bc310c88696d4c4a3a26",
+            "6ce4eda2a4c253dc3abe949f71476ee4dce92144353e068ae5ff96bbe910c832"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 168955904,
+      "completeRecords": 16,
+      "exportSeconds": 2.83712,
+      "fileSHA256": "3076f5d5540bc6c86a1147070f7122c96a7c827b31b15f7547b1678b05d3ed28",
+      "fixedRecords": 16,
+      "probeVersion": 219,
+      "recording": "v219-B.pxmanual",
+      "recordsPerCard": 16,
+      "source": "directDMA",
+      "test": "v219-B",
+      "trigger": {
+        "card": "B",
+        "kind": "local"
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "177669588cb2e47794b65fbab59eabe1e1435835b4de5648935881d7512ba26e",
+          "card": "A",
+          "physicalSHA256": [
+            "0e9bd83de633031faa7f8b345a7c5dc7979c3a4f54d3c58d429d6926548c476f",
+            "8216d40770eaa2956e85da3d70221f34bdd13d7c7dbe98a133c6241479d25b3d",
+            "14f920372ce8ac501e707ca0db3a4157b85d1954437e7b5dbe78520e1dc97434",
+            "d1082c9ac37d8eb849a02c74e575bce8df03a6d1a95654ed5ec1fb4150477f2b"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 42238976,
+      "completeRecords": 4,
+      "exportSeconds": 0.61635,
+      "fileSHA256": "e74df5d7e72b88acf5433873bb7e4c47dd0ba12404286ed40171fc55e92138a5",
+      "fixedRecords": 0,
+      "probeVersion": 240,
+      "recording": "v240-A.pxburst",
+      "recordsPerCard": 4,
+      "source": "directDMA",
+      "test": "v240-A",
+      "trigger": {
+        "card": "A",
+        "input": 1,
+        "kind": "internalAnalogStep",
+        "requestedMV": 40,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "1e6315043bc6bbd9b516aa029f86ce836e6ddf139423f2279cb2574ddd50f8d4",
+          "card": "B",
+          "physicalSHA256": [
+            "229bdab13d0d679ec528c24cab8d1ceed6be7eaaeb1f7cad4d2eac4f78fbb792",
+            "5d0403b90b26eca156b9533d327b9f23a7da7c4025101c716dff24bcd0ed9a0a",
+            "c79dfd18a74fc11ed68ff227cb7e07ec75583c63b98619264435670d869e42bc",
+            "58d9d50b05fb71eab3e6ba9789c4238d703ea2b9cd2a0783b0056851a4ffea34"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 42238976,
+      "completeRecords": 4,
+      "exportSeconds": 0.59332,
+      "fileSHA256": "03c98a22ceb22e1fa23810e50e01051bed449f855dcd285018b855c69af7e3a0",
+      "fixedRecords": 0,
+      "probeVersion": 240,
+      "recording": "v240-B.pxburst",
+      "recordsPerCard": 4,
+      "source": "directDMA",
+      "test": "v240-B",
+      "trigger": {
+        "card": "B",
+        "input": 0,
+        "kind": "internalAnalogStep",
+        "requestedMV": -40,
+        "rising": false
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "4d6cd07f482f034994faf8e1ecfcc560500f769085f22bcbc20173fd973515d5",
+          "card": "A",
+          "physicalSHA256": [
+            "03295b74287cc80d240cbcb8f131a00714f22824757795f4e16d158f7c4c33fd",
+            "180f0d0650955f7884874948ec676d04ae41a310ccd62037d2900b7083ecb689"
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.33217,
+      "fileSHA256": "e4804ff754c54ddbec7868735ff6fc4da07b2405d68bea1f25f78b5bb0289c98",
+      "fixedRecords": 0,
+      "probeVersion": 99,
+      "recording": "A.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v99-A",
+      "trigger": {
+        "card": "A",
+        "input": 0,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "8c90418752814e7c0270e52f4db38ee45d654c240d6745d9e17f9bb6af8c5fad",
+          "card": "B",
+          "physicalSHA256": [
+            "d3d842f95423c253de304ab8fabbd4c69ed1510617143fc185d5c85dfa061ea7",
+            "310841d7fce552ab440764c5a385244704e5063d3a4f0ebcf67579ec2f6c9b1b"
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+        }
+      ],
+      "codes": 21119488,
+      "completeRecords": 2,
+      "exportSeconds": 0.31239,
+      "fileSHA256": "ac8df9440d03e5818f56319549051988939dae2b2e8819538e741c91ed9f909c",
+      "fixedRecords": 0,
+      "probeVersion": 99,
+      "recording": "B.pxfast",
+      "recordsPerCard": 2,
+      "source": "directDMA",
+      "test": "v99-B",
+      "trigger": {
+        "card": "B",
+        "input": 1,
+        "kind": "internalAnalogStep",
+        "requestedMV": 0,
+        "rising": false
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "d1222ea550986b4315d66ad5f5f762897b148ead27513ae0116a43ecf66c0ee9",
+          "card": "A",
+          "physicalSHA256": [
+            "31ab2be71add66036a8894d1a588be47077910e7d68635a1eaa3c70522b9b3f7",
+            "96cb16c2de310fd7d2afea54ff3de083980a34d148383fb74cd8c22257c31f77",
+            "dc63b1f65f615c621612595098d253a7d0749affc42d319f614dc2d2a7ab52fe",
+            "2457a079aafceffe50012166428d45a6fb3456768441ca39fa7ba38b41ee70f8",
+            "90c799fa92ce7b23e48de829c7a8e722f4143a63b3e5531e15cde5a8db731ca3",
+            "8227c183fea8bba0cfd1b08bf0b6ba63c39c15aa00cf70c4dc118fed5debecd6",
+            "72872abe56414ec64804cf122da895f7abb1225c2c6831117039d82e851b071f",
+            "8de61b14c9e545cc5102ed8bb47fad1b90eb0c87cb56d6ce1f9ea00862a8d99f",
+            "8ef91d9453ce004f17ca0fd78b8160fc51efa6887cbc3120ecb6b13e26966a20",
+            "5e0b0e786c8ba835b3664ccc2a22904b747b9a13ee872f82994cd2f8b3387cec",
+            "1c117344262e711de09407b629659a0f57b01f7e8e3fc78c5f5723b221db4e0e",
+            "555064d06d7af3980127aa5999444aecc9f96004773431e5c18bf848a9189596",
+            "4c3574695b2ddf6c48b2c45009f0210d37c069a654dc26cad38cfd3e83042257",
+            "31ab2be71add66036a8894d1a588be47077910e7d68635a1eaa3c70522b9b3f7",
+            "96cb16c2de310fd7d2afea54ff3de083980a34d148383fb74cd8c22257c31f77",
+            "dc63b1f65f615c621612595098d253a7d0749affc42d319f614dc2d2a7ab52fe"
+          ],
+          "tableSHA256": "02d8abeef2fd5add45bb4027d8e31b4476fb05bdff84c1bf85c8c99f3192ba54"
+        }
+      ],
+      "codes": 168955904,
+      "completeRecords": 16,
+      "exportSeconds": 2.8201,
+      "fileSHA256": "a6f721b508fc8e4512d45b5788169568931d1786f36ecb9eab540e5daf645591",
+      "fixedRecords": 16,
+      "probeVersion": 270,
+      "recording": "simulated-A.pxinput",
+      "recordsPerCard": 16,
+      "source": "simulation",
+      "test": "virtual-hold",
+      "trigger": {
+        "card": "A",
+        "input": 0,
+        "kind": "analogInputEdge",
+        "requestedMV": -9.675,
+        "rising": true
+      }
+    },
+    {
+      "arrays": [
+        {
+          "arraySHA256": "3174166ceae87d506aa44c6c38e78cefb7f7d3d6d8579fdae7b75df2efd52e77",
+          "card": "A",
+          "physicalSHA256": [
+            "f010b5bd742dae9d89a13c6bbdc40f4fb3b358358a5fc716eed614207108e54e",
+            "a68aa8e317fc35596d5900e44ef8b6a1726efef894dc1bc582dd16908c01d1ff",
+            "a68aa8e317fc35596d5900e44ef8b6a1726efef894dc1bc582dd16908c01d1ff",
+            "a68aa8e317fc35596d5900e44ef8b6a1726efef894dc1bc582dd16908c01d1ff",
+            "a68aa8e317fc35596d5900e44ef8b6a1726efef894dc1bc582dd16908c01d1ff",
+            "a68aa8e317fc35596d5900e44ef8b6a1726efef894dc1bc582dd16908c01d1ff",
+            "a68aa8e317fc35596d5900e44ef8b6a1726efef894dc1bc582dd16908c01d1ff",
+            "a68aa8e317fc35596d5900e44ef8b6a1726efef894dc1bc582dd16908c01d1ff",
+            "a68aa8e317fc35596d5900e44ef8b6a1726efef894dc1bc582dd16908c01d1ff",
+            "a68aa8e317fc35596d5900e44ef8b6a1726efef894dc1bc582dd16908c01d1ff",
+            "a68aa8e317fc35596d5900e44ef8b6a1726efef894dc1bc582dd16908c01d1ff",
+            "a68aa8e317fc35596d5900e44ef8b6a1726efef894dc1bc582dd16908c01d1ff",
+            "a68aa8e317fc35596d5900e44ef8b6a1726efef894dc1bc582dd16908c01d1ff",
+            "a68aa8e317fc35596d5900e44ef8b6a1726efef894dc1bc582dd16908c01d1ff",
+            "a68aa8e317fc35596d5900e44ef8b6a1726efef894dc1bc582dd16908c01d1ff",
+            "a68aa8e317fc35596d5900e44ef8b6a1726efef894dc1bc582dd16908c01d1ff"
+          ],
+          "tableSHA256": "02d8abeef2fd5add45bb4027d8e31b4476fb05bdff84c1bf85c8c99f3192ba54"
+        },
+        {
+          "arraySHA256": "4848980c11cbf4da0445de65ee5ceccbfc8ea6507d44fb728fdd223649903ded",
+          "card": "B",
+          "physicalSHA256": [
+            "963b03c43170a09edffc6eccbae37c19c2faf7289687a35edc34b26819fef3ee",
+            "af7aad2fc676385b904ef05a7805c5c021c62791454357fc1cb15747be4fae6f",
+            "af7aad2fc676385b904ef05a7805c5c021c62791454357fc1cb15747be4fae6f",
+            "af7aad2fc676385b904ef05a7805c5c021c62791454357fc1cb15747be4fae6f",
+            "af7aad2fc676385b904ef05a7805c5c021c62791454357fc1cb15747be4fae6f",
+            "af7aad2fc676385b904ef05a7805c5c021c62791454357fc1cb15747be4fae6f",
+            "af7aad2fc676385b904ef05a7805c5c021c62791454357fc1cb15747be4fae6f",
+            "af7aad2fc676385b904ef05a7805c5c021c62791454357fc1cb15747be4fae6f",
+            "af7aad2fc676385b904ef05a7805c5c021c62791454357fc1cb15747be4fae6f",
+            "af7aad2fc676385b904ef05a7805c5c021c62791454357fc1cb15747be4fae6f",
+            "af7aad2fc676385b904ef05a7805c5c021c62791454357fc1cb15747be4fae6f",
+            "af7aad2fc676385b904ef05a7805c5c021c62791454357fc1cb15747be4fae6f",
+            "af7aad2fc676385b904ef05a7805c5c021c62791454357fc1cb15747be4fae6f",
+            "af7aad2fc676385b904ef05a7805c5c021c62791454357fc1cb15747be4fae6f",
+            "af7aad2fc676385b904ef05a7805c5c021c62791454357fc1cb15747be4fae6f",
+            "af7aad2fc676385b904ef05a7805c5c021c62791454357fc1cb15747be4fae6f"
+          ],
+          "tableSHA256": "5edc6241af944023f477c2fb69fd6be18bc89fc1243d8939c87e990de0bc9a3c"
+        }
+      ],
+      "codes": 337911808,
+      "completeRecords": 32,
+      "exportSeconds": 5.32475,
+      "fileSHA256": "d8d294654885d8d83eba2b818662df4bea7c8f2dd7e08086a972c62d71a37e09",
+      "fixedRecords": 32,
+      "probeVersion": 272,
+      "recording": "AB.pxjoint",
+      "recordsPerCard": 16,
+      "source": "fixture",
+      "test": "virtual-shared-16",
+      "trigger": {
+        "card": "A",
+        "input": 0,
+        "kind": "analogInputEdge",
+        "receiverRoute": "PXI_Trig0",
+        "requestedMV": 20,
+        "rising": true
+      }
+    }
+  ],
+  "format": "SD200N01",
+  "layout": "candidate01_23",
+  "observed": {
+    "arrays": 51,
+    "codes": 1689559040,
+    "files": 48,
+    "fixedOffsetRecords": 92,
+    "records": 160
+  },
+  "physicalChannelsVerified": false,
+  "relativeDelayVerified": false,
+  "sampleOrderVerified": false,
+  "simulation": {
+    "arrays": 11,
+    "codes": 707502848,
+    "files": 8,
+    "fixedOffsetRecords": 55,
+    "records": 67
+  },
+  "timebaseVerified": false,
+  "unit": "code",
+  "voltageVerified": false
+}

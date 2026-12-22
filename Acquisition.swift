@@ -23,7 +23,18 @@ struct StreamSettings: Codable, Equatable {
 
 struct StreamPlan: Encodable {
     let payloadLimitBytesPerSecond: Int
+    // v50 verified four raw Int16 positions on every active 5160. File
+    // playback and the receiver queue retain only selected channel payloads.
+    static let rawGroupBytesPerBoard = 8
+    let rawBytesPerSecond: Double
+    let rawBytesPerBlock: Int
+    let rawRingBytes: Int
+    let rawRingBytesByCard: [String:Int]
+    let rawBudgetBytesPerSecond: Int
+    let rawRateFits: Bool
+    let rawRingFits: Bool
     let maxRateWithBudgetHz: Double
+    let maxPayloadRateHz: Double
     let bytesPerBlock: Int
     let ringBytes: Int
     let blockDurationS: Double
@@ -50,9 +61,22 @@ struct StreamPlan: Encodable {
         payloadLimitBytesPerSecond = min(busLimit, endpointLimit * channels / busiest)
         let base = ScopeSettings.baseClockHz
         let divisor = ceil(base * Double(2 * channels) / Double(payloadLimitBytesPerSecond))
-        maxRateWithBudgetHz = base / divisor
-        guard rate <= maxRateWithBudgetHz else {
-            let limit = Int(floor(maxRateWithBudgetHz))
+        maxPayloadRateHz = base / divisor
+        let boards = ["A","B"].filter { settings.channelCount($0)>0 }
+        let group = Self.rawGroupBytesPerBoard * boards.count
+        rawBudgetBytesPerSecond = min(busLimit,endpointLimit * boards.count)
+        maxRateWithBudgetHz = base / ceil(base * Double(group) / Double(rawBudgetBytesPerSecond))
+        rawBytesPerSecond = rate * Double(group)
+        rawRateFits = rate <= maxRateWithBudgetHz
+        rawBytesPerBlock = settings.samples * group
+        let each = settings.samples * Self.rawGroupBytesPerBoard * settings.stream.ringDepth
+        rawRingBytesByCard = Dictionary(uniqueKeysWithValues:boards.map { ($0,each) })
+        rawRingBytes = each * boards.count
+        rawRingFits = rawRingBytes <= StreamSettings.maxRingBytes
+        // Preserve import of existing captures with the former logical
+        // payload budget. Hardware preflight also enforces the raw budget.
+        guard rate <= maxPayloadRateHz else {
+            let limit = Int(floor(maxPayloadRateHz))
             throw ScopeError("连续流超过保留 20% 余量后的带宽预算。当前通道组合每路最高可规划 \(limit) S/s，或改用有限记录")
         }
         bytesPerBlock = settings.samples * 2 * channels
@@ -145,7 +169,7 @@ extension ScopeSettings {
             result.samples = 1_000_000
             result.pretrigger = 250_000
         case .continuous:
-            result.minimumRateHz = 10_000_000
+            result.minimumRateHz = 5_000_000
             result.samples = 65_536
             result.pretrigger = 0
             result.trigger.mode = .immediate

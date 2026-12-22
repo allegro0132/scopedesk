@@ -19,22 +19,52 @@ extension ScopeFrame {
     /// sample number. 'first' is a *row* offset into this export.
     static func exportedCSV(_ url: URL, header: String, first: Int, limit: Int, raw: Bool) throws -> ScopeFrame {
         let fields = header.split(separator: ",", omittingEmptySubsequences: false)
-        let timed = fields.first == "time_s"
+        let nominal = fields.first == "nominal_time_s"
+        let timed = fields.first == "time_s" || nominal
         let labels = fields.dropFirst().map { $0.split(separator: "_", maxSplits: 1, omittingEmptySubsequences: false) }
         let names = labels.map { String($0[0]) }
         let units = Set(labels.map { $0.count == 1 ? "V" : String($0[1]) })
         let math = names == ["M"]
         guard timed || fields.first == "sample", (1...8).contains(names.count), Set(names).count == names.count,
-              first < Waveform.maxSamples, units.count == 1, let suffix = units.first else {
+              first < Waveform.maxSamples, units.count == 1, let encodedSuffix = units.first else {
             throw ScopeError(L("Invalid CSV header, unit, or selection."))
         }
+        let simulatedCode = ["signed10-sim","mean-signed10-sim"].contains(encodedSuffix)
+        let suffix = simulatedCode ? String(encodedSuffix.dropLast(4)) : encodedSuffix
         let averaged = ["mean-code", "mean-word", "mean-signed10"].contains(suffix)
         let signedDMA = suffix == "signed10" || suffix == "mean-signed10"
-        let unit = signedDMA ? "code" : averaged ? String(suffix.dropFirst(5)) : suffix
+        let independent = suffix == estimatedABMV || suffix == modelABMV
+        let estimate = !math && (suffix == estimatedMV || suffix == modelMV || independent)
+        let unit = estimate ? estimatedMV : signedDMA ? "code" : averaged ? String(suffix.dropFirst(5)) : suffix
         guard !averaged || !raw else { throw ScopeError(L("Individual raw codes cannot be recovered from averaged samples.")) }
+        let mean = streamMeanSpec(for: names)
+        let streamMean = mean != nil
+        let streamPair = streamPairDivisor(for:names)
+        if streamPair != nil {
+            guard suffix=="signed10" || (estimate && !independent), !timed || nominal else {
+                throw ScopeError(L("Invalid CSV header, unit, or selection."))
+            }
+        }
+        if streamMean {
+            guard (suffix == "mean-signed10" || (estimate && !independent)),
+                  !raw, !timed || nominal else {
+                throw ScopeError(L("Invalid CSV header, unit, or selection."))
+            }
+        }
         let valid: ClosedRange<Int>?
-        if signedDMA {
-            guard !timed, names == ["DMA"] || Set(names).isSubset(of: laneNames) else {
+        let twoCards = Set(names).isSubset(of: jointLanes) || Set(names).isSubset(of: jointPairs)
+        let paired = Set(names).isSubset(of: pairNames) || Set(names).isSubset(of: jointPairs)
+        let lanes = Set(names).isSubset(of: laneNames) || Set(names).isSubset(of: jointLanes)
+        guard !nominal || ((signedDMA || estimate) && (lanes || paired || streamMean || streamPair != nil)) else {
+            throw ScopeError(L("Invalid CSV header, unit, or selection."))
+        }
+        if estimate {
+            guard !raw, !timed || nominal, independent == twoCards, lanes || paired || streamMean || streamPair != nil else {
+                throw ScopeError(L("Invalid CSV header, unit, or selection."))
+            }
+            valid = nil
+        } else if signedDMA {
+            guard !timed || nominal, names == ["DMA"] || lanes || paired || streamMean || streamPair != nil else {
                 throw ScopeError(L("A signed10 CSV file must contain a DMA stream or its split lanes."))
             }
             valid = -512...511
@@ -95,8 +125,28 @@ extension ScopeFrame {
             guard times.count >= 2, let t0 = times.first, let t1 = times.last else {
                 throw ScopeError(L("A time-based CSV file needs at least two samples to establish the timebase."))
             }
-            let step = (t1 - t0) / Double(rows - 1)
+            var step = (t1 - t0) / Double(rows - 1)
             let tolerance = max(step * 1e-5, 4 * max(t0.ulp, t1.ulp))
+            if let divisor=streamPair {
+                let period=Double(divisor)/2.5e9
+                // Odd cuts start on L2/L3. Recover that phase from the absolute
+                // nominal axis, even after a one-trace or repeated CSV export.
+                guard t0>=0, abs(step-period)<=period*1e-5,
+                      let origin=Int(exactly:(t0/period).rounded()),
+                      origin<=Int.max-Waveform.maxSamples,
+                      max(t0.ulp,t1.ulp)*8 < period,
+                      abs(t0-Double(origin)*period)<=tolerance else {
+                    throw ScopeError(L("The CSV file has uneven time intervals or missing samples."))
+                }
+                base=origin
+                step=period
+            }
+            if let mean {
+                let nominal = Double(mean.width) * (Double(mean.divisor)/1.25e9)
+                guard abs(nominal - step) <= nominal * 1e-5 else {
+                    throw ScopeError(L("The CSV file has uneven time intervals or missing samples."))
+                }
+            }
             guard times.indices.allSatisfy({ abs(times[$0] - (t0 + Double($0) * step)) <= tolerance }) else {
                 throw ScopeError(L("The CSV file has uneven time intervals or missing samples."))
             }
@@ -104,11 +154,40 @@ extension ScopeFrame {
             dt = step
         }
         var details = ["firstSample": String(base), "availableSamples": String(rows)]
-        if signedDMA { details["encoding"] = "signed10" }
-        if averaged { details["acquisition"] = "average"; details["averages"] = "unknown" }
-        if Set(names).isSubset(of: laneNames) {
-            details["layout"] = "stride4"
-            details["indexRule"] = "word = 4 * sample + lane"
+        if simulatedCode { details["simulated"]="true" }
+        if signedDMA { details["encoding"] = streamMean ? "mean-signed10" : "signed10" }
+        if let divisor=streamPair {
+            describeStreamPairs(divisor,in:&details)
+            details["streamFirstGroup"]=String((base+first)/2)
+            details["streamLastGroup"]=String((base+first+columns[0].count-1)/2)
+            if nominal { details["timeOrigin"]="firstRetainedGroup" }
+        }
+        if let mean { describeStreamMean(mean.width, divisor:mean.divisor, in:&details) }
+        else if averaged { details["acquisition"] = "average"; details["averages"] = "unknown" }
+        if estimate {
+            details["levelEstimate"]="importedEstimate"
+            details["unit"]=estimatedMV
+            details["voltageVerified"]="false"
+            if independent {
+                details["perCardScale"]="true"
+                details["relativeDelayVerified"]="false"
+            }
+            if suffix==modelMV || suffix==modelABMV { details["simulated"]="true" }
+        }
+        if nominal || paired || twoCards || estimate {
+            details["physicalChannelsVerified"]="false"
+            details["timebaseVerified"]="false"
+            details["calibrated"]="false"
+        }
+        if nominal { details["timingMode"]="nominal" }
+        if paired {
+            details["layout"]="candidate01_23"
+            details["samplesPerGroup"]="2"
+            details["orderVerified"]="false"
+        }
+        if lanes {
+            details["layout"] = twoCards ? "perCardStride4":"stride4"
+            details["indexRule"] = twoCards ? "per card, word = 4 * sample + lane":"word = 4 * sample + lane"
         }
         let metadata = Metadata(format: math ? "math" : "csv", origin: "file",
                                 totalSamples: base + rows, details: details)

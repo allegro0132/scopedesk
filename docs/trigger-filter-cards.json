@@ -1,0 +1,34 @@
+{
+  "externalSignalVerified": false,
+  "hardwareAccess": false,
+  "niScope": "26.8.0",
+  "offline": true,
+  "runs": {
+    "synthetic": {
+      "checkedWritesAndWaits": 207,
+      "commands": "7a9a668f445189f0ac5000459af486d17c7ebf40fb7b417348af7156216258a1",
+      "inputChecks": 68,
+      "plans": 136,
+      "routeCommits": 22
+    },
+    "v100-A": {
+      "checkedWritesAndWaits": 207,
+      "commands": "126afcb79fdb889aa511d978b1a207ee6741ab86d094510341e04cf27756f3ba",
+      "inputChecks": 68,
+      "plans": 136,
+      "routeCommits": 22
+    },
+    "v100-B": {
+      "checkedWritesAndWaits": 207,
+      "commands": "f37e4331b51d916ce3418c6933a88f554e754760e43e73357f951aa562eac6fa",
+      "inputChecks": 68,
+      "plans": 136,
+      "routeCommits": 22
+    }
+  },
+  "sources": [
+    "CH0",
+    "CH1",
+    "TRIG"
+  ]
+}

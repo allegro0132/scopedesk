@@ -1,0 +1,96 @@
+{
+  "interface": 280,
+  "hardwareOperations": 0,
+  "sourceVersion": 279,
+  "sourceStatusSHA256": "728526c1aa0befd587e3d904787859f5670138005e79cf4c659f6969844a928b",
+  "offlineAdjustments": [
+    "cards[0].probe.ProbeVersion := 280",
+    "cards[1].probe.ProbeVersion := 280"
+  ],
+  "test": "SD200Target(status) + DeskStreamPlan(target,preferred:method,single:seconds,duo:DeskDuoChoice())",
+  "includesDrawing": false,
+  "includesHardwareIO": false,
+  "timing": {
+    "build": "arm64, -O -whole-module-optimization, PXIE_NATIVE_DESK",
+    "unit": "milliseconds",
+    "runs": 5,
+    "order": "alternate previous and current versions on each run",
+    "warmupSecondsChoice": 1,
+    "durationChoicesPerRun": [
+      4,
+      40,
+      1,
+      4,
+      40,
+      1,
+      4,
+      40,
+      1
+    ],
+    "metric": "median per run, then median of the five medians",
+    "methods": {
+      "single": {
+        "baseline": [
+          34.666,
+          35.104,
+          34.788,
+          34.439,
+          34.557
+        ],
+        "optimized": [
+          1.54,
+          1.539,
+          1.595,
+          1.535,
+          1.534
+        ],
+        "baselineMedianMS": 34.666,
+        "optimizedMedianMS": 1.539
+      },
+      "dual": {
+        "baseline": [
+          7.367,
+          7.375,
+          7.39,
+          7.354,
+          7.383
+        ],
+        "optimized": [
+          1.404,
+          1.407,
+          1.46,
+          1.412,
+          1.407
+        ],
+        "baselineMedianMS": 7.375,
+        "optimizedMedianMS": 1.407
+      },
+      "startStream": {
+        "baseline": [
+          34.258,
+          34.327,
+          34.081,
+          34.314,
+          34.119
+        ],
+        "optimized": [
+          1.534,
+          1.534,
+          1.588,
+          1.534,
+          1.532
+        ],
+        "baselineMedianMS": 34.258,
+        "optimizedMedianMS": 1.534
+      }
+    }
+  },
+  "projection": {
+    "recordedStates": 178,
+    "cases": 356,
+    "acceptedForMenuComparison": 70,
+    "rejectedBeforeMenu": 286,
+    "orderedMenusCompared": 1960,
+    "nextRoundDecisionsCompared": 79744
+  }
+}

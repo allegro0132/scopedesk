@@ -1,0 +1,289 @@
+{
+  "externalVoltageVerified": false,
+  "matchingPreviews": {
+    "A-record": {
+      "distinctEdgeCodes": 578,
+      "distinctPairs": 747,
+      "lower": {
+        "activeMV": 100.39191700987554,
+        "highDAC": 2320,
+        "lowDAC": 2225,
+        "nominalUV": 100500,
+        "rearmMV": 20.451390614661168
+      },
+      "sameEdgeUV": [
+        101000
+      ],
+      "samePairUV": [
+        101000
+      ],
+      "selected": {
+        "acquisition": "records",
+        "activeMV": 101.10638046327017,
+        "applied": false,
+        "bandwidthMHz": 20,
+        "card": "A",
+        "centerSteps": -2,
+        "coupling": "AC",
+        "errorMV": -0.018619536729829633,
+        "highDAC": 2321,
+        "hysteresisPercent": 5,
+        "impedanceOhms": 1000000,
+        "input": 0,
+        "lowDAC": 2226,
+        "nominalUV": 101000,
+        "pathKey": 160891880,
+        "presetField": 1000,
+        "qualifiedBandwidthMHz": 20,
+        "rangeMV": 1000,
+        "rearmMV": 21.17908483377312,
+        "registryID": "0x100001404",
+        "requestedUV": 101125,
+        "rising": true,
+        "shared": false,
+        "step": 202,
+        "stepUV": 500,
+        "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+        "version": 229,
+        "voltageVerified": false
+      },
+      "upper": {
+        "activeMV": 101.82084391666483,
+        "highDAC": 2322,
+        "lowDAC": 2227,
+        "nominalUV": 101500,
+        "rearmMV": 21.906779052885085
+      },
+      "validSettings": 826
+    },
+    "A-stream": {
+      "distinctEdgeCodes": 191,
+      "distinctPairs": 191,
+      "lower": {
+        "activeMV": 100.02488347524944,
+        "highDAC": 2232,
+        "lowDAC": 2139,
+        "nominalUV": 100000,
+        "rearmMV": 20.375438135134846
+      },
+      "sameEdgeUV": [
+        102500
+      ],
+      "samePairUV": [
+        102500
+      ],
+      "selected": {
+        "acquisition": "stream",
+        "activeMV": 102.16827383543337,
+        "applied": false,
+        "bandwidthMHz": 20,
+        "card": "A",
+        "centerSteps": 0,
+        "coupling": "DC",
+        "errorMV": 1.043273835433368,
+        "highDAC": 2235,
+        "hysteresisPercent": 5,
+        "impedanceOhms": 1000000,
+        "input": 0,
+        "lowDAC": 2142,
+        "nominalUV": 102500,
+        "pathKey": 1000,
+        "presetField": 1000,
+        "qualifiedBandwidthMHz": 20,
+        "rangeMV": 1000,
+        "rearmMV": 22.558520792470723,
+        "registryID": "0x100001404",
+        "requestedUV": 101125,
+        "rising": true,
+        "shared": false,
+        "step": 41,
+        "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+        "version": 229,
+        "voltageVerified": false
+      },
+      "upper": {
+        "activeMV": 105.02612764901193,
+        "highDAC": 2239,
+        "lowDAC": 2146,
+        "nominalUV": 105000,
+        "rearmMV": 25.469297668918557
+      },
+      "validSettings": 191
+    },
+    "B-record": {
+      "distinctEdgeCodes": 663,
+      "distinctPairs": 866,
+      "lower": {
+        "activeMV": -86.74107237308839,
+        "highDAC": 2031,
+        "lowDAC": 1868,
+        "nominalUV": -86500,
+        "rearmMV": -30.402789310936026
+      },
+      "sameEdgeUV": [
+        -86000
+      ],
+      "samePairUV": [
+        -86000
+      ],
+      "selected": {
+        "acquisition": "records",
+        "activeMV": -85.98680217853978,
+        "applied": false,
+        "bandwidthMHz": 20,
+        "card": "B",
+        "centerSteps": 0,
+        "coupling": "DC",
+        "errorMV": 0.2631978214602242,
+        "highDAC": 2031,
+        "hysteresisPercent": 0,
+        "impedanceOhms": 1000000,
+        "input": 1,
+        "lowDAC": 1869,
+        "nominalUV": -86000,
+        "pathKey": 1000,
+        "presetField": 1000,
+        "qualifiedBandwidthMHz": 20,
+        "rangeMV": 1000,
+        "rearmMV": -30.402789310936026,
+        "registryID": "0x100001405",
+        "requestedUV": -86250,
+        "rising": false,
+        "shared": false,
+        "step": -172,
+        "stepUV": 500,
+        "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+        "version": 229,
+        "voltageVerified": false
+      },
+      "upper": {
+        "activeMV": -85.2325319839912,
+        "highDAC": 2032,
+        "lowDAC": 1870,
+        "nominalUV": -85500,
+        "rearmMV": -29.66125786432783
+      },
+      "validSettings": 1001
+    }
+  },
+  "neighborsCalculatedOnly": true,
+  "quietReceipts": {
+    "A": [
+      {
+        "arm": 1,
+        "highDAC": 2321,
+        "key": 160930384,
+        "lowDAC": 2226,
+        "waitUS": 40082
+      },
+      {
+        "arm": 2,
+        "highDAC": 2321,
+        "key": 160930384,
+        "lowDAC": 2226,
+        "waitUS": 40042
+      },
+      {
+        "arm": 3,
+        "highDAC": 2321,
+        "key": 160930384,
+        "lowDAC": 2226,
+        "waitUS": 40093
+      },
+      {
+        "arm": 4,
+        "highDAC": 2321,
+        "key": 160930384,
+        "lowDAC": 2226,
+        "waitUS": 40100
+      }
+    ],
+    "B": [
+      {
+        "arm": 1,
+        "highDAC": 2031,
+        "key": 37223,
+        "lowDAC": 1869,
+        "waitUS": 40175
+      },
+      {
+        "arm": 2,
+        "highDAC": 2031,
+        "key": 37223,
+        "lowDAC": 1869,
+        "waitUS": 40173
+      },
+      {
+        "arm": 3,
+        "highDAC": 2031,
+        "key": 37223,
+        "lowDAC": 1869,
+        "waitUS": 40339
+      },
+      {
+        "arm": 4,
+        "highDAC": 2031,
+        "key": 37223,
+        "lowDAC": 1869,
+        "waitUS": 40051
+      }
+    ]
+  },
+  "session": 229,
+  "zeroOffsetExample": {
+    "distinctEdgeCodes": 666,
+    "distinctPairs": 862,
+    "lower": {
+      "activeMV": 100.02488347524944,
+      "highDAC": 2232,
+      "lowDAC": 2139,
+      "nominalUV": 100000,
+      "rearmMV": 20.375438135134846
+    },
+    "sameEdgeUV": [
+      100500,
+      101000
+    ],
+    "samePairUV": [
+      101000
+    ],
+    "selected": {
+      "acquisition": "records",
+      "activeMV": 100.73934692864408,
+      "applied": false,
+      "bandwidthMHz": 20,
+      "card": "A",
+      "centerSteps": 0,
+      "coupling": "AC",
+      "errorMV": -0.2606530713559181,
+      "highDAC": 2233,
+      "hysteresisPercent": 5,
+      "impedanceOhms": 1000000,
+      "input": 0,
+      "lowDAC": 2140,
+      "nominalUV": 101000,
+      "pathKey": 16778216,
+      "presetField": 1000,
+      "qualifiedBandwidthMHz": 20,
+      "rangeMV": 1000,
+      "rearmMV": 21.103132354246807,
+      "registryID": "0x100001404",
+      "requestedUV": 101000,
+      "rising": true,
+      "shared": false,
+      "step": 202,
+      "stepUV": 500,
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "version": 229,
+      "voltageVerified": false
+    },
+    "upper": {
+      "activeMV": 101.45381038203872,
+      "highDAC": 2234,
+      "lowDAC": 2141,
+      "nominalUV": 101500,
+      "rearmMV": 21.830826573358763
+    },
+    "validSettings": 951
+  }
+}

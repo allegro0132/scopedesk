@@ -1,0 +1,59 @@
+{
+  "applied": false,
+  "boards": [
+    {
+      "activeAndRearm": 2016,
+      "card": "A",
+      "coverage": {
+        "ac": 40,
+        "falling": 1008,
+        "h0": 504,
+        "h1": 504,
+        "h10": 504,
+        "h5": 504,
+        "offset": 80,
+        "rising": 1008,
+        "wide50": 32
+      },
+      "frontPaths": 64,
+      "integerCodes": 65536,
+      "maxScaleRoundoffMV": 1.1368683772161603e-13,
+      "previewVersion": 223,
+      "requests": {
+        "records": 1024,
+        "stream": 992
+      },
+      "settingsSHA256": "294d79d62529565bc0c517a6e995c1491179adf5dc328d55b09e4c84b14ab415",
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+    },
+    {
+      "activeAndRearm": 1008,
+      "card": "B",
+      "coverage": {
+        "ac": 16,
+        "falling": 504,
+        "h0": 252,
+        "h1": 252,
+        "h10": 252,
+        "h5": 252,
+        "offset": 32,
+        "rising": 504,
+        "wide50": 16
+      },
+      "frontPaths": 64,
+      "integerCodes": 65536,
+      "maxScaleRoundoffMV": 2.2737367544323206e-13,
+      "previewVersion": 223,
+      "requests": {
+        "records": 512,
+        "stream": 496
+      },
+      "settingsSHA256": "89287ede1ac5320dff51ea9b56138b8fb242d8f2aefeb8ca4f5fb2a69c605c91",
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+    }
+  ],
+  "comparison": "virtual",
+  "model": "NI-SCOPE 26.8",
+  "session": 192,
+  "voltageVerified": false
+}

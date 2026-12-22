@@ -3,7 +3,78 @@ import Foundation
 /// A page in one record. Index 0 means source sample 'first', at 'startS'.
 /// Never attach a fictitious sampling rate to a register or a DMA dump.
 struct ScopeFrame: Sendable {
+    /// An explicit estimate stays distinct from a calibrated volt input in
+    /// meters, exports and reopened CSV files, including nominal-clock views.
+    static let estimatedMV = "mV-est"
+    static let modelMV = "mV-est-sim"
+    static let estimatedABMV = "mV-est-ab"
+    static let modelABMV = "mV-est-ab-sim"
     static let laneNames = ["L0", "L1", "L2", "L3"]
+    static let pairNames = ["Pair01","Pair23"]
+    // Each label preserves both original lane numbers and the number of
+    // retained groups in a bin, including when a single trace is exported.
+    static let streamMeanWidths = [1, 2, 4, 5, 10]
+    static let streamDivisors = [500, 750, 1250, 2500, 5000, 6250, 12500]
+
+    // The decimated stream has a different layout from a full-rate record.
+    // Keep the divisor even on the sample-index axis and on a single trace.
+    static func streamPairLabels(_ divisor:Int) -> [String] {
+        ["Pair02D\(divisor)", "Pair13D\(divisor)"]
+    }
+    static func streamPairDivisor(for names:[String]) -> Int? {
+        guard (1...2).contains(names.count), Set(names).count==names.count else { return nil }
+        let subset=Set(names)
+        return streamDivisors.first { subset.isSubset(of:streamPairLabels($0)) }
+    }
+    static func describeStreamPairs(_ divisor:Int, in details:inout [String:String]) {
+        details["divisor"]=String(divisor)
+        details["nominalGroupsPerSecond"]=String(1_250_000_000/divisor)
+        details["layout"]="candidate02_13"
+        details["streamInputLayout"]="02_13"
+        details["samplesPerGroup"]="2"
+        details["softwareReduction"]="none"
+        for field in ["sampleOrderVerified","orderVerified","physicalChannelsVerified","timebaseVerified",
+                      "calibrated","voltageVerified"] { details[field]="false" }
+    }
+    static func meanBinUS(_ width:Int, divisor:Int) -> String {
+        // In tenths of a microsecond, every supported divisor is exact.
+        let tenths=width*(divisor/125)
+        return tenths%10==0 ? String(tenths/10):String(tenths/10)+"."+String(tenths%10)
+    }
+    // Preserve v177 CSV labels. An explicit divisor distinguishes the
+    // new layout even on a sample-index axis or with only one trace.
+    static func streamMeanLabels(_ width: Int, divisor:Int) -> [String] {
+        let rate = divisor==1250 ? "":"D"+String(divisor)
+        return ["Mean02x\(width)"+rate, "Mean13x\(width)"+rate]
+    }
+    static func streamMeanSpec(for names: [String]) -> (width:Int,divisor:Int)? {
+        guard !names.isEmpty, names.count <= 2, Set(names).count == names.count else { return nil }
+        let selected=Set(names)
+        for divisor in streamDivisors {
+            for n in streamMeanWidths where selected.isSubset(of:streamMeanLabels(n,divisor:divisor)) {
+                return (n,divisor)
+            }
+        }
+        return nil
+    }
+    static func streamMeanWidth(for names: [String]) -> Int? { streamMeanSpec(for:names)?.width }
+    static func describeStreamMean(_ width:Int, divisor:Int, in details: inout [String:String]) {
+        details["divisor"]=String(divisor)
+        details["nominalGroupsPerSecond"]=String(1_250_000_000/divisor)
+        details["layout"] = "streamMean02_13"
+        details["streamMeanGroups"] = String(width)
+        details["codesPerMean"] = String(2 * width)
+        details["softwareReduction"] = "nonOverlappingMean"
+        details["streamInputLayout"] = "02_13"
+        details["timebaseVerified"] = "false"
+        details["physicalChannelsVerified"] = "false"
+        details["calibrated"] = "false"
+        details["voltageVerified"] = "false"
+        details["sampleOrderVerified"] = "false"
+    }
+    static let jointLanes = ["AL0","AL1","AL2","AL3","BL0","BL1","BL2","BL3"]
+    static let jointPairs = ["APair01","APair23","BPair01","BPair23"]
+    var nominalClock: Bool { intervalS != nil && metadata.details["timingMode"]=="nominal" }
     struct Metadata: Codable, Equatable, Sendable {
         /// Bind the low part of a sample timestamp to its rounded high part.
         /// Reusing metadata with a different axis must not shift that axis.
@@ -40,9 +111,44 @@ struct ScopeFrame: Sendable {
               metadata.record >= 1, metadata.record <= metadata.records else {
             throw ScopeError(L("Invalid waveform record number, starting sample, or sample count."))
         }
+        let set=Set(channels)
+        let independent = metadata.details["perCardScale"]=="true"
+        let mean = Self.streamMeanSpec(for: channels)
+        let interleaved = Self.streamPairDivisor(for: channels)
+        if let divisor=interleaved {
+            let info=metadata.details
+            guard !independent, info["layout"]=="candidate02_13", info["streamInputLayout"]=="02_13",
+                  info["divisor"]==String(divisor), info["samplesPerGroup"]=="2",
+                  info["sampleOrderVerified"]=="false", info["orderVerified"]=="false",
+                  info["timebaseVerified"]=="false", info["physicalChannelsVerified"]=="false",
+                  info["calibrated"]=="false", info["voltageVerified"]=="false",
+                  info["softwareReduction"]=="none", info["streamMeanGroups"]==nil,
+                  info["averages"]==nil, info["acquisition"] != "average",
+                  unit==Self.estimatedMV || (unit=="code" && info["encoding"]=="signed10"),
+                  (intervalS != nil)==(info["timingMode"]=="nominal") else {
+                throw ScopeError(L("Invalid CSV header, unit, or selection."))
+            }
+            if let dt=intervalS {
+                let expected=Double(divisor)/2.5e9
+                guard abs(dt-expected)<=expected*1e-5 else {
+                    throw ScopeError(L("The CSV file has uneven time intervals or missing samples."))
+                }
+            }
+        } else if metadata.details["layout"]=="candidate02_13" && metadata.format != "math" {
+            throw ScopeError(L("Invalid CSV header, unit, or selection."))
+        }
+        let namesOK = independent ?
+            ((set.isSubset(of:Self.jointLanes) || set.isSubset(of:Self.jointPairs)) &&
+             metadata.details["relativeDelayVerified"]=="false" && metadata.details["timebaseVerified"]=="false") :
+            (set.isSubset(of:Self.laneNames) || set.isSubset(of:Self.pairNames) || interleaved != nil ||
+             (mean.map { String($0.width) } == metadata.details["streamMeanGroups"] &&
+              mean.map { String($0.divisor) } == metadata.details["divisor"] &&
+              metadata.details["streamMeanGroups"] != nil && metadata.details["layout"] == "streamMean02_13"))
+        let estimate = unit == Self.estimatedMV && namesOK && metadata.details["voltageVerified"] == "false" &&
+            metadata.details["calibrated"] == "false" && metadata.details["physicalChannelsVerified"] == "false"
         let isMath = metadata.format == "math" && Self.mathUnit(unit)
         guard Set(channels) == Set(values.keys), channels.count == values.count,
-              channels.allSatisfy(Self.identifier), isMath || ["V", "code", "word", "FS"].contains(unit) else {
+              channels.allSatisfy(Self.identifier), isMath || estimate || ["V", "code", "word", "FS"].contains(unit) else {
             throw ScopeError(L("Invalid waveform channels, channel order, or unit."))
         }
         let limit = sqrt(Double.greatestFiniteMagnitude / Double(n) / 2)
@@ -214,16 +320,26 @@ struct ScopeFrame: Sendable {
                               metadata: info)
     }
 
-    /// A time column is present only for frames with a known clock. Untimed
+    /// Explicit nominal SD200 timing has its own CSV heading. Untimed
     /// samples keep their original indices, including after a page or slice.
     func csv() -> Data {
         let columns = channels.compactMap { values[$0] }
-        let averaged = metadata.details["averages"] != nil && ["code", "word"].contains(unit)
-        let signedDMA = unit == "code" && metadata.details["encoding"] == "signed10" &&
-            (channels == ["DMA"] || Set(channels).isSubset(of: Self.laneNames))
-        let suffix = (averaged ? "mean-" : "") + (signedDMA ? "signed10" : unit)
+        let streamMean = Self.streamMeanWidth(for: channels) != nil
+        let averaged = (metadata.details["averages"] != nil || streamMean) && ["code", "word"].contains(unit)
+        let signedDMA = unit == "code" && (metadata.details["encoding"] == "signed10" || streamMean) &&
+            (channels == ["DMA"] || streamMean || Self.streamPairDivisor(for:channels) != nil ||
+             Set(channels).isSubset(of: Self.laneNames) ||
+             Set(channels).isSubset(of: Self.pairNames) || Set(channels).isSubset(of: Self.jointLanes) ||
+             Set(channels).isSubset(of: Self.jointPairs))
+        let estimate = unit == Self.estimatedMV && metadata.format != "math"
+        let model = estimate && metadata.details["simulated"]=="true"
+        let displayUnit = estimate && metadata.details["perCardScale"]=="true" ?
+            (model ? Self.modelABMV:Self.estimatedABMV) : (model ? Self.modelMV:unit)
+        let rawUnit=metadata.details["simulated"]=="true" ? "signed10-sim":"signed10"
+        let suffix = (averaged ? "mean-" : "") + (signedDMA ? rawUnit : displayUnit)
         let names = channels.map { unit == "V" ? $0 : "\($0)_\(suffix)" }
-        let header = [intervalS == nil ? "sample" : "time_s"] + names
+        let clockColumn = nominalClock && (signedDMA || estimate) ? "nominal_time_s" : "time_s"
+        let header = [intervalS == nil ? "sample" : clockColumn] + names
         var out = Data((header.joined(separator: ",") + "\n").utf8)
         for i in 0..<count {
             var line: String

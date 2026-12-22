@@ -1,0 +1,334 @@
+{
+  "boards": [
+    {
+      "card": "A",
+      "comparisons": [
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "116205958e5c02357e242708a56d5d40b0bf0e80823520a7317ae781eaf4e843",
+          "rangeMV": 50
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "9ac7ac3fcc27d5b533fbb2e1d9972a093555cfe8d921fc88aa42ed697ea8c87b",
+          "rangeMV": 50
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "44dd2cb188ee4671c50d289275b68ac2714df5ab428acb4b55f1f15ddc157a26",
+          "rangeMV": 50
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "6c2e69fb4598b9a6183572490fcafb9a793a25d76c30e2250cd599805173d5c6",
+          "rangeMV": 100
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "6c79c25377a2ef93e3c958d431c68ce868210a34343d887d208379e412401828",
+          "rangeMV": 100
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "ce4ebcf8d521e34832e8e48334383c228f81b36053cc600e0b64f62d9e666588",
+          "rangeMV": 100
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "a84d593429106149b01d7adeea3e785fd56c52612fe6dd443252fb07a41c13eb",
+          "rangeMV": 200
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "509cef35d67247439b5efbc182e4a34571bc5aed6ea96c69c290706ec4122393",
+          "rangeMV": 200
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "b53d71999eab18a18381e083c8be9d868af5adda5bdd9539e25e1e62d3366034",
+          "rangeMV": 200
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "62861ac38d8de5b8e7e97bd56d29d07c665b900364488fb09554ab2ec76125fc",
+          "rangeMV": 500
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "aa3737a790a9619b38d2650ea819d51f9537e32d8e4ad0864288d36b40088257",
+          "rangeMV": 500
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "96da520eba99dd11f87b5ec34c96a082451114fca9fc7a3740bb102152afe827",
+          "rangeMV": 500
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "feeb20f401123c6fa7de008ff95b5ad128d7c93b1246769e5fa4b06ca8556b35",
+          "rangeMV": 1000
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "92612e7e0b4af25ef8fb3712a56b18709ee3112eb4599da8caae42f8d8c52775",
+          "rangeMV": 1000
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "eef2e905a4369d9d414f4915072022be416b987b0d6fa4c9bf6ae1d18b38c13d",
+          "rangeMV": 1000
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "f2cb66971fde7e0376fa5392dc1abebbfe7211ae7a09c2ac79cae5878dcd9144",
+          "rangeMV": 2000
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "bf5b38517b3deb80dff503aec3476b8b62e1d0b8d10e2909193643e8f0855beb",
+          "rangeMV": 2000
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "d9806f311c920c8114771bf5eae3d95b0a8496fc784aa8855983e6af3b1230a4",
+          "rangeMV": 2000
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "8a31278286e05b02e43af5889aaf1879512a0c30a866df49dd047f734750fc50",
+          "rangeMV": 5000
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "f48669b5be3628f751a6e9af92d9c57659f56f5a8dda30404f27870a83d033e0",
+          "rangeMV": 5000
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "5f6b04febecb5eafdb93866ab5cf36b7becc91c3183fb7867686ab324d7dc147",
+          "rangeMV": 5000
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "caab4f551729f480579deccf4e0712b0aa951dd7278217015e6773dcf966d473",
+          "rangeMV": 10000
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "ae1faf6b6aa649d8b47a1de29b733e4dda333c9b1ddf49878a47c02a6c738321",
+          "rangeMV": 10000
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "d379d1f55f29195a5b0d272e50ea92595f309a60600ba0c8b9d0e5e0c0712560",
+          "rangeMV": 10000
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "63dc350cb8f2422f1127c9a171e4efe5ee2f2502ff3842edb785bcc483cf715f",
+          "rangeMV": 20000
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "fea09d8f4b2fbb9d37f16d1af4d925fa5610397ed97cdbde64b43fb8d4e72fbf",
+          "rangeMV": 20000
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "395487d2757db220802362431d9d86d78078638338427efc90a47ce07debc8a8",
+          "rangeMV": 20000
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "b29b8ab29211453ced892f81aecd5baadf70149663279380ca2429923aedf202",
+          "rangeMV": 50000
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "c361d9ba9d49d1756e2c817ae996a8b68933517d371d394b875699d80d56b82b",
+          "rangeMV": 50000
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "c3e37ee6f97b872b5bf5b0b6ad3aa9c39fab261f5b315793f5a2d9564dfa0ec8",
+          "rangeMV": 50000
+        }
+      ],
+      "numericSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "serialSHA256": "ee87c547543ffe154b4b27f743f56b9e62c6de7e7124e6e94cfe8d1957f2bbcb",
+      "shortRequests": 1392
+    },
+    {
+      "card": "B",
+      "comparisons": [
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "46bf1c1eb7292be51d4e9e604086697b4fba29a5b9cb203d96feb2b667ed9e5e",
+          "rangeMV": 50
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "960e8e360a9c885927397be35289aa7a0a84cf477e0697c021c60114f52faf99",
+          "rangeMV": 50
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "aae2e5f214a4322e9386283f0633d03ef94d4cace7e1658e4d747850c9fa7220",
+          "rangeMV": 50
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "c19dd60f0cf47f0987efc97308a6f64cfdc709287f7a4eea9f45c7a1ce6ca9ce",
+          "rangeMV": 100
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "8849d77534ff70ac38e10ab82eef6cdf62851b1bb38d54841cd9cda07a628a6e",
+          "rangeMV": 100
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "4d36918ef0ab1dc649c90f86f5861e7e1d451ee57b6be9e7972a469ec1c90016",
+          "rangeMV": 100
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "36e105e761c10f689799c025be59671dd164dcdac9bf8ea1e18e27e5a95292f6",
+          "rangeMV": 200
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "24f1782b239e6f939d00e61c61de78cb471d1aa5e2058b183831d37b54ccabfb",
+          "rangeMV": 200
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "0012b776b0f051568be94c61310ab07273186adc39bf9347af89a39774d89075",
+          "rangeMV": 200
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "2f1f2142fdee933d7f169e6cb22f22fb6f6e48bfa070420df21a6412c2be31eb",
+          "rangeMV": 500
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "1ecb49bb094420f1c661bf9f917b180595fbaaf7706936e859b7896f58081bb8",
+          "rangeMV": 500
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "15adb40855e101dae162581e5068d1d5891872d2e06666e990561cc318a44cb5",
+          "rangeMV": 500
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "7bf0057de2ae1386e82b53f10e0d345aa94bae7f3206ba75f739e32494f31312",
+          "rangeMV": 1000
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "18671c0a0c8be42bc450458b7fb887e4afc16cd39c3afe13600edfcad4790603",
+          "rangeMV": 1000
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "9d628c7b6dc7850d7a1026ab538f0f511318fd0163a6894162fe05d482e2d716",
+          "rangeMV": 1000
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "683a88121877cc5207c52efd6393f9f2bff6bee6968e89ee79f0d50d46a62068",
+          "rangeMV": 2000
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "d55c9dd3b9897873f4927f87efd722b18ad369532b093f2d1f06e5a478402050",
+          "rangeMV": 2000
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "c846bf0fdb319ec1c6e2221f0678336d527aada1fbf97815cbdae1ce3d76b37d",
+          "rangeMV": 2000
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "4467b31f94b5cdc5f106a7b8b896b9670a8e275f3be9d8345be48c781d76a6c3",
+          "rangeMV": 5000
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "5864116a3f4c950f15367cd144b02305f078b11b0906a9129132070e426ead69",
+          "rangeMV": 5000
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "60338f970ac9086a7effe19155212ebe54f1998da04168ea421ef412bc819e52",
+          "rangeMV": 5000
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "6677bf033a63bf5a372fa1b97ba0df6d3b5538f7204b2650df956e5faf0433cd",
+          "rangeMV": 10000
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "9ff1ea29350683efec924ad26635755ee212b5fcfe0b037f9401706753148426",
+          "rangeMV": 10000
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "c8451f420305163161477c02d830e910ce611eff9be01daf4acab60b3f83b2d4",
+          "rangeMV": 10000
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "182e8e76e64015172982cb92c758f12c7ce12ec1c2aeb0d163320060cefcb159",
+          "rangeMV": 20000
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "44e19100c5e698cfaac4e2788fde32bd948ca988b5c84f5e64e4646ad26ffd60",
+          "rangeMV": 20000
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "03f7a6331f840b4180001ea6db03dfff63f77e30d0e587a927ca32e3172302c1",
+          "rangeMV": 20000
+        },
+        {
+          "bandMHz": 20,
+          "payloadSHA256": "d03ec002d9158724e99930cc0c76c3e69186909e18eedad26b147fb46086b89c",
+          "rangeMV": 50000
+        },
+        {
+          "bandMHz": 175,
+          "payloadSHA256": "4c89f64693eab4ed6271d504a653e00063db23934dcf06bb7a6e5656c4df2724",
+          "rangeMV": 50000
+        },
+        {
+          "bandMHz": 300,
+          "payloadSHA256": "274673a90d0a4d9341705d0cd4621f7e37b573130b0dc69d6905b5270c282caa",
+          "rangeMV": 50000
+        }
+      ],
+      "numericSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "serialSHA256": "74d2ea7cb0e6df74f8a392ff1f39334feed2d73887f41ab936ab2d2a6ae1e947",
+      "shortRequests": 1392
+    }
+  ],
+  "centeredControls": 1824,
+  "kernelChecks": 324864,
+  "niReplay": true,
+  "physicalInputsVerified": false,
+  "selector": 10,
+  "session": 233,
+  "shortRequests": 2784,
+  "source": "virtual",
+  "traceSHA256": {
+    "50mv": "2f1239bf6aaabb73e87908a8c348726d14520c4bcd16aa333226c4ef440ac1d0",
+    "normal": "6a0653e404893c3afeb82a1610baa228cbf074113bf36b91e42de61aea848035",
+    "small": "060936074dd67eb8bfe1bd017aa2b181d43ce81e2cdc3a22c829002bc8436fc0",
+    "wide": "ab6269209b8006da5ae1e305a06338118e55f8776bfc389a4d333dd02b32fe17"
+  }
+}

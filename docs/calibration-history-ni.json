@@ -1,0 +1,163 @@
+{
+  "areas": [
+    {
+      "calendarBeforeMktime": [
+        48,
+        17,
+        14,
+        30,
+        5,
+        125
+      ],
+      "calibrationType": 1,
+      "fields": [
+        {
+          "field": 57,
+          "name": "CalCount",
+          "offset": 276,
+          "synthetic": 116,
+          "tag": 2,
+          "width": 2
+        },
+        {
+          "field": 58,
+          "name": "CalTemperature",
+          "offset": 278,
+          "synthetic": 26.875,
+          "tag": 7,
+          "width": 4
+        },
+        {
+          "field": 59,
+          "name": "Second",
+          "offset": 260,
+          "synthetic": 48,
+          "tag": 3,
+          "width": 1
+        },
+        {
+          "field": 60,
+          "name": "Minute",
+          "offset": 261,
+          "synthetic": 17,
+          "tag": 3,
+          "width": 1
+        },
+        {
+          "field": 61,
+          "name": "Hour",
+          "offset": 262,
+          "synthetic": 14,
+          "tag": 3,
+          "width": 1
+        },
+        {
+          "field": 62,
+          "name": "Day",
+          "offset": 263,
+          "synthetic": 30,
+          "tag": 3,
+          "width": 1
+        },
+        {
+          "field": 63,
+          "name": "Month",
+          "offset": 264,
+          "synthetic": 6,
+          "tag": 3,
+          "width": 1
+        },
+        {
+          "field": 64,
+          "name": "Year",
+          "offset": 265,
+          "synthetic": 2025,
+          "tag": 2,
+          "width": 2
+        }
+      ],
+      "section": "ExtCal1"
+    },
+    {
+      "calendarBeforeMktime": [
+        42,
+        16,
+        9,
+        29,
+        1,
+        124
+      ],
+      "calibrationType": 0,
+      "fields": [
+        {
+          "field": 57,
+          "name": "CalCount",
+          "offset": 7840,
+          "synthetic": 83,
+          "tag": 2,
+          "width": 2
+        },
+        {
+          "field": 58,
+          "name": "CalTemperature",
+          "offset": 7842,
+          "synthetic": 26.75,
+          "tag": 7,
+          "width": 4
+        },
+        {
+          "field": 59,
+          "name": "Second",
+          "offset": 7824,
+          "synthetic": 42,
+          "tag": 3,
+          "width": 1
+        },
+        {
+          "field": 60,
+          "name": "Minute",
+          "offset": 7825,
+          "synthetic": 16,
+          "tag": 3,
+          "width": 1
+        },
+        {
+          "field": 61,
+          "name": "Hour",
+          "offset": 7826,
+          "synthetic": 9,
+          "tag": 3,
+          "width": 1
+        },
+        {
+          "field": 62,
+          "name": "Day",
+          "offset": 7827,
+          "synthetic": 29,
+          "tag": 3,
+          "width": 1
+        },
+        {
+          "field": 63,
+          "name": "Month",
+          "offset": 7828,
+          "synthetic": 2,
+          "tag": 3,
+          "width": 1
+        },
+        {
+          "field": 64,
+          "name": "Year",
+          "offset": 7829,
+          "synthetic": 2024,
+          "tag": 2,
+          "width": 2
+        }
+      ],
+      "section": "SelfCal1"
+    }
+  ],
+  "decodedFields": 7127,
+  "origin": "synthetic",
+  "timeZoneVerified": false
+}

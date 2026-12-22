@@ -1,0 +1,151 @@
+{
+  "acquisitionSupported" : false,
+  "adcAlignmentOK" : false,
+  "capabilitiesOK" : true,
+  "cards" : [
+    {
+      "barBytes" : 262144,
+      "bdf" : "7:0:0",
+      "channels" : 2,
+      "generation" : 1,
+      "lanes" : 4,
+      "port" : 2,
+      "probe" : {
+        "BAR0Bytes" : 262144,
+        "BAR0Type" : 0,
+        "BDF" : 1792,
+        "Channels" : 2,
+        "ChassisPort" : 2,
+        "ChipSignature" : 3222305488,
+        "ChipSubsystem" : 1993347219,
+        "ConfigStatus" : 1,
+        "CoreDescriptor" : 1346932784,
+        "DMABase" : 8192,
+        "DeviceControl" : 10271,
+        "FPGAProbe" : 1,
+        "FPGASignature" : 0,
+        "IDStatus" : 1,
+        "IOPortDescriptor" : 34144260,
+        "LinkStatus" : 4161,
+        "PCICommand" : 0,
+        "ProbeVersion" : 280,
+        "Revision" : 0,
+        "Subsystem" : 1993347219
+      },
+      "registryID" : 4294971466,
+      "resourced" : true,
+      "revision" : 0,
+      "serviceID" : 4295165938,
+      "switchID" : 4294971487
+    },
+    {
+      "barBytes" : 262144,
+      "bdf" : "6:0:0",
+      "channels" : 2,
+      "generation" : 1,
+      "lanes" : 4,
+      "port" : 3,
+      "probe" : {
+        "BAR0Bytes" : 262144,
+        "BAR0Type" : 0,
+        "BDF" : 1536,
+        "Channels" : 2,
+        "ChassisPort" : 3,
+        "ChipSignature" : 3222305488,
+        "ChipSubsystem" : 1993347219,
+        "ConfigStatus" : 1,
+        "CoreDescriptor" : 1346932784,
+        "DMABase" : 8192,
+        "DeviceControl" : 10271,
+        "FPGAProbe" : 1,
+        "FPGASignature" : 0,
+        "IDStatus" : 1,
+        "IOPortDescriptor" : 34144260,
+        "LinkStatus" : 4161,
+        "PCICommand" : 0,
+        "ProbeVersion" : 280,
+        "Revision" : 0,
+        "Subsystem" : 1993347219
+      },
+      "registryID" : 4294971467,
+      "resourced" : true,
+      "revision" : 0,
+      "serviceID" : 4295165937,
+      "switchID" : 4294971487
+    }
+  ],
+  "channelPorts" : {
+    "A0" : 2,
+    "A1" : 2,
+    "B0" : 3,
+    "B1" : 3
+  },
+  "controllers" : [
+    {
+      "barBytes" : 524288,
+      "bdf" : "5:0:0",
+      "channels" : 0,
+      "generation" : 1,
+      "lanes" : 1,
+      "port" : 4,
+      "probe" : {
+
+      },
+      "registryID" : 4294971468,
+      "resourced" : true,
+      "revision" : 1,
+      "switchID" : 4294971487
+    }
+  ],
+  "errors" : [
+
+  ],
+  "fpgaByCard" : {
+    "A" : {
+      "lastSignatureOK" : false,
+      "observation" : "bind",
+      "rechecks" : 0,
+      "verifiedAtLoad" : false
+    },
+    "B" : {
+      "lastSignatureOK" : false,
+      "observation" : "bind",
+      "rechecks" : 0,
+      "verifiedAtLoad" : false
+    }
+  },
+  "fpgaSignaturesOK" : false,
+  "identityOK" : true,
+  "inventoryByCard" : {
+
+  },
+  "inventoryOK" : false,
+  "probeOK" : true,
+  "startupByCard" : {
+
+  },
+  "transportByCard" : {
+    "A" : {
+      "addressBits" : 64,
+      "channelStride" : 256,
+      "configuredPayloadBytes" : 128,
+      "configuredReadRequestBytes" : 512,
+      "descriptorsPerLink" : 31,
+      "dmaChannels" : 16,
+      "ioMaxPayloadBytes" : 512,
+      "maxLinkBytes" : 512,
+      "registerOffset" : 8192
+    },
+    "B" : {
+      "addressBits" : 64,
+      "channelStride" : 256,
+      "configuredPayloadBytes" : 128,
+      "configuredReadRequestBytes" : 512,
+      "descriptorsPerLink" : 31,
+      "dmaChannels" : 16,
+      "ioMaxPayloadBytes" : 512,
+      "maxLinkBytes" : 512,
+      "registerOffset" : 8192
+    }
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "source": "NI-SCOPE 26.8 offline, synthetic inputs and bus",
+  "attributes": {
+    "TRIGGER_HOLDOFF": 1250016,
+    "START_TO_REF_TRIGGER_HOLDOFF": 1150103
+  },
+  "fullRate": 2500000000,
+  "configurations": 96,
+  "nonzero": 72,
+  "startToReferenceControls": 2,
+  "advanceTicks": 257,
+  "intervals": [
+    {
+      "lo": 73,
+      "hi": 171,
+      "holdoffUS": 0,
+      "interval": 0,
+      "referenceTicks": 0
+    },
+    {
+      "lo": 73,
+      "hi": 171,
+      "holdoffUS": 2500,
+      "interval": 612500000,
+      "referenceTicks": 390625
+    },
+    {
+      "lo": 73,
+      "hi": 171,
+      "holdoffUS": 5000,
+      "interval": 1225000000,
+      "referenceTicks": 781250
+    },
+    {
+      "lo": 73,
+      "hi": 171,
+      "holdoffUS": 10000,
+      "interval": 2450000000,
+      "referenceTicks": 1562500
+    },
+    {
+      "lo": 73,
+      "hi": 171,
+      "holdoffUS": 20000,
+      "interval": 4900000000,
+      "referenceTicks": 3125000
+    },
+    {
+      "lo": 75,
+      "hi": 178,
+      "holdoffUS": 0,
+      "interval": 0,
+      "referenceTicks": 0
+    },
+    {
+      "lo": 75,
+      "hi": 178,
+      "holdoffUS": 2500,
+      "interval": 643750000,
+      "referenceTicks": 390625
+    },
+    {
+      "lo": 75,
+      "hi": 178,
+      "holdoffUS": 5000,
+      "interval": 1287500000,
+      "referenceTicks": 781250
+    },
+    {
+      "lo": 75,
+      "hi": 178,
+      "holdoffUS": 10000,
+      "interval": 2575000000,
+      "referenceTicks": 1562500
+    },
+    {
+      "lo": 75,
+      "hi": 178,
+      "holdoffUS": 20000,
+      "interval": 5150000000,
+      "referenceTicks": 3125000
+    }
+  ]
+}

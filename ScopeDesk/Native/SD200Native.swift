@@ -1,0 +1,1116 @@
+import Foundation
+import Security
+
+#if !PXIE_NATIVE_DESK
+#error("Only the integrated PXIeHost build has a direct hardware client.")
+#endif
+
+
+/// Built into the signed PXIeHost application only. The desktop invokes
+/// the same typed clients as its CLI. No CLI dispatcher, subprocess, generic
+/// selector, or user-supplied path is reachable through these calls.
+enum SD200Native {
+    static let gate=NSLock()
+
+    static func checkIdentity(_ requirement: SecRequirement) throws {
+        var me: SecCode?
+        guard Bundle.main.bundleIdentifier == "com.allegro.pxiehost",
+              Bundle.main.object(forInfoDictionaryKey:"SD200NativeDesk") as? Bool == true,
+              Bundle.main.executableURL?.standardizedFileURL.path == ScopeHost.executable.path,
+              SecCodeCopySelf([], &me)==errSecSuccess, let me,
+              SecCodeCheckValidity(me, [], requirement)==errSecSuccess
+        else { throw SD200Plan.changed }
+    }
+
+    static func serialized<T>(_ work: () throws -> T) throws -> T {
+        guard gate.try() else { throw SD200Plan.changed }
+        defer { gate.unlock() }
+        return try work()
+    }
+
+    static func link() throws -> DeskLink {
+        try SD200Plan.checkedHost()
+        return try serialized {
+            let chassis = try Chassis.scan()
+            let status = try DeskDiscovery.decode(chassis)
+            guard DeskDiscovery.eligible(status) == nil else { throw SD200Plan.changed }
+            let a = try TopazClient.a.linkState(chassis)
+            let b = try TopazClient.b.linkState(chassis)
+            guard a.authorized, b.authorized, try Chassis.scan() == chassis else { throw SD200Plan.changed }
+            let proof = DeskLink(version: TopazClient.version, entries: [a.registryID,b.registryID],
+                                 services: chassis.cards.compactMap(\.serviceID), consumed: [a.consumed,b.consumed])
+            guard proof.matches(status) else { throw SD200Plan.changed }
+            return proof
+        }
+    }
+
+    static func analogPaths() throws -> SD200AnalogPaths {
+        try SD200Plan.checkedHost()
+        let target=try SD200Target(InstrumentStatus.scan())
+        let paths=SD200AnalogPaths(target)
+        guard try InstrumentStatus.scan().cards==target.cards else { throw SD200Plan.changed }
+        return paths
+    }
+
+    // Read only existing receipts. Do not schedule an acquisition or
+    // make a new table request if either card is incomplete.
+    static func frontDetail(_ name:String) throws -> FrontDiagnostics {
+        guard name=="A" || name=="B" else {throw SD200Plan.changed}
+        try SD200Plan.checkedHost()
+        let target=try SD200Target(InstrumentStatus.scan())
+        guard target.tables==2,target.adjusted==2,target.frontTests==2 else {throw SD200Plan.changed}
+        let profiles=try SD200Plan.profiles(in:target)
+        guard profiles.count==2,try SD200Plan.trims(in:target,profiles:profiles).count==2
+        else {throw SD200Plan.changed}
+        let fronts=try SD200Plan.reports(in:target,profiles:profiles).filter{$0.test == .front}
+        let i=name=="A" ? 0:1
+        guard fronts.count==2,fronts[i].card==name,
+              let detail=FrontDiagnostics(fronts[i],profile:profiles[i]),
+              detail.registryID==target.cards[i].identity,detail.version==target.version,
+              try InstrumentStatus.scan().cards==target.cards else {throw SD200Plan.changed}
+        return detail
+    }
+
+    // Read one verified calibration cache. There is no acquisition request
+    // or system-extension selector for the TRIG BNC preview.
+    static func previewBNC(_ request:TomicBNCRequest) throws -> TomicBNCPreview {
+        try SD200Plan.checkedHost()
+        let target=try SD200Target(InstrumentStatus.scan())
+        let index=request.card=="A" ? 0:1
+        guard target.cards.indices.contains(index),index<target.tables else {throw SD200Plan.changed}
+        let table=try SD200Plan.cachedTable(request.card,in:target)
+        guard let profile=TomicProfile(table,card:request.card,registryID:target.cards[index].identity),
+              profile.version==target.version, let result=TomicBNCPreview(request,profile:profile),
+              try InstrumentStatus.scan().cards==target.cards else {throw SD200Plan.changed}
+        return result
+    }
+
+    // Read the two existing signed-host caches. This command is deliberately
+    // separate from the acquisition dispatcher and never submits a plan.
+    static func previewThresholdSteps(_ request:ThresholdRequest,position:TomicPosition = .zero,
+                                 acquisition:ThresholdAcquisition = .stream) throws -> (steps:ThresholdSteps,adc:ThresholdADC?) {
+        try SD200Plan.checkedHost()
+        let target=try SD200Target(InstrumentStatus.scan())
+        guard target.tables==2,target.adjusted==2,target.frontTests==2 else {throw SD200Plan.changed}
+        let profiles=try SD200Plan.profiles(in:target)
+        guard try SD200Plan.trims(in:target,profiles:profiles).count==2 else {throw SD200Plan.changed}
+        let reports=try SD200Plan.reports(in:target,profiles:profiles)
+        let i=request.card=="A" ? 0:1
+        guard profiles.count==2,reports.filter({$0.test == .front}).count==2,
+              let preset=TomicFrontPreset(snapshot:target.cards[i].probe),
+              let p=profiles[i].qualified(preset),p.registryID==target.cards[i].identity,
+              p.version==target.version else {throw SD200Plan.changed}
+        guard let steps=ThresholdSteps.resolve(request,profile:p,preset:preset,position:position,acquisition:acquisition),
+              steps.selected.choice(for:request,profile:p,preset:preset,position:position,acquisition:acquisition) != nil else {
+            throw ScopeError(L("No safe match. Check the span, offset and rearm level."))
+        }
+        let adc=ThresholdADC.resolve(steps.selected,request:request,profile:p,preset:preset,
+                                     position:position,acquisition:acquisition)
+        guard try InstrumentStatus.scan().cards==target.cards else {throw SD200Plan.changed}
+        return (steps,adc)
+    }
+
+    /// Status is the same passive IORegistry scan used for the host CLI.
+    static func read(_ args: [String]) throws -> Data {
+        guard ScopeHost.accepts(args) else { throw SD200Plan.changed }
+        if args == ["status"] { return try JSONEncoder().encode(Chassis.scan()) }
+        try SD200Plan.checkedHost()
+        return try serialized {
+            let encoder=JSONEncoder()
+            if let role=TopazClient.allCases.first(where: { $0.previewCommand==args[0] }) {
+                let frame=try role.single(args[1])
+                guard frame.verified else { throw SD200Plan.changed }
+                return try encoder.encode(frame)
+            }
+            guard let role=TopazClient(rawValue:args[1]) else { throw SD200Plan.changed }
+            switch args[0] {
+            case "fifo":
+                let frame=try role.cached(normal:args[2]=="normal")
+                guard frame.verified else { throw SD200Plan.changed }
+                return try encoder.encode(frame)
+            case "dma-wave":
+                let wave=try role.wave()
+                guard wave.payloadQualified else { throw SD200Plan.changed }
+                return try encoder.encode(wave)
+            default: throw SD200Plan.changed
+            }
+        }
+    }
+
+    static func cached(_ args:[String]) throws -> Data {
+        if args==[JointGate.cache,"AB"] {
+            return try serialized {try JSONEncoder().encode(TopazClient.jointGate())}
+        }
+        if args==[LaunchPair.cache,"AB"] {
+            return try serialized { try JSONEncoder().encode(TopazClient.launchPair()) }
+        }
+        guard SD200Plan.acceptsCache(args), let role=TopazClient(rawValue:args[1]) else { throw SD200Plan.changed }
+        return try serialized {
+            let encoder=JSONEncoder()
+            switch args[0] {
+            case BurstReport.cache: return try encoder.encode(role.burstCache())
+            case ManualReport.cache: return try encoder.encode(role.manualCache())
+            case InputReport.cache: return try encoder.encode(role.inputCache())
+            case TickReport.cache: return try encoder.encode(role.tickReport())
+            case ComparatorStart.cache: return try encoder.encode(role.comparatorStart())
+            case SenseReport.cache: return try encoder.encode(role.senseReport())
+            case TomicTrimReport.cache: return try encoder.encode(role.adcTrim())
+            case "calibration-cache": return try encoder.encode(role.calibration())
+            case CalibrationHistory.cache: return try encoder.encode(role.calibrationHistory())
+            case AnalogCapture.cache: return try encoder.encode(role.edgeRecording())
+            default:
+                guard let test=AnalogTest.allCases.first(where:{ $0.cacheCommand==args[0] }) else {
+                    throw SD200Plan.changed
+                }
+                return try encoder.encode(role.analogTest(test))
+            }
+        }
+    }
+
+    /// Saving a failed first diagnostic is useful after the extension
+    /// has latched a failure. No automatic repeat or secondary acquisition.
+    static func diagnostic<T:Encodable>(_ value:T, valid:Bool, in folder:URL) throws -> Data {
+        let bytes=try JSONEncoder().encode(value)
+        if !valid {
+            let file=folder.appendingPathComponent("failed.json")
+            try bytes.write(to:file,options:.withoutOverwriting)
+            throw ScopeError(L("The diagnostic stopped. First report saved in {0}",file.path))
+        }
+        return bytes
+    }
+}
+
+extension SD200Plan {
+    /// Keep the actual typed call testable without opening a user client.
+    func dispatchInput<T>(_ send:(TopazClient,[String],SenseChoice,InputDepth,InputOrigin,InputWait) throws -> T) throws -> T {
+        guard case .input(let name)=action,let role=TopazClient(rawValue:name),let sense,
+              let wait=InputWait(inputArm,holdoff:inputHoldoff,series:inputSeries,deadline:inputDeadline,version:target.version),
+              InputReport.accepts(target.cards.map(\.probe),name:name,choice:sense,
+                                  depth:inputDepth,origin:inputOrigin,arm:inputArm,holdoff:inputHoldoff,series:inputSeries,deadline:inputDeadline) else {throw Self.changed}
+        return try send(role,target.cards.map(\.identity),sense,inputDepth,inputOrigin,wait)
+    }
+
+    /// Caller has already rechecked the UI state and allocated a private
+    /// session directory. Re-select a typed request from the current pair.
+    func nativeReply(folder:URL,stop:StreamStop,monitor:SD200StreamMonitor?=nil,finite:FullReadMonitor?=nil) throws -> Data {
+        try SD200Native.serialized {
+            let chassis=try Chassis.scan()
+            let encoder=JSONEncoder()
+            let current=try InstrumentStatus.scan(run:{ args in
+                guard args == ["status"] else { throw Self.changed }
+                return try encoder.encode(chassis)
+            })
+            _=try arguments(before:current,folder:folder)
+            guard !stop.requested else { throw Self.changed }
+            let ids=["A":target.cards[0].identity,"B":target.cards[1].identity]
+            let preview:@Sendable (ScopeUpdate)->Void = { item in
+                monitor?.push(.init(name:item.card,index:item.index,target:item.target,
+                                    divisor:item.divisor,bytes:item.data,previewClock:item.previewClock))
+            }
+            switch action {
+            case .prepare:
+                let request=try NativePrepare.selected(chassis)
+                guard ids==request.ids else { throw Self.changed }
+                return Data(try request.run(directory:folder).path.utf8)
+            case .burst(let name):
+                guard let role=TopazClient(rawValue:name) else {throw Self.changed}
+                return try encoder.encode(role.receiveBurst(ids:target.cards.map(\.identity),folder:folder,trigger:trigger,depth:burstDepth,preview:finite))
+            case .manual(let name),.returnStep(let name):
+                guard let role=TopazClient(rawValue:name) else {throw Self.changed}
+                return try encoder.encode(role.receiveManual(ids:target.cards.map(\.identity),folder:folder,change:action == .returnStep(name),position:position,round:localRound,depth:localDepth,preview:finite))
+            case .input:
+                return try dispatchInput { role,ids,choice,depth,origin,wait in
+                    try encoder.encode(role.receiveInput(ids:ids,choice:choice,folder:folder,depth:depth,
+                                                         origin:origin,arm:wait.number,holdoff:wait.holdoff,series:wait.series,deadline:wait.deadline,preview:finite))
+                }
+            case .gate:
+                guard let trigger else {throw Self.changed}
+                return try encoder.encode(TopazClient.jointGate(ids:target.cards.map(\.identity),choice:trigger))
+            case .launch:
+                return try encoder.encode(TopazClient.launchPair(ids:target.cards.map(\.identity)))
+            case .tick(let name,let receiver):
+                guard let role=TopazClient(rawValue:name) else {throw Self.changed}
+                return try encoder.encode(role.tickReport(ids:target.cards.map(\.identity),receiver:receiver))
+            case .startEdge(let name):
+                guard let role=TopazClient(rawValue:name),let trigger else {throw Self.changed}
+                return try encoder.encode(role.comparatorStart(ids:target.cards.map(\.identity),choice:trigger))
+            case .sense(let name):
+                guard let role=TopazClient(rawValue:name),let sense else {throw Self.changed}
+                return try encoder.encode(role.senseReport(ids:target.cards.map(\.identity),choice:sense))
+            case .trim(let name):
+                guard let role=TopazClient(rawValue:name), let id=ids[name] else { throw Self.changed }
+                let r=try role.adcTrim(confirmation:id)
+                return try SD200Native.diagnostic(r,valid:r.passed,in:folder)
+            case .calibration(let name):
+                guard let role=TopazClient(rawValue:name), let id=ids[name] else { throw Self.changed }
+                let r=try role.calibration(confirmation:id)
+                return try SD200Native.diagnostic(r,valid:r.verified,in:folder)
+            case .analog(let test,let name):
+                guard let role=TopazClient(rawValue:name), let id=ids[name] else { throw Self.changed }
+                let r=try role.analogTest(test,confirmation:id,rangeMV:rangeMV,bandMHz:bandMHz,secondPreset:secondPreset)
+                return try SD200Native.diagnostic(r,valid:r.passed,in:folder)
+            case .duo:
+                let prior=try duoRound==1 ? nil:DeskDuoSession.previous(duoRound,status:current,in:Self.root())
+                let recordings=try TopazClient.pairedStream(ids:target.cards.map(\.identity),folder:folder,stop:stop,conditioned:conditionedDuo,seconds:duoSeconds,positions:duoPaths,sharedStart:duoStart,gateKey:duoKey,
+                                                            pass:duoRound,previous:prior,previewScale:monitor?.useScales,preview:preview)
+                switch recordings {
+                case .waveform(let record): return try encoder.encode(record.index)
+                case .quiet(let proof): return try encoder.encode(proof)
+                }
+            case .jointInput:
+                guard let sense else {throw Self.changed}
+                return try encoder.encode(TopazClient.jointInput(ids:target.cards.map(\.identity),folder:folder,choice:sense,listener:position,origin:inputOrigin,holdoff:inputHoldoff,depth:inputDepth,deadline:inputDeadline))
+            case .joint:
+                let ids=target.cards.map(\.identity)
+                let reports=try jointBurst ? TopazClient.pairedBurst(ids:ids,folder:folder,trigger:trigger ?? .standard("A"),stepDepth:burstDepth,pass:jointPass):
+                    TopazClient.pairedEdge(ids:ids,folder:folder,trigger:trigger ?? .standard("A"))
+                return try JSONEncoder().encode(reports)
+            case .fullEdge(let name):
+                guard let role=TopazClient(rawValue:name) else { throw Self.changed }
+                guard let round=fullRound else { throw Self.changed }
+                let receipt=try role.fullEdge(ids:target.cards.map(\.identity),folder:folder,
+                                               trigger:trigger ?? .standard(name),round:round,preview:finite)
+                return try JSONEncoder().encode(receipt)
+            case .edgeRecord(let name):
+                guard let role=TopazClient(rawValue:name), let id=ids[name] else { throw Self.changed }
+                let r=try role.edgeRecording(confirmation:id,trigger:trigger)
+                return try SD200Native.diagnostic(r,valid:(try? r.verified()) != nil,in:folder)
+            case .shared,.independent:
+                let index:Int
+                if case .independent(let n)=action { index=n } else { index=1 }
+                guard let pass=FinitePass(rawValue:index) else { throw Self.changed }
+                let shared=action == .shared
+                let request=try DirectRequest.selected(chassis,mode:.finite,pass:pass,cached:false,shared:shared)
+                guard ids==request.ids else { throw Self.changed }
+                let url=try request.run(directory:folder)
+                return try encoder.encode(["manifest":url.path,"mode":shared ? "shared":"finite",
+                                           "round":String(index),"source":"directDMA"])
+            case .depth(let label):
+                let request=try DepthRequest.selected(chassis)
+                guard ids==request.ids, request.label==label else { throw Self.changed }
+                let url=folder.appendingPathComponent("v\(target.version)-session.json")
+                let file=try request.run(manifest:url,directory:folder.appendingPathComponent("depth"))
+                return try encoder.encode(file.report)
+            case .stream(let name,let seconds,let round,let prior):
+                let request=try RingRequest.selected(chassis,card:name,seconds:seconds,
+                                                     stepKey:prior=="step" ? trigger?.key:nil,
+                                                     waitKey:prior=="wait" ? sense?.key:nil,doubleWindow:prior=="wide")
+                guard ids==request.ids, request.round==round, request.priorArgument==prior,
+                      !stop.requested else { throw Self.changed }
+                return try encoder.encode(request.capture(directory:folder,stop:stop,position:position,
+                                                      previewScale:monitor?.useScales,preview:preview).report)
+            }
+        }
+    }
+}
+
+
+/// One internal start on A with both cards listening. No external signal
+/// or user-specified route, timing, pulse count or output path.
+struct SD200LaunchRequest {
+    static func validate(_ args:[String],target:SD200Target) throws {
+        guard args==["desk-start-pair-disconnected"]+target.cards.map(\.identity),
+              target.actions(seconds:0).contains(.launch) else {throw SD200Plan.changed}
+    }
+    static func run(_ args:[String]) throws -> LaunchPair {
+        try SD200Plan.checkedHost()
+        let target=try SD200Target(InstrumentStatus.scan())
+        try validate(args,target:target)
+        let result=try SD200Plan(target:target,action:.launch).run(previous:nil,stop:SD200Stop())
+        guard let pair=result.startCheck,pair.verified(),result.recording==nil,result.report==nil
+        else {throw SD200Plan.changed}
+        return pair
+    }
+}
+
+struct SD200TickRequest {
+    let name:String
+    let receiver:TickReceiver
+    init(_ args:[String],target:SD200Target) throws {
+        guard args.count==4,let source=TickReceiver.allCases.first(where:{"desk-"+$0.command==args[0]}),
+              Array(args[2...3])==target.cards.map(\.identity),
+              TickReport.next(target.cards.map(\.probe),receiver:source)==args[1] else {throw SD200Plan.changed}
+        name=args[1]
+        receiver=source
+    }
+
+    static func run(_ args:[String]) throws -> TickReport {
+        try SD200Plan.checkedHost()
+        let target=try SD200Target(InstrumentStatus.scan())
+        let r=try Self(args,target:target)
+        let result=try SD200Plan(target:target,action:.tick(r.name,r.receiver)).run(previous:nil,stop:SD200Stop())
+        guard let report=result.tickChecks.last,report.card==r.name,report.receiver==r.receiver,
+              result.recording==nil,result.report==nil else {throw SD200Plan.changed}
+        return report
+    }
+}
+
+struct SD200GateRequest {
+    let choice:FullTriggerChoice
+    init(_ args:[String],target:SD200Target) throws {
+        guard args.count==6,args[0]=="desk-"+JointGate.command,
+              Array(args[1...2])==target.cards.map(\.identity),target.actions(seconds:0).contains(.gate),
+              let t=FullTriggerChoice(arguments:Array(args[3...5])) else {throw SD200Plan.changed}
+        choice=t
+    }
+
+    static func run(_ args:[String]) throws -> JointGate {
+        try SD200Plan.checkedHost()
+        let target=try SD200Target(InstrumentStatus.scan())
+        let request=try Self(args,target:target)
+        let plan=SD200Plan(target:target,action:.gate,trigger:request.choice)
+        let result=try plan.run(previous:nil,stop:SD200Stop())
+        guard let pair=result.gateCheck,pair.key==request.choice.key,result.recording==nil,
+              result.report==nil,pair.waveformBytes==0,!pair.phaseVerified else {throw SD200Plan.changed}
+        return pair
+    }
+}
+
+struct SD200ComparatorRequest {
+    let name:String
+    let choice:FullTriggerChoice
+    init(_ args:[String],target:SD200Target) throws {
+        guard args.count==7,args[0]=="desk-"+ComparatorStart.command,
+              Array(args[2...3])==target.cards.map(\.identity),
+              target.actions(seconds:0).contains(.startEdge(args[1])),
+              let t=FullTriggerChoice(arguments:Array(args[4...6]))
+        else {throw SD200Plan.changed}
+        name=args[1]
+        choice=t
+    }
+    static func run(_ args:[String]) throws -> ComparatorStart {
+        try SD200Plan.checkedHost()
+        let t=try SD200Target(InstrumentStatus.scan())
+        let request=try Self(args,target:t)
+        let plan=SD200Plan(target:t,action:.startEdge(request.name),trigger:request.choice)
+        let result=try plan.run(previous:nil,stop:SD200Stop())
+        guard let r=result.comparatorChecks.last,r.card==request.name,r.key==request.choice.key,
+              result.recording==nil,result.report==nil else {throw SD200Plan.changed}
+        return r
+    }
+}
+
+struct SD200SenseRequest {
+    let name:String
+    let choice:SenseChoice
+    init(_ args:[String],target:SD200Target) throws {
+        guard args.count==7,args[0]=="desk-sense-disconnected",
+              Array(args[2...3])==target.cards.map(\.identity),
+              SenseReport.next(target.cards.map(\.probe))==args[1],
+              let range=target.cards[args[1]=="A" ? 0:1].probe["AnalogRangeMV"],
+              let selected=SenseChoice.decode(Array(args[4...6]),rangeMV:range) else {throw SD200Plan.changed}
+        name=args[1]
+        choice=selected
+    }
+
+    static func run(_ args:[String]) throws -> SenseReport {
+        try SD200Plan.checkedHost()
+        let t=try SD200Target(InstrumentStatus.scan())
+        let r=try Self(args,target:t)
+        let plan=SD200Plan(target:t,action:.sense(r.name),sense:r.choice)
+        let result=try plan.run(previous:nil,stop:SD200Stop())
+        guard let report=result.centerChecks.last,report.card==r.name,
+              result.recording==nil,result.report==nil else {throw SD200Plan.changed}
+        return report
+    }
+}
+
+/// Run the exact same conditioned stream action as the local workbench.
+/// A creates a private session, B can only use the previous session's UUID.
+struct SD200FrontStreamRequest {
+    let action:SD200Action
+    let monitored:Bool
+    let name:String
+    let previous:UUID?
+    let position:TomicPosition
+    let trigger:FullTriggerChoice?
+    let sense:SenseChoice?
+    init(_ args:[String],target:SD200Target) throws {
+        monitored=args.first=="desk-monitor-disconnected"
+        guard (5...10).contains(args.count),monitored || args[0]=="desk-front-stream-disconnected",
+              Array(args[2...3])==target.cards.map(\.identity) else {throw SD200Plan.changed}
+        let wide=args[4]=="1s-wide"
+        let key=RingStep.tokenKey(args[4])
+        let seconds:Int
+        if wide {
+            guard target.version>=268,args.count==(args[1]=="A" ? 5:6),key==nil else {throw SD200Plan.changed}
+            trigger=nil
+            sense=nil
+            seconds=1
+        } else if args[4]=="40s-edge" || args[4]=="20s-edge" {
+            let first=args[1]=="A" ? 5:6
+            seconds=args[4]=="20s-edge" ? 20:40
+            guard RingStep.waitSelector(seconds,version:target.version) != nil,
+                  let choice=RingStep.inputChoice(Array(args.dropFirst(first)),board:target.cards[args[1]=="A" ? 0:1].probe)
+            else {throw SD200Plan.changed}
+            sense=choice
+            trigger=nil
+        } else if let key {
+            sense=nil
+            guard args.count==(args[1]=="A" ? 5:6),let choice=FullTriggerChoice(key:key) else {throw SD200Plan.changed}
+            trigger=choice
+            seconds=40
+        } else {
+            guard let n=Int(args[4]),String(n)==args[4],RingReport.clockCheck(n) || RingReport.durations.contains(n)
+            else {throw SD200Plan.changed}
+            trigger=nil
+            sense=nil
+            seconds=n
+        }
+        if monitored {
+            guard target.version>=237,key==nil,sense==nil,
+                  RingReport.frontClock(seconds,version:target.version) else {throw SD200Plan.changed}
+        }
+        guard let round=RingReport.nextRound(target.cards.map(\.probe),card:args[1],seconds:seconds,stepKey:key,waitKey:sense?.key,doubleWindow:wide)
+        else {throw SD200Plan.changed}
+        name=args[1]
+        if name=="A" {previous=nil}
+        else {
+            guard name=="B",args.count>=6,let id=UUID(uuidString:args[5]),id.uuidString==args[5]
+            else {throw SD200Plan.changed}
+            previous=id
+        }
+        guard let held=TomicPosition(arguments:Array(args.dropFirst(sense != nil ? args.count:previous==nil ? 5:6))),
+              held == .zero || target.version>=125,held.acMask==0 || target.version>=138 else {throw SD200Plan.changed}
+        if held.loadMask != 0 {
+            guard target.version>=141,
+                  let preset=TomicFrontPreset(snapshot:target.cards[name=="A" ? 0:1].probe),
+                  held.key(preset:preset.field,version:target.version) != nil else {throw SD200Plan.changed}
+        }
+        position=held
+        if RingReport.clockCheck(seconds) {
+            guard let preset=TomicFrontPreset(snapshot:target.cards[name=="A" ? 0:1].probe),
+                  RingReport.clockPoint(round,key:held.ringKey(preset:preset.field,version:target.version),seconds:seconds)
+            else {throw SD200Plan.changed}
+        }
+        action = .stream(name,seconds,round,wide ? "wide":sense != nil ? "wait":trigger==nil ? "front":"step")
+        guard target.actions(seconds:seconds).contains(action) else {throw SD200Plan.changed}
+    }
+    struct Response:Encodable {
+        let sessionID:String
+        let report:RingReport
+        let preview:SD200StreamMonitor.Receipt?
+    }
+    static func run(_ args:[String]) throws -> Response {
+        try SD200Plan.checkedHost()
+        let t=try SD200Target(InstrumentStatus.scan())
+        let request=try Self(args,target:t)
+        let root=try SD200Plan.root()
+        let prior=request.previous.map {root.appendingPathComponent($0.uuidString,isDirectory:true)}
+        let plan=SD200Plan(target:t,action:request.action,trigger:request.trigger,sense:request.sense,position:request.position)
+        let monitor=request.monitored ? SD200StreamMonitor(request.action):nil
+        guard !request.monitored || monitor != nil else {throw SD200Plan.changed}
+        let result=try plan.run(previous:prior,stop:SD200Stop(),monitor:monitor)
+        let report:RingReport
+        if case .stream(let file,_,_,_)?=result.recording {
+            guard result.noStart==nil,file.url.deletingLastPathComponent().standardizedFileURL.path==result.folder.path
+            else {throw SD200Plan.changed}
+            report=file.report
+        } else {
+            guard result.recording==nil,request.sense != nil,let r=result.noStart,r.validNoStart else {throw SD200Plan.changed}
+            report=r
+        }
+        guard report.stimulus?.internalKey==request.trigger?.key,report.stimulus?.waitKey==request.sense?.key,
+              report.card==request.name,
+              report.front?.steps(version:t.version)==[request.position.first,request.position.second],
+              report.front?.acMask==request.position.acMask,report.front?.loadMask==request.position.loadMask,
+              result.folder.deletingLastPathComponent().standardizedFileURL.path==root.path,
+              let id=UUID(uuidString:result.folder.lastPathComponent),
+              request.previous==nil || request.previous==id else {throw SD200Plan.changed}
+        var preview:SD200StreamMonitor.Receipt?
+        if let monitor {
+            let views=monitor.display()
+            guard views.count==1 else {throw SD200Plan.changed}
+            let receipt=SD200StreamMonitor.Receipt(views[0])
+            guard receipt.matches(report) else {throw SD200Plan.changed}
+            preview=receipt
+        }
+        return Response(sessionID:id.uuidString,report:report,preview:preview)
+    }
+}
+
+struct SD200BurstRequest {
+    let name:String
+    let trigger:FullTriggerChoice?
+    let depth:InputDepth
+    init(_ args:[String],target:SD200Target) throws {
+        guard args.count>=4,args[0]=="desk-burst-disconnected",
+              Array(args[2...3])==target.cards.map(\.identity),
+              BurstReport.next(target.cards.map(\.probe))==args[1],
+              target.actions(seconds:0).contains(.burst(args[1])) else {throw SD200Plan.changed}
+        name=args[1]
+        (trigger,depth)=try BurstReport.arguments(Array(args.dropFirst(4)),version:target.version)
+        guard let preset=BurstSource.localPreset(target.cards[name=="A" ? 0:1].probe),
+              (trigger ?? .standard(name)).allowed(rangeMV:preset.rangeMV)
+        else {throw SD200Plan.changed}
+    }
+    struct Response:Encodable {
+        let sessionID:String
+        let result:BurstResult
+    }
+    static func run(_ args:[String]) throws -> Response {
+        try SD200Plan.checkedHost()
+        let t=try SD200Target(InstrumentStatus.scan())
+        let r=try Self(args,target:t)
+        let plan=SD200Plan(target:t,action:.burst(r.name),trigger:r.trigger,burstDepth:r.depth)
+        let result=try plan.run(previous:nil,stop:SD200Stop())
+        guard let last=result.bursts.last,last.card==r.name,
+              case .burst(let file,0)?=result.recording,file.source.card==r.name,file.records.count==r.depth.rawValue,
+              file.source.trigger==(r.trigger ?? .standard(r.name)),last.fields["InputKey"]==file.source.trigger.key
+        else {throw SD200Plan.changed}
+        return Response(sessionID:result.folder.lastPathComponent,
+                        result:BurstResult(report:last,recording:file.report))
+    }
+}
+
+struct SD200ManualRequest {
+    let position:TomicPosition
+    let name:String
+    let change:Bool
+    let round:Int
+    let depth:InputDepth
+    init(_ args:[String],target:SD200Target) throws {
+        change=args.first=="desk-return-disconnected"
+        let more=args.first=="desk-manual-repeat-disconnected"
+        let multi=args.first=="desk-manual-slots-disconnected"
+        let prefix=more || multi ? 5:4
+        guard args.count==prefix || ((prefix+2...prefix+4).contains(args.count) && !change && target.version>=123),
+              change || more || multi || args.first=="desk-manual-disconnected",
+              let offsets=TomicPosition(arguments:Array(args.dropFirst(prefix))),offsets.acMask==0 || target.version>=138,
+              Array(args[2...3])==target.cards.map(\.identity) else {throw SD200Plan.changed}
+        if multi {
+            guard let slots=ManualReport.slotCount(args[4]),slots.localAllowed(target.version) else {throw SD200Plan.changed}
+            depth=slots
+        } else {depth = .two}
+        if more {
+            guard let n=Int(args[4]),String(n)==args[4],(2...PXIeFullPasses).contains(n) else {throw SD200Plan.changed}
+            round=n
+        } else {round=1}
+        guard ManualReport.next(target.cards.map(\.probe),change:change,round:round)==args[1] else {throw SD200Plan.changed}
+        if offsets.loadMask != 0 {
+            guard let preset=TomicFrontPreset(snapshot:target.cards[args[1]=="A" ? 0:1].probe),
+                  offsets.key(preset:preset.field,version:target.version) != nil
+            else {throw SD200Plan.changed}
+        }
+        position=offsets
+        name=args[1]
+    }
+    struct Response:Encodable {
+        let sessionID:String
+        let result:ManualResult
+    }
+    static func run(_ args:[String]) throws -> Response {
+        try SD200Plan.checkedHost()
+        let t=try SD200Target(InstrumentStatus.scan())
+        let r=try Self(args,target:t)
+        let plan=SD200Plan(target:t,action:r.change ? .returnStep(r.name):.manual(r.name),position:r.position,localDepth:r.depth)
+        let result=try plan.run(previous:nil,stop:SD200Stop())
+        guard let last=result.manuals.first(where:{$0.card==r.name}),last.round==r.round,last.depth==r.depth,
+              (last.change != nil)==r.change,r.change || last.position==r.position
+        else {throw SD200Plan.changed}
+        let summary:FullAnalogAudit.Summary
+        switch result.recording {
+        case .manual(let file,0)? where !r.change: summary=file.report
+        case .returnStep(let file,0)? where r.change: summary=file.report
+        default: throw SD200Plan.changed
+        }
+        return Response(sessionID:result.folder.lastPathComponent,
+                        result:ManualResult(report:last,recording:summary))
+    }
+}
+
+struct SD200JointInputRequest {
+    let depth:InputDepth
+    let choice:SenseChoice
+    let listener:TomicPosition
+    let origin:InputOrigin
+    let holdoff:InputHoldoff
+    let deadline:InputDeadline
+    init(_ args:[String],target:SD200Target) throws {
+        guard (6...20).contains(args.count),args[0]=="desk-joint-input-disconnected",
+              Array(args[1...2])==target.cards.map(\.identity),
+              target.actions(seconds:0).contains(.jointInput),
+              let preset=TomicFrontPreset(snapshot:target.cards[0].probe),
+              let (c,b,d,at,h,limit)=PairedAnalogTrial.inputPlan(Array(args.dropFirst(3)),preset:preset,version:target.version),
+              let right=TomicFrontPreset(snapshot:target.cards[1].probe),
+              b.listenerKey(preset:right.field,version:target.version) != nil,
+              SenseChoice(key:c.key,preset:preset,version:target.version)==c,
+              c.held.localKey(preset:preset.field,version:target.version) != nil else {throw SD200Plan.changed}
+        choice=c
+        listener=b
+        depth=d
+        origin=at
+        holdoff=h
+        deadline=limit
+    }
+    struct Response:Encodable {
+        let sessionID:String
+        let result:PairedAnalogTrial.InputResult
+    }
+    static func run(_ args:[String]) throws -> Response {
+        try SD200Plan.checkedHost()
+        let target=try SD200Target(InstrumentStatus.scan())
+        let r=try Self(args,target:target)
+        let plan=SD200Plan(target:target,action:.jointInput,sense:r.choice,position:r.listener,inputDepth:r.depth,inputOrigin:r.origin,inputHoldoff:r.holdoff,inputDeadline:r.deadline)
+        let result=try plan.run(previous:nil,stop:SD200Stop())
+        guard result.inputs.count==1,let report=result.inputs.first,
+              report.card=="A",report.depth==r.depth,report.origin==r.origin,report.holdoff==r.holdoff,report.key==r.choice.key,report.rangeMV==r.choice.rangeMV else {throw SD200Plan.changed}
+        let summaries:[FullAnalogAudit.Summary]
+        if case .joint(let file,0)?=result.recording,file.checks.input==report {summaries=file.header.summaries}
+        else if result.recording==nil {summaries=[]}
+        else {throw SD200Plan.changed}
+        guard summaries.count==(report.expired ? 0:2) else {throw SD200Plan.changed}
+        return .init(sessionID:result.folder.lastPathComponent,result:.init(report:report,summaries:summaries))
+    }
+}
+
+struct SD200InputRequest {
+    let arm:Int
+    let holdoff:InputHoldoff
+    let series:Bool
+    let deadline:InputDeadline
+    let depth:InputDepth
+    let origin:InputOrigin
+    let name:String
+    let choice:SenseChoice
+    init(_ args:[String],target:SD200Target) throws {
+        guard (7...16).contains(args.count),args[0]=="desk-input-disconnected",
+              Array(args[2...3])==target.cards.map(\.identity),
+              target.cards.count==2,["A","B"].contains(args[1]),
+              let preset=TomicFrontPreset(snapshot:target.cards[args[1]=="A" ? 0:1].probe),
+              let (selected,requested,position,n,hold,multi,timeout)=InputDepth.parse(Array(args.dropFirst(4)),preset:preset,version:target.version),
+              InputReport.accepts(target.cards.map(\.probe),name:args[1],choice:selected,depth:requested,origin:position,arm:n,holdoff:hold,series:multi,deadline:timeout)
+        else {throw SD200Plan.changed}
+        arm=n
+        holdoff=hold
+        series=multi
+        deadline=timeout
+        depth=requested
+        origin=position
+        name=args[1]
+        choice=selected
+    }
+    struct Response:Encodable {
+        let sessionID:String
+        let result:InputResult
+    }
+    static func run(_ args:[String]) throws -> Response {
+        try SD200Plan.checkedHost()
+        let t=try SD200Target(InstrumentStatus.scan())
+        let r=try Self(args,target:t)
+        let plan=SD200Plan(target:t,action:.input(r.name),sense:r.choice,inputDepth:r.depth,inputOrigin:r.origin,inputArm:r.arm,inputHoldoff:r.holdoff,inputSeries:r.series,inputDeadline:r.deadline)
+        let result=try plan.run(previous:nil,stop:SD200Stop())
+        guard let last=result.inputs.last,last.card==r.name,last.depth==r.depth,last.origin==r.origin,last.arm==r.arm,last.holdoff==r.holdoff,last.series==r.series,last.deadline==r.deadline,last.key==r.choice.key,last.rangeMV==r.choice.rangeMV else {throw SD200Plan.changed}
+        let summary:FullAnalogAudit.Summary?
+        if case .input(let file,0)?=result.recording,file.source.choice==r.choice { summary=file.report }
+        else if result.recording==nil { summary=nil }
+        else { throw SD200Plan.changed }
+        guard last.expired==(summary==nil) else {throw SD200Plan.changed}
+        return Response(sessionID:result.folder.lastPathComponent,
+                        result:InputResult(report:last,recording:summary))
+    }
+}
+
+struct SD200DeskCheck: Encodable {
+    struct EndpointInfo: Encodable {
+        let registryID:String
+        let port, version:Int?
+    }
+    let transport="inProcess"
+    let applicationVersion=SD200Target.versionNumber
+    let endpoints:[EndpointInfo]
+    let installedHost, ready:Bool
+    var tables=0, reports=0, edgeWindows=0, adjusted=0
+    var tickChecks:[TickReport]?
+    var startCheck:LaunchPair?
+    var gateCheck:JointGate?
+    var comparatorChecks:[ComparatorStart]?
+    var centerChecks:[SenseReport]?
+    var manualChecks:[ManualReport]?
+    var burstChecks:[BurstReport]?
+    var inputChecks:[InputReport]?
+    var screening=[TomicScreening]()
+    var frontResponses=[AnalogReport.Response]()
+
+    init(includeCache:Bool) throws {
+        let inventory=try InstrumentStatus.scan()
+        endpoints=inventory.cards.map { .init(registryID:$0.identity,port:$0.port,version:$0.probe["ProbeVersion"]) }
+        let target=try? SD200Target(inventory)
+        ready=target != nil
+        installedHost=(try? SD200Plan.checkedHost()) != nil
+        guard includeCache else { return }
+        guard installedHost, let target, target.tables>0 else { throw SD200Plan.changed }
+        let profiles=try SD200Plan.profiles(in:target)
+        tables=profiles.count
+        adjusted=try SD200Plan.trims(in:target,profiles:profiles).count
+        startCheck=try SD200Plan.launch(in:target)
+        gateCheck=try SD200Plan.gate(in:target,profiles:profiles)
+        let starts=try SD200Plan.starts(in:target,profiles:profiles)
+        if !starts.isEmpty {comparatorChecks=starts}
+        let timer=try SD200Plan.ticks(in:target)
+        if !timer.isEmpty {tickChecks=timer}
+        let quiet=try SD200Plan.senses(in:target,profiles:profiles)
+        if !quiet.isEmpty {centerChecks=quiet}
+        let bursts=try SD200Plan.bursts(in:target,profiles:profiles)
+        if !bursts.isEmpty {burstChecks=bursts}
+        let local=try SD200Plan.manuals(in:target,profiles:profiles)
+        if !local.isEmpty {manualChecks=local}
+        let input=try SD200Plan.inputs(in:target,profiles:profiles)
+        if !input.isEmpty {inputChecks=input}
+        screening=profiles.map(TomicScreening.init)
+        let verified=try SD200Plan.reports(in:target,profiles:profiles)
+        reports=verified.count
+        for report in verified where report.test == .front {
+            guard let profile=profiles.first(where:{$0.card==report.card}),
+                  let rows=report.frontResponse(profile) else { throw SD200Plan.changed }
+            frontResponses.append(contentsOf:rows)
+        }
+        for name in SD200EdgeCache.cards(target) {
+            let args=try SD200EdgeCache.arguments(name,target:target,before:InstrumentStatus.scan())
+            let data=try SD200Plan.cacheReply(args)
+            let table=try SD200Plan.cachedTable(name,in:target)
+            let capture=try SD200EdgeCache.validate(data,card:name,target:target,table:table)
+            edgeWindows += try capture.verified().count
+        }
+        guard try InstrumentStatus.scan().cards==target.cards else { throw SD200Plan.changed }
+    }
+}
+
+
+/// Exercise the same acquisition, private storage and replay checks as
+/// the instrument pane. Accept the exact ordered pair and, for B's full
+/// capture, a local session UUID. No device path or destination is parsed.
+struct SD200DeskAcquisition {
+    let action: SD200Action
+    let previous: UUID?
+    let trigger: FullTriggerChoice?
+    let round:Int?
+    let card: String
+    let duoPaths:DuoPositions
+    let duoSeconds:Int
+    let duoRound:Int
+    let duoStart:Bool
+    let duoLevel:DuoLevel?
+    let duoStep:DuoStep?
+    var duoKey:Int? {duoStep?.key ?? duoLevel?.key ?? trigger?.key}
+    let jointBurst:Bool
+    let jointPass:Int
+    let stepDepth:InputDepth
+
+    init(_ args: [String], expected: [String]) throws {
+        guard (4...19).contains(args.count), args[0]=="desk-acquire-disconnected",
+              expected.count==2, expected[0] != expected[1], Array(args[2...3])==expected
+        else { throw SD200Plan.changed }
+        var operation=args[1]
+        var comparator:FullTriggerChoice?
+        if operation=="duo-next" {
+            guard args.count==5,let n=Int(args[4]),String(n)==args[4],(2...Int(PXIeDuoRepeatLimit)).contains(n)
+            else {throw SD200Plan.changed}
+            duoRound=n
+            duoPaths = .zero;duoSeconds=20;duoStart=false;duoLevel=nil;duoStep=nil
+        } else if operation=="duo-front" || operation=="duo" {
+            duoRound=1
+            guard let (seconds,paths,start,edge,level,step)=DuoPositions.capture(Array(args.dropFirst(4)),conditioned:operation=="duo-front")
+            else {throw SD200Plan.changed}
+            comparator=edge
+            duoLevel=level
+            duoStep=step
+            duoPaths=paths
+            duoSeconds=seconds
+            duoStart=start
+        } else {duoRound=1;duoPaths = .zero;duoSeconds=DuoRecording.seconds;duoStart=false;duoLevel=nil;duoStep=nil}
+        var sequence:Int?
+        // Legacy full-a/full-b can only ever request the first pair.
+        for digitizer in ["full-a","full-b"] {
+            for pass in 1...PXIeFullPasses where operation==digitizer+(pass==1 ? "":"-"+String(pass)) {
+                operation=digitizer
+                sequence=pass
+            }
+        }
+        round=sequence
+        jointBurst=operation=="joint-burst" || operation=="joint-series"
+        if operation=="joint-series" {
+            guard args.count==8,let pass=PairedAnalogTrial.seriesArgument(args[4]),
+                  let edge=FullTriggerChoice(arguments:Array(args.suffix(3))),
+                  edge.sharedSteps(version:TomicFrontPreset.current)
+            else {throw SD200Plan.changed}
+            action = .joint;card="AB";previous=nil
+            jointPass=pass;stepDepth = .four;trigger=edge
+            return
+        }
+        jointPass=0
+        if jointBurst {
+            let (edge,depth)=try PairedAnalogTrial.stepArguments(Array(args.dropFirst(4)),version:TomicFrontPreset.current)
+            action = .joint; card="AB"; previous=nil
+            trigger=edge
+            stepDepth=depth
+            return
+        }
+        stepDepth = .four
+        switch (operation,args.count) {
+        case ("duo",4...5), ("duo-front",4...19), ("duo-next",5): action = .duo; card="AB"; previous=nil
+        case ("joint",4), ("joint",7): action = .joint; card="AB"; previous=nil
+        case ("edge-a",4), ("edge-a",7): action = .edgeRecord("A"); card="A"; previous=nil
+        case ("edge-b",4), ("edge-b",7): action = .edgeRecord("B"); card="B"; previous=nil
+        case ("full-a",4), ("full-a",7): action = .fullEdge("A"); card="A"; previous=nil
+        case ("full-b",5), ("full-b",8):
+            guard let id=UUID(uuidString:args[4]), id.uuidString==args[4] else { throw SD200Plan.changed }
+            action = .fullEdge("B"); card="B"; previous=id
+        default: throw SD200Plan.changed
+        }
+        if action == .duo {
+            trigger=comparator
+        } else if sequence != nil || action == .joint || operation=="edge-a" || operation=="edge-b" {
+            if args.count>=7 {
+                guard let picked=FullTriggerChoice(arguments:Array(args.suffix(3))) else { throw SD200Plan.changed }
+                trigger=picked
+            } else {
+                trigger = .standard(card=="AB" ? "A":card)
+            }
+        } else {
+            trigger=nil
+        }
+    }
+
+    struct Receipt: Encodable {
+        let applicationVersion: Int
+        let transport: String
+        let action: String
+        let card: String
+        let sessionID: String
+        let file: String
+        let sections: [String]
+        let pagesPerSection: Int
+        let referencePage: Int
+        let groupsPerSection: Int
+        let tableSHA256: String
+        let triggerChoice: Int?
+        var receiverTableSHA256: String?
+        var intervalDeltaTicks: Int64?
+        var intervals:[PairedAnalogSource.Check.Spacing]?
+        var jointPass:Int?
+    }
+
+    struct DuoReceipt:Encodable {
+        let applicationVersion:Int
+        let transport="inProcess"
+        let action:String
+        let card="AB"
+        let sessionID,file:String
+        let sections:[String]
+        let pagesPerSection:Int
+        let index:DuoRecording.Index?
+        var noStart:DuoNoStart?=nil
+    }
+
+    // Match the saved direct stream to all four controls. A zero or
+    // common range must never stand in for an independent second input.
+    static func matchesDuo(_ f:RingFront,held:TomicPosition,version:Int,details:[String:String])->Bool {
+        guard let steps=f.steps(version:version),steps==[held.first,held.second],
+              f.acMask==held.acMask,f.loadMask==held.loadMask else {return false}
+        let bands=(0...1).map {held.bandwidthMHz(f.bandsMHz[$0])[$0]}
+        guard bands==f.bandwidthMHz,details["requestedRangeMV"]==(f.split ? nil:String(f.rangeMV)),
+              details["requestedBandwidthMHz"]==(bands[0]==bands[1] ? String(bands[0]):nil),
+              details["tableSHA256"]==f.tableSHA256,details["frontRestored"]=="true" else {return false}
+        for j in 0...1 {
+            let n=String(j)
+            guard details["requestedRangeMV"+n]==String(f.rangesMV[j]),
+                  details["preflightBandwidthMHz"+n]==String(f.bandsMHz[j]),
+                  details["requestedBandwidthMHz"+n]==String(bands[j]),
+                  details["coupling"+n]==held.coupling[j],
+                  details["requestedImpedanceOhms"+n]==String(held.impedanceOhms[j]),
+                  details["requestedOffsetMV"+n]==String(held.offsetMV(j,rangeMV:f.rangesMV[j]))
+            else {return false}
+        }
+        return true
+    }
+    static func runDuo(_ args:[String],stop:StreamStop) throws -> DuoReceipt {
+        try SD200Plan.checkedHost()
+        let target=try SD200Target(InstrumentStatus.scan())
+        let request=try Self(args,expected:target.cards.map(\.identity))
+        guard request.action == .duo,request.previous==nil else {throw SD200Plan.changed}
+        let parent=try SD200Plan.root()
+        let plan=SD200Plan(target:target,action:.duo,trigger:request.trigger,duoPaths:request.duoPaths,duoSeconds:request.duoSeconds,duoRound:request.duoRound,duoStart:request.duoStart,duoLevel:request.duoLevel,duoStep:request.duoStep)
+        guard (args[1]=="duo-front" || args[1]=="duo-next")==plan.conditionedDuo else {throw SD200Plan.changed}
+        let result=try plan.run(previous:nil,stop:stop)
+        let folder=result.folder
+        if let proof=result.duoNoStart {
+            guard request.duoStart,plan.conditionedDuo,request.duoKey==proof.comparatorKey,
+                  result.recording==nil,try DuoNoStart.published(folder,key:proof.comparatorKey)==proof,
+                  folder.deletingLastPathComponent().standardizedFileURL.path==parent.path,
+                  let uuid=UUID(uuidString:folder.lastPathComponent),uuid.uuidString==folder.lastPathComponent
+            else {throw SD200Plan.changed}
+            return DuoReceipt(applicationVersion:target.version,action:args[1],sessionID:uuid.uuidString,
+                              file:folder.appendingPathComponent(DuoNoStart.filename).path,sections:[],pagesPerSection:0,
+                              index:nil,noStart:proof)
+        }
+        guard let item=result.recording,case .duo(let pair,0,_,_,_)=item,
+              pair.index.timing.triggerShared==request.duoStart,pair.index.timing.start?.comparatorKey==request.duoKey,
+              item.sections==["A","B"],pair.index.duration==request.duoSeconds,pair.index.round==request.duoRound,pair.index.origin=="directDMA",(pair.index.fronts != nil)==plan.conditionedDuo,
+              item.file.deletingLastPathComponent().standardizedFileURL.path==folder.path,
+              folder.deletingLastPathComponent().standardizedFileURL.path==parent.path,
+              let uuid=UUID(uuidString:folder.lastPathComponent),uuid.uuidString==folder.lastPathComponent
+        else {throw SD200Plan.changed}
+        for key in item.sections {
+            let member=try item.selecting(key)
+            let frame=try member.frame(page:1)
+            guard frame.metadata.totalSamples==pair.index.groupsPerCard,frame.unit=="code",
+                  frame.metadata.details["card"]==key,frame.metadata.details["sharedTrigger"]==String(request.duoStart),
+                  frame.metadata.details["startRoute"]==(request.duoStart ? "PXI_Trig0":nil),
+                  frame.metadata.details["startComparatorKey"]==request.duoKey.map(String.init),
+                  frame.metadata.details["phaseVerified"]=="false",
+                  frame.metadata.details["requestedSeconds"]==String(request.duoSeconds),
+                  frame.metadata.details["divisor"]==String(pair.index.divisor),frame.channels==ScopeFrame.laneNames,
+                  member.pages==item.pages else {throw SD200Plan.changed}
+            if let fronts=pair.index.fronts {
+                let i=key=="A" ? 0:1
+                let f=fronts[i],held=plan.duoPaths[i],details=frame.metadata.details
+                let validScale:Bool
+                if let step=request.duoStep {
+                    validScale = !member.hasScale && member.streamStart?.matches(pair.a.report)==true &&
+                        details["streamInputLayout"]=="unknown" && details["levelEstimate"]==nil &&
+                        details["tableInputL0"]==nil && details["startMode"]=="internalAnalogStep" &&
+                        details["startInternalSteps"]=="2" && details["startPulses"]=="0" &&
+                        details["startChannel"]==String(step.edge.input) &&
+                        details["startDirection"]==(step.edge.rising ? "rising":"falling") &&
+                        details["startLevelMV"]==SenseChoice.millivolts(step.edge.levelMV*1000)
+                } else if StreamLevels.hasTwoInputs(pair.index.divisor) {
+                    validScale=item.streamLevels != nil && member.streamLevels?.card==key
+                } else {
+                    validScale = !member.hasScale && details["streamInputLayout"]=="unknown" &&
+                        details["levelEstimate"]==nil && details["tableInputL0"]==nil
+                }
+                guard validScale,matchesDuo(f,held:held,version:pair.index.probeVersion,details:details)
+                else {throw SD200Plan.changed}
+            }
+        }
+        return DuoReceipt(applicationVersion:target.version,action:args[1],sessionID:uuid.uuidString,file:item.file.path,
+                          sections:item.sections,pagesPerSection:item.pages,index:pair.index)
+    }
+
+    static func run(_ args: [String]) throws -> Receipt {
+        try SD200Plan.checkedHost()
+        let target=try SD200Target(InstrumentStatus.scan())
+        let request=try Self(args,expected:target.cards.map(\.identity))
+        let parent=try SD200Plan.root()
+        guard request.action != .duo else {throw SD200Plan.changed}
+        let prior=request.previous.map { parent.appendingPathComponent($0.uuidString,isDirectory:true) }
+        let plan=SD200Plan(target:target,action:request.action,trigger:request.trigger,burstDepth:request.stepDepth,jointBurst:request.jointBurst,jointPass:request.jointPass)
+        guard request.round==plan.fullRound else { throw SD200Plan.changed }
+        let result=try plan.run(previous:prior,stop:SD200Stop())
+        let folder=result.folder
+        let name=request.card
+        let count=request.jointBurst ? request.stepDepth.rawValue:2
+        guard let item=result.recording,item.sections==(1...count).map({name+String($0)}),
+              item.file.deletingLastPathComponent().standardizedFileURL.path==folder.path,
+              folder.deletingLastPathComponent().standardizedFileURL.path==parent.path,
+              let id=UUID(uuidString:folder.lastPathComponent),
+              request.previous==nil || request.previous==id else { throw SD200Plan.changed }
+        let groups:Int,table:String
+        var receiverTable:String?,delta:Int64?,intervals:[PairedAnalogSource.Check.Spacing]?
+        let report=result.report
+        if !request.jointBurst {
+            guard let report,report.test == .edge,report.card==(request.action == .joint ? "A":name)
+            else {throw SD200Plan.changed}
+            table=report.tableSHA256
+        } else {
+            guard report==nil,case .joint(let file,0)=item,file.header.source.sharedBurst,
+                  file.header.source.stepLayout?.depth==request.stepDepth,
+                  file.checks.spacings.count==count*(count-1)/2,file.checks.burstTrigger==request.trigger else {throw SD200Plan.changed}
+            table=file.header.source.a.front.tableSHA256
+            intervals=file.checks.spacings
+        }
+        switch (request.action,item) {
+        case (.joint,.joint(let file,_)):
+            guard let trigger=request.trigger,file.header.source.sharedBurst==request.jointBurst,
+                  request.jointBurst || (file.checks.source?.edge==report && report?.fullChoice==trigger)
+            else {throw SD200Plan.changed}
+            groups=FullAnalogRecord.groups
+            receiverTable=file.header.source.b.front.tableSHA256
+            delta=file.checks.deltaTicks
+        case (.edgeRecord,.edge(let file,_)):
+            guard let choice=request.trigger,file.capture.trigger==choice,report?.shortChoice==choice,
+                  report==file.capture.edge else {throw SD200Plan.changed}
+            groups=2048
+        case (.fullEdge,.fast(let file,_)):
+            guard let choice=request.trigger, file.source.trigger==choice, file.source.round?.number==request.round, report?.fullChoice==choice
+            else { throw SD200Plan.changed }
+            groups=FullAnalogRecord.groups
+        default: throw SD200Plan.changed
+        }
+        for label in item.sections {
+            let section=try item.selecting(label)
+            let frame=try section.frame(page:section.focus)
+            guard frame.metadata.totalSamples==groups,frame.unit=="code",
+                  frame.metadata.details[request.action == .joint ? "tableSHA256A":"tableSHA256"]==table,
+                  frame.metadata.details["tableSHA256B"]==receiverTable,
+                  request.action != .joint || (frame.channels==ScopeFrame.jointLanes &&
+                    frame.metadata.details["sharedTrigger"]=="true" && frame.metadata.details["relativeDelayVerified"]=="false" &&
+                    frame.metadata.details["triggerInput"]==request.trigger.map { "A"+String($0.input) } &&
+                    frame.metadata.details["analogEdge"]==request.trigger.map { $0.rising ? "rising":"falling" } &&
+                    frame.metadata.details["triggerLevelMV"]==request.trigger.map { String($0.levelMV) }),
+                  frame.metadata.details["calibrated"]=="false" else { throw SD200Plan.changed }
+        }
+        return Receipt(applicationVersion:target.version,transport:"inProcess",action:args[1],card:name,
+                       sessionID:id.uuidString,file:item.file.path,sections:item.sections,
+                       pagesPerSection:item.pages,referencePage:item.focus,groupsPerSection:groups,
+                       tableSHA256:table,triggerChoice:request.trigger?.key,
+                       receiverTableSHA256:receiverTable,intervalDeltaTicks:delta,intervals:intervals,
+                       jointPass:request.jointPass==0 ? nil:request.jointPass)
+    }
+}
+
+/// Exactly four (mVpp, MHz) pairs in A0 A1 B0 B1 order. A repeated
+/// pair has the legacy scalar encoding. No folder, selector or arm input.
+struct SD200PrepareAnalogRequest {
+    static let command="desk-analog-prepare-disconnected"
+    let start:SD200AnalogSetup
+
+    init(_ args:[String],target:SD200Target) throws {
+        guard args.count==11,args[0]==Self.command,target.version>=154,
+              Array(args[1...2])==target.cards.map(\.identity)
+        else {throw SD200Plan.changed}
+        func value(_ i:Int) throws -> Int {
+            guard let n=Int(args[i]),String(n)==args[i],n>0 else {throw SD200Plan.changed}
+            return n
+        }
+        func selection(_ i:Int) throws -> SD200FrontSelection {
+            try SD200FrontSelection(rangeMV:value(i),bandMHz:value(i+1),independent:true,
+                                    secondMV:value(i+2),secondMHz:value(i+3))
+        }
+        start=try SD200AnalogSetup(target:target,first:selection(3),second:selection(7))
+    }
+
+    struct Receipt:Encodable {
+        let version:Int
+        let registryIDs,tableSHA256,folders:[String]
+        let rangesMV,bandsMHz:[Int]
+        let readbacks:[TomicTrimReport]
+        let response:[AnalogReport.Response]
+        let armed=false
+    }
+
+    static func run(_ args:[String]) throws -> Receipt {
+        try SD200Plan.checkedHost()
+        let target=try SD200Target(InstrumentStatus.scan())
+        let request=try Self(args,target:target)
+        var state=try SD200Preparation(request.start)
+        for _ in SD200AnalogSetup.actions { _=try state.step() }
+        let now=state.setup.current
+        guard state.setup.completed==6,state.trims.count==2,state.reports.count==2,
+              state.profiles.count==2,state.folders.count==6,Set(state.folders).count==6,
+              try InstrumentStatus.scan().cards==now.cards,
+              try SD200Plan.trims(in:now,profiles:state.profiles)==state.trims,
+              try SD200Plan.reports(in:now,profiles:state.profiles)==state.reports
+        else {throw SD200Plan.changed}
+        let response=try zip(state.reports,state.profiles).flatMap { pair -> [AnalogReport.Response] in
+            guard let rows=pair.0.frontResponse(pair.1),rows.count==2 else {throw SD200Plan.changed}
+            return rows
+        }
+        return Receipt(version:target.version,registryIDs:target.cards.map(\.identity),
+                       tableSHA256:state.profiles.map(\.sha256),folders:state.folders.map(\.path),
+                       rangesMV:state.setup.presets.flatMap {[$0.rangeMV,$0.range1MV]},
+                       bandsMHz:state.setup.presets.flatMap {[$0.bandMHz,$0.band1MHz]},
+                       readbacks:state.trims,response:response)
+    }
+}

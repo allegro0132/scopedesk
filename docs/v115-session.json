@@ -1,0 +1,189 @@
+{
+  "probeVersion": 115,
+  "preparationSteps": 20,
+  "ids": [
+    "0x100001404",
+    "0x100001405"
+  ],
+  "independentSnapshots": 5,
+  "hostSnapshots": 21,
+  "calibration": {
+    "A": {
+      "CalBase": 1280,
+      "CalChanges": 8,
+      "CalCount": 28672,
+      "CalReady": 1,
+      "CalFailure": 0,
+      "CalMatched": 63,
+      "CalUniform": 2,
+      "CalRestored": 1,
+      "elapsedUS": 250320,
+      "sha256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "numericChecks": [
+        53974,
+        61976
+      ],
+      "selectedFields": {
+        "11": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 385,
+          "zero": 0
+        },
+        "12": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 467,
+          "zero": 0
+        },
+        "13": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 271,
+          "zero": 534
+        },
+        "130": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 164,
+          "zero": 0
+        },
+        "131": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 197,
+          "zero": 0
+        },
+        "133": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 85,
+          "zero": 0
+        },
+        "134": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 99,
+          "zero": 0
+        },
+        "135": {
+          "count": 4,
+          "finite": 4,
+          "distinct": 3,
+          "zero": 2
+        }
+      }
+    },
+    "B": {
+      "CalBase": 1280,
+      "CalChanges": 8,
+      "CalCount": 28672,
+      "CalReady": 1,
+      "CalFailure": 0,
+      "CalMatched": 63,
+      "CalUniform": 2,
+      "CalRestored": 1,
+      "elapsedUS": 249248,
+      "sha256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "numericChecks": [
+        58256,
+        56032
+      ],
+      "selectedFields": {
+        "11": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 402,
+          "zero": 0
+        },
+        "12": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 466,
+          "zero": 0
+        },
+        "13": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 271,
+          "zero": 534
+        },
+        "130": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 172,
+          "zero": 0
+        },
+        "131": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 197,
+          "zero": 0
+        },
+        "133": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 91,
+          "zero": 0
+        },
+        "134": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 99,
+          "zero": 0
+        },
+        "135": {
+          "count": 4,
+          "finite": 4,
+          "distinct": 3,
+          "zero": 2
+        }
+      }
+    }
+  },
+  "voltageScaleVerified": false,
+  "factoryMetadataExported": false,
+  "internalReference": {},
+  "pinOutputTested": false,
+  "frequencyVerified": false,
+  "stoppedAt": "tick-a",
+  "armed": false,
+  "sourceStarted": false,
+  "eventDMA": false,
+  "peerAttempted": false,
+  "routeStop": {
+    "TickReady": 0,
+    "TickState": 4294967295,
+    "TickWrites": 49,
+    "TickSelected": 1,
+    "TickDMAFlags": 192,
+    "TickRecords": 18446744073709551615,
+    "TickObserved": 0,
+    "TickStartUS": 0,
+    "TickMasterUS": 0,
+    "TickEventBytes": 0,
+    "TickAt": 133916,
+    "TickSourceStarted": 0,
+    "TickRaw": 18446744073709551615,
+    "TickStatus": 4294967295,
+    "TickMux": 0,
+    "TickStage": 3,
+    "TickReleased": 1,
+    "TickFlags": 31775,
+    "TickSourceStopped": 0,
+    "TickChecks": 2,
+    "TickStopUS": 0,
+    "TickPhase": 1,
+    "TickReads": 188,
+    "TickDMAFault": 28,
+    "TickDMAPhase": 13,
+    "TickDelta": 0,
+    "TickFailure": 10,
+    "TickBefore": 2,
+    "TickRetained": 0,
+    "TickQuiet": 0,
+    "TickActive": 3,
+    "TickAfter": 245878,
+    "TickFinal": 1
+  }
+}

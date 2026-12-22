@@ -1,0 +1,142 @@
+"""Build unsigned bundles. Provisioning requires Apple-approved identifiers."""
+import os
+from pathlib import Path
+import plistlib
+import shutil
+
+BUILD = Path('build')
+MATCH = dict(IOPCIClassMatch='0x11800000&0xffffff00',
+             IOPCIPrimaryMatch='0xc4c41093',
+             IOPCISecondaryMatch='0x76d01093 0x76d11093')
+CLIENT_MATCH = dict(MATCH, IOPCISecondaryMatch='0x76d01093')
+CLIENT_ACCESS = 'com.apple.developer.driverkit.allow-any-userclient-access'
+CLIENT_PROPERTIES = dict(IOClass='IOUserUserClient', IOUserClass='PXIeClient',
+                         IOServiceDEXTEntitlements=[['com.apple.application-identifier',
+                                                    'com.apple.developer.team-identifier',
+                                                    'com.apple.developer.system-extension.install']])
+CLIENT = os.getenv('TOPAZ_CLIENT') == '1'
+RECONNECT = os.getenv('TOPAZ_RECONNECT') == '1'
+SURVEY = os.getenv('TOPAZ_SURVEY') == '1'
+TARGET = os.getenv('TOPAZ_CARD')
+TOMIC = os.getenv('TOPAZ_TOMIC') == '1'
+FIFO = os.getenv('TOPAZ_FIFO') == '1'
+RESPONSE = os.getenv('TOPAZ_RESPONSE') == '1'
+DMA_MAP = os.getenv('TOPAZ_DMA_MAP') == '1'
+DMA_LINK = os.getenv('TOPAZ_DMA_LINK') == '1'
+DMA_WIDE = os.getenv('TOPAZ_DMA_WIDE') == '1'
+DMA_STAMP = os.getenv('TOPAZ_DMA_STAMP') == '1'
+VERSION = (('280', '1.279') if DMA_STAMP else ('17', '1.16') if DMA_WIDE else ('16', '1.15') if DMA_LINK else ('15', '1.14') if DMA_MAP else ('14', '1.13') if RESPONSE else ('13', '1.12') if FIFO else ('11', '1.10') if TOMIC else
+           ('9', '1.8') if CLIENT and SURVEY else ('7', '1.6') if CLIENT else ('4', '1.3'))
+
+
+def bundle(path, name, identifier, kind, **extra):
+    contents = path / 'Contents'
+    (contents / 'MacOS').mkdir(parents=True, exist_ok=True)
+    shutil.copy2(BUILD / name, contents / 'MacOS' / name)
+    info = dict(CFBundleIdentifier=identifier, CFBundleName=name,
+                CFBundleExecutable=name, CFBundlePackageType=kind,
+                CFBundleVersion=os.environ.get('BUILD_NUMBER', VERSION[0]),
+                CFBundleShortVersionString=VERSION[1], **extra)
+    (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
+
+
+def desk_document_types():
+    """The driver host writes SD200 files. Standalone ScopeDesk imports the same types."""
+    source = plistlib.loads(Path("ScopeDesk/Info.plist").read_bytes())
+    types = source["UTImportedTypeDeclarations"]
+    identifiers = {entry["UTTypeIdentifier"] for entry in types}
+    viewers = [entry for entry in source["CFBundleDocumentTypes"] if
+               set(entry.get("LSItemContentTypes", ())) == identifiers]
+    if (not identifiers or len(identifiers) != len(types) or len(viewers) != 1
+            or any(not i.startswith("com.allegro.scopedesk.sd200.") for i in identifiers)):
+        raise ValueError("Invalid SD200 document types")
+    # The installer build number may differ from the supported driver ABI.
+    return dict(SD200NativeDesk=True, SD200DeskLinkVersion=int(VERSION[0]), CFBundleDocumentTypes=viewers,
+                UTExportedTypeDeclarations=types)
+
+
+def desk_resources(app):
+    """Install the two offline manuals for both full and host-only builds."""
+    for language in ('en', 'zh-Hans'):
+        root = Path('ScopeDesk') if language == 'zh-Hans' else Path('ScopeDesk/Manual/en')
+        dest = app / 'Contents/Resources' / (language + '.lproj') / 'Manual'
+        (dest / 'Docs').mkdir(parents=True,exist_ok=True)
+        for source in (root / 'README.md', *(root / 'Docs').glob('*.md')):
+            shutil.copy2(source, dest / source.relative_to(root))
+
+
+if __name__ == '__main__':
+    host = os.getenv('HOST_ID', 'local.pxie.PXIeHost')
+    driver = host + '.probe'
+    app = BUILD / 'PXIeHost.app'
+    extensions = app / 'Contents/Library/SystemExtensions'
+    for previous in extensions.glob('*.dext'):
+        if previous.name != driver + '.dext':
+            raise SystemExit('已有其他扩展，请先移动 build/PXIeHost.app 到备份目录')
+    match = CLIENT_MATCH if CLIENT or RECONNECT else MATCH
+    if CLIENT and TARGET not in ('A', 'B', 'AB'):
+        raise SystemExit('必须显式指定 TOPAZ_CARD')
+    description = (f'Identify NI PXIe-5160 digitizers. Allow one explicit volatile FPGA load per selected card ({TARGET}).'
+                   if CLIENT else 'Identify connected NI PXIe-5160 digitizers.')
+    if SURVEY:
+        if not CLIENT:
+            raise SystemExit('能力表版本必须绑定签名宿主')
+        description += ' Inspect status and read the board capability table once on request.'
+    if TOMIC:
+        if not SURVEY:
+            raise SystemExit('板级启动要求启用能力检查')
+        description += ' Initialize the two-input 5160 and align its ADC once per card on explicit request.'
+    if FIFO:
+        if not TOMIC:
+            raise SystemExit('FIFO 检查要求板级启动')
+        description += ' Verify a 96-word test pattern and allow up to 64 separate manually requested raw previews per card.'
+    if RESPONSE:
+        if not FIFO or TARGET != 'AB':
+            raise SystemExit('偏置响应测试需要双卡 FIFO')
+        description += ' One fixed seven-record offset response check per card on request with inputs disconnected.'
+    if DMA_MAP:
+        if not RESPONSE or TARGET != 'AB':
+            raise SystemExit('映射测试要求双卡偏置响应版本')
+        description += ' Inspect idle DMA registers and test DriverKit buffer mappings on request, without bus mastering.'
+    if DMA_LINK:
+        if not DMA_MAP:
+            raise SystemExit('描述符检查需要映射自检')
+        description += ' Separately, allow one DMA link fetch with bus mastering and both data streams disabled on explicit request.'
+    if DMA_WIDE:
+        if not DMA_LINK:
+            raise SystemExit('双链检查需要取链自检版本')
+        description += ' Uses two bounded links and temporarily sets the NI 64-bit DMA address modes.'
+    if DMA_STAMP:
+        if not DMA_WIDE:
+            raise ValueError('timestamp diagnostic requires both link pages')
+        description += (' With all signal cables disconnected, signed requests allow board preparation, '
+                        'two-segment captures, bounded DMA streaming and a dedicated backplane reference test.')
+    desk = os.getenv('TOPAZ_DESK') == '1'
+    if desk:
+        if not CLIENT or not DMA_STAMP or TARGET != 'AB':
+            raise SystemExit('内置 ScopeDesk 需要双卡 DMA 宿主')
+        desk_resources(app)
+    bundle(app, 'PXIeHost', host, 'APPL', LSMinimumSystemVersion='13.0',
+           NSSystemExtensionUsageDescription=description, **(desk_document_types() if desk else {}))
+    if DMA_STAMP and TARGET == 'AB':
+        helpers = app / 'Contents/Helpers'
+        helpers.mkdir(exist_ok=True)
+        shutil.copy2(BUILD / 'PXIeAccessCheck', helpers / 'PXIeAccessCheck')
+    personality = dict(CFBundleIdentifier=driver, IOClass='IOUserService',
+                       IOProviderClass='IOPCIDevice', IOUserClass='PXIeProbe',
+                       IOUserServerName=driver, IOPCITunnelCompatible=True, **match)
+    probe = {'com.apple.developer.driverkit': True,
+             'com.apple.developer.driverkit.transport.pci': [match]}
+    if CLIENT:
+        personality['PXIeClientProperties'] = CLIENT_PROPERTIES
+        personality['PXIeHostApplicationIdentifier'] = os.environ['TEAM_ID'] + '.' + host
+        probe[CLIENT_ACCESS] = True
+    bundle(app / 'Contents/Library/SystemExtensions' / (driver + '.dext'),
+           'PXIeProbe', driver, 'DEXT', IOKitPersonalities=dict(PXIeProbe=personality),
+           OSBundleUsageDescription=description, **(dict(PXIeTargets=TARGET) if CLIENT else {}),
+           **(dict(PXIeChassisBound=True) if RECONNECT else {}))
+    for name, values in [
+        ('Host', {'com.apple.developer.system-extension.install': True}),
+        ('Probe', probe)
+    ]:
+        (BUILD / (name + '.entitlements')).write_bytes(plistlib.dumps(values))

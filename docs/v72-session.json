@@ -1,0 +1,90 @@
+{
+  "probeVersion": 72,
+  "referenceSource": "PXI_Clk10",
+  "cards": {
+    "A": {
+      "busMasterRequested": false,
+      "card": "A",
+      "control": [
+        25769803786,
+        31775,
+        210453397693,
+        3540,
+        133916,
+        18446744069414584321,
+        8589934591,
+        0,
+        18446744073709551615,
+        18446744073709551615,
+        18446744073709551615,
+        18446744073709551615,
+        18446744073709551615,
+        211,
+        281470681808895,
+        1130306543551490
+      ],
+      "elapsedUS": 3540,
+      "observedUS": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "path": [
+        3,
+        8589934592,
+        0,
+        245879,
+        1056037968805888,
+        0,
+        18446744073709551615,
+        1688914284839176,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "polls": 0,
+      "positions": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "readbackConfirmed": false,
+      "registerReads": 189,
+      "registerWrites": 49,
+      "registryID": "0x10001821b",
+      "sharedTriggerVerified": false,
+      "stablePosition": 4294967295,
+      "trace": [
+        0,
+        68719476738,
+        906238099458,
+        9223376709779196128,
+        146028888067,
+        8589934661,
+        72057594037929984,
+        1250,
+        61444,
+        0,
+        0,
+        0,
+        0,
+        0,
+        18446744073709551615,
+        18446744073709551615
+      ],
+      "verified": false
+    }
+  },
+  "snapshots": 16,
+  "triggerOutputRequested": false,
+  "sharedTriggerVerified": false,
+  "synchronized": false,
+  "stoppedAt": "A"
+}

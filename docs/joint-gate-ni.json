@@ -1,0 +1,320 @@
+{
+  "frontPanelWrites": 0,
+  "physicalPropagationVerified": false,
+  "samplingPhaseVerified": false,
+  "softwarePulses": 0,
+  "source": [
+    {
+      "channel": 0,
+      "outputLast": false,
+      "rising": false,
+      "route": [
+        [
+          "0x20a50",
+          "0x10148"
+        ],
+        [
+          "0x20a10",
+          "0x120"
+        ],
+        [
+          "0x20a50",
+          "0x450148"
+        ],
+        [
+          "0x20a10",
+          "0x20"
+        ],
+        [
+          "0x20a50",
+          "0x450048"
+        ]
+      ],
+      "serialSteps": 10
+    },
+    {
+      "channel": 0,
+      "outputLast": true,
+      "rising": false,
+      "route": [
+        [
+          "0x20a50",
+          "0x10148"
+        ],
+        [
+          "0x20a50",
+          "0x450148"
+        ],
+        [
+          "0x20a10",
+          "0x120"
+        ],
+        [
+          "0x20a10",
+          "0x20"
+        ],
+        [
+          "0x20a50",
+          "0x450048"
+        ]
+      ],
+      "serialSteps": 10
+    },
+    {
+      "channel": 0,
+      "outputLast": false,
+      "rising": true,
+      "route": [
+        [
+          "0x20a50",
+          "0x10148"
+        ],
+        [
+          "0x20a10",
+          "0x120"
+        ],
+        [
+          "0x20a50",
+          "0x450148"
+        ],
+        [
+          "0x20a10",
+          "0x20"
+        ],
+        [
+          "0x20a50",
+          "0x450048"
+        ]
+      ],
+      "serialSteps": 10
+    },
+    {
+      "channel": 0,
+      "outputLast": true,
+      "rising": true,
+      "route": [
+        [
+          "0x20a50",
+          "0x10148"
+        ],
+        [
+          "0x20a50",
+          "0x450148"
+        ],
+        [
+          "0x20a10",
+          "0x120"
+        ],
+        [
+          "0x20a10",
+          "0x20"
+        ],
+        [
+          "0x20a50",
+          "0x450048"
+        ]
+      ],
+      "serialSteps": 10
+    },
+    {
+      "channel": 1,
+      "outputLast": false,
+      "rising": false,
+      "route": [
+        [
+          "0x20a50",
+          "0x10148"
+        ],
+        [
+          "0x20a10",
+          "0x120"
+        ],
+        [
+          "0x20a50",
+          "0x450148"
+        ],
+        [
+          "0x20a10",
+          "0x20"
+        ],
+        [
+          "0x20a50",
+          "0x450048"
+        ]
+      ],
+      "serialSteps": 10
+    },
+    {
+      "channel": 1,
+      "outputLast": true,
+      "rising": false,
+      "route": [
+        [
+          "0x20a50",
+          "0x10148"
+        ],
+        [
+          "0x20a50",
+          "0x450148"
+        ],
+        [
+          "0x20a10",
+          "0x120"
+        ],
+        [
+          "0x20a10",
+          "0x20"
+        ],
+        [
+          "0x20a50",
+          "0x450048"
+        ]
+      ],
+      "serialSteps": 10
+    },
+    {
+      "channel": 1,
+      "outputLast": false,
+      "rising": true,
+      "route": [
+        [
+          "0x20a50",
+          "0x10148"
+        ],
+        [
+          "0x20a10",
+          "0x120"
+        ],
+        [
+          "0x20a50",
+          "0x450148"
+        ],
+        [
+          "0x20a10",
+          "0x20"
+        ],
+        [
+          "0x20a50",
+          "0x450048"
+        ]
+      ],
+      "serialSteps": 10
+    },
+    {
+      "channel": 1,
+      "outputLast": true,
+      "rising": true,
+      "route": [
+        [
+          "0x20a50",
+          "0x10148"
+        ],
+        [
+          "0x20a50",
+          "0x450148"
+        ],
+        [
+          "0x20a10",
+          "0x120"
+        ],
+        [
+          "0x20a10",
+          "0x20"
+        ],
+        [
+          "0x20a50",
+          "0x450048"
+        ]
+      ],
+      "serialSteps": 10
+    }
+  ],
+  "statesInjected": true,
+  "timing": [
+    {
+      "divisor": 1250,
+      "lastState": 2,
+      "listener": [
+        [
+          "0x20a50",
+          "0x10108"
+        ],
+        [
+          "0x20a50",
+          "0x10008"
+        ]
+      ]
+    },
+    {
+      "divisor": 1250,
+      "lastState": 5,
+      "listener": [
+        [
+          "0x20a50",
+          "0x10108"
+        ],
+        [
+          "0x20a50",
+          "0x10008"
+        ]
+      ]
+    },
+    {
+      "divisor": 6250,
+      "lastState": 2,
+      "listener": [
+        [
+          "0x20a50",
+          "0x10108"
+        ],
+        [
+          "0x20a50",
+          "0x10008"
+        ]
+      ]
+    },
+    {
+      "divisor": 6250,
+      "lastState": 5,
+      "listener": [
+        [
+          "0x20a50",
+          "0x10108"
+        ],
+        [
+          "0x20a50",
+          "0x10008"
+        ]
+      ]
+    },
+    {
+      "divisor": 12500,
+      "lastState": 2,
+      "listener": [
+        [
+          "0x20a50",
+          "0x10108"
+        ],
+        [
+          "0x20a50",
+          "0x10008"
+        ]
+      ]
+    },
+    {
+      "divisor": 12500,
+      "lastState": 5,
+      "listener": [
+        [
+          "0x20a50",
+          "0x10108"
+        ],
+        [
+          "0x20a50",
+          "0x10008"
+        ]
+      ]
+    }
+  ],
+  "virtual": true
+}

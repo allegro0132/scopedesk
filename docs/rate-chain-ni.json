@@ -1,0 +1,240 @@
+{
+  "actualHardware": false,
+  "expert": "NI-SCOPE 26.8",
+  "fixedGeometry": {
+    "after": 1024,
+    "before": 1024,
+    "timingFactor": 8,
+    "windowGroups": 3840
+  },
+  "links": 26,
+  "realLaneOrderVerified": false,
+  "rows": [
+    {
+      "after": 137,
+      "averagingAttribute": 0,
+      "before": 128,
+      "cores": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "hardwareDivisor": 1,
+      "mode": 4,
+      "nominalSamplesPerSecond": 2500000000.0,
+      "readoutChecks": 24,
+      "requestedDivisor": 1,
+      "setupOperations": 969
+    },
+    {
+      "after": 137,
+      "averagingAttribute": 1,
+      "before": 128,
+      "cores": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "hardwareDivisor": 1,
+      "mode": 4,
+      "nominalSamplesPerSecond": 2500000000.0,
+      "readoutChecks": 24,
+      "requestedDivisor": 1,
+      "setupOperations": 969
+    },
+    {
+      "after": 34001,
+      "averagingAttribute": 0,
+      "before": 32000,
+      "cores": [
+        0,
+        2
+      ],
+      "hardwareDivisor": 250,
+      "mode": 0,
+      "nominalSamplesPerSecond": 5000000.0,
+      "readoutChecks": 24,
+      "requestedDivisor": 500,
+      "setupOperations": 969
+    },
+    {
+      "after": 68001,
+      "averagingAttribute": 1,
+      "before": 64000,
+      "cores": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "hardwareDivisor": 500,
+      "mode": 4,
+      "nominalSamplesPerSecond": 5000000.0,
+      "readoutChecks": 24,
+      "requestedDivisor": 500,
+      "setupOperations": 969
+    },
+    {
+      "after": 85001,
+      "averagingAttribute": 0,
+      "before": 80000,
+      "cores": [
+        0,
+        2
+      ],
+      "hardwareDivisor": 625,
+      "mode": 0,
+      "nominalSamplesPerSecond": 2000000.0,
+      "readoutChecks": 24,
+      "requestedDivisor": 1250,
+      "setupOperations": 969
+    },
+    {
+      "after": 170001,
+      "averagingAttribute": 1,
+      "before": 160000,
+      "cores": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "hardwareDivisor": 1250,
+      "mode": 4,
+      "nominalSamplesPerSecond": 2000000.0,
+      "readoutChecks": 24,
+      "requestedDivisor": 1250,
+      "setupOperations": 969
+    },
+    {
+      "after": 170001,
+      "averagingAttribute": 0,
+      "before": 160000,
+      "cores": [
+        0,
+        2
+      ],
+      "hardwareDivisor": 1250,
+      "mode": 0,
+      "nominalSamplesPerSecond": 1000000.0,
+      "readoutChecks": 24,
+      "requestedDivisor": 2500,
+      "setupOperations": 969
+    },
+    {
+      "after": 340001,
+      "averagingAttribute": 1,
+      "before": 320000,
+      "cores": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "hardwareDivisor": 2500,
+      "mode": 4,
+      "nominalSamplesPerSecond": 1000000.0,
+      "readoutChecks": 24,
+      "requestedDivisor": 2500,
+      "setupOperations": 969
+    },
+    {
+      "after": 340001,
+      "averagingAttribute": 0,
+      "before": 320000,
+      "cores": [
+        0,
+        2
+      ],
+      "hardwareDivisor": 2500,
+      "mode": 0,
+      "nominalSamplesPerSecond": 500000.0,
+      "readoutChecks": 24,
+      "requestedDivisor": 5000,
+      "setupOperations": 969
+    },
+    {
+      "after": 680001,
+      "averagingAttribute": 1,
+      "before": 640000,
+      "cores": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "hardwareDivisor": 5000,
+      "mode": 4,
+      "nominalSamplesPerSecond": 500000.0,
+      "readoutChecks": 24,
+      "requestedDivisor": 5000,
+      "setupOperations": 969
+    },
+    {
+      "after": 425001,
+      "averagingAttribute": 0,
+      "before": 400000,
+      "cores": [
+        0,
+        2
+      ],
+      "hardwareDivisor": 3125,
+      "mode": 0,
+      "nominalSamplesPerSecond": 400000.0,
+      "readoutChecks": 24,
+      "requestedDivisor": 6250,
+      "setupOperations": 969
+    },
+    {
+      "after": 850001,
+      "averagingAttribute": 1,
+      "before": 800000,
+      "cores": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "hardwareDivisor": 6250,
+      "mode": 4,
+      "nominalSamplesPerSecond": 400000.0,
+      "readoutChecks": 24,
+      "requestedDivisor": 6250,
+      "setupOperations": 969
+    },
+    {
+      "after": 850001,
+      "averagingAttribute": 0,
+      "before": 800000,
+      "cores": [
+        0,
+        2
+      ],
+      "hardwareDivisor": 6250,
+      "mode": 0,
+      "nominalSamplesPerSecond": 200000.0,
+      "readoutChecks": 24,
+      "requestedDivisor": 12500,
+      "setupOperations": 969
+    },
+    {
+      "after": 1700001,
+      "averagingAttribute": 1,
+      "before": 1600000,
+      "cores": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "hardwareDivisor": 12500,
+      "mode": 4,
+      "nominalSamplesPerSecond": 200000.0,
+      "readoutChecks": 24,
+      "requestedDivisor": 12500,
+      "setupOperations": 969
+    }
+  ]
+}

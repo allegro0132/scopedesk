@@ -1,0 +1,59 @@
+{
+  "comparedCodes": 32010240,
+  "files": [
+    {
+      "card": "A",
+      "divisor": 6250,
+      "frameSHA256": "f84811765eefa83d616e76d8ad6d29411c0e893e0a0abb03b893a800328ab302",
+      "groups": 4001280,
+      "niArraySHA256": [
+        "274862cd507da17a68cd6f3b08d80c166f2ba2b9f996dc4313d11a63027fc930",
+        "7791bbe607502dc0055858de7a30f8dde8f7b9faf12d89d3eb0971c8a0f15992"
+      ],
+      "pages": 33,
+      "pairedRecording": true,
+      "physicalReads": 1042,
+      "rollovers": 0,
+      "scaleAvailable": true,
+      "seconds": 20,
+      "version": 278,
+      "windows": 1042
+    },
+    {
+      "card": "B",
+      "divisor": 6250,
+      "frameSHA256": "e3f9c3470b2445085b511849a499af893a23dcad0137f332b196c7c4797e6192",
+      "groups": 4001280,
+      "niArraySHA256": [
+        "969f91201e2aa7eb5207f561b3aeed78999c988817a9b5810dbfb0dd121264cd",
+        "2ff250569e31ad2fca85d86a37211f7650a7c67fb3f5032ede795a7e8c4e6add"
+      ],
+      "pages": 33,
+      "pairedRecording": true,
+      "physicalReads": 1042,
+      "rollovers": 0,
+      "scaleAvailable": true,
+      "seconds": 20,
+      "version": 278,
+      "windows": 1042
+    }
+  ],
+  "kernelSettings": [
+    4,
+    2,
+    2
+  ],
+  "niSettings": [
+    1,
+    1,
+    10,
+    2,
+    2,
+    2
+  ],
+  "phaseVerified": false,
+  "physicalChannelsVerified": false,
+  "sampleOrderVerified": false,
+  "timebaseVerified": false,
+  "voltageVerified": false
+}

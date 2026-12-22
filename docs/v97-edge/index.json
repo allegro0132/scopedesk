@@ -1,0 +1,37 @@
+{
+  "analogTrigger" : {
+    "divisor" : 1250,
+    "input" : 0,
+    "levelMV" : 0,
+    "requestedBandwidthMHz" : 300,
+    "rising" : true
+  },
+  "calibrated" : false,
+  "encoding" : "signed10",
+  "parts" : [
+    {
+      "csvSHA256" : "f083db355969640e1cae8618d9806f5d2351c407438561daa652d7c7d575705a",
+      "file" : "v97-A1-001.csv",
+      "firstGroup" : 36538,
+      "groups" : 2048,
+      "internalPattern" : false,
+      "label" : "A1",
+      "referenceGroup" : 37562
+    },
+    {
+      "csvSHA256" : "0a4d07aa1b13727237989560f6a3255e079cc10cdac3fc4eb70e3ea52a2eb0c9",
+      "file" : "v97-A2-001.csv",
+      "firstGroup" : 163769,
+      "groups" : 2048,
+      "internalPattern" : false,
+      "label" : "A2",
+      "referenceGroup" : 164793
+    }
+  ],
+  "physicalChannelsVerified" : false,
+  "source" : "v97-A.pxedge",
+  "sourceKind" : "edge",
+  "sourceSHA256" : "d57a6ddab46bf768513b97ecc2ab71c079fa4817cb4f352025035cc28873744f",
+  "timebaseVerified" : false,
+  "version" : 97
+}

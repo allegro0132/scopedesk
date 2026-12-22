@@ -1,0 +1,60 @@
+{
+  "adcCodes": 1472010240,
+  "files": [
+    {
+      "card": "A",
+      "divisor": 6250,
+      "expectedPreviewSHA256": "76912d2f16c615ca58e71a3ab77f936a8d1844e30038858ba4a13902a72d6f69",
+      "frameSHA256": "c6f7b3dc39abefff31c757f4b900f3603583dd0a7cfed3e7ea43a729fe2c0d7d",
+      "probeVersion": 179,
+      "windows": 1042
+    },
+    {
+      "card": "B",
+      "divisor": 6250,
+      "expectedPreviewSHA256": "04f5b0a533c15a4afe83e303a53d0d1a4f4078c157dbd65e4a19ee17015f90e6",
+      "frameSHA256": "e53a7085abdb30a40dc909dbe2bdaea3ccc09c0d1bbe0c667b727976c3f58f74",
+      "probeVersion": 179,
+      "windows": 1042
+    },
+    {
+      "card": "A",
+      "divisor": 500,
+      "expectedPreviewSHA256": null,
+      "frameSHA256": "13f9395ffcf93b12faec1938d97b68e79c0412ae37a87a9e096617e9e95df140",
+      "probeVersion": 228,
+      "windows": 652
+    },
+    {
+      "card": "B",
+      "divisor": 12500,
+      "expectedPreviewSHA256": null,
+      "frameSHA256": "3a0cce0e2e422dc1623fddb2cc469bf5a5ddfa55e9483b86d309732cbc1bed2b",
+      "probeVersion": 228,
+      "windows": 1042
+    },
+    {
+      "card": "A",
+      "divisor": 1250,
+      "expectedPreviewSHA256": "d7df5dc0829227be3f4259ffefa08340864672c1c49a3899da10fb645f758a1f",
+      "frameSHA256": "73ec05dbc609efb686507340e76b666d45822e2d730689deee0a3f502df2635a",
+      "probeVersion": 186,
+      "windows": 46875
+    },
+    {
+      "card": "B",
+      "divisor": 1250,
+      "expectedPreviewSHA256": "a3cb3c5c670178d787292d0111214ece107a48a0ea3e80aa01c1e991c3868079",
+      "frameSHA256": "69ef2c72301d2630a6b447b6ab5808730fcc95a90b1593ace1f90687cee5bc36",
+      "probeVersion": 186,
+      "windows": 46875
+    }
+  ],
+  "groupsPerWindow": 3840,
+  "inputsPerWindow": 2,
+  "pairedWindows": 95834,
+  "physicalChannelsVerified": false,
+  "rawOnlyWindows": 1694,
+  "timebaseVerified": false,
+  "voltageVerified": false
+}

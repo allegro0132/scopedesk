@@ -1,0 +1,640 @@
+{
+  "codes": 464240640,
+  "groups": 116060160,
+  "kernelSettings": [
+    4,
+    2,
+    2
+  ],
+  "niSettings": [
+    1,
+    1,
+    10,
+    2,
+    2,
+    2
+  ],
+  "observations": [
+    {
+      "card": "A",
+      "consistentPermutations": [
+        [
+          0,
+          1,
+          2,
+          3
+        ],
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          2,
+          1,
+          0,
+          3
+        ],
+        [
+          2,
+          3,
+          0,
+          1
+        ]
+      ],
+      "divisor": 500,
+      "groupsPerRun": 2503680,
+      "inputByArrayAndParity": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "runs": [
+        {
+          "frameSHA256": "13f9395ffcf93b12faec1938d97b68e79c0412ae37a87a9e096617e9e95df140",
+          "niArraySHA256": [
+            "a274dab6983f7485c41edd273e48aba2d255a641e6bafd9c69e805c607ad5b17",
+            "ccb96d56c2c8485a0e2937e4230b124b7c9a9bb49719bc01e71c53b281b634d0"
+          ],
+          "round": 1
+        },
+        {
+          "frameSHA256": "e9fa20382eeb0b81825d387721fd882c0cd868da97aacf6a74c6c4a22957a2c0",
+          "niArraySHA256": [
+            "8caf27377c913aaef953222623847fcb6b137a75399b17ebee08b660d2c73982",
+            "7954bc0fd4204336c2905326e1114f244051789c5295a29b6f3a0da745ca4721"
+          ],
+          "round": 2
+        },
+        {
+          "frameSHA256": "9dd688530d55c5c4f58730a63372a67173567b1b5cb747082c67c5938002847c",
+          "niArraySHA256": [
+            "29b81255a0091652e8e2f881f141f32c974d04bafec2cc2a5ad2389f6cd9518b",
+            "d5e0bea17f502126688df481ec42a81735b94aa68d61e7598a6619b56daa04d8"
+          ],
+          "round": 3
+        },
+        {
+          "frameSHA256": "a9a44b70cf4c1354fba48245995bad9b95ca3537255415cfe9eaf8002b0fc0a4",
+          "niArraySHA256": [
+            "4a4a583c756118fa1c5e4a2ecd2207b429db155dad28e20814fef7345018bf59",
+            "5b23979686ac4b0d34f36617290f83af050b662fc829cc1bd8c718b3a31b5549"
+          ],
+          "round": 4
+        }
+      ],
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "version": 228
+    },
+    {
+      "card": "A",
+      "consistentPermutations": [
+        [
+          0,
+          1,
+          2,
+          3
+        ],
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          2,
+          1,
+          0,
+          3
+        ],
+        [
+          2,
+          3,
+          0,
+          1
+        ]
+      ],
+      "divisor": 2500,
+      "groupsPerRun": 4001280,
+      "inputByArrayAndParity": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "runs": [
+        {
+          "frameSHA256": "b746ede1265b501c9a38344806cd0247741bd5ef160a649959e51efe840e9363",
+          "niArraySHA256": [
+            "68c73c6367fd1ec611a1298fae54649a37e74ba5d34ca3a6a88a3f1f14d0f3ba",
+            "62e2828bdb10c9ec68e5a224a0527e7b04ca3f349807e75cbe18aafa2a7b3d42"
+          ],
+          "round": 5
+        },
+        {
+          "frameSHA256": "9ae1729b59ea35395d980da754ab51213c6ed7eba5b76ab48d728a2a569ea081",
+          "niArraySHA256": [
+            "428f010a360fe4a8ee35b675543643ab83d9030c95fd77c34b9a17e18a05f2cd",
+            "28f9a152f964c29b6f1daeefe8d120489f3eac12baf4440b4340da161c3199b0"
+          ],
+          "round": 6
+        },
+        {
+          "frameSHA256": "9ede1b7472114688a9dcca164b3133ec96d6c0051d2f92378b244f66ce41514a",
+          "niArraySHA256": [
+            "956f0733ceea95fdd9d64661d619aea623bc6477133cfbfbb100bed054e18188",
+            "25717fc05386e1b0bf3036186bd1e4338a2ccb13de6123e77f0aa78692ef4d2a"
+          ],
+          "round": 7
+        },
+        {
+          "frameSHA256": "2ae17d8313a5066abdea08103d3aa4be7f5b47c34cf1c4c839e63583659fcdc1",
+          "niArraySHA256": [
+            "262dee6e2ba0390aa4451b476995b84aa31483cdce85c527c1b4815b3c2d4887",
+            "2619e80b6517ff5ea5cfefc273e682fcfd2c28a6b4f7d195015db217756b86e1"
+          ],
+          "round": 8
+        }
+      ],
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "version": 228
+    },
+    {
+      "card": "A",
+      "consistentPermutations": [
+        [
+          0,
+          1,
+          2,
+          3
+        ],
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          2,
+          1,
+          0,
+          3
+        ],
+        [
+          2,
+          3,
+          0,
+          1
+        ]
+      ],
+      "divisor": 5000,
+      "groupsPerRun": 4001280,
+      "inputByArrayAndParity": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "runs": [
+        {
+          "frameSHA256": "4ec6514dc8fb5cc73733c90cf6e65c7c1b46b6f0563692be2542350452205efe",
+          "niArraySHA256": [
+            "1c256f9d0f1ba2c7687cc14da30ab5dddee6fc80d3bb6d40a5536447101ed324",
+            "7c2a503a3e209dccc9c26f3b48d838cdde7c4735c47326071071a659ba842b77"
+          ],
+          "round": 9
+        },
+        {
+          "frameSHA256": "38aca35a6e660c70a8aabd8f2a67532528697e443e762f41c0138a632f667bdc",
+          "niArraySHA256": [
+            "135b0e8369e81bc9dc2dde6d3e6224b2d70a662c85f42e3294c61e85d74841da",
+            "cda122e063319084d496fc9aa4889021fb559e216d2bd028cd03cbe5a325d0aa"
+          ],
+          "round": 10
+        },
+        {
+          "frameSHA256": "fbc7878a282c8e05bca909ee2815c6290a8795de2287c372e71a2955e155e0e8",
+          "niArraySHA256": [
+            "4ff0f88cf0902172710755a56ab3f8dceec939ccc2248a6c9a72b88acf2ca12b",
+            "d06ac432489b54892364fdf3045f9b8cd508a3b2e3c9a87888998b51c561bd19"
+          ],
+          "round": 11
+        },
+        {
+          "frameSHA256": "0eff99e1a7182798d566baa5bbb32575e7c972f9bfc368fba3cf223a951c5f59",
+          "niArraySHA256": [
+            "d9032b2c49db614d8efb236fb31bdc5fbb280715cf0b61245ec20430f066ec20",
+            "d21398b567e1707c2a3da703b3abe782f5fecb6e0e5903b084f44deae522813b"
+          ],
+          "round": 12
+        }
+      ],
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "version": 228
+    },
+    {
+      "card": "A",
+      "consistentPermutations": [
+        [
+          0,
+          1,
+          2,
+          3
+        ],
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          2,
+          1,
+          0,
+          3
+        ],
+        [
+          2,
+          3,
+          0,
+          1
+        ]
+      ],
+      "divisor": 12500,
+      "groupsPerRun": 4001280,
+      "inputByArrayAndParity": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "runs": [
+        {
+          "frameSHA256": "264d72af47f44bbce698b7390fa95595c4a7b01badadb5f16b0ee7caa2b4630a",
+          "niArraySHA256": [
+            "584c56451ecb114adaa6df7e2854656bf168d973654d4e73e8fee2c488eca27a",
+            "957bc556695e760bcf6910d10179b5fe438dc5b74752ecb7ff393db34058bbe5"
+          ],
+          "round": 13
+        },
+        {
+          "frameSHA256": "003ab7afa613987ad98ec700ebebeb2e0c756e6387e7c619f75bc63c1cb2e64d",
+          "niArraySHA256": [
+            "829b91c6357c0db9e84956326c2181ef04010ee3a6db40b379b7a80f923bd038",
+            "89a6e18b7d48617cda8b020f53de5698e29a6b2753e4e6fbe901c5db87d05070"
+          ],
+          "round": 14
+        },
+        {
+          "frameSHA256": "0521087c1153ea1c141029b031fb9beecb2293f6b3845e162c367335a2b8bba8",
+          "niArraySHA256": [
+            "e42d6d9e05f4cdee887f3e7a6ace8ca19b6ce45823bb306a1ed44ad822860150",
+            "ddc3b7b6b429e1c274d358da5c323320a88bf87973e06c7ad60080ca8283bdaf"
+          ],
+          "round": 15
+        },
+        {
+          "frameSHA256": "9fa438bf494347be3fdd111b0444ab70f7960d2362905f04df2b00cf4b214f40",
+          "niArraySHA256": [
+            "84405d88df08951121b310c1d0392ce436f96f921348ba1f4327524b144cce5d",
+            "65e3a588cab4a4a28fcd0a7c68e6122253d6bff36f4aa5058a8f72c0d6c3ac57"
+          ],
+          "round": 16
+        }
+      ],
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "version": 228
+    },
+    {
+      "card": "B",
+      "consistentPermutations": [
+        [
+          0,
+          1,
+          2,
+          3
+        ],
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          2,
+          1,
+          0,
+          3
+        ],
+        [
+          2,
+          3,
+          0,
+          1
+        ]
+      ],
+      "divisor": 500,
+      "groupsPerRun": 2503680,
+      "inputByArrayAndParity": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "runs": [
+        {
+          "frameSHA256": "4abc19047f08e137a3f21ddf6526f69ea6bc49287a7e28f0758b7d3452f3d49e",
+          "niArraySHA256": [
+            "37d14d69fb9bcd349413df3e9cd762060c84db309486830c815031c25dc7a57b",
+            "25e236ebec41b55e1826c30a8eac19c8443021bc13a891e146410c2a8351f9aa"
+          ],
+          "round": 1
+        },
+        {
+          "frameSHA256": "a7f8ca6bd88bd46d57d99bb5e4945185b0a965e3e7e3ffb376885f367955a3a2",
+          "niArraySHA256": [
+            "8356ffda2bd74561cdce107fdbdcd728dda8b1e1f5601b0d439a1ed4d77c4a85",
+            "1ccc2e54ec5251029007b81caab7de9146f1c27de0d6bb557252571c868139f8"
+          ],
+          "round": 2
+        },
+        {
+          "frameSHA256": "6899ebb63ce83617cc273ff8449397b1987fbf430d68427208f770f4a81e0c78",
+          "niArraySHA256": [
+            "58e9653671795438d8d91380b9d6a6dfa5fe30d0ac8f6bee9de592a0a0434ffc",
+            "039b6de53415d8bae1b1b901c0d1e166da2f2f904fc41e6c850aa1c33bc68c1f"
+          ],
+          "round": 3
+        },
+        {
+          "frameSHA256": "7a4872920cd0fbab4078c36e72a53fcec4b4dbd31487d86565eebc878bc8c9cb",
+          "niArraySHA256": [
+            "31e7b968c117bd67ad35b483c20f475409f17c5ed367a4b32af7434f94fe45e8",
+            "218eb1e2453e1d2f1ef85bab6854cfb8ca6504569bfaba91d0ee3ad2e33dc603"
+          ],
+          "round": 4
+        }
+      ],
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "version": 228
+    },
+    {
+      "card": "B",
+      "consistentPermutations": [
+        [
+          0,
+          1,
+          2,
+          3
+        ],
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          2,
+          1,
+          0,
+          3
+        ],
+        [
+          2,
+          3,
+          0,
+          1
+        ]
+      ],
+      "divisor": 2500,
+      "groupsPerRun": 4001280,
+      "inputByArrayAndParity": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "runs": [
+        {
+          "frameSHA256": "5c98054d4d19f71ecf03ed9fad4de409a9a831e30013a65c020bac2c2e63737e",
+          "niArraySHA256": [
+            "19b85054c03b594b1e1469a65882ec7fbe14420c5dc8f4523550ebc3a569fe7c",
+            "4fa4d1539042a4a2d863e32b6a119c6753badef8b6fe150dd17bfd682be93a28"
+          ],
+          "round": 5
+        },
+        {
+          "frameSHA256": "01259acfec397e7b92f37cc37c18a88d627e14cc39453f9476717cba477c520c",
+          "niArraySHA256": [
+            "7a37c898842001fe8a66d2f2b1b1de66dfe56972e7e0a9539aca36ec4610e970",
+            "6e00be79f05204c1085d49122bd795a8329785ca4b8ea207381738e2ed28300c"
+          ],
+          "round": 6
+        },
+        {
+          "frameSHA256": "930957ae6c6564b17a6bb2d71ccde2a13c7ce61611a9157f22ef40987529a04c",
+          "niArraySHA256": [
+            "ba431cdc7571cbe7740ba0b5b79456faaa4461ace773cdccf03c7ac062bc87bc",
+            "4a7eea503dcf0d078e5036e3c985093e0dd6bdaed2f246fa07190d95a957df1c"
+          ],
+          "round": 7
+        },
+        {
+          "frameSHA256": "f2ac1e1b2994b59d0c8f1ae29848a1d6cb095287afa78eaec715de21b82eee62",
+          "niArraySHA256": [
+            "c7fc698ba9356d2e9b2cec600b05207a7169c75b1ff446da327c94e6038f196e",
+            "115cd377bb19b41ca4f50362e03b53beb5ad0ca13810772674af54045d59d6b9"
+          ],
+          "round": 8
+        }
+      ],
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "version": 228
+    },
+    {
+      "card": "B",
+      "consistentPermutations": [
+        [
+          0,
+          1,
+          2,
+          3
+        ],
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          2,
+          1,
+          0,
+          3
+        ],
+        [
+          2,
+          3,
+          0,
+          1
+        ]
+      ],
+      "divisor": 5000,
+      "groupsPerRun": 4001280,
+      "inputByArrayAndParity": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "runs": [
+        {
+          "frameSHA256": "38c35dd519f4d4470b5d8dcfed139f2af6f65d9409cdfd4ef4057a8157ebb571",
+          "niArraySHA256": [
+            "dfa10d21ae0996c0928c08ed6935dff738d42d9b26f3b62d4089736cd29aee56",
+            "786b790efe7b66932268c0d09c50cf7b7b728ddb799b8dcd4cfbeb6e4d6f056c"
+          ],
+          "round": 9
+        },
+        {
+          "frameSHA256": "98b283ab90f3f7d951aad94b23fc7cfeae259576f41613778c547a15def61957",
+          "niArraySHA256": [
+            "366d9f9f11645c3f78b9ca5d676c662a02bbb37244e6518718e8852b51da538c",
+            "9fab56a7394e31c249768c591d159e2e0be1a6224dd427c1000f45afcaecfac1"
+          ],
+          "round": 10
+        },
+        {
+          "frameSHA256": "151ddf2d468f59293cc7af2e5d92e6acc8bc0a10d69b5e02f3d6ce4b097266ee",
+          "niArraySHA256": [
+            "52d0ae029ee415b9617bb1a452addb52ac795bf32ff4b3d16396e90be4da85c4",
+            "7310b15ca46c0ba0a26a2bd50cba9651ab0b0aea0017dbd7c4e57a7c3fd09c43"
+          ],
+          "round": 11
+        },
+        {
+          "frameSHA256": "8b90df4597c1a57fdfd92b0c9f212216599c215e448dceb14ea16a93b66ed85f",
+          "niArraySHA256": [
+            "e455965d6100e1540a02b448bd2002101d15cdd81fd905222fb42fb9c95334f7",
+            "c0f66f4504c9e6b64a485b81e7db0da7bf1e009eaabc46dfdb88b3d1b89fbc07"
+          ],
+          "round": 12
+        }
+      ],
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "version": 228
+    },
+    {
+      "card": "B",
+      "consistentPermutations": [
+        [
+          0,
+          1,
+          2,
+          3
+        ],
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          2,
+          1,
+          0,
+          3
+        ],
+        [
+          2,
+          3,
+          0,
+          1
+        ]
+      ],
+      "divisor": 12500,
+      "groupsPerRun": 4001280,
+      "inputByArrayAndParity": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "runs": [
+        {
+          "frameSHA256": "d2e834c9f53b369f450fa1257ad0e74db2a0de5b252474bbf767204588f98685",
+          "niArraySHA256": [
+            "fcd66d9ad9afb045db4199bd0d414de82beac7119149489db3c696de5d5df133",
+            "07eab78aad4fc6bfec98cd173d621b244c5da7a39ac4fe72b00d827c682415b0"
+          ],
+          "round": 13
+        },
+        {
+          "frameSHA256": "3a0cce0e2e422dc1623fddb2cc469bf5a5ddfa55e9483b86d309732cbc1bed2b",
+          "niArraySHA256": [
+            "be5515caac01e97fe253eaf30454a568fdb677cd000a07dcbb832d6e68700e36",
+            "7aeb83997ee50bab5415cdfa808a77f0f03006630cde99785efc3b175e6003bc"
+          ],
+          "round": 14
+        },
+        {
+          "frameSHA256": "4e8286d9c64eb79fdeaf21bdb79175b05d2d1e7af7a8cb9ab27fea15393243ee",
+          "niArraySHA256": [
+            "748a6963e9edf50ada1423b83c18070b711e58655272def8015df95b5fc91433",
+            "be97d73781a5446e08130903b65b5fcda2246047f45bfebbcad88dd2f7722650"
+          ],
+          "round": 15
+        },
+        {
+          "frameSHA256": "e9b69a3d918875a55618e272fd791a103506ddcc7f69e63f1174a25c23106207",
+          "niArraySHA256": [
+            "b86681787a9551c72f57bc2772865dc7ab03a622d85fb311047085712b00a5bf",
+            "18056fa041a95f41f3ac78377622b50618e40f4a14b9cc22932393e563b461c2"
+          ],
+          "round": 16
+        }
+      ],
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "version": 228
+    }
+  ],
+  "physicalChannelsVerified": false,
+  "sampleOrderVerified": false,
+  "timebaseVerified": false,
+  "voltageVerified": false,
+  "windows": 30224
+}

@@ -1,0 +1,27 @@
+{
+  "boards": [
+    {
+      "card": "A",
+      "channelTimers": 4560,
+      "commandsAndDelays": 46512,
+      "cycles": 684,
+      "loads": 912,
+      "restores": 912,
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "traceSHA256": "3c3d6cc57d8239ae3336e56b2da47bcec8400e83ae97a9191399c0642760000b"
+    },
+    {
+      "card": "B",
+      "channelTimers": 4560,
+      "commandsAndDelays": 46512,
+      "cycles": 684,
+      "loads": 912,
+      "restores": 912,
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "traceSHA256": "9cf766c68d39e501ff61c453b26afcdf689942b63b2b9edcb0a4ee1c288b7d8d"
+    }
+  ],
+  "deviceAccess": false,
+  "physicalInputsVerified": false,
+  "sourceSession": 108
+}

@@ -1,0 +1,819 @@
+import AppKit
+import Foundation
+import IOKit
+
+extension DeskDuoSession {
+    @discardableResult
+    func verify(_ observed:DeskObservation,using discovery:DeskDiscovery,in root:URL) throws -> DeskDuoHistory {
+        guard observed.trusted==liveMatch.status else {throw SD200Plan.changed}
+        try observed.verifySnapshot(using:discovery)
+        let history=try DeskDuoHistory.live(liveMatch,in:root)
+        guard history.entries.contains(self) else {
+            throw ScopeError(L("The matching record changed. Choose the recording to open."))
+        }
+        return history
+    }
+}
+
+extension DeskObservation {
+    /// Validate the entire published status as well as the team, host
+    /// and services. An updated calibration or front-end report matters
+    /// even if neither PCI entry nor driver process has changed.
+    func verifySnapshot(using discovery:DeskDiscovery) throws {
+        try Task.checkCancellation()
+        guard let trusted, let binding, try discovery.inventory() == trusted,
+              DeskBinding(trusted,host:discovery.stamp()) == binding else { throw SD200Plan.changed }
+    }
+
+    func calibrationPreview(using discovery:DeskDiscovery) throws -> [TomicProfile] {
+        guard let status=trusted, let fetch=discovery.cachedCalibration,
+              let target=try? SD200Target(status), (1...2).contains(target.tables) else { throw SD200Plan.changed }
+        try discovery.check()
+        try verifySnapshot(using:discovery)
+        var result=[TomicProfile]()
+        for (i,name) in ["A","B"].prefix(target.tables).enumerated() {
+            try Task.checkCancellation()
+            let card=target.cards[i]
+            let table=try fetch(name,target)
+            guard table.version == target.version, table.verified,
+                  table.published.allSatisfy({ card.probe[$0.key] == $0.value }),
+                  let profile=TomicProfile(table,card:name,registryID:card.identity) else { throw SD200Plan.changed }
+            try verifySnapshot(using:discovery)
+            result.append(profile)
+        }
+        return result
+    }
+
+    /// Only a completed, isolated self-test has this cache. A missing
+    /// optional receipt must not hide valid calibration tables. Any change
+    /// to the binding while fetching it invalidates the entire preview.
+    func preview(using discovery:DeskDiscovery) throws -> (tables:[TomicProfile],launch:LaunchPair?) {
+        let tables=try calibrationPreview(using:discovery)
+        guard let status=trusted,let fetch=discovery.cachedLaunch,let target=try? SD200Target(status),
+              LaunchPair.hasData(target.cards.map(\.probe)) else {return (tables,nil)}
+        try Task.checkCancellation()
+        let result=try? fetch(target)
+        try verifySnapshot(using:discovery)
+        return (tables,result?.matchesLaunch(target)==true ? result:nil)
+    }
+
+    /// Pin passive cache reads to both the PCI entry and the active DEXT.
+    /// The parent ID can survive driver replacement. Check both sides of the
+    /// read so a stale response never substitutes for a new session.
+    func readCache(_ request: DeskRequest, using discovery: DeskDiscovery = .live,
+                   fetch: (DeskRequest) throws -> ScopeFrame = { try $0.acquire() }) throws -> ScopeFrame {
+        guard request.source == .device, let trusted, let binding,
+              let card = trusted.card(request.card),
+              card.reportedCaches.contains(request.cache.rawValue) else {
+            throw ScopeError(L("Select a reported cache on the connected card."))
+        }
+        func verify() throws {
+            let live = try discovery.inventory()
+            guard DeskBinding(live, host:discovery.stamp()) == binding,
+                  proof?.matches(live) == true,
+                  live.card(request.card)?.reportedCaches.contains(request.cache.rawValue)==true else { throw SD200Plan.changed }
+        }
+        try discovery.check()
+        try verify()
+        let frame = try fetch(request)
+        guard frame.metadata.details["registryID"] == card.identity else { throw SD200Plan.changed }
+        try verify()
+        return frame
+    }
+}
+
+/// Only ScopeDeskApp starts observation. No initializer, CLI, MCP request,
+/// document load or test constructs an IOKit notification port implicitly.
+final class DeskHotplug {
+    // PLX switch services are IOPCI2PCIBridge instances, distinct from
+    // the IOPCIDevice entries for the 8379 and both digitizers.
+    static let classes = ["IOPCIDevice", "IOPCIBridge", "IOUserService"]
+    private var port: IONotificationPortRef?
+    private var iterators: [io_iterator_t] = []
+    private var terminationIterators = Set<io_iterator_t>()
+    private let notify: (Set<UInt64>) -> Void
+
+    init(_ notify: @escaping (Set<UInt64>) -> Void) {
+        self.notify = notify
+        guard let port = IONotificationPortCreate(kIOMainPortDefault) else { return }
+        self.port = port
+        // Delivery and teardown both run on the main run loop. Register
+        // before the initial inventory so attaches during a scan are seen.
+        CFRunLoopAddSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(port).takeUnretainedValue(), .commonModes)
+        for events in [kIOFirstMatchNotification, kIOTerminatedNotification] {
+            for name in Self.classes {
+                var iterator: io_iterator_t = 0
+                guard let match = IOServiceMatching(name) else { continue }
+                let code = IOServiceAddMatchingNotification(port, events, match, { context, iterator in
+                    guard let context else { return }
+                    let monitor = Unmanaged<DeskHotplug>.fromOpaque(context).takeUnretainedValue()
+                    let change = DeskHotplug.drain(iterator, removing:monitor.terminationIterators.contains(iterator))
+                    if change.dirty { monitor.notify(change.removed) }
+                }, Unmanaged.passUnretained(self).toOpaque(), &iterator)
+                if code == KERN_SUCCESS {
+                    iterators.append(iterator)
+                    if events == kIOTerminatedNotification { terminationIterators.insert(iterator) }
+                    _ = Self.drain(iterator,removing:false)
+                }
+            }
+        }
+    }
+
+    private static func drain(_ iterator: io_iterator_t, removing:Bool) -> (dirty:Bool,removed:Set<UInt64>) {
+        var dirty = false
+        var removed = Set<UInt64>()
+        while case let entry = IOIteratorNext(iterator), entry != 0 {
+            dirty = true
+            var id:UInt64 = 0
+            if removing, IORegistryEntryGetRegistryEntryID(entry,&id) == KERN_SUCCESS, id != 0 {
+                removed.insert(id)
+            }
+            IOObjectRelease(entry)
+        }
+        return (dirty,removed)
+    }
+
+    deinit {
+        guard let port else { return }
+        CFRunLoopRemoveSource(CFRunLoopGetMain(), IONotificationPortGetRunLoopSource(port).takeUnretainedValue(), .commonModes)
+        for item in iterators { IOObjectRelease(item) }
+        IONotificationPortDestroy(port)
+    }
+}
+
+/// Immutable presentation state for the one operation that actually started.
+/// No command, calibration page, waveform or driver handle is stored here.
+struct DeskTransfer {
+    let action: SD200Action
+    let label: String
+    let began: Date
+    let preparationStep: Int?
+    let startsCold:Bool
+    var preparationActions:[SD200Action] {
+        (startsCold ? [.prepare]:[]) + SD200AnalogSetup.actions
+    }
+    var canStopAfterStep:Bool {
+        guard let index=preparationStep else {return false}
+        return index>=0 && index<preparationActions.count-1
+    }
+    enum Timing { case independent, sharedStart, sharedReference }
+    let timing: Timing?
+
+    init(_ plan:SD200Plan, began:Date=Date(), step:Int?=nil,startsCold:Bool=false) {
+        action=plan.action
+        label=plan.title
+        self.began=began
+        preparationStep=step
+        self.startsCold=startsCold
+        switch plan.action {
+        case .duo: timing = plan.duoStart ? .sharedStart:.independent
+        case .independent: timing = .independent
+        case .jointInput, .joint, .shared: timing = .sharedReference
+        default: timing = nil
+        }
+    }
+}
+
+struct DeskDeviceReturn {
+    let page: UUID
+    let request: DeskRequest
+    let capture: ScopeCaptureSettings
+    let armed: Bool
+    let inspector: Int
+    let connection: DeskObservation
+}
+
+/// A host preference for this type of front end. The format cannot
+/// carry a driver handle, calibration, trigger request, approval or
+/// acquisition parameters. Even a matching preset needs an explicit recall.
+struct DeskInputPreset: Codable, Equatable {
+    let model: String
+    let port: Int
+    let rangeMV, bandMHz, secondMV, secondMHz: Int
+    let separate: Bool
+
+    static var preferences: UserDefaults {
+        UserDefaults(suiteName:"com.allegro.ScopeDesk.SD200") ?? .standard
+    }
+
+    static func key(_ port:Int) -> String { "PXIe5160.2CH.v1.front." + String(port) }
+
+    init?(_ front:SD200FrontSelection, port:Int) {
+        guard [2,3].contains(port), TomicProfile.testRanges.contains(front.rangeMV),
+              TomicFrontPreset.bands.contains(front.bandMHz) else { return nil }
+        let mv = front.independent ? front.secondMV : front.rangeMV
+        let mhz = front.independent ? front.secondMHz : front.bandMHz
+        guard TomicProfile.testRanges.contains(mv), TomicFrontPreset.bands.contains(mhz),
+              let other = TomicFrontPreset(rangeMV:mv,bandMHz:mhz),
+              TomicFrontPreset(rangeMV:front.rangeMV,bandMHz:front.bandMHz,
+                               second:front.rangeMV == mv && front.bandMHz == mhz ? nil : other) != nil
+        else { return nil }
+        self.port = port
+        self.model = "PXIe-5160/2"
+        rangeMV = front.rangeMV
+        bandMHz = front.bandMHz
+        secondMV = mv
+        secondMHz = mhz
+        separate = front.independent
+    }
+
+    private var draft: SD200FrontSelection {
+        SD200FrontSelection(rangeMV:rangeMV,bandMHz:bandMHz,independent:separate,
+                            secondMV:secondMV,secondMHz:secondMHz)
+    }
+
+    func checked(_ expectedPort:Int) -> SD200FrontSelection? {
+        guard port == expectedPort, Self(draft,port:port) == self else { return nil }
+        return draft
+    }
+
+    static func read(_ port:Int, preferences:UserDefaults) -> Self? {
+        guard let data = preferences.data(forKey:key(port)), data.count <= 512,
+              let item = try? JSONDecoder().decode(Self.self,from:data), item.checked(port) != nil
+        else { return nil }
+        return item
+    }
+
+    var description: String {
+        func format(_ v:Int, _ b:Int) -> String { TomicProfile.spanV(v)+" Vpp · "+String(b)+" MHz" }
+        let channel = port == 2 ? "A" : "B"
+        return separate
+            ? channel+"0  "+format(rangeMV,bandMHz)+"    "+channel+"1  "+format(secondMV,secondMHz)
+            : channel+"0 + "+channel+"1  "+format(rangeMV,bandMHz)
+    }
+}
+
+/// Jump requests target the two scroll views on the device page. Keep
+/// them independent of both the acquisition state and the current source.
+struct DeskDeviceJump:Equatable {
+    enum Place:Hashable {case overview,module,held,controls,threshold,recordings,safety}
+    let place:Place
+    let token=UUID()
+}
+
+struct DeskDevices {
+    var jump:DeskDeviceJump?
+    var saved: [Int: DeskInputPreset] = [:]
+    var back: DeskDeviceReturn?
+    var observation = DeskObservation(.idle)
+    var automatic = true
+    var displaying = false
+    var scanning = false
+    var rechecking = false
+    var selected = 0
+    fileprivate var viewedInputs = [Int:Int]()
+    var input = 0
+    var trigger = false
+    var preferred: SD200Operation? {
+        didSet {
+            // Never carry a pending relay or bias request across modes.
+            if oldValue != preferred { resetInputPaths();groupDraft=nil }
+        }
+    }
+    var segmentsA=DeskSegmentDraft()
+    var segmentsB=DeskSegmentDraft()
+    var segmentsAB=DeskSegmentDraft()
+    var groupDraft:DeskGroupDraft?
+    var pathA=SD200PathDraft()
+    var pathB=SD200PathDraft()
+    var pair = DeskDuoChoice() {
+        didSet { if oldValue != pair { resetPositions() } }
+    }
+    var edgeA = DeskEdgePick(input:0,rising:true)
+    var edgeB = DeskEdgePick(input:1,rising:false)
+    var sharedEdge = DeskEdgePick(input:0,rising:true)
+    var buffered:DeskDraftBuffer?
+    var heldPlan:DeskHeldPlan?
+    var a = SD200FrontSelection() { didSet { buffered=nil } }
+    var b = SD200FrontSelection() { didSet { buffered=nil } }
+    var followStartup = true
+    var checkedAt: Date?
+
+    var state: DeskDeviceState {
+        if rechecking { return .verifying }
+        return scanning && observation.state == .idle ? .searching : observation.state
+    }
+    var list: [InstrumentStatus.Card] { observation.endpoints }
+    var current: InstrumentStatus.Card? { list.indices.contains(selected) ? list[selected] : nil }
+    var selectedCard: String? {
+        guard let item = current, item.channels == 2, item.port == 2 || item.port == 3,
+              list.filter({ $0.port == item.port }).count == 1 else { return nil }
+        return item.port == 2 ? "A" : "B"
+    }
+
+    var offlinePair:Bool {
+        guard let status=observation.status else {return false}
+        switch DeskDiscovery.eligible(status) {
+        case .none,.noService,.incompatible,.changed:return true
+        default:return false
+        }
+    }
+
+    mutating func resetPositions() {
+        pathA=SD200PathDraft()
+        pathB=SD200PathDraft()
+    }
+
+    mutating func resetInputPaths() {
+        resetPositions()
+        pair.resetStart()
+        segmentsA.discardWait()
+        segmentsB.discardWait()
+        segmentsAB.discardWait()
+        edgeA.resetPath()
+        edgeB.resetPath()
+        sharedEdge.resetPath()
+    }
+
+    mutating func clearSetup() {
+        viewedInputs.removeAll()
+        resetPositions()
+        preferred = nil
+        pair=DeskDuoChoice()
+        segmentsA=DeskSegmentDraft()
+        segmentsB=DeskSegmentDraft()
+        segmentsAB=DeskSegmentDraft()
+        groupDraft=nil
+        edgeA = DeskEdgePick(input:0,rising:true)
+        edgeB = DeskEdgePick(input:1,rising:false)
+        sharedEdge = DeskEdgePick(input:0,rising:true)
+        a = SD200FrontSelection()
+        b = SD200FrontSelection()
+        input = 0
+        trigger = false
+    }
+}
+
+@MainActor
+extension DeskModel {
+    static let autoConnectKey = "ScopeDesk.AutoConnectSD200"
+
+    /// The device source is also used for verified SD200 archives. Only
+    /// the device page is allowed to replace a replay with a cache read.
+    var replayedSD200: SD200Recording? {
+        guard request.source == .device, !devices.displaying,
+              sdStreamMonitor == nil, sdFullMonitor == nil else { return nil }
+        return sdRecording
+    }
+
+    var canReadCache: Bool {
+        guard !waitingForDevice, request.source == .device, replayedSD200 == nil, let status = hardware,
+              devices.observation.trusted == status, let card = status.card(request.card) else { return false }
+        return card.reportedCaches.contains(request.cache.rawValue)
+    }
+
+    struct ReplayNavigation: Equatable {
+        let sections: [String]
+        let index, count: Int
+        var pages: Bool { sections.isEmpty }
+        func allows(_ delta:Int) -> Bool {
+            (delta == -1 && index > 1) || (delta == 1 && index < count)
+        }
+    }
+
+    var replayNavigation: ReplayNavigation? {
+        guard sdStartReport==nil,let item = replayedSD200 else {return nil}
+        let sections = item.sections
+        if sections.count > 1, item.streamFile == nil {
+            guard let i = sections.firstIndex(of:item.section) else { return nil }
+            return ReplayNavigation(sections:sections,index:i+1,count:sections.count)
+        }
+        guard item.pages > 1, (1...item.pages).contains(sdPage) else { return nil }
+        return ReplayNavigation(sections:[],index:sdPage,count:item.pages)
+    }
+
+    func stepReplay(_ delta:Int) {
+        guard !locked, let nav = replayNavigation, nav.allows(delta) else { return }
+        if nav.pages { openSD200(page:nav.index+delta) }
+        else { openSD200(section:nav.sections[nav.index-1+delta]) }
+    }
+
+    func readInputPresets(preferences:UserDefaults = DeskInputPreset.preferences) {
+        var valid: [Int: DeskInputPreset] = [:]
+        for port in [2,3] { valid[port] = DeskInputPreset.read(port,preferences:preferences) }
+        if valid != devices.saved { devices.saved = valid }
+    }
+
+    /// Offline drafts are restricted to known two-channel positions.
+    /// A completed front-end check cannot be edited in this binding.
+    func canDraftInput(_ name:String) -> Bool {
+        guard devices.selectedCard == name, !devices.trigger else { return false }
+        if let hardware {
+            guard let target = try? SD200Target(hardware), hardware.card(name) == devices.current else { return false }
+            return target.cold || (target.frontTests <= (name == "A" ? 0 : 1) &&
+                target.actions(seconds:sdSeconds).contains(where: {
+                    switch $0 { case .calibration, .trim, .analog(.front, _): return true; default:return false }
+                }))
+        }
+        switch devices.state {
+        case .missingController, .single, .resources, .hostMissing, .hostInvalid,
+             .noService, .incompatible, .changed, .accessDenied: return true
+        default: return false
+        }
+    }
+
+    func watchDevices() async {
+        readInputPresets()
+        let token = UUID()
+        watchToken = token
+        // Returning to a closed window also needs a fresh handshake. A
+        // manual connection may only be renewed on the identical binding.
+        devicesSleeping = false
+        if devices.observation.state.linked { invalidateDeviceProof() }
+        let monitor = DeskHotplug { [weak self] removed in
+            Task { @MainActor in self?.inventoryChanged(removed:removed,watch:token) }
+        }
+        let app = NotificationCenter.default
+        let workspace = NSWorkspace.shared.notificationCenter
+        let active = app.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.readInputPresets()
+                self?.scheduleInventory()
+            }
+        }
+        let sleep = workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.suspendDevices() }
+        }
+        let wake = workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.scheduleInventory(woke: true) }
+        }
+        defer {
+            app.removeObserver(active)
+            workspace.removeObserver(sleep)
+            workspace.removeObserver(wake)
+            withExtendedLifetime(monitor) {}
+            if watchToken == token {
+                watchToken = nil
+                clearDriverInfo()
+                deviceDebounce?.cancel()
+                deviceDebounce = nil
+                cancelDeviceRead()
+            }
+        }
+        if devices.automatic || devices.observation.state.linked { await refreshDevices() }
+        while !Task.isCancelled && token == watchToken {
+            // Also observe registry-property changes with no attach event.
+            // Each idle poll is local and never opens a user client.
+            do { try await Task.sleep(nanoseconds: 4_000_000_000) } catch { return }
+            if NSApp.isActive && (devices.automatic || devices.observation.state.linked) {
+                await refreshDevices()
+            }
+        }
+    }
+
+    /// Retain only the previous binding for comparison during renewal.
+    /// Do not leave an actionable status in the debounce interval.
+    private func invalidateDeviceProof() {
+        clearDriverInfo()
+        cancelDeviceRead()
+        verifyAfterWake = devices.observation.state.linked
+        if hardware != nil { hardware = nil }
+        sdDisconnected = false
+        confirmSingle = false
+        devices.resetInputPaths()
+        if request.monitorCache { request.monitorCache = false }
+    }
+
+    /// A matching termination invalidates controls immediately. Coalesce
+    /// scans, not permission to operate a disappearing PCI function.
+    func inventoryChanged(removed:Set<UInt64>,watch:UUID) {
+        guard watchToken == watch else { return }
+        deviceReadToken?.retire(removed)
+        if let binding=devices.observation.binding {
+            let affected=binding.removedMembers(removed)
+            if !affected.isEmpty {
+                retiredDeviceEntries.formUnion(affected)
+                invalidateDeviceProof()
+            }
+        }
+        scheduleInventory()
+    }
+
+    func suspendDevices() {
+        guard watchToken != nil else { return }
+        devicesSleeping = true
+        deviceDebounce?.cancel()
+        deviceDebounce = nil
+        invalidateDeviceProof()
+    }
+
+    func scheduleInventory(woke: Bool = false) {
+        guard let watch=watchToken else {return}
+        if woke {
+            // Wake and foreground notifications can arrive in either order.
+            devicesSleeping = false
+            invalidateDeviceProof()
+        }
+        guard !devicesSleeping, devices.automatic || devices.observation.state.linked else { return }
+        deviceDebounce?.cancel()
+        deviceDebounce = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 240_000_000) } catch { return }
+            guard let self, !Task.isCancelled, self.watchToken == watch else { return }
+            self.deviceDebounce = nil
+            // An arrival during a slow handshake must still be processed
+            // if the app has no foreground polling timer.
+            if self.deviceRead != nil {
+                self.checkAfterDeviceRead=true
+                return
+            }
+            await self.refreshDevices()
+        }
+    }
+
+    func setAutomatic(_ enabled: Bool, preferences: UserDefaults = .standard) {
+        guard !locked else { return }
+        preferences.set(enabled, forKey: Self.autoConnectKey)
+        devices.automatic = enabled
+        if enabled { rescanDevices() }
+        else { disconnectDevices() }
+    }
+
+    func cancelDeviceRead() {
+        if readingTables { stopTablePreview() }
+        requestedScan?.cancel()
+        requestedScan = nil
+        deviceRead?.cancel()
+        if let token=deviceReadToken {retiredDeviceEntries.formUnion(token.rejected)}
+        deviceRead = nil
+        deviceReadToken = nil
+        checkAfterDeviceRead=false
+        if devices.scanning { devices.scanning = false }
+    }
+
+    func disconnectDevices() {
+        guard !locked else { return }
+        clearDriverInfo()
+        cancelDeviceRead()
+        deviceDebounce?.cancel()
+        deviceDebounce = nil
+        verifyAfterWake = false
+        hardware = nil
+        devices.observation = DeskObservation(.paused)
+        devices.heldPlan=nil
+        devices.checkedAt = nil
+        devices.clearSetup()
+        sdDisconnected = false
+        confirmSingle = false
+        request.monitorCache = false
+    }
+
+    func rescanDevices() {
+        guard !locked, !devices.scanning, requestedScan == nil else { return }
+        requestedScan = Task { [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            self.requestedScan = nil
+            // An explicit scan supersedes an in-flight passive poll.
+            self.cancelDeviceRead()
+            await self.refreshDevices(force: true)
+        }
+    }
+
+    func refreshDevices(force: Bool = false, using override: DeskDiscovery? = nil) async {
+        guard !Task.isCancelled, !locked, !devicesSleeping, deviceRead == nil, !readingTables else { return }
+        let previous = devices.observation
+        guard force || devices.automatic || previous.state.linked else { return }
+        let token = DeskDeviceRead()
+        let automatic = devices.automatic
+        let source = override ?? discovery
+        let revalidate = verifyAfterWake
+        let retired = retiredDeviceEntries
+        let task = Task.detached(priority: force ? .userInitiated : .utility) {
+            source.read(previous: previous, force: force, automatic: automatic, revalidate: revalidate,
+                        retired:retired,scan:token)
+        }
+        deviceReadToken = token
+        deviceRead = task
+        if force || previous.state == .idle { devices.scanning = true }
+        let result = await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
+        guard token === deviceReadToken else { return }
+        let followUp=checkAfterDeviceRead
+        checkAfterDeviceRead=false
+        deviceReadToken = nil
+        deviceRead = nil
+        if devices.scanning { devices.scanning = false }
+        guard !Task.isCancelled, !task.isCancelled, !locked else { return }
+        verifyAfterWake = false
+        // A notification can arrive after the worker's last registry
+        // snapshot, including on a first connection with no old binding.
+        let revoked=token.rejected
+        if !revoked.isEmpty {
+            retiredDeviceEntries.formUnion(revoked)
+            clearDriverInfo()
+            applyDeviceRead(.init(automatic ? .interrupted:.paused),explicit:true)
+            scheduleInventory()
+            return
+        }
+        defer {if followUp {scheduleInventory()}}
+        if result.binding != nil { retiredDeviceEntries.removeAll() }
+        if previous.binding != result.binding || previous.state != result.state { clearDriverInfo() }
+        applyDeviceRead(result, explicit: force || revalidate)
+        updateDriverInfo(result,using:source,refresh:force || revalidate)
+        await previewSD200Tables(using:source)
+    }
+
+    func applyDeviceRead(_ next: DeskObservation, explicit: Bool) {
+        let old = devices.observation
+        let changed = next.binding != old.binding
+        let same = next == old
+        if changed || !next.state.linked || old.status?.cards != next.status?.cards {
+            if devices.groupDraft != nil {devices.groupDraft=nil}
+            if sdDisconnected { sdDisconnected = false }
+            if confirmSingle { confirmSingle = false }
+        }
+        if !same { devices.updateDraftBuffer(for:next,changed:changed) }
+        if changed && request.monitorCache { request.monitorCache = false }
+        if hardware != next.trusted { hardware = next.trusted }
+        else if changed && hardware != nil { clearSD200Reports() }
+        if !same {
+            devices.observation = next
+            if changed || devices.current == nil {
+                let port = request.card == "B" ? 3 : 2
+                devices.selected = next.endpoints.firstIndex { $0.port == port && $0.channels == 2 }
+                    ?? next.endpoints.firstIndex { ($0.channels ?? 0) > 0 } ?? 0
+            }
+        }
+        if request.monitorCache && !canReadCache { request.monitorCache = false }
+        if !same || explicit { devices.checkedAt = Date() }
+        // Discovery cannot take over an explicit simulator, file or replay.
+        if devices.followStartup, devices.automatic, !next.endpoints.isEmpty,
+           serial == 1, request == DeskRequest(), inspector == 0, plot == .time {
+            selectSource(.device)
+            // Only on initial discovery. A later passive poll must respect
+            // the input the user selected, even if the other card is next.
+            if let status=next.trusted, let target=try? SD200Target(status) {
+                let stream=SD200SingleStreams(target,preferred:sdSeconds)
+                let choices=stream.actions
+                let suggested=stream.hostStep?.card ?? choices.first?.singleCard
+                if let name=suggested, choices.allSatisfy({$0.singleCard==name}),
+                   let item=status.card(name), let index=devices.list.firstIndex(of:item) {
+                    focusDevice(index)
+                }
+            }
+        }
+    }
+
+    private func rememberTrace() {
+        devices.back = DeskDeviceReturn(page:page.id,request:request,capture:capture,armed:armed,
+                                        inspector:inspector,connection:devices.observation)
+    }
+
+    func selectSource(_ value: DeskSource) {
+        guard !locked else { return }
+        if value == .device && !devices.displaying {
+            rememberTrace()
+        } else if value != .device {
+            devices.back = nil
+        }
+        devices.followStartup = false
+        sdDisconnected = false
+        confirmSingle = false
+        request.source = value
+        request.offset = 0
+        request.record = 1
+        request.raw = false
+        request.splitLanes = false
+        request.monitorCache = false
+        request.demoBus = nil
+        request.demoRadio = nil
+        request.radioNoise = nil
+        capture.mode = .sample
+        armed = false
+        devices.displaying = value == .device
+        if value == .device {
+            inspector = 0
+            if devices.automatic, devices.observation.state == .idle { rescanDevices() }
+            else if devices.observation.state.linked { scheduleInventory() }
+        }
+    }
+
+    func returnFromDevices() {
+        guard !locked else { return }
+        let previous = devices.back
+        devices.back = nil
+        devices.displaying = false
+        sdDisconnected = false
+        confirmSingle = false
+        if let previous, previous.page == page.id {
+            var restored = previous.request
+            if restored.source == .device && (devices.observation != previous.connection || hardware == nil) {
+                restored.monitorCache = false
+            }
+            request = restored
+            capture = previous.capture
+            armed = previous.armed && restored.source != .device
+            inspector = previous.inspector
+        } else if serial == 1 {
+            selectSource(.simulation)
+        }
+    }
+
+    func showDevices() {
+        guard !locked, !devices.displaying else { return }
+        if request.source != .device {
+            selectSource(.device)
+        } else {
+            // An SD200 archive and a driver trace also use the device source.
+            // Changing the highlighted module must not change the recording.
+            rememberTrace()
+            if sdRecording != nil, devices.selectedCard != request.card,
+               let i = devices.list.firstIndex(where: {
+                   $0.port == (request.card == "A" ? 2:3) && $0.channels == 2
+               }) {
+                focusDevice(i)
+            }
+        }
+        devices.displaying = true
+        inspector = 0
+        devices.followStartup = false
+        if devices.observation.state.linked { scheduleInventory() }
+    }
+
+    func streamPlan(_ target:SD200Target) -> DeskStreamPlan? {
+        guard hardware?.cards==target.cards, devices.displaying, request.source == .device,
+              devices.observation.trusted == hardware else {return nil}
+        return DeskStreamPlan(target,preferred:devices.preferred,single:sdSeconds,duo:devices.pair)
+    }
+
+    func selectStreamDuration(_ seconds:Int, for target:SD200Target, plan:DeskStreamPlan) {
+        guard !locked,!waitingForDevice,!devices.scanning,!devices.trigger,devices.selectedCard != nil,
+              seconds != plan.seconds,plan.offers(seconds),streamPlan(target)==plan else {return}
+        if plan.both { devices.pair.seconds=seconds }
+        else { sdSeconds=seconds }
+    }
+
+    // The central input selector and the detailed edge controls edit the same
+    // choice. Renewals are immutable and never accept a new trigger source.
+    func canConfigureEdge(_ name: String, target: SD200Target) -> Bool {
+        guard !locked, name == "A" || name == "B", hardware?.cards == target.cards else {return false}
+        if devices.preferred == .sharedInput {
+            return name=="A" && target.actions(seconds:sdSeconds).contains(.jointInput)
+        }
+        guard target.actions(seconds:sdSeconds).contains(.input(name)),
+              InputReport.repeatable(target.cards.map(\.probe)) != name else { return false }
+        return true
+    }
+
+    func chooseEdge(_ name: String, target: SD200Target) {
+        guard devices.selectedCard == name, !devices.trigger, (0...1).contains(devices.input),
+              canConfigureEdge(name, target:target) else { return }
+        if devices.preferred == .sharedInput {
+            devices.sharedEdge.input=devices.input
+        } else {
+            if name == "A" { devices.edgeA.input = devices.input }
+            else { devices.edgeB.input = devices.input }
+            devices.preferred = .hardware
+        }
+        inspector = 0
+    }
+
+    func focusSharedSource(target:SD200Target) {
+        guard devices.preferred == .sharedInput,canConfigureEdge("A",target:target),
+              let index=devices.list.firstIndex(of:target.cards[0]) else {return}
+        focusDevice(index,input:devices.sharedEdge.input)
+    }
+
+    /// Jump to the operation's module without changing the trigger draft,
+    /// cable acknowledgement or the driver's sequence.
+    func focusOperation(_ menu: SD200Operations) {
+        guard !locked, let name=menu.onlyCard, let status=hardware,
+              let card=status.card(name), let i=devices.list.firstIndex(of:card) else { return }
+        let input = menu.selected == .hardware ? (name == "A" ? devices.edgeA.input:devices.edgeB.input):0
+        focusDevice(i,input:input)
+    }
+
+    /// Remember the inspected channel independently on each digitizer.
+    /// The slot indices refer to this binding only. A connector preview must
+    /// not replace the last analog input with the TRIG row's placeholder 0.
+    @discardableResult
+    func showModule(_ index: Int, binding: DeskBinding?, endpoint: InstrumentStatus.Card) -> Bool {
+        guard !locked, !waitingForDevice, !devices.scanning, !devices.rechecking,
+              let binding, binding == devices.observation.binding,
+              devices.list.indices.contains(index), devices.list[index] == endpoint else { return false }
+        let count = endpoint.channels ?? 0
+        guard count == 0 || count == 2 || count == 4 else { return false }
+        var selection = devices.viewedInputs[index] ?? 0
+        if let status = hardware, devices.observation.trusted == status, let target = try? SD200Target(status),
+           let draft = groupEditor(target) {
+            // The inferred first choice follows the selected input until
+            // pinned. Merely inspecting the controller must not edit it.
+            if devices.groupDraft == nil { devices.groupDraft = draft }
+            if endpoint.port == 2 && count == 2 { selection = draft.input }
+        }
+        guard (0..<max(1,count)).contains(selection) else { return false }
+        focusDevice(index,input:selection)
+        return true
+    }
+
+    func focusDevice(_ index: Int, input: Int = 0, trigger: Bool = false) {
+        guard !locked, devices.list.indices.contains(index) else { return }
+        let item = devices.list[index]
+        guard input >= 0, input < max(1, item.channels ?? 0),
+              !trigger || item.channels == 2 else { return }
+        if !trigger, item.channels == 2 || item.channels == 4 { devices.viewedInputs[index] = input }
+        devices.selected = index
+        devices.input = input
+        devices.trigger = trigger
+        inspector = 0
+        if let name = devices.selectedCard { request.card = name }
+    }
+}

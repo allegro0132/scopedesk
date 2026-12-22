@@ -1,0 +1,26 @@
+{
+  "boards": [
+    {
+      "card": "A",
+      "commits": 600,
+      "comparisonSHA256": "0856a292c436f8269917c25ad4247a6ce616f693086089c9e8dda565377c68c9",
+      "inputs": 1080,
+      "kernelChecks": 42300,
+      "pairedPositions": 9720,
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+    },
+    {
+      "card": "B",
+      "commits": 600,
+      "comparisonSHA256": "d343b1713cbabb65b79363316d1ee69570df32a9e391fcf405f9d32c0a647235",
+      "inputs": 1080,
+      "kernelChecks": 42300,
+      "pairedPositions": 9720,
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+    }
+  ],
+  "deviceAccess": false,
+  "highZReferences": 198,
+  "physicalInputsVerified": false,
+  "sourceSession": 108
+}

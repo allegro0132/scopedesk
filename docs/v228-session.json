@@ -1,0 +1,2293 @@
+{
+  "probeVersion": 228,
+  "preparationSteps": 20,
+  "ids": [
+    "0x100001404",
+    "0x100001405"
+  ],
+  "independentSnapshots": 42,
+  "hostSnapshots": 117,
+  "calibration": {
+    "A": {
+      "CalBase": 1280,
+      "CalChanges": 8,
+      "CalCount": 28672,
+      "CalReady": 1,
+      "CalFailure": 0,
+      "CalMatched": 63,
+      "CalUniform": 2,
+      "CalRestored": 1,
+      "elapsedUS": 249114,
+      "sha256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "numericChecks": [
+        53974,
+        61976
+      ],
+      "selectedFields": {
+        "11": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 385,
+          "zero": 0
+        },
+        "12": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 467,
+          "zero": 0
+        },
+        "13": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 271,
+          "zero": 534
+        },
+        "130": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 164,
+          "zero": 0
+        },
+        "131": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 197,
+          "zero": 0
+        },
+        "133": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 85,
+          "zero": 0
+        },
+        "134": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 99,
+          "zero": 0
+        },
+        "135": {
+          "count": 4,
+          "finite": 4,
+          "distinct": 3,
+          "zero": 2
+        }
+      }
+    },
+    "B": {
+      "CalBase": 1280,
+      "CalChanges": 8,
+      "CalCount": 28672,
+      "CalReady": 1,
+      "CalFailure": 0,
+      "CalMatched": 63,
+      "CalUniform": 2,
+      "CalRestored": 1,
+      "elapsedUS": 249315,
+      "sha256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "numericChecks": [
+        58256,
+        56032
+      ],
+      "selectedFields": {
+        "11": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 402,
+          "zero": 0
+        },
+        "12": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 466,
+          "zero": 0
+        },
+        "13": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 271,
+          "zero": 534
+        },
+        "130": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 172,
+          "zero": 0
+        },
+        "131": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 197,
+          "zero": 0
+        },
+        "133": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 91,
+          "zero": 0
+        },
+        "134": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 99,
+          "zero": 0
+        },
+        "135": {
+          "count": 4,
+          "finite": 4,
+          "distinct": 3,
+          "zero": 2
+        }
+      }
+    }
+  },
+  "voltageScaleVerified": false,
+  "factoryMetadataExported": false,
+  "adcTrims": {
+    "A": {
+      "cores": [
+        {
+          "adc": 0,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            474,
+            512,
+            512
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        },
+        {
+          "adc": 1,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            526,
+            582,
+            555
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        },
+        {
+          "adc": 2,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            511,
+            512,
+            512
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        },
+        {
+          "adc": 3,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            520,
+            475,
+            450
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        }
+      ],
+      "writes": 236,
+      "reads": 2213,
+      "elapsedUS": 42687,
+      "mailboxReads": 8,
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "selector": 0,
+      "pciRestored": true
+    },
+    "B": {
+      "cores": [
+        {
+          "adc": 0,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            600,
+            512,
+            512
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        },
+        {
+          "adc": 1,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            413,
+            457,
+            549
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        },
+        {
+          "adc": 2,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            402,
+            512,
+            512
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        },
+        {
+          "adc": 3,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            627,
+            461,
+            430
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        }
+      ],
+      "writes": 236,
+      "reads": 2216,
+      "elapsedUS": 43251,
+      "mailboxReads": 8,
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "selector": 0,
+      "pciRestored": true
+    }
+  },
+  "analog": {
+    "front-a": {
+      "frames": 7,
+      "fifoMasks": [
+        3,
+        12
+      ],
+      "samplesPerMean": 24,
+      "signedCodeSums": [
+        [
+          24,
+          16,
+          30,
+          27
+        ],
+        [
+          2813,
+          2801,
+          33,
+          30
+        ],
+        [
+          -2853,
+          -2786,
+          37,
+          44
+        ],
+        [
+          27,
+          32,
+          23,
+          31
+        ],
+        [
+          43,
+          24,
+          2719,
+          2718
+        ],
+        [
+          46,
+          36,
+          -2687,
+          -2678
+        ],
+        [
+          39,
+          49,
+          27,
+          15
+        ]
+      ],
+      "eventModes": [
+        2,
+        16,
+        2
+      ],
+      "defaultSourceRequested": true,
+      "compensationCodes": [
+        35712,
+        34576
+      ],
+      "settleUS": 373100,
+      "filterMHz": 20,
+      "rangeMV": 1000,
+      "sha256": "73ea773b9277d646d6a778e777d9008cb1ec591eaf6528089018e3485ace95b5",
+      "elapsedUS": 400037,
+      "serialWrites": 86,
+      "controllerRestored": true,
+      "pciRestored": true
+    },
+    "front-b": {
+      "frames": 7,
+      "fifoMasks": [
+        3,
+        12
+      ],
+      "samplesPerMean": 24,
+      "signedCodeSums": [
+        [
+          51,
+          65,
+          25,
+          26
+        ],
+        [
+          2753,
+          2761,
+          51,
+          58
+        ],
+        [
+          -2684,
+          -2676,
+          34,
+          21
+        ],
+        [
+          60,
+          54,
+          25,
+          27
+        ],
+        [
+          38,
+          44,
+          2731,
+          2742
+        ],
+        [
+          30,
+          28,
+          -2681,
+          -2662
+        ],
+        [
+          52,
+          53,
+          21,
+          30
+        ]
+      ],
+      "eventModes": [
+        2,
+        16,
+        2
+      ],
+      "defaultSourceRequested": true,
+      "compensationCodes": [
+        37436,
+        35438
+      ],
+      "settleUS": 373100,
+      "filterMHz": 20,
+      "rangeMV": 1000,
+      "sha256": "3251ff37e1716a02b007d507e82398efdc08b46e71aeba071a6e991f9c277026",
+      "elapsedUS": 400076,
+      "serialWrites": 86,
+      "controllerRestored": true,
+      "pciRestored": true
+    }
+  },
+  "externalConnection": false,
+  "analogWaveformDMA": true,
+  "externalChannelMappingVerified": false,
+  "analogTestBusMaster": true,
+  "frontResponses": [
+    {
+      "card": "A",
+      "columns": [
+        0,
+        1
+      ],
+      "initial": 0.8333333333333334,
+      "input": 0,
+      "measuredStep": 234.4375,
+      "negative": -117.47916666666667,
+      "positive": 116.95833333333333,
+      "predictedStep": 235.80245810596566,
+      "returned": 1.8333333333333333
+    },
+    {
+      "card": "A",
+      "columns": [
+        2,
+        3
+      ],
+      "initial": 1.1875,
+      "input": 1,
+      "measuredStep": 225.04166666666666,
+      "negative": -111.77083333333333,
+      "positive": 113.27083333333333,
+      "predictedStep": 227.11486978335168,
+      "returned": 0.875
+    },
+    {
+      "card": "B",
+      "columns": [
+        0,
+        1
+      ],
+      "initial": 2.4166666666666665,
+      "input": 0,
+      "measuredStep": 226.54166666666669,
+      "negative": -111.66666666666667,
+      "positive": 114.875,
+      "predictedStep": 229.33562846030645,
+      "returned": 2.1875
+    },
+    {
+      "card": "B",
+      "columns": [
+        2,
+        3
+      ],
+      "initial": 1.0625,
+      "input": 1,
+      "measuredStep": 225.33333333333331,
+      "negative": -111.3125,
+      "positive": 114.02083333333333,
+      "predictedStep": 228.67642835580122,
+      "returned": 1.0625
+    }
+  ],
+  "analogTrigger": false,
+  "calibrated": false,
+  "synchronized": false,
+  "timebaseVerified": false,
+  "transport": "conditionedRing",
+  "recordings": {
+    "03F51C41-5D44-4178-8996-6C447E99B9F7": {
+      "A": {
+        "frames": 652,
+        "matches": 651,
+        "retainedBytes": 20029440,
+        "firstProgress": 41792,
+        "firstEndUS": 3991,
+        "firstReceiveUS": 115082,
+        "lastReceiveUS": 1379251,
+        "lastProgress": 25323776,
+        "lastEndUS": 1268023,
+        "peakOutstanding": 14,
+        "maxBatch": 13,
+        "minMargin": 10816,
+        "lastAcknowledgement": 651,
+        "lastPublished": 652,
+        "maxMasterUS": 590,
+        "totalMasterUS": 309372,
+        "elapsedUS": 1474450,
+        "groups": 2503680,
+        "requestedSeconds": 1,
+        "stoppedEarly": false,
+        "retainedSHA256": "79d72ff51fe885171c7516bf87980ba394b5373ae4f0fc565c2431b13925a5d5",
+        "fileSHA256": "8f63c3f89c50cca1b1eb32d4fb8c3ed4924a44700fbe388952e17a0625752119",
+        "frameSHA256": "13f9395ffcf93b12faec1938d97b68e79c0412ae37a87a9e096617e9e95df140",
+        "finalOverlapSHA256": "c859a6711d0bf40eeae41cb6b6b2df3c2aa1bf53eaf0e88880007e66daa8d29d",
+        "divisor": 500,
+        "nominalGroupPeriodUS": 0.4,
+        "round": 1,
+        "previousStop": 0,
+        "retainedAtArm": 0,
+        "stable": 25364672,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            31876,
+            32431
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 107920,
+          "releaseUS": 94880,
+          "restored": true
+        }
+      },
+      "B": {
+        "frames": 652,
+        "matches": 651,
+        "retainedBytes": 20029440,
+        "firstProgress": 41856,
+        "firstEndUS": 4048,
+        "firstReceiveUS": 114407,
+        "lastReceiveUS": 1383415,
+        "lastProgress": 25430528,
+        "lastEndUS": 1273326,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 10880,
+        "lastAcknowledgement": 651,
+        "lastPublished": 652,
+        "maxMasterUS": 560,
+        "totalMasterUS": 311450,
+        "elapsedUS": 1479672,
+        "groups": 2503680,
+        "requestedSeconds": 1,
+        "stoppedEarly": false,
+        "retainedSHA256": "29f9cc1037841cf627ed02491d2c88e186d825e7a7311f8f883da73f7b5782c3",
+        "fileSHA256": "f93c4add0466f220be2eb52fc58ad8ecd759352d37c7c73e8cf70c1b15028183",
+        "frameSHA256": "4abc19047f08e137a3f21ddf6526f69ea6bc49287a7e28f0758b7d3452f3d49e",
+        "finalOverlapSHA256": "fefed27bdaff1de1ce59c1396ab160b7605bab75bda5868967fc38218054569c",
+        "divisor": 500,
+        "nominalGroupPeriodUS": 0.4,
+        "round": 1,
+        "previousStop": 0,
+        "retainedAtArm": 0,
+        "stable": 25470912,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            32483,
+            31850
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 106984,
+          "releaseUS": 95749,
+          "restored": true
+        }
+      }
+    },
+    "FCE138B2-6F9E-43A6-A354-8E3FE0EC7358": {
+      "A": {
+        "frames": 652,
+        "matches": 651,
+        "retainedBytes": 20029440,
+        "firstProgress": 41984,
+        "firstEndUS": 4075,
+        "firstReceiveUS": 114439,
+        "lastReceiveUS": 1411296,
+        "lastProgress": 25982144,
+        "lastEndUS": 1300878,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 11008,
+        "lastAcknowledgement": 651,
+        "lastPublished": 652,
+        "maxMasterUS": 569,
+        "totalMasterUS": 317771,
+        "elapsedUS": 1507828,
+        "groups": 2503680,
+        "requestedSeconds": 1,
+        "stoppedEarly": false,
+        "retainedSHA256": "5228522938c91ce7dc76cc37642fd26d29c4797678887a204a0d790799d71744",
+        "fileSHA256": "a26411ae89186cba48c5b14a3528dcc42c732b15f0356682c15f15555015caf4",
+        "frameSHA256": "e9fa20382eeb0b81825d387721fd882c0cd868da97aacf6a74c6c4a22957a2c0",
+        "finalOverlapSHA256": "5c444d7feef4dd2d9298f4e58bbaac1ebcf95fdf765a33b32d2c1b643af7bce4",
+        "divisor": 500,
+        "nominalGroupPeriodUS": 0.4,
+        "round": 2,
+        "previousStop": 25364672,
+        "retainedAtArm": 25364672,
+        "stable": 26022016,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            36406,
+            32431
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 107338,
+          "releaseUS": 96029,
+          "restored": true,
+          "positionSteps": [
+            -3,
+            0
+          ],
+          "requestedOffsetMV": [
+            -93.75,
+            0.0
+          ]
+        }
+      },
+      "B": {
+        "frames": 652,
+        "matches": 651,
+        "retainedBytes": 20029440,
+        "firstProgress": 41920,
+        "firstEndUS": 3978,
+        "firstReceiveUS": 115058,
+        "lastReceiveUS": 1424937,
+        "lastProgress": 26244672,
+        "lastEndUS": 1314004,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 10944,
+        "lastAcknowledgement": 651,
+        "lastPublished": 652,
+        "maxMasterUS": 964,
+        "totalMasterUS": 320825,
+        "elapsedUS": 1520210,
+        "groups": 2503680,
+        "requestedSeconds": 1,
+        "stoppedEarly": false,
+        "retainedSHA256": "db1726b8eb375a1f281a53f5bd8ef6fc1a44170c13f310de7cc55670a10c3709",
+        "fileSHA256": "afce9a9360da670cf391bf402e43b59bd382c2acee7bc56e74662ec070c413de",
+        "frameSHA256": "a7f8ca6bd88bd46d57d99bb5e4945185b0a965e3e7e3ffb376885f367955a3a2",
+        "finalOverlapSHA256": "f11a9ad7ff4470e6d054e075f37f3e8446eeab76da6fe7643d79cb4f6ec3a8db",
+        "divisor": 500,
+        "nominalGroupPeriodUS": 0.4,
+        "round": 2,
+        "previousStop": 25470912,
+        "retainedAtArm": 25470912,
+        "stable": 26284480,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            37029,
+            31850
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 107993,
+          "releaseUS": 94619,
+          "restored": true,
+          "positionSteps": [
+            -3,
+            0
+          ],
+          "requestedOffsetMV": [
+            -93.75,
+            0.0
+          ]
+        }
+      }
+    },
+    "F99FEE82-92AA-497A-A15F-C4068E05E309": {
+      "A": {
+        "frames": 652,
+        "matches": 651,
+        "retainedBytes": 20029440,
+        "firstProgress": 41664,
+        "firstEndUS": 3821,
+        "firstReceiveUS": 113797,
+        "lastReceiveUS": 1358587,
+        "lastProgress": 24931392,
+        "lastEndUS": 1248439,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 10688,
+        "lastAcknowledgement": 651,
+        "lastPublished": 652,
+        "maxMasterUS": 571,
+        "totalMasterUS": 306614,
+        "elapsedUS": 1454329,
+        "groups": 2503680,
+        "requestedSeconds": 1,
+        "stoppedEarly": false,
+        "retainedSHA256": "3e6c2ad2c9f8d56b4c5f5f9c2511b36450eed03b7be75273e69469224863d5fc",
+        "fileSHA256": "c2d2e5304a7aa970f68d3c5c3a96280f7a467447cdcb7584b5046d3e2061ce92",
+        "frameSHA256": "9dd688530d55c5c4f58730a63372a67173567b1b5cb747082c67c5938002847c",
+        "finalOverlapSHA256": "88736b741e28695185676ee77f22519a20e0a40cb1916830b9d7f242f219bdaf",
+        "divisor": 500,
+        "nominalGroupPeriodUS": 0.4,
+        "round": 3,
+        "previousStop": 26022016,
+        "retainedAtArm": 26022016,
+        "stable": 24973632,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            31876,
+            27910
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 106867,
+          "releaseUS": 95389,
+          "restored": true,
+          "positionSteps": [
+            0,
+            3
+          ],
+          "requestedOffsetMV": [
+            0.0,
+            93.75
+          ]
+        }
+      },
+      "B": {
+        "frames": 652,
+        "matches": 651,
+        "retainedBytes": 20029440,
+        "firstProgress": 41984,
+        "firstEndUS": 4147,
+        "firstReceiveUS": 114345,
+        "lastReceiveUS": 1406289,
+        "lastProgress": 25885696,
+        "lastEndUS": 1296068,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 11008,
+        "lastAcknowledgement": 651,
+        "lastPublished": 652,
+        "maxMasterUS": 617,
+        "totalMasterUS": 316419,
+        "elapsedUS": 1502443,
+        "groups": 2503680,
+        "requestedSeconds": 1,
+        "stoppedEarly": false,
+        "retainedSHA256": "d26dea716fa3b8936376d73c0714c4d3b32a4c05fdb1de314f313e6d7b262076",
+        "fileSHA256": "f6c4ef3b6d1aab7fb4ae6899e1667e86aedf8a380472cbed0f3dcfad71fdf6f2",
+        "frameSHA256": "6899ebb63ce83617cc273ff8449397b1987fbf430d68427208f770f4a81e0c78",
+        "finalOverlapSHA256": "877a82757e67b1ce831314dec0d5193ed06dedd8ae0ba35ebab9e53540c6a7dd",
+        "divisor": 500,
+        "nominalGroupPeriodUS": 0.4,
+        "round": 3,
+        "previousStop": 26284480,
+        "retainedAtArm": 26284480,
+        "stable": 25926912,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            32483,
+            27340
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 107050,
+          "releaseUS": 95687,
+          "restored": true,
+          "positionSteps": [
+            0,
+            3
+          ],
+          "requestedOffsetMV": [
+            0.0,
+            93.75
+          ]
+        }
+      }
+    },
+    "B418AB19-1BDA-44CA-9786-13606226DC33": {
+      "A": {
+        "frames": 652,
+        "matches": 651,
+        "retainedBytes": 20029440,
+        "firstProgress": 41536,
+        "firstEndUS": 3987,
+        "firstReceiveUS": 114793,
+        "lastReceiveUS": 1383871,
+        "lastProgress": 25423360,
+        "lastEndUS": 1272987,
+        "peakOutstanding": 2,
+        "maxBatch": 2,
+        "minMargin": 10560,
+        "lastAcknowledgement": 651,
+        "lastPublished": 652,
+        "maxMasterUS": 552,
+        "totalMasterUS": 311338,
+        "elapsedUS": 1480224,
+        "groups": 2503680,
+        "requestedSeconds": 1,
+        "stoppedEarly": false,
+        "retainedSHA256": "845505b7d4014866cbb682a31a3edb9958f4d3c76007937ea14d043c4ab5e832",
+        "fileSHA256": "0a11e26b8d1767bc7076e151987f6840325e3f2a19e23b5d5f5e641e113f7c79",
+        "frameSHA256": "a9a44b70cf4c1354fba48245995bad9b95ca3537255415cfe9eaf8002b0fc0a4",
+        "finalOverlapSHA256": "6dffe35b03da33b623dd6b819d71dffc5e383909f712de71e7461167cd342921",
+        "divisor": 500,
+        "nominalGroupPeriodUS": 0.4,
+        "round": 4,
+        "previousStop": 24973632,
+        "retainedAtArm": 24973632,
+        "stable": 25464384,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            31876,
+            32431
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 107610,
+          "releaseUS": 96044,
+          "restored": true
+        }
+      },
+      "B": {
+        "frames": 652,
+        "matches": 651,
+        "retainedBytes": 20029440,
+        "firstProgress": 40896,
+        "firstEndUS": 3968,
+        "firstReceiveUS": 114875,
+        "lastReceiveUS": 1406845,
+        "lastProgress": 25889600,
+        "lastEndUS": 1296277,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9920,
+        "lastAcknowledgement": 651,
+        "lastPublished": 652,
+        "maxMasterUS": 663,
+        "totalMasterUS": 315309,
+        "elapsedUS": 1503292,
+        "groups": 2503680,
+        "requestedSeconds": 1,
+        "stoppedEarly": false,
+        "retainedSHA256": "41828eb27342a9c23176703150a5ebad8c5ae672c092d970b934fddb782367a5",
+        "fileSHA256": "800c93d492a7bd28b59944ed94801ec4cf196293904e655752c0dfcbed5750da",
+        "frameSHA256": "7a4872920cd0fbab4078c36e72a53fcec4b4dbd31487d86565eebc878bc8c9cb",
+        "finalOverlapSHA256": "e3390d1c842bbb49bc7763d8a6d1fb5720562520df7088e649385a71f916de02",
+        "divisor": 500,
+        "nominalGroupPeriodUS": 0.4,
+        "round": 4,
+        "previousStop": 25926912,
+        "retainedAtArm": 25926912,
+        "stable": 25930112,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            32483,
+            31850
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 107641,
+          "releaseUS": 95735,
+          "restored": true
+        }
+      }
+    },
+    "BE3DE70D-03F2-4764-B6C4-0F876F0E4F58": {
+      "A": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40192,
+        "firstEndUS": 11950,
+        "firstReceiveUS": 121148,
+        "lastReceiveUS": 8116841,
+        "lastProgress": 32022528,
+        "lastEndUS": 8007427,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9152,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 592,
+        "totalMasterUS": 531179,
+        "elapsedUS": 8213450,
+        "groups": 4001280,
+        "requestedSeconds": 8,
+        "stoppedEarly": false,
+        "retainedSHA256": "b3cf0c10c2ebd064b4d161d4031203ed0c538d8c2d36cb156280f008980f6436",
+        "fileSHA256": "23d280e57c16623e305e13bc165ca6c94cfabef49f99091c863cf8232b09b185",
+        "frameSHA256": "b746ede1265b501c9a38344806cd0247741bd5ef160a649959e51efe840e9363",
+        "finalOverlapSHA256": "bc397ba3b8f410cb3076f265954662653201ad4c854c6d382b890e3ecca22899",
+        "divisor": 2500,
+        "nominalGroupPeriodUS": 2,
+        "round": 5,
+        "previousStop": 25464384,
+        "retainedAtArm": 25464384,
+        "stable": 32031552,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            31876,
+            32431
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 106219,
+          "releaseUS": 96145,
+          "restored": true
+        }
+      },
+      "B": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40128,
+        "firstEndUS": 11933,
+        "firstReceiveUS": 122162,
+        "lastReceiveUS": 8116886,
+        "lastProgress": 32020672,
+        "lastEndUS": 8006777,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9152,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 624,
+        "totalMasterUS": 530190,
+        "elapsedUS": 8213261,
+        "groups": 4001280,
+        "requestedSeconds": 8,
+        "stoppedEarly": false,
+        "retainedSHA256": "f43e463ab729c74fafff3278e9150e5f878cee4e28b7732209277287304a499c",
+        "fileSHA256": "237f06a9495816c43c328f0ac584b31f5278491c1bf2097410c2eef1b21b7a19",
+        "frameSHA256": "5c98054d4d19f71ecf03ed9fad4de409a9a831e30013a65c020bac2c2e63737e",
+        "finalOverlapSHA256": "57b8c7c66f46b85dfe2ba757f5918931eabfaecac365146c89bcf942a9d50c2f",
+        "divisor": 2500,
+        "nominalGroupPeriodUS": 2,
+        "round": 5,
+        "previousStop": 25930112,
+        "retainedAtArm": 25930112,
+        "stable": 32028800,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            32483,
+            31850
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 106835,
+          "releaseUS": 96018,
+          "restored": true
+        }
+      }
+    },
+    "3493664F-A567-46DF-BFD9-CBBCE44465F7": {
+      "A": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40256,
+        "firstEndUS": 12196,
+        "firstReceiveUS": 123065,
+        "lastReceiveUS": 8118210,
+        "lastProgress": 32022976,
+        "lastEndUS": 8007540,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9152,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 613,
+        "totalMasterUS": 527633,
+        "elapsedUS": 8214284,
+        "groups": 4001280,
+        "requestedSeconds": 8,
+        "stoppedEarly": false,
+        "retainedSHA256": "d77345fad4b6176457ce02c9de2e59861b14750d794001556d6c3be0ff972d4b",
+        "fileSHA256": "05acb50ebe7d1656f366d516efc64133fdc90cd5eada1bf1a198b5450c7090e8",
+        "frameSHA256": "9ae1729b59ea35395d980da754ab51213c6ed7eba5b76ab48d728a2a569ea081",
+        "finalOverlapSHA256": "044c98946daf9616a43f9cb515969f162e984a809346e6023280154a0923d46d",
+        "divisor": 2500,
+        "nominalGroupPeriodUS": 2,
+        "round": 6,
+        "previousStop": 32031552,
+        "retainedAtArm": 32031552,
+        "stable": 32032000,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            36406,
+            32431
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 107641,
+          "releaseUS": 95445,
+          "restored": true,
+          "positionSteps": [
+            -3,
+            0
+          ],
+          "requestedOffsetMV": [
+            -93.75,
+            0.0
+          ]
+        }
+      },
+      "B": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40192,
+        "firstEndUS": 12027,
+        "firstReceiveUS": 121915,
+        "lastReceiveUS": 8117043,
+        "lastProgress": 32021056,
+        "lastEndUS": 8007055,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9088,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 605,
+        "totalMasterUS": 519394,
+        "elapsedUS": 8213572,
+        "groups": 4001280,
+        "requestedSeconds": 8,
+        "stoppedEarly": false,
+        "retainedSHA256": "4285ed401ca6fccfa336dfe44b57e6b504c229bc3b5b9752871cd9cb13e8a2ef",
+        "fileSHA256": "8cc3b5090d573923b1d58d53ebc7bdea8cef887717deb4e73ed8b94e030cde85",
+        "frameSHA256": "01259acfec397e7b92f37cc37c18a88d627e14cc39453f9476717cba477c520c",
+        "finalOverlapSHA256": "b06e40f8f9e763bb3cbe920bb3c66b85715e534bea5554a76776f5adb98837d2",
+        "divisor": 2500,
+        "nominalGroupPeriodUS": 2,
+        "round": 6,
+        "previousStop": 32028800,
+        "retainedAtArm": 32028800,
+        "stable": 32030080,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            37029,
+            31850
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 106787,
+          "releaseUS": 96086,
+          "restored": true,
+          "positionSteps": [
+            -3,
+            0
+          ],
+          "requestedOffsetMV": [
+            -93.75,
+            0.0
+          ]
+        }
+      }
+    },
+    "20683D28-32AF-4F5B-A67F-EF7A203ABC58": {
+      "A": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40512,
+        "firstEndUS": 12048,
+        "firstReceiveUS": 121461,
+        "lastReceiveUS": 8116489,
+        "lastProgress": 32020864,
+        "lastEndUS": 8006993,
+        "peakOutstanding": 2,
+        "maxBatch": 2,
+        "minMargin": 9088,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 756,
+        "totalMasterUS": 510677,
+        "elapsedUS": 8212863,
+        "groups": 4001280,
+        "requestedSeconds": 8,
+        "stoppedEarly": false,
+        "retainedSHA256": "8fb0f12b96f0fa873f24df7f496ae7b6171f0c2484bd4e0cd111fcb138aa7b2c",
+        "fileSHA256": "9fdff7af6518f02aed749fd893ad12194bc752035dd7a85280ee2fe128f91c86",
+        "frameSHA256": "9ede1b7472114688a9dcca164b3133ec96d6c0051d2f92378b244f66ce41514a",
+        "finalOverlapSHA256": "9140a8cd38cde5d431f22391ba1996e4f320eb34b2009f3a71cea26b29a37506",
+        "divisor": 2500,
+        "nominalGroupPeriodUS": 2,
+        "round": 7,
+        "previousStop": 32032000,
+        "retainedAtArm": 32032000,
+        "stable": 32029760,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            31876,
+            27910
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 106381,
+          "releaseUS": 95988,
+          "restored": true,
+          "positionSteps": [
+            0,
+            3
+          ],
+          "requestedOffsetMV": [
+            0.0,
+            93.75
+          ]
+        }
+      },
+      "B": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40128,
+        "firstEndUS": 12015,
+        "firstReceiveUS": 123047,
+        "lastReceiveUS": 8118199,
+        "lastProgress": 32020800,
+        "lastEndUS": 8007007,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9088,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 684,
+        "totalMasterUS": 517786,
+        "elapsedUS": 8214628,
+        "groups": 4001280,
+        "requestedSeconds": 8,
+        "stoppedEarly": false,
+        "retainedSHA256": "914690457c53efde03ae972c5810d4e623ab167946cfa9dfcf0a87597e00d008",
+        "fileSHA256": "76d74b3f4d67668e66865e60b6ffcaee3a44cae089c6ed6ae6f3d65a1cd0ec0c",
+        "frameSHA256": "930957ae6c6564b17a6bb2d71ccde2a13c7ce61611a9157f22ef40987529a04c",
+        "finalOverlapSHA256": "e328ba168bcdbdfb734fbd817626c570bb62c086ece1d81c74f378e76d917321",
+        "divisor": 2500,
+        "nominalGroupPeriodUS": 2,
+        "round": 7,
+        "previousStop": 32030080,
+        "retainedAtArm": 32030080,
+        "stable": 32029888,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            32483,
+            27340
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 107788,
+          "releaseUS": 96160,
+          "restored": true,
+          "positionSteps": [
+            0,
+            3
+          ],
+          "requestedOffsetMV": [
+            0.0,
+            93.75
+          ]
+        }
+      }
+    },
+    "AAF7920F-76FA-4DEB-A558-F1CD25390D0E": {
+      "A": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40640,
+        "firstEndUS": 12469,
+        "firstReceiveUS": 122301,
+        "lastReceiveUS": 8116716,
+        "lastProgress": 32020736,
+        "lastEndUS": 8007032,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9152,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 647,
+        "totalMasterUS": 542459,
+        "elapsedUS": 8212540,
+        "groups": 4001280,
+        "requestedSeconds": 8,
+        "stoppedEarly": false,
+        "retainedSHA256": "79d0ad6e37de3b7a019ce5869ba23ee1d14c3601aa3a77479696fabb8990dcfe",
+        "fileSHA256": "bb7879af86357f0aa77422502efa8eb9fd8081c485899e58ad7432ab07d04fc1",
+        "frameSHA256": "2ae17d8313a5066abdea08103d3aa4be7f5b47c34cf1c4c839e63583659fcdc1",
+        "finalOverlapSHA256": "410f13ed9701ba09796008523c43a4e79ba0960b02e10bfce9f58b069a5f3994",
+        "divisor": 2500,
+        "nominalGroupPeriodUS": 2,
+        "round": 8,
+        "previousStop": 32029760,
+        "retainedAtArm": 32029760,
+        "stable": 32030016,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            31876,
+            32431
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 106760,
+          "releaseUS": 95118,
+          "restored": true
+        }
+      },
+      "B": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 43648,
+        "firstEndUS": 12906,
+        "firstReceiveUS": 126024,
+        "lastReceiveUS": 8121279,
+        "lastProgress": 32024384,
+        "lastEndUS": 8007952,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9152,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 699,
+        "totalMasterUS": 550681,
+        "elapsedUS": 8219285,
+        "groups": 4001280,
+        "requestedSeconds": 8,
+        "stoppedEarly": false,
+        "retainedSHA256": "8649b2574de24bcf13ea0dd678db251421c8a7224ff72baf615819c774f91dc1",
+        "fileSHA256": "5bd408912267809c3895fc4c99f41ae9b0416efdb11058e14a2ec828cf379e90",
+        "frameSHA256": "f2ac1e1b2994b59d0c8f1ae29848a1d6cb095287afa78eaec715de21b82eee62",
+        "finalOverlapSHA256": "68fd79d77361e47c51745023f3fd5f09ab1f63518fea594775773700a485e02c",
+        "divisor": 2500,
+        "nominalGroupPeriodUS": 2,
+        "round": 8,
+        "previousStop": 32029888,
+        "retainedAtArm": 32029888,
+        "stable": 32033664,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            32483,
+            31850
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 109711,
+          "releaseUS": 97833,
+          "restored": true
+        }
+      }
+    },
+    "2318C225-55A1-438E-8D7D-C6BB5BF9B952": {
+      "A": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40192,
+        "firstEndUS": 22182,
+        "firstReceiveUS": 134215,
+        "lastReceiveUS": 16126594,
+        "lastProgress": 32024128,
+        "lastEndUS": 16013548,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9088,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 762,
+        "totalMasterUS": 542696,
+        "elapsedUS": 16224137,
+        "groups": 4001280,
+        "requestedSeconds": 16,
+        "stoppedEarly": false,
+        "retainedSHA256": "6bf7457ec1aeb7c643b6d2e3f4cf5cd4aca1209ed8209ad377cc9c9d1de88b3a",
+        "fileSHA256": "dda79cd2b93730a39fa0b6f861be00571841a3239164143e1a6c2d380ed5200d",
+        "frameSHA256": "4ec6514dc8fb5cc73733c90cf6e65c7c1b46b6f0563692be2542350452205efe",
+        "finalOverlapSHA256": "974472f472f7292e9d4b2007d58efbda22e2da24a0dd4ce34b1903cf79f4391f",
+        "divisor": 5000,
+        "nominalGroupPeriodUS": 4,
+        "round": 9,
+        "previousStop": 32030016,
+        "retainedAtArm": 32030016,
+        "stable": 32028480,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            31876,
+            32431
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 109032,
+          "releaseUS": 97813,
+          "restored": true
+        }
+      },
+      "B": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 42432,
+        "firstEndUS": 23367,
+        "firstReceiveUS": 137777,
+        "lastReceiveUS": 16127065,
+        "lastProgress": 32023616,
+        "lastEndUS": 16013220,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9088,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 715,
+        "totalMasterUS": 551625,
+        "elapsedUS": 16223859,
+        "groups": 4001280,
+        "requestedSeconds": 16,
+        "stoppedEarly": false,
+        "retainedSHA256": "98e1d2d806b8b5964e7b6e668695ea4f00cedfe6ec180dea80fc9edccbf8ef4d",
+        "fileSHA256": "485a68a3bd5fe09b3849d2335a047241b3d7322d72d7c151ce70ca8f60aff535",
+        "frameSHA256": "38c35dd519f4d4470b5d8dcfed139f2af6f65d9409cdfd4ef4057a8157ebb571",
+        "finalOverlapSHA256": "756a85e4fe972cd25f5a38e553d3cb9beb4ff7f638c06ed45ee96c03f39254f3",
+        "divisor": 5000,
+        "nominalGroupPeriodUS": 4,
+        "round": 9,
+        "previousStop": 32033664,
+        "retainedAtArm": 32033664,
+        "stable": 32027776,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            32483,
+            31850
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 110901,
+          "releaseUS": 96027,
+          "restored": true
+        }
+      }
+    },
+    "4E23F453-6304-49CD-932C-F4DFA2FCA606": {
+      "A": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 41024,
+        "firstEndUS": 22467,
+        "firstReceiveUS": 145301,
+        "lastReceiveUS": 16126040,
+        "lastProgress": 32020864,
+        "lastEndUS": 16011972,
+        "peakOutstanding": 2,
+        "maxBatch": 1,
+        "minMargin": 9088,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 714,
+        "totalMasterUS": 538923,
+        "elapsedUS": 16224028,
+        "groups": 4001280,
+        "requestedSeconds": 16,
+        "stoppedEarly": false,
+        "retainedSHA256": "4f0e893b3ff84dafdbca89de1b6c9f1cd246f1872dfe06f7b8be7a38a35c74e1",
+        "fileSHA256": "a3dba6c606282d25cf3964b2049827e017247e66b66f0673dd38f249e4dcb2eb",
+        "frameSHA256": "38aca35a6e660c70a8aabd8f2a67532528697e443e762f41c0138a632f667bdc",
+        "finalOverlapSHA256": "01c042dc8c41178bd22b35354b65e7d4286cb9394f79cadd59b24c19340d41fa",
+        "divisor": 5000,
+        "nominalGroupPeriodUS": 4,
+        "round": 10,
+        "previousStop": 32028480,
+        "retainedAtArm": 32028480,
+        "stable": 32025408,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            36406,
+            32431
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 111193,
+          "releaseUS": 97101,
+          "restored": true,
+          "positionSteps": [
+            -3,
+            0
+          ],
+          "requestedOffsetMV": [
+            -93.75,
+            0.0
+          ]
+        }
+      },
+      "B": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40256,
+        "firstEndUS": 22209,
+        "firstReceiveUS": 135158,
+        "lastReceiveUS": 16124883,
+        "lastProgress": 32021312,
+        "lastEndUS": 16012151,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9088,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 703,
+        "totalMasterUS": 540253,
+        "elapsedUS": 16222270,
+        "groups": 4001280,
+        "requestedSeconds": 16,
+        "stoppedEarly": false,
+        "retainedSHA256": "1af730b79301834e14db6ed8578f5760acd2add9f1e3d044fd1ea43621f7505f",
+        "fileSHA256": "d749a6a3c2ee6f41a46dd6495a578d7574a83f9aa6af5c96953b162128b470bc",
+        "frameSHA256": "98b283ab90f3f7d951aad94b23fc7cfeae259576f41613778c547a15def61957",
+        "finalOverlapSHA256": "f9535defdc1d7d7ec828120d5bd32fa30ebad72ca3d92b6c143fccbac0c1573c",
+        "divisor": 5000,
+        "nominalGroupPeriodUS": 4,
+        "round": 10,
+        "previousStop": 32027776,
+        "retainedAtArm": 32027776,
+        "stable": 32025664,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            37029,
+            31850
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 109556,
+          "releaseUS": 96780,
+          "restored": true,
+          "positionSteps": [
+            -3,
+            0
+          ],
+          "requestedOffsetMV": [
+            -93.75,
+            0.0
+          ]
+        }
+      }
+    },
+    "3BA2DF52-1BEF-4783-9115-ADF915FAFDAC": {
+      "A": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 42048,
+        "firstEndUS": 22939,
+        "firstReceiveUS": 136610,
+        "lastReceiveUS": 16125699,
+        "lastProgress": 32020672,
+        "lastEndUS": 16011903,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9152,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 699,
+        "totalMasterUS": 549781,
+        "elapsedUS": 16223245,
+        "groups": 4001280,
+        "requestedSeconds": 16,
+        "stoppedEarly": false,
+        "retainedSHA256": "73af4fb3a78d691082d3e0ad82805e13287a50a88003bd52415e86c440f700c2",
+        "fileSHA256": "f4efb7153a80889b8f462a860adaeb89486d7132811f65f9942cbebe90973be7",
+        "frameSHA256": "fbc7878a282c8e05bca909ee2815c6290a8795de2287c372e71a2955e155e0e8",
+        "finalOverlapSHA256": "592754e8c9135029876fd45881a25cf40b9d7ae8927cfb83ebed7e2039299167",
+        "divisor": 5000,
+        "nominalGroupPeriodUS": 4,
+        "round": 11,
+        "previousStop": 32025408,
+        "retainedAtArm": 32025408,
+        "stable": 32025280,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            31876,
+            27910
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 110803,
+          "releaseUS": 96727,
+          "restored": true,
+          "positionSteps": [
+            0,
+            3
+          ],
+          "requestedOffsetMV": [
+            0.0,
+            93.75
+          ]
+        }
+      },
+      "B": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40512,
+        "firstEndUS": 22482,
+        "firstReceiveUS": 136340,
+        "lastReceiveUS": 16127320,
+        "lastProgress": 32024192,
+        "lastEndUS": 16013530,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9024,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 702,
+        "totalMasterUS": 551360,
+        "elapsedUS": 16225282,
+        "groups": 4001280,
+        "requestedSeconds": 16,
+        "stoppedEarly": false,
+        "retainedSHA256": "e22903c055146b8416e15d13ea1899c5459e2e083561a24385499b44e64ed43d",
+        "fileSHA256": "b0b6f06589077b5184089c82672a6cb3626eea17e0517ad16924e84cfdc79b19",
+        "frameSHA256": "151ddf2d468f59293cc7af2e5d92e6acc8bc0a10d69b5e02f3d6ce4b097266ee",
+        "finalOverlapSHA256": "78dd23280fc29f565c6a6c67575beaff295648b620411fec239ca1bb9e12eaf3",
+        "divisor": 5000,
+        "nominalGroupPeriodUS": 4,
+        "round": 11,
+        "previousStop": 32025664,
+        "retainedAtArm": 32025664,
+        "stable": 32028480,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            32483,
+            27340
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 110542,
+          "releaseUS": 97443,
+          "restored": true,
+          "positionSteps": [
+            0,
+            3
+          ],
+          "requestedOffsetMV": [
+            0.0,
+            93.75
+          ]
+        }
+      }
+    },
+    "62843FB1-4A5B-4656-8288-5B22868AFDCB": {
+      "A": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 41728,
+        "firstEndUS": 23009,
+        "firstReceiveUS": 135918,
+        "lastReceiveUS": 16124816,
+        "lastProgress": 32022144,
+        "lastEndUS": 16012384,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9088,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 689,
+        "totalMasterUS": 551526,
+        "elapsedUS": 16221977,
+        "groups": 4001280,
+        "requestedSeconds": 16,
+        "stoppedEarly": false,
+        "retainedSHA256": "b5a5011ff108ed942194b621f89b5fb551c323a751a7248ef061f98e13130b77",
+        "fileSHA256": "fc93d159a31ad9a19fd4a98e46dd953aeab2e522c4c7d7c70a5da9925a855db1",
+        "frameSHA256": "0eff99e1a7182798d566baa5bbb32575e7c972f9bfc368fba3cf223a951c5f59",
+        "finalOverlapSHA256": "d56c28291d4b8b05d397f9a08f4790e51589d24e56fa7dd2fee13200ccafa23a",
+        "divisor": 5000,
+        "nominalGroupPeriodUS": 4,
+        "round": 12,
+        "previousStop": 32025280,
+        "retainedAtArm": 32025280,
+        "stable": 32026048,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            31876,
+            32431
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 109211,
+          "releaseUS": 96666,
+          "restored": true
+        }
+      },
+      "B": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 42432,
+        "firstEndUS": 23417,
+        "firstReceiveUS": 134257,
+        "lastReceiveUS": 16122930,
+        "lastProgress": 32020800,
+        "lastEndUS": 16012128,
+        "peakOutstanding": 6,
+        "maxBatch": 5,
+        "minMargin": 9088,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 725,
+        "totalMasterUS": 540765,
+        "elapsedUS": 16220899,
+        "groups": 4001280,
+        "requestedSeconds": 16,
+        "stoppedEarly": false,
+        "retainedSHA256": "1f93db6c6f2f067ab6e6aa9f5e88bdfc61acbe1b9d9dbad854c37b68b38405ba",
+        "fileSHA256": "dff44b09fcaf8ff7be4f9fc9f884845e7dceeab6b78362357856791b777b7f4b",
+        "frameSHA256": "8b90df4597c1a57fdfd92b0c9f212216599c215e448dceb14ea16a93b66ed85f",
+        "finalOverlapSHA256": "5bab16e8eeb0241a6967cb1e11741ac4583bc07ca51b7d7bfaf24cd3a9bf9235",
+        "divisor": 5000,
+        "nominalGroupPeriodUS": 4,
+        "round": 12,
+        "previousStop": 32028480,
+        "retainedAtArm": 32028480,
+        "stable": 32025728,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            32483,
+            31850
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 107151,
+          "releaseUS": 97826,
+          "restored": true
+        }
+      }
+    },
+    "FD72CF4C-9411-45A0-8BE3-054CF23C4359": {
+      "A": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 41088,
+        "firstEndUS": 53519,
+        "firstReceiveUS": 167271,
+        "lastReceiveUS": 40141442,
+        "lastProgress": 32021824,
+        "lastEndUS": 40028068,
+        "peakOutstanding": 18,
+        "maxBatch": 17,
+        "minMargin": 8960,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 697,
+        "totalMasterUS": 543623,
+        "elapsedUS": 40241320,
+        "groups": 4001280,
+        "requestedSeconds": 40,
+        "stoppedEarly": false,
+        "retainedSHA256": "a1a64e7c03b8be16e79f4fecdcea7d3ffc5b04eb870f48fec02ce4ef35772c44",
+        "fileSHA256": "dad32415e990a080fb31a00d28693d33ea03cd350f45fb21a8533c29d53f6c38",
+        "frameSHA256": "264d72af47f44bbce698b7390fa95595c4a7b01badadb5f16b0ee7caa2b4630a",
+        "finalOverlapSHA256": "58ecda313d216dde186fe3e6ab38e4bc590d7db375dd12141c9e8933b8e8ab30",
+        "divisor": 12500,
+        "nominalGroupPeriodUS": 10,
+        "round": 13,
+        "previousStop": 32026048,
+        "retainedAtArm": 32026048,
+        "stable": 32023616,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            31876,
+            32431
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 110221,
+          "releaseUS": 99184,
+          "restored": true
+        }
+      },
+      "B": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40064,
+        "firstEndUS": 51972,
+        "firstReceiveUS": 162719,
+        "lastReceiveUS": 40137699,
+        "lastProgress": 32020480,
+        "lastEndUS": 40026439,
+        "peakOutstanding": 3,
+        "maxBatch": 2,
+        "minMargin": 9024,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 662,
+        "totalMasterUS": 530475,
+        "elapsedUS": 40234493,
+        "groups": 4001280,
+        "requestedSeconds": 40,
+        "stoppedEarly": false,
+        "retainedSHA256": "0431d19890ca3d8c670ff59811f6e8dc9a43f30d301f933586525badb4550cd8",
+        "fileSHA256": "aece41f90f9406e770b89c35cc569b8e034066be9493668856e5e151c294db4d",
+        "frameSHA256": "d2e834c9f53b369f450fa1257ad0e74db2a0de5b252474bbf767204588f98685",
+        "finalOverlapSHA256": "319157679493de22c7dc636c667df293834e1ddb394e2f663d03ed868bb32d77",
+        "divisor": 12500,
+        "nominalGroupPeriodUS": 10,
+        "round": 13,
+        "previousStop": 32025728,
+        "retainedAtArm": 32025728,
+        "stable": 32022336,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            32483,
+            31850
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 107760,
+          "releaseUS": 96545,
+          "restored": true
+        }
+      }
+    },
+    "7C38022C-ED65-4F85-9445-1E99B2232067": {
+      "A": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 41216,
+        "firstEndUS": 53525,
+        "firstReceiveUS": 165490,
+        "lastReceiveUS": 40138899,
+        "lastProgress": 32021056,
+        "lastEndUS": 40027104,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9024,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 668,
+        "totalMasterUS": 548281,
+        "elapsedUS": 40234749,
+        "groups": 4001280,
+        "requestedSeconds": 40,
+        "stoppedEarly": false,
+        "retainedSHA256": "f2790a6b084260c74087178a7edb1f635284075ce98aa796593aaa893cf28cec",
+        "fileSHA256": "80253aacd3b6d1655e8b3e106157ae79068620f83d15013cc2e7dbf98023baef",
+        "frameSHA256": "003ab7afa613987ad98ec700ebebeb2e0c756e6387e7c619f75bc63c1cb2e64d",
+        "finalOverlapSHA256": "ea5e52a46193ab14cd397f2a14ea306c2daaa36a70d843d1a90cebefe445518e",
+        "divisor": 12500,
+        "nominalGroupPeriodUS": 10,
+        "round": 14,
+        "previousStop": 32023616,
+        "retainedAtArm": 32023616,
+        "stable": 32022848,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            36406,
+            32431
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 108955,
+          "releaseUS": 95011,
+          "restored": true,
+          "positionSteps": [
+            -3,
+            0
+          ],
+          "requestedOffsetMV": [
+            -93.75,
+            0.0
+          ]
+        }
+      },
+      "B": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40064,
+        "firstEndUS": 51867,
+        "firstReceiveUS": 163383,
+        "lastReceiveUS": 40139292,
+        "lastProgress": 32021568,
+        "lastEndUS": 40027711,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9024,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 737,
+        "totalMasterUS": 550956,
+        "elapsedUS": 40238870,
+        "groups": 4001280,
+        "requestedSeconds": 40,
+        "stoppedEarly": false,
+        "retainedSHA256": "c24ad2f949018463359cc6a8003aa65423bec10cc35cec06600ed292eb1f2ae8",
+        "fileSHA256": "b2ab8559a40a35f479e03211a21f63a08ca230682093b158ea93f0bb6fef4890",
+        "frameSHA256": "3a0cce0e2e422dc1623fddb2cc469bf5a5ddfa55e9483b86d309732cbc1bed2b",
+        "finalOverlapSHA256": "7bd2df8fd37b9607eaabb3edcbaadaf9206311cebfbd0f00bc42553ec0217e4f",
+        "divisor": 12500,
+        "nominalGroupPeriodUS": 10,
+        "round": 14,
+        "previousStop": 32022336,
+        "retainedAtArm": 32022336,
+        "stable": 32023296,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            37029,
+            31850
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 108313,
+          "releaseUS": 99078,
+          "restored": true,
+          "positionSteps": [
+            -3,
+            0
+          ],
+          "requestedOffsetMV": [
+            -93.75,
+            0.0
+          ]
+        }
+      }
+    },
+    "0358987D-C2F1-4068-90ED-F473F3D99C18": {
+      "A": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40960,
+        "firstEndUS": 53189,
+        "firstReceiveUS": 167113,
+        "lastReceiveUS": 40140299,
+        "lastProgress": 32020544,
+        "lastEndUS": 40026597,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 8960,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 621,
+        "totalMasterUS": 553632,
+        "elapsedUS": 40238715,
+        "groups": 4001280,
+        "requestedSeconds": 40,
+        "stoppedEarly": false,
+        "retainedSHA256": "51e1b40dc158d416984deea8c097278d212e1789614d697ada0f74ce48b06a3e",
+        "fileSHA256": "76bd118862bffba4d38e6b1d14b36350244db1ce4dbf67d5cf2bbe65c3834a32",
+        "frameSHA256": "0521087c1153ea1c141029b031fb9beecb2293f6b3845e162c367335a2b8bba8",
+        "finalOverlapSHA256": "06ac538f86fad99c4b3f16bd68da61d8a1cb5eda1693020ba18697bc25efb2eb",
+        "divisor": 12500,
+        "nominalGroupPeriodUS": 10,
+        "round": 15,
+        "previousStop": 32022848,
+        "retainedAtArm": 32022848,
+        "stable": 32022464,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            31876,
+            27910
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 110603,
+          "releaseUS": 97744,
+          "restored": true,
+          "positionSteps": [
+            0,
+            3
+          ],
+          "requestedOffsetMV": [
+            0.0,
+            93.75
+          ]
+        }
+      },
+      "B": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40896,
+        "firstEndUS": 53016,
+        "firstReceiveUS": 166240,
+        "lastReceiveUS": 40140971,
+        "lastProgress": 32021440,
+        "lastEndUS": 40027639,
+        "peakOutstanding": 5,
+        "maxBatch": 4,
+        "minMargin": 9024,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 739,
+        "totalMasterUS": 550419,
+        "elapsedUS": 40236607,
+        "groups": 4001280,
+        "requestedSeconds": 40,
+        "stoppedEarly": false,
+        "retainedSHA256": "14b8886b6ae6c0a4f862ed95594ba2c500bebe0a78a8ad777119ec6bc91932ee",
+        "fileSHA256": "d358a114fd3a1290829e2114bcffb0bbe5897f2adf6ca0d86ed81a0a0f5e1a3d",
+        "frameSHA256": "4e8286d9c64eb79fdeaf21bdb79175b05d2d1e7af7a8cb9ab27fea15393243ee",
+        "finalOverlapSHA256": "00ce4ac5563bf41258ad31e3d8bdcf8bd172c0fc85ab49916c4cd0ab131dc73a",
+        "divisor": 12500,
+        "nominalGroupPeriodUS": 10,
+        "round": 15,
+        "previousStop": 32023296,
+        "retainedAtArm": 32023296,
+        "stable": 32023296,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            32483,
+            27340
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 110359,
+          "releaseUS": 94812,
+          "restored": true,
+          "positionSteps": [
+            0,
+            3
+          ],
+          "requestedOffsetMV": [
+            0.0,
+            93.75
+          ]
+        }
+      }
+    },
+    "00C54FCF-3A06-4058-839D-D7B79F74E0BE": {
+      "A": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40960,
+        "firstEndUS": 53090,
+        "firstReceiveUS": 166219,
+        "lastReceiveUS": 40141166,
+        "lastProgress": 32022080,
+        "lastEndUS": 40028346,
+        "peakOutstanding": 3,
+        "maxBatch": 2,
+        "minMargin": 9024,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 662,
+        "totalMasterUS": 531538,
+        "elapsedUS": 40240908,
+        "groups": 4001280,
+        "requestedSeconds": 40,
+        "stoppedEarly": false,
+        "retainedSHA256": "c9ad5016ac9187e62c7b07e1994e41b0e9f2371ff2ad2d11e4b50ceca22b9e40",
+        "fileSHA256": "ed35ddb6bd79b98a3b791c848ffef4760b07c659f134e1b16422548c9b48dc8d",
+        "frameSHA256": "9fa438bf494347be3fdd111b0444ab70f7960d2362905f04df2b00cf4b214f40",
+        "finalOverlapSHA256": "44388ed03958d29c6e6c27656a99800941f23ee2475d8873c8c815f998b866ce",
+        "divisor": 12500,
+        "nominalGroupPeriodUS": 10,
+        "round": 16,
+        "previousStop": 32022464,
+        "retainedAtArm": 32022464,
+        "stable": 32023808,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            31876,
+            32431
+          ],
+          "capacitors": [
+            35712,
+            34576
+          ],
+          "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+          "settingsWrites": 44,
+          "setupUS": 109807,
+          "releaseUS": 99015,
+          "restored": true
+        }
+      },
+      "B": {
+        "frames": 1042,
+        "matches": 1041,
+        "retainedBytes": 32010240,
+        "firstProgress": 40256,
+        "firstEndUS": 52558,
+        "firstReceiveUS": 162972,
+        "lastReceiveUS": 40137055,
+        "lastProgress": 32020864,
+        "lastEndUS": 40027015,
+        "peakOutstanding": 1,
+        "maxBatch": 1,
+        "minMargin": 9024,
+        "lastAcknowledgement": 1041,
+        "lastPublished": 1042,
+        "maxMasterUS": 915,
+        "totalMasterUS": 564875,
+        "elapsedUS": 40233535,
+        "groups": 4001280,
+        "requestedSeconds": 40,
+        "stoppedEarly": false,
+        "retainedSHA256": "d7069cad38f42ad1b8b9544e8079df60e7c214d6d61b2e8fa52aa8eaf7799a6b",
+        "fileSHA256": "48044005236e3a2d3da1248931d046f05b0a9bccc75726844e4e41535df199d5",
+        "frameSHA256": "e9b69a3d918875a55618e272fd791a103506ddcc7f69e63f1174a25c23106207",
+        "finalOverlapSHA256": "2cbd6e4cc21825a87f20adcfd81f43714ab77dab11c435130e762866f8c2c867",
+        "divisor": 12500,
+        "nominalGroupPeriodUS": 10,
+        "round": 16,
+        "previousStop": 32023296,
+        "retainedAtArm": 32023296,
+        "stable": 32022784,
+        "finiteSource": 4,
+        "recordsAtArm": 0,
+        "front": {
+          "rangeMV": 1000,
+          "filterMHz": 20,
+          "offsets": [
+            32483,
+            31850
+          ],
+          "capacitors": [
+            37436,
+            35438
+          ],
+          "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+          "settingsWrites": 44,
+          "setupUS": 107072,
+          "releaseUS": 95793,
+          "restored": true
+        }
+      }
+    }
+  }
+}

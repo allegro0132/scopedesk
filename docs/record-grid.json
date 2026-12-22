@@ -1,0 +1,92 @@
+{
+  "applied": false,
+  "cards": [
+    {
+      "accepted": 408326,
+      "adjacentTies": 144989,
+      "card": "A",
+      "codeSHA256": "c3300fbb36ff31543a70186f9aec4cdb99d2db75cc91daec6ea7d82419f35ef7",
+      "example": {
+        "automaticHysteresis": true,
+        "bandMHz": 20,
+        "coupling": "DC",
+        "current": {
+          "activeMV": 101.45381038203872,
+          "errorMV": 0.3288103820387249,
+          "highDAC": 2234,
+          "nominalMV": 101.5
+        },
+        "impedanceOhms": 1000000,
+        "input": 0,
+        "prior": {
+          "activeMV": 102.16827383543337,
+          "errorMV": 1.043273835433368,
+          "highDAC": 2235,
+          "nominalMV": 102.5
+        },
+        "rangeMV": 1000,
+        "requestedMV": 101.125,
+        "rising": true
+      },
+      "gridPoints": 408408,
+      "guardCountsByAbsoluteStep": {
+        "196": 8,
+        "197": 20,
+        "198": 24,
+        "199": 30
+      },
+      "largestCodeStep": 3,
+      "maxCodesPerPath": 701,
+      "minCodesPerPath": 558,
+      "oldCodesPerPath": 201,
+      "paths": 408,
+      "rejected": 82,
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+    },
+    {
+      "accepted": 408320,
+      "adjacentTies": 142488,
+      "card": "B",
+      "codeSHA256": "0da2d14d46af8578752a109d4d2bfe8168d53f4551d12e1ff8f9c06bd0d16a77",
+      "example": {
+        "automaticHysteresis": true,
+        "bandMHz": 20,
+        "coupling": "DC",
+        "current": {
+          "activeMV": 100.84617451067983,
+          "errorMV": -0.2788254893201696,
+          "highDAC": 2184,
+          "nominalMV": 101.0
+        },
+        "impedanceOhms": 1000000,
+        "input": 0,
+        "prior": {
+          "activeMV": 100.13599018313982,
+          "errorMV": -0.9890098168601753,
+          "highDAC": 2183,
+          "nominalMV": 100.0
+        },
+        "rangeMV": 1000,
+        "requestedMV": 101.125,
+        "rising": true
+      },
+      "gridPoints": 408408,
+      "guardCountsByAbsoluteStep": {
+        "197": 10,
+        "198": 30,
+        "199": 48
+      },
+      "largestCodeStep": 3,
+      "maxCodesPerPath": 705,
+      "minCodesPerPath": 561,
+      "oldCodesPerPath": 201,
+      "paths": 408,
+      "rejected": 88,
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+    }
+  ],
+  "gridVersion": 224,
+  "session": 192,
+  "source": "archived-tables",
+  "voltageVerified": false
+}

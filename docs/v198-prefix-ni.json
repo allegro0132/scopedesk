@@ -1,0 +1,74 @@
+{
+  "version": 198,
+  "card": "A",
+  "comparison": "forensic-prefix",
+  "completeSweep": false,
+  "allInputsVerified": false,
+  "voltageVerified": false,
+  "physicalChannelsVerified": false,
+  "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+  "firstInputDAC": [
+    31787,
+    36769
+  ],
+  "expectedChangeCodes": 87.63097428898982,
+  "observedChangeCodes": [
+    86.57778402278178,
+    0.04857239208633091,
+    86.57825052458033,
+    0.047807066846522805
+  ],
+  "divisor": 2500,
+  "windowsPerPrefix": 278,
+  "comparedCodes": 8540160,
+  "prefixes": [
+    {
+      "label": "baseline",
+      "codeSHA256": "99da86a681714c66a54453308c33310085d185a3e6a28a5c6c4d96329e9c1e78",
+      "arraySHA256": [
+        "b05c96bee6b459715b67c4ba92307959a73213b56e39577599d624a02b774042",
+        "7031cccf12d213fb05f5b3842ad084e5e07da96ba4d5005c9c2993b7453f171a"
+      ],
+      "meanCodes": [
+        1.547933528177458,
+        0.9386100494604317,
+        1.551175622002398,
+        0.9365051708633093
+      ],
+      "seekPolls": [
+        [
+          1,
+          2
+        ],
+        [
+          2,
+          276
+        ]
+      ]
+    },
+    {
+      "label": "unpublished",
+      "codeSHA256": "0152dd372e049e2c66963f85f9306cf51c88faabbda4b711d1a8b4f1c995e8d8",
+      "arraySHA256": [
+        "d3592c1d7112b0c82590775a1ffa72cc60102af0490717133fbccd82c8c15ef4",
+        "36eb58f9e8f57f399b2a4f93493bac128f8e6799cb9408aa57786dee629c9cea"
+      ],
+      "meanCodes": [
+        88.12571755095924,
+        0.9871824415467626,
+        88.12942614658273,
+        0.9843122377098321
+      ],
+      "seekPolls": [
+        [
+          1,
+          7
+        ],
+        [
+          2,
+          271
+        ]
+      ]
+    }
+  ]
+}

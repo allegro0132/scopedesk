@@ -1,0 +1,119 @@
+{
+  "ni": "26.8",
+  "virtual": true,
+  "allReads": true,
+  "hardwareVerified": false,
+  "phaseVerified": false,
+  "results": [
+    {
+      "records": 8,
+      "spacings": 28,
+      "largestDifference": 1,
+      "cards": [
+        {
+          "analog": true,
+          "firstGroups": [
+            40662976,
+            208435270,
+            208435395,
+            208435136,
+            208435270,
+            208435395,
+            208435137,
+            208435270
+          ],
+          "slotBytes": 67108864,
+          "setupOperations": 319,
+          "eventBytes": 320,
+          "dmaCalls": 5528,
+          "splitFrames": 16,
+          "fetches": 5528,
+          "readoutOperations": 160312
+        },
+        {
+          "analog": false,
+          "firstGroups": [
+            40662976,
+            208435272,
+            208435392,
+            208435144,
+            208435264,
+            208435400,
+            208435136,
+            208435272
+          ],
+          "slotBytes": 67108864,
+          "setupOperations": 319,
+          "eventBytes": 256,
+          "dmaCalls": 5528,
+          "splitFrames": 16,
+          "fetches": 5528,
+          "readoutOperations": 160312
+        }
+      ]
+    },
+    {
+      "records": 16,
+      "spacings": 120,
+      "largestDifference": 1,
+      "cards": [
+        {
+          "analog": true,
+          "firstGroups": [
+            40662976,
+            208435270,
+            208435395,
+            208435136,
+            208435270,
+            208435395,
+            208435137,
+            208435270,
+            208435396,
+            208435138,
+            208435271,
+            208435396,
+            208435138,
+            208435263,
+            208435397,
+            208435138
+          ],
+          "slotBytes": 33554432,
+          "setupOperations": 319,
+          "eventBytes": 640,
+          "dmaCalls": 11056,
+          "splitFrames": 32,
+          "fetches": 11056,
+          "readoutOperations": 320624
+        },
+        {
+          "analog": false,
+          "firstGroups": [
+            40662976,
+            208435272,
+            208435392,
+            208435144,
+            208435264,
+            208435400,
+            208435136,
+            208435272,
+            208435392,
+            208435144,
+            208435264,
+            208435400,
+            208435136,
+            208435272,
+            208435392,
+            208435144
+          ],
+          "slotBytes": 33554432,
+          "setupOperations": 319,
+          "eventBytes": 512,
+          "dmaCalls": 11056,
+          "splitFrames": 32,
+          "fetches": 11056,
+          "readoutOperations": 320624
+        }
+      ]
+    }
+  ]
+}

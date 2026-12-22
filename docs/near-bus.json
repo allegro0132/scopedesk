@@ -1,0 +1,26 @@
+{
+  "boards": [
+    {
+      "card": "A",
+      "choices": 3840,
+      "dacMax": 2280,
+      "dacMin": 1859,
+      "kernelChecks": 270720,
+      "minSeparationCodes": 48.32994714529792,
+      "minZeroDistanceMV": 0.0,
+      "payloadSHA256": "640d4d9ef5ba1487ae1b4e7eb40346f2082b7f75394361026a7cddc2e2d82558"
+    },
+    {
+      "card": "B",
+      "choices": 3840,
+      "dacMax": 2275,
+      "dacMin": 1836,
+      "kernelChecks": 270720,
+      "minSeparationCodes": 48.57401720595186,
+      "minZeroDistanceMV": 0.0,
+      "payloadSHA256": "93d5c8488e52fdaa821f495457955d61f2b08cbd6a255feb547a30621267da46"
+    }
+  ],
+  "physicalInputsVerified": false,
+  "session": 108
+}

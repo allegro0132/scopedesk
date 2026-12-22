@@ -1,0 +1,102 @@
+#pragma once
+#include "listener_bus.hpp"
+#include "band_fixture.hpp"
+#include "passive_bus.hpp"
+#include "../TomicPairedSession.hpp"
+#include <fstream>
+#include <cstring>
+#include <cstdlib>
+
+struct TraceBus : WaveBus {
+    bool source=false,move=false,rising=true;
+    unsigned channel=0;
+    uint32_t center=0;
+    void MemoryWrite32(unsigned bar,unsigned address,uint32_t value) {
+        WaveBus::MemoryWrite32(bar,address,value);
+        if (address!=0x21088 || value!=16 || fault) return;
+        const unsigned span=stride/8;
+        for (unsigned j=0;j<initial/8;++j) {
+            const unsigned n=j+seek/8;
+            const bool after=((n-center)&(span-1))<span/2;
+            for (unsigned k=0;k<4;++k) {
+                const int delta=(source && k/2==channel) || move ? (after==rising ? 120:-120):0;
+                const int x=delta+int((n+5*k)%13)-6;
+                const uint16_t word=uint16_t(unsigned(x)<<6);
+                data[0][j*8+k*2]=uint8_t(word);
+                data[0][j*8+k*2+1]=uint8_t(word>>8);
+            }
+        }
+    }
+};
+
+template<class Controller,class Locations>
+static void readSlots(Controller &session,fast::Phase &phase,const Locations &locations,
+                      std::ofstream *file,unsigned failAt=0,bool signal=false) {
+    constexpr unsigned slots=Controller::pageCount/fast::Page::perSlot;
+    static_assert(slots==2 || slots==4 || slots==8 || slots==16);
+    constexpr unsigned words=slots==16 ? unsigned(PXIeJointInputSixteenWords):
+        slots==8 ? unsigned(PXIeJointInputEightWords):slots==4 ? unsigned(PXIeJointFourWords):co::words;
+    const auto id=session.entry;
+    uint64_t receipt[16]{};
+    auto page=std::make_unique<fast::Page>();
+    assert(session.bootstrap(phase,*page,receipt));
+    assert(receipt[0]==topaz::dma::pair(PXIeStampAPI,session.endpoint.natural?topaz::record::timedMarker(session.endpoint.holdoff.tag(session.endpoint.origin.marker(topaz::analog::jointInput::success(slots))),session.endpoint.window):co::marker) && receipt[1]==id &&
+           receipt[2]==id-454 && receipt[3]==words);
+    const auto origin=session.endpoint.origin;
+    assert(receipt[5]==origin.lead() && receipt[6]==origin.trail() && receipt[7]==origin.before());
+    assert(receipt[7]+receipt[8]==topaz::record::Origin::groups);
+    const auto format=receipt[0];
+    assert(!std::memcmp(receipt,page.get(),sizeof receipt));
+    if (file) file->write(reinterpret_cast<const char *>(page.get()),8*words);
+    unsigned calls=0;
+    auto transfer=[&](auto &request) {
+        auto *w=&request;
+        using W=std::remove_pointer_t<decltype(w)>;
+        ++calls;
+        if (calls==failAt) return false;
+        TraceBus d;
+        d.source=session.endpoint.sender;
+        d.channel=session.endpoint.edge.channel;
+        d.rising=session.endpoint.edge.rising;
+        d.move=signal || (session.endpoint.natural && !d.source);
+        if constexpr (slots==2) d.center=(locations.record[w->slot].first+origin.before())%(W::slotSpan/8);
+        else d.center=(locations.at(w->slot)->first+origin.before())%(W::slotSpan/8);
+        d.initial=d.payloadBytes=W::limit;
+        d.stride=W::slotSpan;
+        d.slot=w->slot;
+        d.seek=w->seek;
+        assert(w->resuming==(calls>1));
+        if (w->resuming) d.reg(0x24800)=0x402;
+        assert(w->begin());
+        Test rx(&d,7,d,d,w->bus,w);
+        rx.run(true);
+        return w->qualified() && !d.cmd && d.stoppedOnce;
+    };
+    const uint64_t final=Controller::pageCount+1;
+    for (unsigned seq=1;seq<final;++seq) {
+        auto next=[&](uint64_t device,unsigned n) {
+            return session.advance(phase,*page,device,n,receipt,transfer);
+        };
+        const auto previous=calls;
+        assert(!session.commit(phase,*page,id,final,receipt));
+        assert(!next(id,seq-1) && !next(id,seq+1) && !next(id+1,seq) && previous==calls);
+        if (!next(id,seq)) {
+            assert(((failAt && failAt==calls) || (signal && seq==fast::Page::perSlot)) &&
+                   phase==fast::Phase::fault && session.pages.aborted());
+            assert(!next(id,seq) && !session.commit(phase,*page,id,final,receipt));
+            const auto *raw=reinterpret_cast<const uint8_t *>(page.get());
+            for (unsigned i=0;i<sizeof(*page);++i) assert(!raw[i]);
+            return;
+        }
+        assert(receipt[0]==format && !std::memcmp(page->receipt,receipt,sizeof receipt));
+        if (file) file->write(reinterpret_cast<const char *>(page.get()),sizeof(*page));
+    }
+    assert(!failAt && !signal && session.endpoint.complete() && session.pages.delivered()==Controller::pageCount);
+    assert(!session.commit(phase,*page,id+1,final,receipt) && !session.commit(phase,*page,id,final-1,receipt));
+    assert(session.commit(phase,*page,id,final,receipt) && phase==fast::Phase::committed);
+    assert(!session.commit(phase,*page,id,final,receipt));
+    assert(receipt[0]==format && receipt[9]==2 && receipt[5]==calls && receipt[6]==slots*fast::bytes);
+    if (file) file->write(reinterpret_cast<const char *>(receipt),sizeof receipt);
+    std::cout<<"Card "<<id<<" "<<calls<<" physical reads, "<<session.endpoint.framesRead()<<" windows\n";
+}
+

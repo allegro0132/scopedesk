@@ -7,6 +7,13 @@ struct DeskCommands: Commands {
     @Environment(\.openWindow) private var openWindow
 
     var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button(L("Dual-card recordings")) {desk.showingPairLibrary=true}
+                .keyboardShortcut("o",modifiers:[.command,.option])
+                .disabled(desk.locked || desk.streamLibrary==nil || desk.showingPairLibrary)
+            Button(L("Open SD200…")) { desk.chooseSD200() }
+                .keyboardShortcut("o", modifiers: [.command, .shift]).disabled(desk.locked)
+        }
         CommandMenu(L("Examples")) {
             Button(L("Four-Channel Simulator")) { load { desk.showAnalogDemo() } }.disabled(desk.locked)
             Button(L("Digital Multimeter · Supply Ripple")) { load { desk.showMeterDemo(.dmm) } }.disabled(desk.locked)

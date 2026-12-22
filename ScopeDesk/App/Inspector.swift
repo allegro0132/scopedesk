@@ -7,6 +7,9 @@ struct DeskInspector: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if desk.devices.displaying {
+                DeskConnectionSummary(desk:desk)
+            } else {
             HStack(spacing: 4) {
                 ForEach(Array([L("Acquire"), L("Trigger"), L("Analyze"), "MCP", L("Bus")].enumerated()), id: \.offset) { k, label in
                     Button {
@@ -22,9 +25,14 @@ struct DeskInspector: View {
                         .disabled(k == 4 && desk.pcmBus != nil && desk.locked)
                 }
             }.padding(3).background(DeskColor.background, in: RoundedRectangle(cornerRadius: 7)).padding(15)
+            }
             DeskDivider()
-            ScrollView {
+            ScrollViewReader { reader in
+              ScrollView {
                 VStack(alignment: .leading, spacing: 17) {
+                    if desk.devices.displaying {
+                        DeskConnectionControls(desk:desk).disabled(desk.locked)
+                    } else {
                     switch desk.inspector {
                     case 0: sources
                     case 1: triggers
@@ -32,8 +40,16 @@ struct DeskInspector: View {
                     case 4: DeskLogicControls(desk: desk)
                     default: sharing
                     }
+                    }
                 }.id(String(desk.inspector) + (desk.inspector == 2 ? desk.plot.rawValue : ""))
                     .padding(17).frame(maxWidth: .infinity, alignment: .leading)
+                    .id(DeskDeviceJump.Place.overview)
+              }
+              .onChange(of:desk.devices.jump) { target in
+                  guard desk.devices.displaying,let point=target?.place,
+                        point == .controls || point == .overview || point == .threshold || point == .safety else {return}
+                  reader.scrollTo(point,anchor:.top)
+              }
             }
         }
         .font(.system(size: 12.5)).controlSize(.small)
@@ -43,22 +59,17 @@ struct DeskInspector: View {
         Group {
             DeskSection(L("Data source"), "square.stack.3d.up") {
                 Picker(L("Source"), selection: Binding(get: { desk.request.source }, set: { value in
-                    desk.request.source = value
-                    desk.request.offset = 0
-                    desk.request.record = 1
-                    desk.request.raw = false
-                    desk.request.splitLanes = false
-                    desk.request.monitorCache = false
-                    desk.request.demoBus = nil
-                    desk.request.demoRadio = nil
-                    desk.request.radioNoise = nil
-                    desk.capture.mode = .sample
-                    desk.armed = false
+                    desk.selectSource(value)
                 })) {
-                    ForEach(DeskSource.allCases, id: \.self) { Text(L($0.rawValue)).tag($0) }
+                    ForEach(DeskSource.allCases, id: \.self) {
+                        Text($0 == .device && desk.replayedSD200 != nil ? L("Recording replay") : L($0.rawValue)).tag($0)
+                    }
                 }.labelsHidden().pickerStyle(.segmented).controlSize(.regular)
             }
-            acquisitionModes
+            if desk.request.source == .device {
+                SD200Controls(desk: desk)
+            }
+            if desk.replayedSD200 == nil { acquisitionModes }
             switch desk.request.source {
             case .simulation:
                 if let demo = desk.request.demoRadio {
@@ -87,7 +98,8 @@ struct DeskInspector: View {
                     }
                 } else { generator }
             case .file: files
-            case .device: device
+            case .device:
+                if desk.replayedSD200 == nil { device }
             }
             if desk.request.source != .device {
                 DeskDivider()
@@ -301,10 +313,11 @@ struct DeskInspector: View {
             }
             lanes
             HStack {
-                Button(L("Read cache")) { desk.acquire() }
+                Button(L("Read cache")) { desk.acquire() }.disabled(!desk.canReadCache)
                 Button(L("Check both cards")) { desk.scan() }
             }
             Toggle(L("Enable read-only monitoring"), isOn: $desk.request.monitorCache)
+                .disabled(!desk.canReadCache && !desk.request.monitorCache)
             if desk.request.monitorCache {
                 DeskHint(L("Monitor checks the existing cache every 0.5 s and displays changes without starting a new capture."))
             }
@@ -312,7 +325,11 @@ struct DeskInspector: View {
                 if let card = status.card(desk.request.card) {
                     LabeledContent("PCI", value: card.bdf)
                     LabeledContent(L("Registry ID"), value: card.identity)
-                    LabeledContent(L("Internal pattern"), value: card.patternReported ? L("Reported") : L("Not ready"))
+                    if card.earlyCachesClosed {
+                        DeskHint(L("Early diagnostic buffers are closed. The ADC pattern is in the initialization report."))
+                    }
+                    LabeledContent(L("Internal pattern"), value: card.patternReported ?
+                                   (card.earlyCachesClosed ? L("Verified during setup") : L("Reported")) : L("Not ready"))
                     LabeledContent(L("Offset response"), value: card.responseReported ? L("Reported") : L("Not ready"))
                     LabeledContent(L("Normal FIFO"), value: card.normalReported ? L("Frame {0} / 64", card.sequence) : L("Not ready"))
                     LabeledContent(L("DMA waveform cache"), value: card.dmaBytes.map { L("{0} bytes", $0) } ?? L("Not ready"))
@@ -432,11 +449,15 @@ struct DeskInspector: View {
             DeskHint(L("Add the launch configuration to your client and use scope_open to read the latest snapshot. No network port is required."))
             Text("{\"source\":\"shared\"}").font(mono(11)).textSelection(.enabled)
                 .foregroundStyle(DeskColor.accent)
+            #if PXIE_NATIVE_DESK
+            DeskHint(L("Copy the read-only MCP settings from the standalone ScopeDesk app."))
+            #else
             HStack {
                 Button(L("Copy Codex TOML")) { copyConfig(.codex) }
                 Button(L("Copy JSON")) { copyConfig(.json) }
             }
             DeskHint(L("Shares only the snapshot. Copy again after moving the app or changing its language."))
+            #endif
             DeskHint(L("Once analysis is ready, the snapshot includes the current settings. Reuse the analysis call returned by scope_open and fetch details with scope_samples. The service cannot trigger hardware."))
         }
         DeskDivider()

@@ -1,0 +1,208 @@
+{
+  "probeVersion": 189,
+  "through": "stream-front-b",
+  "endOfBinding": false,
+  "conditions": "disconnected",
+  "synchronized": false,
+  "physicalChannelsVerified": false,
+  "calibrated": false,
+  "timebaseVerified": false,
+  "cards": {
+    "A": {
+      "clock": {
+        "card": "A",
+        "cursorQuantumBytes": 64,
+        "divisor": 750,
+        "firstMidUS": 3261,
+        "fit": {
+          "endpointPPM": 31.537254465252573,
+          "groupsPerSecond": 1666720.0553010972,
+          "maxResidualGroups": 6.67407733516302,
+          "relativePPM": 32.033180658253,
+          "rmsResidualGroups": 2.360085341648733
+        },
+        "frameSHA256": "7b0eafd875009865093cb1f9e4bf8c2352aed9d423aabf5778de88a82211977a",
+        "lastMidUS": 3002888,
+        "latches": 1303,
+        "maxReadUS": 22,
+        "nominalGroupsPerSecond": 1666666.6666666667,
+        "origin": "directDMA",
+        "timebaseVerified": false,
+        "version": 189
+      },
+      "codes": {
+        "card": "A",
+        "registryID": "0x100001404",
+        "origin": "directDMA",
+        "frameSHA256": "7b0eafd875009865093cb1f9e4bf8c2352aed9d423aabf5778de88a82211977a",
+        "probeVersion": 189,
+        "round": 1,
+        "divisor": 750,
+        "groups": 5003520,
+        "stoppedEarly": false,
+        "encoding": "signed10",
+        "physicalChannelsVerified": false,
+        "voltageVerified": false,
+        "timebaseVerified": false,
+        "lanes": [
+          {
+            "column": 0,
+            "minCode": -5,
+            "maxCode": 7,
+            "atMinRail": 0,
+            "atMaxRail": 0,
+            "sum": 6652176,
+            "sumOfSquares": 15706814,
+            "mean": 1.3294992325402917,
+            "acRMS": 1.1711467145827408,
+            "rms": 1.7717654575036652
+          },
+          {
+            "column": 1,
+            "minCode": -5,
+            "maxCode": 6,
+            "atMinRail": 0,
+            "atMaxRail": 0,
+            "sum": 3310653,
+            "sumOfSquares": 8949401,
+            "mean": 0.6616647879892555,
+            "acRMS": 1.1622481314863555,
+            "rms": 1.3373933642755937
+          },
+          {
+            "column": 2,
+            "minCode": -5,
+            "maxCode": 8,
+            "atMinRail": 0,
+            "atMaxRail": 0,
+            "sum": 6607413,
+            "sumOfSquares": 15587759,
+            "mean": 1.3205529307367614,
+            "acRMS": 1.1711099626751162,
+            "rms": 1.7650378430941251
+          },
+          {
+            "column": 3,
+            "minCode": -5,
+            "maxCode": 6,
+            "atMinRail": 0,
+            "atMaxRail": 0,
+            "sum": 3366885,
+            "sumOfSquares": 9031653,
+            "mean": 0.6729032760936301,
+            "acRMS": 1.1628675844207699,
+            "rms": 1.343525153420708
+          }
+        ]
+      },
+      "fileSHA256": "30421b45c6c510176befb4addc8b671c7dc8900c9ef06c8b1b057708e0a43a29",
+      "retainedSHA256": "1411945682cb731929f397ade335ce1ca2166f73f844799a218371dc11471c36",
+      "idle": 1,
+      "dmaMappingsHeld": 0,
+      "matches": 1302,
+      "frontReturned": 1,
+      "pciCommand": 0,
+      "requestedSeconds": 3,
+      "referenceHz": 1000,
+      "candidateLanes": []
+    },
+    "B": {
+      "clock": {
+        "card": "B",
+        "cursorQuantumBytes": 64,
+        "divisor": 750,
+        "firstMidUS": 3264,
+        "fit": {
+          "endpointPPM": 31.103903539886346,
+          "groupsPerSecond": 1666720.105736044,
+          "maxResidualGroups": 4.482320678769611,
+          "relativePPM": 32.06344162642871,
+          "rmsResidualGroups": 2.3622731248944686
+        },
+        "frameSHA256": "9a75bca957645eb0a1dd023bc479db4511c2ed730de8657ca4dbba7bff5319c1",
+        "lastMidUS": 3002887.5,
+        "latches": 1303,
+        "maxReadUS": 20,
+        "nominalGroupsPerSecond": 1666666.6666666667,
+        "origin": "directDMA",
+        "timebaseVerified": false,
+        "version": 189
+      },
+      "codes": {
+        "card": "B",
+        "registryID": "0x100001405",
+        "origin": "directDMA",
+        "frameSHA256": "9a75bca957645eb0a1dd023bc479db4511c2ed730de8657ca4dbba7bff5319c1",
+        "probeVersion": 189,
+        "round": 1,
+        "divisor": 750,
+        "groups": 5003520,
+        "stoppedEarly": false,
+        "encoding": "signed10",
+        "physicalChannelsVerified": false,
+        "voltageVerified": false,
+        "timebaseVerified": false,
+        "lanes": [
+          {
+            "column": 0,
+            "minCode": -5,
+            "maxCode": 7,
+            "atMinRail": 0,
+            "atMaxRail": 0,
+            "sum": 7284661,
+            "sumOfSquares": 17722287,
+            "mean": 1.4559072413021232,
+            "acRMS": 1.1926013425149244,
+            "rms": 1.882010589089328
+          },
+          {
+            "column": 1,
+            "minCode": -5,
+            "maxCode": 7,
+            "atMinRail": 0,
+            "atMaxRail": 0,
+            "sum": 6287790,
+            "sumOfSquares": 14342142,
+            "mean": 1.2566733019953953,
+            "acRMS": 1.1345407260637541,
+            "rms": 1.6930476800862049
+          },
+          {
+            "column": 2,
+            "minCode": -4,
+            "maxCode": 7,
+            "atMinRail": 0,
+            "atMaxRail": 0,
+            "sum": 7228104,
+            "sumOfSquares": 17542896,
+            "mean": 1.4446037989255565,
+            "acRMS": 1.1913147199870022,
+            "rms": 1.8724611872954426
+          },
+          {
+            "column": 3,
+            "minCode": -5,
+            "maxCode": 7,
+            "atMinRail": 0,
+            "atMaxRail": 0,
+            "sum": 6441884,
+            "sumOfSquares": 14769716,
+            "mean": 1.2874704208237402,
+            "acRMS": 1.1376664724262153,
+            "rms": 1.7180992657523508
+          }
+        ]
+      },
+      "fileSHA256": "6037e8fce5b01d2e95592fb2be87b8d93d230395e9daaeec0a36b01370b90e1d",
+      "retainedSHA256": "5a4e4d5bf01a9165b4f1002450f81c69a29edf24d942aacd53b8adcc0cc42498",
+      "idle": 1,
+      "dmaMappingsHeld": 0,
+      "matches": 1302,
+      "frontReturned": 1,
+      "pciCommand": 0,
+      "requestedSeconds": 3,
+      "referenceHz": 1000,
+      "candidateLanes": []
+    }
+  }
+}

@@ -1,6 +1,12 @@
 # ScopeDesk oscilloscope workbench
 
-ScopeDesk is a standalone macOS oscilloscope with a logic analyzer, a spectrum analyzer, and vector signal analysis. The desktop app and the local MCP server share the same acquisition, indexing, and signal processing code. ScopeDesk starts with a four-channel simulator. All examples work offline.
+ScopeDesk is a standalone macOS oscilloscope with a logic analyzer, a spectrum analyzer, and vector signal analysis. The desktop app and the local MCP server share the same acquisition, indexing, and signal processing code. On launch ScopeDesk searches this Mac for the SD200. A four-channel simulator is available without a chassis. All examples work offline.
+
+## Start with the device view
+
+Press ⌥⌘O to browse [local dual-card recordings](Docs/Acquisition.md#local-dual-card-recordings-and-input-drafts) and review front-end settings for streams or segmented captures.
+
+Open [Devices](Docs/Acquisition.md#automatic-discovery-and-device-settings) to inspect the PXIe-8379 or select a connector on a PXIe-5160. See [Four shared internal steps](Docs/Acquisition.md#four-shared-internal-steps) for thresholds, group recording and playback after a stop.
 
 ## Interface language
 
@@ -27,7 +33,19 @@ Click the globe in the main window, or press ⌘, to open **Settings > Interface
 
 Open **Help > Help for Current View** to go directly to the active measurement or protocol. Search the guide by title or body text, and copy commands and example calls from the page.
 
-**Hardware support.** ScopeDesk can monitor the FIFO and DMA caches of an installed PXIeHost, including validated normal ADC records and internal patterns. It checks existing data every 0.5 s in read-only mode. Continuous hardware streaming is unavailable. A single 96-word FIFO acquisition requires a compatible host, the checks in the hardware panel, disconnected external inputs, and local operator confirmation. BNC mapping, timing, voltage calibration, and synchronization between cards remain unverified. MCP cannot trigger the cards.
+**Integrated edition**  Signed PXIeHost can include the full ScopeDesk interface. Check for “Direct DriverKit connection” in the device panel. The integrated app calls the driver in the same process. The standalone app can still acquire through the signed local host. The MCP service is built separately.
+
+**SD200 on Mac**  Choose Devices or SD200 in the toolbar to see the chassis, connection state and [input settings](Docs/Acquisition.md#automatic-discovery-and-device-settings). Select CLK IN, CLK OUT, PFI 0 or PFI 1 on the module to review SMB jack functions. PFI 1 can check a saved stream for a 1 kHz square wave with the output disabled. The desktop uses a signed PXIeHost for preparation, full-rate segmented captures, a shared trigger, full-record transfers and decimated continuous recording. Leave both cards disconnected from all inputs, probes, external clocks and trigger cables. Open `vNN-session.json`, `.pxdepth` or `.pxstream` to play back data. The four ADC word positions have no verified BNC mapping, voltage scale or absolute timebase. Matching intervals under a shared backplane trigger cannot establish analog aperture skew. See [direct capture and playback](Docs/Acquisition.md#native-sd200-capture-and-playback). MCP retains read-only access to hardware.
+
+**Analog preparation**  In the signed host, version 103 offers 1, 2, 5 or 10 Vpp per card. Keep all cables disconnected. One action reads both calibration tables, applies ADC trims and tests each front end before you select a trigger. Playback can switch between cards and rounds.
+
+**Manual full-rate rounds**  Version 101 allows up to four rounds per driver binding with all cables disconnected. Capture A and then B. After both succeed, start a new round in a separate folder. Each card records two segments per round.
+
+**Full-rate analog records**  Version 99 captured two full-rate analog records per card using internal bias steps. All 88 pages were checked on replay from the two `.pxfast` files.
+
+**Shared analog edge**  Prepare both cards in the signed host, select the rising edge on A0, then review two records with eight raw DMA columns aligned at each card’s reference. See [shared capture](Docs/Acquisition.md#shared-analog-edge-on-two-cards).
+
+**Analog settings and edge capture**  After both cards are prepared, read each calibration table once. Preview offset and comparator settings using the signed host cache. The disconnected tests use internal bias steps. Version 98 recorded two rising edges on A0 and two falling edges on B1 with the 1 MΩ, DC, 1 Vpp, 20 MHz setting. Open `.pxedge` for short windows or `.pxfast` for full-rate records. See [Acquisition](Docs/Acquisition.md#native-sd200-capture-and-playback).
 
 ## Build and launch
 

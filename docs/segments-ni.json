@@ -1,0 +1,125 @@
+{
+  "ni": "26.8",
+  "source": "virtual",
+  "allFrames": true,
+  "layouts": [
+    {
+      "records": 2,
+      "source": "local",
+      "firstGroups": [
+        48008,
+        32268824
+      ],
+      "memoryBytes": 536870912,
+      "slotBytes": 268435456,
+      "configuration": 319,
+      "eventWords": 8,
+      "configurationSHA256": "1838c78a145a74e13361cb9eab1e4db0424737a5bc45901380c627948d21c364",
+      "dmaCalls": 1379,
+      "splitFrames": 1,
+      "fetches": 1379,
+      "readoutOperations": 39991
+    },
+    {
+      "records": 4,
+      "source": "local",
+      "firstGroups": [
+        48008,
+        15491608,
+        16777224,
+        30720008
+      ],
+      "memoryBytes": 536870912,
+      "slotBytes": 134217728,
+      "configuration": 319,
+      "eventWords": 16,
+      "configurationSHA256": "509483947a66694aedc1e9638939b34dd01bf206f92991aa3cb991278c869565",
+      "dmaCalls": 2757,
+      "splitFrames": 1,
+      "fetches": 2757,
+      "readoutOperations": 79953
+    },
+    {
+      "records": 8,
+      "source": "local",
+      "firstGroups": [
+        48008,
+        7103000,
+        8388616,
+        30720008,
+        48008,
+        7103000,
+        8388616,
+        30720008
+      ],
+      "memoryBytes": 536870912,
+      "slotBytes": 67108864,
+      "configuration": 319,
+      "eventWords": 32,
+      "configurationSHA256": "e6346fb597d074b70f28946924e8e1525bade1bd56f0a08f9173ca62d6711c18",
+      "dmaCalls": 5514,
+      "splitFrames": 2,
+      "fetches": 5514,
+      "readoutOperations": 159906
+    },
+    {
+      "records": 2,
+      "source": "comparator",
+      "firstGroups": [
+        48008,
+        32268830
+      ],
+      "memoryBytes": 536870912,
+      "slotBytes": 268435456,
+      "configuration": 319,
+      "eventWords": 10,
+      "configurationSHA256": "4067cd67a439c49c8b3a14b41a4a1006882a6817bfcefdad86b32711d7590d55",
+      "dmaCalls": 1379,
+      "splitFrames": 1,
+      "fetches": 1379,
+      "readoutOperations": 39991
+    },
+    {
+      "records": 4,
+      "source": "comparator",
+      "firstGroups": [
+        48008,
+        15491614,
+        16777227,
+        30720008
+      ],
+      "memoryBytes": 536870912,
+      "slotBytes": 134217728,
+      "configuration": 319,
+      "eventWords": 20,
+      "configurationSHA256": "08f888e95b23d8e9349b72f2f24763e1a5b557d6f962a756644554cb5979cb03",
+      "dmaCalls": 2757,
+      "splitFrames": 1,
+      "fetches": 2757,
+      "readoutOperations": 79953
+    },
+    {
+      "records": 8,
+      "source": "comparator",
+      "firstGroups": [
+        48008,
+        7103006,
+        8388619,
+        30720008,
+        48014,
+        7103003,
+        8388617,
+        30720014
+      ],
+      "memoryBytes": 536870912,
+      "slotBytes": 67108864,
+      "configuration": 319,
+      "eventWords": 40,
+      "configurationSHA256": "c2995f5488355930e5a179af26f05c9d4f0bcf6a7f6962e512df4d2e92930cf0",
+      "dmaCalls": 5514,
+      "splitFrames": 2,
+      "fetches": 5514,
+      "readoutOperations": 159906
+    }
+  ]
+}

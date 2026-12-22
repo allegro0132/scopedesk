@@ -1,0 +1,70 @@
+{
+  "hardware": false,
+  "emulatedProgress": true,
+  "rows": [
+    {
+      "cursors": {
+        "cases": 128,
+        "highCounter": 4294998272,
+        "operations": 5
+      },
+      "bytesPerSlot": 16777216,
+      "divisor": 1250,
+      "physicalReads": 32,
+      "laps": 4,
+      "lastLogical": 67153920,
+      "lastSeek": 45056,
+      "statusPairs": 9,
+      "opsPerRead": 29,
+      "bytesPerRead": 30976
+    },
+    {
+      "cursors": {
+        "cases": 128,
+        "highCounter": 4294998272,
+        "operations": 5
+      },
+      "bytesPerSlot": 16777216,
+      "divisor": 6250,
+      "physicalReads": 32,
+      "laps": 4,
+      "lastLogical": 67153920,
+      "lastSeek": 45056,
+      "statusPairs": 9,
+      "opsPerRead": 29,
+      "bytesPerRead": 30976
+    },
+    {
+      "cursors": {
+        "cases": 128,
+        "highCounter": 4294998272,
+        "operations": 5
+      },
+      "bytesPerSlot": 268435456,
+      "divisor": 1250,
+      "physicalReads": 40,
+      "laps": 5,
+      "lastLogical": 1342218240,
+      "lastSeek": 40960,
+      "statusPairs": 9,
+      "opsPerRead": 29,
+      "bytesPerRead": 30976
+    },
+    {
+      "cursors": {
+        "cases": 128,
+        "highCounter": 4294998272,
+        "operations": 5
+      },
+      "bytesPerSlot": 268435456,
+      "divisor": 6250,
+      "physicalReads": 40,
+      "laps": 5,
+      "lastLogical": 1342218240,
+      "lastSeek": 40960,
+      "statusPairs": 9,
+      "opsPerRead": 29,
+      "bytesPerRead": 30976
+    }
+  ]
+}

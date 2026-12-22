@@ -1,0 +1,638 @@
+{
+  "advanceTicks": 257,
+  "automaticRouteSelection": false,
+  "cases": [
+    {
+      "commands": [
+        [
+          "0x20e20",
+          "0x2"
+        ],
+        [
+          "0x20e20",
+          "0x1"
+        ]
+      ],
+      "cycles": 3,
+      "explicitReset": [
+        [
+          "0x20b1c",
+          "0xf"
+        ]
+      ],
+      "path": [
+        36,
+        69,
+        40
+      ],
+      "remainingShadow": [
+        "0x10000",
+        "0x0",
+        "0x6000f"
+      ],
+      "selection": [
+        [
+          "0x20a58",
+          "0x10130"
+        ],
+        [
+          "0x20b1c",
+          "0x6000f"
+        ]
+      ],
+      "source": "FrequencyOut",
+      "tableRelease": [
+        [
+          "0x20a58",
+          "0x10000"
+        ]
+      ]
+    },
+    {
+      "commands": [
+        [
+          "0x20e20",
+          "0x2"
+        ],
+        [
+          "0x20e20",
+          "0x1"
+        ]
+      ],
+      "cycles": 3,
+      "explicitReset": [
+        [
+          "0x20a60",
+          "0x0"
+        ],
+        [
+          "0x20b1c",
+          "0xf"
+        ]
+      ],
+      "path": [
+        36,
+        63,
+        69,
+        40
+      ],
+      "remainingShadow": [
+        "0x10000",
+        "0x50030",
+        "0x6000f"
+      ],
+      "selection": [
+        [
+          "0x20a60",
+          "0x130"
+        ],
+        [
+          "0x20a58",
+          "0x210117"
+        ],
+        [
+          "0x20b1c",
+          "0x6000f"
+        ]
+      ],
+      "source": "FrequencyOut",
+      "tableRelease": [
+        [
+          "0x20a58",
+          "0x10000"
+        ],
+        [
+          "0x20a60",
+          "0x50030"
+        ]
+      ]
+    },
+    {
+      "commands": [
+        [
+          "0x20e20",
+          "0x2"
+        ],
+        [
+          "0x20e20",
+          "0x1"
+        ]
+      ],
+      "cycles": 3,
+      "explicitReset": [
+        [
+          "0x20b1c",
+          "0xf"
+        ]
+      ],
+      "path": [
+        51,
+        69,
+        40
+      ],
+      "remainingShadow": [
+        "0x10000",
+        "0x0",
+        "0x6000f"
+      ],
+      "selection": [
+        [
+          "0x20a58",
+          "0x10133"
+        ],
+        [
+          "0x20b1c",
+          "0x6000f"
+        ]
+      ],
+      "source": "TestTone",
+      "tableRelease": [
+        [
+          "0x20a58",
+          "0x10000"
+        ]
+      ]
+    },
+    {
+      "commands": [
+        [
+          "0x20e20",
+          "0x2"
+        ],
+        [
+          "0x20e20",
+          "0x1"
+        ]
+      ],
+      "cycles": 3,
+      "explicitReset": [
+        [
+          "0x20a60",
+          "0x0"
+        ],
+        [
+          "0x20b1c",
+          "0xf"
+        ]
+      ],
+      "path": [
+        51,
+        63,
+        69,
+        40
+      ],
+      "remainingShadow": [
+        "0x10000",
+        "0x50033",
+        "0x6000f"
+      ],
+      "selection": [
+        [
+          "0x20a60",
+          "0x133"
+        ],
+        [
+          "0x20a58",
+          "0x210117"
+        ],
+        [
+          "0x20b1c",
+          "0x6000f"
+        ]
+      ],
+      "source": "TestTone",
+      "tableRelease": [
+        [
+          "0x20a58",
+          "0x10000"
+        ],
+        [
+          "0x20a60",
+          "0x50033"
+        ]
+      ]
+    },
+    {
+      "commands": [],
+      "cycles": 0,
+      "explicitReset": [
+        [
+          "0x20b1c",
+          "0xf"
+        ]
+      ],
+      "path": [
+        60,
+        69,
+        40
+      ],
+      "remainingShadow": [
+        "0x10000",
+        "0x0",
+        "0x6000f"
+      ],
+      "selection": [
+        [
+          "0x20a58",
+          "0x10100"
+        ],
+        [
+          "0x20b1c",
+          "0x6000f"
+        ]
+      ],
+      "source": "SoftwareReference",
+      "tableRelease": [
+        [
+          "0x20a58",
+          "0x10000"
+        ]
+      ]
+    },
+    {
+      "commands": [],
+      "cycles": 0,
+      "explicitReset": [
+        [
+          "0x20a60",
+          "0x0"
+        ],
+        [
+          "0x20b1c",
+          "0xf"
+        ]
+      ],
+      "path": [
+        60,
+        63,
+        69,
+        40
+      ],
+      "remainingShadow": [
+        "0x10000",
+        "0x50000",
+        "0x6000f"
+      ],
+      "selection": [
+        [
+          "0x20a60",
+          "0x100"
+        ],
+        [
+          "0x20a58",
+          "0x210117"
+        ],
+        [
+          "0x20b1c",
+          "0x6000f"
+        ]
+      ],
+      "source": "SoftwareReference",
+      "tableRelease": [
+        [
+          "0x20a58",
+          "0x10000"
+        ],
+        [
+          "0x20a60",
+          "0x50000"
+        ]
+      ]
+    },
+    {
+      "commands": [],
+      "cycles": 0,
+      "explicitReset": [
+        [
+          "0x20b1c",
+          "0xf"
+        ]
+      ],
+      "path": [
+        2,
+        69,
+        40
+      ],
+      "remainingShadow": [
+        "0x10000",
+        "0x0",
+        "0x6000f"
+      ],
+      "selection": [
+        [
+          "0x20a58",
+          "0x10108"
+        ],
+        [
+          "0x20b1c",
+          "0x6000f"
+        ]
+      ],
+      "source": "RTSI0",
+      "tableRelease": [
+        [
+          "0x20a58",
+          "0x10000"
+        ]
+      ]
+    },
+    {
+      "commands": [],
+      "cycles": 0,
+      "explicitReset": [
+        [
+          "0x20a60",
+          "0x0"
+        ],
+        [
+          "0x20b1c",
+          "0xf"
+        ]
+      ],
+      "path": [
+        2,
+        63,
+        69,
+        40
+      ],
+      "remainingShadow": [
+        "0x10000",
+        "0x50008",
+        "0x6000f"
+      ],
+      "selection": [
+        [
+          "0x20a60",
+          "0x108"
+        ],
+        [
+          "0x20a58",
+          "0x210117"
+        ],
+        [
+          "0x20b1c",
+          "0x6000f"
+        ]
+      ],
+      "source": "RTSI0",
+      "tableRelease": [
+        [
+          "0x20a58",
+          "0x10000"
+        ],
+        [
+          "0x20a60",
+          "0x50008"
+        ]
+      ]
+    }
+  ],
+  "commandCounts": [
+    154,
+    18,
+    7
+  ],
+  "controllerPhases": [
+    "configure",
+    "arm",
+    "stop"
+  ],
+  "counterCycles": 24,
+  "inputTicks": [
+    9999,
+    5000
+  ],
+  "measuredEvents": false,
+  "orders": [
+    "select then arm",
+    "arm then select"
+  ],
+  "physicalOutputVerified": false,
+  "pinWrites": 0,
+  "resourceManager": "simulated",
+  "sharedController": {
+    "arm": [
+      [
+        "0x21088",
+        "0x1"
+      ],
+      [
+        "0x21088",
+        "0x2"
+      ],
+      [
+        "0x21038",
+        "0x0"
+      ],
+      [
+        "0x21014",
+        "0x10000000"
+      ],
+      [
+        "0x21010",
+        "0x20000000"
+      ],
+      [
+        "0x2102c",
+        "0x1"
+      ],
+      [
+        "0x31054",
+        "0x1"
+      ],
+      [
+        "0x31000",
+        "0x1"
+      ],
+      [
+        "0x2104c",
+        "0x40000000"
+      ],
+      [
+        "0x20184",
+        "0x4"
+      ],
+      [
+        "0x20184",
+        "0x24"
+      ],
+      [
+        "0x20184",
+        "0x4"
+      ],
+      [
+        "0x20420",
+        "0x8000001"
+      ],
+      [
+        "0x21098",
+        "0x10"
+      ],
+      [
+        "0x202a0",
+        "0x2"
+      ],
+      [
+        "0x202a4",
+        "0x0"
+      ],
+      [
+        "0x20184",
+        "0x1"
+      ],
+      [
+        "0x20184",
+        "0x8"
+      ]
+    ],
+    "configuration": [
+      [
+        "0x2104c",
+        "0x40000000"
+      ],
+      [
+        "0x20780",
+        "0x13"
+      ],
+      [
+        "0x20184",
+        "0x0"
+      ],
+      [
+        "0x2024c",
+        "0x10"
+      ],
+      [
+        "0x20184",
+        "0x4"
+      ],
+      [
+        "0x20184",
+        "0x24"
+      ],
+      [
+        "0x20184",
+        "0x4"
+      ],
+      [
+        "0x20424",
+        "0x0"
+      ],
+      [
+        "0x20420",
+        "0x30000001"
+      ],
+      [
+        "0x2042c",
+        "0x1"
+      ],
+      [
+        "0x20290",
+        "0x27100"
+      ],
+      [
+        "0x20294",
+        "0x0"
+      ],
+      [
+        "0x20298",
+        "0x29811"
+      ],
+      [
+        "0x2029c",
+        "0x0"
+      ],
+      [
+        "0x201cc",
+        "0x0"
+      ],
+      [
+        "0x201c8",
+        "0x0"
+      ],
+      [
+        "0x201d0",
+        "0x101"
+      ],
+      [
+        "0x20e0c",
+        "0x200020"
+      ],
+      [
+        "0x20a5c",
+        "0x4000"
+      ],
+      [
+        "0x20a54",
+        "0x4000"
+      ],
+      [
+        "0x20a50",
+        "0x4000"
+      ],
+      [
+        "0x20a58",
+        "0x10000"
+      ],
+      [
+        "0x20b1c",
+        "0xf"
+      ]
+    ],
+    "otherSetup": {
+      "mux": 7,
+      "peer": 13,
+      "serial": 111
+    }
+  },
+  "sharing": {
+    "adjacentEdges": {
+      "direct": 40,
+      "stretched": 77
+    },
+    "currentOwnersVerified": false,
+    "edges": 433,
+    "otherReferenceDestinations": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      12,
+      13,
+      62
+    ],
+    "otherStretcherDestinations": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      12,
+      13
+    ],
+    "possibleSourceDestinations": [
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      12,
+      13,
+      62,
+      63,
+      67,
+      68,
+      69,
+      70
+    ]
+  },
+  "slots": 2,
+  "virtual": true
+}

@@ -1,0 +1,112 @@
+{
+  "runsPerHost": 6,
+  "skippedWarmupPerHost": 1,
+  "order": "alternating",
+  "observations": [
+    {
+      "recording": "v197-A.pxmanual",
+      "command": "trigger-list",
+      "bytes": 424798208,
+      "fileSHA256": "4be7723b59a1cc561a983352f2a3b3fbf2a8d5476eaed25df18205f749c84282",
+      "responseSHA256": "f7259c93753634e83aaa58d69b41ac695503fe748e5750f226f11e69ad6d9329",
+      "versions": [
+        220,
+        221
+      ],
+      "runsMS": [
+        [
+          3740.154,
+          3736.866,
+          3736.558,
+          3793.705,
+          3839.432,
+          3809.807
+        ],
+        [
+          1674.57,
+          1716.336,
+          1937.008,
+          1753.912,
+          1703.721,
+          1774.456
+        ]
+      ],
+      "medianMS": [
+        3766.9295,
+        1735.124
+      ],
+      "ratio": 2.171
+    },
+    {
+      "recording": "v190-A.pxburst",
+      "command": "trigger-list",
+      "bytes": 106248704,
+      "fileSHA256": "cbde8f909341c52ce4a6557b13be56ba7dc33b217d13d842f3bc229fae37ad8b",
+      "responseSHA256": "ccb6c486cc1afe64b2dbc988b8a078e7cf30a4012e57273ee623fd1f6c8825ef",
+      "versions": [
+        220,
+        221
+      ],
+      "runsMS": [
+        [
+          918.713,
+          919.381,
+          911.474,
+          934.612,
+          958.29,
+          935.578
+        ],
+        [
+          395.068,
+          381.898,
+          398.509,
+          377.025,
+          399.126,
+          400.433
+        ]
+      ],
+      "medianMS": [
+        926.9965,
+        396.7885
+      ],
+      "ratio": 2.336
+    },
+    {
+      "recording": "v198-stream-front/A.pxstream",
+      "command": "stream-info",
+      "bytes": 24502368,
+      "fileSHA256": "46f5c147c04015bf91b7d3fbc1583fc8f51817c6ff7382ef03c9c17fb4879c88",
+      "responseSHA256": "31098ac8c5ff1ec8104f31625b3921152566d05006b8aa8650135026e192955e",
+      "versions": [
+        220,
+        221
+      ],
+      "runsMS": [
+        [
+          255.187,
+          255.632,
+          257.249,
+          274.324,
+          477.814,
+          263.531
+        ],
+        [
+          97.048,
+          98.649,
+          97.987,
+          101.095,
+          142.8,
+          133.675
+        ]
+      ],
+      "medianMS": [
+        260.39,
+        99.872
+      ],
+      "ratio": 2.607
+    }
+  ],
+  "includesProcessLaunch": true,
+  "includesFileIO": true,
+  "hardware": false
+}

@@ -1,0 +1,209 @@
+{
+  "probeVersion": 225,
+  "preparationSteps": 20,
+  "ids": [
+    "0x100001404",
+    "0x100001405"
+  ],
+  "independentSnapshots": 5,
+  "hostSnapshots": 21,
+  "calibration": {
+    "A": {
+      "CalBase": 1280,
+      "CalChanges": 8,
+      "CalCount": 28672,
+      "CalReady": 1,
+      "CalFailure": 0,
+      "CalMatched": 63,
+      "CalUniform": 2,
+      "CalRestored": 1,
+      "elapsedUS": 248728,
+      "sha256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "numericChecks": [
+        53974,
+        61976
+      ],
+      "selectedFields": {
+        "11": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 385,
+          "zero": 0
+        },
+        "12": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 467,
+          "zero": 0
+        },
+        "13": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 271,
+          "zero": 534
+        },
+        "130": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 164,
+          "zero": 0
+        },
+        "131": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 197,
+          "zero": 0
+        },
+        "133": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 85,
+          "zero": 0
+        },
+        "134": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 99,
+          "zero": 0
+        },
+        "135": {
+          "count": 4,
+          "finite": 4,
+          "distinct": 3,
+          "zero": 2
+        }
+      }
+    },
+    "B": {
+      "CalBase": 1280,
+      "CalChanges": 8,
+      "CalCount": 28672,
+      "CalReady": 1,
+      "CalFailure": 0,
+      "CalMatched": 63,
+      "CalUniform": 2,
+      "CalRestored": 1,
+      "elapsedUS": 248769,
+      "sha256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "numericChecks": [
+        58256,
+        56032
+      ],
+      "selectedFields": {
+        "11": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 402,
+          "zero": 0
+        },
+        "12": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 466,
+          "zero": 0
+        },
+        "13": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 271,
+          "zero": 534
+        },
+        "130": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 172,
+          "zero": 0
+        },
+        "131": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 197,
+          "zero": 0
+        },
+        "133": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 91,
+          "zero": 0
+        },
+        "134": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 99,
+          "zero": 0
+        },
+        "135": {
+          "count": 4,
+          "finite": 4,
+          "distinct": 3,
+          "zero": 2
+        }
+      }
+    }
+  },
+  "voltageScaleVerified": false,
+  "factoryMetadataExported": false,
+  "completed": false,
+  "stoppedAt": "paired-start",
+  "startStop": {
+    "A": {
+      "LaunchFailure": 5,
+      "LaunchReleased": 4294967295,
+      "LaunchBefore": 245878,
+      "LaunchEcho": 0,
+      "LaunchSeen": 0,
+      "LaunchSource": 1,
+      "LaunchQuiet": 0,
+      "LaunchObserved": 245878,
+      "LaunchDriven": 0,
+      "LaunchFinal": 1,
+      "LaunchAt": 133712,
+      "LaunchReads": 180,
+      "LaunchPolls": 0,
+      "LaunchElapsed": 3989,
+      "LaunchDisabled": 0,
+      "LaunchSelected": 4294967295,
+      "LaunchFlags": 31775,
+      "LaunchPins": 1,
+      "LaunchPulsed": 0,
+      "LaunchWrites": 45,
+      "LaunchStage": 1,
+      "LaunchRaw": 4294967295,
+      "LaunchProgress": 0,
+      "LaunchReady": 0,
+      "LaunchGates": 0
+    },
+    "B": {
+      "LaunchFailure": 5,
+      "LaunchReleased": 4294967295,
+      "LaunchBefore": 245878,
+      "LaunchEcho": 0,
+      "LaunchSeen": 0,
+      "LaunchSource": 0,
+      "LaunchQuiet": 0,
+      "LaunchObserved": 245878,
+      "LaunchDriven": 0,
+      "LaunchFinal": 1,
+      "LaunchAt": 133712,
+      "LaunchReads": 180,
+      "LaunchPolls": 0,
+      "LaunchElapsed": 3989,
+      "LaunchDisabled": 0,
+      "LaunchSelected": 4294967295,
+      "LaunchFlags": 31775,
+      "LaunchPins": 1,
+      "LaunchPulsed": 0,
+      "LaunchWrites": 45,
+      "LaunchStage": 1,
+      "LaunchRaw": 4294967295,
+      "LaunchProgress": 0,
+      "LaunchReady": 0,
+      "LaunchGates": 0
+    }
+  },
+  "armed": false,
+  "pulseCount": 0,
+  "waveformBytes": 0,
+  "phaseVerified": false,
+  "externalStartVerified": false
+}

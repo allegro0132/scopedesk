@@ -1,0 +1,541 @@
+{
+  "hardwareAccess": false,
+  "deviceTransactions": false,
+  "package": "ni-mru-dkms_26.8.0.49403-0+f251_amd64.deb",
+  "kernelSHA256": "469876d4012957200ebe15e0028493ddb4469b3c3e3236d3a29fcd733fc9dfd9",
+  "empty": {
+    "directedPairs": 4830,
+    "requests": 19320,
+    "nonInvertedByHopCount": [
+      433,
+      361,
+      53
+    ],
+    "invertedByHopCount": [
+      4,
+      113,
+      53
+    ]
+  },
+  "occupied": {
+    "orderedPairs": 11103,
+    "reused": 437,
+    "differentSourceRejected": 10339,
+    "differentSourceViaExistingInput": 319,
+    "oppositeInversionRejected": 8,
+    "redirectsByPenultimateNode": [
+      [
+        62,
+        81
+      ],
+      [
+        63,
+        238
+      ]
+    ]
+  },
+  "scenarios": {
+    "sharedStartA": [
+      {
+        "start": 57,
+        "end": 39,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            57,
+            68,
+            39
+          ],
+          "selectors": [
+            [
+              17,
+              0
+            ],
+            [
+              22,
+              0
+            ]
+          ],
+          "cost": 72
+        }
+      },
+      {
+        "start": 39,
+        "end": 2,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            39,
+            2
+          ],
+          "selectors": [
+            [
+              9,
+              18
+            ]
+          ],
+          "cost": 99
+        }
+      },
+      {
+        "start": 40,
+        "end": 2,
+        "inverted": false,
+        "path": null
+      },
+      {
+        "start": 57,
+        "end": 39,
+        "inverted": true,
+        "path": null
+      }
+    ],
+    "sharedReferenceA": [
+      {
+        "start": 40,
+        "end": 2,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            40,
+            2
+          ],
+          "selectors": [
+            [
+              9,
+              19
+            ]
+          ],
+          "cost": 99
+        }
+      },
+      {
+        "start": 39,
+        "end": 2,
+        "inverted": false,
+        "path": null
+      }
+    ],
+    "receiverB": [
+      {
+        "start": 2,
+        "end": 39,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            2,
+            68,
+            39
+          ],
+          "selectors": [
+            [
+              17,
+              6
+            ],
+            [
+              22,
+              0
+            ]
+          ],
+          "cost": 72
+        }
+      },
+      {
+        "start": 2,
+        "end": 40,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            2,
+            69,
+            40
+          ],
+          "selectors": [
+            [
+              20,
+              6
+            ],
+            [
+              25,
+              0
+            ]
+          ],
+          "cost": 74
+        }
+      },
+      {
+        "start": 2,
+        "end": 40,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            2,
+            69,
+            40
+          ],
+          "selectors": [
+            [
+              20,
+              6
+            ],
+            [
+              25,
+              0
+            ]
+          ],
+          "cost": 74
+        }
+      },
+      {
+        "start": 2,
+        "end": 40,
+        "inverted": true,
+        "path": null
+      }
+    ],
+    "receiverInverted": [
+      {
+        "start": 2,
+        "end": 39,
+        "inverted": true,
+        "path": {
+          "nodes": [
+            2,
+            68,
+            39
+          ],
+          "selectors": [
+            [
+              17,
+              6
+            ],
+            [
+              22,
+              1
+            ]
+          ],
+          "cost": 72
+        }
+      },
+      {
+        "start": 2,
+        "end": 40,
+        "inverted": true,
+        "path": {
+          "nodes": [
+            2,
+            69,
+            40
+          ],
+          "selectors": [
+            [
+              20,
+              6
+            ],
+            [
+              25,
+              1
+            ]
+          ],
+          "cost": 74
+        }
+      },
+      {
+        "start": 2,
+        "end": 39,
+        "inverted": false,
+        "path": null
+      },
+      {
+        "start": 2,
+        "end": 40,
+        "inverted": false,
+        "path": null
+      }
+    ],
+    "frequency": [
+      {
+        "start": 36,
+        "end": 13,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            36,
+            13
+          ],
+          "selectors": [
+            [
+              7,
+              25
+            ]
+          ],
+          "cost": 94
+        }
+      },
+      {
+        "start": 51,
+        "end": 13,
+        "inverted": false,
+        "path": null
+      },
+      {
+        "start": 36,
+        "end": 40,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            36,
+            69,
+            40
+          ],
+          "selectors": [
+            [
+              20,
+              26
+            ],
+            [
+              25,
+              0
+            ]
+          ],
+          "cost": 74
+        }
+      },
+      {
+        "start": 51,
+        "end": 40,
+        "inverted": false,
+        "path": null
+      }
+    ],
+    "tone": [
+      {
+        "start": 51,
+        "end": 13,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            51,
+            13
+          ],
+          "selectors": [
+            [
+              7,
+              28
+            ]
+          ],
+          "cost": 94
+        }
+      },
+      {
+        "start": 36,
+        "end": 13,
+        "inverted": false,
+        "path": null
+      },
+      {
+        "start": 51,
+        "end": 40,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            51,
+            69,
+            40
+          ],
+          "selectors": [
+            [
+              20,
+              27
+            ],
+            [
+              25,
+              0
+            ]
+          ],
+          "cost": 74
+        }
+      },
+      {
+        "start": 36,
+        "end": 40,
+        "inverted": false,
+        "path": null
+      }
+    ],
+    "viaStretchedResource": [
+      {
+        "start": 63,
+        "end": 69,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            63,
+            69
+          ],
+          "selectors": [
+            [
+              20,
+              28
+            ]
+          ],
+          "cost": 62
+        }
+      },
+      {
+        "start": 36,
+        "end": 40,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            36,
+            63,
+            69,
+            40
+          ],
+          "selectors": [
+            [
+              21,
+              26
+            ],
+            [
+              20,
+              28
+            ],
+            [
+              25,
+              0
+            ]
+          ],
+          "cost": 150
+        }
+      },
+      {
+        "start": 36,
+        "end": 40,
+        "inverted": true,
+        "path": null
+      }
+    ],
+    "clock": [
+      {
+        "start": 10,
+        "end": 46,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            10,
+            46
+          ],
+          "selectors": [
+            [
+              4,
+              2
+            ]
+          ],
+          "cost": 8
+        }
+      },
+      {
+        "start": 46,
+        "end": 11,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            46,
+            11
+          ],
+          "selectors": [
+            [
+              5,
+              0
+            ]
+          ],
+          "cost": 2
+        }
+      },
+      {
+        "start": 10,
+        "end": 11,
+        "inverted": false,
+        "path": null
+      },
+      {
+        "start": 10,
+        "end": 45,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            10,
+            45
+          ],
+          "selectors": [
+            [
+              3,
+              1
+            ]
+          ],
+          "cost": 8
+        }
+      }
+    ],
+    "differentJacks": [
+      {
+        "start": 45,
+        "end": 61,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            45,
+            61
+          ],
+          "selectors": [
+            [
+              2,
+              1
+            ]
+          ],
+          "cost": 4
+        }
+      },
+      {
+        "start": 45,
+        "end": 13,
+        "inverted": false,
+        "path": null
+      },
+      {
+        "start": 36,
+        "end": 13,
+        "inverted": true,
+        "path": null
+      }
+    ],
+    "analog": [
+      {
+        "start": 41,
+        "end": 43,
+        "inverted": false,
+        "path": {
+          "nodes": [
+            41,
+            43
+          ],
+          "selectors": [
+            [
+              0,
+              0
+            ]
+          ],
+          "cost": 6
+        }
+      },
+      {
+        "start": 41,
+        "end": 40,
+        "inverted": false,
+        "path": null
+      }
+    ]
+  }
+}

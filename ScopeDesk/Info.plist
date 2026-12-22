@@ -10,7 +10,7 @@
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleVersion</key><string>280</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
@@ -26,6 +26,105 @@
             <key>LSHandlerRank</key><string>Alternate</string>
             <key>CFBundleTypeExtensions</key>
             <array><string>scope</string><string>pxcap</string><string>sigmf-meta</string></array>
+        </dict>
+        <dict>
+            <key>CFBundleTypeName</key><string>SD200 Recording</string>
+            <key>CFBundleTypeRole</key><string>Viewer</string>
+            <key>LSHandlerRank</key><string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>com.allegro.scopedesk.sd200.pxdepth</string>
+                <string>com.allegro.scopedesk.sd200.pxstream</string>
+                <string>com.allegro.scopedesk.sd200.pxedge</string>
+                <string>com.allegro.scopedesk.sd200.pxfast</string>
+                <string>com.allegro.scopedesk.sd200.pxjoint</string>
+                <string>com.allegro.scopedesk.sd200.pxduo</string>
+                <string>com.allegro.scopedesk.sd200.pxpassive</string>
+                <string>com.allegro.scopedesk.sd200.pxinput</string>
+                <string>com.allegro.scopedesk.sd200.pxmanual</string>
+                <string>com.allegro.scopedesk.sd200.pxburst</string>
+                <string>com.allegro.scopedesk.sd200.pxreturn</string>
+            </array>
+        </dict>
+    </array>
+    <key>UTImportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.allegro.scopedesk.sd200.pxdepth</string>
+            <key>UTTypeDescription</key><string>SD200 Deep Record</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>pxdepth</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.allegro.scopedesk.sd200.pxstream</string>
+            <key>UTTypeDescription</key><string>SD200 Stream</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>pxstream</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.allegro.scopedesk.sd200.pxedge</string>
+            <key>UTTypeDescription</key><string>SD200 Edge Record</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>pxedge</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.allegro.scopedesk.sd200.pxfast</string>
+            <key>UTTypeDescription</key><string>SD200 Full-rate Record</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>pxfast</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.allegro.scopedesk.sd200.pxjoint</string>
+            <key>UTTypeDescription</key><string>SD200 Shared Trigger Recording</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>pxjoint</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.allegro.scopedesk.sd200.pxduo</string>
+            <key>UTTypeDescription</key><string>SD200 Paired Stream Index</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>pxduo</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.allegro.scopedesk.sd200.pxpassive</string>
+            <key>UTTypeDescription</key><string>SD200 Fixed-bias Record</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>pxpassive</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.allegro.scopedesk.sd200.pxinput</string>
+            <key>UTTypeDescription</key><string>SD200 Analog Trigger Recording</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>pxinput</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.allegro.scopedesk.sd200.pxmanual</string>
+            <key>UTTypeDescription</key><string>SD200 Manual Recording</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>pxmanual</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.allegro.scopedesk.sd200.pxburst</string>
+            <key>UTTypeDescription</key><string>SD200 Step Recording</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>pxburst</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.allegro.scopedesk.sd200.pxreturn</string>
+            <key>UTTypeDescription</key><string>SD200 Return Step Recording</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>pxreturn</string></array></dict>
         </dict>
     </array>
 </dict>

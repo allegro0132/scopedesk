@@ -1,0 +1,650 @@
+{
+  "probeVersion": 135,
+  "preparationSteps": 20,
+  "ids": [
+    "0x100001404",
+    "0x100001405"
+  ],
+  "independentSnapshots": 12,
+  "hostSnapshots": 21,
+  "calibration": {
+    "A": {
+      "CalBase": 1280,
+      "CalChanges": 8,
+      "CalCount": 28672,
+      "CalReady": 1,
+      "CalFailure": 0,
+      "CalMatched": 63,
+      "CalUniform": 2,
+      "CalRestored": 1,
+      "elapsedUS": 248816,
+      "sha256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "numericChecks": [
+        53974,
+        61976
+      ],
+      "selectedFields": {
+        "11": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 385,
+          "zero": 0
+        },
+        "12": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 467,
+          "zero": 0
+        },
+        "13": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 271,
+          "zero": 534
+        },
+        "130": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 164,
+          "zero": 0
+        },
+        "131": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 197,
+          "zero": 0
+        },
+        "133": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 85,
+          "zero": 0
+        },
+        "134": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 99,
+          "zero": 0
+        },
+        "135": {
+          "count": 4,
+          "finite": 4,
+          "distinct": 3,
+          "zero": 2
+        }
+      }
+    },
+    "B": {
+      "CalBase": 1280,
+      "CalChanges": 8,
+      "CalCount": 28672,
+      "CalReady": 1,
+      "CalFailure": 0,
+      "CalMatched": 63,
+      "CalUniform": 2,
+      "CalRestored": 1,
+      "elapsedUS": 248816,
+      "sha256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "numericChecks": [
+        58256,
+        56032
+      ],
+      "selectedFields": {
+        "11": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 402,
+          "zero": 0
+        },
+        "12": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 466,
+          "zero": 0
+        },
+        "13": {
+          "count": 810,
+          "finite": 810,
+          "distinct": 271,
+          "zero": 534
+        },
+        "130": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 172,
+          "zero": 0
+        },
+        "131": {
+          "count": 330,
+          "finite": 330,
+          "distinct": 197,
+          "zero": 0
+        },
+        "133": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 91,
+          "zero": 0
+        },
+        "134": {
+          "count": 180,
+          "finite": 180,
+          "distinct": 99,
+          "zero": 0
+        },
+        "135": {
+          "count": 4,
+          "finite": 4,
+          "distinct": 3,
+          "zero": 2
+        }
+      }
+    }
+  },
+  "voltageScaleVerified": false,
+  "factoryMetadataExported": false,
+  "adcTrims": {
+    "A": {
+      "cores": [
+        {
+          "adc": 0,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            474,
+            512,
+            512
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        },
+        {
+          "adc": 1,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            526,
+            582,
+            555
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        },
+        {
+          "adc": 2,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            511,
+            512,
+            512
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        },
+        {
+          "adc": 3,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            520,
+            475,
+            450
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        }
+      ],
+      "writes": 236,
+      "reads": 2217,
+      "elapsedUS": 44751,
+      "mailboxReads": 8,
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "selector": 0,
+      "pciRestored": true
+    },
+    "B": {
+      "cores": [
+        {
+          "adc": 0,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            600,
+            512,
+            512
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        },
+        {
+          "adc": 1,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            413,
+            457,
+            549
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        },
+        {
+          "adc": 2,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            402,
+            512,
+            512
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        },
+        {
+          "adc": 3,
+          "previous": [
+            512,
+            512,
+            512
+          ],
+          "readback": [
+            627,
+            461,
+            430
+          ],
+          "previousTrimmer": 7,
+          "trimmer": 7
+        }
+      ],
+      "writes": 236,
+      "reads": 2355,
+      "elapsedUS": 42893,
+      "mailboxReads": 8,
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "selector": 0,
+      "pciRestored": true
+    }
+  },
+  "analog": {
+    "front-a": {
+      "frames": 7,
+      "fifoMasks": [
+        3,
+        12
+      ],
+      "samplesPerMean": 24,
+      "signedCodeSums": [
+        [
+          34,
+          16,
+          57,
+          52
+        ],
+        [
+          2824,
+          2791,
+          44,
+          47
+        ],
+        [
+          -2796,
+          -2750,
+          47,
+          39
+        ],
+        [
+          33,
+          21,
+          5,
+          20
+        ],
+        [
+          48,
+          44,
+          2728,
+          2739
+        ],
+        [
+          64,
+          57,
+          -2667,
+          -2642
+        ],
+        [
+          60,
+          51,
+          19,
+          18
+        ]
+      ],
+      "eventModes": [
+        2,
+        16,
+        2
+      ],
+      "defaultSourceRequested": true,
+      "compensationCodes": [
+        43718,
+        44903
+      ],
+      "settleUS": 373100,
+      "filterMHz": 20,
+      "rangeMV": 20000,
+      "sha256": "1573e9f4fc152644ba26bf2515fb5a4072d235c7eba6db7090c1bdccceb13f24",
+      "elapsedUS": 399111,
+      "serialWrites": 86,
+      "controllerRestored": true,
+      "pciRestored": true
+    },
+    "front-b": {
+      "frames": 7,
+      "fifoMasks": [
+        3,
+        12
+      ],
+      "samplesPerMean": 24,
+      "signedCodeSums": [
+        [
+          59,
+          67,
+          46,
+          42
+        ],
+        [
+          2792,
+          2784,
+          31,
+          43
+        ],
+        [
+          -2658,
+          -2651,
+          62,
+          49
+        ],
+        [
+          66,
+          66,
+          63,
+          64
+        ],
+        [
+          52,
+          60,
+          2777,
+          2794
+        ],
+        [
+          71,
+          86,
+          -2673,
+          -2666
+        ],
+        [
+          68,
+          66,
+          76,
+          71
+        ]
+      ],
+      "eventModes": [
+        2,
+        16,
+        2
+      ],
+      "defaultSourceRequested": true,
+      "compensationCodes": [
+        43851,
+        40954
+      ],
+      "settleUS": 372900,
+      "filterMHz": 20,
+      "rangeMV": 50000,
+      "sha256": "9ab9e7831f0fa35aeba739cb4d11209b05033dbfb1bb6664929d6ac5832c18f7",
+      "elapsedUS": 399251,
+      "serialWrites": 86,
+      "controllerRestored": true,
+      "pciRestored": true
+    }
+  },
+  "externalConnection": false,
+  "analogWaveformDMA": true,
+  "externalChannelMappingVerified": false,
+  "analogTestBusMaster": true,
+  "frontResponses": [
+    {
+      "card": "A",
+      "columns": [
+        0,
+        1
+      ],
+      "initial": 1.0416666666666667,
+      "input": 0,
+      "measuredStep": 232.52083333333334,
+      "negative": -115.54166666666667,
+      "positive": 116.97916666666667,
+      "predictedStep": 234.6259546991664,
+      "returned": 2.3125
+    },
+    {
+      "card": "A",
+      "columns": [
+        2,
+        3
+      ],
+      "initial": 2.2708333333333335,
+      "input": 1,
+      "measuredStep": 224.5,
+      "negative": -110.60416666666667,
+      "positive": 113.89583333333333,
+      "predictedStep": 226.37553744521426,
+      "returned": 0.7708333333333334
+    },
+    {
+      "card": "B",
+      "columns": [
+        0,
+        1
+      ],
+      "initial": 2.625,
+      "input": 0,
+      "measuredStep": 226.77083333333334,
+      "negative": -110.60416666666667,
+      "positive": 116.16666666666667,
+      "predictedStep": 228.68139356213354,
+      "returned": 2.7916666666666665
+    },
+    {
+      "card": "B",
+      "columns": [
+        2,
+        3
+      ],
+      "initial": 1.8333333333333333,
+      "input": 1,
+      "measuredStep": 227.29166666666669,
+      "negative": -111.22916666666667,
+      "positive": 116.0625,
+      "predictedStep": 228.60014615454185,
+      "returned": 3.0625
+    }
+  ],
+  "localReference": true,
+  "manuals": {
+    "A": {
+      "sessionID": "10A00A8D-2FDE-4782-8A25-EFF825BD1A14",
+      "recording": {
+        "anchors": 2,
+        "bodySHA256": "52debc25ad0959b41e63df5a7ed5f6fbbbebb634b667b72f42e854a2c1742b46",
+        "dataSHA256": [
+          "885d927dd2f562c72b0a2b6e6fc98d8e7e4e9fc6acbd6de36e4954f55e0d1a98",
+          "8997b0dce211cbe9d945d6e17e50bbf9bc356df01064518f88f7575f633fe9d9"
+        ],
+        "deltas": [],
+        "longestMasterUS": 599,
+        "pages": 106,
+        "physicalReads": 1378,
+        "retainedBytes": 42238976,
+        "seams": 1374,
+        "splitWindows": 0,
+        "totalMasterUS": 689346
+      },
+      "report": {
+        "bandMHz": 20,
+        "card": "A",
+        "compensation": [
+          43718,
+          44903
+        ],
+        "elapsedUS": 7306,
+        "fields": {
+          "InputControl": 0,
+          "InputEventBytes": 64,
+          "InputFailure": 0,
+          "InputFrames": 1378,
+          "InputKey": 12289,
+          "InputMaster": 1,
+          "InputObservedUS": 7306,
+          "InputPages": 106,
+          "InputPhase": 4,
+          "InputPolls": 29,
+          "InputRangeMV": 20000,
+          "InputReadFailure": 0,
+          "InputReady": 1,
+          "InputRecords": 2,
+          "InputRestored": 1,
+          "InputRetained": 0,
+          "InputStage": 10,
+          "InputTransfers": 1378,
+          "ManualReceiver": 245878,
+          "ManualRound": 1,
+          "ManualSource": 1
+        },
+        "offsetDAC": [
+          32305,
+          32392
+        ],
+        "rangeMV": 20000,
+        "registryID": "0x100001404",
+        "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+        "words": [
+          5863951728568696962,
+          4294972420,
+          9117676194530078721,
+          88842152646,
+          829358184857644,
+          103079247871,
+          13207024654814,
+          4844723109917,
+          12884901891,
+          154619068534,
+          51539614858,
+          704374637166,
+          50573136831186099,
+          102342542313392488,
+          51290018412499625,
+          103169649935390560
+        ]
+      }
+    },
+    "B": {
+      "sessionID": "214DCA63-F91C-4C53-969C-94DBB2B2F1AD",
+      "recording": {
+        "anchors": 2,
+        "bodySHA256": "b15836ea6dd5b87bb4844e2798f99a2eb486c02d687a73ecda089e86a7bef091",
+        "dataSHA256": [
+          "b4071420a7f10d519296cd25b3cd036fa12dc01ff4d1ffea91cf70f02217ae2b",
+          "c19fad2cf7755829f5dc213221eb8cd035215c58cafc2005c150857afe484f1a"
+        ],
+        "deltas": [],
+        "longestMasterUS": 618,
+        "pages": 106,
+        "physicalReads": 1378,
+        "retainedBytes": 42238976,
+        "seams": 1374,
+        "splitWindows": 0,
+        "totalMasterUS": 708155
+      },
+      "report": {
+        "bandMHz": 20,
+        "card": "B",
+        "compensation": [
+          43851,
+          40954
+        ],
+        "elapsedUS": 7032,
+        "fields": {
+          "InputControl": 0,
+          "InputEventBytes": 64,
+          "InputFailure": 0,
+          "InputFrames": 1378,
+          "InputKey": 12290,
+          "InputMaster": 1,
+          "InputObservedUS": 7032,
+          "InputPages": 106,
+          "InputPhase": 4,
+          "InputPolls": 29,
+          "InputRangeMV": 50000,
+          "InputReadFailure": 0,
+          "InputReady": 1,
+          "InputRecords": 2,
+          "InputRestored": 1,
+          "InputRetained": 0,
+          "InputStage": 10,
+          "InputTransfers": 1378,
+          "ManualReceiver": 245878,
+          "ManualRound": 1,
+          "ManualSource": 1
+        },
+        "offsetDAC": [
+          31833,
+          31204
+        ],
+        "rangeMV": 50000,
+        "registryID": "0x100001405",
+        "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+        "words": [
+          5863951728568696962,
+          4294972421,
+          8783281894973255682,
+          88583351115,
+          828499191398444,
+          103079247871,
+          13207024654374,
+          4844723109917,
+          12884901891,
+          154619068534,
+          51539614584,
+          704374637177,
+          47185816383915107,
+          98526962087102735,
+          47399671395521007,
+          99057476447508129
+        ]
+      }
+    }
+  },
+  "analogTrigger": false
+}

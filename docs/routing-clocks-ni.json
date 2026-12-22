@@ -1,0 +1,288 @@
+{
+  "hardwareAccess": false,
+  "arbitrationTested": false,
+  "mruSHA256": "469876d4012957200ebe15e0028493ddb4469b3c3e3236d3a29fcd733fc9dfd9",
+  "register": "0x20e00",
+  "start": "0xff",
+  "selectors": [
+    {
+      "selector": [
+        0,
+        0
+      ],
+      "source": 41,
+      "destination": 43,
+      "changes": [
+        "0xff",
+        "0x1ff",
+        "0x1ff"
+      ],
+      "selected": "0x1ff",
+      "defaultAfter": "0x1ff",
+      "writes": [
+        1,
+        0
+      ]
+    },
+    {
+      "selector": [
+        0,
+        1
+      ],
+      "source": 12,
+      "destination": 43,
+      "changes": [
+        "0xbf",
+        "0xbf",
+        "0xbf"
+      ],
+      "selected": "0xbf",
+      "defaultAfter": "0x1ff",
+      "writes": [
+        1,
+        1
+      ]
+    },
+    {
+      "selector": [
+        0,
+        2
+      ],
+      "source": 9,
+      "destination": 43,
+      "changes": [
+        "0xff",
+        "0xff",
+        "0x2ff"
+      ],
+      "selected": "0x2ff",
+      "defaultAfter": "0x1ff",
+      "writes": [
+        1,
+        1
+      ]
+    },
+    {
+      "selector": [
+        1,
+        0
+      ],
+      "source": 54,
+      "destination": 44,
+      "changes": [],
+      "selected": "0xff",
+      "defaultAfter": "0xff",
+      "writes": [
+        0,
+        0
+      ]
+    },
+    {
+      "selector": [
+        2,
+        0
+      ],
+      "source": 50,
+      "destination": 61,
+      "changes": [
+        "0x7f"
+      ],
+      "selected": "0x7f",
+      "defaultAfter": "0xff",
+      "writes": [
+        1,
+        1
+      ]
+    },
+    {
+      "selector": [
+        2,
+        1
+      ],
+      "source": 45,
+      "destination": 61,
+      "changes": [
+        "0x7f"
+      ],
+      "selected": "0x7f",
+      "defaultAfter": "0xff",
+      "writes": [
+        1,
+        1
+      ]
+    },
+    {
+      "selector": [
+        3,
+        0
+      ],
+      "source": 48,
+      "destination": 45,
+      "changes": [
+        "0xff"
+      ],
+      "selected": "0xff",
+      "defaultAfter": "0xff",
+      "writes": [
+        0,
+        0
+      ]
+    },
+    {
+      "selector": [
+        3,
+        1
+      ],
+      "source": 10,
+      "destination": 45,
+      "changes": [
+        "0xfd"
+      ],
+      "selected": "0xfd",
+      "defaultAfter": "0xff",
+      "writes": [
+        1,
+        1
+      ]
+    },
+    {
+      "selector": [
+        3,
+        2
+      ],
+      "source": 49,
+      "destination": 45,
+      "changes": [
+        "0xff"
+      ],
+      "selected": "0xff",
+      "defaultAfter": "0xff",
+      "writes": [
+        0,
+        0
+      ]
+    },
+    {
+      "selector": [
+        4,
+        0
+      ],
+      "source": 54,
+      "destination": 46,
+      "changes": [
+        "0x10ff",
+        "0x10ff",
+        "0x10df"
+      ],
+      "selected": "0x10df",
+      "defaultAfter": "0x30df",
+      "writes": [
+        1,
+        1
+      ]
+    },
+    {
+      "selector": [
+        4,
+        1
+      ],
+      "source": 47,
+      "destination": 46,
+      "changes": [
+        "0xff"
+      ],
+      "selected": "0xff",
+      "defaultAfter": "0x30ff",
+      "writes": [
+        0,
+        1
+      ]
+    },
+    {
+      "selector": [
+        4,
+        2
+      ],
+      "source": 10,
+      "destination": 46,
+      "changes": [
+        "0x20ff"
+      ],
+      "selected": "0x20ff",
+      "defaultAfter": "0x30ff",
+      "writes": [
+        1,
+        1
+      ]
+    },
+    {
+      "selector": [
+        5,
+        0
+      ],
+      "source": 46,
+      "destination": 11,
+      "changes": [
+        "0xfb"
+      ],
+      "selected": "0xfb",
+      "defaultAfter": "0xff",
+      "writes": [
+        1,
+        1
+      ]
+    }
+  ],
+  "subsets": {
+    "plans": 768,
+    "orders": 69066,
+    "fullOrders": 38880,
+    "nonBootDefaults": 720,
+    "pairs": 68,
+    "orderSensitive": 96,
+    "sha256": "e61eba1ec62746e040b0a8d04bc1a0bec354501eeea2c19dfe08e742d8a7533e"
+  },
+  "sharedBit": [
+    {
+      "order": [
+        [
+          4,
+          0
+        ],
+        [
+          5,
+          0
+        ]
+      ],
+      "selectedThenDefaults": [
+        "0x10df",
+        "0x10db",
+        "0x10df",
+        "0x30df"
+      ]
+    },
+    {
+      "order": [
+        [
+          5,
+          0
+        ],
+        [
+          4,
+          0
+        ]
+      ],
+      "selectedThenDefaults": [
+        "0xfb",
+        "0x10df",
+        "0x30df",
+        "0x30df"
+      ]
+    }
+  ],
+  "reference": {
+    "archivedV68AB": "0x10df",
+    "analogGate": "0x11df",
+    "explicitNeutral": "0x10df"
+  }
+}

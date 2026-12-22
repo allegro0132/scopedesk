@@ -1,0 +1,162 @@
+{
+  "full-a": {
+    "analogTrigger": {
+      "divisor": 1,
+      "input": 0,
+      "levelMV": 0,
+      "requestedBandwidthMHz": 20,
+      "requestedRangeMV": 1000,
+      "rising": true
+    },
+    "calibrated": false,
+    "captureRound": {
+      "initialRecords": 0,
+      "number": 1,
+      "previousReference": 0
+    },
+    "encoding": "signed10",
+    "internalSteps": [
+      {
+        "column": 0,
+        "deltaCodes": 239.75927734375,
+        "equivalentMV": 254.17635552116735,
+        "halfStepMinusReference": -243.9375,
+        "label": "A1",
+        "residualCodes": 3.956819237784373,
+        "thresholdMinusReference": -1130.785714285681,
+        "transitionBlockGroups": 16,
+        "transitionGroups": 280885.92774122814
+      },
+      {
+        "column": 1,
+        "deltaCodes": 236.77734375,
+        "equivalentMV": 251.01511387219944,
+        "halfStepMinusReference": 1517.965277777752,
+        "label": "A1",
+        "residualCodes": 0.974885644034373,
+        "thresholdMinusReference": -999.1666666667443,
+        "transitionBlockGroups": 16,
+        "transitionGroups": 281557.70724067604
+      },
+      {
+        "column": 0,
+        "deltaCodes": 239.8701171875,
+        "equivalentMV": 254.2938603278344,
+        "halfStepMinusReference": 6184.9621212121565,
+        "label": "A2",
+        "residualCodes": 4.067659081534373,
+        "thresholdMinusReference": 2572.8333333332557,
+        "transitionBlockGroups": 16,
+        "transitionGroups": 277202.7000000002
+      },
+      {
+        "column": 1,
+        "deltaCodes": 236.792724609375,
+        "equivalentMV": 251.0314196052832,
+        "halfStepMinusReference": 6197.477678571362,
+        "label": "A2",
+        "residualCodes": 0.990266503409373,
+        "thresholdMinusReference": 2788.8333333332557,
+        "transitionBlockGroups": 16,
+        "transitionGroups": 281054.96076785703
+      }
+    ],
+    "offsetStepScale": {
+      "activeCode": 0,
+      "highDAC": 2092,
+      "highMV": 0,
+      "lowDAC": 2036,
+      "lowMV": -54.57706643339691,
+      "mvPerCode": 1.0601314716041088,
+      "predictedMV": 249.98160691974357,
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+    },
+    "parts": [],
+    "physicalChannelsVerified": false,
+    "source": "A.pxfast",
+    "sourceKind": "fast",
+    "sourceSHA256": "daf459f10f48da87d1fbf9d038cfd4e0634d52a3f6f152239476916993243b3c",
+    "timebaseVerified": false,
+    "version": 101
+  },
+  "full-b": {
+    "analogTrigger": {
+      "divisor": 1,
+      "input": 1,
+      "levelMV": 0,
+      "requestedBandwidthMHz": 20,
+      "requestedRangeMV": 1000,
+      "rising": false
+    },
+    "calibrated": false,
+    "captureRound": {
+      "initialRecords": 0,
+      "number": 1,
+      "previousReference": 0
+    },
+    "encoding": "signed10",
+    "internalSteps": [
+      {
+        "column": 2,
+        "deltaCodes": -230.71533203125,
+        "equivalentMV": -252.23834662540412,
+        "halfStepMinusReference": -15135.854166666744,
+        "label": "B1",
+        "residualCodes": -2.038903675448779,
+        "thresholdMinusReference": -16165.131578947417,
+        "transitionBlockGroups": 16,
+        "transitionGroups": 297196.83235294116
+      },
+      {
+        "column": 3,
+        "deltaCodes": -230.8740234375,
+        "equivalentMV": -252.41184206493017,
+        "halfStepMinusReference": -15160.1875,
+        "label": "B1",
+        "residualCodes": -2.197595081698779,
+        "thresholdMinusReference": -16263.433333333349,
+        "transitionBlockGroups": 16,
+        "transitionGroups": 297899.99032738106
+      },
+      {
+        "column": 2,
+        "deltaCodes": -230.634765625,
+        "equivalentMV": -252.15026432533705,
+        "halfStepMinusReference": -21119.209375000093,
+        "label": "B2",
+        "residualCodes": -1.958337269198779,
+        "thresholdMinusReference": -21894.31818181812,
+        "transitionBlockGroups": 16,
+        "transitionGroups": 288529.57942708326
+      },
+      {
+        "column": 3,
+        "deltaCodes": -230.689453125,
+        "equivalentMV": -252.21005352295833,
+        "halfStepMinusReference": -21751.028409090824,
+        "label": "B2",
+        "residualCodes": -2.013024769198779,
+        "thresholdMinusReference": -22289.833333333256,
+        "transitionBlockGroups": 16,
+        "transitionGroups": 288535.74520833325
+      }
+    ],
+    "offsetStepScale": {
+      "activeCode": 0,
+      "highDAC": 2147,
+      "highMV": 55.61485849561468,
+      "lowDAC": 1983,
+      "lowMV": 0,
+      "mvPerCode": 1.0932881850749254,
+      "predictedMV": -250.00923732653013,
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+    },
+    "parts": [],
+    "physicalChannelsVerified": false,
+    "source": "B.pxfast",
+    "sourceKind": "fast",
+    "sourceSHA256": "91e753c40de79fcd8b208823672d2133fc5b0f8911f7cd5fbfd6c210847da03d",
+    "timebaseVerified": false,
+    "version": 101
+  }
+}

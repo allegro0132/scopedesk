@@ -1,0 +1,163 @@
+{
+  "allFrames": true,
+  "backplane": {
+    "comparisons": 8,
+    "measuredEdges": 0,
+    "receiver": [
+      [
+        "W",
+        133720,
+        65800
+      ],
+      [
+        "W",
+        133916,
+        393231
+      ]
+    ],
+    "sender": {
+      "outputFirst": {
+        "finalMuxShadow": 393231,
+        "install": [
+          [
+            "W",
+            133648,
+            8994
+          ],
+          [
+            "W",
+            133720,
+            6553928
+          ]
+        ],
+        "neutralSimulation": [
+          [
+            "W",
+            133648,
+            0
+          ],
+          [
+            "W",
+            133720,
+            0
+          ]
+        ],
+        "release": [
+          [
+            "W",
+            133648,
+            8226
+          ],
+          [
+            "W",
+            133720,
+            4456448
+          ]
+        ]
+      },
+      "routeFirst": {
+        "finalMuxShadow": 393231,
+        "install": [
+          [
+            "W",
+            133720,
+            6553928
+          ],
+          [
+            "W",
+            133648,
+            8994
+          ]
+        ],
+        "neutralSimulation": [
+          [
+            "W",
+            133648,
+            0
+          ],
+          [
+            "W",
+            133720,
+            0
+          ]
+        ],
+        "release": [
+          [
+            "W",
+            133648,
+            8226
+          ],
+          [
+            "W",
+            133720,
+            4456448
+          ]
+        ]
+      }
+    },
+    "sharedAnalogHardwareVerified": false,
+    "signalPropagationVerified": false,
+    "virtual": true
+  },
+  "cards": [
+    {
+      "card": "A",
+      "configuration": 319,
+      "dmaCalls": 2757,
+      "eventWords": 20,
+      "fetches": 2757,
+      "fineTime": true,
+      "firstGroups": [
+        49351247,
+        187616487,
+        187616479,
+        187616487
+      ],
+      "journalSHA256": "693daa7677a7c3af6827ac14e75d33842c36480034c6374307f32b3c0fda50e0",
+      "memoryBytes": 536870912,
+      "readoutOperations": 79953,
+      "referenceTicks": [
+        232222656,
+        256005000,
+        279787343,
+        303569687
+      ],
+      "slotBytes": 134217728,
+      "slots": 4,
+      "splitFrames": 1,
+      "tableSHA256": "b5a70b832cc0600910a35f0b2aa6db9a16ba0fa5c80c75a3c0b94e339bdbf44c"
+    },
+    {
+      "card": "B",
+      "configuration": 319,
+      "dmaCalls": 2756,
+      "eventWords": 16,
+      "fetches": 2756,
+      "fineTime": false,
+      "firstGroups": [
+        6416248,
+        187616488,
+        187616480,
+        187616488
+      ],
+      "journalSHA256": "3ddd951eaca28d737f627a7f2489676f6f9241d65090dc786c7c862c2bbef475",
+      "memoryBytes": 536870912,
+      "readoutOperations": 79924,
+      "referenceTicks": [
+        1219776977,
+        1243559321,
+        1267341664,
+        1291124008
+      ],
+      "slotBytes": 134217728,
+      "slots": 4,
+      "splitFrames": 0,
+      "tableSHA256": "e46973e2382e4e267e128755509308eee0f90939a6c2d5086aefde9e0c65f582"
+    }
+  ],
+  "externalEdges": 0,
+  "fixture": true,
+  "ni": "26.8",
+  "sharedClockVerified": false,
+  "virtual": true
+}

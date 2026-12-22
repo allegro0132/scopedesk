@@ -1,0 +1,188 @@
+{
+  "blockGroups" : 16,
+  "calibrated" : false,
+  "card" : "A",
+  "columns" : [
+    {
+      "column" : 2,
+      "equivalentMV" : {
+        "maximum" : {
+          "record" : 4,
+          "value" : 250.7480170051224
+        },
+        "minimum" : {
+          "record" : 2,
+          "value" : 250.63945400418675
+        },
+        "missing" : [
+
+        ],
+        "spread" : 0.10856300093564641,
+        "valid" : 4
+      },
+      "halfStepMinusReference" : {
+        "maximum" : {
+          "record" : 4,
+          "value" : -45654.59598214296
+        },
+        "minimum" : {
+          "record" : 3,
+          "value" : -49684.5859375
+        },
+        "missing" : [
+
+        ],
+        "spread" : 4029.989955357043,
+        "valid" : 4
+      },
+      "residualCodes" : {
+        "maximum" : {
+          "record" : 4,
+          "value" : 0.6973860760233208
+        },
+        "minimum" : {
+          "record" : 2,
+          "value" : 0.5987532635233208
+        },
+        "missing" : [
+
+        ],
+        "spread" : 0.0986328125,
+        "valid" : 4
+      },
+      "thresholdMinusReference" : {
+        "maximum" : {
+          "record" : 3,
+          "value" : 298.11296371906064
+        },
+        "minimum" : {
+          "record" : 4,
+          "value" : -3019.692955553066
+        },
+        "missing" : [
+
+        ],
+        "spread" : 3317.8059192721266,
+        "valid" : 4
+      },
+      "transitionGroups" : {
+        "maximum" : {
+          "record" : 4,
+          "value" : 279586.662215909
+        },
+        "minimum" : {
+          "record" : 3,
+          "value" : 270915.02723214286
+        },
+        "missing" : [
+
+        ],
+        "spread" : 8671.634983766126,
+        "valid" : 4
+      }
+    },
+    {
+      "column" : 3,
+      "equivalentMV" : {
+        "maximum" : {
+          "record" : 2,
+          "value" : 250.40271142046322
+        },
+        "minimum" : {
+          "record" : 1,
+          "value" : 250.26942615198777
+        },
+        "missing" : [
+
+        ],
+        "spread" : 0.13328526847544708,
+        "valid" : 4
+      },
+      "halfStepMinusReference" : {
+        "maximum" : {
+          "record" : 4,
+          "value" : -45616.3474264706
+        },
+        "minimum" : {
+          "record" : 3,
+          "value" : -49128.07638888899
+        },
+        "missing" : [
+
+        ],
+        "spread" : 3511.7289624183904,
+        "valid" : 4
+      },
+      "residualCodes" : {
+        "maximum" : {
+          "record" : 2,
+          "value" : 0.3836653728983208
+        },
+        "minimum" : {
+          "record" : 1,
+          "value" : 0.2625716228983208
+        },
+        "missing" : [
+
+        ],
+        "spread" : 0.12109375,
+        "valid" : 4
+      },
+      "thresholdMinusReference" : {
+        "maximum" : {
+          "record" : 3,
+          "value" : 289.6826186871622
+        },
+        "minimum" : {
+          "record" : 2,
+          "value" : -5175.354626983171
+        },
+        "missing" : [
+
+        ],
+        "spread" : 5465.0372456703335,
+        "valid" : 4
+      },
+      "transitionGroups" : {
+        "maximum" : {
+          "record" : 4,
+          "value" : 279382.43437499995
+        },
+        "minimum" : {
+          "record" : 3,
+          "value" : 271439.06852272735
+        },
+        "missing" : [
+
+        ],
+        "spread" : 7943.365852272604,
+        "valid" : 4
+      }
+    }
+  ],
+  "input" : 1,
+  "levelMV" : 40,
+  "physicalChannelsVerified" : false,
+  "predictedStepMV" : 249.98041925235805,
+  "records" : 4,
+  "rising" : true,
+  "secondMinusFirstThresholdGroups" : {
+    "maximum" : {
+      "record" : 3,
+      "value" : -8.430345031898469
+    },
+    "minimum" : {
+      "record" : 2,
+      "value" : -3425.145373016596
+    },
+    "missing" : [
+
+    ],
+    "spread" : 3416.7150279846974,
+    "valid" : 4
+  },
+  "sourceSHA256" : "e74df5d7e72b88acf5433873bb7e4c47dd0ba12404286ed40171fc55e92138a5",
+  "tableSHA256" : "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+  "timebaseVerified" : false,
+  "version" : 240
+}

@@ -1,0 +1,83 @@
+{
+  "build": 280,
+  "app": "ScopeDesk",
+  "host": "com.allegro.pxiehost",
+  "transport": "inProcess",
+  "installedHost": true,
+  "targetRecognized": true,
+  "controller": {
+    "model": "PXIe-8379",
+    "port": 4,
+    "bdf": "5:0:0"
+  },
+  "digitizers": [
+    {
+      "card": "A",
+      "model": "PXIe-5160",
+      "port": 2,
+      "bdf": "7:0:0",
+      "channels": 2,
+      "driverVersion": 280,
+      "unprivilegedOpen": "0xe00002e2",
+      "signedQuery": true,
+      "jacks": [
+        "CH0",
+        "CH1",
+        "TRIG"
+      ],
+      "configStatus": 1,
+      "pciCommand": 0
+    },
+    {
+      "card": "B",
+      "model": "PXIe-5160",
+      "port": 3,
+      "bdf": "6:0:0",
+      "channels": 2,
+      "driverVersion": 280,
+      "unprivilegedOpen": "0xe00002e2",
+      "signedQuery": true,
+      "jacks": [
+        "CH0",
+        "CH1",
+        "TRIG"
+      ],
+      "configStatus": 1,
+      "pciCommand": 0
+    }
+  ],
+  "state": "cold",
+  "inventoryReaders": [
+    "pxie.py",
+    "PXIeHost"
+  ],
+  "sameServicesAfterOpen": true,
+  "inventoryUnchanged": true,
+  "consumed": [
+    false,
+    false
+  ],
+  "nativeControls": {
+    "auto": 1,
+    "bridge": 1,
+    "clock": 2,
+    "cold": 3,
+    "desk.jack.2.CH0": 1,
+    "desk.jack.2.CH1": 1,
+    "desk.jack.2.TRIG": 1,
+    "desk.jack.3.CH0": 1,
+    "desk.jack.3.CH1": 1,
+    "desk.jack.3.TRIG": 1,
+    "direct": 1,
+    "front": 1,
+    "library": 1,
+    "link": 2,
+    "mode": 1,
+    "module": 1,
+    "panel": 1,
+    "scan": 1,
+    "scope": 10,
+    "smb": 2,
+    "trigger": 2
+  }
+}

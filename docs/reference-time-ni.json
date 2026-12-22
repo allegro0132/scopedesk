@@ -1,0 +1,81 @@
+{
+  "cases": [
+    {
+      "borrowed": 364,
+      "checked": 8192,
+      "clamped": 5024,
+      "divisor": 1,
+      "fractional": 5648,
+      "high": 171,
+      "low": 73,
+      "sha256": "0c22b35cde11e03c8e889efb7f4deeb335d294e955bd7370f8040b5cab6beb5c"
+    },
+    {
+      "borrowed": 364,
+      "checked": 8192,
+      "clamped": 5024,
+      "divisor": 1250,
+      "fractional": 8192,
+      "high": 171,
+      "low": 73,
+      "sha256": "50cbadaed33850d8be907e1fb2f3c310ee161a7f9afd913f56fbbc716f6a2031"
+    },
+    {
+      "borrowed": 360,
+      "checked": 8192,
+      "clamped": 4864,
+      "divisor": 1,
+      "fractional": 5728,
+      "high": 178,
+      "low": 75,
+      "sha256": "971751ea279b0083710db8bdae47e708f1c95e1b6fb7dcf1c9a4f9a191a0a912"
+    },
+    {
+      "borrowed": 360,
+      "checked": 8192,
+      "clamped": 4864,
+      "divisor": 1250,
+      "fractional": 8192,
+      "high": 178,
+      "low": 75,
+      "sha256": "0cd182db6872e87efaa2126646ebac24e0c16ecb03a41f363d77724ab33fbd23"
+    }
+  ],
+  "exhaustive": true,
+  "kernel": "nihsdrk0001212",
+  "slots": [
+    {
+      "denominator": 196,
+      "offsets": [
+        98,
+        0
+      ],
+      "records": 2
+    },
+    {
+      "denominator": 196,
+      "offsets": [
+        98,
+        0,
+        71,
+        140
+      ],
+      "records": 4
+    },
+    {
+      "denominator": 196,
+      "offsets": [
+        98,
+        0,
+        71,
+        140,
+        13,
+        98,
+        0,
+        98
+      ],
+      "records": 8
+    }
+  ],
+  "synthetic": true
+}

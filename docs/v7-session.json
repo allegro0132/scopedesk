@@ -1,0 +1,32 @@
+{
+  "probeVersion": 7,
+  "snapshots": 7,
+  "perCard": {
+    "words": 1481666,
+    "drains": 185209,
+    "statusBeforeRestore": "0x00000020",
+    "signature": "Ohio",
+    "pciRestored": true
+  },
+  "cards": {
+    "A": {
+      "port": 2,
+      "elapsedUS": 1085557,
+      "handshake": [
+        "0x00000001",
+        "0x000000F6"
+      ],
+      "rechecks": 4
+    },
+    "B": {
+      "port": 3,
+      "elapsedUS": 1083057,
+      "handshake": [
+        "0x00000021",
+        "0x000000F6"
+      ],
+      "rechecks": 3
+    }
+  },
+  "acquisitionSupported": false
+}

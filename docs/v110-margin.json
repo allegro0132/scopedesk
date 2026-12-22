@@ -1,0 +1,296 @@
+[
+  {
+    "activeLevelMV": 0,
+    "card": "A",
+    "externalInput": false,
+    "fileSHA256": "27eb967f052c55a931c1acfa53531d3a28f6db6d9b880f4f573068f8fb658d1d",
+    "measuredReverse": false,
+    "monitoredInput": 1,
+    "rangeMV": 2000,
+    "rising": true,
+    "segments": [
+      {
+        "baselineCodes": [
+          111.545654296875,
+          112.334716796875
+        ],
+        "lowestGroupMinusReference": 276635,
+        "maxCodes": [
+          129,
+          131
+        ],
+        "minCodes": [
+          73,
+          74
+        ],
+        "peakToPeakCodes": 58,
+        "simultaneousDeltaCodes": [
+          -30.6328125,
+          -26.71875
+        ]
+      },
+      {
+        "baselineCodes": [
+          111.4749755859375,
+          112.2135009765625
+        ],
+        "lowestGroupMinusReference": 281180,
+        "maxCodes": [
+          129,
+          130
+        ],
+        "minCodes": [
+          72,
+          73
+        ],
+        "peakToPeakCodes": 58,
+        "simultaneousDeltaCodes": [
+          -28.8359375,
+          -27.96875
+        ]
+      }
+    ],
+    "stepInput": 0,
+    "version": 110,
+    "widthScreening": [
+      {
+        "marginCodes": -7.9853759798118915,
+        "maxWidthCodes": 50.96009905512049,
+        "minWidthCodes": 50.01462402018811,
+        "pairs": 34,
+        "requestedWidthMV": 0
+      },
+      {
+        "marginCodes": 0.8959416670396578,
+        "maxWidthCodes": 59.97627532830965,
+        "minWidthCodes": 58.89594166703966,
+        "pairs": 34,
+        "requestedWidthMV": 70
+      },
+      {
+        "marginCodes": 5.371052896070054,
+        "maxWidthCodes": 64.31652793100244,
+        "minWidthCodes": 63.371052896070054,
+        "pairs": 34,
+        "requestedWidthMV": 80
+      },
+      {
+        "marginCodes": 9.91211794022881,
+        "maxWidthCodes": 68.85759297516121,
+        "minWidthCodes": 67.91211794022881,
+        "pairs": 34,
+        "requestedWidthMV": 90
+      }
+    ]
+  },
+  {
+    "activeLevelMV": 0,
+    "card": "B",
+    "externalInput": false,
+    "fileSHA256": "86a18ce7b0c9bb313b69cbf18a5d349d5e2ed8c9aff10939da0860ee9f982b90",
+    "measuredReverse": false,
+    "monitoredInput": 0,
+    "rangeMV": 5000,
+    "rising": false,
+    "segments": [
+      {
+        "baselineCodes": [
+          -109.926025390625,
+          -109.8531494140625
+        ],
+        "lowestGroupMinusReference": -260048,
+        "maxCodes": [
+          -102,
+          -102
+        ],
+        "minCodes": [
+          -125,
+          -126
+        ],
+        "peakToPeakCodes": 24,
+        "simultaneousDeltaCodes": [
+          -11.8359375,
+          -8.828125
+        ]
+      },
+      {
+        "baselineCodes": [
+          -109.90185546875,
+          -109.71630859375
+        ],
+        "lowestGroupMinusReference": 274923,
+        "maxCodes": [
+          -101,
+          -102
+        ],
+        "minCodes": [
+          -125,
+          -126
+        ],
+        "peakToPeakCodes": 25,
+        "simultaneousDeltaCodes": [
+          -9.9296875,
+          -11.8125
+        ]
+      }
+    ],
+    "stepInput": 1,
+    "version": 110,
+    "widthScreening": [
+      {
+        "marginCodes": 25.204503711587954,
+        "maxWidthCodes": 51.0295937997919,
+        "minWidthCodes": 50.204503711587954,
+        "pairs": 34,
+        "requestedWidthMV": 0
+      }
+    ]
+  },
+  {
+    "activeLevelMV": 20,
+    "card": "A",
+    "externalInput": false,
+    "fileSHA256": "0ad78fd558a687dc2434752a7a918dcc0cae17cd8bae89d738d5d4536c67c69e",
+    "measuredReverse": false,
+    "monitoredInput": 0,
+    "rangeMV": 2000,
+    "rising": true,
+    "segments": [
+      {
+        "baselineCodes": [
+          116.1322021484375,
+          115.6796875
+        ],
+        "lowestGroupMinusReference": 271957,
+        "maxCodes": [
+          131,
+          131
+        ],
+        "minCodes": [
+          78,
+          77
+        ],
+        "peakToPeakCodes": 54,
+        "simultaneousDeltaCodes": [
+          -27.8203125,
+          -24.9921875
+        ]
+      },
+      {
+        "baselineCodes": [
+          116.044677734375,
+          115.6123046875
+        ],
+        "lowestGroupMinusReference": 331088,
+        "maxCodes": [
+          131,
+          131
+        ],
+        "minCodes": [
+          78,
+          77
+        ],
+        "peakToPeakCodes": 54,
+        "simultaneousDeltaCodes": [
+          -30.1640625,
+          -26.140625
+        ]
+      }
+    ],
+    "stepInput": 1,
+    "version": 110,
+    "widthScreening": [
+      {
+        "marginCodes": -3.266925137436978,
+        "maxWidthCodes": 51.818381567941046,
+        "minWidthCodes": 50.73307486256302,
+        "pairs": 34,
+        "requestedWidthMV": 0
+      },
+      {
+        "marginCodes": 5.980525855523233,
+        "maxWidthCodes": 61.12871802594369,
+        "minWidthCodes": 59.98052585552323,
+        "pairs": 34,
+        "requestedWidthMV": 70
+      },
+      {
+        "marginCodes": 10.620657171317148,
+        "maxWidthCodes": 65.66100374256669,
+        "minWidthCodes": 64.62065717131715,
+        "pairs": 34,
+        "requestedWidthMV": 80
+      },
+      {
+        "marginCodes": 15.233755326489046,
+        "maxWidthCodes": 70.35169035302356,
+        "minWidthCodes": 69.23375532648905,
+        "pairs": 34,
+        "requestedWidthMV": 90
+      }
+    ]
+  },
+  {
+    "activeLevelMV": -20,
+    "card": "B",
+    "externalInput": false,
+    "fileSHA256": "8a3efc18c06703c64b34b87c8da2b8d6ab77f0e6603a61dcc53c3b0200b4fa4a",
+    "measuredReverse": false,
+    "monitoredInput": 1,
+    "rangeMV": 5000,
+    "rising": false,
+    "segments": [
+      {
+        "baselineCodes": [
+          -110.608642578125,
+          -110.2030029296875
+        ],
+        "lowestGroupMinusReference": -217978,
+        "maxCodes": [
+          -100,
+          -99
+        ],
+        "minCodes": [
+          -129,
+          -128
+        ],
+        "peakToPeakCodes": 30,
+        "simultaneousDeltaCodes": [
+          -10.75,
+          -10.8984375
+        ]
+      },
+      {
+        "baselineCodes": [
+          -110.7015380859375,
+          -110.2447509765625
+        ],
+        "lowestGroupMinusReference": -142489,
+        "maxCodes": [
+          -100,
+          -99
+        ],
+        "minCodes": [
+          -128,
+          -128
+        ],
+        "peakToPeakCodes": 29,
+        "simultaneousDeltaCodes": [
+          -10.65625,
+          -11.7421875
+        ]
+      }
+    ],
+    "stepInput": 0,
+    "version": 110,
+    "widthScreening": [
+      {
+        "marginCodes": 20.109528815285998,
+        "maxWidthCodes": 51.23666061277975,
+        "minWidthCodes": 50.109528815286,
+        "pairs": 34,
+        "requestedWidthMV": 0
+      }
+    ]
+  }
+]

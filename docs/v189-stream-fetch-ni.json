@@ -1,0 +1,178 @@
+{
+  "codes": 160112640,
+  "groups": 40028160,
+  "kernelSettings": [
+    4,
+    2,
+    2
+  ],
+  "niSettings": [
+    1,
+    1,
+    10,
+    2,
+    2,
+    2
+  ],
+  "observations": [
+    {
+      "card": "A",
+      "consistentPermutations": [
+        [
+          0,
+          1,
+          2,
+          3
+        ],
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          2,
+          1,
+          0,
+          3
+        ],
+        [
+          2,
+          3,
+          0,
+          1
+        ]
+      ],
+      "divisor": 750,
+      "groupsPerRun": 5003520,
+      "inputByArrayAndParity": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "runs": [
+        {
+          "frameSHA256": "7b0eafd875009865093cb1f9e4bf8c2352aed9d423aabf5778de88a82211977a",
+          "niArraySHA256": [
+            "c79b8ffb102f8250e4f54aad0ca93424ea063db56bfd5bf2303bfea556e23826",
+            "065d728397ca0c3632d6ca628a657aad12bfd7aa7686134aef8154d4308a61b6"
+          ],
+          "round": 1
+        },
+        {
+          "frameSHA256": "0112b90daa08f1ffd0f32eefb5ec743524f951a1e56c21fdf09792ea1120ce63",
+          "niArraySHA256": [
+            "7bbefb57a5ebc204c1f3c6df0ca0385d2503ce5acf0438ce6bd1e13a78c7569f",
+            "fde33a06fc152f392e6513c236d294a87593ea768f29d735139c7536510ba107"
+          ],
+          "round": 2
+        },
+        {
+          "frameSHA256": "0d4e1a0cccadf3689f6a074b9d6dbf40d0cf0a5cc59e7639140c58520e0a0ba3",
+          "niArraySHA256": [
+            "65d96e1875095c1afbcd21501c83a98102e51dd8d3b63ad6f3ba7344eb66134d",
+            "8ad0250a586a58f355cbc5bbf40c1894777d3f12a69e65c7455307439287d410"
+          ],
+          "round": 3
+        },
+        {
+          "frameSHA256": "9501df30ea136c05e473f738852a3ef25f5cdb025ed5dc0dceae3c0b924cd9b5",
+          "niArraySHA256": [
+            "2e644e489f7ae1cc9407dfb8e0f86da103517d32772f40c944cd54ef56c912e1",
+            "4b15d2ed3fabee9cfc359d9433a5ce38eaa074d17a48487cd76a1f3832cc7986"
+          ],
+          "round": 4
+        }
+      ],
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "version": 189
+    },
+    {
+      "card": "B",
+      "consistentPermutations": [
+        [
+          0,
+          1,
+          2,
+          3
+        ],
+        [
+          0,
+          3,
+          2,
+          1
+        ],
+        [
+          2,
+          1,
+          0,
+          3
+        ],
+        [
+          2,
+          3,
+          0,
+          1
+        ]
+      ],
+      "divisor": 750,
+      "groupsPerRun": 5003520,
+      "inputByArrayAndParity": [
+        [
+          0,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "runs": [
+        {
+          "frameSHA256": "9a75bca957645eb0a1dd023bc479db4511c2ed730de8657ca4dbba7bff5319c1",
+          "niArraySHA256": [
+            "e7bd3e176bd309fba55928385eb99065c5742dca84997589bb51a46de9db6a70",
+            "297c310dd65f513956294dd31750dabf586ec7faf3f1ac51670a30a4e4709986"
+          ],
+          "round": 1
+        },
+        {
+          "frameSHA256": "743144951e998deec877813f15ecb2a8627e1e88996c08fe4b2f9118af262902",
+          "niArraySHA256": [
+            "2aab6baadc1f1df7e2524727eb77791be2159d8f3a4c25488dd68b08a52ad39b",
+            "a65c2480592b8f01c447afe125688e33a0dc3eb89b315ac6eedff549a896a003"
+          ],
+          "round": 2
+        },
+        {
+          "frameSHA256": "f61108077c09b19c0006dc2b090a141289dc605ab31420a92ec4f1dae8045ad2",
+          "niArraySHA256": [
+            "618fa848896319d062314a3a2977edc2f876a172b357a99f3f764512f825f309",
+            "96fce629d189d5f77e0792193c04ecf3584e69f8b32c5f3b18ed3feddcf77ebb"
+          ],
+          "round": 3
+        },
+        {
+          "frameSHA256": "bef45ca2baf68253aebfdd0152b0b7f2a81070ce10019e5e4f21c4b2262b444c",
+          "niArraySHA256": [
+            "c90be41c0b909baacb7dd4a1abe435cca2f49d3d4e902c1dc4565cc8ed6d6b85",
+            "12d71c2606f7e34067944b051706925b56b3c8f6ecad60a949ccb414ca60a500"
+          ],
+          "round": 4
+        }
+      ],
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "version": 189
+    }
+  ],
+  "physicalChannelsVerified": false,
+  "sampleOrderVerified": false,
+  "timebaseVerified": false,
+  "voltageVerified": false,
+  "windows": 10424
+}

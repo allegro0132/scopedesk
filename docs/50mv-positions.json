@@ -1,0 +1,66 @@
+{
+  "boards": [
+    {
+      "card": "A",
+      "pairs": 243,
+      "profiles": [
+        {
+          "bandMHz": 20,
+          "comparisonSHA256": "fe2f2ee9d0d40dce8a16e697b5cc90f8295a2a110be57f37715ca6cdb975e5cc",
+          "largestRoundingMV": 0.010062041727591786,
+          "rangeMV": 50,
+          "settings": 81
+        },
+        {
+          "bandMHz": 175,
+          "comparisonSHA256": "85d88c8761a4a90675f75bf1c85dcc54db45e93da94c3f0e8bdacf005e6ddd7d",
+          "largestRoundingMV": 0.010062041727591786,
+          "rangeMV": 50,
+          "settings": 81
+        },
+        {
+          "bandMHz": 300,
+          "comparisonSHA256": "1e375cc2c885ee205b21d3c9880b7ef222a7215687be8737ad51c6c993dc5792",
+          "largestRoundingMV": 0.010062041727591786,
+          "rangeMV": 50,
+          "settings": 81
+        }
+      ],
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "values": 55296
+    },
+    {
+      "card": "B",
+      "pairs": 243,
+      "profiles": [
+        {
+          "bandMHz": 20,
+          "comparisonSHA256": "c19725a322f6c2ddc250415a5666e6f5320771dbe2e3e46980ed25c5924774f1",
+          "largestRoundingMV": 0.010302072319338246,
+          "rangeMV": 50,
+          "settings": 81
+        },
+        {
+          "bandMHz": 175,
+          "comparisonSHA256": "ed7c5fbcb4615d5e66542f623fff36888b8ad456e544fe71edb6f7b9ed13255b",
+          "largestRoundingMV": 0.010302072319338246,
+          "rangeMV": 50,
+          "settings": 81
+        },
+        {
+          "bandMHz": 300,
+          "comparisonSHA256": "0e0575fb05d5d0f1b341910ea67d9cacd7e0e15afca1d256da264901d1bb74f7",
+          "largestRoundingMV": 0.010302072319338246,
+          "rangeMV": 50,
+          "settings": 81
+        }
+      ],
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "values": 55296
+    }
+  ],
+  "deviceAccess": false,
+  "physicalInputsVerified": false,
+  "sourceSession": 108,
+  "voltageVerified": false
+}

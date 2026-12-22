@@ -1,0 +1,226 @@
+{
+  "probeVersion": 14,
+  "snapshots": 15,
+  "perCard": {
+    "words": 1481666,
+    "drains": 185209,
+    "statusBeforeRestore": "0x00000020",
+    "signature": "Ohio",
+    "pciRestored": true
+  },
+  "cards": {
+    "A": {
+      "port": 2,
+      "elapsedUS": 1088910,
+      "handshake": [
+        "0x00000001",
+        "0x000000F6"
+      ],
+      "rechecks": 3,
+      "startup": {
+        "elapsedUS": 141077,
+        "writes": 75,
+        "Memory": "0x000000D3",
+        "ADC": "0x00010805",
+        "PLL": "0x00000008",
+        "Clock": "0x80000440"
+      },
+      "alignment": {
+        "elapsedUS": 710657,
+        "writes": 223,
+        "Memory": "0x000000D3",
+        "ADC": "0x000008E0",
+        "PLL": "0x00000000",
+        "Clock": "0x80000440",
+        "adcID": "0x041C",
+        "cycles": 100,
+        "deskew": "0x00000000"
+      },
+      "pattern": {
+        "source": "internalFlash11",
+        "samples": 96,
+        "minCode": 341,
+        "maxCode": 1023,
+        "periodPerLane": 11,
+        "pulseCode": 341
+      },
+      "response": {
+        "card": "A",
+        "frames": 7,
+        "words": 672,
+        "serialWrites": 56,
+        "fifoWrites": 35,
+        "elapsedUS": 259114,
+        "bothOffsetsDetected": true,
+        "lanes": [
+          {
+            "lane": 0,
+            "baseline": 466.847,
+            "spread": 0.833,
+            "delta0": 36.5,
+            "delta1": 0.083,
+            "candidate": 0
+          },
+          {
+            "lane": 1,
+            "baseline": 504.278,
+            "spread": 0.333,
+            "delta0": -0.167,
+            "delta1": -0.167,
+            "candidate": null
+          },
+          {
+            "lane": 2,
+            "baseline": 458.306,
+            "spread": 0.417,
+            "delta0": -0.5,
+            "delta1": 34.75,
+            "candidate": 1
+          },
+          {
+            "lane": 3,
+            "baseline": 467.681,
+            "spread": 0.375,
+            "delta0": -0.417,
+            "delta1": -0.333,
+            "candidate": null
+          }
+        ]
+      },
+      "normal": [
+        {
+          "source": "normal",
+          "samples": 96,
+          "minCode": 456,
+          "maxCode": 506,
+          "sequence": 1,
+          "completionPulse": true,
+          "elapsedUS": 827,
+          "writes": 5,
+          "uniqueCodes": 16,
+          "state": [
+            "0x60202004",
+            "0x60202005",
+            "0x60202007",
+            "0x60202004"
+          ]
+        }
+      ],
+      "capabilityBytes": 148,
+      "crc16": "0x625F",
+      "hardwareVersion": 1,
+      "bankMiB": [
+        1024,
+        1024
+      ],
+      "adcStatus": "0x00010805"
+    },
+    "B": {
+      "port": 3,
+      "elapsedUS": 1087024,
+      "handshake": [
+        "0x00000001",
+        "0x000000F6"
+      ],
+      "rechecks": 3,
+      "startup": {
+        "elapsedUS": 141088,
+        "writes": 75,
+        "Memory": "0x000000D3",
+        "ADC": "0x00010805",
+        "PLL": "0x00000008",
+        "Clock": "0x80000440"
+      },
+      "alignment": {
+        "elapsedUS": 710560,
+        "writes": 223,
+        "Memory": "0x000000D3",
+        "ADC": "0x000008E0",
+        "PLL": "0x00000000",
+        "Clock": "0x80000440",
+        "adcID": "0x041C",
+        "cycles": 100,
+        "deskew": "0x00000000"
+      },
+      "pattern": {
+        "source": "internalFlash11",
+        "samples": 96,
+        "minCode": 341,
+        "maxCode": 1023,
+        "periodPerLane": 11,
+        "pulseCode": 341
+      },
+      "response": {
+        "card": "B",
+        "frames": 7,
+        "words": 672,
+        "serialWrites": 56,
+        "fifoWrites": 35,
+        "elapsedUS": 257491,
+        "bothOffsetsDetected": true,
+        "lanes": [
+          {
+            "lane": 0,
+            "baseline": 446.361,
+            "spread": 0.208,
+            "delta0": 34.167,
+            "delta1": -0.292,
+            "candidate": 0
+          },
+          {
+            "lane": 1,
+            "baseline": 518.389,
+            "spread": 0.167,
+            "delta0": -0.333,
+            "delta1": 0.333,
+            "candidate": null
+          },
+          {
+            "lane": 2,
+            "baseline": 476.111,
+            "spread": 0.667,
+            "delta0": 0.0,
+            "delta1": 36.083,
+            "candidate": 1
+          },
+          {
+            "lane": 3,
+            "baseline": 457.597,
+            "spread": 0.208,
+            "delta0": 0.25,
+            "delta1": 0.417,
+            "candidate": null
+          }
+        ]
+      },
+      "normal": [
+        {
+          "source": "normal",
+          "samples": 96,
+          "minCode": 444,
+          "maxCode": 520,
+          "sequence": 1,
+          "completionPulse": true,
+          "elapsedUS": 860,
+          "writes": 5,
+          "uniqueCodes": 19,
+          "state": [
+            "0x60202004",
+            "0x60202005",
+            "0x60202007",
+            "0x60202004"
+          ]
+        }
+      ],
+      "capabilityBytes": 148,
+      "crc16": "0x625F",
+      "hardwareVersion": 1,
+      "bankMiB": [
+        1024,
+        1024
+      ],
+      "adcStatus": "0x00010805"
+    }
+  },
+  "acquisitionSupported": false
+}

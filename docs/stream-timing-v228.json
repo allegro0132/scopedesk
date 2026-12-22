@@ -1,0 +1,147 @@
+{
+  "results": [
+    {
+      "afterCursorMeanUS": 74.17,
+      "beforeCursorMeanUS": 157.82,
+      "blockIntervalMeanUS": 1965.82,
+      "captures": 8,
+      "cursorReadMeanUS": 15.57,
+      "divisor": 500,
+      "estimated12sRemainingUS": [
+        -2924290,
+        -2139237
+      ],
+      "excessElapsedNS": [
+        244682000,
+        310090000
+      ],
+      "fetchMeanUS": 1721.38,
+      "frameSHA256": [
+        "13f9395ffcf93b12faec1938d97b68e79c0412ae37a87a9e096617e9e95df140",
+        "4abc19047f08e137a3f21ddf6526f69ea6bc49287a7e28f0758b7d3452f3d49e",
+        "e9fa20382eeb0b81825d387721fd882c0cd868da97aacf6a74c6c4a22957a2c0",
+        "a7f8ca6bd88bd46d57d99bb5e4945185b0a965e3e7e3ffb376885f367955a3a2",
+        "9dd688530d55c5c4f58730a63372a67173567b1b5cb747082c67c5938002847c",
+        "6899ebb63ce83617cc273ff8449397b1987fbf430d68427208f770f4a81e0c78",
+        "a9a44b70cf4c1354fba48245995bad9b95ca3537255415cfe9eaf8002b0fc0a4",
+        "7a4872920cd0fbab4078c36e72a53fcec4b4dbd31487d86565eebc878bc8c9cb"
+      ],
+      "frames": 5216,
+      "lastLeadBytes": [
+        4897536,
+        6210816
+      ],
+      "masterMeanUS": 481.04,
+      "payloadBytesPerSecond": [
+        15265895,
+        16068159
+      ],
+      "seconds": 1
+    },
+    {
+      "afterCursorMeanUS": 86.49,
+      "beforeCursorMeanUS": 5721.48,
+      "blockIntervalMeanUS": 7680.14,
+      "captures": 8,
+      "cursorReadMeanUS": 15.57,
+      "divisor": 2500,
+      "excessElapsedNS": [
+        -317000,
+        597000
+      ],
+      "fetchMeanUS": 1860.94,
+      "frameSHA256": [
+        "b746ede1265b501c9a38344806cd0247741bd5ef160a649959e51efe840e9363",
+        "5c98054d4d19f71ecf03ed9fad4de409a9a831e30013a65c020bac2c2e63737e",
+        "9ae1729b59ea35395d980da754ab51213c6ed7eba5b76ab48d728a2a569ea081",
+        "01259acfec397e7b92f37cc37c18a88d627e14cc39453f9476717cba477c520c",
+        "9ede1b7472114688a9dcca164b3133ec96d6c0051d2f92378b244f66ce41514a",
+        "930957ae6c6564b17a6bb2d71ccde2a13c7ce61611a9157f22ef40987529a04c",
+        "2ae17d8313a5066abdea08103d3aa4be7f5b47c34cf1c4c839e63583659fcdc1",
+        "f2ac1e1b2994b59d0c8f1ae29848a1d6cb095287afa78eaec715de21b82eee62"
+      ],
+      "frames": 8336,
+      "lastLeadBytes": [
+        6016,
+        9728
+      ],
+      "masterMeanUS": 507.44,
+      "payloadBytesPerSecond": [
+        3999701,
+        4000158
+      ],
+      "seconds": 8
+    },
+    {
+      "afterCursorMeanUS": 91.57,
+      "beforeCursorMeanUS": 13337.23,
+      "blockIntervalMeanUS": 15360.08,
+      "captures": 8,
+      "cursorReadMeanUS": 15.57,
+      "divisor": 5000,
+      "excessElapsedNS": [
+        -1049000,
+        1606000
+      ],
+      "fetchMeanUS": 1922.81,
+      "frameSHA256": [
+        "38aca35a6e660c70a8aabd8f2a67532528697e443e762f41c0138a632f667bdc",
+        "98b283ab90f3f7d951aad94b23fc7cfeae259576f41613778c547a15def61957",
+        "fbc7878a282c8e05bca909ee2815c6290a8795de2287c372e71a2955e155e0e8",
+        "151ddf2d468f59293cc7af2e5d92e6acc8bc0a10d69b5e02f3d6ce4b097266ee",
+        "0eff99e1a7182798d566baa5bbb32575e7c972f9bfc368fba3cf223a951c5f59",
+        "8b90df4597c1a57fdfd92b0c9f212216599c215e448dceb14ea16a93b66ed85f",
+        "4ec6514dc8fb5cc73733c90cf6e65c7c1b46b6f0563692be2542350452205efe",
+        "38c35dd519f4d4470b5d8dcfed139f2af6f65d9409cdfd4ef4057a8157ebb571"
+      ],
+      "frames": 8336,
+      "lastLeadBytes": [
+        6016,
+        9536
+      ],
+      "masterMeanUS": 523.86,
+      "payloadBytesPerSecond": [
+        1999799,
+        2000131
+      ],
+      "seconds": 16
+    },
+    {
+      "afterCursorMeanUS": 92.21,
+      "beforeCursorMeanUS": 36374.96,
+      "blockIntervalMeanUS": 38400.12,
+      "captures": 8,
+      "cursorReadMeanUS": 15.53,
+      "divisor": 12500,
+      "excessElapsedNS": [
+        -992000,
+        1444000
+      ],
+      "fetchMeanUS": 1931.28,
+      "frameSHA256": [
+        "264d72af47f44bbce698b7390fa95595c4a7b01badadb5f16b0ee7caa2b4630a",
+        "d2e834c9f53b369f450fa1257ad0e74db2a0de5b252474bbf767204588f98685",
+        "003ab7afa613987ad98ec700ebebeb2e0c756e6387e7c619f75bc63c1cb2e64d",
+        "3a0cce0e2e422dc1623fddb2cc469bf5a5ddfa55e9483b86d309732cbc1bed2b",
+        "0521087c1153ea1c141029b031fb9beecb2293f6b3845e162c367335a2b8bba8",
+        "4e8286d9c64eb79fdeaf21bdb79175b05d2d1e7af7a8cb9ab27fea15393243ee",
+        "9fa438bf494347be3fdd111b0444ab70f7960d2362905f04df2b00cf4b214f40",
+        "e9b69a3d918875a55618e272fd791a103506ddcc7f69e63f1174a25c23106207"
+      ],
+      "frames": 8336,
+      "lastLeadBytes": [
+        5824,
+        7424
+      ],
+      "masterMeanUS": 524.69,
+      "payloadBytesPerSecond": [
+        799971,
+        800019
+      ],
+      "seconds": 40
+    }
+  ],
+  "source": "directDMA",
+  "timebaseVerified": false,
+  "version": 228
+}

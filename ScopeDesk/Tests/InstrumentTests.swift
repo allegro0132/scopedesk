@@ -15,6 +15,20 @@ struct InstrumentTests {
                                                                 "capabilitiesOK": true, "adcAlignmentOK": true])
         }
         let current = try InstrumentStatus.scan { _ in try status(10, p: probe) }
+        precondition(current.card("A")?.reportedCaches == ["normal", "pattern"])
+        for label in ["Trim","Tick","Sense","Launch"] {
+            for key in ["Ready","Failure","Stage"] {
+                var p=probe
+                p[label+key]=key=="Ready" ? 1:0
+                let limited=try InstrumentStatus.scan { _ in try status(10,p:p) }
+                guard let a=limited.card("A"),let b=limited.card("B") else {fatalError()}
+                precondition(a.patternReported && a.reportedCaches.isEmpty && !a.previewReady)
+                precondition(!b.earlyCachesClosed && b.previewReady)
+                do {try SD200Diagnostics.requireEarly(a.probe);fatalError("closed cache")}
+                catch is ScopeError {}
+                try SD200Diagnostics.requireEarly(b.probe)
+            }
+        }
         for version in [14, 31, 44] {
             let path = version == 14 ? "build/v14-host-both.json" : "build/v\(version)-host-wave-b.json"
             if FileManager.default.fileExists(atPath: path) {

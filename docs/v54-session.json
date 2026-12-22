@@ -1,0 +1,1293 @@
+{
+  "probeVersion": 54,
+  "snapshots": 18,
+  "perCard": {
+    "words": 1481666,
+    "drains": 185209,
+    "statusBeforeRestore": "0x00000020",
+    "signature": "Ohio",
+    "pciRestored": true
+  },
+  "cards": {
+    "A": {
+      "port": 2,
+      "elapsedUS": 1089936,
+      "handshake": [
+        "0x00000001",
+        "0x000000F6"
+      ],
+      "rechecks": 2,
+      "startup": {
+        "elapsedUS": 141425,
+        "writes": 75,
+        "Memory": "0x000000D3",
+        "ADC": "0x00010805",
+        "PLL": "0x00000008",
+        "Clock": "0x80000440"
+      },
+      "alignment": {
+        "elapsedUS": 710569,
+        "writes": 223,
+        "Memory": "0x000000D3",
+        "ADC": "0x000008E0",
+        "PLL": "0x00000000",
+        "Clock": "0x80000440",
+        "adcID": "0x041C",
+        "cycles": 100,
+        "deskew": "0x00000000"
+      },
+      "pattern": {
+        "source": "internalFlash11",
+        "samples": 96,
+        "minCode": 341,
+        "maxCode": 1023,
+        "periodPerLane": 11,
+        "pulseCode": 341
+      },
+      "mapping": {
+        "buffersIntact": true,
+        "busMasterRequested": false,
+        "card": "A",
+        "completed": 4,
+        "directionFlags": [
+          1,
+          2,
+          1,
+          2
+        ],
+        "dmaTransferVerified": false,
+        "driverStatus": "0x00000000",
+        "elapsedUS": 570,
+        "enginesWithStartBit": [],
+        "enginesWithStopBit": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15
+        ],
+        "firstLinkBytes": [
+          32,
+          32
+        ],
+        "lastOffset": "0x00021070",
+        "lastValue": "0x00000000",
+        "pageBytes": 16384,
+        "pciRestored": true,
+        "prepared": 4,
+        "registerReads": 42,
+        "registers": {
+          "0x2103C": "0x00000000",
+          "0x21060": "0x00000000",
+          "0x21070": "0x00000000",
+          "0x2108C": "0x00000000",
+          "0x2154": "0x00000002",
+          "0x2160": "0x1000C001",
+          "0x2254": "0x00000002",
+          "0x2260": "0x10004002",
+          "0x24800": "0x00040402",
+          "0x26800": "0x00000402",
+          "0xA4": "0x19990010"
+        },
+        "registryID": "0x10001821b",
+        "requires64Bit": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "segments": [
+          1,
+          1
+        ],
+        "stage": 4,
+        "verified": true
+      },
+      "link": {
+        "addressMode64": true,
+        "addressModeRestored": true,
+        "afterStopMask": 65535,
+        "beforeStopMask": 65535,
+        "buffersIntact": true,
+        "buffersRetained": false,
+        "busMasterDisabled": true,
+        "busMasterEnabled": true,
+        "busMasterRequested": true,
+        "busMasterWindowUS": 245,
+        "card": "A",
+        "completed": 3,
+        "dmaTransferVerified": false,
+        "driverStatus": "0x00000000",
+        "elapsedUS": 1197,
+        "engine": 1,
+        "engineStarted": true,
+        "engineStates": [
+          "0x10004001",
+          "0x10004001",
+          "0x1000C001"
+        ],
+        "engineStopped": true,
+        "evidence": 562,
+        "faultOffset": "0x00000000",
+        "faultValue": "0x00000000",
+        "fetchPolls": 1,
+        "inputAddressMatched": true,
+        "linkBytes": 32,
+        "linkCleared": true,
+        "linkFetched": true,
+        "mappedPageBytes": 16384,
+        "nextLinkBytes": 48,
+        "operations": [
+          "0x00000002",
+          "0x00000001",
+          "0x00000002"
+        ],
+        "pciRestored": true,
+        "prepared": 3,
+        "registerReads": 149,
+        "registerWrites": 57,
+        "registryID": "0x10001821b",
+        "stage": "finish",
+        "stopPolls": 1,
+        "streamStates": [
+          "0x00040402",
+          "0x00000402"
+        ],
+        "successorMatched": true,
+        "transferredBytes": 0,
+        "verified": true
+      },
+      "stamp": {
+        "afterGrant": 32,
+        "beforeGrant": 0,
+        "card": "A",
+        "changedWords": 2,
+        "committedBeforeTrigger": 8,
+        "dataPathTick": "3433776216",
+        "descriptorBytes": 64,
+        "dma": {
+          "addressMode64": true,
+          "addressModeRestored": true,
+          "afterStopMask": 65535,
+          "beforeStopMask": 65535,
+          "buffersIntact": true,
+          "buffersRetained": false,
+          "busMasterDisabled": true,
+          "busMasterEnabled": true,
+          "busMasterRequested": true,
+          "busMasterWindowUS": 2111,
+          "card": "A",
+          "completed": 3,
+          "dmaTransferVerified": true,
+          "driverStatus": "0x00000000",
+          "elapsedUS": 4507,
+          "engine": 2,
+          "engineStarted": true,
+          "engineStates": [
+            "0x10004002",
+            "0x10004002",
+            "0x1000C002"
+          ],
+          "engineStopped": true,
+          "evidence": 562,
+          "faultOffset": "0x00000000",
+          "faultValue": "0x00000000",
+          "fetchPolls": 1,
+          "inputAddressMatched": true,
+          "linkBytes": 32,
+          "linkCleared": true,
+          "linkFetched": true,
+          "mappedPageBytes": 16384,
+          "nextLinkBytes": 48,
+          "operations": [
+            "0x00000002",
+            "0x00000001",
+            "0x00000002"
+          ],
+          "pciRestored": true,
+          "prepared": 3,
+          "registerReads": 338,
+          "registerWrites": 81,
+          "registryID": "0x10001821b",
+          "stage": "finish",
+          "stopPolls": 1,
+          "streamStates": [
+            "0x00040402",
+            "0x00040402"
+          ],
+          "successorMatched": true,
+          "transferredBytes": 16,
+          "verified": true
+        },
+        "events": [
+          {
+            "kind": "DataPathTrig",
+            "raw": "0x200000001959D040",
+            "tag": 1,
+            "value61": "425316416"
+          },
+          {
+            "kind": "DataPathTrig",
+            "raw": "0x20000000CCAB4458",
+            "tag": 1,
+            "value61": "3433776216"
+          }
+        ],
+        "fifoReads": 96,
+        "fifoStatus": [
+          "0x60202004",
+          "0x60202005",
+          "0x60202007",
+          "0x60202004"
+        ],
+        "fifoWrites": 4,
+        "fineTimingVerified": false,
+        "firstAfterPulse": 24,
+        "flags": 30687,
+        "forcedFIFO": false,
+        "gateStatus": [
+          "0x9999C010",
+          "0x9999C010"
+        ],
+        "hostWindowUS": [
+          128477818738,
+          128477819200
+        ],
+        "lastAfterPulse": 24,
+        "limitBytes": 40,
+        "observedBytes": 16,
+        "originalEvent": "0x00000002",
+        "originalPacket": "0x00000000",
+        "originalTiming": "0x00000000",
+        "packetReadback": "0x00000000",
+        "prefixBytes": 8,
+        "primePolls": 1,
+        "primedStatus": "0x00000401",
+        "pulseEngine": "0x10004002",
+        "pulseEvidence": 112,
+        "registryID": "0x10001821b",
+        "remainingBytes": 24,
+        "resetPolls": 1,
+        "routeStatus": [
+          "0x00000000",
+          "0x00002000",
+          "0x00002000",
+          "0x00000000"
+        ],
+        "sourceRead": "0x00000002",
+        "streamStatus": [
+          "0x00000101",
+          "0x00040101",
+          "0x00040402"
+        ],
+        "synchronizationVerified": false,
+        "tdcWordPresent": false,
+        "transferPolls": 1,
+        "verified": true,
+        "waveformDMAVerified": false
+      },
+      "activeWindow": {
+        "adc": 2272,
+        "afterTransferUS": 2071,
+        "baseline": [
+          0,
+          0
+        ],
+        "beforeTransferUS": 1716,
+        "calibrated": false,
+        "card": "A",
+        "clock": 2147484736,
+        "completedGrants": 2,
+        "configPolls": 66,
+        "continuousVerified": false,
+        "controls": [
+          0,
+          0
+        ],
+        "counters": [
+          66944,
+          0,
+          83904,
+          0
+        ],
+        "creditVerified": true,
+        "driverVerified": true,
+        "elapsedUS": 6194,
+        "error": 0,
+        "eventRoute": [
+          2,
+          16,
+          2
+        ],
+        "fault": [
+          0,
+          0
+        ],
+        "flags": 31871,
+        "grants": [
+          {
+            "amount": 8192,
+            "beginUS": 1763,
+            "cumulative": 8192,
+            "endUS": 1883,
+            "polls": 1,
+            "remaining": 0
+          },
+          {
+            "amount": 8448,
+            "beginUS": 1930,
+            "cumulative": 16640,
+            "endUS": 2071,
+            "polls": 2,
+            "remaining": 0
+          }
+        ],
+        "idlePolls": 4,
+        "masks": [
+          65535,
+          65535
+        ],
+        "memory": [
+          211,
+          0,
+          211
+        ],
+        "pass": 1,
+        "progressVerified": true,
+        "ratio": 250,
+        "referenceRouteCommands": 15,
+        "registerReads": 206,
+        "registerWrites": 84,
+        "registryID": "0x10001821b",
+        "serialPolls": 30,
+        "stage": 10,
+        "stateMask": 40,
+        "statePolls": 14,
+        "states": [
+          1,
+          3,
+          5,
+          1
+        ],
+        "status": 3075,
+        "streamStates": [
+          1026,
+          263170
+        ],
+        "synchronized": false,
+        "triggerMask": 0,
+        "verified": true,
+        "wave": {
+          "calibrated": false,
+          "card": "A",
+          "changedWords64": 2080,
+          "channelMappingVerified": false,
+          "credits": [
+            0,
+            16640,
+            0,
+            0,
+            0
+          ],
+          "descriptorBytes": 65536,
+          "distinctWords": 17,
+          "dma": {
+            "addressMode64": true,
+            "addressModeRestored": true,
+            "afterStopMask": 65535,
+            "beforeStopMask": 65535,
+            "buffersIntact": true,
+            "buffersRetained": false,
+            "busMasterDisabled": true,
+            "busMasterEnabled": true,
+            "busMasterRequested": true,
+            "busMasterWindowUS": 877,
+            "card": "A",
+            "completed": 3,
+            "dmaTransferVerified": true,
+            "driverStatus": "0x00000000",
+            "elapsedUS": 6766,
+            "engine": 1,
+            "engineStarted": true,
+            "engineStates": [
+              "0x10004001",
+              "0x10004001",
+              "0x1000C001"
+            ],
+            "engineStopped": true,
+            "evidence": 48,
+            "faultOffset": "0x00000000",
+            "faultValue": "0x00000000",
+            "fetchPolls": 1,
+            "inputAddressMatched": false,
+            "linkBytes": 32,
+            "linkCleared": true,
+            "linkFetched": true,
+            "mappedPageBytes": 16384,
+            "nextLinkBytes": 48,
+            "operations": [
+              "0x00000002",
+              "0x00000001",
+              "0x00000002"
+            ],
+            "pciRestored": true,
+            "prepared": 3,
+            "registerReads": 223,
+            "registerWrites": 82,
+            "registryID": "0x10001821b",
+            "stage": "finish",
+            "stopPolls": 1,
+            "streamStates": [
+              "0x00000402",
+              "0x00000402"
+            ],
+            "successorMatched": true,
+            "transferredBytes": 16640,
+            "verified": true
+          },
+          "engineState": "0x10004001",
+          "firstCount": 8192,
+          "flags": 4095,
+          "gate": [
+            "0x9999C010",
+            "0x9999C010"
+          ],
+          "inputBufferBytes": 65536,
+          "internalPatternVerified": false,
+          "memoryState": [
+            "0x000000D3",
+            "0x000000D3"
+          ],
+          "normalADC": true,
+          "observedBytes": 16640,
+          "packet": [
+            0,
+            0,
+            0
+          ],
+          "primePolls": 1,
+          "record": 1,
+          "registryID": "0x10001821b",
+          "resetPolls": 1,
+          "route": [
+            "0x00000000",
+            "0x00001000",
+            "0x00001000",
+            "0x00000000"
+          ],
+          "seekPolls": 2,
+          "signed10Aligned": true,
+          "slotOffsetBytes": 0,
+          "slotStartBytes": 0,
+          "streamState": [
+            "0x00040401",
+            "0x00040101",
+            "0x00000101",
+            "0x00000402"
+          ],
+          "timebaseVerified": false,
+          "transferLimit": 16640,
+          "transferPolls": 2,
+          "transferVerified": true,
+          "verified": true,
+          "sha256": "7540cb40dd43d20620fd4f65d8583fb602059a376622df5b452985152293320c",
+          "rawBytes": 16640
+        },
+        "writeProgress": [
+          {
+            "afterUS": 1167,
+            "beforeUS": 1152,
+            "completedRecords": 0,
+            "rawBytes": 45056,
+            "state": 5
+          },
+          {
+            "afterUS": 1716,
+            "beforeUS": 1700,
+            "completedRecords": 0,
+            "rawBytes": 66944,
+            "state": 5
+          },
+          {
+            "afterUS": 2138,
+            "beforeUS": 2122,
+            "completedRecords": 0,
+            "rawBytes": 83904,
+            "state": 5
+          }
+        ],
+        "revalidatedOffline": true
+      },
+      "repeatWindow": {
+        "adc": 2272,
+        "afterTransferUS": 0,
+        "baseline": [
+          111552,
+          0
+        ],
+        "beforeTransferUS": 0,
+        "calibrated": false,
+        "card": "A",
+        "clock": 2147484736,
+        "completedGrants": 0,
+        "configPolls": 72,
+        "continuousVerified": false,
+        "controls": [
+          0,
+          0
+        ],
+        "counters": [
+          4294967295,
+          4294967295,
+          4294967295,
+          4294967295
+        ],
+        "creditVerified": false,
+        "driverVerified": false,
+        "elapsedUS": 3563,
+        "error": 17,
+        "eventRoute": [
+          2,
+          16,
+          2
+        ],
+        "fault": [
+          135336,
+          0
+        ],
+        "flags": 31775,
+        "grants": [],
+        "idlePolls": 3,
+        "masks": [
+          65535,
+          65535
+        ],
+        "memory": [
+          211,
+          0,
+          211
+        ],
+        "pass": 2,
+        "progressVerified": false,
+        "ratio": 250,
+        "referenceRouteCommands": 15,
+        "registerReads": 189,
+        "registerWrites": 50,
+        "registryID": "0x10001821b",
+        "serialPolls": 35,
+        "stage": 6,
+        "stateMask": 0,
+        "statePolls": 0,
+        "states": [
+          1,
+          4294967295,
+          4294967295,
+          1
+        ],
+        "status": 4294967295,
+        "streamStates": [
+          263170,
+          263170
+        ],
+        "synchronized": false,
+        "triggerMask": 0,
+        "verified": false,
+        "wave": {
+          "calibrated": false,
+          "card": "A",
+          "changedWords64": 0,
+          "channelMappingVerified": false,
+          "credits": [
+            4294967295,
+            4294967295,
+            4294967295,
+            4294967295,
+            4294967295
+          ],
+          "descriptorBytes": 65536,
+          "distinctWords": 0,
+          "dma": {
+            "addressMode64": false,
+            "addressModeRestored": false,
+            "afterStopMask": 0,
+            "beforeStopMask": 65535,
+            "buffersIntact": true,
+            "buffersRetained": false,
+            "busMasterDisabled": false,
+            "busMasterEnabled": false,
+            "busMasterRequested": false,
+            "busMasterWindowUS": 0,
+            "card": "A",
+            "completed": 3,
+            "dmaTransferVerified": false,
+            "driverStatus": "0x00000000",
+            "elapsedUS": 4159,
+            "engine": 1,
+            "engineStarted": false,
+            "engineStates": [
+              "0x10004001",
+              "0x00000000",
+              "0x00000000"
+            ],
+            "engineStopped": false,
+            "error": "prerequisite",
+            "evidence": 0,
+            "faultOffset": "0x00000004",
+            "faultValue": "0x00000002",
+            "fetchPolls": 0,
+            "inputAddressMatched": false,
+            "linkBytes": 32,
+            "linkCleared": false,
+            "linkFetched": false,
+            "mappedPageBytes": 16384,
+            "nextLinkBytes": 48,
+            "operations": [
+              "0x00000002",
+              "0x00000000",
+              "0x00000000"
+            ],
+            "pciRestored": true,
+            "prepared": 3,
+            "registerReads": 78,
+            "registerWrites": 48,
+            "registryID": "0x10001821b",
+            "stage": "configure",
+            "stopPolls": 0,
+            "streamStates": [
+              "0x00000402",
+              "0x00040402"
+            ],
+            "successorMatched": false,
+            "verified": false
+          },
+          "engineState": "0xFFFFFFFF",
+          "firstCount": 4294967295,
+          "flags": 1024,
+          "gate": [
+            "0xFFFFFFFF",
+            "0xFFFFFFFF"
+          ],
+          "inputBufferBytes": 65536,
+          "internalPatternVerified": false,
+          "memoryState": [
+            "0xFFFFFFFF",
+            "0xFFFFFFFF"
+          ],
+          "normalADC": true,
+          "observedBytes": 0,
+          "packet": [
+            4294967295,
+            4294967295,
+            4294967295
+          ],
+          "primePolls": 0,
+          "rawWords16": [],
+          "record": 1,
+          "registryID": "0x10001821b",
+          "resetPolls": 0,
+          "route": [
+            "0xFFFFFFFF",
+            "0xFFFFFFFF",
+            "0xFFFFFFFF",
+            "0xFFFFFFFF"
+          ],
+          "seekPolls": 0,
+          "signed10Aligned": false,
+          "slotOffsetBytes": 0,
+          "slotStartBytes": 0,
+          "streamState": [
+            "0xFFFFFFFF",
+            "0xFFFFFFFF",
+            "0xFFFFFFFF",
+            "0xFFFFFFFF"
+          ],
+          "timebaseVerified": false,
+          "transferLimit": 16640,
+          "transferPolls": 0,
+          "transferVerified": false,
+          "verified": false
+        },
+        "writeProgress": [],
+        "reason": "nonzeroPositionBeforeArm"
+      },
+      "record": {
+        "attempted": false
+      },
+      "wave": {
+        "attempted": false
+      },
+      "secondWave": {
+        "attempted": false
+      },
+      "recordEvents": {
+        "attempted": false
+      },
+      "normal": [],
+      "capabilityBytes": 148,
+      "crc16": "0x625F",
+      "hardwareVersion": 1,
+      "bankMiB": [
+        1024,
+        1024
+      ],
+      "adcStatus": "0x00010805"
+    },
+    "B": {
+      "port": 3,
+      "elapsedUS": 1087101,
+      "handshake": [
+        "0x00000001",
+        "0x000000F6"
+      ],
+      "rechecks": 2,
+      "startup": {
+        "elapsedUS": 141103,
+        "writes": 75,
+        "Memory": "0x000000D3",
+        "ADC": "0x00010805",
+        "PLL": "0x00000008",
+        "Clock": "0x80000440"
+      },
+      "alignment": {
+        "elapsedUS": 710411,
+        "writes": 223,
+        "Memory": "0x000000D3",
+        "ADC": "0x000008E0",
+        "PLL": "0x00000000",
+        "Clock": "0x80000440",
+        "adcID": "0x041C",
+        "cycles": 100,
+        "deskew": "0x00000000"
+      },
+      "pattern": {
+        "source": "internalFlash11",
+        "samples": 96,
+        "minCode": 341,
+        "maxCode": 1023,
+        "periodPerLane": 11,
+        "pulseCode": 341
+      },
+      "mapping": {
+        "buffersIntact": true,
+        "busMasterRequested": false,
+        "card": "B",
+        "completed": 4,
+        "directionFlags": [
+          1,
+          2,
+          1,
+          2
+        ],
+        "dmaTransferVerified": false,
+        "driverStatus": "0x00000000",
+        "elapsedUS": 610,
+        "enginesWithStartBit": [],
+        "enginesWithStopBit": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14,
+          15
+        ],
+        "firstLinkBytes": [
+          32,
+          32
+        ],
+        "lastOffset": "0x00021070",
+        "lastValue": "0x00000000",
+        "pageBytes": 16384,
+        "pciRestored": true,
+        "prepared": 4,
+        "registerReads": 42,
+        "registers": {
+          "0x2103C": "0x00000000",
+          "0x21060": "0x00000000",
+          "0x21070": "0x00000000",
+          "0x2108C": "0x00000000",
+          "0x2154": "0x00000002",
+          "0x2160": "0x1000C001",
+          "0x2254": "0x00000002",
+          "0x2260": "0x10004002",
+          "0x24800": "0x00040402",
+          "0x26800": "0x00000402",
+          "0xA4": "0x19990010"
+        },
+        "registryID": "0x10001821c",
+        "requires64Bit": [
+          false,
+          false,
+          false,
+          false
+        ],
+        "segments": [
+          1,
+          1
+        ],
+        "stage": 4,
+        "verified": true
+      },
+      "link": {
+        "addressMode64": true,
+        "addressModeRestored": true,
+        "afterStopMask": 65535,
+        "beforeStopMask": 65535,
+        "buffersIntact": true,
+        "buffersRetained": false,
+        "busMasterDisabled": true,
+        "busMasterEnabled": true,
+        "busMasterRequested": true,
+        "busMasterWindowUS": 250,
+        "card": "B",
+        "completed": 3,
+        "dmaTransferVerified": false,
+        "driverStatus": "0x00000000",
+        "elapsedUS": 1245,
+        "engine": 1,
+        "engineStarted": true,
+        "engineStates": [
+          "0x10004001",
+          "0x10004001",
+          "0x1000C001"
+        ],
+        "engineStopped": true,
+        "evidence": 562,
+        "faultOffset": "0x00000000",
+        "faultValue": "0x00000000",
+        "fetchPolls": 1,
+        "inputAddressMatched": true,
+        "linkBytes": 32,
+        "linkCleared": true,
+        "linkFetched": true,
+        "mappedPageBytes": 16384,
+        "nextLinkBytes": 48,
+        "operations": [
+          "0x00000002",
+          "0x00000001",
+          "0x00000002"
+        ],
+        "pciRestored": true,
+        "prepared": 3,
+        "registerReads": 149,
+        "registerWrites": 57,
+        "registryID": "0x10001821c",
+        "stage": "finish",
+        "stopPolls": 1,
+        "streamStates": [
+          "0x00040402",
+          "0x00000402"
+        ],
+        "successorMatched": true,
+        "transferredBytes": 0,
+        "verified": true
+      },
+      "stamp": {
+        "afterGrant": 32,
+        "beforeGrant": 0,
+        "card": "B",
+        "changedWords": 2,
+        "committedBeforeTrigger": 8,
+        "dataPathTick": "2241327291",
+        "descriptorBytes": 64,
+        "dma": {
+          "addressMode64": true,
+          "addressModeRestored": true,
+          "afterStopMask": 65535,
+          "beforeStopMask": 65535,
+          "buffersIntact": true,
+          "buffersRetained": false,
+          "busMasterDisabled": true,
+          "busMasterEnabled": true,
+          "busMasterRequested": true,
+          "busMasterWindowUS": 2066,
+          "card": "B",
+          "completed": 3,
+          "dmaTransferVerified": true,
+          "driverStatus": "0x00000000",
+          "elapsedUS": 4424,
+          "engine": 2,
+          "engineStarted": true,
+          "engineStates": [
+            "0x10004002",
+            "0x10004002",
+            "0x1000C002"
+          ],
+          "engineStopped": true,
+          "evidence": 562,
+          "faultOffset": "0x00000000",
+          "faultValue": "0x00000000",
+          "fetchPolls": 1,
+          "inputAddressMatched": true,
+          "linkBytes": 32,
+          "linkCleared": true,
+          "linkFetched": true,
+          "mappedPageBytes": 16384,
+          "nextLinkBytes": 48,
+          "operations": [
+            "0x00000002",
+            "0x00000001",
+            "0x00000002"
+          ],
+          "pciRestored": true,
+          "prepared": 3,
+          "registerReads": 338,
+          "registerWrites": 81,
+          "registryID": "0x10001821c",
+          "stage": "finish",
+          "stopPolls": 1,
+          "streamStates": [
+            "0x00040402",
+            "0x00040402"
+          ],
+          "successorMatched": true,
+          "transferredBytes": 16,
+          "verified": true
+        },
+        "events": [
+          {
+            "kind": "DataPathTrig",
+            "raw": "0x200000001A179DA7",
+            "tag": 1,
+            "value61": "437755303"
+          },
+          {
+            "kind": "DataPathTrig",
+            "raw": "0x200000008597F0BB",
+            "tag": 1,
+            "value61": "2241327291"
+          }
+        ],
+        "fifoReads": 96,
+        "fifoStatus": [
+          "0x60202004",
+          "0x60202005",
+          "0x60202007",
+          "0x60202004"
+        ],
+        "fifoWrites": 4,
+        "fineTimingVerified": false,
+        "firstAfterPulse": 24,
+        "flags": 30687,
+        "forcedFIFO": false,
+        "gateStatus": [
+          "0x9999C010",
+          "0x9999C010"
+        ],
+        "hostWindowUS": [
+          128479778398,
+          128479778858
+        ],
+        "lastAfterPulse": 24,
+        "limitBytes": 40,
+        "observedBytes": 16,
+        "originalEvent": "0x00000002",
+        "originalPacket": "0x00000000",
+        "originalTiming": "0x00000000",
+        "packetReadback": "0x00000000",
+        "prefixBytes": 8,
+        "primePolls": 1,
+        "primedStatus": "0x00000401",
+        "pulseEngine": "0x10004002",
+        "pulseEvidence": 112,
+        "registryID": "0x10001821c",
+        "remainingBytes": 24,
+        "resetPolls": 1,
+        "routeStatus": [
+          "0x00000000",
+          "0x00002000",
+          "0x00002000",
+          "0x00000000"
+        ],
+        "sourceRead": "0x00000002",
+        "streamStatus": [
+          "0x00000101",
+          "0x00040101",
+          "0x00040402"
+        ],
+        "synchronizationVerified": false,
+        "tdcWordPresent": false,
+        "transferPolls": 1,
+        "verified": true,
+        "waveformDMAVerified": false
+      },
+      "activeWindow": {
+        "adc": 2272,
+        "afterTransferUS": 2074,
+        "baseline": [
+          0,
+          0
+        ],
+        "beforeTransferUS": 1719,
+        "calibrated": false,
+        "card": "B",
+        "clock": 2147484736,
+        "completedGrants": 2,
+        "configPolls": 64,
+        "continuousVerified": false,
+        "controls": [
+          0,
+          0
+        ],
+        "counters": [
+          67072,
+          0,
+          83584,
+          0
+        ],
+        "creditVerified": true,
+        "driverVerified": true,
+        "elapsedUS": 6228,
+        "error": 0,
+        "eventRoute": [
+          2,
+          16,
+          2
+        ],
+        "fault": [
+          0,
+          0
+        ],
+        "flags": 31871,
+        "grants": [
+          {
+            "amount": 8192,
+            "beginUS": 1766,
+            "cumulative": 8192,
+            "endUS": 1883,
+            "polls": 1,
+            "remaining": 0
+          },
+          {
+            "amount": 8448,
+            "beginUS": 1939,
+            "cumulative": 16640,
+            "endUS": 2074,
+            "polls": 2,
+            "remaining": 0
+          }
+        ],
+        "idlePolls": 4,
+        "masks": [
+          65535,
+          65535
+        ],
+        "memory": [
+          211,
+          0,
+          211
+        ],
+        "pass": 1,
+        "progressVerified": true,
+        "ratio": 250,
+        "referenceRouteCommands": 15,
+        "registerReads": 209,
+        "registerWrites": 88,
+        "registryID": "0x10001821c",
+        "serialPolls": 33,
+        "stage": 10,
+        "stateMask": 40,
+        "statePolls": 16,
+        "states": [
+          1,
+          3,
+          5,
+          1
+        ],
+        "status": 3075,
+        "streamStates": [
+          1026,
+          263170
+        ],
+        "synchronized": false,
+        "triggerMask": 0,
+        "verified": true,
+        "wave": {
+          "calibrated": false,
+          "card": "B",
+          "changedWords64": 2080,
+          "channelMappingVerified": false,
+          "credits": [
+            0,
+            16640,
+            0,
+            0,
+            0
+          ],
+          "descriptorBytes": 65536,
+          "distinctWords": 20,
+          "dma": {
+            "addressMode64": true,
+            "addressModeRestored": true,
+            "afterStopMask": 65535,
+            "beforeStopMask": 65535,
+            "buffersIntact": true,
+            "buffersRetained": false,
+            "busMasterDisabled": true,
+            "busMasterEnabled": true,
+            "busMasterRequested": true,
+            "busMasterWindowUS": 874,
+            "card": "B",
+            "completed": 3,
+            "dmaTransferVerified": true,
+            "driverStatus": "0x00000000",
+            "elapsedUS": 6750,
+            "engine": 1,
+            "engineStarted": true,
+            "engineStates": [
+              "0x10004001",
+              "0x10004001",
+              "0x1000C001"
+            ],
+            "engineStopped": true,
+            "evidence": 48,
+            "faultOffset": "0x00000000",
+            "faultValue": "0x00000000",
+            "fetchPolls": 1,
+            "inputAddressMatched": false,
+            "linkBytes": 32,
+            "linkCleared": true,
+            "linkFetched": true,
+            "mappedPageBytes": 16384,
+            "nextLinkBytes": 48,
+            "operations": [
+              "0x00000002",
+              "0x00000001",
+              "0x00000002"
+            ],
+            "pciRestored": true,
+            "prepared": 3,
+            "registerReads": 223,
+            "registerWrites": 82,
+            "registryID": "0x10001821c",
+            "stage": "finish",
+            "stopPolls": 1,
+            "streamStates": [
+              "0x00000402",
+              "0x00000402"
+            ],
+            "successorMatched": true,
+            "transferredBytes": 16640,
+            "verified": true
+          },
+          "engineState": "0x10004001",
+          "firstCount": 8192,
+          "flags": 4095,
+          "gate": [
+            "0x9999C010",
+            "0x9999C010"
+          ],
+          "inputBufferBytes": 65536,
+          "internalPatternVerified": false,
+          "memoryState": [
+            "0x000000D3",
+            "0x000000D3"
+          ],
+          "normalADC": true,
+          "observedBytes": 16640,
+          "packet": [
+            0,
+            0,
+            0
+          ],
+          "primePolls": 1,
+          "record": 1,
+          "registryID": "0x10001821c",
+          "resetPolls": 1,
+          "route": [
+            "0x00000000",
+            "0x00001000",
+            "0x00001000",
+            "0x00000000"
+          ],
+          "seekPolls": 2,
+          "signed10Aligned": true,
+          "slotOffsetBytes": 0,
+          "slotStartBytes": 0,
+          "streamState": [
+            "0x00040401",
+            "0x00040101",
+            "0x00000101",
+            "0x00000402"
+          ],
+          "timebaseVerified": false,
+          "transferLimit": 16640,
+          "transferPolls": 2,
+          "transferVerified": true,
+          "verified": true,
+          "sha256": "6889e6a321718f67812ccb5e01b14e8b7298f6da2741ecbbfa1932acc366fbef",
+          "rawBytes": 16640
+        },
+        "writeProgress": [
+          {
+            "afterUS": 1175,
+            "beforeUS": 1159,
+            "completedRecords": 0,
+            "rawBytes": 45312,
+            "state": 5
+          },
+          {
+            "afterUS": 1719,
+            "beforeUS": 1703,
+            "completedRecords": 0,
+            "rawBytes": 67072,
+            "state": 5
+          },
+          {
+            "afterUS": 2131,
+            "beforeUS": 2115,
+            "completedRecords": 0,
+            "rawBytes": 83584,
+            "state": 5
+          }
+        ],
+        "revalidatedOffline": true
+      },
+      "repeatWindow": {
+        "attempted": false
+      },
+      "record": {
+        "attempted": false
+      },
+      "wave": {
+        "attempted": false
+      },
+      "secondWave": {
+        "attempted": false
+      },
+      "recordEvents": {
+        "attempted": false
+      },
+      "normal": [],
+      "capabilityBytes": 148,
+      "crc16": "0x625F",
+      "hardwareVersion": 1,
+      "bankMiB": [
+        1024,
+        1024
+      ],
+      "adcStatus": "0x00010805"
+    }
+  },
+  "acquisitionSupported": false
+}

@@ -1,0 +1,54 @@
+{
+  "probeVersion": 81,
+  "preparationSteps": 20,
+  "ids": [
+    "0x10001821b",
+    "0x10001821c"
+  ],
+  "independentSnapshots": 5,
+  "hostSnapshots": 24,
+  "dualPreview": true,
+  "referenceSource": "PXI_Clk10",
+  "synchronized": false,
+  "timebaseVerified": false,
+  "calibrated": false,
+  "manifestSHA256": "f0505b0aa6052de1367e9225a24060665e51c6a1e4bb40d1f26bc0f61e64ccbc",
+  "cards": {
+    "A": {
+      "preview": {
+        "receivedBeforeLast": 263,
+        "initialBatch": 1,
+        "firstReceiveUS": 11198,
+        "lastReceiveUS": 1020718,
+        "worstBatch": 1,
+        "checkedBytes": 8177664
+      },
+      "retainedBytes": 8110080,
+      "sha256": "cd2f2358cd7227163f3aeedee358f955b3aae3d2c00a8756d475a9250913af28",
+      "tailSHA256": "6e4cfcfd4a0c989ac989c9984937b281ae170fa19893bc6a0575bde22739970c",
+      "windows": 264,
+      "matches": 263,
+      "maxMasterUS": 606,
+      "totalMasterUS": 141515,
+      "elapsedUS": 1020805
+    },
+    "B": {
+      "preview": {
+        "receivedBeforeLast": 263,
+        "initialBatch": 1,
+        "firstReceiveUS": 11193,
+        "lastReceiveUS": 1020753,
+        "worstBatch": 1,
+        "checkedBytes": 8177664
+      },
+      "retainedBytes": 8110080,
+      "sha256": "1c6a3564f80bec2a6d59a42c24daca5e705f55c092c3585ac722d792ca8d1351",
+      "tailSHA256": "dfffd421f5d83969780c5e53a3af5aa7ec346a3e958abdf026a89819f34b77a5",
+      "windows": 264,
+      "matches": 263,
+      "maxMasterUS": 605,
+      "totalMasterUS": 140159,
+      "elapsedUS": 1020916
+    }
+  }
+}

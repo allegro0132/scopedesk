@@ -1,0 +1,812 @@
+{
+  "source": "ScopeDesk offline replay",
+  "hardwareCommand": false,
+  "samplesCalibrated": false,
+  "real": {
+    "pages": 7844,
+    "records": 148,
+    "adcCodes": 1562842112,
+    "previewUS": 229442,
+    "negativeChecks": 274,
+    "files": 45,
+    "maximumUS": 2173,
+    "meanUS": 1550.28
+  },
+  "simulated": {
+    "pages": 4558,
+    "records": 86,
+    "adcCodes": 908137984,
+    "previewUS": 145475,
+    "negativeChecks": 192,
+    "files": 32,
+    "maximumUS": 2402,
+    "meanUS": 1691.57
+  },
+  "inputs": [
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3416,
+      "maxPreviewUS": 1742,
+      "negativeChecks": 6,
+      "name": "verified-v99/v99-fast/A.pxfast",
+      "version": 99,
+      "sha256": "e4804ff754c54ddbec7868735ff6fc4da07b2405d68bea1f25f78b5bb0289c98"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3222,
+      "maxPreviewUS": 1619,
+      "negativeChecks": 6,
+      "name": "verified-v99/v99-fast/B.pxfast",
+      "version": 99,
+      "sha256": "ac8df9440d03e5818f56319549051988939dae2b2e8819538e741c91ed9f909c"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 2971,
+      "maxPreviewUS": 1497,
+      "negativeChecks": 6,
+      "name": "verified-v100/v100-fast/A.pxfast",
+      "version": 100,
+      "sha256": "b2ec7052efcec4bf63f4f1d67ae740c6ded05b93ab6870d6f8a4ba7dc885e38f"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 2883,
+      "maxPreviewUS": 1492,
+      "negativeChecks": 6,
+      "name": "verified-v100/v100-fast/B.pxfast",
+      "version": 100,
+      "sha256": "b83608c3019836e7b566870892716e07f504577c5dc27ce2637b92cb8f02bca5"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 2964,
+      "maxPreviewUS": 1492,
+      "negativeChecks": 6,
+      "name": "verified-v101/v101-fast/A.pxfast",
+      "version": 101,
+      "sha256": "daf459f10f48da87d1fbf9d038cfd4e0634d52a3f6f152239476916993243b3c"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 2880,
+      "maxPreviewUS": 1489,
+      "negativeChecks": 6,
+      "name": "verified-v101/v101-fast/B.pxfast",
+      "version": 101,
+      "sha256": "91e753c40de79fcd8b208823672d2133fc5b0f8911f7cd5fbfd6c210847da03d"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 2959,
+      "maxPreviewUS": 1488,
+      "negativeChecks": 6,
+      "name": "verified-v102/v102-fast-2/A.pxfast",
+      "version": 102,
+      "sha256": "562c53500944450440b3baa157ba80e46258ff6f3ed27dc9787c62ee0e85f79b"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3163,
+      "maxPreviewUS": 1600,
+      "negativeChecks": 6,
+      "name": "verified-v102/v102-fast-2/B.pxfast",
+      "version": 102,
+      "sha256": "7d5a2e0c8e65b4255667144b5cce62e9ef6ec714a865112698c98173aaaaaa79"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3579,
+      "maxPreviewUS": 1906,
+      "negativeChecks": 6,
+      "name": "verified-v102/v102-fast-3/A.pxfast",
+      "version": 102,
+      "sha256": "b2ab5073fde192c2d6f09d780d5659ac1467a15d90680f5a7f4c80bbcca8a754"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3137,
+      "maxPreviewUS": 1640,
+      "negativeChecks": 6,
+      "name": "verified-v102/v102-fast-3/B.pxfast",
+      "version": 102,
+      "sha256": "2ad11988367a9a177311514b89f4169d1e4ddf2825125443869d105e6fc0d0bc"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 2989,
+      "maxPreviewUS": 1518,
+      "negativeChecks": 6,
+      "name": "verified-v102/v102-fast-4/A.pxfast",
+      "version": 102,
+      "sha256": "a6b51a6543bfb9d900dd4e50e8491f960a2661b8e2223e708a0cc33eee9d66cd"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3052,
+      "maxPreviewUS": 1534,
+      "negativeChecks": 6,
+      "name": "verified-v102/v102-fast-4/B.pxfast",
+      "version": 102,
+      "sha256": "78c51eaa3af8b7e09625d81d95143e22291efc77a2959d9a76bcde5b97850b19"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 2963,
+      "maxPreviewUS": 1491,
+      "negativeChecks": 6,
+      "name": "verified-v102/v102-fast/A.pxfast",
+      "version": 102,
+      "sha256": "b4d2a41d0b6c2599b37a3760f45cfaa2a55b366ac527a0ce2aec8529e5312a5a"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 2987,
+      "maxPreviewUS": 1496,
+      "negativeChecks": 6,
+      "name": "verified-v102/v102-fast/B.pxfast",
+      "version": 102,
+      "sha256": "8fb8ba335759cbd3ba2569253c9f3060ae3d64beb48c8753f39747a3c3b559ce"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3050,
+      "maxPreviewUS": 1553,
+      "negativeChecks": 6,
+      "name": "verified-v105/v105-fast/A.pxfast",
+      "version": 105,
+      "sha256": "50891377826c2b02dc7dfb87112cbe83e96a7a48e68172c113dfea4c82aff702"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3051,
+      "maxPreviewUS": 1555,
+      "negativeChecks": 6,
+      "name": "verified-v105/v105-fast/B.pxfast",
+      "version": 105,
+      "sha256": "5a1c0a3b59f96d88ba718add7570694106c1b1b6bce5acdc4a5c74bdb11017ae"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3295,
+      "maxPreviewUS": 1693,
+      "negativeChecks": 6,
+      "name": "verified-v110/v110-fast-2/A.pxfast",
+      "version": 110,
+      "sha256": "0ad78fd558a687dc2434752a7a918dcc0cae17cd8bae89d738d5d4536c67c69e"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3217,
+      "maxPreviewUS": 1617,
+      "negativeChecks": 6,
+      "name": "verified-v110/v110-fast-2/B.pxfast",
+      "version": 110,
+      "sha256": "8a3efc18c06703c64b34b87c8da2b8d6ab77f0e6603a61dcc53c3b0200b4fa4a"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3054,
+      "maxPreviewUS": 1541,
+      "negativeChecks": 6,
+      "name": "verified-v110/v110-fast/A.pxfast",
+      "version": 110,
+      "sha256": "27eb967f052c55a931c1acfa53531d3a28f6db6d9b880f4f573068f8fb658d1d"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3307,
+      "maxPreviewUS": 1673,
+      "negativeChecks": 6,
+      "name": "verified-v110/v110-fast/B.pxfast",
+      "version": 110,
+      "sha256": "86a18ce7b0c9bb313b69cbf18a5d349d5e2ed8c9aff10939da0860ee9f982b90"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3229,
+      "maxPreviewUS": 1628,
+      "negativeChecks": 6,
+      "name": "verified-v128/v128-A.pxmanual",
+      "version": 128,
+      "sha256": "a54d8251acb5a6decb37c06f9657498a2c510eed9a24ce8e11bdbd1bb9395b2b"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3219,
+      "maxPreviewUS": 1619,
+      "negativeChecks": 6,
+      "name": "verified-v128/v128-B.pxmanual",
+      "version": 128,
+      "sha256": "98155c775ac98ce43bffe8f03b33bb0f0f7a7598c80790ca542a933cccb0a6e5"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3226,
+      "maxPreviewUS": 1626,
+      "negativeChecks": 6,
+      "name": "verified-v130/v130-A.pxmanual",
+      "version": 130,
+      "sha256": "1ba634aa2a35e47b279db25e3a93da85ce436d2a0d25e542ed9b7810414004cd"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3368,
+      "maxPreviewUS": 1695,
+      "negativeChecks": 6,
+      "name": "verified-v130/v130-B.pxmanual",
+      "version": 130,
+      "sha256": "c7ac34fae034a412f449200a5601653a28c624f906fc1588b5e1520145ddb306"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3369,
+      "maxPreviewUS": 1694,
+      "negativeChecks": 6,
+      "name": "verified-v133/v133-A-2.pxmanual",
+      "version": 133,
+      "sha256": "102abbd135246de19c1f5141a358e8016a81b52518a4daba9d56fd59ce3483ea"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3303,
+      "maxPreviewUS": 1702,
+      "negativeChecks": 6,
+      "name": "verified-v133/v133-A-3.pxmanual",
+      "version": 133,
+      "sha256": "1c07ff3d0e25d9e23e44a969bc91cd894b5b3f3fc28ece1b3f5bdc6c489d0f43"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3166,
+      "maxPreviewUS": 1600,
+      "negativeChecks": 6,
+      "name": "verified-v133/v133-A-4.pxmanual",
+      "version": 133,
+      "sha256": "1694236e8d8c78f8f1ecf5518d5baecfaf60958dc1f9a417ae16545c25e329ee"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3191,
+      "maxPreviewUS": 1609,
+      "negativeChecks": 6,
+      "name": "verified-v133/v133-A.pxmanual",
+      "version": 133,
+      "sha256": "98ceed61f5512520fd224a4a9b0ea183a22178ca7a545807a36563fda13a866c"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3297,
+      "maxPreviewUS": 1673,
+      "negativeChecks": 6,
+      "name": "verified-v133/v133-B-2.pxmanual",
+      "version": 133,
+      "sha256": "e7c1ac015e35f9a876431181bf11bf6d2f07b426cba1d3f46232de79cdc86c1c"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3009,
+      "maxPreviewUS": 1512,
+      "negativeChecks": 6,
+      "name": "verified-v133/v133-B-3.pxmanual",
+      "version": 133,
+      "sha256": "87ae0d0ec95b18be28e3627ff3a7de67a522490091a02043a3d455630849fefd"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 2989,
+      "maxPreviewUS": 1497,
+      "negativeChecks": 6,
+      "name": "verified-v133/v133-B-4.pxmanual",
+      "version": 133,
+      "sha256": "65836b42730f662f4f3f6673db8a7edb1425551f7cef293ce3b0f04644cb1dcb"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3013,
+      "maxPreviewUS": 1517,
+      "negativeChecks": 6,
+      "name": "verified-v133/v133-B.pxmanual",
+      "version": 133,
+      "sha256": "cc49a4f223f7971d44910e2be1a82793d86550152765f73e42b9bf6482a71ad9"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3014,
+      "maxPreviewUS": 1517,
+      "negativeChecks": 6,
+      "name": "verified-v135/v135-A.pxmanual",
+      "version": 135,
+      "sha256": "ccf33af834e42a1dfa720c909de782aa6fb9453b9ea288597d078c52c5d47585"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3011,
+      "maxPreviewUS": 1513,
+      "negativeChecks": 6,
+      "name": "verified-v135/v135-B.pxmanual",
+      "version": 135,
+      "sha256": "f692d85977dfe2df54f32f5431b15efd6ac6a1f4c88fb0d4b761dd8c1e193b9a"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3018,
+      "maxPreviewUS": 1518,
+      "negativeChecks": 6,
+      "name": "verified-v171/v171-A.pxmanual",
+      "version": 171,
+      "sha256": "ccd277a8a20a103a8b92d8c1b3b8225addf1fef8979ea7ea50b8deb025e37f2a"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3253,
+      "maxPreviewUS": 1652,
+      "negativeChecks": 6,
+      "name": "verified-v171/v171-B.pxmanual",
+      "version": 171,
+      "sha256": "c8028d96016b4dea34f94c44b51ac3e3da39093c9700bb73b9647787d3d9bc86"
+    },
+    {
+      "pages": 212,
+      "records": 4,
+      "adcCodes": 42238976,
+      "previewUS": 6171,
+      "maxPreviewUS": 1631,
+      "negativeChecks": 6,
+      "name": "verified-v182/v182-A.pxmanual",
+      "version": 182,
+      "sha256": "21d22014fc9bbe5e4491b81cfdf80cb29245268eda8a2e20a99a8ff5f5741b2e"
+    },
+    {
+      "pages": 424,
+      "records": 8,
+      "adcCodes": 84477952,
+      "previewUS": 12176,
+      "maxPreviewUS": 1739,
+      "negativeChecks": 6,
+      "name": "verified-v182/v182-B.pxmanual",
+      "version": 182,
+      "sha256": "024b910778fd4d759fb908595ceb083654bd9ad0027d1b92deca6282fab1fec0"
+    },
+    {
+      "pages": 212,
+      "records": 4,
+      "adcCodes": 42238976,
+      "previewUS": 5814,
+      "maxPreviewUS": 1481,
+      "negativeChecks": 6,
+      "name": "verified-v190/v190-A.pxburst",
+      "version": 190,
+      "sha256": "cbde8f909341c52ce4a6557b13be56ba7dc33b217d13d842f3bc229fae37ad8b"
+    },
+    {
+      "pages": 212,
+      "records": 4,
+      "adcCodes": 42238976,
+      "previewUS": 5965,
+      "maxPreviewUS": 1761,
+      "negativeChecks": 6,
+      "name": "verified-v190/v190-B.pxburst",
+      "version": 190,
+      "sha256": "8e601816e4f39ce14151a9597422d95d0768f18bb9c2ce31226be5dcc0ae4131"
+    },
+    {
+      "pages": 848,
+      "records": 16,
+      "adcCodes": 168955904,
+      "previewUS": 24999,
+      "maxPreviewUS": 1620,
+      "negativeChecks": 6,
+      "name": "verified-v197/v197-A.pxmanual",
+      "version": 197,
+      "sha256": "4be7723b59a1cc561a983352f2a3b3fbf2a8d5476eaed25df18205f749c84282"
+    },
+    {
+      "pages": 848,
+      "records": 16,
+      "adcCodes": 168955904,
+      "previewUS": 23891,
+      "maxPreviewUS": 2011,
+      "negativeChecks": 6,
+      "name": "verified-v219/v219-A.pxmanual",
+      "version": 219,
+      "sha256": "7ee5bd77b5e847e10ff889c78fdf7317eb907810874b95a8229547f9027acc17"
+    },
+    {
+      "pages": 848,
+      "records": 16,
+      "adcCodes": 168955904,
+      "previewUS": 25697,
+      "maxPreviewUS": 2173,
+      "negativeChecks": 6,
+      "name": "verified-v219/v219-B.pxmanual",
+      "version": 219,
+      "sha256": "3076f5d5540bc6c86a1147070f7122c96a7c827b31b15f7547b1678b05d3ed28"
+    },
+    {
+      "pages": 212,
+      "records": 4,
+      "adcCodes": 42238976,
+      "previewUS": 5853,
+      "maxPreviewUS": 1471,
+      "negativeChecks": 6,
+      "name": "verified-v240/v240-A.pxburst",
+      "version": 240,
+      "sha256": "e74df5d7e72b88acf5433873bb7e4c47dd0ba12404286ed40171fc55e92138a5"
+    },
+    {
+      "pages": 212,
+      "records": 4,
+      "adcCodes": 42238976,
+      "previewUS": 6062,
+      "maxPreviewUS": 1705,
+      "negativeChecks": 10,
+      "name": "verified-v240/v240-B.pxburst",
+      "version": 240,
+      "sha256": "03c98a22ceb22e1fa23810e50e01051bed449f855dcd285018b855c69af7e3a0"
+    }
+  ],
+  "fixtures": [
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3219,
+      "maxPreviewUS": 1616,
+      "negativeChecks": 6,
+      "fixture": "model-12.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3158,
+      "maxPreviewUS": 1605,
+      "negativeChecks": 6,
+      "fixture": "model-13107225.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3304,
+      "maxPreviewUS": 1678,
+      "negativeChecks": 6,
+      "fixture": "model-1536.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3294,
+      "maxPreviewUS": 1688,
+      "negativeChecks": 6,
+      "fixture": "model-16777728.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3229,
+      "maxPreviewUS": 1624,
+      "negativeChecks": 6,
+      "fixture": "model-184549923.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3154,
+      "maxPreviewUS": 1613,
+      "negativeChecks": 6,
+      "fixture": "model-201327263.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3452,
+      "maxPreviewUS": 1924,
+      "negativeChecks": 6,
+      "fixture": "model-243794403.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3916,
+      "maxPreviewUS": 2038,
+      "negativeChecks": 6,
+      "fixture": "model-2563.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3539,
+      "maxPreviewUS": 1775,
+      "negativeChecks": 6,
+      "fixture": "model-33554444.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3292,
+      "maxPreviewUS": 1688,
+      "negativeChecks": 6,
+      "fixture": "model-360.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3228,
+      "maxPreviewUS": 1622,
+      "negativeChecks": 6,
+      "fixture": "model-363.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3221,
+      "maxPreviewUS": 1619,
+      "negativeChecks": 6,
+      "fixture": "model-50332319.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3299,
+      "maxPreviewUS": 1677,
+      "negativeChecks": 6,
+      "fixture": "model-512.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3384,
+      "maxPreviewUS": 1701,
+      "negativeChecks": 6,
+      "fixture": "model-515.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3456,
+      "maxPreviewUS": 1781,
+      "negativeChecks": 6,
+      "fixture": "model-520.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3372,
+      "maxPreviewUS": 1693,
+      "negativeChecks": 6,
+      "fixture": "model-671.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3469,
+      "maxPreviewUS": 1764,
+      "negativeChecks": 6,
+      "fixture": "model-67109379.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3782,
+      "maxPreviewUS": 1902,
+      "negativeChecks": 6,
+      "fixture": "model-77856798.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3548,
+      "maxPreviewUS": 1784,
+      "negativeChecks": 6,
+      "fixture": "model-83886592.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3369,
+      "maxPreviewUS": 1694,
+      "negativeChecks": 6,
+      "fixture": "model-9.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3297,
+      "maxPreviewUS": 1695,
+      "negativeChecks": 6,
+      "fixture": "model-93913600.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3113,
+      "maxPreviewUS": 1614,
+      "negativeChecks": 6,
+      "fixture": "model-93916672.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3157,
+      "maxPreviewUS": 1614,
+      "negativeChecks": 6,
+      "fixture": "return-A.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3104,
+      "maxPreviewUS": 1562,
+      "negativeChecks": 6,
+      "fixture": "return-B.fixture"
+    },
+    {
+      "pages": 53,
+      "records": 1,
+      "adcCodes": 10559744,
+      "previewUS": 1975,
+      "maxPreviewUS": 1975,
+      "negativeChecks": 6,
+      "fixture": "segments-1-1.fixture"
+    },
+    {
+      "pages": 53,
+      "records": 1,
+      "adcCodes": 10559744,
+      "previewUS": 1601,
+      "maxPreviewUS": 1601,
+      "negativeChecks": 6,
+      "fixture": "segments-1.fixture"
+    },
+    {
+      "pages": 848,
+      "records": 16,
+      "adcCodes": 168955904,
+      "previewUS": 30182,
+      "maxPreviewUS": 2402,
+      "negativeChecks": 6,
+      "fixture": "segments-16.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3277,
+      "maxPreviewUS": 1676,
+      "negativeChecks": 6,
+      "fixture": "segments-2-2-h.fixture"
+    },
+    {
+      "pages": 106,
+      "records": 2,
+      "adcCodes": 21119488,
+      "previewUS": 3350,
+      "maxPreviewUS": 1676,
+      "negativeChecks": 6,
+      "fixture": "segments-2-2.fixture"
+    },
+    {
+      "pages": 212,
+      "records": 4,
+      "adcCodes": 42238976,
+      "previewUS": 6160,
+      "maxPreviewUS": 1569,
+      "negativeChecks": 6,
+      "fixture": "segments-4-3.fixture"
+    },
+    {
+      "pages": 212,
+      "records": 4,
+      "adcCodes": 42238976,
+      "previewUS": 6200,
+      "maxPreviewUS": 1623,
+      "negativeChecks": 6,
+      "fixture": "segments-4.fixture"
+    },
+    {
+      "pages": 424,
+      "records": 8,
+      "adcCodes": 84477952,
+      "previewUS": 12374,
+      "maxPreviewUS": 1607,
+      "negativeChecks": 6,
+      "fixture": "segments-8.fixture"
+    }
+  ]
+}

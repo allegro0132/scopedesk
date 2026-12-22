@@ -1,0 +1,27 @@
+{
+  "boards": [
+    {
+      "card": "A",
+      "centerRows": 168,
+      "commits": 3024,
+      "comparisonSHA256": "e8f8195d58fd28e25fef4e67ffb20142385d75c389dd32d4fa61fecc3e597e24",
+      "kernelChecks": 225288,
+      "settings": 76464,
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "thresholdPairs": 19116
+    },
+    {
+      "card": "B",
+      "centerRows": 168,
+      "commits": 3024,
+      "comparisonSHA256": "c6cbb8723bbb4836a1285044420a0fde236cb3fee831881f3c0eda2c24bd982c",
+      "kernelChecks": 225288,
+      "settings": 76464,
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "thresholdPairs": 19116
+    }
+  ],
+  "deviceAccess": false,
+  "physicalInputsVerified": false,
+  "sourceSession": 108
+}

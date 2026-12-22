@@ -1,0 +1,47 @@
+{
+  "boards": [
+    {
+      "ambiguousGroups": 152,
+      "blockedBeforeIO": 2124,
+      "card": "A",
+      "distinctDACPairs": 1110,
+      "equivalentRequestChangesRejected": 3120,
+      "malformedRejected": 894,
+      "numericSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "receiptsSHA256": "81439a4fb9134521e199711e49232f6ebf7c7bb87e920430e907f13f7681ac82",
+      "references": 38976,
+      "serialSHA256": "f81b2e85463437e4d7569aa72f106998cc69527b074ca5a5664bf51f2d75aa52",
+      "trains": 4176
+    },
+    {
+      "ambiguousGroups": 139,
+      "blockedBeforeIO": 2124,
+      "card": "B",
+      "distinctDACPairs": 1161,
+      "equivalentRequestChangesRejected": 2436,
+      "malformedRejected": 894,
+      "numericSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "receiptsSHA256": "bd23f1c950caf2e65d2020f0c1cddec7a19034aca4166b8606ace05dea64018b",
+      "references": 38976,
+      "serialSHA256": "48ccea02aa19944cc5bc1f96c30476daf96114bd4adc5fd850e4364d95248eb7",
+      "trains": 4176
+    }
+  ],
+  "niPresetReplay": true,
+  "physicalInputsVerified": false,
+  "references": 77952,
+  "session": 233,
+  "source": "virtual",
+  "traceSHA256": {
+    "50mv": "2f1239bf6aaabb73e87908a8c348726d14520c4bcd16aa333226c4ef440ac1d0",
+    "normal": "6a0653e404893c3afeb82a1610baa228cbf074113bf36b91e42de61aea848035",
+    "small": "060936074dd67eb8bfe1bd017aa2b181d43ce81e2cdc3a22c829002bc8436fc0",
+    "wide": "ab6269209b8006da5ae1e305a06338118e55f8776bfc389a4d333dd02b32fe17"
+  },
+  "trainCounts": [
+    4,
+    8,
+    16
+  ],
+  "trains": 8352
+}

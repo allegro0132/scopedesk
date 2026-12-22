@@ -13,15 +13,19 @@ enum DeskColor {
     static let amber = Color(red: 1, green: 0.66, blue: 0.32)
     static let holdMean = Color(red: 0.80, green: 0.65, blue: 1)
     static func trace(_ name: String) -> Color {
-        switch name {
-        case "A0", "L0", "PCM0": return Color(red: 1, green: 0.82, blue: 0.30)
-        case "A1", "L1", "PCM1": return Color(red: 0.23, green: 0.79, blue: 1)
-        case "B0", "L2", "PCM2": return Color(red: 0.96, green: 0.54, blue: 0.83)
-        case "B1", "L3", "PCM3": return Color(red: 0.45, green: 0.87, blue: 0.53)
-        case "PCM4": return Color(red: 1, green: 0.52, blue: 0.35)
-        case "PCM5": return Color(red: 0.86, green: 0.68, blue: 0.98)
+        let streamPair = name.hasPrefix("Pair02D") || name.hasPrefix("Pair13D")
+        let key = streamPair && ScopeFrame.streamPairDivisor(for:[name]) != nil
+            ? (name.hasPrefix("Pair02D") ? "A0":"A1"):name
+        switch key {
+        case "A0", "L0", "AL0", "Pair01", "APair01", "PCM0": return Color(red: 1, green: 0.82, blue: 0.30)
+        case "A1", "L1", "AL1", "Pair23", "APair23", "PCM1": return Color(red: 0.23, green: 0.79, blue: 1)
+        case "B0", "L2", "AL2", "BPair01", "PCM2": return Color(red: 0.96, green: 0.54, blue: 0.83)
+        case "B1", "L3", "AL3", "BPair23", "PCM3": return Color(red: 0.45, green: 0.87, blue: 0.53)
+        case "BL0", "PCM4": return Color(red: 1, green: 0.52, blue: 0.35)
+        case "BL1", "PCM5": return Color(red: 0.86, green: 0.68, blue: 0.98)
         case "PCM6": return accent
-        case "PCM7": return Color(red: 0.60, green: 0.66, blue: 1)
+        case "BL2": return Color(red: 1, green: 0.87, blue: 0.74)
+        case "BL3", "PCM7": return Color(red: 0.60, green: 0.66, blue: 1)
         case "M": return Color(red: 0.70, green: 0.60, blue: 1)
         case "I": return accent
         case "Q": return blue

@@ -14,20 +14,136 @@ final class DeskModel: ObservableObject {
         var shift = 0.0
     }
 
-    @Published var request = DeskRequest()
+    @Published var devices = DeskDevices()
+    let discovery: DeskDiscovery
+    let streamLibrary:URL?
+    @Published var showingPairLibrary=false
+    var chooseAfterLibrary=false
+    @Published var driverCheck=DeskDriverCheck.idle
+    var driverLookup:Task<Void,Never>?
+    var driverLookupToken:UUID?
+    var watchToken: UUID?
+    var devicesSleeping = false
+    var retiredDeviceEntries = Set<UInt64>()
+    var verifyAfterWake:Bool {
+        get {devices.rechecking}
+        set {if devices.rechecking != newValue { devices.rechecking = newValue }}
+    }
+    var waitingForDevice:Bool { devicesSleeping || verifyAfterWake || readingTables }
+    var requestedScan: Task<Void, Never>?
+    var deviceReadToken: DeskDeviceRead?
+    var checkAfterDeviceRead = false
+    var deviceRead: Task<DeskObservation, Never>?
+    var deviceDebounce: Task<Void, Never>?
+    @Published var request = DeskRequest() {
+        didSet {
+            if request.source != oldValue.source {
+                devices.followStartup = false
+                if request.source != .device { devices.displaying = false }
+            }
+        }
+    }
     @Published var capture = ScopeCaptureSettings()
-    @Published private(set) var page: DeskPage
+    @Published private(set) var page: DeskPage {
+        didSet {if page.id != oldValue.id {sdStartReport=nil}}
+    }
+    @Published private(set) var sdStartReport:DeskStartReport?
+
+    private func presentStartReport(_ report:DeskStartReport) {
+        devices.followStartup=false
+        sdDisconnected=false
+        confirmSingle=false
+        sdStartReport=report
+        status=report.status
+    }
+
+    func revealPreviousRecording() {
+        guard !locked,sdStartReport != nil else {return}
+        sdStartReport=nil
+        if devices.displaying {returnFromDevices()}
+    }
+
+    func configureAfterReport() {
+        guard !locked,sdStartReport != nil else {return}
+        sdStartReport=nil
+        if !devices.displaying {showDevices()}
+    }
     @Published private(set) var history: [Saved] = []
     @Published private(set) var serial = 1
-    @Published private(set) var running = false
-    @Published private(set) var busy = false
+    @Published private(set) var running = false {
+        didSet { if running { cancelDeviceRead() } else if oldValue { scheduleInventory() } }
+    }
+    @Published private(set) var busy = false {
+        didSet { if busy { cancelDeviceRead() } else if oldValue { scheduleInventory() } }
+    }
     @Published var fps = 10
     @Published var recordLimit = 10
     @Published private(set) var recordingFolder: URL?
     @Published private(set) var recorded = 0
     @Published var status = L("Simulator ready")
     @Published var error: String?
-    @Published var hardware: InstrumentStatus?
+    @Published var hardware: InstrumentStatus? {
+        didSet {
+            if hardware != oldValue {
+                devices.resetPositions()
+                clearSD200Reports()
+            }
+        }
+    }
+    @Published private(set) var sdTicks:[TickReport] = []
+    @Published private(set) var sdGateCheck:JointGate?
+    @Published private(set) var sdStartCheck:LaunchPair?
+    @Published private(set) var sdComparatorChecks:[ComparatorStart]=[]
+    @Published private(set) var sdSenses:[SenseReport] = []
+    @Published private(set) var sdManuals:[ManualReport] = []
+    @Published private(set) var sdInputs:[InputReport] = []
+    @Published private(set) var sdReports: [AnalogReport] = []
+    @Published private(set) var sdTrims: [TomicTrimReport] = []
+    @Published private(set) var sdCalibrationHistory: [CalibrationHistory] = []
+    enum TablePreview { case idle, reading, loaded, unavailable }
+    @Published private(set) var tablePreview = TablePreview.idle
+    private var tableWorker: Task<(tables:[TomicProfile],launch:LaunchPair?),Error>?
+    var readingTables:Bool { tableWorker != nil }
+    @Published private(set) var sdProfiles: [TomicProfile] = []
+    @Published var sdSeconds = 4 {
+        didSet { if sdSeconds != oldValue { devices.resetPositions() } }
+    }
+    @Published private(set) var sdRecording: SD200Recording?
+    @Published private(set) var sdOpening:DeskRecordingOpen?
+    @Published private(set) var sdFolder: URL?
+    @Published private(set) var sdHistory = SD200FastHistory()
+    @Published private(set) var sdJointHistory:DeskJointHistory?
+    @Published private(set) var sdDuoHistory:DeskDuoHistory?
+    @Published private var sdContinuation: SD200Continuation?
+    @Published private(set) var sdPage = 1
+    var sdPreviewPairs: Bool { sdRecording != nil && frame.metadata.details["layout"] == "candidate01_23" }
+    var sdStreamPairs:Bool {
+        guard let item=sdRecording,item.supportsStreamPairs,let divisor=item.streamFile?.report.divisor,
+              frame.metadata.details["layout"]=="candidate02_13" else {return false}
+        return ScopeFrame.streamPairDivisor(for:frame.channels)==divisor
+    }
+    var sdStreamMean: Int {
+        guard sdRecording?.supportsStreamMean == true, frame.metadata.details["layout"]=="streamMean02_13",
+              let width=ScopeFrame.streamMeanWidth(for:frame.channels),
+              frame.metadata.details["streamMeanGroups"]==String(width) else {return 0}
+        return width
+    }
+    var sdEstimatedMV: Bool { sdRecording != nil && frame.unit == ScopeFrame.estimatedMV }
+    var sdTDCOrigin: Bool { sdNominalClock && frame.metadata.details["timeOrigin"]=="analogTDC" }
+    var sdNominalClock: Bool { sdRecording != nil && frame.nominalClock }
+    @Published private(set) var sdTransfer:DeskTransfer?
+    @Published private(set) var sdStreamMonitor:SD200StreamMonitor?
+    @Published private(set) var sdFullMonitor:FullReadMonitor?
+    @Published private(set) var sdStop: SD200Stop?
+    @Published private(set) var sdStopping = false
+    var sdStepView:Bool { sdRecording != nil && frame.metadata.details["window"]=="internalStep" }
+    @Published var sdShowHardwareTrigger = true
+    var sdHardwareGuide:SD200Recording.HardwareGuide? {
+        sdRecording?.hardwareGuide(in:frame)
+    }
+    @Published var sdDisconnected = false {
+        didSet { if oldValue && !sdDisconnected { devices.resetInputPaths() } }
+    }
     @Published var confirmSingle = false
     @Published var inspector = 0
     @Published var editChannel = "A0"
@@ -129,7 +245,10 @@ final class DeskModel: ObservableObject {
     private var liveQuery: DeskPage.Key?
     private let processor = DispatchQueue(label: "ScopeDesk.analysis", qos: .userInitiated)
 
-    init(sharedURL: URL = ScopeSnapshot.sharedURL) {
+    init(sharedURL: URL = ScopeSnapshot.sharedURL, discovery: DeskDiscovery = .live,
+         streamLibrary:URL?=DeskStreamSession.library) {
+        self.discovery = discovery
+        self.streamLibrary = streamLibrary
         self.sharedURL = sharedURL
         shared = FileManager.default.fileExists(atPath: sharedURL.path)
         // The built-in demo has no external inputs and never accesses the host.
@@ -315,6 +434,14 @@ final class DeskModel: ObservableObject {
     private func install(_ next: DeskPage, hits: TriggerSearch.Result? = nil, applied: (TriggerSearch, String)? = nil,
                          remember: Bool = true,
                          preserve: Bool = false, resetRadio: Bool = true) {
+        devices.displaying = false
+        devices.back = nil
+        devices.followStartup = false
+        if sdRecording != nil && next.frame.metadata != page.frame.metadata {
+            sdRecording=nil
+            sdJointHistory=nil
+            sdDuoHistory=nil
+        }
         let previous = page
         let keep = preserve && previous.frame.count == next.frame.count && previous.frame.channels == next.frame.channels
         inputs = []
@@ -444,6 +571,19 @@ final class DeskModel: ObservableObject {
     }
 
     func stop() {
+        if let opening=sdOpening {
+            opening.requestStop()
+            return
+        }
+        if sdTransfer?.canStopAfterStep==true {
+            sdStopping=true
+            status=L("Finishing the current preparation step…")
+            return
+        }
+        if let stop = sdStop {
+            if !sdStopping { sdStopping = true; stop.request(); status = L("Stopping…") }
+            return
+        }
         guard running else { return }
         work?.cancel()
         status = L("Stopping…")
@@ -522,11 +662,16 @@ final class DeskModel: ObservableObject {
             return
         }
         let stream: DeskCapture
+        let binding = devices.observation
         let applied = armed ? (trigger, triggerChannel) : nil
         do {
             stream = try DeskCapture(initial, settings: settings, loop: loop, recording: recording, math: useMath,
                                      search: applied?.0, triggerChannel: triggerChannel,
-                                     converters: converted ? inputs.map(\.converter) : [])
+                                     converters: converted ? inputs.map(\.converter) : [],
+                                     read: { shot in
+                                         if shot.source == .device { return try binding.readCache(shot) }
+                                         return try shot.acquire()
+                                     })
         } catch { self.error = error.scopeDescription; return }
         if let recording {
             recordingFolder = recording.folder
@@ -622,8 +767,766 @@ final class DeskModel: ObservableObject {
         }
     }
 
+    func exportSD200Arrays() {
+        guard !locked, let item=sdRecording else {return}
+        let segmented:Bool, fixture:Bool, name:String
+        if let origin=SD200RecordOrigin(item) {
+            let source=origin.provenance
+            segmented=true
+            fixture=source.encodedOrigin=="fixture"
+            name="SD200-"+source.displayOrigin+"-"+source.cards.joined()+"-"+origin.fileSHA256.prefix(12)+".pxsegments"
+        } else if item.supportsStreamArrays,let file=item.streamFile {
+            segmented=false
+            fixture=file.report.origin=="fixture"
+            let tag=(fixture ? "SD200-fixture-":"SD200-")+item.sections.joined()+"-"+file.report.sha256.prefix(12)
+            name=String(tag)+".pxadc"
+        } else {return}
+        let panel = NSOpenPanel()
+        panel.title = segmented ? L("Choose a folder for all records"):L("Choose a folder for the complete stream")
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let folder = panel.url, !locked else { return }
+        let url=folder.appendingPathComponent(name)
+        busy = true
+        status = segmented ? L("Checking all records and exporting both inputs…"):L("Checking and exporting every retained stream sample…")
+        Task {
+            defer { busy = false }
+            do {
+                let count = try await Task.detached(priority:.userInitiated) {
+                    if segmented {return try SD200RecordArrays.export(item,to:url,fixture:fixture).cards.count}
+                    return try SD200StreamArrays.export(item,to:url,fixture:fixture).cards.count
+                }.value
+                status = L("Saved {0} arrays in {1}.", count,url.lastPathComponent)
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+            } catch {
+                status = segmented ? L("Record export stopped."):L("Stream export stopped.")
+                self.error = error.scopeDescription
+            }
+        }
+    }
+
+    func chooseSD200() {
+        guard !locked else { return }
+        let dialog = NSOpenPanel()
+        dialog.allowedContentTypes = ["pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn", "json"].compactMap { UTType(filenameExtension: $0) }
+        if let folder = sdFolder { dialog.directoryURL = folder }
+        else { dialog.directoryURL = try? SD200Plan.root() }
+        dialog.allowsMultipleSelection=true
+        dialog.message=L("Open a recording, AB-series.json, consecutive .pxjoint groups or matching .pxfast pairs.")
+        if dialog.runModal() == .OK, let url=dialog.urls.first {
+            if dialog.urls.count==1 { openSD200(url) }
+            else { openSD200(series:dialog.urls) }
+        }
+    }
+
+    private func showSD200(_ item: SD200Recording, _ number: Int, _ next: DeskPage,
+                           groups:DeskJointHistory?=nil,runs:DeskDuoHistory?=nil) {
+        capture.mode = .sample
+        request.source = .device
+        request.card = String(item.section.prefix(1))
+        request.monitorCache = false
+        request.splitLanes = false
+        request.raw = false
+        request.demoBus = nil
+        request.demoRadio = nil
+        request.radioNoise = nil
+        armed = false
+        lastRequest = nil
+        appliedMath = nil
+        install(next)
+        if case .fast(let file,_)=item { sdHistory=sdHistory.including(file) }
+        sdJointHistory=groups
+        sdDuoHistory=runs
+        sdRecording = item
+        sdPage = number
+        plot = .time
+        inspector = 0
+        if sdStepView {
+            status = L("SD200 · {0} · internal step · {1} ADC groups", item.section,FullEdgeReadout.stepWindow.count)
+        } else if sdStreamPairs {
+            status = L("SD200 · {0} · page {1}/{2} · both inputs, all samples",item.section,number,item.pages)
+        } else if sdStreamMean != 0 {
+            status = L("SD200 · {0} · page {1}/{2} · means over {3} groups",item.section,number,item.pages,sdStreamMean)
+        } else if sdEstimatedMV {
+            status = L("SD200 · {0} · page {1}/{2} · estimated mV", item.section, number, item.pages)
+        } else {
+            status = sdPreviewPairs
+                ? L("SD200 · {0} · page {1}/{2} · interleave preview", item.section, number, item.pages)
+                : L("SD200 · {0} · page {1}/{2} · raw ADC codes", item.section, number, item.pages)
+        }
+    }
+
+    var duoMatch:DeskDuoMatch? {
+        guard devices.displaying,!waitingForDevice,streamLibrary != nil,let status=hardware,
+              devices.observation.trusted==status,status.cards.first?.probe["RingDuo"]==1,
+              DuoRecording.committed(status.cards.map(\.probe))
+        else {return nil}
+        return DeskDuoMatch(status)
+    }
+
+    func openDuo(_ record:DeskDuoSession,card:String,page:Int) {
+        guard !locked,["A","B"].contains(card),page>0,page<=record.pages,duoMatch==record.liveMatch else {return}
+        openSD200(record.url,section:card,page:page,duo:record)
+    }
+
+    var jointMatch:DeskJointMatch? {
+        guard devices.displaying,!waitingForDevice,streamLibrary != nil else {return nil}
+        guard let status=hardware,devices.observation.trusted==status else {
+            return DeskJointMatch(afterStop:devices.observation)
+        }
+        return DeskJointMatch(status,profiles:sdProfiles)
+    }
+
+    func openJoint(_ record:DeskJointSession,segment:Int) {
+        guard !locked, (1...record.count).contains(segment),
+              record.match==jointMatch else {return}
+        openSD200(record.url,section:"AB"+String(segment),matched:record)
+    }
+
+    func openLocalPair(_ selection:DeskLocalPair.Selection) {
+        guard !locked,streamLibrary != nil else {return}
+        openSD200(selection.url,page:selection.page,localPair:selection)
+    }
+
+    func openSD200(_ url: URL? = nil, section: String? = nil, page: Int? = nil,
+                   previewPairs: Bool? = nil, nominalClock: Bool? = nil, estimateMV: Bool? = nil,
+                   tdcOrigin: Bool? = nil, series: [URL]? = nil, entry: Int? = nil, focusEdge: Bool = false,
+                   stepView:Bool=false, streamMean:Int?=nil,streamPairs:Bool?=nil,matched:DeskJointSession?=nil,
+                   duo:DeskDuoSession?=nil,jointGroup:Int?=nil,duoRound:Int?=nil,
+                   localPair:DeskLocalPair.Selection?=nil) {
+        guard !locked else { return }
+        if let localPair {
+            guard url==localPair.url,page==localPair.page,section==nil,series==nil,entry==nil,
+                  duo==nil,matched==nil,jointGroup==nil,duoRound==nil,!focusEdge,!stepView else {return}
+        }
+        let priorGroups=sdJointHistory,priorRuns=sdDuoHistory
+        let runFile=priorRuns?.entries.first(where:{$0.match.round==duoRound})?.url
+        if let duoRound {
+            guard let current=priorRuns?.current(sdRecording),duoRound != current,runFile != nil,
+                  url==nil,section==nil,page==nil,series==nil,entry==nil,matched==nil,duo==nil,jointGroup==nil,
+                  !focusEdge,!stepView,!sdStepView else {return}
+        }
+        let exported=url?.lastPathComponent==DeskDuoHistory.filename
+        if exported && (section != nil || page != nil || series != nil || entry != nil || matched != nil || duo != nil) {return}
+        let groupFile=priorGroups?.entries.first(where:{$0.id==jointGroup})?.url
+        if let jointGroup {
+            guard let current=priorGroups?.current(sdRecording),jointGroup != current,groupFile != nil,
+                  url==nil,section==nil,page==nil,series==nil,entry==nil,matched==nil,duo==nil,
+                  !focusEdge,!stepView,!sdStepView else {return}
+        }
+        let observed=devices.observation,feed=discovery,root=streamLibrary
+        if let matched {
+            guard matched.match==jointMatch,matched.url==url,series==nil,entry==nil else {return}
+        }
+        if let duo {
+            guard matched==nil,duo.liveMatch==duoMatch,duo.url==url,series==nil,entry==nil,
+                  let section,["A","B"].contains(section),let page,page>0,page<=duo.pages else {return}
+        }
+        if let url,DeskStartReport.accepts(url.lastPathComponent) {
+            guard section==nil,page==nil,series==nil,entry==nil else {return}
+            busy=true
+            Task {
+                defer {busy=false}
+                do {
+                    let report=try await Task.detached(priority:.userInitiated) {
+                        try DeskStartReport.read(url)
+                    }.value
+                    presentStartReport(report)
+                } catch {
+                    self.error=error.scopeDescription
+                }
+            }
+            return
+        }
+        let previous = sdRecording, history=sdHistory
+        let entryURL=entry.flatMap { id in history.entries.first(where:{$0.id==id})?.file }
+        let incoming=runFile ?? groupFile ?? url ?? series?.first ?? entryURL
+        let opening=incoming.map {DeskRecordingOpen($0,files:series?.count ?? 1)}
+        let reuse = url == nil && series == nil
+        let pairs = reuse && (previewPairs ?? sdPreviewPairs)
+        let nominal = reuse && (nominalClock ?? sdNominalClock)
+        let refined = nominal && (tdcOrigin ?? sdTDCOrigin)
+        let estimates = reuse && (estimateMV ?? sdEstimatedMV)
+        let meanWidth = reuse ? (streamMean ?? (streamPairs==true ? 0:sdStreamMean)) : 0
+        let pairedStream = reuse && (streamPairs ?? (streamMean==nil && sdStreamPairs))
+        let keepStep=sdStepView && reuse && !focusEdge && page==sdPage &&
+            (previewPairs != nil || nominalClock != nil || tdcOrigin != nil)
+        let adjacentStep=sdStepView && reuse && !focusEdge && page==nil && section != nil && entry==nil
+        let whole=stepView || keepStep || adjacentStep
+        // The two sides of a .pxduo share an index layout. Switching
+        // compares the same sample offsets, without assuming phase lock.
+        let peerPage: Int?
+        if jointGroup != nil || duoRound != nil {
+            peerPage=sdPage
+        } else if case .duo? = previous, reuse, section != nil, entry == nil, page == nil, !focusEdge {
+            peerPage = sdPage
+        } else { peerPage = nil }
+        sdOpening=opening
+        busy = true
+        Task {
+            defer { sdOpening=nil; busy=false }
+            do {
+                let (item, number, next, loaded, groups, runs) = try await Task.detached(priority: .userInitiated) {
+                    try SD200ReadStage.$observer.withValue(opening?.observer) {
+                        try SD200ReadStage.observer?(.header)
+                        var recordings=reuse && entry==nil ? priorRuns:nil
+                        if let duo {
+                            guard let root else {throw SD200Plan.changed}
+                            recordings=try duo.verify(observed,using:feed,in:root)
+                        }
+                        if let matched {
+                            try matched.match.verifyPlayback(observed,using:feed)
+                            guard let root,matched.current(in:root)
+                            else {throw ScopeError(L("The matching record changed. Choose the recording to open."))}
+                        }
+                        let jointFiles=series?.contains(where:{$0.pathExtension.lowercased()=="pxjoint"})==true
+                        let library=jointFiles ? nil:try series.map(SD200FastHistory.open)
+                        var groups=reuse && entry==nil ? priorGroups:nil
+                        let selected:SD200Recording
+                        if let localPair {
+                            guard let root else {throw SD200Recording.invalid}
+                            (selected,groups,recordings)=try localPair.open(in:root)
+                        } else if let duoRound {
+                            guard let recordings,let previous else {throw DeskDuoHistory.mismatch}
+                            selected=try recordings.select(duoRound,section:previous.section)
+                        } else if let url,exported {
+                            let saved=try DeskDuoHistory.archive(url)
+                            selected=try saved.select(1,section:"A")
+                            recordings=saved
+                        } else if let series,jointFiles {
+                            let result=try DeskJointHistory.open(series,progress:opening)
+                            groups=result.0
+                            selected=result.1
+                        } else if let jointGroup {
+                            guard var selection=groups else {throw DeskJointHistory.mismatch}
+                            selected=try selection.select(jointGroup,from:previous)
+                            groups=selection
+                        } else if let first=library?.entries.first {
+                            selected=try first.open(slot:0)
+                        } else if let entry {
+                            guard case .fast(let current,let slot)=previous,
+                                  history.entries.contains(where:{ $0.digest==current.sourceDigest })
+                            else { throw SD200Recording.invalid }
+                            selected=try history.selecting(entry,slot:slot)
+                        } else {
+                            guard let item=try url.map(SD200Recording.open) ?? previous else { throw SD200Recording.invalid }
+                            selected=try section.map(item.selecting) ?? item
+                        }
+                        guard !whole || (!focusEdge && reuse && entry==nil && (section==nil || adjacentStep) && selected.internalStep != nil &&
+                                         (page==nil || page==selected.focus)) else {throw SD200Recording.invalid}
+                        if let matched {
+                            guard let root,matched.accepts(selected),
+                                  let rows=DeskJointSession.ordered(DeskJointSession.candidates(in:root,for:matched.match),
+                                                                  for:matched.match),rows.contains(matched)
+                            else {throw SD200Recording.invalid}
+                            groups=try DeskJointHistory.shelf(rows,selected:matched,opened:selected)
+                            try matched.match.verifyPlayback(observed,using:feed)
+                        }
+                        if let duo,!duo.accepts(selected) {throw SD200Recording.invalid}
+                        let n = page ?? peerPage.map{min($0,selected.pages)} ?? selected.focus
+                        try SD200ReadStage.observer?(.decode)
+                        let frame=try selected.frame(page:n,previewPairs:pairs,nominalClock:nominal,estimateMV:estimates,
+                                                     tdcOrigin:refined,stepView:whole,streamMean:meanWidth,streamPairs:pairedStream)
+                        try SD200ReadStage.observer?(.measurements)
+                        let decodedPage=try DeskPage(frame)
+                        if let duo {
+                            guard let root else {throw SD200Plan.changed}
+                            guard try duo.verify(observed,using:feed,in:root)==recordings else {throw DeskDuoHistory.mismatch}
+                        }
+                        if exported || duoRound != nil || localPair != nil {try recordings?.checkIdentities()}
+                        if series != nil || jointGroup != nil || matched != nil || localPair != nil {try groups?.checkIdentities()}
+                        return (selected,n,decodedPage,library,groups,recordings)
+                    }
+                }.value
+                // Cancellation can race the last decode. Nothing in the
+                // selected page, source or history changes before this check.
+                guard opening?.snapshot.cancelled != true else {return}
+                if let matched {
+                    guard observed==devices.observation,matched.match==jointMatch else {throw SD200Plan.changed}
+                }
+                if let duo {
+                    guard observed==devices.observation,duo.liveMatch==duoMatch else {throw SD200Plan.changed}
+                }
+                let edge:SD200Recording.EdgeFocus?
+                if focusEdge {
+                    guard reuse,entry==nil,section==nil,page==nil,
+                          let target=item.edgeFocus(in:next.frame,page:number) else {throw SD200Recording.invalid}
+                    edge=target
+                } else {edge=nil}
+                if let loaded { sdHistory=loaded }
+                if url != nil || series != nil || entry != nil || jointGroup != nil || duoRound != nil {
+                    let parent = item.file.deletingLastPathComponent()
+                    if case .long = item, parent.lastPathComponent == "depth" { sdFolder = parent.deletingLastPathComponent() }
+                    else { sdFolder = parent }
+                }
+                let preserveView = peerPage == number && frame.count == next.frame.count &&
+                    frame.unit == next.frame.unit && frame.intervalS == next.frame.intervalS &&
+                    frame.channels.count == next.frame.channels.count && viewport.bounds == 0..<frame.count
+                let view = (viewport, a, b, cursors)
+                showSD200(item, number, next,groups:groups,runs:runs)
+                if preserveView {
+                    viewport = view.0
+                    a = view.1
+                    b = view.2
+                    cursors = view.3
+                }
+                if whole,let lane=item.internalStep?.lanes.first {
+                    // Keep the source of the hardware trigger in view even
+                    // if it was hidden on the page that led here.
+                    let name=next.frame.channels[pairs ? lane.column/2:lane.column]
+                    hidden.remove(name)
+                    select(name)
+                    viewport.set(first:0,count:next.frame.count)
+                }
+                if let edge {
+                    viewport.set(first:edge.visible.lowerBound,count:edge.visible.count)
+                    a=edge.a
+                    b=edge.b
+                }
+            } catch {
+                if opening?.snapshot.cancelled != true {self.error=error.scopeDescription}
+            }
+        }
+    }
+
+    func stopTablePreview() {
+        tableWorker?.cancel()
+        // Keep other selectors gated until the current cache query exits.
+        if !readingTables && tablePreview != .idle { tablePreview = .idle }
+    }
+
+    func clearSD200Reports() {
+        stopTablePreview()
+        sdCalibrationHistory = []
+        sdProfiles = []
+        sdReports = []
+        sdTrims = []
+        sdSenses = []
+        sdInputs = []
+        sdManuals = []
+        sdTicks = []
+        sdStartCheck = nil
+        sdGateCheck = nil
+        sdComparatorChecks = []
+    }
+
+    /// A failed preload is not retried by polling, activating the app or
+    /// switching inputs. The operator can still explicitly inspect the
+    /// full driver reports. Never replace a recording, draft or alert here.
+    func previewSD200Tables(using source:DeskDiscovery) async {
+        let origin = devices.observation
+        guard !Task.isCancelled, !locked, devices.displaying, request.source == .device,
+              !verifyAfterWake, tablePreview == .idle, !readingTables, sdProfiles.isEmpty,
+              source.cachedCalibration != nil, let status = origin.trusted, status == hardware,
+              let target = try? SD200Target(status), target.tables > 0 else { return }
+        let task = Task.detached(priority:.utility) {
+            try origin.preview(using:source)
+        }
+        tableWorker = task
+        tablePreview = .reading
+        let result = await withTaskCancellationHandler(operation: { await task.result },
+                                                       onCancel: { task.cancel() })
+        tableWorker = nil
+        guard !task.isCancelled, !Task.isCancelled, !verifyAfterWake, !locked,
+              hardware == status, origin == devices.observation, sdProfiles.isEmpty,
+              devices.displaying, request.source == .device else {
+            tablePreview = .idle
+            scheduleInventory()
+            return
+        }
+        switch result {
+        case .success(let preview):
+            sdProfiles = preview.tables
+            sdStartCheck = preview.launch
+            tablePreview = .loaded
+        case .failure:
+            tablePreview = .unavailable
+            scheduleInventory()
+        }
+    }
+
+    func readSD200History(_ target: SD200Target) {
+        guard !locked, !waitingForDevice, request.source == .device, hardware?.cards == target.cards else { return }
+        busy=true
+        sdCalibrationHistory=[]
+        error=nil
+        Task {
+            defer { busy=false }
+            do {
+                let records=try await Task.detached(priority:.userInitiated) {
+                    try SD200Plan.histories(in:target)
+                }.value
+                guard request.source == .device, hardware?.cards == target.cards else { throw SD200Plan.changed }
+                sdCalibrationHistory=records
+            } catch { self.error=error.scopeDescription }
+        }
+    }
+
+    func loadSD200Profiles(_ target: SD200Target) {
+        let origin = devices.observation, source = discovery
+        guard !locked, !waitingForDevice, request.source == .device, hardware?.cards == target.cards,
+              origin.trusted == hardware else { return }
+        busy = true
+        error = nil
+        Task {
+            defer { busy = false }
+            do {
+                let (profiles,reports,trims,center,inputs,manuals,ticks,startCheck,starts,gate) = try await Task.detached {
+                    try source.check()
+                    try origin.verifySnapshot(using:source)
+                    let profiles = try SD200Plan.profiles(in:target)
+                    let reports = (profiles,try SD200Plan.reports(in:target,profiles:profiles),try SD200Plan.trims(in:target,profiles:profiles),
+                            try SD200Plan.senses(in:target,profiles:profiles),try SD200Plan.inputs(in:target,profiles:profiles),
+                            try SD200Plan.manuals(in:target,profiles:profiles),try SD200Plan.ticks(in:target),try SD200Plan.launch(in:target),
+                            try SD200Plan.starts(in:target,profiles:profiles),try SD200Plan.gate(in:target,profiles:profiles))
+                    try origin.verifySnapshot(using:source)
+                    return reports
+                }.value
+                guard hardware?.cards == target.cards, origin == devices.observation else { throw SD200Plan.changed }
+                tablePreview = .idle
+                sdProfiles = profiles
+                sdReports = reports
+                sdTrims = trims
+                sdSenses = center
+                sdTicks = ticks
+                sdStartCheck = startCheck
+                sdGateCheck = gate
+                sdComparatorChecks = starts
+                sdInputs = inputs
+                sdManuals = manuals
+            } catch {
+                sdTicks = []
+                sdStartCheck = nil
+                sdGateCheck = nil
+                sdComparatorChecks = []
+                sdSenses = []
+                sdInputs = []
+                sdManuals = []
+                sdProfiles = []
+                sdTrims = []
+                sdReports = []
+                tablePreview = .unavailable
+                self.error = error.scopeDescription
+            }
+        }
+    }
+
+    func copySD200Edge(_ name: String, target: SD200Target) {
+        guard !locked, !waitingForDevice, request.source == .device, hardware?.cards==target.cards else { return }
+        busy=true
+        error=nil
+        Task {
+            defer { busy=false }
+            do {
+                let (result,item,next) = try await Task.detached(priority:.userInitiated) {
+                    let result=try SD200EdgeCache.save(name,in:target)
+                    guard let item=result.recording else { throw SD200Plan.changed }
+                    return (result,item,try DeskPage(item.frame(page:item.focus)))
+                }.value
+                guard hardware?.cards==target.cards else { throw SD200Plan.changed }
+                sdFolder=result.folder
+                if let report=result.report { sdReports=[report] }
+                showSD200(item,item.focus,next)
+            } catch { self.error=error.scopeDescription }
+        }
+    }
+
+    #if PXIE_NATIVE_DESK
+    func prepareSD200Analog(_ start:DeskSetupPlan) {
+        guard sdDisconnected,setupPlan(start.initial) != nil,
+              start.accepts(devices.observation,a:devices.a,b:devices.b) else {return}
+        request.monitorCache=false
+        hardware=nil
+        armed=false
+        busy=true
+        sdStopping=false
+        Task {
+            defer {
+                sdDisconnected=false
+                sdStopping=false
+                sdTransfer=nil
+                busy=false
+                scheduleInventory()
+            }
+            let began=Date()
+            var completed=0
+            @MainActor func progress(_ plan:SD200Plan) {
+                sdTransfer=DeskTransfer(plan,began:began,step:completed,startsCold:start.startsCold)
+                status=L("Step {0} of {1} · {2}",completed+1,start.count,plan.title)
+            }
+            @MainActor func mayContinue() -> Bool {
+                guard !Task.isCancelled,!sdStopping,sdDisconnected,!waitingForDevice,
+                      request.source == .device,
+                      start.accepts(devices.observation,a:devices.a,b:devices.b) else {
+                    status=L("Preparation stopped after {0} of {1} steps. Review the card status.",completed,start.count)
+                    return false
+                }
+                return true
+            }
+            do {
+                guard mayContinue() else {return}
+                var observation=start.origin
+                if start.startsCold {
+                    let plan=SD200Plan(target:start.initial,action:.prepare)
+                    progress(plan)
+                    let (result,current)=try await Task.detached(priority:.userInitiated) {
+                        try start.origin.verifySnapshot(using:.live)
+                        let result=try plan.run(previous:nil,stop:SD200Stop())
+                        let checked=DeskDiscovery.live.read(previous:nil,force:true)
+                        guard checked.trusted==result.status,checked.binding==start.origin.binding
+                        else {throw SD200Plan.changed}
+                        return (result,checked)
+                    }.value
+                    completed=1
+                    sdFolder=result.folder
+                    observation=current
+                }
+                var state=try SD200Preparation(start.analog(after:observation))
+                for _ in SD200AnalogSetup.actions.indices {
+                    guard mayContinue() else {return}
+                    let snapshot=state
+                    let plan=try snapshot.setup.plan()
+                    progress(plan)
+                    let (verified,result)=try await Task.detached(priority:.userInitiated) {
+                        var copy=snapshot
+                        let reply=try copy.step()
+                        return (copy,reply)
+                    }.value
+                    state=verified
+                    completed+=1
+                    sdFolder=result.folder
+                    if completed==start.count {
+                        guard mayContinue() else {return}
+                        hardware=result.status
+                        sdProfiles=state.profiles
+                        sdTrims=state.trims
+                        sdReports=state.reports
+                        status=L("All four inputs passed. Choose a capture mode to continue.")
+                    }
+                }
+            } catch {
+                status=L("Preparation stopped after {0} of {1} steps. Review the card status.",completed,start.count)
+                self.error=error.scopeDescription
+            }
+        }
+    }
+    #endif
+
+    /// Prefer the pinned output of A even after browsing unrelated files.
+    /// Retain support for reopening an A recording from the File menu.
+    func streamDestination(_ target:SD200Target) -> URL? {
+        guard hardware?.cards==target.cards else {return nil}
+        if let active=sdContinuation?.destination(for:target,fallback:nil) { return active }
+        guard let file=sdRecording?.streamFile, let folder=sdFolder,
+              file.url.lastPathComponent=="A.pxstream",
+              file.url.deletingLastPathComponent().path==folder.path,
+              file.report.card=="A",file.report.origin=="directDMA",
+              file.report.probeVersion==target.version,file.report.registryID==target.cards[0].identity,
+              file.report.checkRegistry(target.cards[0].probe)
+        else { return nil }
+        return folder
+    }
+
+    func useStreamSession(_ item:DeskStreamSession) {
+        guard !locked,!waitingForDevice,request.source == .device,
+              hardware==item.closed,devices.observation.trusted==item.closed,
+              let root=streamLibrary,
+              let target=try? SD200Target(item.closed),
+              SD200SingleStreams(target,preferred:sdSeconds).actions
+                  .contains(where:DeskStreamSession.needsA) else {return}
+        // No host call or write here. The user will still need to review
+        // cabling and request B, which performs the full file verification.
+        guard DeskStreamSession.find(item.folder,in:root,for:item.closed)==item else {
+            error=L("The A session changed. Choose the folder again.")
+            return
+        }
+        sdContinuation=SD200Continuation(cards:item.closed.cards,folder:item.folder)
+        sdDisconnected=false
+        confirmSingle=false
+        error=nil
+    }
+
+    #if !PXIE_NATIVE_DESK
+    /// Activate the trusted local app. Only an application URL crosses this
+    /// boundary. The native workspace owns its connection and its own draft.
+    func openNativeWorkspace(using feed:DeskDiscovery = .live,
+                             open:@MainActor (URL) async throws -> Void = { url in
+        let config=NSWorkspace.OpenConfiguration()
+        config.activates=true
+        config.createsNewApplicationInstance=false
+        let app=try await NSWorkspace.shared.openApplication(at:url,configuration:config)
+        guard app.bundleIdentifier=="com.allegro.pxiehost",
+              app.executableURL?.standardizedFileURL.path==ScopeHost.executable.path else {
+            throw SD200Plan.changed
+        }
+    }) async {
+        let current=devices.observation
+        guard !locked, !waitingForDevice, devices.displaying, !devices.scanning,
+              request.source == .device, current.hasNativeWorkspace,
+              let status=current.trusted, hardware==status else {return}
+        busy=true
+        defer {busy=false}
+        do {
+            let url=try await Task.detached(priority:.userInitiated) {
+                try feed.nativeWorkspace(matching:current)
+            }.value
+            guard !Task.isCancelled, !waitingForDevice, devices.displaying, request.source == .device,
+                  devices.observation==current, hardware==status else {throw SD200Plan.changed}
+            sdDisconnected=false
+            confirmSingle=false
+            try await open(url)
+        } catch {
+            self.error=error.scopeDescription
+        }
+    }
+    #endif
+
+    func captureSD200(_ plan: SD200Plan) {
+        guard !locked, !waitingForDevice, sdDisconnected, request.source == .device,
+              hardware?.cards == plan.target.cards else { return }
+        let stop = SD200Stop()
+        let previous:URL?
+        if DeskStreamSession.needsA(plan.action) {
+            guard let location=streamDestination(plan.target) else {
+                error=L("Choose the session that holds the A recording for this round.")
+                return
+            }
+            previous=location
+        } else {
+            previous=sdContinuation?.destination(for:plan.target,fallback:sdFolder) ?? sdFolder
+        }
+        #if PXIE_NATIVE_DESK
+        let finite=plan.finitePreview()
+        let monitor=SD200StreamMonitor(plan.action,duoSeconds:plan.duoSeconds,conditionedDuo:plan.conditionedDuo && plan.duoStep==nil)
+        #else
+        let finite:FullReadMonitor?=nil
+        let monitor:SD200StreamMonitor?=nil
+        #endif
+        sdStreamMonitor=monitor
+        sdFullMonitor=finite
+        if plan.action == .duo {
+            sdDisconnected=false
+            devices.pair.resetStart()
+        }
+        sdTransfer=DeskTransfer(plan)
+        if plan.action.seconds>0 { sdStop = stop }
+        request.monitorCache = false
+        hardware = nil
+        armed = false
+        busy = true
+        status = plan.title
+        let library=streamLibrary
+        Task {
+            defer {
+                finite?.invalidate()
+                sdTransfer=nil
+                sdFullMonitor=nil
+                sdStreamMonitor=nil
+                sdStop=nil
+                sdStopping=false
+                busy=false
+                // Refresh the signed session immediately after cleanup.
+                // Do not wait for a periodic tick or leave stale controls.
+                scheduleInventory()
+            }
+            do {
+                let (result, next, profiles, runs) = try await Task.detached(priority: .userInitiated) {
+                    let result = try plan.run(previous: previous, stop: stop, monitor:monitor,finite:finite)
+                    let page = try result.recording.map { try DeskPage($0.frame(page: $0.focus)) }
+                    // A missing preview must never discard a committed record.
+                    // Only refresh from the signed cache, never from a draft.
+                    var loaded: [TomicProfile]?
+                    switch plan.action {
+                    case .analog(.front,"B"), .fullEdge, .joint, .jointInput, .sense, .input, .manual, .burst, .returnStep, .tick, .launch, .gate, .startEdge, .stream(_,_,_,"front"), .stream(_,1,1,"wide"), .stream(_,40,1,"step"), .stream(_,_,1,"wait"):
+                        if let target=try? SD200Target(result.status) {
+                            loaded=try? SD200Plan.profiles(in:target)
+                        }
+                    default: break
+                    }
+                    var history:DeskDuoHistory?
+                    if plan.action == .duo,let library,let match=DeskDuoMatch(result.status),
+                       let item=result.recording,let saved=try? DeskDuoHistory.live(match,in:library),
+                       saved.current(item)==plan.duoRound {history=saved}
+                    return (result, page, loaded, history)
+                }.value
+                hardware = result.status
+                if let profiles { sdProfiles=profiles }
+                sdContinuation=SD200Continuation(cards:result.status.cards,folder:result.folder)
+                sdFolder = result.folder
+                if !result.manuals.isEmpty {
+                    sdTrims=result.readbacks
+                    sdManuals=result.manuals
+                }
+                if plan.action.readsInput {
+                    sdInputs=result.inputs
+                    sdTrims=result.readbacks
+                }
+                if let item = result.recording, let next {
+                    if let report=result.report { sdReports=[report] }
+                    let groups=DeskJointHistory.captured(item,after:sdJointHistory)
+                    showSD200(item, item.focus, next,groups:groups,runs:runs)
+                } else if let summary=result.duoNoStart,let levels=result.quietLevels,
+                          levels.matches(summary.cards[0]) {
+                    sdTrims=result.readbacks
+                    presentStartReport(DeskStartReport(levels:levels,paired:true,fromFile:false))
+                } else if let timeout=result.noStart {
+                    sdTrims=result.readbacks
+                    status=L("Card {0} · no start observed. Saved a stop report. Any visible trace is from the previous recording.",timeout.card)
+                    if let levels=result.quietLevels,levels.matches(timeout) {
+                        presentStartReport(DeskStartReport(levels:levels,paired:false,fromFile:false))
+                    }
+                } else if let report = result.report {
+                    sdReports = [report]
+                    status = L("Card {0} passed the test. The front-end reset commands completed.", report.card)
+                } else if plan.action == .jointInput,let last=result.inputs.last,last.expired {
+                    status=L("A + B · {0} of {1} edges. No waveform DMA. Any visible trace is from the previous recording.",last.records,last.depth.rawValue)
+                } else if case .input(let card) = plan.action,let last=result.inputs.last {
+                    status=last.canWait ? L("Stopped with no edges. Wait {0} of {1} is available.",last.arm+1,PXIeInputArmLimit)
+                        : L("Card {0} · {1} of {2} records. Wait ended without waveform DMA.",card,last.records,last.depth.rawValue)
+                } else if plan.action == .gate,let pair=result.gateCheck {
+                    sdGateCheck=pair
+                    sdTrims=result.readbacks
+                    status=pair.started ? L("A and B started after the selected step. No waveform DMA.")
+                                        : L("Both cards stayed armed after both steps. No waveform DMA.")
+                } else if case .startEdge(let card) = plan.action,let last=result.comparatorChecks.last {
+                    sdComparatorChecks=result.comparatorChecks
+                    sdTrims=result.readbacks
+                    status=last.started ? L("Card {0} started after the selected step. No waveform DMA.",card)
+                                        : L("Card {0} stayed armed after both steps. No waveform DMA.",card)
+                } else if plan.action == .launch,let pair=result.startCheck {
+                    sdStartCheck=pair
+                    status=L("A + B · both write cursors advanced after one start. No waveform DMA.")
+                } else if case .tick(let card,_) = plan.action,let last=result.tickChecks.last {
+                    sdTicks=result.tickChecks
+                    status=L("{0} · {1} · {2} of 2 events",last.selected.rawValue,card,last.records)
+                } else if case .sense(let card) = plan.action {
+                    sdSenses=result.centerChecks
+                    sdTrims=result.readbacks
+                    status=L("Card {0} · no reference during the quiet check. Controller stopped.",card)
+                } else if case .trim(let card) = plan.action {
+                    sdTrims = result.readbacks
+                    status = L("Card {0} · all four ADC settings match the table.",card)
+                } else if case .calibration(let card) = plan.action {
+                    status = L("Card {0} calibration data verified. Waveforms still use ADC codes.", card)
+                } else { status = L("Both digitizers are ready for acquisition.") }
+            } catch {
+                sdDisconnected = false
+                status = L("SD200 stopped. Check both cards before continuing.")
+                self.error = error.scopeDescription
+            }
+        }
+    }
+
     func open(_ url: URL) {
         guard !locked else { return }
+        if url.lastPathComponent==DeskDuoHistory.filename || DeskStartReport.accepts(url.lastPathComponent) ||
+            ["pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn"].contains(url.pathExtension.lowercased()) ||
+            (url.pathExtension.lowercased() == "json" && url.lastPathComponent.hasSuffix("-session.json")) {
+            openSD200(url)
+            return
+        }
         capture.mode = .sample
         request.source = .file
         request.demoBus = nil
@@ -642,12 +1545,14 @@ final class DeskModel: ObservableObject {
     func choose() {
         guard !locked else { return }
         let dialog = NSOpenPanel()
-        dialog.allowedContentTypes = ScopeFrame.supported.compactMap { UTType(filenameExtension: $0) }
+        dialog.allowedContentTypes = (ScopeFrame.supported + ["pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn"]).compactMap { UTType(filenameExtension: $0) }
         if dialog.runModal() == .OK, let url = dialog.url { open(url) }
     }
 
     func scan(single: Bool = false) {
         guard !locked else { return }
+        guard single else { rescanDevices(); return }
+        guard !waitingForDevice else { return }
         let before = hardware, name = request.card, raw = request.raw, split = request.splitLanes
         let settings = capture
         busy = true
@@ -671,7 +1576,6 @@ final class DeskModel: ObservableObject {
                     status = L("Single FIFO capture · card {0} · 96 words", name)
                 }
                 hardware = try await Task.detached { try InstrumentStatus.scan() }.value
-                if !single { status = L("Device status refreshed") }
             } catch { hardware = nil; self.error = error.scopeDescription }
         }
     }

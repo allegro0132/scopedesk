@@ -1,0 +1,2698 @@
+#if PXIE_TOPAZ_CLIENT
+import Foundation
+import IOKit
+
+struct TopazResult: Encodable {
+    let card: String
+    let statusBeforeRestore: String
+    let doneBeforeRestore: Bool
+    let registryID: String
+    let stage: String
+    let failure: String?
+    let words: UInt64
+    let drains: UInt64
+    let lastCommand: String
+    let before: String
+    let after: String
+    let configStatus: String
+    let signature: String
+    let info14: String
+    let info18: String
+    let pciRestored: Bool
+    let elapsedUS: UInt64
+    let verified: Bool
+    let acquisitionSupported = false
+
+    init(_ role: TopazClient, _ endpoint: Endpoint, _ result: [UInt64]) throws {
+        guard result.count == PXIeTopazCount, endpoint.port == role.port,
+              result.enumerated().allSatisfy({ $0.offset == PXIeTopazElapsedUS || $0.element <= UInt32.max })
+        else { throw ScopeError("驱动返回目标、宽度或长度异常") }
+        let stages = ["preflight", "handshakeBefore", "waitReady", "transfer", "waitDone",
+                      "handshakeAfter", "verify", "readInfo", "complete"]
+        let failures = ["none", "image", "wrongCard", "busy", "decode", "identity", "notCold",
+                        "readFailed", "commandTimeout", "handshakeTimeout", "readyTimeout",
+                        "transferTimeout", "doneTimeout", "wrongSignature", "restore"]
+        func value(_ index: Int) -> UInt64 { result[index] }
+        func hex(_ index: Int) -> String { String(format: "0x%08llX", value(index)) }
+        guard value(PXIeTopazStage) < stages.count, value(PXIeTopazFailure) < failures.count else {
+            throw ScopeError("驱动返回未知阶段或错误码")
+        }
+        registryID = TopazClient.id(endpoint)
+        card = role.name
+        statusBeforeRestore = hex(PXIeTopazFinalStatus)
+        doneBeforeRestore = value(PXIeTopazFinalStatus) < 0xffffffff && value(PXIeTopazFinalStatus) & 0x20 != 0
+        stage = stages[Int(value(PXIeTopazStage))]
+        failure = value(PXIeTopazFailure) == 0 ? nil : failures[Int(value(PXIeTopazFailure))]
+        words = value(PXIeTopazWords)
+        drains = value(PXIeTopazDrains)
+        lastCommand = hex(PXIeTopazCommand)
+        before = hex(PXIeTopazBefore)
+        after = hex(PXIeTopazAfter)
+        configStatus = hex(PXIeTopazStatus)
+        signature = hex(PXIeTopazOhio)
+        info14 = hex(PXIeTopazInfo14)
+        info18 = hex(PXIeTopazInfo18)
+        pciRestored = value(PXIeTopazRestored) == 1
+        elapsedUS = value(PXIeTopazElapsedUS)
+        verified = failure == nil && stage == "complete" && pciRestored && words == 1_481_666
+            && value(PXIeTopazFinalStatus) < 0xffffffff && drains == 185_209 && value(PXIeTopazOhio) == UInt64(PXIeTopazSignature)
+            && value(PXIeTopazStatus) < 0xffffffff && value(PXIeTopazStatus) & 0x20 != 0
+            && value(PXIeTopazBefore) & 0xd1 == 1 && value(PXIeTopazAfter) & 0xf1 == 0xf0
+            && value(PXIeTopazInfo14) < 0xffffffff && value(PXIeTopazInfo18) < 0xffffffff
+    }
+}
+
+struct TopazCheck: Encodable {
+    let card: String
+    let registryID: String
+    let sequence: UInt64
+    let configStatus: String
+    let signature: String?
+    let pciRestored: Bool
+    let done: Bool
+    let verified: Bool
+    let acquisitionSupported = false
+
+    init(_ role: TopazClient, _ endpoint: Endpoint, _ values: [UInt64]) throws {
+        guard role.port == endpoint.port, values.count == PXIeCheckCount,
+              values.allSatisfy({ $0 <= UInt32.max }), values[PXIeCheckSequence] > 0,
+              (1...4).contains(values[PXIeCheckVerdict]), values[PXIeCheckRestored] <= 1
+        else { throw ScopeError("复核返回值无效") }
+        card = role.name
+        registryID = TopazClient.id(endpoint)
+        sequence = values[PXIeCheckSequence]
+        let status = values[PXIeCheckStatus], ohio = values[PXIeCheckSignature]
+        done = status < 0xffffffff && status & 0x20 != 0
+        configStatus = String(format: "0x%08llX", status)
+        signature = done ? String(format: "0x%08llX", ohio) : nil
+        pciRestored = values[PXIeCheckRestored] == 1
+        verified = pciRestored && done && values[PXIeCheckVerdict] == 2 && ohio == PXIeTopazSignature
+    }
+}
+
+enum TopazClient: String, CaseIterable {
+    #if PXIE_TOPAZ_A
+    case a = "A"
+    #endif
+    #if PXIE_TOPAZ_B
+    case b = "B"
+    #endif
+    var name: String { rawValue }
+    var port: Int { name == "A" ? 2 : 3 }
+    var command: String { "configure-\(name.lowercased())-once" }
+    #if PXIE_SURVEY
+    #if PXIE_TOMIC
+    #if PXIE_FIFO
+    #if PXIE_RESPONSE
+    #if PXIE_DMA_MAP
+    #if PXIE_DMA_LINK
+    #if PXIE_DMA_STAMP
+    static let version = 280
+    static let api = UInt64(PXIeStampAPI)
+    var streamCommand: String { "stream-blocks-\(name.lowercased())-once" }
+    var repeatCommand: String { "live-repeat-\(name.lowercased())-once" }
+    var liveCommand: String { "live-window-\(name.lowercased())-once" }
+    var waveSecondCommand: String { "dma-repeat-\(name.lowercased())-once" }
+    var recordSecondCommand: String { "timed-repeat-\(name.lowercased())-once" }
+    var waveCommand: String { "dma-wave-\(name.lowercased())-once" }
+    var recordCommand: String { "timed-record-\(name.lowercased())-once" }
+    var calibrationCommand: String { "calibration-\(name.lowercased())-once" }
+    var stampCommand: String { "dma-stamp-\(name.lowercased())-once" }
+    #elseif PXIE_DMA_WIDE
+    static let version = 17
+    static let api = UInt64(PXIeWideAPI)
+    #else
+    static let version = 16
+    static let api = UInt64(PXIeLinkAPI)
+    #endif
+    var linkCommand: String { "dma-link-\(name.lowercased())-once" }
+    #else
+    static let version = 15
+    static let api = UInt64(PXIeMapAPI)
+    #endif
+    var mapCommand: String { "dma-map-\(name.lowercased())-once" }
+    #else
+    static let version = 14
+    static let api = UInt64(PXIeResponseAPI)
+    #endif
+    var responseCommand: String { "response-\(name.lowercased())-once" }
+    #else
+    static let version = 13
+    static let api = UInt64(PXIeFifoAPI)
+    #endif
+    var previewCommand: String { "single-\(name.lowercased())" }
+    var alignCommand: String { "align-pattern-\(name.lowercased())-once" }
+    #else
+    static let version = 11
+    static let api = UInt64(PXIeTomicAPI)
+    var alignCommand: String { "align-\(name.lowercased())-once" }
+    #endif
+    var startCommand: String { "startup-\(name.lowercased())-once" }
+    #else
+    static let version = 9
+    static let api = UInt64(PXIeSurveyAPI)
+    #endif
+    var surveyCommand: String { "inventory-\(name.lowercased())-once" }
+    #else
+    static let version = 7
+    static let api = UInt64(PXIeTopazAPI)
+    #endif
+
+    struct Access: Encodable {
+        let registryID: String
+        let authorized: Bool
+        let consumed: Bool
+    }
+
+    static func id(_ card: Endpoint) -> String { "0x" + String(card.registryID, radix: 16) }
+
+    func target(_ chassis: Chassis, cold: Bool = true) throws -> Endpoint {
+        guard chassis.capabilitiesOK, chassis.cards.map(\.port) == [2, 3],
+              chassis.cards.allSatisfy({ $0.probe["ProbeVersion"] == Self.version && $0.probe["PCICommand"] == 0 }),
+              let candidate = chassis.cards.first(where: { $0.port == port }) else {
+            throw ScopeError("需要同一机箱上已识别的双卡及专用 v\(Self.version) 扩展")
+        }
+        let p = candidate.probe
+        guard p["CoreDescriptor"] == 0x50489030, p["IOPortDescriptor"] == 0x02090004,
+              p["DMABase"] == 0x2000 else { throw ScopeError("\(name) 卡接口能力不匹配") }
+        if cold {
+            guard p["ConfigStatus"] == 1, p["FPGAProbe"] == 1, p["FPGASignature"] == 0,
+                  p["TopazStage"] == nil else {
+                throw ScopeError("\(name) 卡（端口 \(port)）未确认冷启动状态或已尝试配置")
+            }
+        }
+        return candidate
+    }
+
+    private func connection(_ card: Endpoint) throws -> io_connect_t {
+        let parent = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(card.registryID))
+        guard parent != 0 else { throw ScopeError("\(name) 卡已断开") }
+        defer { IOObjectRelease(parent) }
+        var children: io_iterator_t = 0
+        guard IORegistryEntryGetChildIterator(parent, kIOServicePlane, &children) == KERN_SUCCESS else {
+            throw ScopeError("无法读取 \(name) 卡服务")
+        }
+        defer { IOObjectRelease(children) }
+        guard let bundle = Bundle.main.bundleIdentifier else { throw ScopeError("请运行已签名的宿主") }
+        while case let service = IOIteratorNext(children), service != 0 {
+            defer { IOObjectRelease(service) }
+            func property(_ key: String) -> String? {
+                IORegistryEntryCreateCFProperty(service, key as CFString, kCFAllocatorDefault, 0)?
+                    .takeRetainedValue() as? String
+            }
+            guard property("IOUserClass") == "PXIeProbe", property("IOUserServerName") == bundle + ".probe"
+            else { continue }
+            if let expected = card.serviceID {
+                var live: UInt64 = 0
+                guard expected != 0, IORegistryEntryGetRegistryEntryID(service,&live) == KERN_SUCCESS,
+                      live == expected else { throw ScopeError("设备驱动实例已更换") }
+            }
+            var client: io_connect_t = 0
+            let code = IOServiceOpen(service, mach_task_self_, 0, &client)
+            guard code == KERN_SUCCESS else { throw error("连接被拒绝", code) }
+            return client
+        }
+        throw ScopeError("未找到当前宿主对应的 \(name) 卡驱动")
+    }
+
+    private func error(_ action: String, _ code: kern_return_t) -> ScopeError {
+        ScopeError("\(action) (IOKit " + String(format: "0x%08X", code) + ")")
+    }
+
+    private func call(_ connection: io_connect_t, _ card: Endpoint,
+                      _ selector: Int, count: Int, sequence: UInt64? = nil) throws -> [UInt64] {
+        var input = [Self.api, card.registryID]
+        if let sequence { input.append(sequence) }
+        var output = [UInt64](repeating: 0, count: count)
+        var n = UInt32(count)
+        let code = IOConnectCallScalarMethod(connection, UInt32(selector), input, UInt32(input.count),
+                                             &output, &n)
+        guard code == KERN_SUCCESS else { throw error("\(name) 卡驱动调用失败，方法 0x"+String(selector,radix:16), code) }
+        guard Int(n) == count else { throw ScopeError("驱动响应长度不匹配") }
+        return output
+    }
+
+    private func query(_ connection: io_connect_t, _ card: Endpoint) throws -> Access {
+        let info = try call(connection, card, PXIeTopazQuery, count: 3)
+        guard info[0] == Self.api, info[1] == card.registryID, info[2] <= 1 else {
+            throw ScopeError("驱动版本或目标设备不一致")
+        }
+        return Access(registryID: Self.id(card), authorized: true, consumed: info[2] == 1)
+    }
+
+    func recheck() throws -> TopazCheck {
+        let card = try target(Chassis.scan(), cold: false)
+        guard card.verifiedAtLoad || (Self.version >= 8 && card.probe["TopazStage"] == nil &&
+                card.fpgaSignatureOK) else { throw ScopeError("仅复核已通过 FPGA 校验的卡") }
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        guard try query(conn, card).consumed else { throw ScopeError("当前驱动尚未执行配置") }
+        return try TopazCheck(self, card, call(conn, card, PXIeTopazRecheck, count: PXIeCheckCount))
+    }
+
+    #if PXIE_NATIVE_DESK
+    /// Read only the DEXT's in-memory API, current PCI entry and loader state.
+    /// No page checks, PCI open, BAR traffic, firmware loading or DMA.
+    func linkState(_ chassis: Chassis) throws -> Access {
+        let card = try target(chassis, cold: false)
+        guard let expected = card.serviceID,
+              try Chassis.driverBinding(card.registryID) == expected else { throw SD200Plan.changed }
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        return try query(conn, card)
+    }
+    #endif
+
+    func queryTarget() throws -> Access {
+        let card = try target(Chassis.scan(), cold: false)
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        let status=try query(conn,card)
+        #if PXIE_DMA_STAMP
+        try checkPages(conn,card)
+        #endif
+        return status
+    }
+
+    #if PXIE_DMA_STAMP
+    private func readPage(_ conn:io_connect_t,_ card:Endpoint,_ key:Int,_ bytes:Int) throws -> [UInt64] {
+        let calibration = (PXIeCalibrationFirst..<(PXIeCalibrationFirst+PXIeCalibrationPages)).contains(key)
+        let testing = AnalogTest.allCases.first { $0.page == key }
+        guard testing.map({ bytes == $0.byteCount }) ??
+                (calibration ? bytes == PXIeCalibrationBytes : (bytes == PXIeStreamPageBytes || bytes == PXIeStreamOverlap))
+        else { throw ScopeError("缓存页长度错误") }
+        let input=[Self.api,card.registryID]
+        var header=[UInt64](repeating:0,count:PXIeStreamPageScalars)
+        var n=UInt32(header.count), count=bytes
+        var data=[UInt64](repeating:0,count:bytes/8)
+        let rc=data.withUnsafeMutableBytes { raw in
+            IOConnectCallMethod(conn,UInt32(key),input,UInt32(input.count),nil,0,
+                                &header,&n,raw.baseAddress,&count)
+        }
+        guard rc==KERN_SUCCESS else { throw error("读取驱动缓存页失败",rc) }
+        guard Int(n)==header.count && header==[Self.api,card.registryID,UInt64(key),UInt64(bytes)],
+              count==bytes else { throw ScopeError("缓存页设备、页号或长度不符") }
+        return data
+    }
+
+    private func checkPages(_ conn:io_connect_t,_ card:Endpoint) throws {
+        for (key,size) in [(PXIeStreamPageCheck,PXIeStreamPageBytes),(PXIeStreamTailCheck,PXIeStreamOverlap)] {
+            let data=try readPage(conn,card,key,size)
+            let seed=card.registryID ^ (UInt64(key)<<32)
+            guard data.indices.allSatisfy({ data[$0] == seed ^ UInt64($0) }) else {
+                throw ScopeError("驱动缓存传输自检失败")
+            }
+        }
+    }
+    #endif
+
+    #if PXIE_SURVEY
+    func surveyOnce(_ confirmation: String) throws -> BoardSurvey {
+        let card = try target(Chassis.scan(), cold: false)
+        guard confirmation == Self.id(card), card.fpgaSignatureOK, card.probe["SurveyFailure"] == nil
+        else { throw ScopeError("需要已通过 FPGA 校验、尚未读取能力表的 \(name) 卡和当前注册表 ID") }
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        guard try query(conn, card).consumed else { throw ScopeError("加载入口尚未锁定") }
+        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                  appropriateFor: nil, create: true)
+        try Self.reserveBinding(directory: support.appendingPathComponent("PXIeHost/Inventory"),
+                         cardID: Self.id(card))
+        return try BoardSurvey(self, card, call(conn, card, PXIeTopazSurvey, count: PXIeSurveyCount))
+    }
+    #endif
+
+    #if PXIE_TOMIC
+    static let alignFrames = version >= 56 ? PXIeAlignFrames : 7
+    static let alignFixed = version >= 56 ? PXIeAlignFixedWrites : 22
+
+    func prepareOnce(_ confirmation: String, align: Bool) throws -> TomicReport {
+        let chassis = try Chassis.scan()
+        let card = try target(chassis, cold: false)
+        let p = card.probe
+        guard confirmation == Self.id(card), card.verifiedAtLoad,
+              let info = BoardInventory(card), info.versionRangesOverlap == true,
+              info.crc16 == 0x625f, info.bytesRead == 148, info.bankMiB == [1024,1024],
+              p["ConfigStatus"] == 32, p["TopazFinalStatus"] == 32,
+              p["Recheck", default: 0] > 0, p["RecheckRestored"] == 1,
+              p["FPGAOptions"] == 0x728, p["ADCStatus"] == 0x10805,
+              p["ClockStatus"] == 0x800004c0, p["PLLStatus"] == 13,
+              p["AlignStage"] == nil, align ? BoardStartup(card) != nil : p["StartStage"] == nil
+        else { throw ScopeError("需要匹配的实卡、当前注册表 ID、固件复核和已验证的前一阶段") }
+        guard name != "B" || chassis.startupByCard["A"]?.adcAligned == true
+        else { throw ScopeError("A 卡未完成 ADC 对齐，不能启动 B 卡") }
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        guard try query(conn, card).consumed else { throw ScopeError("加载入口尚未锁定") }
+        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                  appropriateFor: nil, create: true)
+        try Self.reserveBinding(directory: support.appendingPathComponent(align ? "PXIeHost/Align" : "PXIeHost/Startup"),
+                         cardID: Self.id(card))
+        let data = try call(conn, card, align ? PXIeTomicAlign : PXIeTomicStart, count: PXIeTomicCount)
+        #if PXIE_FIFO
+        var report = try TomicReport(self, card, data, align: align)
+        if align {
+            do { report.includePattern(try fifo(conn, card, normal: false, capture: false)) }
+            catch { report.includePattern(nil, readError: error.localizedDescription) }
+        }
+        return report
+        #else
+        return try TomicReport(self, card, data, align: align)
+        #endif
+    }
+    #endif
+
+    #if PXIE_FIFO
+    private func fifo(_ conn: io_connect_t, _ card: Endpoint, normal: Bool,
+                      capture: Bool) throws -> FifoSnapshot {
+        guard normal || !capture else { throw ScopeError("对齐期间才可采集内部图样") }
+        let meta = capture ? PXIePreviewCapture : (normal ? PXIePreviewMeta : PXIePatternMeta)
+        let first = normal ? PXIePreviewFirst : PXIePatternFirst
+        let next = capture ? UInt64(card.probe["PreviewSequence", default: 0] + 1) : nil
+        let values = try call(conn, card, meta, count: PXIeFifoScalars, sequence: next)
+        if let next, values[PXIeFifoResult] >> 16 != next { throw ScopeError("采集帧号不匹配") }
+        return try FifoSnapshot(card: name, id: Self.id(card), normal: normal, meta: values) { offset in
+            try call(conn, card, first + offset, count: PXIeFifoScalars,
+                     sequence: normal ? values[PXIeFifoResult] >> 16 : nil)
+        }
+    }
+
+    func cached(normal: Bool) throws -> FifoSnapshot {
+        let card = try target(Chassis.scan(), cold: false)
+        try SD200Diagnostics.requireEarly(card.probe)
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        return try fifo(conn, card, normal: normal, capture: false)
+    }
+
+    #if PXIE_RESPONSE
+    func response(confirmation: String? = nil) throws -> OffsetResponse {
+        let chassis = try Chassis.scan()
+        let card = try target(chassis, cold: false)
+        try SD200Diagnostics.requireEarly(card.probe)
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        if let confirmation {
+            guard confirmation == Self.id(card), chassis.adcAlignmentOK, card.probe["ResponseFailure"] == nil,
+                  chassis.cards.allSatisfy({ c in
+                      let p = c.probe
+                      return p["PatternMatched"] == 1 && p["PatternRestored"] == 1 && p["PatternFailure"] == 0 &&
+                             p["ADCIdentifier"] == 0x41c && p["AlignCycles"] == 100 && p["AlignADC"] == 0x8e0 &&
+                             p["Recheck", default: 0] >= 2 && p["RecheckRestored"] == 1 &&
+                             p["PreviewFailure"] == nil &&
+                             (p["ResponseFailure"] == nil || OffsetResponse.published(p))
+                  }), name == "A" || OffsetResponse.published(chassis.cards[0].probe)
+            else { throw ScopeError("需要两卡已对齐，先 A 后 B 各执行一次偏置测试，输入必须断开") }
+            let pattern = try fifo(conn, card, normal: false, capture: false)
+            guard pattern.verified, Set(pattern.codes) == [341, 1023] else { throw ScopeError("ADC 图样错误") }
+            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                      appropriateFor: nil, create: true)
+            try Self.reserveBinding(directory: support.appendingPathComponent("PXIeHost/Response"), cardID: Self.id(card))
+        }
+        let selector = confirmation == nil ? PXIeResponseQuery : PXIeResponseStart
+        let result = try call(conn, card, selector, count: PXIeResponseScalars)
+        return try OffsetResponse(card: name, id: Self.id(card), meta: result) { index in
+            let meta = try call(conn, card, PXIeResponseMeta, count: PXIeFifoScalars, sequence: UInt64(index))
+            return try FifoSnapshot(card: name, id: Self.id(card), normal: true, meta: meta, diagnostic: true) { part in
+                try call(conn, card, PXIeResponseFirst + part, count: PXIeFifoScalars, sequence: UInt64(index))
+            }
+        }
+    }
+    #endif
+
+    #if PXIE_DMA_MAP
+    #if PXIE_DMA_LINK
+    #if PXIE_DMA_STAMP
+    private func readEvents(_ conn:io_connect_t, _ card:Endpoint, pass:FinitePass) throws -> DMAEvents {
+        var previous:UInt64=0
+        if pass.rearmed {
+            let prior=try readEvents(conn,card,pass:.first)
+            guard prior.verified, let last=prior.segments.last, let tick=UInt64(last.reference), tick>0
+            else { throw ScopeError("上一轮没有完整的参考事件") }
+            previous=tick
+        }
+        let v=try call(conn,card,pass.offset+PXIeEventsQuery,count:PXIeLinkScalars)
+        let details=try call(conn,card,pass.offset+PXIeEventsDetails,count:PXIeStampScalars)
+        let trace=try call(conn,card,pass.offset+PXIeEventsTrace,count:PXIeStampScalars)
+        return try DMAEvents(card:name,id:Self.id(card),link:v,details:details,trace:trace,previousReference:previous)
+    }
+    func recordEvents(pass:FinitePass = .first) throws -> DMAEvents {
+        let card=try target(Chassis.scan(),cold:false)
+        let conn=try connection(card)
+        defer { IOServiceClose(conn) }
+        return try readEvents(conn,card,pass:pass)
+    }
+    func wave(confirmation: String? = nil, record:Int=1, pass:FinitePass = .first) throws -> DMAWave {
+        guard (1...PXIeRecordSegments).contains(record) else { throw ScopeError("段号必须为 1 或 2") }
+        let offset=pass.offset+(record-1)*PXIeWaveSelectorStride
+        let chassis = try Chassis.scan()
+        let card = try target(chassis, cold: false)
+        guard card.probe["LiveFailure"]==nil else { throw ScopeError("请使用采集中读取时保存的窗口报告") }
+        try SD200Diagnostics.requireEarly(card.probe)
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        if let confirmation {
+            guard confirmation == Self.id(card), chassis.adcAlignmentOK,
+                  DMAWave.canRead(chassis.cards.map { pass.fields($0.probe) },card:name,record:record),
+                  chassis.cards.allSatisfy({ c in
+                      let p = c.probe, fields=pass.fields(p)
+                      return DMAMapping.published(p) && DMALink.published(p,wide:true) && DMAStamp.published(p) &&
+                          FiniteRecord.published(fields,rearmed:pass.rearmed) && DMAEvents.published(fields) && p["PatternMatched"]==1 && p["RecheckRestored"]==1 &&
+                          p["PreviewFailure"]==nil && p["ResponseFailure"]==nil
+                  })
+            else { throw ScopeError("两卡需先完成板载记录，保持断开，按 A1、A2、B1、B2 的顺序每段回传一次") }
+            for role in Self.allCases {
+                guard try role.finite(pass:pass).verified, try role.recordEvents(pass:pass).verified else {
+                    throw ScopeError("板载计数或事件未通过复核")
+                }
+            }
+            for role in Self.allCases {
+                let last=role.port<port ? PXIeRecordSegments : (role==self ? record-1 : 0)
+                for index in 0..<last {
+                    let previous=try role.wave(record:index+1,pass:pass)
+                    guard previous.payloadQualified else { throw ScopeError("前一段回传数据校验未通过") }
+                }
+            }
+            let support = try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                                      appropriateFor:nil,create:true)
+            try Self.reserveBinding(directory:support.appendingPathComponent("PXIeHost/\(pass.directory)Wave/\(record)"),cardID:Self.id(card))
+        }
+        let v = try call(conn,card,offset+(confirmation == nil ? PXIeWaveQuery : PXIeWaveStart),count:PXIeLinkScalars)
+        let details = try call(conn,card,offset+PXIeWaveDetails,count:PXIeWaveScalars)
+        return try DMAWave(card:name,id:Self.id(card),link:v,details:details,record:record) { selector in
+            try call(conn,card,pass.offset+selector,count:PXIeWaveScalars)
+        }
+    }
+    func finite(pass:FinitePass = .first) throws -> FiniteRecord {
+        let card=try target(Chassis.scan(),cold:false)
+        let conn=try connection(card)
+        defer { IOServiceClose(conn) }
+        let v=try call(conn,card,pass.offset+PXIeRecordQuery,count:PXIeRecordScalars)
+        let trace=try call(conn,card,pass.offset+PXIeRecordTrace,count:PXIeRecordScalars)
+        let progress=try call(conn,card,pass.offset+PXIeRecordProgress,count:PXIeRecordScalars)
+        return try FiniteRecord(card:name,id:Self.id(card),meta:v,trace:trace,progress:progress,rearmed:pass.rearmed)
+    }
+    func listen(confirmation:String) throws -> TriggerWait {
+        let chassis=try Chassis.scan()
+        let card=try target(chassis,cold:false)
+        guard confirmation==Self.id(card), chassis.adcAlignmentOK,card.probe["ListenReady"]==nil,
+              chassis.cards.allSatisfy({ e in
+                  let p=e.probe
+                  guard p["StreamFailure"]==nil, p["LiveFailure"]==nil, p["CrossArmed"]==nil,
+                        StreamBlocks.priorRounds(p)==0, p["PatternMatched"]==1,p["PatternRestored"]==1,
+                        p["RecheckRestored"]==1,p["Recheck"]==2,DMAMapping.published(p),
+                        DMALink.published(p,wide:true),DMAStamp.published(p) else { return false }
+                  return (e.port ?? 0)<port ? TriggerWait.prior(p) : p["ListenReady"]==nil
+              }), try stamp().verified else { throw ScopeError("需先完成双卡准备，先 A 后 B 验证接收状态") }
+        let conn=try connection(card)
+        defer { IOServiceClose(conn) }
+        let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                                 appropriateFor:nil,create:true)
+        try Self.reserveBinding(directory:support.appendingPathComponent("PXIeHost/Listen"),cardID:confirmation)
+        let path=try call(conn,card,PXIeListenStart,count:16)
+        let meta=try call(conn,card,PXIeListenMeta,count:16)
+        let trace=try call(conn,card,PXIeListenTrace,count:16)
+        return try TriggerWait(card:name,id:confirmation,path:path,control:meta,trace:trace)
+    }
+    #if PXIE_TOPAZ_A && PXIE_TOPAZ_B
+    func depth(_ writer:DepthWriter,ids:[String:String],
+               beforePublish:(DepthReport)throws->Void) throws -> DepthFile {
+        let source=writer.audit.source
+        let chassis=try Chassis.scan()
+        let card=try target(chassis,cold:false)
+        let current=try DepthRequest.selected(chassis)
+        guard current.ids==ids,current.label==source.label,current.role==self,
+              source.card==name,source.registryID==Self.id(card),source.registry==card.registryID,
+              source.version==Self.version,source.api==Self.api else {
+            throw ScopeError("长记录卡号、段号或绑定已改变")
+        }
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        // Map and release the zeroed CPU-only buffer before consuming the
+        // slot or issuing a DMA request. Unmap needs the same descriptor.
+        let probe=try RingMapping(conn,payload:true,depth:true)
+        try probe.finishDepth("传输前")
+        let map=try RingMapping(conn,payload:true,depth:true)
+        defer {map.close()}
+        let size=PXIeDepthFrameBytes*PXIeDepthPerBatch
+        guard size>0,size<=PXIeDepthMemoryBytes,let address=UnsafeRawPointer(bitPattern:UInt(map.address))
+        else {throw ScopeError("长记录映射无效")}
+        let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                                 appropriateFor:nil,create:true)
+        try Self.reserveBinding(directory:support.appendingPathComponent("PXIeHost/Depth/\(source.slot+1)"),
+                                cardID:source.registryID)
+        for batch in 0..<PXIeDepthBatches {
+            let report=try call(conn,card,PXIeDepthBatch,count:16,sequence:UInt64(source.sequence(batch)))
+            // A synchronous RPC fills only a read-only CPU buffer. No
+            // subsequent call is sent until all 16 copies pass validation.
+            try writer.append(Data(bytes:address,count:size),summary:report)
+        }
+        try map.finishDepth("接收后")
+        let file=try writer.finish(origin:"directDMA",beforePublish:beforePublish)
+        let receipt=try call(conn,card,PXIeDepthReceipt,count:16,sequence:UInt64(source.slot+1))
+        try writer.audit.verify(receipt,committed:true)
+        return file
+    }
+
+    func longStream(confirmation:String,seconds:Int,round:Int,finiteSource:Int,preset:StreamFrontPlan?,position:TomicPosition = .zero,stepKey:Int?=nil,waitKey:Int?=nil,writer:RingWriter,stop:StreamStop,
+                    preview:@escaping @Sendable (ScopeUpdate)->Void) throws -> RingOutcome {
+        let chassis=try Chassis.scan()
+        let card=try target(chassis,cold:false)
+        let marker:Int
+        if let waitKey {
+            guard stepKey==nil,round==1,position == .zero,finiteSource==PXIeRingAfterFront,
+                  let preset,let tag=RingStep.waitMarker(waitKey,preset:try preset.checkedKey(position),version:Self.version,seconds:seconds),
+                  try preset.qualified().sensePlan(key:waitKey,receiver:true) != nil else {throw StreamFrontPlan.invalid}
+            marker=tag
+        } else if let stepKey {
+            guard let tag=RingStep.marker(stepKey),seconds==40,round==1,position == .zero,
+                  finiteSource==PXIeRingAfterFront,let preset,try preset.checkedKey(position)==1000,
+                  let choice=FullTriggerChoice(key:stepKey),try preset.qualified().fullTrigger(choice) != nil
+            else {throw StreamFrontPlan.invalid}
+            marker=tag
+        } else {marker=0}
+        let wide=writer.layout.doubleWindow
+        if wide {
+            guard Self.version>=268,seconds==1,round==1,marker==0,position == .zero,
+                  finiteSource==PXIeRingAfterFront,let preset,try preset.checkedKey(position)==1000
+            else {throw StreamFrontPlan.invalid}
+        }
+        let selector=wide ? PXIeRingDoubleOne:marker==0 ? RingReport.selector(seconds):
+            waitKey != nil ? RingStep.waitSelector(seconds,version:Self.version) ?? 0:PXIeRingStepForty
+        guard selector>0, RingReport.accepts(seconds,version:card.probe["ProbeVersion"] ?? 0),
+              confirmation==Self.id(card),chassis.adcAlignmentOK,
+              RingReport.nextRound(chassis.cards.map(\.probe),card:name,seconds:seconds,stepKey:stepKey,waitKey:waitKey,doubleWindow:wide)==round,
+              RingReport.predecessor(chassis.cards.map(\.probe))==finiteSource,
+              chassis.cards.allSatisfy({ e in
+                  let p=e.probe
+                  return DMAMapping.published(p) && DMALink.published(p,wide:true) && DMAStamp.published(p) &&
+                      p["PatternMatched"]==1 && p["PatternRestored"]==1 && p["RecheckRestored"]==1
+              }),!stop.requested,(preset != nil)==(finiteSource==PXIeRingAfterFront)
+        else {throw ScopeError("连续流启动条件不满足或已取消")}
+        if RingReport.clockCheck(seconds) {
+            guard let preset,RingReport.clockPoint(round,key:try preset.checkedKey(position),seconds:seconds)
+            else {throw StreamFrontPlan.invalid}
+        }
+        if let preset {
+            guard try Chassis.driverBinding(card.registryID)==preset.binding,preset.table.registryID==confirmation,
+                  preset.table.card==name,try preset.qualified().testPresetField==RingFront.settings(card.probe)
+            else {throw StreamFrontPlan.invalid}
+        } else {
+            guard try stamp().verified else {throw ScopeError("连续流时间戳预检未通过")}
+        }
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        try checkPages(conn,card)
+        let reader=try RingReader(conn,registry:card.registryID,card:name,seconds:seconds,writer:writer,stop:stop)
+        let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                                 appropriateFor:nil,create:true)
+        let dir=round==1 ? "PXIeHost/Stream":"PXIeHost/Stream-R\(round)"
+        try Self.reserveBinding(directory:support.appendingPathComponent(dir),cardID:confirmation)
+        let tag:UInt64
+        if let preset {tag=UInt64(try preset.checkedKey(position))>>16}
+        else {
+            guard position == .zero else {throw StreamFrontPlan.invalid}
+            tag=0
+        }
+        let sequence=UInt64(round | (finiteSource << PXIeRingSourceShift)) | (tag<<16) | (UInt64(marker)<<32)
+        let file=try reader.runOutcome(preview,front:{
+            guard let preset else {return nil}
+            let after=try Chassis.scan()
+            guard let active=after.cards.first(where:{$0.registryID==card.registryID}),
+                  try Chassis.driverBinding(active.registryID)==preset.binding else {throw StreamFrontPlan.invalid}
+            let receipt=try preset.receipt(active.probe,position:position)
+            let gate=receipt.stimulus(preset.table.version)
+            guard gate?.internalKey==stepKey,gate?.waitKey==waitKey else {throw StreamFrontPlan.invalid}
+            return receipt
+        }) {
+            try call(conn,card,selector,count:PXIeWaveScalars,sequence:sequence)
+        }
+        let r=file.report
+        guard r.layout==writer.layout,r.stimulus?.internalKey==stepKey,r.stimulus?.waitKey==waitKey,r.round==round,r.finiteSource==finiteSource,r.registryID==confirmation,r.card==name,r.seconds==seconds else {
+            throw ScopeError("连续流的设备或轮次不匹配")
+        }
+        let receipt=try call(conn,card,PXIeRingCommit,count:5,sequence:sequence)
+        guard receipt==[Self.api,card.registryID,UInt64(round),UInt64(r.frames),r.summary[2]&0xffffffff] else {
+            throw ScopeError("驱动没有确认本轮已保存的窗口和停止位置")
+        }
+        return file
+    }
+    #endif
+
+    func streamBlocks(confirmation:String?=nil,preview:(@Sendable (ScopeUpdate)->Void)?=nil) throws -> StreamBlocks {
+        let chassis=try Chassis.scan()
+        let card=try target(chassis,cold:false)
+        if let confirmation {
+            guard confirmation==Self.id(card), chassis.adcAlignmentOK,
+                  StreamBlocks.canStart(chassis.cards.map(\.probe),card:name),
+                  chassis.cards.allSatisfy({ c in
+                      let p=c.probe
+                      return DMAMapping.published(p) && DMALink.published(p,wide:true) && DMAStamp.published(p) &&
+                          p["PatternMatched"]==1 && p["PatternRestored"]==1 && p["ADCIdentifier"]==0x41c &&
+                          p["AlignADC"]==0x8e0 && p["Recheck",default:0]>=2 && p["RecheckRestored"]==1
+                  }), try stamp().verified
+            else { throw ScopeError("断开外部信号，先完成两卡准备和时间戳测试，再依次读取 A、B") }
+            if name=="B" {
+                guard let peer=Self(rawValue:"A"), try peer.streamBlocks().verified else {
+                    throw ScopeError("A 卡连续窗口校验失败")
+                }
+            }
+        }
+        let conn=try connection(card)
+        defer { IOServiceClose(conn) }
+        if confirmation != nil {
+            let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                                      appropriateFor:nil,create:true)
+            try Self.reserveBinding(directory:support.appendingPathComponent("PXIeHost/Stream"),cardID:Self.id(card))
+        }
+        try checkPages(conn,card)
+        let start=confirmation == nil ? PXIeStreamQuery : PXIeStreamRun
+        let feed=(confirmation != nil && preview != nil) ?
+            try ReadOnlyFeed(conn,registry:card.registryID,card:name) : nil
+        defer {feed?.close()}
+        let summary:[UInt64]
+        if let feed,let preview {
+            summary=try feed.capture(preview) {try call(conn,card,start,count:PXIeWaveScalars)}
+        } else { summary=try call(conn,card,start,count:PXIeWaveScalars) }
+        var cache=StreamCache()
+        var report=try StreamBlocks(card:name,id:Self.id(card),summary:summary) { selector in
+            try cache.fetch(selector,scalar:{ try call(conn,card,$0,count:PXIeWaveScalars) },
+                            page:{ try readPage(conn,card,$0,$1) })
+        }
+        guard !report.verified || (cache.pagesRead==PXIeStreamBlocks*PXIeStreamPageCount &&
+              StreamBlocks.priorRounds(card.probe)==report.priorFiniteRounds) else {
+            throw ScopeError("连续窗口页数不完整")
+        }
+        if let feed {
+            if report.verified {report.preview=try feed.proof(report)}
+            guard feed.close() else {throw ScopeError("无法解除预览映射")}
+        }
+        return report
+    }
+
+    func liveWindow(confirmation:String,pass:Int=1) throws -> LiveWindow {
+        let chassis=try Chassis.scan()
+        let card=try target(chassis,cold:false)
+        guard confirmation==Self.id(card), chassis.adcAlignmentOK,
+              chassis.cards.allSatisfy({ $0.probe["StreamFailure"]==nil && $0.probe["ListenReady"]==nil && $0.probe["CrossArmed"]==nil }),
+              LiveWindow.canRead(chassis.cards.map(\.probe),card:name,pass:pass),
+              chassis.cards.allSatisfy({ c in
+                  let p=c.probe
+                  return DMAMapping.published(p) && DMALink.published(p,wide:true) && DMAStamp.published(p) &&
+                      p["PatternMatched"]==1 && p["PatternRestored"]==1 && p["ADCIdentifier"]==0x41c &&
+                      p["AlignADC"]==0x8e0 && p["Recheck",default:0]>=2 && p["RecheckRestored"]==1 &&
+                      p["PreviewFailure"]==nil && p["ResponseFailure"]==nil && p["WaveFailure"]==nil &&
+                      p["RecordFailure"]==nil && p["EventsFailure"]==nil
+              })
+        else { throw ScopeError("采集中读取需先完成双卡准备和时间戳验证，保持输入断开，按 A、B 顺序各一次") }
+        let conn=try connection(card)
+        defer { IOServiceClose(conn) }
+        let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                                  appropriateFor:nil,create:true)
+        let offset=(pass-1)*PXIeWaveSelectorStride
+        try Self.reserveBinding(directory:support.appendingPathComponent(pass==1 ? "PXIeHost/Live" : "PXIeHost/Repeat"),cardID:Self.id(card))
+        let link=try call(conn,card,offset+PXIeLiveStart,count:PXIeLinkScalars)
+        let meta=try call(conn,card,offset+PXIeLiveTrace,count:PXIeRecordScalars)
+        let timing=try call(conn,card,offset+PXIeLiveTiming,count:PXIeRecordScalars)
+        let progress=try call(conn,card,offset+PXIeLiveProgress,count:PXIeRecordScalars)
+        let credits=try call(conn,card,offset+PXIeLiveCredits,count:PXIeRecordScalars)
+        let cursor=try call(conn,card,offset+PXIeLiveCursor,count:PXIeRecordScalars)
+        let details=try call(conn,card,offset+PXIeWaveDetails,count:PXIeWaveScalars)
+        let wave=try DMAWave(card:name,id:Self.id(card),link:link,details:details,normal:PXIeLiveNormalADC==1,split:true) { selector in
+            try call(conn,card,offset+selector,count:PXIeWaveScalars)
+        }
+        return try LiveWindow(wave:wave,meta:meta,timing:timing,progress:progress,credits:credits,cursor:cursor,pass:pass,
+                              previous:pass==1 ? 0 : card.probe["LiveStable",default:0])
+    }
+
+    func timed(confirmation:String,pass:FinitePass = .first,deferred:Bool=false) throws -> TimedReport {
+        guard !deferred || !pass.rearmed else {throw ScopeError("延后回传仅适用于第一轮")}
+        let chassis=try Chassis.scan()
+        let card=try target(chassis,cold:false)
+        let conn=try connection(card)
+        defer { IOServiceClose(conn) }
+        guard confirmation==Self.id(card), chassis.adcAlignmentOK,
+              chassis.cards.allSatisfy({ $0.probe["StreamFailure"]==nil && $0.probe["ListenReady"]==nil && $0.probe["CrossArmed"]==nil }),
+              pass.canArm(chassis.cards.map(\.probe),card:name),
+              chassis.cards.allSatisfy({ c in
+                  let p=c.probe
+                  return DMAMapping.published(p) && DMALink.published(p,wide:true) && DMAStamp.published(p) &&
+                      p["PatternMatched"]==1 && p["PatternRestored"]==1 && p["ADCIdentifier"]==0x41c &&
+                      p["AlignADC"]==0x8e0 && p["Recheck",default:0]>=2 && p["RecheckRestored"]==1 &&
+                      p["PreviewFailure"]==nil && p["ResponseFailure"]==nil && p["LiveFailure"]==nil
+              })
+        else { throw ScopeError("两卡需通过时间戳 DMA，保持断开，按 A、B 顺序采集两段记录和触发事件") }
+        if pass.rearmed {
+            for role in Self.allCases {
+                guard try role.finite().verified, try role.recordEvents().verified else {
+                    throw ScopeError("上一轮硬件记录和时间戳未完成")
+                }
+                for index in 1...PXIeRecordSegments {
+                    guard try role.wave(record:index).payloadQualified else {
+                        throw ScopeError("上一轮仍有未核验的数据段")
+                    }
+                }
+            }
+        }
+        if name=="B", let peer=Self(rawValue:"A") {
+            let prior=try peer.recordEvents(pass:pass)
+            guard try peer.finite(pass:pass).verified, prior.verified,(prior.deferred==true)==deferred else {
+                throw ScopeError("A 卡本轮计数或事件未通过校验")
+            }
+        }
+        guard try stamp().verified else { throw ScopeError("未核实数据通路触发") }
+        let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                                  appropriateFor:nil,create:true)
+        try Self.reserveBinding(directory:support.appendingPathComponent("PXIeHost/\(pass.directory)Timed"),cardID:Self.id(card))
+        let v=try call(conn,card,deferred ? PXIeDeferredStart : pass.offset+PXIeTimedStart,count:PXIeRecordScalars)
+        let trace=try call(conn,card,pass.offset+PXIeRecordTrace,count:PXIeRecordScalars)
+        let progress=try call(conn,card,pass.offset+PXIeRecordProgress,count:PXIeRecordScalars)
+        let record=try FiniteRecord(card:name,id:Self.id(card),meta:v,trace:trace,progress:progress,rearmed:pass.rearmed)
+        let events=try readEvents(conn,card,pass:pass)
+        guard (events.deferred==true)==deferred else {throw ScopeError("驱动返回的时间戳读取模式不匹配")}
+        return try TimedReport(record:record,events:events)
+    }
+    func adcTrim(confirmation: String? = nil) throws -> TomicTrimReport {
+        let initial=try Chassis.scan()
+        let card=try target(initial,cold:false)
+        let table=try calibration()
+        let invalid=TomicTrimReport.invalid
+        guard let profile=TomicProfile(table,card:name,registryID:Self.id(card)) else { throw invalid }
+        func bindings() throws -> [UInt64] {
+            try initial.cards.map { try Chassis.driverBinding($0.registryID) }
+        }
+        let tokens=try bindings()
+        guard Set(tokens).count==2, !tokens.contains(0) else { throw invalid }
+        if let confirmation {
+            guard confirmation==Self.id(card), initial.adcAlignmentOK, Self.allCases.count==2,
+                  name==TomicTrimReport.next(initial.cards.map(\.probe)),
+                  initial.cards.allSatisfy({ c in
+                      let p=c.probe
+                      return DMAMapping.published(p) && DMALink.published(p,wide:true) && DMAStamp.published(p) &&
+                         p["PatternMatched"]==1 && p["PatternCount"]==96 && p["PatternRestored"]==1 &&
+                         p["PatternFailure"]==0
+                  }) else { throw invalid }
+            for role in Self.allCases {
+                let target=try role.target(initial,cold:false)
+                let cached=role==self ? table : try role.calibration()
+                guard let checked=TomicProfile(cached,card:role.name,registryID:Self.id(target)),
+                      TomicTrimReport.usable(checked) else { throw invalid }
+                if role.port < port {
+                    guard try role.adcTrim().verified(against:checked) else { throw invalid }
+                }
+            }
+        }
+        let check=try Chassis.scan()
+        guard initial.cards.map(\.registryID)==check.cards.map(\.registryID),
+              initial.cards.map(\.probe)==check.cards.map(\.probe), try bindings()==tokens else { throw invalid }
+        let conn=try connection(card)
+        defer { IOServiceClose(conn) }
+        guard try query(conn,card).consumed, try bindings()==tokens else { throw invalid }
+        let key=confirmation == nil ? PXIeTrimQuery : PXIeTrimStart
+        let meta=try call(conn,card,key,count:16)
+        let result=try TomicTrimReport(profile:profile,meta:meta)
+        var expected=initial.cards.map(\.probe)
+        if confirmation != nil { expected[port-2].merge(result.published) { _,new in new } }
+        let current=try Chassis.scan()
+        guard expected==current.cards.map(\.probe), current.cards.map(\.registryID)==initial.cards.map(\.registryID),
+              result.published.allSatisfy({ expected[port-2][$0.key]==$0.value }),
+              result.failure != 0 || result.verified(against:profile), try bindings()==tokens else { throw invalid }
+        return result
+    }
+    static func validateTrims(_ chassis:Chassis) throws {
+        guard let n=TomicTrimReport.count(RingReport.trimContext(chassis.cards.map(\.probe))), n==0 || n==2 else {
+            throw TomicTrimReport.invalid
+        }
+        if n==2 {
+            for role in allCases {
+                let card=try role.target(chassis,cold:false)
+                guard let p=TomicProfile(try role.calibration(),card:role.name,registryID:id(card)),
+                      try role.adcTrim().verified(against:p) else { throw TomicTrimReport.invalid }
+            }
+        }
+    }
+    /// Rendezvous after calibration. The extension derives the sending card
+    /// from the pinned PCI identity and always keeps both DMA engines idle.
+    static func launchPair(ids:[String]?=nil) throws -> LaunchPair {
+        let error=LaunchReport.invalid
+        let first=try Chassis.scan()
+        // Enforce exclusive use of PXI_Trig0 for both the CLI and panel.
+        // Reading a completed report never enables an output.
+        if ids != nil {try first.verifyTriggerTopology()}
+        guard first.adcAlignmentOK,let a=Self(rawValue:"A"),let b=Self(rawValue:"B") else {throw error}
+        let roles=[a,b]
+        let cards=try roles.map{try $0.target(first,cold:false)}
+        let names=cards.map(Self.id),rows=cards.map(\.probe)
+        let binding=try cards.map{try Chassis.driverBinding($0.registryID)}
+        guard Set(names).count==2,Set(binding).count==2,!binding.contains(0),
+              ids==nil ? LaunchPair.hasData(rows) && LaunchPair.validState(rows) :
+                ids==names && LaunchPair.eligible(rows) else {throw error}
+        for i in roles.indices {
+            guard try TomicProfile(roles[i].calibration(),card:roles[i].name,registryID:names[i]) != nil,
+                  DMAMapping.published(rows[i]),DMALink.published(rows[i],wide:true),DMAStamp.published(rows[i])
+            else {throw error}
+        }
+        func unchanged(_ expected:[[String:Int]]) throws {
+            let current=try Chassis.scan()
+            if ids != nil {try current.verifyTriggerTopology()}
+            guard current.cards.map(Self.id)==names,current.cards.map(\.probe)==expected,
+                  try current.cards.map({try Chassis.driverBinding($0.registryID)})==binding else {throw error}
+        }
+        let ca=try a.connection(cards[0])
+        defer {IOServiceClose(ca)}
+        let cb=try b.connection(cards[1])
+        defer {IOServiceClose(cb)}
+        let connections=[ca,cb]
+        for i in roles.indices {
+            guard try roles[i].query(connections[i],cards[i]).consumed else {throw error}
+        }
+        func page(_ i:Int,_ selector:Int) throws -> [UInt64] {
+            try roles[i].call(connections[i],cards[i],selector,count:PXIeStampScalars)
+        }
+        var exchange:LaunchExchange.Completed?
+        if ids != nil {
+            let left=try JointBarrier(ca,launch:true)
+            defer {left.close()}
+            let right=try JointBarrier(cb,launch:true)
+            defer {right.close()}
+            try unchanged(rows)
+            let dir=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                               appropriateFor:nil,create:true)
+            try Self.reserveBinding(directory:dir.appendingPathComponent("PXIeHost/StartPair"),
+                                    cardID:names.joined(separator:"-"))
+            exchange=try LaunchExchange.run([left.page,right.page],perform:[
+                {try page(0,PXIeLaunchBegin)}, {try page(1,PXIeLaunchBegin)}
+            ])
+            guard left.close(),right.close() else {throw error}
+        }
+        var expected=rows,reports=[LaunchReport]()
+        for i in roles.indices {
+            let first=try page(i,PXIeLaunchQuery)
+            let words=try first+page(i,PXIeLaunchTimes)+page(i,PXIeLaunchStop)
+            let report=try LaunchReport.decode(words,card:roles[i].name,entry:cards[i].registryID)
+            guard try page(i,PXIeLaunchQuery)==first else {throw error}
+            if ids != nil {expected[i].merge(report.published){_,v in v}}
+            guard expected[i].filter({$0.key.hasPrefix("Launch")})==report.published else {throw error}
+            reports.append(report)
+        }
+        let pair=try LaunchPair.checked(reports)
+        guard LaunchPair.validState(expected),ids==nil || exchange.map({pair.matches(offered:$0.offered,replies:$0.replies)})==true else {throw error}
+        try unchanged(expected)
+        return pair
+    }
+
+    /// Only the four-argument signed command starts the private timer.
+    /// A detached cache reader is limited to the immutable 16-word pages.
+    func tickReport(ids:[String]?=nil,receiver:TickReceiver = .frequency) throws -> TickReport {
+        let invalid=TickReport.invalid
+        let initial=try Chassis.scan()
+        let card=try target(initial,cold:false)
+        let rows=initial.cards.map(\.probe),names=initial.cards.map(Self.id)
+        let i=port-2
+        guard initial.adcAlignmentOK,Set(names).count==2,(0...1).contains(i),
+              let n=TickReport.count(rows) else {throw invalid}
+        if let ids {
+            guard ids==names,TickReport.next(rows,receiver:receiver)==name else {throw invalid}
+        } else if n<=i {throw invalid}
+        func tokens() throws -> [UInt64] {
+            try initial.cards.map {try Chassis.driverBinding($0.registryID)}
+        }
+        let bound=try tokens()
+        guard !bound.contains(0),Set(bound).count==2 else {throw invalid}
+        for (index,id) in names.enumerated() {
+            guard let peer=Self(rawValue:index==0 ? "A":"B"),
+                  try TomicProfile(peer.calibration(),card:peer.name,registryID:id) != nil,
+                  DMAMapping.published(rows[index]),DMALink.published(rows[index],wide:true),
+                  DMAStamp.published(rows[index]) else {throw invalid}
+        }
+        if ids != nil && i==1 {
+            guard let a=Self(rawValue:"A") else {throw invalid}
+            let first=try a.tickReport()
+            guard first.registryID==names[0],first.receiver==receiver else {throw invalid}
+        }
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        let latest=try Chassis.scan()
+        guard try query(conn,card).consumed,latest.cards.map(Self.id)==names,
+              latest.cards.map(\.probe)==rows,try tokens()==bound else {throw invalid}
+        if ids != nil {
+            let dir=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                               appropriateFor:nil,create:true)
+            try Self.reserveBinding(directory:dir.appendingPathComponent("PXIeHost/Tick"),cardID:names[i])
+        }
+        let first=try call(conn,card,ids==nil ? PXIeTickQuery:receiver.start,count:PXIeStampScalars)
+        var words=first
+        if first[0]>>32==PXIeTickMarker || first[0]>>32==PXIeToneMarker {
+            for op in PXIeTickDMA...PXIeTickEvents {
+                words+=try call(conn,card,op,count:PXIeStampScalars)
+            }
+        }
+        let report=try TickReport.decode(words,card:name,entry:card.registryID)
+        guard ids==nil || report.receiver==receiver,
+              try call(conn,card,PXIeTickQuery,count:PXIeStampScalars)==first else {throw invalid}
+        let current=try Chassis.scan()
+        let probes=current.cards.map(\.probe)
+        var expected=rows
+        if ids != nil {expected[i].merge(report.published) { _,new in new }}
+        guard current.cards.map(Self.id)==names,try tokens()==bound,expected==probes,
+              TickReport.count(probes)==(ids==nil ? n:n+1),
+              probes[i].filter({$0.key.hasPrefix("Tick")})==report.published else {throw invalid}
+        return report
+    }
+
+    /// One centered, unloaded receiver check on this binding. Re-open
+    /// only cached reports from both devices to bind the selection to
+    /// the installed calibration and most recently qualified range.
+    func senseReport(ids:[String]?=nil,choice:SenseChoice?=nil) throws -> SenseReport {
+        let invalid=SenseReport.invalid
+        guard (ids==nil)==(choice==nil) else {throw invalid}
+        let initial=try Chassis.scan()
+        let card=try target(initial,cold:false)
+        let cards=initial.cards
+        let names=cards.map(Self.id)
+        let pair=cards.map(\.probe)
+        let i=port-2
+        guard initial.adcAlignmentOK,Set(names).count==2,let n=SenseReport.count(pair),
+              let span=pair[i]["AnalogRangeMV"] else {throw invalid}
+        let selected:SenseChoice
+        if let choice,let ids {
+            guard ids==names,choice.rangeMV==span,SenseReport.next(pair)==name else {throw invalid}
+            selected=choice
+        } else {
+            guard n>i,let key=pair[i]["SenseKey"],let cached=SenseChoice(key:key,rangeMV:span) else {throw invalid}
+            selected=cached
+        }
+        func tokens() throws -> [UInt64] {
+            try cards.map { try Chassis.driverBinding($0.registryID) }
+        }
+        let bound=try tokens()
+        guard !bound.contains(0),Set(bound).count==2 else {throw invalid}
+        let profiles=try Self.checkedFronts(initial,invalid:invalid)
+        if choice != nil && i==1 {
+            guard let a=Self(rawValue:"A"),let request=pair[0]["SenseKey"] else {throw invalid}
+            let previous=try a.senseReport()
+            guard previous.key==request,previous.registryID==names[0],
+                  previous.tableSHA256==profiles[0].sha256 else {throw invalid}
+        }
+        let profile=profiles[i]
+        guard profile.sensePlan(key:selected.key) != nil else {throw invalid}
+        let conn=try connection(card)
+        defer { IOServiceClose(conn) }
+        let latest=try Chassis.scan()
+        guard try query(conn,card).consumed,latest.cards.map(Self.id)==names,
+              latest.cards.map(\.probe)==pair,try tokens()==bound else {throw invalid}
+        if choice != nil {
+            let dir=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                               appropriateFor:nil,create:true)
+            try Self.reserveBinding(directory:dir.appendingPathComponent("PXIeHost/Sense"),cardID:names[i])
+        }
+        let raw=try call(conn,card,choice==nil ? PXIeSenseQuery:PXIeSenseStart,
+                         count:PXIeSenseWords,sequence:choice.map { UInt64($0.key) })
+        let result=try SenseReport.decode(raw,profile:profile,choice:selected)
+        let after=try Chassis.scan()
+        let probes=after.cards.map(\.probe)
+        guard after.cards.map(Self.id)==names,try tokens()==bound,
+              SenseReport.count(probes)==(choice==nil ? n:n+1),
+              probes[1-i]==pair[1-i],
+              probes[i].filter({!$0.key.hasPrefix("Sense")})==pair[i].filter({!$0.key.hasPrefix("Sense")}),
+              result.verified(profile,choice:selected,probe:probes[i]) else {throw invalid}
+        return result
+    }
+
+    private static func checkedFronts(_ initial:Chassis,invalid:ScopeError) throws -> [TomicProfile] {
+        let names=initial.cards.map(Self.id),pair=initial.cards.map(\.probe)
+        guard names.count==2 else {throw invalid}
+        try Self.validateTrims(initial)
+        var profiles=[TomicProfile]()
+        for (idx,id) in names.enumerated() {
+            guard let peer=Self(rawValue:idx==0 ? "A":"B"),
+                  let profile=try TomicProfile(peer.calibration(),card:peer.name,registryID:id),
+                  DMAMapping.published(pair[idx]),DMALink.published(pair[idx],wide:true),
+                  DMAStamp.published(pair[idx]) else {throw invalid}
+            let front=try peer.analogTest(.front)
+            guard front.card==peer.name,front.test == .front,front.verified(against:profile),
+                  front.preset==TomicFrontPreset(snapshot:pair[idx]),
+                  front.published.allSatisfy({pair[idx][$0.key]==$0.value}),
+                  let active=profile.qualified(front.preset) else {throw invalid}
+            profiles.append(active)
+        }
+        return profiles
+    }
+
+    /// Only the explicit disconnected command can start both controllers.
+    /// Loading a saved result never maps a ticket or changes the hardware.
+    static func jointGate(ids:[String]?=nil,choice:FullTriggerChoice?=nil) throws -> JointGate {
+        let error=JointGateReport.invalid
+        let first=try Chassis.scan()
+        guard (ids==nil)==(choice==nil),first.adcAlignmentOK,
+              let a=Self(rawValue:"A"),let b=Self(rawValue:"B") else {throw error}
+        let roles=[a,b],cards=try [a,b].map{try $0.target(first,cold:false)}
+        let names=cards.map(Self.id),rows=cards.map(\.probe)
+        let binding=try cards.map{try Chassis.driverBinding($0.registryID)}
+        guard Set(names).count==2,Set(binding).count==2,!binding.contains(0),
+              ids==nil ? JointGate.hasData(rows) && JointGate.validState(rows) :
+                ids==names && JointGate.eligible(rows),
+              let trigger=choice ?? FullTriggerChoice(key:rows[0]["GateKey"] ?? 0) else {throw error}
+        let profiles=try checkedFronts(first,invalid:error)
+        guard profiles[0].fullTrigger(trigger) != nil,
+              profiles.allSatisfy({ $0.testPresetField==1000 && $0.testBandMHz==20 && !$0.split })
+        else {throw error}
+        func unchanged(_ expected:[[String:Int]]) throws {
+            let current=try Chassis.scan()
+            guard current.cards.map(Self.id)==names,current.cards.map(\.probe)==expected,
+                  try current.cards.map({try Chassis.driverBinding($0.registryID)})==binding else {throw error}
+        }
+        let ca=try a.connection(cards[0])
+        defer {IOServiceClose(ca)}
+        let cb=try b.connection(cards[1])
+        defer {IOServiceClose(cb)}
+        let connections=[ca,cb]
+        for i in roles.indices {
+            guard try roles[i].query(connections[i],cards[i]).consumed else {throw error}
+        }
+        func page(_ i:Int,_ selector:Int) throws -> [UInt64] {
+            try roles[i].call(connections[i],cards[i],selector,count:PXIeStampScalars,
+                              sequence:selector==PXIeGateBegin ? UInt64(trigger.key):nil)
+        }
+        var exchange:LaunchExchange.Completed?
+        if ids != nil {
+            let left=try JointBarrier(ca,gate:true)
+            defer {left.close()}
+            let right=try JointBarrier(cb,gate:true)
+            defer {right.close()}
+            try unchanged(rows)
+            let dir=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                               appropriateFor:nil,create:true)
+            try reserveBinding(directory:dir.appendingPathComponent("PXIeHost/JointGate"),
+                               cardID:names.joined(separator:"-"))
+            exchange=try LaunchExchange.run([left.page,right.page],perform:[
+                {try page(0,PXIeGateBegin)}, {try page(1,PXIeGateBegin)}
+            ],analog:true)
+            guard left.close(),right.close() else {throw error}
+        }
+        var expected=rows,words=[[UInt64]]()
+        for i in roles.indices {
+            let first=try page(i,PXIeGateQuery)
+            words.append(try first+page(i,PXIeGateSamples)+page(i,PXIeGateStop)+page(i,PXIeGateTimes))
+            guard try page(i,PXIeGateQuery)==first else {throw error}
+        }
+        let pair=try JointGate.checked(words,profiles:profiles,choice:trigger)
+        if let exchange {
+            guard pair.matches(offered:exchange.offered,replies:exchange.replies) else {throw error}
+            for i in roles.indices {expected[i].merge(pair.cards[i].published){_,v in v}}
+        }
+        guard JointGate.validState(expected),pair.verified(profiles,rows:expected) else {throw error}
+        try unchanged(expected)
+        return pair
+    }
+
+    func comparatorStart(ids:[String]?=nil,choice:FullTriggerChoice?=nil) throws -> ComparatorStart {
+        let invalid=ComparatorStart.invalid
+        guard (ids==nil)==(choice==nil) else {throw invalid}
+        let initial=try Chassis.scan()
+        let card=try target(initial,cold:false)
+        let cards=initial.cards
+        let names=cards.map(Self.id)
+        let pair=cards.map(\.probe)
+        let i=port-2
+        guard initial.adcAlignmentOK,Set(names).count==2,let n=ComparatorStart.count(pair) else {throw invalid}
+        let selected:FullTriggerChoice
+        if let choice,let ids {
+            guard ids==names,ComparatorStart.next(pair)==name else {throw invalid}
+            selected=choice
+        } else {
+            guard n>i,let key=pair[i]["ComparatorKey"],let cached=FullTriggerChoice(key:key) else {throw invalid}
+            selected=cached
+        }
+        func tokens() throws -> [UInt64] {
+            try cards.map { try Chassis.driverBinding($0.registryID) }
+        }
+        let bound=try tokens()
+        guard !bound.contains(0),Set(bound).count==2 else {throw invalid}
+        let profiles=try Self.checkedFronts(initial,invalid:invalid)
+        if choice != nil && i==1 {
+            guard let a=Self(rawValue:"A"),let request=pair[0]["ComparatorKey"] else {throw invalid}
+            let previous=try a.comparatorStart()
+            guard previous.key==request,previous.registryID==names[0],
+                  previous.tableSHA256==profiles[0].sha256 else {throw invalid}
+        }
+        let profile=profiles[i]
+        guard profile.fullTrigger(selected) != nil else {throw invalid}
+        let conn=try connection(card)
+        defer { IOServiceClose(conn) }
+        let latest=try Chassis.scan()
+        guard try query(conn,card).consumed,latest.cards.map(Self.id)==names,
+              latest.cards.map(\.probe)==pair,try tokens()==bound else {throw invalid}
+        if choice != nil {
+            let dir=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                               appropriateFor:nil,create:true)
+            try Self.reserveBinding(directory:dir.appendingPathComponent("PXIeHost/Comparator"),cardID:names[i])
+        }
+        func page(_ selector:Int) throws -> [UInt64] {
+            try call(conn,card,selector,count:PXIeStampScalars,
+                     sequence:selector==PXIeComparatorBegin ? UInt64(selected.key):nil)
+        }
+        let first=try page(choice==nil ? PXIeComparatorQuery:PXIeComparatorBegin)
+        let raw=try first+page(PXIeComparatorTimes)+page(PXIeComparatorStop)
+        let result=try ComparatorStart.decode(raw,profile:profile,choice:selected)
+        guard try page(PXIeComparatorQuery)==first else {throw invalid}
+        let after=try Chassis.scan()
+        let probes=after.cards.map(\.probe)
+        guard after.cards.map(Self.id)==names,try tokens()==bound,
+              ComparatorStart.count(probes)==(choice==nil ? n:n+1),
+              probes[1-i]==pair[1-i],
+              probes[i].filter({!$0.key.hasPrefix("Comparator")})==pair[i].filter({!$0.key.hasPrefix("Comparator")}),
+              result.verified(profile,probe:probes[i]) else {throw invalid}
+        return result
+    }
+
+    // A report query is never an ARM operation. In particular, reading a
+    // timeout on another client can neither start a wave nor reopen a slot.
+    func inputCache() throws -> InputReport {
+        let invalid=InputReport.invalid
+        let initial=try Chassis.scan()
+        let card=try target(initial,cold:false)
+        let pair=initial.cards.map(\.probe),index=port-2
+        guard initial.adcAlignmentOK,(0...1).contains(index),
+              let n=InputReport.count(pair),n>index,let preset=TomicFrontPreset(snapshot:card.probe),
+              let key=card.probe["InputKey"],let transfers=card.probe["InputTransfers"],
+              let choice=SenseChoice(key:key,preset:preset),
+              let profile=try TomicProfile(calibration(),card:name,registryID:Self.id(card))?.qualified(TomicFrontPreset(snapshot:card.probe))
+        else {throw invalid}
+        let binding=try Chassis.driverBinding(card.registryID)
+        let conn=try connection(card)
+        defer { IOServiceClose(conn) }
+        let raw=try call(conn,card,PXIeInputQuery,count:16)
+        let report=try InputReport.decode(raw,profile:profile,choice:choice,transfers:transfers)
+        let final=try Chassis.scan()
+        guard report.verified(profile:profile,choice:choice,row:pair[index]),
+              binding>0,try Chassis.driverBinding(card.registryID)==binding,
+              final.cards.map(Self.id)==initial.cards.map(Self.id),
+              final.cards.map(\.probe)==pair else {throw invalid}
+        return report
+    }
+
+    func burstCache() throws -> BurstReport {
+        let initial=try Chassis.scan()
+        let card=try target(initial,cold:false)
+        let pair=initial.cards.map(\.probe),index=port-2
+        guard initial.adcAlignmentOK,(0...1).contains(index),
+              let n=BurstReport.count(pair),n>index,let transfers=card.probe["InputTransfers"],
+              let profile=try TomicProfile(calibration(),card:name,registryID:Self.id(card))?
+                .qualified(TomicFrontPreset(snapshot:card.probe)) else {throw BurstSource.invalid}
+        let binding=try Chassis.driverBinding(card.registryID)
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        let raw=try call(conn,card,PXIeManualQuery,count:16)
+        let report=try BurstReport.decode(raw,profile:profile,transfers:transfers)
+        let final=try Chassis.scan()
+        guard report.verified(profile:profile,row:pair[index]),binding>0,
+              try Chassis.driverBinding(card.registryID)==binding,
+              final.cards.map(Self.id)==initial.cards.map(Self.id),
+              final.cards.map(\.probe)==pair else {throw BurstSource.invalid}
+        return report
+    }
+
+    func manualCache() throws -> ManualReport {
+        let initial=try Chassis.scan()
+        let card=try target(initial,cold:false)
+        let pair=initial.cards.map(\.probe),index=port-2
+        guard initial.adcAlignmentOK,(0...1).contains(index),
+              let n=ManualReport.count(pair),n>index,let transfers=card.probe["InputTransfers"],
+              let profile=try TomicProfile(calibration(),card:name,registryID:Self.id(card))?
+                .qualified(TomicFrontPreset(snapshot:card.probe)) else {throw ManualReport.invalid}
+        let binding=try Chassis.driverBinding(card.registryID)
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        let raw=try call(conn,card,PXIeManualQuery,count:16)
+        let report=try ManualReport.decode(raw,profile:profile,transfers:transfers)
+        let final=try Chassis.scan()
+        guard report.verified(profile:profile,row:pair[index]),binding>0,
+              try Chassis.driverBinding(card.registryID)==binding,
+              final.cards.map(Self.id)==initial.cards.map(Self.id),
+              final.cards.map(\.probe)==pair else {throw ManualReport.invalid}
+        return report
+    }
+
+    func receiveInput(ids:[String],choice:SenseChoice,folder:URL,depth:InputDepth,origin:InputOrigin,arm:Int,holdoff:InputHoldoff = .off,series:Bool=false,deadline:InputDeadline = .standard,preview:FullReadMonitor?=nil) throws -> InputResult {
+        guard case let .edges(r)=try captureCentered(ids:ids,choice:choice,folder:folder,depth:depth,origin:origin,arm:arm,holdoff:holdoff,series:series,deadline:deadline,preview:preview)
+        else {throw InputReport.invalid}
+        return r
+    }
+    func receiveManual(ids:[String],folder:URL,change:Bool=false,position:TomicPosition = .zero,round:Int=1,depth:InputDepth = .two,preview:FullReadMonitor?=nil) throws -> ManualResult {
+        guard case let .local(r)=try captureCentered(ids:ids,choice:nil,folder:folder,depth:depth,change:change,position:position,round:round,preview:preview)
+        else {throw ManualReport.invalid}
+        return r
+    }
+    func receiveBurst(ids:[String],folder:URL,trigger:FullTriggerChoice?=nil,depth:InputDepth = .four,preview:FullReadMonitor?=nil) throws -> BurstResult {
+        guard case let .burst(r)=try captureCentered(ids:ids,choice:nil,folder:folder,depth:depth,burst:true,burstTrigger:trigger,preview:preview)
+        else {throw BurstSource.invalid}
+        return r
+    }
+
+    // DMA transport is common. Each source validates a distinct command,
+    // success tag, archive type, sealed receipt and registry publication.
+    private enum CenteredResult {
+        case burst(BurstResult)
+        case edges(InputResult)
+        case local(ManualResult)
+    }
+
+    private func captureCentered(ids:[String],choice:SenseChoice?,folder:URL,depth:InputDepth = .two,origin:InputOrigin = .standard,arm:Int=0,holdoff:InputHoldoff = .off,series:Bool=false,deadline:InputDeadline = .standard,change:Bool=false,position:TomicPosition = .zero,round:Int=1,burst:Bool=false,burstTrigger:FullTriggerChoice?=nil,preview:FullReadMonitor?=nil) throws -> CenteredResult {
+        let manual=choice==nil
+        let invalid=burst ? BurstSource.invalid:manual ? ManualReport.invalid:InputReport.invalid
+        let initial=try Chassis.scan()
+        let card=try target(initial,cold:false)
+        let index=port-2
+        let pair=initial.cards.map(\.probe)
+        let steps=burst ? BurstLayout(depth,version:Self.version):nil
+        let path=folder.appendingPathComponent(name+(burst ? ".pxburst":change ? ".pxreturn":manual ? ".pxmanual":".pxinput"))
+        let manager=FileManager.default
+        guard (0...1).contains(index),ids.count==2,Set(ids).count==2,ids==initial.cards.map(Self.id),
+              initial.adcAlignmentOK,manual || !change,
+              burst || burstTrigger==nil,
+              !burst || (manual && !change && Self.version>=185 && position == .zero &&
+                         steps != nil && round==1 && origin == .standard),
+              origin == .standard || (!manual && Self.version>=158),
+              manual ? (depth == .two || (!change && round==1 && depth.localAllowed(Self.version))) :
+                  (depth == .two || Self.version>=depth.minimumVersion),
+              position == .zero || (manual && !change),
+              (1...PXIeFullPasses).contains(round),manual || round==1,
+              let wait=InputWait(arm,holdoff:holdoff,series:series,deadline:deadline,version:Self.version),
+              manual ? (arm==0 && !series && deadline == .standard && holdoff == .off &&
+                        (burst ? BurstReport.next(pair):ManualReport.next(pair,change:change,round:round))==name) :
+                  choice.map({ InputReport.accepts(pair,name:name,choice:$0,depth:depth,origin:origin,arm:arm,holdoff:holdoff,series:series,deadline:deadline) })==true,
+              let selectedPreset=TomicFrontPreset(snapshot:card.probe),
+              (manual || choice==SenseChoice(key:choice?.key ?? 0,preset:selectedPreset)),
+              folder.isFileURL,!manager.fileExists(atPath:path.path),
+              try folder.resourceValues(forKeys:[.isDirectoryKey]).isDirectory==true,
+              let capacity=try folder.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,
+              capacity>=InputFile.headerSize+depth.pages*FullAnalogAudit.size+8*1024*1024,
+              PXIeInputWords==64,PXIeFullBytes==FullAnalogAudit.size,
+              PXIeFullBatches==FullAnalogAudit.pages else {throw invalid}
+        func bindings() throws -> [String] {
+            try initial.cards.map { "0x"+String(try Chassis.driverBinding($0.registryID),radix:16) }
+        }
+        let bound=try bindings()
+        guard Set(bound).count==2,!bound.contains("0x0") else {throw invalid}
+        try Self.validateTrims(initial)
+        var tables=[CalibrationReport](),fronts=[AnalogReport](),trims=[TomicTrimReport]()
+        for (i,id) in ids.enumerated() {
+            guard let role=Self(rawValue:i==0 ? "A":"B"),
+                  DMAMapping.published(pair[i]),DMALink.published(pair[i],wide:true),
+                  DMAStamp.published(pair[i]) else {throw invalid}
+            let table=try role.calibration(),front=try role.analogTest(.front),trim=try role.adcTrim()
+            guard let profile=TomicProfile(table,card:role.name,registryID:id),
+                  ((manual && !burst) || profile.tdc.map({$0.lowerBound>=60 && $0.upperBound<=200 && $0.lowerBound<$0.upperBound})==true),
+                  trim.verified(against:profile),front.test == .front,front.card==role.name,
+                  front.preset==TomicFrontPreset(snapshot:pair[i]),front.verified(against:profile),
+                  front.published.allSatisfy({pair[i][$0.key]==$0.value}) else {throw invalid}
+            tables.append(table)
+            fronts.append(front)
+            trims.append(trim)
+        }
+        if index==1 {
+            guard let prior=Self(rawValue:"A") else {throw invalid}
+            let priorID=try burst ? prior.burstCache().registryID:manual ? prior.manualCache().registryID:prior.inputCache().registryID
+            guard priorID==ids[0] else {throw invalid}
+        }
+        guard let profile=TomicProfile(tables[index],card:name,registryID:ids[index])?.qualified(fronts[index].preset),
+              manual || choice.flatMap({profile.sensePlan(key:$0.key,receiver:true)}) != nil else {throw invalid}
+        let request:Int
+        if let choice {
+            if arm>1 {
+                let prior=try inputCache()
+                guard prior.arm+1==arm,prior.series==series,prior.key==choice.key,
+                      series ? (prior.canPair && !prior.expired && prior.records==depth.rawValue) :
+                               (prior.canWait && prior.expired && prior.records==0),
+                      prior.depth==depth,prior.origin==origin,prior.holdoff==holdoff,prior.registryID==ids[index],
+                      prior.verified(profile:profile,choice:choice,row:pair[index]) else {throw invalid}
+            }
+            request=choice.key
+        } else if burst {
+            let t=burstTrigger ?? .standard(name)
+            guard BurstSource.choice(key:t.key,card:name,version:Self.version)==t,
+                  !profile.split,Self.version>=254 || profile.testPresetField==1000,
+                  t.allowed(rangeMV:profile.testRangeMV),profile.fullTrigger(t) != nil else {throw invalid}
+            request=t.key
+        } else if change {
+            _=try ReturnChange(profile,latency:1)
+            request=ReturnChange.key(name)
+        } else {
+            guard let key=position.localKey(preset:profile.testPresetField,version:profile.version) else {throw invalid}
+            _=try SenseReport.budget(profile,position:position)
+            request=key
+        }
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        guard try query(conn,card).consumed else {throw invalid}
+        let test=try RingMapping(conn,payload:true,depth:true,full:true)
+        try test.finishDepth("固定偏置接收前")
+        let map=try RingMapping(conn,payload:true,depth:true,full:true)
+        defer {map.close()}
+        let latest=try Chassis.scan()
+        guard let address=UnsafeRawPointer(bitPattern:UInt(map.address)),try bindings()==bound,
+              latest.cards.map(Self.id)==ids,latest.cards.map(\.probe)==pair else {throw invalid}
+        let support=try manager.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                    appropriateFor:nil,create:true)
+        let suffix=series ? "-S"+String(arm):arm>1 ? "-W"+String(arm):round==1 ? "":"-R"+String(round)
+        try Self.reserveBinding(directory:support.appendingPathComponent("PXIeHost/Input"+suffix),cardID:ids[index])
+        let command:UInt64
+        if let steps {
+            command=UInt64(steps.request)<<32
+        } else if manual {
+            guard let local=depth.localRequest(round:round,version:Self.version) else {throw invalid}
+            command=local
+        } else {
+            command=depth.prefix|origin.prefix|wait.prefix
+        }
+        let result=try call(conn,card,manual ? PXIeManualBegin:PXIeInputBegin,count:16,
+                            sequence:command|UInt64(request))
+        let first=Data(bytes:address,count:PXIeFullBytes)
+        let wordCount=steps?.words ?? (manual ? depth.localWords:depth.receiptWords)
+        let header=FullAnalogAudit.words(first,0,wordCount)
+        guard header.prefix(16).elementsEqual(result),try bindings()==bound,
+              first.dropFirst(wordCount*8).allSatisfy({$0==0}),
+              manual || (InputDepth(marker:header[0])==depth && InputOrigin(marker:header[0])==origin && InputWait(marker:header[0])?.number==arm && InputWait(marker:header[0])?.holdoff==holdoff && InputWait(marker:header[0])?.series==series && InputWait(marker:header[0])?.deadline==deadline),
+              !burst || (header.count==wordCount && BurstLayout(word:header[0])?.depth==depth && header[2]&0xffff_ffff==UInt64(request)),
+              !manual || burst || (header.count==depth.localWords && InputDepth(local:header[0])==depth &&
+                          header[2]&0xffff_ffff==UInt64(request) &&
+                          (depth == .two ? header[10]>>40==round-1:header[10]>>32==UInt64(((1<<depth.rawValue)-1)<<2)))
+        else {throw invalid}
+        func readAll<S:FullCaptureSource>(_ source:S) throws -> FullAnalogAudit.Summary {
+            var receipt=[UInt64]()
+            let complete=try FullCaptureFile<S>.write(to:path,source:source,preview:preview,read:{ page in
+                let next=manual ? PXIeManualPage:PXIeInputPage
+                let ack=try call(conn,card,next,count:16,sequence:UInt64(page))
+                let data=Data(bytes:address,count:PXIeFullBytes)
+                guard FullAnalogAudit.words(data,0,16)==ack else {throw invalid}
+                receipt=ack
+                return data
+            },commit:{
+                try map.finishDepth("固定偏置记录读出后")
+                guard receipt.count==16,receipt[9]==1,try bindings()==bound else {throw invalid}
+                receipt[9]=2
+                let finish=manual ? PXIeManualCommit:PXIeInputCommit
+                let accepted=try call(conn,card,finish,count:16,sequence:UInt64(depth.pages+1))
+                guard accepted==receipt else {throw invalid}
+            })
+            guard try FullCaptureFile<S>.open(path).report==complete else {throw invalid}
+            return complete
+        }
+        func checkPublished(_ fields:[String:Int]) throws {
+            var expected=pair
+            expected[index].merge(fields) { _,new in new }
+            let completed=try Chassis.scan()
+            guard completed.cards.map(Self.id)==ids,completed.cards.map(\.probe)==expected,
+                  try bindings()==bound else {throw invalid}
+        }
+        if burst {
+            let source=BurstSource(source:"directDMA",table:tables[index],front:fronts[index],
+                                   trim:trims[index],bindings:bound,receipt:header)
+            let complete=try readAll(source)
+            let report=try BurstReport.decode(result,profile:profile,transfers:complete.physicalReads)
+            try checkPublished(report.fields)
+            guard source.trigger.key==request,report.fields["InputKey"]==request,try burstCache()==report else {throw invalid}
+            return .burst(BurstResult(report:report,recording:complete))
+        }
+        guard let choice else {
+            let source=ManualSource(source:"directDMA",table:tables[index],front:fronts[index],
+                                    trim:trims[index],bindings:bound,receipt:header)
+            let complete=try change ? readAll(ReturnSource(local:source)):readAll(source)
+            let report=try ManualReport.decode(result,profile:profile,transfers:complete.physicalReads)
+            try checkPublished(report.fields)
+            guard report.round==round,report.depth==depth,(report.change != nil)==change,change || report.position==position,try manualCache()==report else {throw invalid}
+            return .local(ManualResult(report:report,recording:complete))
+        }
+        let report:InputReport
+        var summary:FullAnalogAudit.Summary?
+        guard let observed=InputWait(marker:header[0]) else {throw invalid}
+        if header[0]>>32==observed.tag(origin.marker(depth.expiry)) {
+            guard header.dropFirst(16).allSatisfy({ $0==0 }) else {throw invalid}
+            try map.finishDepth("固定偏置等待结束后")
+            report=try InputReport.decode(result,profile:profile,choice:choice,transfers:0)
+        } else {
+            let source=InputSource(source:"directDMA",table:tables[index],front:fronts[index],
+                                   trim:trims[index],bindings:bound,receipt:header)
+            guard source.choice==choice else {throw invalid}
+            let complete=try readAll(source)
+            report=try InputReport.decode(result,profile:profile,choice:choice,transfers:complete.physicalReads)
+            summary=complete
+        }
+        try checkPublished(report.fields)
+        guard report.arm==arm,report.holdoff==holdoff,report.series==series,report.deadline==deadline,report.depth==depth,report.origin==origin,report.expired==(summary==nil),try inputCache()==report else {throw invalid}
+        return .edges(InputResult(report:report,recording:summary))
+    }
+
+    func analogTest(_ test: AnalogTest, confirmation: String? = nil, recordEdge: Bool=false,edgeChoice:FullTriggerChoice?=nil,
+                    rangeMV:Int?=nil,bandMHz:Int?=nil,secondPreset:TomicFrontPreset?=nil) throws -> AnalogReport {
+        let frontStart=test == .front && confirmation != nil
+        guard (!recordEdge || test == .edge), (edgeChoice != nil)==(recordEdge && confirmation != nil),
+              rangeMV==nil || frontStart,
+              bandMHz==nil || rangeMV != nil,secondPreset==nil || (frontStart && bandMHz != nil),
+              let request=TomicFrontPreset(rangeMV:rangeMV ?? 1000,bandMHz:bandMHz ?? 20,second:secondPreset)
+        else {throw AnalogCapture.invalid}
+        let chassis = try Chassis.scan()
+        let card = try target(chassis,cold:false)
+        let table = try calibration()
+        guard let profile = TomicProfile(table,card:name,registryID:Self.id(card)) else {
+            throw ScopeError("无法匹配本卡校准缓存")
+        }
+        if let confirmation {
+            try Self.validateTrims(chassis)
+            if let edgeChoice {
+                guard let preset=TomicFrontPreset(snapshot:card.probe),!preset.split,
+                      profile.qualified(preset)?.fullTrigger(edgeChoice) != nil else { throw AnalogCapture.invalid }
+            }
+            if recordEdge && profile.tdc == nil { throw ScopeError("本卡的 TDC 校准上下限无效，未启动模拟边沿 DMA") }
+            guard confirmation == Self.id(card), chassis.adcAlignmentOK,
+                  let next = AnalogTest.next(chassis.cards.map(\.probe)), next.0 == test, next.1 == name,
+                  chassis.cards.allSatisfy({ c in
+                      let p = c.probe
+                      return DMAMapping.published(p) && DMALink.published(p,wide:true) &&
+                          DMAStamp.published(p) && p["PatternMatched"] == 1 && p["PatternRestored"] == 1 &&
+                          p["PatternCount"] == 96 && p["PatternFailure"] == 0
+                  }) else { throw ScopeError("模拟测试要求双卡先各读一次校准表，前端 A、B 通过后才允许边沿 A、B") }
+            if test == .edge, port==3 {
+                let prior=chassis.cards[0].probe
+                if recordEdge {
+                    guard AnalogCapture.published(prior), let a=Self(rawValue:"A") else { throw AnalogCapture.invalid }
+                    _ = try a.edgeRecording().verified()
+                } else if prior["EdgeDMAReady"] != nil { throw AnalogCapture.invalid }
+            }
+            // Re-validate the peer and the preceding signed evidence before
+            // any new physical action. Only cache reads use this branch.
+            for peer in Self.allCases {
+                let which = try peer.target(chassis,cold:false)
+                let previous = peer == self ? table : try peer.calibration()
+                guard let p = TomicProfile(previous,card:peer.name,registryID:Self.id(which)) else {
+                    throw ScopeError("双卡校准表与目标不一致")
+                }
+                for prior in AnalogTest.allCases where prior.qualified(which.probe,index:peer.port-2) {
+                    guard try peer.analogTest(prior).verified(against:p) else { throw ScopeError("前序测试证据不一致") }
+                }
+            }
+            let current = try Chassis.scan()
+            guard current.cards.map(\.probe) == chassis.cards.map(\.probe),
+                  current.cards.map(\.registryID) == chassis.cards.map(\.registryID)
+            else { throw ScopeError("准备期间驱动状态改变") }
+        }
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        guard try query(conn,card).consumed else { throw ScopeError("驱动尚未准备") }
+        let selector = recordEdge && confirmation != nil ? PXIeEdgeDMABegin : test.selector(start:confirmation != nil)
+        let reply = try call(conn,card,selector,count:16,sequence:frontStart ? UInt64(request.field):edgeChoice.map {UInt64($0.key)})
+        let words = try readPage(conn,card,test.page,test.byteCount)
+        let report = try AnalogReport(test:test,profile:profile,meta:reply,words:words)
+        let current = try target(Chassis.scan(),cold:false)
+        guard current.registryID == card.registryID,
+              report.published.allSatisfy({ current.probe[$0.key] == $0.value }),
+              let applied=report.preset,TomicFrontPreset(snapshot:current.probe)==applied,
+              !frontStart || request==applied,
+              report.shortChoice?.key==current.probe["EdgeChoice"] || test == .front || !report.passed,
+              edgeChoice==nil || !report.passed || report.shortChoice==edgeChoice,
+              !report.passed || report.verified(against:profile)
+        else { throw ScopeError("模拟测试报告、原始字、状态或校准系数不一致") }
+        return report
+    }
+
+    /// Disconnected diagnostic only. No acquisition parameters or seek
+    /// addresses are accepted. Map and release the read-only CPU page before
+    /// arming, then keep one connection throughout both slot readouts.
+    func fullEdge(ids:[String],folder:URL,trigger:FullTriggerChoice,round:Int,preview:FullReadMonitor?=nil) throws -> FullAnalogAudit.Summary {
+        let initial=try Chassis.scan()
+        let card=try target(initial,cold:false)
+        let index=port-2
+        let path=folder.appendingPathComponent(name+".pxfast")
+        let manager=FileManager.default
+        let invalid=FullAnalogSource.invalid
+        guard ids==initial.cards.map(Self.id),Self.allCases.count==2,
+              initial.adcAlignmentOK, (0...1).contains(index), ids[index]==Self.id(card),
+              FullAnalogTrial.nextRound(initial.cards.map(\.probe),card:name)==round,
+              initial.cards.allSatisfy({ c in
+                  let p=c.probe
+                  return DMAMapping.published(p) && DMALink.published(p,wide:true) && DMAStamp.published(p) &&
+                         p["PatternMatched"]==1 && p["PatternCount"]==96 && p["PatternRestored"]==1 &&
+                         p["PatternFailure"]==0
+              }),folder.isFileURL, !manager.fileExists(atPath:path.path),
+              try folder.resourceValues(forKeys:[.isDirectoryKey]).isDirectory==true,
+              let capacity=try folder.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,
+              capacity>=FullAnalogFile.size+8*1024*1024 else { throw invalid }
+        func bindings() throws -> [String] {
+            try initial.cards.map { "0x"+String(try Chassis.driverBinding($0.registryID),radix:16) }
+        }
+        let tokens=try bindings()
+        guard Set(tokens).count==2,!tokens.contains("0x0") else { throw invalid }
+        try Self.validateTrims(initial)
+        var tables=[CalibrationReport](), fronts=[AnalogReport](), trims=[TomicTrimReport?]()
+        for (i,id) in ids.enumerated() {
+            guard let role=Self(rawValue:i==0 ? "A":"B") else { throw invalid }
+            let table=try role.calibration(), front=try role.analogTest(.front)
+            guard let profile=TomicProfile(table,card:role.name,registryID:id),
+                  let bounds=profile.tdc, bounds.lowerBound>=60,bounds.upperBound<=200,
+                  front.test == .front, front.verified(against:profile) else { throw invalid }
+            tables.append(table)
+            fronts.append(front)
+            trims.append(initial.cards[i].probe["TrimReady"]==1 ? try role.adcTrim() : nil)
+        }
+        if index==1 {
+            let first=try FullAnalogFile.open(folder.appendingPathComponent("A.pxfast"))
+            guard first.source.source=="directDMA",first.source.card=="A",first.source.bindings==tokens,
+                  first.source.table==tables[0],first.source.front==fronts[0],first.source.trim==trims[0],
+                  first.source.round?.number==round,
+                  first.records.last?.reference==FullAnalogTrial.last(initial.cards[0].probe),
+                  first.report.physicalReads==initial.cards[0].probe["FastTransfers"],
+                  first.source.trigger.key==initial.cards[0].probe["FastChoice"] else { throw invalid }
+        }
+        guard let profile=TomicProfile(tables[index],card:name,registryID:ids[index])?.qualified(fronts[index].preset),
+              profile.fullTrigger(trigger) != nil,
+              FullAnalogAudit.size==PXIeFullBytes, FullAnalogAudit.pages==PXIeFullBatches else { throw invalid }
+        let conn=try connection(card)
+        defer { IOServiceClose(conn) }
+        guard try query(conn,card).consumed else { throw invalid }
+        let test=try RingMapping(conn,payload:true,depth:true,full:true)
+        try test.finishDepth("全速模拟触发前")
+        let map=try RingMapping(conn,payload:true,depth:true,full:true)
+        defer { map.close() }
+        let latest=try Chassis.scan()
+        guard let addr=UnsafeRawPointer(bitPattern:UInt(map.address)),
+              latest.cards.map(Self.id)==ids, latest.cards.map(\.probe)==initial.cards.map(\.probe),
+              try bindings()==tokens else { throw invalid }
+        let support=try manager.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+        let prior=FullAnalogTrial.last(initial.cards[index].probe) ?? 0
+        guard (round==1)==(prior==0) else { throw invalid }
+        let directory=round==1 ? "PXIeHost/FullEdge":"PXIeHost/FullEdge/Round-"+String(round)
+        try Self.reserveBinding(directory:support.appendingPathComponent(directory),cardID:ids[index])
+        let token=UInt64(round-1)<<16 | UInt64(trigger.key)
+        let start=try call(conn,card,PXIeFullBegin,count:16,sequence:token)
+        let buffer=Data(bytes:addr,count:PXIeFullInitial*8)
+        let words=FullAnalogAudit.words(buffer,0,PXIeFullInitial)
+        guard start==Array(words[..<16]) else { throw invalid }
+        let edge=try AnalogReport(test:.edge,profile:profile,meta:start,words:Array(words[16..<(16+PXIeEdgeTraceWords)]))
+        guard edge.fullChoice==trigger,edge.rangeMV==fronts[index].rangeMV,
+              let cycle=FullRound(words:Array(words.suffix(3))),
+              cycle.number==round,cycle.previousReference==prior else { throw invalid }
+        let source=FullAnalogSource(source:"directDMA",table:tables[index],front:fronts[index],edge:edge,
+                                    events:Array(words[(16+PXIeEdgeTraceWords)..<(words.count-3)]),
+                                    bindings:tokens,trim:trims[index],round:cycle)
+        var receipt=[UInt64]()
+        let summary=try FullAnalogFile.write(to:path,source:source,preview:preview,read:{ page in
+            let ack=try call(conn,card,PXIeFullPage,count:16,sequence:UInt64(page))
+            let data=Data(bytes:addr,count:PXIeFullBytes)
+            guard FullAnalogAudit.words(data,0,16)==ack else { throw invalid }
+            receipt=ack
+            return data
+        },commit:{
+            try map.finishDepth("全速模拟读出后")
+            guard receipt.count==16,receipt[9]==1,try bindings()==tokens else { throw invalid }
+            receipt[9]=2
+            let result=try call(conn,card,PXIeFullCommit,count:16,sequence:UInt64(PXIeFullBatches+1))
+            guard result==receipt else { throw invalid }
+        })
+        var expected=initial.cards.map(\.probe)
+        guard summary.triggerChoice==trigger.key,
+              let last=try source.records().last?.reference else { throw invalid }
+        expected[index].merge(FullAnalogTrial.fields(index,transfers:summary.physicalReads,choice:trigger,
+                                                      round:round,last:last)) { _,new in new }
+        let completed=try Chassis.scan()
+        guard completed.cards.map(Self.id)==ids, completed.cards.map(\.probe)==expected,
+              try bindings()==tokens,try FullAnalogFile.open(path).report==summary else { throw invalid }
+        return summary
+    }
+
+    /// Only the one-shot command can pass an ID. Every follow-up query
+    /// goes through the read-only driver cache, including after a fault.
+    func edgeRecording(confirmation: String? = nil,trigger:FullTriggerChoice?=nil) throws -> AnalogCapture {
+        guard trigger==nil || confirmation != nil else {throw AnalogCapture.invalid}
+        let table = try calibration()
+        let front = try analogTest(.front)
+        guard let p=TomicProfile(table,card:name,registryID:front.registryID),front.verified(against:p)
+        else { throw AnalogCapture.invalid }
+        let before=try target(Chassis.scan(),cold:false)
+        let trim=before.probe["TrimReady"]==1 ? try adcTrim() : nil
+        let edge = try analogTest(.edge,confirmation:confirmation,recordEdge:true,
+                                  edgeChoice:confirmation==nil ? nil:(trigger ?? .standard(name)))
+        let card = try target(Chassis.scan(),cold:false)
+        guard Self.id(card)==p.registryID, let n=card.probe["EdgeWaveAttempts"], (0...2).contains(n)
+        else { throw AnalogCapture.invalid }
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        var events=[UInt64]()
+        var waves=[AnalogCapture.Packet]()
+        for key in [PXIeEdgeEventLink,PXIeEdgeEventDetails,PXIeEdgeEventTrace] {
+            events += try call(conn,card,key,count:16)
+        }
+        for i in 0..<n {
+            let base = PXIeEdgeWaveBank + i*PXIeWaveSelectorStride
+            let link = try call(conn,card,base+PXIeWaveQuery,count:16)
+            let details = try call(conn,card,base+PXIeWaveDetails,count:16)
+            var payload=Data()
+            if (details[0]>>32)&255 == 1 {
+                for key in PXIeWaveFirst...PXIeWaveLast {
+                    let page = try call(conn,card,key+base,count:PXIeWaveScalars)
+                    page.withUnsafeBytes { payload.append(contentsOf:$0) }
+                }
+            }
+            waves.append(.init(link:link,details:details,payload:payload,sha256:CalibrationReport.digest(payload)))
+        }
+        let capture=AnalogCapture(format:AnalogCapture.marker,source:"driverCache",table:table,front:front,edge:edge,events:events,waves:waves,trim:trim)
+        let current=try target(Chassis.scan(),cold:false)
+        guard current.registryID==card.registryID, current.probe==card.probe,
+              (trim != nil)==(card.probe["TrimReady"]==1),
+              (card.probe["EdgeDMAReady"]==0 || AnalogCapture.published(card.probe))
+        else { throw AnalogCapture.invalid }
+        return capture
+    }
+
+    func calibration(confirmation: String? = nil) throws -> CalibrationReport {
+        try readCalibration(confirmation:confirmation,includeHistory:false).0
+    }
+
+    func calibrationHistory() throws -> CalibrationHistory {
+        guard let result = try readCalibration(confirmation:nil,includeHistory:true).1
+        else { throw CalibrationHistory.invalid }
+        return result
+    }
+
+    private func readCalibration(confirmation:String?,includeHistory:Bool) throws -> (CalibrationReport,CalibrationHistory?) {
+        // The summary has no start path. Read both replies on one connection.
+        guard !includeHistory || confirmation == nil else { throw CalibrationHistory.invalid }
+        let chassis = try Chassis.scan()
+        let card = try target(chassis, cold:false)
+        if let confirmation {
+            guard confirmation == Self.id(card), chassis.adcAlignmentOK,
+                  chassis.cards.allSatisfy({ c in
+                      let p = c.probe
+                      return DMAMapping.published(p) && DMALink.published(p,wide:true) &&
+                          DMAStamp.published(p) && p["PatternMatched"] == 1 && p["PatternRestored"] == 1 &&
+                          p["PatternFailure"] == 0 && p["PatternCount"] == 96 && p["Recheck"] == 2 &&
+                          p["RecheckRestored"] == 1 && p["PreviewFailure"] == nil &&
+                          p["ResponseFailure"] == nil && p["RecordFailure"] == nil &&
+                          p["CrossFailure"] == nil && p["StreamFailure"] == nil
+                  }), chassis.cards[1].probe["CalFailure"] == nil,
+                  name == "A" ? chassis.cards[0].probe["CalFailure"] == nil :
+                      chassis.cards[0].probe["CalReady"] == 1
+            else { throw ScopeError("校准读取仅限已准备的双卡，断开输入并按 A、B 顺序各一次") }
+            if name == "B" {
+                guard let peer = Self(rawValue:"A"), try peer.calibration().verified else { throw ScopeError("A 卡校准缓存校验失败") }
+            }
+        }
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        guard try query(conn,card).consumed else { throw ScopeError("驱动尚未准备") }
+        let key = confirmation == nil ? PXIeCalibrationQuery : PXIeCalibrationStart
+        let reply = try call(conn,card,key,count:PXIeCalibrationScalars)
+        let r = try CalibrationReport(card:name,entry:card.registryID,meta:reply) {
+            try readPage(conn,card,$0,$1)
+        }
+        var history: CalibrationHistory?
+        if includeHistory {
+            guard r.verified, r.published.allSatisfy({card.probe[$0.key] == $0.value})
+            else { throw CalibrationHistory.invalid }
+            let words = try call(conn,card,PXIeCalibrationHistory,count:PXIeCalibrationHistoryScalars)
+            history = try CalibrationHistory(r,words:words)
+        }
+        let current = try target(Chassis.scan(), cold:false)
+        guard current.registryID == card.registryID, r.published.allSatisfy({current.probe[$0.key] == $0.value}),
+              !includeHistory || card.probe == current.probe
+        else { throw ScopeError("校准报告与驱动状态不一致") }
+        return (r,history)
+    }
+    func stamp(confirmation: String? = nil) throws -> DMAStamp {
+        let chassis = try Chassis.scan()
+        let card = try target(chassis, cold: false)
+        try SD200Diagnostics.requireEarly(card.probe)
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        if let confirmation {
+            guard confirmation == Self.id(card), chassis.adcAlignmentOK,
+                  card.probe["StampFailure"] == nil,
+                  chassis.cards.allSatisfy({ c in
+                      let p = c.probe
+                      return DMAMapping.published(p) && DMALink.published(p,wide:true) &&
+                          p["PatternMatched"] == 1 && p["PatternRestored"] == 1 &&
+                          p["PatternFailure"] == 0 && p["PatternCount"] == 96 &&
+                          p["ADCIdentifier"] == 0x41c && p["AlignCycles"] == 100 &&
+                          p["AlignADC"] == 0x8e0 && p["Recheck",default:0] >= 2 &&
+                          p["RecheckRestored"] == 1 && p["PreviewFailure"] == nil &&
+                          p["ResponseFailure"] == nil && (p["StampFailure"] == nil || DMAStamp.published(p))
+                  }), name == "A" || DMAStamp.published(chassis.cards[0].probe)
+            else { throw ScopeError("时间戳测试需要两卡完成双链检查，保持断开并按 A、B 顺序各一次") }
+            let fetched = try DMALink(card:name,id:Self.id(card),
+                values:call(conn,card,PXIeLinkQuery,count:PXIeLinkScalars),wide:true)
+            guard fetched.verified else { throw ScopeError("未核实本卡的取链证据") }
+            let support = try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                                      appropriateFor:nil,create:true)
+            try Self.reserveBinding(directory:support.appendingPathComponent("PXIeHost/Stamp"),cardID:Self.id(card))
+        }
+        let v = try call(conn,card,confirmation == nil ? PXIeStampQuery : PXIeStampStart,count:PXIeLinkScalars)
+        let details = try call(conn,card,PXIeStampDetails,count:PXIeStampScalars)
+        let trace = try call(conn,card,PXIeStampTrace,count:PXIeStampScalars)
+        return try DMAStamp(card:name,id:Self.id(card),link:v,details:details,trace:trace)
+    }
+    #endif
+    func link(confirmation: String? = nil) throws -> DMALink {
+        let chassis = try Chassis.scan()
+        let card = try target(chassis, cold: false)
+        try SD200Diagnostics.requireEarly(card.probe)
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        if let confirmation {
+            guard confirmation == Self.id(card), chassis.adcAlignmentOK, card.probe["LinkFailure"] == nil,
+                  chassis.cards.allSatisfy({ c in
+                      let p = c.probe
+                      return DMAMapping.published(p) && p["PatternMatched"] == 1 && p["PatternRestored"] == 1 &&
+                          p["PatternFailure"] == 0 && p["PatternCount"] == 96 &&
+                          p["ADCIdentifier"] == 0x41c && p["AlignCycles"] == 100 &&
+                          p["AlignADC"] == 0x8e0 && p["Recheck", default: 0] >= 2 &&
+                          p["RecheckRestored"] == 1 && p["PreviewFailure"] == nil &&
+                          p["ResponseFailure"] == nil && (p["LinkFailure"] == nil || DMALink.published(p, wide: Self.version >= 17))
+                  }), name == "A" || DMALink.published(chassis.cards[0].probe, wide: Self.version >= 17)
+            else { throw ScopeError("取链自检需要两卡图样、复核、映射通过，先 A 后 B 各一次，输入保持断开") }
+            let map = try DMAMapping(card: name, id: Self.id(card),
+                                     values: call(conn, card, PXIeMapQuery, count: PXIeMapScalars))
+            guard map.verified, map.directionFlags == [1,2,1,2], map.segments == [1,1],
+                  !map.requires64Bit.contains(true), map.registers["0xA4"] == "0x19990010",
+                  map.registers["0x24800"] == "0x00040402", ["0x00000402","0x00040402"].contains(map.registers["0x26800"] ?? "")
+            else { throw ScopeError("实测映射或流状态不满足受限取链条件") }
+            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                      appropriateFor: nil, create: true)
+            try Self.reserveBinding(directory: support.appendingPathComponent("PXIeHost/Link"), cardID: Self.id(card))
+        }
+        let v = try call(conn, card, confirmation == nil ? PXIeLinkQuery : PXIeLinkStart, count: PXIeLinkScalars)
+        return try DMALink(card: name, id: Self.id(card), values: v, wide: Self.version >= 17)
+    }
+    #endif
+    func mapping(confirmation: String? = nil) throws -> DMAMapping {
+        let chassis = try Chassis.scan()
+        let card = try target(chassis, cold: false)
+        try SD200Diagnostics.requireEarly(card.probe)
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        if let confirmation {
+            guard confirmation == Self.id(card), chassis.adcAlignmentOK, card.probe["MapFailure"] == nil,
+                  chassis.cards.allSatisfy({ c in
+                      let p = c.probe
+                      return p["PatternMatched"] == 1 && p["PatternRestored"] == 1 &&
+                          p["PatternFailure"] == 0 && p["PatternCount"] == 96 &&
+                          p["ADCIdentifier"] == 0x41c && p["AlignCycles"] == 100 &&
+                          p["AlignADC"] == 0x8e0 && p["Recheck", default: 0] >= 2 &&
+                          p["RecheckRestored"] == 1 && p["PreviewFailure"] == nil &&
+                          (p["ResponseFailure"] == nil || OffsetResponse.published(p)) &&
+                          (p["MapFailure"] == nil || DMAMapping.published(p))
+                  }), name == "A" || DMAMapping.published(chassis.cards[0].probe)
+            else { throw ScopeError("映射检查需要两卡内部图样、复核通过，先 A 后 B 各一次，输入保持断开") }
+            let pattern = try fifo(conn, card, normal: false, capture: false)
+            guard pattern.verified, Set(pattern.codes) == [341, 1023] else { throw ScopeError("ADC 图样错误") }
+            let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                      appropriateFor: nil, create: true)
+            try Self.reserveBinding(directory: support.appendingPathComponent("PXIeHost/Map"), cardID: Self.id(card))
+        }
+        let values = try call(conn, card, confirmation == nil ? PXIeMapQuery : PXIeMapStart, count: PXIeMapScalars)
+        return try DMAMapping(card: name, id: Self.id(card), values: values)
+    }
+    #endif
+
+    func canCapture(_ chassis: Chassis, fromPanel: Bool = false) -> Bool {
+        guard let card = try? target(chassis, cold: false), chassis.adcAlignmentOK,
+              (0..<PXIeFifoLimit).contains(card.probe["PreviewSequence", default: 0]) else { return false }
+        return chassis.cards.allSatisfy { other in
+            let p = other.probe
+            guard p["ADCIdentifier"] == 0x41c, p["AlignCycles"] == 100,
+                  p["PatternMatched"] == 1, p["PatternRestored"] == 1, p["PatternCount"] == 96,
+                  p["PatternFailure"] == 0, p["Recheck", default: 0] >= 2,
+                  p["RecheckRestored"] == 1, p["PreviewFailure", default: 0] == 0 else { return false }
+            #if PXIE_RESPONSE
+            guard OffsetResponse.published(p) else { return false }
+            #endif
+            if let n = p["PreviewSequence"] {
+                return (1...PXIeFifoLimit).contains(n) && p["PreviewReady"] == 1 &&
+                       p["PreviewRestored"] == 1 && p["PreviewCount"] == 96 && p["PreviewFailure"] == 0
+            }
+            return !fromPanel && p["PreviewFailure"] == nil && (name == "A" || other.port == port)
+        }
+    }
+
+    func single(_ confirmation: String) throws -> FifoSnapshot {
+        let chassis = try Chassis.scan()
+        let card = try target(chassis, cold: false)
+        guard confirmation == Self.id(card), canCapture(chassis) else {
+            throw ScopeError("需要双卡完成图样校验、上次记录有效、帧数在限额内，首次须先验证 A 卡")
+        }
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        let pattern = try fifo(conn, card, normal: false, capture: false)
+        guard pattern.verified, Set(pattern.codes) == [341, 1023] else {
+            throw ScopeError("内部图样不匹配")
+        }
+        return try fifo(conn, card, normal: true, capture: true)
+    }
+    #endif
+
+    static func reserveBinding(directory:URL,cardID:String) throws {
+        #if PXIE_DMA_STAMP
+        let tokens=try cardID.split(separator:"-",omittingEmptySubsequences:false).map { text -> String in
+            guard text.hasPrefix("0x"),let id=UInt64(text.dropFirst(2),radix:16),
+                  text=="0x"+String(id,radix:16) else {throw ScopeError("注册表标识不正确")}
+            return String(try Chassis.driverBinding(id),radix:16)
+        }
+        let scoped=cardID+"-binding-"+tokens.joined(separator:"-")
+        try reserve(directory:directory,cardID:scoped)
+        #else
+        try reserve(directory:directory,cardID:cardID)
+        #endif
+    }
+
+    static func reserve(directory: URL, cardID: String) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let marker = directory.appendingPathComponent("topaz-v\(version)-\(cardID).attempt")
+        do {
+            try Data(Date().description.utf8).write(to: marker, options: .withoutOverwriting)
+        } catch {
+            throw ScopeError("本卡已有尝试记录或无法创建一次性标记，已中止。\(marker.path)")
+        }
+    }
+
+    func configureOnce(_ confirmation: String) throws -> TopazResult {
+        let chassis = try Chassis.scan()
+        let card = try target(chassis)
+        #if PXIE_FIFO
+        if name == "B" {
+            guard chassis.startupByCard["A"]?.adcAligned == true,
+                  chassis.cards.first?.probe["PatternMatched"] == 1,
+                  chassis.cards.first?.probe["PatternRestored"] == 1 else {
+                throw ScopeError("A 卡内部图样尚未通过，不能配置 B 卡")
+            }
+        }
+        #endif
+        guard confirmation == Self.id(card) else { throw ScopeError("必须显式指定 \(name) 卡当前注册表 ID") }
+        let conn = try connection(card)
+        defer { IOServiceClose(conn) }
+        guard try !query(conn, card).consumed else { throw ScopeError("本次绑定已执行过配置") }
+        let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                  appropriateFor: nil, create: true)
+        try Self.reserveBinding(directory: support.appendingPathComponent("PXIeHost"), cardID: Self.id(card))
+        return try TopazResult(self, card, call(conn, card, PXIeTopazConfigure, count: PXIeTopazCount))
+    }
+}
+#endif
+
+#if PXIE_TOPAZ_CLIENT && PXIE_SURVEY
+struct BoardSurvey: Encodable {
+    let card: String
+    let registryID: String
+    let verified: Bool
+    let pciRestored: Bool
+    let spiRestored: Bool
+    let failure: String?
+    let tableError: String?
+    let bytesRead: Int
+    let directoryNodes: Int
+    let checksum: String?
+    let registers: [String: String]
+    let fields: [String: Int]
+    let currentHWVersion: Int?
+    let oldestCompatibleHWVersion: Int?
+    let bank0MiB: Int?
+    let bank1MiB: Int?
+    let acquisitionSupported = false
+
+    init(_ role: TopazClient, _ endpoint: Endpoint, _ output: [UInt64]) throws {
+        guard output.count == PXIeSurveyCount, endpoint.port == role.port,
+              output[PXIeSurveyStatus...PXIeSurveyPLL].allSatisfy({ $0 <= UInt32.max }) else {
+            throw ScopeError("能力表报告目标或长度错误")
+        }
+        let problems = ["none", "busy", "decode", "identity", "fpga", "unavailable",
+                        "geometry", "mode", "setup", "table", "restoreSPI", "restorePCI"]
+        let tableProblems = ["none", "io", "bounds", "selection", "directory", "loop", "depth",
+                             "missing", "size", "version", "duplicate", "checksum", "incomplete"]
+        let result = output[PXIeSurveyResult], valid = output[PXIeSurveyValid]
+        let code = Int(result & 255), tableCode = Int((result >> 8) & 255)
+        bytesRead = Int(result >> 24)
+        directoryNodes = Int(valid >> 48)
+        guard code < problems.count, tableCode < tableProblems.count,
+              result & 0xfc0000 == 0, valid & 0x0000fffff0000000 == 0,
+              bytesRead <= 216, directoryNodes <= 16 else {
+            throw ScopeError("能力表报告计数或状态错误")
+        }
+        failure = code == 0 ? nil : problems[code]
+        tableError = tableCode == 0 ? nil : tableProblems[tableCode]
+        pciRestored = result & 0x10000 != 0
+        spiRestored = result & 0x20000 != 0
+        card = role.name
+        registryID = TopazClient.id(endpoint)
+        let names = ["0x448", "0x20000", "0xc0", "0xe0", "0x100", "0x584", "0x58c",
+                     "0x20010", "0x20100", "0x20e08", "0x20e14"]
+        registers = Dictionary(uniqueKeysWithValues: zip(names, output[PXIeSurveyStatus...PXIeSurveyPLL])
+            .map { ($0.0, String(format: "0x%08llX", $0.1)) })
+        let tags = [1, 0x100, 0x101, 0x104, 0x105, 0x106, 0x107, 0x108, 0x109, 0x10a, 0x10e, 0x10f]
+        var values: [Int: Int] = [:]
+        for (i, tag) in tags.enumerated() {
+            let slot = output[PXIeSurveyVersions + i / 4] >> (16 * (i % 4)) & 0xffff
+            if valid & (1 << (16 + i)) != 0 {
+                values[tag] = Int(slot)
+            } else if slot != 0 {
+                throw ScopeError("能力表返回了未标记的字段")
+            }
+        }
+        let accepted = code == 0 && tableCode == 0 && spiRestored && pciRestored
+        guard accepted || (values.isEmpty && valid & 0xffff == 0) else {
+            throw ScopeError("未通过完整校验的能力表包含有效字段")
+        }
+        if accepted {
+            let body = bytesRead - (12 + 4 * directoryNodes + 4 + 4)
+            guard output[PXIeSurveyStatus] & 0x20 != 0,
+                  output[PXIeSurveyOhio] == UInt64(PXIeTopazSignature),
+                  !output[PXIeSurveyStatus...PXIeSurveyPLL].contains(UInt64(UInt32.max)),
+                  output[PXIeSurveyWindow] == 0x508c, output[PXIeSurveyPage] == 0,
+                  output[PXIeSurveyRouting] == 0x20091, output[PXIeSurveySPI] == 0x80100808,
+                  output[PXIeSurveyCommand] == 0x30006,
+                  directoryNodes > 0, (8...132).contains(body), body % 4 == 0,
+                  values.count <= body / 4 - 1, values[1] != nil else {
+                throw ScopeError("能力表与 FPGA 状态或字节数不一致")
+            }
+        }
+        verified = accepted
+        checksum = accepted ? String(format: "0x%04llX", valid & 0xffff) : nil
+        fields = Dictionary(uniqueKeysWithValues: values.map { ("0x" + String($0.key, radix: 16), $0.value) })
+        currentHWVersion = values[0x100].map { $0 & 0xff }
+        oldestCompatibleHWVersion = values[0x101]
+        bank0MiB = values[0x106]
+        bank1MiB = values[0x107]
+    }
+}
+#endif
+
+#if PXIE_TOPAZ_CLIENT && PXIE_TOMIC
+struct TomicReport: Encodable {
+    let card: String
+    let registryID: String
+    let operation: String
+    let stage: String
+    let failure: String?
+    let pciRestored: Bool
+    let writes: Int
+    let frames: Int
+    let polls: Int
+    let elapsedUS: Int
+    let cycles: Int
+    let registers: [String: String]
+    private(set) var verified: Bool
+    private(set) var pattern: FifoSnapshot?
+    let acquisitionSupported = false
+
+    private(set) var patternReadError: String?
+
+    mutating func includePattern(_ data: FifoSnapshot?, readError: String? = nil) {
+        pattern = data
+        patternReadError = readError
+        verified = verified && data?.verified == true && data?.patternMatched == true &&
+            data?.card == card && data?.registryID == registryID
+    }
+
+    init(_ role: TopazClient, _ endpoint: Endpoint, _ data: [UInt64], align: Bool) throws {
+        let stages = ["initial", "identify", "reference", "pll", "assertReset", "releaseReset",
+                      "timing", "channel0", "channel1", "channel2", "adc", "memory", "trigger",
+                      "finish", "complete", "lock", "adcReady", "adcIdentity", "testPattern",
+                      "pulses", "deskew", "normal", "aligned"]
+        let problems = ["none", "incompatible", "busy", "decode", "identity", "image",
+                        "initialState", "badRead", "serial", "reset", "memory", "timeout",
+                        "inconsistent", "restore", "unlock", "adcNotReady", "unknownADC",
+                        "adcHandshake", "deskew", "flags"]
+        guard data.count == PXIeTomicCount, role.port == endpoint.port,
+              data.dropLast().allSatisfy({ $0 <= UInt32.max }) else {
+            throw ScopeError("启动报告目标或长度错误")
+        }
+        func val(_ i: Int) -> Int { Int(data[i] & 0xffffffff) }
+        let result = val(PXIeTomicResult), index = result & 255, code = result >> 8 & 255
+        guard result >> 17 == (align ? 1 : 0), index < stages.count, code < problems.count,
+              index <= 1 || (align ? index >= 15 : index <= 14) else {
+            throw ScopeError("启动报告的阶段或错误码超出范围")
+        }
+        card = role.name
+        registryID = TopazClient.id(endpoint)
+        operation = align ? "align" : "startup"
+        stage = stages[index]
+        failure = code == 0 ? nil : problems[code]
+        pciRestored = result & 0x10000 != 0
+        writes = val(PXIeTomicWrites)
+        frames = val(PXIeTomicFrames)
+        polls = val(PXIeTomicPolls)
+        elapsedUS = val(PXIeTomicElapsedUS)
+        cycles = Int(data[PXIeTomicSerialCycles] >> 32)
+        let startupCount = TopazClient.version>=68 ? 76 : 75
+        guard writes <= (align ? 2001 + TopazClient.alignFixed : startupCount), frames <= (align ? TopazClient.alignFrames : 27),
+              cycles <= (align ? 1000 : 0), polls <= 200001 else {
+            throw ScopeError("启动报告计数异常")
+        }
+        let names = ["lastOffset", "lastValue", "0x21030", "0x20100", "0x20e08", "0x20e14",
+                     align ? "lock1" : "assert", align ? "lock2" : "release",
+                     align ? "adcID" : "0x20e00", align ? "0x20108" : "0x20e04", "0x20e58"]
+        let values = [PXIeTomicOffset, PXIeTomicLast] + Array(PXIeTomicMemory...PXIeTomicSerialCycles)
+        registers = Dictionary(uniqueKeysWithValues: zip(names,values).compactMap { name, i in
+            val(i) == 0xffffffff ? nil : (name, String(format: "0x%08X", val(i)))
+        })
+        let first = val(PXIeTomicFirst), second = val(PXIeTomicSecond)
+        let common = code == 0 && pciRestored && registers.count == names.count &&
+            val(PXIeTomicMemory) & 3 == 3 && val(PXIeTomicPLL) & 4 == 0 &&
+            val(PXIeTomicSerialCycles) & 1 == 1 && val(PXIeTomicLast) != 0xffffffff
+        if align {
+            let id = val(PXIeTomicControlOrID)
+            let consistent = (id == 0x418 && cycles == 1000) || (id == 0x41c && cycles == 100)
+            verified = common && index == 22 && consistent && frames == TopazClient.alignFrames &&
+                (0...1).contains(writes - cycles * 2 - TopazClient.alignFixed) && (first | second | val(PXIeTomicPLL)) & 12 == 0 &&
+                val(PXIeTomicClock) & 0x80000000 != 0 && val(PXIeTomicADC) & 0x10018 == 0
+        } else {
+            verified = common && index == 14 && writes == startupCount && frames == 27 &&
+                first & 4 == 4 && second & 4 == 0 && val(PXIeTomicControlOrID) == (TopazClient.version>=68 ? 0x10df : 255) &&
+                val(PXIeTomicRoutingOrDeskew) == 0x10211
+        }
+    }
+}
+#endif
+
+#if PXIE_TOPAZ_CLIENT && PXIE_DMA_STAMP && PXIE_TOPAZ_A && PXIE_TOPAZ_B
+private final class ReceiverResult: @unchecked Sendable {
+    private let lock=NSLock()
+    private var value:Result<ReferenceBurst,Error>?
+    func finish(_ result:Result<ReferenceBurst,Error>) {
+        lock.lock();defer {lock.unlock()}
+        value=result
+    }
+    func read() -> Result<ReferenceBurst,Error>? {
+        lock.lock();defer {lock.unlock()}
+        return value
+    }
+}
+
+extension TopazClient {
+    /// Both boards write from PXI_Clk10. Traffic is granted one complete
+    /// window at a time. Both front ends must qualify before either reservation.
+    static func pairedStream(ids:[String],folder:URL,stop:StreamStop,conditioned:Bool=false,
+                             seconds:Int=DuoRecording.seconds,positions:DuoPositions = .zero,sharedStart:Bool=false,gateKey:Int?=nil,
+                             pass:Int=1,previous:DuoRecording?=nil,
+                             previewScale:(([StreamPreviewScale])->Void)?=nil,
+                             preview:@escaping @Sendable (ScopeUpdate)->Void={_ in}) throws -> DuoOutcome {
+        let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
+                                                          reason:"PXIe-5160 双卡连续采集和交替读出")
+        defer {ProcessInfo.processInfo.endActivity(activity)}
+        let roles:[Self]=[.a,.b],initial=try Chassis.scan()
+        let cards=try roles.map {try $0.target(initial,cold:false)}
+        let invalid=DuoRecording.invalid
+        let fm=FileManager.default
+        guard let method=RingReport.duoSelector(seconds,version:Self.version,sharedStart:sharedStart,gateKey:gateKey) else {throw invalid}
+        let space=RingWriter.requiredSpace(seconds:seconds,both:true)
+        guard !stop.requested, ids==cards.map(Self.id),Set(ids).count==2,
+              initial.adcAlignmentOK,initial.cards==cards,
+              pass==1 ? previous==nil && DuoRecording.mayArm(cards.map(\.probe),conditioned:conditioned) :
+                previous != nil && method==PXIeRingDuoTwenty && seconds==20 && conditioned &&
+                !sharedStart && gateKey==nil && positions == .zero && DuoRecording.nextIndependent(cards.map(\.probe))==pass,
+              roles.allSatisfy({initial.startupByCard[$0.name]?.referenceSource=="PXI_Clk10"}),
+              cards.allSatisfy({DMAMapping.published($0.probe) && DMALink.published($0.probe,wide:true)
+                    && DMAStamp.published($0.probe)}),
+              folder.isFileURL,try folder.resourceValues(forKeys:[.isDirectoryKey,.isSymbolicLinkKey]).isDirectory==true,
+              try folder.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink != true,
+              try fm.contentsOfDirectory(atPath:folder.path).isEmpty,
+              let capacity=try folder.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,
+              capacity>=space else {throw invalid}
+        try initial.verifyTriggerTopology()
+        func bindings() throws -> [UInt64] {try cards.map {try Chassis.driverBinding($0.registryID)}}
+        let tokens=try bindings()
+        guard Set(tokens).count==2,!tokens.contains(0) else {throw invalid}
+        let prior=try previous?.predecessor(for:pass,ids:ids,bindings:tokens,boards:cards.map(\.probe))
+        let plans=try conditioned ? StreamFrontPlan.read(initial):[]
+        var gateTags=[UInt32]()
+        var gatePositions=[0,0]
+        if let gateKey {
+            guard conditioned,plans.count==2,
+                  let tags=JointGate.streamTags(cards.map(\.probe),key:gateKey,positions:positions) else {throw invalid}
+            gatePositions=try plans.indices.map {try plans[$0].checkedKey(positions[$0])>>16}
+            guard try plans[0].qualified().sharedPlan(gateKey,held:gatePositions[0]) != nil else {throw invalid}
+            gateTags=tags
+        }
+        let profile=UInt64(PXIeDuoProfileBits(UInt32(method)))<<32
+        let sequences:[UInt64]
+        if conditioned {
+            // Trim seals the stamp selector. The two preparation reports and
+            // each locked service still have to confirm the original stamp.
+            guard plans.map(\.binding)==tokens,plans.map({$0.table.registryID})==ids,
+                  positions.valid(cards.map(\.probe),version:Self.version) else {throw invalid}
+            sequences=try plans.indices.map { i in
+                let key=try plans[i].checkedKey(positions[i])
+                let sequence=UInt64(pass | (PXIeRingAfterFront << PXIeRingSourceShift)) | ((UInt64(key)>>16)<<16)
+                if let prior {
+                    guard key==1000,gateTags.isEmpty,profile==0,
+                          try plans[i].receipt(cards[i].probe,position:.zero)==previous?.index.fronts?[i] else {throw invalid}
+                    return sequence | (UInt64(prior.stops[i])<<32)
+                }
+                guard gateTags.isEmpty || (gatePositions[i]==key>>16 &&
+                    PXIeDuoGatePreset(UInt64(gateTags[i]),UInt64(PXIeStampAPI))==key&65535) else {throw invalid}
+                let gate=gateTags.isEmpty ? 0:PXIeDuoGateRequest(UInt64(gateTags[i]))
+                return sequence | profile | (UInt64(gate)<<32)
+            }
+        } else {
+            guard positions == .zero,try Self.a.stamp().verified,try Self.b.stamp().verified else {throw invalid}
+            sequences=[1|profile,1|profile]
+        }
+        if conditioned,method != PXIeRingDuoStepTwenty,let previewScale {
+            let values=plans.indices.compactMap { i in
+                StreamPreviewScale(plans[i],positions[i],card:roles[i].name,registryID:ids[i],binding:tokens[i])
+            }
+            if values.count==2 {previewScale(values)}
+        }
+        let left=try Self.a.connection(cards[0])
+        defer {IOServiceClose(left)}
+        let right=try Self.b.connection(cards[1])
+        defer {IOServiceClose(right)}
+        guard left != right else {throw invalid}
+        let conn=[left,right]
+        func save<T:Encodable>(_ value:T,_ stem:String) throws {
+            let path=folder.appendingPathComponent(stem+".json")
+            try DuoRecording.bytes(value).write(to:path,options:.withoutOverwriting)
+        }
+        func verify(_ reports:[RingReport]?,closed:Int=0) throws -> Chassis {
+            let now=try Chassis.scan()
+            guard now.cards.map(Self.id)==ids,now.controllers==initial.controllers,now.adcAlignmentOK,
+                  try bindings()==tokens else {throw invalid}
+            try now.verifyTriggerTopology()
+            for i in 0...1 {
+                let p=now.cards[i].probe
+                if let reports {
+                    let r=reports[i]
+                    let base:([String:Int])->[String:Int]={$0.filter{!$0.key.hasPrefix("Stream") && !$0.key.hasPrefix("Ring")}}
+                    guard base(p)==base(cards[i].probe),r.round==pass,r.previousStop==(prior?.stops[i] ?? 0),
+                          r.probeVersion==Self.version,r.card==roles[i].name,r.registryID==ids[i],
+                          r.pairedArm != nil,r.seconds==seconds,r.sharedStart?.edgeKey==gateKey,
+                          (r.sharedStart != nil)==sharedStart,try r.front==(conditioned ? plans[i].receipt(p,position:positions[i]):nil),
+                          r.checkRegistry(p,closed:i<closed) else {throw invalid}
+                } else if now.cards[i] != cards[i] {throw invalid}
+            }
+            return now
+        }
+        let readers=try (0...1).map { i -> DuoReader in
+            try roles[i].checkPages(conn[i],cards[i])
+            let writer=try RingWriter(folder:folder,card:roles[i].name,id:ids[i],
+                                      seconds:seconds,version:Self.version)
+            return try DuoReader(connection:conn[i],id:cards[i].registryID,name:roles[i].name,writer:writer)
+        }
+        try save(tokens,"bindings")
+        if let prior {try save(prior,"predecessor")}
+        for i in plans.indices {try save(plans[i],roles[i].name+"-front")}
+        try save(verify(nil),"before")
+        let support=try fm.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+        guard !stop.requested else {throw invalid}
+        // A single-card request competes for the same one-shot reservation.
+        for id in ids {
+            let scope=pass==1 ? "PXIeHost/Stream":"PXIeHost/Stream/duo-\(pass)"
+            try reserveBinding(directory:support.appendingPathComponent(scope),cardID:id)
+        }
+        _=try verify(nil)
+        let calls:[JointExchange.Call]=(0...1).map { i in
+            { try roles[i].call(conn[i],cards[i],method,count:PXIeWaveScalars,sequence:sequences[i]) }
+        }
+        do {
+            var waiting:DuoNoStart?
+            func expired(_ proof:DuoNoStart) throws {
+                guard proof.comparatorKey==gateKey,waiting==nil else {throw invalid}
+                waiting=proof
+            }
+            let files=try DuoReader.run(readers[0],readers[1],stop:stop,preview:preview,fronts:{
+                guard conditioned else {return []}
+                let closed=try Chassis.scan()
+                guard closed.cards.map(Self.id)==ids,try bindings()==tokens else {throw invalid}
+                return try plans.indices.map { try plans[$0].receipt(closed.cards[$0].probe,position:positions[$0]) }
+            },sharedStart:sharedStart,gateKey:gateKey,gateTags:gateTags,gatePositions:gatePositions,quiet:gateKey==nil ? nil:expired,perform:calls)
+            let reports:[RingReport],index:DuoRecording.Index?
+            if let waiting {
+                guard let gateKey,files.isEmpty,try DuoNoStart.open(folder,key:gateKey)==waiting else {throw invalid}
+                reports=waiting.cards
+                index=nil
+            } else {
+                guard files.count==2 else {throw invalid}
+                let result=try DuoRecording.build(files[0],files[1])
+                guard result.timing.triggerShared==sharedStart,result.timing.start?.comparatorKey==gateKey else {throw invalid}
+                reports=files.map(\.report)
+                index=result
+            }
+            try save(verify(reports),"after")
+            for i in 0...1 {
+                let r=reports[i]
+                let receipt=try roles[i].call(conn[i],cards[i],PXIeRingCommit,count:5,sequence:sequences[i])
+                guard receipt==[Self.api,cards[i].registryID,UInt64(pass),UInt64(r.frames),r.summary[2]&0xffffffff]
+                else {throw invalid}
+                try save(receipt,roles[i].name+"-commit")
+                try save(verify(reports,closed:i+1),i==0 ? "first-closed":"closed")
+            }
+            if let waiting {
+                try save(waiting,"AB-no-start")
+                guard try DuoNoStart.published(folder,key:waiting.comparatorKey)==waiting else {throw invalid}
+                return .quiet(waiting)
+            }
+            guard let index else {throw invalid}
+            return .waveform(try DuoRecording.publish(folder,expected:index))
+        } catch {
+            if let status=try? Chassis.scan() {try? save(status,"failed")}
+            throw error
+        }
+    }
+
+    /// One disconnected A-card analog reference is routed to B over the
+    /// existing PXI backplane. A and B never submit concurrent DMA reads.
+    static func pairedEdge(ids:[String],folder:URL,trigger:FullTriggerChoice) throws -> [FullAnalogAudit.Summary] {
+        try paired(ids:ids,folder:folder,trigger:trigger,fixed:nil).summaries
+    }
+
+    /// One hardware arm, one train of A comparator events, B receives PXI_Trig0.
+    static func pairedBurst(ids:[String],folder:URL,trigger:FullTriggerChoice,stepDepth:InputDepth = .four,pass:Int=0) throws -> [FullAnalogAudit.Summary] {
+        try paired(ids:ids,folder:folder,trigger:trigger,fixed:nil,burst:true,stepDepth:stepDepth,pass:pass).summaries
+    }
+
+    static func jointInput(ids:[String],folder:URL,choice:SenseChoice,listener:TomicPosition = .zero,origin:InputOrigin = .standard,holdoff:InputHoldoff = .off,depth:InputDepth = .two,deadline:InputDeadline = .standard) throws -> PairedAnalogTrial.InputResult {
+        let outcome=try paired(ids:ids,folder:folder,trigger:nil,fixed:choice,listener:listener,origin:origin,holdoff:holdoff,depth:depth,deadline:deadline)
+        guard let report=outcome.input else {throw PairedAnalogSource.invalid}
+        return .init(report:report,summaries:outcome.summaries)
+    }
+
+    private static func paired(ids:[String],folder:URL,trigger:FullTriggerChoice?,fixed:SenseChoice?,burst:Bool=false,stepDepth:InputDepth = .four,pass:Int=0,listener:TomicPosition = .zero,origin:InputOrigin = .standard,holdoff:InputHoldoff = .off,depth:InputDepth = .two,deadline:InputDeadline = .standard) throws
+        -> (input:InputReport?,summaries:[FullAnalogAudit.Summary]) {
+        guard let layout=depth.jointLayout else {throw PairedAnalogSource.invalid}
+        let steps=burst ? JointStepLayout(stepDepth,version:Self.version):nil
+        guard burst ? steps != nil:stepDepth == .four else {throw PairedAnalogSource.invalid}
+        let wordCount=steps?.words ?? layout.words
+        let slots=steps?.count ?? depth.rawValue
+        let batchCount=PXIeFullBatches*(slots/2)
+        let begin=steps?.begin ?? layout.begin
+        guard depth == .two || (fixed != nil && !burst && depth.permitsSharedInput(version:Self.version) && holdoff.fits(depth,deadline:deadline))
+        else {throw PairedAnalogSource.invalid}
+        guard !burst || (trigger?.sharedSteps(version:Self.version)==true && fixed==nil),
+              (trigger==nil) != (fixed==nil),origin.sharedAvailable(Self.api),holdoff.sharedAvailable(Self.version),
+              deadline.sharedAvailable(Self.version),
+              fixed != nil || (listener == .zero && origin == .standard && holdoff == .off && deadline == .standard) else {throw PairedAnalogSource.invalid}
+        let initial=try Chassis.scan()
+        let roles:[Self]=[.a,.b]
+        let invalid=PairedAnalogSource.invalid
+        let cards=try roles.map { try $0.target(initial,cold:false) }
+        let fm=FileManager.default
+        let path=folder.appendingPathComponent(PairedAnalogTrial.filename)
+        let expiry=folder.appendingPathComponent(PairedAnalogTrial.expiration)
+        guard !fm.fileExists(atPath:expiry.path),ids.count==2,ids==cards.map(Self.id),ids==initial.cards.map(Self.id),initial.adcAlignmentOK,
+              fixed != nil ? (pass==0 && PairedAnalogTrial.mayArm(cards.map(\.probe),fixed:true,depth:depth)):
+                  JointSeriesPass.admits(cards.map(\.probe),burst:burst,depth:stepDepth,pass:pass),
+              FullAnalogAudit.size==PXIeFullBytes,
+              FullAnalogAudit.pages==PXIeFullBatches,
+              cards.allSatisfy({ DMAMapping.published($0.probe) && DMALink.published($0.probe,wide:true)
+                  && DMAStamp.published($0.probe) }),
+              folder.isFileURL,!fm.fileExists(atPath:path.path),
+              try folder.resourceValues(forKeys:[.isDirectoryKey]).isDirectory==true,
+              let capacity=try folder.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,
+              capacity>=PairedAnalogFile.headerSize+slots*PairedAnalogFile.cardSize+8*1024*1024 else { throw invalid }
+        try initial.verifyTriggerTopology()
+        func bindings() throws -> [String] {
+            try cards.map { "0x"+String(try Chassis.driverBinding($0.registryID),radix:16) }
+        }
+        let tokens=try bindings()
+        guard Set(tokens).count==2,!tokens.contains("0x0") else { throw invalid }
+        try validateTrims(initial)
+        let inputs=try roles.enumerated().map { i,role -> (CalibrationReport,AnalogReport,TomicTrimReport) in
+            let table=try role.calibration(),front=try role.analogTest(.front),trim=try role.adcTrim()
+            guard let preset=front.preset,let profile=TomicProfile(table,card:role.name,registryID:ids[i])?.qualified(preset),
+                  TomicFrontPreset(snapshot:cards[i].probe)?.field==profile.testPresetField,
+                  let bounds=profile.tdc,bounds.lowerBound>=60,bounds.upperBound<=200,
+                  front.test == .front,front.verified(against:profile),
+                  i==1 || trigger.flatMap({profile.fullTrigger($0)}) != nil ||
+                    (fixed != nil && fixed==SenseChoice(key:fixed?.key ?? 0,preset:preset,version:profile.version) &&
+                     fixed.flatMap({profile.sensePlan(key:$0.key,receiver:true)}) != nil &&
+                     fixed?.held.localKey(preset:profile.testPresetField,version:profile.version) != nil),
+                  trim.verified(against:profile) else { throw invalid }
+            if let fixed {
+                let settings=i==0 ? fixed.held:listener
+                guard i==0 || settings.listenerKey(preset:profile.testPresetField,version:profile.version) != nil
+                else {throw invalid}
+                _=try SenseReport.budget(profile,position:settings)
+            }
+            // Trim seals the timestamp query selectors. The registry guard
+            // above checks the published proof. canArmJoint also checks the
+            // original service-owned stamp under the driver's method lock.
+            return (table,front,trim)
+        }
+
+        let left=try Self.a.connection(cards[0])
+        defer { IOServiceClose(left) }
+        let right=try Self.b.connection(cards[1])
+        defer { IOServiceClose(right) }
+        let channels=[left,right]
+        guard left != right, try Self.a.query(left,cards[0]).consumed,
+              try Self.b.query(right,cards[1]).consumed else { throw invalid }
+        func open(_ i:Int) throws -> (RingMapping,JointBarrier) {
+            let map=try RingMapping(channels[i],payload:true,depth:true,full:true)
+            return (map,try JointBarrier(channels[i]))
+        }
+        for i in 0...1 {
+            let (map,control)=try open(i)
+            guard control.close() else { throw invalid }
+            try map.finishDepth("双卡模拟触发前")
+        }
+        let maps=try [open(0),open(1)]
+        defer { for (map,control) in maps { control.close(); map.close() } }
+        var ranges=[Range<UInt64>]()
+        for (map,control) in maps {
+            ranges.append(map.address..<(map.address+UInt64(PXIeDepthMemoryBytes)))
+            ranges.append(control.address..<(control.address+UInt64(PXIeBarrierBytes)))
+        }
+        for i in ranges.indices {
+            guard !ranges[..<i].contains(where:{ $0.overlaps(ranges[i]) }) else { throw invalid }
+        }
+        let addresses=try maps.map { pair -> UnsafeRawPointer in
+            guard let ptr=UnsafeRawPointer(bitPattern:UInt(pair.0.address)) else { throw invalid }
+            return ptr
+        }
+        func verifyState(_ fields:[[String:Int]],topology:Bool=false) throws {
+            let current=try Chassis.scan()
+            guard current.cards.map(Self.id)==ids,current.cards.map(\.probe)==fields,try bindings()==tokens
+            else { throw invalid }
+            if topology { try current.verifyTriggerTopology() }
+        }
+        var expected=cards.map(\.probe)
+        try verifyState(expected,topology:true)
+        let support=try fm.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+        // The first pass shares the one-shot exclusion. Every continuation
+        // has a separate create-once marker scoped to the same service pair.
+        let group=support.appendingPathComponent("PXIeHost/PairedEdge")
+        let ledger=pass>1 ? group.appendingPathComponent("group-"+String(pass)):group
+        try reserveBinding(directory:ledger,cardID:ids.joined(separator:"-"))
+        try verifyState(expected,topology:true)
+        var presets=try cards.map { card -> Int in
+            guard let p=TomicFrontPreset(snapshot:card.probe) else {throw invalid}
+            return p.field
+        }
+        var listen:UInt64=3
+        if listener != .zero {
+            guard fixed != nil,
+                  let packed=listener.listenerKey(preset:presets[1],version:TomicFrontPreset.current)
+            else {throw invalid}
+            presets[1]=packed
+            listen|=(UInt64(packed)|0x80000000)<<8
+        }
+        let listenRequest=listen
+        let key=fixed?.key ?? trigger?.key ?? -1
+        guard key>0 else { throw invalid }
+        let tag=fixed==nil ? UInt64(0):origin.jointTag(holdoff,depth:depth,deadline:deadline)
+        func acquire(_ i:Int) throws -> [UInt64] {
+            let sequence:UInt64
+            if burst {
+                guard let trigger else {throw invalid}
+                let token=trigger.sharedStepToken(sender:i==0)
+                sequence=pass==0 ? token:try JointSeriesPass.token(token,pass:pass)
+            } else {sequence=tag | (i==0 ? (UInt64(key)<<8)|2:listenRequest)}
+            let head=try roles[i].call(channels[i],cards[i],begin,
+                                       count:16,sequence:sequence)
+            let data=Data(bytes:addresses[i],count:wordCount*8)
+            let words=FullAnalogAudit.words(data,0,wordCount)
+            let prefix=steps?.word(0) ?? (fixed==nil ? PairedAnalogSource.marker:
+                origin.jointWord(0,closed:words[11]==depth.rawValue,holdoff:holdoff,depth:depth,deadline:deadline))
+            guard head==Array(words.prefix(16)),words[0]==prefix|Self.api,
+                  words[1]==cards[i].registryID,words[2]==2+i,words[3]==wordCount,
+                  words[4]==(steps?.depth.span ?? depth.span),words[5]==origin.lead,words[6]==origin.trail,
+                  words[7]==origin.before,words[8]==origin.after,words[9]==batchCount,words[10]==1 else {throw invalid}
+            if burst {
+                guard words[11]==slots,words[12]==1000,words[13]==(i==0 ? UInt64(key):0),
+                      i==0 ? (words[14]>0 && words[15]>words[14]):(words[14]==0 && words[15]==0) else {throw invalid}
+                return words
+            }
+            guard words[11]<=depth.rawValue,words[14]==0,words[15]==0 else {throw invalid}
+            if fixed != nil {
+                guard words[12]==presets[i],words[13]==(i==0 ? key:0) else {throw invalid}
+            } else if !words[11...13].allSatisfy({$0==0}) {throw invalid}
+            return words
+        }
+        let result=try JointExchange.run(a:maps[0].1.page,b:maps[1].1.page,fixed:fixed != nil,burst:burst,inputCount:depth.rawValue,stepCount:stepDepth.rawValue,originCode:origin.rawValue,holdoffCode:holdoff.rawValue,deadlineCode:deadline.rawValue,
+                      send:{try acquire(0)},listen:{try acquire(1)},preview:{
+            FullAnalogAudit.words(Data(bytes:addresses[1],count:wordCount*8),0,wordCount)
+        }) { words in
+            if burst {
+                _=try PairedAnalogSource.burstReceiver(words,id:ids[1],api:Self.api,preview:true)
+                return
+            }
+            if fixed != nil {
+                _=try PairedAnalogSource.fixedReceiver(words,id:ids[1],api:Self.api,preset:presets[1],preview:true,origin:origin,holdoff:holdoff,depth:depth,deadline:deadline)
+                return
+            }
+            guard words[0]==PairedAnalogSource.marker|Self.api,words[1]==cards[1].registryID,
+                  Array(words[4..<16])==[UInt64(PXIeCrossStride),UInt64(PXIeCrossPreTicks),
+                      UInt64(PXIeCrossPostTicks),UInt64(PXIeDepthPre),UInt64(PXIeDepthPost),
+                      UInt64(PXIeFullBatches),1,0,0,0,0,0] else {throw invalid}
+            _=try PairedAnalogSource.checkReceiver(words,id:ids[1])
+        }
+        func endpoint(_ i:Int) -> PairedAnalogSource.Card {
+            .init(table:inputs[i].0,front:inputs[i].1,trim:inputs[i].2,words:result[i])
+        }
+        let source=PairedAnalogSource(source:"directDMA",bindings:tokens,a:endpoint(0),b:endpoint(1))
+        return try JointInspection.inspect(in:folder,source:source,choice:fixed,listener:presets[1],
+                                           origin:origin,holdoff:holdoff,deadline:deadline,expectedSteps:burst ? trigger:nil) { stage in
+            for i in 0...1 {guard maps[i].1.close() else {throw invalid}}
+            stage = .decode
+            let check=try source.check(allowExpiry:fixed != nil)
+            stage = .request
+            guard source.sharedBurst==burst,source.inputDepth==depth,(burst ? (check.burstTrigger==trigger && check.recordsA.count==slots && source.stepLayout?.depth==stepDepth):check.source?.trigger==trigger),
+                  check.choice==fixed,(check.input?.origin ?? .standard)==origin,
+                  (check.input?.holdoff ?? .off)==holdoff,(check.input?.deadline ?? .standard)==deadline else {throw invalid}
+            let series=try JointSeriesPass.metadata(source,check)
+            try JointSeriesPass.check(series,pass:pass,prior:cards.map(\.probe))
+            let expired=check.input?.expired ?? false
+            func fields(_ i:Int,done:Bool,transfers:Int=0) throws -> [String:Int] {
+                let pages=done && !expired ? batchCount:0,phase=done ? 4:2
+                if let trigger {
+                    var published=PairedAnalogTrial.fields(i,phase:phase,pages:pages,transfers:transfers,preset:presets[i],trigger:trigger,burst:burst,stepDepth:stepDepth)
+                    if !series.isEmpty {published.merge(series[i].fields(archived:false)) {_,v in v}}
+                    return published
+                }
+                guard let fixed,let input=check.input else {throw invalid}
+                let polls=i==0 ? input.fields["InputPolls",default:0]:Int(result[1][39]&0xffffffff)
+                return PairedAnalogTrial.inputFields(i,phase:phase,pages:pages,transfers:transfers,preset:presets[i],
+                                                     choice:fixed,count:input.records,polls:polls,origin:origin,holdoff:holdoff,depth:depth,deadline:deadline)
+            }
+            stage = .counters
+            for i in 0...1 { expected[i].merge(try fields(i,done:expired)) { _,new in new } }
+            try verifyState(expected,topology:fixed != nil || burst)
+            if expired {
+                stage = .unmap
+                for i in 0...1 {try maps[i].0.finishDepth("双卡输入到期")}
+                stage = .expiry
+                guard PairedAnalogTrial.finishedInput(expected,expected:fixed,records:check.input?.records,listener:listener,origin:origin,holdoff:holdoff,depth:depth,deadline:deadline) else {throw invalid}
+                stage = .save
+                let encoder=JSONEncoder()
+                encoder.outputFormatting=[.sortedKeys,.withoutEscapingSlashes]
+                try encoder.encode(source).write(to:expiry,options:.withoutOverwriting)
+                stage = .reopen
+                let saved=try PairedAnalogTrial.expiry(expiry)
+                guard saved.bindings==tokens,saved.a.words==result[0],saved.b.words==result[1] else {throw invalid}
+                return (check.input,[])
+            }
+            stage = .pages
+            var receipt=[UInt64]()
+            let reports=try PairedAnalogFile.write(to:path,source:source,read:{ i,page in
+                let ack=try roles[i].call(channels[i],cards[i],begin+1,count:16,sequence:UInt64(page))
+                let data=Data(bytes:addresses[i],count:PXIeFullBytes)
+                guard ack==FullAnalogAudit.words(data,0,16) else { throw invalid }
+                receipt=ack
+                return data
+            },commit:{ i in
+                try maps[i].0.finishDepth("双卡模拟读出后")
+                guard try bindings()==tokens else {throw invalid}
+                receipt=try PairedAnalogTrial.commitReceipt(receipt,id:cards[i].registryID,fixed:fixed != nil,burst:burst,stepDepth:stepDepth,origin:origin,holdoff:holdoff,depth:depth,deadline:deadline)
+                let ack=try roles[i].call(channels[i],cards[i],begin+2,count:16,sequence:UInt64(batchCount+1))
+                guard ack==receipt else { throw ScopeError("\(roles[i].name) 卡双卡记录提交回执不符") }
+                expected[i].merge(try fields(i,done:true,transfers:Int(receipt[5]))) { _,new in new }
+                try verifyState(expected)
+            })
+            stage = .commit
+            guard reports.count==2,reports[0].triggerChoice==key,reports[1].triggerChoice==nil else {throw invalid}
+            let saved=try PairedAnalogFile.open(path)
+            guard saved.header.summaries==reports,saved.header.source.bindings==tokens,
+                  saved.header.source.a.words==result[0],saved.header.source.b.words==result[1] else {throw invalid}
+            if !series.isEmpty {
+                guard try JointSeriesPass.metadata(saved.header.source,saved.checks)==series else {throw invalid}
+                for i in 0...1 {
+                    try verifyState(expected,topology:true)
+                    let ack=try roles[i].call(channels[i],cards[i],begin+2,count:16,sequence:UInt64(batchCount+2))
+                    guard ack==series[i].ack(id:cards[i].registryID,transfers:reports[i].physicalReads)
+                    else {throw invalid}
+                    expected[i]["JointArchived"]=1
+                    try verifyState(expected,topology:true)
+                }
+            }
+            guard
+                  fixed != nil ? PairedAnalogTrial.finishedInput(expected,expected:fixed,records:depth.rawValue,listener:listener,origin:origin,holdoff:holdoff,depth:depth,deadline:deadline):
+                                 PairedAnalogTrial.committed(expected,expected:trigger,burst:burst,stepDepth:stepDepth) else { throw invalid }
+            return (check.input,reports)
+        }
+    }
+
+    private func cross(_ conn:io_connect_t,_ card:Endpoint,_ peerWait:UInt64?,events:Bool=false,joint:Bool=false) throws -> ReferenceBurst {
+        guard (self == .a)==(peerWait != nil) else { throw ScopeError("触发方向不匹配") }
+        let method=self == .a ? (events ? PXIeCrossTimedExport : PXIeCrossExport) :
+            (joint ? PXIeCrossWaitReceive : (events ? PXIeCrossTimedReceive : PXIeCrossReceive))
+        let path=try call(conn,card,method,count:16,sequence:peerWait)
+        let meta=try call(conn,card,PXIeCrossMeta,count:16)
+        let trace=try call(conn,card,PXIeCrossTrace,count:16)
+        let times=try call(conn,card,PXIeCrossTimes,count:16)
+        let burst=try ReferenceBurst(card:name,id:Self.id(card),path:path,control:meta,trace:trace,times:times,eventDMA:events)
+        guard burst.layout == .forVersion(Self.version) else { throw ScopeError("驱动的背板采集分频不符") }
+        return burst
+    }
+
+    private func crossEvents(_ conn:io_connect_t,_ card:Endpoint) throws -> DMAEvents {
+        let link=try call(conn,card,PXIeCrossEventLink,count:16)
+        let details=try call(conn,card,PXIeCrossEventDetails,count:16)
+        let trace=try call(conn,card,PXIeCrossEventTrace,count:16)
+        return try DMAEvents(card:name,id:Self.id(card),link:link,details:details,trace:trace,routed:true)
+    }
+
+
+    /// On a completed pair these selectors return the immutable event cache.
+    /// No active selector is reachable on this path.
+    static func recallPair(_ ids:[String:String]) throws -> ReferenceTrial {
+        let c=try Chassis.scan()
+        try c.verifyTriggerTopology()
+        guard SharedCapture.completed(c.cards.map(\.probe)), let announced=c.cards[1].probe["CrossWaitUS"],
+              announced>0 else {throw ScopeError("双卡共用触发未完成，不能读取记录")}
+        func recall(_ role:Self) throws -> (ReferenceBurst,DMAEvents) {
+            let card=try role.target(c,cold:false)
+            guard id(card)==ids[role.name] else { throw ScopeError("实卡身份与共用触发不符") }
+            let conn=try role.connection(card)
+            defer {IOServiceClose(conn)}
+            let path=try role.call(conn,card,PXIeCrossPath,count:16)
+            let meta=try role.call(conn,card,PXIeCrossMeta,count:16)
+            let trace=try role.call(conn,card,PXIeCrossTrace,count:16)
+            let times=try role.call(conn,card,PXIeCrossTimes,count:16)
+            let cardResult=try ReferenceBurst(card:role.name,id:id(card),path:path,control:meta,trace:trace,times:times,eventDMA:true)
+            guard cardResult.layout == .forVersion(Self.version) else { throw ScopeError("缓存中的背板采集分频不符") }
+            return try (cardResult,role.crossEvents(conn,card))
+        }
+        let (a,ea)=try recall(.a)
+        let (b,eb)=try recall(.b)
+        let trial=ReferenceTrial(a,b,UInt64(announced),[],eb,ea,joint:true)
+        guard trial.verified else {throw ScopeError("双卡事件缓存、主控交接或时间间隔不符")}
+        return trial
+    }
+
+    func sharedWave(_ trial:ReferenceTrial,ids:[String:String],record:Int,cached:Bool) throws -> DMAWave {
+        guard trial.verified,let timing=trial.timing,timing.verified,
+              (1...PXIeRecordSegments).contains(record) else {throw ScopeError("共用触发段号或事件不符")}
+        let c=try Chassis.scan()
+        try c.verifyTriggerTopology()
+        let card=try target(c,cold:false)
+        let probes=c.cards.map(\.probe)
+        guard Self.id(card)==ids[name],SharedCapture.completed(probes),
+              c.cards.map(Self.id)==[ids["A"],ids["B"]].compactMap({$0}),
+              let wait=trial.announcedUS,UInt64(exactly:probes[1]["CrossWaitUS"] ?? -1)==wait,
+              probes.allSatisfy({ DMAMapping.published($0) && DMALink.published($0,wide:true) &&
+                  DMAStamp.published($0) && $0["PatternMatched"]==1 && $0["RecheckRestored"]==1 }) else {
+            throw ScopeError("共用触发或设备绑定已改变")
+        }
+        let fields=probes.map(SharedCapture.waveFields)
+        if cached {
+            guard fields.allSatisfy({ DMAWave.published($0) && DMAWave.published($0,record:2) }) else {
+                throw ScopeError("共用触发波形缓存不完整")
+            }
+        } else {
+            guard DMAWave.canRead(fields,card:name,record:record) else {
+                throw ScopeError("每段只可回传一次，顺序为 A1、A2、B1、B2")
+            }
+        }
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        if !cached {
+            let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                                      appropriateFor:nil,create:true)
+            try Self.reserveBinding(directory:support.appendingPathComponent("PXIeHost/CrossWave/\(record)"),cardID:Self.id(card))
+        }
+        let bank=PXIeCrossWaveBank
+        let offset=bank+(record-1)*PXIeWaveSelectorStride
+        let meta=try call(conn,card,offset+(cached ? PXIeWaveQuery : PXIeWaveStart),count:PXIeLinkScalars)
+        let details=try call(conn,card,offset+PXIeWaveDetails,count:PXIeWaveScalars)
+        let location=(self == .a ? timing.windowsA : timing.windowsB)[record-1]
+        return try DMAWave(card:name,id:Self.id(card),link:meta,details:details,record:record,
+                           routedSeek:location.seekBytes) { selector in
+            try call(conn,card,bank+selector,count:PXIeWaveScalars)
+        }
+    }
+
+    static func referenceTrial(_ idA:String,_ idB:String,events:Bool=false,joint:Bool=false) throws -> ReferenceTrial {
+        let c=try Chassis.scan()
+        try c.verifyTriggerTopology()
+        let x=try Self.a.target(c,cold:false),y=try Self.b.target(c,cold:false)
+        let probes=c.cards.map(\.probe)
+        guard id(x)==idA,id(y)==idB,idA != idB,StreamBlocks.canStart(probes,card:"A"),
+              probes.allSatisfy({p in
+                  StreamBlocks.priorRounds(p)==0 && p["PatternMatched"]==1 && p["PatternRestored"]==1 &&
+                  p["RecheckRestored"]==1 && p["Recheck"]==2 && DMAMapping.published(p) &&
+                  DMALink.published(p,wide:true) && DMAStamp.published(p)
+              }), try Self.a.stamp().verified,try Self.b.stamp().verified else {
+            throw ScopeError("双卡身份或触发前检查不匹配")
+        }
+        let sender=try Self.a.connection(x)
+        defer {IOServiceClose(sender)}
+        let receiver=try Self.b.connection(y)
+        defer {IOServiceClose(receiver)}
+        let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                                 appropriateFor:nil,create:true)
+        try reserveBinding(directory:support.appendingPathComponent("PXIeHost/Cross"),cardID:idA+"-"+idB)
+        let ticket=joint ? try TriggerBarrier(receiver) : nil
+        defer { ticket?.close() }
+        var dataA:DMAEvents?
+        var handed=false
+        let pending=ReceiverResult()
+        let group=DispatchGroup()
+        DispatchQueue.global(qos:.userInitiated).async(group:group) {
+            pending.finish(Result{try Self.b.cross(receiver,y,nil,events:events || joint,joint:joint)})
+        }
+        var notes=[String](), a:ReferenceBurst?, b:ReferenceBurst?, wait:UInt64?
+        let deadline=DispatchTime.now() + .milliseconds(180)
+        do {
+            while DispatchTime.now()<deadline && pending.read()==nil {
+                if let t=Chassis.pendingTriggerWait(y.registryID) {
+                    // Recheck the complete link after B has armed. The
+                    // driver independently rejects stale monotonic times.
+                    let now=try Chassis.scan()
+                    try now.verifyTriggerTopology()
+                    guard now.cards.map(\.registryID)==[x.registryID,y.registryID],
+                          now.cards[0].probe["CrossArmed"]==nil,
+                          now.cards[1].probe["CrossArmed"]==1,
+                          Chassis.pendingTriggerWait(y.registryID)==t,pending.read()==nil else {
+                        throw ScopeError("接收窗口已过或设备变化，未发送脉冲")
+                    }
+                    wait=t
+                    a=try Self.a.cross(sender,x,t,events:joint)
+                    if let ticket {
+                        dataA=try Self.a.crossEvents(sender,x)
+                        guard let a,let dataA,ReferenceTrial.locations(a,dataA)?.count==2,
+                              a.times[10]==t,dataA.dma.busMasterDisabled,dataA.dma.engineStopped,
+                              dataA.dma.linkCleared,dataA.dma.pciRestored,!dataA.dma.buffersRetained,
+                              dataA.dma.afterStopMask==0xffff,dataA.dma.completed==3,
+                              pending.read()==nil else {
+                            throw ScopeError("发送卡事件和主控释放未通过，取消接收卡回传")
+                        }
+                        try ticket.confirm(t)
+                        handed=true
+                    }
+                    break
+                }
+                Thread.sleep(forTimeInterval:0.0005)
+            }
+            if wait==nil { notes.append("未确认 B 卡等待参考，未开启输出") }
+        } catch { notes.append(error.localizedDescription) }
+        if !handed { ticket?.cancel() }
+        // Join even on failure. Never close B's connection while it is
+        // executing its bounded hardware cleanup.
+        group.wait()
+        do { b=try pending.read()?.get() } catch { notes.append(error.localizedDescription) }
+        var data:DMAEvents?
+        if (events || joint) && b != nil {
+            do { data=try Self.b.crossEvents(receiver,y) } catch { notes.append(error.localizedDescription) }
+        }
+        if ticket?.close()==false {notes.append("双卡交接页未正常解除")}
+        return ReferenceTrial(a,b,wait,notes,data,dataA,joint:joint)
+    }
+}
+#endif

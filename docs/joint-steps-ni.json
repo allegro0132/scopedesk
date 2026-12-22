@@ -1,0 +1,22 @@
+{
+  "bandMHz": 20,
+  "biasWrites": 1564,
+  "card": "A",
+  "controlSHA256": "f16e7210c3924181be93d1c6a23b18ef621238c63061b3b490e01fa41f185d89",
+  "niPresetReplay": true,
+  "numericSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+  "physicalInputsVerified": false,
+  "profileSHA256": "feeb20f401123c6fa7de008ff95b5ad128d7c93b1246769e5fa4b06ca8556b35",
+  "rangeMV": 1000,
+  "references": 272,
+  "session": 233,
+  "settings": 68,
+  "source": "virtual",
+  "thresholdSettings": 136,
+  "traceSHA256": {
+    "50mv": "2f1239bf6aaabb73e87908a8c348726d14520c4bcd16aa333226c4ef440ac1d0",
+    "normal": "6a0653e404893c3afeb82a1610baa228cbf074113bf36b91e42de61aea848035",
+    "small": "060936074dd67eb8bfe1bd017aa2b181d43ce81e2cdc3a22c829002bc8436fc0",
+    "wide": "ab6269209b8006da5ae1e305a06338118e55f8776bfc389a4d333dd02b32fe17"
+  }
+}

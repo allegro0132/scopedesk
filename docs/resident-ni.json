@@ -1,0 +1,70 @@
+{
+  "alignmentBytes": 128,
+  "allocator": 0,
+  "assumptions": {
+    "bytesPerWord": 2,
+    "dualInput": true,
+    "interleaved": true,
+    "normalAcquisition": true,
+    "pointsPerInput": 5279936,
+    "requestedGroups": 2639936
+  },
+  "controllerOperations": 139680,
+  "controllerTraces": 144,
+  "eventDecodes": 68,
+  "extraWords": 448,
+  "fixture": true,
+  "formatChecks": 402,
+  "minimumBytes": 512,
+  "ni": "26.8",
+  "physicalValidation": false,
+  "plans": [
+    {
+      "capacityBytes": 536870912,
+      "requestedTriggers": [
+        1,
+        2,
+        4,
+        8,
+        16,
+        25
+      ],
+      "reservedBytes": 528016000,
+      "residentSlots": 25,
+      "slotBytes": 21120640,
+      "unusedBytes": 8854912
+    },
+    {
+      "capacityBytes": 1073741824,
+      "requestedTriggers": [
+        1,
+        2,
+        4,
+        8,
+        16,
+        50
+      ],
+      "reservedBytes": 1056032000,
+      "residentSlots": 50,
+      "slotBytes": 21120640,
+      "unusedBytes": 17709824
+    },
+    {
+      "capacityBytes": 2147483648,
+      "requestedTriggers": [
+        1,
+        2,
+        4,
+        8,
+        16,
+        101
+      ],
+      "reservedBytes": 2133184640,
+      "residentSlots": 101,
+      "slotBytes": 21120640,
+      "unusedBytes": 14299008
+    }
+  ],
+  "seekChecks": 288,
+  "seekOperations": 8352
+}

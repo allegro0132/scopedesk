@@ -1,0 +1,188 @@
+{
+  "blockGroups" : 16,
+  "calibrated" : false,
+  "card" : "B",
+  "columns" : [
+    {
+      "column" : 0,
+      "equivalentMV" : {
+        "maximum" : {
+          "record" : 1,
+          "value" : -250.45244627060015
+        },
+        "minimum" : {
+          "record" : 3,
+          "value" : -250.89798747811187
+        },
+        "missing" : [
+
+        ],
+        "spread" : 0.44554120751172377,
+        "valid" : 4
+      },
+      "halfStepMinusReference" : {
+        "maximum" : {
+          "record" : 3,
+          "value" : -41678.225694444496
+        },
+        "minimum" : {
+          "record" : 4,
+          "value" : -44638.651041666744
+        },
+        "missing" : [
+
+        ],
+        "spread" : 2960.425347222248,
+        "valid" : 4
+      },
+      "residualCodes" : {
+        "maximum" : {
+          "record" : 1,
+          "value" : -0.4024086490685477
+        },
+        "minimum" : {
+          "record" : 3,
+          "value" : -0.8111000553185477
+        },
+        "missing" : [
+
+        ],
+        "spread" : 0.40869140625,
+        "valid" : 4
+      },
+      "thresholdMinusReference" : {
+        "maximum" : {
+          "record" : 3,
+          "value" : 6600.845574274659
+        },
+        "minimum" : {
+          "record" : 4,
+          "value" : 2217.761475882493
+        },
+        "missing" : [
+
+        ],
+        "spread" : 4383.084098392166,
+        "valid" : 4
+      },
+      "transitionGroups" : {
+        "maximum" : {
+          "record" : 3,
+          "value" : 285307.30212862324
+        },
+        "minimum" : {
+          "record" : 1,
+          "value" : 282867.37460937514
+        },
+        "missing" : [
+
+        ],
+        "spread" : 2439.9275192481,
+        "valid" : 4
+      }
+    },
+    {
+      "column" : 1,
+      "equivalentMV" : {
+        "maximum" : {
+          "record" : 2,
+          "value" : -250.19587415349065
+        },
+        "minimum" : {
+          "record" : 3,
+          "value" : -250.46868164315583
+        },
+        "missing" : [
+
+        ],
+        "spread" : 0.2728074896651833,
+        "valid" : 4
+      },
+      "halfStepMinusReference" : {
+        "maximum" : {
+          "record" : 3,
+          "value" : -41281.299479166744
+        },
+        "minimum" : {
+          "record" : 4,
+          "value" : -44023.25312500005
+        },
+        "missing" : [
+
+        ],
+        "spread" : 2741.9536458333023,
+        "valid" : 4
+      },
+      "residualCodes" : {
+        "maximum" : {
+          "record" : 2,
+          "value" : -0.16705708656854767
+        },
+        "minimum" : {
+          "record" : 3,
+          "value" : -0.4173012271935477
+        },
+        "missing" : [
+
+        ],
+        "spread" : 0.250244140625,
+        "valid" : 4
+      },
+      "thresholdMinusReference" : {
+        "maximum" : {
+          "record" : 3,
+          "value" : 6604.022951764986
+        },
+        "minimum" : {
+          "record" : 4,
+          "value" : 3176.8945380398072
+        },
+        "missing" : [
+
+        ],
+        "spread" : 3427.1284137251787,
+        "valid" : 4
+      },
+      "transitionGroups" : {
+        "maximum" : {
+          "record" : 3,
+          "value" : 286594.6115625
+        },
+        "minimum" : {
+          "record" : 2,
+          "value" : 284227.55297619035
+        },
+        "missing" : [
+
+        ],
+        "spread" : 2367.058586309664,
+        "valid" : 4
+      }
+    }
+  ],
+  "input" : 0,
+  "levelMV" : -40,
+  "physicalChannelsVerified" : false,
+  "predictedStepMV" : -250.01375430723283,
+  "records" : 4,
+  "rising" : false,
+  "secondMinusFirstThresholdGroups" : {
+    "maximum" : {
+      "record" : 2,
+      "value" : 1326.8930748519488
+    },
+    "minimum" : {
+      "record" : 3,
+      "value" : 3.177377490326762
+    },
+    "missing" : [
+
+    ],
+    "spread" : 1323.715697361622,
+    "valid" : 4
+  },
+  "sourceSHA256" : "03c98a22ceb22e1fa23810e50e01051bed449f855dcd285018b855c69af7e3a0",
+  "tableSHA256" : "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+  "timebaseVerified" : false,
+  "version" : 240
+}

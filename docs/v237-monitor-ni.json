@@ -1,0 +1,427 @@
+{
+  "codes": 116060160,
+  "kernelSettings": [
+    4,
+    2,
+    2
+  ],
+  "niSettings": [
+    1,
+    1,
+    10,
+    2,
+    2,
+    2
+  ],
+  "origin": "directDMA",
+  "physicalChannelsVerified": false,
+  "previewCodes": 122880,
+  "railHits": 0,
+  "reports": [
+    {
+      "card": "A",
+      "clockSteps": [
+        15,
+        31
+      ],
+      "divisor": 500,
+      "frameSHA256": "447df7d291fc314d091e95f4e00a20b167c2887116c977b2eed843878fa64a0e",
+      "frames": 652,
+      "groups": 2503680,
+      "hostIntervalUS": 1276971,
+      "hostMBPerSecond": 15.661060431286224,
+      "lastMeanMV": [
+        1.178015882639253,
+        1.0490840486454545,
+        1.158966645258867,
+        0.9966298462131817
+      ],
+      "lastWindow": {
+        "groups": 3840,
+        "index": 651,
+        "unit": "mV-est",
+        "windowSHA256": "05a8bd650e21bc3f7982723a1f12e133a8e2bd97dc0e916b01e96df5134b53fc"
+      },
+      "maxMasterUS": 575,
+      "niArraySHA256": [
+        "77240900fe4f46e5d6db7a295a856ee163f9f14da3e156f8d082fed375ff6bb2",
+        "9ea474b086567e01fa4130e7f93bf4fcb171fd7bba3e5ea43e4b29ca4e43f29e"
+      ],
+      "offsetDAC": [
+        31876,
+        32431
+      ],
+      "railHits": 0,
+      "round": 1,
+      "seconds": 1,
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "wholeMeanCodes": [
+        1.2803984534764825,
+        0.982411889698364,
+        1.2785623562116564,
+        0.9827813458588958
+      ],
+      "wholeMeanMV": [
+        1.3573906967236486,
+        1.0813194939616433,
+        1.35544419222828,
+        1.0817261463573813
+      ]
+    },
+    {
+      "card": "B",
+      "clockSteps": [
+        15,
+        31
+      ],
+      "divisor": 500,
+      "frameSHA256": "fb5655020cbea97ee6461713ea42565de5ba5ada5415b048166498670fc511de",
+      "frames": 652,
+      "groups": 2503680,
+      "hostIntervalUS": 1289676,
+      "hostMBPerSecond": 15.50677844667963,
+      "lastMeanMV": [
+        2.069894667602057,
+        1.9992368842698245,
+        2.040085458975227,
+        1.9482737110593007
+      ],
+      "lastWindow": {
+        "groups": 3840,
+        "index": 651,
+        "unit": "mV-est",
+        "windowSHA256": "43ea618895a68d43170fc44dfc12a06f4fa3dbbaec0dc8d07d89acb16a7334cd"
+      },
+      "maxMasterUS": 546,
+      "niArraySHA256": [
+        "f1e0a194c0a155bb47832e36ffef275be3d8e7b289ace72ba07fdd0da98999cd",
+        "1daf080a9b21446f747c1c97923b1875d0398c41bceee0948fcdfe53cd2599fe"
+      ],
+      "offsetDAC": [
+        32483,
+        31850
+      ],
+      "railHits": 0,
+      "round": 1,
+      "seconds": 1,
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "wholeMeanCodes": [
+        1.8724377716002045,
+        1.8238045596881391,
+        1.8764758275817996,
+        1.8201519363496932
+      ],
+      "wholeMeanMV": [
+        2.04126676752043,
+        1.9939439769928191,
+        2.045668916208967,
+        1.9899506070523674
+      ]
+    },
+    {
+      "card": "A",
+      "clockSteps": [
+        15,
+        31
+      ],
+      "divisor": 2500,
+      "frameSHA256": "8b7f442bb80a20aac7da2ac75bdab3bb872b03886815e8d5f0c625bf5097c02e",
+      "frames": 1042,
+      "groups": 4001280,
+      "hostIntervalUS": 7994973,
+      "hostMBPerSecond": 3.99995347076219,
+      "lastMeanMV": [
+        0.046997288374754476,
+        0.9665331726864679,
+        0.06549437394700419,
+        0.9608004729670938
+      ],
+      "lastWindow": {
+        "groups": 3840,
+        "index": 1041,
+        "unit": "mV-est",
+        "windowSHA256": "38177ae3d4d4c1542a80d2505fec58f93280bd83bf598aaf7b8187e0930c8ba1"
+      },
+      "maxMasterUS": 630,
+      "niArraySHA256": [
+        "574485ba4fb9ea13db72deb09b6feb50376e77b35bd723fb99f57fb89f89224d",
+        "8b849cb0b4de37fa720e1f1e3cb527ca2152aea91677b56db5a1794c64d371d4"
+      ],
+      "offsetDAC": [
+        36406,
+        32431
+      ],
+      "railHits": 0,
+      "round": 2,
+      "seconds": 8,
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "wholeMeanCodes": [
+        88.55071452135317,
+        0.8867529890435061,
+        88.55532279670506,
+        0.8833400811740243
+      ],
+      "wholeMeanMV": [
+        0.11677375096427056,
+        0.9760298133972141,
+        0.12165912869461692,
+        0.9722732996079736
+      ]
+    },
+    {
+      "card": "B",
+      "clockSteps": [
+        15,
+        31
+      ],
+      "divisor": 2500,
+      "frameSHA256": "ced3fc15f8f5121b01605b3bbfc7c09cd6a89933c59fa3c4ae02925031d4003c",
+      "frames": 1042,
+      "groups": 4001280,
+      "hostIntervalUS": 7995274,
+      "hostMBPerSecond": 3.999802883553459,
+      "lastMeanMV": [
+        1.0580887696621204,
+        1.5775806858073338,
+        1.061211639137312,
+        1.6114612311260619
+      ],
+      "lastWindow": {
+        "groups": 3840,
+        "index": 1041,
+        "unit": "mV-est",
+        "windowSHA256": "35ee5ca55ddd5374081b61cd2c927786f333722b6c2004151c97960175166812"
+      },
+      "maxMasterUS": 632,
+      "niArraySHA256": [
+        "e8015a11353f6ecb8a3f4c38613de964833bbc78d65d91183c22564f00cecfce",
+        "4a98bb2dae8ddedf3635abef0b5f1e85fb8b2a2b6e9def7ffda1e13d5e86da13"
+      ],
+      "offsetDAC": [
+        37029,
+        31850
+      ],
+      "railHits": 0,
+      "round": 2,
+      "seconds": 8,
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "wholeMeanCodes": [
+        87.003232465611,
+        1.6555799644113884,
+        87.0009511956174,
+        1.648980576215611
+      ],
+      "wholeMeanMV": [
+        1.1030616864996716,
+        1.8100260145377365,
+        1.1005747250121942,
+        1.80281098139457
+      ]
+    },
+    {
+      "card": "A",
+      "clockSteps": [
+        15,
+        31
+      ],
+      "divisor": 5000,
+      "frameSHA256": "2d1dc931b4f5a7cd251e24c085da3f48491899bba148a149f4c806b4a92be4d4",
+      "frames": 1042,
+      "groups": 4001280,
+      "hostIntervalUS": 15989950,
+      "hostMBPerSecond": 1.999976235072655,
+      "lastMeanMV": [
+        1.0871869102023388,
+        1.6239054290123818,
+        1.0816653921210673,
+        1.6310713036615994
+      ],
+      "lastWindow": {
+        "groups": 3840,
+        "index": 1041,
+        "unit": "mV-est",
+        "windowSHA256": "9beed3579b2d894ebac817baf2f8512bd93c7d7e73208e0d2f3d3054d2c68095"
+      },
+      "maxMasterUS": 609,
+      "niArraySHA256": [
+        "01152582aa3fd65db0b3823911bede413ee9902fb62e56f68ab05f1d3c16c473",
+        "2eab12d0dfd9f9e35ce506d41558baf495537a75a7672b91562d44f557737dcf"
+      ],
+      "offsetDAC": [
+        31876,
+        27910
+      ],
+      "railHits": 0,
+      "round": 3,
+      "seconds": 16,
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "wholeMeanCodes": [
+        1.1099378198976328,
+        -83.66482625559821,
+        1.1022705234325016,
+        -83.67636831214011
+      ],
+      "wholeMeanMV": [
+        1.1766800143971337,
+        1.6545946282202522,
+        1.1685516721123292,
+        1.641890536514893
+      ]
+    },
+    {
+      "card": "B",
+      "clockSteps": [
+        15,
+        31
+      ],
+      "divisor": 5000,
+      "frameSHA256": "2238ff0a2b529162a0d8782bed18107edf93aa850b9dc2ad9667f46f88790fc0",
+      "frames": 1042,
+      "groups": 4001280,
+      "hostIntervalUS": 15989531,
+      "hostMBPerSecond": 2.0000286437419583,
+      "lastMeanMV": [
+        1.8899038269410084,
+        1.5509065595452256,
+        1.9356112801688143,
+        1.6041474164746603
+      ],
+      "lastWindow": {
+        "groups": 3840,
+        "index": 1041,
+        "unit": "mV-est",
+        "windowSHA256": "aed6c74ff28fcb621e4dfafc170031dc6c4050a8ffe954a8286f7f6d3fc5f8d1"
+      },
+      "maxMasterUS": 710,
+      "niArraySHA256": [
+        "13b347511baf75acc6ceaa063c49cdedc0fd9172281727f42f5b43f6cfe1001a",
+        "e35c16aea594776c385c64689e062637574db236aefcf02d1026de350f3bdd2f"
+      ],
+      "offsetDAC": [
+        32483,
+        27340
+      ],
+      "railHits": 0,
+      "round": 3,
+      "seconds": 16,
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "wholeMeanCodes": [
+        1.8080241822616763,
+        -84.29280380278311,
+        1.8376694457773513,
+        -84.28137720929303
+      ],
+      "wholeMeanMV": [
+        1.971045304736608,
+        1.6023347780640051,
+        2.0033635436371284,
+        1.6148273377223745
+      ]
+    },
+    {
+      "card": "A",
+      "clockSteps": [
+        15,
+        31
+      ],
+      "divisor": 12500,
+      "frameSHA256": "8ace3754c7a0ed8e161a73be2cbbd99e7fb53d5da51a10a3be51654bcf41ef78",
+      "frames": 1042,
+      "groups": 4001280,
+      "hostIntervalUS": 39974812,
+      "hostMBPerSecond": 0.7999917548080026,
+      "lastMeanMV": [
+        1.1214203223062214,
+        0.9914704164657451,
+        1.1266657644834293,
+        1.0144012153432413
+      ],
+      "lastWindow": {
+        "groups": 3840,
+        "index": 1041,
+        "unit": "mV-est",
+        "windowSHA256": "cf7c2211a627fa9e324e330af66a7284359609752e766fe228d097d617bc1d2f"
+      },
+      "maxMasterUS": 633,
+      "niArraySHA256": [
+        "7e08694c4e7cd2b68633b67a77385b3c6a9d7aeb5344b16aae34bdadbb11d8b9",
+        "8febecb9a1d8ca58d9601c9d657ef69a1099b1d01a38295821f551e07017b505"
+      ],
+      "offsetDAC": [
+        31876,
+        32431
+      ],
+      "railHits": 0,
+      "round": 4,
+      "seconds": 40,
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "wholeMeanCodes": [
+        1.203103506877799,
+        0.8432154210652592,
+        1.2058801183621242,
+        0.8419623220569418
+      ],
+      "wholeMeanMV": [
+        1.2754478912384253,
+        0.9281089550808379,
+        1.2783914644573755,
+        0.9267296961368389
+      ]
+    },
+    {
+      "card": "B",
+      "clockSteps": [
+        15,
+        31
+      ],
+      "divisor": 12500,
+      "frameSHA256": "ce6ad55b3509b88c3d9ebf4d101a389dabe32d23a9e729a1695be1f90f2dee6f",
+      "frames": 1042,
+      "groups": 4001280,
+      "hostIntervalUS": 39974769,
+      "hostMBPerSecond": 0.7999926153419423,
+      "lastMeanMV": [
+        1.8393701208879065,
+        1.715665261266016,
+        1.8518615987886733,
+        1.7432821763577522
+      ],
+      "lastWindow": {
+        "groups": 3840,
+        "index": 1041,
+        "unit": "mV-est",
+        "windowSHA256": "eb0b930c4d5f970b4023bf5a04e21aa88e818d161e736e44e808fd40be0523f1"
+      },
+      "maxMasterUS": 625,
+      "niArraySHA256": [
+        "be7779589823753722a0fa7923834d574f222905d780a973b264479ab2665da6",
+        "c24e568245e3b85bdb1cafc6fab12d4392e14d4386d7c19efe8085c8360503a6"
+      ],
+      "offsetDAC": [
+        32483,
+        31850
+      ],
+      "railHits": 0,
+      "round": 4,
+      "seconds": 40,
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "wholeMeanCodes": [
+        1.83566083853167,
+        1.5974443178182982,
+        1.8397020453454895,
+        1.5902718630038388
+      ],
+      "wholeMeanMV": [
+        2.001173829628045,
+        1.7464669989858195,
+        2.005579413244678,
+        1.7386254388791873
+      ]
+    }
+  ],
+  "synchronized": false,
+  "timebaseVerified": false,
+  "version": 237,
+  "voltageVerified": false,
+  "windows": 7556
+}

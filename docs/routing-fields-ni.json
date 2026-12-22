@@ -1,0 +1,131 @@
+{
+  "hardwareAccess": false,
+  "arbitrationTested": false,
+  "commitOrder": "test harness",
+  "mruSHA256": "469876d4012957200ebe15e0028493ddb4469b3c3e3236d3a29fcd733fc9dfd9",
+  "distinctFieldValues": 501,
+  "selectors": {
+    "entries": 424,
+    "setWrites": 488,
+    "repeatWrites": 14,
+    "releaseWrites": 401,
+    "retainedShadows": 404,
+    "repeated": [
+      [
+        9,
+        23
+      ],
+      [
+        9,
+        24
+      ],
+      [
+        10,
+        23
+      ],
+      [
+        10,
+        24
+      ],
+      [
+        11,
+        23
+      ],
+      [
+        11,
+        24
+      ],
+      [
+        12,
+        23
+      ],
+      [
+        12,
+        24
+      ],
+      [
+        13,
+        23
+      ],
+      [
+        13,
+        24
+      ],
+      [
+        14,
+        23
+      ],
+      [
+        14,
+        24
+      ],
+      [
+        15,
+        23
+      ],
+      [
+        15,
+        24
+      ]
+    ],
+    "sha256": "6e10322ddd5f895a1707895e2f1d5b7991d709c3c1e37e7a50349d6aa8e79778"
+  },
+  "requests": {
+    "paths": 1004,
+    "inverted": 170,
+    "differentApplyWriteCounts": 168,
+    "differentReleaseWriteCounts": 0,
+    "retainedShadows": 981,
+    "clockExcluded": 13,
+    "sha256": "fb73ab35c72f97781bf92fb9091ad720990f3d9f5780d3bbd5bb6792497f7677"
+  },
+  "sharedFields": {
+    "pairs": 84353,
+    "sameValue": 186,
+    "orderDependent": 81,
+    "selectorPairs": [
+      [
+        18,
+        19,
+        27
+      ],
+      [
+        19,
+        20,
+        27
+      ],
+      [
+        19,
+        21,
+        27
+      ]
+    ],
+    "address": "0x20a5c"
+  },
+  "pxiTrig0": [
+    {
+      "sourceOrder": [
+        39,
+        40
+      ],
+      "enabledThenReleased": [
+        "0x120",
+        "0x20",
+        "0x2322",
+        "0x2022"
+      ]
+    },
+    {
+      "sourceOrder": [
+        40,
+        39
+      ],
+      "enabledThenReleased": [
+        "0x2322",
+        "0x2022",
+        "0x2120",
+        "0x2020"
+      ]
+    }
+  ]
+}

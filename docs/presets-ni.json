@@ -1,0 +1,239 @@
+{
+  "boards": [
+    {
+      "card": "A",
+      "centered": 384,
+      "full": 816,
+      "kernelChecks": 84600,
+      "settings": [
+        {
+          "bandMHz": 20,
+          "conditioner": "0x4431f56dc",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 52.26608853578265,
+          "minSeparationCodes": 50.42596267372631,
+          "payloadSHA256": "feeb20f401123c6fa7de008ff95b5ad128d7c93b1246769e5fa4b06ca8556b35",
+          "rangeMV": 1000
+        },
+        {
+          "bandMHz": 175,
+          "conditioner": "0x4831f56dc",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 52.26608853578266,
+          "minSeparationCodes": 50.40479187284392,
+          "payloadSHA256": "92612e7e0b4af25ef8fb3712a56b18709ee3112eb4599da8caae42f8d8c52775",
+          "rangeMV": 1000
+        },
+        {
+          "bandMHz": 300,
+          "conditioner": "0x4031f56dc",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 52.26608853578264,
+          "minSeparationCodes": 50.40479187284392,
+          "payloadSHA256": "eef2e905a4369d9d414f4915072022be416b987b0d6fa4c9bf6ae1d18b38c13d",
+          "rangeMV": 1000
+        },
+        {
+          "bandMHz": 20,
+          "conditioner": "0x8491f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 70.35169035302356,
+          "minSeparationCodes": 49.87562747961756,
+          "payloadSHA256": "f2cb66971fde7e0376fa5392dc1abebbfe7211ae7a09c2ac79cae5878dcd9144",
+          "rangeMV": 2000
+        },
+        {
+          "bandMHz": 175,
+          "conditioner": "0x8891f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 70.35169035302356,
+          "minSeparationCodes": 49.87562747961757,
+          "payloadSHA256": "bf5b38517b3deb80dff503aec3476b8b62e1d0b8d10e2909193643e8f0855beb",
+          "rangeMV": 2000
+        },
+        {
+          "bandMHz": 300,
+          "conditioner": "0x8091f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 70.35169035302356,
+          "minSeparationCodes": 49.875627479617584,
+          "payloadSHA256": "d9806f311c920c8114771bf5eae3d95b0a8496fc784aa8855983e6af3b1230a4",
+          "rangeMV": 2000
+        },
+        {
+          "bandMHz": 20,
+          "conditioner": "0x4511f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 51.81837759737808,
+          "minSeparationCodes": 49.87562747961757,
+          "payloadSHA256": "8a31278286e05b02e43af5889aaf1879512a0c30a866df49dd047f734750fc50",
+          "rangeMV": 5000
+        },
+        {
+          "bandMHz": 175,
+          "conditioner": "0x4911f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 51.818377597378095,
+          "minSeparationCodes": 49.97349015483429,
+          "payloadSHA256": "f48669b5be3628f751a6e9af92d9c57659f56f5a8dda30404f27870a83d033e0",
+          "rangeMV": 5000
+        },
+        {
+          "bandMHz": 300,
+          "conditioner": "0x4111f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 51.818377597378095,
+          "minSeparationCodes": 49.87562747961756,
+          "payloadSHA256": "5f6b04febecb5eafdb93866ab5cf36b7becc91c3183fb7867686ab324d7dc147",
+          "rangeMV": 5000
+        },
+        {
+          "bandMHz": 20,
+          "conditioner": "0x4431f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 52.09295029666669,
+          "minSeparationCodes": 50.060013573482486,
+          "payloadSHA256": "caab4f551729f480579deccf4e0712b0aa951dd7278217015e6773dcf966d473",
+          "rangeMV": 10000
+        },
+        {
+          "bandMHz": 175,
+          "conditioner": "0x4831f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 52.092950296666686,
+          "minSeparationCodes": 50.06001357348247,
+          "payloadSHA256": "ae1faf6b6aa649d8b47a1de29b733e4dda333c9b1ddf49878a47c02a6c738321",
+          "rangeMV": 10000
+        },
+        {
+          "bandMHz": 300,
+          "conditioner": "0x4031f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 52.13040114263459,
+          "minSeparationCodes": 50.06001357348248,
+          "payloadSHA256": "d379d1f55f29195a5b0d272e50ea92595f309a60600ba0c8b9d0e5e0c0712560",
+          "rangeMV": 10000
+        }
+      ]
+    },
+    {
+      "card": "B",
+      "centered": 384,
+      "full": 816,
+      "kernelChecks": 84600,
+      "settings": [
+        {
+          "bandMHz": 20,
+          "conditioner": "0x4431f56dc",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 51.519881760259025,
+          "minSeparationCodes": 50.376994149957866,
+          "payloadSHA256": "7bf0057de2ae1386e82b53f10e0d345aa94bae7f3206ba75f739e32494f31312",
+          "rangeMV": 1000
+        },
+        {
+          "bandMHz": 175,
+          "conditioner": "0x4831f56dc",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 51.519881760259025,
+          "minSeparationCodes": 50.510740477184235,
+          "payloadSHA256": "18671c0a0c8be42bc450458b7fb887e4afc16cd39c3afe13600edfcad4790603",
+          "rangeMV": 1000
+        },
+        {
+          "bandMHz": 300,
+          "conditioner": "0x4031f56dc",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 51.62916964472394,
+          "minSeparationCodes": 50.510740477184235,
+          "payloadSHA256": "9d628c7b6dc7850d7a1026ab538f0f511318fd0163a6894162fe05d482e2d716",
+          "rangeMV": 1000
+        },
+        {
+          "bandMHz": 20,
+          "conditioner": "0x8491f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 69.26387737779234,
+          "minSeparationCodes": 50.08061852648997,
+          "payloadSHA256": "683a88121877cc5207c52efd6393f9f2bff6bee6968e89ee79f0d50d46a62068",
+          "rangeMV": 2000
+        },
+        {
+          "bandMHz": 175,
+          "conditioner": "0x8891f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 69.26387737779234,
+          "minSeparationCodes": 50.30571374303795,
+          "payloadSHA256": "d55c9dd3b9897873f4927f87efd722b18ad369532b093f2d1f06e5a478402050",
+          "rangeMV": 2000
+        },
+        {
+          "bandMHz": 300,
+          "conditioner": "0x8091f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 69.26387737779234,
+          "minSeparationCodes": 50.08061852648997,
+          "payloadSHA256": "c846bf0fdb319ec1c6e2221f0678336d527aada1fbf97815cbdae1ce3d76b37d",
+          "rangeMV": 2000
+        },
+        {
+          "bandMHz": 20,
+          "conditioner": "0x4511f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 51.236660612779744,
+          "minSeparationCodes": 50.109528815286,
+          "payloadSHA256": "4467b31f94b5cdc5f106a7b8b896b9670a8e275f3be9d8345be48c781d76a6c3",
+          "rangeMV": 5000
+        },
+        {
+          "bandMHz": 175,
+          "conditioner": "0x4911f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 51.23666061277974,
+          "minSeparationCodes": 50.109528815286,
+          "payloadSHA256": "5864116a3f4c950f15367cd144b02305f078b11b0906a9129132070e426ead69",
+          "rangeMV": 5000
+        },
+        {
+          "bandMHz": 300,
+          "conditioner": "0x4111f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 51.236660612779744,
+          "minSeparationCodes": 50.10952881528599,
+          "payloadSHA256": "60338f970ac9086a7effe19155212ebe54f1998da04168ea421ef412bc819e52",
+          "rangeMV": 5000
+        },
+        {
+          "bandMHz": 20,
+          "conditioner": "0x4431f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 51.35152621858788,
+          "minSeparationCodes": 50.25557537413661,
+          "payloadSHA256": "6677bf033a63bf5a372fa1b97ba0df6d3b5538f7204b2650df956e5faf0433cd",
+          "rangeMV": 10000
+        },
+        {
+          "bandMHz": 175,
+          "conditioner": "0x4831f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 51.35152621858788,
+          "minSeparationCodes": 50.25557537413661,
+          "payloadSHA256": "9ff1ea29350683efec924ad26635755ee212b5fcfe0b037f9401706753148426",
+          "rangeMV": 10000
+        },
+        {
+          "bandMHz": 300,
+          "conditioner": "0x4031f56de",
+          "kernelChecks": 7050,
+          "maxSeparationCodes": 51.52812125098825,
+          "minSeparationCodes": 50.25557537413662,
+          "payloadSHA256": "c8451f420305163161477c02d830e910ce611eff9be01daf4acab60b3f83b2d4",
+          "rangeMV": 10000
+        }
+      ]
+    }
+  ],
+  "physicalInputsVerified": false,
+  "selector": 10,
+  "session": 108
+}

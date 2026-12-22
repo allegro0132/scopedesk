@@ -1,0 +1,480 @@
+{
+  "probeVersion": 276,
+  "transport": "inProcess",
+  "ports": [
+    2,
+    3
+  ],
+  "coldReader": "pxie.py + PXIeHost",
+  "negativeClientTests": 2,
+  "preparationActions": 20,
+  "analogActions": 6,
+  "patternPackets": {
+    "A": {
+      "source": "internalFlash11",
+      "samples": 96,
+      "minCode": 341,
+      "maxCode": 1023,
+      "periodPerLane": 11,
+      "pulseCode": 341
+    },
+    "B": {
+      "source": "internalFlash11",
+      "samples": 96,
+      "minCode": 341,
+      "maxCode": 1023,
+      "periodPerLane": 11,
+      "pulseCode": 341
+    }
+  },
+  "pairedInventories": [
+    "before",
+    "prepared",
+    "analog-complete",
+    "joint-1",
+    "joint-2"
+  ],
+  "analog": {
+    "tableBytes": [
+      28672,
+      28672
+    ],
+    "tableSHA256": [
+      "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+    ],
+    "adcCores": [
+      4,
+      4
+    ],
+    "screeningPerCard": 408,
+    "responses": [
+      {
+        "card": "A",
+        "columns": [
+          0,
+          1
+        ],
+        "initial": 1.3958333333333333,
+        "input": 0,
+        "measuredStep": 234.10416666666669,
+        "negative": -117.41666666666667,
+        "positive": 116.6875,
+        "predictedStep": 235.80245810596566,
+        "returned": 1.375
+      },
+      {
+        "card": "A",
+        "columns": [
+          2,
+          3
+        ],
+        "initial": 1.5,
+        "input": 1,
+        "measuredStep": 224.375,
+        "negative": -110.95833333333333,
+        "positive": 113.41666666666667,
+        "predictedStep": 227.11486978335168,
+        "returned": 0.5
+      },
+      {
+        "card": "B",
+        "columns": [
+          0,
+          1
+        ],
+        "initial": 2.2708333333333335,
+        "input": 0,
+        "measuredStep": 226.02083333333334,
+        "negative": -111.10416666666667,
+        "positive": 114.91666666666667,
+        "predictedStep": 229.33562846030645,
+        "returned": 1.4791666666666667
+      },
+      {
+        "card": "B",
+        "columns": [
+          2,
+          3
+        ],
+        "initial": 1.7291666666666667,
+        "input": 1,
+        "measuredStep": 226.52083333333334,
+        "negative": -111.54166666666667,
+        "positive": 114.97916666666667,
+        "predictedStep": 228.67642835580122,
+        "returned": 1.7708333333333333
+      }
+    ]
+  },
+  "externalChannelMappingVerified": false,
+  "voltageScaleVerified": false,
+  "armed": true,
+  "jointSeries": [
+    {
+      "version": 276,
+      "fixture": false,
+      "sharedTrigger": true,
+      "triggerInput": "A0",
+      "triggerChoice": 33,
+      "rising": true,
+      "levelMV": 0,
+      "backplane": "PXI_Trig0",
+      "externalInputs": false,
+      "calibrated": false,
+      "physicalChannelsVerified": false,
+      "timebaseVerified": false,
+      "relativeDelayVerified": false,
+      "internalStep": true,
+      "recordsPerCard": 4,
+      "armsPerCard": 1,
+      "referenceTicks": [
+        [
+          15740815964,
+          15765827987,
+          15790995898,
+          15816376269
+        ],
+        [
+          15418305801,
+          15443317824,
+          15468485735,
+          15493866106
+        ]
+      ],
+      "intervals": [
+        {
+          "first": 1,
+          "last": 2,
+          "ticksA": 25012023,
+          "ticksB": 25012023
+        },
+        {
+          "first": 1,
+          "last": 3,
+          "ticksA": 50179934,
+          "ticksB": 50179934
+        },
+        {
+          "first": 2,
+          "last": 3,
+          "ticksA": 25167911,
+          "ticksB": 25167911
+        },
+        {
+          "first": 1,
+          "last": 4,
+          "ticksA": 75560305,
+          "ticksB": 75560305
+        },
+        {
+          "first": 2,
+          "last": 4,
+          "ticksA": 50548282,
+          "ticksB": 50548282
+        },
+        {
+          "first": 3,
+          "last": 4,
+          "ticksA": 25380371,
+          "ticksB": 25380371
+        }
+      ],
+      "spacingTicks": [
+        75560305,
+        75560305
+      ],
+      "intervalDeltaTicks": 0,
+      "equalSpacing": true,
+      "firstGroups": [
+        [
+          50705970,
+          197453922,
+          198701030,
+          200400709
+        ],
+        [
+          1313768,
+          197453920,
+          198701024,
+          200400704
+        ]
+      ],
+      "transferOrder": [
+        "B",
+        "A"
+      ],
+      "eventMasterUS": [
+        1120,
+        1093
+      ],
+      "masterWindowsUS": [
+        [
+          47654282285,
+          47654283743
+        ],
+        [
+          47654278240,
+          47654279678
+        ]
+      ],
+      "tableSHA256": [
+        "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+        "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+      ],
+      "frontPresets": [
+        1000,
+        1000
+      ],
+      "listenerFront": {
+        "rangeMV": 1000,
+        "bandMHz": 20,
+        "offsetDAC": [
+          32483,
+          31850
+        ],
+        "compensation": [
+          37436,
+          35438
+        ],
+        "checks": 3,
+        "commands": 20,
+        "writes": 44,
+        "setupUS": 107852,
+        "releaseUS": 95779,
+        "restored": true
+      },
+      "listenerWaitPolls": [
+        3,
+        5,
+        75,
+        145
+      ],
+      "armUS": 556094,
+      "jointPass": 1,
+      "previousReferenceTicks": [
+        0,
+        0
+      ],
+      "summaries": [
+        {
+          "pages": 212,
+          "physicalReads": 2758,
+          "splitWindows": 2,
+          "seams": 2748,
+          "anchors": 4,
+          "retainedBytes": 84477952,
+          "longestMasterUS": 602,
+          "totalMasterUS": 1297928,
+          "deltas": [
+            [
+              979605,
+              966224,
+              160,
+              237
+            ],
+            [
+              978353,
+              966363,
+              791,
+              170
+            ],
+            [
+              979172,
+              966396,
+              -338,
+              -331
+            ],
+            [
+              979392,
+              966538,
+              -56,
+              117
+            ]
+          ],
+          "dataSHA256": [
+            "2b02f2cc592bdf403804b3de5f4b5afeb26a16b05cdbc069b5d37f007b62d004",
+            "232777d7fd4c8262227aeade01d28d773efa923326c414edb21b7ab7da374274",
+            "08714158c794355a861531b0833929d002b5c3edc2e2a246c80b2ea8158dc16a",
+            "18d6c3394c0ecced9cb26fe06409a7bb9e543d0db8bb9468664b835c69475263"
+          ],
+          "bodySHA256": "cc807e5d7f302bb5923379885f2915defe37c3db85d9e2eee250fd03f678bcaa",
+          "triggerChoice": 33
+        },
+        {
+          "pages": 212,
+          "physicalReads": 2758,
+          "splitWindows": 2,
+          "seams": 2748,
+          "anchors": 4,
+          "retainedBytes": 84477952,
+          "longestMasterUS": 635,
+          "totalMasterUS": 1294466,
+          "deltas": [
+            [
+              251,
+              255,
+              29,
+              311
+            ],
+            [
+              -93,
+              441,
+              525,
+              232
+            ],
+            [
+              -251,
+              -609,
+              148,
+              175
+            ],
+            [
+              -494,
+              -569,
+              776,
+              388
+            ]
+          ],
+          "dataSHA256": [
+            "156702e821472ef4acf706c0295c6fd4bbf6057187e074d5a0206803de1c35dc",
+            "03d61ea15b84103a5bd0366185f078bd902e16383d7d067cd22a2d6c074385cb",
+            "c1ace2a6b315beed925af46e2c4515fbd271d38eee2ff93daebab22d95313f6e",
+            "2cb50322b9cf13c3ad9b9c64cdb74f942f29ce9b9537128806dcac496d74d9ce"
+          ],
+          "bodySHA256": "24035606bb4017c3f29477efc33c4f2ab38354247c93391f8e144e3e87dbbad1"
+        }
+      ],
+      "registryIDs": [
+        "0x10000104a",
+        "0x10000104b"
+      ],
+      "fileSHA256": "5d8a34f4cfdd9f49be33e835f3472b29f2a54530d1a44bf081314d79e9f3b3ab",
+      "fileBytes": 212497408
+    }
+  ],
+  "stop": {
+    "version": 276,
+    "passNumber": 2,
+    "triggerChoice": 36,
+    "source": "A1",
+    "rising": false,
+    "levelMV": 0,
+    "stage": "pages",
+    "card": "B",
+    "armed": true,
+    "accepted": false,
+    "lastRead": "0x21030",
+    "responseRecorded": false,
+    "linkPhase": 13,
+    "linkFailure": 28,
+    "waveFlags": 1153,
+    "linkFlags": 192,
+    "transferStartedForFailedRead": false,
+    "slot": 3,
+    "localIndex": 391,
+    "address": 524658048,
+    "bytes": 30976,
+    "completeFrames": [
+      2756,
+      2458
+    ],
+    "deliveredPages": [
+      212,
+      189
+    ],
+    "attemptedReads": [
+      2758,
+      2461
+    ],
+    "plannedReads": [
+      2758,
+      2758
+    ],
+    "firstGroups": [
+      [
+        50507283,
+        201254934,
+        198754648,
+        198302393
+      ],
+      [
+        1175256,
+        201254928,
+        198754648,
+        198302392
+      ]
+    ],
+    "referenceTicks": [
+      [
+        27469396393,
+        27494883542,
+        27520058156,
+        27545176238
+      ],
+      [
+        27146886230,
+        27172373379,
+        27197547993,
+        27222666075
+      ]
+    ],
+    "previousTicks": [
+      15816376269,
+      15493866106
+    ],
+    "intervals": [
+      {
+        "first": 1,
+        "last": 2,
+        "ticksA": 25487149,
+        "ticksB": 25487149
+      },
+      {
+        "first": 1,
+        "last": 3,
+        "ticksA": 50661763,
+        "ticksB": 50661763
+      },
+      {
+        "first": 2,
+        "last": 3,
+        "ticksA": 25174614,
+        "ticksB": 25174614
+      },
+      {
+        "first": 1,
+        "last": 4,
+        "ticksA": 75779845,
+        "ticksB": 75779845
+      },
+      {
+        "first": 2,
+        "last": 4,
+        "ticksA": 50292696,
+        "ticksB": 50292696
+      },
+      {
+        "first": 3,
+        "last": 4,
+        "ticksA": 25118082,
+        "ticksB": 25118082
+      }
+    ],
+    "timebaseVerified": false,
+    "relativeDelayVerified": false,
+    "restored": [
+      true,
+      false
+    ],
+    "retained": [
+      false,
+      false
+    ],
+    "pciCommands": [
+      0,
+      0
+    ],
+    "rejectionSHA256": "96c6af4ad3060c99a23600e3d61cdd90569f830581fcb0bae8806caf7e8c8101"
+  }
+}

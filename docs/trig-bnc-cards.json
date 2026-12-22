@@ -1,0 +1,417 @@
+{
+  "acquisition": [
+    {
+      "bank": 4,
+      "cores": [
+        [
+          0,
+          1
+        ],
+        [
+          2,
+          3
+        ]
+      ],
+      "divisor": 1
+    },
+    {
+      "bank": 0,
+      "cores": [
+        [
+          0
+        ],
+        [
+          2
+        ]
+      ],
+      "divisor": 500
+    },
+    {
+      "bank": 0,
+      "cores": [
+        [
+          0
+        ],
+        [
+          2
+        ]
+      ],
+      "divisor": 12500
+    }
+  ],
+  "analogPaths": 3,
+  "externalSignalVerified": false,
+  "hardwareAccess": false,
+  "lookup": {
+    "aliases": 783,
+    "queries": 1026,
+    "unique": 486
+  },
+  "niScope": "26.8.0",
+  "offline": true,
+  "product": "PXIe-5160 (2 CH)",
+  "runs": {
+    "synthetic": {
+      "comparisons": 128,
+      "sampleAt40mV": [
+        {
+          "bias": 31905,
+          "calibratedSpanV": 6.050000190734863,
+          "centerV": -3.5826679671509455e-06,
+          "compensation": 32846,
+          "coupling": "DC",
+          "highDAC": 2101,
+          "levelMV": 40,
+          "lowDAC": 2047,
+          "offsetV": -3.5826679671509455e-06,
+          "ohm": 50,
+          "rising": false,
+          "tableDelayNS": -1.329999999022391
+        },
+        {
+          "bias": 31905,
+          "calibratedSpanV": 6.050000190734863,
+          "centerV": -3.5826679671509455e-06,
+          "compensation": 32846,
+          "coupling": "DC",
+          "highDAC": 2068,
+          "levelMV": 40,
+          "lowDAC": 2009,
+          "offsetV": -3.5826679671509455e-06,
+          "ohm": 50,
+          "rising": true,
+          "tableDelayNS": 1.329999999022391
+        },
+        {
+          "bias": 31904,
+          "calibratedSpanV": 6.070000171661377,
+          "centerV": 0.0,
+          "compensation": 32846,
+          "coupling": "AC",
+          "highDAC": 2100,
+          "levelMV": 40,
+          "lowDAC": 2047,
+          "offsetV": -4.6417341683679234e-05,
+          "ohm": 50,
+          "rising": false,
+          "tableDelayNS": -1.329999999022391
+        },
+        {
+          "bias": 31904,
+          "calibratedSpanV": 6.070000171661377,
+          "centerV": 0.0,
+          "compensation": 32846,
+          "coupling": "AC",
+          "highDAC": 2068,
+          "levelMV": 40,
+          "lowDAC": 2009,
+          "offsetV": -4.6417341683679234e-05,
+          "ohm": 50,
+          "rising": true,
+          "tableDelayNS": 1.329999999022391
+        },
+        {
+          "bias": 31035,
+          "calibratedSpanV": 11.1850004196167,
+          "centerV": -7.653877207886546e-05,
+          "compensation": 47321,
+          "coupling": "DC",
+          "highDAC": 2098,
+          "levelMV": 40,
+          "lowDAC": 2043,
+          "offsetV": -7.653877207886546e-05,
+          "ohm": 1000000,
+          "rising": false,
+          "tableDelayNS": -1.329999999022391
+        },
+        {
+          "bias": 31035,
+          "calibratedSpanV": 11.1850004196167,
+          "centerV": -7.653877207886546e-05,
+          "compensation": 47321,
+          "coupling": "DC",
+          "highDAC": 2064,
+          "levelMV": 40,
+          "lowDAC": 2002,
+          "offsetV": -7.653877207886546e-05,
+          "ohm": 1000000,
+          "rising": true,
+          "tableDelayNS": 1.329999999022391
+        },
+        {
+          "bias": 31035,
+          "calibratedSpanV": 11.1850004196167,
+          "centerV": 0.0,
+          "compensation": 47321,
+          "coupling": "AC",
+          "highDAC": 2098,
+          "levelMV": 40,
+          "lowDAC": 2043,
+          "offsetV": -7.653877207886546e-05,
+          "ohm": 1000000,
+          "rising": false,
+          "tableDelayNS": -1.329999999022391
+        },
+        {
+          "bias": 31035,
+          "calibratedSpanV": 11.1850004196167,
+          "centerV": 0.0,
+          "compensation": 47321,
+          "coupling": "AC",
+          "highDAC": 2064,
+          "levelMV": 40,
+          "lowDAC": 2002,
+          "offsetV": -7.653877207886546e-05,
+          "ohm": 1000000,
+          "rising": true,
+          "tableDelayNS": 1.329999999022391
+        }
+      ],
+      "serialAndWaits": 632,
+      "sha256": "e1799560a847a765af985a8b5445d5ff59213eb2e85b052f0ae213e9f438a3f6",
+      "virtualConfigurations": 8
+    },
+    "v240-A": {
+      "comparisons": 128,
+      "sampleAt40mV": [
+        {
+          "bias": 31184,
+          "calibratedSpanV": 6.148508071899414,
+          "centerV": 5.087447844213578e-06,
+          "compensation": 32767,
+          "coupling": "DC",
+          "highDAC": 2091,
+          "levelMV": 40,
+          "lowDAC": 2049,
+          "offsetV": 5.087447844213578e-06,
+          "ohm": 50,
+          "rising": false,
+          "tableDelayNS": -1.3087315675619493
+        },
+        {
+          "bias": 31184,
+          "calibratedSpanV": 6.148508071899414,
+          "centerV": 5.087447844213578e-06,
+          "compensation": 32767,
+          "coupling": "DC",
+          "highDAC": 2064,
+          "levelMV": 40,
+          "lowDAC": 2014,
+          "offsetV": 5.087447844213578e-06,
+          "ohm": 50,
+          "rising": true,
+          "tableDelayNS": -1.3087315675619493
+        },
+        {
+          "bias": 31182,
+          "calibratedSpanV": 6.148359298706055,
+          "centerV": 0.0,
+          "compensation": 32767,
+          "coupling": "AC",
+          "highDAC": 2091,
+          "levelMV": 40,
+          "lowDAC": 2049,
+          "offsetV": 3.3080643333960325e-05,
+          "ohm": 50,
+          "rising": false,
+          "tableDelayNS": -1.3087315675619493
+        },
+        {
+          "bias": 31182,
+          "calibratedSpanV": 6.148359298706055,
+          "centerV": 0.0,
+          "compensation": 32767,
+          "coupling": "AC",
+          "highDAC": 2064,
+          "levelMV": 40,
+          "lowDAC": 2014,
+          "offsetV": 3.3080643333960325e-05,
+          "ohm": 50,
+          "rising": true,
+          "tableDelayNS": -1.3087315675619493
+        },
+        {
+          "bias": 31301,
+          "calibratedSpanV": 11.269135475158691,
+          "centerV": 0.0,
+          "compensation": 47549,
+          "coupling": "DC",
+          "highDAC": 2089,
+          "levelMV": 40,
+          "lowDAC": 2045,
+          "offsetV": 0.0,
+          "ohm": 1000000,
+          "rising": false,
+          "tableDelayNS": -1.3087315675619493
+        },
+        {
+          "bias": 31301,
+          "calibratedSpanV": 11.269135475158691,
+          "centerV": 0.0,
+          "compensation": 47549,
+          "coupling": "DC",
+          "highDAC": 2059,
+          "levelMV": 40,
+          "lowDAC": 2007,
+          "offsetV": 0.0,
+          "ohm": 1000000,
+          "rising": true,
+          "tableDelayNS": -1.3087315675619493
+        },
+        {
+          "bias": 31301,
+          "calibratedSpanV": 11.269135475158691,
+          "centerV": 0.0,
+          "compensation": 47549,
+          "coupling": "AC",
+          "highDAC": 2089,
+          "levelMV": 40,
+          "lowDAC": 2045,
+          "offsetV": 0.0,
+          "ohm": 1000000,
+          "rising": false,
+          "tableDelayNS": -1.3087315675619493
+        },
+        {
+          "bias": 31301,
+          "calibratedSpanV": 11.269135475158691,
+          "centerV": 0.0,
+          "compensation": 47549,
+          "coupling": "AC",
+          "highDAC": 2059,
+          "levelMV": 40,
+          "lowDAC": 2007,
+          "offsetV": 0.0,
+          "ohm": 1000000,
+          "rising": true,
+          "tableDelayNS": -1.3087315675619493
+        }
+      ],
+      "serialAndWaits": 632,
+      "sha256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "virtualConfigurations": 8
+    },
+    "v240-B": {
+      "comparisons": 128,
+      "sampleAt40mV": [
+        {
+          "bias": 32300,
+          "calibratedSpanV": 6.110180854797363,
+          "centerV": -5.285953687526141e-06,
+          "compensation": 32767,
+          "coupling": "DC",
+          "highDAC": 2102,
+          "levelMV": 40,
+          "lowDAC": 2052,
+          "offsetV": -5.285953687526141e-06,
+          "ohm": 50,
+          "rising": false,
+          "tableDelayNS": -1.3167648083012296
+        },
+        {
+          "bias": 32300,
+          "calibratedSpanV": 6.110180854797363,
+          "centerV": -5.285953687526141e-06,
+          "compensation": 32767,
+          "coupling": "DC",
+          "highDAC": 2081,
+          "levelMV": 40,
+          "lowDAC": 2028,
+          "offsetV": -5.285953687526141e-06,
+          "ohm": 50,
+          "rising": true,
+          "tableDelayNS": -1.3167648083012296
+        },
+        {
+          "bias": 32308,
+          "calibratedSpanV": 6.110323905944824,
+          "centerV": 0.0,
+          "compensation": 32767,
+          "coupling": "AC",
+          "highDAC": 2102,
+          "levelMV": 40,
+          "lowDAC": 2052,
+          "offsetV": 1.3434025625130565e-05,
+          "ohm": 50,
+          "rising": false,
+          "tableDelayNS": -1.3167648083012296
+        },
+        {
+          "bias": 32308,
+          "calibratedSpanV": 6.110323905944824,
+          "centerV": 0.0,
+          "compensation": 32767,
+          "coupling": "AC",
+          "highDAC": 2081,
+          "levelMV": 40,
+          "lowDAC": 2028,
+          "offsetV": 1.3434025625130565e-05,
+          "ohm": 50,
+          "rising": true,
+          "tableDelayNS": -1.3167648083012296
+        },
+        {
+          "bias": 32426,
+          "calibratedSpanV": 11.313364028930664,
+          "centerV": 0.0,
+          "compensation": 47961,
+          "coupling": "DC",
+          "highDAC": 2100,
+          "levelMV": 40,
+          "lowDAC": 2047,
+          "offsetV": 0.0,
+          "ohm": 1000000,
+          "rising": false,
+          "tableDelayNS": -1.3167648083012296
+        },
+        {
+          "bias": 32426,
+          "calibratedSpanV": 11.313364028930664,
+          "centerV": 0.0,
+          "compensation": 47961,
+          "coupling": "DC",
+          "highDAC": 2077,
+          "levelMV": 40,
+          "lowDAC": 2021,
+          "offsetV": 0.0,
+          "ohm": 1000000,
+          "rising": true,
+          "tableDelayNS": -1.3167648083012296
+        },
+        {
+          "bias": 32426,
+          "calibratedSpanV": 11.313364028930664,
+          "centerV": 0.0,
+          "compensation": 47961,
+          "coupling": "AC",
+          "highDAC": 2100,
+          "levelMV": 40,
+          "lowDAC": 2047,
+          "offsetV": 0.0,
+          "ohm": 1000000,
+          "rising": false,
+          "tableDelayNS": -1.3167648083012296
+        },
+        {
+          "bias": 32426,
+          "calibratedSpanV": 11.313364028930664,
+          "centerV": 0.0,
+          "compensation": 47961,
+          "coupling": "AC",
+          "highDAC": 2077,
+          "levelMV": 40,
+          "lowDAC": 2021,
+          "offsetV": 0.0,
+          "ohm": 1000000,
+          "rising": true,
+          "tableDelayNS": -1.3167648083012296
+        }
+      ],
+      "serialAndWaits": 632,
+      "sha256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "virtualConfigurations": 8
+    }
+  },
+  "triggerSlot": 2,
+  "unlistedControlSource": 8
+}

@@ -1,0 +1,42 @@
+{
+  "probeVersion": 278,
+  "origin": "directDMA",
+  "frameSHA256": [
+    "f84811765eefa83d616e76d8ad6d29411c0e893e0a0abb03b893a800328ab302",
+    "e3f9c3470b2445085b511849a499af893a23dcad0137f332b196c7c4797e6192"
+  ],
+  "divisor": 6250,
+  "manifestSHA256": "9140291397b00806c5fbcff7ec04a565795330b899edb58eb97eb3e3ee145451",
+  "windowsPerCard": 1042,
+  "triggerShared": true,
+  "phaseVerified": false,
+  "timebaseVerified": false,
+  "synchronized": false,
+  "comparison": {
+    "commonBeginUS": 32116,
+    "commonEndUS": 20016218,
+    "a": {
+      "observations": 1040,
+      "maxReadUS": 21,
+      "groupsPerSecond": 200005.6279537998,
+      "endpointGroupsPerSecond": 200005.64450723026,
+      "maxResidualGroups": 4.185939362196267,
+      "lowerAdvanceGroups": 3989832.0,
+      "upperAdvanceGroups": 3997488.0
+    },
+    "b": {
+      "observations": 1040,
+      "maxReadUS": 22,
+      "groupsPerSecond": 200005.64710453295,
+      "endpointGroupsPerSecond": 200005.74462956088,
+      "maxResidualGroups": 4.072053367766694,
+      "lowerAdvanceGroups": 3989928.0,
+      "upperAdvanceGroups": 3997424.0
+    },
+    "bOverAPPM": 0.09575097137393129,
+    "endpointBOverAPPM": 0.5005975249883221,
+    "fittedDifferenceGroups": 0.382710204883201,
+    "lowerDifferenceGroups": -7560.0,
+    "upperDifferenceGroups": 7592.0
+  }
+}

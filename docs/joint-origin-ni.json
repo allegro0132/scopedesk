@@ -1,0 +1,127 @@
+{
+  "ni": "26.8",
+  "source": "virtual",
+  "allFrames": true,
+  "layouts": [
+    {
+      "records": 2,
+      "percent": 25,
+      "pre": 659984,
+      "post": 1979952,
+      "firstGroups": [
+        48008,
+        32888846
+      ],
+      "configuration": 319,
+      "preTicks": 82498,
+      "postTicks": 247503,
+      "configurationSHA256": "5e00b71ddc46b7e877e2afdc267b89a1c5f81adf37306cba5dc5a328378d0f02",
+      "dmaCalls": 1379,
+      "splitFrames": 1,
+      "fetches": 1379,
+      "readoutOperations": 39991,
+      "events": "analog+TDC",
+      "eventWords": 10
+    },
+    {
+      "records": 2,
+      "percent": 50,
+      "pre": 1319968,
+      "post": 1319968,
+      "firstGroups": [
+        48008,
+        32228862
+      ],
+      "configuration": 319,
+      "preTicks": 164996,
+      "postTicks": 165005,
+      "configurationSHA256": "96b6a25e3722259188d10375b3bd0d45de6f54d9be3af4c214d62de8d58b016d",
+      "dmaCalls": 1379,
+      "splitFrames": 1,
+      "fetches": 1379,
+      "readoutOperations": 39991,
+      "events": "analog+TDC",
+      "eventWords": 10
+    },
+    {
+      "records": 2,
+      "percent": 75,
+      "pre": 1979952,
+      "post": 659984,
+      "firstGroups": [
+        48008,
+        31568878
+      ],
+      "configuration": 319,
+      "preTicks": 247494,
+      "postTicks": 82507,
+      "configurationSHA256": "0ef0099a58eef2775b108c9665f0f57bfc8e5870443aef3f9eb818137935864e",
+      "dmaCalls": 1379,
+      "splitFrames": 1,
+      "fetches": 1379,
+      "readoutOperations": 39991,
+      "events": "analog+TDC",
+      "eventWords": 10
+    },
+    {
+      "records": 2,
+      "percent": 25,
+      "pre": 659984,
+      "post": 1979952,
+      "firstGroups": [
+        48008,
+        32888840
+      ],
+      "configuration": 319,
+      "preTicks": 82498,
+      "postTicks": 247503,
+      "configurationSHA256": "dd5f330b398e3eff7b2c820984427d67dd65a26e1a92def5675eef239cc07765",
+      "dmaCalls": 1379,
+      "splitFrames": 1,
+      "fetches": 1379,
+      "readoutOperations": 39991,
+      "events": "digital",
+      "eventWords": 8
+    },
+    {
+      "records": 2,
+      "percent": 50,
+      "pre": 1319968,
+      "post": 1319968,
+      "firstGroups": [
+        48008,
+        32228856
+      ],
+      "configuration": 319,
+      "preTicks": 164996,
+      "postTicks": 165005,
+      "configurationSHA256": "f6d6da92ca0511f704da3f5bda37f19ddbfd468caaaafa4dae0968419e5a4f31",
+      "dmaCalls": 1379,
+      "splitFrames": 1,
+      "fetches": 1379,
+      "readoutOperations": 39991,
+      "events": "digital",
+      "eventWords": 8
+    },
+    {
+      "records": 2,
+      "percent": 75,
+      "pre": 1979952,
+      "post": 659984,
+      "firstGroups": [
+        48008,
+        31568872
+      ],
+      "configuration": 319,
+      "preTicks": 247494,
+      "postTicks": 82507,
+      "configurationSHA256": "863693cfdc951aed1ef4a2720c04d9d152f1bfb7e81470e984799a85c1817e6a",
+      "dmaCalls": 1379,
+      "splitFrames": 1,
+      "fetches": 1379,
+      "readoutOperations": 39991,
+      "events": "digital",
+      "eventWords": 8
+    }
+  ]
+}

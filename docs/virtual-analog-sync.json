@@ -1,0 +1,99 @@
+{
+  "comparisons": 8,
+  "measuredEdges": 0,
+  "receiver": [
+    [
+      "W",
+      133720,
+      65800
+    ],
+    [
+      "W",
+      133916,
+      393231
+    ]
+  ],
+  "sender": {
+    "outputFirst": {
+      "finalMuxShadow": 393231,
+      "install": [
+        [
+          "W",
+          133648,
+          8994
+        ],
+        [
+          "W",
+          133720,
+          6553928
+        ]
+      ],
+      "neutralSimulation": [
+        [
+          "W",
+          133648,
+          0
+        ],
+        [
+          "W",
+          133720,
+          0
+        ]
+      ],
+      "release": [
+        [
+          "W",
+          133648,
+          8226
+        ],
+        [
+          "W",
+          133720,
+          4456448
+        ]
+      ]
+    },
+    "routeFirst": {
+      "finalMuxShadow": 393231,
+      "install": [
+        [
+          "W",
+          133720,
+          6553928
+        ],
+        [
+          "W",
+          133648,
+          8994
+        ]
+      ],
+      "neutralSimulation": [
+        [
+          "W",
+          133648,
+          0
+        ],
+        [
+          "W",
+          133720,
+          0
+        ]
+      ],
+      "release": [
+        [
+          "W",
+          133648,
+          8226
+        ],
+        [
+          "W",
+          133720,
+          4456448
+        ]
+      ]
+    }
+  },
+  "sharedAnalogHardwareVerified": false,
+  "signalPropagationVerified": false,
+  "virtual": true
+}

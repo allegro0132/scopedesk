@@ -6,21 +6,37 @@ struct Waveform {
     static let maxSamples = 2_000_000
     let startS: Double
     let intervalS: Double
+    private let anchorS: Double
+    private let firstTick: Double
     let volts: [String: [Double]]
     let count: Int
 
     init(startS: Double, intervalS: Double, volts: [String: [Double]]) throws {
+        try self.init(anchorS:startS,firstTick:0,intervalS:intervalS,volts:volts)
+    }
+
+    /// Retain the event origin when paging. Combining integer sample indices
+    /// first makes the trigger instant independent of the page boundary.
+    func time(at index: Int) -> Double {
+        anchorS + (firstTick + Double(index)) * intervalS
+    }
+
+    init(anchorS: Double, firstTick: Double, intervalS: Double, volts: [String: [Double]]) throws {
+        let startS=anchorS+firstTick*intervalS
         guard let count = volts.values.first?.count, (1...Self.maxSamples).contains(count) else {
             throw ScopeError("每个通道须有 1 至 200 万个样点")
         }
         // Keep squared samples and their complete sum representable.
         let limit = sqrt(Double.greatestFiniteMagnitude / Double(count) / 2)
         guard
+              firstTick.isFinite, firstTick.rounded()==firstTick, abs(firstTick) <= 0x1p52,
               startS.isFinite, intervalS.isFinite, intervalS > 0, (1 / intervalS).isFinite,
               (startS + Double(count) * intervalS).isFinite, startS + intervalS > startS,
               Set(volts.keys).isSubset(of: ScopeSettings.names),
               volts.values.allSatisfy({ $0.count == count && $0.allSatisfy { $0.isFinite && abs($0) <= limit } })
         else { throw ScopeError("波形的时间轴、通道或电压数据无效") }
+        self.anchorS=anchorS
+        self.firstTick=firstTick
         self.startS = startS
         self.intervalS = intervalS
         self.volts = volts
@@ -205,7 +221,7 @@ struct Waveform {
         let traces = window.channels.compactMap { volts[$0] }
         var output = "time_s," + window.channels.joined(separator: ",") + "\n"
         for i in window.range {
-            let time = relative ? Double(i - window.reference) * intervalS : startS + Double(i) * intervalS
+            let time = relative ? Double(i - window.reference) * intervalS : self.time(at:i)
             output += String(time)
             for trace in traces { output += "," + String(trace[i]) }
             output += "\n"

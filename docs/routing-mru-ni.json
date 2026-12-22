@@ -1,0 +1,402 @@
+{
+  "hardwareAccess": false,
+  "arbitrationTested": false,
+  "package": "ni-mru-dkms_26.8.0.49403-0+f251_amd64.deb",
+  "kernelSHA256": "469876d4012957200ebe15e0028493ddb4469b3c3e3236d3a29fcd733fc9dfd9",
+  "tables": {
+    "aliases": 158,
+    "nodes": 70,
+    "edges": 433,
+    "selectors": 27,
+    "actions": 1177
+  },
+  "empty": {
+    "pairs": 4830,
+    "reachable": 847,
+    "direct": 433,
+    "through": 46,
+    "falsePathsWithoutIntermediateFilter": 307,
+    "wrongCostsWithoutIntermediateFilter": 155
+  },
+  "merges": {
+    "pairs": 11103,
+    "sameOption": 437,
+    "oppositeInversionSameSource": 8,
+    "sourceConflict": 10658
+  },
+  "examples": [
+    {
+      "source": "FrequencyOut",
+      "destination": "PFI1",
+      "inUse": null,
+      "nodes": [
+        36,
+        13
+      ],
+      "selectors": [
+        7
+      ],
+      "cost": 94
+    },
+    {
+      "source": "FrequencyOut",
+      "destination": "ReferenceTrigger",
+      "inUse": null,
+      "nodes": [
+        36,
+        69,
+        40
+      ],
+      "selectors": [
+        20,
+        25
+      ],
+      "cost": 74
+    },
+    {
+      "source": "TestTone",
+      "destination": "PFI1",
+      "inUse": null,
+      "nodes": [
+        51,
+        13
+      ],
+      "selectors": [
+        7
+      ],
+      "cost": 94
+    },
+    {
+      "source": "TestTone",
+      "destination": "ReferenceTrigger",
+      "inUse": null,
+      "nodes": [
+        51,
+        69,
+        40
+      ],
+      "selectors": [
+        20,
+        25
+      ],
+      "cost": 74
+    },
+    {
+      "source": "PFI1",
+      "destination": "ReferenceTrigger",
+      "inUse": null,
+      "nodes": [
+        13,
+        69,
+        40
+      ],
+      "selectors": [
+        20,
+        25
+      ],
+      "cost": 74
+    },
+    {
+      "source": "PFI0",
+      "destination": "ReferenceTrigger",
+      "inUse": null,
+      "nodes": [
+        12,
+        69,
+        40
+      ],
+      "selectors": [
+        20,
+        25
+      ],
+      "cost": 74
+    },
+    {
+      "source": "ReferenceTrigger",
+      "destination": "PXI_Trig0",
+      "inUse": null,
+      "nodes": [
+        40,
+        2
+      ],
+      "selectors": [
+        9
+      ],
+      "cost": 99
+    },
+    {
+      "source": "PXI_Trig0",
+      "destination": "ReferenceTrigger",
+      "inUse": null,
+      "nodes": [
+        2,
+        69,
+        40
+      ],
+      "selectors": [
+        20,
+        25
+      ],
+      "cost": 74
+    },
+    {
+      "source": "PXI_Trig0",
+      "destination": "StartTrigger",
+      "inUse": null,
+      "nodes": [
+        2,
+        68,
+        39
+      ],
+      "selectors": [
+        17,
+        22
+      ],
+      "cost": 72
+    },
+    {
+      "source": "StartTrigger",
+      "destination": "PXI_Trig0",
+      "inUse": null,
+      "nodes": [
+        39,
+        2
+      ],
+      "selectors": [
+        9
+      ],
+      "cost": 99
+    },
+    {
+      "source": "SoftwareStart",
+      "destination": "StartTrigger",
+      "inUse": null,
+      "nodes": [
+        57,
+        68,
+        39
+      ],
+      "selectors": [
+        17,
+        22
+      ],
+      "cost": 72
+    },
+    {
+      "source": "SoftwareReference",
+      "destination": "ReferenceTrigger",
+      "inUse": null,
+      "nodes": [
+        60,
+        69,
+        40
+      ],
+      "selectors": [
+        20,
+        25
+      ],
+      "cost": 74
+    },
+    {
+      "source": "AnalogFEMTrigger",
+      "destination": "TDCInput",
+      "inUse": null,
+      "nodes": [
+        41,
+        43
+      ],
+      "selectors": [
+        0
+      ],
+      "cost": 6
+    },
+    {
+      "source": "AnalogFEMTrigger",
+      "destination": "ReferenceTrigger",
+      "inUse": null,
+      "nodes": [],
+      "selectors": [],
+      "cost": null
+    },
+    {
+      "source": "SampleClock",
+      "destination": "ChuckTDC/PFI1",
+      "inUse": null,
+      "nodes": [
+        45,
+        61
+      ],
+      "selectors": [
+        2
+      ],
+      "cost": 4
+    },
+    {
+      "source": "SampleClock",
+      "destination": "PFI1",
+      "inUse": null,
+      "nodes": [],
+      "selectors": [],
+      "cost": null
+    },
+    {
+      "source": "ClkIn",
+      "destination": "SampleClock",
+      "inUse": null,
+      "nodes": [
+        10,
+        45
+      ],
+      "selectors": [
+        3
+      ],
+      "cost": 8
+    },
+    {
+      "source": "ClkIn",
+      "destination": "ReferenceClock",
+      "inUse": null,
+      "nodes": [
+        10,
+        46
+      ],
+      "selectors": [
+        4
+      ],
+      "cost": 8
+    },
+    {
+      "source": "ClkIn",
+      "destination": "ClkOut",
+      "inUse": null,
+      "nodes": [],
+      "selectors": [],
+      "cost": null
+    },
+    {
+      "source": "ReferenceClock",
+      "destination": "ClkOut",
+      "inUse": null,
+      "nodes": [
+        46,
+        11
+      ],
+      "selectors": [
+        5
+      ],
+      "cost": 2
+    },
+    {
+      "source": "PXI_Clk10",
+      "destination": "ReferenceClock",
+      "inUse": null,
+      "nodes": [
+        54,
+        46
+      ],
+      "selectors": [
+        4
+      ],
+      "cost": 8
+    },
+    {
+      "source": "Internal10MHzOsc",
+      "destination": "ReferenceClock",
+      "inUse": null,
+      "nodes": [
+        47,
+        46
+      ],
+      "selectors": [
+        4
+      ],
+      "cost": 8
+    },
+    {
+      "source": "FrequencyOut",
+      "destination": "PFI1",
+      "inUse": {
+        "selector": 7,
+        "source": "TestTone"
+      },
+      "nodes": [],
+      "selectors": [],
+      "cost": null
+    },
+    {
+      "source": "FrequencyOut",
+      "destination": "ReferenceTrigger",
+      "inUse": {
+        "selector": 7,
+        "source": "TestTone"
+      },
+      "nodes": [
+        36,
+        69,
+        40
+      ],
+      "selectors": [
+        20,
+        25
+      ],
+      "cost": 74
+    },
+    {
+      "source": "FrequencyOut",
+      "destination": "ReferenceTrigger",
+      "inUse": {
+        "selector": 20,
+        "source": "TestTone"
+      },
+      "nodes": [],
+      "selectors": [],
+      "cost": null
+    },
+    {
+      "source": "FrequencyOut",
+      "destination": "ReferenceTrigger",
+      "inUse": {
+        "selector": 20,
+        "source": "TopazDSFInput/StretchedTrigResource"
+      },
+      "nodes": [
+        36,
+        63,
+        69,
+        40
+      ],
+      "selectors": [
+        21,
+        20,
+        25
+      ],
+      "cost": 150
+    },
+    {
+      "source": "FrequencyOut",
+      "destination": "ReferenceTrigger",
+      "inUse": {
+        "selector": 20,
+        "source": "FrequencyOut"
+      },
+      "nodes": [
+        36,
+        69,
+        40
+      ],
+      "selectors": [
+        20,
+        25
+      ],
+      "cost": 74
+    }
+  ],
+  "occupied": {
+    "settings": 437,
+    "pairs": 2110710,
+    "unchangedCost": 341561,
+    "higherCost": 493,
+    "blocked": 28085,
+    "costMatrixSHA256": "5f4b39cd386d075b72b4100d8e1cdeae42be12b3de14b4381ea0e3df5beb54c3"
+  }
+}

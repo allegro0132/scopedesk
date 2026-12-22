@@ -1,0 +1,95 @@
+{
+  "automaticDAC": 65535,
+  "cards": {
+    "A": {
+      "slopeFloatBits": "5651ff09",
+      "stepAS": 17324,
+      "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "zero": 21223
+    },
+    "B": {
+      "slopeFloatBits": "56534c0c",
+      "stepAS": 17217,
+      "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "zero": 21152
+    }
+  },
+  "device": "Topaz",
+  "driver": "26.8",
+  "hardwareWrites": 0,
+  "lookupOrder": [
+    127,
+    38,
+    37
+  ],
+  "methods": {
+    "LizardMultipleTClkTimebaseAdjustmentSettings": "0x26b650",
+    "LizardReferenceClockSettings": "0x270320",
+    "LizardVCXOPhaseDACSettings": "0x270370",
+    "TomicTClkClockingSettings": "0x372b80"
+  },
+  "optional10MHzKeysRegistered": false,
+  "phaseApplied": false,
+  "phaseKeys": [
+    {
+      "id": 37,
+      "name": "VCXOPhaseDacSlope",
+      "offset": 8120,
+      "typeID": 7
+    },
+    {
+      "id": 38,
+      "name": "VCXOPhaseDacZero",
+      "offset": 8124,
+      "typeID": 1
+    }
+  ],
+  "probeVersion": 190,
+  "referenceHz": 10000000,
+  "sampleRateHz": 1250000000,
+  "source": "emulatedSettings",
+  "synchronized": false,
+  "tickCountByDelayPS": [
+    [
+      0,
+      0
+    ],
+    [
+      399,
+      0
+    ],
+    [
+      400,
+      1
+    ],
+    [
+      1199,
+      1
+    ],
+    [
+      1200,
+      2
+    ],
+    [
+      2000,
+      3
+    ],
+    [
+      5999,
+      7
+    ],
+    [
+      6000,
+      0
+    ],
+    [
+      6400,
+      0
+    ],
+    [
+      6820,
+      9
+    ]
+  ],
+  "timebaseVerified": false
+}

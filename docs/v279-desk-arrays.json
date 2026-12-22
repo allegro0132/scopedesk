@@ -1,0 +1,40 @@
+{
+  "niArraySHA256": [
+    [
+      "ac4d6e42420772bd14b7de68ff5bff352d5fddc086761f5e12d8ac585c351c56",
+      "f8486d12f73b8616c15ab2e1e3057c0496007865d91a35cfd18e7d0a8e3c6896"
+    ],
+    [
+      "7e3e302ca359b18fab1016bab184ef7a67c4f9adcdc23c17980486c744d93c4c",
+      "34db569782d4f53f44dc6a26b84d404bfa33811da519ce14764687870145efdd"
+    ]
+  ],
+  "origin": "directDMA",
+  "probeVersion": 279,
+  "divisor": 6250,
+  "indexSHA256": "2e8697e27e2c5e6c10b34dda377ed90182d5c00082a9a0203511573e8fb2f58d",
+  "trigger": "independent",
+  "cards": [
+    "A",
+    "B"
+  ],
+  "scaled": true,
+  "linked": true,
+  "adcCodes": 32010240,
+  "rowsPerInput": [
+    8002560,
+    8002560
+  ],
+  "bytes": 64020736,
+  "arraySHA256": [
+    "b2f85fedc9744a516e2a25f322d62e2458c0cfa03fed213d131c7bb4ee989303",
+    "2d5235310d42a8b93df9dee9f8b2b98227d497532f02b67375d83605e026af71"
+  ],
+  "frameSHA256": [
+    "3d3a6537d3e1f3f7a3ab80df2a975834e282a20daa7bd0a2c1b6cc3c1695426f",
+    "3d3dbb903746ebd7ff673f60879c070d2348b1210b829f9db21979e4ca6a9f3e"
+  ],
+  "logicalWindows": 2084,
+  "physicalReads": 2084,
+  "rollovers": 0
+}

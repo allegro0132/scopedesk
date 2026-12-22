@@ -1,0 +1,117 @@
+{
+  "probeVersion": 277,
+  "ports": [
+    2,
+    3
+  ],
+  "transport": "inProcess",
+  "services": [
+    4295149732,
+    4295149731
+  ],
+  "negativeClientTests": 2,
+  "referenceSource": "PXI_Clk10",
+  "calibration": {
+    "A": {
+      "sha256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce",
+      "bytes": 28672,
+      "checked": 6
+    },
+    "B": {
+      "sha256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d",
+      "bytes": 28672,
+      "checked": 6
+    }
+  },
+  "boundaries": [
+    "prepared",
+    "calibration-a",
+    "calibration-b",
+    "paired-start"
+  ],
+  "screeningPerCard": 408,
+  "started": true,
+  "selectors": [
+    {
+      "card": "A",
+      "before": 2,
+      "setup": 245878,
+      "selected": 8195,
+      "confirmed": 8195,
+      "released": 245878,
+      "quiet": 3,
+      "moving": 3,
+      "pins": 127,
+      "final": 1,
+      "pciCommand": 0
+    },
+    {
+      "card": "B",
+      "before": 2,
+      "setup": 245878,
+      "selected": 245879,
+      "confirmed": 245879,
+      "released": 245878,
+      "quiet": 3,
+      "moving": 3,
+      "pins": 127,
+      "final": 1,
+      "pciCommand": 0
+    }
+  ],
+  "receiptSHA256": "25aba2a86e5e703a35005fe274528204b15a08752e5e6e18a267fb809565abef",
+  "pairedStart": {
+    "cards": [
+      {
+        "card": "A",
+        "registryID": "0x10000104a",
+        "stoppedBytes": 11648,
+        "waitingUS": [
+          89,
+          763,
+          1438
+        ],
+        "progressUS": [
+          8646,
+          9239,
+          9881
+        ],
+        "progressBytes": [
+          8256,
+          9216,
+          10240
+        ],
+        "pulseCount": 1
+      },
+      {
+        "card": "B",
+        "registryID": "0x10000104b",
+        "stoppedBytes": 11712,
+        "waitingUS": [
+          91,
+          738,
+          1407
+        ],
+        "progressUS": [
+          7000,
+          7609,
+          8251
+        ],
+        "progressBytes": [
+          8384,
+          9344,
+          10368
+        ],
+        "pulseCount": 0
+      }
+    ],
+    "waveformBytes": 0,
+    "pulseWritesUS": 0,
+    "waitAfterBArmUS": 1694,
+    "phaseVerified": false
+  },
+  "phaseVerified": false,
+  "externalStartVerified": false,
+  "waveformBytes": 0,
+  "pinOutputTested": false
+}

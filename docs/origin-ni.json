@@ -1,0 +1,244 @@
+{
+  "ni": "26.8",
+  "source": "virtual",
+  "allFrames": true,
+  "layouts": [
+    {
+      "records": 1,
+      "percent": 25,
+      "pre": 659984,
+      "post": 1979952,
+      "firstGroups": [
+        48008
+      ],
+      "configuration": 319,
+      "preTicks": 82498,
+      "postTicks": 247503,
+      "configurationSHA256": "8d3c8269d3f65618eef020763299e437151179a62c947ca70fbcffbc453b2c50",
+      "dmaCalls": 689,
+      "splitFrames": 0,
+      "fetches": 689,
+      "readoutOperations": 19981
+    },
+    {
+      "records": 1,
+      "percent": 50,
+      "pre": 1319968,
+      "post": 1319968,
+      "firstGroups": [
+        48008
+      ],
+      "configuration": 319,
+      "preTicks": 164996,
+      "postTicks": 165005,
+      "configurationSHA256": "f484815e116cb3016fc4b308780b236cb6c38881cee108353e987255b21a7bdf",
+      "dmaCalls": 689,
+      "splitFrames": 0,
+      "fetches": 689,
+      "readoutOperations": 19981
+    },
+    {
+      "records": 1,
+      "percent": 75,
+      "pre": 1979952,
+      "post": 659984,
+      "firstGroups": [
+        48008
+      ],
+      "configuration": 319,
+      "preTicks": 247494,
+      "postTicks": 82507,
+      "configurationSHA256": "81bbcd848e5aca75349a533e6cd7a6921c2a8d49118fd4a2bec43d11f22783d9",
+      "dmaCalls": 689,
+      "splitFrames": 0,
+      "fetches": 689,
+      "readoutOperations": 19981
+    },
+    {
+      "records": 2,
+      "percent": 25,
+      "pre": 659984,
+      "post": 1979952,
+      "firstGroups": [
+        48008,
+        32888846
+      ],
+      "configuration": 319,
+      "preTicks": 82498,
+      "postTicks": 247503,
+      "configurationSHA256": "5e00b71ddc46b7e877e2afdc267b89a1c5f81adf37306cba5dc5a328378d0f02",
+      "dmaCalls": 1379,
+      "splitFrames": 1,
+      "fetches": 1379,
+      "readoutOperations": 39991
+    },
+    {
+      "records": 2,
+      "percent": 50,
+      "pre": 1319968,
+      "post": 1319968,
+      "firstGroups": [
+        48008,
+        32228862
+      ],
+      "configuration": 319,
+      "preTicks": 164996,
+      "postTicks": 165005,
+      "configurationSHA256": "96b6a25e3722259188d10375b3bd0d45de6f54d9be3af4c214d62de8d58b016d",
+      "dmaCalls": 1379,
+      "splitFrames": 1,
+      "fetches": 1379,
+      "readoutOperations": 39991
+    },
+    {
+      "records": 2,
+      "percent": 75,
+      "pre": 1979952,
+      "post": 659984,
+      "firstGroups": [
+        48008,
+        31568878
+      ],
+      "configuration": 319,
+      "preTicks": 247494,
+      "postTicks": 82507,
+      "configurationSHA256": "0ef0099a58eef2775b108c9665f0f57bfc8e5870443aef3f9eb818137935864e",
+      "dmaCalls": 1379,
+      "splitFrames": 1,
+      "fetches": 1379,
+      "readoutOperations": 39991
+    },
+    {
+      "records": 4,
+      "percent": 25,
+      "pre": 659984,
+      "post": 1979952,
+      "firstGroups": [
+        48008,
+        16111630,
+        16777227,
+        31340024
+      ],
+      "configuration": 319,
+      "preTicks": 82498,
+      "postTicks": 247503,
+      "configurationSHA256": "c7548f6aca09abd4e770fb954e02d153e5cd771b98e991e68abf1d503b5593fc",
+      "dmaCalls": 2758,
+      "splitFrames": 2,
+      "fetches": 2758,
+      "readoutOperations": 79982
+    },
+    {
+      "records": 4,
+      "percent": 50,
+      "pre": 1319968,
+      "post": 1319968,
+      "firstGroups": [
+        48008,
+        15451646,
+        16777227,
+        30680040
+      ],
+      "configuration": 319,
+      "preTicks": 164996,
+      "postTicks": 165005,
+      "configurationSHA256": "52dd6a4d10bbb00d47a088d90d7ea193ac4437be867b39984d74c9421600e5c4",
+      "dmaCalls": 2757,
+      "splitFrames": 1,
+      "fetches": 2757,
+      "readoutOperations": 79953
+    },
+    {
+      "records": 4,
+      "percent": 75,
+      "pre": 1979952,
+      "post": 659984,
+      "firstGroups": [
+        48008,
+        14791662,
+        16777227,
+        30020056
+      ],
+      "configuration": 319,
+      "preTicks": 247494,
+      "postTicks": 82507,
+      "configurationSHA256": "6d1b1aeb058b1f6e2b046f01f7c0dd90ba7543e53063d99c2fb5e6d9aa486817",
+      "dmaCalls": 2757,
+      "splitFrames": 1,
+      "fetches": 2757,
+      "readoutOperations": 79953
+    },
+    {
+      "records": 8,
+      "percent": 25,
+      "pre": 659984,
+      "post": 1979952,
+      "firstGroups": [
+        48008,
+        7723022,
+        8388619,
+        31340024,
+        48014,
+        7723019,
+        8388617,
+        31340030
+      ],
+      "configuration": 319,
+      "preTicks": 82498,
+      "postTicks": 247503,
+      "configurationSHA256": "618862390bf03d7e9280e701c8dcd464cffea9db153d836c682786cceec05d4d",
+      "dmaCalls": 5516,
+      "splitFrames": 4,
+      "fetches": 5516,
+      "readoutOperations": 159964
+    },
+    {
+      "records": 8,
+      "percent": 50,
+      "pre": 1319968,
+      "post": 1319968,
+      "firstGroups": [
+        48008,
+        7063038,
+        8388619,
+        30680040,
+        48014,
+        7063035,
+        8388617,
+        30680046
+      ],
+      "configuration": 319,
+      "preTicks": 164996,
+      "postTicks": 165005,
+      "configurationSHA256": "70ee28fb9bb712f1a3be0d00371fb640e1ba8e62ab77a013419fb207b5f82bed",
+      "dmaCalls": 5514,
+      "splitFrames": 2,
+      "fetches": 5514,
+      "readoutOperations": 159906
+    },
+    {
+      "records": 8,
+      "percent": 75,
+      "pre": 1979952,
+      "post": 659984,
+      "firstGroups": [
+        48008,
+        6403054,
+        8388619,
+        30020056,
+        48014,
+        6403051,
+        8388617,
+        30020062
+      ],
+      "configuration": 319,
+      "preTicks": 247494,
+      "postTicks": 82507,
+      "configurationSHA256": "a00ba625c6954029820568dd14e64b173ef2779eea9af088a5c0bff076eb13dc",
+      "dmaCalls": 5514,
+      "splitFrames": 2,
+      "fetches": 5514,
+      "readoutOperations": 159906
+    }
+  ]
+}

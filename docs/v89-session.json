@@ -1,0 +1,21 @@
+{
+  "probeVersion": 89,
+  "preparationSteps": 20,
+  "ids": [
+    "0x100001404",
+    "0x100001405"
+  ],
+  "independentSnapshots": 3,
+  "hostSnapshots": 21,
+  "stoppedAt": "calibration-a",
+  "failure": "offset",
+  "observedOffset": 1280,
+  "calibrationBytes": 0,
+  "calibrationPageWrites": 0,
+  "analogTested": false,
+  "calibrationReady": false,
+  "pciCommands": [
+    0,
+    0
+  ]
+}

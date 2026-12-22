@@ -1,0 +1,1722 @@
+{
+  "A": {
+    "consistent": true,
+    "lanes": [
+      {
+        "baselineDriftCodes": 0.04979419955635289,
+        "column": 0,
+        "deltaCodes": [
+          86.85502688322748,
+          0.0413558321110814
+        ],
+        "internalInput": 0,
+        "railHits": 0
+      },
+      {
+        "baselineDriftCodes": -0.03804391470096258,
+        "column": 1,
+        "deltaCodes": [
+          86.222564202314,
+          0.0396254871330215
+        ],
+        "internalInput": 0,
+        "railHits": 0
+      },
+      {
+        "baselineDriftCodes": 0.03500520467162849,
+        "column": 2,
+        "deltaCodes": [
+          -0.013500232581395988,
+          -83.71139707553517
+        ],
+        "internalInput": 1,
+        "railHits": 0
+      },
+      {
+        "baselineDriftCodes": 0.04429292982860189,
+        "column": 3,
+        "deltaCodes": [
+          -0.040409028855245,
+          -82.98167502924314
+        ],
+        "internalInput": 1,
+        "railHits": 0
+      }
+    ],
+    "physicalChannelsVerified": false,
+    "predictedDeltaCodes": [
+      87.63097428898982,
+      -84.38357019214898
+    ],
+    "runs": [
+      {
+        "dataSHA256": [
+          "0cd59232b0a69a8c82097b0488d0e5ae64c5a3939d2538f3898882e248b8bd5f",
+          "83a1c65bff49bca5e521689aad4db480e815514cc75cc3560804aef6ec262af5"
+        ],
+        "filterMHz": 20,
+        "groups": 5279872,
+        "lanes": [
+          {
+            "acRMS": 1.1846396990287857,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 0,
+            "maxCode": 8,
+            "mean": 1.4568919473805426,
+            "minCode": -4,
+            "rms": 1.8777394289030844,
+            "sum": 7692203,
+            "sumOfSquares": 18616329
+          },
+          {
+            "acRMS": 1.1688910935926378,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 1,
+            "maxCode": 7,
+            "mean": 1.3064320498678756,
+            "minCode": -5,
+            "rms": 1.753017709437692,
+            "sum": 6897794,
+            "sumOfSquares": 16225422
+          },
+          {
+            "acRMS": 1.1427137372141258,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 2,
+            "maxCode": 7,
+            "mean": 1.0759908573541177,
+            "minCode": -5,
+            "rms": 1.569570326658708,
+            "sum": 5681094,
+            "sumOfSquares": 13007234
+          },
+          {
+            "acRMS": 1.2386301470710934,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 3,
+            "maxCode": 7,
+            "mean": 0.9268465220368979,
+            "minCode": -5,
+            "rms": 1.547012965894356,
+            "sum": 4893631,
+            "sumOfSquares": 12636049
+          }
+        ],
+        "offsets": [
+          31787,
+          32384
+        ],
+        "rangeMV": 10000,
+        "round": 1,
+        "slots": [
+          {
+            "lanes": [
+              {
+                "acRMS": 1.1845157966988666,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 8,
+                "mean": 1.4719659870542317,
+                "minCode": -4,
+                "rms": 1.889381258421309,
+                "sum": 3885896,
+                "sumOfSquares": 9423942
+              },
+              {
+                "acRMS": 1.1696779061066682,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 7,
+                "mean": 1.3154148433901427,
+                "minCode": -5,
+                "rms": 1.7602450438064565,
+                "sum": 3472611,
+                "sumOfSquares": 8179743
+              },
+              {
+                "acRMS": 1.1433654154880388,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": 7,
+                "mean": 1.0795204883754759,
+                "minCode": -5,
+                "rms": 1.5724658845763748,
+                "sum": 2849865,
+                "sumOfSquares": 6527635
+              },
+              {
+                "acRMS": 1.2384326006174018,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": 7,
+                "mean": 0.9503309928725545,
+                "minCode": -5,
+                "rms": 1.561039494146806,
+                "sum": 2508813,
+                "sumOfSquares": 6433113
+              }
+            ]
+          },
+          {
+            "lanes": [
+              {
+                "acRMS": 1.1845717821460653,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 7,
+                "mean": 1.4418179077068536,
+                "minCode": -4,
+                "rms": 1.866024969297269,
+                "sum": 3806307,
+                "sumOfSquares": 9192387
+              },
+              {
+                "acRMS": 1.1680346707899463,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 7,
+                "mean": 1.2974492563456084,
+                "minCode": -5,
+                "rms": 1.7457604546326368,
+                "sum": 3425183,
+                "sumOfSquares": 8045679
+              },
+              {
+                "acRMS": 1.1420507784294525,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": 7,
+                "mean": 1.0724612263327595,
+                "minCode": -5,
+                "rms": 1.566669417107031,
+                "sum": 2831229,
+                "sumOfSquares": 6479599
+              },
+              {
+                "acRMS": 1.2383823866051527,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": 7,
+                "mean": 0.9033620512012412,
+                "minCode": -4,
+                "rms": 1.5328580922591588,
+                "sum": 2384818,
+                "sumOfSquares": 6202936
+              }
+            ]
+          }
+        ],
+        "steps": [
+          0,
+          0
+        ],
+        "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+      },
+      {
+        "dataSHA256": [
+          "29ab52d884d7b89906572cb08e047f944570b97c6ce25674ae9f4f5460633bed",
+          "3cba81b4896b92e7f4e6f576e3be5c5ac3db2e81c77ed53ede84a8c6a5421018"
+        ],
+        "filterMHz": 20,
+        "groups": 5279872,
+        "lanes": [
+          {
+            "acRMS": 1.2278915364982597,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 0,
+            "maxCode": 94,
+            "mean": 88.3368159303862,
+            "minCode": 82,
+            "rms": 88.34534943246496,
+            "sum": 466407081,
+            "sumOfSquares": 41208877019
+          },
+          {
+            "acRMS": 1.2166759704525458,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 1,
+            "maxCode": 94,
+            "mean": 87.5099742948314,
+            "minCode": 82,
+            "rms": 87.5184317815346,
+            "sum": 462041463,
+            "sumOfSquares": 40441052347
+          },
+          {
+            "acRMS": 1.1416066693960694,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 2,
+            "maxCode": 7,
+            "mean": 1.079993227108536,
+            "minCode": -5,
+            "rms": 1.5715123792735124,
+            "sum": 5702226,
+            "sumOfSquares": 13039442
+          },
+          {
+            "acRMS": 1.2364159893214182,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 3,
+            "maxCode": 7,
+            "mean": 0.9085839580959538,
+            "minCode": -5,
+            "rms": 1.534356317013415,
+            "sum": 4797207,
+            "sumOfSquares": 12430135
+          }
+        ],
+        "offsets": [
+          36769,
+          32384
+        ],
+        "rangeMV": 10000,
+        "round": 2,
+        "slots": [
+          {
+            "lanes": [
+              {
+                "acRMS": 1.227505552761222,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 94,
+                "mean": 88.37186507551698,
+                "minCode": 82,
+                "rms": 88.38038983172363,
+                "sum": 233296068,
+                "sumOfSquares": 20620786420
+              },
+              {
+                "acRMS": 1.2168967830401187,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 94,
+                "mean": 87.5345375796989,
+                "minCode": 82,
+                "rms": 87.54299576249542,
+                "sum": 231085577,
+                "sumOfSquares": 20231878441
+              },
+              {
+                "acRMS": 1.1429335302588455,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": 7,
+                "mean": 1.0467890130669835,
+                "minCode": -5,
+                "rms": 1.5498594428101202,
+                "sum": 2763456,
+                "sumOfSquares": 6341296
+              },
+              {
+                "acRMS": 1.2368693110614069,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": 6,
+                "mean": 0.8826198816941017,
+                "minCode": -5,
+                "rms": 1.5194945041714463,
+                "sum": 2330060,
+                "sumOfSquares": 6095252
+              }
+            ]
+          },
+          {
+            "lanes": [
+              {
+                "acRMS": 1.2272768569478048,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 94,
+                "mean": 88.3017667852554,
+                "minCode": 82,
+                "rms": 88.31029512962367,
+                "sum": 233111013,
+                "sumOfSquares": 20588090599
+              },
+              {
+                "acRMS": 1.2159590221931547,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 94,
+                "mean": 87.48541100996388,
+                "minCode": 82,
+                "rms": 87.49386090421409,
+                "sum": 230955886,
+                "sumOfSquares": 20209173906
+              },
+              {
+                "acRMS": 1.139310967633065,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": 7,
+                "mean": 1.1131974411500885,
+                "minCode": -4,
+                "rms": 1.5928710004115512,
+                "sum": 2938770,
+                "sumOfSquares": 6698146
+              },
+              {
+                "acRMS": 1.2354169491013958,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": 7,
+                "mean": 0.934548034497806,
+                "minCode": -5,
+                "rms": 1.5490755523571835,
+                "sum": 2467147,
+                "sumOfSquares": 6334883
+              }
+            ]
+          }
+        ],
+        "steps": [
+          -3,
+          0
+        ],
+        "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+      },
+      {
+        "dataSHA256": [
+          "9fae73a2a042073b68e1eaaaf9506b88b78b088303e916af8de01c3edec111ae",
+          "ada724219e43ebf403d489e937ca19e7854c8b5256283d78964646603dc68fbc"
+        ],
+        "filterMHz": 20,
+        "groups": 5279872,
+        "lanes": [
+          {
+            "acRMS": 1.1813622311927017,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 0,
+            "maxCode": 7,
+            "mean": 1.5231448792698006,
+            "minCode": -5,
+            "rms": 1.927585807307787,
+            "sum": 8042010,
+            "sumOfSquares": 19617824
+          },
+          {
+            "acRMS": 1.1687145341234473,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 1,
+            "maxCode": 8,
+            "mean": 1.3270355796504159,
+            "minCode": -5,
+            "rms": 1.7683091053120497,
+            "sum": 7006578,
+            "sumOfSquares": 16509722
+          },
+          {
+            "acRMS": 1.2853008261576593,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 2,
+            "maxCode": -77,
+            "mean": -82.61790361584524,
+            "minCode": -89,
+            "rms": 82.62790083313756,
+            "sum": -436211956,
+            "sumOfSquares": 36047639676
+          },
+          {
+            "acRMS": 1.1345056520905208,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 3,
+            "maxCode": -77,
+            "mean": -82.03268204229194,
+            "minCode": -88,
+            "rms": 82.04052672994239,
+            "sum": -433122061,
+            "sumOfSquares": 35536960055
+          }
+        ],
+        "offsets": [
+          31787,
+          27399
+        ],
+        "rangeMV": 10000,
+        "round": 3,
+        "slots": [
+          {
+            "lanes": [
+              {
+                "acRMS": 1.1814275629427236,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 7,
+                "mean": 1.5120866566462217,
+                "minCode": -4,
+                "rms": 1.918899982721437,
+                "sum": 3991812,
+                "sumOfSquares": 9720712
+              },
+              {
+                "acRMS": 1.168665076619601,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 7,
+                "mean": 1.323887397270237,
+                "minCode": -5,
+                "rms": 1.7659150324863482,
+                "sum": 3494978,
+                "sumOfSquares": 8232524
+              },
+              {
+                "acRMS": 1.2851350064037537,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": -77,
+                "mean": -82.6108890518558,
+                "minCode": -89,
+                "rms": 82.62088453849131,
+                "sum": -218087460,
+                "sumOfSquares": 18020759006
+              },
+              {
+                "acRMS": 1.1346369222386632,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": -77,
+                "mean": -82.01567803158865,
+                "minCode": -88,
+                "rms": 82.02352616125766,
+                "sum": -216516141,
+                "sumOfSquares": 17761116765
+              }
+            ]
+          },
+          {
+            "lanes": [
+              {
+                "acRMS": 1.1811933743131255,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 7,
+                "mean": 1.5342031018933793,
+                "minCode": -5,
+                "rms": 1.9362326681936999,
+                "sum": 4050198,
+                "sumOfSquares": 9897112
+              },
+              {
+                "acRMS": 1.1687555095604372,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 8,
+                "mean": 1.3301837620305947,
+                "minCode": -5,
+                "rms": 1.7706999412372904,
+                "sum": 3511600,
+                "sumOfSquares": 8277198
+              },
+              {
+                "acRMS": 1.285428346716698,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": -77,
+                "mean": -82.62491817983467,
+                "minCode": -88,
+                "rms": 82.63491653205027,
+                "sum": -218124496,
+                "sumOfSquares": 18026880670
+              },
+              {
+                "acRMS": 1.1341194519024236,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": -77,
+                "mean": -82.04968605299523,
+                "minCode": -88,
+                "rms": 82.05752377647197,
+                "sum": -216605920,
+                "sumOfSquares": 17775843290
+              }
+            ]
+          }
+        ],
+        "steps": [
+          0,
+          3
+        ],
+        "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+      },
+      {
+        "dataSHA256": [
+          "244ee835224e4a5a9436dc5d27bdad280fe70faaa2529c8b8677c6468a5835bb",
+          "6843349eef6a232c575328a659c54ea059de0109ce5f091d8a48a0c2934e72ea"
+        ],
+        "filterMHz": 20,
+        "groups": 5279872,
+        "lanes": [
+          {
+            "acRMS": 1.1835407893304506,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 0,
+            "maxCode": 7,
+            "mean": 1.5066861469368955,
+            "minCode": -5,
+            "rms": 1.9159519684429707,
+            "sum": 7955110,
+            "sumOfSquares": 19381734
+          },
+          {
+            "acRMS": 1.1685526722971782,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 1,
+            "maxCode": 7,
+            "mean": 1.268388135166913,
+            "minCode": -6,
+            "rms": 1.7246228020541405,
+            "sum": 6696927,
+            "sumOfSquares": 15704049
+          },
+          {
+            "acRMS": 1.141409869925377,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 2,
+            "maxCode": 7,
+            "mean": 1.1109960620257462,
+            "minCode": -5,
+            "rms": 1.592836696274851,
+            "sum": 5865917,
+            "sumOfSquares": 13395715
+          },
+          {
+            "acRMS": 1.2387209798967893,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 3,
+            "maxCode": 7,
+            "mean": 0.9711394518654998,
+            "minCode": -5,
+            "rms": 1.574020807043568,
+            "sum": 5127492,
+            "sumOfSquares": 13081102
+          }
+        ],
+        "offsets": [
+          31787,
+          32384
+        ],
+        "rangeMV": 10000,
+        "round": 4,
+        "slots": [
+          {
+            "lanes": [
+              {
+                "acRMS": 1.1820373368897714,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 7,
+                "mean": 1.5231846529612838,
+                "minCode": -5,
+                "rms": 1.9280310559786764,
+                "sum": 4021110,
+                "sumOfSquares": 9813444
+              },
+              {
+                "acRMS": 1.1683690691500592,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 7,
+                "mean": 1.2948132075929113,
+                "minCode": -5,
+                "rms": 1.7440262395685506,
+                "sum": 3418224,
+                "sumOfSquares": 8029702
+              },
+              {
+                "acRMS": 1.1378832951673463,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": 7,
+                "mean": 1.1573435871172635,
+                "minCode": -4,
+                "rms": 1.623028826627042,
+                "sum": 3055313,
+                "sumOfSquares": 6954179
+              },
+              {
+                "acRMS": 1.2383768435880038,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": 7,
+                "mean": 1.0171042025261219,
+                "minCode": -5,
+                "rms": 1.6025224383862104,
+                "sum": 2685090,
+                "sumOfSquares": 6779562
+              }
+            ]
+          },
+          {
+            "lanes": [
+              {
+                "acRMS": 1.1848126150638147,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 7,
+                "mean": 1.490187640912507,
+                "minCode": -5,
+                "rms": 1.903796243809389,
+                "sum": 3934000,
+                "sumOfSquares": 9568290
+              },
+              {
+                "acRMS": 1.1681386241425877,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 7,
+                "mean": 1.2419630627409148,
+                "minCode": -6,
+                "rms": 1.7049985614147982,
+                "sum": 3278703,
+                "sumOfSquares": 7674347
+              },
+              {
+                "acRMS": 1.1430478567151146,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": 7,
+                "mean": 1.0646485369342287,
+                "minCode": -5,
+                "rms": 1.56206110953996,
+                "sum": 2810604,
+                "sumOfSquares": 6441536
+              },
+              {
+                "acRMS": 1.2373587227361957,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": 7,
+                "mean": 0.9251747012048777,
+                "minCode": -4,
+                "rms": 1.5449934745755025,
+                "sum": 2442402,
+                "sumOfSquares": 6301540
+              }
+            ]
+          }
+        ],
+        "steps": [
+          0,
+          0
+        ],
+        "tableSHA256": "6896a82cc26fa2bcab05b371e4b13450d2e2d5020b396a281ee59ca757db8cce"
+      }
+    ],
+    "sampleOrderVerified": false,
+    "slotChecks": [
+      {
+        "consistent": true,
+        "lanes": [
+          {
+            "baselineDriftCodes": 0.05121866590705215,
+            "column": 0,
+            "deltaCodes": [
+              86.87428975550922,
+              0.014511336638463934
+            ],
+            "internalInput": 0,
+            "railHits": 0
+          },
+          {
+            "baselineDriftCodes": -0.0206016357972314,
+            "column": 1,
+            "deltaCodes": [
+              86.22942355420737,
+              0.01877337177870997
+            ],
+            "internalInput": 0,
+            "railHits": 0
+          },
+          {
+            "baselineDriftCodes": 0.07782309874178761,
+            "column": 2,
+            "deltaCodes": [
+              -0.07164302467938621,
+              -83.72932108960218
+            ],
+            "internalInput": 1,
+            "railHits": 0
+          },
+          {
+            "baselineDriftCodes": 0.06677320965356737,
+            "column": 3,
+            "deltaCodes": [
+              -0.10109771600523654,
+              -82.99939562928799
+            ],
+            "internalInput": 1,
+            "railHits": 0
+          }
+        ],
+        "physicalChannelsVerified": false,
+        "predictedDeltaCodes": [
+          87.63097428898982,
+          -84.38357019214898
+        ],
+        "sampleOrderVerified": false,
+        "voltageVerified": false
+      },
+      {
+        "consistent": true,
+        "lanes": [
+          {
+            "baselineDriftCodes": 0.04836973320565341,
+            "column": 0,
+            "deltaCodes": [
+              86.83576401094571,
+              0.06820032758369887
+            ],
+            "internalInput": 0,
+            "railHits": 0
+          },
+          {
+            "baselineDriftCodes": -0.055486193604693534,
+            "column": 1,
+            "deltaCodes": [
+              86.21570485042062,
+              0.06047760248733325
+            ],
+            "internalInput": 0,
+            "railHits": 0
+          },
+          {
+            "baselineDriftCodes": -0.007812689398530859,
+            "column": 2,
+            "deltaCodes": [
+              0.04464255951659446,
+              -83.69347306146815
+            ],
+            "internalInput": 1,
+            "railHits": 0
+          },
+          {
+            "baselineDriftCodes": 0.021812650003636413,
+            "column": 3,
+            "deltaCodes": [
+              0.02027965829474654,
+              -82.96395442919828
+            ],
+            "internalInput": 1,
+            "railHits": 0
+          }
+        ],
+        "physicalChannelsVerified": false,
+        "predictedDeltaCodes": [
+          87.63097428898982,
+          -84.38357019214898
+        ],
+        "sampleOrderVerified": false,
+        "voltageVerified": false
+      }
+    ],
+    "voltageVerified": false
+  },
+  "B": {
+    "consistent": true,
+    "lanes": [
+      {
+        "baselineDriftCodes": -0.06673646633857788,
+        "column": 0,
+        "deltaCodes": [
+          84.74203124621202,
+          -0.16295129881936532
+        ],
+        "internalInput": 0,
+        "railHits": 0
+      },
+      {
+        "baselineDriftCodes": -0.1286760360857231,
+        "column": 1,
+        "deltaCodes": [
+          84.68817984602657,
+          -0.14926147830856484
+        ],
+        "internalInput": 0,
+        "railHits": 0
+      },
+      {
+        "baselineDriftCodes": 0.05913419870784753,
+        "column": 2,
+        "deltaCodes": [
+          -0.05281993578632194,
+          -85.6454894171677
+        ],
+        "internalInput": 1,
+        "railHits": 0
+      },
+      {
+        "baselineDriftCodes": 0.029202412482726814,
+        "column": 3,
+        "deltaCodes": [
+          -0.20148698680574073,
+          -84.63115630454678
+        ],
+        "internalInput": 1,
+        "railHits": 0
+      }
+    ],
+    "physicalChannelsVerified": false,
+    "predictedDeltaCodes": [
+      85.23439422229848,
+      -85.0572884585373
+    ],
+    "runs": [
+      {
+        "dataSHA256": [
+          "4b8d0e626d81db920717f82831316245b0c0db943b88bb542ade55810cf31a8d",
+          "c8b96a522f375673025318f068b588625c8aab51db6d1bad851331f17cf27469"
+        ],
+        "filterMHz": 20,
+        "groups": 5279872,
+        "lanes": [
+          {
+            "acRMS": 1.2012131968303759,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 0,
+            "maxCode": 7,
+            "mean": 1.4948269579262528,
+            "minCode": -5,
+            "rms": 1.9176602353864738,
+            "sum": 7892495,
+            "sumOfSquares": 19416311
+          },
+          {
+            "acRMS": 1.1445070352841418,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 1,
+            "maxCode": 7,
+            "mean": 1.6756669479866177,
+            "minCode": -4,
+            "rms": 2.0292254863345476,
+            "sum": 8847307,
+            "sumOfSquares": 21741225
+          },
+          {
+            "acRMS": 1.14035513969546,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 2,
+            "maxCode": 7,
+            "mean": 1.5387607881403185,
+            "minCode": -5,
+            "rms": 1.9152531445602867,
+            "sum": 8124460,
+            "sumOfSquares": 19367598
+          },
+          {
+            "acRMS": 1.230661412320043,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 3,
+            "maxCode": 7,
+            "mean": 1.379852958556571,
+            "minCode": -5,
+            "rms": 1.8489244708778358,
+            "sum": 7285447,
+            "sumOfSquares": 18049357
+          }
+        ],
+        "offsets": [
+          32433,
+          31730
+        ],
+        "rangeMV": 10000,
+        "round": 1,
+        "slots": [
+          {
+            "lanes": [
+              {
+                "acRMS": 1.1995713949807414,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 7,
+                "mean": 1.5336386942713762,
+                "minCode": -5,
+                "rms": 1.94705397362848,
+                "sum": 4048708,
+                "sumOfSquares": 10008048
+              },
+              {
+                "acRMS": 1.1450135012590112,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 7,
+                "mean": 1.686913243351354,
+                "minCode": -4,
+                "rms": 2.038806564797064,
+                "sum": 4453343,
+                "sumOfSquares": 10973507
+              },
+              {
+                "acRMS": 1.1406624743044231,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": 7,
+                "mean": 1.5118154379500108,
+                "minCode": -4,
+                "rms": 1.8938576500651445,
+                "sum": 3991096,
+                "sumOfSquares": 9468650
+              },
+              {
+                "acRMS": 1.2307784128773025,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": 7,
+                "mean": 1.3643349687265145,
+                "minCode": -5,
+                "rms": 1.8374507907682185,
+                "sum": 3601757,
+                "sumOfSquares": 8913019
+              }
+            ]
+          },
+          {
+            "lanes": [
+              {
+                "acRMS": 1.2015997898912159,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 7,
+                "mean": 1.4560152215811293,
+                "minCode": -4,
+                "rms": 1.8878088834790874,
+                "sum": 3843787,
+                "sumOfSquares": 9408263
+              },
+              {
+                "acRMS": 1.143889781073994,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 7,
+                "mean": 1.6644206526218817,
+                "minCode": -4,
+                "rms": 2.0195989552680405,
+                "sum": 4393964,
+                "sumOfSquares": 10767718
+              },
+              {
+                "acRMS": 1.1394106832830995,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": 7,
+                "mean": 1.565706138330626,
+                "minCode": -5,
+                "rms": 1.936412253830744,
+                "sum": 4133364,
+                "sumOfSquares": 9898948
+              },
+              {
+                "acRMS": 1.230348692820707,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": 7,
+                "mean": 1.3953709483866275,
+                "minCode": -4,
+                "rms": 1.860327387726961,
+                "sum": 3683690,
+                "sumOfSquares": 9136338
+              }
+            ]
+          }
+        ],
+        "steps": [
+          0,
+          0
+        ],
+        "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+      },
+      {
+        "dataSHA256": [
+          "fbb06983d0e5b829d5f88d84681e2ef9118c9b05df6f8878775600b54002a915",
+          "5717ea47862fe96543edeba6a7d037d1fb7653b4efd20371acbe656696aca353"
+        ],
+        "filterMHz": 20,
+        "groups": 5279872,
+        "lanes": [
+          {
+            "acRMS": 1.168558905908342,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 0,
+            "maxCode": 92,
+            "mean": 86.20348997096899,
+            "minCode": 81,
+            "rms": 86.21140999364022,
+            "sum": 455143393,
+            "sumOfSquares": 39242158737
+          },
+          {
+            "acRMS": 1.1337396998272422,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 1,
+            "maxCode": 92,
+            "mean": 86.29950877597032,
+            "minCode": 80,
+            "rms": 86.3069555753228,
+            "sum": 455650360,
+            "sumOfSquares": 39329188808
+          },
+          {
+            "acRMS": 1.1395995808666444,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 2,
+            "maxCode": 7,
+            "mean": 1.5155079517079202,
+            "minCode": -4,
+            "rms": 1.8961675971288423,
+            "sum": 8001688,
+            "sumOfSquares": 18983524
+          },
+          {
+            "acRMS": 1.234646162305614,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 3,
+            "maxCode": 7,
+            "mean": 1.1929671779921938,
+            "minCode": -5,
+            "rms": 1.7168348301052838,
+            "sum": 6298714,
+            "sumOfSquares": 15562538
+          }
+        ],
+        "offsets": [
+          37433,
+          31730
+        ],
+        "rangeMV": 10000,
+        "round": 2,
+        "slots": [
+          {
+            "lanes": [
+              {
+                "acRMS": 1.1666289850474731,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 92,
+                "mean": 86.23747128718271,
+                "minCode": 81,
+                "rms": 86.24536206194752,
+                "sum": 227661405,
+                "sumOfSquares": 19636536891
+              },
+              {
+                "acRMS": 1.1334985985526844,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 92,
+                "mean": 86.30526990048243,
+                "minCode": 80,
+                "rms": 86.31271303619206,
+                "sum": 227840389,
+                "sumOfSquares": 19667218107
+              },
+              {
+                "acRMS": 1.1401732748607105,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": 7,
+                "mean": 1.519070916870712,
+                "minCode": -4,
+                "rms": 1.8993608259593602,
+                "sum": 4010250,
+                "sumOfSquares": 9523758
+              },
+              {
+                "acRMS": 1.2335166540828064,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": 7,
+                "mean": 1.2251122754491017,
+                "minCode": -5,
+                "rms": 1.7385233456458724,
+                "sum": 3234218,
+                "sumOfSquares": 7979110
+              }
+            ]
+          },
+          {
+            "lanes": [
+              {
+                "acRMS": 1.1694986894816393,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 92,
+                "mean": 86.16950865475526,
+                "minCode": 81,
+                "rms": 86.17744454894589,
+                "sum": 227481988,
+                "sumOfSquares": 19605621846
+              },
+              {
+                "acRMS": 1.1339514803978796,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 92,
+                "mean": 86.29374765145822,
+                "minCode": 80,
+                "rms": 86.30119773035277,
+                "sum": 227809971,
+                "sumOfSquares": 19661970701
+              },
+              {
+                "acRMS": 1.1390144526189137,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": 7,
+                "mean": 1.5119449865451284,
+                "minCode": -4,
+                "rms": 1.8929689816829307,
+                "sum": 3991438,
+                "sumOfSquares": 9459766
+              },
+              {
+                "acRMS": 1.2349381934782369,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": 7,
+                "mean": 1.1608220805352858,
+                "minCode": -5,
+                "rms": 1.6948687985710162,
+                "sum": 3064496,
+                "sumOfSquares": 7583428
+              }
+            ]
+          }
+        ],
+        "steps": [
+          -3,
+          0
+        ],
+        "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+      },
+      {
+        "dataSHA256": [
+          "dfba65a5fbcf9542a377a93405c340a3f03499fa652af66eaaba4da6c6aee5ed",
+          "720cd2261e148878dae440d918d0487e68f63beca500c995faa60b96f14065c3"
+        ],
+        "filterMHz": 20,
+        "groups": 5279872,
+        "lanes": [
+          {
+            "acRMS": 1.2060464225889762,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 0,
+            "maxCode": 7,
+            "mean": 1.2985074259375984,
+            "minCode": -5,
+            "rms": 1.772193417394037,
+            "sum": 6855953,
+            "sumOfSquares": 16582333
+          },
+          {
+            "acRMS": 1.145495035196353,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 1,
+            "maxCode": 7,
+            "mean": 1.4620674516351913,
+            "minCode": -5,
+            "rms": 1.8573637524164501,
+            "sum": 7719529,
+            "sumOfSquares": 18214503
+          },
+          {
+            "acRMS": 1.2488319381709059,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 2,
+            "maxCode": -78,
+            "mean": -84.07716152967345,
+            "minCode": -90,
+            "rms": 84.08643572001726,
+            "sum": -443916651,
+            "sumOfSquares": 37331486361
+          },
+          {
+            "acRMS": 1.1923016008146743,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 3,
+            "maxCode": -77,
+            "mean": -83.23670213974884,
+            "minCode": -89,
+            "rms": 83.24524110247128,
+            "sum": -439479133,
+            "sumOfSquares": 36588299467
+          }
+        ],
+        "offsets": [
+          32433,
+          26741
+        ],
+        "rangeMV": 10000,
+        "round": 3,
+        "slots": [
+          {
+            "lanes": [
+              {
+                "acRMS": 1.2064383748662808,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 7,
+                "mean": 1.292532470484133,
+                "minCode": -5,
+                "rms": 1.7680875938724891,
+                "sum": 3412203,
+                "sumOfSquares": 8252793
+              },
+              {
+                "acRMS": 1.1459046195352114,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 7,
+                "mean": 1.449761660888749,
+                "minCode": -5,
+                "rms": 1.8479465009721037,
+                "sum": 3827278,
+                "sumOfSquares": 9015134
+              },
+              {
+                "acRMS": 1.2495656931729775,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": -78,
+                "mean": -84.06947630548619,
+                "minCode": -90,
+                "rms": 84.07876224529153,
+                "sum": -221938037,
+                "sumOfSquares": 18662336577
+              },
+              {
+                "acRMS": 1.1931209863177972,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": -77,
+                "mean": -83.23230487405755,
+                "minCode": -89,
+                "rms": 83.24085602837141,
+                "sum": -219727958,
+                "sumOfSquares": 18292222438
+              }
+            ]
+          },
+          {
+            "lanes": [
+              {
+                "acRMS": 1.2056247319725986,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 7,
+                "mean": 1.304482381391064,
+                "minCode": -4,
+                "rms": 1.7762897504922168,
+                "sum": 3443750,
+                "sumOfSquares": 8329540
+              },
+              {
+                "acRMS": 1.1449530511226476,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 7,
+                "mean": 1.4743732423816336,
+                "minCode": -5,
+                "rms": 1.8667334965457685,
+                "sum": 3892251,
+                "sumOfSquares": 9199369
+              },
+              {
+                "acRMS": 1.2480504287467402,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": -78,
+                "mean": -84.0848467538607,
+                "minCode": -89,
+                "rms": 84.09410849454873,
+                "sum": -221978614,
+                "sumOfSquares": 18669149784
+              },
+              {
+                "acRMS": 1.1914654232194057,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": -77,
+                "mean": -83.24109940544014,
+                "minCode": -89,
+                "rms": 83.24962594559265,
+                "sum": -219751175,
+                "sumOfSquares": 18296077029
+              }
+            ]
+          }
+        ],
+        "steps": [
+          0,
+          3
+        ],
+        "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+      },
+      {
+        "dataSHA256": [
+          "4ac47b194d24b09833a588bfb8558d584b0ffc744c273d5f926ceba9187525d4",
+          "99e0174e1559f7ab8d30a014a491165b04e684bc68a4b947a979ca8509b94a84"
+        ],
+        "filterMHz": 20,
+        "groups": 5279872,
+        "lanes": [
+          {
+            "acRMS": 1.201862726767757,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 0,
+            "maxCode": 7,
+            "mean": 1.4280904915876749,
+            "minCode": -5,
+            "rms": 1.8665252385533808,
+            "sum": 7540135,
+            "sumOfSquares": 18394633
+          },
+          {
+            "acRMS": 1.1437364599171553,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 1,
+            "maxCode": 7,
+            "mean": 1.5469909119008947,
+            "minCode": -4,
+            "rms": 1.9238799264111541,
+            "sum": 8167914,
+            "sumOfSquares": 19542464
+          },
+          {
+            "acRMS": 1.1391117298050115,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 2,
+            "maxCode": 7,
+            "mean": 1.597894986848166,
+            "minCode": -5,
+            "rms": 1.9623567264832014,
+            "sum": 8436681,
+            "sumOfSquares": 20331963
+          },
+          {
+            "acRMS": 1.229613306215491,
+            "atMaxRail": 0,
+            "atMinRail": 0,
+            "column": 3,
+            "maxCode": 7,
+            "mean": 1.409055371039298,
+            "minCode": -5,
+            "rms": 1.8701299210153512,
+            "sum": 7439632,
+            "sumOfSquares": 18465750
+          }
+        ],
+        "offsets": [
+          32433,
+          31730
+        ],
+        "rangeMV": 10000,
+        "round": 4,
+        "slots": [
+          {
+            "lanes": [
+              {
+                "acRMS": 1.2013811178018494,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 7,
+                "mean": 1.430013833668695,
+                "minCode": -4,
+                "rms": 1.8676873814144217,
+                "sum": 3775145,
+                "sumOfSquares": 9208773
+              },
+              {
+                "acRMS": 1.1429435333946751,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 7,
+                "mean": 1.5686319668355597,
+                "minCode": -4,
+                "rms": 1.9408570704477701,
+                "sum": 4141088,
+                "sumOfSquares": 9944444
+              },
+              {
+                "acRMS": 1.1389968866561253,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": 7,
+                "mean": 1.60050433040801,
+                "minCode": -5,
+                "rms": 1.9644154396326503,
+                "sum": 4225229,
+                "sumOfSquares": 10187323
+              },
+              {
+                "acRMS": 1.2293356382008749,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": 7,
+                "mean": 1.3806471065965236,
+                "minCode": -5,
+                "rms": 1.8486353194462406,
+                "sum": 3644820,
+                "sumOfSquares": 9021856
+              }
+            ]
+          },
+          {
+            "lanes": [
+              {
+                "acRMS": 1.2023410661234668,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 0,
+                "maxCode": 7,
+                "mean": 1.4261671495066548,
+                "minCode": -5,
+                "rms": 1.8653623716637073,
+                "sum": 3764990,
+                "sumOfSquares": 9185860
+              },
+              {
+                "acRMS": 1.1441195691192325,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 1,
+                "maxCode": 7,
+                "mean": 1.5253498569662294,
+                "minCode": -4,
+                "rms": 1.9067516289722883,
+                "sum": 4026826,
+                "sumOfSquares": 9598020
+              },
+              {
+                "acRMS": 1.1392205847853862,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 2,
+                "maxCode": 7,
+                "mean": 1.5952856432883222,
+                "minCode": -4,
+                "rms": 1.9602958512634243,
+                "sum": 4211452,
+                "sumOfSquares": 10144640
+              },
+              {
+                "acRMS": 1.229234556671886,
+                "atMaxRail": 0,
+                "atMinRail": 0,
+                "column": 3,
+                "maxCode": 7,
+                "mean": 1.4374636354820722,
+                "minCode": -4,
+                "rms": 1.8913802628370806,
+                "sum": 3794812,
+                "sumOfSquares": 9443894
+              }
+            ]
+          }
+        ],
+        "steps": [
+          0,
+          0
+        ],
+        "tableSHA256": "6f8bb5bcbe3c0da7042ea0ff3e26e30f89e36fd96212e39fe41bbfa6499ffd9d"
+      }
+    ],
+    "sampleOrderVerified": false,
+    "slotChecks": [
+      {
+        "consistent": true,
+        "lanes": [
+          {
+            "baselineDriftCodes": -0.10362486060268128,
+            "column": 0,
+            "deltaCodes": [
+              84.75564502321268,
+              -0.18929379348590247
+            ],
+            "internalInput": 0,
+            "railHits": 0
+          },
+          {
+            "baselineDriftCodes": -0.11828127651579434,
+            "column": 1,
+            "deltaCodes": [
+              84.67749729538897,
+              -0.17801094420470798
+            ],
+            "internalInput": 0,
+            "railHits": 0
+          },
+          {
+            "baselineDriftCodes": 0.08868889245799916,
+            "column": 2,
+            "deltaCodes": [
+              -0.03708896730829858,
+              -85.6256361896652
+            ],
+            "internalInput": 1,
+            "railHits": 0
+          },
+          {
+            "baselineDriftCodes": 0.01631213787000907,
+            "column": 3,
+            "deltaCodes": [
+              -0.1473787622124172,
+              -84.60479591171907
+            ],
+            "internalInput": 1,
+            "railHits": 0
+          }
+        ],
+        "physicalChannelsVerified": false,
+        "predictedDeltaCodes": [
+          85.23439422229848,
+          -85.0572884585373
+        ],
+        "sampleOrderVerified": false,
+        "voltageVerified": false
+      },
+      {
+        "consistent": true,
+        "lanes": [
+          {
+            "baselineDriftCodes": -0.029848072074474485,
+            "column": 0,
+            "deltaCodes": [
+              84.72841746921137,
+              -0.13660880415282795
+            ],
+            "internalInput": 0,
+            "railHits": 0
+          },
+          {
+            "baselineDriftCodes": -0.13907079565565228,
+            "column": 1,
+            "deltaCodes": [
+              84.69886239666417,
+              -0.12051201241242193
+            ],
+            "internalInput": 0,
+            "railHits": 0
+          },
+          {
+            "baselineDriftCodes": 0.029579504957696123,
+            "column": 2,
+            "deltaCodes": [
+              -0.06855090426434574,
+              -85.66534264467018
+            ],
+            "internalInput": 1,
+            "railHits": 0
+          },
+          {
+            "baselineDriftCodes": 0.04209268709544478,
+            "column": 3,
+            "deltaCodes": [
+              -0.25559521139906405,
+              -84.65751669737449
+            ],
+            "internalInput": 1,
+            "railHits": 0
+          }
+        ],
+        "physicalChannelsVerified": false,
+        "predictedDeltaCodes": [
+          85.23439422229848,
+          -85.0572884585373
+        ],
+        "sampleOrderVerified": false,
+        "voltageVerified": false
+      }
+    ],
+    "voltageVerified": false
+  }
+}

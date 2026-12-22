@@ -6,43 +6,57 @@ struct DeskWorkspace: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            GeometryReader { size in toolbar(dense: size.size.width < 1270) }.frame(height: 60)
-            DeskDivider()
-            HStack(spacing: 0) {
-                VStack(spacing: 12) {
-                    HStack(spacing: 10) {
-                        sourceInfo
-                        Spacer(minLength: 8)
-                        if desk.pcmBus != nil, desk.frame.channels.contains(desk.primary) {
-                            wordMenu
-                        }
-                        if desk.hasDDC { inputMenu }
-                        historyMenu
-                    }.frame(height: 25)
-                    VStack(spacing: 0) {
-                        channelBar
-                        DeskDivider()
-                        switch desk.plot {
-                        case .time: TimePlot(desk: desk)
-                        case .logic: LogicPlot(desk: desk)
-                        default: AnalysisPlot(desk: desk)
-                        }
-                    }
-                    .background(DeskColor.well)
-                    .clipShape(RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).stroke(DeskColor.line))
-                    if desk.plot == .logic { LogicEvents(desk: desk) }
-                    else if desk.plot == .audio { AudioTable(desk: desk) }
-                    else if desk.plot.radio { RadioTable(desk: desk) }
-                    else if desk.plot.signal { SignalReadouts(desk: desk) }
-                    else if desk.plot.meter { MeterTable(desk: desk) }
-                    else { MeasurementsTable(desk: desk) }
-                }.padding(.horizontal, 17).padding(.vertical, 14)
-                DeskDivider(vertical: true)
-                DeskInspector(desk: desk, language: language).frame(width: 322).background(DeskColor.panel)
+            if desk.sdOpening != nil || desk.sdStartReport != nil {
+                HStack(spacing:14) {
+                    PulseMark().frame(width:32,height:24)
+                    Text("ScopeDesk").font(.system(size:19,weight:.semibold))
+                    Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(DeskColor.muted)
+                    Text(desk.sdOpening != nil || desk.sdStartReport?.fromFile==true
+                         ? L("Recording replay"):L("Acquisition result")).font(.system(size:15,weight:.medium))
+                    Spacer()
+                    LanguageMenu(language:language)
+                    Button {desk.choose()} label:{Label(L("Open"),systemImage:"folder")}
+                        .buttonStyle(.plain).keyboardShortcut("o").disabled(desk.locked)
+                }.padding(.horizontal,18).frame(height:60)
+            } else if desk.devices.displaying {
+                DeskDeviceToolbar(desk:desk, language:language)
+            } else {
+                GeometryReader { size in toolbar(dense: size.size.width < 1270) }.frame(height: 60)
             }
             DeskDivider()
-            footer
+            if let opening=desk.sdOpening {
+                DeskOpeningView(opening:opening)
+            } else if let run = desk.sdTransfer {
+                DeskTransferWorkspace(run:run,stream:desk.sdStreamMonitor,full:desk.sdFullMonitor,
+                                      stopping:desk.sdStopping)
+                    .id(run.began)
+            } else if let report=desk.sdStartReport {
+                DeskStartReportView(desk:desk,report:report)
+            } else {
+                HStack(spacing: 0) {
+                    if desk.devices.displaying {
+                        DeskDeviceWorkspace(desk:desk)
+                    } else {
+                        signalWorkspace
+                    }
+                    DeskDivider(vertical: true)
+                    DeskInspector(desk: desk, language: language).frame(width: 322).background(DeskColor.panel)
+                }
+            }
+            if desk.sdStop != nil || desk.sdTransfer?.canStopAfterStep==true {
+                HStack(spacing: 12) {
+                    ProgressView().controlSize(.small)
+                    Text(desk.status)
+                    Spacer()
+                    Button(desk.sdTransfer?.canStopAfterStep==true ? L("Stop after this step"):L("Stop after this window")) {
+                        desk.stop()
+                    }.disabled(desk.sdStopping)
+                }.padding(.horizontal, 16).padding(.vertical, 8)
+            }
+            if desk.sdStartReport==nil && desk.sdOpening==nil {
+                DeskDivider()
+                footer
+            }
         }
         // Redraw even cached Canvas labels, without recreating DeskModel or
         // detaching the acquisition lifetime handlers below.
@@ -60,6 +74,12 @@ struct DeskWorkspace: View {
         .onChange(of: desk.running) { running in
             if !running, desk.current == nil { Task { await desk.refreshAnalysis() } }
         }
+        .sheet(isPresented:$desk.showingPairLibrary,onDismiss:{
+            if desk.chooseAfterLibrary {
+                desk.chooseAfterLibrary=false
+                desk.chooseSD200()
+            }
+        }) {DeskRecordLibrary(desk:desk)}
         .onOpenURL { url in if url.isFileURL { desk.open(url) } }
         .onDisappear { desk.stop() }
         .alert("ScopeDesk", isPresented: Binding(get: { desk.error != nil }, set: { if !$0 { desk.error = nil } })) {
@@ -77,7 +97,7 @@ struct DeskWorkspace: View {
         HStack(spacing: dense ? 8 : 13) {
             PulseMark().frame(width: 32, height: 24)
             Text("ScopeDesk").font(.system(size: 19, weight: .semibold))
-            if !dense { Text("PXIe-5160").font(mono(11)).foregroundStyle(DeskColor.muted) }
+            DeskDeviceButton(desk:desk)
             Spacer()
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 3) { plotChoices() }.fixedSize()
@@ -150,27 +170,67 @@ struct DeskWorkspace: View {
             } label: { Label(L("Export"), systemImage: "square.and.arrow.up") }
                 .menuStyle(.borderlessButton).fixedSize().disabled(desk.locked)
             DeskDivider(vertical: true).frame(height: 21)
-            Button {
-                desk.acquire()
-            } label: {
-                Label(desk.request.source == .device ? L("Read Cache") : L("Single"), systemImage: "forward.end.fill")
-                    .font(.system(size: 12, weight: .medium)).padding(.horizontal, 10).frame(height: 30)
-                    .background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 6))
-            }.buttonStyle(.plain).disabled(desk.locked).keyboardShortcut("r", modifiers: [.command, .shift])
-                .help(L("Acquire once or read the current device cache"))
-            Button { if desk.running { desk.stop() } else { desk.acquire(loop: true) } } label: {
-                Label(runLabel,
-                      systemImage: desk.running ? "stop.fill" : "play.fill")
-                    .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(DeskColor.well)
-                    .frame(width: 84, height: 31)
-                    .background(desk.running ? DeskColor.amber : DeskColor.accent, in: RoundedRectangle(cornerRadius: 6))
+            if let recording = desk.replayedSD200 {
+                if let nav = desk.replayNavigation {
+                    replayStepper(nav)
+                } else {
+                    Button { desk.openSD200(page:recording.focus) } label: {
+                        Label(L("Reopen reference"),systemImage:"arrow.counterclockwise")
+                    }.disabled(desk.locked)
+                }
+            } else {
+                acquisitionButtons
             }
-            .buttonStyle(.plain).keyboardShortcut("r")
-            .disabled(desk.busy || desk.detecting || !canRun)
-            .opacity(canRun ? 1 : 0.36)
-            .help(desk.running ? L("Stop and freeze the current frame") : canRun ? L("Run continuously") : L("Enable read-only monitoring in the acquisition panel first."))
         }
         .padding(.horizontal, dense ? 12 : 18).frame(height: 60).background(DeskColor.panel)
+    }
+
+    @ViewBuilder private var acquisitionButtons: some View {
+        Button {
+            desk.acquire()
+        } label: {
+            Label(desk.request.source == .device ? L("Read Cache") : L("Single"), systemImage: "forward.end.fill")
+                .font(.system(size: 12, weight: .medium)).padding(.horizontal, 10).frame(height: 30)
+                .background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 6))
+        }.buttonStyle(.plain).disabled(desk.locked || desk.request.source == .device && !desk.canReadCache)
+            .opacity(desk.request.source == .device && !desk.canReadCache ? 0.42 : 1)
+            .keyboardShortcut("r", modifiers: [.command, .shift])
+            .help(L("Acquire once or read the current device cache"))
+        Button { if desk.running { desk.stop() } else { desk.acquire(loop: true) } } label: {
+            Label(runLabel,
+                  systemImage: desk.running ? "stop.fill" : "play.fill")
+                .font(.system(size: 12.5, weight: .semibold)).foregroundStyle(DeskColor.well)
+                .frame(width: 84, height: 31)
+                .background(desk.running ? DeskColor.amber : DeskColor.accent, in: RoundedRectangle(cornerRadius: 6))
+        }
+        .buttonStyle(.plain).keyboardShortcut("r")
+        .disabled(desk.busy || desk.detecting || !canRun)
+        .opacity(canRun ? 1 : 0.36)
+        .help(desk.running ? L("Stop and freeze the current frame") : canRun ? L("Run continuously") : L("Enable read-only monitoring in the acquisition panel first."))
+    }
+
+    private func replayStepper(_ nav:DeskModel.ReplayNavigation) -> some View {
+        let back = nav.pages ? L("Previous page") : L("Previous record")
+        let next = nav.pages ? L("Next page") : L("Next record")
+        return HStack(spacing:3) {
+            Button { desk.stepReplay(-1) } label: {
+                Image(systemName:"chevron.left").frame(width:26,height:30).contentShape(Rectangle())
+            }
+            .keyboardShortcut("[",modifiers:.command)
+            .accessibilityLabel(back).help(back)
+            .disabled(!nav.allows(-1)).opacity(nav.allows(-1) ? 1:0.35)
+            Text(verbatim:String(nav.index)+" / "+String(nav.count)).font(mono(12,.semibold))
+                .foregroundStyle(DeskColor.accent).frame(minWidth:58)
+                .help(nav.pages ? L("Page in this recording") : L("Record in this file"))
+            Button { desk.stepReplay(1) } label: {
+                Image(systemName:"chevron.right").frame(width:26,height:30).contentShape(Rectangle())
+            }
+            .keyboardShortcut("]",modifiers:.command)
+            .accessibilityLabel(next).help(next)
+            .disabled(!nav.allows(1)).opacity(nav.allows(1) ? 1:0.35)
+        }.buttonStyle(.plain).fixedSize()
+        .background(DeskColor.raised,in:RoundedRectangle(cornerRadius:7))
+        .disabled(desk.locked)
     }
 
     private func plotChoices(inset: CGFloat = 10) -> some View {
@@ -195,7 +255,7 @@ struct DeskWorkspace: View {
         }
     }
 
-    private var canRun: Bool { desk.request.source != .device || desk.request.monitorCache }
+    private var canRun: Bool { desk.running || desk.request.source != .device || (desk.request.monitorCache && desk.canReadCache) }
 
     private var runLabel: String {
         if desk.running { return L("Stop") }
@@ -211,10 +271,16 @@ struct DeskWorkspace: View {
         let origin = frame.metadata.origin
         HStack(spacing: 9) {
             Circle().fill(desk.running ? DeskColor.accent : DeskColor.muted).frame(width: 7, height: 7)
-            Text(desk.running ? L("Running") : L("Frozen")).font(.system(size: 12, weight: .semibold))
-            Text(frame.displaySource).lineLimit(1).truncationMode(.middle).foregroundStyle(DeskColor.muted)
+            if let item = desk.sdRecording, !desk.running {
+                Label(L("Recording replay"),systemImage:"folder").font(.system(size:12,weight:.semibold))
+                    .foregroundStyle(DeskColor.blue).help(item.file.lastPathComponent)
+            } else {
+                Text(desk.running ? L("Running") : L("Frozen")).font(.system(size: 12, weight: .semibold))
+            }
+            let source=desk.recordingDisplay?.sourceLabel(frame.displaySource) ?? frame.displaySource
+            Text(source).lineLimit(1).truncationMode(.middle).foregroundStyle(DeskColor.muted)
                 .minimumScaleFactor(0.85).layoutPriority(-1).help(frame.displaySource)
-            if origin == "fixture" || origin == "simulation" {
+            if origin == "fixture" || origin == "simulation" || frame.metadata.details["simulated"]=="true" {
                 Text(origin == "fixture" ? L("Synthetic archive") : "SIM").font(mono(10, .semibold))
                     .padding(.horizontal, 6).padding(.vertical, 2).foregroundStyle(DeskColor.blue)
                     .background(DeskColor.blue.opacity(0.10), in: RoundedRectangle(cornerRadius: 4))
@@ -240,7 +306,11 @@ struct DeskWorkspace: View {
             }
             DeskDivider(vertical: true).frame(height: 13)
             Text(sampleCountText(frame.count)).font(mono())
-            Text(frame.intervalS.map { compact(1 / $0, "S/s") } ?? L("Unknown clock")).font(mono())
+            if frame.nominalClock, let dt=frame.intervalS {
+                Text(L("Nominal · {0}",compact(1/dt,"S/s"))).font(mono()).foregroundStyle(DeskColor.amber)
+            } else {
+                Text(frame.intervalS.map { compact(1 / $0, "S/s") } ?? L("Unknown clock")).font(mono())
+            }
             if let width = frame.peakWidth {
                 Text(L("Peaks · {0} samples", width)).foregroundStyle(DeskColor.accent)
             } else if frame.metadata.details["acquisition"] == "average", let n = frame.metadata.details["averages"] {
@@ -404,9 +474,14 @@ struct DeskWorkspace: View {
         HStack(spacing: 9) {
             if desk.busy || desk.detecting { ProgressView().controlSize(.mini) }
             else { Image(systemName: "waveform.path").foregroundStyle(DeskColor.accent) }
-            Text(desk.status).lineLimit(1)
+            let message=desk.recordingDisplay?.sourceLabel(desk.status) ?? desk.status
+            Text(desk.devices.displaying && !desk.busy ? desk.devices.state.title : message).lineLimit(1)
             Spacer()
-            if desk.frame.intervalS == nil {
+            if desk.sdTransfer != nil {
+                Text(L("Keep external cables disconnected.")).foregroundStyle(DeskColor.muted)
+            } else if desk.devices.displaying {
+                Text(L("Discovery never starts a capture.")).foregroundStyle(DeskColor.muted)
+            } else if desk.frame.intervalS == nil {
                 Text(L("Clock and BNC mapping unverified · sample indices only")).foregroundStyle(DeskColor.amber)
             } else {
                 Text(L("Source start {0}   ·    ", desk.frame.first) + desk.duration(desk.frame.count - 1))
@@ -418,11 +493,47 @@ struct DeskWorkspace: View {
             }.buttonStyle(.plain)
         }.foregroundStyle(DeskColor.muted).font(.system(size: 11.5)).padding(.horizontal, 18).frame(height: 32)
     }
+
+    private var signalWorkspace:some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 10) {
+                sourceInfo
+                Spacer(minLength: 8)
+                if desk.pcmBus != nil, desk.frame.channels.contains(desk.primary) {
+                    wordMenu
+                }
+                if desk.hasDDC { inputMenu }
+                historyMenu
+            }.frame(height: 25)
+            if desk.plot == .time, let view=desk.recordingDisplay {
+                DeskRecordPanel(desk:desk,view:view)
+            }
+            VStack(spacing: 0) {
+                channelBar
+                DeskDivider()
+                switch desk.plot {
+                case .time: TimePlot(desk: desk)
+                case .logic: LogicPlot(desk: desk)
+                default: AnalysisPlot(desk: desk)
+                }
+            }
+            .background(DeskColor.well)
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+            .overlay(RoundedRectangle(cornerRadius: 9).stroke(DeskColor.line))
+            if desk.plot == .logic { LogicEvents(desk: desk) }
+            else if desk.plot == .audio { AudioTable(desk: desk) }
+            else if desk.plot.radio { RadioTable(desk: desk) }
+            else if desk.plot.signal { SignalReadouts(desk: desk) }
+            else if desk.plot.meter { MeterTable(desk: desk) }
+            else { MeasurementsTable(desk: desk) }
+        }.padding(.horizontal, 17).padding(.vertical, 14)
+    }
 }
 
 private struct MeasurementsTable: View {
     @ObservedObject var desk: DeskModel
     var body: some View {
+        let replay=desk.plot == .time && desk.replayedSD200 != nil
         VStack(spacing: 8) {
             HStack(spacing: 10) {
                 Image(systemName: "ruler").foregroundStyle(DeskColor.muted)
@@ -456,8 +567,17 @@ private struct MeasurementsTable: View {
                         cell(m?.peakToPeak, unit)
                         cell(m?.mean, unit)
                         cell(m?.rms, unit)
-                        cell(timed ? m?.frequencyHz : nil, "Hz")
-                        cell(timed ? m?.dutyCycle.map { $0 * 100 } : nil, "%")
+                        if let reason=DeskPeriodNotice.warning(m,timed:timed && replay), let m {
+                            let details=reason.reason+"\n"+L("Crossing statistics · {0} · {1}",
+                                compact(m.frequencyHz,"Hz",digits:6),compact(m.dutyCycle.map { $0*100 },"%"))
+                            Text(reason.title).font(.caption).foregroundStyle(DeskColor.amber)
+                                .gridColumnAlignment(.leading).help(details).accessibilityHint(details)
+                            Text("—").foregroundStyle(DeskColor.muted).gridColumnAlignment(.leading)
+                                .help(details).accessibilityLabel(details)
+                        } else {
+                            cell(timed ? m?.frequencyHz : nil, "Hz")
+                            cell(timed ? m?.dutyCycle.map { $0 * 100 } : nil, "%")
+                        }
                     }
                 }
             }

@@ -1,0 +1,231 @@
+{
+  "analog": [
+    {
+      "analogGate": 4575,
+      "bandMHz": 20,
+      "channel": 0,
+      "neutralClock": 4319,
+      "release": 65608,
+      "rising": false,
+      "select": 65864,
+      "serialSteps": 10,
+      "start": 65536
+    },
+    {
+      "analogGate": 4575,
+      "bandMHz": 20,
+      "channel": 0,
+      "neutralClock": 4319,
+      "release": 65608,
+      "rising": true,
+      "select": 65864,
+      "serialSteps": 10,
+      "start": 65536
+    },
+    {
+      "analogGate": 4575,
+      "bandMHz": 20,
+      "channel": 1,
+      "neutralClock": 4319,
+      "release": 65608,
+      "rising": false,
+      "select": 65864,
+      "serialSteps": 10,
+      "start": 65536
+    },
+    {
+      "analogGate": 4575,
+      "bandMHz": 20,
+      "channel": 1,
+      "neutralClock": 4319,
+      "release": 65608,
+      "rising": true,
+      "select": 65864,
+      "serialSteps": 10,
+      "start": 65536
+    },
+    {
+      "analogGate": 4575,
+      "bandMHz": 20,
+      "channel": 0,
+      "neutralClock": 4319,
+      "release": 131144,
+      "rising": false,
+      "select": 131400,
+      "serialSteps": 10,
+      "start": 131072
+    },
+    {
+      "analogGate": 4575,
+      "bandMHz": 20,
+      "channel": 0,
+      "neutralClock": 4319,
+      "release": 131144,
+      "rising": true,
+      "select": 131400,
+      "serialSteps": 10,
+      "start": 131072
+    },
+    {
+      "analogGate": 4575,
+      "bandMHz": 20,
+      "channel": 1,
+      "neutralClock": 4319,
+      "release": 131144,
+      "rising": false,
+      "select": 131400,
+      "serialSteps": 10,
+      "start": 131072
+    },
+    {
+      "analogGate": 4575,
+      "bandMHz": 20,
+      "channel": 1,
+      "neutralClock": 4319,
+      "release": 131144,
+      "rising": true,
+      "select": 131400,
+      "serialSteps": 10,
+      "start": 131072
+    },
+    {
+      "analogGate": 4575,
+      "bandMHz": 20,
+      "channel": 0,
+      "neutralClock": 4319,
+      "release": 72,
+      "rising": false,
+      "select": 328,
+      "serialSteps": 10,
+      "start": 0
+    },
+    {
+      "analogGate": 4575,
+      "bandMHz": 20,
+      "channel": 0,
+      "neutralClock": 4319,
+      "release": 72,
+      "rising": true,
+      "select": 328,
+      "serialSteps": 10,
+      "start": 0
+    },
+    {
+      "analogGate": 4575,
+      "bandMHz": 20,
+      "channel": 1,
+      "neutralClock": 4319,
+      "release": 72,
+      "rising": false,
+      "select": 328,
+      "serialSteps": 10,
+      "start": 0
+    },
+    {
+      "analogGate": 4575,
+      "bandMHz": 20,
+      "channel": 1,
+      "neutralClock": 4319,
+      "release": 72,
+      "rising": true,
+      "select": 328,
+      "serialSteps": 10,
+      "start": 0
+    }
+  ],
+  "controller": {
+    "attribute": 6477,
+    "command": 260,
+    "name": "start",
+    "private": 2,
+    "public": 0,
+    "task": 12491
+  },
+  "physicalPropagationVerified": false,
+  "pinWrites": 0,
+  "pulses": 0,
+  "timing": [
+    {
+      "divisor": 1250,
+      "idle": 65536,
+      "reference": 98304,
+      "release": 65608,
+      "slope": 1,
+      "start": 65864,
+      "statesInjected": true
+    },
+    {
+      "divisor": 1250,
+      "idle": 131072,
+      "reference": 98304,
+      "release": 131144,
+      "slope": 2,
+      "start": 131400,
+      "statesInjected": true
+    },
+    {
+      "divisor": 1250,
+      "idle": 0,
+      "reference": 98304,
+      "release": 72,
+      "slope": 3,
+      "start": 328,
+      "statesInjected": true
+    },
+    {
+      "divisor": 6250,
+      "idle": 65536,
+      "reference": 98304,
+      "release": 65608,
+      "slope": 1,
+      "start": 65864,
+      "statesInjected": true
+    },
+    {
+      "divisor": 6250,
+      "idle": 131072,
+      "reference": 98304,
+      "release": 131144,
+      "slope": 2,
+      "start": 131400,
+      "statesInjected": true
+    },
+    {
+      "divisor": 6250,
+      "idle": 0,
+      "reference": 98304,
+      "release": 72,
+      "slope": 3,
+      "start": 328,
+      "statesInjected": true
+    },
+    {
+      "divisor": 12500,
+      "idle": 65536,
+      "reference": 98304,
+      "release": 65608,
+      "slope": 1,
+      "start": 65864,
+      "statesInjected": true
+    },
+    {
+      "divisor": 12500,
+      "idle": 131072,
+      "reference": 98304,
+      "release": 131144,
+      "slope": 2,
+      "start": 131400,
+      "statesInjected": true
+    },
+    {
+      "divisor": 12500,
+      "idle": 0,
+      "reference": 98304,
+      "release": 72,
+      "slope": 3,
+      "start": 328,
+      "statesInjected": true
+    }
+  ],
+  "virtual": true
+}

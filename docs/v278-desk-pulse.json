@@ -1,0 +1,92 @@
+{
+  "probeVersion": 278,
+  "origin": "directDMA",
+  "referenceSource": "PXI_Clk10",
+  "requestedSeconds": 20,
+  "hostTimeOrigin": "A.arm.begin",
+  "cards": [
+    {
+      "card": "A",
+      "registryID": "0x10000104a",
+      "setupCode": "0x66",
+      "before": "0x2",
+      "afterSetup": "0x3c076",
+      "selected": "0x2003",
+      "confirmed": "0x2003",
+      "released": "0x3c076",
+      "pulseCount": 1,
+      "armStartUS": 0,
+      "armedUS": 27,
+      "waitingUS": [
+        94,
+        736,
+        1369
+      ],
+      "progressUS": [
+        8915,
+        9555,
+        10221
+      ],
+      "cursorBytes": [
+        8576,
+        9664,
+        10688
+      ],
+      "firstDMAUS": [
+        29473,
+        31420
+      ]
+    },
+    {
+      "card": "B",
+      "registryID": "0x10000104b",
+      "setupCode": "0x66",
+      "before": "0x2",
+      "afterSetup": "0x3c076",
+      "selected": "0x3c077",
+      "confirmed": "0x3c077",
+      "released": "0x3c076",
+      "pulseCount": 0,
+      "armStartUS": 1657,
+      "armedUS": 1682,
+      "waitingUS": [
+        1749,
+        2420,
+        3097
+      ],
+      "progressUS": [
+        8949,
+        9581,
+        10217
+      ],
+      "cursorBytes": [
+        8640,
+        9664,
+        10688
+      ],
+      "firstDMAUS": [
+        32204,
+        34122
+      ]
+    }
+  ],
+  "start": {
+    "route": "PXI_Trig0",
+    "source": "A",
+    "pulses": 1,
+    "pulseWritesUS": 0,
+    "waitAfterBArmUS": 1813
+  },
+  "pulseCommandUS": [
+    3495,
+    3495
+  ],
+  "outputDisabledUS": 10632,
+  "phaseVerified": false,
+  "timebaseVerified": false,
+  "manifestSHA256": "9140291397b00806c5fbcff7ec04a565795330b899edb58eb97eb3e3ee145451",
+  "frameSHA256": [
+    "f84811765eefa83d616e76d8ad6d29411c0e893e0a0abb03b893a800328ab302",
+    "e3f9c3470b2445085b511849a499af893a23dcad0137f332b196c7c4797e6192"
+  ]
+}
