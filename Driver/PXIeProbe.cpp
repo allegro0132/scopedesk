@@ -10,7 +10,7 @@
 #include "ProbeState.hpp"
 #include "Topaz/TopazLoader.hpp"
 #if defined(PXIE_DMA_STAMP)
-constexpr unsigned version = 290;
+constexpr unsigned version = 291;
 #elif defined(PXIE_DMA_WIDE)
 constexpr unsigned version = 17;
 #elif defined(PXIE_DMA_LINK)

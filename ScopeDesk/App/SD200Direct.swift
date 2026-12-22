@@ -1101,6 +1101,9 @@ struct SD200Result {
 }
 
 struct SD200Plan {
+    // Only an explicit local user action may request the bounded PFI test.
+    // Never transport this setting through the generic command pipe.
+    var pfi1=false
     let target: SD200Target
     let action: SD200Action
     var localRound:Int {
@@ -1826,6 +1829,16 @@ struct SD200Plan {
     func run(previous: URL?, stop: SD200Stop, monitor:SD200StreamMonitor?=nil,
              finite:FullReadMonitor?=nil,memory:StreamMemory?=nil,previousPair:StreamMemory?=nil) throws -> SD200Result {
         try Self.checkedHost()
+        if pfi1 {
+            #if PXIE_NATIVE_DESK
+            guard memory != nil,case .stream(_,1,_,"front")=action,position == .zero,
+                  trigger==nil,sense==nil,target.version>=291,target.cards.count==2,
+                  target.cards.allSatisfy({RingFront.settings($0.probe)==10000})
+            else {throw Self.changed}
+            #else
+            throw Self.changed
+            #endif
+        }
         let folder: URL
         if let memory {
             guard !memory.ready else {throw Self.changed}

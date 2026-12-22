@@ -330,7 +330,7 @@ extension SD200Plan {
                 guard ids==request.ids, request.round==round, request.priorArgument==prior,
                       !stop.requested else { throw Self.changed }
                 return try encoder.encode(request.capture(directory:folder,stop:stop,position:position,memory:memory,
-                                                      lastPreviewOnly:true,previewScale:monitor?.useScales,preview:preview).report)
+                                                      pfi1:pfi1,lastPreviewOnly:true,previewScale:monitor?.useScales,preview:preview).report)
             }
         }
     }
@@ -454,6 +454,18 @@ struct SD200SenseRequest {
 /// The report distinguishes PCI/DMA, delivery to the process and wall times.
 struct SD200RAMStream {
     static let command="desk-ram-stream-disconnected"
+    static let probeCommand="desk-pfi1-burst"
+    struct ProbeRequest {
+        let cards,wiring:String
+        init(_ args:[String]) throws {
+            guard (5...6).contains(args.count),args[0]==SD200RAMStream.probeCommand,
+                  ["A","B","AB"].contains(args[3]),
+                  ["open","coax-ch0","coax-ch1"].contains(args[4]),
+                  args.count==5 || args[5]=="--save" else {throw SD200Plan.changed}
+            cards=args[3]
+            wiring=args[4]
+        }
+    }
 
     struct Member:Encodable {
         let budget:RingBudget
@@ -462,6 +474,7 @@ struct SD200RAMStream {
         let hostBytesPerSecond:Int?
         let elapsedUS:Int
         let status:RingReport
+        let pfi1:StreamProbe.Burst?
     }
 
     struct Result:Encodable {
@@ -473,6 +486,7 @@ struct SD200RAMStream {
         let archiveUS:Int?
         let archiveTiming:StreamSaveTiming?
         let pair:DuoRecording.Index?
+        let outputCards,wiring:String?
     }
 
     struct Mode {
@@ -504,8 +518,14 @@ struct SD200RAMStream {
             shared=pulse
         }
 
-        func plan(for target:SD200Target,card:String,session:UUID) throws -> SD200Plan {
-            guard target.cards.allSatisfy({RingFront.settings($0.probe)==1000}) else {throw SD200Plan.changed}
+        func plan(for target:SD200Target,card:String,session:UUID,probe:ProbeRequest?=nil) throws -> SD200Plan {
+            if probe != nil {
+                guard seconds==1,!both,!shared,layout == .ordinary,target.version>=291,
+                      target.cards.count==2,target.cards.allSatisfy({RingFront.settings($0.probe)==10000})
+                else {throw SD200Plan.changed}
+            } else {
+                guard target.cards.allSatisfy({RingFront.settings($0.probe)==1000}) else {throw SD200Plan.changed}
+            }
             if both {
                 guard card=="A",target.nextDuoRound==nil,target.actions(seconds:0).contains(.duo),
                       RingReport.duoSelector(seconds,version:target.version,sharedStart:shared) != nil else {
@@ -522,7 +542,9 @@ struct SD200RAMStream {
             let request=try SD200FrontStreamRequest(words,target:target)
             guard request.position == .zero,request.trigger==nil,request.sense==nil,request.action.seconds==seconds,
                   request.action.bulkRate==layout.bulk else {throw SD200Plan.changed}
-            return SD200Plan(target:target,action:request.action)
+            var plan=SD200Plan(target:target,action:request.action)
+            plan.pfi1=probe?.cards.contains(card)==true
+            return plan
         }
     }
 
@@ -541,13 +563,15 @@ struct SD200RAMStream {
             else {throw SD200Plan.changed}
         }
         guard view.window.hostBytesPerSecond==r.hostBytesPerSecond else {throw SD200Plan.changed}
-        return Member(budget:file.budget,clock:file.clock,preview:p,hostBytesPerSecond:r.hostBytesPerSecond,elapsedUS:elapsed,status:r)
+        return Member(budget:file.budget,clock:file.clock,preview:p,hostBytesPerSecond:r.hostBytesPerSecond,elapsedUS:elapsed,
+                      status:r,pfi1:r.front?.pfi1==nil ? nil:try StreamProbe.Burst.measure(file))
     }
 
     static func run(_ args:[String],stop:SD200Stop) throws -> Result {
-        guard (4...5).contains(args.count),args[0]==command,
-              args.count==4 || args[4]=="--save" else {throw SD200Plan.changed}
-        let mode=try Mode(args[3]),ids=Array(args[1...2]),save=args.count==5
+        let probe=args.first==probeCommand ? try ProbeRequest(args):nil
+        guard probe != nil || ((4...5).contains(args.count) && args[0]==command &&
+              (args.count==4 || args[4]=="--save")) else {throw SD200Plan.changed}
+        let mode=try Mode(probe==nil ? args[3]:"1"),ids=Array(args[1...2]),save=args.last=="--save"
         try SD200Plan.checkedHost()
         try StreamMemory.require(RingWriter.requiredMemory(seconds:mode.seconds,both:true,layout:mode.layout))
         var memory=StreamMemory()
@@ -561,7 +585,7 @@ struct SD200RAMStream {
             guard t.cards.map(\.attachment)==initial.cards.map(\.attachment),t.cards.map(\.identity)==ids
             else {throw SD200Plan.changed}
             if i==1 {memory=try memory.continuingOnB()}
-            let plan=try mode.plan(for:t,card:name,session:memory.id)
+            let plan=try mode.plan(for:t,card:name,session:memory.id,probe:probe)
             guard let monitor=SD200StreamMonitor(plan.action,duoSeconds:plan.duoSeconds,conditionedDuo:plan.conditionedDuo)
             else {throw SD200Plan.changed}
             let start=now()
@@ -596,7 +620,8 @@ struct SD200RAMStream {
             saved=Int((now()-start)/1000)
         }
         return Result(simultaneous:mode.both,records:records,storedBytes:memory.byteCount,
-                      archiveID:save ? memory.id.uuidString:nil,archiveUS:saved,archiveTiming:timing,pair:pair)
+                      archiveID:save ? memory.id.uuidString:nil,archiveUS:saved,archiveTiming:timing,pair:pair,
+                      outputCards:probe?.cards,wiring:probe?.wiring)
     }
 }
 

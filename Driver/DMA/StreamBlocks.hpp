@@ -717,6 +717,19 @@ struct Run {
                     if (s.producer->stopping) { s.requestedStop=true; break; }
                 }
             }
+            // The 64 ms burst fits in the first board slot. The previous
+            // DMA is closed. Release and verify the output before reading
+            // the next cursor, including on error or a host stop request.
+            if constexpr (State::ring && !State::circular && State::periodNS==400 && !State::doubleWindow) {
+                if (front && front->probeRequested && i==ProbePulse::window) {
+                    if (!timely() || !command(2) || !record::inputMatches(s.fresh.status,0) ||
+                        !record::inputMatches(s.points[i-1].status,0) || !front->probeBurst(epoch) ||
+                        !timely() || !command(2)) {
+                        if (front->c.lost) capture.lost=true;
+                        return r.fail(Error::unsafe);
+                    }
+                }
+            }
             s.stepAtStop=Step::cursor;
             if constexpr (State::doubleWindow) {
                 if (elapsed()>=when+PXIeDoubleLagUS) return r.fail(Error::timeout);
@@ -830,6 +843,10 @@ struct Run {
             : s.finiteSource!=PXIeRingAfterFront && !s.dualGate());
         if (s.stepStart() && (!canStep || !front || !s.originOK() || s.producer->stepProof[0] ||
             s.producer->stepProof[1] || s.producer->stepProof[2])) valid=false;
+        if (front && front->probeRequested)
+            valid=valid && State::ring && !State::circular && !State::doubleWindow && !State::bulk &&
+                State::periodNS==400 && s.requested==PXIeRingOneCount && s.clockPair() &&
+                !s.priorFiniteRounds && !s.producer->duo && !s.stepStart() && front->canProbe();
         if (s.clockPair()) {
             valid=valid && front && !s.priorFiniteRounds && !s.producer->duo && !s.stepStart() &&
                 (!s.clockSelector() || PXIeClockRequest(s.clockSelector(),s.priorRecordings+1,front->key()));

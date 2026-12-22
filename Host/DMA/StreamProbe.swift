@@ -283,3 +283,72 @@ struct StreamProbe: Encodable, Equatable, Sendable {
                       cards:[file.report.card:try measure(file)])
     }
 }
+
+extension StreamProbe {
+    /// Three disjoint 50 ms windows measured on the nominal group clock.
+    /// Keep quiet ADC columns in the result, including any clipped inputs.
+    struct Burst:Encodable,Equatable,Sendable {
+        let trigger:PFI1Burst
+        let startGroups:[Int]
+        let before,active,after:StreamProbe
+        let matchedLanes:[Int]
+        let timebaseVerified=false
+        let voltageVerified=false
+        let inputMappingVerified=false
+
+        static func windows(_ trigger:PFI1Burst) throws -> [Range<Int>] {
+            guard trigger.valid else {throw StreamProbe.invalid}
+            return [trigger.startUS-60000,trigger.startUS+7000,trigger.stopUS+10000].map {
+                let start=($0*5+1)/2
+                return start..<(start+125000)
+            }
+        }
+        static func scan(_ trigger:PFI1Burst,groups:Int,
+                         visit:(_ take:(Data)throws->Void)throws->Void) throws -> Self {
+            let regions=try windows(trigger)
+            guard groups>=regions[2].upperBound,groups<=PXIeRingOneCount*PXIeStreamBlockBytes/8
+            else {throw StreamProbe.invalid}
+            var audit=try regions.map {try Builder(groups:$0.count,periodNS:400)}
+            var cursor=0
+            try visit { block in
+                guard !block.isEmpty,block.count%8==0,block.count<=PXIeStreamBlockBytes,
+                      block.count/8<=groups-cursor else {throw StreamProbe.invalid}
+                let end=cursor+block.count/8
+                for i in regions.indices {
+                    let a=max(cursor,regions[i].lowerBound),b=min(end,regions[i].upperBound)
+                    if b>a {
+                        let lo=block.startIndex+8*(a-cursor),hi=block.startIndex+8*(b-cursor)
+                        try audit[i].append(block[lo..<hi])
+                    }
+                }
+                cursor=end
+            }
+            guard cursor==groups,let pre=audit[0].finish(),let signal=audit[1].finish(),
+                  let post=audit[2].finish() else {throw StreamProbe.invalid}
+            let hits=signal.candidateLanes.filter { k in
+                let on=signal.lanes[k],delta=on.highQuartileCode-on.lowQuartileCode
+                return on.completeCycles>=45 && [pre.lanes[k],post.lanes[k]].allSatisfy {
+                    !$0.candidate && $0.highQuartileCode-$0.lowQuartileCode<16 &&
+                    $0.railSamples==0 && abs($0.lowQuartileCode-on.lowQuartileCode)<=max(8,delta/10)
+                }
+            }
+            return Self(trigger:trigger,startGroups:regions.map(\.lowerBound),
+                        before:pre,active:signal,after:post,matchedLanes:hits)
+        }
+        static func measure(_ file:RingFile,progress:((_ checked:Int,_ total:Int)throws->Void)?=nil) throws -> Self {
+            let r=file.report
+            guard let pulse=r.front?.pfi1,r.checkedInputClock,r.seconds==1,
+                  r.layout == .ordinary,r.periodNS==400,pulse.round==r.round,
+                  r.front?.fields["RingFrontKey"]==10000 else {throw StreamProbe.invalid}
+            var read=0
+            return try scan(pulse,groups:r.groups) { take in
+                try file.visitRetained { bytes in
+                    try Task.checkCancellation()
+                    try take(bytes)
+                    read+=bytes.count/8
+                    try progress?(read,r.groups)
+                }
+            }
+        }
+    }
+}

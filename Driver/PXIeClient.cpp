@@ -1430,6 +1430,8 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
     if (!entitled(this)) return kIOReturnNotPermitted;
     bool sequenced = false;
 #ifdef PXIE_DMA_STAMP
+    const bool probeBurst=selector==PXIePFI1One;
+    if (probeBurst) selector=PXIeRingOne;
     const bool depth=selector==PXIeDepthBatch || selector==PXIeDepthReceipt;
     const bool joint=(selector>=PXIeJointBegin && selector<=PXIeJointSixteenCommit) ||
                      (selector>=PXIeJointInputEightBegin && selector<=PXIeJointInputSixteenCommit);
@@ -2503,13 +2505,26 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         const uint64_t marker=stepStart ? args->scalarInput[2]>>32:0;
         if (stepStart && (!conditioned || prior || state->checked!=2 || state->recordings.closed ||
             !PXIeRingGateMatches(unsigned(selector),marker))) return kIOReturnNotReady;
+        // The dedicated output token never enters the normal position,
+        // trigger or journal decoders. Ordinary methods cannot opt in.
+        const uint64_t streamRequest=!windowLimit ? 0 :
+            probeBurst ? args->scalarInput[2]&0xffffffffull:args->scalarInput[2];
         if (conditioned && (!windowLimit ||
             !front.resolve(state->calibration,state->analog,
-                (stepStart || sharedEdge || profileBits || repeatDuo) ? ((args->scalarInput[2]>>16)&0xffffu):args->scalarInput[2]>>16,marker)))
+                (stepStart || sharedEdge || profileBits || repeatDuo) ? ((streamRequest>>16)&0xffffu):streamRequest>>16,marker)))
             return kIOReturnNotReady;
         const unsigned clockSelector=PXIeClockSelectorForLimit(windowLimit);
         const bool singleFront=conditioned && windowLimit && !stepStart &&
             !PXIeDuoSelector(unsigned(selector)) && !PXIeFlowSelector(unsigned(selector));
+        if (probeBurst) {
+            if (selector!=PXIeRingOne || !singleFront || state->checked!=2 || prior ||
+                !state->inputLease.fresh() || state->tick || !state->trim || !state->trim->ok() ||
+                state->recordings.attempted!=state->recordings.closed ||
+                !stream::ProbePulse::request(args->scalarInput[2],state->recordings.closed+1,source,front.key()))
+                return kIOReturnNotReady;
+            front.probeRequested=true;
+            if (!front.canProbe()) return kIOReturnNotReady;
+        }
         const bool bulk=PXIeBulkMethod(unsigned(selector));
         if (bulk && (!singleFront || front.key()!=1000 || prior || state->checked!=2 ||
             !state->inputLease.fresh() || state->recordings.closed!=state->recordings.attempted ||
@@ -2597,6 +2612,8 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                         topaz::analog::packed(p.low[front.channel],p.high[front.channel]):0))) &&
                      front.gate.publish([&](const char *key,uint64_t value){return put(fields,key,value);}) &&
                      put(fields,"PXIeRingFrontReady",front.ok()))) &&
+                    (!probeBurst || front.probe.publish(state->recordings.attempted,
+                        [&](const char *key,uint64_t value){return put(fields,key,value);})) &&
                     (!windowLimit || (put(fields,"PXIeRingLimit",windowLimit) &&
                      (!bulk || put(fields,"PXIeRingWindowBytes",PXIeSweepBlock(PXIeLargeMethod(unsigned(selector)))+PXIeStreamOverlap)) &&
                      (selector!=PXIeRingDoubleOne || put(fields,"PXIeRingWindowBytes",PXIeDoubleWindowBytes)) &&
@@ -2666,7 +2683,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
             }
             auto startRing=[&](auto *extended)->kern_return_t {
                 if (!extended) return kIOReturnNoMemory;
-                if (!state->recordings.begin(ivars->ring,state->attachment.entry,unsigned(selector),args->scalarInput[2],source,conditioned,front.tag,role,conditioned ? front.key():0)) {
+                if (!state->recordings.begin(ivars->ring,state->attachment.entry,unsigned(selector),streamRequest,source,conditioned,front.tag,role,conditioned ? front.key():0)) {
                     delete extended;
                     return kIOReturnNotReady;
                 }

@@ -4,7 +4,7 @@ static unsigned trials=0;
 static FILE *liveProof=nullptr;
 template<unsigned periodNS=1000> static unsigned exercise(unsigned method,unsigned mv,unsigned band,
                     unsigned issue=0,unsigned failAt=0,unsigned limit=2,Journal *previous=nullptr,FILE *file=nullptr,int first=0,int second=0,unsigned ac=0,unsigned term=0,
-                    unsigned mv1=0,unsigned band1=0,unsigned badRead=0,unsigned bits=0) {
+                    unsigned mv1=0,unsigned band1=0,unsigned badRead=0,unsigned bits=0,unsigned pulse=0) {
     ++trials;
     auto cal=withBands(tableFixture());
     if (term) cal=terminatedBands(cal);
@@ -12,6 +12,7 @@ template<unsigned periodNS=1000> static unsigned exercise(unsigned method,unsign
     auto hw=std::make_unique<PresetBus>();
     auto &c=*hw;
     c.ringMode=true;
+    c.pulse=pulse;
     c.streamPeriodNS=periodNS;
     c.clockPair=PXIeClockRounds(method)!=0 || periodNS==400 || periodNS==2000 ||
                 periodNS==4000 || periodNS==10000;
@@ -95,6 +96,8 @@ template<unsigned periodNS=1000> static unsigned exercise(unsigned method,unsign
     if (mv1==5000) assert(!front.resolve(&cal,&sweep,0x880));
     assert(front.resolve(&cal,&sweep,tag) && !front.resolve(&cal,&sweep));
     assert(front.tag==tag && front.key()==key && sweep.profile.sameInputs(original));
+    front.probeRequested=pulse!=0;
+    assert(front.canProbe()==(pulse!=0));
     for (unsigned k=0;k<2;++k) {
         const auto pos=k?second:first;
         const auto span=k && mv1 ? mv1:mv;
@@ -144,6 +147,7 @@ template<unsigned periodNS=1000> static unsigned exercise(unsigned method,unsign
         assert(PXIeRingAcknowledge(&ack,i));
     };
     auto read=[&](RingWave &w) {
+        assert(!c.driving && !c.route);
         const auto i=c.reads++;
         assert(!c.cmd && c.arm && c.seenAtArm==c.activity && c.activity==front.atArm);
         for (unsigned k=0;k<2;++k) {
@@ -163,6 +167,14 @@ template<unsigned periodNS=1000> static unsigned exercise(unsigned method,unsign
         c.time+=850;
     };
     run.run(true,read);
+    if (pulse) {
+        const auto &proof=front.probe;
+        if (!proof.ok()) std::fprintf(stderr,"PFI error %u stage %u writes %u reads %u status %x entered %u\n",
+            unsigned(s.control.error),proof.stage,proof.writes,proof.reads,s.control.status,s.entered);
+        assert(proof.ok() && proof.echo==(pulse==1 ? 0x130u:0u) && c.probeWrites==5);
+        assert(proof.startedUS>=s.points[63].after && proof.stoppedUS<=s.points[64].before);
+        assert(!c.driving && !c.route);
+    } else assert(!front.probe.stage && !c.probeWrites);
     uint64_t summary[16]{};
     s.seal(summary);
     if (badRead) {
@@ -352,6 +364,15 @@ static void normalClocks(FILE *file) {
 }
 
 int main(int argc,char **argv) {
+    if (argc==2 && std::string(argv[1])=="--pfi1") {
+        Journal book{};
+        for (unsigned pulse:{0u,1u,2u,0u}) {
+            exercise<400>(PXIeRingOne,10000,20,0,0,0,&book,nullptr,0,0,0,0,0,0,0,0,pulse);
+        }
+        assert(book.closed==4);
+        std::puts("PFI 1, 10 Vpp DC high Z: two gated and two silent records, 2608 DMA windows");
+        return 0;
+    }
     if (argc==3 && std::string(argv[1])=="--front-clock") {
         FILE *file=std::fopen(argv[2],"wbx");
         assert(file);

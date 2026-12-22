@@ -200,6 +200,7 @@ struct DeskProbeResult:Sendable {
     let source:DeskProbeSource
     let fixture:Bool
     let probe:StreamProbe
+    var burst:StreamProbe.Burst?=nil
 }
 
 /// Local progress only. Never read the connected device or feed the
@@ -225,15 +226,17 @@ final class DeskProbeJob:@unchecked Sendable,Identifiable {
         try observe(.header)
         let (file,index)=try SD200ReadStage.$observer.withValue(observe) { try source.open() }
         try observe(.decode)
-        let measured=try StreamProbe.measure(file) {n,total in
+        func update(_ n:Int,_ total:Int) throws {
             try observe(.decode)
             self.lock.withLock {self.progress=(n,total)}
         }
+        let burst=file.report.front?.pfi1==nil ? nil:try StreamProbe.Burst.measure(file,progress:update)
+        let measured=try burst?.active ?? StreamProbe.measure(file,progress:update)
         try Task.checkCancellation()
         if let index {
             guard try boundedFile(source.url,maxMiB:1)==index else {throw StreamProbe.invalid}
         }
         try observe(.measurements)
-        return .init(source:source.identity,fixture:file.report.origin=="fixture",probe:measured)
+        return .init(source:source.identity,fixture:file.report.origin=="fixture",probe:measured,burst:burst)
     }
 }

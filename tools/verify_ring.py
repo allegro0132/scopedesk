@@ -485,7 +485,7 @@ def inspect_no_start(path,fixture=False,*,table=None,paired=False):
             data==json.dumps(r,sort_keys=True,separators=(',',':'),allow_nan=False).encode(),
             'noncanonical edge report')
     rid=r['registryID']
-    require(type(r['probeVersion']) is int and 207<=r['probeVersion']<=290 and r['card'] in ('A','B') and
+    require(type(r['probeVersion']) is int and 207<=r['probeVersion']<=291 and r['card'] in ('A','B') and
             type(rid) is str and len(rid)<=18 and 0<int(rid,16)<1<<64 and hex(int(rid,16))==rid,
             'edge report identity')
     zeros=('firstEndUS firstProgress firstReceiveUS frames lastAcknowledgement lastEndUS lastProgress '
@@ -603,11 +603,32 @@ def step_start(report, table=None):
                 stagedUS=staged,settlingGroups=min(s[0][0]*3840,(s[7][0]+7)//8),voltageVerified=False)
 
 
+def probe_fields(report):
+    """Reconstruct the bounded output receipt, independent of the Swift reader."""
+    front=report['front']
+    pulse=front['pfi1']
+    require(type(pulse) is dict and set(pulse)=={'round','echo','startUS','stopUS','checks'}
+            and all(type(x) is int for x in pulse.values()), 'bad PFI 1 receipt')
+    a,b,k=pulse['startUS'],pulse['stopUS'],pulse['checks']
+    s=pairs(report['summary'])
+    require(report['probeVersion']>=291 and report['seconds']==1 and s[3]==(500,1)
+            and s[11]==(652,0) and s[0]==(652,652) and s[8][1]==s[15][1]==0xc03
+            and s[10][0]==1023+pulse['round'] and 1<=pulse['round']<=16
+            and not {'pairedArm','sharedStart','stimulus'} & report.keys()
+            and front['fields']['RingFrontKey']==10000
+            and not any(x in front['fields'] for x in ('RingFrontStepTag','RingFrontEdgeTag','RingFrontGate'))
+            and 98000<=a<140000 and 64000<=b-a<100000 and 5<=k<=36
+            and pulse['echo'] in (0,0x130), 'unsafe or incomplete PFI 1 burst')
+    return dict(PFI1Round=pulse['round'],PFI1Stage=6,PFI1Ready=1,PFI1Routed=1,PFI1Echo=pulse['echo'],
+                PFI1Started=1,PFI1Stopped=1,PFI1Released=1,PFI1Restored=1,PFI1StartUS=a,PFI1StopUS=b,
+                PFI1Checks=k,PFI1Reads=4*k+4,PFI1Writes=5)
+
+
 def front_fields(report,final,*,table=None):
     if 'pairedArm' in report:
         arm_window(report['pairedArm'])
     f=report['front']
-    require(type(f) is dict and set(f)=={'binding','tableSHA256','fields'} and
+    require(type(f) is dict and set(f)-{'pfi1'}=={'binding','tableSHA256','fields'} and
             type(f['binding']) is int and 0<f['binding']<1<<64 and
             type(f['tableSHA256']) is str and len(f['tableSHA256'])==64 and
             set(f['tableSHA256'])<=set('0123456789abcdef'),'bad stream calibration identity')
@@ -698,6 +719,9 @@ def front_fields(report,final,*,table=None):
     result=dict(rangeMV=mv,filterMHz=band,offsets=offsets,capacitors=caps,
                 tableSHA256=f['tableSHA256'],settingsWrites=v['Writes'],
                 setupUS=v['SetupUS'],releaseUS=v['ReleaseUS'],restored=True)
+    if 'pfi1' in f:
+        probe_fields(report)
+        result['pfi1']=f['pfi1']
     if shared:
         if __package__:
             from .verify_launch import gated
@@ -813,7 +837,7 @@ def control(report,n,first,last,stats):
     require(source in range(5) and (not source or report['probeVersion']>=87)
             and ('front' in report)==(source==4),'finite source')
     if source==4:
-        require(118<=report['probeVersion']<=290 and ('pairedArm' not in report or report['probeVersion']>=121) and t[15]==(0,0),
+        require(118<=report['probeVersion']<=291 and ('pairedArm' not in report or report['probeVersion']>=121) and t[15]==(0,0),
                 'fixed-front stream version or record count')
         front=front_fields(report,final[1])
         if 'start' in front:
@@ -889,6 +913,8 @@ def control(report,n,first,last,stats):
         fields.update(RingSource=source)
     if source==4:
         fields.update(report['front']['fields'])
+        if 'pfi1' in report['front']:
+            fields.update(probe_fields(report))
     return fields
 
 
@@ -934,7 +960,7 @@ def inspect(path,fixture=False,*,paired=False,turns=None,retained_block=None,fin
                              'referenceSource','registryID','seconds','sha256','stats','summary',
                              'synchronized','timebaseVerified','trace'},'noncanonical fixed-front stream')
         if paired:
-            require(108<=r['probeVersion']<=290 and
+            require(108<=r['probeVersion']<=291 and
                     (r['seconds']==8 or (r['probeVersion']>=148 and r['seconds'] in (16,40,60,120,300)) or
                      (r['probeVersion']>=166 and r['seconds'] in (4,10,30)) or
                      (r['probeVersion']>=170 and r['seconds'] in (20,150)) or
@@ -987,6 +1013,7 @@ def inspect(path,fixture=False,*,paired=False,turns=None,retained_block=None,fin
         loaded=(r['summary'][10]>>26)&63 if r['probeVersion']>=174 else 0
         received=progress=published=last_end=acked=high=total=max_us=batch=0
         margin=SPAN
+        pulse=probe_fields(r) if 'pfi1' in r.get('front',{}) else None
         for i in range(n):
             tag=f"{r['card']}/{i}"
             raw=f.read(frame_length)
@@ -997,6 +1024,11 @@ def inspect(path,fixture=False,*,paired=False,turns=None,retained_block=None,fin
             pace=parts[i][1] if flow and i in parts else absolute
             begin,end=words[2:4]
             cursor=point(words[4:10],deadline,ceiling)
+            if pulse:
+                require(cursor[3]==0xc03,tag+' PFI 1 input termination')
+                if i==64:
+                    require(last_end<=pulse['PFI1StartUS']<pulse['PFI1StopUS']<=cursor[0],
+                            tag+' PFI 1 interval outside DMA gap')
             require(not step or cursor[3]==0xc03,tag+' input state on gated stream')
             require(not loaded or cursor[3]==(0xc03^loaded),tag+' changed input termination')
             ack=words[10]

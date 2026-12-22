@@ -335,7 +335,7 @@ def verify_binding(root,version,*,final=True,collect=False):
         from .verify_calibration import NativePair,final_checks
     else:
         from verify_calibration import NativePair,final_checks
-    require(108<=version<=290 and not (collect and final),'unknown duo session type')
+    require(108<=version<=291 and not (collect and final),'unknown duo session type')
     p=NativePair(version,Path(root))
     receipt=p.read('AB-duo')
     def prepare(pair):

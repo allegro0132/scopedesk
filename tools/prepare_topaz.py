@@ -18,7 +18,7 @@ def verified(data):
     return data
 
 
-DESK_BUILDS = (274, 275, 276, 277, 278, 279, 280, 285, 286, 287, 288, 289)
+DESK_BUILDS = (274, 275, 276, 277, 278, 279, 280, 285, 286, 287, 288, 289, 290, 291)
 
 
 def completed_desk(cards, version):
@@ -40,6 +40,24 @@ def completed_desk(cards, version):
         if path.is_symlink() or not path.is_file():
             raise ValueError("缺少原始会话回执")
         return json.loads(path.read_bytes())
+    if version == 291:
+        from tools.verify_pfi_session import audit
+        library = Path(os.environ.get("TOPAZ_PFI_LIBRARY") or
+                       Path.home() / "Library/Application Support/ScopeDesk/SD200")
+        expected = json.loads((project / "docs/v291-pfi.json").read_bytes())
+        if not identical(load("3-end").get("cards"), cards) or not identical(audit(root, library), expected):
+            raise ValueError("v291 回环记录或最终双卡状态不一致")
+        return
+    if version == 290:
+        from tools.verify_ram import audit
+        modes = ["4s-500-8m", "1s-667-8m", "1s-667-8m"]
+        last = "3-1s-667-8m"
+        expected = json.loads((project / "docs/v290-ram.json").read_bytes())
+        if not identical(load(last + "-end").get("cards"), cards) or not identical(
+                audit(root, version, modes, include_timing=True), expected) or not identical(
+                audit(root, version, modes), load("verified-" + last)):
+            raise ValueError("v290 内存流回执或最终双卡状态不一致")
+        return
     if version == 289:
         # No file was published by the second run. Reconcile the one
         # completed pair and the exact, fully quiescent stop on A.

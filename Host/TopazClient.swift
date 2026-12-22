@@ -107,7 +107,7 @@ enum TopazClient: String, CaseIterable {
     #if PXIE_DMA_MAP
     #if PXIE_DMA_LINK
     #if PXIE_DMA_STAMP
-    static let version = 290
+    static let version = 291
     static let api = UInt64(PXIeStampAPI)
     var streamCommand: String { "stream-blocks-\(name.lowercased())-once" }
     var repeatCommand: String { "live-repeat-\(name.lowercased())-once" }
@@ -555,7 +555,7 @@ enum TopazClient: String, CaseIterable {
     }
 
     func longStream(confirmation:String,seconds:Int,round:Int,finiteSource:Int,preset:StreamFrontPlan?,position:TomicPosition = .zero,stepKey:Int?=nil,waitKey:Int?=nil,writer:RingWriter,stop:StreamStop,
-                    lastPreviewOnly:Bool=false,preview:@escaping @Sendable (ScopeUpdate)->Void) throws -> RingOutcome {
+                    pfi1:Bool=false,lastPreviewOnly:Bool=false,preview:@escaping @Sendable (ScopeUpdate)->Void) throws -> RingOutcome {
         let chassis=try Chassis.scan()
         let card=try target(chassis,cold:false)
         let marker:Int
@@ -576,6 +576,13 @@ enum TopazClient: String, CaseIterable {
             guard marker==0,position == .zero,finiteSource==PXIeRingAfterFront,let preset,
                   writer.layout.acceptsWindow(seconds:seconds,version:Self.version,round:round,
                                               frontKey:try preset.checkedKey(position))
+            else {throw StreamFrontPlan.invalid}
+        }
+        if pfi1 {
+            guard Self.version>=291,Self.api>=UInt64(PXIePFI1API),seconds==1,marker==0,
+                  writer.layout == .ordinary,position == .zero,finiteSource==PXIeRingAfterFront,
+                  let preset,try preset.checkedKey(position)==10000,
+                  chassis.cards.count==2,chassis.cards.allSatisfy({RingFront.settings($0.probe)==10000})
             else {throw StreamFrontPlan.invalid}
         }
         let selector=marker==0 ? writer.layout.method(seconds):
@@ -627,9 +634,15 @@ enum TopazClient: String, CaseIterable {
             guard gate?.internalKey==stepKey,gate?.waitKey==waitKey else {throw StreamFrontPlan.invalid}
             return receipt
         }) {
-            try call(conn,card,selector,count:PXIeWaveScalars,sequence:sequence)
+            if pfi1 {
+                guard selector==PXIeRingOne,sequence>>16==0 else {throw StreamFrontPlan.invalid}
+                return try call(conn,card,PXIePFI1One,count:PXIeWaveScalars,
+                                sequence:sequence | (UInt64(PXIePFI1Tag)<<32))
+            }
+            return try call(conn,card,selector,count:PXIeWaveScalars,sequence:sequence)
         }
         let r=file.report
+        guard (r.front?.pfi1 != nil)==pfi1 else {throw StreamFrontPlan.invalid}
         guard r.layout==writer.layout,r.stimulus?.internalKey==stepKey,r.stimulus?.waitKey==waitKey,r.round==round,r.finiteSource==finiteSource,r.registryID==confirmation,r.card==name,r.seconds==seconds else {
             throw ScopeError("连续流的设备或轮次不匹配")
         }

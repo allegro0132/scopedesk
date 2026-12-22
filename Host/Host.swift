@@ -210,6 +210,7 @@ enum PXIeHost {
         help += "\nPXIeHost desk                         启动内置 ScopeDesk，直接连接本机驱动"
         help += "\nPXIeHost desk-ram-stream-disconnected <A-ID> <B-ID> \(BulkRate.allCases.map(\.token).joined(separator:"|"))|1s-wide|秒数 [--save]   全断线，两卡已准备为 1 Vpp、20 MHz 高阻直流。先 A 后 B 在内存收流并测速。仅 --save 在停机后保存。"
         help += "\nPXIeHost desk-ram-stream-disconnected <A-ID> <B-ID> duo-<秒数> [--save]   同上，双卡同时收流。duo-20-pxi0、duo-150-pxi0 和 duo-900-pxi0 显式请求共享启动。"
+        help += "\nPXIeHost desk-pfi1-burst <A-ID> <B-ID> A|B|AB open|coax-ch0|coax-ch1 [--save]   两卡均须 10 Vpp、1 MΩ、直流、20 MHz。仅限断线或 PFI 1 同卡直连高阻输入。禁止 50 Ω 端接和外部源。先 A 后 B 采到内存，指定卡输出约 64 ms。"
         help += "\n旧版 desk-front-stream-disconnected 和 desk-monitor-disconnected 仍会写入录制目录。仅收至内存时用 desk-ram-stream-disconnected 或 ScopeDesk 的连续流。"
         help += "\nPXIeHost desk-analog-prepare-disconnected <A-ID> <B-ID> <A0 mVpp> <MHz> <A1 mVpp> <MHz> <B0 mVpp> <MHz> <B1 mVpp> <MHz>   断线，ScopeDesk 直连校准表、ADC 微调和四路高阻直流验证，不武装触发器"
         help += "\nPXIeHost desk-front-stream-disconnected A|B <A-ID> <B-ID> 20s-edge|40s-edge [A 的会话 UUID] 0|1 rising|falling <mV> [h1|h5|h10]   实验性模拟 START，断线等待指针移动。沿用本卡两路高阻直流设置，门限为所选通道量程的 −25% 至 +25%，步长 0.25%，可选回差为量程的 1%、5% 或 10%。"
@@ -316,7 +317,7 @@ enum PXIeHost {
         case (StreamMemory.pipeCommand,7...22),(SD200PreviewPipe.command,7...22),
              (SD200PreviewPipe.forwardCommand,7...22):
             try interruptibleStream {try SD200MemoryHost.run(args,stop:$0)}
-        case (SD200RAMStream.command,4...5):
+        case (SD200RAMStream.command,4...5),(SD200RAMStream.probeCommand,5...6):
             try emit(interruptibleStream {try SD200RAMStream.run(args,stop:$0)})
         case (SD200PrepareAnalogRequest.command,11):
             try emit(SD200PrepareAnalogRequest.run(args))

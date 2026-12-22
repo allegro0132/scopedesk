@@ -233,12 +233,18 @@ struct RingRequest {
         return try capture(directory:directory,stop:stop,position:position,previewScale:previewScale,preview:preview).waveform()
     }
     func capture(directory:URL,stop:StreamStop,position:TomicPosition = .zero,memory:StreamMemory?=nil,
-                 lastPreviewOnly:Bool=false,previewScale:(([StreamPreviewScale])->Void)?=nil,
+                 pfi1:Bool=false,lastPreviewOnly:Bool=false,previewScale:(([StreamPreviewScale])->Void)?=nil,
                  preview:@escaping @Sendable (ScopeUpdate)->Void={_ in}) throws -> RingOutcome {
         let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
                                                            reason:"PXIe-5160 连续流接收和停机校验")
         defer {ProcessInfo.processInfo.endActivity(activity)}
         let before=try Chassis.scan(), name=role.name, manager=FileManager.default
+        if pfi1 {
+            guard memory != nil,seconds==1,layout == .ordinary,position == .zero,
+                  stepKey==nil,waitKey==nil,finiteSource==PXIeRingAfterFront,
+                  before.cards.count==2,before.cards.allSatisfy({RingFront.settings($0.probe)==10000})
+            else {throw StreamFrontPlan.invalid}
+        }
         let current=try Self.selected(before,card:name,seconds:seconds,stepKey:stepKey,waitKey:waitKey,doubleWindow:doubleWindow,bulk:bulk)
         guard current.round==round,current.finiteSource==finiteSource,ids==current.ids,let id=ids[name],!stop.requested else {throw ScopeError("已取消或双卡身份改变")}
         let encoder=JSONEncoder()
@@ -323,7 +329,8 @@ struct RingRequest {
             let prior=before.cards[index].probe["StreamStable",default:0]
             func unchanged(_ current:Chassis)->Bool {
                 func settings(_ e:Endpoint)->[String:Int] {
-                    e.probe.filter {!$0.key.hasPrefix("Stream") && !$0.key.hasPrefix("Ring")}
+                    e.probe.filter {!$0.key.hasPrefix("Stream") && !$0.key.hasPrefix("Ring") &&
+                        !(pfi1 && $0.key.hasPrefix("PFI1"))}
                 }
                 return current.cards.count==2 && before.controllers==current.controllers &&
                     current.cards[1-index]==before.cards[1-index] &&
@@ -334,7 +341,7 @@ struct RingRequest {
                 try save(after,"after")
                 guard try DirectRequest.checkedIDs(after)==ids,try tokens==bindings(),
                       try preset?.receipt(after.cards[index].probe,position:position)==report.front,
-                      unchanged(after),report.stimulus?.internalKey==stepKey,report.stimulus?.waitKey==waitKey,
+                      unchanged(after),(report.front?.pfi1 != nil)==pfi1,report.stimulus?.internalKey==stepKey,report.stimulus?.waitKey==waitKey,
                       report.layout==layout,report.round==round,report.finiteSource==finiteSource,report.previousStop==prior,
                       report.checkRegistry(after.cards[index].probe,closed:false) else {
                     throw ScopeError("采集后双卡状态和连续流报告不一致")
@@ -342,7 +349,7 @@ struct RingRequest {
                 try save(report,"report")
             }
             let file=try role.longStream(confirmation:id,seconds:seconds,round:round,finiteSource:finiteSource,preset:preset,position:position,stepKey:stepKey,waitKey:waitKey,writer:writer,stop:stop,
-                                           lastPreviewOnly:lastPreviewOnly,preview:preview)
+                                           pfi1:pfi1,lastPreviewOnly:lastPreviewOnly,preview:preview)
             let closed=try Chassis.scan()
             guard try DirectRequest.checkedIDs(closed)==ids,try tokens==bindings(),unchanged(closed),
                   file.report.checkRegistry(closed.cards[index].probe),

@@ -306,12 +306,81 @@ import CryptoKit
         precondition(checked==128)
         print("SD200 16-record waits: eight manual requests, 128 terminal observations, no fifth arm")
     }
+    private static func probeBurst(_ a:[String:Int],_ b:[String:Int],
+                                   status:([String:Int],[String:Int])->InstrumentStatus) throws {
+        let mem=StreamMemory()
+        var x=a,y=b
+        x["AnalogRangeMV"]=10000
+        y["AnalogRangeMV"]=10000
+        let target=try SD200Target(status(x,y))
+        let invalid=try SD200Target(status(x,b))
+        let mode=try SD200RAMStream.Mode("1")
+        let cmd=["desk-pfi1-burst","0xa","0xb"]
+        let request=try SD200RAMStream.ProbeRequest(cmd+["AB","open"])
+        for card in ["A","B","AB"] {
+            for wire in ["open","coax-ch0","coax-ch1"] {
+                for save in [[],["--save"]] {
+                    let probe=try SD200RAMStream.ProbeRequest(cmd+[card,wire]+save)
+                    let planned=try mode.plan(for:target,card:"A",session:mem.id,probe:probe)
+                    precondition(planned.pfi1==card.contains("A") && planned.action == .stream("A",1,1,"front"))
+                    _=try planned.arguments(before:status(x,y),folder:mem.folder)
+                }
+            }
+        }
+        for words in [[],["AB"],["C","open"],["AB","coax"],["A","open","save"],["A","open","--save","--save"]] {
+            rejected {_=try SD200RAMStream.ProbeRequest(cmd+words)}
+        }
+        rejected {_=try mode.plan(for:invalid,card:"A",session:mem.id,probe:request)}
+        rejected {_=try mode.plan(for:target,card:"A",session:mem.id)}
+        for key in ["4","1s-500-8m","duo-1"] {
+            rejected {_=try SD200RAMStream.Mode(key).plan(for:target,card:"A",session:mem.id,probe:request)}
+        }
+        let pulse=PFI1Burst(round:1,echo:0,startUS:100000,stopUS:164000,checks:36)
+        let fields=pulse.registry.merging(["ProbeVersion":291,"RingRound":1,"RingFrontKey":10000,"RingLimit":PXIeRingOneCount]) {_,v in v}
+        precondition(PFI1Burst.read(fields)==pulse)
+        for key in fields.keys {
+            var z=fields
+            z[key] = -1
+            precondition(PFI1Burst.read(z)==nil)
+        }
+        for change in [("ProbeVersion",290),("PFI1Checks",35),("PFI1Extra",1),("PFI1Echo",0x133),("RingFrontKey",1000),
+                       ("PFI1StartUS",100001),("PFI1StopUS",200000),("PFI1Round",2)] {
+            var z=fields
+            z[change.0]=change.1
+            precondition(PFI1Burst.read(z)==nil)
+        }
+        let groups=600000
+        let scan=try StreamProbe.Burst.scan(pulse,groups:groups) { take in
+            let high=UInt64(330)<<6
+            for offset in stride(from:0,to:groups,by:3001) {
+                var data=Data(count:min(3001,groups-offset)*8)
+                data.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+                    for i in 0..<(raw.count/8) {
+                        let n=offset+i
+                        let level=n%2500<1250 ? high:0
+                        let active=(250000..<410000).contains(n) ? level:0
+                        let word=(level<<48)|(active<<32)|active
+                        raw.storeBytes(of:word.littleEndian,toByteOffset:8*i,as:UInt64.self)
+                    }
+                }
+                try take(data)
+            }
+        }
+        precondition(scan.active.candidateLanes==[0,2,3] && scan.matchedLanes==[0,2])
+        precondition(scan.startGroups==[100000,267500,435000] && !scan.timebaseVerified && !scan.voltageVerified)
+        rejected {_=try StreamProbe.Burst.scan(pulse,groups:groups) {_ in}}
+        rejected {_=try StreamProbe.Burst.scan(pulse,groups:groups) {try $0(Data(count:7))}}
+        rejected {_=try StreamProbe.Burst.scan(pulse,groups:559999) {_ in}}
+        print("PFI1 gated burst: high-Z target, explicit request, bounded receipt, silent and continuous controls")
+    }
+
     private static func bulkWindows(_ a:[String:Int],_ b:[String:Int],
                                     closed:(Int,Int)->[String:Int],
                                     status:([String:Int],[String:Int])->InstrumentStatus) throws {
         let initial=status(a,b)
         let target=try SD200Target(initial)
         let mem=StreamMemory()
+        if target.version>=291 {try probeBurst(a,b,status:status)}
         var count=0
         for both in [false,true] {
             for duration in both ? RingReport.duoDurations:RingReport.durations {

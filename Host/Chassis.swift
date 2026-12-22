@@ -30,7 +30,7 @@ struct Endpoint: Encodable, Equatable {
     var probeOK: Bool {
         guard let address, channels == 2, revision >= 0, resourced, barBytes == 0x40000,
               probe["ChassisPort"] == nil || ((port == 2 || port == 3) && probe["ChassisPort"] == port),
-              (2...290).contains(probe["ProbeVersion", default: 0]),
+              (2...291).contains(probe["ProbeVersion", default: 0]),
               [0, 4, 8, 12].contains(probe["BAR0Type", default: -1]),
               (0..<0xffff).contains(probe["PCICommand", default: -1]),
               (0..<0xffff).contains(probe["DeviceControl", default: -1]),
@@ -51,7 +51,7 @@ struct Endpoint: Encodable, Equatable {
     }
 
     var fpgaSignatureOK: Bool {
-        guard chipOK, (4...290).contains(probe["ProbeVersion", default: 0]), probe["FPGAProbe"] == 2,
+        guard chipOK, (4...291).contains(probe["ProbeVersion", default: 0]), probe["FPGAProbe"] == 2,
               let status = probe["ConfigStatus"], (0..<0xffffffff).contains(status),
               status & 0x20 != 0, probe["FPGASignature"] == 0x4f68696f,
               probe["CoreDescriptor"] == 0x50489030, probe["IOPortDescriptor"] == 0x02090004,
@@ -64,7 +64,7 @@ struct Endpoint: Encodable, Equatable {
     // Keep completed transfers separate from the last observation of DONE.
     // Rechecking or rebinding can change what the driver currently observes.
     var verifiedAtLoad: Bool {
-        guard chipOK, let version = probe["ProbeVersion"], (5...290).contains(version),
+        guard chipOK, let version = probe["ProbeVersion"], (5...291).contains(version),
               probe["TopazStage"] == 8, probe["TopazRestored"] == 1, probe["TopazFailure"] == 0,
               probe["TopazWords"] == 1_481_666, probe["TopazDrains"] == 185_209,
               let current = probe["Info14"], (0..<0xffffffff).contains(current),
@@ -78,7 +78,7 @@ struct Endpoint: Encodable, Equatable {
 
     var fpgaDescription: String {
         if fpgaSignatureOK { return probe["Recheck"] == nil ? "Ohio 标识匹配" : "Ohio 复核通过" }
-        guard chipOK, (4...290).contains(probe["ProbeVersion", default: 0]) else { return "未检查" }
+        guard chipOK, (4...291).contains(probe["ProbeVersion", default: 0]) else { return "未检查" }
         switch probe["FPGAProbe"] {
         case 0: return "未检查"
         case 1: return verifiedAtLoad ? "曾通过，当前完成位为 0" : "完成位为 0，未读标识"
@@ -148,7 +148,7 @@ struct BoardInventory: Encodable, Equatable {
 
     init?(_ card: Endpoint) {
         let p = card.probe
-        guard card.fpgaSignatureOK, (9...290).contains(p["ProbeVersion", default: 0]), p["SurveyFailure"] == 0,
+        guard card.fpgaSignatureOK, (9...291).contains(p["ProbeVersion", default: 0]), p["SurveyFailure"] == 0,
               p["TableFailure"] == 0, p["SurveyRestored"] == 1,
               let nodes = p["TableNodes"], (1...16).contains(nodes),
               let n = p["TableReads"], (52...216).contains(n), n.isMultiple(of: 4),
@@ -197,7 +197,7 @@ struct BoardStartup: Encodable, Equatable {
 
     init?(_ card: Endpoint) {
         let p = card.probe
-        guard (11...290).contains(p["ProbeVersion", default: 0]), card.verifiedAtLoad, card.fpgaSignatureOK,
+        guard (11...291).contains(p["ProbeVersion", default: 0]), card.verifiedAtLoad, card.fpgaSignatureOK,
               let inventory = BoardInventory(card), inventory.crc16 == 0x625f,
               p["StartStage"] == 14, p["StartFailure"] == 0, p["StartRestored"] == 1,
               p["StartWrites"] == (p["ProbeVersion",default:0]>=68 ? 76 : 75), p["StartFrames"] == 27,

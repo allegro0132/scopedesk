@@ -101,7 +101,14 @@ On a four-channel PXIe-5160, select CH0 through CH3. Compare the selected input,
 
 On the two-channel model, select CLK IN or CLK OUT to preview the clock paths. CLK IN can receive a reference or a sample clock. The backplane reference and CLK OUT share a control bit. The preview marks conflicts in amber. Close the panel to clear the preview. These controls leave the physical output and sample rate unchanged.
 
-Click CLK IN, CLK OUT, PFI 0 or PFI 1 on a PXIe-5160 to see its functions. Two- and four-channel units have all four jacks. This panel shows [NI specifications](https://www.ni.com/docs/en-US/bundle/pxie-5160-specs/page/specs.html) and leaves the clock, termination and trigger source alone. The diagram on PFI 1 depicts a nominal 1 kHz probe compensation signal with 50% duty cycle. The nominal output impedance is 50 Ω. Do not connect it directly to a 50 Ω input. This driver leaves the output disabled. Keep the cables unplugged.
+Click CLK IN, CLK OUT, PFI 0 or PFI 1 on a PXIe-5160 to see its functions. Two- and four-channel units have all four jacks. This panel shows [NI specifications](https://www.ni.com/docs/en-US/bundle/pxie-5160-specs/page/specs.html) and leaves the clock, termination and trigger source alone. The diagram on PFI 1 depicts a nominal 1 kHz probe compensation signal with 50% duty cycle. The nominal output impedance is 50 Ω. Do not connect it directly to a 50 Ω input. PFI 1 defaults to off. Opening the panel or reviewing data leaves it off.
+
+**Timed loopback** (signed host, v291 and later)
+
+1. Disconnect all external cables before preparing both cards. Set all four inputs to 10 Vpp, DC, 1 MΩ and 20 MHz. First record a control with the outputs open.
+2. Under Devices, select PFI 1 on A. Check the wiring and high impedance, tick the box and click **Output 64 ms and capture**. When A finishes, repeat on B. Each card records one second in RAM and turns off its output after about 64 ms. Keep A's recording in memory until B finishes.
+3. When both cards have stopped without errors, use one SMB–BNC coaxial cable to connect PFI 1 to CH 0 or CH 1 on the same card. Remove external terminators and all other sources. Repeat only the dedicated loopback procedure in step 2. Remove the cable before preparing again, changing input settings or making any ordinary capture.
+4. Select **Check open stream**. A match requires stable cycles during output and quiet baselines on both sides. Confirm physical wiring separately. The frequency uses the nominal timebase. Neither frequency nor estimated voltage establishes calibration.
 
 For a two-channel module in this chassis, select PFI 1 and choose **Check open stream** to analyze a recording directly in RAM. Use **Choose recording** for a saved `.pxstream` or a paired `AB.pxduo`. Selecting B analyzes the B member of the pair even if you were viewing A. **Stop analysis** stops the scan. Closing the panel preserves the original trace and settings.
 

@@ -192,7 +192,31 @@ struct RingStep:Equatable {
 
 /// A streaming front-end receipt records control settings only. The
 /// decimated lane order and analog transfer function need separate tests.
+/// Driver times are relative to the start of this card's acquisition.
+/// Neither a zero readback nor the route shadow establishes pin voltage.
+struct PFI1Burst:Codable,Equatable,Sendable {
+    let round,echo,startUS,stopUS,checks:Int
+    var valid:Bool {
+        (1...16).contains(round) && (echo==0 || echo==0x130) && (5...36).contains(checks) &&
+        (98000..<140000).contains(startUS) && (startUS+64000..<startUS+100000).contains(stopUS)
+    }
+    var registry:[String:Int] {
+        ["PFI1Round":round,"PFI1Stage":6,"PFI1Ready":1,"PFI1Routed":1,"PFI1Echo":echo,
+         "PFI1Started":1,"PFI1Stopped":1,"PFI1Released":1,"PFI1Restored":1,"PFI1StartUS":startUS,
+         "PFI1StopUS":stopUS,"PFI1Checks":checks,"PFI1Reads":4*checks+4,"PFI1Writes":5]
+    }
+    static func read(_ p:[String:Int]) -> Self? {
+        guard let round=p["PFI1Round"],let echo=p["PFI1Echo"],let start=p["PFI1StartUS"],
+              let stop=p["PFI1StopUS"],let checks=p["PFI1Checks"],p["RingRound"]==round,
+              p["RingFrontKey"]==10000,p["RingLimit"]==PXIeRingOneCount,
+              p["ProbeVersion",default:0]>=291 else {return nil}
+        let x=Self(round:round,echo:echo,startUS:start,stopUS:stop,checks:checks)
+        return x.valid && p.filter({$0.key.hasPrefix("PFI1")})==x.registry ? x:nil
+    }
+}
+
 struct RingFront:Codable,Equatable {
+    var pfi1:PFI1Burst?=nil
     let binding:UInt64
     let tableSHA256:String
     let fields:[String:Int]
@@ -326,6 +350,7 @@ struct RingFront:Codable,Equatable {
     var rangeMV:Int {Int(preset(0).rangeMV)}
     var bandMHz:Int {Int(preset(0).bandMHz)}
     func valid(version:Int)->Bool {
+        (pfi1==nil || (version>=291 && pfi1?.valid==true && fields["RingFrontKey"]==10000)) &&
         binding>0 && version>=118 && version<=Int(PXIeStampAPI)-0x51600000+5 &&
         tableSHA256.utf8.count==64 && tableSHA256.utf8.allSatisfy{(48...57).contains($0)||(97...102).contains($0)} &&
         Self.validFields(fields,key:presetKey,version:version)
@@ -1056,6 +1081,9 @@ struct RingReport: Codable, Equatable {
     func checkRegistry(_ fields:[String:Int],closed:Bool=true) -> Bool {
         let quiet=validNoStart
         guard quiet || (identityOK && validPrior),origin=="directDMA" else {return false}
+        if let pulse=front?.pfi1 {
+            guard pulse.valid,pulse.round==round,PFI1Burst.read(fields)==pulse else {return false}
+        } else if fields["PFI1Round"]==round {return false}
         var expected=["RingLimit":frameLimit,"RingEarly":stoppedEarly ? 1:0,
                       "RingHighWater":stats.peakOutstanding,"RingAck":stats.lastAcknowledgement,
                       "StreamReady":quiet ? 0:1,"StreamPrior":Self.finiteRounds(finiteSource),"StreamFailure":0,"StreamFlags":0x7c7f,
@@ -1371,6 +1399,8 @@ private struct RingAudit {
     private(set) var arm:RingArmTime?
     private var startTag=0
     private var gateWords=[UInt64]()
+    private var probePriorEnd:Int?
+    private var probeNextLatch:Int?
     private var smallestDelay=Int.max
     private(set) var turns=[RingTurn]()
     private(set) var stats=RingStats()
@@ -1454,6 +1484,8 @@ private struct RingAudit {
         }
         let wave=try DMAWave.checkRing(samples,card:card,id:id,link:Array(v[8..<24]),details:Array(v[24..<40]),
                                        offset:offset,doubleWindow:layout.doubleWindow,bulkWindow:layout.bulk != nil,largeWindow:layout.large,eightWindow:layout.eight,turn:layout.turns ? i:nil)
+        if index==63 {probePriorEnd=end}
+        if index==64 {probeNextLatch=position.beforeUS}
         if first==nil {first=position;stats.firstProgress=position.rawBytes;stats.firstEndUS=end;stats.firstReceiveUS=Int(receipt)}
         if let t=timing {
             arm=t
@@ -1495,6 +1527,15 @@ private struct RingAudit {
         else {throw RingFormat.invalid}
         let s=report.summary,lo=Self.low,hi=Self.high,n=stats.frames
         let fresh=StreamBlocks.Point(s,6),final=StreamBlocks.Point(s,13)
+        if let pulse=report.front?.pfi1 {
+            guard pulse.valid,pulse.round==report.round,report.probeVersion>=291,
+                  report.seconds==1,layout == .ordinary,periodNS==400,report.normalInputClock,
+                  report.finiteSource==PXIeRingAfterFront,report.stimulus==nil,
+                  report.pairedArm==nil,report.sharedStart==nil,sameStatus,
+                  first.status==0xc03,fresh.status==0xc03,final.status==0xc03,
+                  let prior=probePriorEnd,let next=probeNextLatch,
+                  prior<=pulse.startUS,pulse.stopUS<=next else {throw RingFormat.invalid}
+        }
         var totalLimit=deadline+150000
         if let front=report.front {
             if report.probeVersion>=174 && front.loadMask != 0 {

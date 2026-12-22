@@ -101,7 +101,11 @@ struct StreamFrontPlan:Codable,Equatable {
     func receipt(_ row:[String:Int],position:TomicPosition = .zero) throws -> RingFront {
         let p=try qualified()
         let key=try checkedKey(position)
-        let result=RingFront(binding:binding,tableSHA256:p.sha256,fields:RingFront.subset(row))
+        var result=RingFront(binding:binding,tableSHA256:p.sha256,fields:RingFront.subset(row))
+        if let phase=row["PFI1Round"],phase==row["RingRound"] {
+            guard let pulse=PFI1Burst.read(row) else {throw Self.invalid}
+            result.pfi1=pulse
+        }
         guard RingFront.prepared(row),RingFront.settings(row)==p.testPresetField else {throw Self.invalid}
         try check(result,profile:p,position:position,key:key)
         return result

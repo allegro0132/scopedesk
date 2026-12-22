@@ -88,6 +88,7 @@ struct DeskJackPanel:View {
     @Environment(\.dismiss) private var dismiss
     @State private var choice:DeskSMBJack
     @State private var clocks=DeskClockLayout()
+    @State private var loopbackChecked=false
     @State private var job:DeskProbeJob?
     @State private var result:DeskProbeResult?
     @State private var failed=false
@@ -105,7 +106,9 @@ struct DeskJackPanel:View {
                 if let slot=selection.slot {Text(verbatim:slot).font(mono(15,.bold)).foregroundStyle(DeskColor.accent)}
                 if let port=selection.endpoint.port {Text(L("Port {0}",port)).foregroundStyle(DeskColor.muted)}
                 Spacer()
-                Text(L("SMB · view only")).font(.caption.bold()).foregroundStyle(DeskColor.muted)
+                if choice != .pfi1 || selection.slot==nil {
+                    Text(L("SMB · view only")).font(.caption.bold()).foregroundStyle(DeskColor.muted)
+                }
                 Button(L("Done")) {end()}.keyboardShortcut(.cancelAction)
             }
             HStack(spacing:7) {
@@ -129,11 +132,13 @@ struct DeskJackPanel:View {
             Text(choice.purpose).font(.system(size:17,weight:.semibold))
             details
             if choice.clock && selection.slot != nil {DeskClockPreview(draft:$clocks)}
-            Text(L("Leave all cables disconnected. This driver does not route signals to or from these jacks."))
-                .font(.callout).foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
             if choice == .pfi1,let slot=selection.slot {
+                if result==nil && job==nil {output(slot)}
                 DeskDivider()
                 analysis(slot)
+            } else {
+                Text(L("Keep this jack disconnected during internal tests."))
+                    .font(.callout).foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
             }
         }
         .foregroundStyle(DeskColor.ink)
@@ -141,6 +146,7 @@ struct DeskJackPanel:View {
         .background(DeskColor.panel)
         .tint(DeskColor.accent)
         .task(id:job?.id) {await run()}
+        .onChange(of:choice) {_ in loopbackChecked=false}
         .onDisappear {job?.stop()}
         .onChange(of:selection.current(in:desk.devices)) { valid in if !valid {end()} }
     }
@@ -186,6 +192,40 @@ struct DeskJackPanel:View {
     }
 
     private func end() {job?.stop();job=nil;dismiss()}
+
+    @ViewBuilder private func output(_ slot:String)->some View {
+        #if PXIE_NATIVE_DESK
+        VStack(alignment:.leading,spacing:8) {
+            HStack {
+                Label(L("PFI 1 · timed loopback"),systemImage:"waveform.path").font(.headline)
+                Spacer()
+                Text(verbatim:"10 Vpp   ·   1 MΩ   ·   DC   ·   20 MHz").font(mono(12))
+            }
+            if desk.probePlan(selection) != nil {
+                Text(L("Use one SMB–BNC cable from PFI 1 to CH 0 or CH 1 on the same card, or leave the output open. Remove other sources and terminators."))
+                    .font(.callout).fixedSize(horizontal:false,vertical:true)
+                HStack {
+                    Toggle(L("I checked the cable and high impedance"),isOn:$loopbackChecked).toggleStyle(.checkbox)
+                    Spacer()
+                    Button(L("Output 64 ms and capture · {0}",slot)) {
+                        guard loopbackChecked,choice == .pfi1,desk.probePlan(selection) != nil else {return}
+                        loopbackChecked=false
+                        desk.captureProbe(selection)
+                        end()
+                    }.buttonStyle(.borderedProminent).disabled(!loopbackChecked)
+                }
+                Text(L("One second in RAM. The driver releases PFI 1 before DMA resumes."))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
+            } else {
+                Text(L("Keep cables disconnected for setup. Prepare both cards at 10 Vpp, 20 MHz, DC, 1 MΩ. Capture A first, then B. Requires the signed v291 host or later."))
+                    .font(.callout).fixedSize(horizontal:false,vertical:true).foregroundStyle(DeskColor.muted)
+            }
+        }.padding(12).background(DeskColor.well,in:RoundedRectangle(cornerRadius:9))
+        #else
+        Text(L("Open the signed PXIeHost to use the PFI 1 loopback. Keep cables disconnected for setup."))
+            .font(.callout).foregroundStyle(DeskColor.muted)
+        #endif
+    }
 
     @ViewBuilder private func analysis(_ slot:String)->some View {
         HStack(spacing:9) {
@@ -327,6 +367,14 @@ struct DeskProbeTable:View {
                     board.clearContents()
                     copied=board.setString(result.probe.csv(card:result.source.card),forType:.string)
                 }.controlSize(.small)
+            }
+            if let burst=result.burst {
+                let hits=burst.matchedLanes.map{"L"+String($0)}.joined(separator:" · ")
+                Label(hits.isEmpty ? L("No ADC column followed the output gate"):
+                        L("Quiet before and after · matched {0}",hits),systemImage:"waveform.path")
+                    .foregroundStyle(hits.isEmpty ? DeskColor.amber:DeskColor.accent)
+                Text(L("The table and CSV cover 50 ms inside the burst. Both quiet windows are 50 ms."))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
             }
             Grid(alignment:.leading,horizontalSpacing:16,verticalSpacing:8) {
                 GridRow {

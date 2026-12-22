@@ -1,6 +1,7 @@
 #pragma once
 #include "../Topaz/TopazAnalog.hpp"
 #include "TomicStreamStep.hpp"
+#include "TomicProbePulse.hpp"
 
 namespace topaz::stream {
 
@@ -92,6 +93,22 @@ template<class PCI,class Timer> struct Front {
     uint32_t readyStatus=0,releasedStatus=0;
     uint32_t termination() const {return readyStatus|(releasedStatus<<16);}
     bool prepared=false,returned=false;
+    bool probeRequested=false;
+    ProbePulse probe{};
+    bool canProbe() const {
+        return probeRequested && !paired && !gate.tag && !tag && !watching && !profile.loadMask &&
+            !profile.acMask && profile.key()==10000 && !serial.uncertain && !probe.stage;
+    }
+    bool probeBurst(uint64_t epoch) {
+        if (!canProbe() || !prepared || phase!=3 || serial.touched!=3 || !atArm ||
+            serial.writes!=atArm || serial.offsets[0]!=profile.bias[0][analog::center] ||
+            serial.offsets[1]!=profile.bias[1][analog::center]) return false;
+        record::Result pulseIO{};
+        Control io{c.pci,c.bar,c.timer,pulseIO,c.online};
+        const bool ok=probe.run(io,epoch);
+        if (io.lost) c.lost=true;
+        return ok && !io.lost && pulseIO.error==record::Error::none;
+    }
 
     Front(PCI *device,uint8_t bar,Timer &timer,uint32_t *online):
         c{device,bar,timer,r,online},serial{c} {}
@@ -192,6 +209,8 @@ template<class PCI,class Timer> struct Front {
     bool ok() const {
         if (profile.loadMask ? !record::inputMatches(readyStatus,profile.loadMask) ||
             !record::inputMatches(releasedStatus,0) : (readyStatus || releasedStatus)) return false;
+        if (probeRequested && (!probe.ok() || tag || gate.tag || paired || watching ||
+            profile.key()!=10000 || profile.acMask || profile.loadMask)) return false;
         const unsigned activeWait=internalStep()?120000:0;
         if (pairMoves!=(internalStep()?4u:0u)) return false;
         const unsigned extra=gate.extraWrites()+(watching?22:0)+7*pairMoves;

@@ -98,6 +98,9 @@ xcrun --sdk macosx swiftc -warnings-as-errors -module-cache-path "$PWD/build/mod
 "$out/stream_ring" --d750-stop > "$out/ring-750-stop.fixture"
 ringdir=$(mktemp -d "$out/ring-XXXXXX")
 xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 tests/stream_front.cpp -o "$out/stream-front"
+"$out/stream-front" --pfi1
+xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 tests/probe_pulse.cpp -o "$out/probe-pulse"
+"$out/probe-pulse"
 "$out/stream-front" "$ringdir/front.bin"
 "$out/stream-front" --clock-sweep "$ringdir/sweep.bin"
 xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -O -whole-module-optimization -warnings-as-errors \

@@ -1574,8 +1574,34 @@ final class DeskModel: ObservableObject {
     }
     #endif
 
+    #if PXIE_NATIVE_DESK
+    func probePlan(_ selection:DeskSMBSelection) -> SD200Plan? {
+        guard !locked,!waitingForDevice,!devices.scanning,request.source == .device,
+              selection.current(in:devices),let card=selection.slot,let initial=hardware,
+              let target=try? SD200Target(initial),target.version>=291,target.cards.count==2,
+              target.cards.allSatisfy({RingFront.settings($0.probe)==10000}),
+              let n=RingReport.nextRound(target.cards.map(\.probe),card:card,seconds:1),
+              target.actions(seconds:1).contains(.stream(card,1,n,"front")),
+              card=="A" || streamDestination(target) != nil else {return nil}
+        var plan=SD200Plan(target:target,action:.stream(card,1,n,"front"))
+        plan.pfi1=true
+        return plan
+    }
+
+    func captureProbe(_ selection:DeskSMBSelection) {
+        guard let plan=probePlan(selection) else {return}
+        // A coaxial loopback invalidates the disconnected-input confirmation.
+        sdDisconnected=false
+        submitSD200(plan,probe:true)
+    }
+    #endif
+
     func captureSD200(_ plan: SD200Plan) {
-        guard !locked, !waitingForDevice, sdDisconnected, request.source == .device,
+        guard !plan.pfi1,sdDisconnected else { return }
+        submitSD200(plan,probe:false)
+    }
+    private func submitSD200(_ plan:SD200Plan,probe:Bool) {
+        guard !locked,!waitingForDevice,plan.pfi1==probe, request.source == .device,
               let initial=hardware,initial.cards == plan.target.cards else { return }
         let entries=memoryRecords
         let stop = SD200Stop()

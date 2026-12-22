@@ -12,6 +12,9 @@ struct PresetBus:Controller {
     unsigned settling=0,statusReads=0,badRead=0,xorBits=1;
     unsigned activity=0,issue=0,observations=0,settles=0,seenAtArm=0,total=0,failAt=0,afterLost=0;
     bool removed=false;
+    unsigned pulse=0,probeWrites=0;
+    uint32_t route=0;
+    bool driving=false;
     void delayUS(unsigned us) {
         if (cmd==2 && serial.loadMask && !arm && us>=1000) {
             assert(us==1000 || us==10000 || us==6650 || us==6050 || us==2050 || us==2650 ||
@@ -36,6 +39,11 @@ struct PresetBus:Controller {
             if (++statusReads==badRead) *v^=xorBits;
         }
         if (a==0x20e58 && settling) {--settling;*v=0;}
+        if (pulse && arm && (a==0x20a30 || a==0x20a34 || a==0x20a10)) {
+            assert(cmd==2 && reads==64 && serial.selectors==3 && !serial.loadMask);
+            *v=a==0x20a34 && pulse==1 ? route:0;
+            return;
+        }
         if (a==0x20a30) {
             assert(!arm && cmd==2);
             ++observations;
@@ -45,6 +53,17 @@ struct PresetBus:Controller {
                             (issue==6 && serial.selectors==4))) *v=0;
     }
     void MemoryWrite32(unsigned b,unsigned a,uint32_t v) {
+        if (pulse && (a==0x20a34 || a==0x20e20)) {
+            assert(!removed && cmd==2 && arm && reads==64 && serial.selectors==3 &&
+                   !serial.loadMask && serial.spanMV==10000 && serial.bandMHz==20);
+            const uint32_t seq[]={0x130,2,1,0x30,0};
+            assert(probeWrites<5 && seq[probeWrites]==v &&
+                   a==((probeWrites==1 || probeWrites==2)?0x20e20u:0x20a34u));
+            ++probeWrites;
+            if (a==0x20a34) route=v;
+            else driving=v==2;
+            return;
+        }
         assert(!removed && a!=0x20a30 && a!=0x20a34 && a!=0x20a10);
         if ((a==0x20e54 || a==0x20e60 || a==0x20e5c) && adc>=1 &&
             v!=0x02021710 && v!=(0x810180|PXIeADCMode) && v!=(0x811180|PXIeADCMode)) {

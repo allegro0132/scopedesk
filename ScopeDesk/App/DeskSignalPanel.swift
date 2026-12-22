@@ -175,7 +175,7 @@ struct DeskSignalPanel:View {
         case .probe:
             return [Stage("1 kHz",L("Nominal · 50%"),"waveform",DeskColor.muted),
                     Stage("FrequencyOut",card,"timer",color),
-                    Stage("PFI 1",L("No output control"),"lock",DeskColor.amber)]
+                    Stage("PFI 1",L("Timed burst · v291+"),"waveform.path",DeskColor.amber)]
         case .clock:
             let input=Stage("CLK IN",card,"arrow.right.circle",DeskColor.blue)
             let ref=Stage(L("Reference clock"),card,"clock",color)
@@ -193,7 +193,7 @@ struct DeskSignalPanel:View {
         case .reference:return L("A marks every segment and sends its reference to B. Both cards are already recording. Sample phase is unverified.")
         case .start:return L("A shared start requests one pulse for both streams. It requires an isolated chassis and a shared start preset. This preview leaves your settings unchanged.")
         case .timer:return L("Choose one internal source. This diagnostic listens for two events and leaves PFI and backplane outputs off.")
-        case .probe:return L("Probe compensation uses PFI 1. Its 50 Ω output impedance does not specify an input load. Keep cables disconnected.")
+        case .probe:return L("Select PFI 1 for a timed loopback. Use high impedance. Never connect a 50 Ω load.")
         case .clock:return L("The clock jacks are separate. No external clock or direct feedthrough is enabled. Keep cables disconnected.")
         }
     }

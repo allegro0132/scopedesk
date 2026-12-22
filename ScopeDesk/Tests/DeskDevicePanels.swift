@@ -238,6 +238,20 @@ enum DeskDevicePanels {
                     .background(DeskColor.panel,in:RoundedRectangle(cornerRadius:12))
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
                     .foregroundStyle(DeskColor.ink).background(DeskColor.background).tint(DeskColor.accent))
+            } else if key.hasPrefix("pfi1-") {
+                guard let a=DeskSMBSelection(.pfi1,in:model.devices,index:1),
+                      let b=DeskSMBSelection(.pfi1,in:model.devices,index:2),!model.armed,
+                      !model.sdDisconnected,model.sdTransfer==nil else {throw ScopeError(key)}
+                #if PXIE_NATIVE_DESK
+                let available=key.hasPrefix("pfi1-active-")
+                let plan=model.probePlan(a)
+                guard (plan != nil)==available,model.probePlan(b)==nil,
+                      !available || (plan?.pfi1==true && plan?.action == .stream("A",1,1,"front"))
+                else {throw ScopeError(key)}
+                #endif
+                content=AnyView(DeskJackPanel(desk:model,selection:a)
+                    .frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .background(DeskColor.background))
             } else if library,let path=ProcessInfo.processInfo.environment["SD200_RAM_FIXTURE"] {
                 let url=URL(fileURLWithPath:path)
                 let data=try Data(contentsOf:url)
@@ -416,7 +430,12 @@ enum DeskDevicePanels {
         _=try await snapshot("card-extra-pci",pair,index:1)
         _ = try await snapshot("prepared",F.prepared())
         let ready=F.prepared(front:true)
+        let loopback=[controller]+[2,3].map { port in
+            F.card(port,fields:ready[port-1].probe.merging(["AnalogRangeMV":10000]) {_,v in v})
+        }
         func paths(_ language:String) async throws {
+            _=try await snapshot("pfi1-active-"+language,loopback)
+            _=try await snapshot("pfi1-unavailable-"+language,ready)
             let status:[(String,[Endpoint],DeskSignalChoice)]=[
                 ("local",legacy,.init(path:.local,slot:.b)),
                 ("edge",ready,.init(path:.local)),

@@ -1098,7 +1098,7 @@ struct DeskConnectionControls: View {
                             Text(n == 2 ? L("Two inputs · up to 2.5 GS/s per input") : L("Four inputs · up to 1.25 GS/s per input"))
                             Text(n == 2 ? L("Analog trigger · CH0, CH1, TRIG") : L("Analog trigger · CH0 to CH3"))
                             Text(L("PFI 1 · 1 kHz probe compensation"))
-                            DeskHint(L("These are NI hardware specifications. Actual capture modes depend on the driver. PFI output remains off."))
+                            DeskHint(L("PFI outputs are off by default. Select PFI 1 for the timed loopback."))
                         }.font(.caption).padding(.top,7)
                     }
                 }
