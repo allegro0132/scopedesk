@@ -294,7 +294,7 @@ extension SD200Plan {
                 return try encoder.encode(TopazClient.jointInput(ids:target.cards.map(\.identity),folder:folder,choice:sense,listener:position,origin:inputOrigin,holdoff:inputHoldoff,depth:inputDepth,deadline:inputDeadline))
             case .joint:
                 let ids=target.cards.map(\.identity)
-                let reports=try jointBurst ? TopazClient.pairedBurst(ids:ids,folder:folder,trigger:trigger ?? .standard("A"),stepDepth:burstDepth,pass:jointPass):
+                let reports=try jointBurst ? TopazClient.pairedBurst(ids:ids,folder:folder,trigger:trigger ?? .standard("A"),stepDepth:burstDepth,pass:jointPass,clockSeries:clockSeries,pulse:pulseClock):
                     TopazClient.pairedEdge(ids:ids,folder:folder,trigger:trigger ?? .standard("A"))
                 return try JSONEncoder().encode(reports)
             case .fullEdge(let name):
@@ -870,6 +870,209 @@ struct SD200BurstRequest {
     }
 }
 
+/// Dedicated receive-only mode for one 10x P6139B on A/CH0. The wiring
+/// declaration is made by the operator; the instrument cannot sense it.
+/// Both inputs of B stay open. B's independent pair is the negative control.
+/// Use the fixed local reference hardware path, never the PFI pulse/stream path.
+struct SD200PassiveProbeRequest {
+    static let command="desk-p6139b-buffer"
+    let ids:[String]
+    let round:Int
+    let wiring:String
+
+    init(_ args:[String],target:SD200Target) throws {
+        guard args.count==5,args[0]==Self.command,
+              Array(args[1...2])==target.cards.map(\.identity),
+              let n=Int(args[3]),String(n)==args[3],(1...4).contains(n),
+              args[4]==(n==1 ? "open":"only-a0-10x")
+        else {throw SD200Plan.changed}
+        ids=Array(args[1...2])
+        round=n
+        wiring=args[4]
+        _=try plan(target,card:"A")
+    }
+
+    func plan(_ target:SD200Target,card:String) throws -> SD200Plan {
+        let rows=target.cards.map(\.probe)
+        guard (292...304).contains(target.version),!target.cold,!target.hasLiveHistory,target.otherTunnelFunctions==0,
+              target.tables==2,target.adjusted==2,target.frontTests==2,target.edgeTests==0,
+              target.cards.map(\.identity)==ids,["A","B"].contains(card),
+              let preset=TomicFrontPreset(rangeMV:1000,bandMHz:300,version:target.version),
+              let key=TomicPosition.zero.localKey(preset:preset.field,version:target.version),
+              ManualReport.largeBuffer(version:target.version,key:key,depth:.two),
+              rows.allSatisfy({ row in
+                  TomicFrontPreset(snapshot:row)==preset && row["PCICommand"]==0 &&
+                  !row.keys.contains { $0.hasPrefix("PFI1") || $0.hasPrefix("Ring") } &&
+                  (row["InputKey"]==nil || (row["InputKey"]==key && row["InputRecords"]==2 &&
+                    row["InputRestored"]==1 && row["ManualReceiver"]==0x3c076))
+              }),
+              ManualReport.next(rows,round:round)==card,
+              target.actions(seconds:4).contains(.manual(card))
+        else {throw SD200Plan.changed}
+        let fixed=SD200Plan(target:target,action:.manual(card),position:.zero,localDepth:.two)
+        guard !fixed.pfi1,fixed.localRound==round,fixed.position == .zero,
+              fixed.trigger==nil,fixed.sense==nil else {throw SD200Plan.changed}
+        return fixed
+    }
+
+    struct Receipt:Encodable {
+        let version,round:Int
+        let registryIDs:[String]
+        let declaredWiring,card,file:String
+        let probeFactor:Int?
+        let inputOhms=1000000, rangeMVpp=1000, bandwidthMHz=300
+        let coupling="DC", offsetMV=0, pfiOutputRequested=false, wiringVerified=false
+        let result:ManualResult
+    }
+
+    static func run(_ args:[String]) throws -> [Receipt] {
+        try SD200Plan.checkedHost()
+        var target=try SD200Target(InstrumentStatus.scan())
+        let request=try Self(args,target:target)
+        let fronts=try SD200Native.captureFronts(target,stream:false)
+        guard fronts.count==2 else {throw SD200Plan.changed}
+        var receipts=[Receipt]()
+        for (index,name) in ["A","B"].enumerated() {
+            let fixed=try request.plan(target,card:name)
+            let capture=try fixed.run(previous:nil,stop:SD200Stop())
+            let after=try SD200Target(capture.status)
+            guard after.otherTunnelFunctions==0,after.cards.map(\.identity)==request.ids,
+                  let report=capture.manuals.first(where:{$0.card==name}),
+                  report.round==request.round,report.depth == .two,report.position == .zero,
+                  report.change==nil,report.rangeMV==1000,report.bandMHz==300,
+                  report.tableSHA256==fronts[index].table.sha256,
+                  report.fields["InputRestored"]==1,report.fields["ManualReceiver"]==0x3c076,
+                  case .manual(let recording,0)?=capture.recording,
+                  try SD200Native.captureFronts(after,stream:false)==fronts
+            else {throw SD200Plan.changed}
+            let file=capture.folder.appendingPathComponent(name+".pxmanual")
+            let receipt=Receipt(version:target.version,round:request.round,registryIDs:request.ids,
+                declaredWiring:request.wiring,card:name,file:file.path,
+                probeFactor:index==0 && request.round>1 ? 10:nil,
+                result:ManualResult(report:report,recording:recording.report))
+            try JSONEncoder().encode(receipt).write(to:capture.folder.appendingPathComponent("probe-input.json"),
+                                                     options:.withoutOverwriting)
+            receipts.append(receipt)
+            target=after
+        }
+        return receipts
+    }
+}
+
+/// Two P6139Bs on distinct cards. A1 is left open for the internal bias
+/// stimulus. No front-panel signal is generated. PXI_Trig0 is driven only
+/// by A in the verified joint series. The external inputs are A0 and B1.
+/// The v292 series path requires the 20 MHz filter, including on the probes.
+/// A same-node observation is required before a relative phase experiment.
+struct SD200DualProbeRequest {
+    static let command="desk-p6139b-pair"
+    static let declarations=["open","same-a0-b1-10x","split-a0-b1-10x","swap-a0-b1-10x"]
+    static let sidecar="paired-probes.json"
+    static let edge=FullTriggerChoice(input:1,rising:true,levelMV:0)!
+    let round:Int
+    let ids:[String]
+    let previous:UUID?
+
+    init(_ args:[String],target:SD200Target) throws {
+        guard (5...6).contains(args.count),args[0]==Self.command,
+              let n=Int(args[3]),(1...4).contains(n),args[3]==String(n),
+              args[4]==Self.declarations[n-1],args.count==(n==1 ? 5:6)
+        else {throw SD200Plan.changed}
+        round=n
+        ids=Array(args[1...2])
+        previous=n==1 ? nil:UUID(uuidString:args[5])
+        guard n==1 || previous?.uuidString==args[5] else {throw SD200Plan.changed}
+        _=try plan(target)
+    }
+
+    func plan(_ target:SD200Target) throws -> SD200Plan {
+        let rows=target.cards.map(\.probe)
+        guard (292...304).contains(target.version),!target.cold,!target.hasLiveHistory,target.otherTunnelFunctions==0,
+              target.tables==2,target.adjusted==2,target.frontTests==2,target.edgeTests==0,
+              target.cards.map(\.identity)==ids,Set(ids).count==2,
+              let fixed=TomicFrontPreset(rangeMV:1000,bandMHz:20,version:target.version),
+              rows.allSatisfy({ row in
+                  TomicFrontPreset(snapshot:row)==fixed && row["PCICommand"]==0 &&
+                  !row.keys.contains { $0.hasPrefix("Osc") || $0.hasPrefix("PFI1") || $0.hasPrefix("Ring") || $0.hasPrefix("Input") }
+              }),
+              JointSeriesPass.next(rows)==round,
+              round==1 || PairedAnalogTrial.committed(rows,expected:Self.edge,burst:true),
+              target.actions(seconds:0).contains(.joint) else {throw SD200Plan.changed}
+        let plan=SD200Plan(target:target,action:.joint,trigger:Self.edge,burstDepth:.four,
+                           jointBurst:true,jointPass:round)
+        guard !plan.pfi1,plan.sense==nil,plan.position == .zero else {throw SD200Plan.changed}
+        return plan
+    }
+
+    struct Receipt:Codable,Equatable {
+        let command:String
+        let version,round:Int
+        let registryIDs,bindings:[String]
+        let file,declaredWiring:String
+        let previousSession:String?
+        let externalInputs:[String]
+        let inputOhms,rangeMVpp,bandwidthMHz:Int
+        let coupling,internalStep,backplane:String
+        let pfiOutputRequested,wiringVerified,relativeDelayVerified:Bool
+        let referenceTicks:[[UInt64]]
+        let dataSHA256:[[String]]
+    }
+
+    static func receipt(_ file:PairedAnalogFile,url:URL,round:Int,prior:String?,ids:[String]) throws -> Receipt {
+        let source=file.header.source
+        let series=try JointSeriesPass.metadata(source,file.checks)
+        guard source.source=="directDMA",source.sharedBurst,source.stepLayout?.depth == .four,
+              file.checks.burstTrigger==edge,file.checks.spacings.count==6,
+              (1...4).contains(round),series.count==2,series.allSatisfy({$0.number==round}),
+              let bindings=source.bindings,bindings.count==2,Set(bindings).count==2,
+              [source.a.table.registryID,source.b.table.registryID]==ids,
+              [source.a.front,source.b.front].allSatisfy({ $0.rangeMV==1000 && $0.bandMHz==20 }),
+              (round==1)==(prior==nil),url.lastPathComponent==PairedAnalogTrial.filename
+        else {throw SD200Plan.changed}
+        return Receipt(command:command,version:source.a.table.version,round:round,registryIDs:ids,bindings:bindings,
+                       file:url.path,declaredWiring:declarations[round-1],previousSession:prior,
+                       externalInputs:round==1 ? []:["A0:10x","B1:10x"],inputOhms:1_000_000,
+                       rangeMVpp:1000,bandwidthMHz:20,coupling:"DC",internalStep:"A1 rising 0 mV",
+                       backplane:"PXI_Trig0",pfiOutputRequested:false,wiringVerified:false,
+                       relativeDelayVerified:false,
+                       referenceTicks:[file.checks.recordsA,file.checks.recordsB].map{$0.map(\.reference)},
+                       dataSHA256:file.header.summaries.map(\.dataSHA256))
+    }
+
+    func checkPrior(_ target:SD200Target) throws {
+        guard let previous else {return}
+        let folder=try SD200Plan.root().appendingPathComponent(previous.uuidString)
+        let url=folder.appendingPathComponent(PairedAnalogTrial.filename)
+        let doc=try JSONDecoder().decode(Receipt.self,from:Data(contentsOf:folder.appendingPathComponent(Self.sidecar)))
+        let live=try target.cards.map { "0x"+String(try Chassis.driverBinding($0.registryID),radix:16) }
+        guard doc.bindings==live,
+              case .joint(let file,0)=try SD200Recording.open(url),
+              doc == (try Self.receipt(file,url:url,round:round-1,prior:doc.previousSession,ids:ids)),
+              try JointSeriesPass.metadata(file.header.source,file.checks)==JointSeriesPass.confirmed(target.cards.map(\.probe))
+        else {throw SD200Plan.changed}
+    }
+
+    static func run(_ args:[String]) throws -> Receipt {
+        try SD200Plan.checkedHost()
+        let before=try SD200Target(InstrumentStatus.scan())
+        let r=try Self(args,target:before)
+        try r.checkPrior(before)
+        let capture=try r.plan(before).run(previous:nil,stop:SD200Stop())
+        let after=try SD200Target(capture.status)
+        let rows=after.cards.map(\.probe)
+        guard after.otherTunnelFunctions==0,after.cards.map(\.identity)==r.ids,
+              rows.allSatisfy({$0["PCICommand"]==0 && $0["JointRestored"]==1 && $0["JointArchived"]==1}),
+              PairedAnalogTrial.committed(rows,expected:edge,burst:true),
+              case .joint(let file,0)?=capture.recording,
+              try JointSeriesPass.metadata(file.header.source,file.checks)==JointSeriesPass.confirmed(rows)
+        else {throw SD200Plan.changed}
+        let url=capture.folder.appendingPathComponent(PairedAnalogTrial.filename)
+        let report=try receipt(file,url:url,round:r.round,prior:r.previous?.uuidString,ids:r.ids)
+        try JSONEncoder().encode(report).write(to:capture.folder.appendingPathComponent(sidecar),options:.withoutOverwriting)
+        return report
+    }
+}
+
 struct SD200ManualRequest {
     let position:TomicPosition
     let name:String
@@ -1419,5 +1622,106 @@ struct SD200PrepareAnalogRequest {
                        rangesMV:state.setup.presets.flatMap {[$0.rangeMV,$0.range1MV]},
                        bandsMHz:state.setup.presets.flatMap {[$0.bandMHz,$0.band1MHz]},
                        readbacks:state.trims,response:response)
+    }
+}
+
+/// Live owns no folder. The only filesystem path is a separately selected
+/// destination for saving the final retained interval after successful STOP.
+enum SD200Live {
+    static let command="desk-live"
+    struct Result:Encodable {
+        let receipt:RollingReceipt
+        let second:RollingReceipt?
+        let export:SD200LiveRecording.Manifest?
+    }
+
+    // A peer can reject before it offers its first launch barrier. The
+    // resulting host timeout alone does not identify the failing endpoint.
+    // Only report the new round from the same two DriverKit services.
+    static func failureDetails(_ before:Chassis,_ after:Chassis,card:String,rate:RollingRate)->[String] {
+        guard before.cards.count==2,after.cards.count==2,
+              ["A","B","AB"].contains(card),
+              let method=card=="AB" ? rate.pairSelector:rate.selector else {return []}
+        var reports=[String]()
+        for (i,name) in ["A","B"].enumerated() {
+            let old=before.cards[i],new=after.cards[i],p=new.probe
+            guard old.registryID==new.registryID,old.port==i+2,new.port==old.port,
+                  old.serviceID != nil,old.serviceID==new.serviceID,
+                  old.probe["ProbeVersion"]==TomicFrontPreset.current,
+                  p["ProbeVersion"]==TomicFrontPreset.current else {return []}
+            if card != "AB" && name != card {continue}
+            guard let prior=old.probe["RollingRound"] ?? (old.probe["RollingMethod"]==nil ? 0:nil),
+                  (0..<65535).contains(prior),p["RollingRound"]==prior+1,
+                  p["RollingMethod"]==Int(method),p["RollingReady"]==0,
+                  let stage=p["RollingStage"],let failure=p["RollingFailure"],let issue=p["RollingIssue"],
+                  let address=p["RollingErrorAt"],let value=p["RollingErrorValue"],
+                  let frames=p["RollingFrames"] else {continue}
+            let phase=stage==1 && frames==0 ? L("Live stopped during setup"):L("Live driver report")
+            var report="\(name) · "+phase+" · "+L("Stage / failure / issue")+" \(stage)/\(failure)/\(issue)"
+            if address>0 && address<0x40000 && value>=0 && value<=0xffffffff {
+                report+=String(format:" · BAR0+0x%x = 0x%x",address,value)
+            }
+            let released=p["PCICommand"]==0 && p["RollingRetained"]==0 && p["RollingRestored"]==1
+            reports.append(report+" · "+(released ? L("Rebind before another capture."):L("Check PCI and DMA status before continuing.")))
+        }
+        return reports
+    }
+
+    static func capture(_ target:SD200Target,card:String,memory:RollingMemory,
+                        durationUS:UInt64?=nil,stop:StreamStop?=nil) throws -> SD200LiveRecording {
+        try SD200Plan.checkedHost()
+        return try SD200Native.serialized {
+            let chassis=try Chassis.scan()
+            let now=try SD200Target(DeskDiscovery.decode(chassis))
+            guard target.cards==now.cards,now.liveAvailable(card:card,rate:memory.rate),
+                  (card=="AB")==((memory.companion) != nil),!memory.stopRequested else {throw SD200Plan.changed}
+            let roles:[TopazClient]=card=="AB" ? [.a,.b]:[card=="A" ? .a:.b]
+            let buffers=[memory,memory.companion].compactMap {$0}
+            let plans=try StreamFrontPlan.read(chassis)
+            guard plans.count==2 else {throw StreamFrontPlan.invalid}
+            let selected=roles.map {$0 == .a ? 0:1}
+            let scales=try selected.map {i in
+                guard let value=StreamPreviewScale(plans[i],.zero,card:i==0 ? "A":"B",
+                                                   registryID:now.cards[i].identity,binding:plans[i].binding)
+                else {throw StreamFrontPlan.invalid}
+                return value
+            }
+            do {
+                let result=try TopazClient.rolling(chassis,roles:roles,plans:selected.map {plans[$0]},
+                                                   memories:buffers,durationUS:durationUS,stop:stop)
+                try SD200Plan.checkedHost()
+                for (buffer,r) in zip(buffers,result) {try buffer.seal(r)}
+                let other=roles.count==2 ? try SD200LiveRecording(memory:buffers[1],scale:scales[1]):nil
+                return try SD200LiveRecording(memory:memory,scale:scales[0],companion:other)
+            } catch {
+                buffers.forEach {$0.discard()}
+                if let end=try? Chassis.scan() {
+                    let notes=failureDetails(chassis,end,card:card,rate:memory.rate)
+                    if !notes.isEmpty {throw ScopeError(([error.scopeDescription]+notes).joined(separator:"\n"))}
+                }
+                throw error
+            }
+        }
+    }
+
+    static func run(_ args:[String],stop:StreamStop) throws -> Result {
+        try SD200Plan.checkedHost()
+        let target=try SD200Target(InstrumentStatus.scan())
+        guard (7...8).contains(args.count),args[0]==command,Array(args[1...2])==target.cards.map(\.identity),
+              let token=Int(args[4]),String(token)==args[4],let rate=RollingRate(rawValue:token),
+              let size=Int(args[5]),String(size)==args[5],RollingMemory.sizes.contains(size),
+              let ms=UInt64(args[6]),String(ms)==args[6],ms<=86_400_000,
+              target.liveAvailable(card:args[3],rate:rate) else {throw SD200Plan.changed}
+        var url:URL?
+        if args.count==8 {
+            let path=URL(fileURLWithPath:args[7])
+            guard path.pathExtension=="pxlive",!FileManager.default.fileExists(atPath:path.path),
+                  FileManager.default.isWritableFile(atPath:path.deletingLastPathComponent().path)
+            else {throw SD200Plan.changed}
+            url=path
+        }
+        let buffer=try RollingMemory(rate:rate,capacityMiB:size,paired:args[3]=="AB")
+        let capture=try self.capture(target,card:args[3],memory:buffer,durationUS:ms==0 ? nil:ms*1000,stop:stop)
+        return Result(receipt:capture.receipt,second:capture.companion?.receipt,export:try url.map(capture.export))
     }
 }

@@ -33,7 +33,7 @@ struct DepthSource {
 
     init(_ url: URL, _ content: Data, _ windows: [String:Data], _ selection: String) throws {
         let (w,id,stop) = try DMAWindow.depthAnchor(url,content,windows,selection)
-        guard (82...292).contains(w.version), let pos = w.position, pos.divisor == 1,
+        guard (82...304).contains(w.version), let pos = w.position, pos.divisor == 1,
               !pos.hasTDC, pos.referenceGroup >= PXIeDepthPre,
               id.hasPrefix("0x"),let entry = UInt64(id.dropFirst(2), radix:16),
               entry > 0,id == "0x"+String(entry,radix:16) else {throw Self.invalid}

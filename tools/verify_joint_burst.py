@@ -133,25 +133,40 @@ def validate_header(doc, fixture, listener_front, count=4):
                 name+' bootstrap')
         tag = (marker << 32) | (0x51600000 + version - 5)
         require(hex(w[1]) == rid and w[1] and w[:14] == [tag, w[1], 2+i, words, (1 << 29)//count, 160000, 170001,
-                1280000, 1359936, 53*count, 1, count, 1000, 0 if i else w[13]], name+' fixed data path')
+                1280000, 1359936, 53*count, 1, count, w[12], 0 if i else w[13]], name+' fixed data path')
         data = validate(table, name, rid, version)
         verify_trim(card['trim'], data, name, rid, version)
         front, _ = validate_report(card['front'], 'front-'+name.lower(), data, rid, version)
-        require((front.get('rangeMV'), front.get('filterMHz')) == (1000, 20) and 'rangesMV' not in front,
+        wide = version >= 295 and count == 4 and w[-1] and w[12] == 0x83e8
+        require((w[12] == 1000 or wide) and 'rangesMV' not in front and 'filtersMHz' not in front and
+                (front.get('rangeMV'), front.get('filterMHz')) == (1000, 300 if wide else 20),
                 name+' common front')
         raw.append(data)
         ids.append(w[1])
         fronts.append(front)
     x, y = src['a']['words'], src['b']['words']
-    require(ids[0] != ids[1] and x[0] == y[0] and not any(y[14:16]), 'card roles or versions')
+    pulse = x[30] >> 32 == 0x50464931
+    require(ids[0] != ids[1] and x[0] == y[0] and y[14:16] == [0, 0x50464931 if pulse else 0],
+            'card roles or pulse flags')
+    gates = []
+    if pulse:
+        require(version >= 304 and count == 4 and x[-1] and x[12:14] == [0x83e8, 34], 'pulse front or trigger')
+        for j, word in enumerate(x[26:30]):
+            start = (x[60+12*j] & MASK) + ((word >> 32) & 65535)
+            duration = word >> 48
+            require(34000 <= duration < 60000 and start+duration <= (x[62+12*j] & MASK),
+                    'PFI interval outside A reference step')
+            gates.append(dict(startUS=start, durationUS=duration))
+        x = x[:26] + [z & MASK for z in x[26:31]] + x[31:]
     group = x[-1] >> 61
     previous = [w[-1] & ((1 << 61)-1) for w in (x, y)]
     if x[-1] or y[-1]:
-        require(version >= 275 and count == 4 and 1 <= group <= 4 and group == y[-1] >> 61 and
+        require(version >= 275 and count == 4 and 1 <= group <= (7 if version >= 294 else 4) and group == y[-1] >> 61 and
                 all((group == 1) == (v == 0) for v in previous), 'invalid four-record group')
     key = x[13]
     require(1 <= key <= 68 and (version >= 256 or key == 33) and
-            x[34] == (1000 << 32) | key, 'inconsistent A comparator selection')
+            x[12] == y[12] and (key == 34 or (x[12] == 1000 and group <= 4)) and
+            x[34] == (x[12] << 32) | key, 'inconsistent A comparator selection')
     step, side = divmod(key - 1, 4)
     sender = dict(src['a'], receipt=x[32:-2])
     prior = previous[0] if version >= 276 else 0
@@ -184,8 +199,10 @@ def validate_header(doc, fixture, listener_front, count=4):
                   firstGroups=[[v//8 for v, _ in pos] for pos in (left, right)],
                   transferOrder=['B', 'A'], eventMasterUS=[a_master, b_master],
                   masterWindowsUS=[x[24:26], y[finish+3:finish+5]], tableSHA256=[sha256(t).hexdigest() for t in raw],
-                  frontPresets=[1000, 1000], listenerFront=listener_front(x, y, raw[1], fronts[1], version, front_at=finish+8),
+                  frontPresets=[x[12], y[12]], listenerFront=listener_front(x, y, raw[1], fronts[1], version, front_at=finish+8),
                   listenerWaitPolls=y[at_poll:at_poll+count], armUS=proof['fields']['InputObservedUS'])
+    if pulse:
+        report.update(pfi1Gates=gates)
     if group:
         report.update(jointPass=group, previousReferenceTicks=previous)
     return report, tag, ids, (left, right)

@@ -1,0 +1,123 @@
+{
+  "description": "Single-card A0 · 1 Vpp high impedance DC · 300 MHz filter · nominal 2.5 GS/s",
+  "method": "Independent real FFT. Each image is relative to its own tone. Comparison uses a different capture from the fit.",
+  "handling": "Train on one segment. Validate on the next. Freeze both coefficients before opening the target.",
+  "calibration": {
+    "inputs": [
+      "A0"
+    ],
+    "rangeMV": 1000,
+    "bandMHz": 300,
+    "nominalSampleRateHz": 2500000000,
+    "calibrationHz": 99996463.61018868,
+    "independentlyEstimatedRatio": 0.9958602060347161,
+    "independentlyEstimatedSkewPS": 0.752059635966998,
+    "thirdHarmonic": {
+      "calibrationHz": 299989459.8705944,
+      "estimates": [
+        {
+          "independentlyEstimatedRatio": 0.9988657627302434,
+          "independentlyEstimatedSkewPS": 0.023747829241879
+        }
+      ],
+      "applied": [
+        {
+          "oddMinusEvenCode": -0.9387579850420593,
+          "oddOverEven": 0.9991018841415505,
+          "skewPS": -0.09631811720192819
+        }
+      ]
+    },
+    "applied": {
+      "oddMinusEvenCode": -0.9387579850420593,
+      "oddOverEven": 0.9958833452635655,
+      "skewPS": 0.7609844954793016
+    }
+  },
+  "validation": {
+    "segment": 2,
+    "maxCodeError": 3.814696611925683e-06,
+    "samples": 5279712,
+    "railHits": 0,
+    "before": {
+      "imageDBc": [
+        -53.72879827695382
+      ],
+      "peakCode": [
+        51.734904928531876
+      ]
+    },
+    "after": {
+      "imageDBc": [
+        -90.36795007889975
+      ],
+      "peakCode": [
+        51.734794699627614
+      ]
+    },
+    "imageImprovementDB": 36.639151801945935,
+    "third": {
+      "hz": 299989464.63230014,
+      "before": {
+        "imageDBc": [
+          -66.77249651125366
+        ],
+        "peakCode": [
+          5.799730357509739
+        ]
+      },
+      "after": {
+        "imageDBc": [
+          -67.54305571417076
+        ],
+        "peakCode": [
+          5.7997176312924426
+        ]
+      },
+      "imageImprovementDB": [
+        0.7705592029170987
+      ]
+    }
+  },
+  "independentTarget": [
+    {
+      "segment": 1,
+      "samples": 5279712,
+      "fundamental": {
+        "rawDBc": -53.9952868193768,
+        "fundamentalOnlyDBc": -79.77124008592945,
+        "twoFrequenciesDBc": -79.77124107027977,
+        "twoFrequenciesVsRawDB": 25.77595425090297,
+        "twoFrequenciesVsOneDB": 9.84350322141836e-07
+      },
+      "third": {
+        "rawDBc": -62.93417883414164,
+        "fundamentalOnlyDBc": -56.10246610082981,
+        "twoFrequenciesDBc": -71.71570413515809,
+        "twoFrequenciesVsRawDB": 8.781525301016451,
+        "twoFrequenciesVsOneDB": 15.613238034328283
+      }
+    },
+    {
+      "segment": 2,
+      "samples": 5279712,
+      "fundamental": {
+        "rawDBc": -54.062988580414384,
+        "fundamentalOnlyDBc": -76.3342144786778,
+        "twoFrequenciesDBc": -76.33421500027164,
+        "twoFrequenciesVsRawDB": 22.271226419857257,
+        "twoFrequenciesVsOneDB": 5.215938472247217e-07
+      },
+      "third": {
+        "rawDBc": -61.78572263380927,
+        "fundamentalOnlyDBc": -55.711872588667745,
+        "twoFrequenciesDBc": -68.65150198158966,
+        "twoFrequenciesVsRawDB": 6.865779347780389,
+        "twoFrequenciesVsOneDB": 12.939629392921915
+      }
+    }
+  ],
+  "noToneSegments": 2,
+  "reconstructedFloat32Samples": 31678272,
+  "maximumErrorCodes": 3.814696867721068e-06
+}

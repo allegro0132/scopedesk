@@ -1,0 +1,68 @@
+{
+  "driverAtCapture": 292,
+  "probe": "10x P6139B",
+  "inputs": [
+    "A0",
+    "B1"
+  ],
+  "front": {
+    "rangeMVpp": 1000,
+    "filterMHz": 20,
+    "impedanceOhm": 1000000,
+    "coupling": "DC"
+  },
+  "sourceDeclared": "PCIe clock",
+  "recorderTimebaseVerified": false,
+  "hardwareClockAdjusted": false,
+  "absoluteDelayVerified": false,
+  "calibrationHz": 99996676.42059103,
+  "measurement": "Mean change from disconnected inputs. Neither peak-to-peak nor absolute voltage.",
+  "segment": 2,
+  "page": 11,
+  "levels": [
+    {
+      "input": "A0",
+      "offsetDAC": 37915,
+      "mvPerCode": 1.0601314716041088,
+      "tableZeroMV": -124.99080345987178,
+      "voltageVerified": false,
+      "openSegmentsCode": [
+        116.83414478239251,
+        116.72160101675708,
+        116.6125103263823,
+        116.77336643701359
+      ],
+      "openMeanCode": 116.73540564063637,
+      "declaredProbeFactor": 10
+    },
+    {
+      "input": "B1",
+      "offsetDAC": 31850,
+      "mvPerCode": 1.0932881850749254,
+      "tableZeroMV": 0.0,
+      "voltageVerified": false,
+      "openSegmentsCode": [
+        1.9434315348382256,
+        1.9216544543062923,
+        1.9250579072556349,
+        1.8300799681161095
+      ],
+      "openMeanCode": 1.9050559661290656,
+      "declaredProbeFactor": 10
+    }
+  ],
+  "samplesPerInput": 240000,
+  "firstTimeS": -6.40006530612245e-05,
+  "correctedMeanCodes": [
+    165.16624224935467,
+    49.11396885879335
+  ],
+  "meanInputChangeMV": [
+    51.343054085017826,
+    51.61294669578274
+  ],
+  "meanTipChangeMV": [
+    513.4305408501586,
+    516.129466957813
+  ]
+}

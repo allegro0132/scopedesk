@@ -487,6 +487,7 @@ extension DeskModel {
         if let binding=devices.observation.binding {
             let affected=binding.removedMembers(removed)
             if !affected.isEmpty {
+                liveActive?.requestStop()
                 retiredDeviceEntries.formUnion(affected)
                 invalidateDeviceProof()
             }
@@ -495,6 +496,7 @@ extension DeskModel {
     }
 
     func suspendDevices() {
+        liveActive?.requestStop()
         guard watchToken != nil else { return }
         devicesSleeping = true
         deviceDebounce?.cancel()

@@ -107,7 +107,7 @@ enum TopazClient: String, CaseIterable {
     #if PXIE_DMA_MAP
     #if PXIE_DMA_LINK
     #if PXIE_DMA_STAMP
-    static let version = 292
+    static let version = 304
     static let api = UInt64(PXIeStampAPI)
     var streamCommand: String { "stream-blocks-\(name.lowercased())-once" }
     var repeatCommand: String { "live-repeat-\(name.lowercased())-once" }
@@ -553,6 +553,103 @@ enum TopazClient: String, CaseIterable {
         try writer.audit.verify(receipt,committed:true)
         return file
     }
+
+    #if PXIE_NATIVE_DESK
+    func adjustClock(_ snapshot:Chassis,table:CalibrationReport,step:Int,fs:Int) throws -> OscillatorReceipt {
+        let card=try target(snapshot,cold:false)
+        let row=card.probe
+        guard Self.api>=PXIeApertureAPI,table.verified,table.card==name,table.registryID==Self.id(card),
+              step==(row["OscStep"] ?? 0)+1,row["JointPass"]==step,row["JointArchived"]==1,
+              row["JointReady"]==1,row["JointRestored"]==1,row["PCICommand"]==0,
+              let reference=row["JointLast"],reference>0,
+              try Chassis.driverBinding(card.registryID)==card.serviceID,
+              try Chassis.scan()==snapshot else {throw OscillatorReceipt.invalid}
+        let wire=try OscillatorReceipt.wire(card:name,step:step,requestedFS:fs)
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        let v=try call(conn,card,PXIeClockAlign,count:16,sequence:wire)
+        let result=try OscillatorReceipt(v,table:table,reference:UInt64(reference),step:step,
+                                         previous:row["OscCode"] ?? 0,fs:fs)
+        let final=try Chassis.scan()
+        let end=try target(final,cold:false)
+        let expected=row.filter{!$0.key.hasPrefix("Osc")}.merging(result.fields){_,value in value}
+        guard end.registryID==card.registryID,end.serviceID==card.serviceID,end.probe==expected,
+              try Chassis.driverBinding(card.registryID)==card.serviceID,
+              final.cards.filter({$0.port != port})==snapshot.cards.filter({$0.port != port})
+        else {throw OscillatorReceipt.invalid}
+        return result
+    }
+
+    /// A pair has two distinct user clients and per-board journals.
+    /// Verify every immutable field of both bindings again after both calls.
+    static func rolling(_ snapshot:Chassis,roles:[Self],plans:[StreamFrontPlan],memories:[RollingMemory],
+                        durationUS:UInt64?,stop:StreamStop?) throws -> [RollingReceipt] {
+        let paired=roles.count==2
+        guard (roles.count==1 || (roles==[.a,.b] && Self.api>=PXIeRollingPairAPI)),
+              memories.count==roles.count,plans.count==roles.count,
+              try Chassis.scan()==snapshot else {throw RollingMemory.invalid}
+        let target=try SD200Target(DeskDiscovery.decode(snapshot))
+        var connections=[io_connect_t](),readers=[RollingReader]()
+        var calls=[JointExchange.Call](),methods=[UInt64](),offsetsByCard=[[Int]]()
+        defer {for c in connections {IOServiceClose(c)}}
+        for (i,role) in roles.enumerated() {
+            let memory=memories[i],preset=plans[i],name=role.name
+            guard let round=target.liveRound(card:name),
+                  let method=paired ? memory.rate.pairSelector:memory.rate.selector else {throw RollingMemory.invalid}
+            let card=try role.target(snapshot,cold:false)
+            let previous=UInt64(card.probe["RollingStop"] ?? 0)
+            let id=Self.id(card)
+            guard !memory.stopRequested,stop?.requested != true,Self.api>=PXIeRollingAPI,
+                  (1...65535).contains(round),round==(card.probe["RollingRound"] ?? 0)+1,
+                  (round==1)==(previous==0),card.serviceID==preset.binding,
+                  id==preset.table.registryID,name==preset.table.card,
+                  try preset.checkedKey(.zero)==PXIeRollingFront,
+                  let expected=StreamPreviewScale(preset,.zero,card:name,registryID:id,binding:preset.binding),
+                  expected.scales.count==2,expected.scales.map(\.input)==[0,1],
+                  try Chassis.scan()==snapshot else {throw StreamFrontPlan.invalid}
+            let centers=expected.scales.map(\.offsetDAC)
+            guard centers.allSatisfy({(0...65535).contains($0)}) else {throw StreamFrontPlan.invalid}
+            let offsets=UInt32(centers[0])|(UInt32(centers[1])<<16)
+            try memory.installPreview(.init(card:name,registryID:id,version:expected.version,
+                                             round:round,scales:expected.scales))
+            let conn=try role.connection(card)
+            connections.append(conn)
+            try role.checkPages(conn,card)
+            readers.append(try RollingReader(conn,id:card.registryID,card:name,round:round,
+                                             previous:previous,centers:offsets,memory:memory))
+            methods.append(method)
+            offsetsByCard.append(centers)
+            let ticket=paired ? PXIeRollingPairRequest(UInt32(round)):PXIeRollingRequest(UInt32(round))
+            calls.append {try role.call(conn,card,Int(method),count:PXIeWaveScalars,sequence:ticket)}
+        }
+        guard try Chassis.scan()==snapshot else {throw RollingMemory.invalid}
+        let receipts:[RollingReceipt]
+        if paired {
+            receipts=try RollingReader.runPair(readers,durationUS:durationUS,stop:stop,perform:calls)
+        } else {
+            receipts=[try readers[0].run(durationUS:durationUS,stop:stop,perform:calls[0])]
+        }
+        let after=try Chassis.scan()
+        for (i,role) in roles.enumerated() {
+            let card=try role.target(snapshot,cold:false)
+            let preset=plans[i],receipt=receipts[i],centers=offsetsByCard[i],name=role.name
+            let check=try role.target(after,cold:false)
+            let row=check.probe
+            guard try Chassis.driverBinding(card.registryID)==preset.binding,check.serviceID==card.serviceID,
+                  check.registryID==card.registryID,snapshot.cards.count==after.cards.count,
+                  (paired || snapshot.cards.filter({$0.port != role.port})==after.cards.filter({$0.port != role.port})),
+                  row.filter({!$0.key.hasPrefix("Rolling")})==card.probe.filter({!$0.key.hasPrefix("Rolling")}),
+                  row["RollingFrames"]==receipt.frames,row["RollingPrevious"]==Int(receipt.previousStop),
+                  row["RollingRound"]==receipt.round,row["RollingOffset0"]==centers[0],row["RollingOffset1"]==centers[1],
+                  row["RollingHighWater"]==receipt.peakOutstanding,row["RollingMethod"]==Int(methods[i]),
+                  row["RollingRaw"]==Int(receipt.finalCursor),row["RollingStop"]==Int(receipt.stopCursor),
+                  row["RollingStage"]==PXIeRollingComplete,row["RollingBytes"]==Int(receipt.acquiredBytes),
+                  try SD200Target(DeskDiscovery.decode(after)).liveRound(card:name)==receipt.round+1
+            else {throw RollingMemory.invalid}
+        }
+        return receipts
+    }
+    #endif
 
     func longStream(confirmation:String,seconds:Int,round:Int,finiteSource:Int,preset:StreamFrontPlan?,position:TomicPosition = .zero,stepKey:Int?=nil,waitKey:Int?=nil,writer:RingWriter,stop:StreamStop,
                     pfi1:Bool=false,lastPreviewOnly:Bool=false,preview:@escaping @Sendable (ScopeUpdate)->Void) throws -> RingOutcome {
@@ -2329,8 +2426,8 @@ extension TopazClient {
     }
 
     /// One hardware arm, one train of A comparator events, B receives PXI_Trig0.
-    static func pairedBurst(ids:[String],folder:URL,trigger:FullTriggerChoice,stepDepth:InputDepth = .four,pass:Int=0) throws -> [FullAnalogAudit.Summary] {
-        try paired(ids:ids,folder:folder,trigger:trigger,fixed:nil,burst:true,stepDepth:stepDepth,pass:pass).summaries
+    static func pairedBurst(ids:[String],folder:URL,trigger:FullTriggerChoice,stepDepth:InputDepth = .four,pass:Int=0,clockSeries:Bool=false,pulse:Bool=false) throws -> [FullAnalogAudit.Summary] {
+        try paired(ids:ids,folder:folder,trigger:trigger,fixed:nil,burst:true,stepDepth:stepDepth,pass:pass,clockSeries:clockSeries,pulse:pulse).summaries
     }
 
     static func jointInput(ids:[String],folder:URL,choice:SenseChoice,listener:TomicPosition = .zero,origin:InputOrigin = .standard,holdoff:InputHoldoff = .off,depth:InputDepth = .two,deadline:InputDeadline = .standard) throws -> PairedAnalogTrial.InputResult {
@@ -2339,7 +2436,7 @@ extension TopazClient {
         return .init(report:report,summaries:outcome.summaries)
     }
 
-    private static func paired(ids:[String],folder:URL,trigger:FullTriggerChoice?,fixed:SenseChoice?,burst:Bool=false,stepDepth:InputDepth = .four,pass:Int=0,listener:TomicPosition = .zero,origin:InputOrigin = .standard,holdoff:InputHoldoff = .off,depth:InputDepth = .two,deadline:InputDeadline = .standard) throws
+    private static func paired(ids:[String],folder:URL,trigger:FullTriggerChoice?,fixed:SenseChoice?,burst:Bool=false,stepDepth:InputDepth = .four,pass:Int=0,clockSeries:Bool=false,pulse:Bool=false,listener:TomicPosition = .zero,origin:InputOrigin = .standard,holdoff:InputHoldoff = .off,depth:InputDepth = .two,deadline:InputDeadline = .standard) throws
         -> (input:InputReport?,summaries:[FullAnalogAudit.Summary]) {
         guard let layout=depth.jointLayout else {throw PairedAnalogSource.invalid}
         let steps=burst ? JointStepLayout(stepDepth,version:Self.version):nil
@@ -2361,7 +2458,11 @@ extension TopazClient {
         let fm=FileManager.default
         let path=folder.appendingPathComponent(PairedAnalogTrial.filename)
         let expiry=folder.appendingPathComponent(PairedAnalogTrial.expiration)
-        guard !fm.fileExists(atPath:expiry.path),ids.count==2,ids==cards.map(Self.id),ids==initial.cards.map(Self.id),initial.adcAlignmentOK,
+        guard !pulse || (Self.api>=PXIePulseClockAPI && burst && clockSeries && stepDepth == .four && pass>0 &&
+                            trigger?.key==34 && JointSeriesPass.clockFront(cards.map(\.probe))?.field==PXIeWidePilotFront),
+              JointSeriesPass.workflow(cards.map(\.probe),clock:clockSeries,burst:burst,
+                                      depth:stepDepth,pass:pass,trigger:trigger),
+              !fm.fileExists(atPath:expiry.path),ids.count==2,ids==cards.map(Self.id),ids==initial.cards.map(Self.id),initial.adcAlignmentOK,
               fixed != nil ? (pass==0 && PairedAnalogTrial.mayArm(cards.map(\.probe),fixed:true,depth:depth)):
                   JointSeriesPass.admits(cards.map(\.probe),burst:burst,depth:stepDepth,pass:pass),
               FullAnalogAudit.size==PXIeFullBytes,
@@ -2468,7 +2569,7 @@ extension TopazClient {
             if burst {
                 guard let trigger else {throw invalid}
                 let token=trigger.sharedStepToken(sender:i==0)
-                sequence=pass==0 ? token:try JointSeriesPass.token(token,pass:pass)
+                sequence=pass==0 ? token:try JointSeriesPass.token(token,pass:pass,clock:JointSeriesPass.extended(cards[i].probe),pulse:pulse)
             } else {sequence=tag | (i==0 ? (UInt64(key)<<8)|2:listenRequest)}
             let head=try roles[i].call(channels[i],cards[i],begin,
                                        count:16,sequence:sequence)
@@ -2481,8 +2582,8 @@ extension TopazClient {
                   words[4]==(steps?.depth.span ?? depth.span),words[5]==origin.lead,words[6]==origin.trail,
                   words[7]==origin.before,words[8]==origin.after,words[9]==batchCount,words[10]==1 else {throw invalid}
             if burst {
-                guard words[11]==slots,words[12]==1000,words[13]==(i==0 ? UInt64(key):0),
-                      i==0 ? (words[14]>0 && words[15]>words[14]):(words[14]==0 && words[15]==0) else {throw invalid}
+                guard words[11]==slots,words[12]==presets[i],words[13]==(i==0 ? UInt64(key):0),
+                      i==0 ? (words[14]>0 && words[15]>words[14]):(words[14]==0 && words[15]==(pulse ? UInt64(PXIePulseClosed):0)) else {throw invalid}
                 return words
             }
             guard words[11]<=depth.rawValue,words[14]==0,words[15]==0 else {throw invalid}
@@ -2496,6 +2597,8 @@ extension TopazClient {
             FullAnalogAudit.words(Data(bytes:addresses[1],count:wordCount*8),0,wordCount)
         }) { words in
             if burst {
+                guard words.count==wordCount,words[12]==presets[1],
+                      words[15]==(pulse ? UInt64(PXIePulseClosed):0) else {throw invalid}
                 _=try PairedAnalogSource.burstReceiver(words,id:ids[1],api:Self.api,preview:true)
                 return
             }
@@ -2519,7 +2622,7 @@ extension TopazClient {
             stage = .decode
             let check=try source.check(allowExpiry:fixed != nil)
             stage = .request
-            guard source.sharedBurst==burst,source.inputDepth==depth,(burst ? (check.burstTrigger==trigger && check.recordsA.count==slots && source.stepLayout?.depth==stepDepth):check.source?.trigger==trigger),
+            guard source.pulseClock==pulse,source.sharedBurst==burst,source.inputDepth==depth,(burst ? (check.burstTrigger==trigger && check.recordsA.count==slots && source.stepLayout?.depth==stepDepth):check.source?.trigger==trigger),
                   check.choice==fixed,(check.input?.origin ?? .standard)==origin,
                   (check.input?.holdoff ?? .off)==holdoff,(check.input?.deadline ?? .standard)==deadline else {throw invalid}
             let series=try JointSeriesPass.metadata(source,check)

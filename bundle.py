@@ -25,7 +25,7 @@ DMA_MAP = os.getenv('TOPAZ_DMA_MAP') == '1'
 DMA_LINK = os.getenv('TOPAZ_DMA_LINK') == '1'
 DMA_WIDE = os.getenv('TOPAZ_DMA_WIDE') == '1'
 DMA_STAMP = os.getenv('TOPAZ_DMA_STAMP') == '1'
-VERSION = (('292', '1.291') if DMA_STAMP else ('17', '1.16') if DMA_WIDE else ('16', '1.15') if DMA_LINK else ('15', '1.14') if DMA_MAP else ('14', '1.13') if RESPONSE else ('13', '1.12') if FIFO else ('11', '1.10') if TOMIC else
+VERSION = (('304', '1.303') if DMA_STAMP else ('17', '1.16') if DMA_WIDE else ('16', '1.15') if DMA_LINK else ('15', '1.14') if DMA_MAP else ('14', '1.13') if RESPONSE else ('13', '1.12') if FIFO else ('11', '1.10') if TOMIC else
            ('9', '1.8') if CLIENT and SURVEY else ('7', '1.6') if CLIENT else ('4', '1.3'))
 
 
@@ -110,8 +110,9 @@ if __name__ == '__main__':
     if DMA_STAMP:
         if not DMA_WIDE:
             raise ValueError('timestamp diagnostic requires both link pages')
-        description += (' With all signal cables disconnected, signed requests allow board preparation, '
-                        'two-segment captures, bounded DMA streaming and a dedicated backplane reference test.')
+        description += (' Prepare with all cables disconnected. Signed requests can acquire full-rate records, '
+                        'stream to RAM with finite DMA grants and adjust the sampling clock. Only an explicit '
+                        'probe or PFI 1 calibration request enables a short square-wave output.')
     desk = os.getenv('TOPAZ_DESK') == '1'
     if desk:
         if not CLIENT or not DMA_STAMP or TARGET != 'AB':

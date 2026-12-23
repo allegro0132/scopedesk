@@ -18,7 +18,7 @@ def verified(data):
     return data
 
 
-DESK_BUILDS = (274, 275, 276, 277, 278, 279, 280, 285, 286, 287, 288, 289, 290, 291, 292)
+DESK_BUILDS = (274, 275, 276, 277, 278, 279, 280, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304)
 
 
 def completed_desk(cards, version):
@@ -40,6 +40,26 @@ def completed_desk(cards, version):
         if path.is_symlink() or not path.is_file():
             raise ValueError("缺少原始会话回执")
         return json.loads(path.read_bytes())
+    if version == 302 and (root / "phase-1-after.json").exists() and not (root / "clock-close.json").exists():
+        from tools.verify_clock_session import stopped_open
+        stopped_open(root, cards)
+        return
+    if version in (294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304) and (root / "clock-close.json").exists():
+        from tools.verify_clock_session import audit
+        library = Path(os.environ.get("TOPAZ_PROBE_LIBRARY") or
+                       Path.home() / "Library/Application Support/ScopeDesk/SD200")
+        audit(root, library, cards, version=version)
+        return
+    if version in (293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304):
+        from tools.verify_rolling import audit
+        audit(root, cards, version=version)
+        return
+    if version == 292 and (root / "paired-close.json").exists():
+        from tools.verify_probe_series import audit
+        library = Path(os.environ.get("TOPAZ_PROBE_LIBRARY") or
+                       Path.home() / "Library/Application Support/ScopeDesk/SD200")
+        audit(root, library, cards)
+        return
     if version == 292:
         from tools.verify_pfi_session import audit
         library = Path(os.environ.get("TOPAZ_PFI_LIBRARY") or

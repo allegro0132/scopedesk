@@ -30,6 +30,7 @@
 #include "Tomic/TomicComparatorStart.hpp"
 #include "Tomic/TomicJointGate.hpp"
 #include "Tomic/TomicJointSeries.hpp"
+#include "Tomic/TomicOscillator.hpp"
 #endif
 #include "DMA/DriverKitDMA.hpp"
 #endif
@@ -75,6 +76,7 @@ struct PXIeProbe_IVars {
     unsigned jointFixed = 0;
     unsigned jointSteps = 0;
     topaz::analog::jointBurst::Series jointSeries{};
+    topaz::oscillator::Session oscillator{};
     topaz::analog::fullRate::Series fullSeries{};
     topaz::analog::fullRate::Phase fullPhase = topaz::analog::fullRate::Phase::fresh;
     topaz::dma::Stamp stamp;

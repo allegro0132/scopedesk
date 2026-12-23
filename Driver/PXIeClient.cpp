@@ -18,6 +18,7 @@
 #if defined(PXIE_DMA_STAMP)
 #include "Tomic/TomicJointBurstSession.hpp"
 #include "DMA/DMAWindowObjects.hpp"
+#include "DMA/RollingCapture.hpp"
 constexpr uint64_t clientAPI = PXIeStampAPI;
 #elif defined(PXIE_DMA_WIDE)
 constexpr uint64_t clientAPI = PXIeWideAPI;
@@ -428,7 +429,8 @@ struct MethodLock {
     MethodLock(PXIeProbe_IVars *s,uint64_t selector):held(s->busy),flag(held.flag!=nullptr) {
 #ifdef PXIE_DMA_STAMP
         if (flag) flag=topaz::analog::fullRate::permits(s->fullPhase,selector,s->jointSession,s->jointSteps,s->jointFixed,
-                                         s->jointSeries.admitsCommitted(selector)) &&
+                                         s->jointSeries.admitsCommitted(selector) ||
+                                         (selector==PXIeClockAlign && s->oscillator.allows(s->jointSeries))) &&
                        topaz::tomic::permitsTrim(s->trim,selector) &&
                        topaz::analog::sense::permits(s->sense,selector) &&
                        topaz::tick::permits(s->tick,selector) &&
@@ -446,6 +448,108 @@ struct MethodLock {
 namespace fast=topaz::analog::fullRate;
 namespace coupled=topaz::analog::coupled;
 namespace jointBurst=topaz::analog::jointBurst;
+
+// The normal stream checks have already verified trim, clock, service
+// identity and the two read-only sources. Only paired selectors may
+// issue a single backplane pulse. Neither role can turn on PFI.
+template<unsigned divider>
+kern_return_t rollingRequest(PXIeProbe *probe,PXIeClient_IVars *client,Port &port,
+                             uint32_t method,uint64_t request,uint64_t *out) {
+    namespace stream=topaz::stream;
+    namespace link=topaz::dma::link;
+    using Pair=stream::RollingPair<divider>;
+    using Backend=topaz::dma::MapBackend;
+    using Pool=topaz::dma::WindowObjects<Backend>;
+    auto state=probe->ivars;
+    auto &book=state->recordings;
+    auto pci=state->pci;
+    stream::Front<IOPCIDevice,Port> front(pci,port.bar,port,&state->online);
+    if (!client->ringMemory || !client->controlMemory || client->launchMemory ||
+        !front.resolve(state->calibration,state->analog) || front.key()!=PXIeRollingFront ||
+        method<PXIeRolling4 || PXIeRollingDivisor(method)!=divider) return kIOReturnNotReady;
+    uint32_t role=0;
+    if (PXIeRollingPaired(method)) {
+        const bool first=state->attachment.isA();
+        if (first==state->attachment.isB() || !state->trim || !state->trim->ok() ||
+            state->edge || state->edgeRecords || state->jointSession || state->cross.attempted ||
+            state->sense || state->tick) return kIOReturnNotPermitted;
+        role=first ? PXIeLaunchSource:PXIeLaunchListener;
+    }
+    auto pair=new Pair{};
+    if (!pair) return kIOReturnNoMemory;
+    stream::RollingState session(client->ring,state->attachment.entry,method,book,role);
+    if (!session.begin(book,request)) {delete pair;return kIOReturnNotReady;}
+    auto &r=session.result;
+    const auto status=pci->Open(probe);
+    if (status!=kIOReturnSuccess) {
+        r.begin();
+        r.code=uint32_t(status);
+        r.fail(topaz::record::Error::context);
+        r.finished=true;
+    } else {
+        const bool valid=validTarget(pci,port.bar,state);
+        front.c.bar=port.bar;
+        stream::RollingRun<IOPCIDevice,Port,divider> run(pci,port.bar,port,&state->online,session,front);
+        Pool *objects=nullptr;
+        auto fetch=[&](auto &w) {
+            if (!w.streamBlock) {
+                if (objects && objects->closed()!=PXIeRollingLapSize(method)) {
+                    w.bus.finished=true;
+                    w.bus.fail(link::Fault::context);
+                    return;
+                }
+                delete objects;
+                objects=new Pool(w.resuming,Pair::limit);
+            }
+            if (!objects) {
+                w.bus.finished=true;
+                w.bus.fail(link::Fault::allocation);
+                return;
+            }
+            objects->read(w,state->quarantine,[&](){return new Backend(pci,&state->online);},
+                [&](auto &window) {
+                    link::Test test(pci,port.bar,port,window,w.bus,&w);
+                    test.run(!state->quarantine && window.online());
+                });
+        };
+        run.run(valid,*pair,fetch);
+        delete objects;
+        pci->Close(probe);
+    }
+    delete pair;
+    bool published=false;
+    if (auto fields=OSDictionary::withCapacity(28)) {
+        const auto &p=front.profile;
+        if (put(fields,"PXIeRollingMethod",method) &&
+            put(fields,"PXIeRollingRound",book.attempted) &&
+            put(fields,"PXIeRollingFrames",session.q.next) &&
+            put(fields,"PXIeRollingRaw",session.raw) &&
+            put(fields,"PXIeRollingStop",session.stop) &&
+            put(fields,"PXIeRollingPrevious",session.previous) &&
+            put(fields,"PXIeRollingBytes",session.last.end) &&
+            put(fields,"PXIeRollingHighWater",session.q.highWater) &&
+            put(fields,"PXIeRollingRestored",(r.flags&topaz::record::restored)!=0) &&
+            put(fields,"PXIeRollingRetained",state->quarantine!=nullptr) &&
+            put(fields,"PXIeRollingStage",uint32_t(session.step)) &&
+            put(fields,"PXIeRollingIssue",uint32_t(session.issue)) &&
+            put(fields,"PXIeRollingFailure",uint32_t(r.error)) &&
+            put(fields,"PXIeRollingErrorAt",r.errorAt) &&
+            put(fields,"PXIeRollingErrorValue",r.errorValue) &&
+            put(fields,"PXIeRollingClock",r.clockSteps) &&
+            put(fields,"PXIeRollingRatio",r.ratio) &&
+            put(fields,"PXIeRollingFront",front.key()) &&
+            put(fields,"PXIeRollingOffset0",p.bias[0][topaz::analog::center]) &&
+            put(fields,"PXIeRollingOffset1",p.bias[1][topaz::analog::center]) &&
+            put(fields,"PXIeRollingReturned",front.ok()) &&
+            put(fields,"PXIeRollingReady",session.accepted) &&
+            ((r.flags&topaz::record::restored) || put(fields,"PXIeIDStatus",uint32_t(pxie::IDStatus::restoreFailed))))
+            published=probe->SetProperties(fields)==kIOReturnSuccess;
+        fields->release();
+    }
+    session.finish(book,out,published && !state->quarantine);
+    if (!session.accepted) state->verified=state->compatible=false;
+    return kIOReturnSuccess;
+}
 
 // The host can request an ordinal, never a DMA coordinate. Only the three
 // completed-record page paths below instantiate this connection, after
@@ -970,12 +1074,64 @@ static kern_return_t fullCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint6
     return ok ? kIOReturnSuccess:kIOReturnError;
 }
 
-static bool canContinueJoint(PXIeProbe_IVars *s) {
+static bool committedJoint(PXIeProbe_IVars *s) {
     return s->jointSession && s->jointSteps==4 && !s->jointFixed &&
-           s->fullPhase==fast::Phase::committed && s->jointSeries.next() &&
+           s->fullPhase==fast::Phase::committed && s->jointSeries.complete() && s->jointSeries.archived &&
            s->fullSeries.available(fast::Phase::fresh) && fullPrerequisites(s,false,true,false) &&
-           !s->analog->profile.split() && s->analog->profile.key()==1000 &&
+           !s->analog->profile.split() && (s->analog->profile.key()==1000 ||
+            (s->oscillator.eligible && s->analog->profile.key()==PXIeWidePilotFront)) &&
            s->analog->profile.word(0) && s->analog->profile.word(1) && s->trim && s->trim->ok();
+}
+
+static bool canContinueJoint(PXIeProbe_IVars *s) {
+    return s->jointSeries.next() && committedJoint(s);
+}
+
+// A client must finish and archive the complete record before this
+// separate transaction. No DMA mapping or barrier is required here.
+static kern_return_t alignClock(PXIeProbe *probe,PXIeProbe_IVars *s,IOUserClientMethodArguments *args) {
+    namespace osc=topaz::oscillator;
+    if (args->structureOutput || args->structureOutputMaximumSize || args->scalarOutputCount!=16)
+        return kIOReturnBadArgument;
+    const bool source=s->attachment.isA();
+    auto &session=s->oscillator;
+    auto &history=s->jointSeries;
+    const osc::Request request{args->scalarInput[2]};
+    if (!committedJoint(s) || !session.accepts(source,history,request)) return kIOReturnNotReady;
+    auto pci=s->pci;
+    Port port{pci,0,{}};
+    if (mach_timebase_info(&port.scale)!=KERN_SUCCESS || !port.scale.numer || !port.scale.denom)
+        return kIOReturnNotReady;
+    osc::Trial r;
+    if (!session.begin(source,history,request,r)) return kIOReturnNotReady;
+    if (pci->Open(probe)==kIOReturnSuccess) {
+        const bool valid=validTarget(pci,port.bar,s);
+        osc::Set<IOPCIDevice,Port> op{pci,port.bar,port,&s->online,r};
+        op.run(valid,source,*s->calibration);
+        pci->Close(probe);
+    } else r.fail(osc::Error::target);
+    if (!__atomic_load_n(&s->online,__ATOMIC_ACQUIRE)) r.fail(osc::Error::disconnected);
+    bool published=false;
+    if (auto m=OSDictionary::withCapacity(20)) {
+        published=put(m,"PXIeOscStep",request.step()) && put(m,"PXIeOscAmount",request.amount()) &&
+            put(m,"PXIeOscReference",history.last) && put(m,"PXIeOscZero",r.scale.zero) &&
+            put(m,"PXIeOscStepAS",r.scale.stepAS) && put(m,"PXIeOscPrior",r.prior) &&
+            put(m,"PXIeOscCode",r.code) && put(m,"PXIeOscReads",r.reads) &&
+            put(m,"PXIeOscWrites",r.writes) && put(m,"PXIeOscReadyPolls",r.ready) &&
+            put(m,"PXIeOscChecks",r.checks) && put(m,"PXIeOscElapsed",r.elapsed) &&
+            put(m,"PXIeOscRestored",r.restored) && put(m,"PXIeOscReady",r.good()) &&
+            put(m,"PXIeOscFailure",uint32_t(r.error)) && put(m,"PXIeOscAt",r.at) &&
+            put(m,"PXIeOscLast",r.last) && probe->SetProperties(m)==kIOReturnSuccess;
+        m->release();
+    }
+    if (!published) r.fail(osc::Error::publish);
+    session.close(history,r);
+    if (!r.good() || session.done!=request.step()) {
+        s->verified=s->compatible=false;
+        s->fullPhase=fast::Phase::fault;
+    }
+    r.encode(args->scalarOutput,s->attachment.entry,history.last);
+    return kIOReturnSuccess;
 }
 
 static bool canArmJoint(PXIeProbe_IVars *s) {
@@ -1101,7 +1257,14 @@ template<unsigned N> static bool publishSteps(PXIeProbe *probe,const jointBurst:
         put(m,"PXIeJointPass",series.pass) && put(m,"PXIeJointPrevious",series.previous) &&
         put(m,"PXIeJointFirst",series.first) && put(m,"PXIeJointLast",series.last) &&
         put(m,"PXIeJointArchived",!failed && series.archived));
-    const bool ok=details && reported && put(m,"PXIeJointBurstCount",N) &&
+    const auto &gate=e.order.pulse;
+    const bool pulseSafe=!failed || !e.pulse || (
+        put(m,"PXIeJointPulseSource",gate.requested) &&
+        put(m,"PXIeJointPulseWrites",gate.writes) && put(m,"PXIeJointPulseChecks",gate.checks) &&
+        put(m,"PXIeJointPulseCount",gate.completed) && put(m,"PXIeJointPulseRouted",gate.routed) &&
+        put(m,"PXIeJointPulseStarted",gate.started) && put(m,"PXIeJointPulseStopped",gate.stopped) &&
+        put(m,"PXIeJointPulseReleased",gate.released) && put(m,"PXIeJointPulseRestored",gate.restored));
+    const bool ok=details && reported && pulseSafe && put(m,"PXIeJointBurstCount",N) &&
         put(m,"PXIeJointPhase",uint32_t(s->fullPhase)) && put(m,"PXIeJointChoice",source ? e.source.request():0u) &&
         put(m,"PXIeJointPreset",source ? e.source.edge.profile.key():e.front.preset) &&
         put(m,"PXIeJointSource",source) &&
@@ -1150,11 +1313,16 @@ static kern_return_t jointCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint
     if (selector==begin) {
         if (run || !canArmJoint(s)) return kIOReturnNotReady;
         const jointBurst::PassRequest pass{sequence};
-        const bool series=steps==4 && pass.valid();
+        const bool series=steps==4 && pass.valid(s->jointSeries.phaseQualified);
         if (!s->jointSeries.fresh() && !series) return kIOReturnNotReady;
         auto next=s->jointSeries;
-        if (series && !next.open(pass.pass())) return kIOReturnNotReady;
+        if (series && (!next.open(pass.pass(),pass.pulse()) ||
+            (pass.pulse() && (s->analog->profile.key()!=PXIeWidePilotFront ||
+             !topaz::oscillator::wiring(source,pass.base()) ||
+             (pass.pass()>1 && s->oscillator.done!=((pass.pass()>4) ? 4:pass.pass()-1))))))
+            return kIOReturnNotReady;
         const auto base=series ? pass.base():sequence;
+        if (!s->oscillator.mayAcquire(s->jointSeries,series,base,source)) return kIOReturnNotReady;
         // Only the physical A entry can drive the reference. Check both
         // the port tag and the requested mode before opening either card.
         auto first=client->jointControl;
@@ -1162,13 +1330,14 @@ static kern_return_t jointCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint
         const coupled::Request request{sequence,slots};
         if constexpr (burst) {
             const jointBurst::Request stepped{base};
-            if (!stepped.accepts(source) || s->analog->profile.key()!=1000 ||
+            if (!jointBurst::Profile<steps>::front(s->analog->profile.key(),series,source,stepped) ||
                 s->analog->profile.split() || !s->analog->profile.word() ||
                 !jointBurst::fresh(first)) return kIOReturnBadArgument;
             if (source) {
                 PXIeTomicPlan plan{};
                 if (!pxieTomicEdgePlanForRange(s->calibration->image,sizeof s->calibration->image,
-                                                stepped.key(),20,1000,&plan)) return kIOReturnBadArgument;
+                                                stepped.key(),s->analog->profile.filterMHz(),1000,&plan))
+                    return kIOReturnBadArgument;
             }
         } else {
             if (!request.accepts(source) || (s->analog->profile.split() && !request.fixed(source)) ||
@@ -1196,8 +1365,10 @@ static kern_return_t jointCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint
         if (!run->begin(phase,s->attachment.entry,s->jointSeries.fresh() ? nullptr:&s->jointSeries))
             return kIOReturnNotReady;
         if constexpr (steps==4) {
+            if (series && next.pass==1) s->oscillator.eligible=topaz::oscillator::wiring(source,base);
             s->jointSeries=next;
             run->endpoint.passTicket=next.ticket();
+            run->endpoint.pulse=series && pass.pulse();
         }
         s->jointSession=true;
         s->jointSteps=steps;
@@ -1438,7 +1609,8 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                      (selector>=PXIeJointInputEightBegin && selector<=PXIeJointInputSixteenCommit);
     const bool receiverCall=selector>=PXIeInputBegin && selector<=PXIeInputQuery;
     const bool baselineCall=selector>=PXIeManualBegin && selector<=PXIeManualQuery;
-    sequenced = depth || joint || (receiverCall && selector!=PXIeInputQuery) ||
+    const bool rolling=PXIeRollingDivisor(selector)!=0;
+    sequenced = selector==PXIeClockAlign || rolling || depth || joint || (receiverCall && selector!=PXIeInputQuery) ||
         (baselineCall && selector!=PXIeManualQuery) ||
         selector==PXIeEdgeDMABegin || selector==PXIeGateBegin || selector==PXIeComparatorBegin || selector==PXIeSenseStart || selector==PXIeAnalogStart || selector==PXIeFullBegin || selector==PXIeFullPage || selector==PXIeFullCommit || selector==PXIeCrossExport || selector==PXIeCrossTimedExport ||
         (selector>=PXIeRingFour && selector<=PXIeRingLast);
@@ -1493,6 +1665,11 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         s.meta(args->scalarOutput);
         return kIOReturnSuccess;
     };
+    if (selector==PXIeClockAlign) {
+        MethodLock lock(state,selector);
+        if (!lock.flag) return kIOReturnBusy;
+        return alignClock(probe,state,args);
+    }
     if (receiverCall || baselineCall) {
         // Dispatch under the same probe lock as the lease mutation. Only
         // Begin carries a token. Query has no third scalar at all.
@@ -2440,14 +2617,14 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         static_assert(PXIeStreamRun==PXIeShotStride*PXIeShotCount && PXIeWaveScalars==16);
         stream::Selector sel;
         const unsigned windowLimit=selector<=PXIeRingLast ? PXIeRingLimit(unsigned(selector)) : 0;
-        if ((!windowLimit && !sel.decode(selector)) || args->structureOutput ||
+        if ((!rolling && !windowLimit && !sel.decode(selector)) || args->structureOutput ||
             args->scalarOutputCount!=(sel.page() ? PXIeStreamPageScalars : PXIeWaveScalars) ||
             args->structureOutputMaximumSize!=sel.bytes()) return kIOReturnBadArgument;
         MethodLock lock(state,selector);
         if (!lock.flag) return kIOReturnBusy;
         auto &session=state->stream;
         auto out=args->scalarOutput;
-        if (!windowLimit && selector!=PXIeStreamRun) {
+        if (!rolling && !windowLimit && selector!=PXIeStreamRun) {
             if (!session || !session->control.finished) return kIOReturnNotReady;
             const auto &w=session->blocks[sel.index].wave;
             if (sel.page()) {
@@ -2477,9 +2654,9 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
             return kIOReturnSuccess;
         }
         uint32_t prior=0,source=0;
-        if (session || (windowLimit ? !state->recordings.canMap() : state->recordings.attempted!=0) ||
+        if (session || (windowLimit || rolling ? !state->recordings.canMap() : state->recordings.attempted!=0) ||
             state->listen.attempted || state->active[0].control.attempted ||
-            !streamOrigin(state,windowLimit!=0,prior,source))
+            !streamOrigin(state,rolling || windowLimit!=0,prior,source))
             return kIOReturnBusy;
         auto pci=state->pci;
         if (!pci || !state->verified || !state->loadedHere || !state->compatible || !state->started ||
@@ -2493,6 +2670,31 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         if (ivars->ticketMemory) return kIOReturnBadArgument;
         auto feed=ivars->feedMemory ? &ivars->feed : nullptr;
         const bool conditioned=source==PXIeRingAfterFront;
+        if (rolling) {
+            if (!conditioned || feed || state->checked!=2 || prior || !state->inputLease.fresh())
+                return kIOReturnNotReady;
+            const auto method=uint32_t(selector);
+            const auto request=args->scalarInput[2];
+            switch (PXIeRollingDivisor(selector)) {
+            case 2500: return rollingRequest<2500>(probe,ivars,port,method,request,out);
+            case 500: return rollingRequest<500>(probe,ivars,port,method,request,out);
+            case 125: return rollingRequest<125>(probe,ivars,port,method,request,out);
+            case 80: return rollingRequest<80>(probe,ivars,port,method,request,out);
+            case 50: return rollingRequest<50>(probe,ivars,port,method,request,out);
+            case 40: return rollingRequest<40>(probe,ivars,port,method,request,out);
+            case 38: return rollingRequest<38>(probe,ivars,port,method,request,out);
+            case 37: return rollingRequest<37>(probe,ivars,port,method,request,out);
+            case 36: return rollingRequest<36>(probe,ivars,port,method,request,out);
+            case 19: return rollingRequest<19>(probe,ivars,port,method,request,out);
+            case 17: return rollingRequest<17>(probe,ivars,port,method,request,out);
+            case 25: return rollingRequest<25>(probe,ivars,port,method,request,out);
+            case 20: return rollingRequest<20>(probe,ivars,port,method,request,out);
+            case 15: return rollingRequest<15>(probe,ivars,port,method,request,out);
+            case 18: return rollingRequest<18>(probe,ivars,port,method,request,out);
+            case 16: return rollingRequest<16>(probe,ivars,port,method,request,out);
+            default: return kIOReturnBadArgument;
+            }
+        }
         stream::Front<IOPCIDevice,Port> front(pci,port.bar,port,&state->online);
         const bool repeatDuo=state->recordings.duoReady();
         if (repeatDuo && (selector!=PXIeRingDuoTwenty || !conditioned || prior ||

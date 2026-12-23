@@ -493,6 +493,24 @@ static inline int pxieTomicEdgePlanForAPI(const uint8_t *data, size_t length,
     *result=p;
     return 1;
 }
+// The four-record, wideband A1 clock train alone has a deeper rearm
+// threshold. Its rising trigger, input, filter and 0 mV level stay fixed.
+// A host request cannot supply a width. v302 and ordinary local bursts
+// use the previous plan even with the same 1 Vpp front and trigger.
+static inline int pxieTomicPilotPlan(const uint8_t *data, size_t length,
+        uint64_t api, PXIeTomicPlan *result) {
+    PXIeTomicPlan standard;
+    if (!result || api<PXIePilotReturnAPI ||
+        !pxieTomicEdgePlanForAPI(data,length,34,0,1000,api,&standard)) return 0;
+    const PXIeTomicPlan p=pxieTomicResolveWidth(data,length,1,1000000,0,0,1000,0,1,0,0.060);
+    if (p.status!=PXIeTomicOK || p.adc!=2 || p.bandMHz!=300 ||
+        p.offsetDAC!=standard.offsetDAC || p.highDAC!=standard.highDAC ||
+        p.lowDAC<1024 || p.lowDAC>=standard.lowDAC ||
+        !(p.lowV>=-0.096 && p.lowV<=-0.081 &&
+          p.highV-p.lowV>=0.079 && p.highV-p.lowV<=0.096)) return 0;
+    *result=p;
+    return 1;
+}
 static inline int pxieTomicEdgePlanForRange(const uint8_t *data, size_t length,
         uint64_t key, uint32_t filterMHz, uint32_t rangeMV, PXIeTomicPlan *result) {
     return pxieTomicEdgePlanForAPI(data,length,key,filterMHz,rangeMV,PXIeStampAPI,result);

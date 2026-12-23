@@ -51,7 +51,8 @@ private:
         v[0]=pair(PXIeStampAPI,marker); v[1]=id; v[2]=sender ? 2:3; v[3]=words;
         v[4]=Layout::span; v[5]=PXIeCrossPreTicks; v[6]=PXIeCrossPostTicks;
         v[7]=fast::pre; v[8]=fast::post; v[9]=slots*Page::perSlot;
-        v[10]=1; v[11]=slots; v[12]=1000; v[13]=sender ? source.request():0;
+        v[10]=1; v[11]=slots; v[12]=sender ? source.edge.profile.key():front.preset;
+        v[13]=sender ? source.request():0;
         if (sender) {
             if (!order.sealed(source) || !source.encode(v+32,id)) return false;
             v[14]=order.startTicket; v[15]=order.doneTicket;
@@ -62,6 +63,11 @@ private:
             v[26]=order.armed.polls; v[27]=order.returned.polls;
             v[28]=order.enableRead; v[29]=order.offRead;
             v[30]=coupled::routedRX;
+            if (pulse!=order.pulse.requested) return false;
+            if (pulse) {
+                for (unsigned j=0;j<4;++j) v[26+j]|=uint64_t(order.pulse.gates[j])<<32;
+                v[30]|=uint64_t(PXIePulseClosed)<<32;
+            }
             // A's local report has no initial-count field. Use only the
             // reserved high half for v276 series. B already has word 63.
             v[31]=pair(1,uint32_t(source.edge.control.initialRecords));
@@ -69,6 +75,7 @@ private:
         } else {
             const auto &s=sink.state;
             if (!s.ready || !sink.valid()) return false;
+            if (pulse) v[15]=PXIePulseClosed;
             s.path(v+16);
             s.control.meta(v+32); v[33]=pair(s.control.flags,s.ready);
             s.control.trace(v+48);
@@ -93,7 +100,7 @@ private:
         return true;
     }
 public:
-    bool sender=false;
+    bool sender=false,pulse=false;
     uint64_t passTicket=0;
     uint64_t firstStart=0,firstReference=0,lastReference=0;
     uint64_t priorReference() const {return passTicket&PassRequest::mask;}
@@ -135,7 +142,7 @@ public:
     template<class Get> bool next(unsigned number,fast::Frame &out,Get get) {
         if (!ready() || !reader.next(number,out,get)) return false;
         const unsigned local=number%fast::Reader::frames;
-        if (local && (!response[out.segment].add(out) || (local==fast::count && !shape(out.segment)))) {
+        if (local && (!response[out.segment].add(out,pulse ? (sender ? 0:1):2) || (local==fast::count && !shape(out.segment)))) {
             bad=true;
             return false;
         }
@@ -155,8 +162,11 @@ public:
         // by a user page. The receiver retains 4 words per event, A retains 5.
         const auto prior=priorReference();
         if ((passTicket && (N!=4 || passTicket!=PassRequest::receipt(unsigned(passTicket>>61),prior))) ||
+            (pulse && (!passTicket || N!=4 || !sweep || sweep->profile.key()!=PXIeWidePilotFront ||
+                       (sender && request.key()!=34))) ||
             !request.accepts(sender) || !id || !pci || !online || !__atomic_load_n(online,__ATOMIC_ACQUIRE) ||
-            !cal || !cal->ok() || !sweep || !sweep->ok() || sweep->profile.key()!=1000 ||
+            !cal || !cal->ok() || !sweep || !sweep->ok() ||
+            !Profile<N>::front(sweep->profile.key(),passTicket!=0,sender,request) ||
             sweep->profile.split() || !sweep->profile.word() || !fresh(gates)) {
             release(&pool,timing().bus);
             return false;
@@ -179,6 +189,8 @@ public:
             run.reference.armed.page=gates;
             run.reference.returned.page=gates+1;
             run.reference.expectedKey=request.key();
+            run.reference.expectedFront=sweep->profile.key();
+            run.reference.pulse.requested=pulse;
             run.run(cal,sweep,request.key(),pool);
             order=run.reference;
             release(&pool,source.timing.bus);
@@ -190,7 +202,7 @@ public:
             return valid;
         }
         stream::Front<PCI,Timer> held(pci,bar,timer,online);
-        if (!held.resolve(cal,sweep) || held.key()!=1000 || !front.start(held)) {
+        if (!held.resolve(cal,sweep) || held.key()!=sweep->profile.key() || !front.start(held)) {
             release(&pool,sink.timing.bus);
             return false;
         }

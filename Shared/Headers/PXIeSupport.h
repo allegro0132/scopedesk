@@ -14,3 +14,4 @@
 #include "TriggerBarrier.h"
 #include "PreviewFeed.h"
 #include "StreamRing.h"
+#include "RollingRing.h"

@@ -79,13 +79,20 @@ struct Lane {
         if let reference { metrics.append(reference.metrics) }
         let overlayPeak = metrics
             .map { max(abs($0.minimum), abs($0.maximum)) }.max() ?? 1
+        // Preserve the difference between channels. A common DC offset
+        // need not consume most of the height of a corrected overlay.
+        let lower=metrics.map(\.minimum).min() ?? 0
+        let upper=metrics.map(\.maximum).max() ?? 0
+        let centered=desk.frame.metadata.details["firDisplay"] != nil && upper>lower
+        let sharedCenter=centered ? (upper+lower)*0.5:0
+        let sharedSpan=centered ? upper-lower:2*overlayPeak
         return names.enumerated().compactMap { k, name in
             guard let index = desk.page.index(name), let m = desk.page.metrics[name] else { return nil }
             let fixed = name == desk.primary ? reference?.metrics : nil
             let low = min(m.minimum, fixed?.minimum ?? m.minimum)
             let high = max(m.maximum, fixed?.maximum ?? m.maximum)
-            let center = desk.stacked ? (high + low) * 0.5 : 0
-            let span = desk.stacked ? high - low : 2 * overlayPeak
+            let center = desk.stacked ? (high + low) * 0.5 : sharedCenter
+            let span = desk.stacked ? high - low : sharedSpan
             let fallback = desk.frame.unit == "V" ? 0.02 : 2.0
             let desired = (span > 0 ? span : fallback) * 1.20 / Double(divisions)
             let style = desk.vertical[name] ?? .init()

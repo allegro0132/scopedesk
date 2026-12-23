@@ -254,6 +254,8 @@ enum PXIeHost {
         help += "\nPXIeHost desk-stream-map <*.pxstream|AB.pxduo> A|B [--fixture]   按真实页长汇总各路的原始码范围和上下限计数，定位全程极值及跨界页，仅回放"
         help += "\nPXIeHost desk-record-arrays FILE OUT.pxsegments [--fixture]   导出全速记录的所有分段、触发列表和每卡一份双输入 NPY"
         help += "\nPXIeHost desk-stream-arrays <*.pxstream|AB.pxduo> OUT.pxadc [--fixture]   导出整段双输入原始码和元数据，每卡一个 NPY 文件，仅回放"
+        help += "\nPXIeHost desk-interleave-use 参考文件 待测文件 0|1 参考频率Hz [新目录.pxphase | 段号 页码 [--mv]] [--third|--fifth]    用同一绑定、相同前端的参考记录校正该输入的任意波形。"
+        help += "\nPXIeHost desk-interleave 录制文件 0|1 参考频率Hz [整周期偏移 [新目录.pxphase | 段号 页码 [--mv|--open-mv|--tip10-mv]]] [--third|--fifth]   全速交织校正及同源双卡相位补偿。双卡输入选 0，仅回放。--third 额外使用 50 至 166 MHz 强参考的三次谐波。--fifth 同时复核 50 至 100 MHz 强参考的三次、五次谐波。"
         help += "\nPXIeHost desk-stream-pairs <*.pxstream|AB.pxduo> A|B <页码> codes|nominal|mv|nominal-mv [--fixture]   逐码导出所选卡一页的两路 CSV，标称时轴和估算毫伏须显式选择，仅回放"
         help += "\nPXIeHost desk-analog-paths           列出当前绑定可选的模拟参考触发和实验性 START 路径，只读，不武装"
         help += "\nPXIeHost trig-bnc 校准表.json A|B 50|1000000 dc|ac rising|falling 电平mV [auto|迟滞mV]    离线预览 TRIG 的两只比较器和前端参数，不连接设备"
@@ -261,7 +263,13 @@ enum PXIeHost {
         help += "\nPXIeHost desk-front-detail A|B       按 FIFO 列核对两卡准备后已有的七帧前端缓存，不武装"
         help += "\nPXIeHost front-detail 记录文件      提取采集前的七帧检查。连续流需同目录的前端 JSON，双卡从清单打开"
         help += "\nPXIeHost front-detail 校准表.json 前端.json    离线复核同卡七帧响应、偏置与门限 DAC"
+        help += "\nPXIeHost desk-live <A-ID> <B-ID> A|B|AB 4|20|80|125|200|250|263|270|278|400|500|526|556|588|625|667 <每卡 MiB> <毫秒或 0> [新目录.pxlive]    v293 起，556 和 625 档需 v296。AB 需 v298，经 PXI_Trig0 共同启动，每卡 4、20、80、200 MB/s。v300 起单卡和 AB 增加 250、278，单卡另增 526、588 档。v303 起单卡和 AB 支持 263、270 档。双输入 1 Vpp 高阻 DC 20 MHz。0 表示采到 Ctrl+C。每卡 16–1024 MiB，按 2 倍递增。默认只用内存。"
         help += "\nPXIeHost desk-link                    查询双卡驱动绑定和宿主访问权限，无 PCI 访问"
+        help += "\nPXIeHost desk-clock <A-ID> <B-ID> <1 open|2 same-initial|3 same-shifted|4 same-verify|5…7 measure> [上轮 UUID]   专用机箱，共用参考。四轮 A1 机内阶跃，双卡同档 1 MΩ、DC、1 Vpp、300 或 20 MHz。第 1 轮全断开，第 2–4 轮固定双 10× 同点 100 MHz，A0、B1。校验通过后允许三轮测量。measure 可替换为 same-return 同点复测、第 5 或 6 轮 split-a0-b1-10x 两点分接、紧接分接的 swap-a0-b1-10x 探尖对调。"
+        help += "\nPXIeHost desk-clock <A-ID> <B-ID> <1 pfi1-open|2 pfi1-initial|3 pfi1-shifted|4 pfi1-verify|5…7 pfi1-return 或 measure> [上轮 UUID]   v304 双探头，四路 1 Vpp、1 MΩ、直流、300 MHz。第 1 组外线全断。通过且输出关闭后，双 10× 探头 A0、B1 经转接头共测 A 卡 PFI 1，先接屏蔽地，再接信号。B 卡 PFI 1、A1、B0 保持断开。仅 pfi1-* 时 A 卡短时输出。measure 后本次绑定不再输出。"
+        help += "\nPXIeHost desk-interleave AB.pxjoint 0 1000 0 [新目录.pxphase]    回放已通过第 4 组复测的 PFI 1 参考链。保留前几组原始记录，不加谐波选项。"
+        help += "\nPXIeHost desk-p6139b-pair <A-ID> <B-ID> <1 open|2 same-a0-b1-10x|3 split-a0-b1-10x|4 swap-a0-b1-10x> [上轮 UUID]    v292，专用机箱 PXI_Trig0。仅 A0/B1 接收。A1 空载机内阶跃，1 MΩ、1 Vpp、DC、20 MHz。第 2–4 轮须提供上轮 UUID。"
+        help += "\nPXIeHost desk-p6139b-buffer <A-ID> <B-ID> <1 open|2…4 only-a0-10x>    v292 接收专用。第 1 轮全断线，随后仅 A CH0 接 P6139B 10×。四路均须 1 MΩ、1 Vpp、直流、300 MHz、零偏置。PFI、其余接口始终断开。每轮 A、B 各存两段。"
         help += "\nPXIeHost desk-check [--cache]          核对内置 ScopeDesk 状态，--cache 复核本次模拟采集缓存"
         help += "\nPXIeHost panel                        启动原 NI SD200 诊断面板"
         #endif
@@ -317,8 +325,16 @@ enum PXIeHost {
         case (StreamMemory.pipeCommand,7...22),(SD200PreviewPipe.command,7...22),
              (SD200PreviewPipe.forwardCommand,7...22):
             try interruptibleStream {try SD200MemoryHost.run(args,stop:$0)}
+        case (SD200Live.command,7...8):
+            try emit(interruptibleStream {try SD200Live.run(args,stop:$0)})
         case (SD200RAMStream.command,4...5),(SD200RAMStream.probeCommand,5...6):
             try emit(interruptibleStream {try SD200RAMStream.run(args,stop:$0)})
+        case (SD200ClockSession.command,5...6):
+            try emit(SD200ClockSession.run(args))
+        case (SD200DualProbeRequest.command,5...6):
+            try emit(SD200DualProbeRequest.run(args))
+        case (SD200PassiveProbeRequest.command,5):
+            try emit(SD200PassiveProbeRequest.run(args))
         case (SD200PrepareAnalogRequest.command,11):
             try emit(SD200PrepareAnalogRequest.run(args))
         case ("desk-front-stream-disconnected",5...10),("desk-monitor-disconnected",5...10):
@@ -377,6 +393,11 @@ enum PXIeHost {
             guard args.count==3 || args[3]=="--fixture" else {throw ScopeError(usage)}
             let item=try SD200Recording.open(urls[0])
             try emit(SD200StreamArrays.export(item,to:urls[1],fixture:args.count==4))
+        case ("desk-interleave-use",5...9):
+            let selection=Array(args[2...4])+["0"]+Array(args.dropFirst(5))
+            try FileHandle.standardOutput.write(contentsOf:DeskAperture.cli(selection,pilot:urls[0]))
+        case ("desk-interleave",4...9):
+            try FileHandle.standardOutput.write(contentsOf:DeskAperture.cli(Array(args.dropFirst())))
         case ("desk-stream-pairs",5...6):
             let data=try SD200Recording.streamPairCSV(urls[0],arguments:Array(args.dropFirst(2)))
             try FileHandle.standardOutput.write(contentsOf:data)

@@ -356,15 +356,29 @@ static void normalClocks(FILE *file) {
     normalRate<10000>(book,PXIeRingForty,file,complete);
     normalRate<10000>(book,PXIeRing300,file,complete);
     normalRate<1000>(book,PXIeRingFour,file,complete);
-    unsigned checks=0;
+    // Independent expected D and DMA window count, including rollover witnesses.
+    constexpr struct { unsigned method, divisor, limit; } fast[]={
+        {PXIeRingLarge250,40,518}, {PXIeRingLarge333,30,691},
+        {PXIeRingLarge400,25,829}, {PXIeRingLarge500,20,1039},
+        {PXIeRingEight200,50,108}, {PXIeRingEight400,25,219},
+        {PXIeRingEight500,20,276}, {PXIeRingEight667,15,91}
+    };
+    unsigned checks=0,matched=0;
     for (unsigned s=PXIeRingFour;s<=PXIeRingLast;++s) {
-        const bool pair=s==PXIeRingBulk80 || s==PXIeRingBulk100 || s==PXIeRingBulk125 || s==PXIeRingBulk200 ||
+        bool pair=s==PXIeRingBulk80 || s==PXIeRingBulk100 || s==PXIeRingBulk125 || s==PXIeRingBulk200 ||
             s==PXIeRingTurn80 || s==PXIeRingTurn100 || s==PXIeRingTurn125 || s==PXIeRingTurn200 ||
             s==PXIeRingDoubleOne || s==PXIeRingOne || s==PXIeRingTwo || s==PXIeRingTwelve || s==PXIeRingEight ||
             s==PXIeRingSixty || s==PXIeRingSixteen || s==PXIeRing120 || s==PXIeRingForty || s==PXIeRing300;
+        for (const auto &p:fast) if (p.method==s) {
+            assert(!pair && PXIeRingDivisor(s)==p.divisor && PXIeRingLimit(s)==p.limit);
+            assert(PXIeBulkForLimit(p.limit)==s && !PXIeFrontClockShape(p.divisor+1,p.limit));
+            pair=true;
+            ++matched;
+        }
         assert(bool(PXIeFrontClockMethod(s))==pair);
         ++checks;
     }
+    assert(matched==8 && !PXIeFrontClockMethod(0) && !PXIeFrontClockMethod(PXIeRingLast+1));
     std::printf("Normal clocks: 9 paired profiles, 3 returns, 45 fault stops, %u selectors, %s\n",
                 checks,complete ? "complete":"early");
 }

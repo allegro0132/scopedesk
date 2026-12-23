@@ -26,7 +26,7 @@ SIZE = HEADER + 212*PAGE
 MASK = (1 << 32)-1
 
 
-def returns(data, channel, rising, up, down, range_mv=1000, band=20):
+def returns(data, channel, rising, up, down, range_mv=1000, band=20, *, pilot=False):
     # Read the signed offset characteristic through its own selector.
     # The three intermediate steps avoid a large reversal through midscale.
     cells, controls = analog._cell_positions()
@@ -38,6 +38,9 @@ def returns(data, channel, rising, up, down, range_mv=1000, band=20):
     slope, = struct.unpack_from('<f', data, controls[coord])
     values = []
     fractions = {2000: (.0275, -.025, -.075), 5000: (.05, -.0125, -.075)}
+    if pilot:
+        require((channel, rising, range_mv, band) == (1, True, 1000, 300), 'pilot return path')
+        fractions[1000] = (.042, .004, -.057)
     for voltage in fractions.get(range_mv, (.0625, -.025, -.0875)):
         target = factor*(-voltage if rising else voltage)
         dac = int((zero-target)*slope + mid + 0.5)
@@ -46,13 +49,13 @@ def returns(data, channel, rising, up, down, range_mv=1000, band=20):
     order = [up, *values, down] if rising else [down, *values, up]
     require(all((a>b if rising else a<b) for a, b in zip(order, order[1:])), 'reverse step order')
     if range_mv in fractions:
-        limits = (390,210,200,200) if range_mv == 2000 else (300,250,250,200)
+        limits = (332,152,244,272) if pilot else (390,210,200,200) if range_mv == 2000 else (300,250,250,200)
         require(all(abs(a-b)*1000 <= limit*(up-down+1)+1000
                     for a,b,limit in zip(order,order[1:],limits)), 'excessive step through midscale')
     return values
 
 
-def decode(v, data, name, rid, version, transfers, *, resumed=False):
+def decode(v, data, name, rid, version, transfers, *, resumed=False, paired=False):
     require(name in ('A', 'B') and type(version) is int and 185 <= version <= analog.SUPPORTED_PRESET_VERSION
             and type(rid) is str and 0 < int(rid,16) < 1 << 64 and hex(int(rid,16)) == rid
             and type(v) is list and len(v) == 16 and all(type(x) is int and 0 <= x < 1 << 64 for x in v)
@@ -73,12 +76,15 @@ def decode(v, data, name, rid, version, transfers, *, resumed=False):
             and (version >= 254 or b[2] == 1000), 'self-test API or comparator')
     mv, band = analog.unpack_preset(b[2], version)
     writes, commands, delay, caps = analog.serial_budget(data, version, 'edge', int(not rising), mv, band=band)
+    pilot = paired and version >= 303 and b[2] == 0x83e8
+    require(not pilot or (name == 'A' and count == 4 and choice == 34), 'pilot comparator')
+    width = 60 if pilot else analog.full_width_mv(version,mv)
     paths = [analog.coefficients(data, ch, rising, level_mv=level if ch==i else 0,
                                  version=version, range_mv=mv, band=band,
-                                 width_mv=analog.full_width_mv(version,mv) if ch==i else 0) for ch in range(2)]
+                                 width_mv=width if ch==i else 0) for ch in range(2)]
     bias = [p[0] for p in paths]
     pair = lambda x,y: x | (y << 16)
-    rev = returns(data, i, rising, *bias[i][1:], mv, band)
+    rev = returns(data, i, rising, *bias[i][1:], mv, band, pilot=pilot)
     arm = 45 + 2*sum((bias[n][0]!=32768)+bool(caps[n]) for n in range(2))
     ratio_and_level = 1 | ((level & 255)<<8) if version>=254 else 1
     require(a[3] == pair(*paths[i][1]) and b[3] == pair(*caps)
@@ -105,11 +111,15 @@ def validate_metadata(src, summary, data, front, *, single=False, paired_steps=F
     name, rid, version = table['card'], table['registryID'], table['version']
     v = src['receipt']
     require(not joint_previous or (version>=276 and paired_steps),'unexpected previous group')
-    proof, center = decode(v[:16], data, name, rid, version, summary['physicalReads'],resumed=bool(joint_previous))
+    proof, center = decode(v[:16], data, name, rid, version, summary['physicalReads'],
+                           resumed=bool(joint_previous), paired=paired_steps)
     preset = analog.unpack_preset(v[2]>>32, version)
+    wide = (paired_steps and version >= 295 and preset == (1000,300) and
+            proof['fields']['InputRecords'] == 4 and proof['fields']['InputKey'] == 34 and
+            src['words'][-1] and src['words'][12] == v[2]>>32)
     require((front.get('rangeMV'),front.get('filterMHz')) == preset and
             'rangesMV' not in front and 'filtersMHz' not in front and
-            ((single and not paired_steps) or preset == (1000,20)), 'inconsistent comparator front end')
+            ((single and not paired_steps) or preset == (1000,20) or wide), 'inconsistent comparator front end')
     a, b = [x&MASK for x in v], [x>>32 for x in v]
     count = proof['fields']['InputRecords']
     if paired_steps:

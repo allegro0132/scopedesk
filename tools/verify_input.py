@@ -284,6 +284,7 @@ def read_file(file, *, session=None, retain=None, fixture=False, context=None):
             context['previousPair']=prior
             context['eventCells']=receipt[48:48+5*n]
         context.update(pre=pre,data=data,front=front,tableHash=table['sha256'],first=[p[0]//8 for p in positions],
+                       tdcWords=events[5][:n],
                        name=name,rid=rid,version=version,origin=src['source'])
     return dict(receipt=config,bindings=ids,summary=result,referenceTicks=events[3],
                 timebaseVerified=False,physicalChannelsVerified=False,calibrated=False)

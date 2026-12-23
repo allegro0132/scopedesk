@@ -884,6 +884,17 @@ extension TomicProfile {
         edgePlan(choice,rangeMV:testRangeMV,filterMHz:testFilterMHz)
     }
 
+    /// Only the wide A1 0 mV clock train uses the fixed deeper return.
+    func pilotTrigger(_ choice:FullTriggerChoice) -> PXIeTomicPlan? {
+        guard card=="A",!split,testPresetField==Int(PXIeWidePilotFront),
+              choice.key==34,api>=PXIePilotReturnAPI else {return nil}
+        var result=PXIeTomicPlan()
+        let valid=data.withUnsafeBytes { (p:UnsafeRawBufferPointer) in
+            pxieTomicPilotPlan(p.bindMemory(to:UInt8.self).baseAddress,p.count,api,&result)
+        }
+        return valid != 0 ? result:nil
+    }
+
     // A passive shared START may use different spans and filters on A0
     // and A1. Full-speed internal step trials keep their original profile.
     func sharedEdge(_ choice:FullTriggerChoice) -> PXIeTomicPlan? {

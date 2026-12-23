@@ -8,7 +8,8 @@ int main(int argc,char **argv) {
     const bool minimum=argc==2 && std::strcmp(argv[1],"--50mv-positions")==0;
     const bool wide=argc==2 && std::strcmp(argv[1],"--wide-positions")==0;
     const bool positions=wide || minimum || small || (argc==2 && std::strcmp(argv[1],"--positions")==0);
-    assert(positions || argc==1);
+    const bool pilot=argc==2 && std::strcmp(argv[1],"--pilot-return")==0;
+    assert(positions || pilot || argc==1);
     auto cal=tableFixture();
     assert(std::fread(cal.image,1,sizeof cal.image,stdin)==sizeof cal.image);
     assert(std::getc(stdin)==EOF && !std::ferror(stdin));
@@ -23,6 +24,27 @@ int main(int argc,char **argv) {
     cal.uniform=cal.matched=0;
     cal.check();
     assert(cal.ok());
+    if (pilot) {
+        PXIeTomicPlan plan{};
+        assert(!pxieTomicPilotPlan(cal.image,sizeof cal.image,PXIePilotReturnAPI-1,&plan));
+        assert(!pxieTomicPilotPlan(cal.image,sizeof cal.image-1,PXIeStampAPI,&plan));
+        assert(pxieTomicPilotPlan(cal.image,sizeof cal.image,PXIeStampAPI,&plan));
+        analog::FullEdge edge{};
+        edge.rising=true;
+        edge.channel=1;
+        edge.selection=34;
+        assert(edge.profile.resolve(cal,true,PXIeWidePilotFront));
+        assert(edge.planReverse(cal,true));
+        auto &b=edge.profile.bias[1];
+        std::printf("%u %u %u %u %u %u %u %u\n",plan.lowDAC,plan.highDAC,b[analog::center],
+                    b[analog::up],edge.reverse[0],edge.reverse[1],edge.reverse[2],b[analog::down]);
+        edge.rising=false;
+        assert(!edge.planReverse(cal,true));
+        edge.rising=true;
+        edge.selection=33;
+        assert(!edge.planReverse(cal,true));
+        return 0;
+    }
     for (unsigned mv:{50u,100u,200u,500u,1000u,2000u,5000u,10000u,20000u,50000u}) {
         if (positions && wide!=(mv>=20000)) continue;
         if (positions && (minimum ? mv!=50:mv==50 || (mv<1000)!=small)) continue;

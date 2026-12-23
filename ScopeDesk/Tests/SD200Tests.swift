@@ -8,6 +8,213 @@ import CryptoKit
         do { try f(); preconditionFailure("Invalid SD200 operation accepted", line: line) } catch {}
     }
 
+    #if PXIE_NATIVE_DESK
+    private static func oscillatorTable(_ i:Int) throws -> CalibrationReport {
+        var table=[UInt8](repeating:0,count:CalibrationReport.bytes)
+        table[400]=42
+        let slope:UInt32=i==0 ? 0x5651ff09:0x56534c0c
+        let zero:UInt32=i==0 ? 21223:21152
+        for k in 0...3 {
+            table[8120+k]=UInt8(truncatingIfNeeded:slope>>(8*k))
+            table[8124+k]=UInt8(truncatingIfNeeded:zero>>(8*k))
+        }
+        let meta:[UInt64]=[UInt64(PXIeStampAPI),UInt64(10+i),0,0x500,0x7000,8,1100,7,63,0,0,0,0,
+                  42*65537,0,table[8040...].reduce(UInt64(0)){$0+UInt64($1)}*65537]
+        return try CalibrationReport(card:i==0 ? "A":"B",entry:UInt64(10+i),meta:meta) { page,count in
+            let start=Int(page-PXIeCalibrationFirst)*count
+            return table.withUnsafeBytes { p in
+                stride(from:start,to:start+count,by:8).map {p.loadUnaligned(fromByteOffset:$0,as:UInt64.self)}
+            }
+        }
+    }
+
+    private static func clockSession(_ a:[String:Int],_ b:[String:Int],folder:URL,
+                                     status:([String:Int],[String:Int])->InstrumentStatus) throws {
+        let tables=try [0,1].map(oscillatorTable)
+        var states=[a,b]
+        let edge=SD200ClockSession.edge
+        let preset=JointSeriesPass.clockFront(states)!
+        let wide=preset.field==PXIeWidePilotFront
+        precondition((preset.bandMHz==300)==wide)
+        for i in 0...1 {
+            var mixed=states
+            mixed[i]["AnalogBandwidthMHz"]=wide ? 20:300
+            precondition(JointSeriesPass.clockFront(mixed)==nil)
+            precondition(!JointSeriesPass.workflow(mixed,clock:true,burst:true,depth:.four,pass:1,trigger:edge))
+        }
+        if wide {
+            let old=states.map {$0.merging(["ProbeVersion":294]){_,v in v}}
+            precondition(JointSeriesPass.clockFront(old)==nil)
+            precondition(!PairedAnalogTrial.mayArm(states,burst:true))
+            precondition(!PairedAnalogTrial.mayArm(states,burst:true,stepDepth:.eight,widePilot:true))
+            precondition(!JointSeriesPass.admits(states,burst:true,depth:.four,pass:0))
+        }
+        precondition(edge.key==34 && edge.sharedStepToken(sender:true)==0x2202)
+        var receipts=[OscillatorReceipt]()
+        var rejectedWire=0
+        for n in 1...JointSeriesPass.clockLimit {
+            let before=status(states[0],states[1])
+            let target=try SD200Target(before)
+            precondition(SD200ClockSession.next(target)==n)
+            let previous=n==1 ? nil:UUID()
+            let session=try SD200ClockSession(target,round:n,previous:previous)
+            precondition(session.wiring==SD200ClockSession.labels[n-1])
+            for role in [DeskClockEvidence.split,DeskClockEvidence.swap,DeskClockEvidence.again,"measure","unknown"] {
+                if DeskClockEvidence.accepts(role,stage:n,version:target.version) {
+                    let item=try SD200ClockSession(target,round:n,previous:previous,wiring:role)
+                    precondition(item.wiring==role && item.previous==previous)
+                } else {
+                    rejected {_=try SD200ClockSession(target,round:n,previous:previous,wiring:role)}
+                }
+            }
+            rejected {_=try SD200ClockSession(target,round:n,previous:n==1 ? UUID():nil)}
+            rejected {_=try SD200ClockSession(target,round:n+1,previous:UUID())}
+            let plan=SD200Plan(target:target,action:.joint,trigger:edge,jointBurst:true,jointPass:n,clockSeries:true)
+            let args=try plan.arguments(before:before,folder:folder)
+            precondition(args==[PairedAnalogTrial.seriesCommand,"0xa","0xb",folder.path,String(n),"1","rising","0"])
+            if n>1 || wide {
+                rejected {_=try SD200Plan(target:target,action:.joint,trigger:edge,jointBurst:true,jointPass:n)
+                        .arguments(before:before,folder:folder)}
+                precondition(!JointSeriesPass.workflow(states,clock:false,burst:true,depth:.four,pass:n,trigger:edge))
+            }
+            if n>1 {
+                for i in 0...1 {
+                    for key in ["OscStep","OscReference","OscReady","OscRestored","OscFailure","OscChecks","OscAt","OscLast"] {
+                        var bad=states
+                        bad[i][key]=nil
+                        precondition(!JointSeriesPass.workflow(bad,clock:true,burst:true,depth:.four,pass:n,trigger:edge))
+                    }
+                }
+            }
+            for j in [1,33,35,66] {
+                let wrong=SD200Plan(target:target,action:.joint,trigger:FullTriggerChoice(key:j),
+                                    jointBurst:true,jointPass:n,clockSeries:true)
+                rejected {_=try wrong.arguments(before:before,folder:folder)}
+            }
+            for i in 0...1 {
+                states[i].merge(PairedAnalogTrial.fields(i,phase:4,pages:212,transfers:2756+i,
+                                                        preset:preset.field,trigger:edge,burst:true)) {_,v in v}
+                states[i]["JointPass"]=n
+                states[i]["JointArchived"]=1
+                states[i]["JointPrevious"]=states[i]["JointLast"] ?? 0
+                states[i]["JointFirst"]=n*1_000_000_000+i*3_000_000
+                states[i]["JointLast"]=states[i]["JointFirst"]!+77_000_000+i
+            }
+            let archived=try SD200Target(status(states[0],states[1]))
+            precondition(PairedAnalogTrial.committed(states,expected:edge,burst:true))
+            if n<=4 {
+                precondition(SD200ClockSession.next(archived)==nil)
+                var applied=[OscillatorReceipt]()
+                for (i,t) in tables.enumerated() {
+                    let current=states[i]["OscCode"] ?? 0
+                    let tick=UInt64(states[i]["JointLast"]!)
+                    let fs=i==0 ? 0:[0,100000,-160000,0][n-1]
+                    let scale=TomicClockPhase(numeric:t.numeric!)!
+                    let next=try OscillatorReceipt.target(scale,current:current,fs:fs)
+                    let doSet=current != next
+                    let wire=try OscillatorReceipt.wire(card:t.card,step:n,requestedFS:fs)
+                    var w=[UInt64](repeating:0,count:16)
+                    w[0]=UInt64(PXIeStampAPI);w[1]=UInt64(10+i);w[2]=wire;w[3]=tick
+                    w[4]=UInt64(scale.zero)|UInt64(scale.stepAS)<<32
+                    w[5]=UInt64(current)|UInt64(next)<<32
+                    w[6]=doSet ? 0x500000059:84
+                    w[7]=doSet ? 0x200000002:0x200000000
+                    w[8]=doSet ? 572120:120
+                    w[9]=0x100000001
+                    func read(_ words:[UInt64]) throws -> OscillatorReceipt {
+                        try OscillatorReceipt(words,table:t,reference:tick,step:n,previous:current,fs:fs)
+                    }
+                    let r=try read(w)
+                    for k in w.indices {
+                        var broken=w
+                        broken[k]=UInt64.max
+                        rejected { _=try read(broken) }
+                        rejectedWire+=1
+                    }
+                    rejected {_=try read(Array(w.dropLast()))}
+                    rejected {_=try OscillatorReceipt(w,table:tables[1-i],reference:tick,step:n,previous:current,fs:fs)}
+                    var json=try JSONSerialization.jsonObject(with:JSONEncoder().encode(r)) as! [String:Any]
+                    json["requestedFS"]=Int.max
+                    let altered=try JSONDecoder().decode(OscillatorReceipt.self,from:JSONSerialization.data(withJSONObject:json))
+                    precondition(altered.fields.isEmpty)
+                    states[i].merge(r.fields){_,v in v}
+                    applied.append(r)
+                    if i==0 {precondition(JointSeriesPass.next(states)==nil)}
+                }
+                receipts=applied
+            }
+            let finish=try SD200Target(status(states[0],states[1]))
+            let expected=n==JointSeriesPass.clockLimit ? nil:n+1
+            precondition(SD200ClockSession.next(finish)==expected)
+            precondition(JointSeriesPass.next(states)==expected)
+            if n>4 {
+                precondition(states.indices.allSatisfy { i in
+                    states[i].filter{$0.key.hasPrefix("Osc")}==receipts[i].fields
+                })
+            }
+        }
+        print("Clock calibration · 4 stages, 3 measurements, \(rejectedWire) malformed receipts rejected, A1 fixed")
+    }
+
+    private static func pairedProbes(_ a:[String:Int],_ b:[String:Int],folder:URL,
+                                     status:([String:Int],[String:Int])->InstrumentStatus) throws {
+        var states=[a,b]
+        let base=["desk-p6139b-pair","0xa","0xb"]
+        let tag="BC2F869F-0E53-4607-A505-F821F937653B"
+        let edge=FullTriggerChoice(input:1,rising:true,levelMV:0)!
+        let declarations=["open","same-a0-b1-10x","split-a0-b1-10x","swap-a0-b1-10x"]
+        for n in 1...4 {
+            let snapshot=status(states[0],states[1])
+            let target=try SD200Target(snapshot)
+            let args=base+[String(n),declarations[n-1]]+(n==1 ? []:[tag])
+            let request=try SD200DualProbeRequest(args,target:target)
+            let plan=try request.plan(target)
+            let wire=try plan.arguments(before:snapshot,folder:folder)
+            precondition(wire==[PairedAnalogTrial.seriesCommand,"0xa","0xb",folder.path,String(n),"1","rising","0"])
+            precondition(request.round==n && request.previous?.uuidString==(n>1 ? tag:nil))
+            precondition(plan.action == .joint && plan.jointBurst && plan.burstDepth == .four &&
+                         plan.jointPass==n && plan.trigger==edge && !plan.pfi1 && plan.position == .zero)
+            let bad:[[String]]=[[],base,Array(args.dropLast()),args+["50r0"],args+["ac1"],args+[tag],
+                               [base[0],"0xb","0xa"]+Array(args.dropFirst(3)),
+                               [base[0],"0xa","0xc"]+Array(args.dropFirst(3)),
+                               base+["0"+String(n)]+Array(args.dropFirst(4))]
+            for wrong in bad {rejected { _=try SD200DualProbeRequest(wrong,target:target) }}
+            if n>1 {
+                for prev in ["x","/tmp/file",tag.lowercased()] {
+                    rejected { _=try SD200DualProbeRequest(Array(args.prefix(5))+[prev],target:target) }
+                }
+            }
+            for token in declarations+["only-a0-10x","same-a0-a1-10x","only-b1","pfi","50r0"] where token != declarations[n-1] {
+                var wrong=args
+                wrong[4]=token
+                rejected { _=try SD200DualProbeRequest(wrong,target:target) }
+            }
+            for i in 0...1 {
+                for (k,v) in [("AnalogRangeMV",10000),("AnalogBandwidthMHz",300),("AnalogBandwidthMHz",175),("PCICommand",2)] {
+                    var corrupted=states
+                    corrupted[i][k]=v
+                    rejected {_=try request.plan(SD200Target(status(corrupted[0],corrupted[1]))) }
+                }
+                if n>1 {
+                    var wrong=states
+                    wrong[i]["JointArchived"]=0
+                    rejected { _=try request.plan(SD200Target(status(wrong[0],wrong[1]))) }
+                }
+                states[i].merge(PairedAnalogTrial.fields(i,phase:4,pages:212,transfers:2756+i,
+                                                        preset:1000,trigger:edge,burst:true)) {_,new in new}
+                states[i]["JointPass"]=n
+                states[i]["JointArchived"]=1
+                states[i]["JointPrevious"]=states[i]["JointLast"] ?? 0
+                states[i]["JointFirst"]=n*1_000_000_000+i*3_000_000
+                states[i]["JointLast"]=states[i]["JointFirst"]!+77_000_000+i
+            }
+            rejected { _=try request.plan(SD200Target(status(states[0],states[1]))) }
+        }
+        precondition(JointSeriesPass.next(states)==nil)
+        print("P6139B pair: 4 passes, prior UUID, dedicated A1 trigger, A0/B1, fixed 1 Mohm, no PFI")
+    }
+    #endif
+
     private static func jointSeries(_ a:[String:Int],_ b:[String:Int],folder:URL,
                                     status:([String:Int],[String:Int])->InstrumentStatus) throws {
         var states=[a,b]
@@ -4498,6 +4705,62 @@ import CryptoKit
             let pair=try SD200Target(status(row))
             let preset=TomicFrontPreset(snapshot:row)!
             precondition(pair.version>=282 && preset.rangeMV==1000 && preset.bandMHz==300)
+            #if PXIE_NATIVE_DESK
+            if pair.version==292 {
+                let base=["desk-p6139b-buffer","0xa","0xb"]
+                let open=base+["1","open"]
+                let blank=try SD200PassiveProbeRequest(open,target:pair)
+                let shot=try blank.plan(pair,card:"A")
+                precondition(shot.action == .manual("A") && !shot.pfi1 && shot.position == .zero &&
+                             shot.localDepth == .two && shot.localRound==1)
+                rejected { _=try blank.plan(pair,card:"B") }
+                rejected { _=try SD200PassiveProbeRequest(open,target:initial) }
+                rejected { _=try SD200PassiveProbeRequest(open,target:normal) }
+                for bad in [[],base,base+["1"],base+["01","open"],base+["1","only-a0-10x"],
+                    base+["2","only-a0-10x"],base+["1","p6139b-ch0"],open+["50r0"],open+["ac1"],
+                    open+["--save"],["desk-pfi1-burst","0xa","0xb","1","open"],
+                    [base[0],"0xb","0xa","1","open"],[base[0],"0xa","0xc","1","open"]] {
+                    rejected { _=try SD200PassiveProbeRequest(bad,target:pair) }
+                }
+                for (field,value) in [("AnalogBandwidthMHz",20),("AnalogBandwidthMHz",175),
+                                      ("AnalogRangeMV",500),("AnalogRangeMV",10000)] {
+                    var wrong=row
+                    wrong[field]=value
+                    rejected { _=try SD200PassiveProbeRequest(open,target:SD200Target(status(row,other:wrong))) }
+                    rejected { _=try SD200PassiveProbeRequest(open,target:SD200Target(status(wrong,other:row))) }
+                }
+                func after(_ n:Int,_ pos:TomicPosition = .zero)->[String:Int] {
+                    if n==0 {return row}
+                    let key=pos.localKey(preset:preset.field,version:pair.version)!
+                    let publication=ManualReport.publication(key:key,range:1000,polls:8,elapsed:3000,
+                                                              transfers:8,round:n,receiver:0x3c076)
+                    return row.merging(publication){ _,new in new }
+                }
+                for n in 1...4 {
+                    let state=try SD200Target(status(after(n-1)))
+                    let args=base+[String(n),n==1 ? "open":"only-a0-10x"]
+                    let request=try SD200PassiveProbeRequest(args,target:state)
+                    let first=try request.plan(state,card:"A")
+                    precondition(first.position == .zero && !first.pfi1 && first.localRound==n)
+                    let midway=try SD200Target(status(after(n),other:after(n-1)))
+                    let second=try request.plan(midway,card:"B")
+                    precondition(second.position == .zero && !second.pfi1 && second.localRound==n)
+                    rejected { _=try SD200PassiveProbeRequest(args,target:midway) }
+                    rejected { _=try request.plan(midway,card:"A") }
+                    rejected { _=try SD200PassiveProbeRequest(args,target:SD200Target(status(after(n)))) }
+                    if n>1 {
+                        for wiring in ["open","only-b0-10x","coax-ch0","p6139b-ch0","50r0"] {
+                            rejected { _=try SD200PassiveProbeRequest(base+[String(n),wiring],target:state) }
+                        }
+                        for load in 1...3 {
+                            let wrong=after(n-1,TomicPosition(0,0,loadMask:load)!)
+                            rejected { _=try SD200PassiveProbeRequest(args,target:SD200Target(status(wrong))) }
+                        }
+                    }
+                }
+                print("P6139B receive only: disconnected baseline, fixed 1 Mohm A0, ordered pairs, no PFI")
+            }
+            #endif
             for mask in 0...3 {
                 let pos=TomicPosition(0,0,loadMask:mask)!
                 let key=pos.localKey(preset:preset.field,version:pair.version)!
@@ -4677,6 +4940,7 @@ import CryptoKit
         let onlyBurst=CommandLine.arguments.dropFirst().first=="--burst-controls"
         let onlyFourInput=CommandLine.arguments.dropFirst().first=="--four-input"
         #if PXIE_NATIVE_DESK
+        let onlyPair=CommandLine.arguments.dropFirst().first=="--probe-pair-controls"
         let onlyClock=CommandLine.arguments.dropFirst().first=="--clock-controls"
         let onlyRenew=CommandLine.arguments.dropFirst().first=="--renew16-controls"
         let onlyOrdinary=CommandLine.arguments.dropFirst().first=="--ordinary-clocks"
@@ -4687,7 +4951,7 @@ import CryptoKit
                 if onlyBurst && (rangeA != 1000 || rangeB != 1000) {continue}
                 #if PXIE_NATIVE_DESK
                 if onlyClock && (rangeA != 10000 || rangeB != 10000) {continue}
-                if (onlyOrdinary || onlyRenew) && (rangeA != 1000 || rangeB != 1000) {continue}
+                if (onlyOrdinary || onlyRenew || onlyPair) && (rangeA != 1000 || rangeB != 1000) {continue}
                 #endif
                 var x=front.merging(fields) { _,v in v }, y=x
                 x["AnalogRangeMV"]=rangeA
@@ -4740,6 +5004,19 @@ import CryptoKit
                 let four=version>=200 && eligible
                 precondition(PairedAnalogTrial.mayArm([x,y],burst:true)==four)
                 if four {
+                    #if PXIE_NATIVE_DESK
+                    if version>=OscillatorReceipt.firstVersion {
+                        try clockSession(x,y,folder:folder) {status($0,other:$1)}
+                        if version>=Int(PXIeWidePilotAPI)-0x51600000+5 {
+                            let wide=[x,y].map {$0.merging(["AnalogBandwidthMHz":300]) {_,v in v}}
+                            try clockSession(wide[0],wide[1],folder:folder) {status($0,other:$1)}
+                        }
+                    }
+                    if version>=292 {
+                        try pairedProbes(x,y,folder:folder) {status($0,other:$1)}
+                        if onlyPair {return}
+                    }
+                    #endif
                     if version>=275 {try jointSeries(x,y,folder:folder) {status($0,other:$1)}}
                     let args=try shared.arguments(before:stages[6],folder:folder)
                     precondition(args==[PairedAnalogTrial.burstCommand,"0xa","0xb",folder.path] && !ScopeHost.accepts(args))

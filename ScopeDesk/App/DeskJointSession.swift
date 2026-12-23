@@ -66,6 +66,7 @@ struct DeskJointHalt:Equatable,Sendable {
     }
     let readback:Readback?
 
+
     init?(_ observation:DeskObservation) {
         guard observation.state == .fault || observation.state == .incompatible,
               observation.proof==nil,let status=observation.status,
@@ -77,12 +78,26 @@ struct DeskJointHalt:Equatable,Sendable {
               status.cards.map(\.port)==[2,3] else {return nil}
         let p=status.cards.map(\.probe)
         guard let v=p[0]["ProbeVersion"],(JointSeriesPass.firstVersion...SD200Target.versionNumber).contains(v),
-              let n=p[0]["JointPass"],(1...JointSeriesPass.limit).contains(n) else {return nil}
+              let n=p[0]["JointPass"],(1...JointSeriesPass.clockLimit).contains(n),
+              let preset=p[0]["JointPreset"] else {return nil}
+        // Only the clock path can publish a fifth group or a 300 MHz
+        // pilot. This diagnostic never enables a retry or a live action.
+        if n>JointSeriesPass.limit || preset != 1000 {
+            guard let front=JointSeriesPass.clockFront(p),front.field==preset,
+                  p[0]["JointChoice"]==34,p[1]["JointChoice"]==0,
+                  n<=JointSeriesPass.limit || p.allSatisfy(JointSeriesPass.extended),
+                  n==1 || p.allSatisfy({row in
+                      row["OscStep"]==min(n-1,JointSeriesPass.limit) && row["OscChecks"]==2 &&
+                      row["OscReady"]==1 && row["OscRestored"]==1 && row["OscFailure"]==0 &&
+                      row["OscAt"]==0 && row["OscLast"]==0 && (row["OscReference"] ?? 0)>0 &&
+                      (row["OscReference"] ?? 0)<=(row["JointPrevious"] ?? 0)
+                  }) else {return nil}
+        }
         for i in 0..<2 {
             let row=p[i]
             guard row["ProbeVersion"]==v,row["ChassisPort"]==i+2,row["IDStatus"]==1,
                   row["JointPass"]==n,row["JointSource"]==1-i,row["JointBurstCount"]==4,
-                  row["JointPreset"]==1000,
+                  row["JointPreset"]==preset,
                   row["JointArchived"]==0,let old=row["JointPrevious"],old>=0,UInt64(old)<=JointSeriesPass.mask,
                   (n==1)==(old==0) else {return nil}
         }
@@ -420,8 +435,11 @@ struct DeskJointHistory {
 
     private(set) var entries:[Entry]
     init(_ rows:[Entry]) throws {
-        guard (1...JointSeriesPass.limit).contains(rows.count),
+        guard (1...JointSeriesPass.clockLimit).contains(rows.count),
               let last=rows.max(by:{$0.id<$1.id}),rows.allSatisfy({$0.sameSession(as:last)}),
+              last.id<=JointSeriesPass.limit || rows.allSatisfy({
+                  $0.trigger.key==34 && $0.header.source.a.table.version>=Int(PXIeApertureAPI)-0x51600000+5
+              }),
               let order=JointSeriesPass.chain(rows.map(\.series),endingAt:last.series),
               order.count==rows.count else {throw Self.mismatch}
         entries=order.map {rows[$0]}
@@ -448,7 +466,7 @@ struct DeskJointHistory {
     /// the parent directory. Fully check each selected payload, ending on
     /// the first group so it can be displayed without a second decode.
     static func open(_ urls:[URL],progress:DeskRecordingOpen?=nil) throws -> (Self,SD200Recording) {
-        guard (2...JointSeriesPass.limit).contains(urls.count),Set(urls).count==urls.count,
+        guard (2...JointSeriesPass.clockLimit).contains(urls.count),Set(urls).count==urls.count,
               urls.allSatisfy({$0.isFileURL && $0.pathExtension.lowercased()=="pxjoint"})
         else {throw mismatch}
         var history=try Self(urls.map {try Entry($0)})

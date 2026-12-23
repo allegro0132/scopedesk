@@ -14,8 +14,12 @@ struct Response {
     static int code(uint64_t word,unsigned i) {
         return int(((word>>(16*i+6))&1023)^512)-512;
     }
-    bool add(const Frame &f) {
-        if (failed || f.skip%width || !f.keep || f.keep%width || f.keep>longSize ||
+    // On the explicitly marked PFI measurement input, 2.112 ms is
+    // not a whole number of periods. Compare the same 4096-group slice
+    // two nominal periods later. Other lanes keep the physical endpoints.
+    static_assert(PXIePulseSpacingGroups+samples<groups);
+    bool add(const Frame &f,unsigned periodic=2) {
+        if (periodic>2 || failed || f.skip%width || !f.keep || f.keep%width || f.keep>longSize ||
             f.skip>longSize-f.keep || taken>=groups || f.keep/width>groups-taken)
             return fail();
         for (unsigned j=0;j<f.keep/width;++j) {
@@ -25,7 +29,8 @@ struct Response {
                 const int x=code(v,i);
                 if (x<=-512 || x>=511) return fail();
                 if (taken<samples) before[i]+=x;
-                else if (taken>=groups-samples) after[i]+=x;
+                const unsigned at=i/2==periodic ? unsigned(PXIePulseSpacingGroups):groups-samples;
+                if (taken>=at && taken<at+samples) after[i]+=x;
             }
             ++taken;
         }

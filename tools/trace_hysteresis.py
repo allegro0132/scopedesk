@@ -20,9 +20,11 @@ from verify_analog import coefficients
 
 def check(q, offset, name, data, exe, width_mv):
     rows=subprocess.run([exe],input=data,capture_output=True,check=True,timeout=30).stdout.splitlines()
-    assert len(rows)==272
-    records=[tuple(map(int, line.split())) for line in rows[68:136]]
-    assert all(r[0]==2000 and r[1]==i+1 for i,r in enumerate(records))
+    # Current preflight also emits the new small and wide ranges. Select
+    # by range and require the entire 68-key grid in its original order.
+    rows=[tuple(map(int, line.split())) for line in rows]
+    records=[r for r in rows if r[0]==2000]
+    assert len(records)==68 and all(len(r)==11 and r[1]==i+1 for i,r in enumerate(records))
     entries, gain, edge=mapping()
     def number(pos, kind='<f'):
         return struct.unpack_from(kind, data, pos)[0]

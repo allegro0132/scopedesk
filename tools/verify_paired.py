@@ -208,7 +208,7 @@ def validate_header(doc,fixture):
                 {'table','front','words','trim'}),'unexpected card fields')
         w,table=c['words'],c['table']
         rid,ver=table['registryID'],table['version']
-        require(type(ver) is int and 106<=ver<=292 and
+        require(type(ver) is int and 106<=ver<=304 and
                 type(w) is list and len(w)==144 and all(type(n) is int and 0<=n<1<<64 for n in w),
                 name+' bootstrap')
         api=0x51600000+ver-5
@@ -278,7 +278,7 @@ def verify(file,fixture=False,*,retain=None):
         channel,rising,choice=(2,True,0) if i else (int(result['triggerInput'][1]),result['rising'],
                                                   result.get('triggerChoice',33))
         reports.append(read_pages(file,summary,tag,ids[i],positions[i],channel,rising,choice,
-                                  (0,0,0),retain=sections))
+                                  (0,0,0),retain=sections,periodic=i if result.get("pfi1Gates") else None))
     require(not file.read(1),'trailing bytes')
     result['summaries']=reports
     result['registryIDs']=[hex(n) for n in ids]
@@ -331,7 +331,7 @@ def receipt_path(receipt,version,digests,local=False):
         expected.update(action=receipt['action'],sections=['AB'+str(i+1) for i in range(count)],intervals=intervals(refs))
         if receipt['action']=='joint-series':
             group=receipt.get('jointPass')
-            require(version>=275 and count==4 and type(group) is int and 1<=group<=4,'wrong joint series pass')
+            require(version>=275 and count==4 and type(group) is int and 1<=group<=(7 if version>=294 and key==34 else 4),'wrong joint series pass')
             expected['jointPass']=group
     require(canonical(receipt)==canonical(expected),'incorrect paired receipt')
     return path
@@ -353,7 +353,8 @@ def registry(index,reads,key=None,preset=None,version=None,*,burst=False,steps=4
         unpack_preset(preset,version)
         fields.update(JointPreset=preset)
     if burst:
-        require(version is not None and version>=200 and key is not None and (version>=256 or key==33) and preset==1000
+        require(version is not None and version>=200 and key is not None and (version>=256 or key==33)
+                and (preset==1000 or (version>=295 and preset==0x83e8 and steps==4 and key==34))
                 and index in (0,1) and type(reads) is int and 689*steps<=reads<=692*steps,'shared step publication')
         fields.update(JointBurstCount=steps,JointPages=53*steps,JointFrames=689*steps,JointEventBytes=(32 if index else 40)*steps)
     return fields
@@ -409,7 +410,7 @@ def verify_binding(root,version=106,*,final=True,collect=False):
         from collect_desk import read_record
         from verify_calibration import NativePair, final_checks
         from verify_analog import verify_binding as trials, verify_desk_front
-    require(106<=version<=292 and not (final and collect),'unsupported paired session')
+    require(106<=version<=304 and not (final and collect),'unsupported paired session')
     p=NativePair(version,Path(root))
     result=trials(root,version,'front-b',pair=p)
     result['frontResponses']=verify_desk_front(p,result)

@@ -220,14 +220,21 @@ struct Result {
 enum class Layout { standard, shared, ring, circular, multiTurn, bulkTurns };
 
 template<class PCI,class Timer,bool live=false,bool blocks=false,Layout layout=Layout::standard,unsigned periodNS=1000,
-         bool restoreAnalog=false,unsigned slots=segments,bool jointListener=false,bool extendedSteps=false>
+         bool restoreAnalog=false,unsigned slots=segments,bool jointListener=false,bool extendedSteps=false,
+         unsigned rollingDivider=0>
 struct Capture {
     static_assert(!jointListener || ((slots==2 || slots==4 || slots==8 || slots==16) && layout==Layout::shared && !restoreAnalog));
     static_assert(slots==2 || ((slots==1 || slots==4 || slots==8 || slots==16) && layout==Layout::shared && (restoreAnalog || (slots>=4 && jointListener))));
     static constexpr bool multiTurn=layout==Layout::multiTurn, circular=multiTurn || layout==Layout::circular;
     static constexpr bool turns=layout==Layout::bulkTurns;
     static constexpr bool shared=layout==Layout::shared, ring=layout==Layout::ring || circular || turns;
-    static constexpr bool largeTurns=turns && (periodNS==32 || periodNS==24 || periodNS==20 || periodNS==16 || periodNS==12);
+    // Fractional-ns Live groups are specified solely in 800 ps units.
+    // They share the large-window budget with D20. No legacy period
+    // can silently request a different decimation factor.
+    static constexpr bool fractional=turns && periodNS==0 &&
+        ((rollingDivider>=16 && rollingDivider<=19) || (rollingDivider>=36 && rollingDivider<=38));
+    static_assert(fractional || (!rollingDivider && periodNS));
+    static constexpr bool largeTurns=turns && (fractional || periodNS==32 || periodNS==24 || periodNS==20 || periodNS==16 || periodNS==12);
     static_assert(!turns || ((largeTurns || periodNS==100 || periodNS==80 || periodNS==64 || periodNS==40) &&
                              live && blocks && slots==2 && !restoreAnalog));
     static_assert(!circular || ((periodNS==1000 || (multiTurn && periodNS==5000)) && slots==2 && !restoreAnalog));
@@ -238,7 +245,7 @@ struct Capture {
     static constexpr uint32_t slotSpan=ring ? unsigned(PXIeRingStride) : shared ? 2u*PXIeCrossStride/slots : blocks ? unsigned(PXIeStreamStride) : span;
     static_assert(!extendedSteps || (shared && restoreAnalog && blocks && live && !jointListener && (slots==8 || slots==16)));
     static constexpr uint32_t maxCaptureUS=(extendedSteps || (jointListener && slots>4)) ?
-        PXIeBurstTotalUS+(slots-PXIeBurstCount)*PXIeBurstExtraUS : turns ? (periodNS==12 ? PXIeFastDeadlineUS:periodNS==16 ? PXIeLarge500DeadlineUS:PXIeTurnDeadlineUS)+50000u : multiTurn ? (periodNS==5000 ? PXIeSlowFlowDeadlineUS:PXIeLongFlowDeadlineUS)+50000u : circular ? PXIeFlowDeadlineUS+50000u : ring ? (PXIeRingDeadlineUS/1000u)*periodNS+50000u : blocks ? PXIeStreamDeadlineUS+50000u : 250000u;
+        PXIeBurstTotalUS+(slots-PXIeBurstCount)*PXIeBurstExtraUS : turns ? (periodNS==12 ? PXIeFastDeadlineUS:(periodNS==16 || fractional) ? PXIeLarge500DeadlineUS:PXIeTurnDeadlineUS)+50000u : multiTurn ? (periodNS==5000 ? PXIeSlowFlowDeadlineUS:PXIeLongFlowDeadlineUS)+50000u : circular ? PXIeFlowDeadlineUS+50000u : ring ? (PXIeRingDeadlineUS/1000u)*periodNS+50000u : blocks ? PXIeStreamDeadlineUS+50000u : 250000u;
     // A disconnected two-input test may need 2 x 40.65 ms for DACs
     // and a final 10 ms selector settle after the controller is idle.
     static constexpr uint32_t cleanupUS=restoreAnalog ? 150000u:100000u;
@@ -247,7 +254,7 @@ struct Capture {
     static constexpr uint32_t offsetStep=blocks ? unsigned(PXIeStreamBias) : live ? 0 : bias;
     static constexpr uint32_t offsetInput=offsetStep ? offsetStep-1 : 0;
     static_assert(offsetStep<=2 && (!blocks || !offsetStep || PXIeStreamNormalADC));
-    static constexpr uint32_t rate=shared ? PXIeCrossDivisor : blocks ? periodNS*5u/4u : live ? PXIeLiveDivisor : divisor;
+    static constexpr uint32_t rate=shared ? PXIeCrossDivisor : blocks ? (fractional ? rollingDivider:periodNS*5u/4u) : live ? PXIeLiveDivisor : divisor;
     static constexpr bool usePattern=blocks ? !PXIeStreamNormalADC : live ? !PXIeLiveNormalADC : !PXIeRecordNormalADC;
     // The wait states must remain observable on both cards. Set the long
     // full-rate record lengths separately from the cropped transfer length.
@@ -256,7 +263,7 @@ struct Capture {
     static constexpr bool routeReference=live || PXIeRecordWaitReference;
     static_assert(!shared || (rate==1 && slotSpan*slots==536870912 && segments==2 &&
                   pre==1280000/8 && post==1359936/8+9 && (pre+post)*64<slotSpan));
-    static_assert(!live || shared || (blocks ? (rate*4==5*periodNS && pre==128*rate && post==136*rate+1) :
+    static_assert(!live || shared || (blocks ? ((fractional || rate*4==5*periodNS) && pre==128*rate && post==136*rate+1) :
                                            (rate==250 && pre==32000 && post==34001)));
     PCI *pci;
     uint8_t bar;
@@ -520,7 +527,13 @@ struct Capture {
         return stop(state,true);
     }
     bool once() { return prepare() && acquire(); }
-    bool arm(uint32_t previous=0,uint32_t priorTurn=0) {
+    // A live stop comes only from the service's verified 64-bit latch.
+    // It is compared once and never reused as a seek, grant or clock.
+    bool arm(uint32_t previous=0,uint32_t priorTurn=0,uint64_t rollingStop=0) {
+        if (rollingStop && (!ring || !blocks || !clockPair || !r.rearmed ||
+            previous || priorTurn || rollingStop%64 || rollingStop<PXIeBulkWindowBytes ||
+            r.resumedInputDepth || r.resumedJointSteps || r.quietCursor))
+            return r.fail(Error::context);
         if (priorTurn) {
             if (!turns || !r.rearmed || !PXIeTurnTerminal(priorTurn,previous)) return r.fail(Error::context);
         } else if (previous && (!live || previous>=slotSpan)) return r.fail(Error::context);
@@ -542,7 +555,10 @@ struct Capture {
         // open bytes. A previous streaming stop must
         // have zero records and either its own byte cursor or zero.
         if (!counts(r.initialRaw,r.initialRecords)) return false;
-        if (r.resumedJointSteps) {
+        if (rollingStop) {
+            if (r.initialRecords || (r.initialRaw && r.initialRaw!=rollingStop))
+                return r.fail(Error::count);
+        } else if (r.resumedJointSteps) {
             if (!r.template jointBaseline<slots>()) return r.fail(Error::count);
         } else if (r.quietCursor) {
             if (!r.quietBaseline()) return r.fail(Error::count);

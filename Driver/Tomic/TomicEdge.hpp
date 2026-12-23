@@ -68,7 +68,9 @@ template<bool fast> struct EdgeState {
     // transition completed a second record in v95 and v96. Keep the
     // active threshold unchanged, and require an armed slot after EACH
     // step. These are fixed internal excursions, not user offset values.
-    bool planReverse(const calibration::Result &cal) {
+    bool planReverse(const calibration::Result &cal,bool widePilot=false) {
+        if (widePilot && (channel!=1 || !rising || selection!=34 ||
+                          profile.key()!=PXIeWidePilotFront)) return false;
         if (channel>=2 || !cal.ok() || !profile.word()) return false;
         const auto begin=profile.bias[channel][rising ? up:down];
         const auto end=profile.bias[channel][rising ? down:up];
@@ -79,7 +81,12 @@ template<bool fast> struct EdgeState {
         constexpr double established[]={0.0625,-0.025,-0.0875};
         constexpr double five[]={0.05,-0.0125,-0.075};
         constexpr double two[]={0.0275,-0.025,-0.075};
-        const auto *internal=profile.rangeMV==2000 ? two:profile.rangeMV==5000 ? five:established;
+        // v302 counted the last slot on the second return step. Move
+        // through the A1 midscale carry before crossing zero. The first
+        // three targets remain at least 23 mV above the new rearm level.
+        constexpr double pilot[]={0.042,0.004,-0.057};
+        const auto *internal=widePilot ? pilot:
+            profile.rangeMV==2000 ? two:profile.rangeMV==5000 ? five:established;
         uint32_t previous=begin;
         for (unsigned i=0;i<3;++i) {
             const double request=profile.scale()*(rising ? -internal[i]:internal[i]);
@@ -92,6 +99,11 @@ template<bool fast> struct EdgeState {
                 !(rising ? (previous>next && next>end) : (previous<next && next<end))) return false;
             // Limits in thousandths of the full return, allowing for
             // independent rounding of both endpoints and each step.
+            if (widePilot) {
+                constexpr unsigned limit[]={332,152,244,272};
+                if (1000*(previous-next)>limit[i]*(begin-end+1)+1000 ||
+                    (i==2 && 1000*(next-end)>limit[3]*(begin-end+1)+1000)) return false;
+            }
             if (profile.rangeMV==2000 || profile.rangeMV==5000) {
                 constexpr unsigned bound2[]={390,210,200,200};
                 constexpr unsigned bound5[]={300,250,250,200};

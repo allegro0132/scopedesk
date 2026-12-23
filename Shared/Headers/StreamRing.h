@@ -887,6 +887,14 @@ struct Producer {
 // method, and a missing receipt consumes the remaining rounds in this bind.
 struct Journal {
     unsigned attempted=0,closed=0,previous=0,source=0;
+    // Kept only in the driver. Never truncate a multi-GiB stop to fit
+    // a bounded recording or let it arm any of the finite selectors.
+    uint64_t rollingStop=0;
+    bool rollingReady() const {
+        return rollingStop>=64 && !(rollingStop&63u) && closed && attempted==closed &&
+            closed<UINT16_MAX && source==PXIeRingAfterFront && !previous &&
+            !frontClock && !fullTurn && !paired && !circular && !stepTag && !stepSelector;
+    }
     bool paired=false,circular=false;
     bool duoSeries=false;
     uint64_t duoRegistry=0;
@@ -914,7 +922,7 @@ struct Journal {
     bool ready() const {
         // Early 4 s stops are terminal, even before the first rollover.
         const bool turns=PXIeTurnMethod(frontClock);
-        return (!turns || (fullTurn==frontClock && source==PXIeRingAfterFront)) &&
+        return !rollingStop && (!turns || (fullTurn==frontClock && source==PXIeRingAfterFront)) &&
             frontClock!=PXIeRingDoubleOne && !paired && !circular && !stepTag && !stepSelector &&
             attempted==closed && closed<(clockSelector ? PXIeClockRounds(clockSelector):unsigned(PXIeRingRounds)) &&
             baseline(turns,closed,previous,fullTurn) && accepts(source);
@@ -929,9 +937,10 @@ struct Journal {
                !launchTag && !frontClock && !clockSelector && source==PXIeRingAfterFront &&
                closed==attempted && closed && closed<PXIeDuoRepeatLimit && fullDuoStop(previous);
     }
-    bool canMap() const {return ready() || duoReady();}
+    bool canMap() const {return ready() || duoReady() || rollingReady();}
     bool begin(Producer &p,uint64_t registry,unsigned selector,uint64_t request,unsigned from=0,bool conditioned=false,
                uint32_t tag=0,uint32_t role=0,uint64_t frontKey=0) {
+        if (rollingStop) return false;
         // Continuations are independent 20 s starts on exactly the same
         // high-impedance front ends. The high word vetoes stale attempts.
         // Hardware uses only the private journal, never a user cursor.

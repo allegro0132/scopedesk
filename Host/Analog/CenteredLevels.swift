@@ -131,7 +131,8 @@ struct CenteredLevels:Codable,Equatable {
               zip(records,records.dropFirst()).allSatisfy({holdoff.acceptsReceiver($0.reference,$1.reference)}),
               records.allSatisfy({$0.origin==shared}),
               stimulus ? (shared == .standard && receipt[0]==steps?.word(profile.api) &&
-                      receipt[11]==depth.rawValue && receipt[12]==1000 && profile.testPresetField==1000) :
+                      receipt[11]==depth.rawValue && receipt[12]==profile.testPresetField &&
+                      steps.map({JointSeriesPass.front(receipt,layout:$0,api:profile.api)})==true) :
               ((paired==nil && shared == .standard && receipt[0]==(UInt64(0x5160f102)<<32)|profile.api) ||
                (profile.version>=143 && receipt[0]==shared.jointWord(profile.api,closed:true,holdoff:holdoff,depth:depth,deadline:deadline))),
               "0x"+String(receipt[1],radix:16)==profile.registryID,receipt[2]==3,

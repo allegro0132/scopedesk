@@ -48,7 +48,8 @@ enum StartProof {
         let source:Bool
     }
     static func inspect(_ v:[UInt64],card:String,entry:UInt64,replay:Bool=false,
-                        running:Bool=false,stream:Bool=false,seconds:Int=20,trial:UInt64?=nil) throws -> Observations {
+                        running:Bool=false,stream:Bool=false,seconds:Int=20,trial:UInt64?=nil,
+                        liveFrames:Int?=nil,liveRearm:Bool=false) throws -> Observations {
         guard v.count==32,entry>0,entry<UInt64.max,v[1]==entry,card=="A" || card=="B" else {throw invalid}
         let source=card=="A"
         let count=source ? PXIeLaunchSteps:PXIeLaunchListenSteps
@@ -58,10 +59,16 @@ enum StartProof {
         func offer(_ i:Int) -> UInt64 {v[2+i*2]}
         func ack(_ i:Int) -> UInt64 {v[3+i*2]}
         let arm=v[12],armed=v[13],begin=v[30],end=running ? ack(count-1):v[31]
+        let span:UInt64
+        if let liveFrames {
+            guard stream,!running,trial==nil,lo(0)>=PXIeRollingPairAPI,
+                  (1...Int(PXIeRollingMaxFrames)).contains(liveFrames) else {throw invalid}
+            span=UInt64(liveFrames+2)*UInt64(PXIeRollingLeaseUS)
+        } else {span=stream ? 1200000000:350000}
         guard let stamp=profile(seconds,api:lo(0)),stream || stamp==0,
               (earliest...Int(PXIeStampAPI)).contains(lo(0)),replay || lo(0)==PXIeStampAPI,
               hi(0)==(source ? PXIeLaunchSource:PXIeLaunchListener),
-              !running || (stream && v[31]==0),begin>0,end>begin,end-begin<(stream ? 1200000000:350000),
+              !running || (stream && v[31]==0),begin>0,end>begin,end-begin<span,
               arm>=begin,arm<=UInt64.max-window,armed>=arm,armed-arm<window,armed<=end
         else {throw invalid}
         var previous=begin
@@ -85,19 +92,28 @@ enum StartProof {
                            times[i]>=times[i-1]+PXIeLaunchSpacingUS && bytes[i]>bytes[i-1])
             else {throw invalid}
         }
-        guard let before=selector(lo(24),api:lo(0),stream:stream,selected:hi(24)) else {throw invalid}
-        let selected=[before,0x3c076,0x3c077,source ? 0x458100:0x10108]
-        let repeated=source && !stream && !running && lo(0)>=0x516000ec && before==2 && hi(24)==0x2003 &&
-            trial==(UInt64(PXIeLaunchConfirmTag | 0x2003)<<32 | 0x3c076) &&
-            (lo(25)==0x3c076 || lo(25)==0x3c077)
-        // Only the source with 2 → 0x3c076 and two matching selector
-        // observations may report 0x2003. Release is checked at closure.
-        let pulse=source && stream && lo(0)>=PXIeRingPulseConfirmAPI &&
-            lo(24)==0x66002003 && hi(24)==0x2003 &&
-            (running || lo(25)==0x3c076 || lo(25)==0x3c077)
-        guard [0,2,0x4000].contains(before),selected.contains(hi(24)) || (before==2 && hi(24)==3) || repeated || pulse,
-              running ? lo(25)==0xffffffff:[before,0x4000,0x3c076,0x3c077].contains(lo(25)),
-              [hi(26),lo(27)].allSatisfy({(1...65535).contains($0) && $0&0x100==0}),
+        if liveRearm {
+            // START read 0x3c076 both before and after setup. The two
+            // selected reads and the final release must agree with the role.
+            let expected=source ? 0x2003:0x3c077
+            guard stream,running || liveFrames != nil,trial==nil,lo(0)>=PXIeRollingRearmAPI,
+                  lo(24)==(0x67000000 | expected),hi(24)==expected,
+                  lo(25)==(running ? 0xffffffff:0x3c076) else {throw invalid}
+        } else {
+            guard let before=selector(lo(24),api:lo(0),stream:stream,selected:hi(24)) else {throw invalid}
+            let selected=[before,0x3c076,0x3c077,source ? 0x458100:0x10108]
+            let repeated=source && !stream && !running && lo(0)>=0x516000ec && before==2 && hi(24)==0x2003 &&
+                trial==(UInt64(PXIeLaunchConfirmTag | 0x2003)<<32 | 0x3c076) &&
+                (lo(25)==0x3c076 || lo(25)==0x3c077)
+            // Only the source with 2 → 0x3c076 and two matching selector
+            // observations may report 0x2003. Release is checked at closure.
+            let pulse=source && stream && lo(0)>=PXIeRingPulseConfirmAPI &&
+                lo(24)==0x66002003 && hi(24)==0x2003 &&
+                (running || lo(25)==0x3c076 || lo(25)==0x3c077)
+            guard [0,2,0x4000].contains(before),selected.contains(hi(24)) || (before==2 && hi(24)==3) || repeated || pulse,
+                  running ? lo(25)==0xffffffff:[before,0x4000,0x3c076,0x3c077].contains(lo(25)) else {throw invalid}
+        }
+        guard [hi(26),lo(27)].allSatisfy({(1...65535).contains($0) && $0&0x100==0}),
               (3...Int(PXIeLaunchMaxPolls)).contains(hi(27)),
               (lo(28)==3 && hi(28)==40 && hi(27)>3) || (lo(28)==5 && hi(28)==32 && hi(27)==3),
               lo(29)==(stamp | (running ? 0x3033f:0x3037f)),hi(29)==count else {throw invalid}
@@ -192,8 +208,11 @@ struct DuoStart: Codable, Equatable {
     let route,source:String
     let pulses,pulseWritesUS,waitAfterBArmUS:Int
     var comparatorKey:Int?=nil
-    static func check(_ cards:[RingStart],ids:[UInt64],running:Bool=false,seconds:Int=20) throws -> Self {
-        guard cards.count==2,ids.count==2 else {throw StartProof.invalid}
+    static func check(_ cards:[RingStart],ids:[UInt64],running:Bool=false,seconds:Int=20,
+                      liveFrames:Int?=nil,liveRearm:[Bool]?=nil) throws -> Self {
+        guard cards.count==2,ids.count==2,
+              liveRearm==nil || (liveRearm?.count==2 && cards.allSatisfy({$0.edgeKey==nil})),
+              liveFrames==nil || cards.allSatisfy({$0.edgeKey==nil}) else {throw StartProof.invalid}
         if let key=cards[0].edgeKey {
             guard RingStart.gatePair(cards,ids:ids,running:running,seconds:seconds) else {throw StartProof.invalid}
             return Self(route:"PXI_Trig0",source:"A",pulses:0,pulseWritesUS:0,
@@ -205,7 +224,8 @@ struct DuoStart: Codable, Equatable {
                 throw StartProof.invalid
             }
             _=try StartProof.inspect(item.words,card:i==0 ? "A":"B",entry:ids[i],
-                                     replay:!running,running:running,stream:true,seconds:seconds)
+                                     replay:!running,running:running,stream:true,seconds:seconds,liveFrames:liveFrames,
+                                     liveRearm:liveRearm?[i] ?? false)
         }
         let t=try StartProof.timing(cards[0].words,cards[1].words)
         return Self(route:"PXI_Trig0",source:"A",pulses:1,pulseWritesUS:t.pulse,waitAfterBArmUS:t.wait)

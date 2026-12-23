@@ -1,0 +1,127 @@
+{
+  "round": 1,
+  "phase": [],
+  "verified": false,
+  "triggerCounters": {
+    "events": 4,
+    "nominalTickPS": 6400,
+    "spanTicks": [
+      75428659,
+      75428659
+    ],
+    "initialDifferenceTicks": -313611698,
+    "lastDifferenceTicks": -313611698,
+    "spreadTicks": 0,
+    "largestChangeTicks": 0
+  },
+  "independent": [
+    {
+      "openInputs": true,
+      "segments": 4
+    }
+  ],
+  "fftResponse": null,
+  "version": 303,
+  "bandwidthMHz": 300,
+  "rangeMVpp": 1000,
+  "nominalReferenceHz": 100000000,
+  "nominalSamplePeriodPS": 400,
+  "absoluteDelayVerified": false,
+  "groups": [
+    {
+      "round": 1,
+      "wiring": "open",
+      "acquisition": {
+        "elapsedUS": [
+          1161,
+          3492,
+          35488,
+          73388,
+          75732,
+          106875,
+          138394,
+          170321,
+          201426,
+          232747,
+          235087,
+          267129,
+          298887,
+          330197,
+          362247,
+          394341,
+          396484,
+          428330,
+          460362,
+          492436,
+          524504,
+          556616
+        ],
+        "completed": [
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          3,
+          3,
+          3,
+          3,
+          3,
+          3,
+          4
+        ]
+      },
+      "pagesByCard": [
+        212,
+        212
+      ],
+      "readsByCard": [
+        2757,
+        2757
+      ],
+      "referenceIntervalDifferences": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "clockAfterCapture": [
+        {
+          "card": "A",
+          "requestedFS": 0,
+          "prior": 0,
+          "code": 21223,
+          "stepAS": 17324,
+          "elapsedUS": 574524,
+          "reads": 104,
+          "writes": 5,
+          "readyPolls": 17
+        },
+        {
+          "card": "B",
+          "requestedFS": 0,
+          "prior": 0,
+          "code": 21152,
+          "stepAS": 17217,
+          "elapsedUS": 574679,
+          "reads": 104,
+          "writes": 5,
+          "readyPolls": 17
+        }
+      ],
+      "fileSHA256": "354b4b67425f82094a61953ed8c62180342dcf21391982df8c9d7d4825559d40"
+    }
+  ]
+}

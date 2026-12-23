@@ -347,6 +347,9 @@ struct DeskRecordPanel:View {
                 }
             }
             Spacer(minLength:0)
+            if let item=desk.sdRecording,DeskAperture.accepts(item) {
+                DeskApertureButton(desk:desk,source:item).id(view.pageID)
+            }
             if let item=desk.sdRecording,DeskBufferTones.supports(item) {
                 DeskBufferToneButton(recording:item).id(view.pageID)
             }

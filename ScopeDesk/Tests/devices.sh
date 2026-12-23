@@ -60,6 +60,13 @@ case "${1:-panels}" in
         "$product/check" "$product" "${@:2}"
         echo "$product"
         ;;
+    clock-history)
+        [[ $# == 8 ]] || exit 2
+        product=$(mktemp -d "$out/clock-history.XXXXXX")
+        "${compiler[@]}" -Onone -whole-module-optimization "${appSources[@]}" \
+            ScopeDesk/Tests/{DeskDeviceTests,DeskJointChecks}.swift -o "$product/check"
+        "$product/check" --clock-history "${@:2}"
+        ;;
     joint-session)
         # One setup and one through four files, with up to two switches.
         count=$#
@@ -155,7 +162,7 @@ case "${1:-panels}" in
         echo "$product/$1.png"
         ;;
     *)
-        echo "Usage: bash ScopeDesk/Tests/devices.sh [panels [A.json B.json]|native-panels [A.json B.json]|lifecycle setup-directory|launch|library SD200-folder|duo-session recording-directory... [--render]|joint-session setup-directory AB.pxjoint... [--stopped] [--model]|jumps A.json B.json|jacks AB.pxduo B.pxstream|calibration-map A.json B.json|playback file...|signals|clicks|topology|inventory|linked|idle-link|paths A.json B.json|tables A.json B.json]" >&2
+        echo "Usage: bash ScopeDesk/Tests/devices.sh [panels [A.json B.json]|native-panels [A.json B.json]|lifecycle setup-directory|launch|library SD200-folder|duo-session recording-directory... [--render]|clock-history GROUP1...GROUP7|joint-session setup-directory AB.pxjoint... [--stopped] [--model]|jumps A.json B.json|jacks AB.pxduo B.pxstream|calibration-map A.json B.json|playback file...|signals|clicks|topology|inventory|linked|idle-link|paths A.json B.json|tables A.json B.json]" >&2
         exit 2
         ;;
 esac

@@ -92,7 +92,7 @@ inline bool permitsTrim(const TrimProof *proof,uint64_t selector) {
         selector==PXIeCalibrationQuery || (selector>=PXIeCalibrationFirst &&
         selector<PXIeCalibrationFirst+PXIeCalibrationPages)) return true;
     if (!proof->ok()) return false;
-    return selector==PXIeTopazRecheck || selector==PXIeSenseStart || selector==PXIeSenseQuery ||
+    return selector==PXIeClockAlign || selector==PXIeTopazRecheck || selector==PXIeSenseStart || selector==PXIeSenseQuery ||
         (selector>=PXIeComparatorBegin && selector<=PXIeComparatorStop) ||
         (selector>=PXIeGateBegin && selector<=PXIeGateTimes) ||
         (selector>=PXIeAnalogStart && selector<=PXIeEdgeEventTrace) ||
@@ -101,6 +101,8 @@ inline bool permitsTrim(const TrimProof *proof,uint64_t selector) {
         (selector>=PXIeInputBegin && selector<=PXIeInputQuery) ||
         (selector>=PXIeManualBegin && selector<=PXIeManualQuery) ||
         (selector>=PXIeRingFour && selector<=PXIeRingLast) ||
+        (selector>=PXIeRolling4 && selector<=PXIeRolling270) ||
+        (selector>=PXIeRollingPair4 && selector<=PXIeRollingPair270) ||
         (selector>=PXIeJointBegin && selector<=PXIeJointSixteenCommit) ||
         (selector>=PXIeJointInputEightBegin && selector<=PXIeJointInputSixteenCommit);
 }

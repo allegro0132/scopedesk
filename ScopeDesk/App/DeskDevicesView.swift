@@ -103,6 +103,14 @@ struct DeskDeviceToolbar: View {
                 }
             }
             Spacer(minLength:2)
+            #if PXIE_NATIVE_DESK
+            if desk.clockTarget != nil || desk.hasClock {
+                DeskClockButton(desk:desk,compact:true)
+            }
+            if desk.liveTarget != nil || desk.liveRecording != nil {
+                DeskLiveButton(desk:desk,compact:true)
+            }
+            #endif
             Toggle(L("Auto-connect"), isOn: Binding(get: { desk.devices.automatic },
                                                     set: { desk.setAutomatic($0) }))
                 .toggleStyle(.switch).controlSize(.small).disabled(desk.locked)

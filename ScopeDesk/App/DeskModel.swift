@@ -47,7 +47,7 @@ final class DeskModel: ObservableObject {
     }
     @Published var capture = ScopeCaptureSettings()
     @Published private(set) var page: DeskPage {
-        didSet {if page.id != oldValue.id {sdStartReport=nil}}
+        didSet {if page.id != oldValue.id {sdStartReport=nil;corrected=nil;phaseReplay=nil}}
     }
     @Published private(set) var sdStartReport:DeskStartReport?
 
@@ -576,6 +576,12 @@ final class DeskModel: ObservableObject {
     }
 
     func stop() {
+        if let memory=liveActive {
+            sdStopping=true
+            memory.requestStop()
+            status=L("Stopping…")
+            return
+        }
         if let opening=sdOpening {
             opening.requestStop()
             return
@@ -821,15 +827,437 @@ final class DeskModel: ObservableObject {
     func chooseSD200() {
         guard !locked else { return }
         let dialog = NSOpenPanel()
-        dialog.allowedContentTypes = ["pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn", "json"].compactMap { UTType(filenameExtension: $0) }
+        dialog.allowedContentTypes = ["pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn", "pxlive", "pxphase", "json"].compactMap { UTType(filenameExtension: $0) }
         if let folder = sdFolder { dialog.directoryURL = folder }
         else { dialog.directoryURL = try? SD200Plan.root() }
         dialog.allowsMultipleSelection=true
         dialog.message=L("Open a recording, AB-series.json, consecutive .pxjoint groups or matching .pxfast pairs.")
         if dialog.runModal() == .OK, let url=dialog.urls.first {
-            if dialog.urls.count==1 { openSD200(url) }
+            if dialog.urls.count==1,let folder=DeskPhaseArchive.folder(for:url) {openPhase(folder)}
+            else if dialog.urls.count==1,let folder=liveFolder(url) {openLive(folder)}
+            else if dialog.urls.count==1 { openSD200(url) }
             else { openSD200(series:dialog.urls) }
         }
+    }
+
+    #if PXIE_NATIVE_DESK
+    @Published var showingClock=false
+    @Published private var lastClockNote:DeskProbeChain.Note?
+    @Published private(set) var clockLoading=false
+    private var clockLoadID:UUID?
+    var clockNote:DeskProbeChain.Note? {
+        guard let note=lastClockNote else {return nil}
+        if locked && hardware==nil {return note}
+        guard !waitingForDevice,let hardware,
+              note.registryIDs==hardware.cards.map(\.identity),
+              note.bindings==hardware.cards.compactMap(\.serviceID).map({"0x"+String($0,radix:16)}),
+              let order=JointSeriesPass.confirmed(hardware.cards.map(\.probe)),
+              note.bandwidthMHz==JointSeriesPass.clockFront(hardware.cards.map(\.probe))?.bandMHz,
+              note.referenceTicks.map(\.last)==order.map({Optional($0.last)}),
+              note.round==order.first?.number,note.oscillator?.matches(hardware.cards.map(\.probe))==true
+        else {return nil}
+        return note
+    }
+    @Published private(set) var clockMessage:String?
+    var clockTarget:SD200Target? {
+        guard !waitingForDevice,!verifyAfterWake,let hardware,let t=try? SD200Target(hardware),
+              SD200ClockSession.next(t) != nil else {return nil}
+        return t
+    }
+    var clockPending:Int? {clockTarget.flatMap(SD200ClockSession.next)}
+    var hasClock:Bool {hardware?.cards.contains(where:{$0.probe["OscStep"] != nil})==true}
+    func presentClock() {
+        presentClock { try SD200ClockSession.restoredNote($0) }
+    }
+
+    /// Presentation only. Even after restoring the chart, the capture
+    /// command independently opens and checks the complete predecessor.
+    func presentClock(recover:@escaping @Sendable (SD200Target)throws->DeskProbeChain.Note) {
+        guard !locked else {return}
+        clockLoadID=nil
+        clockLoading=false
+        clockMessage=nil
+        showingClock=true
+        guard hasClock,clockNote==nil,!waitingForDevice,
+              let hardware,let target=try? SD200Target(hardware) else {return}
+        let id=UUID()
+        clockLoadID=id
+        clockLoading=true
+        Task {
+            let saved=try? await Task.detached(priority:.userInitiated) {
+                try recover(target)
+            }.value
+            guard clockLoadID==id else {return}
+            clockLoadID=nil
+            clockLoading=false
+            guard showingClock,self.hardware?.cards==target.cards else {return}
+            lastClockNote=saved
+            if clockNote==nil {clockMessage=DeskClockEvidence.invalid.scopeDescription}
+        }
+    }
+
+    /// Never initiate hardware work for a review. Closing the wizard or
+    /// changing the selected recording invalidates an outstanding result.
+    func reviewClock() {
+        guard showingClock,!locked,!clockLoading,!liveUnsaved,let note=clockNote,
+              note.oscillator?.verifiedAgainstPilot==true else {return}
+        let id=UUID(),previous=page.id
+        clockLoadID=id
+        clockLoading=true
+        clockMessage=nil
+        Task {
+            defer {
+                if clockLoadID==id {clockLoading=false;clockLoadID=nil}
+            }
+            do {
+                let (selected,output)=try await Task.detached(priority:.userInitiated) {
+                    let result=try SD200ClockSession.review(note)
+                    let frame=try DeskAperture.frame(result.source,result.report,slot:result.slot,page:result.page)
+                    return (result,try DeskPage(frame))
+                }.value
+                guard clockLoadID==id,showingClock,!locked,!liveUnsaved,clockNote==note,page.id==previous
+                else {throw DeskClockEvidence.invalid}
+                sdFolder=selected.source.file.deletingLastPathComponent()
+                sdPage=selected.page
+                showingClock=false
+                installCorrected(selected,output)
+            } catch {
+                if clockLoadID==id,showingClock {clockMessage=error.scopeDescription}
+            }
+        }
+    }
+
+    func runClock(_ n:Int,wiring:String?=nil) {
+        guard showingClock,!locked,!clockLoading,let t=clockTarget,n==SD200ClockSession.next(t),
+              n==1 || clockNote?.round==n-1 else {return}
+        if n==1 {lastClockNote=nil}
+        let stop=SD200Stop()
+        sdStop=stop;sdStopping=false;sdDisconnected=false
+        armed=false;busy=true;clockMessage=nil;hardware=nil
+        status=L("Checking the clock and reference · step {0}",n)
+        Task {
+            defer {
+                sdStop=nil;sdStopping=false;busy=false
+                scheduleInventory()
+            }
+            do {
+                let (output,page)=try await Task.detached(priority:.userInitiated) {
+                    let previous=try SD200ClockSession.predecessor(t,round:n)
+                    let session=try SD200ClockSession(t,round:n,previous:previous,wiring:wiring)
+                    let value=try session.capture(stop:stop)
+                    let item=value.recording
+                    return (value,try DeskPage(item.frame(page:item.focus)))
+                }.value
+                let file=output.recording
+                hardware=output.status
+                lastClockNote=output.note
+                sdFolder=file.file.deletingLastPathComponent()
+                showSD200(file,file.focus,page)
+                status=n==4 ? L("Same-node phase checked · open Align for the corrected samples"):
+                    L("Clock session · group {0} saved",n)
+            } catch {
+                let message:String
+                switch error {
+                case ClockDeskew.Reject.carrier:
+                    message=wiring.map(DeskClockEvidence.isPulse)==true ?
+                        L("No stable PFI 1 transitions. The clock settings were not changed in this step."):
+                        L("No stable 100 MHz reference. The clocks were left unchanged for this step.")
+                case ClockDeskew.Reject.repeatability:
+                    message=L("The four segments disagree. Check the reference and probe contact.")
+                case ClockDeskew.Reject.response:
+                    message=L("The measured phase step is outside the allowed response. No correction was sent.")
+                case ClockDeskew.Reject.verification:
+                    message=L("The final phase measurement did not pass. No synchronized result was issued.")
+                default:message=error.scopeDescription
+                }
+                clockMessage=message;status=message
+            }
+        }
+    }
+    #endif
+
+    @Published var showingLive=false
+    @Published var liveRate=RollingRate.mb200
+    @Published var liveCapacity=128
+    @Published var liveCard="A" {
+        didSet {if liveCard=="AB" && liveRate.pairSelector==nil {liveRate = .mb200}}
+    }
+    @Published private(set) var liveActive:RollingMemory?
+    @Published private(set) var liveRecording:SD200LiveRecording?
+    @Published private(set) var liveSaved:URL?
+    @Published private(set) var liveError:String?
+    @Published private(set) var liveSaving=false
+    var liveUnsaved:Bool {liveRecording != nil && liveSaved==nil}
+    var liveTarget:SD200Target? {
+        guard !waitingForDevice,!verifyAfterWake,let hardware,let t=try? SD200Target(hardware),
+              ["A","B"].contains(where:{(t.liveRound(card:$0) ?? Int.max)<=65535}) else {return nil}
+        return t
+    }
+    func chooseLive() {
+        guard !locked else {return}
+        let panel=NSOpenPanel()
+        panel.canChooseDirectories=true
+        panel.canChooseFiles=true
+        panel.treatsFilePackagesAsDirectories=false
+        panel.allowedContentTypes=["pxlive","json"].compactMap {UTType(filenameExtension:$0)}
+        panel.allowsMultipleSelection=false
+        panel.resolvesAliases=false
+        panel.message=L("Choose a saved .pxlive folder, including its index and NumPy array.")
+        if panel.runModal() == .OK,let url=panel.url {openLive(liveFolder(url) ?? url)}
+    }
+    private func liveFolder(_ url:URL)->URL? {
+        if url.pathExtension.lowercased()=="pxlive" {return url}
+        let parent=url.deletingLastPathComponent()
+        return parent.pathExtension.lowercased()=="pxlive" && ["index.json","A.npy","B.npy"].contains(url.lastPathComponent) ? parent:nil
+    }
+    func openLive(_ url:URL) {
+        guard !locked,!readingTables else {return}
+        if liveUnsaved {
+            showingLive=true
+            liveError=L("Save or release the current Live window before opening another.")
+            return
+        }
+        busy=true
+        liveError=nil
+        status=L("Checking the Live recording and rebuilding the waveform…")
+        Task {
+            defer {busy=false;scheduleInventory()}
+            do {
+                let recording=try await Task.detached(priority:.userInitiated) {
+                    try SD200LiveRecording.open(url)
+                }.value
+                armed=false
+                liveSaved=url
+                liveRecording=recording
+                liveCard=recording.cards
+                liveRate=recording.receipt.rate
+                liveCapacity=recording.receipt.capacityBytes>>20
+                showingLive=true
+                status=L("Live history · saved recording")
+            } catch {
+                let message=L("Unable to open this Live folder. Check the index, the array and available memory.")
+                liveError=message
+                status=message
+            }
+        }
+    }
+    func presentLive() {
+        guard !locked else {return}
+        if liveRecording==nil {
+            if liveCard != "AB" || liveTarget?.livePairAvailable != true {
+                liveCard=devices.selectedCard ?? request.card
+            }
+            if liveCard != "AB" && (liveTarget?.liveRound(card:liveCard) ?? Int.max)>65535 {
+                liveCard=(liveTarget?.liveRound(card:"A") ?? Int.max)>65535 ? "B":"A"
+            }
+        }
+        liveError=nil
+        showingLive=true
+    }
+    func startLive() {
+        #if PXIE_NATIVE_DESK
+        startLive { target,card,memory in
+            let rec=try SD200Live.capture(target,card:card,memory:memory)
+            return (rec,try? InstrumentStatus.scan())
+        }
+        #endif
+    }
+    #if PXIE_NATIVE_DESK
+    func startLive(acquire:@escaping @Sendable (SD200Target,String,RollingMemory)throws ->
+                   (SD200LiveRecording,InstrumentStatus?)) {
+        guard !locked,!readingTables,showingLive,!liveUnsaved,liveRecording==nil,
+              let t=liveTarget,t.liveAvailable(card:liveCard,rate:liveRate) else {return}
+        let card=liveCard
+        do {
+            let memory=try RollingMemory(rate:liveRate,capacityMiB:liveCapacity,paired:card=="AB")
+            liveActive=memory
+            armed=false
+            liveRecording=nil
+            liveError=nil
+            liveSaved=nil
+            sdStopping=false
+            busy=true
+            status=L("Live · receiving into RAM")
+            Task {
+                defer {
+                    liveActive=nil
+                    sdStopping=false
+                    busy=false
+                    scheduleInventory()
+                }
+                do {
+                    let (recording,updated)=try await Task.detached(priority:.userInitiated) {
+                        try acquire(t,card,memory)
+                    }.value
+                    if !waitingForDevice,hardware?.cards==t.cards {hardware=updated}
+                    liveRecording=recording
+                    status=L("Live stopped · history held in RAM")
+                } catch {
+                    liveError=error.scopeDescription
+                    status=L("Live stopped · check the driver receipt")
+                }
+            }
+        } catch {liveError=error.scopeDescription}
+    }
+    #endif
+    func releaseLive() {
+        guard !locked else {return}
+        liveRecording=nil
+        liveSaved=nil
+        liveError=nil
+    }
+    func exportLive() {
+        guard !locked,let recording=liveRecording else {return}
+        let panel=NSSavePanel()
+        panel.nameFieldStringValue="Live-"+recording.cards+"-"+String(recording.receipt.round)+".pxlive"
+        panel.canCreateDirectories=true
+        guard panel.runModal() == .OK,let chosen=panel.url else {return}
+        let url=chosen.pathExtension.isEmpty ? chosen.appendingPathExtension("pxlive"):chosen
+        busy=true
+        liveSaving=true
+        liveError=nil
+        Task {
+            defer {liveSaving=false;busy=false}
+            do {
+                _=try await Task.detached(priority:.utility) {try recording.export(url)}.value
+                liveSaved=url
+                status=L("Live history saved and verified")
+            } catch {liveError=error.scopeDescription}
+        }
+    }
+    func inspectLive(start:Int,count:Int=SD200LiveRecording.pageGroups,estimate:Bool) {
+        guard !locked,let recording=liveRecording else {return}
+        busy=true
+        liveError=nil
+        Task {
+            defer {busy=false}
+            do {
+                let value=try await Task.detached(priority:.userInitiated) {
+                    try DeskPage(recording.frame(start:start,count:count,estimate:estimate))
+                }.value
+                appliedMath=nil
+                lastRequest=nil
+                armed=false
+                corrected=nil
+                install(value)
+                plot = .time
+                hidden=[]
+                primary=value.frame.channels[0]
+                secondary=value.frame.channels[1]
+                stacked=true
+                placeCursors()
+                showingLive=false
+                status=L("Live history · nominal timing · original codes held in RAM")
+            } catch {liveError=error.scopeDescription}
+        }
+    }
+
+    @Published private(set) var corrected:DeskCorrected?
+
+    func showCorrected(_ next:DeskCorrected,from id:UUID) {
+        guard !locked,page.id==id,
+              (sdRecording?.file ?? corrected?.source.file)==next.source.file,
+              next.report.segments.indices.contains(next.slot) else {return}
+        busy=true
+        Task {
+            defer {busy=false}
+            do {
+                let output=try await Task.detached(priority:.userInitiated) {
+                    try DeskPage(DeskAperture.frame(next.source,next.report,slot:next.slot,page:next.page,display:next.display))
+                }.value
+                guard page.id==id else {return}
+                installCorrected(next,output)
+            } catch {self.error=error.scopeDescription}
+        }
+    }
+    private func installCorrected(_ next:DeskCorrected,_ output:DeskPage) {
+        let switched=corrected.map { old in
+            old.display != next.display && old.slot==next.slot && old.page==next.page &&
+            old.report.fileSHA256==next.report.fileSHA256 && old.report.inputs==next.report.inputs &&
+            frame.count==output.frame.count && frame.first==output.frame.first && frame.startS==output.frame.startS
+        } ?? false
+        installFIR(output,switched:switched,display:next.display,hz:next.report.nominalHz)
+        corrected=next
+        if !switched {status=L("Corrected ADC · nominal 2.5 GS/s · original recording retained")}
+    }
+
+    @Published private(set) var phaseReplay:DeskPhaseSelection?
+
+    private func openPhase(_ folder:URL) {
+        guard !locked else {return}
+        let current=page.id
+        devices.followStartup=false
+        busy=true
+        status=L("Verifying the corrected segments…")
+        Task {
+            defer {busy=false}
+            do {
+                let (selection,output)=try await Task.detached(priority:.userInitiated) {
+                    let next=try DeskPhaseSelection(DeskPhaseArchive.open(folder))
+                    return (next,try DeskPage(next.frame()))
+                }.value
+                guard page.id==current else {return}
+                capture.mode = .sample
+                installPhase(selection,output,switched:false)
+            } catch {
+                status=L("Unable to open the corrected waveform.")
+                self.error=error.scopeDescription
+            }
+        }
+    }
+
+    func showPhase(_ next:DeskPhaseSelection,from id:UUID) {
+        guard !locked,page.id==id,let old=phaseReplay,
+              old.archive.folder==next.archive.folder,old.archive.indexHash==next.archive.indexHash else {return}
+        let switched=old.display != next.display && old.slot==next.slot && old.page==next.page
+        busy=true
+        Task {
+            defer {busy=false}
+            do {
+                let output=try await Task.detached(priority:.userInitiated) {
+                    try DeskPage(next.frame())
+                }.value
+                guard page.id==id else {return}
+                installPhase(next,output,switched:switched)
+            } catch {self.error=error.scopeDescription}
+        }
+    }
+
+    private func installPhase(_ next:DeskPhaseSelection,_ output:DeskPage,switched:Bool) {
+        installFIR(output,switched:switched,display:next.display,hz:next.archive.nominalHz)
+        phaseReplay=next
+        status=next.archive.simulated ? L("Simulation · corrected export · nominal 2.5 GS/s"):
+            L("Corrected export · nominal 2.5 GS/s · original recording and clock unverified")
+    }
+
+    private func installFIR(_ output:DeskPage,switched:Bool,display:ScopeFrame.FIRDisplay,hz:Double) {
+        appliedMath=nil
+        lastRequest=nil
+        armed=false
+        let visibleChannels=hidden
+        let current=primary
+        install(output,preserve:switched)
+        plot = .time
+        if switched {
+            vertical=[:];hidden=visibleChannels;primary=current
+            if let m=page.metrics[triggerChannel] {trigger.level=m.midLevel;trigger.hysteresis=m.peakToPeak*0.01}
+            status=display.title
+            return
+        }
+        primary=output.frame.channels[0]
+        hidden=[]
+        stacked=output.frame.channels.count==1
+        let center=output.frame.startS.map{Int((-$0/4e-10).rounded())} ?? output.frame.count/2
+        let focus=output.frame.values[primary]!.indices.contains(center) ? center:output.frame.count/2
+        let n=min(output.frame.count,max(96,Int(10*2.5e9/hz)))
+        viewport.set(first:max(0,min(output.frame.count-n,focus-n/2)),count:n)
+        placeCursors()
+    }
+
+    func reopenOriginal() {
+        guard let original=corrected,!locked else {return}
+        openSD200(original.source.file,section:original.source.sections[original.slot],page:original.page,
+                  previewPairs:true,nominalClock:true,estimateMV:false,tdcOrigin:false)
     }
 
     private func showSD200(_ item: SD200Recording, _ number: Int, _ next: DeskPage,
@@ -1753,6 +2181,8 @@ final class DeskModel: ObservableObject {
 
     func open(_ url: URL) {
         guard !locked else { return }
+        if let folder=DeskPhaseArchive.folder(for:url) {openPhase(folder);return}
+        if let folder=liveFolder(url) {openLive(folder);return}
         if url.lastPathComponent==DeskDuoHistory.filename || DeskStartReport.accepts(url.lastPathComponent) ||
             ["pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn"].contains(url.pathExtension.lowercased()) ||
             (url.pathExtension.lowercased() == "json" && url.lastPathComponent.hasSuffix("-session.json")) {
@@ -1777,7 +2207,7 @@ final class DeskModel: ObservableObject {
     func choose() {
         guard !locked else { return }
         let dialog = NSOpenPanel()
-        dialog.allowedContentTypes = (ScopeFrame.supported + ["pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn"]).compactMap { UTType(filenameExtension: $0) }
+        dialog.allowedContentTypes = (ScopeFrame.supported + ["pxlive", "pxphase", "pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn"]).compactMap { UTType(filenameExtension: $0) }
         if dialog.runModal() == .OK, let url = dialog.url { open(url) }
     }
 

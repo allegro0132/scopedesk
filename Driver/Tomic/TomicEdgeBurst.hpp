@@ -93,7 +93,7 @@ template<unsigned N> struct TrainReport {
             timing.bus.finished && (timing.bus.flags&link::restored) && !(timing.bus.flags&link::retained);
     }
     unsigned request() const { return edge.selection; }
-    bool configure(const calibration::Result *cal,const Sweep *sweep,uint64_t key) {
+    bool configure(const calibration::Result *cal,const Sweep *sweep,uint64_t key,bool shared=false) {
         PXIeTomicEdgeChoice x{};
         PXIeTomicPlan p{};
         auto &e=edge;
@@ -102,12 +102,15 @@ template<unsigned N> struct TrainReport {
         if (!matches(front,key) || !pxieTomicEdgeChoice(key,&x) ||
             !pxieTomicEdgePlanForRange(cal->image,sizeof cal->image,key,front.filterMHz(),front.rangeMV,&p))
             return false;
+        const bool widePilot=shared && front.key()==PXIeWidePilotFront;
+        if (widePilot && (N!=4 || key!=34 ||
+            !pxieTomicPilotPlan(cal->image,sizeof cal->image,PXIeStampAPI,&p))) return false;
         requestedMV=x.levelMV;
         e.selection=uint32_t(key);
         e.channel=x.input;
         e.rising=x.rising;
         if (!e.profile.resolve(*cal,e.rising,front.key()) || !e.profile.sameInputs(front) ||
-            !e.planReverse(*cal) || p.offsetDAC!=e.profile.bias[e.channel][center] ||
+            !e.planReverse(*cal,widePilot) || p.offsetDAC!=e.profile.bias[e.channel][center] ||
             !pxieTomicTDC(cal->image,sizeof cal->image,&e.bounds) || e.bounds.minCode<60 || e.bounds.maxCode>200)
             return false;
         e.profile.low[e.channel]=p.lowDAC;
@@ -346,7 +349,11 @@ struct Transfer final:dma::EventBatch<N> {
         }
         for (unsigned i=0;i<slots;++i) {
             e.stage=6;
-            if (!checkOutputs() || !b.bias(e.channel,e.rising) || !observe()) return false;
+            if (!checkOutputs()) return false;
+            if constexpr (Reference::shared) {
+                if (!reference.pulse.event(b,i,out.at[out.taken-1].us)) return false;
+            } else if (!b.bias(e.channel,e.rising)) return false;
+            if (!observe()) return false;
             if (i+1==slots) break;
             e.stage=7;
             if (!settle()) return false;
@@ -418,11 +425,11 @@ struct Transfer final:dma::EventBatch<N> {
         if (!r.begin() || !begin()) return;
         const auto accepted=[&] {
             if constexpr (Reference::shared)
-                return sweep && sweep->profile.key()==1000 && reference.accepts(key);
+                return sweep && reference.acceptsFront(sweep->profile.key(),key);
             return true;
         };
         const bool valid=accepted() &&
-            c.online && __atomic_load_n(c.online,__ATOMIC_ACQUIRE) && out.configure(cal,sweep,key);
+            c.online && __atomic_load_n(c.online,__ATOMIC_ACQUIRE) && out.configure(cal,sweep,key,Reference::shared);
         c.start=c.timer.nowUS();
         link::Test test(c.pci,c.bar,c.timer,backend,bus,this);
         test.run(valid);

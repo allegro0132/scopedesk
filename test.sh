@@ -12,6 +12,7 @@ duo_turns=0
 long_flow=0
 clock_full=0
 joint_series=0
+rolling=0
 cc=(-std=c++17 -Wall -Wextra -Werror -O1)
 for mode in "$@"; do
     case "$mode" in
@@ -22,10 +23,15 @@ for mode in "$@"; do
         --long-flow) long_flow=1 ;;
         --clock-full) clock_full=1 ;;
         --joint-series) joint_series=1 ;;
-        *) echo 'Usage: bash test.sh [--sanitize] [--ni] [--live] [--duo-full] [--duo-turns] [--long-flow] [--clock-full] [--joint-series]' >&2; exit 2 ;;
+        --rolling) rolling=1 ;;
+        *) echo 'Usage: bash test.sh [--sanitize] [--ni] [--live] [--duo-full] [--duo-turns] [--long-flow] [--clock-full] [--joint-series] [--rolling]' >&2; exit 2 ;;
     esac
 done
 python3 -m unittest discover -s tests -p 'test_*.py' -q
+if ((rolling)); then
+    bash ScopeDesk/Tests/rolling.sh --long "${edge_mode[@]}"
+    bash ScopeDesk/Tests/aperture.sh
+fi
 xcrun --sdk macosx clang++ "${cc[@]}" tests/tomic.cpp -o "$out/tomic-internal"
 "$out/tomic-internal"
 for test in interface_id links topaz topaz_device capabilities survey calibration tomic_tables tomic_timing tomic_health tomic_setup tomic_trig_bnc tomic_trigger_filter tomic_adjust tomic_readback tomic_caps tomic_trigger analog analog_edge bandwidth short_grid burst_grid sense_choice fine_input record_levels sense passive_window full_analog segmented tomic_pair tomic_coupled tomic adc fifo response dma_map dma_link dma_payload dma_stamp dma_events dma_recovery finite_record timed_record dma_wave live_window stream_blocks stream_ring bulk_turns bulk_seek; do
@@ -338,7 +344,7 @@ tail -1 "$spaced/events.txt"
 rm "$spaced/wait200.bin"
 python3 -B tests/verify_segments.py "$spaced" --long-sixteen
 rm "$spaced/segments-wait200.fixture"
-for receiver in return manual manual_wire termination local_slots burst burst_wire joint_burst_index joint_train_index joint_burst joint_burst_wire; do
+for receiver in return manual manual_wire termination local_slots oscillator burst burst_wire joint_burst_index joint_train_index joint_burst joint_burst_wire; do
     xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 "tests/$receiver.cpp" -o "$out/$receiver"
 done
 xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 -DPXIE_TEST_PAGES=1 -Itests/driverkit_dma tests/manual_wire.cpp -o "$out/manual-pooled"
@@ -357,6 +363,7 @@ rm "$burst_dir/pages.bin"
 if [[ -f build/verified-v108/v108-A-calibration.json ]]; then
     python3 -B tests/verify_joint_grid.py --archive build/verified-v108 --session 108 --planner "$out/bandwidth" --grid "$out/joint_burst" > "$burst_dir/serial-108.json"
 fi
+"$out/oscillator"
 "$out/joint_burst_wire"
 "$out/joint_burst_wire" "$burst_dir/paired4.bin"
 quad="$fast/test-AB-four.pxjoint"
@@ -436,8 +443,16 @@ xcrun --sdk macosx swiftc "${swift[@]}" "${depth_sources[@]}" tests/TickTest.swi
 python3 -B tests/verify_tick.py "$passive_dir/tick.bin" "$passive_dir/tick.json"
 xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 tests/paired_start.cpp -o "$out/paired_start"
 "$out/paired_start" "$passive_dir/launch.bin"
-test_header=tests/JointFixture.h
-xcrun --sdk macosx swiftc "${swift[@]/PXIeSupport.h/$test_header}" "${depth_sources[@]}" tests/StartTransferTest.swift tests/LaunchTests.swift -o "$out/launch-audit"
+# Replace the whole bridging-header argument, preserving every source path.
+joint_sources=("${swift[@]}")
+wait_sources=("${swift[@]}")
+for i in "${!swift[@]}"; do
+    if [[ "${swift[i]}" == Shared/Headers/PXIeSupport.h ]]; then
+        joint_sources[i]=tests/JointFixture.h
+        wait_sources[i]=tests/RingShim.h
+    fi
+done
+xcrun --sdk macosx swiftc "${joint_sources[@]}" "${depth_sources[@]}" tests/StartTransferTest.swift tests/LaunchTests.swift -o "$out/launch-audit"
 "$out/launch-audit" "$passive_dir/launch.bin" "$passive_dir/launch.json"
 python3 -B tests/verify_launch.py "$passive_dir/launch.bin" "$passive_dir/launch.json"
 xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 tests/comparator_start.cpp -o "$out/comparator-start"
@@ -449,7 +464,7 @@ python3 -B tests/verify_comparator_start.py "$start_case.bin" "$start_case.json"
 gate_case="$passive_dir/gate"
 xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 tests/joint_gate.cpp -o "$out/joint-gate"
 "$out/joint-gate" "$gate_case.bin"
-xcrun --sdk macosx swiftc "${swift[@]/PXIeSupport.h/$test_header}" "${depth_sources[@]}" tests/StartTransferTest.swift tests/JointGateTests.swift -o "$out/check-gate"
+xcrun --sdk macosx swiftc "${joint_sources[@]}" "${depth_sources[@]}" tests/StartTransferTest.swift tests/JointGateTests.swift -o "$out/check-gate"
 "$out/check-gate" "$gate_case.bin" "$gate_case.json" "$gate_case-tables.json"
 python3 -B tests/verify_joint_gate.py "$gate_case.bin" "$gate_case.json" "$gate_case-tables.json"
 # Both inputs and directions. Keep one complete 40 s run and a short stop
@@ -466,11 +481,6 @@ python3 -B tests/verify_stream_step.py "$stepdir/original.bin" "$stepdir"
 waitdir=$(mktemp -d "$out/wait-stream-XXXXXX")
 xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 tests/stream_wait.cpp -o "$out/stream_wait"
 "$out/stream_wait" "$waitdir/original.bin"
-wait_sources=()
-for file in "${swift[@]}"; do
-    if [[ "$file" == Shared/Headers/PXIeSupport.h ]]; then file=tests/RingShim.h; fi
-    wait_sources+=("$file")
-done
 xcrun --sdk macosx swiftc -O -whole-module-optimization -D PXIE_TEST_PREVIEW "${wait_sources[@]}" "${depth_sources[@]}" tests/WaitRingTests.swift tests/WaitRangeTests.swift tests/ThresholdTests.swift -o "$out/wait-reader"
 "$out/wait-reader" "$waitdir" "$waitdir/original.bin"
 python3 -B tests/verify_stream_wait.py "$waitdir/original.bin" "$waitdir"
@@ -496,6 +506,8 @@ for mode in ${extra[@]+"${extra[@]}"}; do
     if [[ "$mode" == --ni && -x build/scope-venv/bin/python ]]; then
         build/scope-venv/bin/python -B tools/trace_probe.py build/ni-linux
         build/scope-venv/bin/python -B tools/trace_probe_route.py build/ni-linux
+        build/scope-venv/bin/python -B tools/trace_phase_clock.py build/ni-linux > "$out/phase-clock-ni.json"
+        cmp docs/phase-clock-ni.json "$out/phase-clock-ni.json"
         build/scope-venv/bin/python -B tools/trace_tick.py build/ni-linux > "$out/tick-ni.json"
         cmp docs/tick-ni.json "$out/tick-ni.json"
         build/scope-venv/bin/python -B tools/trace_tick.py build/ni-linux --tone > "$out/tone-ni.json"
@@ -524,6 +536,7 @@ for mode in ${extra[@]+"${extra[@]}"}; do
         build/scope-venv/bin/python -B tools/trace_slow_sweep.py build/ni-linux --turns --verify docs/bulk-turn-ni.json
         build/scope-venv/bin/python -B tools/trace_slow_sweep.py build/ni-linux --large --verify docs/large-turn-ni.json
         build/scope-venv/bin/python -B tools/trace_slow_sweep.py build/ni-linux --eight --verify docs/v287-ni-8m.json
+        build/scope-venv/bin/python -B tools/trace_slow_sweep.py build/ni-linux --rolling --verify docs/rolling-speed-ni.json
         build/scope-venv/bin/python -B tools/trace_ram_seek.py build/ni-linux > "$ringdir/ram-seek-ni.json"
         cmp docs/v285-ram-seek-ni.json "$ringdir/ram-seek-ni.json"
         build/scope-venv/bin/python -B tools/trace_edge_wait.py build/ni-linux "$out/segmented" "$extended/events.txt" > "$extended/ni.json"

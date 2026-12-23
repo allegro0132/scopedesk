@@ -232,3 +232,164 @@ extension SD200Recording {
         return streamFile?.supportsArrayExport==true
     }
 }
+
+final class SD200LiveRecording:Sendable {
+    struct Manifest:Encodable,Equatable {
+        var format="PXIe-5160 rolling ADC 1"
+        let file:String
+        let receipt:RollingReceipt
+        let estimatedScale:[CenteredLevels.Scale]?
+        let tableSHA256:String?
+        let dtype="<i2"
+        let shape:[Int]
+        let channels:[String]
+        let nominalTiming=true,verifiedVoltage=false
+        let arraySHA256:String
+        var paired:[Manifest]?=nil
+
+        func withPeer(_ other:Self?) throws -> Self {
+            guard paired==nil else {throw RollingMemory.invalid}
+            guard let other else {
+                guard receipt.launch==nil else {throw RollingMemory.invalid}
+                return self
+            }
+            guard other.paired==nil else {throw RollingMemory.invalid}
+            try receipt.validatePair(other.receipt)
+            var result=self
+            result.format="PXIe-5160 paired rolling ADC 1"
+            result.paired=[other]
+            return result
+        }
+    }
+    let companion:SD200LiveRecording?
+    let memory:RollingMemory
+    let receipt:RollingReceipt
+    struct Levels:Sendable {
+        let scales:[CenteredLevels.Scale]
+        let tableSHA256:String
+    }
+    let scale:Levels?
+    let replay:Bool
+
+    init(replay:RollingMemory,receipt:RollingReceipt,scale:Levels?,companion:SD200LiveRecording?=nil) {
+        self.memory=replay;self.receipt=receipt;self.scale=scale;self.replay=true
+        self.companion=companion
+    }
+    init(memory:RollingMemory,scale:StreamPreviewScale?,companion:SD200LiveRecording?=nil) throws {
+        guard let r=memory.receipt,scale.map({
+            $0.card==r.card && $0.registryID==r.registryID && $0.frontKey==PXIeRollingFront &&
+            $0.version==r.version && $0.scales.count==2 && $0.scales.map(\.offsetDAC)==r.centers
+        }) ?? true else {throw RollingMemory.invalid}
+        if let companion {
+            guard companion.companion==nil,memory.companion===companion.memory else {throw RollingMemory.invalid}
+            try r.validatePair(companion.receipt)
+        } else if memory.companion != nil || (r.launch != nil && r.card != "B") {throw RollingMemory.invalid}
+        self.companion=companion
+        self.memory=memory;self.receipt=r;self.replay=false
+        self.scale=scale.map {Levels(scales:$0.scales,tableSHA256:$0.tableSHA256)}
+    }
+    var groups:Int {receipt.retainedBytes/8}
+    var allowsEstimate:Bool {scale != nil && (companion==nil || companion?.scale != nil)}
+    var cards:String {companion==nil ? receipt.card:"AB"}
+    static let pageGroups=262144
+
+    func frame(start:Int,count:Int=pageGroups,estimate:Bool=false) throws -> ScopeFrame {
+        let a=try boardFrame(start:start,count:count,estimate:estimate)
+        guard let companion else {return a}
+        try receipt.validatePair(companion.receipt)
+        let b=try companion.boardFrame(start:start,count:count,estimate:estimate)
+        guard a.channels==b.channels,a.count==b.count,a.first==b.first,a.intervalS==b.intervalS,a.startS==b.startS,
+              a.unit==b.unit else {throw RollingMemory.invalid}
+        let labels=ScopeFrame.jointStreamLabels(receipt.rate.divisor)
+        var values=[String:[Double]]()
+        for (i,name) in a.channels.enumerated() {
+            values[labels[i]]=a.values[name]
+            values[labels[i+2]]=b.values[name]
+        }
+        var info=a.metadata
+        info.details["card"]="AB"
+        info.details["liveRoundB"]=String(companion.receipt.round)
+        info.details["commonStart"]="PXI_Trig0"
+        info.details["relativeDelayVerified"]="false"
+        info.details["hardwarePhaseVerified"]="false"
+        if estimate {info.details["perCardScale"]="true"}
+        info.details["tableSHA256B"]=companion.scale?.tableSHA256
+        return try ScopeFrame(channels:labels,values:values,unit:a.unit,startS:a.startS,intervalS:a.intervalS,
+                              source:"PXIe-5160 · A + B · Live",first:a.first,metadata:info)
+    }
+
+    private func boardFrame(start:Int,count:Int,estimate:Bool) throws -> ScopeFrame {
+        guard (0..<groups).contains(start),(1...Self.pageGroups).contains(count),
+              !estimate || scale != nil else {throw RollingMemory.invalid}
+        let first=receipt.firstGroup+UInt64(start),n=min(count,groups-start)
+        let raw=try memory.read(first..<first+UInt64(n))
+        let rate=receipt.rate,labels=ScopeFrame.streamPairLabels(rate.divisor)
+        var details=["card":receipt.card,"encoding":"signed10","timingMode":"nominal",
+                     "firstGroupSinceArm":String(first),"liveRound":String(receipt.round),
+                     "retainedGroups":String(groups),"probeVersion":String(receipt.version)]
+        ScopeFrame.describeStreamPairs(rate.divisor,in:&details)
+        if let scale {
+            details["tableSHA256"]=scale.tableSHA256
+            if estimate {details["levelEstimate"]="fixedOffsetTable"}
+        }
+        var values=[String:[Double]]()
+        raw.withUnsafeBytes { (src:UnsafeRawBufferPointer) in
+            for i in 0...1 {
+                let v=estimate ? scale?.scales[i]:nil
+                let gain=v?.mvPerCode ?? 1,zero=v?.zeroMV ?? 0
+                var row=[Double](repeating:0,count:n*2)
+                for j in row.indices {
+                    let word=src.loadUnaligned(fromByteOffset:4*j+i*2,as:Int16.self)
+                    row[j]=Double(Int16(littleEndian:word)>>6)*gain+zero
+                }
+                values[labels[i]]=row
+            }
+        }
+        let dt=Double(rate.period)*0.5e-9
+        return try ScopeFrame(channels:labels,values:values,unit:estimate ? ScopeFrame.estimatedMV:"code",
+            startS:Double(start*2)*dt,intervalS:dt,source:"PXIe-5160 · \(receipt.card) · Live",
+            first:2*start,metadata:.init(format:"live",origin:replay ? "archive":"SD200",totalSamples:2*groups,details:details))
+    }
+
+    /// Saving is a separate operation on a sealed ring. Copy chronological
+    /// pages in bounded space. The original lowest six bits are all zero.
+    func export(_ url:URL) throws -> Manifest {
+        try SD200ArrayIO.publish(url,suffix:"pxlive",error:RollingMemory.invalid) {folder in
+            try writeBoard(folder).withPeer(companion?.writeBoard(folder))
+        }
+    }
+
+    private func writeBoard(_ folder:URL) throws -> Manifest {
+        let name=receipt.card+".npy"
+        var hash=SHA256()
+        let file=folder.appendingPathComponent(name)
+        try SD200ArrayIO.write(file) {handle in
+            let header=try SD200StreamArrays.header(groups:groups)
+            try handle.write(contentsOf:header)
+            hash.update(data:header)
+            var samples=Data()
+            for i in stride(from:0,to:groups,by:Self.pageGroups) {
+                try Task.checkCancellation()
+                let start=receipt.firstGroup+UInt64(i)
+                let bytes=try memory.read(start..<start+UInt64(min(groups-i,Self.pageGroups)))
+                try SD200StreamArrays.unpack(bytes,into:&samples)
+                try handle.write(contentsOf:samples)
+                hash.update(data:samples)
+            }
+            guard try handle.offset()==128+receipt.retainedBytes else {throw RollingMemory.invalid}
+        }
+        let digest=hash.finalize()
+        let verify=try FileHandle(forReadingFrom:file)
+        defer {try? verify.close()}
+        var readback=SHA256()
+        while let bytes=try verify.read(upToCount:2<<20),!bytes.isEmpty {
+            try Task.checkCancellation()
+            readback.update(data:bytes)
+        }
+        guard digest==readback.finalize() else {throw RollingMemory.invalid}
+        return Manifest(file:name,receipt:receipt,estimatedScale:scale?.scales,
+                tableSHA256:scale?.tableSHA256,shape:[groups*2,2],
+                channels:ScopeFrame.streamPairLabels(receipt.rate.divisor),
+                arraySHA256:digest.map{String(format:"%02x",$0)}.joined())
+    }
+}

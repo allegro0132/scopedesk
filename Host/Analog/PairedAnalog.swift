@@ -24,6 +24,9 @@ struct PairedAnalogSource: Codable {
     var fixedInput:Bool {sharedOrigin != nil}
     var stepLayout:JointStepLayout? {a.words.first.flatMap(JointStepLayout.init(word:))}
     var sharedBurst:Bool {stepLayout != nil}
+    var pulseClock:Bool {
+        sharedBurst && a.words.count==PXIeJointBurstWords && a.words[30]>>32==UInt64(PXIePulseClosed)
+    }
     var sharedDeadline:InputDeadline {a.words.first.flatMap(InputOrigin.shared)?.deadline ?? .standard}
     var inputDepth:InputDepth {a.words.first.flatMap(InputOrigin.shared)?.depth ?? .two}
     var slots:Int {stepLayout?.count ?? inputDepth.rawValue}
@@ -92,8 +95,10 @@ struct PairedAnalogSource: Codable {
               c.trim?.verified(against:p) ?? (source=="fixture"), replay || p.api==PXIeStampAPI
         else { throw Self.invalid }
         if let steps=stepLayout {
-            guard !fixedInput,p.version>=200,c.trim != nil,p.testPresetField==1000,
-                  v[0]==steps.word(p.api),v[11]==steps.count,v[12]==1000,
+            guard !fixedInput,p.version>=200,c.trim != nil,
+                  JointSeriesPass.front(v,layout:steps,api:p.api),
+                  (v[12]==1000 && v[steps.tail+1]>>61<=UInt64(JointSeriesPass.limit)) || burstTrigger?.key==34,
+                  v[0]==steps.word(p.api),v[11]==steps.count,v[12]==p.testPresetField,
                   (name=="A" ? burstTrigger != nil:v[13]==0) else {throw Self.invalid}
         } else if fixedInput {
             guard inputDepth.permitsSharedInput(version:p.version),let holdoff=sharedHoldoff,
@@ -314,7 +319,7 @@ struct PairedAnalogFile {
         if src.sharedBurst {
             return try FullAnalogAudit(paired:endpoint.words[1],sender:index==0,
                                        trigger:index==0 ? result.burstTrigger:nil,
-                                       api:endpoint.words[0]&0xffffffff,records:index==0 ? result.recordsA:result.recordsB)
+                                       api:endpoint.words[0]&0xffffffff,records:index==0 ? result.recordsA:result.recordsB,pulse:src.pulseClock)
         }
         guard let source=result.source else {throw invalid}
         return try FullAnalogAudit(paired:endpoint.words[1],sender:index==0,
@@ -517,20 +522,33 @@ enum JointInspection {
 /// selects the post-readout hardware checks and the initial record count.
 struct JointSeriesPass:Equatable,Sendable {
     static let limit=Int(PXIeJointSeriesLimit)
+    static let clockLimit=Int(PXIeClockSeriesLimit)
+    static func extended(_ p:[String:Int]) -> Bool {
+        p["ProbeVersion",default:0]>=Int(PXIeApertureAPI)-0x51600000+5 &&
+        p["OscStep"]==4 && p["OscReady"]==1 && p["OscRestored"]==1 && p["OscFailure"]==0
+    }
     static let mask=(UInt64(1)<<61)-1
     static let firstVersion=Int(PXIeJointSeriesAPI)-0x51600000+5
     let number:Int
     let previous,first,last:UInt64
     var ticket:UInt64 {UInt64(number)<<61 | previous}
 
-    static func token(_ base:UInt64,pass:Int) throws -> UInt64 {
-        guard (1...limit).contains(pass),base<=65535 else {throw PairedAnalogSource.invalid}
-        return (UInt64(PXIeJointSeriesTag)+UInt64(pass))<<32 | base
+    static func token(_ base:UInt64,pass:Int,clock:Bool=false,pulse:Bool=false) throws -> UInt64 {
+        guard (1...(clock ? clockLimit:limit)).contains(pass),base<=65535,
+              !pulse || base==0x2202 || base==3 else {throw PairedAnalogSource.invalid}
+        return (UInt64(pulse ? PXIePulseSeriesTag:PXIeJointSeriesTag)+UInt64(pass))<<32 | base
     }
     static func valid(_ ticket:UInt64,api:UInt64,count:Int) -> Bool {
         let n=Int(ticket>>61)
         return ticket==0 || (api>=UInt64(PXIeJointSeriesAPI) && api<=UInt64(PXIeStampAPI) &&
-            count==4 && (1...limit).contains(n) && (n==1)==(ticket&mask==0))
+            count==4 && (1...(api>=UInt64(PXIeApertureAPI) ? clockLimit:limit)).contains(n) && (n==1)==(ticket&mask==0))
+    }
+    static func front(_ words:[UInt64],layout:JointStepLayout,api:UInt64) -> Bool {
+        guard words.count==layout.words else {return false}
+        if words[12]==1000 {return true}
+        let ticket=words[layout.tail+1]
+        return words[12]==PXIeWidePilotFront && api>=UInt64(PXIeWidePilotAPI) &&
+            ticket != 0 && valid(ticket,api:api,count:layout.count)
     }
     static func rearm(_ ticket:UInt64,api:UInt64,count:Int) throws -> UInt64 {
         guard valid(ticket,api:api,count:count) else {throw PairedAnalogSource.invalid}
@@ -548,7 +566,7 @@ struct JointSeriesPass:Equatable,Sendable {
     }
     init?(_ p:[String:Int]) {
         guard let v=p["ProbeVersion"],v>=Self.firstVersion,v<=TomicFrontPreset.current,
-              let n=p["JointPass"],(1...Self.limit).contains(n),
+              let n=p["JointPass"],(1...(Self.extended(p) ? Self.clockLimit:Self.limit)).contains(n),
               let prior=p["JointPrevious"],prior>=0,(n==1)==(prior==0),
               let a=p["JointFirst"],a>prior,let b=p["JointLast"],b>a,UInt64(b)<=Self.mask
         else {return nil}
@@ -574,7 +592,8 @@ struct JointSeriesPass:Equatable,Sendable {
         let result=inputs.enumerated().compactMap { (i,item) in
             Self(ticket:item.words[layout.tail+1],records:sets[i],api:item.words[0]&0xffff_ffff)
         }
-        guard paired(result) else {throw PairedAnalogSource.invalid}
+        guard paired(result),result[0].number<=limit || check.burstTrigger?.key==34
+        else {throw PairedAnalogSource.invalid}
         return result
     }
     /// Return indices in acquisition order, anchored at the two latest
@@ -606,15 +625,51 @@ struct JointSeriesPass:Equatable,Sendable {
         else {return nil}
         return result
     }
+    /// The wide high-impedance path belongs to the clock pilot only.
+    /// It is never selected implicitly by the regular four-pass probe run.
+    static func clockFront(_ probes:[[String:Int]]) -> TomicFrontPreset? {
+        guard probes.count==2,let v=probes[0]["ProbeVersion"],probes[1]["ProbeVersion"]==v,
+              let first=TomicFrontPreset(snapshot:probes[0]),!first.split,
+              TomicFrontPreset(snapshot:probes[1])==first,
+              first.field==1000 || (v>=Int(PXIeWidePilotAPI)-0x51600000+5 &&
+                                    first.field==PXIeWidePilotFront) else {return nil}
+        return first
+    }
     static func next(_ probes:[[String:Int]]) -> Int? {
         guard probes.count==2,probes.allSatisfy({$0["ProbeVersion",default:0]>=firstVersion &&
               $0["Recheck"]==2}) else {return nil}
         if !probes.contains(where:{$0["JointPass"] != nil}) {
-            return PairedAnalogTrial.mayArm(probes,burst:true) ? 1:nil
+            return PairedAnalogTrial.mayArm(probes,burst:true,widePilot:true) ? 1:nil
         }
-        guard let pair=confirmed(probes),pair[0].number<limit,
+        let clock=probes.contains(where:{$0["OscStep"] != nil})
+        let end=probes.allSatisfy(extended) ? clockLimit:limit
+        guard let pair=confirmed(probes),pair[0].number<end,
               PairedAnalogTrial.committed(probes,burst:true) else {return nil}
+        if clock && !probes.allSatisfy({row in
+            row["OscStep"]==min(limit,pair[0].number) && row["OscReady"]==1 &&
+            row["OscRestored"]==1 && row["OscFailure"]==0 && row["JointArchived"]==1 &&
+            (pair[0].number>limit || row["OscReference"]==row["JointLast"])
+        }) {return nil}
         return pair[0].number+1
+    }
+    /// Keep the ordinary four-pass and clock-calibration sessions separate
+    /// even for direct native CLI calls that skip the desktop workflow.
+    static func workflow(_ probes:[[String:Int]],clock:Bool,burst:Bool,depth:InputDepth,
+                         pass:Int,trigger:FullTriggerChoice?) -> Bool {
+        let marked=probes.contains { p in p.keys.contains(where:{$0.hasPrefix("Osc")}) }
+        if !clock {return !marked && (!burst || clockFront(probes)?.field==1000)}
+        guard probes.count==2,burst,depth == .four,trigger?.key==34,
+              (1...clockLimit).contains(pass),next(probes)==pass,clockFront(probes) != nil,
+              probes.allSatisfy({ p in
+                  p["ProbeVersion"]==TomicFrontPreset.current && p["PCICommand"]==0
+              }) else {return false}
+        if pass==1 {return !marked}
+        return marked && probes.allSatisfy { p in
+            p["OscStep"]==min(pass-1,limit) && p["OscChecks"]==2 &&
+            p["OscReady"]==1 && p["OscRestored"]==1 && p["OscFailure"]==0 &&
+            p["OscAt"]==0 && p["OscLast"]==0 && (p["OscReference"] ?? 0)>0 &&
+            (pass<=5 || (p["OscReference"] ?? 0)<=(p["JointPrevious"] ?? 0))
+        }
     }
     static func admits(_ probes:[[String:Int]],burst:Bool,depth:InputDepth,pass:Int) -> Bool {
         if pass==0 {return PairedAnalogTrial.mayArm(probes,burst:burst,stepDepth:depth)}
@@ -785,14 +840,14 @@ enum PairedAnalogTrial {
         return committed
     }
 
-    static func mayArm(_ probes:[[String:Int]],fixed:Bool=false,burst:Bool=false,stepDepth:InputDepth = .four,depth:InputDepth = .two) -> Bool {
+    static func mayArm(_ probes:[[String:Int]],fixed:Bool=false,burst:Bool=false,stepDepth:InputDepth = .four,depth:InputDepth = .two,widePilot:Bool=false) -> Bool {
         guard burst || stepDepth == .four,
               depth == .two || (fixed && !burst && probes.count==2 &&
               probes.allSatisfy({depth.permitsSharedInput(version:$0["ProbeVersion",default:0])})) else {return false}
         if burst {
-            guard !fixed,probes.count==2,probes.allSatisfy({
-                JointStepLayout(stepDepth,version:$0["ProbeVersion",default:0]) != nil && TomicFrontPreset(snapshot:$0)?.field==1000
-            }) else {return false}
+            guard !fixed,let selected=JointSeriesPass.clockFront(probes),
+                  selected.field==1000 || (widePilot && stepDepth == .four),
+                  probes.allSatisfy({JointStepLayout(stepDepth,version:$0["ProbeVersion",default:0]) != nil}) else {return false}
         }
         if probes.contains(where:{$0["AnalogSweep"] != nil}) {
             return fixed && probes.allSatisfy({$0["ProbeVersion",default:0]>=153}) && InputReport.next(probes)=="A"
@@ -831,7 +886,8 @@ enum PairedAnalogTrial {
         let series=JointSeriesPass.confirmed(probes)
         if series != nil && (!burst || stepDepth != .four) {return false}
         let factor=burst ? stepDepth.rawValue/2:1
-        guard mayArm(before,burst:burst,stepDepth:stepDepth),let key=probes[0]["JointChoice"],
+        guard let key=probes[0]["JointChoice"],
+              mayArm(before,burst:burst,stepDepth:stepDepth,widePilot:series != nil && key==34),
               let trigger=FullTriggerChoice(key:key),
               !burst || trigger.sharedSteps(version:probes[0]["ProbeVersion",default:0]),
               let span=before[0]["AnalogRangeMV"],trigger.allowed(rangeMV:span),
@@ -1059,9 +1115,12 @@ extension PairedAnalogSource {
         let front=layout.front,meta=layout.meta,trace=layout.trace,tail=layout.tail
         let prior=try JointSeriesPass.rearm(y[tail+1],api:api,count:n)
         guard y[1]>0,"0x"+String(y[1],radix:16)==id,
+              JointSeriesPass.front(y,layout:layout,api:api),
               Array(y[2..<16])==[3,UInt64(layout.words),UInt64(depth.span),
                   UInt64(PXIeCrossPreTicks),UInt64(PXIeCrossPostTicks),UInt64(PXIeDepthPre),
-                  UInt64(PXIeDepthPost),UInt64(layout.pages),1,UInt64(n),1000,0,0,0],
+                  UInt64(PXIeDepthPost),UInt64(layout.pages),1,UInt64(n),y[12],0,0,y[15]],
+              y[15]==0 || (y[15]==PXIePulseClosed && n==4 && api>=PXIePulseClockAPI &&
+                            y[12]==PXIeWidePilotFront && y[tail+1] != 0),
               y[(ord+n)..<tail].allSatisfy({$0==0}),
               !preview || y[front..<meta].allSatisfy({$0==0}) else {throw invalid}
         let before=hi(17),active=lo(19),after=hi(20)
@@ -1140,16 +1199,43 @@ extension PairedAnalogSource {
         return records
     }
 
+    /// Four time windows measured on A. High words cannot be present
+    /// on a non-pulse train, a stale API or only one member of a pair.
+    static func checkPulse(_ x:[UInt64],_ y:[UInt64],api:UInt64) throws {
+        guard x.count>=32,y.count==x.count else {throw invalid}
+        if x[30]>>32==0 {
+            guard y[15]==0,x[26...29].allSatisfy({$0>>32==0}) else {throw invalid}
+            return
+        }
+        guard api>=PXIePulseClockAPI,api<=PXIeStampAPI,x.count==PXIeJointBurstWords,
+              x[30]>>32==PXIePulseClosed,y[15]==PXIePulseClosed,
+              x[12]==PXIeWidePilotFront,x[12]==y[12],x[13]==34,y[13]==0,
+              x[159] != 0,x[159]>>61==y[159]>>61 else {throw invalid}
+        for i in 0..<4 {
+            let word=x[26+i]>>32
+            let start=(x[60+12*i]&0xffffffff)+(word&65535)
+            let length=word>>16
+            guard length>=PXIePulseSettleUS+30000,length<PXIePulseMaxUS,
+                  start+length<=x[62+12*i]&0xffffffff else {throw invalid}
+        }
+    }
+
     private func burstCheck(_ left:TomicProfile,_ right:TomicProfile) throws -> Check {
         let x=a.words,y=b.words
         guard let layout=stepLayout else {throw Self.invalid}
         let n=layout.count,end=layout.finish,tail=layout.tail
         let v=Array(x[32..<tail])
         guard v[0]==(UInt64(layout.train.marker)<<32)|left.api,v[1]==x[1],let trigger=burstTrigger,
-              v[2]==(1000<<32)|UInt64(trigger.key) else {throw Self.invalid}
+              left.testPresetField==right.testPresetField,
+              x[tail+1]>>61<=UInt64(JointSeriesPass.limit) || trigger.key==34,
+              v[2]==(UInt64(left.testPresetField)<<32)|UInt64(trigger.key) else {throw Self.invalid}
         let prior=try JointSeriesPass.rearm(x[tail+1],api:left.api,count:n)
         // A is the internal comparator source. B is always a digital receiver.
-        let steps=try BurstSource.decodeSteps(v,profile:left,depth:layout.depth,localSteps:a.table.version>=243,jointPrevious:prior)
+        let pilot=left.api>=PXIePilotReturnAPI && left.testPresetField==Int(PXIeWidePilotFront)
+        guard !pilot || x[tail+1] != 0 else {throw Self.invalid}
+        try Self.checkPulse(x,y,api:left.api)
+        let steps=try BurstSource.decodeSteps(v,profile:left,depth:layout.depth,localSteps:a.table.version>=243,
+                                               jointPrevious:prior,widePilot:pilot)
         let received=try Self.burstReceiver(y,id:right.registryID,api:left.api,preview:false)
         let r=steps.records
         let t=steps.events.hostWindowUS
@@ -1160,8 +1246,8 @@ extension PairedAnalogSource {
               x[23]<=x[24],x[24]<=t[1],t[1]<=x[25],x[25]>x[24],x[25]-x[24]<50000,
               x[25]-x[24]>=UInt64(steps.events.dma.busMasterWindowUS),
               x[18]-x[14]<32000,x[22]-x[15]<32000,x[23]-x[16]<layout.armLimit,
-              x[20]-x[19]<layout.train.armLimit,(1...160).contains(x[26]),(1...160).contains(x[27]),
-              x[28]==0 || x[28]==0x2322,x[29]==0,x[30]==0x640148,
+              x[20]-x[19]<layout.train.armLimit,(1...160).contains(x[26]&0xffffffff),(1...160).contains(x[27]&0xffffffff),
+              x[28]&0xffffffff==0 || x[28]&0xffffffff==0x2322,x[29]&0xffffffff==0,x[30]&0xffffffff==0x640148,
               x[31]==1 || (prior != 0 && x[31]==0x4_0000_0001),
               x[14]-x[16]>=v[28]&0xffff_ffff,x[20]-x[16]>=v[13]>>32,
               x[tail]>=v[28]>>32,x[tail]%8==0,x[tail]<64*PXIeBurstMaxTicks,

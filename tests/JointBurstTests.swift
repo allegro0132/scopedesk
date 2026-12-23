@@ -6,9 +6,12 @@ import Foundation
         let alternate=args.count==4 && args[3]=="--alternate"
         let eight=args.count==4 && args[3]=="--eight"
         let sixteen=args.count==4 && args[3]=="--sixteen"
-        let group=args.count==4 ? (1...4).first(where:{args[3]=="--group"+String($0)}):nil
+        let pulse=args.count==4 && args[3].hasPrefix("--pulse")
+        let wide=pulse || (args.count==4 && args[3].hasPrefix("--wide"))
+        let suffix=pulse ? "--pulse":wide ? "--wide":"--group"
+        let group=args.count==4 ? (1...(wide ? 7:4)).first(where:{args[3]==suffix+String($0)}):nil
         precondition(args.count==3 || alternate || eight || sixteen || group != nil)
-        let selected=group.map{[33,4,65,66][$0-1]} ?? (sixteen ? 65:eight || alternate ? 4:33)
+        let selected=wide ? 34:group.map{[33,4,65,66][$0-1]} ?? (sixteen ? 65:eight || alternate ? 4:33)
         let wanted=FullTriggerChoice(key:selected)!
         let depth:InputDepth=sixteen ? .sixteen:eight ? .eight:.four
         let layout=JointStepLayout(depth)!,n=depth.rawValue
@@ -39,7 +42,7 @@ import Foundation
             let table=try CalibrationReport(card:name,entry:entry,meta:words(16)) {_,n in words(n/8)}
             let base=TomicProfile(table,card:name,registryID:table.registryID)!
             let trim=try TomicTrimReport(profile:base,meta:words(16))
-            let p=base.forTest(1000,bandMHz:20)!
+            let p=base.forTest(1000,bandMHz:wide ? 300:20)!
             let front=try AnalogReport(test:.front,profile:p,meta:words(16),words:words(PXIeAnalogBytes/8))
             cards.append(.init(table:table,front:front,trim:trim,words:[]))
         }
@@ -70,13 +73,45 @@ import Foundation
         precondition(checked.count==n && checked.allSatisfy({$0.tdcWord==0}))
         reject("restored front in preview") {_=try Source.burstReceiver(b,id:cards[1].table.registryID,api:api,preview:true)}
         let src=source(a,b)
+        precondition(src.pulseClock==pulse)
+        if pulse {
+            for j in 26...30 {
+                var wrong=a
+                wrong[j]&=0xffffffff
+                reject("missing pulse receipt") {_=try source(wrong,b).check(replay:true)}
+                wrong[j]|=UInt64(60000)<<48
+                reject("pulse duration") {_=try source(wrong,b).check(replay:true)}
+            }
+            var passive=b
+            passive[15]=0
+            reject("missing listener receipt") {_=try source(a,passive).check(replay:true)}
+        }
         let c=try src.check()
         let passes=try JointSeriesPass.metadata(src,c)
         precondition(passes.first?.number==group)
+        if wide {
+            precondition(a[12]==PXIeWidePilotFront && b[12]==a[12] && a[34]==a[12]<<32|34)
+            var wrong=a,other=b
+            wrong[12]=1000
+            other[12]=1000
+            reject("different sender filter") {_=try source(wrong,b).check(replay:true)}
+            reject("different listener filter") {_=try source(a,other).check(replay:true)}
+            var unmarked=preview
+            unmarked[layout.tail+1]=0
+            reject("unmarked wide preview") {
+                _=try Source.burstReceiver(unmarked,id:cards[1].table.registryID,api:api,preview:true)
+            }
+            let old=UInt64(PXIeWidePilotAPI)-1
+            var legacy=preview
+            legacy[0]=layout.word(old)
+            reject("pre-v295 wide preview") {
+                _=try Source.burstReceiver(legacy,id:cards[1].table.registryID,api:old,preview:true)
+            }
+        }
         if let group {
             let previous=passes.map { ["JointLast":Int($0.previous)] }
             if api>=UInt64(PXIeJointRearmAPI) {
-                let count:UInt64=group==2 || group==4 ? 4:0
+                let count:UInt64=group==2 || group>=4 ? 4:0
                 let before:UInt64=group==1 ? 2:0x3c076
                 let aIdle=layout.tail-4,bIdle=layout.ordinals-4
                 precondition(a[31]==(count<<32 | 1) && b[63]==count)
@@ -116,6 +151,10 @@ import Foundation
             try JointSeriesPass.check(passes,pass:group,prior:previous)
             reject("wrong group") {try JointSeriesPass.check(passes,pass:group-1,prior:previous)}
             var published=passes.map { $0.fields(archived:true).merging(["JointBurstCount":4,"ProbeVersion":TomicFrontPreset.current]) {_,v in v} }
+            if group>4 {
+                precondition(JointSeriesPass.confirmed(published)==nil)
+                published=published.map{$0.merging(["OscStep":4,"OscReady":1,"OscRestored":1,"OscFailure":0]){_,v in v}}
+            }
             precondition(JointSeriesPass.confirmed(published)==passes)
             for i in 0...1 {
                 var changed=previous
@@ -124,8 +163,12 @@ import Foundation
                 published[i]["JointArchived"]=0
                 precondition(JointSeriesPass.confirmed(published)==nil)
                 published[i]["JointArchived"]=1
-                let canonical=try JointSeriesPass.token(wanted.sharedStepToken(sender:i==0),pass:group)
+                let canonical=try JointSeriesPass.token(wanted.sharedStepToken(sender:i==0),pass:group,clock:wide)
                 precondition(canonical>>32==UInt64(PXIeJointSeriesTag)+UInt64(group))
+                if pulse {
+                    let tagged=try JointSeriesPass.token(wanted.sharedStepToken(sender:i==0),pass:group,clock:true,pulse:true)
+                    precondition(tagged>>32==UInt64(PXIePulseSeriesTag)+UInt64(group))
+                }
                 precondition(!JointSeriesPass.valid(passes[i].ticket,api:UInt64(PXIeJointSeriesAPI)-1,count:4))
                 precondition(!JointSeriesPass.valid(passes[i].ticket,api:UInt64(PXIeStampAPI),count:8))
                 precondition(passes[i].ack(id:UInt64(i+456),transfers:2756).count==16)
@@ -302,7 +345,12 @@ import Foundation
             precondition(raw.columns.count==8 && raw.columns.allSatisfy({!$0.isEmpty}))
             precondition((raw.columns[responding].first!<0)==wanted.rising &&
                          (raw.columns[responding].last!>0)==wanted.rising)
-            precondition(raw.columns.dropFirst(4).joined().allSatisfy({(-6...6).contains($0)}))
+            if pulse && group != 1 {
+                precondition(raw.columns[4...5].joined().allSatisfy({(-6...6).contains($0)}))
+                precondition(raw.columns[6...7].joined().allSatisfy({(-6...330).contains($0)}))
+            } else {
+                precondition(raw.columns.dropFirst(4).joined().allSatisfy({(-6...6).contains($0)}))
+            }
         }
         reject("overflow") {_=try file.page(1,slot:n)}
         print("Joint burst replay: \(2*count) pages, \(n) paired steps, \(c.spacings.count) common intervals and \(rejected) rejected cases")

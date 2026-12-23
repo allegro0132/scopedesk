@@ -13,6 +13,9 @@ enum DeskColor {
     static let amber = Color(red: 1, green: 0.66, blue: 0.32)
     static let holdMean = Color(red: 0.80, green: 0.65, blue: 1)
     static func trace(_ name: String) -> Color {
+        if ScopeFrame.jointStreamDivisor(for:[name]) != nil {
+            return trace(String(name.prefix(1))+(name.contains("Pair02D") ? "0":"1"))
+        }
         let streamPair = name.hasPrefix("Pair02D") || name.hasPrefix("Pair13D")
         let key = streamPair && ScopeFrame.streamPairDivisor(for:[name]) != nil
             ? (name.hasPrefix("Pair02D") ? "A0":"A1"):name

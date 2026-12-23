@@ -744,7 +744,7 @@ def waveform(length):
     return dict(role=0, engine=1, bytes=length, ops=seq)
 
 
-def fetch(block, seek_status=0xD3, points=1024, records=1, index=0, slot_bytes=16384, busy=(), window=None, acquiring=False, seek_confirm=None, *, columns=4, resident=None, bulk_turn=False):
+def fetch(block, seek_status=0xD3, points=1024, records=1, index=0, slot_bytes=16384, busy=(), window=None, acquiring=False, seek_confirm=None, *, columns=4, resident=None, bulk_turn=False, rolling_turn=False):
     """Run actual k734 and k717 against a stub memory/clock service.
 
     Bridge their input channel calls to NI k682/k683/k681 in an isolated
@@ -791,6 +791,8 @@ def fetch(block, seek_status=0xD3, points=1024, records=1, index=0, slot_bytes=1
         assert block<=slot_bytes and slot_bytes%128==0 and records<=count==capacity//slot_bytes
         assert [q.g(q.b+offset,4) for offset in (0xb0,0xb4,0xb8,0xbc)]==[count,words,2,capacity]
         assert q.g(q.tcfg+0x18)==records
+    if rolling_turn:
+        assert bulk_turn and (points, columns, block) == (1966080, 2, 7864576)
     if bulk_turn:
         assert window is not None and acquiring
         assert (points, columns, block) in ((122880, 2, 491776), (491520, 2, 1966336), (1966080, 2, 7864576))
@@ -819,7 +821,12 @@ def fetch(block, seek_status=0xD3, points=1024, records=1, index=0, slot_bytes=1
                 start = position * 4
                 assert bulk_window and resident is None and 0 <= start < (255 if eight else 1018 if large else 1628) * (block-256)
                 assert not start % 128 and start % slot_bytes <= slot_bytes - block
-                assert not position % points or start % slot_bytes in (0, slot_bytes - block)
+                if rolling_turn:
+                    # Live restarts its transfer grid at the start of each slot.
+                    local = start % slot_bytes
+                    assert local == slot_bytes - block or local % (block - 256) == 0
+                else:
+                    assert not position % points or start % slot_bytes in (0, slot_bytes - block)
             else:
                 limit = 407 if bulk_window else 326
                 assert resident is None and position % points == 0 and 0 <= position < limit * points

@@ -14,11 +14,14 @@ struct PassRequest {
     static_assert(limit==4 && !(PXIeJointSeriesTag&255u));
     constexpr unsigned pass() const {return unsigned(wire>>32)&255u;}
     constexpr uint64_t base() const {return wire&0xffff;}
-    constexpr bool valid() const {
-        return pass() && pass()<=limit && wire==(uint64_t(PXIeJointSeriesTag+pass())<<32 | base());
+    constexpr bool pulse() const {return (wire>>40)==(PXIePulseSeriesTag>>8);}
+    constexpr bool valid(bool extended=false) const {
+        const uint64_t tag=pulse() ? PXIePulseSeriesTag:PXIeJointSeriesTag;
+        return pass() && pass()<=(extended ? unsigned(PXIeClockSeriesLimit):limit) &&
+            (!pulse() || base()==3 || base()==(34u<<8 | 2u)) && wire==((tag+pass())<<32 | base());
     }
     static constexpr uint64_t receipt(unsigned n,uint64_t previous) {
-        return n && n<=limit && previous<=mask && (n==1)==(previous==0) ?
+        return n && n<=PXIeClockSeriesLimit && previous<=mask && (n==1)==(previous==0) ?
                uint64_t(n)<<61 | previous : 0;
     }
 };
@@ -30,16 +33,26 @@ struct Series {
     unsigned pass=0;
     uint64_t previous=0,first=0,last=0;
     bool archived=false;
+    // Only the signed clock calibration path can release the final
+    // three acquisition slots. Ordinary groups retain their old limit.
+    bool phaseQualified=false;
+    bool pulsePath=false;
 
     constexpr uint64_t ticket() const {return PassRequest::receipt(pass,previous);}
     constexpr bool complete() const {
-        return ticket() && previous<first && first<last && last<=PassRequest::mask;
+        return (pass<=PassRequest::limit || phaseQualified) && ticket() && previous<first && first<last && last<=PassRequest::mask;
     }
-    constexpr bool fresh() const {return !pass && !previous && !first && !last && !archived;}
-    constexpr bool next() const {return complete() && archived && pass<PassRequest::limit;}
+    constexpr bool fresh() const {return !pass && !previous && !first && !last && !archived && !phaseQualified && !pulsePath;}
+    constexpr bool next() const {return complete() && archived && pass<(phaseQualified?unsigned(PXIeClockSeriesLimit):PassRequest::limit);}
     constexpr bool allows(unsigned n) const {return n==pass+1 && (fresh() || next());}
-    bool open(unsigned n) {
+    bool open(unsigned n,bool pulse=false) {
         if (!allows(n)) return false;
+        // Pulse generation is opt-in on every request. It may only be
+        // selected in the disconnected first group. DUT work after group
+        // four may turn it off, but cannot turn a non-pulse series on.
+        if (n>1 && ((pulse && !pulsePath) || (!pulse && pulsePath && n<=PassRequest::limit))) return false;
+        // A measurement with output off closes the pulse path for this binding.
+        pulsePath=pulse;
         previous=last;
         first=last=0;
         pass=n;

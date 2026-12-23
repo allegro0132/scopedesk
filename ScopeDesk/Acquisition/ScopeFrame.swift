@@ -5,6 +5,57 @@ import Foundation
 struct ScopeFrame: Sendable {
     /// An explicit estimate stays distinct from a calibrated volt input in
     /// meters, exports and reopened CSV files, including nominal-clock views.
+    /// A corrected CSV carries the reference of the vertical axis even
+    /// after exporting just one channel. The voltage views are estimates.
+    enum FIRBand:String,CaseIterable,Sendable {
+        case fundamental="interleaveFIR",third="interleaveFIR3",fifth="interleaveFIR5"
+        var prefix:String {
+            switch self {
+            case .fundamental:return "fir-"
+            case .third:return "fir3-"
+            case .fifth:return "fir5-"
+            }
+        }
+        static func parse(_ text:String)->Self? {allCases.first{text.hasPrefix($0.prefix)}}
+    }
+
+    enum FIRDisplay:String,CaseIterable,Sendable {
+        case codes="code",input="mv-est",relative="delta-mv-est",tip10="delta-mv-est-10x"
+        var fromOpen:Bool {self == .relative || self == .tip10}
+        var unit:String {self == .codes ? "code":ScopeFrame.estimatedMV}
+        var factor:Int {self == .tip10 ? 10:1}
+
+        func accepts(_ channels:[String],simulated:Bool)->Bool {
+            guard !channels.isEmpty,channels.count<=2,Set(channels).count==channels.count else {return false}
+            if fromOpen {return !simulated && Set(channels).isSubset(of:["A0","B1"])}
+            return (self == .codes || channels.count==1) && Set(channels).isSubset(of:["A0","A1","B0","B1"])
+        }
+        func suffix(band:FIRBand,simulated:Bool)->String {
+            band.prefix+rawValue+(simulated ? "-sim":"")
+        }
+        static func parse(_ suffix:String)->Self? {
+            let base=suffix.hasSuffix("-sim") ? String(suffix.dropLast(4)):suffix
+            guard let band=FIRBand.parse(base) else {return nil}
+            return Self(rawValue:String(base.dropFirst(band.prefix.count)))
+        }
+        func describe(_ info:inout [String:String],band:FIRBand) {
+            info["softwareCorrection"]=band.rawValue
+            info["encoding"]="fractionalCode"
+            info["firDisplay"]=rawValue
+            info["relativeDelayVerified"]="false"
+            info["voltageVerified"]="false"
+            info["timebaseVerified"]="false"
+            info["physicalChannelsVerified"]="false"
+            info["calibrated"]="false"
+            if self != .codes {
+                info["levelEstimate"]=fromOpen ? "openReference":"fixedOffsetTable"
+                info["unit"]=unit
+                info["probeFactor"]=String(factor)
+                if fromOpen {info["perCardScale"]="true"}
+            }
+        }
+    }
+
     static let estimatedMV = "mV-est"
     static let modelMV = "mV-est-sim"
     static let estimatedABMV = "mV-est-ab"
@@ -21,14 +72,24 @@ struct ScopeFrame: Sendable {
     static func streamPairLabels(_ divisor:Int) -> [String] {
         ["Pair02D\(divisor)", "Pair13D\(divisor)"]
     }
+    static func jointStreamLabels(_ divisor:Int) -> [String] {
+        ["A","B"].flatMap {card in streamPairLabels(divisor).map {card+$0}}
+    }
+    static func jointStreamDivisor(for names:[String]) -> Int? {
+        guard (1...4).contains(names.count),Set(names).count==names.count else {return nil}
+        let subset=Set(names)
+        return [2500,500,125,50,40,38,37,36].first {subset.isSubset(of:jointStreamLabels($0))}
+    }
     static func streamPairDivisor(for names:[String]) -> Int? {
+        if let paired=jointStreamDivisor(for:names) {return paired}
         guard (1...2).contains(names.count), Set(names).count==names.count else { return nil }
         let subset=Set(names)
-        return streamDivisors.first { subset.isSubset(of:streamPairLabels($0)) }
+        return (streamDivisors+[16,17,18,19,36,37,38]).first { subset.isSubset(of:streamPairLabels($0)) }
     }
     static func describeStreamPairs(_ divisor:Int, in details:inout [String:String]) {
         details["divisor"]=String(divisor)
-        details["nominalGroupsPerSecond"]=String(1_250_000_000/divisor)
+        details["nominalGroupsPerSecond"]=1_250_000_000%divisor==0 ?
+            String(1_250_000_000/divisor):String(1.25e9/Double(divisor))
         details["layout"]="candidate02_13"
         details["streamInputLayout"]="02_13"
         details["samplesPerGroup"]="2"
@@ -120,7 +181,9 @@ struct ScopeFrame: Sendable {
         let interleaved = Self.streamPairDivisor(for: channels)
         if let divisor=interleaved {
             let info=metadata.details
-            guard !independent, info["layout"]=="candidate02_13", info["streamInputLayout"]=="02_13",
+            let joint=Self.jointStreamDivisor(for:channels) != nil
+            guard independent==(joint && unit==Self.estimatedMV),
+                  !joint || info["relativeDelayVerified"]=="false", info["layout"]=="candidate02_13", info["streamInputLayout"]=="02_13",
                   info["divisor"]==String(divisor), info["samplesPerGroup"]=="2",
                   info["sampleOrderVerified"]=="false", info["orderVerified"]=="false",
                   info["timebaseVerified"]=="false", info["physicalChannelsVerified"]=="false",
@@ -141,13 +204,27 @@ struct ScopeFrame: Sendable {
             throw ScopeError(L("Invalid CSV header, unit, or selection."))
         }
         let namesOK = independent ?
-            ((set.isSubset(of:Self.jointLanes) || set.isSubset(of:Self.jointPairs)) &&
+            ((set.isSubset(of:Self.jointLanes) || set.isSubset(of:Self.jointPairs) ||
+              Self.jointStreamDivisor(for:channels) != nil) &&
              metadata.details["relativeDelayVerified"]=="false" && metadata.details["timebaseVerified"]=="false") :
             (set.isSubset(of:Self.laneNames) || set.isSubset(of:Self.pairNames) || interleaved != nil ||
              (mean.map { String($0.width) } == metadata.details["streamMeanGroups"] &&
               mean.map { String($0.divisor) } == metadata.details["divisor"] &&
               metadata.details["streamMeanGroups"] != nil && metadata.details["layout"] == "streamMean02_13"))
-        let estimate = unit == Self.estimatedMV && namesOK && metadata.details["voltageVerified"] == "false" &&
+        let firLevel:Bool
+        if let value=metadata.details["firDisplay"] {
+            let info=metadata.details
+            guard let axis=FIRDisplay(rawValue:value),axis.accepts(channels,simulated:info["simulated"]=="true"),
+                  unit==axis.unit,info["encoding"]=="fractionalCode",info["timingMode"]=="nominal",
+                  info["relativeDelayVerified"]=="false",info["timebaseVerified"]=="false",
+                  FIRBand(rawValue:info["softwareCorrection"] ?? "") != nil,
+                  independent==axis.fromOpen,axis == .codes || info["probeFactor"]==String(axis.factor),
+                  let dt=intervalS,abs(dt-4e-10)<=4e-15 else {
+                throw ScopeError(L("Invalid CSV header, unit, or selection."))
+            }
+            firLevel=axis != .codes
+        } else {firLevel=false}
+        let estimate = unit == Self.estimatedMV && (namesOK || firLevel) && metadata.details["voltageVerified"] == "false" &&
             metadata.details["calibrated"] == "false" && metadata.details["physicalChannelsVerified"] == "false"
         let isMath = metadata.format == "math" && Self.mathUnit(unit)
         guard Set(channels) == Set(values.keys), channels.count == values.count,
@@ -339,9 +416,15 @@ struct ScopeFrame: Sendable {
         let displayUnit = estimate && metadata.details["perCardScale"]=="true" ?
             (model ? Self.modelABMV:Self.estimatedABMV) : (model ? Self.modelMV:unit)
         let rawUnit=metadata.details["simulated"]=="true" ? "signed10-sim":"signed10"
-        let suffix = (averaged ? "mean-" : "") + (signedDMA ? rawUnit : displayUnit)
+        let band=FIRBand(rawValue:metadata.details["softwareCorrection"] ?? "")
+        let display=FIRDisplay(rawValue:metadata.details["firDisplay"] ?? "code") ?? .codes
+        let corrected = unit==display.unit && metadata.details["encoding"]=="fractionalCode" &&
+            band != nil && nominalClock &&
+            display.accepts(channels,simulated:metadata.details["simulated"]=="true")
+        let suffix = corrected ? display.suffix(band:band ?? .fundamental,simulated:metadata.details["simulated"]=="true") :
+            (averaged ? "mean-" : "") + (signedDMA ? rawUnit : displayUnit)
         let names = channels.map { unit == "V" ? $0 : "\($0)_\(suffix)" }
-        let clockColumn = nominalClock && (signedDMA || estimate) ? "nominal_time_s" : "time_s"
+        let clockColumn = nominalClock && (signedDMA || estimate || corrected) ? "nominal_time_s" : "time_s"
         let header = [intervalS == nil ? "sample" : clockColumn] + names
         var out = Data((header.joined(separator: ",") + "\n").utf8)
         for i in 0..<count {

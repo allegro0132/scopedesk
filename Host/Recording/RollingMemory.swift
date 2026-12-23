@@ -1,0 +1,618 @@
+import Foundation
+import Darwin
+
+/// The selector set is closed. User input never specifies a clock word,
+/// DMA window, credit, address, or arbitrary integer decimation.
+enum RollingRate: Int, CaseIterable, Codable, Sendable {
+    case mb4=4, mb20=20, mb80=80, mb125=125, mb200=200, mb250=250, mb263=263, mb270=270,
+         mb278=278, mb400=400,
+         mb500=500, mb526=526, mb556=556, mb588=588, mb625=625, mb667=667
+    var method:UInt32 {
+        switch self {
+        case .mb4: return UInt32(PXIeRolling4)
+        case .mb20: return UInt32(PXIeRolling20)
+        case .mb80: return UInt32(PXIeRolling80)
+        case .mb125: return UInt32(PXIeRolling125)
+        case .mb200: return UInt32(PXIeRolling200)
+        case .mb250: return UInt32(PXIeRolling250)
+        case .mb263: return UInt32(PXIeRolling263)
+        case .mb270: return UInt32(PXIeRolling270)
+        case .mb278: return UInt32(PXIeRolling278)
+        case .mb400: return UInt32(PXIeRolling400)
+        case .mb526: return UInt32(PXIeRolling526)
+        case .mb588: return UInt32(PXIeRolling588)
+        case .mb500: return UInt32(PXIeRolling500)
+        case .mb556: return UInt32(PXIeRolling556)
+        case .mb625: return UInt32(PXIeRolling625)
+        case .mb667: return UInt32(PXIeRolling667)
+        }
+    }
+    var selector:UInt64 {UInt64(method)}
+    var pairSelector:UInt64? {
+        switch self {
+        case .mb4: return UInt64(PXIeRollingPair4)
+        case .mb20: return UInt64(PXIeRollingPair20)
+        case .mb80: return UInt64(PXIeRollingPair80)
+        case .mb200: return UInt64(PXIeRollingPair200)
+        case .mb250: return UInt64(PXIeRollingPair250)
+        case .mb263: return UInt64(PXIeRollingPair263)
+        case .mb270: return UInt64(PXIeRollingPair270)
+        case .mb278: return UInt64(PXIeRollingPair278)
+        default: return nil
+        }
+    }
+    static let pairVersion=Int(PXIeRollingPairAPI)-0x51600000+5
+    static func choices(paired:Bool,version:Int?)->[Self] {
+        let limit=version ?? TomicFrontPreset.current
+        return allCases.filter {$0.firstVersion<=limit && (!paired || $0.pairSelector != nil)}
+    }
+    var divisor:Int {Int(PXIeRollingDivisor(selector))}
+    var period:Double {Double(divisor*4)/5}
+    var bytesPerSecond:Double {1e10/Double(divisor)}
+    var samplesPerSecond:Double {2.5e9/Double(divisor)}
+    var firstVersion:Int {
+        switch self {
+        case .mb263,.mb270: return Int(PXIeIntermediateRollingAPI)-0x51600000+5
+        case .mb250,.mb278,.mb526,.mb588: return Int(PXIeExtendedRollingAPI)-0x51600000+5
+        case .mb556,.mb625: return Int(PXIeFineRollingAPI)-0x51600000+5
+        default: return 293
+        }
+    }
+    var block:Int {Int(PXIeRollingBlock(selector))}
+    var large:Bool {PXIeRollingMapping(selector)==PXIeSweep8M}
+    var mappedBytes:Int {large ? PXIeEightBytes:PXIeRingBytes}
+    var label:String {
+        String(format:"%.4g MB/s · %.5g MS/s/ch",bytesPerSecond/1e6,samplesPerSecond/1e6)
+    }
+}
+
+/// Distance in bytes beyond the cursor required for this transfer. On a
+/// turn the tail already needs a full head window. Subtracting the normal
+/// read-ahead and guard avoids making every seam look like a stall.
+struct RollingBacklog: Codable, Equatable, Sendable {
+    static let firstVersion=Int(PXIeFineRollingAPI)-0x51600000+5
+    static let warning=UInt64(PXIeRingStride)/4
+    static let limit=UInt64(PXIeRingStride)/2
+    let latestBytes,peakBytes:UInt64
+    var tripped:Bool {peakBytes>=Self.limit}
+
+    init(_ bytes:UInt64,after previous:Self?=nil) {
+        latestBytes=bytes
+        peakBytes=max(bytes,previous?.peakBytes ?? 0)
+    }
+
+    init(_ a:Self,_ b:Self) {
+        latestBytes=max(a.latestBytes,b.latestBytes)
+        peakBytes=max(a.peakBytes,b.peakBytes)
+    }
+
+    func valid(rate:RollingRate,frames:Int,last:PXIeRollingPath,cursor:UInt64)->Bool {
+        let first=UInt64(rate.block+PXIeStreamOverlap+PXIeStreamGuard+64)
+        return latestBytes%64==0 && peakBytes%64==0 && latestBytes<=peakBytes &&
+            peakBytes<UInt64(PXIeRingStride-PXIeStreamGuard)-first &&
+            (frames>1 || latestBytes==peakBytes) && cursor>last.ready &&
+            latestBytes<cursor-last.ready && peakBytes<cursor-first
+    }
+}
+
+struct RollingReceipt: Codable, Equatable, Sendable {
+    let card,registryID:String
+    let version,round:Int
+    let rate:RollingRate
+    let capacityBytes,retainedBytes:Int
+    let acquiredBytes,firstGroup,droppedFromHistory:UInt64
+    let frames,laps,peakOutstanding,maximumMasterUS:Int
+    let startCursor,previousStop,finalCursor,stopCursor,elapsedUS:UInt64
+    let elapsedHostUS:UInt64
+    let nominalBytesPerSecond,measuredBytesPerSecond:Double
+    let sampleIntervalNS:Double
+    let centers:[Int]
+    let restored:Bool
+    var backlog:RollingBacklog? = nil
+    var launch:RingStart? = nil
+
+    /// Validate archive geometry independently of any current service.
+    /// The file carries the final retained interval, possibly starting in
+    /// the middle of a device lap. It cannot be supplied for a new ARM.
+    private var repeatedStart:Bool {version>=Int(PXIeRollingRearmAPI)-0x51600000+5 && previousStop != 0}
+    func validateForReplay() throws {
+        var path=PXIeRollingPath()
+        guard (rate.firstVersion...TomicFrontPreset.current).contains(version),["A","B"].contains(card),
+              registryID.hasPrefix("0x"),let entry=UInt64(registryID.dropFirst(2),radix:16),
+              entry>0,registryID=="0x"+String(entry,radix:16),
+              (1...65535).contains(round),restored,centers.count==2,
+              centers.allSatisfy({(1..<65535).contains($0)}),
+              RollingMemory.sizes.contains(where:{$0<<20==capacityBytes}),
+              frames>0,frames<=Int(PXIeRollingMaxFrames),
+              (1...min(frames,PXIeBulkSlots)).contains(peakOutstanding),
+              maximumMasterUS>0,maximumMasterUS<Int(PXIeRollingLeaseUS),
+              PXIeRollingBoundary(rate.selector,UInt32(frames)) != 0,
+              PXIeRollingAt(rate.selector,UInt32(frames-1),&path) != 0,
+              acquiredBytes==path.end,
+              retainedBytes==min(UInt64(capacityBytes),acquiredBytes),
+              droppedFromHistory==acquiredBytes-UInt64(retainedBytes),
+              firstGroup==droppedFromHistory/8,droppedFromHistory%8==0,
+              laps==Int(acquiredBytes/UInt64(PXIeRingStride)),
+              (previousStop==0)==(round==1),previousStop%64==0,
+              startCursor%64==0,startCursor>=64,
+              startCursor<UInt64(rate.block+PXIeStreamOverlap+PXIeStreamGuard+64),
+              stopCursor>=finalCursor,PXIeRollingWithin(&path,finalCursor) != 0,
+              PXIeRollingWithin(&path,stopCursor) != 0,
+              (version>=RollingBacklog.firstVersion) == (backlog != nil),
+              backlog?.valid(rate:rate,frames:frames,last:path,cursor:finalCursor) != false,
+              elapsedUS>0,elapsedHostUS>0,elapsedUS<UInt64(frames)*UInt64(PXIeRollingLeaseUS),
+              sampleIntervalNS==Double(rate.period)*0.5,
+              abs(nominalBytesPerSecond/rate.bytesPerSecond-1)<1e-14,
+              abs(measuredBytesPerSecond*Double(elapsedUS)/Double(acquiredBytes)*1e-6-1)<1e-14
+        else {throw RollingMemory.invalid}
+        if let launch {
+            let words=launch.words
+            guard version>=RollingRate.pairVersion,rate.pairSelector != nil,peakOutstanding==1,
+                  words.count==32,words[0]&0xffff_ffff==UInt64(version-5+0x51600000),
+                  words[26]>>32==0xc03,words[27]&0xffff_ffff==0xc03,
+                  words[23]>>32<=startCursor,words[31]>=words[12],
+                  words[31]-words[12]>=elapsedUS,words[31]>=words[30],
+                  words[31]-words[30]<=elapsedHostUS else {throw RollingMemory.invalid}
+            _=try StartProof.inspect(words,card:card,entry:entry,replay:true,stream:true,liveFrames:frames,
+                                     liveRearm:repeatedStart)
+        }
+    }
+
+    /// Match complete payload intervals. The driver journals can be at
+    /// different rounds when an earlier single-card Live run took place.
+    @discardableResult func validatePair(_ other:Self) throws -> DuoStart {
+        try validateForReplay()
+        try other.validateForReplay()
+        guard card=="A",other.card=="B",registryID != other.registryID,version==other.version,
+              frames==other.frames,rate==other.rate,capacityBytes==other.capacityBytes,
+              acquiredBytes==other.acquiredBytes,firstGroup==other.firstGroup,
+              retainedBytes==other.retainedBytes,elapsedHostUS==other.elapsedHostUS,
+              let a=launch,let b=other.launch,
+              let ia=UInt64(registryID.dropFirst(2),radix:16),
+              let ib=UInt64(other.registryID.dropFirst(2),radix:16),
+              max(a.words[11],b.words[7])<a.words[12]+elapsedUS,
+              a.words[12]+elapsedUS < b.words[12]+other.elapsedUS,
+              b.words[12]+other.elapsedUS<=min(a.words[31],b.words[31])
+        else {throw RollingMemory.invalid}
+        let event=try DuoStart.check([a,b],ids:[ia,ib],liveFrames:frames,liveRearm:[repeatedStart,other.repeatedStart])
+        guard event.pulses==1,event.route=="PXI_Trig0",event.source=="A" else {throw RollingMemory.invalid}
+        return event
+    }
+}
+
+/// A display trigger never changes the acquisition. Capture continues into
+/// the ring on a missing edge. A fixed selection uses absolute group indices
+/// and never snaps to a newer range after a wrap.
+struct RollingDetail:Equatable,Sendable {
+    static let sizes=[64,256,1024,4096]
+    enum Edge:Int,CaseIterable,Sendable {
+        case free,up0,down0,up1,down1
+        var input:Int {self == .up1 || self == .down1 ? 1:0}
+        var rising:Bool {self == .up0 || self == .up1}
+    }
+    let samples:Int
+    var edge:Edge = .free
+    var threshold:Int=0
+    var startGroup:UInt64?
+    static let scanLimit=131072
+    var valid:Bool {
+        Self.sizes.contains(samples) && (-510...509).contains(threshold)
+            && (startGroup==nil || edge == .free)
+    }
+
+    /// Use the most recent confirmed crossing, with a two-code hysteresis
+    /// on either side. The interpolated marker is display metadata. All
+    /// points are original codes, including the other input at that time.
+    fileprivate func render(_ copy:Data,begin:UInt64,progress:RollingMemory.Progress) -> RollingMemory.View {
+        copy.withUnsafeBytes { (buffer:UnsafeRawBufferPointer) in
+            let n=buffer.count/4
+            func code(_ sample:Int,_ ch:Int)->Int16 {
+                Int16(littleEndian:buffer.loadUnaligned(fromByteOffset:4*sample+2*ch,as:Int16.self)) >> 6
+            }
+            let lead=samples/4
+            var at=n-samples
+            var anchor:Double?
+            if edge != .free && n>=samples {
+                let direction=edge.rising ? 1:-1
+                var armed=false,crossed:Int?,fraction=0.0
+                var previous=0
+                for i in 0..<n {
+                    let v=(Int(code(i,edge.input))-threshold)*direction
+                    if v <= -2 {armed=true}
+                    if v<0 {crossed=nil}
+                    if armed && previous<0 && v>=0 {
+                        crossed=i
+                        fraction=Double(-previous)/Double(v-previous)
+                    }
+                    if v>=2,let k=crossed {
+                        if k>=lead && k<=n-samples+lead {
+                            at=k-lead
+                            anchor=Double(lead-1)+fraction
+                        }
+                        armed=false
+                        crossed=nil
+                    }
+                    previous=v
+                }
+            }
+            var out=[PXIeRollingTile]()
+            out.reserveCapacity(samples)
+            for i in at..<(at+samples) {
+                let a=code(i,0),b=code(i,1)
+                out.append(PXIeRollingTile(lo0:a,hi0:a,lo1:b,hi1:b))
+            }
+            let first=begin+UInt64(at)
+            return .init(progress:progress,firstSample:first,endSample:first+UInt64(samples),columns:out,
+                         detail:self,crossing:anchor)
+        }
+    }
+}
+
+/// Single writer, multiple readers. No copy of the complete session or
+/// work queue grows with run time. A tail stays outside the visible ring
+/// until both full head copies agree. Absolute group numbers never wrap.
+final class RollingMemory: @unchecked Sendable {
+    static let sizes=[16,32,64,128,256,512,1024]
+    static var invalid:ScopeError {ScopeError("Live 采集数据、读写顺序或设备状态异常")}
+    static let tile=Int(PXIeRollingTileBytes)
+    let rate:RollingRate
+    let capacity:Int
+    let companion:RollingMemory?
+    private let bytes:UnsafeMutableRawPointer
+    private let tiles:UnsafeMutablePointer<PXIeRollingTile>
+    private let lock=NSLock()
+    private var written:UInt64=0
+    private var frameCount=0
+    private var high=0
+    private var backlog:RollingBacklog?
+    private var lastUS:UInt64=0
+    private var ended:RollingReceipt?
+    private var failed=false
+    private var stopping=false
+
+    /// Per-input affine conversion for an immutable view. Install it from
+    /// the checked front-end plan before the first frame. Neither the ring
+    /// nor the trigger comparator ever receives a converted sample.
+    struct Preview:Sendable,Equatable {
+        let card,registryID:String
+        let version,round:Int
+        let scales:[CenteredLevels.Scale]
+
+        func matches(_ r:RollingReceipt)->Bool {
+            card==r.card && registryID==r.registryID && version==r.version &&
+                round==r.round && scales.map(\.offsetDAC)==r.centers
+        }
+    }
+    private var preview:Preview?
+
+    func installPreview(_ value:Preview) throws {
+        lock.lock()
+        defer {lock.unlock()}
+        guard !failed,ended==nil,written==0,frameCount==0,preview==nil,
+              value.card=="A" || value.card=="B",!value.registryID.isEmpty,
+              (1...65535).contains(value.round),value.scales.count==2,
+              value.scales.enumerated().allSatisfy({ i,s in
+                  s.input==i && s.columns==[i,i+2] && (0...65535).contains(s.offsetDAC) &&
+                  s.mvPerCode>0 && s.mvPerCode<10 && abs(s.zeroMV)<1000
+              }) else {throw Self.invalid}
+        preview=value
+    }
+
+    struct Progress:Sendable {
+        let bytes:UInt64
+        let retained:Int
+        let capacity:Int
+        let frames:Int
+        let highWater:Int
+        let backlog:RollingBacklog?
+        let elapsedUS:UInt64
+        let stopping:Bool
+        var groups:Range<UInt64> {(bytes-UInt64(retained))/8..<bytes/8}
+        var laps:UInt64 {bytes/UInt64(PXIeRingStride)}
+        var throughput:Double {elapsedUS==0 ? 0:Double(bytes)/Double(elapsedUS)}
+        // A can be one verified window ahead of B. Only sample indices
+        // still in both memories count toward a four-channel snapshot.
+        func intersection(_ b:Self) -> Self? {
+            guard capacity==b.capacity else {return nil}
+            let last=min(bytes,b.bytes),first=max(bytes-UInt64(retained),b.bytes-UInt64(b.retained))
+            guard last>=first else {return nil}
+            let lag:RollingBacklog?
+            if let backlog,let other=b.backlog {lag=RollingBacklog(backlog,other)}
+            else {lag=backlog ?? b.backlog}
+            return Self(bytes:last,retained:Int(last-first),capacity:capacity,
+                        frames:min(frames,b.frames),highWater:max(highWater,b.highWater),backlog:lag,
+                        elapsedUS:max(elapsedUS,b.elapsedUS),stopping:stopping || b.stopping)
+        }
+    }
+    struct View:Sendable {
+        let progress:Progress
+        let firstSample,endSample:UInt64
+        var firstGroup:UInt64 {firstSample/2}
+        let columns:[PXIeRollingTile]
+        let detail:RollingDetail?
+        let crossing:Double?
+        var other:[PXIeRollingTile]?=nil
+        var triggerOnB=false
+        var preview:Preview?=nil
+        var peerPreview:Preview?=nil
+
+        func displayScales(card:String)->[CenteredLevels.Scale]? {
+            guard let preview,preview.card==card else {return nil}
+            if other==nil {return preview.scales}
+            guard card=="A",let peerPreview,peerPreview.card=="B" else {return nil}
+            return preview.scales+peerPreview.scales
+        }
+    }
+
+    init(rate:RollingRate,capacityMiB:Int,paired:Bool=false) throws {
+        guard Self.sizes.contains(capacityMiB),!paired || rate.pairSelector != nil else {throw Self.invalid}
+        let n=capacityMiB<<20
+        guard n>=2*rate.block,n%Self.tile==0 else {throw Self.invalid}
+        try StreamMemory.require((paired ? 2:1)*(n+n/256+rate.mappedBytes+4*rate.block))
+        companion=paired ? try RollingMemory(rate:rate,capacityMiB:capacityMiB):nil
+        guard let storage=malloc(n) else {throw Self.invalid}
+        guard let bins=malloc(n/Self.tile*MemoryLayout<PXIeRollingTile>.stride) else {
+            free(storage)
+            throw Self.invalid
+        }
+        bytes=storage
+        tiles=bins.bindMemory(to:PXIeRollingTile.self,capacity:n/Self.tile)
+        self.rate=rate
+        capacity=n
+    }
+    deinit {free(bytes);free(tiles)}
+
+    func requestStop() {lock.lock();stopping=true;lock.unlock()}
+    var stopRequested:Bool {lock.lock();defer {lock.unlock()};return stopping}
+    func discard() {lock.lock();failed=true;ended=nil;lock.unlock()}
+    var receipt:RollingReceipt? {lock.lock();defer {lock.unlock()};return ended}
+
+    private func metrics()->Progress {
+        Progress(bytes:written,retained:Int(min(written,UInt64(capacity))),capacity:capacity,
+                 frames:frameCount,highWater:high,backlog:backlog,elapsedUS:lastUS,stopping:stopping)
+    }
+    var progress:Progress {lock.lock();defer {lock.unlock()};return metrics()}
+    fileprivate enum Poll {case busy,invalid,current(Progress)}
+    fileprivate func displayProgress()->Poll {
+        guard lock.try() else {return .busy}
+        defer {lock.unlock()}
+        return failed ? .invalid:.current(metrics())
+    }
+
+    private func copy(_ data:Data,at start:UInt64) {
+        let base=Int(start%UInt64(capacity))
+        data.withUnsafeBytes { (input:UnsafeRawBufferPointer) in
+            guard let src=input.baseAddress else {return}
+            func part(_ source:Int,_ dest:Int,_ n:Int) {
+                guard n>0 else {return}
+                let address=bytes.advanced(by:dest)
+                address.copyMemory(from:src.advanced(by:source),byteCount:n)
+                PXIeRollingEnvelope(address.assumingMemoryBound(to:Int16.self),
+                                    tiles+dest/Self.tile,UInt32(n/Self.tile))
+            }
+            let first=min(data.count,capacity-base)
+            part(0,base,first)
+            part(first,0,data.count-first)
+        }
+    }
+
+    /// Called while the slot is owned by this reader. An unsuccessful ACK
+    /// invalidates the whole run before any consumer can see the new bytes.
+    func append(_ data:Data,tail:Data,at start:UInt64,frames:Int,highWater:Int,us:UInt64,
+                backlog:RollingBacklog?=nil,acknowledge:()->Bool) throws {
+        let count=data.count+tail.count
+        lock.lock()
+        defer {lock.unlock()}
+        guard ended==nil,!failed,start==written,count>0,count<=capacity,
+              data.count%Self.tile==0,tail.count%Self.tile==0,
+              UInt64(count)<=UInt64.max-written,frames>frameCount,us>lastUS,
+              (1...PXIeBulkSlots).contains(highWater) else {throw Self.invalid}
+        copy(tail,at:start)
+        copy(data,at:start+UInt64(tail.count))
+        guard acknowledge() else {failed=true;throw Self.invalid}
+        written+=UInt64(count)
+        frameCount=frames
+        high=max(high,highWater)
+        self.backlog=backlog
+        lastUS=us
+    }
+
+    /// Fill a private ring from a verified archive in bounded chunks. No
+    /// service, DMA reader or live session is created. The loader must
+    /// return complete tiles and finish the digest check before returning.
+    static func restore(_ r:RollingReceipt,scales:[CenteredLevels.Scale]?=nil,load:(_ write:(Data)throws->Void)throws->Void) throws -> RollingMemory {
+        try r.validateForReplay()
+        let memory=try RollingMemory(rate:r.rate,capacityMiB:r.capacityBytes>>20)
+        if let scales {
+            try memory.installPreview(.init(card:r.card,registryID:r.registryID,version:r.version,round:r.round,scales:scales))
+        }
+        var cursor=r.droppedFromHistory
+        try load { block in
+            guard !block.isEmpty,block.count%Self.tile==0,UInt64(block.count)<=r.acquiredBytes-cursor
+            else {throw invalid}
+            memory.copy(block,at:cursor)
+            cursor+=UInt64(block.count)
+        }
+        guard cursor==r.acquiredBytes else {throw invalid}
+        memory.written=cursor
+        memory.frameCount=r.frames
+        memory.high=r.peakOutstanding
+        memory.backlog=r.backlog
+        memory.lastUS=r.elapsedUS
+        memory.stopping=true
+        try memory.seal(r)
+        return memory
+    }
+
+    func seal(_ receipt:RollingReceipt) throws {
+        lock.lock()
+        defer {lock.unlock()}
+        guard !failed,ended==nil,receipt.restored,receipt.rate==rate,receipt.acquiredBytes==written,
+              receipt.retainedBytes==metrics().retained,receipt.firstGroup==metrics().groups.lowerBound,
+              receipt.capacityBytes==capacity,receipt.frames==frameCount,frameCount>0,
+              receipt.backlog==backlog,preview?.matches(receipt) != false else {throw Self.invalid}
+        ended=receipt
+    }
+
+    /// A UI poll can miss a refresh. It never delays an ACK waiting for
+    /// a render queue or drops samples when the main thread is busy.
+    func view(columns:Int,latestGroups:Int?=nil,shared:Progress?=nil) -> View? {
+        guard columns>0,columns<=8192,lock.try() else {return nil}
+        defer {lock.unlock()}
+        guard !failed,written>0 else {return nil}
+        let p=shared ?? metrics(),maxTiles=p.retained/Self.tile
+        guard maxTiles>0,p.bytes<=written,p.retained<=capacity,p.bytes%UInt64(Self.tile)==0 else {return nil}
+        let groupsPerTile=Self.tile/8
+        let n=latestGroups.map {max(1,min($0/groupsPerTile,maxTiles))} ?? maxTiles
+        let from=p.bytes-UInt64(n*Self.tile),start=Int(from%UInt64(capacity))/Self.tile
+        guard from>=metrics().groups.lowerBound*8 else {return nil}
+        let size=min(n,columns)
+        var bins=[PXIeRollingTile](repeating:PXIeRollingTile(),count:size)
+        bins.withUnsafeMutableBufferPointer {
+            PXIeRollingReduce(tiles,UInt32(capacity/Self.tile),UInt32(start),UInt32(n),$0.baseAddress,UInt32(size))
+        }
+        return View(progress:p,firstSample:from/4,endSample:p.bytes/4,columns:bins,detail:nil,crossing:nil,preview:preview)
+    }
+
+    /// Copy at most 512 KiB under the reader lock. Search and rendering
+    /// happen on the private copy after the DMA reader can make progress.
+    func detailView(_ request:RollingDetail,shared:Progress?=nil,at sample:UInt64?=nil) -> View? {
+        guard request.valid,sample==nil || (request.edge == .free && request.startGroup==nil),
+              lock.try() else {return nil}
+        let p:Progress, start:UInt64, snapshot:Data, scale:Preview?
+        do {
+            defer {lock.unlock()}
+            p=shared ?? metrics()
+            guard !failed,p.retained>=request.samples*4,p.bytes<=written else {return nil}
+            let count=request.edge == .free ? request.samples:min(RollingDetail.scanLimit,p.retained/4)
+            if let sample {
+                guard sample>=p.groups.lowerBound*2,sample<=p.bytes/4-UInt64(count) else {return nil}
+                start=sample
+            } else if let pin=request.startGroup {
+                guard pin>=p.groups.lowerBound,pin<=p.groups.upperBound-UInt64(count/2) else {return nil}
+                start=pin*2
+            } else {
+                start=p.bytes/4-UInt64(count)
+            }
+            guard start>=metrics().groups.lowerBound*2 else {return nil}
+            scale=preview
+            snapshot=copyOut(startByte:start*4,count:count*4)
+        }
+        var result=request.render(snapshot,begin:start,progress:p)
+        result.preview=scale
+        return result
+    }
+
+    private func copyOut(startByte:UInt64,count n:Int) -> Data {
+        let start=Int(startByte%UInt64(capacity))
+        let first=min(n,capacity-start)
+        var data=Data(count:n)
+        data.withUnsafeMutableBytes { (dst:UnsafeMutableRawBufferPointer) in
+            dst.baseAddress!.copyMemory(from:bytes+start,byteCount:first)
+            if n>first { (dst.baseAddress!+first).copyMemory(from:bytes,byteCount:n-first) }
+        }
+        return data
+    }
+
+    /// Stale selections are rejected. Group numbers are absolute from ARM,
+    /// even when the current oldest group falls in the middle of an ADC page.
+    func read(_ range:Range<UInt64>) throws -> Data {
+        lock.lock()
+        defer {lock.unlock()}
+        let kept=metrics().groups
+        guard !failed,!range.isEmpty,range.lowerBound>=kept.lowerBound,range.upperBound<=kept.upperBound,
+              range.upperBound-range.lowerBound<=UInt64(ended==nil ? 131072:1048576) else {throw Self.invalid}
+        return copyOut(startByte:range.lowerBound*8,count:Int(range.upperBound-range.lowerBound)*8)
+    }
+}
+
+/// The scope view and its time axis are one immutable snapshot. A display
+/// hold pins only the displayed points. Counters keep following acquisition
+/// and reveal when the raw samples under a held trace have been overwritten.
+struct RollingDisplay {
+    private var source:ObjectIdentifier?
+    private var peer:ObjectIdentifier?
+    private var division=1
+    private(set) var trace:RollingMemory.View?
+    private(set) var progress:RollingMemory.Progress?
+
+    var overwritten:UInt64 {
+        guard let trace,let progress else {return 0}
+        let first=trace.firstSample
+        let stop=min(progress.groups.lowerBound*2,trace.endSample)
+        return stop>first ? (stop-first)*4:0
+    }
+
+    /// Return false if there was no display change. Never wait on an
+    /// in-flight DMA copy and never retain a pointer to a mutable slot.
+    @discardableResult mutating func poll(_ memory:RollingMemory?,hold:Bool,division:Int,
+                                           columns:Int=1440,detail:RollingDetail?=nil,
+                                           companion:RollingMemory?=nil,triggerOnB:Bool=false) -> Bool {
+        let id=memory.map(ObjectIdentifier.init),peerID=companion.map(ObjectIdentifier.init)
+        let changed=source != id || peer != peerID
+        if changed {
+            source=id
+            peer=peerID
+            trace=nil
+            progress=nil
+        }
+        guard let memory else {return changed}
+        var result=memory.displayProgress()
+        if let companion,case .current(let current)=result {
+            switch companion.displayProgress() {
+            case .busy:return changed
+            case .invalid:result = .invalid
+            case .current(let second):
+                guard memory !== companion,memory.rate==companion.rate,
+                      let status=current.intersection(second) else {return changed}
+                result = .current(status)
+            }
+        }
+        switch result {
+        case .busy:return changed
+        case .invalid:
+            let populated=trace != nil || progress != nil
+            trace=nil
+            progress=nil
+            return populated || changed
+        case .current(let status):
+            if hold && trace != nil {
+                if status.bytes==progress?.bytes,status.retained==progress?.retained {return changed}
+                progress=status
+                return true
+            }
+            let steps=[1,4,16,64].contains(division) ? division:1
+            let fromB=triggerOnB && companion != nil && detail != nil && detail?.edge != .free
+            if self.division==steps && status.bytes==trace?.progress.bytes &&
+               status.retained==trace?.progress.retained && detail==trace?.detail &&
+               trace?.triggerOnB==fromB {return changed}
+            let n=steps>1 ? memory.capacity/(8*steps):nil
+            let lead=fromB ? (companion ?? memory):memory
+            let shared=companion==nil ? nil:status
+            let value:RollingMemory.View?
+            if let detail {value=lead.detailView(detail,shared:shared)}
+            else {value=lead.view(columns:columns,latestGroups:n,shared:shared)}
+            guard var sample=value else {return changed}
+            if let companion {
+                let mirror=fromB ? memory:companion
+                let other:RollingMemory.View?
+                if let detail {
+                    // A threshold can select an odd sample. Reusing the
+                    // containing two-sample group would shift one trace.
+                    other=mirror.detailView(.init(samples:detail.samples),shared:shared,at:sample.firstSample)
+                } else {other=mirror.view(columns:columns,latestGroups:n,shared:shared)}
+                guard let other,sample.firstSample==other.firstSample,sample.endSample==other.endSample,
+                      sample.columns.count==other.columns.count else {return changed}
+                sample=RollingMemory.View(progress:status,firstSample:sample.firstSample,endSample:sample.endSample,
+                              columns:fromB ? other.columns:sample.columns,detail:detail,crossing:sample.crossing,
+                              other:fromB ? sample.columns:other.columns,triggerOnB:fromB,
+                              preview:fromB ? other.preview:sample.preview,
+                              peerPreview:fromB ? sample.preview:other.preview)
+            }
+            self.division=steps
+            trace=sample
+            progress=sample.progress
+            return true
+        }
+    }
+}

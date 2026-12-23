@@ -16,6 +16,9 @@ DESK = ROOT / "ScopeDesk"
 FORMATS = set("pxdepth pxstream pxedge pxfast pxjoint pxduo pxpassive pxinput pxmanual pxburst pxreturn".split())
 
 
+PACKAGES = {"pxlive", "pxphase"}
+
+
 class RecordingTypes(unittest.TestCase):
     @staticmethod
     def plist():
@@ -26,10 +29,26 @@ class RecordingTypes(unittest.TestCase):
         model = (DESK / "App/DeskModel.swift").read_text()
         formats = set(re.findall(r'case "(px\w+)":', decoder.split('switch url.pathExtension.lowercased() {', 1)[1].split('default:', 1)[0]))
         self.assertEqual(formats, FORMATS)
-        for marker in ("func open(_ url: URL)", "func choose()"):
-            code = model.split(marker, 1)[1].split("\n    }", 1)[0]
-            self.assertEqual(set(re.findall(r'"(px\w+)"', code)), formats)
-        self.assertIn("if url.isFileURL { desk.open(url) }", (DESK / "App/Workspace.swift").read_text())
+        def method(marker):
+            return model.split(marker, 1)[1].split("\n    }", 1)[0]
+
+        def types(marker):
+            return set(re.findall(r'"(px\w+)"', method(marker)))
+
+        self.assertEqual(types("func open(_ url: URL)"), formats)
+        self.assertIn("liveFolder(url)", method("func open(_ url: URL)"))
+        self.assertEqual(types("func liveFolder("), {"pxlive"})
+        self.assertEqual(types("func chooseLive()"), {"pxlive"})
+        phase = (DESK / "App/DeskPhaseArchive.swift").read_text()
+        self.assertIn('root.pathExtension.lowercased()=="pxphase"', phase)
+        for marker in ("func open(_ url: URL)", "func chooseSD200()"):
+            self.assertIn("DeskPhaseArchive.folder(for:url)", method(marker))
+            self.assertIn("openPhase(folder)", method(marker))
+        for marker in ("func choose()", "func chooseSD200()"):
+            self.assertEqual(types(marker), formats | PACKAGES)
+        ui = (DESK / "App/Workspace.swift").read_text()
+        self.assertIn("if url.isFileURL { desk.open(url) }", ui)
+        self.assertIn(".dropDestination(for:URL.self)", ui)
 
     def test_record_types(self):
         info = self.plist()
@@ -38,17 +57,18 @@ class RecordingTypes(unittest.TestCase):
         self.assertEqual(records["CFBundleTypeRole"], "Viewer")
         self.assertEqual(records["LSHandlerRank"], "Alternate")
         declarations = info["UTImportedTypeDeclarations"]
-        self.assertEqual(len(declarations), len(FORMATS))
+        self.assertEqual(len(declarations), len(FORMATS | PACKAGES))
         ids = []
         for item in declarations:
             tags = item["UTTypeTagSpecification"]
             self.assertEqual(list(tags), ["public.filename-extension"])
             extension, = tags["public.filename-extension"]
-            self.assertIn(extension, FORMATS)
+            self.assertIn(extension, FORMATS | PACKAGES)
             self.assertEqual(item["UTTypeIdentifier"], "com.allegro.scopedesk.sd200." + extension)
-            self.assertEqual(set(item["UTTypeConformsTo"]), {"public.data", "public.content"})
+            kind = "com.apple.package" if extension in PACKAGES else "public.data"
+            self.assertEqual(set(item["UTTypeConformsTo"]), {kind, "public.content"})
             ids.append(item["UTTypeIdentifier"])
-        self.assertEqual(len(set(ids)), len(FORMATS))
+        self.assertEqual(len(set(ids)), len(FORMATS | PACKAGES))
         self.assertCountEqual(records["LSItemContentTypes"], ids)
 
     def test_only_integrated_host_exports_types(self):

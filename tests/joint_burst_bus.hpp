@@ -33,9 +33,17 @@ template<unsigned N> struct TrainSender:StepsBus<N> {
     PXIeBarrier &ready=gates[0],&retired=gates[1];
     uint64_t began=0,edge[N]{},enabledAt=0,offAt=0;
     unsigned mode=0,tx=0,rx=0,polls[2]{};
-    bool rechecked=false;
+    bool rechecked=false,gateTest=false;
+    unsigned gateWrites=0,gateFault=0,gatePin=0,gateStarts=0,gateStops=0,liveReads=0;
+    bool echoPFI=false;
+    uint64_t onAt=0;
     explicit TrainSender(bool second=false):ComparatorBus(second) {}
     void delayUS(unsigned us) {
+        if (gateTest && us==PXIePulseSettleUS) {
+            assert(cmd==2 && tx==1 && gateStarts==gateStops+1 && !installed && !grants);
+            time+=gateFault==25 ? 12000:us;
+            return;
+        }
         if (cmd!=2 || us!=200 || !(PXIeWaiting(&ready) || PXIeWaiting(&retired)))
             return ComparatorBus::delayUS(us);
         bool second=PXIeWaiting(&retired)!=0;
@@ -51,12 +59,34 @@ template<unsigned N> struct TrainSender:StepsBus<N> {
     }
     void ConfigurationWrite16(unsigned a,uint16_t v) {
         if (v==6) {
+            assert(!gatePin && gateStarts==gateStops && gateWrites==(gateTest ? 20u:0u));
             assert(tx==3 && rx==2 && !board.reg(trig::tx) && rechecked &&
                 PXIeWaiting(&retired) && PXIeReleased(&retired)==PXIeWaiting(&retired));
         }
         ComparatorBus::ConfigurationWrite16(a,v);
     }
     void MemoryWrite32(unsigned bar,unsigned a,uint32_t v) {
+        if (a==0x20a34 || a==0x20e20) {
+            assert(gateTest && cmd==2 && !installed && !grants && !startedOnce && board.arm && tx==1);
+            if (a==0x20a34) {
+                assert((v==0x130 && !gatePin) || (v==0x30 && gatePin==0x130) || (!v && gatePin==0x30));
+                assert(gateStarts==gateStops);
+                gatePin=v;
+            } else {
+                assert(gatePin==0x130);
+                if (v==2) {
+                    assert(gateStarts==gateStops && board.records==gateStarts);
+                    ++gateStarts;
+                    onAt=time;
+                } else {
+                    assert(v==1 && gateStarts==gateStops+1);
+                    assert(gateFault || (time>=onAt+34000 && time<onAt+60000));
+                    ++gateStops;
+                }
+            }
+            ++gateWrites;
+            return;
+        }
         if (a==trig::rx && (v==analog::coupled::routedRX || (rx==1 && v==analog::analogRx))) {
             assert(cmd==2 && !installed && !board.reg(trig::tx));
             if (!rx) assert(!tx && !board.arm && board.reg(a)==analog::analogRx);
@@ -92,6 +122,18 @@ template<unsigned N> struct TrainSender:StepsBus<N> {
         if (ack) EdgeBus::MemoryRead32(bar,a,v);
         else ComparatorBus::MemoryRead32(bar,a,v);
         if (*v==UINT32_MAX || board.gone) return;
+        if (gateTest && tx==1) {
+            if (a==0x20a34) {
+                *v=echoPFI ? gatePin:0;
+                if (gateFault==22 && !gateWrites) *v=0x110;
+                if (gateFault==23 && gateWrites==1) *v=0x133;
+                if (gateFault==24 && gateWrites==2) *v=0x133;
+                if (gateFault==26 && gateWrites==2 && ++liveReads==2) *v=0x133;
+                if (gateFault==27 && gateWrites==5) *v=0x30;
+                if (gateFault==28 && gateWrites==17) *v=echoPFI ? 0:0x130;
+            }
+            if (gateFault==29 && a==0x201f8 && gateWrites==7) *v=0xc02;
+        }
         if (a==trig::tx && tx==1 && mode==7) *v=1;
         if (a==trig::tx && tx==3 && mode==8) *v=1;
         if (a==trig::tx && tx==1 && mode==9 && board.records==2) *v=1;

@@ -5,6 +5,110 @@ import SwiftUI
 /// and controls as the installed host and never start the discovery watcher.
 @main @MainActor
 enum DeskDevicePanels {
+    #if PXIE_NATIVE_DESK
+    /// Feed an in-memory burst through the actual model and its Stop button.
+    /// This test path never opens a device and never creates a file.
+    nonisolated private static func simulateLive(_ target:SD200Target,_ card:String,
+                                                 _ memory:RollingMemory) throws -> (SD200LiveRecording,InstrumentStatus?) {
+        let rate=memory.rate
+        let n=rate.block
+        var data=Data(count:n)
+        data.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+            let v=raw.bindMemory(to:Int16.self)
+            for i in (n/4-RollingDetail.scanLimit)..<n/4 {
+                let phase=Double(i%72)*Double.pi/36
+                v[2*i]=Int16((343*sin(phase)+31*sin(2*phase)).rounded())<<6
+                v[2*i+1]=Int16((276*sin(phase-1)+45*cos(3*phase)).rounded())<<6
+            }
+        }
+        if let peer=memory.companion {
+            for (k,board) in [memory,peer].enumerated() {
+                let scales=[0,1].map { i in
+                    CenteredLevels.Scale(input:i,columns:[i,i+2],offsetDAC:32000+i*1000,
+                                         mvPerCode:0.96+Double(k*2+i)*0.01,zeroMV:Double(k*21+i*9-2))
+                }
+                try board.installPreview(.init(card:k==0 ? "A":"B",registryID:target.cards[k].identity,
+                                               version:target.version,round:1,scales:scales))
+            }
+        }
+        let backlog=target.version>=RollingBacklog.firstVersion ? RollingBacklog(2304):nil
+        try memory.append(data,tail:Data(),at:0,frames:1,highWater:1,us:40000,backlog:backlog) {true}
+        if let peer=memory.companion {
+            guard target.livePairAvailable,card=="AB" else {throw RollingMemory.invalid}
+            data.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+                let v=raw.bindMemory(to:Int16.self)
+                for i in (n/4-RollingDetail.scanLimit)..<n/4 {
+                    let phase=Double(i%72)*Double.pi/36
+                    v[2*i]=Int16((290*cos(phase)-49*sin(2*phase)).rounded())<<6
+                    v[2*i+1]=Int16((250*sin(phase+1)+45*cos(3*phase)).rounded())<<6
+                }
+            }
+            try peer.append(data,tail:Data(),at:0,frames:1,highWater:1,us:41200,backlog:backlog) {true}
+        }
+        let deadline=DispatchTime.now().uptimeNanoseconds+6_000_000_000
+        while !memory.stopRequested {
+            guard DispatchTime.now().uptimeNanoseconds<deadline else {throw RollingMemory.invalid}
+            Thread.sleep(forTimeInterval:0.001)
+        }
+        // Verify that losing either board after Stop also removes the
+        // other provisional window. No hardware proof exists for this feed.
+        if let peer=memory.companion {
+            memory.discard()
+            peer.discard()
+            throw RollingMemory.invalid
+        }
+        let r=RollingReceipt(card:card,registryID:target.cards[0].identity,version:target.version,round:1,rate:rate,
+            capacityBytes:memory.capacity,retainedBytes:n,acquiredBytes:UInt64(n),firstGroup:0,droppedFromHistory:0,
+            frames:1,laps:0,peakOutstanding:1,maximumMasterUS:350,startCursor:128,previousStop:0,
+            finalCursor:UInt64(n+8192),stopCursor:UInt64(n+16384),elapsedUS:40000,elapsedHostUS:40200,
+            nominalBytesPerSecond:rate.bytesPerSecond,measuredBytesPerSecond:Double(n)*25,
+            sampleIntervalNS:Double(rate.period)*0.5,centers:[32000,33000],restored:true,backlog:backlog)
+        try r.validateForReplay()
+        try memory.seal(r)
+        return (try SD200LiveRecording(memory:memory,scale:nil),nil)
+    }
+    private static func calibrated(_ n:Int,wide:Bool=false,pulse:Bool=false) throws -> ([Endpoint],DeskProbeChain.Note) {
+        typealias F=DeskBusFixture
+        let setup=F.prepared(front:true)
+        let observed=try [1352.0,1451.0,1598.0].map { middle in
+            try ClockDeskew.Measurement(epoch:3000000,hz:pulse ? PulsePilot.hz:99996700,delayPS:middle,
+                                        segmentsPS:[-2.23,-0.65,1.72,1.16].map{middle+$0})
+        }
+        var nodes=[setup[0]], replies=[OscillatorReceipt](), references=[[UInt64]]()
+        let edge=SD200ClockSession.edge
+        for i in 0...1 {
+            let r=i+1,shift=3000000*i
+            var fields=setup[r].probe
+            if wide {fields["AnalogBandwidthMHz"]=300}
+            fields.merge(PairedAnalogTrial.fields(i,phase:4,pages:212,transfers:2756+i,
+                                                   preset:wide ? Int(PXIeWidePilotFront):1000,trigger:edge,burst:true)) {_,v in v}
+            let first=n*1_000_000_000+shift
+            fields.merge(["JointPass":n,"JointPrevious":first-923_000_000,"JointArchived":1,
+                          "JointFirst":first,"JointLast":first+77_000_000]) {_,v in v}
+            references.append([0,15000000,42000000,77000000].map{UInt64(first+$0)})
+            let id="0x"+String(setup[r].registryID,radix:16)
+            // This fixture is displayed only. It has no valid raw wire
+            // evidence and cannot pass the hardware session validator.
+            let mock:[String:Any]=["card":i==0 ? "A":"B","registryID":id,"tableSHA256":"",
+                "words":[UInt64](),"step":4,"requestedFS":0,"prior":22000,"code":22000,
+                "zero":21000,"stepAS":17200,"reference":4_077_000_000+shift,
+                "reads":84,"writes":0,"readyPolls":0,"elapsedUS":90]
+            let reply=try JSONDecoder().decode(OscillatorReceipt.self,from:JSONSerialization.data(withJSONObject:mock))
+            replies.append(reply)
+            fields.merge(reply.fields){_,v in v}
+            nodes.append(F.card(i+2,fields:fields))
+        }
+        let evidence=DeskClockEvidence(observations:observed,correction:try ClockDeskew.plan(observed).fit,
+                                       receipts:replies,fileSHA256:"",previousSHA256:nil,verifiedAgainstPilot:true)
+        let note=DeskProbeChain.Note(command:SD200ClockSession.command,version:F.version,round:n,
+            registryIDs:["0xc","0xd"],bindings:["0x66","0x67"],file:"",declaredWiring:pulse ? DeskClockEvidence.pulses[n-1]:SD200ClockSession.labels[n-1],
+            previousSession:nil,externalInputs:["A0:10x","B1:10x"],inputOhms:1000000,rangeMVpp:1000,
+            bandwidthMHz:wide ? 300:20,coupling:"DC",internalStep:"A1 rising 0 mV",backplane:"PXI_Trig0",
+            pfiOutputRequested:pulse,wiringVerified:false,relativeDelayVerified:false,referenceTicks:references,
+            dataSHA256:[],oscillator:evidence)
+        return (nodes,note)
+    }
+    #endif
     static func main() async throws {
         guard [2,4].contains(CommandLine.arguments.count) else { throw ScopeError("Expected a new output folder") }
         let folder = URL(fileURLWithPath:CommandLine.arguments[1], isDirectory:true)
@@ -26,9 +130,10 @@ enum DeskDevicePanels {
             let archive=folder.appendingPathComponent("sessions",isDirectory:true)
             let model=DeskModel(streamLibrary:resume ? archive:nil)
             let library=key.hasPrefix("ram-library-")
-            let w = library ? 720:wide ? 1350 : 1130
+            let aperture=key.hasPrefix("aperture-")
+            let w = key.hasPrefix("cycle-clock-") ? 800:aperture ? 790:key.hasPrefix("live-rolling-") ? 1000:library ? 720:wide ? 1350 : 1130
             let savedLibrary=key.hasPrefix("ram-library-saved-")
-            let h = library ? (savedLibrary ? 760:480):key.hasPrefix("paths-") || key.hasPrefix("rates-") ? 1320:key.hasPrefix("front-grid-memory") || key.hasPrefix("reconnect-") ? 1060:
+            let h = key.hasPrefix("cycle-clock-") ? 702:aperture ? 760:key.hasPrefix("live-rolling-") ? 608:library ? (savedLibrary ? 760:480):key.hasPrefix("paths-") || key.hasPrefix("rates-") ? 1320:key.hasPrefix("front-grid-memory") || key.hasPrefix("reconnect-") ? 1060:
                 ["tables-segments","shared-segments","resume-available","resume-selected"].contains(key) ? 1110:wide ? 842:735
             var deskStatus=F.status(nodes)
             if key.contains("extra-pci") {deskStatus.otherTunnelFunctions=1}
@@ -221,7 +326,199 @@ enum DeskDevicePanels {
                       !model.armed,!model.sdDisconnected,model.sdTransfer==nil else {throw ScopeError(key)}
             }
             let content:AnyView
-            if key.hasPrefix("bandwidth-") {
+            if key.hasPrefix("clock-sync-") {
+                #if PXIE_NATIVE_DESK
+                if key.contains("verified") || key.contains("complete") {
+                    let n=key.contains("verified") ? 4:7
+                    let (_,note)=try calibrated(n,wide:key.contains("wide"),pulse:key.contains("pulse"))
+                    let (_,wrong)=try calibrated(n==4 ? 7:4)
+                    guard model.clockPending==(n==4 ? 5:nil) else {throw ScopeError(key)}
+                    model.presentClock {_ in wrong}
+                    while model.clockLoading {await Task.yield()}
+                    guard model.clockNote==nil,model.clockMessage != nil else {throw ScopeError(key)}
+                    model.presentClock {_ in note}
+                    while model.clockLoading {await Task.yield()}
+                    guard model.clockNote==note,model.clockMessage==nil else {throw ScopeError(key)}
+                } else {
+                    guard model.clockPending==1 else {throw ScopeError(key)}
+                }
+                content=AnyView(DeskClockPanel(desk:model))
+                #else
+                throw ScopeError(key)
+                #endif
+            } else if key.hasPrefix("cycle-clock-") {
+                guard let path=ProcessInfo.processInfo.environment["SCOPE_TEST_PHASE"] else {throw ScopeError(key)}
+                let r=try DeskPhaseArchive.open(URL(fileURLWithPath:path))
+                let f=try r.frame(slot:1,page:r.focus,display:key.hasSuffix("-zh") ? .tip10:.codes)
+                let mean=try DeskCycleMean.measure(f,near:r.nominalHz)
+                guard mean.cycles>9000,abs(mean.phaseDeg ?? 999)<5,
+                      mean.counts.reduce(0,+)==mean.samples.count else {throw ScopeError(key+" unstable")}
+                content=AnyView(DeskCyclePanel(frame:f,hz:r.nominalHz,preview:mean))
+            } else if key.hasPrefix("phase-export-") {
+                guard let path=ProcessInfo.processInfo.environment["SCOPE_TEST_PHASE"] else {throw ScopeError(key)}
+                let root=URL(fileURLWithPath:path)
+                model.open(key.hasSuffix("-zh") ? root:root.appendingPathComponent("index.json"))
+                while model.busy {try await Task.sleep(nanoseconds:10_000_000)}
+                guard var view=model.phaseReplay,view.slot==0,view.page==view.archive.focus,
+                      model.frame.metadata.format=="SD200-FIR-NPY",model.frame.channels==["A0","B1"],
+                      model.sdRecording==nil,model.corrected==nil,model.error==nil,!model.armed
+                else {throw ScopeError(key+" open")}
+                let old=model.page.id
+                view.slot=1
+                model.showPhase(view,from:old)
+                while model.busy {try await Task.sleep(nanoseconds:10_000_000)}
+                guard model.page.id != old,model.phaseReplay?.slot==1 else {throw ScopeError(key+" segment")}
+                let start=model.viewport
+                let center=Int((-(model.frame.startS ?? 0)/4e-10).rounded())
+                model.a=center-35;model.b=center+17;model.cursors=true
+                view.display=key.hasSuffix("-zh") ? .tip10:.relative
+                model.showPhase(view,from:old)
+                guard !model.busy else {throw ScopeError(key+" stale viewer")}
+                model.showPhase(view,from:model.page.id)
+                while model.busy {try await Task.sleep(nanoseconds:10_000_000)}
+                guard model.phaseReplay?.display==view.display,model.a==center-35,model.b==center+17,
+                      model.viewport==start,model.cursors,model.frame.unit==ScopeFrame.estimatedMV,
+                      model.frame.metadata.details["hardwareClockAdjusted"]=="false",model.error==nil
+                else {throw ScopeError(key+" units")}
+                guard model.frame.channels.allSatisfy({name in
+                    DeskPeriodNotice.warning(model.page.metrics[name],timed:true) == .scattered
+                }) else {throw ScopeError(key+" edge quality")}
+                content=AnyView(DeskWorkspace(desk:model,language:language))
+            } else if key.hasPrefix("aperture-pfi-") {
+                guard let path=ProcessInfo.processInfo.environment["SCOPE_TEST_PULSE_RECORD"] else {throw ScopeError(key)}
+                let item=try SD200Recording.open(URL(fileURLWithPath:path))
+                let r=try DeskAperture.analyze(item)
+                guard r.pulse,r.inputs==["A0","B1"],r.segments.count==4,
+                      r.hardwareClockAdjusted,let fit=r.alignment,r.displays.contains(.tip10)
+                else {throw ScopeError(key+" missing edge evidence")}
+                for row in r.segments {
+                    guard let a=row.pulseBefore,let b=row.pulseAfter,let origin=row.timing,let page=row.edgePage,
+                          page>0,page<=item.pages,(999.8...1000.2).contains(b.frequencyHz),
+                          (49.7...50.3).contains(b.dutyPercent),b.plateauSteps.count==2
+                    else {throw ScopeError(key+" missing transition")}
+                    let before=try a.delayPS(origin:origin,epoch:fit.clockEpoch)
+                    guard abs(before+row.appliedDelayPS-fit.delayPS-a.relativePS)<1e-6
+                    else {throw ScopeError(key+" timing")}
+                }
+                var selected=DeskCorrected(source:item,report:r,slot:2,page:r.segments[2].edgePage!,pilotURL:nil)
+                selected.display = .tip10
+                content=AnyView(DeskAperturePanel(desk:model,selection:selected))
+            } else if key.hasPrefix("aperture-drift-") {
+                guard let pilot=ProcessInfo.processInfo.environment["SCOPE_TEST_TRACE"] else {throw ScopeError(key)}
+                let item=try SD200Recording.open(URL(fileURLWithPath:pilot))
+                let r=try DeskAperture.analyze(item)
+                guard r.inputs==["A0","B1"],r.segments.count==4,r.segments.allSatisfy({
+                    ClockDeskew.steady($0.before?.phaseTrace) && $0.after?.phaseTrace?.deviationPS.count==16
+                }) else {throw ScopeError(key+" drift")}
+                let selected=DeskCorrected(source:item,report:r,slot:2,page:item.focus,pilotURL:nil)
+                content=AnyView(DeskAperturePanel(desk:model,selection:selected,stability:true))
+            } else if aperture {
+                let reversed=key.hasPrefix("aperture-swap-")
+                let env=ProcessInfo.processInfo.environment
+                guard let path=env[reversed ? "SCOPE_TEST_SWAP":"SCOPE_TEST_APERTURE"] else {throw ScopeError(key)}
+                let item=try SD200Recording.open(URL(fileURLWithPath:path))
+                let source=reversed ? nil:env["SCOPE_TEST_PILOT"].map {URL(fileURLWithPath:$0)}
+                let pilot=try source.map {try SD200Recording.open($0)}
+                let fifth=pilot != nil && env["SCOPE_TEST_FIFTH"]=="1"
+                let report=try DeskAperture.analyze(item,pilot:pilot,useThird:pilot != nil,useFifth:fifth)
+                guard fifth==(report.thirdHarmonic?.fifth != nil) else {throw ScopeError(key+" fifth fit")}
+                guard reversed==(report.reversal != nil) else {throw ScopeError(key)}
+                var selected=DeskCorrected(source:item,report:report,slot:report.segments.count-1,page:item.focus,pilotURL:source)
+                if report.levels != nil {
+                    let unit:ScopeFrame.FIRDisplay=reversed ? .tip10:.input
+                    guard report.displays.contains(unit) else {throw ScopeError(key+" units")}
+                    if key.hasSuffix("-zh") {
+                        model.openSD200(item.file,section:item.sections[selected.slot],page:item.focus)
+                        while model.busy {try await Task.sleep(nanoseconds:10_000_000)}
+                        guard model.sdRecording?.file==item.file else {throw ScopeError(key+" load")}
+                        model.showCorrected(selected,from:model.page.id)
+                        while model.busy {try await Task.sleep(nanoseconds:10_000_000)}
+                        guard model.corrected?.display == .codes else {throw ScopeError(key+" raw")}
+                        if fifth {
+                            guard model.frame.metadata.details["softwareCorrection"]=="interleaveFIR5",
+                                  report.segments.allSatisfy({$0.fifth?.spectrum != nil && $0.fifthShares?.count==2})
+                            else {throw ScopeError(key+" fifth application")}
+                        }
+                        model.viewport.set(first:1164,count:235)
+                        model.a=1200;model.b=1255;model.cursors=true
+                        let range=model.viewport
+                        let states:[ScopeFrame.FIRDisplay]=reversed ? [.relative,.tip10,.codes]:[.input,.codes]
+                        for choice in states {
+                            selected.display=choice
+                            model.showCorrected(selected,from:model.page.id)
+                            while model.busy {try await Task.sleep(nanoseconds:10_000_000)}
+                            guard model.corrected?.display==choice,model.frame.unit==choice.unit,
+                                  model.viewport==range,model.a==1200,model.b==1255,model.cursors
+                            else {throw ScopeError(key+" unit switch")}
+                        }
+                        model.reopenOriginal()
+                        while model.busy {try await Task.sleep(nanoseconds:10_000_000)}
+                        guard model.sdRecording?.file==item.file,model.corrected==nil,
+                              model.sdPage==item.focus,model.sdRecording?.section==item.sections[selected.slot]
+                        else {throw ScopeError(key+" return")}
+                    }
+                    selected.display=unit
+                }
+                content=AnyView(DeskAperturePanel(desk:model,selection:selected))
+            } else if key.hasPrefix("live-rolling-") {
+                guard model.liveTarget?.liveRound(card:"A")==1,
+                      model.liveTarget?.liveRound(card:"B")==1 else {throw ScopeError(key)}
+                let single=RollingRate.choices(paired:false,version:nil)
+                guard single.count==16, single.map({$0.rawValue})==single.map({$0.rawValue}).sorted(),
+                      RollingRate.choices(paired:true,version:299).map({$0.rawValue})==[4,20,80,200],
+                      RollingRate.choices(paired:true,version:300).map({$0.rawValue})==[4,20,80,200,250,278],
+                      RollingRate.choices(paired:true,version:302).map({$0.rawValue})==[4,20,80,200,250,278],
+                      RollingRate.choices(paired:true,version:303).map({$0.rawValue})==[4,20,80,200,250,263,270,278],
+                      RollingRate.choices(paired:false,version:302).count==14,
+                      RollingRate.choices(paired:false,version:295).count==8,
+                      RollingRate.choices(paired:false,version:298).count==10,
+                      model.liveTarget?.liveAvailable(card:"AB",rate:.mb278)==true,
+                      model.liveTarget?.liveAvailable(card:"AB",rate:.mb526)==false else {throw ScopeError(key)}
+                let pair=key.contains("-paired-")
+                if pair {
+                    model.liveRate = .mb667
+                    model.liveCard="AB"
+                    guard model.liveTarget?.livePairAvailable==true,model.liveRate == .mb200 else {throw ScopeError(key)}
+                    if key.contains("-paired-config-") {
+                        guard model.liveTarget?.liveAvailable(card:"AB",rate:.mb263)==true,
+                              model.liveTarget?.liveAvailable(card:"AB",rate:.mb270)==true else {throw ScopeError(key)}
+                        model.liveRate = .mb270
+                    }
+                }
+                let variable=pair ? "SCOPE_TEST_LIVE_PAIR":"SCOPE_TEST_LIVE"
+                if key.contains("-archive-"),let file=ProcessInfo.processInfo.environment[variable] {
+                    let url=URL(fileURLWithPath:file,isDirectory:true)
+                    model.open(url.appendingPathComponent("index.json"))
+                    while model.busy {await Task.yield()}
+                    guard model.liveRecording?.replay==true,model.showingLive,!model.liveUnsaved,
+                          model.liveSaved==url,model.liveError==nil,model.liveActive==nil,
+                          let rec=model.liveRecording,model.liveCard==rec.cards,(rec.companion != nil)==pair,
+                          model.liveRate==rec.receipt.rate,model.liveCapacity==rec.receipt.capacityBytes>>20
+                    else {throw ScopeError(key)}
+                    if key.contains("-mv-") {
+                        guard rec.allowsEstimate,rec.memory.view(columns:128)?.displayScales(card:rec.cards)==rec.scale?.scales
+                        else {throw ScopeError(key+" scale")}
+                    }
+                }
+                #if PXIE_NATIVE_DESK
+                if key.contains("-active-") {
+                    model.showingLive=true
+                    model.liveCapacity=16
+                    model.liveRate = .mb200
+                    model.liveCard=pair ? "AB":"A"
+                    model.startLive {try simulateLive($0,$1,$2)}
+                    guard let memory=model.liveActive,model.locked,model.liveRecording==nil else {throw ScopeError(key)}
+                    while (memory.progress.bytes==0 || memory.companion?.progress.bytes==0) && model.busy {await Task.yield()}
+                    guard model.liveError==nil,memory.detailView(.init(samples:256,edge:.up0))?.crossing != nil
+                    else {throw ScopeError(key)}
+                    model.releaseLive()
+                    guard model.liveActive===memory else {throw ScopeError(key)}
+                }
+                #endif
+                content=AnyView(DeskLivePanel(desk:model,samples:key.contains("-samples-"),
+                                               alignment:key.contains("-active-") ? .up0:.free,
+                                               estimated:key.contains("-mv-") || (pair && key.contains("-active-"))))
+            } else if key.hasPrefix("bandwidth-") {
                 let rows=[DeskBandwidthInput(id:"A0",rangeMV:1000,filter:300,ohms:50),
                           DeskBandwidthInput(id:"A1",rangeMV:2000,filter:300,ohms:1000000),
                           DeskBandwidthInput(id:"B0",rangeMV:10000,filter:175,ohms:1000000),
@@ -437,6 +734,47 @@ enum DeskDevicePanels {
             try png.write(to:folder.appendingPathComponent(key+".png"),options:.withoutOverwriting)
             window.contentView = nil
             window.close()
+            #if PXIE_NATIVE_DESK
+            if key.hasPrefix("clock-sync-"),model.clockNote != nil {
+                // No file belongs to the virtual measurement. An attempt
+                // to inspect it must not alter the card or end the session.
+                let pending=model.clockPending,old=model.page.id
+                model.reviewClock()
+                while model.clockLoading {await Task.yield()}
+                guard model.clockMessage != nil,model.showingClock,model.clockPending==pending,
+                      model.page.id==old,!model.locked,model.corrected==nil else {throw ScopeError(key)}
+            }
+            if key.hasPrefix("live-rolling-paired-active-") {
+                guard model.liveActive?.companion != nil else {throw ScopeError(key)}
+                model.stop()
+                while model.busy {await Task.yield()}
+                guard model.liveActive==nil,!model.liveUnsaved,model.liveRecording==nil,
+                      !model.sdStopping,model.liveError != nil else {throw ScopeError(key)}
+            }
+            if key.hasPrefix("live-rolling-paired-archive-") {
+                guard let rec=model.liveRecording else {throw ScopeError(key)}
+                model.inspectLive(start:rec.groups-128,count:128,estimate:false)
+                while model.busy {await Task.yield()}
+                guard model.frame.values.count==4,model.frame.nominalClock,model.liveError==nil,
+                      model.frame.metadata.details["relativeDelayVerified"]=="false" else {throw ScopeError(key)}
+            }
+            if key.hasPrefix("live-rolling-active-") {
+                model.stop()
+                guard model.sdStopping else {throw ScopeError(key)}
+                while model.busy {await Task.yield()}
+                guard model.liveActive==nil,model.liveUnsaved,model.liveRecording != nil,
+                      !model.sdStopping,model.liveError==nil else {throw ScopeError(key)}
+                model.openLive(folder)
+                guard model.liveError != nil,model.liveUnsaved,!model.busy else {throw ScopeError(key)}
+                let j=model.liveRecording!.groups-128
+                model.inspectLive(start:j,count:128,estimate:false)
+                while model.busy {await Task.yield()}
+                guard model.frame.first==2*j,model.frame.values.count==2,model.liveUnsaved,!model.showingLive,
+                      model.liveError==nil,model.frame.values.values.allSatisfy({$0.count==256}) else {throw ScopeError(key)}
+                model.releaseLive()
+                guard model.liveRecording==nil,!model.liveUnsaved else {throw ScopeError(key)}
+            }
+            #endif
             print(key,rep.pixelsWide,rep.pixelsHigh,png.count)
             return png
         }
@@ -451,10 +789,92 @@ enum DeskDevicePanels {
         _=try await snapshot("card-extra-pci",pair,index:1)
         _ = try await snapshot("prepared",F.prepared())
         let ready=F.prepared(front:true)
+        #if PXIE_NATIVE_DESK
+        do {
+            func state(_ method:Int,_ round:Int,_ service:UInt64?=nil,_ held:Int=0)->Chassis {
+                var rows=[F.bridge()]
+                for port in [2,3] {
+                    let p=["RollingRound":round,"RollingMethod":method,"RollingReady":0,
+                           "RollingRetained":held,"RollingStage":1,"RollingFailure":5,"RollingIssue":0,
+                           "RollingErrorAt":0x20a50,"RollingErrorValue":0x3c076,"RollingRestored":1,
+                           "RollingFrames":0]
+                    rows.append(F.card(port,service:port==3 ? service:nil,fields:p))
+                }
+                return Chassis(rows)
+            }
+            let prior=state(PXIeRolling4,1)
+            func details(_ end:Chassis)->[String] {
+                SD200Live.failureDetails(prior,end,card:"AB",rate:.mb4)
+            }
+            let stopped=details(state(PXIeRollingPair4,2))
+            precondition(stopped.count==2 && stopped[0].hasPrefix("A ·") && stopped[1].hasPrefix("B ·"))
+            precondition(stopped.allSatisfy {$0.contains("BAR0+0x20a50 = 0x3c076") && $0.contains("1/5/0")})
+            precondition(details(state(PXIeRollingPair4,1)).isEmpty)
+            precondition(details(state(PXIeRollingPair4,3)).isEmpty)
+            precondition(details(state(PXIeRollingPair4,2,555)).isEmpty)
+            precondition(details(state(PXIeRollingPair20,2)).isEmpty)
+            precondition(details(state(PXIeRollingPair4,2,nil,1)).allSatisfy {
+                $0.contains(L("Check PCI and DMA status before continuing."))
+            })
+            print("Live failure · v300 START, fresh method and service, recovery state checked")
+            if let path=ProcessInfo.processInfo.environment["SCOPE_TEST_PILOT_STOP"] {
+                let sample=try JSONDecoder().decode(InstrumentStatus.self,
+                    from:Data(contentsOf:URL(fileURLWithPath:path)))
+                let actual=sample.cards.map(\.probe)
+                precondition(DeskClockEvidence.pilotStop(actual,group:1)?.contains("19")==true)
+                precondition(DeskClockEvidence.pilotStop(actual.reversed(),group:1)==nil)
+                precondition(DeskClockEvidence.pilotStop(actual,group:2)==nil)
+                for (i,k) in [(0,"JointControl"),(0,"JointRouteRestored"),(1,"JointRecords"),
+                              (1,"JointState"),(1,"PCICommand"),(0,"JointEventBytes"),(1,"JointRetained")] {
+                    var changed=actual
+                    changed[i][k]! ^= 1
+                    precondition(DeskClockEvidence.pilotStop(changed,group:1)==nil)
+                }
+                print("v302 checkpoint 19 and nine incorrect stop reports distinguished")
+            }
+        }
+        #endif
         let loopback=[controller]+[2,3].map { port in
             F.card(port,fields:ready[port-1].probe.merging(["AnalogRangeMV":10000]) {_,v in v})
         }
         func paths(_ language:String) async throws {
+            #if PXIE_NATIVE_DESK
+            _=try await snapshot("clock-sync-"+language,ready)
+            _=try await snapshot("clock-sync-verified-"+language,calibrated(4).0)
+            _=try await snapshot("clock-sync-complete-"+language,calibrated(7).0)
+            _=try await snapshot("clock-sync-wide-pulse-verified-"+language,calibrated(4,wide:true,pulse:true).0)
+            _=try await snapshot("clock-sync-wide-verified-"+language,calibrated(4,wide:true).0)
+            _=try await snapshot("live-rolling-active-samples-"+language,ready)
+            _=try await snapshot("live-rolling-paired-active-samples-"+language,ready)
+            #endif
+            if ProcessInfo.processInfo.environment["SCOPE_TEST_PHASE"] != nil {
+                _=try await snapshot("phase-export-"+language,ready)
+                _=try await snapshot("cycle-clock-"+language,ready)
+            }
+            if ProcessInfo.processInfo.environment["SCOPE_TEST_APERTURE"] != nil {
+                _=try await snapshot("aperture-history-"+language,ready)
+            }
+            if ProcessInfo.processInfo.environment["SCOPE_TEST_PULSE_RECORD"] != nil {
+                _=try await snapshot("aperture-pfi-"+language,ready)
+            }
+            if ProcessInfo.processInfo.environment["SCOPE_TEST_TRACE"] != nil {
+                _=try await snapshot("aperture-drift-"+language,ready)
+            }
+            if ProcessInfo.processInfo.environment["SCOPE_TEST_SWAP"] != nil {
+                _=try await snapshot("aperture-swap-"+language,ready)
+            }
+            _=try await snapshot("live-rolling-"+language,ready)
+            _=try await snapshot("live-rolling-paired-config-"+language,ready)
+            if ProcessInfo.processInfo.environment["SCOPE_TEST_LIVE_PAIR"] != nil {
+                _=try await snapshot("live-rolling-paired-archive-samples-"+language,ready)
+            }
+            if ProcessInfo.processInfo.environment["SCOPE_TEST_LIVE"] != nil {
+                _=try await snapshot("live-rolling-archive-"+language,ready)
+                _=try await snapshot("live-rolling-archive-samples-"+language,ready)
+                if ProcessInfo.processInfo.environment["SCOPE_TEST_LIVE_MV"]=="1" {
+                    _=try await snapshot("live-rolling-archive-mv-"+language,ready)
+                }
+            }
             _=try await snapshot("pfi1-active-"+language,loopback)
             _=try await snapshot("pfi1-unavailable-"+language,ready)
             _=try await snapshot("pfi1-passive-"+language,ready)

@@ -1,0 +1,112 @@
+{
+  "driverAtCapture": 292,
+  "referenceSegments": 2,
+  "hardwareClockAdjusted": false,
+  "timebaseVerified": false,
+  "sameBinding": true,
+  "coupling": "DC",
+  "impedanceOhm": 1000000,
+  "inputs": [
+    "A0"
+  ],
+  "method": "full independent FIR plus 65536-point Blackman FFT",
+  "rangeMV": 1000,
+  "bandMHz": 300,
+  "nominalSampleRateHz": 2500000000,
+  "calibrationHz": 99996463.61018868,
+  "independentlyEstimatedRatio": 0.9958602060347161,
+  "independentlyEstimatedSkewPS": 0.752059635966998,
+  "applied": {
+    "oddMinusEvenCode": -0.9387579850420593,
+    "oddOverEven": 0.9958833452635655,
+    "skewPS": 0.7609844954793016
+  },
+  "separateReference": true,
+  "targets": [
+    {
+      "target": 1,
+      "segments": [
+        {
+          "segment": 1,
+          "maxCodeError": 1.9073475527875416e-06,
+          "samples": 5279712,
+          "railHits": 0
+        },
+        {
+          "segment": 2,
+          "maxCodeError": 1.9073484978093802e-06,
+          "samples": 5279712,
+          "railHits": 0
+        }
+      ]
+    },
+    {
+      "target": 2,
+      "segments": [
+        {
+          "segment": 1,
+          "maxCodeError": 2.3841619167797035e-07,
+          "samples": 5279712,
+          "railHits": 0
+        },
+        {
+          "segment": 2,
+          "maxCodeError": 2.3841526797241386e-07,
+          "samples": 5279712,
+          "railHits": 0
+        }
+      ]
+    },
+    {
+      "target": 3,
+      "segments": [
+        {
+          "segment": 1,
+          "maxCodeError": 3.8146955319007247e-06,
+          "samples": 5279712,
+          "railHits": 0,
+          "before": {
+            "imageDBc": [
+              -53.9952868193768
+            ],
+            "peakCode": [
+              51.96003224623345
+            ]
+          },
+          "after": {
+            "imageDBc": [
+              -79.77124008592945
+            ],
+            "peakCode": [
+              51.95994746252062
+            ]
+          },
+          "imageImprovementDB": 25.775953266552648
+        },
+        {
+          "segment": 2,
+          "maxCodeError": 3.814691723391661e-06,
+          "samples": 5279712,
+          "railHits": 0,
+          "before": {
+            "imageDBc": [
+              -54.062988580414384
+            ],
+            "peakCode": [
+              51.971423548838644
+            ]
+          },
+          "after": {
+            "imageDBc": [
+              -76.3342144786778
+            ],
+            "peakCode": [
+              51.971324103077364
+            ]
+          },
+          "imageImprovementDB": 22.27122589826341
+        }
+      ]
+    }
+  ]
+}

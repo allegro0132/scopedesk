@@ -52,7 +52,7 @@ def stream_selector(word,version,selected=None):
     return initial
 
 
-def start(v,name,rid,version,seconds=20,*,stream=False,trial=None):
+def start(v,name,rid,version,seconds=20,*,stream=False,trial=None,live_frames=None,live_rearm=False):
     """Independent reconstruction of one controller's 32-word start report."""
     lo,hi=parts(v,32)
     source=name=='A'
@@ -62,8 +62,13 @@ def start(v,name,rid,version,seconds=20,*,stream=False,trial=None):
             hi[0]==(0x5160b440 if source else 0x5160b441),'paired start identity')
     arm,armed=v[12:14]
     begin,end=v[30:32]
+    span=1200000000
+    if live_frames is not None:
+        require(stream and trial is None and version>=298 and type(live_frames) is int and
+                1<=live_frames<=0x3fffff00,"rolling start frame count")
+        span=(live_frames+2)*250000
     require(0<begin<=arm<=armed<=end and begin<end and arm<=MAX-LIMIT and armed-arm<LIMIT and
-            end-begin<1200000000,'start interval')
+            end-begin<span,'start interval')
     prev=begin
     for i in range(5):
         offer,ack=v[2+2*i:4+2*i]
@@ -84,18 +89,24 @@ def start(v,name,rid,version,seconds=20,*,stream=False,trial=None):
         if i:
             require(waiting[i]-waiting[i-1]>=500 and moving[i]-moving[i-1]>=500 and
                     cursor[i]>cursor[i-1],'unconfirmed progress')
-    before=stream_selector(lo[24],version,hi[24]) if stream else lo[24]
-    selected={before,0x3c076,0x3c077,0x458100 if source else 0x10108}
-    if before==2:
-        selected.add(3)
-    if (version>=241 and source and not stream and before==2 and trial==0x5e0020030003c076
-            and lo[25] in (0x3c076,0x3c077)):
-        selected.add(0x2003)
-    if (version>=278 and stream and source and lo[24]==0x66002003 and
-            lo[25] in (0x3c076,0x3c077)):
-        selected.add(0x2003)
-    require(before in (0,2,0x4000) and hi[24] in selected and
-            lo[25] in (before,0x4000,0x3c076,0x3c077),'start selectors')
+    if live_rearm:
+        expected=0x2003 if source else 0x3c077
+        require(version>=301 and stream and live_frames is not None and
+                lo[24]==0x67000000 | expected and hi[24]==expected and lo[25]==0x3c076,
+                "repeated rolling START selectors")
+    else:
+        before=stream_selector(lo[24],version,hi[24]) if stream else lo[24]
+        selected={before,0x3c076,0x3c077,0x458100 if source else 0x10108}
+        if before==2:
+            selected.add(3)
+        if (version>=241 and source and not stream and before==2 and trial==0x5e0020030003c076
+                and lo[25] in (0x3c076,0x3c077)):
+            selected.add(0x2003)
+        if (version>=278 and stream and source and lo[24]==0x66002003 and
+                lo[25] in (0x3c076,0x3c077)):
+            selected.add(0x2003)
+        require(before in (0,2,0x4000) and hi[24] in selected and
+                lo[25] in (before,0x4000,0x3c076,0x3c077),'start selectors')
     require(all(0<x<=0xffff and not x&256 for x in (hi[26],lo[27])),'clock or input status')
     require(3<=hi[27]<=64 and (lo[28],hi[28])==((5,32) if hi[27]==3 else (3,40)) and
             (lo[29],hi[29])==(0x3037f | profile(seconds, version),gates),'launch observations')

@@ -49,6 +49,13 @@ int main(int argc,char **argv) {
             (n>=PXIeFullBegin && n<=PXIeFullCommit) ||
             (n>=PXIeInputBegin && n<=PXIeInputQuery) ||
             (n>=PXIeManualBegin && n<=PXIeManualQuery) ||
+            n==PXIeClockAlign || n==PXIeRolling4 || n==PXIeRolling20 || n==PXIeRolling80 || n==PXIeRolling125 ||
+            n==PXIeRolling200 || n==PXIeRolling400 || n==PXIeRolling500 || n==PXIeRolling667 ||
+            n==PXIeRolling556 || n==PXIeRolling625 ||
+            n==PXIeRolling250 || n==PXIeRolling278 || n==PXIeRolling526 || n==PXIeRolling588 ||
+            n==PXIeRolling263 || n==PXIeRolling270 ||
+            n==PXIeRollingPair250 || n==PXIeRollingPair278 || n==PXIeRollingPair263 || n==PXIeRollingPair270 ||
+            n==PXIeRollingPair4 || n==PXIeRollingPair20 || n==PXIeRollingPair80 || n==PXIeRollingPair200 ||
             (n>=PXIeRingFour && n<=PXIeRingTwelve) ||
             n==PXIeRingDuoSixteen || n==PXIeRingDuoForty || n==PXIeRingDuoSixty ||
             n==PXIeRingDuo120 || n==PXIeRingDuo300 ||
@@ -58,6 +65,8 @@ int main(int argc,char **argv) {
             n==PXIeRingDuoGateTwenty || n==PXIeRingDuoStepTwenty || n==PXIeRingDoubleOne ||
             n==PXIeRingBulk80 || n==PXIeRingBulk100 || n==PXIeRingBulk125 || n==PXIeRingBulk200 ||
             n==PXIeRingTurn80 || n==PXIeRingTurn100 || n==PXIeRingTurn125 || n==PXIeRingTurn200 ||
+            n==PXIeRingLarge250 || n==PXIeRingLarge333 || n==PXIeRingLarge400 || n==PXIeRingLarge500 ||
+            n==PXIeRingEight200 || n==PXIeRingEight400 || n==PXIeRingEight500 || n==PXIeRingEight667 ||
             n==PXIeRingDuoStart150 || n==PXIeRingDuoStart900 ||
             n==PXIeRingDuoGate150 || n==PXIeRingDuoGate900 ||
             n==PXIeRingDuoFour || n==PXIeRingDuoTen || n==PXIeRingDuoThirty ||

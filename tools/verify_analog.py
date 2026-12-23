@@ -21,7 +21,7 @@ POINTS = (0, 0, 0, 1, 1, 1, 2)
 UINT32 = (1 << 32) - 1
 
 
-SUPPORTED_PRESET_VERSION = 292
+SUPPORTED_PRESET_VERSION = 304
 WIDE_CODES = {0x3001:20000, 0x3002:50000}
 
 
@@ -96,7 +96,9 @@ def coefficients(data, i, rising, *, prediction=False, level_mv=0, version=97, r
             or (version>=135 and range_mv in (20000,50000)),'range outside test presets')
     require(abs(level_mv)<=min(40,range_mv//125*5),'trigger outside internal excursion')
     require(type(width_mv) is int and (width_mv==0 or
-            (range_mv==2000 and width_mv in (70,80,90))), 'unsupported trigger hysteresis')
+            (range_mv==2000 and width_mv in (70,80,90)) or
+            (version>=303 and width_mv==60 and range_mv==1000 and band==300 and
+             i==1 and rising and level_mv==0)), 'unsupported trigger hysteresis')
     factor=range_mv/1000.
     positions,points=_cell_positions()
     def get(key, kind='f'):
@@ -138,6 +140,8 @@ def coefficients(data, i, rising, *, prediction=False, level_mv=0, version=97, r
     require(-.101*factor<=actual[0]<actual[1]<=.101*factor and
             .044*factor+shift<=actual[1]-actual[0]<=.061*factor+shift and
             level-.0007*factor<=actual[int(rising)]<=level+.0007*factor,'unusable comparator margin')
+    if width_mv==60:
+        require(-.096<=actual[0]<=-.081, 'clock pilot rearm margin')
     if step_scale:
         mv=span*1000/1024
         return dict(tableSHA256=sha256(data).hexdigest(),mvPerCode=mv,

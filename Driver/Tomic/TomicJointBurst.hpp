@@ -1,6 +1,7 @@
 #pragma once
 #include "TomicCoupled.hpp"
 #include "TomicEdgeBurst.hpp"
+#include "TomicPulseClock.hpp"
 
 namespace topaz::analog::jointBurst {
 template<class PCI,class Timer,unsigned N=4> struct Listen;
@@ -11,7 +12,7 @@ inline constexpr uint32_t prepareLimitUS<analog::jointBurst::Listen<P,T,N>> = an
 }
 
 // One comparator on A. The references are driven by the fixed
-// sequence in TomicEdgeBurst. There is no host pulse or front-panel output.
+// sequence in TomicEdgeBurst. Only the explicit pulse series enables PFI 1.
 namespace topaz::analog::jointBurst {
 namespace fast=fullRate;
 namespace link=dma::link;
@@ -35,6 +36,13 @@ struct Request {
 
 template<unsigned N> struct Profile {
     static_assert(burst::validCount(N));
+    // Only a committed series of four A1 reference events may use
+    // the 1 Vpp high-impedance bypass setting. The legacy path stays
+    // fixed at 20 MHz, including every eight- and sixteen-event train.
+    static constexpr bool front(uint64_t preset,bool series,bool source,Request request) {
+        return request.accepts(source) && (preset==1000 ||
+            (N==4 && series && preset==PXIeWidePilotFront && (!source || request.key()==34)));
+    }
     static constexpr uint32_t marker=N==4 ? PXIeJointBurstMarker:N==8 ? PXIeJointEightMarker:PXIeJointSixteenMarker;
     // Host can check this notice before either handshake. Never derive
     // a record count, marker or timer from a caller-writable page.
@@ -51,7 +59,12 @@ template<unsigned N> struct TrainEmitter : coupled::Handoff {
     static constexpr unsigned deadline=burst::Limits<N>::armUS+coupled::handoffUS;
     static constexpr bool shared=true;
     uint64_t startTicket=0,doneTicket=0,confirmedRaw=0;
-    uint32_t expectedKey=33;
+    uint32_t expectedKey=33,expectedFront=1000;
+    PulseClock pulse{};
+    bool acceptsFront(uint64_t preset,uint64_t key) const {
+        return accepts(key) && preset==expectedFront &&
+            (preset==1000 || (N==4 && key==34 && preset==PXIeWidePilotFront));
+    }
     bool accepts(uint64_t key) const {return key==expectedKey && burst::approved(key);}
     bool expectedOutput(uint32_t t) const {
         if (!Profile<N>::intact(notice)) return false;
@@ -62,9 +75,10 @@ template<unsigned N> struct TrainEmitter : coupled::Handoff {
     template<class Detector> bool select(Detector &d) {
         auto &e=d.e;
         PXIeTomicEdgeChoice choice{};
-        if (!Profile<N>::intact(notice) || !fresh() || e.stage!=3 || !accepts(e.selection) || !pxieTomicEdgeChoice(e.selection,&choice) ||
+        if ((pulse.requested && (N!=4 || expectedFront!=PXIeWidePilotFront || expectedKey!=34)) ||
+            !Profile<N>::intact(notice) || !fresh() || e.stage!=3 || !accepts(e.selection) || !pxieTomicEdgeChoice(e.selection,&choice) ||
             e.channel!=choice.input || e.rising!=choice.rising || !e.profile.word() ||
-            e.profile.key()!=1000 || d.r.rearmed!=d.r.resumedJointSteps ||
+            !acceptsFront(e.profile.key(),e.selection) || d.r.rearmed!=d.r.resumedJointSteps ||
             !(d.r.resumedJointSteps ? N==4 && e.previousReceiver==analogIdleRX && e.before.jointIdle() :
                 !e.previousReceiver && e.before.safe() && !e.before.route) ||
             e.active.output || !d.serial.command(2))
@@ -95,14 +109,14 @@ template<unsigned N> struct TrainEmitter : coupled::Handoff {
             (!enableRead || enableRead==cross::enabled);
     }
     template<class Detector> bool handoff(Detector &d) {
-        if (!off || !restored || !drive || d.r.error!=Error::none ||
+        if (!pulse.sealed() || !off || !restored || !drive || d.r.error!=Error::none ||
             !wait(d,returned,&doneTicket) || !Profile<N>::intact(notice) || PXIeWaiting(armed.page)!=startTicket ||
             PXIeReleased(armed.page)!=startTicket) return false;
         end=d.c.timer.nowUS();
         return timed<deadline>();
     }
     bool sealed(const Report &r) const {
-        return accepts(r.request()) && r.template ok<true>() && timed<deadline>() &&
+        return pulse.sealed() && acceptsFront(r.edge.profile.key(),r.request()) && r.template ok<true>() && timed<deadline>() &&
             start>=r.timing.hostBeginUS && end<=masterOn && masterOn<masterOff &&
             masterOff-masterOn>=r.timing.bus.masterUS && masterOn<r.timing.hostEndUS &&
             armed.polls && returned.polls && startTicket>=start+r.at[2].us && startTicket<=armed.opened &&

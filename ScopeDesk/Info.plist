@@ -10,7 +10,7 @@
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>292</string>
+    <key>CFBundleVersion</key><string>304</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>CFBundleDevelopmentRegion</key><string>en</string>
@@ -44,6 +44,8 @@
                 <string>com.allegro.scopedesk.sd200.pxmanual</string>
                 <string>com.allegro.scopedesk.sd200.pxburst</string>
                 <string>com.allegro.scopedesk.sd200.pxreturn</string>
+                <string>com.allegro.scopedesk.sd200.pxlive</string>
+                <string>com.allegro.scopedesk.sd200.pxphase</string>
             </array>
         </dict>
     </array>
@@ -125,6 +127,20 @@
             <key>UTTypeConformsTo</key><array><string>public.data</string><string>public.content</string></array>
             <key>UTTypeTagSpecification</key>
             <dict><key>public.filename-extension</key><array><string>pxreturn</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.allegro.scopedesk.sd200.pxlive</string>
+            <key>UTTypeDescription</key><string>SD200 Live Recording</string>
+            <key>UTTypeConformsTo</key><array><string>com.apple.package</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>pxlive</string></array></dict>
+        </dict>
+        <dict>
+            <key>UTTypeIdentifier</key><string>com.allegro.scopedesk.sd200.pxphase</string>
+            <key>UTTypeDescription</key><string>SD200 Corrected Waveform</string>
+            <key>UTTypeConformsTo</key><array><string>com.apple.package</string><string>public.content</string></array>
+            <key>UTTypeTagSpecification</key>
+            <dict><key>public.filename-extension</key><array><string>pxphase</string></array></dict>
         </dict>
     </array>
 </dict>

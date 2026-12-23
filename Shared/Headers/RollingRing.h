@@ -1,0 +1,194 @@
+#pragma once
+#include "StreamRing.h"
+
+// One ARM, one selected pair, no file. The local sequence is
+// [0...edge-1, last, last, head] on every lap. The first window
+// of the next lap is the second head. No board seek ever escapes
+// the first lap of the original NI read port schedule.
+enum {
+    PXIeRollingMaxFrames=0x3fffff00u,
+    PXIeRollingInfoOffset=2048, PXIeRollingTag=0x524f4c4cu,
+    PXIeRollingPairTag=0x52414231u,
+    PXIeRollingFront=1000, PXIeRollingComplete=18
+};
+typedef struct PXIeRollingInfo {
+    uint64_t api, registry, previous;
+    uint32_t method, round, front, centers, ratio, steps;
+} PXIeRollingInfo;
+typedef struct PXIeRollingPath {
+    uint64_t start, ready, end;
+    uint32_t ordinal, lap, part, seek, overlap, skip, keep, width;
+} PXIeRollingPath;
+
+static inline int PXIeRollingPaired(uint64_t method) {
+    return method>=PXIeRollingPair4 && method<=PXIeRollingPair270;
+}
+// In the two-input clock mode a group is one sample of each channel
+// and its second ADC code. The wire order stays 02 / 13 throughout.
+// Use the programmed integer divisor throughout. A group lasts D * 800 ps,
+// so fractional-ns periods must not be rounded to integer nanoseconds.
+static inline uint32_t PXIeRollingDivisor(uint64_t method) {
+    switch (method) {
+    case PXIeRollingPair4: case PXIeRolling4: return 2500;
+    case PXIeRollingPair20: case PXIeRolling20: return 500;
+    case PXIeRollingPair80: case PXIeRolling80: return 125;
+    case PXIeRolling125: return 80;
+    case PXIeRollingPair200: case PXIeRolling200: return 50;
+    case PXIeRollingPair250: case PXIeRolling250: return 40;
+    case PXIeRollingPair263: case PXIeRolling263: return 38;
+    case PXIeRollingPair270: case PXIeRolling270: return 37;
+    case PXIeRollingPair278: case PXIeRolling278: return 36;
+    case PXIeRolling400: return 25;
+    case PXIeRolling500: return 20;
+    case PXIeRolling667: return 15;
+    case PXIeRolling526: return 19;
+    case PXIeRolling556: return 18;
+    case PXIeRolling588: return 17;
+    case PXIeRolling625: return 16;
+    default: return 0;
+    }
+}
+static inline int PXIeRollingMapping(uint64_t method) {
+    const unsigned d=PXIeRollingDivisor(method);
+    if (!d) return -1;
+    return d<=50 ? PXIeSweep8M:PXIeSweep512K;
+}
+static inline uint32_t PXIeRollingBlock(uint64_t method) {
+    return PXIeSweepBlock(PXIeRollingMapping(method));
+}
+static inline uint32_t PXIeRollingLapSize(uint64_t method) {
+    const uint32_t block=PXIeRollingBlock(method);
+    return block ? PXIeRingStride/block+3:0;
+}
+static inline uint64_t PXIeRollingRequest(uint32_t round) {
+    return round && round<=UINT16_MAX ? ((uint64_t)PXIeRollingTag<<32)|round:0;
+}
+static inline uint64_t PXIeRollingPairRequest(uint32_t round) {
+    return round && round<=UINT16_MAX ? ((uint64_t)PXIeRollingPairTag<<32)|round:0;
+}
+// An offer follows the start evidence and the previous CPU acknowledgement.
+// Ticket n+1 can admit exactly one DMA at logical index n. At an ordinary
+// boundary the host may stop both instead of answering that offer.
+static inline int PXIeRollingPermit(const PXIeRingHeader *h,PXIeRingControl *c,
+                                    uint64_t method,uint64_t registry,uint32_t index) {
+    if (!h || !c || !registry || index>=PXIeRollingMaxFrames || !PXIeRollingPaired(method) ||
+        PXIeRingState(h)!=PXIeRingRunning || h->api!=PXIeStampAPI || h->registry!=registry ||
+        h->duo!=method || h->divisor!=PXIeRollingDivisor(method) || h->limit!=PXIeRollingMaxFrames ||
+        PXIeDuoOffer(h)!=index+1 || PXIeRingCount(h)!=index || PXIeRingCopied(c)!=index ||
+        PXIeDuoCancelled(c) || PXIeRingStopping(c)) return 0;
+    uint32_t expected=index;
+    return __atomic_compare_exchange_n(&c->released,&expected,index+1,0,__ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE);
+}
+static inline int PXIeRollingAt(uint64_t method,uint32_t index,PXIeRollingPath *out) {
+    const uint32_t n=PXIeRollingLapSize(method),block=PXIeRollingBlock(method);
+    if (!out || !n || index>=PXIeRollingMaxFrames) return 0;
+    const uint32_t j=index%n, lap=index/n;
+    const PXIeTurnWindow w=PXIeSweepAt(j,PXIeRollingMapping(method));
+    const uint64_t base=(uint64_t)lap*PXIeRingStride;
+    const uint32_t width=block+PXIeStreamOverlap;
+    if (w.part>PXIeTurnOrdinary || w.seek>PXIeRingStride-width || w.seek%128) return 0;
+    out->start=base+w.start;
+    out->ready=base+w.ready;
+    out->ordinal=j;
+    out->lap=lap;
+    out->part=w.part;
+    out->seek=w.seek;
+    out->overlap=!j && lap ? width:w.overlap;
+    out->width=width;
+    out->skip=w.skip;
+    out->keep=w.keep;
+    out->end=out->start+w.skip+w.keep;
+    return 1;
+}
+// STOP is legal only after a complete ordinary window. A turn has a
+// byte-identical duplicate on BOTH sides before its tail/head is exposed.
+static inline int PXIeRollingBoundary(uint64_t method,uint32_t count) {
+    PXIeRollingPath p;
+    return count && PXIeRollingAt(method,count-1,&p) && p.part==PXIeTurnOrdinary;
+}
+static inline int PXIeRollingWithin(const PXIeRollingPath *p,uint64_t raw) {
+    return p && raw>=p->ready && raw>=p->start && !(raw&63u) &&
+        raw-p->start<PXIeRingStride-PXIeStreamGuard;
+}
+static inline uint32_t PXIeRollingSlotSize(uint64_t method) {
+    switch (PXIeRollingMapping(method)) {
+    case PXIeSweep512K: return PXIeBulkSlotBytes;
+    case PXIeSweep8M: return PXIeEightSlotBytes;
+    default: return 0;
+    }
+}
+// Host sees only closed DMA copies. The first eight words are index/seek,
+// absolute pre-latch time, post-latch time, 64-bit device cursor, start/end
+// of DMA, host credit/input status and the immutable absolute window origin.
+// The following 32 words retain the existing transport and wave evidence.
+static inline const PXIeRollingInfo *PXIeRollingClock(const PXIeRingHeader *h) {
+    return h && PXIeRingCount(h) ?
+        (const PXIeRollingInfo*)((const uint8_t*)h+PXIeRollingInfoOffset):NULL;
+}
+static inline const uint8_t *PXIeRollingRead(const PXIeRingHeader *h,const PXIeRingControl *c,
+                                            uint64_t method,uint64_t registry,uint32_t index) {
+    const uint32_t bytes=PXIeRollingSlotSize(method), divisor=PXIeRollingDivisor(method);
+    if (!h || !c || !registry || !bytes || !divisor || index>=PXIeRollingMaxFrames ||
+        PXIeRingState(h)!=PXIeRingRunning || PXIeRingCopied(c)!=index) return NULL;
+    const uint32_t count=PXIeRingCount(h);
+    if (count<=index || count-index>PXIeBulkSlots || h->api!=PXIeStampAPI ||
+        h->registry!=registry || h->divisor!=divisor ||
+        h->duo!=(PXIeRollingPaired(method) ? method:0) ||
+        (h->duo && (count!=index+1 || PXIeDuoReleased(c)!=count || PXIeDuoOffer(h)!=count ||
+                    PXIeDuoCancelled(c) || PXIeRingStopping(c))) ||
+        h->limit!=PXIeRollingMaxFrames) return NULL;
+    const PXIeRollingInfo *v=PXIeRollingClock(h);
+    if (!v || v->registry!=registry || v->api!=h->api || v->method!=method ||
+        v->front!=PXIeRollingFront || v->ratio!=(0x02000000u|h->divisor) || v->steps!=15 ||
+        !PXIeRollingRequest(v->round) || (v->round==1)!=(v->previous==0) ||
+        (v->previous&63u)) return NULL;
+    return (const uint8_t*)h+PXIeRingPage+(index%PXIeBulkSlots)*bytes;
+}
+static inline int PXIeRollingAck(PXIeRingControl *c,uint32_t index) {
+    if (!c || index>=PXIeRollingMaxFrames || PXIeRingCopied(c)!=index) return 0;
+    __atomic_store_n(&c->copied,index+1,__ATOMIC_RELEASE);
+    return 1;
+}
+
+// Preview tiles use extrema, never the mean of opposing ADC codes.
+// One tile covers 256 complete groups. All window lengths, including
+// the short tail at a device turn, are exact multiples of this size.
+enum { PXIeRollingTileBytes=2048 };
+typedef struct PXIeRollingTile {
+    int16_t lo0, hi0, lo1, hi1;
+} PXIeRollingTile;
+
+static inline void PXIeRollingEnvelope(const int16_t *src,PXIeRollingTile *tiles,uint32_t count) {
+    for (uint32_t i=0;i<count;++i) {
+        int16_t a=INT16_MAX,b=INT16_MIN,c=INT16_MAX,d=INT16_MIN;
+        for (unsigned j=0;j<PXIeRollingTileBytes/2;j+=2) {
+            const int16_t x=src[j],y=src[j+1];
+            if (x<a) a=x;
+            if (x>b) b=x;
+            if (y<c) c=y;
+            if (y>d) d=y;
+        }
+        tiles[i].lo0=a/64; tiles[i].hi0=b/64;
+        tiles[i].lo1=c/64; tiles[i].hi1=d/64;
+        src+=PXIeRollingTileBytes/2;
+    }
+}
+static inline void PXIeRollingReduce(const PXIeRollingTile *tiles,uint32_t capacity,
+                                     uint32_t offset,uint32_t count,PXIeRollingTile *out,uint32_t width) {
+    if (!capacity || offset>=capacity || count>capacity || width>count) return;
+    uint32_t p=offset,used=0;
+    for (uint32_t i=0;i<width;++i) {
+        const uint32_t to=(uint32_t)((uint64_t)(i+1)*count/width);
+        PXIeRollingTile x=tiles[p];
+        while (used<to) {
+            const PXIeRollingTile y=tiles[p];
+            if (y.lo0<x.lo0) x.lo0=y.lo0;
+            if (y.hi0>x.hi0) x.hi0=y.hi0;
+            if (y.lo1<x.lo1) x.lo1=y.lo1;
+            if (y.hi1>x.hi1) x.hi1=y.hi1;
+            if (++p==capacity) p=0;
+            ++used;
+        }
+        out[i]=x;
+    }
+}

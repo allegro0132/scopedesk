@@ -5,7 +5,7 @@ namespace rec=topaz::record;
 
 struct RecordBus: LinkBus {
     uint32_t available=1;
-    unsigned streamPeriodNS=1000,expectedSlots=2,expectedHoldoffTicks=0,holdoffWrites=0;
+    unsigned streamPeriodNS=1000,fractionalDivider=0,expectedSlots=2,expectedHoldoffTicks=0,holdoffWrites=0;
     unsigned expectedPre=160000,expectedPost=170001;
     unsigned streamReset=0, biasWrites=0;
     unsigned armed=0, latches=0, starts=0, resets=0, adc=0, captures=0, stopCommands=0;
@@ -15,7 +15,7 @@ struct RecordBus: LinkBus {
     bool liveMode=false, blockMode=false, crossMode=false, ringMode=false;
     unsigned expectedBias() const { return blockMode ? unsigned(PXIeStreamBias) : liveMode ? 0 : rec::bias; }
     unsigned inputForBias() const { return expectedBias() ? expectedBias()-1 : 0; }
-    unsigned sampleDivisor() const { return crossMode?1u:blockMode?5u*streamPeriodNS/4u:liveMode?unsigned(PXIeLiveDivisor):rec::divisor; }
+    unsigned sampleDivisor() const { return crossMode?1u:blockMode?(fractionalDivider ? fractionalDivider:5u*streamPeriodNS/4u):liveMode?unsigned(PXIeLiveDivisor):rec::divisor; }
     bool patterned() const { return blockMode ? !PXIeStreamNormalADC : liveMode ? !PXIeLiveNormalADC : !PXIeRecordNormalADC; }
     bool testMode=false, arm=false, latched=false;
     unsigned routeChanges=0;
@@ -148,7 +148,9 @@ struct RecordBus: LinkBus {
         case 0x21010: assert(v==((crossMode||ringMode)?536870912:blockMode?PXIeStreamStride*2:524288)); break;
         case 0x2102c: assert(v==1 && starts==2); v=0; break;
         case 0x20134:
-            assert(clockPair && cmd==2 && !arm && ringMode && (streamPeriodNS==12 || streamPeriodNS==16 || streamPeriodNS==20 || streamPeriodNS==24 ||
+            assert(clockPair && cmd==2 && !arm && ringMode && (fractionalDivider==16 || fractionalDivider==17 ||
+                    fractionalDivider==18 || fractionalDivider==19 || fractionalDivider==36 ||
+                    fractionalDivider==37 || fractionalDivider==38 || streamPeriodNS==12 || streamPeriodNS==16 || streamPeriodNS==20 || streamPeriodNS==24 ||
                 streamPeriodNS==32 || streamPeriodNS==40 || streamPeriodNS==64 || streamPeriodNS==80 || streamPeriodNS==100 || streamPeriodNS==400 || streamPeriodNS==2000 || streamPeriodNS==4000 || streamPeriodNS==10000));
             assert(clockWrites<2 && v==(clockWrites ? 0x6801e848u:0xe801e848u));
             ++clockWrites;

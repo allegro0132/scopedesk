@@ -1,4 +1,4 @@
-"""Check all four wire fixtures, including the two reference chains."""
+"""Check ordinary and wide clock pilot wire fixtures and both reference chains."""
 from copy import deepcopy
 from pathlib import Path
 import sys
@@ -22,9 +22,11 @@ def check(paths):
         else:
             raise AssertionError("corrupt series accepted")
 
-    if len(paths) != 4:
-        raise ValueError("Supply groups 1 through 4")
-    for n, (path, trigger) in enumerate(zip(paths, (33, 4, 65, 66)), 1):
+    if len(paths) not in (4, 7):
+        raise ValueError("Supply four ordinary groups or all seven wide pilot groups")
+    wide = len(paths) == 7
+    keys = (34,)*7 if wide else (33, 4, 65, 66)
+    for n, (path, trigger) in enumerate(zip(paths, keys), 1):
         with path.open("rb") as f:
             report = files.verify(f, fixture=True)
             f.seek(0)
@@ -48,6 +50,35 @@ def check(paths):
                 reject(bench, ready | 0x8002, True, full.LONG, 277)
         assert report["jointPass"] == n and report["triggerChoice"] == trigger
         assert report["previousReferenceTicks"] == previous
+        assert report["frontPresets"] == [0x83e8 if wide else 1000]*2
+        if wide:
+            assert report["version"] >= 295
+            if report.get("pfi1Gates"):
+                assert len(report["pfi1Gates"]) == 4 and report["version"] >= 304
+                for role, i in [("a", j) for j in range(26, 31)]+[("b", 15)]:
+                    copy = deepcopy(doc)
+                    copy["source"][role]["words"][i] &= 0xffffffff if role == "a" else 0
+                    reject(steps.validate_header, copy, True, files.listener_front)
+                for gate in report["pfi1Gates"]:
+                    assert 34000 <= gate["durationUS"] < 60000
+            for i, name in enumerate("ab"):
+                rows = files.registry(i, report['summaries'][i]['physicalReads'], trigger, 0x83e8, report['version'], burst=True)
+                assert rows["JointPreset"] == 0x83e8 and rows["JointChoice"] == (34 if not i else 0)
+                for word, value in ((12,1000), (12,0), (-1,0)):
+                    copy = deepcopy(doc)
+                    copy["source"][name]["words"][word] = value
+                    reject(steps.validate_header, copy, True, files.listener_front)
+            if report["version"] >= 303:
+                # The source's two trigger DACs and all three return
+                # steps are bound to the same v303 pilot plan.
+                for word, bit in ((35,0),(35,16),(47,0),(47,16),(47,32)):
+                    copy = deepcopy(doc)
+                    copy["source"]["a"]["words"][word] ^= 1 << bit
+                    reject(steps.validate_header, copy, True, files.listener_front)
+            for word, value in ((34,1000<<32|34),(13,33)):
+                copy = deepcopy(doc)
+                copy["source"]["a"]["words"][word] = value
+                reject(steps.validate_header, copy, True, files.listener_front)
         assert report["version"] >= 275 and report["fixture"] and report["equalSpacing"]
         assert len(report["intervals"]) == 6 and all(s["pages"] == 212 for s in report["summaries"])
         if report["version"] >= 277:
@@ -60,7 +91,7 @@ def check(paths):
                 reject(steps.validate_header,copy,True,files.listener_front)
         if report["version"] >= 276:
             a, b = (doc["source"][name]["words"] for name in "ab")
-            count = 4 if n in (2,4) else 0
+            count = 4 if n == 2 or n >= 4 else 0
             before = 2 if n == 1 else 0x3c076
             wrong = 0x3c076 if n == 1 else 2
             assert (a[31], b[63]) == (count << 32 | 1, count)
@@ -88,11 +119,11 @@ def check(paths):
                        groupsPerSection=2639936, tableSHA256=digests[0], receiverTableSHA256=digests[1],
                        triggerChoice=trigger, intervalDeltaTicks=0, intervals=report["intervals"], jointPass=n)
         files.receipt_path(receipt,report["version"],digests)
-        for bad in (0, 5, True, False, None, str(n), float(n)):
+        for bad in (0, 8 if wide else 5, True, False, None, str(n), float(n)):
             reject(files.receipt_path,dict(receipt, jointPass=bad),report["version"],digests)
         reject(files.receipt_path,dict(receipt, action="joint-burst"),report["version"],digests)
         reject(files.receipt_path,dict(receipt, applicationVersion=274),274,digests)
-    print(f"4 groups · 1696 verified pages · 24 interval comparisons · {rejected} corruptions rejected")
+    print(f"{len(paths)} groups · {424*len(paths)} verified pages · {6*len(paths)} interval comparisons · {rejected} corruptions rejected")
 
 
 if __name__ == "__main__":

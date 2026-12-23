@@ -1,0 +1,631 @@
+{
+  "driver": "26.8",
+  "full": true,
+  "hardwareWrites": 0,
+  "physicalChannelsVerified": false,
+  "profiles": [
+    {
+      "creditBytes": 7864576,
+      "divisor": 40,
+      "fetchWriteSHA256": "db986e9c00bd07e4c3fb10d85bf7841d224704099df6d00d93691bb7d154d164",
+      "fetches": 77,
+      "groupPeriodPS": 32000,
+      "groups": 70057984,
+      "inputPoints": 1966080,
+      "limit": 77,
+      "operations": 2233,
+      "resetWindowGrid": true,
+      "retainedBytes": 560463872,
+      "rollovers": 2,
+      "setup": [
+        [
+          "0x20134",
+          "0xe801e848"
+        ],
+        [
+          "0x20424",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0x32000028"
+        ],
+        [
+          "0x2042c",
+          "0x1"
+        ],
+        [
+          "0x20290",
+          "0x1400"
+        ],
+        [
+          "0x20294",
+          "0x0"
+        ],
+        [
+          "0x20298",
+          "0x1541"
+        ],
+        [
+          "0x2029c",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0xa000028"
+        ],
+        [
+          "0x202a0",
+          "0x2"
+        ],
+        [
+          "0x202a4",
+          "0x0"
+        ]
+      ],
+      "slotBytes": 268435456
+    },
+    {
+      "creditBytes": 7864576,
+      "divisor": 38,
+      "fetchWriteSHA256": "db986e9c00bd07e4c3fb10d85bf7841d224704099df6d00d93691bb7d154d164",
+      "fetches": 77,
+      "groupPeriodPS": 30400,
+      "groups": 70057984,
+      "inputPoints": 1966080,
+      "limit": 77,
+      "operations": 2233,
+      "resetWindowGrid": true,
+      "retainedBytes": 560463872,
+      "rollovers": 2,
+      "setup": [
+        [
+          "0x20134",
+          "0xe801e848"
+        ],
+        [
+          "0x20424",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0x32000026"
+        ],
+        [
+          "0x2042c",
+          "0x1"
+        ],
+        [
+          "0x20290",
+          "0x1300"
+        ],
+        [
+          "0x20294",
+          "0x0"
+        ],
+        [
+          "0x20298",
+          "0x1431"
+        ],
+        [
+          "0x2029c",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0xa000026"
+        ],
+        [
+          "0x202a0",
+          "0x2"
+        ],
+        [
+          "0x202a4",
+          "0x0"
+        ]
+      ],
+      "slotBytes": 268435456
+    },
+    {
+      "creditBytes": 7864576,
+      "divisor": 37,
+      "fetchWriteSHA256": "db986e9c00bd07e4c3fb10d85bf7841d224704099df6d00d93691bb7d154d164",
+      "fetches": 77,
+      "groupPeriodPS": 29600,
+      "groups": 70057984,
+      "inputPoints": 1966080,
+      "limit": 77,
+      "operations": 2233,
+      "resetWindowGrid": true,
+      "retainedBytes": 560463872,
+      "rollovers": 2,
+      "setup": [
+        [
+          "0x20134",
+          "0xe801e848"
+        ],
+        [
+          "0x20424",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0x32000025"
+        ],
+        [
+          "0x2042c",
+          "0x1"
+        ],
+        [
+          "0x20290",
+          "0x1280"
+        ],
+        [
+          "0x20294",
+          "0x0"
+        ],
+        [
+          "0x20298",
+          "0x13a9"
+        ],
+        [
+          "0x2029c",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0xa000025"
+        ],
+        [
+          "0x202a0",
+          "0x2"
+        ],
+        [
+          "0x202a4",
+          "0x0"
+        ]
+      ],
+      "slotBytes": 268435456
+    },
+    {
+      "creditBytes": 7864576,
+      "divisor": 36,
+      "fetchWriteSHA256": "db986e9c00bd07e4c3fb10d85bf7841d224704099df6d00d93691bb7d154d164",
+      "fetches": 77,
+      "groupPeriodPS": 28800,
+      "groups": 70057984,
+      "inputPoints": 1966080,
+      "limit": 77,
+      "operations": 2233,
+      "resetWindowGrid": true,
+      "retainedBytes": 560463872,
+      "rollovers": 2,
+      "setup": [
+        [
+          "0x20134",
+          "0xe801e848"
+        ],
+        [
+          "0x20424",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0x32000024"
+        ],
+        [
+          "0x2042c",
+          "0x1"
+        ],
+        [
+          "0x20290",
+          "0x1200"
+        ],
+        [
+          "0x20294",
+          "0x0"
+        ],
+        [
+          "0x20298",
+          "0x1321"
+        ],
+        [
+          "0x2029c",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0xa000024"
+        ],
+        [
+          "0x202a0",
+          "0x2"
+        ],
+        [
+          "0x202a4",
+          "0x0"
+        ]
+      ],
+      "slotBytes": 268435456
+    },
+    {
+      "creditBytes": 7864576,
+      "divisor": 20,
+      "fetchWriteSHA256": "db986e9c00bd07e4c3fb10d85bf7841d224704099df6d00d93691bb7d154d164",
+      "fetches": 77,
+      "groupPeriodPS": 16000,
+      "groups": 70057984,
+      "inputPoints": 1966080,
+      "limit": 77,
+      "operations": 2233,
+      "resetWindowGrid": true,
+      "retainedBytes": 560463872,
+      "rollovers": 2,
+      "setup": [
+        [
+          "0x20134",
+          "0xe801e848"
+        ],
+        [
+          "0x20424",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0x32000014"
+        ],
+        [
+          "0x2042c",
+          "0x1"
+        ],
+        [
+          "0x20290",
+          "0xa00"
+        ],
+        [
+          "0x20294",
+          "0x0"
+        ],
+        [
+          "0x20298",
+          "0xaa1"
+        ],
+        [
+          "0x2029c",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0xa000014"
+        ],
+        [
+          "0x202a0",
+          "0x2"
+        ],
+        [
+          "0x202a4",
+          "0x0"
+        ]
+      ],
+      "slotBytes": 268435456
+    },
+    {
+      "creditBytes": 7864576,
+      "divisor": 19,
+      "fetchWriteSHA256": "db986e9c00bd07e4c3fb10d85bf7841d224704099df6d00d93691bb7d154d164",
+      "fetches": 77,
+      "groupPeriodPS": 15200,
+      "groups": 70057984,
+      "inputPoints": 1966080,
+      "limit": 77,
+      "operations": 2233,
+      "resetWindowGrid": true,
+      "retainedBytes": 560463872,
+      "rollovers": 2,
+      "setup": [
+        [
+          "0x20134",
+          "0xe801e848"
+        ],
+        [
+          "0x20424",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0x32000013"
+        ],
+        [
+          "0x2042c",
+          "0x1"
+        ],
+        [
+          "0x20290",
+          "0x980"
+        ],
+        [
+          "0x20294",
+          "0x0"
+        ],
+        [
+          "0x20298",
+          "0xa19"
+        ],
+        [
+          "0x2029c",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0xa000013"
+        ],
+        [
+          "0x202a0",
+          "0x2"
+        ],
+        [
+          "0x202a4",
+          "0x0"
+        ]
+      ],
+      "slotBytes": 268435456
+    },
+    {
+      "creditBytes": 7864576,
+      "divisor": 18,
+      "fetchWriteSHA256": "db986e9c00bd07e4c3fb10d85bf7841d224704099df6d00d93691bb7d154d164",
+      "fetches": 77,
+      "groupPeriodPS": 14400,
+      "groups": 70057984,
+      "inputPoints": 1966080,
+      "limit": 77,
+      "operations": 2233,
+      "resetWindowGrid": true,
+      "retainedBytes": 560463872,
+      "rollovers": 2,
+      "setup": [
+        [
+          "0x20134",
+          "0xe801e848"
+        ],
+        [
+          "0x20424",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0x32000012"
+        ],
+        [
+          "0x2042c",
+          "0x1"
+        ],
+        [
+          "0x20290",
+          "0x900"
+        ],
+        [
+          "0x20294",
+          "0x0"
+        ],
+        [
+          "0x20298",
+          "0x991"
+        ],
+        [
+          "0x2029c",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0xa000012"
+        ],
+        [
+          "0x202a0",
+          "0x2"
+        ],
+        [
+          "0x202a4",
+          "0x0"
+        ]
+      ],
+      "slotBytes": 268435456
+    },
+    {
+      "creditBytes": 7864576,
+      "divisor": 17,
+      "fetchWriteSHA256": "db986e9c00bd07e4c3fb10d85bf7841d224704099df6d00d93691bb7d154d164",
+      "fetches": 77,
+      "groupPeriodPS": 13600,
+      "groups": 70057984,
+      "inputPoints": 1966080,
+      "limit": 77,
+      "operations": 2233,
+      "resetWindowGrid": true,
+      "retainedBytes": 560463872,
+      "rollovers": 2,
+      "setup": [
+        [
+          "0x20134",
+          "0xe801e848"
+        ],
+        [
+          "0x20424",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0x32000011"
+        ],
+        [
+          "0x2042c",
+          "0x1"
+        ],
+        [
+          "0x20290",
+          "0x880"
+        ],
+        [
+          "0x20294",
+          "0x0"
+        ],
+        [
+          "0x20298",
+          "0x909"
+        ],
+        [
+          "0x2029c",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0xa000011"
+        ],
+        [
+          "0x202a0",
+          "0x2"
+        ],
+        [
+          "0x202a4",
+          "0x0"
+        ]
+      ],
+      "slotBytes": 268435456
+    },
+    {
+      "creditBytes": 7864576,
+      "divisor": 16,
+      "fetchWriteSHA256": "db986e9c00bd07e4c3fb10d85bf7841d224704099df6d00d93691bb7d154d164",
+      "fetches": 77,
+      "groupPeriodPS": 12800,
+      "groups": 70057984,
+      "inputPoints": 1966080,
+      "limit": 77,
+      "operations": 2233,
+      "resetWindowGrid": true,
+      "retainedBytes": 560463872,
+      "rollovers": 2,
+      "setup": [
+        [
+          "0x20134",
+          "0xe801e848"
+        ],
+        [
+          "0x20424",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0x32000010"
+        ],
+        [
+          "0x2042c",
+          "0x1"
+        ],
+        [
+          "0x20290",
+          "0x800"
+        ],
+        [
+          "0x20294",
+          "0x0"
+        ],
+        [
+          "0x20298",
+          "0x881"
+        ],
+        [
+          "0x2029c",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0xa000010"
+        ],
+        [
+          "0x202a0",
+          "0x2"
+        ],
+        [
+          "0x202a4",
+          "0x0"
+        ]
+      ],
+      "slotBytes": 268435456
+    },
+    {
+      "creditBytes": 7864576,
+      "divisor": 15,
+      "fetchWriteSHA256": "db986e9c00bd07e4c3fb10d85bf7841d224704099df6d00d93691bb7d154d164",
+      "fetches": 77,
+      "groupPeriodPS": 12000,
+      "groups": 70057984,
+      "inputPoints": 1966080,
+      "limit": 77,
+      "operations": 2233,
+      "resetWindowGrid": true,
+      "retainedBytes": 560463872,
+      "rollovers": 2,
+      "setup": [
+        [
+          "0x20134",
+          "0xe801e848"
+        ],
+        [
+          "0x20424",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0x3200000f"
+        ],
+        [
+          "0x2042c",
+          "0x1"
+        ],
+        [
+          "0x20290",
+          "0x780"
+        ],
+        [
+          "0x20294",
+          "0x0"
+        ],
+        [
+          "0x20298",
+          "0x7f9"
+        ],
+        [
+          "0x2029c",
+          "0x0"
+        ],
+        [
+          "0x20420",
+          "0xa00000f"
+        ],
+        [
+          "0x202a0",
+          "0x2"
+        ],
+        [
+          "0x202a4",
+          "0x0"
+        ]
+      ],
+      "slotBytes": 268435456
+    }
+  ],
+  "registerReadbackVerified": false,
+  "sampleOrderVerified": false,
+  "transitions": [
+    [],
+    [
+      "0xe801e848"
+    ],
+    [],
+    [
+      "0x6801e848"
+    ],
+    []
+  ]
+}

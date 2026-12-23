@@ -7,6 +7,7 @@
 #include <fstream>
 #include <cstring>
 #include <cassert>
+#include <cmath>
 #include <memory>
 
 namespace fast=topaz::analog::fullRate;
@@ -21,7 +22,7 @@ template<unsigned N> struct Peer:ListenerBus {
         canRelease=order.doneTicket+200;
         canRestore=order.masterOff+135000;
         serial.spanMV=1000;
-        serial.bandMHz=20;
+        serial.bandMHz=order.expectedFront==PXIeWidePilotFront ? 300:20;
         for(unsigned i=0;i<N;++i) board.incoming[i]=sender.edge[i];
     }
     void delayUS(unsigned us) {
@@ -50,6 +51,25 @@ struct RecordWave: WaveBus {
     unsigned channel=0;
     uint32_t trigger=0;
     unsigned transient=0;
+    unsigned pulsePass=0;
+    int aperture=0;
+    // Same source, opposite odd/even gain and timing errors on each
+    // board. Shift B at the two commands, independent of TDC origin.
+    int step(unsigned at,unsigned k) const {
+        const int parity=int(k&1),half=625000;
+        const int rotated=(int(at)+2*half-80000)%(2*half);
+        const int near=(rotated+half/2)/half;
+        const int relative=rotated-near*half;
+        const int high=excite ? 300+2*parity:296-2*parity;
+        const int floor=(excite ? 116:1)+2*parity;
+        if (std::abs(relative)>40) return floor+(rotated<half ? high:0);
+        const int skew=(2*parity-1)*(excite ? 8:-4);
+        const int phase[8]={0,0,1332,1432,1600,1603,1607,1604};
+        const int time=relative*800+parity*400+skew-173+
+            (excite ? 800*aperture:phase[pulsePass])-int(slot*91);
+        const double smooth=.5+.5*std::erf(double(time)/1750.);
+        return floor+int(std::lround(high*((near&1) ? 1.-smooth:smooth)));
+    }
     void MemoryRead32(unsigned bar,unsigned a,uint32_t *v) {
         WaveBus::MemoryRead32(bar,a,v);
         if (transient && a==0x21030 && seeks==3 && !stops && readyReads==transient) {
@@ -65,7 +85,10 @@ struct RecordWave: WaveBus {
             unsigned index=j+seek/8;
             bool after=((index-trigger)&(span-1))<span/2;
             for (unsigned k=0;k<4;++k) {
-                const int value=int((index+5*k)%13)-6+(excite && k/2==channel ? (after==rising ? 120:-120):0);
+                const unsigned at=(index-trigger+fast::pre)&(span-1);
+                const bool measured=pulsePass>=2 && k/2==(excite?0u:1u);
+                const int value=measured ? step(at,k):
+                    int((index+5*k)%13)-6+(excite && k/2==channel ? (after==rising ? 120:-120):0);
                 uint16_t word=uint16_t(unsigned(value)<<6);
                 data[0][j*8+k*2]=uint8_t(word);
                 data[0][j*8+k*2+1]=uint8_t(word>>8);
@@ -103,7 +126,8 @@ template<unsigned N,class Layout> static bool record(quad::TrainController<N> &c
         for (unsigned j=quad::TrainEndpoint<N>::visitBase+N;j<head[3]-2;++j) assert(!head[j]);
     }
     if (c.endpoint.sender) {
-        assert((head[34]&0xffffffffu)==choice.selection && (head[34]>>32)==1000);
+        assert((head[34]&0xffffffffu)==choice.selection && (head[34]>>32)==head[12] &&
+            head[12]==c.endpoint.source.edge.profile.key());
         assert((head[47]>>56)==uint8_t(c.endpoint.source.requestedMV));
     }
     save(file,head);
@@ -124,6 +148,12 @@ template<unsigned N,class Layout> static bool record(quad::TrainController<N> &c
         // Exercise real page packing and both validators, at the same
         // physical read number as the B-side refusal in group two.
         const unsigned group=unsigned(c.endpoint.passTicket>>61);
+        if (c.endpoint.pulse) {
+            wave.pulsePass=group;
+            const auto *row=index.at(w.slot);
+            wave.aperture=int(int64_t(row->first+fast::pre)-int64_t((row->reference-row->start)*8));
+            assert(wave.aperture>=-1 && wave.aperture<=7);
+        }
         if (group==2 && n==2461 && !c.endpoint.sender) wave.transient=1;
         if (group==3 && n==6 && c.endpoint.sender) wave.transient=2;
         if (w.resuming) wave.reg(0x24800)=0x402;
@@ -231,6 +261,7 @@ struct PairSeries {
     quad::Series a,b;
     fast::Phase left=fast::Phase::fresh,right=fast::Phase::fresh;
     unsigned number=1;
+    bool pulses=false;
 };
 static void seriesValidation() {
     using namespace quad;
@@ -239,8 +270,15 @@ static void seriesValidation() {
     };
     assert(!PassRequest{2}.valid() && !PassRequest{3}.valid() && !PassRequest{UINT64_MAX}.valid());
     for (unsigned i=0;i<256;++i) {
+        auto pulse=uint64_t(PXIePulseSeriesTag+i)<<32;
+        for (unsigned base:{2,3,0x2202,0x2102,0x2302,0x12202}) {
+            auto request=PassRequest{pulse|base};
+            assert(request.pulse() && request.valid(true)==((base==3 || base==0x2202) && i>0 && i<=7));
+            assert(request.valid()==(request.valid(true) && i<=4));
+        }
         auto high=uint64_t(PXIeJointSeriesTag+i)<<32;
         assert(PassRequest{high|2}.valid()==(i>0 && i<=4));
+        assert(PassRequest{high|2}.valid(true)==(i>0 && i<=7));
         assert(!PassRequest{high|0x10003}.valid());
         if (!i || i>4) continue;
         for (unsigned j=0;j<65536;++j) {
@@ -253,6 +291,19 @@ static void seriesValidation() {
             const PassRequest altered{(high|3)^(uint64_t(1)<<j)};
             assert(!altered.valid() || altered.pass()!=i);
         }
+    }
+    // A pulse series may change to acquisition only after verification.
+    // Once the operator moves to a DUT there is no path back to drive.
+    for (unsigned stop=5;stop<=7;++stop) {
+        Series p{};
+        for (unsigned n=1;n<=7;++n) {
+            if (n>1 && n<=4) assert(!p.open(n,false));
+            if (n>stop) assert(!p.open(n,true));
+            assert(p.open(n,n<stop) && p.pulsePath==(n<stop));
+            assert(p.observed(p.ticket(),10*n+1,10*n+2,10*n+3) && p.acknowledge(p.ticket()));
+            if (n==4) p.phaseQualified=true;
+        }
+        assert(!p.next() && !p.pulsePath);
     }
     Series s{};
     assert(s.fresh() && !s.ticket() && !s.acknowledge(0) && !s.next());
@@ -280,10 +331,10 @@ static void seriesValidation() {
     }
     assert(!s.open(5) && !s.next());
 }
-template<unsigned N=4> static void acquire(std::ofstream *file,unsigned fail=0,unsigned shape=0,unsigned issue=0,unsigned key=33,PairSeries *passes=nullptr,unsigned bad=0) {
+template<unsigned N=4> static void acquire(std::ofstream *file,unsigned fail=0,unsigned shape=0,unsigned issue=0,unsigned key=33,PairSeries *passes=nullptr,unsigned bad=0,unsigned band=20) {
     auto cal=withBands(fixture()),otherCal=withBands(fixture(500));
     cal.elapsed=7011;otherCal.elapsed=7023;
-    auto s=frontCheck(cal,1000,20),t=frontCheck(otherCal,1000,20);
+    auto s=frontCheck(cal,1000,band),t=frontCheck(otherCal,1000,band);
     auto left=std::make_unique<quad::TrainController<N>>();
     auto right=std::make_unique<quad::TrainController<N>>();
     auto preview=std::make_unique<fast::Page>();
@@ -297,6 +348,8 @@ template<unsigned N=4> static void acquire(std::ofstream *file,unsigned fail=0,u
     assert(pxieTomicEdgeChoice(key,&edge));
     FromPrior<TrainSender<N>,true> a(edge.input);
     a.board.rising=edge.rising;
+    a.board.bandMHz=band;
+    for (unsigned i=0;i<2;++i) a.board.zeroCode[i]=s.profile.bias[i][topaz::analog::center];
     quad::Request request{key==33 ? 2u:(key<<8)|2u};
     a.mixedTriplets=true;
     a.time=a.board.time=1300000+shift;
@@ -304,11 +357,19 @@ template<unsigned N=4> static void acquire(std::ofstream *file,unsigned fail=0,u
     if (passes) {
         const auto n=passes->number;
         a.resume(passes->source,n);
-        assert(N==4 && n>=1 && n<=4 && !fail && !shape && !issue);
+        assert(N==4 && n>=1 && n<=(passes->a.phaseQualified?7u:4u) && !fail && !shape && !issue);
         if (n>1) assert(!left->begin(phase,456) && !right->begin(other,457));
         assert(left->begin(phase,456,n>1 ? &passes->a:nullptr));
         assert(right->begin(other,457,n>1 ? &passes->b:nullptr));
-        assert(passes->a.open(n) && passes->b.open(n));
+        a.gateTest=passes->pulses;
+        a.echoPFI=n%2;
+        a.gateFault=bad;
+        x.pulse=right->endpoint.pulse=passes->pulses;
+        if (n==2) {
+            assert(!passes->a.open(n,!passes->pulses));
+            assert(!passes->b.open(n,!passes->pulses));
+        }
+        assert(passes->a.open(n,passes->pulses) && passes->b.open(n,passes->pulses));
         x.passTicket=passes->a.ticket();
         right->endpoint.passTicket=passes->b.ticket();
         if (bad && bad<=10) {
@@ -316,7 +377,27 @@ template<unsigned N=4> static void acquire(std::ofstream *file,unsigned fail=0,u
             if (bad==1) x.passTicket=0;
         }
     } else assert(left->begin(phase,456) && !left->begin(phase,456));
+    // Reproduce v302. The fourth slot completes while returning the
+    // third edge, before the fourth rising command. No DMA can follow.
+    if (bad==21) a.board.reverseFault=13;
     const bool sent=x.acquire(&a,7,a,&a.board.available,true,&cal,&s,a.gates,a,cleanup,*preview,456,request);
+    if (bad>=22 && bad<=29) {
+        assert(passes && passes->pulses && !sent && !x.ready() && released==1 && !a.cmd);
+        assert(!a.masters && !a.grants && !a.installed && a.tx==3 && a.rx==2 && x.order.restored);
+        assert(!a.gatePin && a.gateStarts==a.gateStops && !x.order.pulse.sealed());
+        assert(!x.timing().observed && !passes->a.next() && !passes->a.archived);
+        return;
+    }
+    if (bad==21) {
+        assert(!sent && !x.ready() && released==1 && !a.cmd && !a.board.pulses);
+        assert(!a.masters && !a.grants && !a.installed && a.tx==3 && a.rx==2 && x.order.restored);
+        assert(x.source.taken==19 && x.source.edge.stage==7 && x.source.at[18].done==4);
+        assert(x.control().state==10 && x.control().error==topaz::record::Error::count);
+        assert(!x.timing().observed && x.timing().bus.fault==topaz::dma::link::Fault::prerequisite);
+        assert(!(x.timing().bus.flags & (topaz::dma::link::retained|topaz::dma::link::requested)));
+        assert(passes && !passes->a.next() && !passes->a.archived && !passes->a.phaseQualified);
+        return;
+    }
     if (bad && bad<=10) { assert(!sent && released==1); a.refused(x,bad); return; }
     if (!sent) std::fprintf(stderr,"Pass %u sender front %u control %u DMA %u mask %x at %x\n",
         passes ? passes->number:0,x.front.phase,unsigned(x.control().error),
@@ -325,6 +406,8 @@ template<unsigned N=4> static void acquire(std::ofstream *file,unsigned fail=0,u
     assert(released==1 && x.ready() && !a.cmd && !a.board.pulses);
     assert(x.report().channel==edge.input && x.report().rising==edge.rising && x.report().selection==key);
     const auto &h=x.order;
+    assert(h.pulse.sealed() && h.pulse.requested==a.gateTest);
+    if (a.gateTest) assert(a.gateWrites==20 && a.gateStarts==4 && a.gateStops==4 && !a.gatePin);
     FromPrior<Peer<N>,false> b(a,h,preview.get(),shift);
     if (passes) b.resume(passes->sink,passes->number);
     if (bad>10) b.corrupt(bad-10);
@@ -366,7 +449,57 @@ template<unsigned N=4> static void acquire(std::ofstream *file,unsigned fail=0,u
         ++passes->number;
     }
 }
+static void wideSeries(const char *prefix,bool pulse=false) {
+    using P=quad::Profile<4>;
+    constexpr quad::Request sender{0x2202},listener{3};
+    for (uint32_t k=0;k<=65535;++k) {
+        assert(P::front(k,true,true,sender)==(k==1000 || k==PXIeWidePilotFront));
+        assert(P::front(k,true,false,listener)==(k==1000 || k==PXIeWidePilotFront));
+        assert(P::front(k,false,true,sender)==(k==1000));
+        assert(P::front(k,false,false,listener)==(k==1000));
+    }
+    for (unsigned key=1;key<=68;++key) {
+        quad::Request r{key==33 ? 2u:(key<<8)|2u};
+        assert(P::front(PXIeWidePilotFront,true,true,r)==(key==34));
+        assert(!quad::Profile<8>::front(PXIeWidePilotFront,true,true,r));
+        assert(!quad::Profile<16>::front(PXIeWidePilotFront,true,false,listener));
+    }
+    PairSeries early;
+    acquire(nullptr,0,0,0,34,&early,21,300);
+    std::puts("Pilot early slot at checkpoint 19 rejected before DMA with route released");
+    PairSeries clocks;
+    clocks.pulses=pulse;
+    if (pulse) {
+        for (unsigned bad=21;bad<=29;++bad) {
+            PairSeries copy=clocks;
+            acquire(nullptr,0,0,0,34,&copy,bad,300);
+        }
+        std::puts("PFI 1: premature event, route, high-Z, timeout and shutdown faults stopped before master");
+    }
+    for (unsigned n=1;n<=7;++n) {
+        if (n==5) {
+            assert(!clocks.a.next() && !clocks.b.next());
+            clocks.a.phaseQualified=clocks.b.phaseQualified=true;
+        }
+        std::ofstream f;
+        if (prefix) {
+            f.open(std::string(prefix)+"-"+std::to_string(n)+".bin",std::ios::binary);
+            assert(f);
+        }
+        acquire(prefix ? &f:nullptr,0,0,0,34,&clocks,0,300);
+        assert(clocks.a.archived && clocks.b.archived && clocks.a.pass==n && clocks.b.pass==n);
+        if (prefix) {f.close();assert(f);}
+    }
+    assert(clocks.number==8 && !clocks.a.next() && !clocks.b.next());
+    std::puts("300 MHz high impedance · A1 pilot, 65,536 presets, 7 groups, 2,968 pages passed");
+}
 int main(int argc,char **argv) {
+    if ((argc==2 || argc==3) && std::strcmp(argv[argc-1],"--pulse-pilot")==0) {
+        wideSeries(argc==3 ? argv[1]:nullptr,true);return 0;
+    }
+    if (argc==3 && std::strcmp(argv[2],"--wide-pilot")==0) {
+        wideSeries(argv[1]);return 0;
+    }
     if (argc==1 || (argc==3 && std::strcmp(argv[2],"--series")==0)) {
         seriesValidation();
         PairSeries passes;
@@ -388,6 +521,21 @@ int main(int argc,char **argv) {
         assert(passes.number==5 && !passes.a.next() && !passes.b.next());
         std::puts("Shared series: four passes, 1696 pages, 19 dirty starts, stale tickets and fifth pass rejected");
         if (argc==3) return 0;
+        PairSeries clocks;
+        for (unsigned n=1;n<=7;++n) {
+            // The oscillator state machine is checked separately. Here
+            // feed its release signal back to BOTH complete wire engines.
+            if (n==5) {
+                assert(!clocks.a.next() && !clocks.b.next());
+                clocks.a.phaseQualified=clocks.b.phaseQualified=true;
+            }
+            acquire(nullptr,0,0,0,34,&clocks);
+            assert(clocks.a.archived && clocks.b.archived &&
+                   clocks.a.pass==n && clocks.b.pass==n);
+        }
+        assert(clocks.number==8 && !clocks.a.next() && !clocks.b.next());
+        std::puts("Phase-qualified series: 7 four-segment groups and 2,968 pages passed");
+        wideSeries(nullptr);
     }
     const bool alternate=argc==3 && std::strcmp(argv[2],"--alternate")==0;
     const bool eight=argc==3 && std::strcmp(argv[2],"--eight")==0;

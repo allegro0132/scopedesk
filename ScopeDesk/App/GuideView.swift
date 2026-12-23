@@ -14,6 +14,7 @@ struct DeskCommands: Commands {
             Button(L("Dual-card recordings")) {desk.showingPairLibrary=true}
                 .keyboardShortcut("o",modifiers:[.command,.option])
                 .disabled(desk.locked || desk.streamLibrary==nil || desk.showingPairLibrary)
+            Button(L("Open Live recording…")) {desk.chooseLive()}.disabled(desk.locked || desk.readingTables)
             Button(L("Open SD200…")) { desk.chooseSD200() }
                 .keyboardShortcut("o", modifiers: [.command, .shift]).disabled(desk.locked)
         }

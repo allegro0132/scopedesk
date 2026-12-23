@@ -29,19 +29,23 @@ extension ScopeFrame {
               first < Waveform.maxSamples, units.count == 1, let encodedSuffix = units.first else {
             throw ScopeError(L("Invalid CSV header, unit, or selection."))
         }
-        let simulatedCode = ["signed10-sim","mean-signed10-sim"].contains(encodedSuffix)
+        let fir=FIRDisplay.parse(encodedSuffix)
+        let simulatedCode = ["signed10-sim","mean-signed10-sim"].contains(encodedSuffix) ||
+            (fir != nil && encodedSuffix.hasSuffix("-sim"))
         let suffix = simulatedCode ? String(encodedSuffix.dropLast(4)) : encodedSuffix
         let averaged = ["mean-code", "mean-word", "mean-signed10"].contains(suffix)
         let signedDMA = suffix == "signed10" || suffix == "mean-signed10"
         let independent = suffix == estimatedABMV || suffix == modelABMV
         let estimate = !math && (suffix == estimatedMV || suffix == modelMV || independent)
-        let unit = estimate ? estimatedMV : signedDMA ? "code" : averaged ? String(suffix.dropFirst(5)) : suffix
+        let corrected = fir != nil
+        let unit = fir?.unit ?? (estimate ? estimatedMV : signedDMA ? "code" : averaged ? String(suffix.dropFirst(5)) : suffix)
         guard !averaged || !raw else { throw ScopeError(L("Individual raw codes cannot be recovered from averaged samples.")) }
         let mean = streamMeanSpec(for: names)
         let streamMean = mean != nil
         let streamPair = streamPairDivisor(for:names)
+        let jointStream=jointStreamDivisor(for:names) != nil
         if streamPair != nil {
-            guard suffix=="signed10" || (estimate && !independent), !timed || nominal else {
+            guard suffix=="signed10" || (estimate && independent==jointStream), !timed || nominal else {
                 throw ScopeError(L("Invalid CSV header, unit, or selection."))
             }
         }
@@ -52,13 +56,18 @@ extension ScopeFrame {
             }
         }
         let valid: ClosedRange<Int>?
-        let twoCards = Set(names).isSubset(of: jointLanes) || Set(names).isSubset(of: jointPairs)
+        let twoCards = jointStream || Set(names).isSubset(of: jointLanes) || Set(names).isSubset(of: jointPairs)
         let paired = Set(names).isSubset(of: pairNames) || Set(names).isSubset(of: jointPairs)
         let lanes = Set(names).isSubset(of: laneNames) || Set(names).isSubset(of: jointLanes)
-        guard !nominal || ((signedDMA || estimate) && (lanes || paired || streamMean || streamPair != nil)) else {
+        guard !nominal || corrected || ((signedDMA || estimate) && (lanes || paired || streamMean || streamPair != nil)) else {
             throw ScopeError(L("Invalid CSV header, unit, or selection."))
         }
-        if estimate {
+        if corrected {
+            guard nominal,!raw,fir?.accepts(names,simulated:simulatedCode)==true else {
+                throw ScopeError(L("Invalid CSV header, unit, or selection."))
+            }
+            valid = nil
+        } else if estimate {
             guard !raw, !timed || nominal, independent == twoCards, lanes || paired || streamMean || streamPair != nil else {
                 throw ScopeError(L("Invalid CSV header, unit, or selection."))
             }
@@ -110,6 +119,9 @@ extension ScopeFrame {
             }
             for i in names.indices {
                 guard let x = Double(fields[i + 1]), x.isFinite else { return fail() }
+                // The code bound is independent of the input voltage range.
+                // Preserve estimates on wide ranges and 10× probe views.
+                if let fir,abs(x)>(fir == .codes ? 4096:1e6) {return fail()}
                 if let valid {
                     guard x >= Double(valid.lowerBound), x <= Double(valid.upperBound),
                           averaged || Int(exactly: x) != nil else { return fail() }
@@ -127,6 +139,12 @@ extension ScopeFrame {
             }
             var step = (t1 - t0) / Double(rows - 1)
             let tolerance = max(step * 1e-5, 4 * max(t0.ulp, t1.ulp))
+            if corrected {
+                guard abs(step-4e-10)<=4e-15 else {
+                    throw ScopeError(L("The CSV file has uneven time intervals or missing samples."))
+                }
+                step=4e-10
+            }
             if let divisor=streamPair {
                 let period=Double(divisor)/2.5e9
                 // Odd cuts start on L2/L3. Recover that phase from the absolute
@@ -158,6 +176,7 @@ extension ScopeFrame {
         if signedDMA { details["encoding"] = streamMean ? "mean-signed10" : "signed10" }
         if let divisor=streamPair {
             describeStreamPairs(divisor,in:&details)
+            if jointStream {details["relativeDelayVerified"]="false"}
             details["streamFirstGroup"]=String((base+first)/2)
             details["streamLastGroup"]=String((base+first+columns[0].count-1)/2)
             if nominal { details["timeOrigin"]="firstRetainedGroup" }
@@ -178,6 +197,11 @@ extension ScopeFrame {
             details["physicalChannelsVerified"]="false"
             details["timebaseVerified"]="false"
             details["calibrated"]="false"
+        }
+        if let fir,let band=FIRBand.parse(suffix) {
+            fir.describe(&details,band:band)
+            details["hardwareClockAdjusted"]="false"
+            if simulatedCode {details["simulated"]="true"}
         }
         if nominal { details["timingMode"]="nominal" }
         if paired {

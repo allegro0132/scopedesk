@@ -1,0 +1,266 @@
+{
+  "round": 1,
+  "phase": [],
+  "verified": false,
+  "triggerCounters": {
+    "events": 4,
+    "nominalTickPS": 6400,
+    "spanTicks": [
+      77904900,
+      77904900
+    ],
+    "initialDifferenceTicks": -312171620,
+    "lastDifferenceTicks": -312171620,
+    "spreadTicks": 0,
+    "largestChangeTicks": 0
+  },
+  "independent": [
+    {
+      "openInputs": true,
+      "segments": 4
+    }
+  ],
+  "fftResponse": null,
+  "version": 304,
+  "bandwidthMHz": 300,
+  "rangeMVpp": 1000,
+  "nominalReferenceHz": 1000,
+  "nominalSamplePeriodPS": 400,
+  "absoluteDelayVerified": false,
+  "groups": [
+    {
+      "round": 1,
+      "wiring": "pfi1-open",
+      "acquisition": {
+        "elapsedUS": [
+          1172,
+          3504,
+          35520,
+          78893,
+          81224,
+          113256,
+          145223,
+          176335,
+          207382,
+          244258,
+          246591,
+          278619,
+          309690,
+          341724,
+          373753,
+          410624,
+          412703,
+          444754,
+          476761,
+          508705,
+          540740,
+          576593
+        ],
+        "completed": [
+          0,
+          0,
+          0,
+          1,
+          1,
+          1,
+          1,
+          1,
+          1,
+          2,
+          2,
+          2,
+          2,
+          2,
+          2,
+          3,
+          3,
+          3,
+          3,
+          3,
+          3,
+          4
+        ]
+      },
+      "pagesByCard": [
+        212,
+        212
+      ],
+      "readsByCard": [
+        2756,
+        2756
+      ],
+      "referenceIntervalDifferences": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "clockAfterCapture": [
+        {
+          "card": "A",
+          "requestedFS": 0,
+          "prior": 0,
+          "code": 21223,
+          "stepAS": 17324,
+          "elapsedUS": 574233,
+          "reads": 104,
+          "writes": 5,
+          "readyPolls": 17
+        },
+        {
+          "card": "B",
+          "requestedFS": 0,
+          "prior": 0,
+          "code": 21152,
+          "stepAS": 17217,
+          "elapsedUS": 574248,
+          "reads": 104,
+          "writes": 5,
+          "readyPolls": 17
+        }
+      ],
+      "fileSHA256": "dd9b5bf11c49bfc52699da5f22c2bdb15829f1122742da4801c469e90f103709",
+      "nominalReferenceHz": 1000,
+      "pfi1GatesA": [
+        {
+          "startUS": 42529,
+          "durationUS": 36007
+        },
+        {
+          "startUS": 207680,
+          "durationUS": 36243
+        },
+        {
+          "startUS": 374045,
+          "durationUS": 36208
+        },
+        {
+          "startUS": 541031,
+          "durationUS": 35247
+        }
+      ],
+      "openInputs": {
+        "lanes": [
+          "A0 even",
+          "A0 odd",
+          "B1 even",
+          "B1 odd"
+        ],
+        "nominalSampleRateHz": 1250000000,
+        "cyclesForPeak": 2,
+        "segments": [
+          {
+            "pointsPerLane": 2639936,
+            "rmsACCode": [
+              1.2813665801241416,
+              1.2858527369027388,
+              1.0318259771395635,
+              1.0967319789431222
+            ],
+            "peak1kHzCode": [
+              0.04411191852376693,
+              0.03968303007690515,
+              0.0019516774078180577,
+              0.00770499957113147
+            ],
+            "minimumCode": [
+              74,
+              78,
+              -4,
+              -3
+            ],
+            "maximumCode": [
+              126,
+              124,
+              7,
+              8
+            ]
+          },
+          {
+            "pointsPerLane": 2639936,
+            "rmsACCode": [
+              1.2806574999799223,
+              1.285313148499767,
+              1.0323073967324787,
+              1.0988117956156986
+            ],
+            "peak1kHzCode": [
+              0.027404556865776447,
+              0.040218848396521595,
+              0.019032036084553706,
+              0.00358569640957292
+            ],
+            "minimumCode": [
+              74,
+              78,
+              -5,
+              -4
+            ],
+            "maximumCode": [
+              126,
+              124,
+              7,
+              7
+            ]
+          },
+          {
+            "pointsPerLane": 2639936,
+            "rmsACCode": [
+              1.2809487776652027,
+              1.2829326862725787,
+              1.030573189677609,
+              1.0968750500357782
+            ],
+            "peak1kHzCode": [
+              0.04506634564116495,
+              0.04230564405761196,
+              0.038515693851403715,
+              0.018702095084220306
+            ],
+            "minimumCode": [
+              74,
+              77,
+              -4,
+              -3
+            ],
+            "maximumCode": [
+              125,
+              125,
+              7,
+              7
+            ]
+          },
+          {
+            "pointsPerLane": 2639936,
+            "rmsACCode": [
+              1.2799031615283354,
+              1.2842848725359406,
+              1.0321852307423998,
+              1.1005764506195554
+            ],
+            "peak1kHzCode": [
+              0.050424038874123736,
+              0.044061666047958796,
+              0.013204056474615483,
+              0.008578792510007005
+            ],
+            "minimumCode": [
+              74,
+              76,
+              -4,
+              -3
+            ],
+            "maximumCode": [
+              125,
+              124,
+              7,
+              7
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

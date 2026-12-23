@@ -133,7 +133,7 @@ struct DMAWindow {
 
             func decode(_ version:Int,card name:String,raw:URL,tail:URL) throws -> ([Int16],[Int]) {
                 let bad=ScopeError("连续采集的写指针、数据窗口或文件校验不符")
-                guard (62...292).contains(version) else { throw bad }
+                guard (62...304).contains(version) else { throw bad }
                 let step=version==62 ? 16384 : 30720
                 let end=version>=66 ? 1300000 : version>=64 ? 95000 : version==62 ? 20000 : 25000
                 let n=version>=66 ? 264 : version>=64 ? 16 : 4
@@ -307,7 +307,7 @@ struct DMAWindow {
     var inputBiasGroups: [[Int]]? {
         guard !pattern else { return nil }
         if sharedIntervalDelta != nil && position?.divisor==1250 {return [[0,2],[1,3]]}
-        if streamBlockCount != nil && (63...292).contains(version) { return [[0,2],[1,3]] }
+        if streamBlockCount != nil && (63...304).contains(version) { return [[0,2],[1,3]] }
         return ((58...61).contains(version) || version>=69 && position?.divisor==1) ? [[0,1],[2,3]] : nil
     }
     var label: String { card + (streamBlockCount != nil ? "S" : (activePass==nil ? String(record) : (activePass==1 ? "L" : "R"))) }

@@ -454,6 +454,19 @@ enum {
     // Dedicated connection-private stream. The first profiles fit in a slot.
     // Distinct one-second request. Requires an explicit output tag, a
     // checked 10 Vpp front and the ordinary single-card stream journal.
+    // The rolling reader uses the same read-only CPU slots as finite DMA.
+    // No address, width, cursor or arbitrary divisor is supplied by a client.
+    PXIeClockAlign = 0x3ed00, PXIeClockAlignTag = 0x414c4700u,
+    PXIeRolling4 = 0x3ee00, PXIeRolling20, PXIeRolling80, PXIeRolling125,
+    PXIeRolling200, PXIeRolling400, PXIeRolling500, PXIeRolling667,
+    PXIeRolling556, PXIeRolling625,
+    PXIeRolling250, PXIeRolling278, PXIeRolling526, PXIeRolling588,
+    PXIeRolling263, PXIeRolling270,
+    // Fixed backplane pulse with strictly serialized DMA. A client
+    // cannot select the source, the bus line or an arbitrary rate.
+    PXIeRollingPair4=0x3ee20, PXIeRollingPair20, PXIeRollingPair80, PXIeRollingPair200,
+    PXIeRollingPair250, PXIeRollingPair278, PXIeRollingPair263, PXIeRollingPair270,
+    PXIeRollingPairAPI=0x51600125u, PXIeRollingLeaseUS=250000,
     PXIePFI1One = 0x3ef00, PXIePFI1Tag = 0x50464931u,
     PXIePFI1Passive = 0x3ef01, PXIePFI1PassiveTag = 0x50313058u,
     PXIeRingFour = 0x3f000,
@@ -556,7 +569,11 @@ enum {
     PXIeJointRearmAPI = 0x5160010fu,
     PXIeJointSeekAPI = 0x51600110u,
     PXIeJointSeriesTag = 0x5160a500u,
-    PXIeJointSeriesLimit = 4,
+    // Explicit clock calibration with the A card's probe-compensation source.
+    // These are a wire tag and a closed-gate receipt, never a BAR offset.
+    PXIePulseSeriesTag = 0x5160a600u, PXIePulseClosed = 0x50464931u,
+    PXIePulseSpacingGroups = 2500000, PXIePulseSettleUS = 4000, PXIePulseMaxUS = 60000,
+    PXIeJointSeriesLimit = 4, PXIeClockSeriesLimit = 7,
     PXIeRingPulseConfirmAPI = 0x51600111u,
     PXIeRingPulseConfirmBase = 0x60000000u,
     PXIeDuoRepeatAPI = 0x51600112u,
@@ -567,7 +584,16 @@ enum {
     PXIeSetupBudgetAPI = 0x5160011du,
     PXIePFI1API = 0x5160011eu,
     PXIePFI1PassiveAPI = 0x5160011fu,
-    PXIeStampAPI = 0x5160011f,
+    PXIeRollingAPI = 0x51600120u,
+    PXIeApertureAPI = 0x51600121u,
+    PXIeWidePilotAPI = 0x51600122u, PXIeWidePilotFront = 0x83e8u,
+    PXIeFineRollingAPI = 0x51600123u,
+    PXIeExtendedRollingAPI = 0x51600127u,
+    PXIeRollingRearmAPI = 0x51600128u,
+    PXIeIntermediateRollingAPI = 0x5160012au,
+    PXIePilotReturnAPI = 0x5160012au,
+    PXIePulseClockAPI = 0x5160012bu,
+    PXIeStampAPI = 0x5160012b,
     PXIeShortChoiceAPI = 0x516000f4,
     PXIeWideAPI = 0x5160000c,
     PXIeLinkAPI = 0x5160000b,

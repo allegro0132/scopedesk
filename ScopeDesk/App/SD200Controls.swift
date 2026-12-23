@@ -253,7 +253,18 @@ struct SD200Controls: View {
                             Text(L("Checking cached calibration…"))
                         }.font(.callout)
                     } else {
-                        actions(target)
+                        #if PXIE_NATIVE_DESK
+                        if desk.clockTarget != nil || desk.hasClock {
+                            DeskClockButton(desk:desk)
+                        }
+                        if desk.liveTarget != nil || desk.liveRecording != nil {
+                            DeskLiveButton(desk:desk)
+                        }
+                        #endif
+                        if target.cards.contains(where:{$0.probe["OscStep"] != nil}) {
+                            DeskHint(L("Use Clock sync to continue this reference session or capture the two test points."))
+                        } else if !target.hasLiveHistory {actions(target)}
+                        else {DeskHint(L("Live owns this binding. Stop and start again on A or B. Buffer and finite Stream need a fresh binding."))}
                     }
                 } else {
                     forFailure(status)

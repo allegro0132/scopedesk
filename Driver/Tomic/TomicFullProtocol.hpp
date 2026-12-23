@@ -27,7 +27,7 @@ inline bool permits(Phase phase,uint64_t selector,bool joint=false,unsigned step
     if ((steps && (!stepBegin(steps) || fixed)) || (fixed && !fixedBegin(fixed)) ||
         ((fixed || steps) && !joint)) return false;
     if (phase==Phase::fresh)
-        return !joint && selector!=PXIeFullPage && selector!=PXIeFullCommit &&
+        return !joint && selector!=PXIeClockAlign && selector!=PXIeFullPage && selector!=PXIeFullCommit &&
                selector!=PXIeJointPage && selector!=PXIeJointCommit &&
                selector!=PXIeJointBurstPage && selector!=PXIeJointBurstCommit &&
                selector!=PXIeJointFourPage && selector!=PXIeJointFourCommit &&
@@ -41,7 +41,7 @@ inline bool permits(Phase phase,uint64_t selector,bool joint=false,unsigned step
     if (phase==Phase::committed)
         return selector==PXIeTopazRecheck || (!joint && selector==PXIeFullBegin) ||
             (joint && steps==4 && !fixed && seriesAdmission &&
-                (selector==PXIeJointBurstBegin || selector==PXIeJointBurstCommit));
+                (selector==PXIeJointBurstBegin || selector==PXIeJointBurstCommit || selector==PXIeClockAlign));
     if (fixed) return (phase==Phase::reading && selector==fixedBegin(fixed)+1) ||
                       (phase==Phase::received && selector==fixedBegin(fixed)+2);
     if (steps) return (phase==Phase::reading && selector==stepBegin(steps)+1) ||

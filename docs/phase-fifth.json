@@ -1,0 +1,138 @@
+{
+  "driverAtCapture": 292,
+  "input": "A0",
+  "coupling": "DC",
+  "impedanceOhm": 1000000,
+  "rangeMVpp": 1000,
+  "bandwidthMHz": 300,
+  "nominalSampleRateHz": 2500000000,
+  "timebaseVerified": false,
+  "absolutePhaseVerified": false,
+  "hardwareClockAdjusted": false,
+  "method": "FIR-3, independent SVD and 65,536-point Blackman FFT. Each image is relative to its own tone.",
+  "limits": "These are observations at three tones. No inference of full-band gain, group delay or physical sample synchronization.",
+  "trainingSegment": 1,
+  "calibrationHz": 99996463.61018868,
+  "fifthCalibration": {
+    "calibrationHz": 499982368.2460076,
+    "estimates": [
+      {
+        "independentlyEstimatedRatio": 1.015380145631386,
+        "independentlyEstimatedSkewPS": -25.609004335640595
+      }
+    ],
+    "applied": [
+      {
+        "oddMinusEvenCode": -0.9387579850420593,
+        "oddOverEven": 1.0149353382863073,
+        "skewPS": -26.017021668403252
+      }
+    ]
+  },
+  "fifthShares": [
+    0.8990652002440811,
+    0.9005628114898059
+  ],
+  "heldOut": {
+    "segment": 2,
+    "samples": 5279712,
+    "railHits": 0,
+    "maxCodeError": 3.8146947360928607e-06,
+    "fundamentalDBc": -90.36794557892911,
+    "thirdDBc": -67.54306253091818,
+    "fifth": {
+      "hz": 499982368.88402355,
+      "before": {
+        "imageDBc": [
+          -27.29248671710768
+        ],
+        "peakCode": [
+          1.32210652469811
+        ]
+      },
+      "after": {
+        "imageDBc": [
+          -44.236494671961744
+        ],
+        "peakCode": [
+          1.3231168924645762
+        ]
+      },
+      "imageImprovementDB": [
+        16.944007954854065
+      ]
+    }
+  },
+  "otherRecording": [
+    {
+      "segment": 1,
+      "samples": 5279712,
+      "railHits": 0,
+      "maxCodeError": 3.814694423454057e-06,
+      "fundamentalDBc": -79.77124105111174,
+      "thirdDBc": -71.71570124475456,
+      "fifth": {
+        "hz": 499983045.8910884,
+        "before": {
+          "imageDBc": [
+            -28.145468443319746
+          ],
+          "peakCode": [
+            1.3704202782698351
+          ]
+        },
+        "after": {
+          "imageDBc": [
+            -50.2700992416385
+          ],
+          "peakCode": [
+            1.371236739588041
+          ]
+        },
+        "imageImprovementDB": [
+          22.12463079831875
+        ]
+      },
+      "withoutFifth": {
+        "fundamentalDBc": -79.77124107027977,
+        "thirdDBc": -71.71570413515809,
+        "fifthDBc": -27.778883038223228
+      }
+    },
+    {
+      "segment": 2,
+      "samples": 5279712,
+      "railHits": 0,
+      "maxCodeError": 3.8146927039406364e-06,
+      "fundamentalDBc": -76.33421372308554,
+      "thirdDBc": -68.65150322013888,
+      "fifth": {
+        "hz": 499983053.3740944,
+        "before": {
+          "imageDBc": [
+            -27.84446246750707
+          ],
+          "peakCode": [
+            1.3711596598077276
+          ]
+        },
+        "after": {
+          "imageDBc": [
+            -48.53538292414564
+          ],
+          "peakCode": [
+            1.3720661256424984
+          ]
+        },
+        "imageImprovementDB": [
+          20.690920456638565
+        ]
+      },
+      "withoutFifth": {
+        "fundamentalDBc": -76.33421500027164,
+        "thirdDBc": -68.65150198158966,
+        "fifthDBc": -27.49804121396224
+      }
+    }
+  ]
+}

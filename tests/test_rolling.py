@@ -1,0 +1,174 @@
+"""Acceptance and negative tests for Live receipts and final history."""
+from copy import deepcopy
+from hashlib import sha256
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from tools.verify_rolling import check_start_idle_stop, geometry, receipt, window, throughput, PERIOD
+
+
+def example(rate=4, frame=1, *, round_no=1, previous=0):
+    start, count = geometry(rate, frame)
+    retained = min(count, 1 << 24)
+    us = int(count * PERIOD[rate] / 8000) + 1234
+    version = 303 if rate in (263, 270) else 300 if rate in (250, 278, 526, 588) else 296 if rate in (556, 625) else 293
+    return dict(card="A", registryID="0xfeed", version=version, round=round_no, rate=rate,
+                capacityBytes=1 << 24, retainedBytes=retained, acquiredBytes=count,
+                firstGroup=(count-retained)//8, droppedFromHistory=count-retained,
+                frames=frame, laps=count >> 28, peakOutstanding=1, maximumMasterUS=241,
+                startCursor=64, previousStop=previous, finalCursor=count+4608, stopCursor=count+4672,
+                elapsedUS=us, elapsedHostUS=us+500, nominalBytesPerSecond=8e9/PERIOD[rate],
+                measuredBytesPerSecond=count*1e6/us, sampleIntervalNS=PERIOD[rate]/2,
+                centers=[32700, 32769], restored=True,
+                **(dict(backlog=dict(latestBytes=64,peakBytes=64)) if version >= 296 else {}))
+
+
+class RollingAudit(unittest.TestCase):
+    def test_wraps_and_restart(self):
+        for rate in PERIOD:
+            block, windows = (491520, 546) if rate < 200 else (7864320, 34)
+            for laps in (0, 1, 15, 16, 17, 50000):
+                first = laps*(windows+3)+1
+                self.assertEqual(geometry(rate, first), (laps << 28, (laps << 28)+block))
+                r = example(rate, first, round_no=2, previous=1 << 34)
+                self.assertEqual(receipt(r)["Bytes"], (laps << 28)+block)
+                self.assertEqual(receipt(example(rate, first+windows-1))["Frames"], first+windows-1)
+                for w in range(3):
+                    with self.assertRaises(ValueError):
+                        geometry(rate, first+windows+w)
+
+    def test_new_rates_and_legacy_selectors(self):
+        for rate, divider, method in ((667, 15, 0x3ee07), (556, 18, 0x3ee08), (625, 16, 0x3ee09),
+                                      (250, 40, 0x3ee0a), (278, 36, 0x3ee0b),
+                                      (526, 19, 0x3ee0c), (588, 17, 0x3ee0d),
+                                      (263, 38, 0x3ee0e), (270, 37, 0x3ee0f)):
+            sample = example(rate)
+            self.assertEqual(sample["sampleIntervalNS"], divider*2/5)
+            for version in range(293, 304):
+                r = dict(sample, version=version)
+                if version >= 296:
+                    r['backlog'] = dict(latestBytes=64,peakBytes=64)
+                else:
+                    r.pop("backlog", None)
+                if version < sample['version']:
+                    with self.assertRaises(ValueError):
+                        receipt(r)
+                else:
+                    summary = receipt(r)
+                    self.assertEqual(summary["Method"], method)
+                    self.assertEqual(summary["Ratio"], 0x02000000 | divider)
+                    self.assertEqual(summary["Clock"], 31)
+            with self.assertRaises(ValueError):
+                receipt(dict(sample, sampleIntervalNS=round(PERIOD[rate])/2+.01))
+
+    def test_live_backlog(self):
+        sample = example(625)
+        receipt(sample)
+        with self.assertRaises(ValueError):
+            receipt({k:v for k,v in sample.items() if k != "backlog"})
+        for field in (None, {}, True, dict(latestBytes=-64,peakBytes=64),
+                      dict(latestBytes=63,peakBytes=63),dict(latestBytes=128,peakBytes=64),
+                      dict(latestBytes=True,peakBytes=64),dict(latestBytes=64,peakBytes=128),
+                      dict(latestBytes=192,peakBytes=192),dict(latestBytes=0,peakBytes=1<<28)):
+            with self.assertRaises(ValueError):
+                receipt(dict(sample, backlog=field))
+        with self.assertRaises(ValueError):
+            receipt(dict(example(), backlog=sample['backlog']))
+        held = example(556, frame=38)
+        receipt(dict(held, backlog=dict(latestBytes=0,peakBytes=128<<20)))
+
+    def test_live_throughput(self):
+        with self.assertRaises(ValueError):
+            throughput([])
+        self.assertIsNone(throughput([example(4)])["pressureStop"])
+        for rate in PERIOD:
+            sample = example(rate, frame=38)
+            row = throughput([sample])
+            self.assertAlmostEqual(row["payloadMBs"], sample["measuredBytesPerSecond"]/1e6, places=5)
+            self.assertEqual(row["hostMBs"], round(sample["acquiredBytes"]/sample["elapsedHostUS"], 5))
+            self.assertEqual(row["round"], sample["round"])
+            self.assertEqual(row["elapsedHostUS"], sample["elapsedHostUS"])
+            self.assertIsNone(row["secondRound"])
+            self.assertEqual(row["latestPerCard"], [sample.get("backlog", {}).get("latestBytes")])
+            self.assertEqual(row["firstSample"] + row["samplesPerChannel"], sample["acquiredBytes"]//4)
+        protected = example(588, frame=38)
+        protected["backlog"]["peakBytes"] = 128 << 20
+        self.assertTrue(throughput([protected])["pressureStop"])
+
+    def test_idle_stop_is_terminal(self):
+        key = "live-000003"
+        prior = [dict(card=c, round=1, rate=4) for c in "AB"]
+        request = dict(card="AB", rate=4, capacityMiB=16, durationMS=1000, export=True)
+        before = dict(cards=[dict(probe=dict(ProbeVersion=300, PCICommand=0, RollingReady=1,
+                          RollingRestored=1, RollingReturned=1, RollingRetained=0, RollingRound=1,
+                          RollingMethod=0x3ee00, RollingStop=4453376+64*i)) for i in range(2)])
+        after = deepcopy(before)
+        for c in after["cards"]:
+            p = c["probe"]
+            p.update(RollingMethod=0x3ee20, RollingRound=2, RollingFrames=0, RollingBytes=0,
+                     RollingPrevious=p["RollingStop"], RollingRaw=0, RollingStop=0, RollingHighWater=0,
+                     RollingClock=0, RollingRatio=0xffffffff, RollingStage=1, RollingFailure=5, RollingIssue=0,
+                     RollingErrorAt=0x20a50, RollingErrorValue=0x3c076, RollingReady=0, RollingReturned=0)
+        with TemporaryDirectory() as d:
+            base = Path(d).resolve()
+            def check():
+                return check_start_idle_stop(base, key, request, deepcopy(before), deepcopy(before), prior)
+            for prefix in ("", "host-"):
+                (base / (prefix + key + ".json")).write_text(json.dumps(after))
+            self.assertEqual(check()["ready"], False)
+            for prefix in ("", "host-"):
+                path = base / (prefix + key + ".json")
+                for i, card in enumerate(after["cards"]):
+                    for name, value in card["probe"].items():
+                        altered = deepcopy(after)
+                        altered["cards"][i]["probe"][name] = value ^ 1
+                        path.write_text(json.dumps(altered))
+                        with self.assertRaises(ValueError):
+                            check()
+                    path.write_text(json.dumps(after))
+            self.assertTrue(check()["stoppedBeforeSetup"])
+            for suffix in (".pxlive", "-closed.json"):
+                (base / (key + suffix)).touch()
+                with self.assertRaises(ValueError):
+                    check()
+                (base / (key + suffix)).unlink()
+
+    def test_inconsistent(self):
+        r = example(667, frame=37*17+1)
+        for key, value in dict(restored=1, frames=1, laps=1, acquiredBytes=r["acquiredBytes"] % 2**32,
+                               retainedBytes=r["retainedBytes"]-8, peakOutstanding=5,
+                               finalCursor=r["acquiredBytes"]+4096,
+                               droppedFromHistory=0, firstGroup=0, rate=500, centers=[32768, True],
+                               previousStop=8, startCursor=1, stopCursor=1 << 34,
+                               version=292, maximumMasterUS=250000, sampleIntervalNS=8,
+                               elapsedUS=0, measuredBytesPerSecond=float("inf")).items():
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                receipt(dict(r, **{key: value}))
+
+    def test_export(self):
+        with TemporaryDirectory() as d:
+            p = Path(d).resolve() / "history.pxlive"
+            p.mkdir()
+            data = p / "A.npy"
+            desc = b"{'descr': '<i2', 'fortran_order': False, 'shape': (122880, 2), }"
+            header = b"\x93NUMPY\x01\x00\x76\x00" + desc.ljust(117) + b"\n"
+            raw = header + (b"\x00\xfe\xff\x01"*122880)
+            data.write_bytes(raw)
+            index = p / "index.json"
+            original = dict(arraySHA256=sha256(raw).hexdigest(), receipt=example(), shape=[122880, 2],
+                            channels=["Pair02D2500", "Pair13D2500"], file="A.npy", dtype="<i2",
+                            nominalTiming=True, verifiedVoltage=False, format="PXIe-5160 rolling ADC 1")
+            index.write_text(json.dumps(original))
+            self.assertEqual(window(p)["minCode"], -512)
+            for change in [dict(shape=[2, 122880]), dict(verifiedVoltage=True), dict(file="../A.npy"),
+                           dict(arraySHA256="e"*64), dict(channels=original["channels"][::-1])]:
+                index.write_text(json.dumps(dict(original, **change)))
+                with self.assertRaises(ValueError):
+                    window(p)
+            for wrong in [raw[:-2], raw[:-2] + b"\x00\x02", raw[:1] + b"z" + raw[2:]]:
+                data.write_bytes(wrong)
+                index.write_text(json.dumps(dict(original, arraySHA256=sha256(wrong).hexdigest())))
+                with self.assertRaises(ValueError):
+                    window(p)

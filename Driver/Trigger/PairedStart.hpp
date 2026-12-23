@@ -49,10 +49,20 @@ struct Receipt {
     uint32_t before=dma::missing,selected=dma::missing,released=dma::missing,echo=0;
     // Only software-pulse paired rings use the compact two-reading form.
     // Standalone trials retain their dedicated third page.
+    // A second Live arm follows a closed journal entry. Both reads must
+    // show the released receiver. This is never a cold selector or a write.
+    bool liveRearm=false;
     uint32_t streamSetup=dma::missing;
+    bool setupMatches(uint32_t x) const {
+        return liveRearm ? (!gated() && before==0x3c076 && x==0x3c076):setupStatus(before,x);
+    }
+    bool pulseSelection(uint32_t setup,uint32_t x) const {
+        return liveRearm ? (setupMatches(setup) && x==(source?0x2003u:0x3c077u)):
+                           trialSelection(before,setup,x,source);
+    }
     uint32_t trialEcho=dma::missing,streamEcho=dma::missing;
     bool checkedTrial(uint32_t setup) const {
-        return !gated() && streamSetup==dma::missing && streamEcho==dma::missing && selected==trialEcho &&
+        return !gated() && !liveRearm && streamSetup==dma::missing && streamEcho==dma::missing && selected==trialEcho &&
             trialSelection(before,setup,selected,source);
     }
     // Word 24 retains both reads. Bits 31:24 identify the exact cold
@@ -60,8 +70,8 @@ struct Receipt {
     // The first selector is still unmodified in bits 63:32.
     uint32_t setupWord() const {
         if (gated() || trialEcho!=dma::missing || streamEcho!=selected ||
-            streamEcho>0xffffffu || !trialSelection(before,streamSetup,selected,source)) return 0;
-        const unsigned pairCode=streamSetup==0 ? 1:streamSetup==2 ? 2:
+            streamEcho>0xffffffu || !pulseSelection(streamSetup,selected)) return 0;
+        const unsigned pairCode=liveRearm ? 7:streamSetup==0 ? 1:streamSetup==2 ? 2:
             streamSetup==0x3c076 ? 6:before==0 ? 3:before==2 ? 4:5;
         return PXIeRingPulseConfirmBase|(pairCode<<24)|streamEcho;
     }
@@ -85,6 +95,7 @@ struct Receipt {
     }
     uint32_t deadline() const {return gated()?unsigned(PXIeGateDeadlineUS):window;}
     bool validMode(uint32_t x,bool active) const {
+        if (liveRearm) return setupMatches(streamSetup) && (active ? pulseSelection(streamSetup,x):x==0x3c076);
         if (!gated() || !source) return observed(before,x,source,active);
         return cold(before) && (x==before || x==0x3c076 || x==0x3c077 ||
             (active ? (x==0x450148 || x==0x46 || (before==2 && x==3)):x==0x4000));
@@ -142,7 +153,9 @@ struct Receipt {
         }
         return true;
     }
-    bool ok(bool running=false) const {
+    bool ok(bool running=false,uint32_t liveFrames=0) const {
+        if (liveRearm && (gated() || (!running && !liveFrames) || streamSetup==dma::missing)) return false;
+        if (liveFrames && (running || gated() || streamSetup==dma::missing)) return false;
         if (gated()) return trialEcho==dma::missing && streamEcho==dma::missing &&
             streamSetup==dma::missing && gateOK(running);
         const bool stream=streamSetup!=dma::missing;
@@ -157,9 +170,12 @@ struct Receipt {
         const unsigned count=source?steps:listenSteps;
         if (running && (end || released!=dma::missing)) return false;
         const auto latest=running ? gates[count-1].ack:end;
-        if (!begin || latest<=begin || latest-begin>=1200000000 || arm<begin || arm>latest ||
+        // A continuous Live run has no preset length. Every published
+        // frame and the final stop have separate, bounded leases.
+        const uint64_t span=liveFrames ? (uint64_t(liveFrames)+2)*PXIeRollingLeaseUS:1200000000;
+        if (!begin || latest<=begin || latest-begin>=span || arm<begin || arm>latest ||
             arm>UINT64_MAX-window || armed<arm || armed-arm>=window || armed>latest || confirmed!=count ||
-            (!matched && !observed(before,selected,source,true)) || (!running && !observed(before,released,source,false)) ||
+            (!matched && !validMode(selected,true)) || (!running && !validMode(released,false)) ||
             !statusOK(waitStatus) || !statusOK(runStatus) || pins!=(running?63u:127u) ||
             quiet!=3 || samples!=3 || activePolls<3 || activePolls>PXIeLaunchMaxPolls ||
             !((first==3 && seen==40 && activePolls>3) || (first==5 && seen==32 && activePolls==3)))
@@ -286,6 +302,7 @@ struct Path {
         stage=1;
         const bool pulseStream=setup && !trial;
         if (!page || e.begin || !c.available() || e.trialEcho!=dma::missing || e.streamEcho!=dma::missing ||
+            (e.liveRearm && (!pulseStream || !r.rearmed)) ||
             (pulseStream && (setup!=&e.streamSetup || e.gated())) ||
             (trial && (!setup || e.gated() || e.streamSetup!=dma::missing)))
             return r.fail(Error::context);
@@ -294,7 +311,7 @@ struct Path {
         if (!e.begin || !allowed() || !guardPins(0,false)) return r.fail(Error::unsafe);
         if (setup) {
             if (e.gated() || *setup!=dma::missing || !c.get(input,*setup) ||
-                !setupStatus(e.before,*setup)) return r.fail(Error::unsafe);
+                !e.setupMatches(*setup)) return r.fail(Error::unsafe);
         } else if (!c.get(input,e.before) || !cold(e.before)) return r.fail(Error::unsafe);
         if constexpr (Source) if (e.internalStep()) {
             if (e.primedUS || e.otherUS || e.loadMask || !preload()) return r.fail(Error::context);
@@ -315,7 +332,7 @@ struct Path {
         }
         stage=2;
         if (!c.get(input,e.selected) ||
-            !(setup ? trialSelection(e.before,*setup,e.selected,Source) : e.validMode(e.selected,true)) ||
+            !(setup ? e.pulseSelection(*setup,e.selected) : e.validMode(e.selected,true)) ||
             !guardPins(1,false)) return r.fail(Error::mode);
         // Neither endpoint has offered gate 0 yet. An unstable source or
         // receiver stops the joint trial before either one can arm.
@@ -437,7 +454,8 @@ struct Path {
         return allowed() && e.gateOK(true);
     }
     bool start() {return start([](unsigned){return false;});}
-    template<class Center> bool start(Center center) {
+    template<class Center> bool start(Center center,uint64_t previousStop=0) {
+        if (previousStop && (e.gated() || e.streamSetup==dma::missing)) return r.fail(Error::context);
         if (e.gated()) return gatedStart(center);
         stage=3;
         if (!changed || !barrier(0)) return false;
@@ -450,7 +468,7 @@ struct Path {
         }
         if (!guardPins(2,true) || !allowed()) return false;
         e.arm=c.timer.nowUS();
-        if (!c.arm()) return false;
+        if (!c.arm(0,0,previousStop)) return false;
         e.armed=c.timer.nowUS();
         stage=4;
         for (;e.quiet<3;++e.quiet) {
@@ -503,7 +521,7 @@ struct Path {
             if (!turnOff()) r.fail(Error::restore);
         }
     }
-    bool restore() {
+    bool restore(uint32_t liveFrames=0) {
         if (!changed || c.lost || !decoded() || !(r.flags&record::idle) || driving)
             return r.fail(Error::restore);
         changed=false;
@@ -519,7 +537,7 @@ struct Path {
         if (!guardPins(6,false)) return false;
         e.end=c.timer.nowUS();
         stage=9;
-        return e.ok() || r.fail(Error::restore);
+        return e.ok(false,liveFrames) || r.fail(Error::restore);
     }
 };
 
@@ -576,10 +594,11 @@ inline bool permits(const Report *e,uint64_t op) {
 // The setup sequence writes 0x4000 to the START selector. Record its
 // cold status before that write, independently of the later readback.
 template<class Capture>
-bool prepareSelector(Capture &c,uint32_t &before,record::Result &r) {
+bool prepareSelector(Capture &c,uint32_t &before,record::Result &r,bool liveRearm=false) {
     if (before!=dma::missing) return r.fail(Error::context);
     if (!c.preflight()) return false;
-    if (!c.get(input,before) || !cold(before)) return r.fail(Error::unsafe);
+    if (!c.get(input,before) || (liveRearm ? (!r.rearmed || before!=0x3c076):!cold(before)))
+        return r.fail(Error::unsafe);
     if (!c.setup()) return false;
     r.stage=record::Stage::arm;
     uint32_t state=0;
@@ -587,9 +606,10 @@ bool prepareSelector(Capture &c,uint32_t &before,record::Result &r) {
 }
 
 template<class Capture>
-bool preparePulse(Capture &c,Receipt &e,record::Result &r) {
-    if (e.streamSetup!=dma::missing || e.gated()) return r.fail(Error::context);
-    return prepareSelector(c,e.before,r);
+bool preparePulse(Capture &c,Receipt &e,record::Result &r,bool liveRearm=false) {
+    if (e.streamSetup!=dma::missing || e.gated() || e.liveRearm) return r.fail(Error::context);
+    e.liveRearm=liveRearm;
+    return prepareSelector(c,e.before,r,liveRearm);
 }
 
 // Scope of the first trial: no front-end change, no timestamp or waveform

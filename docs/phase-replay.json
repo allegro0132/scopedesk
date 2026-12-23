@@ -1,0 +1,326 @@
+{
+  "method": "PXIe-5160 dual-probe replay, independent FFT of exported arrays",
+  "driverAtCapture": 292,
+  "probe": "10x P6139B",
+  "inputs": [
+    "A0",
+    "B1"
+  ],
+  "front": {
+    "rangeMVpp": 1000,
+    "filterMHz": 20,
+    "impedanceOhm": 1000000,
+    "coupling": "DC"
+  },
+  "sourceDeclared": "PCIe clock",
+  "recorderTimebaseVerified": false,
+  "hardwareClockAdjusted": false,
+  "absoluteDelayVerified": false,
+  "training": [
+    1,
+    2
+  ],
+  "validation": [
+    3,
+    4
+  ],
+  "pairs": [
+    {
+      "oddMinusEvenCode": -0.42191628887972854,
+      "oddOverEven": 0.9572951695836394,
+      "skewPS": -7.190967371616462
+    },
+    {
+      "oddMinusEvenCode": 0.12809742357390164,
+      "oddOverEven": 1.0375640407874342,
+      "skewPS": 16.11511893305049
+    }
+  ],
+  "calibrationHz": 99996676.42059103,
+  "delayPS": 1354.671487153072,
+  "periodPS": 10000.332368987445,
+  "cycleBranch": 0,
+  "definition": "The same-node phase includes both front ends and probes, modulo one cycle",
+  "runs": [
+    {
+      "wiring": "same-a0-b1-10x",
+      "segments": [
+        {
+          "segment": 1,
+          "training": true,
+          "groups": 2639854,
+          "imageBeforeDBc": [
+            -33.42978556338888,
+            -34.721891328509905
+          ],
+          "imageAfterDBc": [
+            -63.89983182115485,
+            -62.2457014267252
+          ],
+          "peakCode": [
+            1.3735610639190121,
+            0.9187365185076566
+          ],
+          "phaseBeforeDeg": -66.51912012135182,
+          "phaseAfterDeg": -0.09233439649088897,
+          "quadraturePhaseAfterDeg": 0.054396958120616845,
+          "correctedCoherence": 0.9990036548902498,
+          "maximumFIRReconstructionErrorCode": 7.629393763863845e-06
+        },
+        {
+          "segment": 2,
+          "training": true,
+          "groups": 2639854,
+          "imageBeforeDBc": [
+            -33.238755948217474,
+            -34.182191629216604
+          ],
+          "imageAfterDBc": [
+            -68.45211753664628,
+            -61.099444077138415
+          ],
+          "peakCode": [
+            1.3704970421133216,
+            0.9166736162672645
+          ],
+          "phaseBeforeDeg": 48.66068589694782,
+          "phaseAfterDeg": -0.10814176400481951,
+          "quadraturePhaseAfterDeg": -0.05436952350397892,
+          "correctedCoherence": 0.9991772579771835,
+          "maximumFIRReconstructionErrorCode": 7.629394218611196e-06
+        },
+        {
+          "segment": 3,
+          "training": false,
+          "groups": 2639855,
+          "imageBeforeDBc": [
+            -32.78453585058396,
+            -35.083790189010095
+          ],
+          "imageAfterDBc": [
+            -58.716339122718246,
+            -54.7472369622427
+          ],
+          "peakCode": [
+            1.37470793503783,
+            0.9202356312270771
+          ],
+          "phaseBeforeDeg": -37.610945043033816,
+          "phaseAfterDeg": 0.016057444012719854,
+          "quadraturePhaseAfterDeg": -0.009672412505479596,
+          "correctedCoherence": 0.9991034733949263,
+          "maximumFIRReconstructionErrorCode": 7.629393877550683e-06
+        },
+        {
+          "segment": 4,
+          "training": false,
+          "groups": 2639856,
+          "imageBeforeDBc": [
+            -32.74483498343745,
+            -34.612932511972204
+          ],
+          "imageAfterDBc": [
+            -58.94982791355244,
+            -53.543932464938386
+          ],
+          "peakCode": [
+            1.372387940442715,
+            0.9218305225903791
+          ],
+          "phaseBeforeDeg": -8.903959505492892,
+          "phaseAfterDeg": -0.07631790537726836,
+          "quadraturePhaseAfterDeg": -0.13263421973832298,
+          "correctedCoherence": 0.9991050376515913,
+          "maximumFIRReconstructionErrorCode": 7.629394332298034e-06
+        }
+      ]
+    },
+    {
+      "wiring": "split-a0-b1-10x",
+      "segments": [
+        {
+          "segment": 1,
+          "training": false,
+          "groups": 2639853,
+          "imageBeforeDBc": [
+            -32.99964481041445,
+            -34.49800140489672
+          ],
+          "imageAfterDBc": [
+            -65.71523446497368,
+            -60.01344579711194
+          ],
+          "peakCode": [
+            1.3831094355555245,
+            0.981085622556248
+          ],
+          "phaseBeforeDeg": 90.48884301350844,
+          "phaseAfterDeg": -174.28593368111385,
+          "quadraturePhaseAfterDeg": -174.23412244091867,
+          "correctedCoherence": 0.9992351033197059,
+          "maximumFIRReconstructionErrorCode": 7.62939404808094e-06
+        },
+        {
+          "segment": 2,
+          "training": false,
+          "groups": 2639852,
+          "imageBeforeDBc": [
+            -32.35815839219616,
+            -34.37896714708929
+          ],
+          "imageAfterDBc": [
+            -52.232581203858636,
+            -69.35584121935337
+          ],
+          "peakCode": [
+            1.3814827242037235,
+            0.9817868868305243
+          ],
+          "phaseBeforeDeg": 61.71303680937231,
+          "phaseAfterDeg": -174.26285218870945,
+          "quadraturePhaseAfterDeg": -174.18492019078653,
+          "correctedCoherence": 0.999257549494932,
+          "maximumFIRReconstructionErrorCode": 7.629393735442136e-06
+        },
+        {
+          "segment": 3,
+          "training": false,
+          "groups": 2639856,
+          "imageBeforeDBc": [
+            -33.17000353144805,
+            -33.364630549772905
+          ],
+          "imageAfterDBc": [
+            -79.71779735658737,
+            -52.470456303625866
+          ],
+          "peakCode": [
+            1.3814590274185519,
+            0.9794832260023411
+          ],
+          "phaseBeforeDeg": 177.09773715428446,
+          "phaseAfterDeg": -174.07488317221268,
+          "quadraturePhaseAfterDeg": -174.05466697261983,
+          "correctedCoherence": 0.9992332549298245,
+          "maximumFIRReconstructionErrorCode": 7.629393394381623e-06
+        },
+        {
+          "segment": 4,
+          "training": false,
+          "groups": 2639855,
+          "imageBeforeDBc": [
+            -32.96268791630938,
+            -33.76090139825293
+          ],
+          "imageAfterDBc": [
+            -61.57254581517524,
+            -57.192076041043265
+          ],
+          "peakCode": [
+            1.3823159273878278,
+            0.9794158808363849
+          ],
+          "phaseBeforeDeg": 148.28195368579273,
+          "phaseAfterDeg": -174.09030136761305,
+          "quadraturePhaseAfterDeg": -174.2116967102888,
+          "correctedCoherence": 0.9992826205182631,
+          "maximumFIRReconstructionErrorCode": 7.629392456465212e-06
+        }
+      ]
+    },
+    {
+      "wiring": "swap-a0-b1-10x",
+      "segments": [
+        {
+          "segment": 1,
+          "training": false,
+          "groups": 2639856,
+          "imageBeforeDBc": [
+            -33.06795187883014,
+            -33.77558664444853
+          ],
+          "imageAfterDBc": [
+            -64.64138265351775,
+            -56.24459449109853
+          ],
+          "peakCode": [
+            1.3683575161311945,
+            0.9663685900828985
+          ],
+          "phaseBeforeDeg": 177.61997122364423,
+          "phaseAfterDeg": -173.55291506517798,
+          "quadraturePhaseAfterDeg": -173.52867868163625,
+          "correctedCoherence": 0.9992284474165398,
+          "maximumFIRReconstructionErrorCode": 7.629392797525725e-06
+        },
+        {
+          "segment": 2,
+          "training": false,
+          "groups": 2639852,
+          "imageBeforeDBc": [
+            -33.4011550826976,
+            -34.522676232994
+          ],
+          "imageAfterDBc": [
+            -64.08232082744408,
+            -64.67925112105883
+          ],
+          "peakCode": [
+            1.3614989696980702,
+            0.9660262073515479
+          ],
+          "phaseBeforeDeg": 62.104971915809685,
+          "phaseAfterDeg": -173.87073718810638,
+          "quadraturePhaseAfterDeg": -173.72594425458604,
+          "correctedCoherence": 0.9991827601476789,
+          "maximumFIRReconstructionErrorCode": 7.629393849128974e-06
+        },
+        {
+          "segment": 3,
+          "training": false,
+          "groups": 2639854,
+          "imageBeforeDBc": [
+            -33.1818674115609,
+            -35.49979911038353
+          ],
+          "imageAfterDBc": [
+            -81.83670432264235,
+            -52.16348475229613
+          ],
+          "peakCode": [
+            1.3590382952422198,
+            0.9713265214338264
+          ],
+          "phaseBeforeDeg": -125.21418473703294,
+          "phaseAfterDeg": -173.98226009047835,
+          "quadraturePhaseAfterDeg": -173.8322095804616,
+          "correctedCoherence": 0.9992551864043109,
+          "maximumFIRReconstructionErrorCode": 7.629394133346068e-06
+        },
+        {
+          "segment": 4,
+          "training": false,
+          "groups": 2639852,
+          "imageBeforeDBc": [
+            -33.13580125212405,
+            -35.08229434275556
+          ],
+          "imageAfterDBc": [
+            -64.35996424378618,
+            -53.1376345475693
+          ],
+          "peakCode": [
+            1.3616423975615555,
+            0.9679546524804147
+          ],
+          "phaseBeforeDeg": 62.03091895980684,
+          "phaseAfterDeg": -173.94523401659862,
+          "quadraturePhaseAfterDeg": -173.82808517366053,
+          "correctedCoherence": 0.9992258443460765,
+          "maximumFIRReconstructionErrorCode": 7.6293933091164945e-06
+        }
+      ]
+    }
+  ],
+  "fftMethod": "65536-point Blackman real FFT, symmetric seven-bin cross spectra"
+}

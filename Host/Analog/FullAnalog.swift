@@ -243,6 +243,7 @@ struct FullAnalogAudit {
         let tail:[UInt64]
     }
     private let source:Endpoint
+    private var periodicInput:Int?
     let records: [FullAnalogRecord]
     private(set) var accepted=0,transfers=0,splits=0,seams=0,anchors=0
     private(set) var maxUS=0,totalUS=0
@@ -270,7 +271,11 @@ struct FullAnalogAudit {
         for i in 0..<2 { retained[i].reserveCapacity(FullAnalogRecord.bytes) }
     }
 
-    init(paired entry:UInt64,sender:Bool,trigger:FullTriggerChoice?,api:UInt64,records:[FullAnalogRecord]) throws {
+    init(paired entry:UInt64,sender:Bool,trigger:FullTriggerChoice?,api:UInt64,records:[FullAnalogRecord],pulse:Bool=false) throws {
+        if pulse {
+            guard api>=PXIePulseClockAPI,records.count==4,!sender || trigger?.key==34 else {throw Self.invalid}
+            periodicInput=sender ? 0:1
+        }
         guard api<=UInt64(PXIeStampAPI) else {throw Self.invalid}
         let steps=InputDepth(rawValue:records.count).flatMap {JointStepLayout($0,version:Int(api)-0x51600000+5)}
         guard entry>0,records.count==2 || (steps != nil && (!sender || api>=0x516000fb || trigger?.key==33)),
@@ -495,7 +500,7 @@ struct FullAnalogAudit {
             }
             // A centered external receiver has no injected step. Its
             // 10-bit alignment is checked on each physical waveform above.
-            if !centered { steps.append(try Self.shape(retained[slot],source.input,source.rising)) }
+            if !centered { steps.append(try Self.shape(retained[slot],source.input,source.rising,periodicInput)) }
             reference=Data()
             prior=Data()
             redundancy.removeAll()
@@ -503,7 +508,7 @@ struct FullAnalogAudit {
     }
 
     // Full-rate adjacent lane pairs differ from divided-rate interleaving.
-    private static func shape(_ data:Data, _ input:Int, _ rising:Bool) throws -> [Int] {
+    private static func shape(_ data:Data, _ input:Int, _ rising:Bool,_ periodic:Int?) throws -> [Int] {
         let count=4096, groups=FullAnalogRecord.groups
         var a=[Int](repeating:0,count:4),b=a
         try data.withUnsafeBytes { (buffer:UnsafeRawBufferPointer) in
@@ -514,7 +519,8 @@ struct FullAnalogAudit {
                     let value=Int(Int16(truncatingIfNeeded:word>>(16*i))>>6)
                     guard value > -512, value < 511 else { throw invalid }
                     if k<count { a[i]+=value }
-                    if k>=groups-count { b[i]+=value }
+                    let at=periodic==i/2 ? Int(PXIePulseSpacingGroups):groups-count
+                    if k>=at && k<at+count { b[i]+=value }
                 }
             }
         }

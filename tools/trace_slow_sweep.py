@@ -34,7 +34,20 @@ def bulk_positions(n, step, width):
     return reads
 
 
-def verify(root, full, bulk=False, turns=False, large=False, eight=False, fast=False):
+def rolling_positions(laps, extra, step, width):
+    """Start the ordinary window grid at zero on every Live lap."""
+    assert 0 < extra < SPAN//step and laps > 0 and 0 < SPAN % step < step
+    plan = []
+    for lap in range(laps):
+        base = lap*SPAN
+        plan += [(base+i*step, base+i*step) for i in range(SPAN//step)]
+        end = base+SPAN
+        plan += [(end-width, end)]*2 + [(end, end)]
+    plan += [(laps*SPAN+i*step, laps*SPAN+i*step) for i in range(extra)]
+    return plan
+
+
+def verify(root, full, bulk=False, turns=False, large=False, eight=False, fast=False, rolling=False):
     # The 16-, 64- and 256-block profiles use 256 bytes of overlap exactly once
     # per physical transfer. Every position and credit comes from NI.
     assert not turns or bulk
@@ -60,18 +73,29 @@ def verify(root, full, bulk=False, turns=False, large=False, eight=False, fast=F
         # Both clocks use the full 8 MiB grant. Include the previous 4 s
         # mode as a control for the 1 s, 12 ns group cadence.
         profiles = [(4, 20), (1, 15)]
+    if rolling:
+        assert eight and not fast
+        profiles = [(1, d) for d in (40, 38, 37, 36, 20, 19, 18, 17, 16, 15)]
     for seconds, divisor in profiles:
         # The .pxstream transport stores four words per raw group. The NI
         # two-input reader sees two words per input per raw group.
-        if turns and not fast:
+        if turns and not (fast or rolling):
             seconds = 4
         n = (seconds*1250000000 + divisor*GROUPS - 1)//(divisor*GROUPS)
+        if rolling:
+            # The live test spans two laps plus three ordinary transfers
+            # at every clock. Its length is independent of wall time.
+            n = (2*SPAN + 3*STEP + STEP - 1)//STEP
         result, fields = model.program(divisor, 1, 2048, 4160)
         assert result[1:] == (divisor, 4, (0, 1, 2, 3))
         assert [fields[k] for k in (0x70, 0x220, 0x280, 0x2cc)] == [1, 16, 1, 2]
         progress = (n+1)*STEP
         assert (SPAN < progress < (8 if large else 3)*SPAN) if turns else progress < SPAN
         plan = bulk_positions(n, STEP, WINDOW) if turns else [(i*STEP, i*STEP) for i in range(n)]
+        if rolling:
+            plan = rolling_positions(2, 3, STEP, WINDOW)
+            assert len(plan) == 77
+            n = len(plan)
         expected = [
             (0x20134, 0xe801e848), (0x20424, 0), (0x20420, 0x32000000 | divisor),
             (0x2042c, 1), (0x20290, 128*divisor), (0x20294, 0),
@@ -114,7 +138,7 @@ def verify(root, full, bulk=False, turns=False, large=False, eight=False, fast=F
                 written = pace + WINDOW + 4096 + 64
                 assert pos % SPAN <= SPAN-WINDOW and written-pos < SPAN-4096
                 q.bus.update({0x2109c: written, 0x210a0: 0})
-            ops = fetch(WINDOW, points=2*GROUPS, columns=2, records=2, index=0, bulk_turn=turns,
+            ops = fetch(WINDOW, points=2*GROUPS, columns=2, records=2, index=0, bulk_turn=turns, rolling_turn=rolling,
                         slot_bytes=SPAN, window=(q, start, start+2*GROUPS), acquiring=True)["ops"]
             writes = [(k, v) for op, k, v in ops if op == "W"]
             assert len(ops) == 29 and writes == [
@@ -132,6 +156,11 @@ def verify(root, full, bulk=False, turns=False, large=False, eight=False, fast=F
                              operations=calls*29, fetchWriteSHA256=digest.hexdigest()))
         if turns:
             evidence[-1].update(logicalBlocks=n, rollovers=n*STEP//SPAN, retainedBytes=n*STEP)
+        if rolling:
+            unique = 2*SPAN + 3*STEP
+            del evidence[-1]["seconds"], evidence[-1]["logicalBlocks"]
+            evidence[-1].update(rollovers=2, groups=unique//8, retainedBytes=unique,
+                                groupPeriodPS=divisor*800, resetWindowGrid=True)
         print(divisor, calls, "verified NI reads", file=sys.stderr, flush=True)
     return dict(profiles=evidence, full=full, transitions=transitions, driver="26.8",
                 registerReadbackVerified=False, sampleOrderVerified=False,
@@ -149,11 +178,14 @@ if __name__ == "__main__":
     parser.add_argument("--large", action="store_true", help="check 2 MiB DMA allocations and 4 s rollover seeks")
     parser.add_argument("--eight", action="store_true", help="check fixed 8 MiB mappings across board turns")
     parser.add_argument("--fast", action="store_true", help="check D20 and D15 on 8 MiB windows")
+    parser.add_argument("--rolling", action="store_true", help="check D40/38/37/36 and D20 through D15 with the Live window grid")
     parser.add_argument("--verify", type=Path, help="replay all windows and compare the saved receipt")
     args = parser.parse_args()
-    args.eight = args.eight or args.fast
+    if args.rolling and args.fast:
+        parser.error("choose either the Live or finite grid")
+    args.eight = args.eight or args.fast or args.rolling
     result = verify(args.root, args.all or args.verify is not None, args.bulk or args.turns or args.large or args.eight,
-                    args.turns or args.large or args.eight, args.large or args.eight, args.eight, args.fast)
+                    args.turns or args.large or args.eight, args.large or args.eight, args.eight, args.fast, args.rolling)
     encoded = json.dumps(result, indent=2, sort_keys=True, allow_nan=False) + "\n"
     if args.verify is not None:
         if args.verify.read_bytes() != encoded.encode():

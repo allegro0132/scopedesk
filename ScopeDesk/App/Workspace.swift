@@ -85,6 +85,10 @@ struct DeskWorkspace: View {
         .onChange(of: desk.running) { running in
             if !running, desk.current == nil { Task { await desk.refreshAnalysis() } }
         }
+        #if PXIE_NATIVE_DESK
+        .sheet(isPresented:$desk.showingClock) {DeskClockPanel(desk:desk)}
+        #endif
+        .sheet(isPresented:$desk.showingLive) {DeskLivePanel(desk:desk)}
         .sheet(isPresented:$desk.showingStreamMemory) {DeskRAMLibrary(desk:desk)}
         .sheet(isPresented:$desk.showingPairLibrary,onDismiss:{
             if desk.chooseAfterLibrary {
@@ -93,6 +97,11 @@ struct DeskWorkspace: View {
             }
         }) {DeskRecordLibrary(desk:desk)}
         .onOpenURL { url in if url.isFileURL { desk.open(url) } }
+        .dropDestination(for:URL.self) { urls,_ in
+            guard !desk.locked,!desk.readingTables,urls.count==1,let url=urls.first,url.isFileURL else {return false}
+            desk.open(url)
+            return true
+        }
         .onDisappear { desk.stop() }
         .alert("ScopeDesk", isPresented: Binding(get: { desk.error != nil }, set: { if !$0 { desk.error = nil } })) {
             Button(L("OK")) { desk.error = nil }
@@ -110,6 +119,7 @@ struct DeskWorkspace: View {
             PulseMark().frame(width: 32, height: 24)
             Text("ScopeDesk").font(.system(size: 19, weight: .semibold))
             DeskDeviceButton(desk:desk)
+            if desk.liveRecording != nil { DeskLiveButton(desk:desk,compact:true) }
             Spacer()
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 3) { plotChoices() }.fixedSize()
@@ -182,7 +192,15 @@ struct DeskWorkspace: View {
             } label: { Label(L("Export"), systemImage: "square.and.arrow.up") }
                 .menuStyle(.borderlessButton).fixedSize().disabled(desk.locked)
             DeskDivider(vertical: true).frame(height: 21)
-            if let recording = desk.replayedSD200 {
+            if desk.corrected != nil {
+                Button {desk.reopenOriginal()} label:{
+                    Label(L("Original recording"),systemImage:"arrow.uturn.backward")
+                }.disabled(desk.locked)
+            } else if let view=desk.phaseReplay {
+                Button {NSWorkspace.shared.activateFileViewerSelecting([view.archive.folder])} label:{
+                    Label(L("Show in Finder"),systemImage:"folder")
+                }.disabled(desk.locked)
+            } else if let recording = desk.replayedSD200 {
                 if let nav = desk.replayNavigation {
                     replayStepper(nav)
                 } else {
@@ -525,7 +543,11 @@ struct DeskWorkspace: View {
                 if desk.hasDDC { inputMenu }
                 historyMenu
             }.frame(height: 25)
-            if desk.plot == .time, let view=desk.recordingDisplay {
+            if desk.plot == .time, let selected=desk.corrected {
+                DeskCorrectedBar(desk:desk,selection:selected)
+            } else if desk.plot == .time, let replay=desk.phaseReplay {
+                DeskPhaseBar(desk:desk,selection:replay)
+            } else if desk.plot == .time, let view=desk.recordingDisplay {
                 DeskRecordPanel(desk:desk,view:view)
             }
             VStack(spacing: 0) {
@@ -553,12 +575,17 @@ struct DeskWorkspace: View {
 private struct MeasurementsTable: View {
     @ObservedObject var desk: DeskModel
     var body: some View {
-        let replay=desk.plot == .time && desk.replayedSD200 != nil
+        let replay=desk.plot == .time && (desk.replayedSD200 != nil || desk.frame.metadata.format=="live" ||
+            desk.frame.metadata.details["firDisplay"] != nil)
         VStack(spacing: 8) {
             HStack(spacing: 10) {
                 Image(systemName: "ruler").foregroundStyle(DeskColor.muted)
                 Text(L("Measurements")).font(.headline)
                 Text(sampleCountText(desk.gateRange.count)).font(mono(11)).foregroundStyle(DeskColor.muted)
+                if desk.plot == .time,DeskCycleMean.accepts(desk.frame) {
+                    DeskCycleButton(frame:desk.frame,hz:desk.corrected?.report.nominalHz ?? desk.phaseReplay?.archive.nominalHz ?? 100e6)
+                        .disabled(desk.locked)
+                }
                 Spacer()
                 Text(L("Measurement and export range")).foregroundStyle(DeskColor.muted).font(.caption)
                 Picker(L("Measurement and export range"), selection: Binding(get: { desk.gate }, set: desk.setGate)) {

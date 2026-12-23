@@ -295,7 +295,7 @@ int main(int argc,char **argv) {
             }
             for (unsigned bad:{1,2,3,5,7,9,12,15,17}) assert(!fast::permits(p,n,true,0,bad));
             assert(!fast::permits(fast::Phase::fresh,n,true));
-            assert(fast::permits(fast::Phase::fresh,n)==(n!=PXIeJointPage && n!=PXIeJointCommit &&
+            assert(fast::permits(fast::Phase::fresh,n)==(n!=PXIeClockAlign && n!=PXIeJointPage && n!=PXIeJointCommit &&
                    n!=PXIeJointBurstPage && n!=PXIeJointBurstCommit &&
                    n!=PXIeJointFourPage && n!=PXIeJointFourCommit &&
                    n!=PXIeJointEightPage && n!=PXIeJointEightCommit &&

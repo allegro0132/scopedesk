@@ -38,7 +38,64 @@ enum DeskJointChecks {
     }
 
 
+    static func clockHistory(_ paths:[String]) throws {
+        precondition(paths.count==JointSeriesPass.clockLimit)
+        // Use only the reserved simulation endpoints. The fixture files
+        // intentionally have no binding. Test the bound archive format
+        // using private copies, still classified as simulations everywhere.
+        let manager=FileManager.default
+        let folder=manager.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try manager.createDirectory(at:folder,withIntermediateDirectories:false)
+        defer {try? manager.removeItem(at:folder)}
+        var files=[URL]()
+        for (i,path) in paths.enumerated() {
+            try autoreleasepool {
+                let src=URL(fileURLWithPath:path)
+                let raw=try PairedAnalogFile.open(src)
+                let p=raw.header.source
+                guard p.source=="fixture",p.bindings==nil,p.a.table.registryID=="0x1c8",
+                      p.b.table.registryID=="0x1c9" else {throw DeskJointHistory.mismatch}
+                let pair=PairedAnalogSource(source:"directDMA",bindings:["0x111","0x112"],a:p.a,b:p.b)
+                guard pair.provenance.simulated else {throw DeskJointHistory.mismatch}
+                let dst=folder.appendingPathComponent("virtual-\(i+1).pxjoint")
+                try manager.copyItem(at:src,to:dst)
+                let handle=try FileHandle(forWritingTo:dst)
+                defer {try? handle.close()}
+                try handle.write(contentsOf:PairedAnalogFile.Header(source:pair,summaries:raw.header.summaries).bytes())
+                files.append(dst)
+            }
+        }
+        let progress=DeskRecordingOpen(files.last!,files:files.count)
+        var (history,recording)=try DeskJointHistory.open(Array(files.reversed()),progress:progress)
+        precondition(recording.provenance?.simulated==true)
+        let expected=Array(1...files.count)
+        precondition(history.entries.map(\.id)==expected && history.current(recording)==1)
+        precondition(progress.snapshot.fileNumber==files.count)
+        let entries=history.entries
+        precondition(entries.allSatisfy{$0.trigger.key==34 && $0.digest != nil})
+        for n in expected {
+            guard let partial=try? DeskJointHistory(Array(entries.prefix(n))),
+                  partial.entries.count==n else {fatalError("missing group history")}
+        }
+        let duplicate=[entries[0]]+entries
+        let gap=Array(entries.prefix(3))+Array(entries.suffix(3))
+        for rows in [duplicate,gap,[entries[0],entries[0]],[]] {
+            precondition((try? DeskJointHistory(rows))==nil)
+        }
+        precondition((try? DeskJointHistory.open(files+[files[0]]))==nil)
+        recording=try recording.selecting("AB4")
+        for n in [7,4,5,1] {
+            recording=try history.select(n,from:recording)
+            precondition(history.current(recording)==n && recording.section=="AB4")
+        }
+        print("Seven clock groups checked in reverse order, consecutive prefixes, preserved segment, gaps and duplicates")
+    }
+
     static func main() async throws {
+        if CommandLine.arguments.dropFirst().first=="--clock-history" {
+            try clockHistory(Array(CommandLine.arguments.dropFirst(2)))
+            return
+        }
         let modelOnly=CommandLine.arguments.last=="--model"
         let command=CommandLine.arguments.dropLast(modelOnly ? 1:0)
         let halted=command.last=="--stopped"

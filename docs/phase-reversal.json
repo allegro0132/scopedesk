@@ -1,0 +1,103 @@
+{
+  "driverAtCapture": 292,
+  "probe": "10x P6139B",
+  "inputs": [
+    "A0",
+    "B1"
+  ],
+  "front": {
+    "rangeMVpp": 1000,
+    "filterMHz": 20,
+    "impedanceOhm": 1000000,
+    "coupling": "DC"
+  },
+  "sourceDeclared": "PCIe clock",
+  "recorderTimebaseVerified": false,
+  "hardwareClockAdjusted": false,
+  "absoluteDelayVerified": false,
+  "training": [
+    1,
+    2
+  ],
+  "validation": [
+    3,
+    4
+  ],
+  "calibrationHz": 99996676.42059103,
+  "orientation": "B1 minus A0 in both groups",
+  "assumptions": [
+    "Only the tips exchanged positions",
+    "Unchanged signal and loading",
+    "Common phase nearest zero modulo 180 degrees"
+  ],
+  "method": "65536-point Blackman real FFT, symmetric seven-bin cross spectra",
+  "report": {
+    "ambiguityDeg": 180,
+    "applied": false,
+    "closureDeg": 11.983720850484426,
+    "commonDeg": 5.991860425242213,
+    "commonPS": 166.4460993361238,
+    "conditionalForwardDeg": 179.82964711869172,
+    "forward": {
+      "fileSHA256": "2f37a700e86215c0d54b36db42f58f474cafaeb8a61ce1b6c16de6fb1731c2b2",
+      "meanDeg": -174.1784924560661,
+      "segmentsDeg": [
+        -174.28593312697043,
+        -174.26285228528815,
+        -174.07488290516335,
+        -174.09030150899682
+      ],
+      "spreadDeg": 0.10744067090434486
+    },
+    "outsideObservedSpread": true,
+    "referenceSHA256": "2c189e22ba8c8fc7b5875335a419c5818fa3c86b0abf5115db3782a6efc31c23",
+    "reverse": {
+      "fileSHA256": "dafac23ee5cf169ee2f17bc240899cc300663cedf9b53a95b61232661ed69a0c",
+      "meanDeg": -173.8377866934495,
+      "segmentsDeg": [
+        -173.55291506626946,
+        -173.8707371704923,
+        -173.98225987018444,
+        -173.94523371105984
+      ],
+      "spreadDeg": 0.2848716271800216
+    },
+    "sameNodeMaxDeg": 0.07631795409748789,
+    "wiringVerified": false
+  },
+  "independent": {
+    "forward": {
+      "fileSHA256": "2f37a700e86215c0d54b36db42f58f474cafaeb8a61ce1b6c16de6fb1731c2b2",
+      "segmentsDeg": [
+        -174.28593312697058,
+        -174.2628522852883,
+        -174.07488290516352,
+        -174.09030150899702
+      ],
+      "meanDeg": -174.17849245606627,
+      "spreadDeg": 0.10744067090431031
+    },
+    "reverse": {
+      "fileSHA256": "dafac23ee5cf169ee2f17bc240899cc300663cedf9b53a95b61232661ed69a0c",
+      "segmentsDeg": [
+        -173.55291506517798,
+        -173.87073718810638,
+        -173.98226009047835,
+        -173.94523401659862
+      ],
+      "meanDeg": -173.8377868290386,
+      "spreadDeg": 0.28487176386062174
+    },
+    "referenceSHA256": "2c189e22ba8c8fc7b5875335a419c5818fa3c86b0abf5115db3782a6efc31c23",
+    "sameNodeMaxDeg": 0.07631795409767787,
+    "closureDeg": 11.983720714895128,
+    "commonDeg": 5.991860357447564,
+    "commonPS": 166.4460974528765,
+    "conditionalForwardDeg": 179.82964718648617,
+    "outsideObservedSpread": true,
+    "ambiguityDeg": 180,
+    "applied": false,
+    "wiringVerified": false
+  },
+  "waveformArraysIdentical": true
+}

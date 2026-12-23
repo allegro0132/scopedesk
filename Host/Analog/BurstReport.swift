@@ -39,12 +39,14 @@ struct BurstSource:FullCaptureSource {
 
     /// Recompute the exact serial budget from the two independently
     /// calibrated rows, including any no-op capacitor and midpoint writes.
-    fileprivate static func verifyPaths(_ v:[UInt64],_ p:TomicProfile,_ layout:BurstLayout) throws -> UInt64 {
+    fileprivate static func verifyPaths(_ v:[UInt64],_ p:TomicProfile,_ layout:BurstLayout,widePilot:Bool) throws -> UInt64 {
         func pack(_ x:Int,_ y:Int)->UInt64 { FullAnalogAudit.packed(x,y) }
         func pair(_ x:Int,_ y:Int)->Int { x | (y<<16) }
         guard v.count>=16,let t=choice(key:Int(v[2]&0xffff_ffff),card:p.card,version:p.version),
               !p.split,p.version>=254 || p.testPresetField==1000,t.allowed(rangeMV:p.testRangeMV),
-              let edge=p.fullTrigger(t),v[2]==pack(t.key,p.testPresetField),edge.status==PXIeTomicOK
+              !widePilot || layout.depth == .four,
+              let edge=widePilot ? p.pilotTrigger(t):p.fullTrigger(t),
+              v[2]==pack(t.key,p.testPresetField),edge.status==PXIeTomicOK
         else {throw Self.invalid}
         let mv=p.testRangeMV,scale=Double(mv)/1000
         let bucket=mv>=20000 ? 2:mv>=2000 ? 1:0
@@ -73,7 +75,7 @@ struct BurstSource:FullCaptureSource {
                 wait+=Int(pxieTomicTransitionUS(UInt32(mv),UInt32(delay)))
             }
         }
-        let fractions=mv==2000 ? [0.0275,-0.025,-0.075] :
+        let fractions=widePilot ? [0.042,0.004,-0.057]:mv==2000 ? [0.0275,-0.025,-0.075] :
                       mv==5000 ? [0.05,-0.0125,-0.075] : [0.0625,-0.025,-0.0875]
         let back=try fractions.map { fraction -> Int in
             let request=scale*(t.rising ? -fraction:fraction)
@@ -87,8 +89,8 @@ struct BurstSource:FullCaptureSource {
         let ratioAndLevel=1 | (signedMV<<8)
         let row=active[t.input]
         let order=t.rising ? [row>>16]+back+[row&65535]:[row&65535]+back+[row>>16]
-        if mv==2000 || mv==5000 {
-            let bound=mv==2000 ? [390,210,200,200]:[300,250,250,200]
+        if widePilot || mv==2000 || mv==5000 {
+            let bound=widePilot ? [332,152,244,272]:mv==2000 ? [390,210,200,200]:[300,250,250,200]
             let distance=abs(order[0]-order[4])
             for j in 0..<4 where abs(order[j]-order[j+1])*1000>bound[j]*(distance+1)+1000 {
                 throw Self.invalid
@@ -123,17 +125,17 @@ struct BurstSource:FullCaptureSource {
     // Shared and local A use the same four analog steps and ADC path.
     // Each container verifies its own binding, front end and trigger role.
     static func decodeSteps(_ v:[UInt64],profile p:TomicProfile,depth:InputDepth = .four,
-                            localSteps:Bool=false,jointPrevious:UInt64=0) throws -> (records:[FullAnalogRecord],events:DMAEvents) {
+                            localSteps:Bool=false,jointPrevious:UInt64=0,widePilot:Bool=false) throws -> (records:[FullAnalogRecord],events:DMAEvents) {
         guard let layout=BurstLayout(depth,version:p.version),v.count==layout.words,let tdc=p.tdc,tdc.lowerBound>=60,
               tdc.upperBound<=200,tdc.lowerBound<tdc.upperBound else {throw invalid}
         let resumed=jointPrevious != 0
         guard !resumed || (p.api>=UInt64(PXIeJointRearmAPI) && depth == .four && p.card=="A" &&
             localSteps && jointPrevious<=JointSeriesPass.mask) else {throw invalid}
-        _=try BurstReport.decode(Array(v.prefix(16)),profile:p,transfers:depth.frames,resumedJoint:resumed)
+        _=try BurstReport.decode(Array(v.prefix(16)),profile:p,transfers:depth.frames,resumedJoint:resumed,widePilot:widePilot)
         func lo(_ n:Int)->Int {Int(v[n]&0xffff_ffff)}
         func hi(_ n:Int)->Int {Int(v[n]>>32)}
         let points=layout.points,base=layout.timing,n=layout.count
-        guard v[16]==(try Self.verifyPaths(v,p,layout)),hi(13)==lo(24+2*(points-1)),
+        guard v[16]==(try Self.verifyPaths(v,p,layout,widePilot:widePilot)),hi(13)==lo(24+2*(points-1)),
               lo(17)==65535,hi(17)==65535,lo(18)==0x10df,hi(18)==0x11df,
               v[19]==0x10df,v[20]==0,lo(21)>=4+2*hi(4),lo(21)<=lo(6),hi(21)==4,
               lo(22)==n,hi(22)==n,lo(23)==10,hi(23)==15 else {throw Self.invalid}
@@ -212,14 +214,14 @@ struct BurstReport:Codable,Equatable {
          "InputPages":depth.pages,"InputFrames":depth.frames,"InputTransfers":transfers]
     }
 
-    static func decode(_ v:[UInt64],profile p:TomicProfile,transfers:Int,resumedJoint:Bool=false) throws -> Self {
+    static func decode(_ v:[UInt64],profile p:TomicProfile,transfers:Int,resumedJoint:Bool=false,widePilot:Bool=false) throws -> Self {
         func lo(_ n:Int)->Int {Int(v[n]&0xffff_ffff)}
         func hi(_ n:Int)->Int {Int(v[n]>>32)}
         guard v.count==16,let layout=BurstLayout(word:v[0]),p.version>=185,["A","B"].contains(p.card),
               v[0]==p.api | (UInt64(layout.marker)<<32),v[1]>0,
               p.registryID=="0x"+String(v[1],radix:16),layout.depth.transfers.contains(transfers)
         else {throw BurstSource.invalid}
-        _=try BurstSource.verifyPaths(v,p,layout)
+        _=try BurstSource.verifyPaths(v,p,layout,widePilot:widePilot)
         guard hi(5)>=lo(5)+8000,hi(5)<=layout.totalLimit,lo(6)<=PXIeStreamMaxReads,
               lo(6)>=4+2*hi(4),(lo(4)...PXIeStreamMaxWrites).contains(hi(6)),lo(7)==0x7fff,hi(7)==0xc03,
               layout.accepts(observations:lo(8),elapsed:hi(13)),hi(8)==(lo(11)==3 ? 0x428:0x420),

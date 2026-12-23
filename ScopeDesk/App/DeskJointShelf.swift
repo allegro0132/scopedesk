@@ -56,8 +56,9 @@ struct DeskJointStopPanel:View {
                 Spacer(minLength:0)
                 Text(L("Read only")).font(.caption.weight(.medium)).foregroundStyle(DeskColor.muted)
             }
-            Text(stop.preArm ? L("The cards stopped before arming. This group has no new samples.") :
-                L("Acquisition stopped. This group has no verified record."))
+            Text(DeskClockEvidence.pilotStop([stop.source,stop.listener],group:stop.group) ??
+                 (stop.preArm ? L("The cards stopped before arming. This group has no new samples.") :
+                  L("Acquisition stopped. This group has no verified record.")))
                 .font(.callout).fixedSize(horizontal:false,vertical:true)
             if let read=stop.readback {
                 progress("A",DeskJointHalt.Readback.pages)

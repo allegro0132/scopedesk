@@ -977,6 +977,7 @@ struct SD200Target {
     }
 
     private func fixedActions(stream:inout StreamSlot?)->[SD200Action] {
+        if hasLiveHistory {return []}
         if cold { return [.prepare] }
         let p = cards.map(\.probe)
         if JointGate.hasData(p) {return []}
@@ -1135,8 +1136,9 @@ struct SD200Plan {
     var duoKey:Int? {duoStep?.key ?? duoLevel?.key ?? trigger?.key}
     let jointBurst:Bool
     let jointPass:Int
+    let clockSeries,pulseClock:Bool
     init(target:SD200Target,action:SD200Action,trigger:FullTriggerChoice?=nil,rangeMV:Int?=nil,bandMHz:Int?=nil,sense:SenseChoice?=nil,
-         position:TomicPosition = .zero,duoPaths:DuoPositions = .zero,duoSeconds:Int=DuoRecording.seconds,duoRound:Int=1,duoStart:Bool=false,duoLevel:DuoLevel?=nil,duoStep:DuoStep?=nil,secondPreset:TomicFrontPreset?=nil,burstDepth:InputDepth = .four,localDepth:InputDepth = .two,inputDepth:InputDepth = .two,inputOrigin:InputOrigin = .standard,inputArm:Int=0,inputHoldoff:InputHoldoff = .off,inputSeries:Bool=false,inputDeadline:InputDeadline = .standard,jointBurst:Bool=false,jointPass:Int=0) {
+         position:TomicPosition = .zero,duoPaths:DuoPositions = .zero,duoSeconds:Int=DuoRecording.seconds,duoRound:Int=1,duoStart:Bool=false,duoLevel:DuoLevel?=nil,duoStep:DuoStep?=nil,secondPreset:TomicFrontPreset?=nil,burstDepth:InputDepth = .four,localDepth:InputDepth = .two,inputDepth:InputDepth = .two,inputOrigin:InputOrigin = .standard,inputArm:Int=0,inputHoldoff:InputHoldoff = .off,inputSeries:Bool=false,inputDeadline:InputDeadline = .standard,jointBurst:Bool=false,jointPass:Int=0,clockSeries:Bool=false,pulseClock:Bool=false) {
         self.burstDepth=burstDepth
         self.localDepth=localDepth
         self.inputDepth=inputDepth
@@ -1146,7 +1148,7 @@ struct SD200Plan {
         self.inputSeries=inputSeries
         self.inputDeadline=inputDeadline
         self.jointBurst=jointBurst
-        self.jointPass=jointPass
+        self.jointPass=jointPass;self.clockSeries=clockSeries;self.pulseClock=pulseClock
         self.secondPreset=secondPreset
         self.duoSeconds=duoSeconds
         self.duoRound=duoRound
@@ -1213,7 +1215,7 @@ struct SD200Plan {
         }
         if jointBurst,let trigger {
             let label=trigger.jointBurstTitle(burstDepth.rawValue)
-            return jointPass>0 ? L("Group {0} of {1}",jointPass,JointSeriesPass.limit)+" · "+label:label
+            return jointPass>0 ? L("Group {0} of {1}",jointPass,clockSeries ? JointSeriesPass.clockLimit:JointSeriesPass.limit)+" · "+label:label
         }
         if case .joint=action,let trigger {return trigger.jointTitle}
         if action == .jointInput,let sense {
@@ -1343,6 +1345,10 @@ struct SD200Plan {
               current.actions(seconds:action.seconds).contains(action) else { throw Self.changed }
         let ids = current.cards.map(\.identity)
         if jointPass != 0 && !jointBurst {throw Self.changed}
+        guard !pulseClock || (action == .joint && clockSeries && jointBurst && jointPass>0 &&
+              current.version>=304 && JointSeriesPass.clockFront(current.cards.map(\.probe))?.field==PXIeWidePilotFront),
+              JointSeriesPass.workflow(current.cards.map(\.probe),clock:clockSeries,burst:jointBurst,
+                                      depth:burstDepth,pass:jointPass,trigger:trigger) else {throw Self.changed}
         if jointBurst {
             guard action == .joint,trigger?.sharedSteps(version:current.version)==true,
                   JointSeriesPass.admits(current.cards.map(\.probe),burst:true,depth:burstDepth,pass:jointPass)
@@ -2613,3 +2619,59 @@ private final class SD200MemoryTransfer: @unchecked Sendable {
     }
 }
 #endif
+
+extension SD200Target {
+    var hasLiveHistory:Bool {
+        cards.contains {$0.probe.keys.contains(where:{$0.hasPrefix("Rolling")})}
+    }
+    /// The live path owns this pair until a rebind. Independent start/stop
+    /// histories on A and B do not establish simultaneous acquisition.
+    var livePairAvailable:Bool {
+        version>=RollingRate.pairVersion && ["A","B"].allSatisfy {(liveRound(card:$0) ?? Int.max)<=65535}
+    }
+    func liveAvailable(card:String,rate:RollingRate)->Bool {
+        if card=="AB" {return version>=rate.firstVersion && livePairAvailable && rate.pairSelector != nil}
+        return version>=rate.firstVersion && (liveRound(card:card) ?? Int.max)<=65535
+    }
+    func liveRound(card:String)->Int? {
+        guard version>=293,!cold,otherTunnelFunctions==0,adjusted==2,tables==2,
+              frontTests==2,edgeTests==0,cards.count==2,["A","B"].contains(card),
+              RingReport.predecessor(cards.map(\.probe))==PXIeRingAfterFront else {return nil}
+        let names=["A","B"]
+        var next:Int?
+        for (i,c) in cards.enumerated() {
+            let p=c.probe
+            guard p["PCICommand"]==0,p["Recheck"]==2,
+                  RingFront.settings(p)==PXIeRollingFront,
+                  p["PatternMatched"]==1,p["PatternRestored"]==1,p["RecheckRestored"]==1,
+                  !p.keys.contains(where:{ key in
+                      ["Record","Ring","Stream","PFI1","Cross","Depth","Joint","Manual","Input","Fast",
+                       "Edge","Sense","Tick","Launch","Comparator","Gate","Listen"].contains(where:key.hasPrefix)
+                  }) else {return nil}
+            if !p.keys.contains(where:{$0.hasPrefix("Rolling")}) {
+                if names[i]==card {next=1}
+                continue
+            }
+            guard let n=p["RollingRound"],(1...65535).contains(n),
+                  let selector=p["RollingMethod"],selector>0,
+                  let rate=RollingRate.allCases.first(where:{Int($0.method)==selector ||
+                      (version>=RollingRate.pairVersion && $0.pairSelector==UInt64(selector) && p["RollingHighWater"]==1)}),
+                  version>=rate.firstVersion,
+                  let frames=p["RollingFrames"],(1...Int(PXIeRollingMaxFrames)).contains(frames),
+                  let stop=p["RollingStop"],let raw=p["RollingRaw"],stop>=raw,raw>0,
+                  let old=p["RollingPrevious"],old>=0,old%64==0,(n==1)==(old==0),
+                  p["RollingReady"]==1,p["RollingRestored"]==1,p["RollingReturned"]==1,
+                  p["RollingFailure"]==0,p["RollingRetained"]==0,p["RollingIssue"]==0,
+                  p["RollingClock"]==31,p["RollingRatio"]==0x02000000|rate.divisor,
+                  p["RollingFront"]==PXIeRollingFront,
+                  (1...PXIeBulkSlots).contains(p["RollingHighWater"] ?? 0),
+                  PXIeRollingBoundary(rate.selector,UInt32(frames))==1 else {return nil}
+            var last=PXIeRollingPath()
+            guard PXIeRollingAt(rate.selector,UInt32(frames-1),&last)==1,
+                  p["RollingBytes"]==Int(last.end),PXIeRollingWithin(&last,UInt64(raw))==1,
+                  PXIeRollingWithin(&last,UInt64(stop))==1 else {return nil}
+            if names[i]==card {next=n+1}
+        }
+        return next
+    }
+}
