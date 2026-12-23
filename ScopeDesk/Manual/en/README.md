@@ -28,7 +28,13 @@ Choose a new `.scope` filename. ScopeDesk writes one recording for all inputs an
 
 Choose a disk that can sustain the combined input rate. At 200 MB/s per card, two cards need about 24 GB per minute. If the writer falls behind the ring, recording ends at the last common contiguous group. Check for an interruption warning before using the result. The app can still open legacy Stream recordings.
 
-To change the card, rate or memory window, stop Live, edit **Next Live capture** and choose **Restart Live**. Save any unsaved history you want to keep first. Use **Hardware settings** to inspect the devices.
+### Set up Buffer
+
+Choose **Buffer** beside Live. Select the capture method above the chassis, then select a card and input. Configure the trigger and segments for the selected method. Review the acquisition controls on the right before starting. Choosing Buffer alone never arms a card.
+
+Enable **Start in Buffer** to skip automatic Live acquisition on future launches. If Live already ran on the current driver binding, save any needed history and obtain a fresh binding before capturing in Buffer. Restarting the app alone does not reset the binding. Choose **Chassis & cards** to inspect the controller, ports and input settings.
+
+To change the card, rate or memory window, stop Live, edit **Next Live capture** and choose **Restart Live**. Save any unsaved history you want to keep first. Use **Chassis & cards** to inspect the devices.
 
 ## Start with the device view
 

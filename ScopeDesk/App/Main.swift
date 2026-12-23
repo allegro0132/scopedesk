@@ -42,7 +42,9 @@ struct ScopeDeskApp: App {
         model.devices.automatic = UserDefaults.standard.object(forKey: DeskModel.autoConnectKey) as? Bool ?? true
         if !model.devices.automatic { model.devices.observation = DeskObservation(.paused) }
         #if PXIE_NATIVE_DESK
-        model.beginDeviceWorkspace(live:true)
+        let buffer=UserDefaults.standard.bool(forKey:"ScopeDesk.startInBuffer")
+        model.beginDeviceWorkspace(live:!buffer)
+        model.devices.bufferMode=buffer
         #else
         model.beginDeviceWorkspace(live:false)
         #endif

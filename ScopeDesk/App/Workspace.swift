@@ -184,17 +184,19 @@ struct DeskWorkspace: View {
         }
     }
 
-    func toolbar(dense: Bool, feedActions:AnyView?=nil,feedName:String="") -> some View {
+    func toolbar(dense: Bool, feedActions:AnyView?=nil,feedName:String="",hardwareButton:AnyView?=nil) -> some View {
         HStack(spacing: dense ? 8 : 13) {
             PulseMark().frame(width: 32, height: 24)
-            Text("ScopeDesk").font(.system(size: 19, weight: .semibold))
+            if let hardwareButton {hardwareButton} else {
+                Text("ScopeDesk").font(.system(size: 19, weight: .semibold))
+            }
             if feedActions != nil {
-                Label(feedName,systemImage:"waveform.path").foregroundStyle(DeskColor.accent)
+                if hardwareButton == nil {Label(feedName,systemImage:"waveform.path").foregroundStyle(DeskColor.accent)}
             } else {
                 DeskDeviceButton(desk:desk)
                 #if PXIE_NATIVE_DESK
                 DeskLiveButton(desk:desk,compact:true)
-                Button("Buffer") {desk.openBuffer()}.disabled(desk.locked)
+                DeskBufferButton(desk:desk)
                 #else
                 if desk.liveRecording != nil {DeskLiveButton(desk:desk,compact:true)}
                 #endif

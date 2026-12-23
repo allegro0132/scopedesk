@@ -74,7 +74,7 @@ struct DeskDeviceButton: View {
         Button { desk.openHardwareSettings() } label: {
             HStack(spacing: 6) {
                 Circle().fill(desk.devices.state.tint).frame(width: 6, height: 6)
-                Text(L("Hardware settings"))
+                Text(L("Chassis & cards"))
                     .font(.system(size: 12, weight: .medium))
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
             }
@@ -95,8 +95,12 @@ struct DeskDeviceToolbar: View {
             PulseMark().frame(width: 32, height: 24)
             Text("ScopeDesk").font(.system(size: 19, weight: .semibold))
             Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(DeskColor.muted)
-            Button(L("Hardware settings")) {desk.openHardwareSettings()}
+            Button(L("Chassis & cards")) {desk.openHardwareSettings()}
                 .buttonStyle(.borderless).disabled(desk.locked)
+            #if PXIE_NATIVE_DESK
+            DeskLiveButton(desk:desk,compact:true)
+            DeskBufferButton(desk:desk)
+            #endif
             if !desk.devices.list.isEmpty {
                 ViewThatFits(in:.horizontal) {
                     shortcuts(showTitles:true)
@@ -108,8 +112,6 @@ struct DeskDeviceToolbar: View {
             if desk.clockTarget != nil || desk.hasClock {
                 DeskClockButton(desk:desk,compact:true)
             }
-            DeskLiveButton(desk:desk,compact:true)
-            Button("Buffer") {desk.openBuffer()}.disabled(desk.locked)
             #endif
             Toggle(L("Auto-connect"), isOn: Binding(get: { desk.devices.automatic },
                                                     set: { desk.setAutomatic($0) }))
@@ -146,6 +148,9 @@ struct DeskDeviceToolbar: View {
     private func shortcuts(showTitles:Bool)->some View {
         HStack(spacing:5) {
             jump(.overview,L("Chassis"),"square.split.2x1",showTitles)
+            if desk.devices.selectedCard != nil {
+                jump(.module,L("Card details"),"memorychip",showTitles)
+            }
             if !desk.devices.trigger && desk.duoMatch != nil {
                 jump(.recordings,L("Playback"),"play.rectangle",showTitles)
             } else if !desk.devices.trigger && desk.devices.selectedCard != nil && desk.hardware != nil {
@@ -174,6 +179,7 @@ struct DeskDeviceWorkspace: View {
     @State private var signalMap:DeskSignalMap?
     private var devices: DeskDevices { desk.devices }
     private var state: DeskDeviceState { devices.state }
+    @AppStorage("ScopeDesk.startInBuffer") private var startInBuffer=false
     private var completedLaunch:SD200Target? {
         guard state == .finished,devices.observation.state == .finished,
               let status=devices.observation.trusted,status==desk.hardware,
@@ -190,6 +196,14 @@ struct DeskDeviceWorkspace: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     header
+                    if devices.bufferMode,let target=desk.hardware.flatMap({try? SD200Target($0)}) {
+                        if target.hasLiveHistory {
+                            Label(L("Buffer requires a fresh driver binding after Live. Your Live history is still available."),systemImage:"exclamationmark.triangle")
+                                .foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
+                        } else if !devices.trigger,devices.selectedCard != nil {
+                            DeskDeviceMethods(desk:desk,target:target)
+                        }
+                    }
                     if devices.list.isEmpty {
                         empty
                     } else {
@@ -199,7 +213,7 @@ struct DeskDeviceWorkspace: View {
                            let trace=DeskStartTrace(receipt,target:target) {
                             DeskLaunchResult(trace:trace)
                         }
-                        if !devices.trigger,devices.selectedCard != nil,
+                        if !devices.bufferMode,!devices.trigger,devices.selectedCard != nil,
                            let target=desk.hardware.flatMap({try? SD200Target($0)}) {
                             DeskDeviceMethods(desk:desk,target:target)
                         }
@@ -259,7 +273,7 @@ struct DeskDeviceWorkspace: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .center, spacing: 12) {
-                Text(devices.list.isEmpty ? L("Device discovery") : "NI SD200")
+                Text(devices.bufferMode ? "Buffer":devices.list.isEmpty ? L("Device discovery") : "NI SD200")
                     .font(.system(size: 25, weight: .semibold))
                 HStack(spacing: 6) {
                     Circle().fill(state.tint).frame(width: 6, height: 6)
@@ -269,6 +283,10 @@ struct DeskDeviceWorkspace: View {
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(state.tint.opacity(0.10), in: Capsule())
                 Spacer()
+                if devices.bufferMode {
+                    Toggle(L("Start in Buffer"),isOn:$startInBuffer).toggleStyle(.switch).controlSize(.small)
+                        .help(L("Open Buffer on launch without starting Live."))
+                }
                 if devices.scanning {
                     ProgressView().controlSize(.small)
                 } else if let time = devices.checkedAt {
@@ -966,6 +984,7 @@ struct DeskConnectionControls: View {
 
     var body: some View {
         VStack(alignment:.leading, spacing:13) {
+            if !devices.bufferMode || !devices.state.linked || devices.current?.channels != 2 {
             DeskSection(L("Connection"), "cable.connector") {
                 Text(devices.state == .fault && DeskJointHalt(devices.observation) != nil
                      ? L("Cards found · capture stopped"):devices.state.title).foregroundStyle(devices.state.tint)
@@ -1024,6 +1043,7 @@ struct DeskConnectionControls: View {
                 if !devices.automatic && devices.state.linked {
                     Button(L("Disconnect")) { desk.disconnectDevices() }
                 }
+            }
             }
             if devices.current?.channels == 0 {
                 DeskDivider()

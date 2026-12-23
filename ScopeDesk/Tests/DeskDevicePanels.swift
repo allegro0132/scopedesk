@@ -203,6 +203,11 @@ enum DeskDevicePanels {
                         model.focusDevice(index,input:index == 2 ? 1:0,trigger:trigger)
                     }
                 }
+                if key.hasPrefix("buffer-mode-") {
+                    model.openBuffer()
+                    guard model.devices.bufferMode,model.devices.displaying,!model.showingLive,
+                          model.devices.preferred?.group == .finite,!model.armed,model.sdTransfer==nil else {throw ScopeError(key)}
+                }
                 if key.hasPrefix("buffer-ready-") {
                     model.applyFrontStart(.buffer,rows:model.frontRows)
                     guard model.frontRows.map({$0.band(0)})==[300,300],!model.armed,!model.sdDisconnected
@@ -825,13 +830,14 @@ enum DeskDevicePanels {
                       model.frame.metadata.details["relativeDelayVerified"]=="false" else {throw ScopeError(key)}
             }
             if key.hasPrefix("live-rolling-active-") {
-                model.stop()
+                model.stopForSettings(buffer:true)
                 guard model.sdStopping else {throw ScopeError(key)}
                 while model.busy {await Task.yield()}
                 guard model.liveActive==nil,model.liveUnsaved,model.liveRecording != nil,
                       !model.sdStopping,model.liveError==nil else {throw ScopeError(key)}
+                guard model.devices.bufferMode,!model.showingLive,model.liveUnsaved else {throw ScopeError(key)}
                 model.openHardwareSettings()
-                guard !model.showingLive,model.devices.displaying,model.liveUnsaved else {throw ScopeError(key)}
+                guard !model.devices.bufferMode,!model.showingLive,model.devices.displaying,model.devices.jump?.place == .overview,model.liveUnsaved else {throw ScopeError(key)}
                 model.presentLive()
                 guard model.showingLive,model.liveUnsaved else {throw ScopeError(key)}
                 model.openLive(folder)
@@ -850,6 +856,8 @@ enum DeskDevicePanels {
         }
         #if PXIE_NATIVE_DESK
         if ProcessInfo.processInfo.environment["SCOPE_TEST_TABS"]=="1" {
+            _=try await snapshot("buffer-mode-zh",F.prepared(front:true),wide:true)
+            _=try await snapshot("buffer-mode-en",F.prepared(front:true))
             _=try await snapshot("live-rolling-active-tab-test-analysis-zh",F.prepared(front:true))
             return
         }

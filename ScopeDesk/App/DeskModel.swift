@@ -1157,10 +1157,11 @@ final class DeskModel: ObservableObject {
 
     @Published var streamClip:DeskFeed.Clip?
     @Published var clipSamples=0
-    private var settingsAfterLive=false
-    func stopForSettings() {
+    private enum LiveDestination {case hardware,buffer}
+    private var settingsAfterLive:LiveDestination?
+    func stopForSettings(buffer:Bool=false) {
         guard liveActive != nil,!sdStopping else {return}
-        settingsAfterLive=true
+        settingsAfterLive=buffer ? .buffer:.hardware
         stop()
     }
 
@@ -1194,9 +1195,11 @@ final class DeskModel: ObservableObject {
                     liveActive=nil
                     sdStopping=false
                     busy=false
-                    if settingsAfterLive {
-                        settingsAfterLive=false
-                        if liveRecording != nil {openHardwareSettings()}
+                    if let destination=settingsAfterLive {
+                        settingsAfterLive=nil
+                        if liveRecording != nil {
+                            if destination == .buffer {openBuffer()} else {openHardwareSettings()}
+                        }
                     }
                     scheduleInventory()
                 }

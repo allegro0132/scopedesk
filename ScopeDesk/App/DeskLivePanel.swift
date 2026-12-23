@@ -1,5 +1,21 @@
 import SwiftUI
 
+struct DeskBufferButton:View {
+    @ObservedObject var desk:DeskModel
+    var onSwitch:(()->Void)?=nil
+    var body:some View {
+        let selected=desk.devices.bufferMode && desk.devices.displaying && !desk.showingLive
+        Button {
+            if let onSwitch {onSwitch()} else {desk.openBuffer()}
+        } label:{
+            Label("Buffer",systemImage:"memorychip")
+        }.buttonStyle(Chip(color:DeskColor.accent,active:selected,inset:8))
+            .fixedSize().disabled(onSwitch == nil && desk.locked)
+            .accessibilityIdentifier("desk.openBuffer")
+            .accessibilityAddTraits(selected ? .isSelected:[])
+    }
+}
+
 struct DeskLiveButton:View {
     @ObservedObject var desk:DeskModel
     var compact=false
@@ -8,8 +24,8 @@ struct DeskLiveButton:View {
             Label(compact ? L("Live"):L("Live · rolling memory"),systemImage:"waveform.path")
                 .font(.system(size:12,weight:.semibold))
                 .padding(.horizontal,10).frame(maxWidth:compact ? nil:.infinity,minHeight:29)
-                .foregroundStyle(DeskColor.background)
-                .background(DeskColor.accent,in:RoundedRectangle(cornerRadius:6))
+                .foregroundStyle(compact ? DeskColor.ink:DeskColor.background)
+                .background(compact ? DeskColor.raised:DeskColor.accent,in:RoundedRectangle(cornerRadius:6))
         }
         .buttonStyle(.plain)
         .disabled(desk.locked || desk.readingTables)
@@ -33,6 +49,7 @@ struct DeskLivePanel:View {
     @State private var release=false
     @State private var restart=false
     @State private var confirmSettings=false
+    @State private var switchingBuffer=false
     @State private var showClip=false
     @State private var copying=false
     @State private var historyPosition=1.0
@@ -130,10 +147,15 @@ struct DeskLivePanel:View {
 
     private var settingsLinks:some View {
         Button {
+            switchingBuffer=false
             if active {confirmSettings=true} else {desk.openHardwareSettings()}
         } label:{
-            Label(L("Hardware settings"),systemImage:"slider.horizontal.3")
-        }.disabled(desk.sdStopping || desk.liveSaving || copying)
+            Text(L("Chassis & cards")).font(.system(size:12,weight:.semibold))
+                .padding(.horizontal,8).frame(height:28)
+                .background(DeskColor.raised,in:RoundedRectangle(cornerRadius:7))
+        }.buttonStyle(.plain).fixedSize().foregroundStyle(DeskColor.accent)
+            .accessibilityIdentifier("desk.hardwareSettings")
+            .disabled(desk.sdStopping || desk.liveSaving || copying)
     }
 
     private var recordMenu:some View {
@@ -252,11 +274,20 @@ struct DeskLivePanel:View {
             .accessibilityIdentifier("desk.restartLive")
     }
 
+    private var navigation:some View {
+        HStack(spacing:6) {
+            settingsLinks
+            Button {overview=false;analysis.showAcquisition()} label:{
+                Label(L("Live settings"),systemImage:"slider.horizontal.3")
+            }.buttonStyle(Chip(color:DeskColor.accent,active:true,inset:7)).fixedSize()
+            DeskBufferButton(desk:desk,onSwitch:{
+                if active {switchingBuffer=true;confirmSettings=true} else {desk.openBuffer()}
+            }).disabled(desk.sdStopping || desk.liveSaving || copying)
+        }
+    }
+
     private var actions:some View {
         HStack(spacing:10) {
-            Button {analysis.showAcquisition()} label:{
-                Label(L("Live settings"),systemImage:"slider.horizontal.3")
-            }
             recordMenu
             Button {overview=true} label:{
                 Label(L("History"),systemImage:"waveform")
@@ -284,7 +315,6 @@ struct DeskLivePanel:View {
 
     @ViewBuilder private var feedControls:some View {
         if let buffer {
-            settingsLinks
             clipSettings
             DeskDivider()
             if active {
@@ -295,7 +325,7 @@ struct DeskLivePanel:View {
                 Text(L("Next Live capture")).font(.headline)
                 liveParameters
                 if !ready {
-                    Text(L("Check the module and driver connection in Hardware settings."))
+                    Text(L("Check the module and driver connection under Chassis & cards."))
                         .font(.caption).foregroundStyle(DeskColor.amber)
                 }
             }
@@ -325,7 +355,7 @@ struct DeskLivePanel:View {
                 DeskClipWorkspace(desk:desk,language:language,clip:clip,plot:analysis.plot,showClip:$showClip)
                     .id(ObjectIdentifier(clip))
             } else if let feed,!overview {
-                DeskFeedWorkspace(analysis:analysis,language:language,source:feed,name:"Live",
+                DeskFeedWorkspace(analysis:analysis,language:language,source:feed,name:"Live",hardwareButton:AnyView(navigation),
                     actions:AnyView(actions),controls:AnyView(feedControls),held:$held,estimate:$estimate)
             } else {
                 historyWorkspace
@@ -366,8 +396,12 @@ struct DeskLivePanel:View {
         .onChange(of:edgeOnB) { _ in if !held {refresh(buffer)} }
         .onChange(of:held) { stopped in if !stopped {refresh(buffer)} }
         .confirmationDialog(L("Stop Live and keep this recording in RAM?"),isPresented:$confirmSettings) {
-            Button(L("Stop and open settings")) {desk.stopForSettings()}
+            Button(switchingBuffer ? L("Stop and open Buffer"):L("Stop and open settings")) {
+                desk.stopForSettings(buffer:switchingBuffer)
+            }
             Button(L("Cancel"),role:.cancel) {}
+        } message:{
+            if switchingBuffer {Text(L("Buffer requires a fresh driver binding after Live. Your Live history is still available."))}
         }
         .confirmationDialog(L("Replace the unsaved recording with a new Live capture?"),isPresented:$restart) {
             Button(L("Restart Live"),role:.destructive) {desk.startLive(replacing:true)}
@@ -383,8 +417,7 @@ struct DeskLivePanel:View {
         VStack(spacing:0) {
             HStack(spacing:12) {
                 Image(systemName:"waveform.path").font(.title2).foregroundStyle(DeskColor.accent)
-                Text(verbatim:"Live").font(.title3.bold())
-                Text(verbatim:"NI PXIe-5160").foregroundStyle(DeskColor.muted)
+                navigation
                 Spacer()
                 Circle().fill(active && !held ? DeskColor.accent:DeskColor.amber).frame(width:7,height:7)
                 Text(title).font(.system(size:12,weight:.medium))
@@ -394,7 +427,6 @@ struct DeskLivePanel:View {
                     }.buttonStyle(.borderedProminent).tint(DeskColor.accent)
                 }
                 if buffer != nil {Button(L("Record Live")) {overview=false;analysis.showAcquisition()}}
-                settingsLinks
                 if recording != nil {restartButton}
             }.padding(18)
             DeskDivider()

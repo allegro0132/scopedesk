@@ -224,7 +224,7 @@ struct SD200Controls: View {
     }
 
     private var hardwareControls: some View {
-        DeskSection(L("SD200 · native DMA"), "memorychip") {
+        DeskSection(desk.devices.bufferMode ? L("Acquisition options"):L("SD200 · native DMA"), "memorychip") {
             #if PXIE_NATIVE_DESK
             if !desk.devices.displaying {
                 Label(L("Direct DriverKit connection · PXIeHost"),systemImage:"cable.connector")
@@ -257,7 +257,7 @@ struct SD200Controls: View {
                         if desk.clockTarget != nil || desk.hasClock {
                             DeskClockButton(desk:desk)
                         }
-                        if desk.liveTarget != nil || desk.liveRecording != nil {
+                        if !desk.devices.bufferMode && (desk.liveTarget != nil || desk.liveRecording != nil) {
                             DeskLiveButton(desk:desk)
                         }
                         #endif
@@ -391,7 +391,9 @@ struct SD200Controls: View {
         let availableDurations=RingReport.duoDurations(version:target.version)
         let pairedDuration=desk.devices.pair.selected(target)
         Text(L("A + B · extension v{0}", target.version)).font(mono(11)).foregroundStyle(DeskColor.accent)
-        if menu.selected != nil {
+        if desk.devices.bufferMode,let current=menu.selected {
+            if let hint=current.hint {DeskHint(hint)}
+        } else if menu.selected != nil {
             SD200OperationPicker(menu:menu,selection:Binding(get:{desk.devices.preferred},set:{ next in
                 if let next {desk.selectMethod(next,for:target)}
             }))

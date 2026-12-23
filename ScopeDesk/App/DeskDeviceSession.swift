@@ -263,6 +263,7 @@ struct DeskDevices {
     }
     var automatic = true
     var displaying = false
+    var bufferMode = false
     var scanning = false
     var rechecking = false
     var selected = 0
@@ -628,7 +629,7 @@ extension DeskModel {
     }
 
     private var canShowStartupLive:Bool {
-        devices.displaying && devices.automatic && request.source == .device && serial == 1 &&
+        devices.displaying && !devices.bufferMode && devices.automatic && request.source == .device && serial == 1 &&
         playback==nil && !showingLive && liveRecording == nil && !showingPairLibrary && !showingStreamMemory && !showingClock
     }
 
@@ -661,6 +662,9 @@ extension DeskModel {
                 devices.selected = next.endpoints.firstIndex { $0.port == port && $0.channels == 2 }
                     ?? next.endpoints.firstIndex { ($0.channels ?? 0) > 0 } ?? 0
             }
+        }
+        if devices.bufferMode && devices.displaying && !showingLive && !same && devices.preferred == nil {
+            selectBufferMethod()
         }
         if request.monitorCache && !canReadCache { request.monitorCache = false }
         if !same || explicit { devices.checkedAt = Date() }
@@ -721,6 +725,7 @@ extension DeskModel {
         devices.followStartup = false
         let previous = devices.back
         devices.back = nil
+        devices.bufferMode=false
         devices.displaying = false
         sdDisconnected = false
         confirmSingle = false
@@ -741,20 +746,23 @@ extension DeskModel {
     func openBuffer() {
         guard !locked else {return}
         openHardwareSettings()
+        devices.bufferMode=true
+        selectBufferMethod()
+    }
+
+    private func selectBufferMethod() {
         if let target=hardware.flatMap({try? SD200Target($0)}) {
             let menu=SD200Operations.buffer(SD200SingleStreams(target,preferred:sdSeconds).actions,preferred:devices.preferred)
             if let method=menu.options(.finite).first,menu.selected?.group != .finite || devices.preferred==nil {
                 selectMethod(method,for:target)
             }
-            if target.hasLiveHistory {
-                error=L("Buffer requires a fresh driver binding after Live. Your Live history is still available.")
-            }
         }
-        devices.jump=DeskDeviceJump(place:.controls)
     }
 
     func openHardwareSettings() {
         guard !locked else {return}
+        devices.followStartup=false
+        devices.bufferMode=false
         showingLive=false
         showDevices()
         inspector=0
@@ -762,7 +770,7 @@ extension DeskModel {
            let index=devices.list.firstIndex(where:{$0.channels==2 && ($0.port==2 || $0.port==3)}) {
             focusDevice(index)
         }
-        devices.jump=DeskDeviceJump(place:.module)
+        devices.jump=DeskDeviceJump(place:.overview)
     }
 
     func showDevices() {

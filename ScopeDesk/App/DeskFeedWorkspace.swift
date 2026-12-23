@@ -7,6 +7,7 @@ struct DeskFeedWorkspace:View {
     @ObservedObject var language:DeskLanguage
     let source:DeskFeed
     let name:String
+    var hardwareButton:AnyView?=nil
     let actions:AnyView
     let controls:AnyView
     @Binding var held:Bool
@@ -75,7 +76,7 @@ struct DeskFeedWorkspace:View {
         VStack(spacing:0) {
             if analysis.serial>1 {
                 GeometryReader { size in
-                    workspace.toolbar(dense:size.size.width<1350,feedActions:actions,feedName:name)
+                    workspace.toolbar(dense:size.size.width<1350,feedActions:actions,feedName:name,hardwareButton:hardwareButton)
                 }.frame(height:60)
                 DeskDivider()
                 HStack(spacing:0) {
@@ -87,7 +88,8 @@ struct DeskFeedWorkspace:View {
             } else {
                 HStack {
                     PulseMark().frame(width:32,height:24)
-                    Text(name).font(.headline)
+                    hardwareButton
+                    if hardwareButton == nil {Text(name).font(.headline)}
                     Spacer()
                     actions
                 }.padding(.horizontal,18).frame(height:60).background(DeskColor.panel)
