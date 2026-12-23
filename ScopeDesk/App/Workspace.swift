@@ -120,7 +120,11 @@ struct DeskWorkspace: View {
             if desk.sdOpening != nil || desk.sdStartReport != nil {
                 HStack(spacing:14) {
                     PulseMark().frame(width:32,height:24)
+                    #if PXIE_NATIVE_DESK
+                    DeskNavigation(desk:desk)
+                    #else
                     Text("ScopeDesk").font(.system(size:19,weight:.semibold))
+                    #endif
                     Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(DeskColor.muted)
                     Text(desk.sdOpening != nil || desk.sdStartReport?.fromFile==true
                          ? L("Recording replay"):L("Acquisition result")).font(.system(size:15,weight:.medium))
@@ -135,6 +139,13 @@ struct DeskWorkspace: View {
                 GeometryReader { size in toolbar(dense: size.size.width < 1270) }.frame(height: 60)
             }
             DeskDivider()
+            #if PXIE_NATIVE_DESK
+            if desk.devices.displaying && desk.devices.bufferMode && desk.sdTransfer == nil &&
+                desk.sdOpening == nil && desk.sdStartReport == nil {
+                DeskBufferBar(desk:desk)
+                DeskDivider()
+            }
+            #endif
             if let opening=desk.sdOpening {
                 DeskOpeningView(opening:opening)
             } else if let run = desk.sdTransfer {
@@ -187,17 +198,13 @@ struct DeskWorkspace: View {
     func toolbar(dense: Bool, feedActions:AnyView?=nil,feedName:String="",hardwareButton:AnyView?=nil) -> some View {
         HStack(spacing: dense ? 8 : 13) {
             PulseMark().frame(width: 32, height: 24)
-            if let hardwareButton {hardwareButton} else {
-                Text("ScopeDesk").font(.system(size: 19, weight: .semibold))
-            }
-            if feedActions != nil {
-                if hardwareButton == nil {Label(feedName,systemImage:"waveform.path").foregroundStyle(DeskColor.accent)}
-            } else {
-                DeskDeviceButton(desk:desk)
+            if let hardwareButton {hardwareButton}
+            else if feedActions != nil {Label(feedName,systemImage:"waveform.path").foregroundStyle(DeskColor.accent)}
+            else {
                 #if PXIE_NATIVE_DESK
-                DeskLiveButton(desk:desk,compact:true)
-                DeskBufferButton(desk:desk)
+                DeskNavigation(desk:desk)
                 #else
+                DeskDeviceButton(desk:desk)
                 if desk.liveRecording != nil {DeskLiveButton(desk:desk,compact:true)}
                 #endif
             }

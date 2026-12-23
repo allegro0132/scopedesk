@@ -122,13 +122,15 @@ final class RollingReader: @unchecked Sendable {
         index+=1
     }
 
+    private var bufferFilled: Bool { memory.stopAfterBytes.map { consumed >= $0 } ?? false }
+
     private func drain(durationUS:UInt64?,stop:StreamStop?) throws {
         while true {
             let state=PXIeRingState(header)
             if state==PXIeRingRejected || state==PXIeRingDone {return}
             guard state==0 || state==PXIeRingRunning else {throw RollingMemory.invalid}
             if state==PXIeRingRunning {
-                if memory.stopRequested || stop?.requested==true || (durationUS.map {last >= $0} ?? false) {
+                if bufferFilled || memory.stopRequested || stop?.requested==true || (durationUS.map {last >= $0} ?? false) {
                     PXIeRingStop(control)
                 }
                 if PXIeRingCount(header)>index {
@@ -335,7 +337,7 @@ extension RollingReader {
             try offered(index)
             let finished=durationUS.map {max(boards[0].last,boards[1].last)>=$0} ?? false
             if PXIeRollingBoundary(boards[0].selector,index)==1 &&
-                (finished || stop?.requested==true || boards.contains(where:{$0.memory.stopRequested})) {
+                (finished || boards.allSatisfy({$0.bufferFilled}) || stop?.requested==true || boards.contains(where:{$0.memory.stopRequested})) {
                 for d in boards {PXIeRingStop(d.control)}
                 break
             }

@@ -634,6 +634,7 @@ final class DeskModel: ObservableObject {
     }
 
     func stop() {
+        if let memory=bufferCapture { memory.requestStop(); return }
         if let memory=liveActive {
             sdStopping=true
             memory.requestStop()
@@ -1170,6 +1171,12 @@ final class DeskModel: ObservableObject {
     @Published var showingLive=false
     @Published var liveRate=RollingRate.mb200
     @Published var liveCapacity=128
+    var bufferReference: DeskBufferReference?
+    @Published var bufferRate = RollingRate.mb200
+    @Published var bufferSamples = 65536
+    @Published var bufferPaired = false
+    @Published var bufferFixed = true
+    @Published private(set) var bufferCapture: RollingMemory?
     @Published var liveCard="A" {
         didSet {if liveCard=="AB" && liveRate.pairSelector==nil {liveRate = .mb200}}
     }
@@ -1293,12 +1300,14 @@ final class DeskModel: ObservableObject {
     private var settingsAfterLive:LiveDestination?
     func stopForSettings(buffer:Bool=false) {
         guard liveActive != nil,!sdStopping else {return}
+        if !buffer { bufferReference=nil }
         settingsAfterLive=buffer ? .buffer:.hardware
         stop()
     }
 
     private func finishLive() {
         let destination=settingsAfterLive
+        defer { bufferReference=nil }
         settingsAfterLive=nil
         continuous?.finish()
         liveActive=nil
@@ -1312,6 +1321,56 @@ final class DeskModel: ObservableObject {
         }
         scheduleInventory()
     }
+
+    #if PXIE_NATIVE_DESK
+    /// A bounded DMA acquisition at a hardware-selected clock. It owns its
+    /// memory independently so a stopped Live history is never replaced.
+    func captureBuffer() {
+        guard let target=liveTarget, let name=bufferCard, bufferReady,
+              let record=DeskBufferRequest(rate:bufferRate,card:name,samples:bufferSamples) else {return}
+        let selectedInput=devices.input + (name=="AB" && devices.selectedCard=="B" ? 2:0)
+        do {
+            let memory=try RollingMemory(rate:record.rate,capacityMiB:32,paired:name=="AB",bufferSamples:record.samples)
+            bufferCapture=memory
+            busy=true
+            status=L("Capturing Buffer…")
+            Task {
+                defer {bufferCapture=nil; busy=false; scheduleInventory()}
+                do {
+                    let (page,updated)=try await Task.detached(priority:.userInitiated) {
+                        let capture=try SD200Live.capture(target,card:name,memory:memory)
+                        guard !memory.stopRequested, capture.receipt.droppedFromHistory==0, capture.groups>=record.samples/2 else {throw SD200Plan.changed}
+                        let raw=try capture.frame(start:0,count:record.samples/2)
+                        var metadata=raw.metadata
+                        metadata.format="buffer"
+                        metadata.totalSamples=raw.count
+                        metadata.details["retainedGroups"]=String(raw.count/2)
+                        let frame=try ScopeFrame(channels:raw.channels,values:raw.values,unit:raw.unit,
+                            startS:raw.startS,intervalS:raw.intervalS,source:"PXIe-5160 · "+name+" · Buffer",
+                            first:raw.first,metadata:metadata)
+                        return (try DeskPage(frame),try? InstrumentStatus.scan())
+                    }.value
+                    if !waitingForDevice, hardware?.cards==target.cards { hardware=updated }
+                    guard !memory.stopRequested else {status=L("Stopped");return}
+                    appliedMath=nil
+                    lastRequest=nil
+                    armed=false
+                    install(page)
+                    plot = .time
+                    hidden=[]
+                    primary=page.frame.channels[min(selectedInput,page.frame.channels.count-1)]
+                    secondary=page.frame.channels[selectedInput ^ 1]
+                    stacked=true
+                    placeCursors()
+                    status=L("Buffer · {0} samples per input",page.frame.count)
+                } catch {
+                    if memory.stopRequested {status=L("Stopped")}
+                    else {self.error=error.scopeDescription;status=error.scopeDescription}
+                }
+            }
+        } catch {self.error=error.scopeDescription}
+    }
+    #endif
 
     func startLive(replacing:Bool=false) {
         #if PXIE_NATIVE_DESK

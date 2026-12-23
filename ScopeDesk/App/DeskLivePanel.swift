@@ -1,18 +1,41 @@
 import SwiftUI
 
-struct DeskBufferButton:View {
-    @ObservedObject var desk:DeskModel
-    var onSwitch:(()->Void)?=nil
-    var body:some View {
-        let selected=desk.devices.bufferMode && desk.devices.displaying && !desk.showingLive
-        Button {
-            if let onSwitch {onSwitch()} else {desk.openBuffer()}
-        } label:{
-            Label("Buffer",systemImage:"memorychip")
-        }.buttonStyle(Chip(color:DeskColor.accent,active:selected,inset:8))
-            .fixedSize().disabled(onSwitch == nil && desk.locked)
-            .accessibilityIdentifier("desk.openBuffer")
-            .accessibilityAddTraits(selected ? .isSelected:[])
+struct DeskNavigation: View {
+    @ObservedObject var desk: DeskModel
+    var hardware: (() -> Void)? = nil
+    var live: (() -> Void)? = nil
+    var buffer: (() -> Void)? = nil
+
+    private func tab(_ name: String, _ icon: String, _ id: String, _ selected: Bool,
+                     _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Label(name, systemImage: icon) }
+            .buttonStyle(Chip(color: DeskColor.accent, active: selected, inset: 8))
+            .fixedSize().accessibilityIdentifier("desk." + id)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func leaveResult() {
+        if desk.playback != nil { desk.playback = nil }
+        desk.configureAfterReport()
+    }
+
+    var body: some View {
+        let inLive = desk.showingLive && desk.playback == nil
+        let device = desk.devices.displaying && !inLive && desk.playback == nil
+        HStack(spacing: 2) {
+            tab(L("Hardware"), "cpu", "hardwareSettings", device && !desk.devices.bufferMode) {
+                if let hardware { hardware() } else { leaveResult(); desk.openHardwareSettings() }
+            }.disabled(hardware == nil && desk.locked)
+            tab("Live", "waveform.path", "openLive", inLive) {
+                if let live { live() } else {
+                    leaveResult()
+                    if !desk.showingLive { desk.presentLive() }
+                }
+            }.disabled(live == nil && (desk.readingTables || (desk.locked && desk.liveActive == nil)))
+            tab("Buffer", "memorychip", "openBuffer", (device && desk.devices.bufferMode) || (!inLive && desk.playback == nil && !device && desk.frame.metadata.format=="buffer")) {
+                if let buffer { buffer() } else { leaveResult(); desk.openBuffer() }
+            }.disabled(buffer == nil && desk.locked)
+        }.padding(3).background(DeskColor.background, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -145,19 +168,6 @@ struct DeskLivePanel:View {
         }
     }
 
-    private var settingsLinks:some View {
-        Button {
-            switchingBuffer=false
-            if active {confirmSettings=true} else {desk.openHardwareSettings()}
-        } label:{
-            Text(L("Hardware")).font(.system(size:12,weight:.semibold))
-                .padding(.horizontal,8).frame(height:28)
-                .background(DeskColor.raised,in:RoundedRectangle(cornerRadius:7))
-        }.buttonStyle(.plain).fixedSize().foregroundStyle(DeskColor.accent)
-            .accessibilityIdentifier("desk.hardwareSettings")
-            .disabled(desk.sdStopping || desk.liveSaving || copying)
-    }
-
     private var recordMenu:some View {
         Menu {
             Button(L("Capture history"),action:captureClip)
@@ -275,17 +285,25 @@ struct DeskLivePanel:View {
     }
 
     private var navigation:some View {
-        HStack(spacing:6) {
-            settingsLinks
-            Button {overview=false;analysis.showAcquisition()} label:{
-                Label(L("Live settings"),systemImage:"slider.horizontal.3")
-            }.buttonStyle(Chip(color:DeskColor.accent,active:true,inset:7)).fixedSize()
-            DeskBufferButton(desk:desk,onSwitch:{
-                if !active {desk.openBuffer()}
-                else if desk.continuous == nil {desk.stopForSettings(buffer:true)}
-                else {switchingBuffer=true;confirmSettings=true}
-            }).disabled(desk.sdStopping || desk.liveSaving || copying)
-        }
+        DeskNavigation(desk:desk, hardware:{
+            switchingBuffer=false
+            if active {confirmSettings=true} else {desk.openHardwareSettings()}
+        },live:{
+            showClip=false
+            overview=false
+            analysis.showAcquisition()
+        },buffer:{
+            let index = analysis.serial>1 ? (analysis.frame.channels.firstIndex(of:analysis.primary) ?? 0):0
+            let aligned = showPoints && edge != .free
+            let source = paired ? (aligned ? (edgeOnB ? "B":"A") : (index>=2 ? "B":"A")) : board
+            let input = aligned ? edge.input : index%2
+            if recording?.replay != true {
+                desk.bufferReference = DeskBufferReference(card:source,input:input,rising:aligned ? edge.rising:nil)
+            }
+            if !active {desk.openBuffer()}
+            else if desk.continuous == nil {desk.stopForSettings(buffer:true)}
+            else {switchingBuffer=true;confirmSettings=true}
+        }).disabled(desk.sdStopping || desk.liveSaving || copying)
     }
 
     private var actions:some View {
@@ -354,7 +372,7 @@ struct DeskLivePanel:View {
     var body:some View {
         VStack(spacing:0) {
             if let clip=desk.streamClip,showClip {
-                DeskClipWorkspace(desk:desk,language:language,clip:clip,plot:analysis.plot,showClip:$showClip)
+                DeskClipWorkspace(desk:desk,language:language,clip:clip,plot:analysis.plot,showClip:$showClip,navigation:AnyView(navigation))
                     .id(ObjectIdentifier(clip))
             } else if let feed,!overview {
                 DeskFeedWorkspace(analysis:analysis,language:language,source:feed,name:"Live",hardwareButton:AnyView(navigation),
@@ -401,7 +419,7 @@ struct DeskLivePanel:View {
             Button(switchingBuffer ? L("Stop and open Buffer"):L("Stop and open settings")) {
                 desk.stopForSettings(buffer:switchingBuffer)
             }
-            Button(L("Cancel"),role:.cancel) {}
+            Button(L("Cancel"),role:.cancel) {desk.bufferReference=nil}
         } message:{
             if switchingBuffer {Text(L("Live will stop and keep its history in memory. Active recording will finish."))}
         }

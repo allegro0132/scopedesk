@@ -93,15 +93,10 @@ struct DeskDeviceToolbar: View {
     var body: some View {
         HStack(spacing: 10) {
             PulseMark().frame(width: 32, height: 24)
-            ViewThatFits(in:.horizontal) {
-                Text("ScopeDesk").font(.system(size:19,weight:.semibold)).fixedSize()
-                Color.clear.frame(width:0,height:1)
-            }
-            Button(L("Hardware")) {desk.openHardwareSettings()}
-                .buttonStyle(.borderless).disabled(desk.locked)
             #if PXIE_NATIVE_DESK
-            DeskLiveButton(desk:desk,compact:true)
-            DeskBufferButton(desk:desk)
+            DeskNavigation(desk:desk)
+            #else
+            DeskDeviceButton(desk:desk)
             #endif
             if !desk.devices.list.isEmpty {
                 ViewThatFits(in:.horizontal) {
@@ -203,12 +198,10 @@ struct DeskDeviceWorkspace: View {
                     #if PXIE_NATIVE_DESK
                     DeskDriverGuide(desk:desk)
                     #endif
-                    if devices.bufferMode,let target=desk.hardware.flatMap({try? SD200Target($0)}) {
+                    if devices.bufferMode && !desk.bufferFixed,let target=desk.hardware.flatMap({try? SD200Target($0)}) {
                         if target.hasLiveHistory && !target.canResumeBuffer {
                             Label(L("Buffer unavailable. Check the last transfer and driver status."),systemImage:"exclamationmark.triangle")
                                 .foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
-                        } else if !devices.trigger,devices.selectedCard != nil {
-                            DeskDeviceMethods(desk:desk,target:target)
                         }
                     }
                     if devices.list.isEmpty {
@@ -249,7 +242,7 @@ struct DeskDeviceWorkspace: View {
                         if let match,settingsFirst {
                             DeskJointShelf(desk:desk,match:match).id(DeskDeviceJump.Place.recordings)
                         }
-                        if !devices.trigger, let target = desk.hardware.flatMap({ try? SD200Target($0) }) {
+                        if !(devices.bufferMode && desk.bufferFixed), !devices.trigger, let target = desk.hardware.flatMap({ try? SD200Target($0) }) {
                             let paths=desk.analogPaths(target)
                             if !paths.isEmpty {DeskAnalogPanel(desk:desk,target:target,paths:paths)}
                         }
@@ -403,7 +396,9 @@ struct DeskDeviceWorkspace: View {
         } else if let name = devices.selectedCard, let status = desk.hardware,
                   let target = try? SD200Target(status), status.card(name) == item {
             let edge = name == "A" ? $desk.devices.edgeA : $desk.devices.edgeB
-            if let draft=desk.groupEditor(target),desk.sdProfiles.count==2,
+            if devices.bufferMode && desk.bufferFixed {
+                DeskModuleDetails(endpoint:item)
+            } else if let draft=desk.groupEditor(target),desk.sdProfiles.count==2,
                let first=desk.sdProfiles.first,first.card=="A",
                first.registryID==target.cards[0].identity,
                let p=first.qualified(TomicFrontPreset(snapshot:target.cards[0].probe)) {
@@ -1083,6 +1078,15 @@ struct DeskConnectionControls: View {
                         }.disabled(desk.locked || desk.waitingForDevice || devices.scanning)
                     }
                 }
+            } else if devices.bufferMode && desk.bufferFixed && desk.liveTarget != nil {
+                DeskSection(L("Fixed length"),"memorychip") {
+                    DeskHint(L("The hardware clock sets the sample rate. Each input retains the requested number of samples. Live history stays in RAM."))
+                    if let name=desk.bufferCard,let record=DeskBufferRequest(rate:desk.bufferRate,card:name,samples:desk.bufferSamples) {
+                        LabeledContent(L("Duration"),value:compact(record.seconds,"s"))
+                        LabeledContent(L("Samples per input"),value:String(record.samples))
+                        Text("÷"+String(record.rate.divisor)+" · "+compact(record.rate.samplesPerSecond,"S/s",digits:7)).font(mono(12))
+                    }
+                }
             } else if !devices.list.isEmpty || desk.sdRecording != nil {
                 DeskDivider()
                 SD200Controls(desk:desk).disabled(desk.verifyAfterWake).id(DeskDeviceJump.Place.controls)
@@ -1221,6 +1225,162 @@ struct DeskDriverGuide: View {
                 else if step == .approval || step == .reconnect || step == .restart { desk.rescanDevices() }
             }
         }
+    }
+}
+#endif
+
+#if PXIE_NATIVE_DESK
+/// Keep the start command outside both scrolling panes.
+struct DeskBufferBar: View {
+    @ObservedObject var desk: DeskModel
+    @State private var typedRate = ""
+    private var devices: DeskDevices { desk.devices }
+    private var target: SD200Target? { desk.hardware.flatMap {try? SD200Target($0)} }
+    private var rates: [RollingRate] {
+        RollingRate.choices(paired:desk.bufferPaired,version:target?.version)
+    }
+    private var validRate: Bool {
+        if typedRate.isEmpty {return rates.contains(desk.bufferRate)}
+        guard let n=Double(typedRate), n.isFinite, n>0 else {return false}
+        return DeskBufferRequest.nearest(n*1e6,among:rates)==desk.bufferRate
+    }
+    private var settings:some View {
+        HStack(spacing:14) {
+            Picker("Buffer",selection:$desk.bufferFixed) {
+                Text(L("Fixed length")).tag(true)
+                Text(L("Edge segments")).tag(false)
+            }.labelsHidden().pickerStyle(.segmented).frame(width:220)
+                .onChange(of:desk.bufferFixed) { fixed in
+                    if !fixed {desk.openBuffer()}
+                }
+            if desk.bufferFixed {
+                Picker(L("Card"),selection:Binding(get:{desk.bufferCard ?? ""},set:{ name in
+                    desk.bufferPaired=name=="AB"
+                    if let i=devices.list.firstIndex(where:{$0.port==(name=="B" ? 3:2)}) {
+                        desk.focusDevice(i,input:min(1,devices.input))
+                    }
+                    if !rates.contains(desk.bufferRate) {desk.bufferRate = .mb200}
+                    typedRate=""
+                })) {
+                    if desk.bufferCard==nil {Text("—").tag("")}
+                    Text("A").tag("A")
+                    Text("B").tag("B")
+                    Text("A+B").tag("AB")
+                }.labelsHidden().pickerStyle(.segmented).frame(width:145)
+                HStack(spacing:5) {
+                    Text(L("Sample rate"))
+                    TextField(String(format:"%.5g",desk.bufferRate.samplesPerSecond/1e6),text:$typedRate)
+                        .frame(width:75).multilineTextAlignment(.trailing)
+                        .onChange(of:typedRate) { value in
+                            if let n=Double(value),let rate=DeskBufferRequest.nearest(n*1e6,among:rates) {
+                                desk.bufferRate=rate
+                            }
+                        }
+                    Text("MS/s")
+                    Menu {
+                        ForEach(rates,id:\.rawValue) { rate in
+                            Button(compact(rate.samplesPerSecond,"S/s",digits:7)) {
+                                desk.bufferRate=rate
+                                typedRate=""
+                            }
+                        }
+                    } label:{Image(systemName:"chevron.down")}.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width:24)
+                }
+                Picker(L("Samples per input"),selection:$desk.bufferSamples) {
+                    ForEach(DeskBufferRequest.lengths,id:\.self) { n in Text(verbatim:String(n)).tag(n) }
+                }.fixedSize()
+            } else {
+                if let target,desk.setupPlan(target)==nil {
+                    DeskDeviceMethods(desk:desk,target:target)
+                }
+            }
+            Spacer(minLength:0)
+        }.disabled(desk.locked || desk.waitingForDevice || devices.scanning)
+    }
+
+    @ViewBuilder private func launch(_ title:String, detail:String, action:@escaping () -> Void) -> some View {
+        VStack(alignment:.leading,spacing:4) {
+            Text(detail).font(.system(size:13,weight:.semibold)).foregroundStyle(DeskColor.accent)
+            Text(L("Start only with all signal, probe, trigger and external clock cables disconnected from both cards."))
+                .font(.caption).foregroundStyle(DeskColor.amber)
+        }
+        Spacer()
+        Button(action:action) {
+            Label(title,systemImage:"play.fill").font(.headline).padding(.horizontal,12).frame(height:29)
+                .foregroundStyle(DeskColor.background).padding(5)
+                .background(DeskColor.accent,in:RoundedRectangle(cornerRadius:8))
+        }.buttonStyle(.plain).accessibilityIdentifier("desk.startBuffer")
+    }
+
+    private func blocked(_ reason:String) -> some View {
+        HStack {
+            Label(reason,systemImage:"info.circle").foregroundStyle(DeskColor.amber)
+            Spacer()
+            Button(L("Start capture")) {}.disabled(true)
+        }
+    }
+
+    @ViewBuilder private var command:some View {
+        if desk.bufferCapture != nil {
+            ProgressView().controlSize(.small)
+            Text(L("Capturing Buffer…"))
+            Spacer()
+            Button(L("Stop"),action:desk.stop)
+        } else if desk.locked || devices.scanning || desk.waitingForDevice || devices.rechecking {
+            blocked(desk.readingTables ? L("Checking cached calibration…"):desk.status)
+        } else if let t=target,devices.observation.trusted==desk.hardware {
+            if let start=desk.setupPlan(t) {
+                launch(L("Confirm disconnected · Prepare cards"),detail:L("Prepare both cards first. This step does not start capture.")) {
+                    guard start.accepts(desk.devices.observation,a:desk.devices.a,b:desk.devices.b) else {return}
+                    desk.sdDisconnected=true
+                    desk.prepareSD200Analog(start)
+                }
+            } else if desk.bufferCard == nil {
+                blocked(L("Choose CH0 or CH1 on a card."))
+            } else if desk.bufferFixed {
+                if !validRate {
+                    blocked(L("Choose a supported sample rate."))
+                } else if desk.bufferReady {
+                    let rate=compact(desk.bufferRate.samplesPerSecond,"S/s",digits:7)
+                    let span=compact(Double(desk.bufferSamples)/desk.bufferRate.samplesPerSecond,"s")
+                    launch(L("Confirm disconnected · Start capture"),detail:L("Actual hardware rate · {0} per input · {1} · immediate start",rate,span)) {
+                        desk.captureBuffer()
+                    }
+                } else {
+                    blocked(L("Fixed length unavailable for this card or front end. Try Edge segments or check Hardware."))
+                }
+            } else {
+                let menu=SD200Operations.buffer(SD200SingleStreams(t,preferred:desk.sdSeconds).actions,preferred:devices.preferred)
+                if let plan=desk.bufferPlan(t,menu:menu) {
+                    launch(L("Confirm disconnected · Start capture"),detail:plan.title+" · "+L("Nominal 2.5 GS/s")) {
+                        guard desk.devices.observation.trusted==desk.hardware,desk.hardware?.cards==plan.target.cards else {return}
+                        desk.sdDisconnected=true
+                        desk.captureSD200(plan)
+                    }
+                } else if let card=menu.onlyCard,card != devices.selectedCard {
+                    Text(L("Next operation · card {0}",card))
+                    Spacer()
+                    Button(L("View card {0}",card)) {desk.focusOperation(menu)}
+                } else if menu.selected == nil {
+                    blocked(L("No further DMA operations are available in this state."))
+                } else {
+                    Text(L("Review the selected method and confirm the wiring in Acquisition options."))
+                    Spacer()
+                    Button(L("Acquisition options")) {desk.devices.jump=DeskDeviceJump(place:.safety)}
+                        .buttonStyle(.borderedProminent)
+                }
+            }
+        } else {
+            blocked(devices.state.explanation)
+        }
+    }
+
+    var body:some View {
+        VStack(spacing:8) {
+            settings
+            HStack(spacing:12) {command}.frame(minHeight:44)
+        }.font(.system(size:12,weight:.medium)).padding(.horizontal,22).padding(.vertical,10)
+            .background(DeskColor.panel)
     }
 }
 #endif

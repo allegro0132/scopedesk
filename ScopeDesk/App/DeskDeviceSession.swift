@@ -489,6 +489,7 @@ extension DeskModel {
             let affected=binding.removedMembers(removed)
             if !affected.isEmpty {
                 liveActive?.requestStop()
+                bufferCapture?.requestStop()
                 retiredDeviceEntries.formUnion(affected)
                 invalidateDeviceProof()
             }
@@ -498,6 +499,7 @@ extension DeskModel {
 
     func suspendDevices() {
         liveActive?.requestStop()
+        bufferCapture?.requestStop()
         guard watchToken != nil else { return }
         devicesSleeping = true
         deviceDebounce?.cancel()
@@ -751,9 +753,16 @@ extension DeskModel {
 
     func openBuffer() {
         guard !locked else {return}
+        if showingLive && liveRecording?.replay != true { bufferPaired = (liveRecording?.cards ?? liveCard)=="AB" }
+        if bufferPaired && bufferRate.pairSelector == nil {bufferRate = .mb200}
+        let reference = bufferReference ?? (showingLive && liveRecording?.replay != true ?
+            DeskBufferReference(card: liveCard == "B" ? "B":"A", input:0, rising:nil) : nil)
+        bufferReference=nil
         openHardwareSettings()
         devices.bufferMode=true
         selectBufferMethod()
+        if let reference { applyBufferReference(reference) }
+        devices.jump=DeskDeviceJump(place:.overview)
     }
 
     private func selectBufferMethod() {
@@ -914,5 +923,116 @@ extension DeskModel {
         devices.trigger = trigger
         inspector = 0
         if let name = devices.selectedCard { request.card = name }
+    }
+}
+
+struct DeskBufferReference {
+    let card: String
+    let input: Int
+    let rising: Bool?
+}
+
+extension DeskModel {
+    func applyBufferReference(_ reference: DeskBufferReference) {
+        guard !locked, devices.bufferMode, (0...1).contains(reference.input),
+              let index=devices.list.firstIndex(where: { $0.port == (reference.card=="B" ? 3:2) && $0.channels==2 })
+        else { return }
+        if let hardware, let target=try? SD200Target(hardware) {
+            if target.actions(seconds:sdSeconds).contains(.input(reference.card)) {devices.preferred = .hardware}
+            else if !bufferFixed {return}
+        }
+        focusDevice(index,input:reference.input)
+        if reference.card=="B" {
+            devices.edgeB.input=reference.input
+            if let rising=reference.rising { devices.edgeB.rising=rising }
+        } else {
+            devices.edgeA.input=reference.input
+            if let rising=reference.rising { devices.edgeA.rising=rising }
+        }
+    }
+
+    var bufferTimingReady: Bool {
+        sdProfiles.count==2 && sdProfiles.allSatisfy {
+            guard let t=$0.tdc else { return false }
+            return t.lowerBound>=60 && t.upperBound<=200 && t.lowerBound<t.upperBound
+        }
+    }
+
+    // Build from the verified driver receipt, never from the Live display rate or ADC threshold.
+    func bufferPlan(_ target: SD200Target, menu: SD200Operations) -> SD200Plan? {
+        guard devices.bufferMode, devices.displaying, !devices.trigger, !locked, !waitingForDevice,
+              !devices.scanning, !devices.rechecking, devices.observation.trusted == hardware,
+              hardware?.cards == target.cards, bufferTimingReady, target.version>=224,
+              !target.hasLiveHistory || target.canResumeBuffer,
+              !target.cards.contains(where:{$0.probe["OscStep"] != nil}),
+              let name=devices.selectedCard else { return nil }
+        let shared = menu.selected == .sharedInput
+        let action: SD200Action = shared ? .jointInput : .input(name)
+        guard menu.actions.contains(action), !shared || name=="A",
+              let profile=sdProfiles.first(where:{$0.card==name})?.qualified(
+                 TomicFrontPreset(snapshot:target.cards[name=="A" ? 0:1].probe)) else { return nil }
+        if !shared, InputReport.repeatable(target.cards.map(\.probe))==name {
+            guard let old=sdInputs.last, old.card==name, old.canWait || old.canPair, let c=old.choice,
+                  old.verified(profile:profile,choice:c,row:target.cards[name=="A" ? 0:1].probe) else {return nil}
+            return SD200Plan(target:target,action:action,sense:c,inputDepth:old.depth,inputOrigin:old.origin,
+                             inputArm:old.arm+1,inputHoldoff:old.holdoff,inputSeries:old.series)
+        }
+        let edge = shared ? devices.sharedEdge : (name=="A" ? devices.edgeA : devices.edgeB)
+        let draft = shared ? devices.segmentsAB : (name=="A" ? devices.segmentsA : devices.segmentsB)
+        let limit = draft.waitLimit(target.version,joint:shared)
+        guard let choice=DeskEdgeEstimate(edge,profile:profile)?.choice,
+              DeskSegmentBudget(draft,version:target.version,joint:shared) != nil,
+              draft.holdoff.fits(draft.depth,deadline:limit,version:target.version) else { return nil }
+        if shared {
+            let held=devices.pathB.position
+            guard let listener=sdProfiles.first(where:{$0.card=="B"})?.qualified(TomicFrontPreset(snapshot:target.cards[1].probe)),
+                  held.listenerKey(preset:listener.testPresetField,version:listener.version) != nil,
+                  (try? SenseReport.budget(listener,position:held)) != nil else { return nil }
+            return SD200Plan(target:target,action:action,sense:choice,position:held,inputDepth:draft.depth,
+                             inputOrigin:draft.origin,inputHoldoff:draft.holdoff,inputDeadline:limit)
+        }
+        let series=draft.renewal == .completed && draft.depth.canRepeatCompleted(target.version)
+        let arm=draft.depth.canRenew(target.version) && (series || draft.renewal == .quiet) ? 1:0
+        return SD200Plan(target:target,action:action,sense:choice,inputDepth:draft.depth,inputOrigin:draft.origin,
+                         inputArm:arm,inputHoldoff:draft.holdoff,inputSeries:series,inputDeadline:limit)
+    }
+}
+
+struct DeskBufferRequest {
+    let rate: RollingRate
+    let card: String
+    let samples: Int
+    static let lengths = [8192, 32768, 65536, 131072, 262144, 524288]
+
+    init?(rate: RollingRate, card: String, samples: Int) {
+        guard Self.lengths.contains(samples), ["A","B","AB"].contains(card),
+              card != "AB" || rate.pairSelector != nil else {return nil}
+        self.rate=rate
+        self.card=card
+        self.samples=samples
+    }
+
+    // Stop on a DMA boundary after the requested span. Keep only complete
+    // input pairs in the requested interval. No software decimation.
+    var seconds: Double { Double(samples)/rate.samplesPerSecond }
+
+    static func nearest(_ hz: Double, among choices: [RollingRate]) -> RollingRate? {
+        // Accept the rounded upper endpoint as printed in MS/s.
+        guard hz.isFinite, let low=choices.first, let high=choices.last,
+              hz>=low.samplesPerSecond, hz<=ceil(high.samplesPerSecond/10000)*10000 else {return nil}
+        return choices.min { abs($0.samplesPerSecond-hz) < abs($1.samplesPerSecond-hz) }
+    }
+}
+
+extension DeskModel {
+    var bufferCard: String? {
+        guard let card=devices.selectedCard,!devices.trigger else {return nil}
+        return bufferPaired ? "AB":card
+    }
+    var bufferReady: Bool {
+        guard bufferFixed, devices.displaying, devices.bufferMode, !showingLive, !locked, !waitingForDevice,
+              !devices.scanning, !devices.rechecking, request.source == .device, devices.observation.trusted == hardware,
+              let name=bufferCard,let target=liveTarget else {return false}
+        return target.liveAvailable(card:name,rate:bufferRate)
     }
 }

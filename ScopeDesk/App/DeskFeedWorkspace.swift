@@ -190,11 +190,11 @@ struct DeskStreamWorkspace:View {
     var body:some View {
         VStack(spacing:0) {
             if overview {
-                HStack {Text(run.label);Spacer();actions}.padding(16)
+                HStack {DeskNavigation(desk:desk);Text(run.label);Spacer();actions}.padding(16)
                 DeskTransferWorkspace(run:run,stream:monitor,full:nil,stopping:desk.sdStopping)
             } else {
                 DeskFeedWorkspace(analysis:analysis,language:language,
-                    source:.stream(monitor,run.action.singleCard ?? card),name:L("Recording"),
+                    source:.stream(monitor,run.action.singleCard ?? card),name:L("Recording"),hardwareButton:AnyView(DeskNavigation(desk:desk)),
                     actions:AnyView(actions),controls:AnyView(controls),held:$held,estimate:$estimate)
             }
             DeskDivider()
@@ -222,6 +222,7 @@ struct DeskClipWorkspace:View {
     let clip:DeskFeed.Clip
     let plot:DeskPlot
     @Binding var showClip:Bool
+    var navigation:AnyView?=nil
     @StateObject private var analysis=DeskModel()
 
     private var actions:some View {
@@ -247,7 +248,7 @@ struct DeskClipWorkspace:View {
         }
     }
     var body:some View {
-        DeskFeedWorkspace(analysis:analysis,language:language,source:.clip(clip),name:L("History clip"),
+        DeskFeedWorkspace(analysis:analysis,language:language,source:.clip(clip),name:L("History clip"),hardwareButton:navigation,
             actions:AnyView(actions),controls:AnyView(controls),held:.constant(false),estimate:.constant(false))
             .onAppear {analysis.plot=plot}
     }
@@ -323,6 +324,7 @@ struct DeskContinuousWorkspace:View {
     }
     var body:some View {
         DeskFeedWorkspace(analysis:analysis,language:language,source:.playback(file,offset),name:L("Playback"),
+            hardwareButton:AnyView(DeskNavigation(desk:desk).disabled(exporting)),
             actions:AnyView(actions),controls:AnyView(controls),held:.constant(false),estimate:.constant(false))
             .task(id:playing) {
                 while playing && !Task.isCancelled {

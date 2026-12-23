@@ -258,6 +258,7 @@ final class RollingMemory: @unchecked Sendable {
     let rate:RollingRate
     let capacity:Int
     let companion:RollingMemory?
+    let stopAfterBytes:UInt64?
     private let bytes:UnsafeMutableRawPointer
     private let tiles:UnsafeMutablePointer<PXIeRollingTile>
     private let lock=NSLock()
@@ -344,12 +345,16 @@ final class RollingMemory: @unchecked Sendable {
         }
     }
 
-    init(rate:RollingRate,capacityMiB:Int,paired:Bool=false) throws {
+    init(rate:RollingRate,capacityMiB:Int,paired:Bool=false,bufferSamples:Int?=nil) throws {
+        if let samples=bufferSamples {
+            guard samples>0,samples<=524288,samples%2==0 else {throw Self.invalid}
+            stopAfterBytes=UInt64(samples)*4
+        } else {stopAfterBytes=nil}
         guard Self.sizes.contains(capacityMiB),!paired || rate.pairSelector != nil else {throw Self.invalid}
         let n=capacityMiB<<20
         guard n>=2*rate.block,n%Self.tile==0 else {throw Self.invalid}
         try StreamMemory.require((paired ? 2:1)*(n+n/256+rate.mappedBytes+4*rate.block))
-        companion=paired ? try RollingMemory(rate:rate,capacityMiB:capacityMiB):nil
+        companion=paired ? try RollingMemory(rate:rate,capacityMiB:capacityMiB,bufferSamples:bufferSamples):nil
         guard let storage=malloc(n) else {throw Self.invalid}
         guard let bins=malloc(n/Self.tile*MemoryLayout<PXIeRollingTile>.stride) else {
             free(storage)

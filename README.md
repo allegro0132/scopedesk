@@ -25,7 +25,7 @@ If a check fails, keep the first failure report. The driver may block further op
 
 ## Analyze a running capture
 
-Choose **Live** for a rolling waveform or **Buffer** for full-rate onboard segments. Both use the main ScopeDesk workspace. Choose a plot in the toolbar to open its analysis controls. **Time** returns to acquisition controls. Select **Bus** in the top toolbar for digital traces, protocol settings and decoded events. Select **Bus** again to return to the previous plot. The decode range and analog measurement range are independent. **Hold display** freezes the analysis frame. **Stop** ends acquisition. Export uses the selected frame and measurement range.
+Choose **Live** for a rolling waveform or **Buffer** for a fixed sample count or triggered segments. Both use the main ScopeDesk workspace. Choose a plot in the toolbar to open its analysis controls. **Time** returns to acquisition controls. Select **Bus** in the top toolbar for digital traces, protocol settings and decoded events. Select **Bus** again to return to the previous plot. The decode range and analog measurement range are independent. **Hold display** freezes the analysis frame. **Stop** ends acquisition. Export uses the selected frame and measurement range.
 
 With the pointer over a plot, swipe horizontally with three fingers to switch analysis views without interrupting acquisition or recording. Option–Left and Option–Right also work. On Time and Bus plots, pinch to zoom and slide two fingers horizontally to pan the enlarged trace. Double-tap with two fingers to zoom at the pointer or restore the full span. Swipe and Smart Zoom depend on macOS trackpad settings.
 
@@ -49,7 +49,9 @@ Choose a disk that can sustain the combined input rate. At 200 MB/s per card, tw
 
 ### Set up Buffer
 
-Choose **Buffer** beside Live. Select the capture method above the chassis, then select a card and input. Configure the trigger and segments for the selected method. Review the acquisition controls on the right before starting. Choosing Buffer alone never arms a card.
+Choose **Buffer → Fixed length**. The selected Live input and active front end carry over. Set the sample rate in MS/s and samples per input independently of Live. Choose a hardware clock or enter a target within the supported range. Check the actual rate shown before starting. Driver v306 offers 16 single-card rates (1–166.67 MS/s) and eight dual-card rates (1–69.44 MS/s). The default is 50 MS/s. The cards transfer whole DMA blocks and ScopeDesk keeps the requested samples without resampling.
+
+Disconnect all external signal, probe, trigger and clock cables on both cards. If prompted, prepare the cards first. Once ready, choose **Confirm disconnected · Start capture** to open the result in the main analysis workspace. For onboard hardware triggering, choose **Edge segments** and configure the trigger and segment count. This path has a fixed nominal rate of 2.5 GS/s per input.
 
 ScopeDesk starts in Live by default. With driver v305, switching to hardware-triggered single-card Buffer stops Live and keeps its history in RAM. Finish the Buffer transfer or wait for the trigger timeout, then choose **Live** and **Restart Live**. Both paths reuse the same verified driver connection with the Live front-end preset. Save any history you need before replacing it. Choose **Hardware** to inspect the controller, ports and input settings.
 

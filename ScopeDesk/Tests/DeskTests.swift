@@ -2,6 +2,47 @@ import Foundation
 
 @main @MainActor
 struct DeskTests {
+    static func bufferControls() async throws {
+        typealias F = DeskBusFixture
+        let single=RollingRate.choices(paired:false,version:306)
+        let dual=RollingRate.choices(paired:true,version:306)
+        precondition(single.count==16 && dual.count==8)
+        for rates in [single,dual] {
+            for rate in rates {
+                precondition(DeskBufferRequest.nearest(rate.samplesPerSecond,among:rates)==rate)
+            }
+            for hz in [0,1,Double.infinity,Double.nan,2.5e9] {
+                precondition(DeskBufferRequest.nearest(hz,among:rates)==nil)
+            }
+        }
+        precondition(DeskBufferRequest.nearest(166.67e6,among:single) == .mb667)
+        precondition(DeskBufferRequest.nearest(49e6,among:dual) == .mb200)
+        precondition(DeskBufferRequest(rate:.mb667,card:"AB",samples:8192)==nil)
+        precondition(DeskBufferRequest(rate:.mb200,card:"A",samples:1)==nil)
+        for n in DeskBufferRequest.lengths {
+            let request=DeskBufferRequest(rate:.mb400,card:"B",samples:n)!
+            precondition(request.seconds==Double(n)/1e8 && n<=SD200LiveRecording.pageGroups*2)
+        }
+        let ring=try RollingMemory(rate:.mb200,capacityMiB:32,paired:true,bufferSamples:65536)
+        precondition(ring.stopAfterBytes==262144 && ring.companion?.stopAfterBytes==262144)
+        let live=try RollingMemory(rate:.mb200,capacityMiB:16)
+        precondition(live.stopAfterBytes==nil)
+        let model=DeskModel()
+        await model.refreshDevices(using:F.feed(F.status(F.prepared(front:true))))
+        model.liveRate = .mb80
+        model.bufferRate = .mb400
+        model.bufferReference=DeskBufferReference(card:"B",input:1,rising:false)
+        model.openBuffer()
+        precondition(model.bufferFixed && model.bufferCard=="B" && model.devices.input==1)
+        precondition(model.liveRate == .mb80 && model.bufferRate == .mb400 && !model.devices.edgeB.rising)
+        precondition(model.bufferReady && !model.armed && model.bufferCapture==nil)
+        model.bufferPaired=true
+        precondition(!model.bufferReady)
+        model.openHardwareSettings()
+        precondition(!model.bufferReady && !model.devices.bufferMode)
+        print("Buffer clock selection, paired bounds, independent DMA limits and Live input passed")
+    }
+
     static func trackpadNavigation() {
         var view = ScopeViewport(100..<1100)
         var pan = ScopePan()
@@ -1810,6 +1851,7 @@ struct DeskTests {
             print(try DeskLaunchConfig.codex.text(server: server), terminator: "")
             return
         }
+        try await bufferControls()
         trackpadNavigation()
         languagePreferences()
         try await checkSignalPaths()
