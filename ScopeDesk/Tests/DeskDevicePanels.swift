@@ -760,6 +760,38 @@ enum DeskDevicePanels {
             host.layoutSubtreeIfNeeded()
             try await Task.sleep(nanoseconds:key.contains("-analysis-") ? 800_000_000:180_000_000)
             host.layoutSubtreeIfNeeded()
+            if key.contains("-tab-test-") {
+                window.isOpaque=false
+                window.ignoresMouseEvents=true
+                window.alphaValue=0
+                window.orderBack(nil)
+                window.displayIfNeeded()
+                try await Task.sleep(nanoseconds:150_000_000)
+                func capture(_ name:String)throws {
+                    host.layoutSubtreeIfNeeded()
+                    guard let image=host.bitmapImageRepForCachingDisplay(in:bounds) else {throw ScopeError(key)}
+                    host.cacheDisplay(in:bounds,to:image)
+                    try image.representation(using:.png,properties:[:])!.write(to:folder.appendingPathComponent(name+".png"))
+                }
+                try capture("tabs-before")
+                var event=0
+                // Fixed hit targets in the 1450 x 870 Chinese Live fixture.
+                for (name,x) in [("Spectrum",318),("bus",710),("Spectrum",318),("Time",290)] {
+                    let point=NSPoint(x:CGFloat(x),y:bounds.height-30)
+                    guard window.isVisible,window.alphaValue==0,bounds.contains(point),window.contentView===host else {throw ScopeError(key)}
+                    for kind:NSEvent.EventType in [.leftMouseDown,.leftMouseUp] {
+                        event+=1
+                        guard let mouse=NSEvent.mouseEvent(with:kind,location:point,modifierFlags:[],
+                            timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,
+                            context:nil,eventNumber:event,clickCount:1,pressure:kind == .leftMouseDown ? 1:0),
+                            mouse.window===window else {throw ScopeError(key)}
+                        NSApp.sendEvent(mouse)
+                        try await Task.sleep(nanoseconds:30_000_000)
+                    }
+                    try await Task.sleep(nanoseconds:250_000_000)
+                    try capture("tabs-"+String(event)+"-"+name)
+                }
+            }
             guard let rep = host.bitmapImageRepForCachingDisplay(in:bounds) else { throw ScopeError(key) }
             host.cacheDisplay(in:bounds,to:rep)
             guard let png = rep.representation(using:.png,properties:[:]), png.count > 13000 else {
@@ -817,6 +849,10 @@ enum DeskDevicePanels {
             return png
         }
         #if PXIE_NATIVE_DESK
+        if ProcessInfo.processInfo.environment["SCOPE_TEST_TABS"]=="1" {
+            _=try await snapshot("live-rolling-active-tab-test-analysis-zh",F.prepared(front:true))
+            return
+        }
         _=try await snapshot("scope-playback-analysis-zh",F.prepared(front:true),wide:true)
         _=try await snapshot("live-rolling-active-narrow-analysis-zh",F.prepared(front:true))
         _=try await snapshot("live-rolling-active-clip-analysis-zh",F.prepared(front:true))

@@ -64,7 +64,7 @@ struct LogicEvents: View {
                     .disabled(report.next == nil || desk.locked).help(L("Next page"))
             }
             DeskDivider(vertical: true).frame(height: 13)
-            Picker(L("Decode range"), selection: Binding(get: { desk.gate }, set: desk.setGate)) {
+            Picker(L("Decode range"), selection: Binding(get: { desk.decodeGate }, set: desk.setDecodeGate)) {
                 Text(L("Record")).tag(DeskGate.record)
                 Text(L("Time view")).tag(DeskGate.visible)
                 Text(L("Cursors")).tag(DeskGate.cursors)

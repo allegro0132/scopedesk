@@ -150,8 +150,7 @@ struct DeskLivePanel:View {
                     }
                     Button(L("Custom duration…")) {
                         recordMode=1
-                        analysis.inspector=0
-                        analysis.devices.jump=DeskDeviceJump(place:.overview)
+                        analysis.showAcquisition()
                     }
                 }
                 Button(L("Continuous recording…")) {desk.recordSeconds=0;desk.recordLive()}
@@ -255,7 +254,7 @@ struct DeskLivePanel:View {
 
     private var actions:some View {
         HStack(spacing:10) {
-            Button {analysis.inspector=0;analysis.devices.jump=DeskDeviceJump(place:.overview)} label:{
+            Button {analysis.showAcquisition()} label:{
                 Label(L("Live settings"),systemImage:"slider.horizontal.3")
             }
             recordMenu
@@ -394,7 +393,7 @@ struct DeskLivePanel:View {
                         Label(L("Analyze"),systemImage:"chart.xyaxis.line")
                     }.buttonStyle(.borderedProminent).tint(DeskColor.accent)
                 }
-                if buffer != nil {Button(L("Record Live")) {overview=false;analysis.inspector=0}}
+                if buffer != nil {Button(L("Record Live")) {overview=false;analysis.showAcquisition()}}
                 settingsLinks
                 if recording != nil {restartButton}
             }.padding(18)

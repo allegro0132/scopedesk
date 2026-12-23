@@ -8,7 +8,7 @@ Without cards, the device view waits for a connection. Open a recording or use *
 
 ## Analyze a running capture
 
-Choose **Live** for a rolling waveform or **Buffer** for full-rate onboard segments. Both use the main ScopeDesk workspace. Switch plots in the toolbar, select a channel, or use the **Trigger**, **Analyze** and **Bus** tabs while acquisition continues. **Hold display** freezes the analysis frame. **Stop** ends acquisition. Export uses the selected frame and measurement range.
+Choose **Live** for a rolling waveform or **Buffer** for full-rate onboard segments. Both use the main ScopeDesk workspace. Choose a plot in the toolbar to open its analysis controls. **Time** returns to acquisition controls. Select **Bus** in the top toolbar for digital traces, protocol settings and decoded events. Select **Bus** again to return to the previous plot. The decode range and analog measurement range are independent. **Hold display** freezes the analysis frame. **Stop** ends acquisition. Export uses the selected frame and measurement range.
 
 Live analyzes the latest 8,192 samples per input by default. Choose between 1,024 and 32,768 samples in **Acquire**. In paired Live, the frame covers only samples still available on both cards. Use **History** for the full rolling overview and edge alignment, then **Analyze** to return. After stopping, drag the history slider to analyze another interval. **Save .scope** retains the complete stopped window.
 

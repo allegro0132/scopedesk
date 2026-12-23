@@ -1,5 +1,58 @@
 import SwiftUI
 
+/// Observe the displayed analysis directly. A GeometryReader can retain its
+/// toolbar closure across plot changes even as the Live page advances.
+private struct DeskPlotTabs:View {
+    @ObservedObject var desk:DeskModel
+
+    private var analog:DeskPlot {
+        let previous=desk.lastAnalogPlot
+        if previous.needsClock && desk.frame.intervalS==nil || previous.needsPair && desk.channels.count<2 {return .time}
+        return previous
+    }
+
+    var body:some View {
+        let selected=desk.plot
+        HStack(spacing:6) {
+            ViewThatFits(in:.horizontal) {
+                HStack(spacing:3) {choices(selected,10)}.fixedSize()
+                HStack(spacing:3) {choices(selected,8)}.labelStyle(.titleOnly).fixedSize()
+                HStack(spacing:1) {choices(selected,5)}.labelStyle(.titleOnly).fixedSize()
+                HStack(spacing:1) {choices(selected,2)}.labelStyle(.titleOnly).fixedSize()
+                Menu {
+                    choices(selected,4)
+                } label:{
+                    let current=selected == .logic ? analog:selected
+                    Label(current.label,systemImage:current.icon)
+                }.fixedSize()
+            }
+            .padding(3).background(DeskColor.background,in:RoundedRectangle(cornerRadius:8))
+            DeskDivider(vertical:true).frame(height:21)
+            Button {
+                desk.selectPlot(selected == .logic ? analog:.logic)
+            } label:{
+                Label(L("Bus"),systemImage:DeskPlot.logic.icon)
+            }.buttonStyle(Chip(color:DeskColor.accent,active:selected == .logic,inset:7))
+                .fixedSize().disabled(desk.pcmBus != nil && desk.locked)
+                .accessibilityIdentifier("desk.plot.bus")
+                .accessibilityAddTraits(selected == .logic ? .isSelected:[])
+        }.id(selected)
+    }
+
+    private func choices(_ selected:DeskPlot,_ inset:CGFloat)->some View {
+        ForEach(DeskPlot.allCases.filter {$0 != .logic},id:\.self) {plot in
+            Button {desk.selectPlot(plot)} label:{
+                Label(plot.label,systemImage:plot.icon)
+            }
+            .buttonStyle(Chip(color:DeskColor.accent,active:selected==plot,inset:inset))
+            .accessibilityIdentifier("desk.plot."+plot.rawValue)
+            .accessibilityAddTraits(selected==plot ? .isSelected:[])
+            .help(plot == .integrity ? L("Signal integrity · eye, jitter and edge measurements"):L(plot.rawValue))
+            .disabled((plot.needsClock && desk.frame.intervalS==nil) || (plot.needsPair && desk.channels.count<2))
+        }
+    }
+}
+
 struct DeskWorkspace: View {
     @ObservedObject var desk: DeskModel
     @ObservedObject var language: DeskLanguage
@@ -147,19 +200,7 @@ struct DeskWorkspace: View {
                 #endif
             }
             Spacer()
-            ViewThatFits(in: .horizontal) {
-                HStack(spacing: 3) { plotChoices() }.fixedSize()
-                HStack(spacing: 3) { plotChoices() }.labelStyle(.titleOnly).fixedSize()
-                HStack(spacing: 2) { plotChoices(inset: 6) }.labelStyle(.titleOnly).fixedSize()
-                HStack(spacing: 1) { plotChoices(inset: 4) }.labelStyle(.titleOnly).fixedSize()
-                HStack(spacing: 1) { plotChoices(inset: 2) }.labelStyle(.titleOnly).fixedSize()
-                Menu {
-                    plotChoices()
-                } label: {
-                    Label(desk.plot.label, systemImage: desk.plot.icon)
-                }.fixedSize()
-            }
-            .padding(3).background(DeskColor.background, in: RoundedRectangle(cornerRadius: 8))
+            DeskPlotTabs(desk:desk)
             Spacer()
             LanguageMenu(language: language)
             if feedActions == nil {
@@ -293,28 +334,6 @@ struct DeskWorkspace: View {
         .disabled(desk.locked)
     }
 
-    private func plotChoices(inset: CGFloat = 10) -> some View {
-        ForEach(DeskPlot.allCases, id: \.self) { plot in
-            Button {
-                if plot == .logic, desk.pcmBus != nil {
-                    desk.returnToLogic()
-                } else if plot.signal || plot.meter || plot.radio, desk.plot == .time, let previous = desk.signalReturn, previous.plot == plot,
-                   previous.id == desk.page.id, previous.channel == desk.primary, previous.viewport.bounds == desk.recordRange {
-                    desk.restoreSignalView()
-                } else {
-                    desk.plot = plot
-                    if plot == .logic { desk.inspector = 4 }
-                    else if plot != .time { desk.inspector = 2 }
-                }
-            } label: { Label(plot.label, systemImage: plot.icon) }
-            .buttonStyle(Chip(color: DeskColor.accent, active: desk.plot == plot, inset: inset))
-            .help(plot == .integrity ? L("Signal integrity · eye, jitter and edge measurements") : L(plot.rawValue))
-            .disabled((plot.needsClock && desk.frame.intervalS == nil) ||
-                      (plot.needsPair && desk.channels.count < 2) ||
-                      (plot == .logic && desk.pcmBus != nil && desk.locked))
-        }
-    }
-
     private var canRun: Bool { desk.running || desk.request.source != .device || (desk.request.monitorCache && desk.canReadCache) }
 
     private var runLabel: String {
@@ -437,7 +456,7 @@ struct DeskWorkspace: View {
     @ViewBuilder private var channelBar: some View {
         if desk.plot == .logic {
             HStack(spacing: 14) {
-                Button { desk.inspector = 4 } label: {
+                Button { desk.busAcquisition=false } label: {
                     Label(desk.logic.bus.title, systemImage: "waveform.path")
                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(DeskColor.accent)
                 }
@@ -556,7 +575,7 @@ struct DeskWorkspace: View {
                 Text(L("Source start {0}   ·    ", desk.frame.first) + desk.duration(desk.frame.count - 1))
             }
             DeskDivider(vertical: true).frame(height: 13)
-            Button { desk.inspector = 3 } label: {
+            Button { if desk.plot == .logic {desk.selectPlot(.time)};desk.inspector = 3 } label: {
                 Label(desk.shared ? L("MCP shared") : L("MCP off"), systemImage: "point.3.connected.trianglepath.dotted")
                     .foregroundStyle(desk.shared ? DeskColor.accent : DeskColor.muted)
             }.buttonStyle(.plain)

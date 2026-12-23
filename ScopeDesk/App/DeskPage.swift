@@ -21,7 +21,7 @@ enum DeskPlot: String, CaseIterable, Codable {
     var radio: Bool { self == .rf || self == .iq || self == .vsa }
     var needsClock: Bool { self == .spectrum || self == .audio || self == .rf || self == .vsa }
     var needsPair: Bool { self == .xy || self == .iq || self == .vsa }
-    var label: String { self == .spectrum ? "FFT" : L(rawValue) }
+    var label: String { self == .logic ? L("Bus") : self == .spectrum ? "FFT" : L(rawValue) }
 }
 
 extension ScopeFrame {

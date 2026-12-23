@@ -8,6 +8,12 @@ struct DeskDetection {
 }
 
 extension DeskModel {
+    func setDecodeGate(_ next:DeskGate) {
+        guard decodeGate != next else {return}
+        resetLogicView()
+        decodeGate=next
+    }
+
     var logicOffset: Int {
         logicPageAnchor?.range == gateRange ? logicPageAnchor?.offset ?? 0 : 0
     }
@@ -99,7 +105,8 @@ extension DeskModel {
         var setup = DeskRequest()
         setup.demoBus = bus
         logic = bus.options(channels: ScopeSettings.names, example: true, tone: bus == .i2s)
-        loadExample(setup, view: .logic, panel: 4)
+        decodeGate = .record
+        loadExample(setup, view: .logic, panel: 0)
     }
 
     func showAnalogDemo() {
@@ -123,7 +130,7 @@ extension DeskModel {
     func identifyBus() {
         guard !locked else { return }
         plot = .logic
-        inspector = 4
+        busAcquisition=false
         let source = page, range = gateRange, settings = logic
         detecting = true
         status = L("Identifying protocol and pins…")
@@ -134,7 +141,7 @@ extension DeskModel {
                     try LogicDetection(frame: source.frame, range: range, channels: Array(source.frame.channels.prefix(4)),
                                        settings: settings)
                 }.value
-                guard page.id == source.id, gateRange == range, logic == settings else {
+                guard plot == .logic,page.id == source.id, gateRange == range, logic == settings else {
                     status = L("Selection or settings changed. Run detection again.")
                     return
                 }
@@ -187,7 +194,7 @@ extension DeskModel {
         guard let event = selectedLogicEvent else { return }
         let width = min(gateRange.count, max(48, event.count * 3))
         busView.set(first: event.first + event.count / 2 - width / 2, count: width)
-        inspector = 4
+        busAcquisition=false
     }
 
     /// Keep the event boundaries on the original time axis. The protocol
@@ -204,7 +211,7 @@ extension DeskModel {
         a = event.first
         b = event.first + event.count - 1
         cursors = true
-        plot = .time
+        selectPlot(.time)
         status = "\(logic.bus.title) · \(event.displayValue)"
     }
 }

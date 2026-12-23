@@ -302,7 +302,7 @@ struct DeskTests {
             guard let report = desk.logicReport else {
                 throw ScopeError("\(bus.title) demo unavailable \(desk.analysisError ?? desk.error ?? "")")
             }
-            precondition(desk.plot == .logic && desk.inspector == 4 && desk.logic.bus == bus)
+            precondition(desk.plot == .logic && !desk.busAcquisition && desk.logic.bus == bus)
             precondition(report.total > 0 && report.errorCount == 0 && report.events.count <= 96)
             let json = try JSONSerialization.jsonObject(with: desk.selection.report(desk.current!)) as! [String: Any]
             precondition((json["logic"] as? [String: Any])?["total"] as? Int == report.total)
@@ -528,7 +528,8 @@ struct DeskTests {
             try await wait { !desk.locked }
             desk.toggle("A1")
             desk.select("B0")
-            desk.setGate(.cursors)
+            if !desk.cursors {desk.toggleCursor()}
+            desk.setDecodeGate(.cursors)
             desk.a = 53
             desk.b = desk.frame.count - 48
             await desk.refreshAnalysis()
@@ -563,7 +564,7 @@ struct DeskTests {
             await desk.refreshAnalysis()
             precondition(desk.pcmBus == nil && desk.key == key && desk.busView == view && desk.logicOffset == 96)
             precondition(desk.selectedLogicEvent?.first == event && desk.hidden.contains("A1") && desk.primary == "B0")
-            precondition(desk.cursors && desk.gate == .cursors && desk.a == 53 && desk.b == desk.frame.count - 48)
+            precondition(desk.cursors && desk.gate == .record && desk.decodeGate == .cursors && desk.a == 53 && desk.b == desk.frame.count - 48)
             // A partial first frame and sparse slot selection both change
             // how an audio point maps to an event in the source gate.
             let slot = bus == .tdm ? 3 : 1
@@ -582,7 +583,7 @@ struct DeskTests {
             precondition(desk.gateRange == key.range && word.fields["slot"] == String(slot))
             precondition(word.fields["sample"] == String(Int(value * 32768)) && word.fields["frame"] != nil)
         }
-        desk.setGate(.record)
+        desk.setDecodeGate(.record)
         await desk.refreshAnalysis()
         desk.extractPCM()
         try await wait { !desk.locked }

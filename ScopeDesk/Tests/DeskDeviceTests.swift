@@ -789,6 +789,25 @@ enum DeskDeviceTests {
         try memory.companion!.append(data,tail:Data(),at:65536,frames:2,highWater:1,us:200) {true}
         _=try await desk.updateFeed(live,samples:8192,estimate:false,after:first.position)
         precondition(desk.current?.spectrum != nil && desk.viewport.range.lowerBound==120 && desk.a==131 && desk.b==300)
+        desk.selectPlot(.spectrum)
+        desk.setGate(.visible)
+        let range=desk.gateRange
+        precondition(desk.inspector==2 && desk.plot == .spectrum)
+        desk.selectPlot(.logic)
+        precondition(desk.lastAnalogPlot == .spectrum && desk.activeGate == .record)
+        desk.changeBus(.spi)
+        desk.setDecodeGate(.cursors)
+        let pins=desk.logic
+        precondition(desk.gateRange==131..<301 && desk.gate == .visible)
+        desk.showAcquisition()
+        precondition(desk.busAcquisition && desk.plot == .logic)
+        desk.selectPlot(.spectrum)
+        precondition(desk.inspector==2 && desk.gateRange==range)
+        desk.selectPlot(.logic)
+        precondition(!desk.busAcquisition && desk.logic==pins && desk.gateRange==131..<301)
+        desk.selectPlot(.time)
+        precondition(desk.inspector==0 && desk.gateRange==range)
+        print("Independent Bus decode range, pin mapping, FFT and Time tabs passed")
         let stream=SD200StreamMonitor(.duo)!
         for name in ["A","B"] {
             stream.push(.init(name:name,index:2,target:1042,divisor:2500,bytes:data.prefix(PXIeStreamWindowBytes)))

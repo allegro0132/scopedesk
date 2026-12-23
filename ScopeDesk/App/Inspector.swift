@@ -10,22 +10,24 @@ struct DeskInspector: View {
         VStack(spacing: 0) {
             if desk.devices.displaying {
                 DeskConnectionSummary(desk:desk)
+            } else if desk.plot == .logic {
+                HStack(spacing:4) {
+                    Button(L("Bus")) {desk.busAcquisition=false}
+                        .buttonStyle(Chip(color:DeskColor.accent,active:!desk.busAcquisition))
+                    Button(L("Acquire")) {desk.showAcquisition()}
+                        .buttonStyle(Chip(color:DeskColor.accent,active:desk.busAcquisition))
+                    Spacer()
+                    Text(desk.logic.bus.title).font(.headline).foregroundStyle(DeskColor.accent)
+                }.padding(3).padding(15)
             } else {
-            HStack(spacing: 4) {
-                ForEach(Array([L("Acquire"), L("Trigger"), L("Analyze"), "MCP", L("Bus")].enumerated()), id: \.offset) { k, label in
-                    Button {
-                        if k == 4, desk.pcmBus != nil {
-                            desk.returnToLogic()
-                            return
-                        }
-                        desk.inspector = k
-                        if k == 4 { desk.plot = .logic }
-                    } label: {
-                        Text(label).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth: .infinity)
-                    }.buttonStyle(Chip(color: DeskColor.accent, active: desk.inspector == k, inset: 2))
-                        .disabled(k == 4 && desk.pcmBus != nil && desk.locked)
-                }
-            }.padding(3).background(DeskColor.background, in: RoundedRectangle(cornerRadius: 7)).padding(15)
+                let active=desk.inspector
+                HStack(spacing:4) {
+                    ForEach(Array([L("Acquire"),L("Trigger"),L("Analyze"),"MCP"].enumerated()),id:\.offset) {k,label in
+                        Button {desk.inspector=k} label:{
+                            Text(label).lineLimit(1).minimumScaleFactor(0.8).frame(maxWidth:.infinity)
+                        }.buttonStyle(Chip(color:DeskColor.accent,active:active==k,inset:2))
+                    }
+                }.id(active).padding(3).background(DeskColor.background,in:RoundedRectangle(cornerRadius:7)).padding(15)
             }
             DeskDivider()
             ScrollViewReader { reader in
@@ -33,8 +35,10 @@ struct DeskInspector: View {
                 VStack(alignment: .leading, spacing: 17) {
                     if desk.devices.displaying {
                         DeskConnectionControls(desk:desk).disabled(desk.locked)
+                    } else if desk.plot == .logic && !desk.busAcquisition {
+                        DeskLogicControls(desk:desk,allowExamples:feedControls==nil)
                     } else {
-                    switch desk.inspector {
+                    switch desk.plot == .logic ? 0:desk.inspector {
                     case 0:
                         if let feedControls {
                             feedControls
@@ -43,11 +47,10 @@ struct DeskInspector: View {
                         } else {sources}
                     case 1: triggers
                     case 2: DeskAnalysisControls(desk: desk)
-                    case 4: DeskLogicControls(desk: desk)
                     default: sharing
                     }
                     }
-                }.id(String(desk.inspector) + (desk.inspector == 2 ? desk.plot.rawValue : ""))
+                }.id(desk.plot == .logic ? (desk.busAcquisition ? "busAcquire":"bus"):String(desk.inspector)+(desk.inspector == 2 ? desk.plot.rawValue:""))
                     .padding(17).frame(maxWidth: .infinity, alignment: .leading)
                     .id(DeskDeviceJump.Place.overview)
               }

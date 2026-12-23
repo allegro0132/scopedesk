@@ -69,6 +69,7 @@ extension LogicBus {
 
 struct DeskLogicControls: View {
     @ObservedObject var desk: DeskModel
+    var allowExamples=true
     private var bus: LogicBus { desk.logic.bus }
     private var names: [String] { desk.frame.channels }
 
@@ -82,15 +83,14 @@ struct DeskLogicControls: View {
                     Button { desk.identifyBus() } label: {
                         Label(desk.detecting ? L("Detecting…") : L("Auto detect"), systemImage: "scope")
                     }.controlSize(.regular).disabled(desk.locked)
-                    Menu {
-                        ForEach(LogicBus.allCases, id: \.self) { item in
-                            Button(item.exampleTitle) { desk.showLogicDemo(item) }
-                        }
-                    } label: { Label(L("Load example"), systemImage: "waveform") }
-                        .menuStyle(.borderlessButton).fixedSize().disabled(desk.locked)
-                }
-                if desk.plot != .logic {
-                    Button(L("Back to digital traces")) { desk.plot = .logic }
+                    if allowExamples {
+                        Menu {
+                            ForEach(LogicBus.allCases, id: \.self) { item in
+                                Button(item.exampleTitle) { desk.showLogicDemo(item) }
+                            }
+                        } label: { Label(L("Load example"), systemImage: "waveform") }
+                            .menuStyle(.borderlessButton).fixedSize().disabled(desk.locked)
+                    }
                 }
                 if desk.frame.intervalS == nil {
                     number(L("Sample rate"), supplied($desk.logic.rateHz, default: 0), "S/s")

@@ -153,9 +153,37 @@ final class DeskModel: ObservableObject {
     @Published var inspector = 0
     @Published var editChannel = "A0"
 
+    @Published var busAcquisition=false
+    @Published var decodeGate=DeskGate.record
+    private(set) var lastAnalogPlot=DeskPlot.time
+
+    func selectPlot(_ next:DeskPlot) {
+        if next == .logic {
+            if pcmBus != nil {returnToLogic()}
+            else {plot = .logic}
+            busAcquisition=false
+            return
+        }
+        if next.signal || next.meter || next.radio,plot == .time,let previous=signalReturn,
+           previous.plot==next,previous.id==page.id,previous.channel==primary,previous.viewport.bounds==recordRange {
+            restoreSignalView()
+            return
+        }
+        plot=next
+        inspector=next == .time ? 0:2
+    }
+
+    func showAcquisition() {
+        if plot == .logic {busAcquisition=true} else {inspector=0}
+        devices.jump=DeskDeviceJump(place:.overview)
+    }
+
     @Published var plot = DeskPlot.time {
         didSet {
-            if plot != oldValue { heldMeter = nil }
+            if plot != oldValue {
+                heldMeter=nil
+                if plot == .logic {lastAnalogPlot=oldValue;busAcquisition=false}
+            }
             if plot == .iq || plot == .vsa {
                 radio.setComplex(true, rate: frame.intervalS.map { 1 / $0 })
             }
@@ -272,8 +300,9 @@ final class DeskModel: ObservableObject {
     var locked: Bool { busy || running || detecting }
     var match: TriggerSearch.Match? { matches.indices.contains(matchIndex) ? matches[matchIndex] : nil }
     var recordRange: Range<Int> { match?.range ?? (0..<frame.count) }
+    var activeGate:DeskGate {plot == .logic ? decodeGate:gate}
     var gateRange: Range<Int> {
-        switch gate {
+        switch activeGate {
         case .record: return recordRange
         case .visible: return viewport.range
         case .cursors: return min(a, b)..<(max(a, b) + 1)
@@ -362,7 +391,7 @@ final class DeskModel: ObservableObject {
     func zoomCursors() { viewport.set(first: min(a, b), count: abs(a - b) + 1) }
 
     func setGate(_ next: DeskGate) {
-        if gate != next { resetLogicView(); signalPage = nil; heldMeter = nil }
+        if gate != next { signalPage = nil; heldMeter = nil }
         gate = next
         if next == .cursors && !cursors { cursors = true; placeCursors() }
     }
@@ -1246,7 +1275,7 @@ final class DeskModel: ObservableObject {
             if hits != nil || !matches.isEmpty {
                 let span=hits?.matches.first?.range ?? 0..<next.frame.count
                 let view=ScopeViewport(span)
-                pending.range=gate == .cursors
+                pending.range=activeGate == .cursors
                     ? view.index(at:1.0/3)..<(view.index(at:2.0/3)+1) : span
             }
             prepared=await computeAnalysis(next,pending)
@@ -2419,7 +2448,7 @@ final class DeskModel: ObservableObject {
         let event = match.flatMap { hit in
             matchedSettings.map { DeskSelection.Event(match: hit, channel: $0.1, settings: $0.0) }
         }
-        return DeskSelection(page: page, key: key, gate: gate, event: event, cursors: cursors ? (a, b) : nil,
+        return DeskSelection(page: page, key: key, gate: activeGate, event: event, cursors: cursors ? (a, b) : nil,
                              mathOnly: exportMath, timingView: integrityView == .timing,
                              radioView: radio.view(for: plot), mixer: plot.radio ? radio.ddc : nil)
     }
@@ -2657,7 +2686,7 @@ extension DeskModel {
         guard !locked, let state = pcmSource else { return }
         restoreInput(state)
         plot = .logic
-        inspector = 4
+        busAcquisition=false
         status = L("Back at the original {0} waveform", logic.bus.title)
     }
 
