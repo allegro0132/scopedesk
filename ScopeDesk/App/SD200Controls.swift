@@ -264,7 +264,7 @@ struct SD200Controls: View {
                         if target.cards.contains(where:{$0.probe["OscStep"] != nil}) {
                             DeskHint(L("Use Clock sync to continue this reference session or capture the two test points."))
                         } else if !target.hasLiveHistory {actions(target)}
-                        else {DeskHint(L("Live owns this binding. Stop and start again on A or B. Buffer and finite Stream need a fresh binding."))}
+                        else {DeskHint(L("Use Record in Live for history clips, timed or continuous recording."))}
                     }
                 } else {
                     forFailure(status)
@@ -383,7 +383,7 @@ struct SD200Controls: View {
         let states=target.cards.map(\.probe)
         let single=SD200SingleStreams(target,preferred:desk.sdSeconds)
         let seconds=single.seconds
-        let menu=SD200Operations(single.actions,preferred:desk.devices.preferred)
+        let menu=SD200Operations.buffer(single.actions,preferred:desk.devices.preferred)
         let rates=SD200SingleStreams.RateChoices(menu.actions,preferred:desk.sdRate)
         let choices=menu.actions.filter {$0.bulkRate==rates.selected}
         let continuing = !choices.isEmpty && choices.allSatisfy(DeskStreamSession.needsA)

@@ -6,6 +6,59 @@ enum DeskFeed: Sendable {
     case rolling(RollingMemory,String)
     case saved(SD200LiveRecording,Int)
     case stream(SD200StreamMonitor,String)
+    case clip(Clip)
+    case playback(DeskContinuousFile,Int)
+
+    /// Retain the selected data independently of ring wrap and further captures.
+    final class Clip:Sendable {
+        let frame:ScopeFrame
+        init(_ frame:ScopeFrame) {self.frame=frame}
+    }
+
+    /// A Stream clip uses the existing acquisition. Read small, individually
+    /// checked chunks so DMA can advance between copies. If the writer laps
+    /// us, fail the whole request rather than mixing samples from two laps.
+    func capture(samples:Int,historyPosition:Double=1) throws -> Clip {
+        guard (0...1).contains(historyPosition),(2...Waveform.maxSamples).contains(samples),samples%2==0 else {throw RollingMemory.invalid}
+        let count=UInt64(samples/2)
+        let memory:RollingMemory,peer:RollingMemory?,card:String,range:Range<UInt64>
+        switch self {
+        case let .rolling(buffer,name):
+            memory=buffer
+            peer=buffer.companion
+            card=name
+            let a=buffer.progress
+            let shared:RollingMemory.Progress
+            if let peer {
+                guard let common=a.intersection(peer.progress) else {throw RollingMemory.invalid}
+                shared=common
+            } else {shared=a}
+            guard shared.groups.count>=Int(count) else {throw RollingMemory.invalid}
+            let room=shared.groups.count-Int(count)
+            let start=shared.groups.lowerBound+UInt64((Double(room)*historyPosition).rounded())
+            range=start..<(start+count)
+        case let .saved(recording,offset):
+            memory=recording.memory
+            peer=recording.companion?.memory
+            card=recording.receipt.card
+            guard recording.groups>=Int(count) else {throw RollingMemory.invalid}
+            let start=recording.receipt.firstGroup+UInt64(max(0,min(recording.groups-Int(count),offset-Int(count)/2)))
+            range=start..<(start+count)
+        default: throw RollingMemory.invalid
+        }
+        var blocks=Array(repeating:Data(),count:peer==nil ? 1:2)
+        var cursor=range.lowerBound
+        while cursor<range.upperBound {
+            try Task.checkCancellation()
+            let end=min(cursor+16384,range.upperBound)
+            blocks[0].append(try memory.read(cursor..<end))
+            if let peer {blocks[1].append(try peer.read(cursor..<end))}
+            cursor=end
+        }
+        let snapshot=try Self.decode(blocks,card:peer==nil ? card:"AB",first:range.lowerBound,
+            divisor:memory.rate.divisor,paired:true,scales:nil,estimate:false,position:range.upperBound,live:true)
+        return Clip(snapshot.frame)
+    }
 
     struct Snapshot:Sendable {
         let frame:ScopeFrame
@@ -16,6 +69,12 @@ enum DeskFeed: Sendable {
     func snapshot(samples:Int,estimate:Bool,after last:UInt64?) throws -> Snapshot? {
         guard (2...32768).contains(samples),samples%2==0 else {throw RollingMemory.invalid}
         switch self {
+        case let .playback(file,offset):
+            guard last==nil else {return nil}
+            return try file.snapshot(offset:offset,samples:samples)
+        case let .clip(clip):
+            guard last==nil else {return nil}
+            return Snapshot(frame:clip.frame,canEstimate:false,position:UInt64(clip.frame.first))
         case let .saved(recording,offset):
             guard last==nil else {return nil}
             let frame=try recording.frame(start:max(0,min(recording.groups-samples/2,offset-samples/4)),count:samples/2,estimate:estimate && recording.allowsEstimate)
@@ -54,8 +113,8 @@ enum DeskFeed: Sendable {
         }
     }
 
-    private static func decode(_ blocks:[Data],card:String,first:UInt64,divisor:Int,paired:Bool,
-                               scales:[CenteredLevels.Scale]?,estimate:Bool,position:UInt64,live:Bool) throws -> Snapshot {
+    static func decode(_ blocks:[Data],card:String,first:UInt64,divisor:Int,paired:Bool,
+                               scales:[CenteredLevels.Scale]?,estimate:Bool,position:UInt64,live:Bool,archive:Bool=false) throws -> Snapshot {
         let joint=blocks.count==2
         let labels=joint ? ScopeFrame.jointStreamLabels(divisor) :
             paired ? ScopeFrame.streamPairLabels(divisor):ScopeFrame.laneNames
@@ -69,11 +128,13 @@ enum DeskFeed: Sendable {
             let scale=scaled ? scales?[i]:nil
             let gain=scale?.mvPerCode ?? 1,zero=scale?.zeroMV ?? 0
             let lane=paired ? i%2:i
-            values[name]=blocks[joint ? i/2:0].withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+            values[name]=try blocks[joint ? i/2:0].withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
                 var row=[Double](repeating:0,count:count)
                 for j in row.indices {
                     let word=raw.loadUnaligned(fromByteOffset:j*stride+lane*2,as:Int16.self)
-                    row[j]=Double(Int16(littleEndian:word)>>6)*gain+zero
+                    let code=Int16(littleEndian:word) >> (archive ? 0:6)
+                    if archive && !(-512...511).contains(code) {throw RollingMemory.invalid}
+                    row[j]=Double(code)*gain+zero
                 }
                 return row
             }
@@ -81,6 +142,7 @@ enum DeskFeed: Sendable {
         var details=["card":card,"encoding":"signed10","timingMode":"nominal","preview":"true",
                      "divisor":String(divisor),"timebaseVerified":"false","physicalChannelsVerified":"false",
                      "firstGroupSinceArm":String(first),"voltageVerified":"false","calibrated":"false"]
+        if archive {details["preview"]="false"}
         if paired {ScopeFrame.describeStreamPairs(divisor,in:&details)}
         if joint {
             details["relativeDelayVerified"]="false"
@@ -91,7 +153,7 @@ enum DeskFeed: Sendable {
         let start=Int(first)*(paired ? 2:1)
         let frame=try ScopeFrame(channels:labels,values:values,unit:scaled ? ScopeFrame.estimatedMV:"code",
             startS:Double(start)*dt,intervalS:dt,source:"PXIe-5160 · "+card+(live ? " · Live":" · Stream"),
-            first:start,metadata:.init(format:live ? "live":"stream",origin:"SD200",totalSamples:start+count,details:details))
+            first:start,metadata:.init(format:live ? "live":"stream",origin:archive ? "archive":"SD200",totalSamples:start+count,details:details))
         return Snapshot(frame:frame,canEstimate:canEstimate,position:position)
     }
 }

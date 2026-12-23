@@ -1,11 +1,12 @@
 import Foundation
 
 enum DeskOutput {
-    case csv, relativeCSV, snapshot, report, spectrum, peaks, decoded, cycles, mask, timing, meter, wav, harmonics
+    case npy, csv, relativeCSV, snapshot, report, spectrum, peaks, decoded, cycles, mask, timing, meter, wav, harmonics
     case rfTrace, rfTrend, waterfall, iq, symbols, sigmf
     var ext: String {
         switch self {
         case .csv, .relativeCSV, .spectrum, .peaks, .decoded, .cycles, .mask, .timing, .meter, .harmonics: return "csv"
+        case .npy: return "npy"
         case .snapshot: return "scope"
         case .report: return "json"
         case .wav: return "wav"
@@ -273,6 +274,7 @@ struct DeskSelection {
                 data.append(contentsOf: "\(prefix),\(low),\(high)\n".utf8)
             }
             try data.write(to: url, options: .atomic)
+        case .npy: try ScopeNumPy.write(try selected(),to:url)
         case .snapshot: try ScopeSnapshot.write(annotated(try selected(), analysis: analysis), to: url)
         case .csv, .relativeCSV: try selected(relative: type == .relativeCSV).csv().write(to: url, options: .atomic)
         case .wav: try WaveAudio.write(selected(), to: url)

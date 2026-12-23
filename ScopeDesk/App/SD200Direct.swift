@@ -103,7 +103,7 @@ enum SD200OperationGroup:CaseIterable, Hashable {
     var label:String {
         switch self {
         case .setup: return L("Setup")
-        case .finite: return L("Full rate")
+        case .finite: return "Buffer"
         case .stream: return L("Stream")
         case .test: return L("Tests")
         }
@@ -258,6 +258,16 @@ struct SD200AnalogPaths: Encodable, Equatable {
 }
 
 struct SD200Operations {
+    // Stream transport remains available to legacy readers and driver tests.
+    // Live owns all recording. Only setup and Buffer are offered here.
+    static func buffer(_ actions:[SD200Action],preferred:SD200Operation?) -> Self {
+        let available=actions.filter {
+            let group=SD200Operation($0).group
+            return group == .setup || group == .finite
+        }
+        return Self(available,preferred:preferred)
+    }
+
     let groups:[SD200OperationGroup]
     let offered:[SD200Operation]
     let selected:SD200Operation?

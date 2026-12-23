@@ -629,7 +629,7 @@ extension DeskModel {
 
     private var canShowStartupLive:Bool {
         devices.displaying && devices.automatic && request.source == .device && serial == 1 &&
-        !showingLive && liveRecording == nil && !showingPairLibrary && !showingStreamMemory && !showingClock
+        playback==nil && !showingLive && liveRecording == nil && !showingPairLibrary && !showingStreamMemory && !showingClock
     }
 
     // Start on a real device source, even while the first inventory is pending.
@@ -736,6 +736,33 @@ extension DeskModel {
         } else if serial == 1 {
             selectSource(.simulation)
         }
+    }
+
+    func openBuffer() {
+        guard !locked else {return}
+        openHardwareSettings()
+        if let target=hardware.flatMap({try? SD200Target($0)}) {
+            let menu=SD200Operations.buffer(SD200SingleStreams(target,preferred:sdSeconds).actions,preferred:devices.preferred)
+            if let method=menu.options(.finite).first,menu.selected?.group != .finite || devices.preferred==nil {
+                selectMethod(method,for:target)
+            }
+            if target.hasLiveHistory {
+                error=L("Buffer requires a fresh driver binding after Live. Your Live history is still available.")
+            }
+        }
+        devices.jump=DeskDeviceJump(place:.controls)
+    }
+
+    func openHardwareSettings() {
+        guard !locked else {return}
+        showingLive=false
+        showDevices()
+        inspector=0
+        if devices.selectedCard==nil || devices.trigger,
+           let index=devices.list.firstIndex(where:{$0.channels==2 && ($0.port==2 || $0.port==3)}) {
+            focusDevice(index)
+        }
+        devices.jump=DeskDeviceJump(place:.module)
     }
 
     func showDevices() {

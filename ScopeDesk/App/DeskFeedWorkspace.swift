@@ -24,6 +24,10 @@ struct DeskFeedWorkspace:View {
     }
     private var query:Query {
         switch source {
+        case let .playback(file,offset):
+            return Query(identity:ObjectIdentifier(file),card:"",offset:offset,samples:samples,estimate:false,held:false)
+        case let .clip(clip):
+            return Query(identity:ObjectIdentifier(clip),card:"",offset:0,samples:samples,estimate:false,held:false)
         case let .rolling(memory,card):
             return Query(identity:ObjectIdentifier(memory),card:card,offset:0,samples:samples,estimate:estimate,held:held)
         case let .saved(recording,offset):
@@ -32,12 +36,19 @@ struct DeskFeedWorkspace:View {
             return Query(identity:ObjectIdentifier(monitor),card:card,offset:0,samples:samples,estimate:estimate,held:held)
         }
     }
+    private var fixed:Bool {
+        switch source {
+        case .clip,.saved,.playback:return true
+        default:return false
+        }
+    }
     private var receiving:Bool {
-        if case .saved=source {return false}
+        if fixed {return false}
         return !held && analysis.pcmBus==nil
     }
 
     private var isStream:Bool {
+        if case .clip=source {return true}
         if case .stream=source {return true}
         return false
     }
@@ -93,7 +104,7 @@ struct DeskFeedWorkspace:View {
         }
         .task(id:query) {await follow(query)}
         .task(id:analysis.key) {
-            if analysis.serial>1 {await analysis.refreshForView()}
+            if analysis.serial>1 && analysis.current==nil {await analysis.refreshForView()}
         }
         .alert("ScopeDesk",isPresented:Binding(get:{analysis.error != nil},set:{if !$0 {analysis.error=nil}})) {
             Button(L("OK")) {analysis.error=nil}
@@ -113,12 +124,12 @@ struct DeskFeedWorkspace:View {
                     failure=nil
                     position=next.position
                     canEstimate=next.canEstimate
-                    if case .saved=source {return}
+                    if fixed {return}
                 }
             } catch {
                 guard !Task.isCancelled else {return}
                 failure=error.scopeDescription
-                if case .saved=source {return}
+                if fixed {return}
             }
             do {try await Task.sleep(nanoseconds:80_000_000)} catch {return}
         }
@@ -181,7 +192,7 @@ struct DeskStreamWorkspace:View {
                 DeskTransferWorkspace(run:run,stream:monitor,full:nil,stopping:desk.sdStopping)
             } else {
                 DeskFeedWorkspace(analysis:analysis,language:language,
-                    source:.stream(monitor,run.action.singleCard ?? card),name:"Stream",
+                    source:.stream(monitor,run.action.singleCard ?? card),name:L("Recording"),
                     actions:AnyView(actions),controls:AnyView(controls),held:$held,estimate:$estimate)
             }
             DeskDivider()
@@ -197,5 +208,130 @@ struct DeskStreamWorkspace:View {
                 }
             }
         }
+    }
+}
+
+
+/// A clip has its own plot state. Returning to Live leaves the acquisition,
+/// trigger, cursor positions and zoom untouched.
+struct DeskClipWorkspace:View {
+    @ObservedObject var desk:DeskModel
+    @ObservedObject var language:DeskLanguage
+    let clip:DeskFeed.Clip
+    let plot:DeskPlot
+    @Binding var showClip:Bool
+    @StateObject private var analysis=DeskModel()
+
+    private var actions:some View {
+        HStack {
+            Button(L("Save clip…")) {analysis.export(.snapshot,clip:clip)}
+                .disabled(analysis.serial==1 || analysis.locked)
+            Button {showClip=false} label:{
+                Label(L("Back to Live"),systemImage:"arrow.uturn.backward")
+            }.buttonStyle(.borderedProminent).tint(DeskColor.accent)
+            if desk.liveActive != nil {
+                Button(L("Stop Live")) {desk.stop()}.disabled(desk.sdStopping)
+            }
+        }
+    }
+    private var controls:some View {
+        VStack(alignment:.leading,spacing:10) {
+            Text(L("History clip")).font(.headline)
+            Text(sampleCountText(clip.frame.count))
+            if let dt=clip.frame.intervalS {Text(compact(Double(clip.frame.count)*dt,"s"))}
+            Text(desk.liveActive != nil ? L("Live continues in the background."):L("Live stopped · history held in RAM"))
+            Text(L("The next clip replaces this one. Save it to keep a copy."))
+                .foregroundStyle(DeskColor.muted)
+        }
+    }
+    var body:some View {
+        DeskFeedWorkspace(analysis:analysis,language:language,source:.clip(clip),name:L("History clip"),
+            actions:AnyView(actions),controls:AnyView(controls),held:.constant(false),estimate:.constant(false))
+            .onAppear {analysis.plot=plot}
+    }
+}
+
+
+struct DeskContinuousWorkspace:View {
+    @ObservedObject var desk:DeskModel
+    @ObservedObject var language:DeskLanguage
+    let file:DeskContinuousFile
+    @StateObject private var analysis=DeskModel()
+    @State private var offset=0
+    @State private var playing=false
+    @State private var exporting=false
+    @State private var exportJob:Task<Void,Never>?
+
+    private func exportRecording(_ numpy:Bool) {
+        let panel=NSSavePanel()
+        panel.nameFieldStringValue=file.url.deletingPathExtension().lastPathComponent+(numpy ? ".npy":".csv")
+        guard panel.runModal()==NSApplication.ModalResponse.OK,let url=panel.url else {return}
+        exporting=true
+        let source=file
+        let job=Task.detached(priority:.utility) {try source.export(to:url,numpy:numpy)}
+        exportJob=Task {
+            defer {exporting=false;exportJob=nil}
+            do {
+                try await withTaskCancellationHandler(operation:{try await job.value},onCancel:{job.cancel()})
+            } catch is CancellationError {} catch {desk.error=error.scopeDescription}
+        }
+    }
+
+    private var actions:some View {
+        HStack {
+            if exporting {
+                ProgressView().controlSize(.small)
+                Button(L("Cancel export")) {exportJob?.cancel()}
+            } else {
+                Menu(L("Export recording")) {
+                    Button("NumPy (.npy)…") {exportRecording(true)}
+                    Button("CSV…") {exportRecording(false)}
+                }.fixedSize()
+            }
+            Button(L("Back")) {desk.playback=nil}.keyboardShortcut(.cancelAction).disabled(exporting)
+            if let writer=desk.continuous {
+                Button(L("Stop recording")) {writer.finish()}.disabled(writer.finishing)
+            }
+            if desk.liveActive != nil {Button(L("Stop Live")) {desk.stop()}}
+        }
+    }
+    private var controls:some View {
+        let total=Int(file.index.groups)
+        let rate=file.index.nominalSamplesPerSecond
+        let width=max(1,analysis.frame.count/2)
+        return VStack(alignment:.leading,spacing:12) {
+            Text(file.url.lastPathComponent).lineLimit(2)
+            Text(file.index.cards.joined(separator:" + ")+" · "+compact(rate,"S/s"))
+            Text(compact(Double(min(offset,max(0,total-width)))*2/rate,"s",digits:8)+" / "+compact(Double(total)*2/rate,"s"))
+                .monospacedDigit()
+            Slider(value:Binding(get:{Double(offset)},set:{offset=Int($0)}),in:0...Double(max(1,total-1)))
+            HStack {
+                Button(L("Previous")) {playing=false;offset=max(0,min(offset,total-width)-width)}.disabled(offset==0)
+                Button(playing ? L("Pause"):L("Play")) {
+                    if !playing && offset+width>=total {offset=0}
+                    playing.toggle()
+                }.disabled(width>=total)
+                Button(L("Next")) {offset=min(max(0,total-width),offset+width)}.disabled(offset+width>=total)
+            }
+            if !file.index.complete {
+                Text(L("Recording interrupted. Only the contiguous prefix was saved.")).foregroundStyle(DeskColor.amber)
+            }
+            if desk.liveActive != nil {Text(L("Live continues in the background."))}
+        }
+    }
+    var body:some View {
+        DeskFeedWorkspace(analysis:analysis,language:language,source:.playback(file,offset),name:L("Playback"),
+            actions:AnyView(actions),controls:AnyView(controls),held:.constant(false),estimate:.constant(false))
+            .task(id:playing) {
+                while playing && !Task.isCancelled {
+                    do {try await Task.sleep(nanoseconds:200_000_000)} catch {return}
+                    let width=max(1,analysis.frame.count/2)
+                    let last=max(0,Int(file.index.groups)-width)
+                    if offset>=last {playing=false;return}
+                    if analysis.serial>1,analysis.frame.first/2==Int(file.index.firstGroup)+offset {
+                        offset=min(last,offset+width)
+                    }
+                }
+            }
     }
 }

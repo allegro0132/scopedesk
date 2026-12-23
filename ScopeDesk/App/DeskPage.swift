@@ -266,8 +266,8 @@ struct DeskPage {
     }
 
     struct Key: Equatable {
-        let id: UUID
-        let range: Range<Int>
+        var id: UUID
+        var range: Range<Int>
         let plot: DeskPlot
         let channel: String
         let other: String

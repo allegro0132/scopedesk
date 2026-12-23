@@ -8,11 +8,27 @@ Without cards, the device view waits for a connection. Open a recording or use *
 
 ## Analyze a running capture
 
-Live and Stream use the main ScopeDesk workspace. Switch plots in the toolbar, select a channel, or use the **Trigger**, **Analyze** and **Bus** tabs while acquisition continues. **Hold display** freezes the analysis frame. **Stop** ends acquisition. Export uses the selected frame and measurement range.
+Choose **Live** for a rolling waveform or **Buffer** for full-rate onboard segments. Both use the main ScopeDesk workspace. Switch plots in the toolbar, select a channel, or use the **Trigger**, **Analyze** and **Bus** tabs while acquisition continues. **Hold display** freezes the analysis frame. **Stop** ends acquisition. Export uses the selected frame and measurement range.
 
-Live analyzes the latest 8,192 samples per input by default. Choose between 1,024 and 32,768 samples in **Acquire**. In paired Live, the frame covers only samples still available on both cards. Use **History** for the full rolling overview and edge alignment, then **Analyze** to return. After stopping, drag the history slider to analyze another interval. **Save NPY** retains the complete stopped window.
+Live analyzes the latest 8,192 samples per input by default. Choose between 1,024 and 32,768 samples in **Acquire**. In paired Live, the frame covers only samples still available on both cards. Use **History** for the full rolling overview and edge alignment, then **Analyze** to return. After stopping, drag the history slider to analyze another interval. **Save .scope** retains the complete stopped window.
 
-Stream analyzes the last acknowledged block without its overlap. Select A or B for a dual-card run. **Overview** shows transfer details. Once the recording passes verification, ScopeDesk opens it for playback. Sample rates are nominal, and millivolts are estimates available only with matching calibration data.
+### Record in Live
+
+Open **Record Live** to choose a recording type. **Stop recording** closes the recording and leaves Live running. **Stop Live** ends acquisition and finishes any active recording.
+
+| Choice | What ScopeDesk keeps |
+| --- | --- |
+| Capture history | The measurement range, including the visible window or cursor interval if selected. In **Acquire**, choose a point count and position for raw ADC codes. Save the clip as a `.scope` file before taking another. |
+| Timed recording | New samples from the next acknowledged block for the chosen duration. The final block is trimmed to the nearest two-sample group. |
+| Continuous recording | New samples until you stop recording. The file can span many turns of the rolling window. |
+
+Choose a new `.scope` filename. ScopeDesk writes one recording for all inputs and publishes it when recording stops. Double-click it in Finder, choose **Open**, or select **Open last recording**. Use the slider to seek or **Play** to advance through analysis pages. Playback checks each block as it is read. It does not load the entire recording into memory.
+
+**Export recording** writes the full recording as NPY or CSV. The NPY array has one row per sample time, with two signed 16-bit ADC codes per card, A before B. CSV includes a nominal time column. **Export** in the analysis toolbar saves just the selected range. Selection NPY uses double precision to preserve scaled values. Older single-frame `.scope` snapshots remain readable.
+
+Choose a disk that can sustain the combined input rate. At 200 MB/s per card, two cards need about 24 GB per minute. If the writer falls behind the ring, recording ends at the last common contiguous group. Check for an interruption warning before using the result. The app can still open legacy Stream recordings.
+
+To change the card, rate or memory window, stop Live, edit **Next Live capture** and choose **Restart Live**. Save any unsaved history you want to keep first. Use **Hardware settings** to inspect the devices.
 
 ## Start with the device view
 

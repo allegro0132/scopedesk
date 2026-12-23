@@ -6,7 +6,9 @@ struct DeskWorkspace: View {
 
     var body: some View {
         Group {
-            if desk.showingLive {
+            if let file=desk.playback {
+                DeskContinuousWorkspace(desk:desk,language:language,file:file).id(ObjectIdentifier(file))
+            } else if desk.showingLive {
                 DeskLivePanel(desk:desk,language:language)
                     .id((desk.liveActive ?? desk.liveRecording?.memory).map(ObjectIdentifier.init))
             } else if let monitor=desk.sdStreamMonitor,let run=desk.sdTransfer {
@@ -137,7 +139,12 @@ struct DeskWorkspace: View {
                 Label(feedName,systemImage:"waveform.path").foregroundStyle(DeskColor.accent)
             } else {
                 DeskDeviceButton(desk:desk)
-                if desk.liveRecording != nil { DeskLiveButton(desk:desk,compact:true) }
+                #if PXIE_NATIVE_DESK
+                DeskLiveButton(desk:desk,compact:true)
+                Button("Buffer") {desk.openBuffer()}.disabled(desk.locked)
+                #else
+                if desk.liveRecording != nil {DeskLiveButton(desk:desk,compact:true)}
+                #endif
             }
             Spacer()
             ViewThatFits(in: .horizontal) {
@@ -160,6 +167,7 @@ struct DeskWorkspace: View {
                     .buttonStyle(.plain).keyboardShortcut("o").disabled(desk.locked)
             }
             Menu {
+                Button(L("Export Selection as NPY…")) {desk.export(.npy)}
                 Button(L("Export Selection as CSV…")) { desk.export(.csv) }.keyboardShortcut("e")
                 if desk.frame.unit == "FS", !desk.exportMath, desk.frame.intervalS != nil {
                     Button(L("Export Selection as WAV…")) { desk.export(.wav) }
@@ -213,7 +221,7 @@ struct DeskWorkspace: View {
             } label: { Label(L("Export"), systemImage: "square.and.arrow.up") }
                 .menuStyle(.borderlessButton).fixedSize().disabled(desk.locked)
             DeskDivider(vertical: true).frame(height: 21)
-            if let feedActions {feedActions}
+            if let feedActions {feedActions.fixedSize(horizontal:true,vertical:false)}
             else if desk.corrected != nil {
                 Button {desk.reopenOriginal()} label:{
                     Label(L("Original recording"),systemImage:"arrow.uturn.backward")

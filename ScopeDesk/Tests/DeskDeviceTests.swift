@@ -697,7 +697,75 @@ enum DeskDeviceTests {
         }
     }
 
+    static func checkContinuous() async throws {
+        let dir=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:false)
+        defer {try? FileManager.default.removeItem(at:dir)}
+        let memory=try RollingMemory(rate:.mb200,capacityMiB:16,paired:true)
+        let peer=memory.companion!
+        func writer(_ name:String,_ seconds:Double=0)throws -> DeskContinuous {
+            try DeskContinuous(memory:memory,card:"A",url:dir.appendingPathComponent(name+".scope"),seconds:seconds)
+        }
+        let bytes=1<<20,groups=bytes/8
+        func append(_ i:Int)throws {
+            for (j,ring) in [memory,peer].enumerated() {
+                let block=Data(repeating:UInt8(i+j),count:bytes)
+                try ring.append(block,tail:Data(),at:UInt64(i*bytes),frames:i+1,highWater:1,us:UInt64(1000+i)) {true}
+            }
+        }
+        try append(0)
+        let stream=try writer("wrap")
+        let job=Task.detached {try stream.run()}
+        for i in 1...21 {
+            try append(i)
+            for _ in 0..<2000 where stream.groups<UInt64(i*groups) {
+                try await Task.sleep(nanoseconds:1_000_000)
+            }
+            guard stream.groups==UInt64(i*groups) else {throw RollingMemory.invalid}
+        }
+        stream.finish()
+        try append(22)
+        let saved=try await job.value
+        precondition(saved.complete && saved.groups==21*groups && saved.firstGroup==groups)
+        let file=try DeskContinuousFile(stream.url)
+        for i in 1..<21 {
+            let frame=try file.snapshot(offset:i*groups-1,samples:4).frame
+            precondition(frame.first==2*((i+1)*groups-1) && frame.channels.count==4)
+            for (j,name) in frame.channels.enumerated() {
+                let value=Double((i+j/2)*257 >> 6)
+                precondition(frame.values[name]==[value,value,value+4,value+4])
+            }
+        }
+        let timed=try writer("timer",0.001)
+        try append(23)
+        let t=try timed.run()
+        precondition(t.groups==25000 && t.complete && !memory.stopRequested && !peer.stopRequested)
+        let player=DeskModel()
+        player.beginDeviceWorkspace(live:true)
+        player.open(timed.url)
+        guard let replay=player.playback else {throw RollingMemory.invalid}
+        let npy=dir.appendingPathComponent("test.npy"),csv=dir.appendingPathComponent("test.csv")
+        try replay.export(to:npy,numpy:true)
+        try replay.export(to:csv,numpy:false)
+        let rows=try String(contentsOf:csv,encoding:.utf8).split(separator:"\n")
+        let array=try Data(contentsOf:npy)
+        precondition(rows.count==50001 && array.count==128+50000*8)
+        let damaged=dir.appendingPathComponent("damaged.scope")
+        var corrupted=try Data(contentsOf:timed.url)
+        corrupted[corrupted.count-1] ^= 1
+        try corrupted.write(to:damaged)
+        let invalid=try? DeskContinuousFile(damaged).snapshot(offset:0,samples:128)
+        precondition(invalid==nil)
+        let gap=try writer("gap")
+        for i in 24...41 {try append(i)}
+        gap.finish()
+        let missing=try? gap.run()
+        precondition(missing==nil && !FileManager.default.fileExists(atPath:gap.url.path))
+        print("Continuous Live: 21 MiB per 16 MiB ring, all paired boundaries, independent stop, exact timer and overrun rejection passed")
+    }
+
     static func checkFeed() async throws {
+        try await checkContinuous()
         let data=Data((0..<8192).flatMap { _ -> [UInt8] in [64,0,128,0,192,0,0,255] })
         let memory=try RollingMemory(rate:.mb200,capacityMiB:16,paired:true)
         let live=DeskFeed.rolling(memory,"A")
@@ -741,7 +809,19 @@ enum DeskDeviceTests {
         for name in ["A","B"] {
             stream.push(.init(name:name,index:3,target:1042,divisor:2500,bytes:pulse.prefix(PXIeStreamWindowBytes)))
         }
-        for feed in [live,DeskFeed.stream(stream,"B")] {
+        let oldest=try live.capture(samples:40960,historyPosition:0)
+        precondition(oldest.frame.first==0)
+        let clip=try live.capture(samples:40960)
+        precondition(clip.frame.count==40960 && clip.frame.first==8192 && clip.frame.channels.count==4)
+        precondition(!memory.stopRequested && memory.companion?.stopRequested==false)
+        let tooLong=try? live.capture(samples:65536)
+        precondition(tooLong==nil)
+        let file=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".scope")
+        defer {try? FileManager.default.removeItem(at:file)}
+        try ScopeSnapshot.write(clip.frame,to:file)
+        let reopened=try ScopeSnapshot.read(file)
+        precondition(reopened.first==clip.frame.first && reopened.values==clip.frame.values)
+        for feed in [live,DeskFeed.stream(stream,"B"),DeskFeed.clip(clip)] {
             let model=DeskModel()
             for mode in DeskPlot.allCases {
                 model.plot=mode
@@ -751,7 +831,18 @@ enum DeskDeviceTests {
                 }
                 if mode == .xy {precondition(report.phase != nil)}
             }
-            print(model.frame.source,DeskPlot.allCases.count,"analysis modes passed")
+            model.plot = .spectrum
+            await model.refreshAnalysis()
+            let old=model.serial
+            let change=Task {try await model.updateFeed(feed,samples:8192,estimate:false,after:nil)}
+            let deadline=Date().addingTimeInterval(10)
+            while model.serial==old && Date()<deadline {await Task.yield()}
+            precondition(model.serial != old)
+            // Observe the very first actor turn after the page changes.
+            // The old implementation showed a spinner for at least 35 ms.
+            precondition(model.current?.spectrum != nil && model.current?.key.id==model.page.id)
+            _=try await change.value
+            print(model.frame.source,DeskPlot.allCases.count,"analysis modes and atomic FFT refresh passed")
         }
         print("Live and Stream analysis: paired time range, ADC lanes, overlap exclusion, FFT and cursor persistence passed")
     }

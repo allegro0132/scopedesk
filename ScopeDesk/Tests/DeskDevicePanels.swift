@@ -131,9 +131,9 @@ enum DeskDevicePanels {
             let model=DeskModel(streamLibrary:resume ? archive:nil)
             let library=key.hasPrefix("ram-library-")
             let aperture=key.hasPrefix("aperture-")
-            let w = key.hasPrefix("cycle-clock-") ? 800:aperture ? 790:key.hasPrefix("live-rolling-") ? 1450:library ? 720:wide ? 1350 : 1130
+            let w = key.contains("-narrow-") ? 1130:key.hasPrefix("cycle-clock-") ? 800:aperture ? 790:key.hasPrefix("live-rolling-") ? 1450:library ? 720:wide ? 1350 : 1130
             let savedLibrary=key.hasPrefix("ram-library-saved-")
-            let h = key.hasPrefix("cycle-clock-") ? 702:aperture ? 760:key.hasPrefix("live-rolling-") ? 870:library ? (savedLibrary ? 760:480):key.hasPrefix("paths-") || key.hasPrefix("rates-") ? 1320:key.hasPrefix("front-grid-memory") || key.hasPrefix("reconnect-") ? 1060:
+            let h = key.contains("-narrow-") ? 735:key.hasPrefix("cycle-clock-") ? 702:aperture ? 760:key.hasPrefix("live-rolling-") ? 870:library ? (savedLibrary ? 760:480):key.hasPrefix("paths-") || key.hasPrefix("rates-") ? 1320:key.hasPrefix("front-grid-memory") || key.hasPrefix("reconnect-") ? 1060:
                 ["tables-segments","shared-segments","resume-available","resume-selected"].contains(key) ? 1110:wide ? 842:735
             var deskStatus=F.status(nodes)
             if key.contains("extra-pci") {deskStatus.otherTunnelFunctions=1}
@@ -460,6 +460,25 @@ enum DeskDevicePanels {
                     selected.display=unit
                 }
                 content=AnyView(DeskAperturePanel(desk:model,selection:selected))
+            } else if key.hasPrefix("scope-playback-") {
+                let url=folder.appendingPathComponent("Waveform.scope")
+                let ring=try RollingMemory(rate:.mb200,capacityMiB:16)
+                let writer=try DeskContinuous(memory:ring,card:"A",url:url)
+                var data=Data(count:1<<20)
+                data.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+                    let samples=raw.bindMemory(to:Int16.self)
+                    for i in 0..<(raw.count/4) {
+                        let phase=Double(i%1024)*Double.pi/512
+                        samples[i*2]=Int16(330*sin(phase))<<6
+                        samples[i*2+1]=Int16(240*cos(phase))<<6
+                    }
+                }
+                try ring.append(data,tail:Data(),at:0,frames:1,highWater:1,us:200) {true}
+                writer.finish()
+                _=try writer.run()
+                model.open(url)
+                guard model.playback != nil else {throw ScopeError(key)}
+                content=AnyView(DeskWorkspace(desk:model,language:language))
             } else if key.hasPrefix("live-rolling-") {
                 guard model.liveTarget?.liveRound(card:"A")==1,
                       model.liveTarget?.liveRound(card:"B")==1 else {throw ScopeError(key)}
@@ -515,7 +534,12 @@ enum DeskDevicePanels {
                     guard model.liveActive===memory else {throw ScopeError(key)}
                 }
                 #endif
-                if key.contains("-analysis-") {
+                if key.contains("-clip-"),let memory=model.liveActive {
+                    let clip=try DeskFeed.rolling(memory,"A").capture(samples:8192)
+                    guard !memory.stopRequested else {throw ScopeError(key)}
+                    content=AnyView(DeskClipWorkspace(desk:model,language:language,clip:clip,plot:.spectrum,showClip:.constant(true))
+                        .foregroundStyle(DeskColor.ink).background(DeskColor.background).tint(DeskColor.accent))
+                } else if key.contains("-analysis-") {
                     content=AnyView(DeskWorkspace(desk:model,language:language))
                 } else {
                     content=AnyView(DeskLivePanel(desk:model,language:language,samples:key.contains("-samples-"),
@@ -774,6 +798,10 @@ enum DeskDevicePanels {
                 while model.busy {await Task.yield()}
                 guard model.liveActive==nil,model.liveUnsaved,model.liveRecording != nil,
                       !model.sdStopping,model.liveError==nil else {throw ScopeError(key)}
+                model.openHardwareSettings()
+                guard !model.showingLive,model.devices.displaying,model.liveUnsaved else {throw ScopeError(key)}
+                model.presentLive()
+                guard model.showingLive,model.liveUnsaved else {throw ScopeError(key)}
                 model.openLive(folder)
                 guard model.liveError != nil,model.liveUnsaved,!model.busy else {throw ScopeError(key)}
                 let j=model.liveRecording!.groups-128
@@ -789,6 +817,9 @@ enum DeskDevicePanels {
             return png
         }
         #if PXIE_NATIVE_DESK
+        _=try await snapshot("scope-playback-analysis-zh",F.prepared(front:true),wide:true)
+        _=try await snapshot("live-rolling-active-narrow-analysis-zh",F.prepared(front:true))
+        _=try await snapshot("live-rolling-active-clip-analysis-zh",F.prepared(front:true))
         _=try await snapshot("live-rolling-active-analysis-zh",F.prepared(front:true))
         _=try await snapshot("live-rolling-paired-active-analysis-zh",F.prepared(front:true))
         _=try await snapshot("pipe-live-analysis-zh",F.prepared(front:true),wide:true,

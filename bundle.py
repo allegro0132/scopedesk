@@ -50,6 +50,12 @@ def desk_document_types():
     if (not identifiers or len(identifiers) != len(types) or len(viewers) != 1
             or any(not i.startswith("com.allegro.scopedesk.sd200.") for i in identifiers)):
         raise ValueError("Invalid SD200 document types")
+    waveform = "com.allegro.scopedesk.waveform"
+    types = [*types, dict(UTTypeIdentifier=waveform, UTTypeDescription="ScopeDesk Recording",
+                          UTTypeConformsTo=["public.data"],
+                          UTTypeTagSpecification={"public.filename-extension": ["scope"]})]
+    viewers.append(dict(CFBundleTypeName="ScopeDesk Recording", CFBundleTypeRole="Viewer",
+                        LSHandlerRank="Owner", LSItemContentTypes=[waveform]))
     # The installer build number may differ from the supported driver ABI.
     return dict(CFBundleDisplayName="ScopeDesk", CFBundleIconFile="ScopeDesk.icns",
                 SD200NativeDesk=True, SD200DeskLinkVersion=int(VERSION[0]),
@@ -74,7 +80,10 @@ def refresh_desk(app):
     desk_resources(app)
     path = app / 'Contents/Info.plist'
     info = plistlib.loads(path.read_bytes())
-    info.update(CFBundleName="ScopeDesk", CFBundleDisplayName="ScopeDesk", CFBundleIconFile="ScopeDesk.icns")
+    documents = desk_document_types()
+    info.update(CFBundleName="ScopeDesk", CFBundleDisplayName="ScopeDesk", CFBundleIconFile="ScopeDesk.icns",
+                CFBundleDocumentTypes=documents["CFBundleDocumentTypes"],
+                UTExportedTypeDeclarations=documents["UTExportedTypeDeclarations"])
     path.write_bytes(plistlib.dumps(info))
 
 

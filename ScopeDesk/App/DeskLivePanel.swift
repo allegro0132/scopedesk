@@ -31,6 +31,14 @@ struct DeskLivePanel:View {
     @State private var edgeOnB=false
     @State private var estimate=false
     @State private var release=false
+    @State private var restart=false
+    @State private var confirmSettings=false
+    @State private var showClip=false
+    @State private var copying=false
+    @State private var historyPosition=1.0
+    @State private var recordMode=0
+    @State private var timedSeconds=5.0
+    @State private var clipError:String?
     @State private var selected=1.0
     @State private var display=RollingDisplay()
     @State private var showPoints:Bool
@@ -100,7 +108,7 @@ struct DeskLivePanel:View {
     }
     private var ready:Bool {
         #if PXIE_NATIVE_DESK
-        !desk.locked && !desk.liveUnsaved && !desk.readingTables &&
+        !desk.locked && !desk.readingTables &&
         desk.liveTarget?.liveAvailable(card:desk.liveCard,rate:desk.liveRate)==true
         #else
         false
@@ -120,8 +128,137 @@ struct DeskLivePanel:View {
         }
     }
 
+    private var settingsLinks:some View {
+        Button {
+            if active {confirmSettings=true} else {desk.openHardwareSettings()}
+        } label:{
+            Label(L("Hardware settings"),systemImage:"slider.horizontal.3")
+        }.disabled(desk.sdStopping || desk.liveSaving || copying)
+    }
+
+    private var recordMenu:some View {
+        Menu {
+            Button(L("Capture history"),action:captureClip)
+                .disabled(copying || analysis.serial==1)
+            if active && desk.continuous==nil {
+                Menu(L("Timed recording")) {
+                    ForEach([0.1,0.5,1.0,2.0,5.0,10.0,30.0,60.0,300.0],id:\.self) {seconds in
+                        Button(compact(seconds,"s")+" · "+storage(UInt64(rate.bytesPerSecond*seconds*(paired ? 2:1)))) {
+                            desk.recordSeconds=seconds
+                            desk.recordLive()
+                        }
+                    }
+                    Button(L("Custom duration…")) {
+                        recordMode=1
+                        analysis.inspector=0
+                        analysis.devices.jump=DeskDeviceJump(place:.overview)
+                    }
+                }
+                Button(L("Continuous recording…")) {desk.recordSeconds=0;desk.recordLive()}
+            }
+            if let writer=desk.continuous {
+                Button(L("Stop recording")) {writer.finish()}.disabled(writer.finishing)
+            }
+            if let url=desk.lastContinuous {Button(L("Open last recording")) {desk.reviewContinuous(url)}}
+            if desk.streamClip != nil {Button(L("Last clip")) {showClip=true}}
+        } label:{
+            Label(L("Record Live"),systemImage:"record.circle")
+        }.fixedSize().disabled(desk.sdStopping).accessibilityIdentifier("desk.recordLive")
+    }
+
+    private var clipSettings:some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text(L("Record Live")).font(.headline)
+            if active && desk.continuous==nil {
+                Picker(L("Record Live"),selection:$recordMode) {
+                    Text(L("Capture history")).tag(0)
+                    Text(L("Timed")).tag(1)
+                    Text(L("Continuous")).tag(2)
+                }.pickerStyle(.segmented).labelsHidden()
+            }
+            if !active || recordMode==0 || desk.continuous != nil {
+                Picker(L("Capture range"),selection:$desk.clipSamples) {
+                    Text(L("Measurement range")).tag(0)
+                    ForEach([8192,32768,131072,524288,1000000,2000000],id:\.self) {n in
+                        Text(String(n)+" · "+duration(UInt64(n)*4,rate)).tag(n)
+                    }
+                }.disabled(copying)
+                if active && desk.clipSamples>0 {
+                    HStack {
+                        Text(L("Oldest"))
+                        Slider(value:$historyPosition,in:0...1)
+                        Text(L("Latest"))
+                    }
+                }
+                Text(desk.clipSamples==0 ? L("Capture the displayed measurement range, including a zoom or cursor selection."):
+                    recording==nil ? L("Choose a position in the rolling window. The clip keeps raw ADC codes."):
+                    L("Capture ADC codes around the history slider."))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
+                Button(copying ? L("Copying…"):L("Capture history"),action:captureClip)
+                    .disabled(copying || analysis.serial==1)
+            } else {
+                let valid=timedSeconds.isFinite && (0.001...86400).contains(timedSeconds)
+                if recordMode==1 {
+                    HStack {
+                        Text(L("Recording length"))
+                        TextField("",value:$timedSeconds,format:.number).multilineTextAlignment(.trailing)
+                        Text("s")
+                    }
+                    if valid {Text(storage(UInt64(rate.bytesPerSecond*timedSeconds*(paired ? 2:1))))}
+                    else {Text("0.001 – 86400 s").foregroundStyle(DeskColor.amber)}
+                } else {
+                    Text(L("Until stopped"))
+                }
+                Button(L("Start recording")) {
+                    desk.recordSeconds=recordMode==1 ? timedSeconds:0
+                    desk.recordLive()
+                }.disabled(desk.sdStopping || (recordMode==1 && !valid))
+            }
+            if let url=desk.lastContinuous {
+                Button(L("Open last recording")) {desk.reviewContinuous(url)}
+            }
+            if desk.streamClip != nil {
+                Button(L("Last clip")) {showClip=true}.disabled(copying)
+            }
+        }
+    }
+
+    private func captureClip() {
+        guard let feed,!copying,analysis.serial>1 else {return}
+        let count=desk.clipSamples,position=historyPosition
+        let frame=analysis.frame,range=analysis.gateRange
+        copying=true
+        clipError=nil
+        Task {
+            defer {copying=false}
+            do {
+                let clip=try await Task.detached(priority:.userInitiated) {
+                    if count==0 {return try DeskFeed.Clip(frame.slice(range))}
+                    return try feed.capture(samples:count,historyPosition:position)
+                }.value
+                desk.streamClip=clip
+                showClip=true
+            } catch {
+                clipError=L("That interval is unavailable. Choose fewer samples or wait for more data.")
+            }
+        }
+    }
+
+    private var restartButton:some View {
+        Button {
+            if desk.liveUnsaved {restart=true} else {desk.startLive(replacing:true)}
+        } label:{
+            Label(L("Restart Live"),systemImage:"play.fill")
+        }.buttonStyle(.borderedProminent).tint(DeskColor.accent).disabled(!ready)
+            .accessibilityIdentifier("desk.restartLive")
+    }
+
     private var actions:some View {
         HStack(spacing:10) {
+            Button {analysis.inspector=0;analysis.devices.jump=DeskDeviceJump(place:.overview)} label:{
+                Label(L("Live settings"),systemImage:"slider.horizontal.3")
+            }
+            recordMenu
             Button {overview=true} label:{
                 Label(L("History"),systemImage:"waveform")
             }
@@ -130,12 +267,11 @@ struct DeskLivePanel:View {
                     Label(held ? L("Resume display"):L("Hold display"),systemImage:held ? "play":"pause")
                 }.disabled(desk.sdStopping || analysis.serial==1)
                 Button {desk.stop()} label:{
-                    Label(L("Stop"),systemImage:"stop.fill")
+                    Label(L("Stop Live"),systemImage:"stop.fill")
                 }.buttonStyle(.borderedProminent).tint(DeskColor.amber)
                     .keyboardShortcut(.space,modifiers:[]).disabled(desk.sdStopping)
             } else {
-                Button(L("Done")) {desk.showingLive=false}
-                    .keyboardShortcut(.cancelAction).disabled(desk.liveSaving)
+                restartButton
             }
         }
     }
@@ -149,8 +285,22 @@ struct DeskLivePanel:View {
 
     @ViewBuilder private var feedControls:some View {
         if let buffer {
-            fixedSettings(buffer)
-            if let p=display.progress {
+            settingsLinks
+            clipSettings
+            DeskDivider()
+            if active {
+                Text(L("Stop Live to change the module, sample rate or memory window."))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
+                fixedSettings(buffer)
+            } else {
+                Text(L("Next Live capture")).font(.headline)
+                liveParameters
+                if !ready {
+                    Text(L("Check the module and driver connection in Hardware settings."))
+                        .font(.caption).foregroundStyle(DeskColor.amber)
+                }
+            }
+            if active,let p=display.progress {
                 ProgressView(value:Double(p.retained),total:Double(p.capacity))
                 LabeledContent(paired ? L("Combined rate"):L("Payload rate"),
                     value:String(format:"%.1f MB/s",(paired ? 2:1)*p.throughput))
@@ -160,7 +310,7 @@ struct DeskLivePanel:View {
                 Text(L("History")).font(.headline)
                 Slider(value:$selected,in:0...1)
                 HStack {
-                    Button(desk.liveSaving ? L("Saving…"):L("Save NPY…")) {desk.exportLive()}
+                    Button(desk.liveSaving ? L("Saving…"):L("Save .scope…")) {desk.exportLive()}
                     Spacer()
                     Button(L("Release from RAM")) {
                         if desk.liveUnsaved {release=true} else {desk.releaseLive()}
@@ -172,12 +322,30 @@ struct DeskLivePanel:View {
 
     var body:some View {
         VStack(spacing:0) {
-            if let feed,!overview {
+            if let clip=desk.streamClip,showClip {
+                DeskClipWorkspace(desk:desk,language:language,clip:clip,plot:analysis.plot,showClip:$showClip)
+                    .id(ObjectIdentifier(clip))
+            } else if let feed,!overview {
                 DeskFeedWorkspace(analysis:analysis,language:language,source:feed,name:"Live",
                     actions:AnyView(actions),controls:AnyView(feedControls),held:$held,estimate:$estimate)
             } else {
                 historyWorkspace
             }
+            if let writer=desk.continuous {
+                TimelineView(.periodic(from:.now,by:0.2)) { _ in
+                    HStack {
+                        Label(L("Recording"),systemImage:"record.circle").foregroundStyle(.red)
+                        Text(compact(Double(writer.groups)*2/writer.memory.rate.samplesPerSecond,"s"))
+                        Text(storage(writer.groups*8*UInt64(writer.cards.count)))
+                        Text(writer.url.lastPathComponent).lineLimit(1).foregroundStyle(DeskColor.muted)
+                        Spacer()
+                        Button(writer.finishing ? L("Saving…"):L("Stop recording")) {writer.finish()}
+                            .disabled(writer.finishing)
+                    }.monospacedDigit().padding(.horizontal,16).frame(height:36)
+                }
+            }
+            if let warning=desk.recordWarning {Text(warning).foregroundStyle(DeskColor.amber).padding(6)}
+            if let clipError {Text(clipError).foregroundStyle(DeskColor.amber).padding(6)}
             DeskDivider()
             notices
         }
@@ -198,6 +366,14 @@ struct DeskLivePanel:View {
         .onChange(of:fraction) { _ in if !held {refresh(buffer)} }
         .onChange(of:edgeOnB) { _ in if !held {refresh(buffer)} }
         .onChange(of:held) { stopped in if !stopped {refresh(buffer)} }
+        .confirmationDialog(L("Stop Live and keep this recording in RAM?"),isPresented:$confirmSettings) {
+            Button(L("Stop and open settings")) {desk.stopForSettings()}
+            Button(L("Cancel"),role:.cancel) {}
+        }
+        .confirmationDialog(L("Replace the unsaved recording with a new Live capture?"),isPresented:$restart) {
+            Button(L("Restart Live"),role:.destructive) {desk.startLive(replacing:true)}
+            Button(L("Cancel"),role:.cancel) {}
+        }
         .confirmationDialog(L("Release the unsaved Live history?"),isPresented:$release) {
             Button(L("Release from RAM"),role:.destructive) {desk.releaseLive()}
             Button(L("Cancel"),role:.cancel) {}
@@ -208,7 +384,7 @@ struct DeskLivePanel:View {
         VStack(spacing:0) {
             HStack(spacing:12) {
                 Image(systemName:"waveform.path").font(.title2).foregroundStyle(DeskColor.accent)
-                Text(L("Live stream")).font(.title3.bold())
+                Text(verbatim:"Live").font(.title3.bold())
                 Text(verbatim:"NI PXIe-5160").foregroundStyle(DeskColor.muted)
                 Spacer()
                 Circle().fill(active && !held ? DeskColor.accent:DeskColor.amber).frame(width:7,height:7)
@@ -218,8 +394,9 @@ struct DeskLivePanel:View {
                         Label(L("Analyze"),systemImage:"chart.xyaxis.line")
                     }.buttonStyle(.borderedProminent).tint(DeskColor.accent)
                 }
-                Button(L("Done")) {desk.showingLive=false}.keyboardShortcut(.cancelAction)
-                    .disabled(active || desk.liveSaving)
+                if buffer != nil {Button(L("Record Live")) {overview=false;analysis.inspector=0}}
+                settingsLinks
+                if recording != nil {restartButton}
             }.padding(18)
             DeskDivider()
             HStack(spacing:0) {
@@ -268,7 +445,11 @@ struct DeskLivePanel:View {
                         Text(title).foregroundStyle(DeskColor.ink)
                     }
                     Image(systemName:"memorychip")
-                    Text(L("Old samples are overwritten when RAM fills. Only Save writes a waveform file."))
+                    if desk.continuous != nil {
+                        Text(L("Stop recording closes the file and keeps Live running."))
+                    } else {
+                        Text(L("Live overwrites the oldest samples in RAM. Use Record to keep a segment."))
+                    }
                 }
                 Spacer()
             }.font(.callout).foregroundStyle(DeskColor.muted).padding(.horizontal,20).frame(minHeight:36)
@@ -471,36 +652,41 @@ struct DeskLivePanel:View {
         }
     }
 
+    private var liveParameters:some View {
+        let choices=RollingRate.choices(paired:desk.liveCard=="AB",version:desk.liveTarget?.version)
+        return Group {
+            Text(L("Input module")).font(.headline)
+            Picker(L("Module"),selection:$desk.liveCard) {
+                Text(verbatim:"A").tag("A")
+                Text(verbatim:"B").tag("B")
+                Text(verbatim:"A + B").tag("AB")
+            }.pickerStyle(.segmented).labelsHidden()
+            Text(L("CH 0 + CH 1 · 1 Vpp · DC · 1 MΩ · 20 MHz"))
+                .font(.caption).foregroundStyle(DeskColor.muted)
+            Text(desk.liveCard=="AB" ? L("Rate per card"):L("Sample rate")).font(.headline)
+            Picker(L("Sample rate"),selection:$desk.liveRate) {
+                ForEach(choices,id:\.self) {item in
+                    Text(verbatim:item.label).tag(item)
+                }
+            }.labelsHidden().frame(maxWidth:.infinity)
+            .onAppear {if !choices.contains(desk.liveRate) {desk.liveRate = .mb200}}
+            .onChange(of:choices) {rates in
+                if !rates.contains(desk.liveRate) {desk.liveRate = .mb200}
+            }
+            Text(desk.liveCard=="AB" ? L("RAM per card"):L("Memory window")).font(.headline)
+            Picker(L("Memory window"),selection:$desk.liveCapacity) {
+                ForEach(RollingMemory.sizes,id:\.self) {size in
+                    Text(verbatim:"\(size) MiB  ·  "+duration(UInt64(size)<<20,desk.liveRate)).tag(size)
+                }
+            }.labelsHidden().frame(maxWidth:.infinity)
+        }.disabled(desk.locked)
+    }
+
     private var controls:some View {
         VStack(alignment:.leading,spacing:14) {
             if let buffer {fixedSettings(buffer)} else {
-                let choices=RollingRate.choices(paired:paired,version:desk.liveTarget?.version)
-                Group {
-                    Text(L("Input module")).font(.headline)
-                    Picker(L("Module"),selection:$desk.liveCard) {
-                        Text(verbatim:"A").tag("A")
-                        Text(verbatim:"B").tag("B")
-                        Text(verbatim:"A + B").tag("AB")
-                    }.pickerStyle(.segmented).labelsHidden()
-                    Text(L("CH 0 + CH 1 · 1 Vpp · DC · 1 MΩ · 20 MHz"))
-                        .font(.caption).foregroundStyle(DeskColor.muted)
-                    Text(paired ? L("Rate per card"):L("Sample rate")).font(.headline)
-                    Picker(L("Sample rate"),selection:$desk.liveRate) {
-                        ForEach(choices,id:\.self) {item in
-                            Text(verbatim:item.label).tag(item)
-                        }
-                    }.labelsHidden().frame(maxWidth:.infinity)
-                    .onAppear {if !choices.contains(desk.liveRate) {desk.liveRate = .mb200}}
-                    .onChange(of:choices) {rates in
-                        if !rates.contains(desk.liveRate) {desk.liveRate = .mb200}
-                    }
-                    Text(paired ? L("RAM per card"):L("Memory window")).font(.headline)
-                    Picker(L("Memory window"),selection:$desk.liveCapacity) {
-                        ForEach(RollingMemory.sizes,id:\.self) {size in
-                            Text(verbatim:"\(size) MiB  ·  "+duration(UInt64(size)<<20,desk.liveRate)).tag(size)
-                        }
-                    }.labelsHidden().frame(maxWidth:.infinity)
-                }.disabled(desk.locked)
+                liveParameters
+                if desk.streamClip != nil {Button(L("Last clip")) {showClip=true}}
             }
             DeskDivider()
             if active {
@@ -522,7 +708,7 @@ struct DeskLivePanel:View {
                     Label(L("Open selected samples"),systemImage:"scope").frame(maxWidth:.infinity)
                 }.buttonStyle(.borderedProminent).tint(DeskColor.accent).disabled(desk.locked)
                 HStack {
-                    Button(desk.liveSaving ? L("Saving…"):L("Save NPY…")) {desk.exportLive()}
+                    Button(desk.liveSaving ? L("Saving…"):L("Save .scope…")) {desk.exportLive()}
                     Spacer()
                     Button(L("Release from RAM")) {
                         if desk.liveUnsaved {release=true} else {desk.releaseLive()}

@@ -327,16 +327,25 @@ final class DeskModel: ObservableObject {
             do { try await Task.sleep(nanoseconds: 35_000_000) } catch { return }
         }
         guard !Task.isCancelled, key == query else { return }
+        let result = await computeAnalysis(original, query)
+        guard !Task.isCancelled, key == query else { return }
+        publishAnalysis(result, query)
+    }
+
+    private func computeAnalysis(_ original:DeskPage,_ query:DeskPage.Key) async -> Result<DeskPage.Analysis,Error> {
         let prior = query.rfHoldID == nil ? nil : lastRFHold
-        let result: Result<DeskPage.Analysis, Error> = await withCheckedContinuation { resume in
+        return await withCheckedContinuation { resume in
             processor.async { resume.resume(returning: Result { try original.analyze(query, priorHold: prior) }) }
         }
-        guard !Task.isCancelled, key == query else { return }
+    }
+
+    private func publishAnalysis(_ result:Result<DeskPage.Analysis,Error>,_ query:DeskPage.Key) {
+        analysisError=nil
         switch result {
         case .success(let data):
             analysis = data
             if query.plot == .rf { lastRFHold = data.rfPreview?.hold }
-            if query.plot.meter { meterLog.append(data, frame: original.sourceFrame(query.channel), serial: serial) }
+            if query.plot.meter { meterLog.append(data, frame: page.sourceFrame(query.channel), serial: serial) }
             if let report = data.logic?.report, report.options.bus.audio,
                logicView == nil || logicView?.bounds != gateRange {
                 focusAudioWords(report)
@@ -1082,18 +1091,62 @@ final class DeskModel: ObservableObject {
         liveError=nil
         showingLive=true
     }
-    func startLive() {
+    @Published private(set) var continuous:DeskContinuous?
+    @Published var recordSeconds=0.0
+    @Published var playback:DeskContinuousFile?
+    @Published private(set) var lastContinuous:URL?
+    @Published private(set) var recordWarning:String?
+
+    func recordLive() {
+        guard let memory=liveActive,continuous==nil,!sdStopping else {return}
+        let panel=NSSavePanel()
+        panel.allowedContentTypes=[UTType(filenameExtension:"scope") ?? .data]
+        panel.nameFieldStringValue="Live-"+ISO8601DateFormatter().string(from:Date()).replacingOccurrences(of:":",with:"-")+".scope"
+        panel.canCreateDirectories=true
+        panel.prompt=L("Start recording")
+        guard panel.runModal()==NSApplication.ModalResponse.OK,let url=panel.url,
+              memory===liveActive,continuous==nil,!sdStopping else {return}
+        do {
+            let writer=try DeskContinuous(memory:memory,card:liveCard=="AB" ? "A":liveCard,url:url,seconds:recordSeconds)
+            continuous=writer
+            recordWarning=nil
+            Task {
+                defer {continuous=nil}
+                do {
+                    let result=try await Task.detached(priority:.userInitiated) {try writer.run()}.value
+                    lastContinuous=url
+                    if !result.complete {recordWarning=L("Recording interrupted. Only the contiguous prefix was saved.")}
+                } catch {recordWarning=error.scopeDescription}
+            }
+        } catch {recordWarning=error.scopeDescription}
+    }
+
+    func reviewContinuous(_ url:URL) {
+        do {playback=try DeskContinuousFile(url)}
+        catch {self.error=error.scopeDescription}
+    }
+
+    @Published var streamClip:DeskFeed.Clip?
+    @Published var clipSamples=0
+    private var settingsAfterLive=false
+    func stopForSettings() {
+        guard liveActive != nil,!sdStopping else {return}
+        settingsAfterLive=true
+        stop()
+    }
+
+    func startLive(replacing:Bool=false) {
         #if PXIE_NATIVE_DESK
-        startLive { target,card,memory in
+        startLive(replacing:replacing) { target,card,memory in
             let rec=try SD200Live.capture(target,card:card,memory:memory)
             return (rec,try? InstrumentStatus.scan())
         }
         #endif
     }
     #if PXIE_NATIVE_DESK
-    func startLive(acquire:@escaping @Sendable (SD200Target,String,RollingMemory)throws ->
+    func startLive(replacing:Bool=false,acquire:@escaping @Sendable (SD200Target,String,RollingMemory)throws ->
                    (SD200LiveRecording,InstrumentStatus?)) {
-        guard !locked,!readingTables,showingLive,!liveUnsaved,liveRecording==nil,
+        guard !locked,!readingTables,showingLive,replacing || liveRecording==nil,
               let t=liveTarget,t.liveAvailable(card:liveCard,rate:liveRate) else {return}
         let card=liveCard
         do {
@@ -1108,9 +1161,14 @@ final class DeskModel: ObservableObject {
             status=L("Live · receiving into RAM")
             Task {
                 defer {
+                    continuous?.finish()
                     liveActive=nil
                     sdStopping=false
                     busy=false
+                    if settingsAfterLive {
+                        settingsAfterLive=false
+                        if liveRecording != nil {openHardwareSettings()}
+                    }
                     scheduleInventory()
                 }
                 do {
@@ -1137,17 +1195,20 @@ final class DeskModel: ObservableObject {
     func exportLive() {
         guard !locked,let recording=liveRecording else {return}
         let panel=NSSavePanel()
-        panel.nameFieldStringValue="Live-"+recording.cards+"-"+String(recording.receipt.round)+".pxlive"
+        panel.allowedContentTypes=[UTType(filenameExtension:"scope") ?? .data]
+        panel.nameFieldStringValue="Live-"+recording.cards+"-"+String(recording.receipt.round)+".scope"
         panel.canCreateDirectories=true
         guard panel.runModal() == .OK,let chosen=panel.url else {return}
-        let url=chosen.pathExtension.isEmpty ? chosen.appendingPathExtension("pxlive"):chosen
+        let url=chosen.pathExtension.isEmpty ? chosen.appendingPathExtension("scope"):chosen
         busy=true
         liveSaving=true
         liveError=nil
         Task {
             defer {liveSaving=false;busy=false}
             do {
-                _=try await Task.detached(priority:.utility) {try recording.export(url)}.value
+                let saved=try await Task.detached(priority:.utility) {try DeskContinuous(recording:recording,url:url).run()}.value
+                lastContinuous=url
+                guard saved.complete,saved.groups==recording.groups else {throw RollingMemory.invalid}
                 liveSaved=url
                 status=L("Live history saved and verified")
             } catch {liveError=error.scopeDescription}
@@ -1174,6 +1235,23 @@ final class DeskModel: ObservableObject {
         }.value
         guard !Task.isCancelled,!locked,page.id==prior,let (snapshot,next,updates,hits)=result else {return nil}
         let initial=serial==1
+        // Keep the displayed page and its analysis together until the next
+        // result is ready. Never expose a new page with the previous FFT.
+        let displayed=key
+        var pending=displayed
+        pending.id=next.id
+        var prepared:Result<DeskPage.Analysis,Error>?
+        if !initial,next.frame.count==frame.count,next.channels==channels,
+           next.frame.unit==frame.unit,next.frame.intervalS==frame.intervalS {
+            if hits != nil || !matches.isEmpty {
+                let span=hits?.matches.first?.range ?? 0..<next.frame.count
+                let view=ScopeViewport(span)
+                pending.range=gate == .cursors
+                    ? view.index(at:1.0/3)..<(view.index(at:2.0/3)+1) : span
+            }
+            prepared=await computeAnalysis(next,pending)
+            guard !Task.isCancelled,!locked,key==displayed else {return nil}
+        }
         if initial {
             history.removeAll()
             request.source = .device
@@ -1187,9 +1265,14 @@ final class DeskModel: ObservableObject {
         inputs=parents
         lastRequest=parents.isEmpty ? request:nil
         rememberInput(snapshot.frame)
-        liveQuery=key
-        await refreshAnalysis()
-        liveQuery=nil
+        if let prepared,pending==key {
+            publishAnalysis(prepared,pending)
+        } else {
+            // First frame or changed inputs require install's new settings.
+            liveQuery=key
+            await refreshAnalysis()
+            liveQuery=nil
+        }
         return snapshot
     }
 
@@ -2264,7 +2347,13 @@ final class DeskModel: ObservableObject {
 
     func open(_ url: URL) {
         devices.followStartup = false
-        guard !locked else { return }
+        if DeskContinuousFile.accepts(url) {
+            reviewContinuous(url)
+            return
+        }
+        guard !locked else {return}
+        playback=nil
+        if url.pathExtension.lowercased()=="scope" {showingLive=false}
         if let folder=DeskPhaseArchive.folder(for:url) {openPhase(folder);return}
         if let folder=liveFolder(url) {openLive(folder);return}
         if url.lastPathComponent==DeskDuoHistory.filename || DeskStartReport.accepts(url.lastPathComponent) ||
@@ -2335,7 +2424,7 @@ final class DeskModel: ObservableObject {
                              radioView: radio.view(for: plot), mixer: plot.radio ? radio.ddc : nil)
     }
 
-    func export(_ type: DeskOutput, publish: Bool = false) {
+    func export(_ type: DeskOutput, publish: Bool = false, clip:DeskFeed.Clip?=nil) {
         guard !locked else { return }
         let target = heldMeter?.selection ?? selection, analysis = heldMeter?.analysis ?? current
         let url: URL
@@ -2352,7 +2441,10 @@ final class DeskModel: ObservableObject {
         Task {
             defer { busy = false }
             do {
-                try await Task.detached { try target.write(type, to: url, analysis: analysis) }.value
+                try await Task.detached {
+                    if let clip {try ScopeSnapshot.write(clip.frame,to:url)}
+                    else {try target.write(type, to:url,analysis:analysis)}
+                }.value
                 if publish { shared = true }
                 status = publish ? L("Published {0} samples to MCP", target.key.range.count) : L("Saved ") + url.lastPathComponent
             } catch { self.error = error.scopeDescription }

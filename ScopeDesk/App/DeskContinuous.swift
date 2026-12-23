@@ -1,0 +1,285 @@
+import Foundation
+import Darwin
+import CryptoKit
+
+/// Reads only acknowledged, absolute sample ranges. Disk I/O and unpacking
+/// happen after the ring lock is released. Memory use is independent of duration.
+final class DeskContinuous: @unchecked Sendable {
+    struct Index:Codable,Sendable {
+        let format:String
+        let cards:[String]
+        let firstGroup,groups:UInt64
+        let rate:RollingRate
+        let nominalSamplesPerSecond:Double
+        let complete:Bool
+        let unit:String
+        let columns:[String]
+        let phaseVerified:Bool
+    }
+    let url:URL
+    let memory:RollingMemory
+    let cards:[String]
+    let peer:RollingMemory?
+    let first:UInt64
+    let limit:UInt64?
+    private let lock=NSLock()
+    private var end:UInt64?
+    private var written:UInt64=0
+    var groups:UInt64 {lock.withLock {written}}
+    var finishing:Bool {lock.withLock {end != nil}}
+
+    private static func upper(_ memory:RollingMemory)->UInt64 {
+        let a=memory.progress.groups.upperBound
+        guard let b=memory.companion else {return a}
+        return min(a,b.progress.groups.upperBound)
+    }
+
+    init(memory:RollingMemory,card:String,url:URL,seconds:Double=0) throws {
+        guard ["A","B"].contains(card),memory.companion==nil || card=="A",
+              seconds.isFinite,(0...86400).contains(seconds),url.isFileURL,
+              url.pathExtension.lowercased()=="scope" else {throw RollingMemory.invalid}
+        self.memory=memory
+        self.peer=memory.companion
+        self.cards=memory.companion==nil ? [card]:["A","B"]
+        self.url=url
+        let start=Self.upper(memory)
+        first=start
+        limit=seconds==0 ? nil:start+UInt64(max(1,(seconds*memory.rate.samplesPerSecond/2).rounded()))
+    }
+
+    func finish() {
+        let boundary=Self.upper(memory)
+        lock.withLock {if end==nil {end=boundary}}
+    }
+
+    init(recording:SD200LiveRecording,url:URL) {
+        self.url=url
+        memory=recording.memory
+        peer=recording.companion?.memory
+        cards=recording.companion==nil ? [recording.receipt.card]:["A","B"]
+        first=recording.receipt.firstGroup
+        limit=first+UInt64(recording.groups)
+    }
+
+    // SDSCOPE2 uses a fixed header and independently checked blocks of
+    // little-endian Int16 ADC rows. An incomplete last block is allowed
+    // only at EOF. Seeking never needs an in-memory list of block offsets.
+    static let magic=Data("SDSCOPE2".utf8)
+    static let headerSize=4096
+    static let chunk=131072
+
+    static func publish<T>(_ url:URL,body:(FileHandle)throws->T)throws -> T {
+        let tmp=url.deletingLastPathComponent().appendingPathComponent("."+UUID().uuidString+".partial")
+        let fd=Darwin.open(tmp.path,O_WRONLY|O_CREAT|O_EXCL|O_CLOEXEC|O_NOFOLLOW,0o600)
+        guard fd>=0 else {throw ScopeError(L("Use a new recording name on a writable disk."))}
+        let file=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+        defer {try? file.close();try? FileManager.default.removeItem(at:tmp)}
+        let result=try body(file)
+        try file.synchronize()
+        try file.close()
+        try Task.checkCancellation()
+        guard renamex_np(tmp.path,url.path,UInt32(RENAME_EXCL))==0 else {
+            throw ScopeError(L("Use a new recording name on a writable disk."))
+        }
+        return result
+    }
+
+    func run() throws -> Index {
+        try Self.publish(url) {file in
+            try file.write(contentsOf:Data(count:Self.headerSize))
+            var cursor=first,complete=true,output=Data(),checkSpaceAt=first
+            let rings=[memory]+(peer.map {[$0]} ?? [])
+            while true {
+                try Task.checkCancellation()
+                let stop=lock.withLock {end}
+                let target=min(limit ?? UInt64.max,stop ?? UInt64.max)
+                if cursor>=target {break}
+                let next=min(target,cursor+UInt64(Self.chunk))
+                if stop==nil && Self.upper(memory)<next {
+                    Thread.sleep(forTimeInterval:0.001)
+                    continue
+                }
+                if cursor>=checkSpaceAt {
+                    if let space=try? url.deletingLastPathComponent().resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,
+                       space<128<<20 {complete=false;break}
+                    checkSpaceAt=cursor+UInt64((32<<20)/8/cards.count)
+                }
+                do {
+                    let blocks=try rings.map {try $0.read(cursor..<next)}
+                    if blocks.count==1 {
+                        try SD200StreamArrays.unpack(blocks[0],into:&output)
+                    } else {
+                        output=Data(count:blocks[0].count*2)
+                        output.withUnsafeMutableBytes { (out:UnsafeMutableRawBufferPointer) in
+                            for (i,bytes) in blocks.enumerated() {
+                                bytes.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+                                    for j in 0..<raw.count/4 {
+                                        let pair=raw.loadUnaligned(fromByteOffset:4*j,as:SIMD2<Int16>.self)
+                                        out.storeBytes(of:pair &>> 6,toByteOffset:j*8+4*i,as:SIMD2<Int16>.self)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    try file.write(contentsOf:Data(SHA256.hash(data:output)))
+                    try file.write(contentsOf:output)
+                } catch {
+                    complete=false
+                    break
+                }
+                cursor=next
+                lock.withLock {written=cursor-first}
+            }
+            let count=cursor-first
+            guard count>0 else {throw ScopeError(L("No complete samples were recorded. Check available disk space and the Live window."))}
+            let index=Index(format:"SDSCOPE2",cards:cards,firstGroup:first,groups:count,
+                rate:memory.rate,nominalSamplesPerSecond:memory.rate.samplesPerSecond,complete:complete,
+                unit:"code",columns:cards.count==2 ? ScopeFrame.jointStreamLabels(memory.rate.divisor):ScopeFrame.streamPairLabels(memory.rate.divisor),phaseVerified:false)
+            var header=Self.magic
+            header.append(try JSONEncoder().encode(index))
+            guard header.count<=Self.headerSize-32 else {throw RollingMemory.invalid}
+            header.append(Data(repeating:32,count:Self.headerSize-32-header.count))
+            header.append(Data(SHA256.hash(data:header)))
+            try file.truncate(atOffset:Self.length(count,cards.count))
+            try file.seek(toOffset:0)
+            try file.write(contentsOf:header)
+            return index
+        }
+    }
+
+    static func length(_ count:UInt64,_ cards:Int)->UInt64 {
+        UInt64(headerSize)+count*UInt64(8*cards)+((count+UInt64(chunk)-1)/UInt64(chunk))*32
+    }
+}
+
+final class DeskContinuousFile:Sendable {
+    let url:URL
+    let index:DeskContinuous.Index
+    private let file:FileHandle
+
+    private static func reader(_ url:URL)throws -> FileHandle {
+        let fd=Darwin.open(url.path,O_RDONLY|O_NOFOLLOW|O_CLOEXEC|O_NONBLOCK)
+        guard fd>=0 else {throw RollingMemory.invalid}
+        let file=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
+        var record=stat()
+        guard fstat(fd,&record)==0,(record.st_mode&S_IFMT)==S_IFREG else {throw RollingMemory.invalid}
+        return file
+    }
+
+    static func accepts(_ url:URL)->Bool {
+        guard url.pathExtension.lowercased()=="scope",let f=try? reader(url) else {return false}
+        defer {try? f.close()}
+        return (try? f.read(upToCount:8))==DeskContinuous.magic
+    }
+
+    init(_ url:URL) throws {
+        self.url=url
+        let input=try Self.reader(url)
+        guard let data=try input.read(upToCount:DeskContinuous.headerSize),data.count==DeskContinuous.headerSize,
+              data.prefix(8)==DeskContinuous.magic,
+              data.suffix(32)==Data(SHA256.hash(data:data.dropLast(32))) else {throw RollingMemory.invalid}
+        let info=try JSONDecoder().decode(DeskContinuous.Index.self,from:data.dropFirst(8).dropLast(32))
+        let columns=info.cards.count==2 ? ScopeFrame.jointStreamLabels(info.rate.divisor):ScopeFrame.streamPairLabels(info.rate.divisor)
+        guard info.format=="SDSCOPE2",[["A"],["B"],["A","B"]].contains(info.cards),
+              info.groups>0,info.groups<UInt64(Int.max/32),info.firstGroup<UInt64(Int.max/32),
+              info.unit=="code",!info.phaseVerified,info.nominalSamplesPerSecond==info.rate.samplesPerSecond,
+              info.columns==columns,try input.seekToEnd()==DeskContinuous.length(info.groups,info.cards.count)
+        else {throw RollingMemory.invalid}
+        index=info
+        file=input
+    }
+
+    private func block(_ number:Int)throws -> Data {
+        let size=DeskContinuous.chunk,bytes=8*index.cards.count
+        let n=min(size,Int(index.groups)-number*size)*bytes
+        let at=DeskContinuous.headerSize+number*(size*bytes+32)
+        var data=Data(count:32+n)
+        let read=data.withUnsafeMutableBytes {buf in
+            pread(file.fileDescriptor,buf.baseAddress!,buf.count,off_t(at))
+        }
+        guard read==data.count,data.prefix(32)==Data(SHA256.hash(data:data.dropFirst(32))) else {
+            throw ScopeError(L("The snapshot is incomplete."))
+        }
+        return Data(data.dropFirst(32))
+    }
+
+    func snapshot(offset:Int,samples:Int)throws -> DeskFeed.Snapshot {
+        guard (2...Waveform.maxSamples).contains(samples),offset>=0 else {throw RollingMemory.invalid}
+        let n=min(Int(index.groups),samples/2),size=DeskContinuous.chunk
+        let start=min(Int(index.groups)-n,offset),width=index.columns.count
+        var raw=Data()
+        for i in start/size...(start+n-1)/size {
+            let bytes=try block(i)
+            let a=max(0,start-i*size)*width*4,b=min(size,start+n-i*size)*width*4
+            raw.append(bytes[a..<b])
+        }
+        var blocks=[raw]
+        if index.cards.count==2 {
+            blocks=raw.withUnsafeBytes { (source:UnsafeRawBufferPointer) -> [Data] in
+                (0..<2).map {i in
+                    var card=Data(count:n*8)
+                    card.withUnsafeMutableBytes { (out:UnsafeMutableRawBufferPointer) in
+                        for j in 0..<n*2 {
+                            let row=source.loadUnaligned(fromByteOffset:8*j+4*i,as:UInt32.self)
+                            out.storeBytes(of:row,toByteOffset:4*j,as:UInt32.self)
+                        }
+                    }
+                    return card
+                }
+            }
+        }
+        return try DeskFeed.decode(blocks,card:index.cards.joined(),first:index.firstGroup+UInt64(start),
+            divisor:index.rate.divisor,paired:true,scales:nil,estimate:false,position:UInt64(start),live:true,archive:true)
+    }
+
+    func export(to output:URL,numpy:Bool)throws {
+        try DeskContinuous.publish(output) {dest in
+            let width=index.columns.count
+            if numpy {
+                try dest.write(contentsOf:ScopeNumPy.header(rows:Int(index.groups)*2,columns:width,codes:true))
+            } else {
+                try dest.write(contentsOf:Data((["nominal_time_s"]+index.columns).joined(separator:",").appending("\n").utf8))
+            }
+            for start in stride(from:0,to:Int(index.groups),by:DeskContinuous.chunk) {
+                try Task.checkCancellation()
+                let data=try block(start/DeskContinuous.chunk)
+                if numpy {try dest.write(contentsOf:data);continue}
+                var csv=Data()
+                data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+                    for row in 0..<(raw.count/2/width) {
+                        let sample=(index.firstGroup+UInt64(start))*2+UInt64(row)
+                        var line=String(Double(sample)/index.nominalSamplesPerSecond)
+                        for col in 0..<width {
+                            let value=raw.loadUnaligned(fromByteOffset:(row*width+col)*2,as:Int16.self)
+                            line+=","+String(Int16(littleEndian:value))
+                        }
+                        csv.append(contentsOf:line.utf8)
+                        csv.append(10)
+                    }
+                }
+                try dest.write(contentsOf:csv)
+            }
+        }
+    }
+}
+
+enum ScopeNumPy {
+    static func header(rows:Int,columns:Int,codes:Bool)throws -> Data {
+        let dtype=codes ? "<i2":"<f8"
+        let dict="{'descr': '\(dtype)', 'fortran_order': False, 'shape': (\(rows), \(columns)), }"
+        guard rows>0,columns>0,dict.utf8.count<118 else {throw RollingMemory.invalid}
+        var data=Data([0x93,78,85,77,80,89,1,0,118,0])
+        data.append(contentsOf:dict.utf8)
+        data.append(Data(repeating:32,count:127-data.count))
+        data.append(10)
+        return data
+    }
+    static func write(_ frame:ScopeFrame,to url:URL)throws {
+        let arrays=frame.channels.compactMap {frame.values[$0]}
+        var data=try header(rows:frame.count,columns:arrays.count,codes:false)
+        for i in 0..<frame.count {
+            for values in arrays {withUnsafeBytes(of:values[i].bitPattern.littleEndian) {data.append(contentsOf:$0)}}
+        }
+        try data.write(to:url,options:.atomic)
+    }
+}

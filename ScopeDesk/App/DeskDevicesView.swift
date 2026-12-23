@@ -71,10 +71,10 @@ extension DeskDeviceState {
 struct DeskDeviceButton: View {
     @ObservedObject var desk: DeskModel
     var body: some View {
-        Button { desk.showDevices() } label: {
+        Button { desk.openHardwareSettings() } label: {
             HStack(spacing: 6) {
                 Circle().fill(desk.devices.state.tint).frame(width: 6, height: 6)
-                Text(desk.devices.list.isEmpty ? L("Devices") : "SD200")
+                Text(L("Hardware settings"))
                     .font(.system(size: 12, weight: .medium))
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
             }
@@ -95,7 +95,8 @@ struct DeskDeviceToolbar: View {
             PulseMark().frame(width: 32, height: 24)
             Text("ScopeDesk").font(.system(size: 19, weight: .semibold))
             Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(DeskColor.muted)
-            Text(L("Devices")).font(.system(size: 15, weight: .medium))
+            Button(L("Hardware settings")) {desk.openHardwareSettings()}
+                .buttonStyle(.borderless).disabled(desk.locked)
             if !desk.devices.list.isEmpty {
                 ViewThatFits(in:.horizontal) {
                     shortcuts(showTitles:true)
@@ -107,9 +108,8 @@ struct DeskDeviceToolbar: View {
             if desk.clockTarget != nil || desk.hasClock {
                 DeskClockButton(desk:desk,compact:true)
             }
-            if desk.liveTarget != nil || desk.liveSetup != nil || desk.liveRecording != nil || desk.devices.state == .noService {
-                DeskLiveButton(desk:desk,compact:true)
-            }
+            DeskLiveButton(desk:desk,compact:true)
+            Button("Buffer") {desk.openBuffer()}.disabled(desk.locked)
             #endif
             Toggle(L("Auto-connect"), isOn: Binding(get: { desk.devices.automatic },
                                                     set: { desk.setAutomatic($0) }))
@@ -146,9 +146,8 @@ struct DeskDeviceToolbar: View {
     private func shortcuts(showTitles:Bool)->some View {
         HStack(spacing:5) {
             jump(.overview,L("Chassis"),"square.split.2x1",showTitles)
-            jump(.module,L("Module settings"),"slider.horizontal.3",showTitles)
             if !desk.devices.trigger && desk.duoMatch != nil {
-                jump(.recordings,L("Stream playback"),"play.rectangle",showTitles)
+                jump(.recordings,L("Playback"),"play.rectangle",showTitles)
             } else if !desk.devices.trigger && desk.devices.selectedCard != nil && desk.hardware != nil {
                 jump(.controls,L("Acquisition options"),"waveform",showTitles)
             }
@@ -239,6 +238,9 @@ struct DeskDeviceWorkspace: View {
                 .frame(maxWidth: 1100, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .id(DeskDeviceJump.Place.overview)
+            }
+            .onAppear {
+                if devices.jump?.place == .module {reader.scrollTo(DeskDeviceJump.Place.module,anchor:.top)}
             }
             .onChange(of:devices.jump) { target in
                 guard let point=target?.place,point == .overview || point == .module || point == .held || point == .recordings else {return}
@@ -385,21 +387,6 @@ struct DeskDeviceWorkspace: View {
                first.registryID==target.cards[0].identity,
                let p=first.qualified(TomicFrontPreset(snapshot:target.cards[0].probe)) {
                 DeskGroupPanel(desk:desk,target:target,draft:draft,profile:p)
-            } else if let plan=desk.streamPlan(target) {
-                if let options=desk.duoRoutes(target,plan:plan) {
-                    DeskDuoDiagram(options:options,showTrigger:{
-                        desk.devices.jump=DeskDeviceJump(place:.threshold)
-                    }) { value in
-                        desk.selectDuoRoute(value,from:options,for:target,plan:plan)
-                    }.disabled(desk.locked || desk.waitingForDevice || devices.scanning)
-                }
-                if let rates=desk.streamRates(target,plan:plan) {
-                    DeskRateBar(desk:desk,target:target,plan:plan,rates:rates)
-                        .disabled(desk.locked || desk.waitingForDevice || devices.scanning)
-                }
-                DeskStreamPlanner(plan:plan,offline:false) { n in
-                    desk.selectStreamDuration(n,for:target,plan:plan)
-                }.disabled(desk.locked || desk.waitingForDevice || devices.scanning)
             } else if devices.preferred == .hardware, edge.wrappedValue.input == devices.input,
                desk.canConfigureEdge(name,target:target), target.frontTests > (name == "A" ? 0:1) {
                 if let profile=desk.sdProfiles.first(where: { $0.card == name && $0.registryID == item.identity })?
@@ -452,8 +439,6 @@ struct DeskDeviceWorkspace: View {
             let editor=desk.planEditor(name)
             DeskOfflineSegmentPlanner(dual:devices.offlinePair,editor:editor)
                 .id("seg-"+item.identity)
-            DeskOfflineStreamPlanner(dual:devices.offlinePair,editor:editor)
-                .id(item.registryID)
         }
     }
 }
@@ -838,7 +823,7 @@ private struct DeskDeviceMethods: View {
     let target: SD200Target
     var body: some View {
         let streams = SD200SingleStreams(target, preferred:desk.sdSeconds)
-        let menu = SD200Operations(streams.actions,preferred:desk.devices.preferred)
+        let menu = SD200Operations.buffer(streams.actions,preferred:desk.devices.preferred)
         if menu.groups == [.setup] {
             DeskSetupSteps(target:target)
         } else if let current = menu.selected {

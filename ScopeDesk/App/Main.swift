@@ -6,7 +6,7 @@ final class DeskTermination:NSObject,NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
         guard let model else {return .terminateNow}
-        if model.liveActive != nil || model.liveSaving || model.sdStop != nil || model.memoryRecords.contains(where:{$0.saving}) {
+        if model.liveActive != nil || model.continuous != nil || model.liveSaving || model.sdStop != nil || model.memoryRecords.contains(where:{$0.saving}) {
             let alert=NSAlert()
             alert.messageText=L("Wait for capture or saving to finish before quitting.")
             alert.addButton(withTitle:L("OK"))

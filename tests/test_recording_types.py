@@ -109,8 +109,13 @@ class RecordingTypes(unittest.TestCase):
                     self.assertEqual(info["SD200RAMPreview"], "windows-1")
                     self.assertEqual(info["SD200RAMForward"], "frames-1")
                     self.assertEqual(info["SD200DeskLinkVersion"], int(extension["CFBundleShortVersionString"].split(".")[1])+1)
-                    self.assertEqual(info["CFBundleDocumentTypes"], self.plist()["CFBundleDocumentTypes"][1:])
-                    self.assertEqual(info["UTExportedTypeDeclarations"], self.plist()["UTImportedTypeDeclarations"])
+                    waveform = info["UTExportedTypeDeclarations"][-1]
+                    viewer = info["CFBundleDocumentTypes"][-1]
+                    self.assertEqual(viewer["LSItemContentTypes"], [waveform["UTTypeIdentifier"]])
+                    self.assertEqual(viewer["LSHandlerRank"], "Owner")
+                    self.assertEqual(waveform["UTTypeTagSpecification"]["public.filename-extension"], ["scope"])
+                    self.assertEqual(info["CFBundleDocumentTypes"][:-1], self.plist()["CFBundleDocumentTypes"][1:])
+                    self.assertEqual(info["UTExportedTypeDeclarations"][:-1], self.plist()["UTImportedTypeDeclarations"])
 
 
 if __name__ == "__main__":

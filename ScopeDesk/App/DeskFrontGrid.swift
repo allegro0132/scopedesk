@@ -134,11 +134,11 @@ struct DeskFrontGrid:View {
                         Button {
                             desk.applyFrontStart(start,rows:rows)
                         } label:{
-                            Label(start == .buffer ? L("Buffer · full bandwidth"):L("Stream · 20 MHz"),
+                            Label(start == .buffer ? L("Buffer · full bandwidth"):L("Live · 20 MHz"),
                                   systemImage:start.matches(rows) ? "checkmark.circle.fill":"circle")
                         }
                         .disabled(start.matches(rows))
-                        .accessibilityIdentifier(start == .buffer ? "desk.inputs.buffer":"desk.inputs.stream")
+                        .accessibilityIdentifier(start == .buffer ? "desk.inputs.buffer":"desk.inputs.live")
                     }
                 }.controlSize(.small)
             }

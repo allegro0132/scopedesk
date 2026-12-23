@@ -52,6 +52,10 @@ struct DeskInspector: View {
                     .id(DeskDeviceJump.Place.overview)
               }
               .onChange(of:desk.devices.jump) { target in
+                  if (desk.devices.displaying && target?.place == .module) || (feedControls != nil && target?.place == .overview) {
+                      reader.scrollTo(DeskDeviceJump.Place.overview,anchor:.top)
+                      return
+                  }
                   guard desk.devices.displaying,let point=target?.place,
                         point == .controls || point == .overview || point == .threshold || point == .safety else {return}
                   reader.scrollTo(point,anchor:.top)
