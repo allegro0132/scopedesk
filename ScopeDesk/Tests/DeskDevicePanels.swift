@@ -778,6 +778,28 @@ enum DeskDevicePanels {
                     host.cacheDisplay(in:bounds,to:image)
                     try image.representation(using:.png,properties:[:])!.write(to:folder.appendingPathComponent(name+".png"))
                 }
+                func receiver(_ view: NSView) -> PlotTrackpad.Receiver? {
+                    if let target = view as? PlotTrackpad.Receiver { return target }
+                    for child in view.subviews {
+                        if let target = receiver(child) { return target }
+                    }
+                    return nil
+                }
+                guard let target = receiver(host), let analysis = target.desk,
+                      let live = model.liveActive, analysis.plot == .time,
+                      target.visibleRect.width > 100 else { throw ScopeError("Missing Live plot receiver") }
+                for (code, expected) in [(124, DeskPlot.spectrum), (123, DeskPlot.time)] {
+                    guard let arrow = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .option,
+                        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                        context: nil, characters: code == 124 ? "\u{f703}" : "\u{f702}",
+                        charactersIgnoringModifiers: code == 124 ? "\u{f703}" : "\u{f702}",
+                        isARepeat: false, keyCode: UInt16(code)) else { throw ScopeError(key) }
+                    NSApp.sendEvent(arrow)
+                    try await Task.sleep(nanoseconds: 250_000_000)
+                    guard analysis.plot == expected, model.liveActive === live, !live.stopRequested else {
+                        throw ScopeError("Live navigation failed at " + expected.rawValue)
+                    }
+                }
                 try capture("tabs-before")
                 var event=0
                 // Fixed hit targets in the 1450 x 870 Chinese Live fixture.

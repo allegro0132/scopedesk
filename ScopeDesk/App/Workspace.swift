@@ -7,7 +7,7 @@ private struct DeskPlotTabs:View {
 
     private var analog:DeskPlot {
         let previous=desk.lastAnalogPlot
-        if previous.needsClock && desk.frame.intervalS==nil || previous.needsPair && desk.channels.count<2 {return .time}
+        if !desk.canSelectPlot(previous) {return .time}
         return previous
     }
 
@@ -33,7 +33,7 @@ private struct DeskPlotTabs:View {
             } label:{
                 Label(L("Bus"),systemImage:DeskPlot.logic.icon)
             }.buttonStyle(Chip(color:DeskColor.accent,active:selected == .logic,inset:7))
-                .fixedSize().disabled(desk.pcmBus != nil && desk.locked)
+                .fixedSize().disabled(!desk.canSelectPlot(.logic))
                 .accessibilityIdentifier("desk.plot.bus")
                 .accessibilityAddTraits(selected == .logic ? .isSelected:[])
         }.id(selected)
@@ -48,7 +48,7 @@ private struct DeskPlotTabs:View {
             .accessibilityIdentifier("desk.plot."+plot.rawValue)
             .accessibilityAddTraits(selected==plot ? .isSelected:[])
             .help(plot == .integrity ? L("Signal integrity · eye, jitter and edge measurements"):L(plot.rawValue))
-            .disabled((plot.needsClock && desk.frame.intervalS==nil) || (plot.needsPair && desk.channels.count<2))
+            .disabled(!desk.canSelectPlot(plot))
         }
     }
 }
@@ -605,11 +605,13 @@ struct DeskWorkspace: View {
             VStack(spacing: 0) {
                 channelBar
                 DeskDivider()
-                switch desk.plot {
-                case .time: TimePlot(desk: desk)
-                case .logic: LogicPlot(desk: desk)
-                default: AnalysisPlot(desk: desk)
-                }
+                ZStack {
+                    switch desk.plot {
+                    case .time: TimePlot(desk: desk)
+                    case .logic: LogicPlot(desk: desk)
+                    default: AnalysisPlot(desk: desk)
+                    }
+                }.background(PlotTrackpad(desk: desk))
             }
             .background(DeskColor.well)
             .clipShape(RoundedRectangle(cornerRadius: 9))

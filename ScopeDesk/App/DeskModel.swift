@@ -157,6 +157,25 @@ final class DeskModel: ObservableObject {
     @Published var decodeGate=DeskGate.record
     private(set) var lastAnalogPlot=DeskPlot.time
 
+    func canSelectPlot(_ candidate: DeskPlot) -> Bool {
+        if candidate == .logic { return pcmBus == nil || !locked }
+        return (!candidate.needsClock || frame.intervalS != nil) &&
+               (!candidate.needsPair || channels.count >= 2)
+    }
+
+    func stepPlot(forward: Bool) {
+        // Bus has its own toolbar button and is last in the visual order.
+        let order = DeskPlot.allCases.filter { $0 != .logic } + [.logic]
+        guard let index = order.firstIndex(of: plot) else { return }
+        for distance in 1..<order.count {
+            let next = order[(index + (forward ? distance : -distance) + order.count) % order.count]
+            if canSelectPlot(next) {
+                selectPlot(next)
+                return
+            }
+        }
+    }
+
     func selectPlot(_ next:DeskPlot) {
         if next == .logic {
             if pcmBus != nil {returnToLogic()}

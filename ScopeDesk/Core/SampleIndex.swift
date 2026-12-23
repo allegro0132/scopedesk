@@ -127,3 +127,23 @@ struct PeakIndex: Sendable {
         }
     }
 }
+
+/// Retain sub-sample motion across high-resolution scroll events.
+struct ScopePan {
+    private var previous: ScopeViewport?
+    private var remainder = 0.0
+
+    mutating func move(_ view: inout ScopeViewport, deltaX: Double, width: Double) {
+        guard width > 0, width.isFinite, deltaX.isFinite, view.travel > 0 else { return }
+        if previous != view { remainder = 0 }
+        let samples = remainder - min(1, max(-1, deltaX / width)) * Double(view.range.count)
+        let step = Int(samples)
+        view.set(first: view.range.lowerBound + step, count: view.range.count)
+        remainder = samples - Double(step)
+        if (samples < 0 && view.range.lowerBound == view.bounds.lowerBound) ||
+           (samples > 0 && view.range.upperBound == view.bounds.upperBound) {
+            remainder = 0
+        }
+        previous = view
+    }
+}

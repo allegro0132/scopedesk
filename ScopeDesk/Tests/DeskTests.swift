@@ -2,6 +2,38 @@ import Foundation
 
 @main @MainActor
 struct DeskTests {
+    static func trackpadNavigation() {
+        var view = ScopeViewport(100..<1100)
+        var pan = ScopePan()
+        view.set(first: 300, count: 10)
+        for _ in 0..<8 { pan.move(&view, deltaX: -1, width: 80) }
+        precondition(view.range == 301..<311)
+        pan.move(&view, deltaX: 40, width: 80)
+        precondition(view.range == 296..<306)
+        view.set(first: 101, count: 10)
+        pan.move(&view, deltaX: 20, width: 80)
+        pan.move(&view, deltaX: -8, width: 80)
+        precondition(view.range == 101..<111)
+        view.set(first: 1088, count: 10)
+        pan.move(&view, deltaX: -80, width: 80)
+        precondition(view.range == 1090..<1100)
+
+        let desk = DeskModel()
+        let id = desk.page.id
+        let viewport = desk.viewport
+        desk.stepPlot(forward: true)
+        precondition(desk.plot == .spectrum && desk.inspector == 2)
+        desk.stepPlot(forward: true)
+        precondition(desk.plot == .rf)
+        desk.stepPlot(forward: false)
+        desk.stepPlot(forward: false)
+        precondition(desk.plot == .time && desk.inspector == 0)
+        desk.stepPlot(forward: false)
+        precondition(desk.plot == .logic)
+        desk.stepPlot(forward: true)
+        precondition(desk.plot == .time && desk.page.id == id && desk.viewport == viewport)
+    }
+
     static func languagePreferences() {
         let suite = "ScopeDesk.LanguageTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -1778,6 +1810,7 @@ struct DeskTests {
             print(try DeskLaunchConfig.codex.text(server: server), terminator: "")
             return
         }
+        trackpadNavigation()
         languagePreferences()
         try await checkSignalPaths()
         try await checkHeldPlan()
