@@ -66,7 +66,7 @@ struct DMALink: Encodable {
         guard !repeatedListener || (card=="B" && eventRecords==4 && !repeatedLocal && !repeatedAnalog),
               eventRecords==2 || ([1,4,8,16].contains(eventRecords) && eventReadout && completionLatch && (!rearmed || repeatedAnalog || repeatedListener)),
               (!completionLatch || eventReadout), !(repeatedLocal && repeatedAnalog), (repeatedAnalog || repeatedLocal || repeatedListener)==(completionLatch && rearmed), (!doubleWindow || stream && !bulkWindow), (!bulkWindow || stream), (!largeWindow || bulkWindow), (!eightWindow || largeWindow), (!pairWindow || (bulkWindow && !largeWindow)), (!stream || wave && !split), (!rearmed || eventReadout), (!split || wave), (!eventReadout || stamp), (!stamp || !wave), (!(stamp || wave) || wide), v.count == PXIeLinkScalars, ["A","B"].contains(card) else {
-            throw ScopeError("取链检查返回长度或卡号错误")
+            throw ScopeError("Invalid descriptor fetch report length or board")
         }
         func lo(_ i: Int) -> Int { Int(UInt32(truncatingIfNeeded: v[i])) }
         func hi(_ i: Int) -> Int { Int(v[i] >> 32) }
@@ -87,7 +87,7 @@ struct DMALink: Encodable {
               hi(PXIeLinkStopped) <= 65535, lo(PXIeLinkStopped) <= 65535,
               v[PXIeLinkControls] <= UInt32.max, v[PXIeLinkStatus] <= UInt32.max,
               v[PXIeLinkEvidence] <= (wide ? 1023 : 15), lo(PXIeLinkPolls) <= 2048, hi(PXIeLinkPolls) <= 2048
-        else { throw ScopeError("取链检查返回字段越界") }
+        else { throw ScopeError("Descriptor fetch report fields are out of bounds") }
         self.card = card
         registryID = id
         error = fault == 0 ? nil : failures[fault]

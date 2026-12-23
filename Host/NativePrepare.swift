@@ -9,16 +9,16 @@ struct NativePrepare:Equatable {
         case access, load, checkImage, inventory, startup, align, checkPattern, map, link, stamp
         var title:String {
             switch self {
-            case .access:return "访问权限"
-            case .load:return "易失性 FPGA 配置"
-            case .checkImage:return "配置复核"
-            case .inventory:return "能力表"
-            case .startup:return "背板参考与时钟"
-            case .align:return "ADC 对齐与内部图样"
-            case .checkPattern:return "对齐复核"
-            case .map:return "DMA 映射"
-            case .link:return "有限描述符链"
-            case .stamp:return "独立时间戳"
+            case .access:return "Access permissions"
+            case .load:return "Volatile FPGA configuration"
+            case .checkImage:return "Configuration recheck"
+            case .inventory:return "Capability table"
+            case .startup:return "Backplane reference and clock"
+            case .align:return "ADC alignment and internal pattern"
+            case .checkPattern:return "Alignment recheck"
+            case .map:return "DMA mapping"
+            case .link:return "Finite descriptor chain"
+            case .stamp:return "Independent timestamps"
             }
         }
     }
@@ -54,11 +54,11 @@ struct NativePrepare:Equatable {
             guard !card.probe.keys.contains(where:{ key in
                 ["Recheck","Start","Pattern","Cross","Map","LinkFailure","Stamp","Record","Stream","Listen"]
                     .contains(where:{key.hasPrefix($0)})
-            }) else {throw ScopeError("已有准备或采集记录，拒绝重复配置")}
+            }) else {throw ScopeError("Preparation or capture evidence already exists. Reconfiguration refused")}
             ids[role.name]=TopazClient.id(card)
             bindings[role.name]=try Chassis.driverBinding(card.registryID)
         }
-        guard ids.count==2, Set(bindings.values).count==2 else {throw ScopeError("无法区分两个驱动绑定")}
+        guard ids.count==2, Set(bindings.values).count==2 else {throw ScopeError("Could not distinguish the two driver bindings")}
         try chassis.verifyTunnelMembers()
         return Self(ids:ids,bindings:bindings)
     }
@@ -70,13 +70,13 @@ struct NativePrepare:Equatable {
         let url=app.appendingPathComponent("Contents/Helpers/PXIeAccessCheck")
         guard Bundle.main.bundleIdentifier=="com.allegro.pxiehost",
               app.path=="/Applications/PXIeHost.app",FileManager.default.isExecutableFile(atPath:url.path)
-        else {throw ScopeError("需要已安装且含拒绝测试的签名 PXIeHost")}
+        else {throw ScopeError("Install the signed PXIeHost with the access denial test")}
         let check=Process()
         check.executableURL=URL(fileURLWithPath:"/usr/bin/codesign")
         check.arguments=["--verify","--deep","--strict",app.path]
         try check.run();check.waitUntilExit()
         guard check.terminationReason == .exit,check.terminationStatus==0 else {
-            throw ScopeError("宿主或内嵌组件签名校验失败")
+            throw ScopeError("Host or embedded component signature verification failed")
         }
         return url
     }
@@ -93,7 +93,7 @@ struct NativePrepare:Equatable {
               lines.count==1 || (lines.count==2 && lines[0]=="Unprivileged open 0x00000000"),
               ["0xe00002e1","0xe00002e2"].contains(where:{
                 last=="Unprivileged "+(lines.count==1 ? "open " : "query ")+$0
-              }) else {throw ScopeError("非授权程序拒绝测试失败，停止准备")}
+              }) else {throw ScopeError("Unauthorized-client rejection test failed. Preparation stopped")}
         return last
     }
 
@@ -111,15 +111,15 @@ struct NativePrepare:Equatable {
             let item=try role.target(chassis,cold:false)
             guard TopazClient.id(item)==ids[role.name],
                   try Chassis.driverBinding(item.registryID)==bindings[role.name] else {
-                throw ScopeError("准备期间卡的身份或驱动绑定改变")
+                throw ScopeError("Board identity or driver binding changed during preparation")
             }
         }
     }
     func run(directory:URL,progress:(String)->Void={_ in}) throws -> URL {
-        guard try Self.selected(Chassis.scan())==self else {throw ScopeError("双卡身份已改变")}
+        guard try Self.selected(Chassis.scan())==self else {throw ScopeError("Board identities changed")}
         let program=try Self.checkProgram()
         let fm=FileManager.default
-        guard directory.isFileURL,!fm.fileExists(atPath:directory.path) else {throw ScopeError("准备目录已存在")}
+        guard directory.isFileURL,!fm.fileExists(atPath:directory.path) else {throw ScopeError("The preparation directory already exists")}
         try fm.createDirectory(at:directory,withIntermediateDirectories:false)
         let encoder=JSONEncoder()
         encoder.outputFormatting=[.prettyPrinted,.sortedKeys]
@@ -131,10 +131,10 @@ struct NativePrepare:Equatable {
             try save(Chassis.scan(),"before")
             try Self.execute { action in
                 let role=action.role
-                guard let id=ids[role.name] else {throw ScopeError("缺少实卡身份")}
+                guard let id=ids[role.name] else {throw ScopeError("Missing physical board identity")}
                 let key=action.key
                 last=key
-                progress("\(role.name) 卡 · \(action.step.title)")
+                progress("Board \(role.name) · \(action.step.title)")
                 let before=try Chassis.scan()
                 try confirm(before)
                 var accepted=false
@@ -143,7 +143,7 @@ struct NativePrepare:Equatable {
                     let access=try role.queryTarget()
                     try save(access,key)
                     guard access.registryID==id,access.authorized,!access.consumed else {
-                        throw ScopeError("宿主身份或绑定使用状态不符")
+                        throw ScopeError("Host identity or binding usage state mismatch")
                     }
                     try save(Self.denial(program,id),key+"-denied")
                     accepted=true
@@ -189,7 +189,7 @@ struct NativePrepare:Equatable {
                       try other.target(before,cold:false).probe==other.target(current,cold:false).probe,
                       action.step == .access ? previous.probe==target.probe : previous.probe != target.probe,
                       !target.probe.contains(where:{ ($0.key.hasSuffix("Failure") || $0.key.hasSuffix("Retained")) && $0.value != 0 })
-                else {throw ScopeError("\(role.name) 卡\(action.step.title)未通过，已停止")}
+                else {throw ScopeError("Board \(role.name) failed \(action.step.title). Preparation stopped")}
                 completed.append(key)
             }
             let current=try Chassis.scan()
@@ -200,7 +200,7 @@ struct NativePrepare:Equatable {
                 guard p["PatternMatched"]==1,p["PatternRestored"]==1,p["Recheck"]==2,
                       p["RecheckRestored"]==1,DMAMapping.published(p),
                       DMALink.published(p,wide:true),DMAStamp.published(p) else {
-                    throw ScopeError("双卡准备结果不完整")
+                    throw ScopeError("Incomplete dual-board preparation results")
                 }
             }
             let m=Manifest(probeVersion:TopazClient.version,ids:ids,bindings:bindings,actions:completed,

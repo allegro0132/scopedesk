@@ -34,7 +34,7 @@ struct DMAMapping: Encodable {
 
     init(card: String, id: String, values v: [UInt64]) throws {
         guard v.count == PXIeMapScalars, ["A","B"].contains(card) else {
-            throw ScopeError("DMA 映射检查返回长度或通道错误")
+            throw ScopeError("Invalid DMA mapping report length or channel")
         }
         func lo(_ i: Int) -> Int { Int(UInt32(truncatingIfNeeded: v[i])) }
         func hi(_ i: Int) -> Int { Int(v[i] >> 32) }
@@ -49,7 +49,7 @@ struct DMAMapping: Encodable {
               lo(PXIeMapFlags) <= 255, hi(PXIeMapFlags) <= 15,
               both(PXIeMapEngines).allSatisfy({ $0 <= 0xffff }),
               hi(PXIeMapResult) <= 4, lo(PXIeMapState) <= 4, hi(PXIeMapState) <= lo(PXIeMapState)
-        else { throw ScopeError("DMA 映射检查返回字段越界") }
+        else { throw ScopeError("DMA mapping report fields are out of bounds") }
         self.card = card
         registryID = id
         driverStatus = hex(lo(PXIeMapCode))

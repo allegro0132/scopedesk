@@ -16,7 +16,7 @@ struct StreamSettings: Codable, Equatable {
     func validate() throws {
         guard (1_000_000...2_000_000_000).contains(sharedBudgetBytesPerSecond),
               (3...64).contains(ringDepth) else {
-            throw ScopeError("流式共享带宽预算范围为 1…2000 MB/s，环形缓冲区为 3…64 块")
+            throw ScopeError("Set the shared bandwidth budget to 1…2000 MB/s and the ring buffer to 3…64 blocks.")
         }
     }
 }
@@ -46,10 +46,10 @@ struct StreamPlan: Encodable {
         guard settings.records == 1, settings.pretrigger == 0,
               settings.trigger.mode == .immediate, settings.trigger.holdoffS == 0,
               settings.trigger.delayS == 0 else {
-            throw ScopeError("连续流只启动一次，使用立即启动、1 条记录、零预触发、零延迟和零释抑")
+            throw ScopeError("Continuous streaming needs one immediate start, one record and zero pretrigger, delay and holdoff.")
         }
         guard (1024...1_048_576).contains(settings.samples), settings.samples.isMultiple(of: 64) else {
-            throw ScopeError("流式每块点数应为 1024…1048576 之间的 64 的倍数")
+            throw ScopeError("The stream block length must be a multiple of 64 between 1,024 and 1,048,576 samples.")
         }
         let channels = settings.enabled.count
         let busiest = max(settings.channelCount("A"), settings.channelCount("B"))
@@ -77,12 +77,12 @@ struct StreamPlan: Encodable {
         // payload budget. Hardware preflight also enforces the raw budget.
         guard rate <= maxPayloadRateHz else {
             let limit = Int(floor(maxPayloadRateHz))
-            throw ScopeError("连续流超过保留 20% 余量后的带宽预算。当前通道组合每路最高可规划 \(limit) S/s，或改用有限记录")
+            throw ScopeError("Streaming exceeds the bandwidth budget with a 20% reserve. Use up to \(limit) S/s per active channel or select a finite capture.")
         }
         bytesPerBlock = settings.samples * 2 * channels
         ringBytes = bytesPerBlock * settings.stream.ringDepth
         guard ringBytes <= StreamSettings.maxRingBytes else {
-            throw ScopeError("两卡主机缓冲总量超过 256 MiB，请减少每块点数或块数")
+            throw ScopeError("The combined host buffers exceed 256 MiB. Reduce the block length or block count.")
         }
         blockDurationS = Double(settings.samples) / rate
         // Keep one slot with the producer and another with the consumer.

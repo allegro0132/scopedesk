@@ -46,7 +46,7 @@ struct OffsetResponse: Encodable {
     static func analyze(_ means: [[Double]]) throws -> [Association] {
         guard means.count == 7, means.allSatisfy({ $0.count == 4 &&
               $0.allSatisfy { $0.isFinite && (1...1022).contains($0) } }) else {
-            throw ScopeError("偏置响应矩阵错误")
+            throw ScopeError("Invalid offset response matrix")
         }
         var result: [Association] = []
         for i in 0..<4 {
@@ -74,7 +74,7 @@ struct OffsetResponse: Encodable {
         let errors = ["none","context","busy","decode","identity","lost","serial","timeout",
                       "fifoFault","baseline","pciRestore","incomplete","clipping"]
         guard ["A","B"].contains(card), meta.count == PXIeResponseScalars,
-              meta.allSatisfy({ $0 <= UInt32.max }) else { throw ScopeError("偏置响应报告长度或目标错误") }
+              meta.allSatisfy({ $0 <= UInt32.max }) else { throw ScopeError("Invalid offset response report length or target") }
         let values = meta.map { Int($0) }
         let code = values[PXIeResponseFailure]
         guard errors.indices.contains(code), values[PXIeResponseFrame] <= 7,
@@ -83,7 +83,7 @@ struct OffsetResponse: Encodable {
               values[PXIeResponsePolls] <= 50000, values[PXIeResponseFifoError] <= 15,
               values[PXIeResponseFifoWords] <= 672, values[PXIeResponseFifoWrites] <= 35,
               (PXIeResponseBaseline...PXIeResponsePresent).allSatisfy({ values[$0] <= 1 })
-        else { throw ScopeError("偏置响应报告越界") }
+        else { throw ScopeError("Offset response report is out of bounds") }
         self.card = card
         registryID = id
         failure = code == 0 ? nil : errors[code]
@@ -114,7 +114,7 @@ struct OffsetResponse: Encodable {
                       item.sequence == i, item.verified, item.codes.allSatisfy({ (1...1022).contains($0) }),
                       item.registers["before"] == "0x60202004", item.registers["final"] == "0x60202004",
                       item.registers["previous"] == "0x00000000", item.registers["0x20100"] == "0x000008E0",
-                      item.registers["0x20e14"] == "0x00000000" else { throw ScopeError("第 \(i) 帧偏置响应无效") }
+                      item.registers["0x20e14"] == "0x00000000" else { throw ScopeError("Invalid offset response frame \(i)") }
                 snapshots.append(item)
                 means.append((0..<4).map { lane in
                     let sum = item.indices(lane: lane).reduce(0) { $0 + item.codes[$1] }

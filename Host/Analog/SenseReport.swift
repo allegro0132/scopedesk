@@ -192,7 +192,7 @@ struct SenseReport:Codable,Equatable {
     let points:[Point]
     let fields:[String:Int]
     static let cache="sense-cache",command="sense-disconnected"
-    static var invalid:ScopeError { ScopeError("模拟比较器的静默检查、校准或恢复证据不一致") }
+    static var invalid:ScopeError { ScopeError("Analog comparator quiet check, calibration or restore evidence is inconsistent") }
 
     // Both fixed receiver paths send the same requests before ARM
     // and after STOP. Recompute the serial budget from this board's table.

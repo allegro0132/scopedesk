@@ -8,7 +8,7 @@ struct TomicTrimReport: Codable, Equatable {
 
     static let cache = "adc-trim-cache"
     static func command(_ name: String) -> String { "adc-trim-" + name.lowercased() + "-once" }
-    static var invalid: ScopeError { ScopeError("ADC 微调读回与板卡、校准表或驱动状态不一致") }
+    static var invalid: ScopeError { ScopeError("ADC trim readback disagrees with the board, calibration table or driver state") }
 
     init(profile: TomicProfile, meta: [UInt64]) throws {
         guard meta.count == 16, meta[0] == UInt64(PXIeStampAPI), meta[0] == profile.api,

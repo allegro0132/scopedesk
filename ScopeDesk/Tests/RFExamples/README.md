@@ -23,7 +23,7 @@
 
 ## 通过 MCP 复查
 
-将本地 stdio 服务 `scopedesk-mcp` 的参数设为 `--root` 和本文件夹的绝对路径。要使用简体中文工具说明，可加上 `--language zh-Hans`。下面的调用使用相对于该目录的文件名。
+将本地 stdio 服务 `scopedesk-mcp` 的参数设为 `--root` 和本文件夹的绝对路径。MCP 工具说明使用英文。下面的调用使用相对于该目录的文件名。
 
 ```json
 {"name":"scope_open","arguments":{"source":"file","file":"IF.scope"}}

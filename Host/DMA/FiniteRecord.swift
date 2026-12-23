@@ -95,7 +95,7 @@ struct FiniteRecord: Encodable {
     let writeProgress: [Observation]
     let progressVerified: Bool
     private static func observations(_ block:[UInt64]) throws -> ([Observation],Bool) {
-        let invalid=ScopeError("采集进度报告格式有误")
+        let invalid=ScopeError("Invalid capture progress report format")
         guard block.count==PXIeRecordScalars, block[0]<=UInt64(PXIeProgressCount),
               block[1]<=1, block.dropFirst(2+Int(block[0])*2).allSatisfy({$0==0}) else { throw invalid }
         var values=[Observation]()
@@ -149,7 +149,7 @@ struct FiniteRecord: Encodable {
         guard v.count==PXIeRecordScalars, t.count==v.count, errors.indices.contains(lo(0)),
               stages.indices.contains(hi(0)), lo(1)<32768, hi(1)<=1, lo(2)<=2304, hi(2)<=1120, lo(7)<=128,
               a(6)==2048, b(6)==PXIeRecordStride, a(7)==PXIeRecordDivisor, b(7)==4160, a(8)&255<=4, a(8)>>8<=255, b(8)<=(PXIeRecordWaitReference==1 ? 15 : 7), a(9)<=8, b(9)==b(8).nonzeroBitCount
-        else { throw ScopeError("板载记录报告长度、计数或版本不匹配") }
+        else { throw ScopeError("Onboard record report length, count or version mismatch") }
         self.card=card
         registryID=id
         error=errors[lo(0)]
@@ -196,9 +196,9 @@ struct FiniteRecord: Encodable {
             if j<a(9) {
                 guard index>(history.last?.first ?? 0), index<=statePolls, (1...16).contains(state),
                       history.last?.last != state, hi(7)&(1<<state) != 0
-                else { throw ScopeError("板载记录状态序列异常") }
+                else { throw ScopeError("Invalid onboard recording state sequence") }
                 history.append([index,state])
-            } else if x != 0 { throw ScopeError("状态序列存在额外数据") }
+            } else if x != 0 { throw ScopeError("Extra data in the state sequence") }
         }
         transitions=history
         let repeatOK=triggerMask&8==0 || (triggerMask&4 != 0 && history.filter({$0[1]==5}).count==2)

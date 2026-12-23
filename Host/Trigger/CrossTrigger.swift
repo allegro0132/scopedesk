@@ -21,7 +21,7 @@ struct ReferenceBurst: Codable,Equatable {
 
     init(card:String,id:String,path s:[UInt64],control v:[UInt64],trace t:[UInt64],times u:[UInt64],eventDMA:Bool=false) throws {
         guard ["A","B"].contains(card),[s,v,t,u].allSatisfy({ $0.count==16 }) else {
-            throw ScopeError("参考触发报告长度或卡号不符")
+            throw ScopeError("Reference trigger report length or board mismatch")
         }
         self.card=card;registryID=id;path=s;control=v;trace=t;times=u
         busMasterRequested=(s[7]>>33)&1==1

@@ -131,9 +131,9 @@ struct DMAWave: Encodable {
             raw.reserveCapacity(limit/2)
             for selector in PXIeWaveFirst...(stream ? PXIeStreamLast : PXIeWaveLast) {
                 let words = try read(selector+(record-1)*PXIeWaveSelectorStride)
-                guard words.count==PXIeWaveScalars else { throw ScopeError("缓存块不完整") }
+                guard words.count==PXIeWaveScalars else { throw ScopeError("Incomplete buffer block") }
                 for value in words {
-                    guard value != Self.canary(at:raw.count*2) else { throw ScopeError("回传缓存中仍有整字哨兵") }
+                    guard value != Self.canary(at:raw.count*2) else { throw ScopeError("Transfer buffer still contains a full-word canary") }
                     raw.append(UInt16(truncatingIfNeeded:value))
                     raw.append(UInt16(truncatingIfNeeded:value>>16))
                     raw.append(UInt16(truncatingIfNeeded:value>>32))
@@ -155,7 +155,7 @@ struct DMAWave: Encodable {
               !(bulkWindow && doubleWindow), (!(doubleWindow || bulkWindow) || completed ||
               (ring && stream && !depth && records==2 && routedSeek==nil && record==1)),
               bytes.count==(pairWindow ? PXIePairBufferWindow:bulkWindow ? PXIeBulkWindowBytes:doubleWindow ? PXIeDoubleWindowBytes:stream ? PXIeStreamWindowBytes:PXIeWaveBytes) else {
-            throw ScopeError("缓存块不完整")
+            throw ScopeError("Incomplete buffer block")
         }
         try self.init(card:card,id:id,link:link,details:details,record:record,normal:true,split:false,
                       stream:stream,routedSeek:routedSeek,ring:ring,depth:depth,records:records,doubleWindow:doubleWindow,bulkWindow:bulkWindow,
@@ -174,12 +174,12 @@ struct DMAWave: Encodable {
 
     static func unpackFrame(_ bytes:Data,limit:Int) throws -> [UInt16] {
         guard bytes.count==limit,limit==PXIePairBufferWindow || limit==PXIeEightWindowBytes || limit==PXIeLargeWindowBytes || limit==PXIeBulkWindowBytes || limit==PXIeDoubleWindowBytes || limit==PXIeStreamWindowBytes || limit==PXIeWaveBytes else {
-            throw ScopeError("缓存块不完整")
+            throw ScopeError("Incomplete buffer block")
         }
         return try bytes.withUnsafeBytes { (source:UnsafeRawBufferPointer) in
             for i in stride(from:0,to:limit,by:8) {
                 let word=UInt64(littleEndian:source.loadUnaligned(fromByteOffset:i,as:UInt64.self))
-                guard word != canary(at:i) else { throw ScopeError("回传缓存中仍有整字哨兵") }
+                guard word != canary(at:i) else { throw ScopeError("Transfer buffer still contains a full-word canary") }
             }
             var result=[UInt16](repeating:0,count:limit/2)
             result.withUnsafeMutableBytes { $0.copyMemory(from:source) }
@@ -217,9 +217,9 @@ struct DMAWave: Encodable {
               !(bulkWindow && doubleWindow),!(bulkWindow || doubleWindow) ||
               (ring && records==2) ||
               (bulkWindow && depth && !jointWindow && [2,4,8,16].contains(records))
-        else { throw ScopeError("缓存块不完整") }
+        else { throw ScopeError("Incomplete buffer block") }
         guard records==2 || ([1,4,8,16].contains(records) && routedSeek != nil && !ring && normal && !split)
-        else {throw ScopeError("波形记录段数无效")}
+        else {throw ScopeError("Invalid waveform segment count")}
         let large=ring || routedSeek != nil
         let slotSpan=ring ? PXIeRingStride : routedSeek != nil ? 2*PXIeCrossStride/records : (stream ? PXIeStreamStride : PXIeRecordStride)
         let seekShift=large ? PXIeCrossSeekShift+records.trailingZeroBitCount-1 : 16
@@ -238,21 +238,21 @@ struct DMAWave: Encodable {
               lo(6)&0x7fff<=256, lo(6)&0x8000==0 || ((ring || jointWindow) && lo(6)&0x7fff>=2),
               lo(11)<=1024, hi(11)<=transferLimit/8, hi(12)<=512,
               lo(15)==transferLimit, hi(15)==descriptorBytes
-        else { throw ScopeError("波形 DMA 报告长度或计数不匹配") }
+        else { throw ScopeError("Waveform DMA report length or count mismatch") }
         let slotOffsetBytes=(hi(0)>>seekShift)*128
         if let turn {
             let mode=Int32(eightWindow ? PXIeSweep8M:largeWindow ? PXIeSweep2M:PXIeSweep512K)
             guard bulkWindow,ring,turn<PXIeSweepCount(mode),
                   slotOffsetBytes==PXIeSweepAt(turn,mode).seek else {
-                throw ScopeError("高速 DMA 回卷地址与采集进度不一致")
+                throw ScopeError("High-speed DMA wrap address disagrees with capture progress")
             }
         } else if bulkWindow && ring && (slotOffsetBytes%PXIeBulkBlockBytes != 0 ||
                           slotOffsetBytes/PXIeBulkBlockBytes>=PXIeBulkMaxCount) {
-            throw ScopeError("高速 DMA 的读取位置异常")
+            throw ScopeError("Invalid high-speed DMA read position")
         }
         if doubleWindow && (slotOffsetBytes%PXIeDoubleBlockBytes != 0 ||
                             slotOffsetBytes/PXIeDoubleBlockBytes>=PXIeDoubleCount) {
-            throw ScopeError("大窗口 DMA 的读取位置异常")
+            throw ScopeError("Invalid wide-window DMA read position")
         }
         let routeOK = [0,4096].contains(lo(1)) && hi(1)==4096 && lo(2)==4096 && hi(2)==lo(1) &&
             d.registerWrites==(lo(1)==0 ? 81 : 79)+(split ? PXIeLiveGrants-1 : 0)
@@ -303,7 +303,7 @@ struct DMAWave: Encodable {
                            stream:true,routedSeek:nil,ring:true,depth:false,records:2,
                            doubleWindow:doubleWindow,bulkWindow:bulkWindow,jointWindow:false,largeWindow:largeWindow,eightWindow:eightWindow,turn:turn)
         guard t.ready,t.slot==0,t.offset==offset,bytes.count==t.limit,try normalRingCodes(bytes)
-        else {throw ScopeError("流式窗口的 DMA 状态或码值校验失败")}
+        else {throw ScopeError("Stream window DMA state or sample code verification failed")}
         let seeks=Int(details[6]&0xffff)
         return (t.dma.busMasterWindowUS,seeks&0x8000==0 ? nil:seeks&0x7fff)
     }
@@ -360,7 +360,7 @@ struct DMAWave: Encodable {
 
     func data() throws -> Data {
         guard transferVerified, rawWords16.count==transferLimit/2 else {
-            throw ScopeError("本次波形传输未通过检查或没有保留原始数据")
+            throw ScopeError("Waveform transfer failed verification or retained no raw data")
         }
         #if _endian(little)
         return rawWords16.withUnsafeBytes { Data($0) }
@@ -437,7 +437,7 @@ struct LiveWindow: Encodable {
               pair(t[6])==[PXIeRecordPoints,PXIeRecordStride], pair(t[7])==[PXIeLiveDivisor,4160],
               low(p[0])<=PXIeLiveSamples, high(p[0])<=1, low(p[12])<=1, high(p[12])==PXIeLiveNormalADC,
               pair(p[11])==[64+PXIeWaveBytes+4096,5000], (1...PXIeLivePasses).contains(pass), p[13]==UInt64(pass), p[14...].allSatisfy({$0==0})
-        else { throw ScopeError("采集中读取的报告长度、版本或边界不符") }
+        else { throw ScopeError("Report read during capture has an invalid length, version or boundary") }
         self.pass=pass
         self.wave=wave
         card=wave.card
@@ -474,7 +474,7 @@ struct LiveWindow: Encodable {
         var progress=low(p[0])==PXIeLiveSamples
         for i in 0..<low(p[0]) {
             let index=2+3*i
-            guard p[index+2]<=16 else { throw ScopeError("采集状态无效") }
+            guard p[index+2]<=16 else { throw ScopeError("Invalid capture state") }
             let s=Position(beforeUS:low(p[index]),afterUS:high(p[index]),rawBytes:low(p[index+1]),
                            completedRecords:high(p[index+1]),state:Int(p[index+2]))
             progress = progress && s.state==5 && s.completedRecords==0 && s.rawBytes>=low(p[11]) &&

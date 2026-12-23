@@ -466,5 +466,5 @@ struct FrontDiagnostics: Encodable, Equatable {
               let d=Self(r,profile:p) else {throw invalid}
         return d
     }
-    private static var invalid:ScopeError {ScopeError("需要本卡同版本的七帧模拟前端记录和校准表")}
+    private static var invalid:ScopeError {ScopeError("The seven-frame analog front-end report and calibration table must come from the same board and version")}
 }

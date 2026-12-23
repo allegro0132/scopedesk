@@ -8,7 +8,7 @@ struct DepthSource {
     static let labels = ["A1","A2","B1","B2"]
     static let kept = (PXIeDepthPre + PXIeDepthPost) * 8
     static let tail = kept + 128 - PXIeStreamWindowBytes
-    static let invalid = ScopeError("全速长记录的时间戳、短窗或范围不符")
+    static let invalid = ScopeError("Full-rate deep record timestamp, short window or range mismatch")
     let manifest: Data
     let anchors: [String:Data]
     let label, card, registryID: String
@@ -81,7 +81,7 @@ private enum DepthFormat {
     static let header=131072
     static let batch=PXIeDepthPerBatch*PXIeDepthFrameBytes
     static let bytes=header + batch*PXIeDepthBatches
-    static let invalid=ScopeError("全速长记录的格式、数据完整性或 DMA 状态验证失败")
+    static let invalid=ScopeError("Full-rate deep record failed format, integrity or DMA state verification")
     static func hash(_ bytes:Data) -> String {
         SHA256.hash(data:bytes).map{String(format:"%02x",$0)}.joined()
     }
@@ -162,7 +162,7 @@ struct DepthAudit {
         else {throw DepthFormat.invalid}
         let payload=bytes.subdata(in:320..<bytes.count)
         guard i==0 || payload.prefix(overlap)==prior.suffix(overlap) else {
-            throw ScopeError("长记录第 \(i+1) 窗与上一窗的重叠区不一致")
+            throw ScopeError("Deep record window \(i+1) does not overlap the previous window correctly")
         }
         let wave=try DMAWave(archive:payload,card:s.card,id:s.registryID,link:Array(v[8..<24]),
                              details:Array(v[24..<40]),record:s.slot+1,stream:true,routedSeek:offset,depth:true)
@@ -170,7 +170,7 @@ struct DepthAudit {
               wave.transferLimit==PXIeStreamWindowBytes else {throw DepthFormat.invalid}
         if offset<=s.anchorSeek && s.anchorSeek+PXIeWaveBytes<=offset+payload.count {
             let j=s.anchorSeek-offset
-            guard payload[j..<j+PXIeWaveBytes]==s.anchor else {throw ScopeError("长记录与本段已有的短窗不同")}
+            guard payload[j..<j+PXIeWaveBytes]==s.anchor else {throw ScopeError("Deep record differs from the existing short window for this segment")}
             compared+=1
         }
         masterMax=max(masterMax,wave.dma.busMasterWindowUS)
@@ -232,7 +232,7 @@ struct DepthFile {
               a.pretriggerGroups==b.pretriggerGroups,a.posttriggerGroups==b.posttriggerGroups,
               a.referenceGroup-a.firstGroup==b.referenceGroup-b.firstGroup,
               a.retainedBytes==samples.count,b.retainedBytes==peer.samples.count else {
-            throw ScopeError("双卡长记录必须属于同一会话、同一段号，且各有一份 A、B 数据")
+            throw ScopeError("Paired deep records must share a session and segment number and contain one record each from A and B")
         }
     }
 
@@ -250,7 +250,7 @@ struct DepthFile {
             if report.card=="B" && peer.report.card=="A" {return try peer.page(number,peer:self)}
             try requirePeer(peer)
         }
-        guard (1...pages).contains(number) else {throw ScopeError("长记录页号超出范围")}
+        guard (1...pages).contains(number) else {throw ScopeError("Deep record page number out of range")}
         let offset=(number-1)*Self.pageSize
         let n=min(Self.pageSize,report.groups-offset)
         var columns=Array(repeating:[Int16](),count:4)
@@ -269,10 +269,10 @@ struct DepthFile {
     func exportPair(_ b:DepthFile,to output:URL) throws {
         try requirePeer(b)
         guard output.isFileURL,!FileManager.default.fileExists(atPath:output.path)
-        else {throw ScopeError("请选择新的双卡 CSV 文件名")}
+        else {throw ScopeError("Choose a new dual-board CSV filename")}
         let temporary=output.deletingLastPathComponent().appendingPathComponent(".pxdepth-"+UUID().uuidString)
         let fd=Darwin.open(temporary.path,O_CREAT|O_EXCL|O_NOFOLLOW|O_WRONLY|O_CLOEXEC,0o600)
-        guard fd>=0 else {throw ScopeError("无法创建双卡长记录导出文件")}
+        guard fd>=0 else {throw ScopeError("Could not create the dual-board deep record export")}
         let f=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
         defer {try? f.close();try? FileManager.default.removeItem(at:temporary)}
         for n in 1...pages {
@@ -280,7 +280,7 @@ struct DepthFile {
         }
         try f.synchronize()
         try f.close()
-        guard Darwin.link(temporary.path,output.path)==0 else {throw ScopeError("双卡 CSV 已存在或无法发布")}
+        guard Darwin.link(temporary.path,output.path)==0 else {throw ScopeError("Dual-board CSV already exists or could not be published")}
     }
 
     func exportRaw(_ path:URL) throws {
@@ -333,9 +333,9 @@ final class DepthWriter {
         partial=folder.appendingPathComponent(source.label+".depth-incomplete")
         final=folder.appendingPathComponent(source.label+".pxdepth")
         guard folder.isFileURL,!FileManager.default.fileExists(atPath:final.path)
-        else {throw ScopeError("长记录文件已存在或目标无效")}
+        else {throw ScopeError("Deep record file already exists or its destination is invalid")}
         let fd=Darwin.open(partial.path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0o600)
-        guard fd>=0 else {throw ScopeError("无法创建长记录暂存文件")}
+        guard fd>=0 else {throw ScopeError("Could not create a temporary deep record file")}
         let f=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
         try f.write(contentsOf:Data(count:DepthFormat.header))
         handle=f
@@ -359,7 +359,7 @@ final class DepthWriter {
         var file=try DepthFile.open(partial)
         guard file.report==report,file.samples==audit.retained else {throw DepthFormat.invalid}
         try beforePublish(report)
-        guard Darwin.link(partial.path,final.path)==0 else {throw ScopeError("长记录发布失败，已保留暂存文件")}
+        guard Darwin.link(partial.path,final.path)==0 else {throw ScopeError("Could not publish the deep record. Temporary file retained")}
         try FileManager.default.removeItem(at:partial)
         file.url=final
         return file

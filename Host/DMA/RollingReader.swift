@@ -67,7 +67,7 @@ final class RollingReader: @unchecked Sendable {
         guard prior.count==path.overlap,
               prior.isEmpty || prior==samples.prefix(prior.count),
               index==0 || !prior.isEmpty || path.part==2 else {
-            throw ScopeError("Live DMA 重叠样本不一致，已停止采集")
+            throw ScopeError("Live DMA overlap samples did not match. Capture stopped")
         }
         let transfer=try DMAWave.checkRing(samples,card:card,id:"0x"+String(id,radix:16),
                                 link:Array(v[8..<24]),details:Array(v[24..<40]),offset:Int(path.seek),
@@ -187,7 +187,7 @@ final class RollingReader: @unchecked Sendable {
 
     private func unmap() throws {
         let a=dataPage?.close() ?? true,b=controlPage?.close() ?? true
-        guard a,b else {throw ScopeError("Live 数据页或控制页解除映射失败")}
+        guard a,b else {throw ScopeError("Could not unmap live data or control pages")}
     }
     private func finish(_ x:[UInt64],elapsed:UInt64,launch:RingStart?) throws -> RollingReceipt {
         guard x.count==16,paired==(launch != nil) else {throw RollingMemory.invalid}
@@ -206,7 +206,7 @@ final class RollingReader: @unchecked Sendable {
               x[10]==UInt64(0x02000000|rate.divisor)|(1<<32),
               x[11]>UInt64(10*index),x[12]>UInt64(4*index),x[13]==UInt64(PXIeRollingComplete)<<32,x[14]==0,x[15]==0 else {
             let stage=x[13]>>32,code=x[13]&0xffffffff,issue=x[15]&0xffffffff
-            throw ScopeError("Live DMA 停机校验失败（\(index) 帧，阶段 \(stage)，错误 \(code)，传输 \(issue)）")
+            throw ScopeError("Live DMA stop verification failed (\(index) frames, phase \(stage), error \(code), transfer \(issue))")
         }
         let receipt=RollingReceipt(card:card,registryID:"0x"+String(id,radix:16),
                               version:Int(PXIeStampAPI)-0x51600000+5,round:round,rate:rate,

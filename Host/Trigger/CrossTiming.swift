@@ -8,7 +8,7 @@ struct CrossWindow: Codable, Equatable {
     var referenceIndex: Int { firstGroup+referenceGroup }
 
     init(_ segment:TimedSegment, prior:UInt64, observedBytes:UInt64, layout:ReferenceLayout = .divided) throws {
-        let error=ScopeError("共用参考的记录计数、时间戳或读出范围不符")
+        let error=ScopeError("Shared-reference record count, timestamp or readout range mismatch")
         guard segment.tdc==nil, let start=UInt64(segment.start),
               let reference=UInt64(segment.reference),let stop=UInt64(segment.stopCount),
               (1...2).contains(segment.record), (segment.record==1)==(prior==0),
@@ -47,7 +47,7 @@ struct CrossTiming: Encodable {
     let verified:Bool
 
     static func positions(_ card:ReferenceBurst,_ events:[TimedSegment]) throws -> [CrossWindow] {
-        let error=ScopeError("缺少两次独立的参考时间戳")
+        let error=ScopeError("Missing two independent reference timestamps")
         guard card.verified,events.count==2 else { throw error }
         var prior:UInt64=0
         var windows=[CrossWindow]()
@@ -75,12 +75,12 @@ struct CrossTiming: Encodable {
     }
 
     init(_ pair:ReferencePair, a:[TimedSegment], b:[TimedSegment]) throws {
-        guard pair.verified else { throw ScopeError("共用参考触发未通过") }
+        guard pair.verified else { throw ScopeError("Shared reference trigger failed verification") }
         windowsA=try Self.positions(pair.a,a)
         windowsB=try Self.positions(pair.b,b)
         guard let ia=a[1].referenceSpacing.flatMap(UInt64.init),
               let ib=b[1].referenceSpacing.flatMap(UInt64.init) else {
-            throw ScopeError("缺少段间参考间隔")
+            throw ScopeError("Missing inter-segment reference interval")
         }
         intervalTicksA=ia
         intervalTicksB=ib
@@ -184,7 +184,7 @@ struct SharedPlayback:Decodable {
         let referenceSource,triggerSource:String
         let observationWindowsUS:[UInt64]
         func checked() throws -> ReferencePair {
-            let error=ScopeError("共用触发状态或主控交接不符")
+            let error=ScopeError("Shared-trigger state or bus master handoff mismatch")
             for (role,c) in [("A",a),("B",b)] {
                 let raw=try ReferenceBurst(card:role,id:c.registryID,path:c.path,control:c.control,
                                            trace:c.trace,times:c.times,eventDMA:true)
@@ -215,7 +215,7 @@ struct SharedPlayback:Decodable {
         let dma:DMA
 
         func checked(_ burst:ReferenceBurst) throws -> [TimedSegment] {
-            let invalid=ScopeError("共用触发原始事件与段号或设备不符")
+            let invalid=ScopeError("Raw shared-trigger events do not match the segment or device")
             guard burst.card==card,burst.registryID==registryID,dma.registryID==registryID,dma.card==card,
                   verified,transferVerified,deferred,!timebaseVerified,!synchronizationVerified,
                   observedBytes==64,changedWords==8,tagMask==156,zeroCreditChecks==4,statusAtCompletion==0xc03,
@@ -258,7 +258,7 @@ struct SharedPlayback:Decodable {
               t.intervalDifferenceBMinusA==timing.intervalDifferenceBMinusA,
               timing.verified,timing.withinOneGroup,timing.fitsHostObservations,
               !timing.sampleSkewCalibrated,!timing.absoluteEpochShared,!timing.timebaseVerified else {
-            throw ScopeError("共用触发的两卡位置或参考间隔不符")
+            throw ScopeError("Dual-board shared-trigger positions or reference intervals do not match")
         }
         return t
     }

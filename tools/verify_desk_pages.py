@@ -91,7 +91,7 @@ def audit(root):
     require(log.path("request-2",".txt").read_bytes()==b"pass=2 choice=36\n" and
             log.path("AB-desk-2",".exit").read_bytes()==b"1\n" and log.path("AB-desk-2",".json").read_bytes()==b"" and
             log.path("AB-desk-2",".stderr").read_text()==
-            "PXIeHost: B 卡驱动调用失败，方法 0x3e024 (IOKit 0xE00002BC)（pages，拒收诊断已保存到 AB-rejected.json）\n",
+            "PXIeHost: Driver call failed on board B, method 0x3e024 (IOKit 0xE00002BC) (pages, Rejection diagnostics saved to AB-rejected.json)\n",
             "unexpected host result")
     failure = log.read("AB-rejected-2")
     evidence = failure["evidence"]

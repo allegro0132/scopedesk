@@ -71,7 +71,7 @@ struct DMAStamp: Encodable {
         let d = try DMALink(card: card,id: id,values: link,wide: true,stamp: true)
         guard v.count == PXIeStampScalars, t.count == PXIeStampScalars,
               t.dropFirst(10).allSatisfy({$0==0}), UInt32(truncatingIfNeeded:t[1])<=512,
-              t[5]>>32<=1023 else { throw ScopeError("时间戳报告长度异常") }
+              t[5]>>32<=1023 else { throw ScopeError("Invalid timestamp report length") }
         hostWindowUS=[t[8],t[9]]
         func lo(_ i: Int) -> Int { Int(UInt32(truncatingIfNeeded:v[i])) }
         func hi(_ i: Int) -> Int { Int(v[i]>>32) }
@@ -80,7 +80,7 @@ struct DMAStamp: Encodable {
               lo(PXIeStampPolls) <= 1024, [0,8,0x808].contains(hi(PXIeStampPolls)), hi(PXIeStampReset) <= 512, lo(PXIeStampFIFO) <= 96,
               hi(PXIeStampFIFO) <= 5, lo(PXIeStampCount) <= 40, hi(PXIeStampCount) <= 5,
               v[PXIeStampLast] == link[PXIeLinkFault]
-        else { throw ScopeError("时间戳报告越界或与停机记录不匹配") }
+        else { throw ScopeError("Timestamp report is out of bounds or disagrees with the stop record") }
         self.card=card
         registryID=id
         dma=d
@@ -119,7 +119,7 @@ struct DMAStamp: Encodable {
         let words = Array(v[PXIeStampWord0...PXIeStampWord3]) + [t[0]]
         let num = flags&1024 == 0 ? 0 : changedWords
         guard words.dropFirst(num).allSatisfy({$0==0}) else {
-            throw ScopeError("时间戳有效区外出现数据")
+            throw ScopeError("Data found outside the valid timestamp range")
         }
         events=words.prefix(num).map(TopazEvent.init)
         let fresh=events.dropFirst(prefixBytes/8)
@@ -179,7 +179,7 @@ struct DMARecovery: Encodable {
         func hex(_ a: Int) -> String { String(format:"0x%08X",UInt32(a)) }
         guard v.count == PXIeRecoveryScalars, faults.indices.contains(lo(0)), hi(0) <= 1,
               lo(1) <= 65535, hi(1) <= 65535, lo(3) <= 84, hi(3) <= 3, hi(4) == 0,
-              v[6] <= 1 else { throw ScopeError("冷态清理结果无效") }
+              v[6] <= 1 else { throw ScopeError("Invalid cold-state cleanup result") }
         registryID = id
         error = lo(0)==0 ? nil : faults[lo(0)]
         initialMode=hex(lo(2))

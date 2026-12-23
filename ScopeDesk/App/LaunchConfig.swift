@@ -4,13 +4,13 @@ import Foundation
 enum DeskLaunchConfig: CaseIterable {
     case codex, json
 
-    func text(server: URL, language: ScopeLanguage = .system) throws -> String {
+    func text(server: URL) throws -> String {
         guard server.isFileURL, !server.path.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
             throw ScopeError(L("Invalid MCP executable path."))
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        let args = ["--shared"] + (language == .system ? [] : ["--language", language.rawValue])
+        let args = ["--shared"]
         let result: String
         switch self {
         case .codex:

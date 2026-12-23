@@ -456,7 +456,7 @@ struct DeskInspector: View {
                 Button(L("Copy Codex TOML")) { copyConfig(.codex) }
                 Button(L("Copy JSON")) { copyConfig(.json) }
             }
-            DeskHint(L("Shares only the snapshot. Copy again after moving the app or changing its language."))
+            DeskHint(L("Shares only the snapshot. Copy again after moving the app."))
             #endif
             DeskHint(L("Once analysis is ready, the snapshot includes the current settings. Reuse the analysis call returned by scope_open and fetch details with scope_samples. The service cannot trigger hardware."))
         }
@@ -477,7 +477,7 @@ struct DeskInspector: View {
                   FileManager.default.isExecutableFile(atPath: server.path) else {
                 throw ScopeError(L("Bundled scopedesk-mcp is missing. Rebuild ScopeDesk."))
             }
-            let config = try format.text(server: server, language: language.choice)
+            let config = try format.text(server: server)
             NSPasteboard.general.clearContents()
             guard NSPasteboard.general.setString(config, forType: .string) else { throw ScopeError(L("Cannot copy to the clipboard.")) }
             desk.status = format == .codex ? L("Codex TOML copied") : L("MCP JSON copied")

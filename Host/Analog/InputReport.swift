@@ -4,7 +4,7 @@ import Foundation
 /// first 16 words of the original receipt, never another acquisition.
 struct InputReport:Codable,Equatable {
     static let command="input-disconnected",cache="input-cache"
-    static var invalid:ScopeError { ScopeError("固定偏置接收的前端、时间戳或停机证据不完整") }
+    static var invalid:ScopeError { ScopeError("Incomplete front-end, timestamp or stop evidence for fixed-offset capture") }
     let card,registryID,tableSHA256:String
     let words:[UInt64]
     let key,input,rangeMV:Int

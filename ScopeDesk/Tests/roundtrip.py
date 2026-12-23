@@ -307,15 +307,14 @@ def verify(client, root):
 
 
 if __name__ == '__main__':
-    # Use opposite languages so that any accidental dependence on translated
-    # source labels, field names or display strings is visible in both directions.
-    for writer, reader in [('en', 'zh-Hans'), ('zh-Hans', 'en')]:
+    # Verify that English MCP reads snapshots exported in either desktop language.
+    for writer in ('en', 'zh-Hans'):
         with tempfile.TemporaryDirectory() as folder:
             subprocess.run([BUILD / 'test-Desk', '--export-session', folder, writer], check=True)
-            client = Client('--root', folder, '--language', reader)
+            client = Client('--root', folder)
             try:
                 verify(client, Path(folder))
-                print(f'Cross-language desktop ({writer}) to MCP ({reader}) passed')
+                print(f'Desktop ({writer}) to English MCP passed')
             finally:
                 client.close()
     rf_examples.generate()

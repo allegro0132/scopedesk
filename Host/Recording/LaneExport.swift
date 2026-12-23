@@ -198,7 +198,7 @@ enum LaneExport {
                 raw=windows.map(\.timing)
                 fixture=checked.index.sourceKind=="edgeFixture"
             } else {throw AnalogCapture.invalid}
-        default:throw ScopeError("时间报告需要带模拟触发时间戳的完整记录")
+        default:throw ScopeError("Timing report requires a complete recording with analog trigger timestamps")
         }
         guard let readings=AnalogTiming.readings(raw), let first=readings.first else {throw AnalogCapture.invalid}
         return ReferenceTimeline(source:url.lastPathComponent,sourceSHA256:digest,triggerCard:card,
@@ -214,7 +214,7 @@ enum LaneExport {
     /// One validated source for the lightweight report and CSV export.
     /// Never consult a live calibration cache for a saved waveform.
     private static func analog(_ source:URL) throws -> (index:Index,card:String,short:[AnalogCapture.Window]?,fast:FullAnalogFile?,joint:PairedAnalogFile?,burst:BurstFile?) {
-        guard source.isFileURL else { throw ScopeError("请选择本机 .pxedge、.pxfast、.pxburst 或 .pxjoint 文件") }
+        guard source.isFileURL else { throw ScopeError("Select a local .pxedge, .pxfast, .pxburst or .pxjoint file") }
         let version:Int, kind:String, name:String, hash:String
         var short:[AnalogCapture.Window]?
         var fast:FullAnalogFile?
@@ -319,7 +319,7 @@ enum LaneExport {
                 }
             }
             name=source.lastPathComponent
-        } else { throw ScopeError("请选择本机 .pxedge、.pxfast、.pxburst 或 .pxjoint 文件") }
+        } else { throw ScopeError("Select a local .pxedge, .pxfast, .pxburst or .pxjoint file") }
         if let scale {
             for i in steps.indices {
                 let delta=steps[i].deltaCodes
@@ -343,7 +343,7 @@ enum LaneExport {
     /// Validate the entire source before writing a new directory. Verify
     /// batch or page hashes before publishing the index as the last file.
     static func write(_ source:URL,to directory:URL) throws -> Index {
-        guard source.isFileURL,directory.isFileURL else {throw ScopeError("请使用本机数据文件和新目录")}
+        guard source.isFileURL,directory.isFileURL else {throw ScopeError("Use a local data file and a new directory")}
         let version:Int, kind:String, name:String, hash:String
         var selected=[DMAWindow]()
         let stream:RingFile?
@@ -417,19 +417,19 @@ enum LaneExport {
             for key in w.available {
                 let entry=try key==w.label ? w:DMAWindow.open(w.manifest,selection:key,expectedDigest:w.digest)
                 guard entry.label==key,entry.values.count>0,entry.values.count%4==0 else {
-                    throw ScopeError("记录字数与四列 DMA 字序不符")
+                    throw ScopeError("Word count does not match the four-lane DMA order")
                 }
                 selected.append(entry)
             }
         }
-        guard Darwin.mkdir(directory.path,0o700)==0 else {throw ScopeError("导出需要尚不存在的新目录")}
+        guard Darwin.mkdir(directory.path,0o700)==0 else {throw ScopeError("Export requires a new directory that does not exist yet")}
         var parts=[Part]()
         func part(_ label:String,number:Int,start:Int,reference:Int?,pattern:Bool,
                   pageCount:Int,load:(Int)throws->(Int,[[Int16]])) throws {
             let title="v\(version)-\(label)-"+String(format:"%03d",number)+".csv"
             let path=directory.appendingPathComponent(title)
             let fd=Darwin.open(path.path,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0o600)
-            guard fd>=0 else {throw ScopeError("无法创建 \(title)")}
+            guard fd>=0 else {throw ScopeError("Could not create \(title)")}
             let handle=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
             defer {try? handle.close()}
             var digest=SHA256()
@@ -445,7 +445,7 @@ enum LaneExport {
                     let (first,columns)=try load(j)
                     guard first==start+groups,columns.count==(paired ? 8:4),let n=columns.first?.count,n>0,
                           n<=Waveform.maxSamples-groups,columns.allSatisfy({$0.count==n}) else {
-                        throw ScopeError("导出数据缺页或通道长度不符")
+                        throw ScopeError("Missing export pages or mismatched channel lengths")
                     }
                     var text=""
                     text.reserveCapacity(120000)
@@ -529,7 +529,7 @@ enum LaneExport {
                     }
                     position+=parts.last?.groups ?? 0
                 }
-                guard position==file.report.firstGroup+file.report.groups else {throw ScopeError("长记录导出组数不符")}
+                guard position==file.report.firstGroup+file.report.groups else {throw ScopeError("Deep record export group count mismatch")}
             } else if stream != nil || duo != nil {
                 let members=duo.map{[$0.a,$0.b]} ?? [stream].compactMap{$0}
                 for file in members {
@@ -543,7 +543,7 @@ enum LaneExport {
                         }
                         position+=parts.last?.groups ?? 0
                     }
-                    guard position==file.report.groups else {throw ScopeError("连续流导出组数不符")}
+                    guard position==file.report.groups else {throw ScopeError("Stream export group count mismatch")}
                 }
                 if let duo {
                     guard try DuoRecording.open(source).index==duo.index else { throw DuoRecording.invalid }
@@ -557,7 +557,7 @@ enum LaneExport {
                     }
                 }
             }
-            guard !parts.isEmpty else {throw ScopeError("未找到可导出的原始码")}
+            guard !parts.isEmpty else {throw ScopeError("No raw codes available to export")}
             let centeredTrigger=slots?.levels.flatMap { value in
                 value.comparator.map { c in
                     Trigger(input:c.input,levelMV:c.requestedMV,
@@ -684,7 +684,7 @@ enum LaneAudit {
         guard start==groups else { throw invalid }
         return pairs.map(\.result)
     }
-    static var invalid: ScopeError { ScopeError("四列时序核对需要完整的全速长记录或连续流") }
+    static var invalid: ScopeError { ScopeError("Four-lane timing verification requires a complete full-rate deep record or stream") }
 
     static func inspect(_ url: URL) throws -> [Report] {
         func analyze(_ origin:String,_ digest:String,_ scope:String,_ card:String,_ version:Int,

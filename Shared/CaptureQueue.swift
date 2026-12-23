@@ -73,12 +73,12 @@ struct CaptureQueue {
         let boards = plan.synchronization.armOrder
         guard !boards.isEmpty, epoch.id != 0, epoch.ticksPerSecond > 0,
               epoch.lockedBoards==Set(boards), Set(epoch.phaseCorrection.keys)==Set(boards) else {
-            throw ScopeError("缺少本次采集的硬件时钟信息")
+            throw ScopeError("This capture has no hardware clock information.")
         }
         if plan.requiresBoardSync {
             guard let line = plan.synchronization.proposedTriggerLine, epoch.triggerLine == line,
                   Double(epoch.maxSkewTicks)*plan.candidateRateHz < Double(epoch.ticksPerSecond) else {
-                throw ScopeError("双卡采集需要共同的触发线和小于一个采样周期的同步容差")
+                throw ScopeError("Dual-board capture requires a shared trigger line and a synchronization tolerance below one sample period.")
             }
         }
         self.epoch = epoch
@@ -121,23 +121,23 @@ struct CaptureQueue {
     mutating func accept(_ part: CapturePart) throws {
         let id = part.board
         guard state == .receiving, !ended.contains(id), let seq = next[id],
-              part.epochID == epoch.id else { throw fail("收到未知板卡、旧任务或停止后的数据") }
-        guard part.referenceLocked else { throw fail("\(id) 卡采集时硬件失锁") }
+              part.epochID == epoch.id else { throw fail("Data arrived from an unknown board, a previous task or a stopped capture.") }
+        guard part.referenceLocked else { throw fail("Board \(id) lost clock lock during capture.") }
         guard part.sequence==seq, seq>=consumed, seq<UInt64.max else {
-            throw fail("\(id) 卡期望块 \(seq)，收到 \(part.sequence)")
+            throw fail("Board \(id) expected block \(seq) and received \(part.sequence).")
         }
-        guard seq-consumed < UInt64(slots.count) else { throw fail("\(id) 卡第 \(seq) 块缓冲溢出") }
+        guard seq-consumed < UInt64(slots.count) else { throw fail("Buffer overrun on board \(id) at block \(seq).") }
         guard correctSize(part), part.bytes.count == 2*part.points*settings.channelCount(id),
-              let tick = corrected(part) else { throw fail("\(id) 卡数据长度、记录位置或时间戳异常") }
+              let tick = corrected(part) else { throw fail("Invalid block length, record position or timestamp on board \(id).") }
         if let prior=last[id] {
             let validTime = prior.record == part.record ? tick == prior.tick : tick > prior.tick
-            guard validTime else { throw fail("\(id) 卡触发时间戳与记录号不一致") }
+            guard validTime else { throw fail("The trigger timestamp and record number disagree on board \(id).") }
         }
         let index = slot(seq)
         if let peer = slots[index].parts.values.first, let other = corrected(peer) {
             let skew = max(tick,other)-min(tick,other)
             guard peer.sequence == seq, peer.points==part.points, peer.end==part.end,
-                  skew <= epoch.maxSkewTicks else { throw fail("两卡块边界或触发时差不符") }
+                  skew <= epoch.maxSkewTicks else { throw fail("The board block boundaries or trigger times do not match.") }
         }
         slots[index].parts[id] = part
         last[id] = (part.record,tick)
@@ -163,10 +163,10 @@ struct CaptureQueue {
     mutating func commit(_ sequence: UInt64) throws {
         let i = slot(consumed)
         guard state == .receiving || state == .draining, sequence==consumed, slots[i].issued,
-              let current=slots[i].parts.values.first else { throw fail("写入确认与缓冲顺序不一致") }
+              let current=slots[i].parts.values.first else { throw fail("The write acknowledgement is out of sequence.") }
         let size = UInt64(current.points * 2 * settings.enabled.count)
         let total = payloadBytes.addingReportingOverflow(size)
-        guard !total.overflow else { throw fail("累计传输字节数溢出") }
+        guard !total.overflow else { throw fail("The cumulative transfer size overflowed.") }
         payloadBytes = total.partialValue
         if current.end || (perRecord != nil && current.offset + UInt64(current.points) == UInt64(settings.samples)) {
             recordsCompleted += 1
@@ -180,6 +180,6 @@ struct CaptureQueue {
         if state != .complete { _ = fail(message) }
     }
     mutating func finish() throws {
-        guard state == .complete else { throw fail("传输提前停止，记录或末块尚未完整写入") }
+        guard state == .complete else { throw fail("Transfer stopped before the recording or final block was complete.") }
     }
 }

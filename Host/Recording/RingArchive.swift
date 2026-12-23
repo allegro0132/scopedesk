@@ -1283,7 +1283,7 @@ enum RingOutcome {
         }
     }
     func waveform() throws -> RingFile {
-        guard case .file(let result)=self else {throw ScopeError("未检测到模拟边沿，只有停机报告")}
+        guard case .file(let result)=self else {throw ScopeError("No analog edge detected. Only the stop report is available")}
         return result
     }
 }
@@ -1341,7 +1341,7 @@ private enum RingFormat {
     static let incoming=sampleOffset+PXIeStreamWindowBytes
     static let frame=incoming+16
     static let groups=PXIeStreamBlockBytes/8
-    static let invalid=ScopeError("流式文件的格式、状态或完整性校验失败")
+    static let invalid=ScopeError("Stream file failed format, state or integrity verification")
 
     static func digest(_ bytes:Data) -> Data { Data(SHA256.hash(data:bytes)) }
     static func hex(_ bytes:SHA256.Digest) -> String { bytes.map { String(format:"%02x",$0) }.joined() }
@@ -1495,13 +1495,13 @@ private struct RingAudit {
               total>UInt64(index),total<=UInt64(min(limit,index+layout.slots)),
               total>=UInt64(stats.lastPublished),
               receipt>=UInt64(stats.lastReceiveUS),receipt<UInt64(deadline+8_000_000) else {
-            throw ScopeError("流式窗口 \(index+1) 的进度、交接或时序异常")
+            throw ScopeError("Stream window \(index+1) has invalid progress, handoff or timing")
         }
         let samples=data[RingFormat.sampleOffset..<layout.incoming]
         if index>0 && (common>previousTail.count || common>samples.count ||
                        (common==0 && !(circular && (turn?.part ?? PXIeFlowPart(i))==2)) ||
                        samples.prefix(common) != previousTail.suffix(common)) {
-            throw ScopeError("流式窗口 \(index+1) 重叠区不一致")
+            throw ScopeError("Stream window \(index+1) overlap mismatch")
         }
         let wave=try DMAWave.checkRing(samples,card:card,id:id,link:Array(v[8..<24]),details:Array(v[24..<40]),
                                        offset:offset,doubleWindow:layout.doubleWindow,bulkWindow:layout.bulk != nil,largeWindow:layout.large,eightWindow:layout.eight,turn:layout.turns ? i:nil)
@@ -1591,7 +1591,7 @@ private struct RingAudit {
                   flowLimit:circular ? limit:0,frontClock:report.normalInputClock,doubleWindow:layout.doubleWindow,bulkWindow:layout.bulk != nil,
                   startTag:report.sharedStart?.tag ?? 0,startVersion:report.probeVersion,
                   startPolls:report.sharedStart?.polls ?? 0,gateChecks:report.sharedStart?.gateChecks ?? 0,stepTrace:report.stimulus?.trace ?? [])
-        else {throw ScopeError("连续流的起点、末尾、停机或 PCI 复原证据不一致")}
+        else {throw ScopeError("Stream start, end, stop or PCI restore evidence does not match")}
     }
 }
 
@@ -1669,7 +1669,7 @@ final class RingWriter {
         retained.reserveCapacity(layout.limit(seconds))
         guard folder.isFileURL else {throw RingFormat.invalid}
         let fd=Darwin.open(partial.path,O_CREAT|O_EXCL|O_NOFOLLOW|O_WRONLY|O_CLOEXEC,0o600)
-        guard fd>=0 else { throw ScopeError("无法创建连续流文件，请选择空目录") }
+        guard fd>=0 else { throw ScopeError("Could not create the stream file. Choose an empty directory") }
         // Explicit archive commands reserve a name for cancellation and
         // collision handling only. No waveform I/O while either card runs.
         file=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
@@ -1778,7 +1778,7 @@ final class RingWriter {
         try beforePublish?(report)
         // Publish via a no-replace link. The file never becomes visible with a
         // partial header, even if a second process chose the same destination.
-        guard Darwin.link(partial.path,url.path)==0 else {throw ScopeError("连续流文件已存在或目录无法发布文件")}
+        guard Darwin.link(partial.path,url.path)==0 else {throw ScopeError("Stream file already exists or cannot be published in this directory")}
         try FileManager.default.removeItem(at:partial)
         file.url=url
         return file
@@ -2492,7 +2492,7 @@ struct RingFile {
         guard url.pathExtension.lowercased()=="pxstream" else {throw RingFormat.invalid}
         let file=try Self(verify:url)
         guard (file.report.pairedArm != nil)==pairedMember else {
-            throw ScopeError("双卡连续流请从 AB.pxduo 打开，需同时核对两张卡")
+            throw ScopeError("Open dual-board streams from AB.pxduo so both boards can be verified together")
         }
         return file
     }
@@ -2619,11 +2619,11 @@ struct RingFile {
     /// Return one bounded page with its original board group indices.
     /// Rehash this page so a later file replacement cannot alter the plot.
     func page(_ number:Int) throws -> RingPage {
-        guard (1...pages).contains(number) else {throw ScopeError("流式页号超出范围")}
+        guard (1...pages).contains(number) else {throw ScopeError("Stream page number out of range")}
         let start=(number-1)*Self.pageFrames, end=min(start+Self.pageFrames,report.logicalWindows)
         let f=try RingSource(url,image:image)
         guard f.report==report else {
-            throw ScopeError("流式文件已改变，请重新打开")
+            throw ScopeError("Stream file changed. Reopen it")
         }
         let range=report.layout.pageReads(start,end,circular:report.circular)
         guard !range.isEmpty,range.upperBound<=report.frames else {throw RingFormat.invalid}
@@ -2654,7 +2654,7 @@ struct RingFile {
     func export(_ to:URL) throws {
         let staged=to.deletingLastPathComponent().appendingPathComponent(".pxstream-"+UUID().uuidString)
         let fd=Darwin.open(staged.path,O_CREAT|O_EXCL|O_NOFOLLOW|O_WRONLY|O_CLOEXEC,0o600)
-        guard fd>=0 else {throw ScopeError("导出文件已存在或目录不可写")}
+        guard fd>=0 else {throw ScopeError("Export file already exists or its directory is not writable")}
         let f=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
         defer {try? f.close(); try? FileManager.default.removeItem(at:staged)}
         for number in 1...pages {
@@ -2662,7 +2662,7 @@ struct RingFile {
         }
         try f.synchronize()
         try f.close()
-        guard Darwin.link(staged.path,to.path)==0 else {throw ScopeError("无法导出 CSV，目标可能已存在")}
+        guard Darwin.link(staged.path,to.path)==0 else {throw ScopeError("Could not export CSV. The destination may already exist")}
     }
 }
 

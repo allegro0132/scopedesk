@@ -1265,7 +1265,7 @@ private func recordReport(waitReference: Bool = PXIeRecordWaitReference==1) thro
         var bad=v
         bad[i]=x
         do { try check(!read(bad,t).verified) } catch let error as ScopeError {
-            if error.message != "板载记录状态序列异常" { throw error }
+            if error.message != "Invalid onboard recording state sequence" { throw error }
         }
     }
     for i in 0...5 {

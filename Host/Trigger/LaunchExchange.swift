@@ -76,7 +76,7 @@ enum LaunchExchange {
                 if offered[i][j]>0 {return}
                 Thread.sleep(forTimeInterval:0.00006)
             }
-            throw ScopeError("双卡开始触发等待超时")
+            throw ScopeError("Dual-board start trigger timed out")
         }
         func release(_ i:Int,_ j:Int) throws {
             try inspect()

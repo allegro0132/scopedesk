@@ -48,7 +48,7 @@ struct RingTests {
         for i in 1...stored.pages {
             let page=try stored.page(i)
             precondition(page.firstGroup==(i-1)*32*3840 && page.traces.count==4)
-            precondition(page.traces.allSatisfy{!$0.name.contains("偏置")})
+            precondition(page.traces.allSatisfy{!$0.name.contains("Offset")})
             for (j,column) in page.columns.enumerated() {
                 for k in column.indices {precondition(column[k]==((page.firstGroup+k)*4+j)%73)}
             }

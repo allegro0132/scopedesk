@@ -106,7 +106,7 @@ final class DuoReader {
         let summary=vector(0),control=vector(1),trace=vector(2)
         guard summary==result else {throw DuoRecording.invalid}
         let closed=commands?.close() ?? true,other=payload?.close() ?? true
-        guard closed && other else {throw ScopeError("双卡数据区未完全解除映射")}
+        guard closed && other else {throw ScopeError("Dual-board data regions were not fully unmapped")}
         return try writer.finish(summary:summary,control:control,trace:trace,origin:payload==nil ? "fixture":"directDMA",front:front,sharedStart:launch)
     }
 
@@ -187,7 +187,7 @@ final class DuoReader {
                 if ready() {return}
                 Thread.sleep(forTimeInterval:0.0001)
             }
-            throw ScopeError("双卡连续流的交接超时")
+            throw ScopeError("Dual-board stream handoff timed out")
         }
         let start=JointExchange.now()
         guard start>0 else {throw DuoRecording.invalid}

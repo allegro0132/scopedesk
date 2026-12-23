@@ -144,7 +144,7 @@ def verify_unpublished_v85(pair,result):
             'stopped depth binding')
     before=pair.read('host-waves')
     require(load('A1-before')==before and
-            (folder/'A1-INCOMPLETE.txt').read_text()=='长记录只读映射未释放\n',
+            (folder/'A1-INCOMPLETE.txt').read_text()=='\u957f\u8bb0\u5f55\u53ea\u8bfb\u6620\u5c04\u672a\u91ca\u653e\n',
             'unexpected stop point')
     raw=(prefix/'v85-A-wave.raw').read_bytes()
     small=result['sharedWindows']['A1']

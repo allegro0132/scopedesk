@@ -5,7 +5,7 @@ import Foundation
 struct ComparatorStart: Codable, Equatable {
     static let command = "comparator-start-disconnected"
     static let cache = "comparator-start-cache"
-    static var invalid:ScopeError {ScopeError("模拟开始触发的前端、选路或写指针记录不一致")}
+    static var invalid:ScopeError {ScopeError("Analog start front-end, routing or write-pointer evidence is inconsistent")}
     let card,registryID,tableSHA256:String
     let key,input,levelMV,lowDAC,highDAC:Int
     let rising,started:Bool

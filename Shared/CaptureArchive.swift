@@ -19,12 +19,12 @@ struct CaptureHeader: Codable, Equatable {
     func validate() throws -> AcquisitionPlan {
         let plan = try settings.plan()
         guard rateHz.isFinite, rateHz > 0, rateHz == plan.candidateRateHz else {
-            throw ScopeError("采样时钟与记录配置不一致")
+            throw ScopeError("The sample clock does not match the record settings.")
         }
         if let scales {
             guard Set(scales.keys)==Set(settings.enabled),
                   scales.values.allSatisfy({$0.gain.isFinite && $0.gain != 0 && $0.offset.isFinite}) else {
-                throw ScopeError("采集标定系数无效")
+                throw ScopeError("Invalid capture calibration factors.")
             }
         }
         return plan
@@ -109,7 +109,7 @@ final class CaptureWriter {
         let metadata=try json(header)
         guard to.isFileURL, !FileManager.default.fileExists(atPath:to.path),
               metadata.count <= CaptureFormat.maxHeader else {
-            throw ScopeError("记录文件已存在或路径、文件头无效")
+            throw ScopeError("The recording already exists or its path or header is invalid.")
         }
         destination=to
         partial=to.appendingPathExtension(UUID().uuidString + ".partial")
@@ -126,7 +126,7 @@ final class CaptureWriter {
         }
     }
     private func append(_ data: Data) throws {
-        guard let output else { throw ScopeError("记录文件已关闭") }
+        guard let output else { throw ScopeError("The recording file is closed.") }
         try output.write(contentsOf:data)
         hash.update(data:data)
     }
@@ -136,13 +136,13 @@ final class CaptureWriter {
     }
 
     func receive(_ part: CapturePart) throws {
-        guard output != nil else { throw ScopeError("本次记录已停止") }
+        guard output != nil else { throw ScopeError("This recording has stopped.") }
         do {
             try queue.accept(part)
             while let block=try queue.take() {
                 try append(CaptureFormat.metadata(block))
                 for board in boards {
-                    guard let data=block.parts[board] else { throw ScopeError("写入时缺少板卡数据") }
+                    guard let data=block.parts[board] else { throw ScopeError("Board data is missing from the write.") }
                     try append(data)
                 }
                 try queue.commit(block.sequence)
@@ -155,7 +155,7 @@ final class CaptureWriter {
     }
 
     func finish() throws -> CaptureSummary {
-        guard let handle=output else { throw ScopeError("记录文件已关闭") }
+        guard let handle=output else { throw ScopeError("The recording file is closed.") }
         do {
             try queue.finish()
             let digest=hash.finalize()
@@ -183,11 +183,11 @@ struct CaptureCodes {
 
     func calibrated() throws -> Waveform {
         guard let scales=summary.header.scales else {
-            throw ScopeError("该记录缺少电压标定，可导出原始码值")
+            throw ScopeError("This recording has no voltage calibration. Export raw codes instead.")
         }
         var columns=[String:[Double]]()
         for (name,input) in samples {
-            guard let scale=scales[name] else { throw ScopeError("缺少通道标定") }
+            guard let scale=scales[name] else { throw ScopeError("Missing channel calibration.") }
             columns[name]=input.map { Double($0)*scale.gain+scale.offset }
         }
         let rate=summary.header.rateHz
@@ -217,32 +217,32 @@ enum CaptureArchive {
     /// paired block at once regardless of recording length.
     private static func scan(_ url: URL, record: Int,
                              visit: (CaptureHeader,CaptureBlock) throws -> Void) throws -> CaptureSummary {
-        guard record > 0 else { throw ScopeError("记录编号从 1 开始") }
-        guard url.isFileURL, url.pathExtension != "partial" else { throw ScopeError("请选择已完成的本机记录文件") }
+        guard record > 0 else { throw ScopeError("Record numbers start at 1.") }
+        guard url.isFileURL, url.pathExtension != "partial" else { throw ScopeError("Select a completed local recording.") }
         let fd = Darwin.open(url.path,O_RDONLY|O_CLOEXEC|O_NONBLOCK)
         guard fd>=0 else { throw POSIXError(POSIXErrorCode(rawValue:errno) ?? .EIO) }
         let input=FileHandle(fileDescriptor:fd,closeOnDealloc:true)
         defer { try? input.close() }
         var st=stat()
-        guard fstat(fd,&st)==0, (st.st_mode & S_IFMT)==S_IFREG else { throw ScopeError("记录必须是普通文件") }
+        guard fstat(fd,&st)==0, (st.st_mode & S_IFMT)==S_IFREG else { throw ScopeError("The recording must be a regular file.") }
         var hash=SHA256()
         func exact(_ size: Int, signed: Bool=true) throws -> Data {
             var data = Data()
             while data.count<size {
                 guard let chunk=try input.read(upToCount:size-data.count), !chunk.isEmpty else {
-                    throw ScopeError("记录被截断或缺少完整的末块")
+                    throw ScopeError("The recording is truncated or its final block is incomplete.")
                 }
                 if data.isEmpty { data=chunk } else { data.append(chunk) }
             }
             if signed { hash.update(data:data) }
             return data
         }
-        guard try exact(8)==CaptureFormat.magic else { throw ScopeError("采集文件标识或版本错误") }
+        guard try exact(8)==CaptureFormat.magic else { throw ScopeError("Invalid capture file signature or version.") }
         let length=CaptureFormat.number(try exact(8))
-        guard (1...UInt64(CaptureFormat.maxHeader)).contains(length) else { throw ScopeError("采集文件头长度异常") }
+        guard (1...UInt64(CaptureFormat.maxHeader)).contains(length) else { throw ScopeError("Invalid capture header length.") }
         let header=try JSONDecoder().decode(CaptureHeader.self,from:exact(Int(length)))
         let plan=try header.validate()
-        guard record<=header.settings.records else { throw ScopeError("记录编号超出范围") }
+        guard record<=header.settings.records else { throw ScopeError("Record number out of range.") }
         var trigger: CaptureTrigger?
         var q=try CaptureQueue(plan:plan,epoch:header.epoch)
         let boards=plan.synchronization.armOrder.sorted()
@@ -252,7 +252,7 @@ enum CaptureArchive {
             guard value(1)<UInt64(header.settings.records), value(3)>0,
                   value(3)<=UInt64(plan.dma.samplesPerChunk), value(4)<2,
                   boards.contains("A") || value(5)==0, boards.contains("B") || value(6)==0 else {
-                throw ScopeError("记录块号、点数或板卡元数据异常")
+                throw ScopeError("Invalid block number, sample count or board metadata.")
             }
             let n=Int(value(3))
             for id in boards {
@@ -261,7 +261,7 @@ enum CaptureArchive {
                                          offset:value(2),points:n,triggerTick:value(id=="A" ? 5 : 6),
                                          referenceLocked:true,end:value(4)==1,bytes:data))
             }
-            guard let block=try q.take() else { throw ScopeError("记录块未配对") }
+            guard let block=try q.take() else { throw ScopeError("Unpaired recording block.") }
             if block.record == record-1 && block.offset == 0 {
                 trigger=CaptureTrigger(block,epoch:header.epoch)
             }
@@ -271,7 +271,7 @@ enum CaptureArchive {
         try q.finish()
         let digest=hash.finalize()
         guard try exact(32,signed:false)==Data(digest), try input.read(upToCount:1)?.isEmpty != false else {
-            throw ScopeError("采集文件 SHA-256 校验失败或尾部有多余数据")
+            throw ScopeError("The capture failed SHA-256 verification or contains extra data at the end.")
         }
         return CaptureSummary(header,queue:q,digest:digest,trigger:trigger)
     }
@@ -286,13 +286,13 @@ enum CaptureArchive {
                     limit: Int = Waveform.maxSamples) throws -> CaptureCodes {
         let (end,overflow)=first.addingReportingOverflow(UInt64(max(0,limit)))
         guard record>0, (1...Waveform.maxSamples).contains(limit), !overflow else {
-            throw ScopeError("记录编号从 1 开始，窗口须为 1 至 200 万点")
+            throw ScopeError("Record numbers start at 1. Select a window of 1 to 2,000,000 samples.")
         }
         var columns=[String:[Int16]]()
         let summary=try scan(url,record:record) { header,block in
             guard block.record==record-1 else { return }
             let (stop,wrap)=block.offset.addingReportingOverflow(UInt64(block.points))
-            guard !wrap else { throw ScopeError("采集点号溢出") }
+            guard !wrap else { throw ScopeError("Capture sample index overflow.") }
             let lo=max(block.offset,first), hi=min(end,stop)
             guard lo<hi else { return }
             for (id,part) in block.parts {
@@ -315,7 +315,7 @@ enum CaptureArchive {
                 }
             }
         }
-        guard !columns.isEmpty else { throw ScopeError("请求的记录或起始点超出文件范围") }
+        guard !columns.isEmpty else { throw ScopeError("The selected record or starting sample is outside the file.") }
         return CaptureCodes(summary:summary,first:first,samples:columns)
     }
 

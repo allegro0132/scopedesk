@@ -27,13 +27,13 @@ def package(root, version, host, destination):
     assert not destination.exists() and not destination.is_symlink()
     hashes = {}
     inventory = [f'NI SD200 · v{version} · ScopeDesk', '',
-                 '每轮一个目录。打开 A.pxfast 或 B.pxfast，在设备栏切换第一段和第二段。',
-                 '两卡先后采集，各用机内偏置阶跃，线缆全部断开。两卡没有同时触发。',
-                 'CSV 的四列为有符号 10 位原始码。等效毫伏仅用于比较机内阶跃。',
-                 '外部电压、时钟和 BNC 映射尚未验证。原生文件含本卡数值表及临时设备 ID，请保留在本机。',
-                 '每个索引含原生文件和分片摘要。SHA256SUMS 覆盖其余所有文件。']
+                 'Use one directory per round. Open A.pxfast or B.pxfast and select the first or second segment in the device bar.',
+                 'The boards capture in sequence using their own internal offset steps. All cables are disconnected and the boards trigger independently.',
+                 'The four CSV columns contain signed 10-bit raw codes. Equivalent millivolts are for internal-step comparison only.',
+                 'External voltage, clock and BNC mapping are unverified. The native files contain board-specific tables and temporary device IDs. Keep them local.',
+                 'Each index contains digests for the native files and chunks. SHA256SUMS covers all other files.']
     if report.get('stoppedAt'):
-        inventory.append(f"本次绑定在 {report['stoppedAt']} 停机。仅包含此前通过验证的完整轮次。")
+        inventory.append(f"The binding stopped at {report['stoppedAt']}. Only previously verified complete rounds are included.")
     # A temporary file next to the destination permits no-replace publication.
     with TemporaryDirectory(dir=destination.parent) as tmp:
         stage = Path(tmp) / 'series.zip'
@@ -46,7 +46,7 @@ def package(root, version, host, destination):
             for number in range(1,count+1):
                 suffix = round_suffix(version,True,number)
                 prefix = f'round-{number}/'
-                inventory.extend(['', f'第 {number} 轮'])
+                inventory.extend(['', f'Round {number}'])
                 for card in 'AB':
                     row = steps['full-'+card.lower()+suffix]
                     source = root / (key+'fast'+suffix) / (card+'.pxfast')
@@ -72,9 +72,9 @@ def package(root, version, host, destination):
                             assert sha256(raw).hexdigest()==part['csvSHA256']
                             add(prefix+card+'/'+part['file'],raw)
                     assert sha256(read_record(source,True)).hexdigest()==hashes[prefix+source.name]
-                    edge='上升沿' if row['rising'] else '下降沿'
+                    edge='rising edge' if row['rising'] else 'falling edge'
                     mv=row.get('rangeMV',1000)
-                    inventory.append(f"{card}{row['triggerInput']} · {mv//1000} Vpp · {edge} {row['levelMV']} mV · {groups:,} 组")
+                    inventory.append(f"{card}{row['triggerInput']} · {mv//1000} Vpp · {edge} {row['levelMV']} mV · {groups:,} groups")
                     print(number,card,groups,row['physicalReads'],flush=True)
             add('README.txt', ('\n'.join(inventory)+'\n').encode())
             digest=''.join(f'{value}  {name}\n' for name,value in hashes.items()).encode()

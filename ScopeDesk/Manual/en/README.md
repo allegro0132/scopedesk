@@ -93,7 +93,7 @@ The app uses a local ad hoc signature and includes `Contents/MacOS/scopedesk-mcp
 ## Give an agent access to data
 
 1. Select the channel and measurement range, open MCP, and publish the current range. By default the snapshot contains every input channel in the selection, including hidden traces. If math is enabled, you can publish M alone.
-2. Copy the Codex TOML or JSON launch configuration into your client settings. The copied configuration enables `--shared` for the latest local snapshot. A manual language choice adds `--language en` or `--language zh-Hans`. Without arguments the server exposes only simulation. Use `--root` to grant access to a dedicated file directory and `--cache` for hardware caches.
+2. Copy the Codex TOML or JSON launch configuration into your client settings. The copied configuration enables `--shared` for the latest local snapshot. The standalone MCP server uses English. The language preference applies to the desktop app. Without arguments the server exposes only simulation. Use `--root` to grant access to a dedicated file directory and `--cache` for hardware caches.
 3. For example, ask the agent “Use scopedesk to open the latest shared snapshot. Compare frequency and RMS on A0 and A1. Locate the first rising edge and return only the 32 samples around it. If the timebase is unknown, report sample indices and original units only.”
 
 With **Share the latest frame on next run** enabled, poll with `ifChanged`. Each frame ID identifies an immutable page. A complete snapshot can carry the current measurement range and a suggested call. See [Reusing workbench analysis settings](Docs/MCP.md#reusing-workbench-analysis-settings).
@@ -146,7 +146,7 @@ python3 ScopeDesk/Tests/mcp_session.py --large
 
 The first command includes round trips between the app and a standalone MCP process. It checks trigger and cursor ranges, raw samples, math, every FFT bin, all protocol example events, PCM from all four audio buses, WAV, harmonics, meter and counter windows, PWM cycles, eye masks, per-edge TIE, and snapshot suggestions. Rerun `python3 ScopeDesk/Tests/roundtrip.py` against the built server. The `--large` cases exercise processing and exporting 2 million samples. The last command also reports actual stdio response sizes and timing.
 
-RF tests use independently generated SigMF and a direct DFT to check mixing, decimation, spectral lines, and adjacent channels. `--sweep` covers 720 signals across six modulations. The desktop round trip compares every spectrum and waterfall point, each zero-span segment, and exported I/Q, VSA, and source positions with MCP. `manual_examples.py` replays 56 example calls to all 24 tools in each language, using isolated sessions without device or file access.
+RF tests use independently generated SigMF and a direct DFT to check mixing, decimation, spectral lines, and adjacent channels. `--sweep` covers 720 signals across six modulations. The desktop round trip compares every spectrum and waterfall point, each zero-span segment, and exported I/Q, VSA, and source positions with MCP. `manual_examples.py` replays 56 example calls to all 24 tools, using isolated sessions without device or file access.
 
 `--matrix` uses independently generated signals for 80 digital audio configurations. It varies word length, sampling edge, sync polarity, slot width, sample rate, and slot order, and starts partway through a frame to check PCM-to-word mapping.
 

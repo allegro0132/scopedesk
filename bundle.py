@@ -73,39 +73,39 @@ if __name__ == '__main__':
     extensions = app / 'Contents/Library/SystemExtensions'
     for previous in extensions.glob('*.dext'):
         if previous.name != driver + '.dext':
-            raise SystemExit('已有其他扩展，请先移动 build/PXIeHost.app 到备份目录')
+            raise SystemExit('Another extension is present. Move build/PXIeHost.app to a backup directory first')
     match = CLIENT_MATCH if CLIENT or RECONNECT else MATCH
     if CLIENT and TARGET not in ('A', 'B', 'AB'):
-        raise SystemExit('必须显式指定 TOPAZ_CARD')
+        raise SystemExit('Explicitly set TOPAZ_CARD')
     description = (f'Identify NI PXIe-5160 digitizers. Allow one explicit volatile FPGA load per selected card ({TARGET}).'
                    if CLIENT else 'Identify connected NI PXIe-5160 digitizers.')
     if SURVEY:
         if not CLIENT:
-            raise SystemExit('能力表版本必须绑定签名宿主')
+            raise SystemExit('The capability-table build requires a signed host binding')
         description += ' Inspect status and read the board capability table once on request.'
     if TOMIC:
         if not SURVEY:
-            raise SystemExit('板级启动要求启用能力检查')
+            raise SystemExit('Board startup requires capability checks')
         description += ' Initialize the two-input 5160 and align its ADC once per card on explicit request.'
     if FIFO:
         if not TOMIC:
-            raise SystemExit('FIFO 检查要求板级启动')
+            raise SystemExit('FIFO checks require board startup support')
         description += ' Verify a 96-word test pattern and allow up to 64 separate manually requested raw previews per card.'
     if RESPONSE:
         if not FIFO or TARGET != 'AB':
-            raise SystemExit('偏置响应测试需要双卡 FIFO')
+            raise SystemExit('Offset response tests require dual-board FIFO')
         description += ' One fixed seven-record offset response check per card on request with inputs disconnected.'
     if DMA_MAP:
         if not RESPONSE or TARGET != 'AB':
-            raise SystemExit('映射测试要求双卡偏置响应版本')
+            raise SystemExit('Mapping tests require the dual-board offset response build')
         description += ' Inspect idle DMA registers and test DriverKit buffer mappings on request, without bus mastering.'
     if DMA_LINK:
         if not DMA_MAP:
-            raise SystemExit('描述符检查需要映射自检')
+            raise SystemExit('Descriptor checks require the mapping self-test')
         description += ' Separately, allow one DMA link fetch with bus mastering and both data streams disabled on explicit request.'
     if DMA_WIDE:
         if not DMA_LINK:
-            raise SystemExit('双链检查需要取链自检版本')
+            raise SystemExit('Dual-chain checks require the descriptor fetch self-test build')
         description += ' Uses two bounded links and temporarily sets the NI 64-bit DMA address modes.'
     if DMA_STAMP:
         if not DMA_WIDE:
@@ -116,7 +116,7 @@ if __name__ == '__main__':
     desk = os.getenv('TOPAZ_DESK') == '1'
     if desk:
         if not CLIENT or not DMA_STAMP or TARGET != 'AB':
-            raise SystemExit('内置 ScopeDesk 需要双卡 DMA 宿主')
+            raise SystemExit('Bundled ScopeDesk requires the dual-board DMA host')
         desk_resources(app)
     bundle(app, 'PXIeHost', host, 'APPL', LSMinimumSystemVersion='13.0',
            NSSystemExtensionUsageDescription=description, **(desk_document_types() if desk else {}))

@@ -63,7 +63,7 @@ def audit(root):
             log.path("AB-desk-2", ".exit").read_bytes() == b"1\n" and
             log.path("AB-desk-2", ".json").read_bytes() == b"" and
             log.path("AB-desk-2", ".stderr").read_text() ==
-            "PXIeHost: A 卡驱动调用失败，方法 0x3e023 (IOKit 0xE00002BC)\n", "unexpected host result")
+            "PXIeHost: Driver call failed on board A, method 0x3e023 (IOKit 0xE00002BC)\n", "unexpected host result")
     for prefix in ("host-", ""):
         stopped(log.read(prefix+"joint-1"), log.read(prefix+"joint-2"),
                 first["referenceTicks"], signed=bool(prefix))

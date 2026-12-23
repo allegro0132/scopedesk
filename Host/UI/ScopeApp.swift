@@ -76,7 +76,7 @@ final class ScopeModel: ObservableObject {
     func prepare(_ plan:NativePrepare) {
         guard !busy,readyForRequest else {return}
         busy=true
-        note="正在检查双卡与签名…"
+        note="Checking both boards and signatures…"
         Task {
             do {
                 let file=try await Task.detached(priority:.userInitiated) {
@@ -91,9 +91,9 @@ final class ScopeModel: ObservableObject {
                     }
                 }.value
                 lastPreparation=file.deletingLastPathComponent()
-                note="双卡已准备，可选择采集模式"
+                note="Both boards are prepared. Choose a capture mode"
             } catch {
-                note="双卡准备已停止，未自动重试"
+                note="Dual-board preparation stopped without an automatic retry"
                 message=error.localizedDescription
             }
             busy=false
@@ -109,7 +109,7 @@ final class ScopeModel: ObservableObject {
         } else {
             let picker=NSOpenPanel()
             picker.allowedContentTypes=[.json]
-            picker.message="请选择本次全速共用触发的 v\(TopazClient.version)-session.json"
+            picker.message="Select the v\(TopazClient.version)-session.json for this full-rate shared-trigger capture"
             guard picker.runModal() == .OK,let url=picker.url else {return}
             manifest=url
         }
@@ -117,7 +117,7 @@ final class ScopeModel: ObservableObject {
         let stop=StreamStop()
         if all {depthStop=stop}
         busy=true
-        note="正在读取 \(plan.label) 的长记录并核对每个窗口…"
+        note="Reading the deep record for \(plan.label) and verifying every window…"
         Task {
             do {
                 let files:[DepthFile]=try await Task.detached(priority:.userInitiated) {
@@ -125,7 +125,7 @@ final class ScopeModel: ObservableObject {
                         return try plan.runRemaining(manifest:manifest,directory:folder,stop:stop) { label in
                             DispatchQueue.main.async {
                                 if self.depthStop === stop && !stop.requested {
-                                    self.note="正在读取 \(label)，核对 688 个窗口及短窗…"
+                                    self.note="Reading \(label) and verifying 688 windows and the short window…"
                                 }
                             }
                         }
@@ -136,18 +136,18 @@ final class ScopeModel: ObservableObject {
                 depthStop=nil
                 busy=false
                 scan()
-                guard let file=files.last else {note="已停止，未开始下一段";return}
+                guard let file=files.last else {note="Stopped before starting the next segment";return}
                 lastCaptureFolder=folder
-                let saved=files.map(\.report.label).joined(separator:"、")
+                let saved=files.map(\.report.label).joined(separator:", ")
                 let paused=all && file.report.label != "B2"
-                note=paused ? "\(saved) 已核对并保存，本次批量读取已停止" :
-                              "\(saved) 已保存，每段 688 窗和参考点附近的短窗均通过校验"
+                note=paused ? "\(saved) verified and saved. Batch read stopped" :
+                              "\(saved) saved. All 688 windows per segment and each short reference window passed verification"
                 select(file,number:file.referencePage)
             } catch {
                 depthStop=nil
                 depthManifest=nil
                 if FileManager.default.fileExists(atPath:folder.path) {lastCaptureFolder=folder}
-                busy=false;note="长记录读取已停止，未重试"
+                busy=false;note="Deep record read stopped without retrying"
                 message=error.localizedDescription
                 scan()
             }
@@ -157,7 +157,7 @@ final class ScopeModel: ObservableObject {
     func stopDepth() {
         guard let stop=depthStop,!stop.requested else {return}
         stop.request()
-        note="停止请求已收到，当前段完成后保存并停止"
+        note="Stop requested. The current segment will be saved before stopping"
     }
 
     func capture(_ plan:RingRequest) {
@@ -178,26 +178,26 @@ final class ScopeModel: ObservableObject {
         } else {
             let panel=NSOpenPanel()
             panel.canChooseDirectories=true; panel.canChooseFiles=false
-            panel.message="选择本次准备后 A 卡写入的录制目录"
+            panel.message="Select the directory board A wrote after this preparation"
             guard panel.runModal() == .OK,let url=panel.url else {return}
             folder=url
         }
         let box=PreviewMailbox(),stop=StreamStop()
         busy=true; preview=box; streamStop=stop
-        note="\(plan.role.name) 卡正在连续写盘…"
+        note="Board \(plan.role.name) is streaming to disk…"
         Task {
             do {
                 let file=try await Task.detached(priority:.userInitiated) {
                     try plan.run(directory:folder,stop:stop,preview:{box.accept($0)})
                 }.value
                 ringFolder=folder;lastCaptureFolder=folder
-                note="\(file.report.card) 卡已保存 \(file.report.logicalWindows) 窗，已核对所有重叠区和停机状态"
+                note="Board \(file.report.card) saved \(file.report.logicalWindows) windows. All overlaps and stop state verified"
                 streamStop=nil;preview=nil;busy=false
                 scan()
                 select(file,number:1)
             } catch {
                 streamStop=nil;preview=nil;busy=false
-                note="已停止，未自动重试"
+                note="Stopped without an automatic retry"
                 message=error.localizedDescription
                 scan()
             }
@@ -208,7 +208,7 @@ final class ScopeModel: ObservableObject {
         busy=true
         let box = !plan.cached && plan.mode == .continuous ? PreviewMailbox() : nil
         preview=box
-        note=plan.cached ? "正在验证两卡缓存…" : plan.shared ? "正在核对共用触发并分卡回传…" : "正在按 A、B 顺序采集…"
+        note=plan.cached ? "Verifying both board caches…" : plan.shared ? "Verifying the shared trigger and transferring each board's data…" : "Capturing on A, then B…"
         Task {
             do {
                 let file=try await Task.detached(priority:.userInitiated) {
@@ -225,14 +225,14 @@ final class ScopeModel: ObservableObject {
                 preview=nil
                 lastCaptureFolder=file.deletingLastPathComponent()
                 if plan.shared && (!plan.cached || depthManifest==nil) {depthManifest=file}
-                note=plan.cached ? "双卡缓存已保存" : "双卡采集已保存"
+                note=plan.cached ? "Dual-board cache saved" : "Dual-board capture saved"
                 busy=false
                 scan()
                 load(file)
             } catch {
                 busy=false
                 preview=nil
-                note="已停止，未自动重试"
+                note="Stopped without an automatic retry"
                 message=error.localizedDescription
                 scan()
             }
@@ -258,7 +258,7 @@ final class ScopeModel: ObservableObject {
             self?.note = text
             self?.scan()
         }
-        note = "正在提交扩展请求…"
+        note = "Submitting extension request…"
         request?.submit(activate: true)
     }
 
@@ -334,14 +334,14 @@ final class ScopeModel: ObservableObject {
         let dialog=NSSavePanel()
         dialog.allowedContentTypes=[.commaSeparatedText]
         dialog.nameFieldStringValue=name
-        dialog.message="导出全部原始码，请使用新文件名"
+        dialog.message="Choose a new filename for the full raw-code export"
         guard dialog.runModal() == .OK,let url=dialog.url,canWrite(url) else {return}
-        busy=true;note="正在按页核对并导出全部原始码…"
+        busy=true;note="Verifying each page and exporting all raw codes…"
         Task {
             defer {busy=false}
             do {
                 try await Task.detached(priority:.userInitiated) {try export(url)}.value
-                note="已导出 "+url.lastPathComponent
+                note="Exported "+url.lastPathComponent
             } catch {note=nil;message=error.localizedDescription}
         }
     }
@@ -392,7 +392,7 @@ final class ScopeModel: ObservableObject {
         let oldID=try? old.resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier
         let newID=try? url.resourceValues(forKeys:[.fileResourceIdentifierKey]).fileResourceIdentifier
         if sourcePath==newPath || oldID?.isEqual(newID)==true {
-            message="请换一个文件名，避免覆盖当前波形"
+            message="Choose another filename to avoid overwriting the current waveform"
             return false
         }
         return true
@@ -511,14 +511,14 @@ struct ScopePanel: View {
             Divider()
             HStack {
                 #if PXIE_TOPAZ_CLIENT && PXIE_DMA_STAMP && PXIE_TOPAZ_A && PXIE_TOPAZ_B
-                Label("双卡 DMA",systemImage:"waveform")
-                Text("在实卡采集中打开缓存或使用固定配置。原始码值尚未标定电压和时基。").foregroundStyle(.secondary)
+                Label("Dual-board DMA",systemImage:"waveform")
+                Text("Open a cache or use a fixed configuration in Hardware Capture. Raw codes have no voltage or timebase calibration.").foregroundStyle(.secondary)
                 #elseif PXIE_FIFO
-                Label("ADC 原始短记录", systemImage: "waveform")
-                Text("在接口诊断中查看。BNC 与时基未标定，主视图分析本地文件。").foregroundStyle(.secondary)
+                Label("Raw ADC Short Record", systemImage: "waveform")
+                Text("Inspect under Interface Diagnostics. BNC and timebase are uncalibrated. The main view analyzes local files.").foregroundStyle(.secondary)
                 #else
-                Label("硬件采集尚未接通", systemImage: "info.circle")
-                Text("前端与时基设置仅供预检，波形分析使用本地文件。").foregroundStyle(.secondary)
+                Label("Hardware Capture Unavailable", systemImage: "info.circle")
+                Text("Front-end and timebase settings are for preflight only. Waveform analysis uses local files.").foregroundStyle(.secondary)
                 #endif
                 Spacer()
                 Text("NI SD200  /  MAC").font(.system(size: 10, weight: .semibold, design: .monospaced))
@@ -535,7 +535,7 @@ struct ScopePanel: View {
         .onChange(of: model.source) { _ in zoom = 1; pan = 0 }
         .onChange(of: model.triggered) { _ in zoom = 1; pan = 0 }
         .alert("PXIeHost", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
-            Button("好") { model.message = nil }
+            Button("OK") { model.message = nil }
         } message: { Text(model.message ?? "") }
     }
 
@@ -550,18 +550,18 @@ struct ScopePanel: View {
             Button { tab = 2; model.scan() } label: {
                 HStack(spacing: 7) {
                     Circle().fill(model.chassis?.probeOK == true ? Color.green : .orange).frame(width: 8)
-                    Text(model.chassis?.fpgaSignaturesOK == true ? "双卡 FPGA 标识匹配" :
-                        model.chassis?.probeOK == true ? "双卡已绑定" : "检查机箱连接")
+                    Text(model.chassis?.fpgaSignaturesOK == true ? "Both FPGA signatures match" :
+                        model.chassis?.probeOK == true ? "Both boards are bound" : "Check Chassis Connection")
                     Image(systemName: "chevron.right").foregroundStyle(.secondary)
                 }
             }.buttonStyle(.plain)
             Divider().frame(height: 20)
             #if PXIE_TOPAZ_CLIENT && PXIE_DMA_STAMP && PXIE_TOPAZ_A && PXIE_TOPAZ_B
-            Button { tab=3; model.scan() } label: { Label("实卡采集",systemImage:"waveform") }.disabled(model.busy)
+            Button { tab=3; model.scan() } label: { Label("Hardware Capture",systemImage:"waveform") }.disabled(model.busy)
             #endif
-            Button { model.open(settingsFile: false) } label: { Label("打开波形", systemImage: "folder") }
+            Button { model.open(settingsFile: false) } label: { Label("Open Waveform", systemImage: "folder") }
                 .keyboardShortcut("o").disabled(model.busy)
-            Button { model.save(settingsFile: false) } label: { Label(model.playback?.pagedCodes==true ? "导出本页 CSV":"导出 CSV", systemImage: "square.and.arrow.up") }
+            Button { model.save(settingsFile: false) } label: { Label(model.playback?.pagedCodes==true ? "Export Page CSV":"Export CSV", systemImage: "square.and.arrow.up") }
                 .disabled(!model.hasData || model.busy)
         }.padding(.horizontal, 18).padding(.vertical, 12)
     }
@@ -569,9 +569,9 @@ struct ScopePanel: View {
     private var fileBar: some View {
         HStack(spacing: 12) {
             if !model.codeTraces.isEmpty {
-                Label("原始码值", systemImage: "waveform.path")
+                Label("Raw Codes", systemImage: "waveform.path")
                     .font(.headline).foregroundStyle(.cyan)
-                Text("无电压标定").foregroundStyle(.secondary)
+                Text("No Voltage Calibration").foregroundStyle(.secondary)
             }
             ForEach(model.codeTraces.isEmpty ? ScopeSettings.names : [], id: \.self) { name in
                 let visible = !model.hidden.contains(name)
@@ -584,25 +584,25 @@ struct ScopePanel: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(model.window?.channels.contains(name) != true)
-                .help("显示或隐藏 \(name)，不影响测量与导出")
+                .help("Show or hide \(name). Measurements and exports still include this channel")
             }
             Spacer()
             if model.busy { ProgressView().controlSize(.small) }
-            Text(!model.hasData ? "等待打开文件" : "文件回放   " + model.source)
+            Text(!model.hasData ? "Open a file to start" : "File Playback   " + model.source)
                 .lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
             if model.hasData {
                 Button { model.closeWaveform() } label: { Image(systemName: "xmark.circle") }
-                    .buttonStyle(.plain).disabled(model.busy).help("关闭波形并清空测量值")
+                    .buttonStyle(.plain).disabled(model.busy).help("Close the waveform and clear measurements")
             }
         }
     }
 
     private var recordBar: some View {
         HStack {
-            Button(model.settings.mode == .continuous ? "文件分块" : "文件触发") { model.trigger() }
+            Button(model.settings.mode == .continuous ? "File Blocks" : "File Trigger") { model.trigger() }
                 .disabled(model.busy || model.wave == nil)
-                .help("按块或参考触发截取本地波形，采样间隔取自文件")
-            Button("完整波形") { model.resetWindows() }.disabled(!model.triggered)
+                .help("Slice a local waveform by block or reference trigger using its recorded sample interval")
+            Button("Full Waveform") { model.resetWindows() }.disabled(!model.triggered)
             if model.triggered {
                 Stepper("\(model.index + 1) / \(model.records.count)",
                         value: Binding(get: { model.index }, set: model.show),
@@ -611,7 +611,7 @@ struct ScopePanel: View {
             }
             Spacer()
             if let wave = model.wave, let window = model.window {
-                Text("\(window.range.count) 点  ·  " + metric(1 / wave.intervalS, "S/s"))
+                Text("\(window.range.count) samples  ·  " + metric(1 / wave.intervalS, "S/s"))
                     .monospacedDigit().foregroundStyle(.secondary)
             }
         }
@@ -620,9 +620,9 @@ struct ScopePanel: View {
     private var readings: some View {
         Grid(horizontalSpacing: 10, verticalSpacing: 8) {
             GridRow {
-                ForEach(["通道","峰峰值","有效值","均值","频率估计"], id: \.self) { title in
+                ForEach(["Channel","Peak-to-Peak","RMS","Mean","Frequency Estimate"], id: \.self) { title in
                     Text(title).font(.caption).foregroundStyle(.secondary)
-                        .frame(maxWidth: title == "通道" ? 52 : .infinity, alignment: .leading)
+                        .frame(maxWidth: title == "Channel" ? 52 : .infinity, alignment: .leading)
                 }
             }
             Divider()

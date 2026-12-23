@@ -180,13 +180,13 @@ def plateau_svg(analysis, rows):
     card, channel = analysis["card"], analysis["estimatedInput"]
     label(60,48,f"ScopeDesk    /    PXIe-5160    /    {card}    /    CH {channel}",18,green)
     label(1380,48,f"{analysis['rangeMV']//1000} Vpp    ·    1 MΩ    ·    DC    ·    {analysis['bandMHz']} MHz",18,faint,"end")
-    label(60,104,"P6139B  10×     /     方波平台偏差",33,pale)
-    label(1380,100,"以各自边沿后 400–450 µs 的平均电平为基线",19,faint,"end")
+    label(60,104,"P6139B  10×     /     Square-wave Plateau Error",33,pale)
+    label(1380,100,"Baseline is the mean level 400–450 µs after each edge",19,faint,"end")
     line(60,130,1380,130)
-    for x,key,value,ink in [(60,"输入端平台差",f"{metrics['lateSpanMV']:.2f} mV",pale),
-                            (390,"探尖电压估算",f"{probe['estimatedTipVpp']:.3f} Vpp",pale),
-                            (720,"上升后 4–24 µs",f"{metrics['riseDeviationPct']:+.2f}%",green),
-                            (1050,"下降后 4–24 µs",f"{metrics['fallDeviationPct']:+.2f}%",orange)]:
+    for x,key,value,ink in [(60,"Input Plateau Difference",f"{metrics['lateSpanMV']:.2f} mV",pale),
+                            (390,"Estimated Probe Tip Voltage",f"{probe['estimatedTipVpp']:.3f} Vpp",pale),
+                            (720,"4–24 µs After Rising Edge",f"{metrics['riseDeviationPct']:+.2f}%",green),
+                            (1050,"4–24 µs After Falling Edge",f"{metrics['fallDeviationPct']:+.2f}%",orange)]:
         label(x,169,key)
         label(x,211,value,31,ink)
 
@@ -196,7 +196,7 @@ def plateau_svg(analysis, rows):
         return round(115+us*2.5,2)
     def y(pct):
         return round(460-pct*177/limit,2)
-    for start,end,name in [(4,24,"前段"),(400,450,"基线")]:
+    for start,end,name in [(4,24,"Early Window"),(400,450,"Baseline")]:
         parts.append(f'<rect x="{x(start)}" width="{x(end)-x(start)}" y="283" height="354" '
                      'fill="#9cc8fc" fill-opacity="0.13"/>')
         label(x((start+end)/2),268,name,16,faint,"middle")
@@ -212,9 +212,9 @@ def plateau_svg(analysis, rows):
         points = " ".join(f"{x(r[0]+1)},{y(r[col])}" for r in subset)
         parts.append(f'<polyline points="{points}" stroke="{ink}" stroke-width="2.5" '
                      'stroke-linejoin="round" fill="none"/>')
-    label(740,709,"距上升沿或下降沿的标称时间  /  µs",18,pale,"middle")
-    count = "、".join(f"L{r['lane']} × {r['fullCycles']}" for r in analysis["lanes"])
-    label(60,759,f"{count} 周期    ·    每点平均 2 µs    ·    偏差以输入端平台差归一化    ·    已略去前 4 µs")
+    label(740,709,"Nominal time from rising or falling edge  /  µs",18,pale,"middle")
+    count = ", ".join(f"L{r['lane']} × {r['fullCycles']}" for r in analysis["lanes"])
+    label(60,759,f"{count} cycles    ·    2 µs averaging per point    ·    Error normalized to input plateau difference    ·    First 4 µs omitted")
     label(1380,759,analysis["frameSHA256"][:16],16,faint,"end")
     return "".join(parts)+"</svg>"
 
@@ -284,35 +284,35 @@ def trace_svg(analysis, traces):
 
     label(56,48,"ScopeDesk     /     NI PXIe-5160     /     "+card,17,green,600)
     label(1380,48,f"{analysis['rangeMV']//1000} Vpp     ·     1 MΩ     ·     DC     ·     {analysis['bandMHz']} MHz",18,faint,500,"end")
-    route = f"PFI 1  →  P6139B  10×  →  CH {hit}" if probe else f"PFI 1  →  CH {hit}     同卡回环实测"
+    route = f"PFI 1  →  P6139B  10×  →  CH {hit}" if probe else f"PFI 1  →  CH {hit}     Same-board Loopback"
     label(56,100,route,35,pale,600)
-    label(1380,95,f"ADC  L{hit}  +  L{hit+2}      /      {row['fullCycles']} 个完整周期",19,pale,500,"end")
+    label(1380,95,f"ADC  L{hit}  +  L{hit+2}      /      {row['fullCycles']} complete cycles",19,pale,500,"end")
     line(56,127,1384,127)
     if probe:
-        amplitude = ("CH 输入 · 平台电压差",f"{probe['average']['lateSpanMV']:.1f} mV")
-        voltages = ("探尖 · 10× 估算",f"{probe['estimatedTipVpp']:.3f} Vpp")
+        amplitude = ("CH Input · Plateau Voltage Difference",f"{probe['average']['lateSpanMV']:.1f} mV")
+        voltages = ("Probe Tip · 10× Estimate",f"{probe['estimatedTipVpp']:.3f} Vpp")
     else:
-        amplitude = ("平台电压差 · 估算",f"{row['amplitudeMV']/1000:.3f} V")
-        voltages = ("低 / 高电平 · 估算",f"{row['lowMV']/1000:.3f} / {row['highMV']/1000:.3f} V")
+        amplitude = ("Plateau Voltage Difference · Estimated",f"{row['amplitudeMV']/1000:.3f} V")
+        voltages = ("Low / High Levels · Estimated",f"{row['lowMV']/1000:.3f} / {row['highMV']/1000:.3f} V")
     for n,(title,value) in enumerate([
-            ("频率 · 标称时基",f"{row['frequencyHz']/1000:.3f} kHz"),
-            ("占空比",f"{row['duty']*100:.2f}%"),
+            ("Frequency · Nominal Timebase",f"{row['frequencyHz']/1000:.3f} kHz"),
+            ("Duty Cycle",f"{row['duty']*100:.2f}%"),
             amplitude, voltages]):
         x = 56+328*n
         label(x,162,title,17,faint)
         label(x,202,value,30,pale,600)
-    label(56,251,"局部波形    5 ms",22,pale,600)
+    label(56,251,"Waveform Detail    5 ms",22,pale,600)
     label(930,251,f"CH {hit}  ·  ADC L{hit}",18,green,600)
-    label(1145,251,f"未接线对照  ·  ADC L{control}",18,orange,600)
+    label(1145,251,f"Disconnected Control  ·  ADC L{control}",18,orange,600)
     zoom = detail(analysis)
     plot(280,207,zoom,12500,10,zoom)
-    label(56,578,"输出前后    100 ms",22,pale,600)
-    label(1377,578,"0 ms 为首个实测上升沿",17,faint,400,"end")
+    label(56,578,"Around Output    100 ms",22,pale,600)
+    label(1377,578,"0 ms is the first measured rising edge",17,faint,400,"end")
     edge = row["risingGroups"][0]
     plot(605,154,edge-50000,250000,10,edge)
     line(56,819,1384,819)
-    note = ("纵轴为 CH 输入   ·   取边沿后 400–450 µs 均值   ·   标称组间隔 400 ns   ·   探头倍率由操作者指定"
-            if probe else "按本卡校准表换算   ·   标称组间隔 400 ns   ·   完整周期统计已排除关断时的末尾脉冲")
+    note = ("Vertical axis is CH input   ·   Mean 400–450 µs after edge   ·   Nominal group interval 400 ns   ·   Probe attenuation specified by operator"
+            if probe else "Converted with the board calibration table   ·   Nominal group interval 400 ns   ·   Complete-cycle statistics exclude the final pulse at shutdown")
     label(56,855,note,17,faint)
     label(1380,855,analysis["frameSHA256"][:16],16,faint,400,"end")
     add("</svg>")

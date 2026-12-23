@@ -15,7 +15,7 @@ struct PairedAnalogSource: Codable {
     let bindings:[String]?
     let a,b:Card
 
-    static let invalid=ScopeError("双卡模拟触发记录或交接时序不符")
+    static let invalid=ScopeError("Dual-board analog trigger records or handoff timing do not match")
     static let bootWords=Int(PXIeJointWords)
     static let marker=UInt64(0x5160f102)<<32
 
@@ -510,8 +510,8 @@ enum JointInspection {
                 try data.write(to:url,options:.withoutOverwriting)
                 saved=true
             } catch {saved=false}
-            let result=saved ? "拒收诊断已保存到 "+filename:"未写入拒收诊断"
-            throw ScopeError("\(error.localizedDescription)（\(stage.rawValue)，\(result)）")
+            let result=saved ? "Rejection diagnostics saved to "+filename:"Rejection diagnostics were not written"
+            throw ScopeError("\(error.localizedDescription) (\(stage.rawValue), \(result))")
         }
     }
 }

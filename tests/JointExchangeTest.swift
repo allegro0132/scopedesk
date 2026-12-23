@@ -349,7 +349,7 @@ import Foundation
             _ = try JointBarrier(0,launch:true,gate:true)
             preconditionFailure("conflicting mapping roles")
         } catch let error as ScopeError {
-            precondition(error.message=="双卡启动和模拟门控不能共用交接页")
+            precondition(error.message=="Dual-board startup and analog gating cannot share a handoff page")
         } catch { preconditionFailure("unexpected mapping error") }
         for deadline in [1,2] {
             var plans=0

@@ -1,4 +1,5 @@
 {
+  ", ": "、",
   "  ·  click to locate": "  ·  点击定位",
   "1 Mbit/s Manchester. Group by sync, data words and response timing. Command and status may be ambiguous without message context.": "1 Mbit/s 双相编码。按同步、数据字和应答时序分组。缺少消息上下文时保留命令 / 状态歧义。",
   "1 event": "1 条",

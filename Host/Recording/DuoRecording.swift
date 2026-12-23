@@ -116,7 +116,7 @@ struct DuoRecording {
     static let nextCommand="duo-next-disconnected"
     static let filename="AB.pxduo"
     static let seconds=8
-    static var invalid:ScopeError { ScopeError("双卡连续流的窗口、武装时间或交替回传顺序不符") }
+    static var invalid:ScopeError { ScopeError("Dual-board stream windows, arm times or alternating transfer order do not match") }
     let url:URL
     let index:Index
     let a,b:RingFile

@@ -77,34 +77,34 @@ struct Endpoint: Encodable, Equatable {
     }
 
     var fpgaDescription: String {
-        if fpgaSignatureOK { return probe["Recheck"] == nil ? "Ohio 标识匹配" : "Ohio 复核通过" }
-        guard chipOK, (4...304).contains(probe["ProbeVersion", default: 0]) else { return "未检查" }
+        if fpgaSignatureOK { return probe["Recheck"] == nil ? "Ohio signature matches" : "Ohio recheck passed" }
+        guard chipOK, (4...304).contains(probe["ProbeVersion", default: 0]) else { return "Not checked" }
         switch probe["FPGAProbe"] {
-        case 0: return "未检查"
-        case 1: return verifiedAtLoad ? "曾通过，当前完成位为 0" : "完成位为 0，未读标识"
-        case 3: return "读取失败"
-        case 4: return "标识不匹配"
-        case 5: return "接口能力不匹配"
-        default: return "数据不一致"
+        case 0: return "Not checked"
+        case 1: return verifiedAtLoad ? "Previously verified; done bit is now zero" : "Done bit is zero; signature was not read"
+        case 3: return "Read failed"
+        case 4: return "Signature mismatch"
+        case 5: return "Interface capability mismatch"
+        default: return "Inconsistent data"
         }
     }
 
     var diagnostic: String? {
-        if probe.isEmpty { return "未检测到已注册的 PXIeProbe 服务" }
-        if probe["IDStatus"] == 8 { return "PCI 命令恢复校验失败，请停止使用并检查设备状态" }
-        if !probeOK { return "探测数据与当前 PCI 资源不一致或版本不兼容" }
+        if probe.isEmpty { return "No registered PXIeProbe service detected" }
+        if probe["IDStatus"] == 8 { return "PCI command restore verification failed. Stop using the device and check its state" }
+        if !probeOK { return "Probe data conflicts with current PCI resources or uses an incompatible version" }
         switch probe["IDStatus"] {
-        case 0: return "此版本只读取 PCI 配置"
-        case 2: return "当前设备不满足受限识别条件，重连后注册表 ID 可能已变化"
-        case 3: return "设备忙，已跳过识别"
-        case 4: return "未能确认内存解码状态"
-        case 5: return "未取得有效的接口芯片标识"
-        case 6: return "未知接口芯片标识"
-        case 7: return "接口芯片子系统与 5160 不符"
+        case 0: return "This version reads PCI configuration only"
+        case 2: return "Device is ineligible for restricted identification. Its registry ID may have changed after reconnection"
+        case 3: return "Device busy; identification skipped"
+        case 4: return "Could not confirm memory decode state"
+        case 5: return "No valid interface chip signature"
+        case 6: return "Unknown interface chip signature"
+        case 7: return "Interface chip subsystem does not match the 5160"
         default:
-            if !chipOK { return "接口芯片标识校验失败" }
-            if probe["ProbeVersion"] == 2 { return "探测版本 v2 不包含传输能力描述" }
-            if Transport(self) == nil { return "能力描述不完整或超出 BAR0 边界" }
+            if !chipOK { return "Interface chip signature verification failed" }
+            if probe["ProbeVersion"] == 2 { return "Probe version v2 has no transport capability descriptor" }
+            if Transport(self) == nil { return "Capability descriptor is incomplete or exceeds BAR0 bounds" }
             return nil
         }
     }
@@ -263,22 +263,22 @@ struct Chassis: Encodable, Equatable {
         let controllers = devices.filter { $0.channels == 0 }
         let cards = devices.filter { $0.channels != 0 }.sorted { ($0.port ?? 256) < ($1.port ?? 256) }
         var errors = [String]()
-        if controllers.count != 1 { errors.append("需要一台雷雳直连的 PXIe-8379") }
+        if controllers.count != 1 { errors.append("A directly connected Thunderbolt PXIe-8379 is required") }
         if cards.count != 2 || cards.contains(where: { $0.channels != 2 }) {
-            errors.append("需要两张双通道 PXIe-5160")
+            errors.append("Two dual-channel PXIe-5160 boards are required")
         }
         if Set(devices.compactMap(\.port)).count != devices.count ||
             devices.contains(where: { $0.switchID == nil }) || Set(devices.map(\.switchID)).count != 1 {
-            errors.append("无法确认三个独立端口位于同一交换芯片下")
+            errors.append("Could not verify three separate ports on the same switch")
         }
         if devices.contains(where: { $0.registryID == 0 }) ||
             Set(devices.map(\.registryID)).count != devices.count ||
             Set(devices.compactMap(\.address)).count != devices.count {
-            errors.append("PCI 地址缺失或重复")
+            errors.append("Missing or duplicate PCI address")
         }
         for card in cards where !card.resourced || card.barBytes != 0x40000 ||
             card.generation == 0 || card.lanes == 0 {
-            errors.append("\(card.bdf) PCIe 资源或链路异常")
+            errors.append("Invalid PCIe resources or link for \(card.bdf)")
         }
         self.cards = cards
         self.controllers = controllers
@@ -324,7 +324,7 @@ struct Chassis: Encodable, Equatable {
     private static func inventory(includeOtherFunctions:Bool) throws -> (chassis:Chassis, other:Int) {
         var iterator: io_iterator_t = 0
         let status = IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOPCIDevice"), &iterator)
-        guard status == KERN_SUCCESS else { throw ScopeError("无法枚举 IOPCIDevice (\(status))") }
+        guard status == KERN_SUCCESS else { throw ScopeError("Could not enumerate IOPCIDevice (\(status))") }
         defer { IOObjectRelease(iterator) }
         var devices = [Endpoint]()
         var other=0
@@ -333,7 +333,7 @@ struct Chassis: Encodable, Equatable {
             if let device = Registry.endpoint(service) { devices.append(device) }
             else if includeOtherFunctions,Registry.inTunnel(service) { other+=1 }
         }
-        guard IOIteratorIsValid(iterator) != 0 else { throw ScopeError("机箱连接发生变化，请重试") }
+        guard IOIteratorIsValid(iterator) != 0 else { throw ScopeError("Chassis connection changed. Retry") }
         return (Chassis(devices),other)
     }
 }
@@ -447,7 +447,7 @@ extension Chassis {
         guard adcAlignmentOK, cards.map(\.port)==[2,3], controllers.map(\.port)==[4],
               startupByCard["A"]?.referenceSource=="PXI_Clk10",
               startupByCard["B"]?.referenceSource=="PXI_Clk10" else {
-            throw ScopeError("共用触发需要同一 8379 上的指定两卡和背板参考")
+            throw ScopeError("Shared triggering requires the specified boards on the same 8379 and a backplane reference")
         }
         try verifyTunnelMembers()
     }
@@ -457,21 +457,21 @@ extension Chassis {
     func verifyTunnelMembers() throws {
         guard cards.map(\.port)==[2,3], controllers.map(\.port)==[4],
               Set((cards+controllers).map(\.registryID)).count==3 else {
-            throw ScopeError("无法确认 8379 和两张 5160 的端口")
+            throw ScopeError("Could not verify the ports for the 8379 and both 5160 boards")
         }
         var iterator:io_iterator_t=0
         guard IOServiceGetMatchingServices(kIOMainPortDefault,IOServiceMatching("IOPCIDevice"),&iterator)==KERN_SUCCESS
-        else { throw ScopeError("无法确认 PXI 总线设备清单") }
+        else { throw ScopeError("Could not verify the PXI bus inventory") }
         defer { IOObjectRelease(iterator) }
         var remaining=Set((cards+controllers).map(\.registryID))
         while case let service=IOIteratorNext(iterator), service != 0 {
             defer { IOObjectRelease(service) }
             guard Registry.inTunnel(service) else {continue}
             guard let id=Registry.id(service),remaining.remove(id) != nil else {
-                throw ScopeError("8379 下有其他 PCI 功能或重复设备，已停止双卡操作")
+                throw ScopeError("Other PCI functions or duplicate devices found under the 8379. Dual-board operation stopped")
             }
         }
-        guard remaining.isEmpty,IOIteratorIsValid(iterator) != 0 else {throw ScopeError("触发总线设备清单发生变化")}
+        guard remaining.isEmpty,IOIteratorIsValid(iterator) != 0 else {throw ScopeError("Trigger bus inventory changed")}
     }
 
     static func pendingTriggerWait(_ id:UInt64) -> UInt64? {
@@ -490,11 +490,11 @@ extension Chassis {
 extension Chassis {
     static func driverBinding(_ id:UInt64) throws -> UInt64 {
         let parent=IOServiceGetMatchingService(kIOMainPortDefault,IORegistryEntryIDMatching(id))
-        guard parent != 0 else {throw ScopeError("无法确定实卡绑定")}
+        guard parent != 0 else {throw ScopeError("Could not determine the physical board binding")}
         defer {IOObjectRelease(parent)}
         var iterator:io_iterator_t=0
         guard IORegistryEntryGetChildIterator(parent,kIOServicePlane,&iterator)==KERN_SUCCESS else {
-            throw ScopeError("无法枚举驱动绑定")
+            throw ScopeError("Could not enumerate driver bindings")
         }
         defer {IOObjectRelease(iterator)}
         var ids=[UInt64]()
@@ -509,7 +509,7 @@ extension Chassis {
             ids.append(binding)
         }
         guard ids.count==1,let result=ids.first,result>0,IOIteratorIsValid(iterator) != 0 else {
-            throw ScopeError("实卡当前驱动绑定不存在、重复或正在变化")
+            throw ScopeError("The physical board driver binding is missing, duplicated or changing")
         }
         return result
     }

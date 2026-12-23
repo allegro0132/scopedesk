@@ -35,12 +35,12 @@ struct DepthRequest {
     static func selected(_ chassis:Chassis) throws -> Self {
         let ids=try DirectRequest.checkedIDs(chassis)
         guard let label=next(chassis.cards.map(\.probe)),let role=TopazClient(rawValue:String(label.prefix(1)))
-        else {throw ScopeError("需先完成全速共用触发的四段短窗回传，每段长记录按 A1、A2、B1、B2 顺序读取一次")}
+        else {throw ScopeError("Transfer all four short windows from a full-rate shared-trigger capture first. Read each deep record once, in A1, A2, B1, B2 order")}
         return Self(role:role,label:label,ids:ids)
     }
     func run(manifest:URL,directory:URL) throws -> DepthFile {
         let task=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
-                                                       reason:"PXIe-5160 读取已完成的全速记录")
+                                                       reason:"PXIe-5160 read completed full-rate recording")
         defer {ProcessInfo.processInfo.endActivity(task)}
         let manager=FileManager.default
         let before=try Chassis.scan()
@@ -49,25 +49,25 @@ struct DepthRequest {
         guard manifest.isFileURL,directory.isFileURL,request.role==role,request.label==label,
               request.ids==ids,source.registryID==ids[role.name],source.version==TopazClient.version,
               source.api==TopazClient.api,let ordinal=DepthSource.labels.firstIndex(of:label)
-        else {throw ScopeError("请使用本次双卡采集保存的会话与当前段号")}
+        else {throw ScopeError("Use the session saved by this dual-board capture and the current segment number")}
         let encoder=JSONEncoder()
         encoder.outputFormatting=[.sortedKeys]
         func bindings() throws -> [UInt64] {try before.cards.map {try Chassis.driverBinding($0.registryID)}}
         let tokens=try bindings()
         let trial=try TopazClient.recallPair(ids)
         guard try Self.sameTrial(trial,manifest:source.manifest) else {
-            throw ScopeError("共用触发事件与当前绑定不符")
+            throw ScopeError("Shared trigger events do not match the current binding")
         }
         let short=try role.sharedWave(trial,ids:ids,record:source.slot+1,cached:true)
         guard short.payloadQualified,try short.data()==source.anchor else {
-            throw ScopeError("本段短窗与当前驱动缓存不同")
+            throw ScopeError("This short window differs from the current driver cache")
         }
         func path(_ leaf:String)->URL {directory.appendingPathComponent(leaf)}
         func save<T:Encodable>(_ object:T,_ suffix:String) throws {
             try encoder.encode(object).write(to:path(label+"-"+suffix+".json"),options:.withoutOverwriting)
         }
         if ordinal==0 {
-            guard Darwin.mkdir(directory.path,0o700)==0 else {throw ScopeError("首段长记录须使用新目录")}
+            guard Darwin.mkdir(directory.path,0o700)==0 else {throw ScopeError("Use a new directory for the first deep record")}
             try encoder.encode(tokens).write(to:path("bindings.json"),options:.withoutOverwriting)
         } else {
             let prior=DepthSource.labels[ordinal-1]
@@ -80,14 +80,14 @@ struct DepthRequest {
                   try encoder.encode(previous.report)==boundedFile(path(prior+"-report.json"),maxMiB:1),
                   try encoder.encode(before)==boundedFile(path(prior+"-closed.json"),maxMiB:1),
                   !manager.fileExists(atPath:path(prior+"-INCOMPLETE.txt").path)
-            else {throw ScopeError("前一段长记录、双卡状态或绑定回执不完整")}
+            else {throw ScopeError("Incomplete previous deep record, dual-board state or binding evidence")}
         }
         for name in ["before.json","after.json","closed.json","report.json","failed.json","INCOMPLETE.txt"] {
-            guard !manager.fileExists(atPath:path(label+"-"+name).path) else {throw ScopeError("本段已有验证记录")}
+            guard !manager.fileExists(atPath:path(label+"-"+name).path) else {throw ScopeError("This segment already has a verified recording")}
         }
         let space=try directory.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity
         guard let space,space>=32*1024*1024,try tokens==bindings(),try before==Chassis.scan()
-        else {throw ScopeError("磁盘空间不足或长记录状态已改变")}
+        else {throw ScopeError("Insufficient disk space or deep record state changed")}
         try save(before,"before")
         let index=role.name=="A" ? 0:1
         func matches(_ state:Chassis,_ report:DepthReport,_ closed:Bool) throws -> Bool {
@@ -103,11 +103,11 @@ struct DepthRequest {
             let file=try role.depth(writer,ids:ids) {report in
                 let during=try Chassis.scan()
                 try save(during,"after")
-                guard try matches(during,report,false) else {throw ScopeError("长记录结束后卡状态或对端改变")}
+                guard try matches(during,report,false) else {throw ScopeError("Board state or peer changed after reading the deep record")}
                 try save(report,"report")
             }
             let closed=try Chassis.scan()
-            guard try matches(closed,file.report,true) else {throw ScopeError("本段已保存，驱动回执与注册表不一致")}
+            guard try matches(closed,file.report,true) else {throw ScopeError("Segment saved, but driver readback disagrees with the registry")}
             try save(closed,"closed")
             return file
         } catch {
@@ -123,7 +123,7 @@ struct DepthRequest {
                           read:(Self) throws -> Value) throws -> [Value] {
         guard let first=DepthSource.labels.firstIndex(of:label),
               String(label.prefix(1))==role.name,Set(ids.keys)==Set(["A","B"]) else {
-            throw ScopeError("长记录起点或双卡身份不完整")
+            throw ScopeError("Missing deep record start or dual-board identity")
         }
         var result=[Value]()
         for target in DepthSource.labels[first...] {
@@ -131,7 +131,7 @@ struct DepthRequest {
             let current=try select()
             guard current.label==target,current.ids==ids,
                   current.role.name==String(target.prefix(1)) else {
-                throw ScopeError("下一段或双卡绑定已改变，停止批量读取")
+                throw ScopeError("Next segment or dual-board binding changed. Batch read stopped")
             }
             if stop.requested {break}
             result.append(try read(current))
@@ -142,7 +142,7 @@ struct DepthRequest {
     func runRemaining(manifest:URL,directory:URL,stop:StreamStop,
                       progress:@escaping @Sendable (String)->Void={_ in}) throws -> [DepthFile] {
         let marker=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
-                                                         reason:"PXIe-5160 顺序回传长记录")
+                                                         reason:"PXIe-5160 sequential deep record transfer")
         defer {ProcessInfo.processInfo.endActivity(marker)}
         return try remaining(stop:stop,select:{try Self.selected(Chassis.scan())}) { next in
             progress(next.label)

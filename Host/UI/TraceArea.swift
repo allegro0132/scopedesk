@@ -21,7 +21,7 @@ struct TraceArea: View {
                     Text("·").foregroundStyle(.secondary)
                     Text(metric(Double(max(1, count - 1)) * wave.intervalS / 10, "s/div"))
                     Spacer()
-                    Text(model.triggerRelative ? "触发相对时间" : "文件时间")
+                    Text(model.triggerRelative ? "Trigger-relative Time" : "File Time")
                 }.font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary)
                 GeometryReader { geo in
                     ZStack {
@@ -40,7 +40,7 @@ struct TraceArea: View {
                                 marker(cursor, visible, .white, size, &context)
                             }
                         }
-                        if channels.isEmpty { Text("点击上方通道名显示波形").foregroundStyle(.secondary) }
+                        if channels.isEmpty { Text("Select a channel above to show its waveform").foregroundStyle(.secondary) }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 7))
                     .contentShape(Rectangle())
@@ -62,27 +62,27 @@ struct TraceArea: View {
                     } else {
                         Text(metric(time(start, wave, window), "s"))
                         Spacer()
-                        Text("移动指针读取采样值").foregroundStyle(.secondary)
+                        Text("Move the pointer to read sample values").foregroundStyle(.secondary)
                         Spacer()
                         Text(metric(time(visible.upperBound - 1, wave, window), "s"))
                     }
                 }.font(.system(.caption, design: .monospaced)).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
                 HStack {
-                    Label("缩放", systemImage: "magnifyingglass")
+                    Label("Zoom", systemImage: "magnifyingglass")
                     Slider(value: $zoom, in: 1...max(1.01, min(Double(window.range.count) / 8, 100)))
                         .disabled(window.range.count < 10)
-                    Text("位置")
+                    Text("Position")
                     Slider(value: $pan, in: 0...1).disabled(count == window.range.count)
-                    Button("复位") { zoom = 1; pan = 0 }
+                    Button("Reset") { zoom = 1; pan = 0 }
                 }.controlSize(.small)
             } else {
                 ZStack {
                     graticule
                     VStack(spacing: 10) {
                         Image(systemName: "waveform").font(.system(size: 28)).foregroundStyle(.cyan)
-                        Text("打开文件查看波形").font(.title3.bold())
-                        Text("电压 CSV   /   Binary16 JSON   /   PXCAP   /   DMA 记录").foregroundStyle(.secondary)
-                        Button("选择文件…") { model.open(settingsFile: false) }
+                        Text("Open a file to view its waveform").font(.title3.bold())
+                        Text("Voltage CSV   /   Binary16 JSON   /   PXCAP   /   DMA Record").foregroundStyle(.secondary)
+                        Button("Choose File…") { model.open(settingsFile: false) }
                             .disabled(model.busy).padding(.top, 4)
                     }.padding(22).background(Color(white: 0.065).opacity(0.9), in: RoundedRectangle(cornerRadius: 12))
                 }.clipShape(RoundedRectangle(cornerRadius: 7))

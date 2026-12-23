@@ -9,7 +9,7 @@ struct JointGateReport: Codable, Equatable {
     let observationUS,cursorBytes:[Int]
     let stoppedBytes:Int
     let words:[UInt64]
-    static var invalid:ScopeError {ScopeError("双卡模拟开始触发的门限、路由、时序或写指针不一致")}
+    static var invalid:ScopeError {ScopeError("Dual-board analog start threshold, routing, timing or write pointer is inconsistent")}
 
     static func status(_ before:Int,_ x:Int,source:Bool,active:Bool) -> Bool {
         guard [0,2,0x4000].contains(before) else {return false}

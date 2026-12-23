@@ -12,7 +12,7 @@ struct StreamCache {
         guard selector>=PXIeStreamFirst else { return try scalar(selector) }
         let block=(selector-PXIeStreamFirst)/PXIeStreamSelectorStride
         let method=(selector-PXIeStreamFirst)%PXIeStreamSelectorStride
-        guard block<PXIeStreamBlocks else { throw ScopeError("缓存窗口编号越界") }
+        guard block<PXIeStreamBlocks else { throw ScopeError("Cached window index out of range") }
         guard (PXIeWaveFirst...PXIeStreamLast).contains(method) else {
             return try scalar(selector)
         }
@@ -23,12 +23,12 @@ struct StreamCache {
         let key=PXIeStreamFirst+block*PXIeStreamSelectorStride+PXIeStreamPageFirst+index
         if cachedKey != key {
             let next=try page(key,bytes)
-            guard next.count*8==bytes else { throw ScopeError("缓存页字节数不符") }
+            guard next.count*8==bytes else { throw ScopeError("Cached page byte count mismatch") }
             words=next
             cachedKey=key
             pagesRead+=1
         }
-        guard local+PXIeWaveScalars<=words.count else { throw ScopeError("缓存页边界错误") }
+        guard local+PXIeWaveScalars<=words.count else { throw ScopeError("Invalid cached page boundary") }
         return Array(words[local..<(local+PXIeWaveScalars)])
     }
 }
@@ -170,14 +170,14 @@ struct StreamBlocks: Encodable {
         let lo=Self.low,hi=Self.high,pair=Self.pair
         func values(_ selector:Int) throws -> [UInt64] {
             let v=try read(selector)
-            guard v.count==16 else { throw ScopeError("流式读取状态不完整") }
+            guard v.count==16 else { throw ScopeError("Incomplete stream read state") }
             return v
         }
         let n=PXIeStreamBlocks
         guard s.count==16, ["A","B"].contains(card),lo(s[0])<=n,hi(s[0])<=lo(s[0]),lo(s[1])<n,hi(s[1])<=1,
               pair(s[3])==[PXIeStreamDivisor,PXIeStreamNormalADC],pair(s[4])==[PXIeStreamBlockBytes,PXIeStreamOverlap],
               pair(s[5])==[PXIeStreamStride,PXIeStreamDeadlineUS],lo(s[9])<=PXIeStreamStartupPolls,hi(s[9])<=n+1,s[10]<=UInt64(PXIeShotCount),s[11...].allSatisfy({ $0==0 })
-        else { throw ScopeError("流式缓冲配置或计数不符") }
+        else { throw ScopeError("Stream buffer configuration or count mismatch") }
         let v=try values(PXIeStreamMeta), t=try values(PXIeStreamTrace)
         self.card=card
         registryID=id
@@ -344,7 +344,7 @@ struct StreamBlocks: Encodable {
     }
 
     func data() throws -> Data {
-        guard verified else { throw ScopeError("流式采集未通过校验") }
+        guard verified else { throw ScopeError("Stream capture failed verification") }
         var result=Data(capacity:retainedBytes)
         for b in windows { result.append(try b.wave.data().prefix(PXIeStreamBlockBytes)) }
         return result

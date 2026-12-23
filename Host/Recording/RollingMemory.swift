@@ -253,7 +253,7 @@ struct RollingDetail:Equatable,Sendable {
 /// until both full head copies agree. Absolute group numbers never wrap.
 final class RollingMemory: @unchecked Sendable {
     static let sizes=[16,32,64,128,256,512,1024]
-    static var invalid:ScopeError {ScopeError("Live 采集数据、读写顺序或设备状态异常")}
+    static var invalid:ScopeError {ScopeError("Invalid live capture data, read/write order or device state")}
     static let tile=Int(PXIeRollingTileBytes)
     let rate:RollingRate
     let capacity:Int

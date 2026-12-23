@@ -10,7 +10,7 @@ import Foundation
                       card.probe["ProbeVersion"]==v && card.probe["PCICommand"]==0 &&
                       card.probe["CrossArmed"]==nil && card.probe["CrossReady"]==nil &&
                       Chassis.pendingTriggerWait(card.registryID)==nil
-                  }) else {throw ScopeError("触发前版本、设备或等待状态不符")}
+                  }) else {throw ScopeError("Version, device or wait state mismatch before trigger")}
             print("Topology: only 2 / 3 / 4 and no waiting flag")
         } catch {
             print(error.localizedDescription)

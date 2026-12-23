@@ -14,7 +14,7 @@ struct TickReport:Codable,Equatable {
     static let command=TickReceiver.frequency.command,cache="tick-cache"
     let receiver:TickReceiver?
     var selected:TickReceiver {receiver ?? .frequency}
-    static var invalid:ScopeError { ScopeError("内部计数器路由、时间戳或停机证据不完整") }
+    static var invalid:ScopeError { ScopeError("Incomplete internal counter routing, timestamp or stop evidence") }
     let card,registryID:String
     let words:[UInt64]
     let records,activeUS:Int

@@ -199,25 +199,25 @@ def write_package(output, file, folder, info, hashes):
     require(not info['fixture'], 'synthetic records cannot be released as device data')
     require(output.suffix == '.zip', 'use a new .zip file')
     fixed=info.get('fixedOffsets',False)
-    mode='双卡固定偏置边沿采集' if fixed else '双卡机内阶跃采集'
-    meaning=('paired.fixedLevels 分别按两张卡的校准表估算电压，物理输入仍待验证。' if fixed else
-             'internalSteps 和 offsetStepScale 仅描述 A 的机内偏置变化。')
+    mode='Dual-board Fixed-offset Edge Capture' if fixed else 'Dual-board Internal-step Capture'
+    meaning=('paired.fixedLevels estimates voltage using the calibration table for each board. Physical inputs are unverified.' if fixed else
+             'internalSteps and offsetStepScale describe the internal offset change on A only.')
     count = info.get('recordsPerCard', 2)
-    spans = f'AB1 至 AB{count}' if count>=4 else 'AB1 和 AB2'
-    interval = (f'intervals 记录 {count*(count-1)//2} 组触发间隔。intervalDeltaTicks 为 B 的首末间隔减去 A 的首末间隔。'
-                if count>=4 else 'intervalDeltaTicks 为 B 的段间隔减去 A 的段间隔。')
+    spans = f'AB1 through AB{count}' if count>=4 else 'AB1 and AB2'
+    interval = (f'intervals lists {count*(count-1)//2} trigger intervals. intervalDeltaTicks subtracts the first-to-last interval of A from that of B.'
+                if count>=4 else 'intervalDeltaTicks subtracts the inter-segment interval of A from that of B.')
     notes = (
         f'NI SD200 · PXIe-5160 · {mode}\n\n'
-        f"{info['triggerInput']} 硬件{'上升沿' if info['rising'] else '下降沿'}，门限 {info['levelMV']} mV，"
-        f'通过 PXI_Trig0 送至 B。两张卡各记录 {count} 段，外部输入断开。\n'
-        f'{spans} 各有三个按编号连续的 CSV 分卷。sample 为段内组号，'
-        f"从 0 开始，参考组为 {info.get('pretriggerGroups',PRE)}。AL0 至 AL3 来自 A，BL0 至 BL3 来自 B。\n"
-        '八列均为 10 位有符号原始码。它们是两卡的 DMA 字序，不能直接视为八个物理通道。\n'
-        f'index.json 的时间计数独立起算，{interval}'
-        '两卡按各自参考组对齐，未校准卡间延迟、绝对时基和 BNC 电压。'
+        f"Hardware {'rising edge' if info['rising'] else 'falling edge'} on {info['triggerInput']} at {info['levelMV']} mV, "
+        f'routed to B over PXI_Trig0. Each board recorded {count} segments with external inputs disconnected.\n'
+        f'Each of {spans} has three sequentially numbered CSV chunks. sample is the group index within the segment, '
+        f"starting at zero, with reference group {info.get('pretriggerGroups',PRE)}. AL0 through AL3 come from A and BL0 through BL3 from B.\n"
+        'All eight columns contain signed 10-bit raw codes. They represent DMA word order across both boards, with physical channel mapping unverified.\n'
+        f'Time counts in index.json start independently. {interval} '
+        'Boards align to their own reference group. Inter-board delay, absolute timebase and BNC voltages are uncalibrated. '
         f'{meaning}\n'
-        'ScopeDesk 可直接打开 .pxjoint 或单个 CSV 分卷。'
-        'verification.json 为从设备数据与两张校准表独立复算的结果。\n'
+        'ScopeDesk can open the .pxjoint archive or an individual CSV chunk. '
+        'verification.json contains results independently calculated from device data and both calibration tables.\n'
     ).encode()
     extras = {'README.txt': notes, 'verification.json': canonical(info)+b'\n'}
     sums = dict(hashes)

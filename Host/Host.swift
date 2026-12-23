@@ -8,7 +8,7 @@ final class ExtensionRequest: NSObject, OSSystemExtensionRequestDelegate {
 
     func submit(activate: Bool) {
         guard let id = Bundle.main.bundleIdentifier else {
-            update("请运行 /Applications 中已签名的 PXIeHost.app", 1)
+            update("Run the signed PXIeHost.app in /Applications", 1)
             return
         }
         let identifier = id + ".probe"
@@ -26,11 +26,11 @@ final class ExtensionRequest: NSObject, OSSystemExtensionRequestDelegate {
     }
 
     func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
-        update("请在系统设置的「通用 → 登录项与扩展 → PXIeHost」中批准。", nil)
+        update("Approve PXIeHost in System Settings → General → Login Items & Extensions.", nil)
     }
 
     func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
-        update(result == .completed ? "扩展请求完成。双卡实际绑定请用 status 确认。" : "系统报告重启后生效，请用 status 复查。", 0)
+        update(result == .completed ? "Extension request completed. Use status to confirm both driver bindings." : "The system reports that a restart is required. Check again with status.", 0)
     }
 
     func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
@@ -65,213 +65,213 @@ struct ReplayReport: Encodable {
 enum PXIeHost {
     static var usage: String {
         var help = """
-    PXIeHost                           打开 Mac 面板
-    PXIeHost activate | deactivate     管理 DriverKit 扩展
-    PXIeHost status [--require-capabilities|--require-inventory|--require-alignment]  读取本机机箱、双卡和板卡能力
-    PXIeHost example [finite|continuous]   输出设置，finite 为全速多段，continuous 为降采样连续流
-    PXIeHost plan [settings.json]      预检采样和触发配置，不写硬件
-    PXIeHost front-plan [settings.json] 预检 5160 前端档位与虚拟总线编码，不写硬件
-    PXIeHost preflight [settings.json] 结合本机双卡计算端口与传输预算
-    PXIeHost firmware 5162.cfg         离线核验 5160 所用的主映像，不写板卡
+    PXIeHost                           Open the Mac control panel
+    PXIeHost activate | deactivate     Manage the DriverKit extension
+    PXIeHost status [--require-capabilities|--require-inventory|--require-alignment]  Inspect the local chassis, both boards and board capabilities
+    PXIeHost example [finite|continuous]   Print settings for full-rate segmented or decimated continuous capture
+    PXIeHost plan [settings.json]      Validate sample and trigger settings without writing to hardware
+    Validate 5160 front-end ranges and virtual bus codes without writing to hardware
+    Calculate port and transfer budgets for the local board pair
+    PXIeHost firmware 5162.cfg         Verify the 5160 main image offline without writing to the board
     PXIeHost window-info <vNN-session.json|*.raw> [A1|A2|B1|B2|AL|BL|AR|BR|AS|BS]
-    PXIeHost pair-export <vNN-session.json> out.csv    共用触发，两卡两段原始码
+    PXIeHost pair-export <vNN-session.json> out.csv    Export raw codes for two segments per board from a shared trigger
     PXIeHost window-export <vNN-session.json|*.raw> out.csv [A1|A2|B1|B2|AL|BL|AR|BR|AS|BS]
-    PXIeHost joint-levels AB.pxjoint                 复核固定偏置共触发记录，按各卡校准表计算 2、4、8 或 16 段电平，保留各路端接与耦合
-    PXIeHost listener-levels AB.pxjoint              复核整组后按接收卡 B 的固定零点计算 2、4、8 或 16 段表算电平，需要 v127 及以上
-    PXIeHost duo-clock AB.pxduo                       在共同时间段比较两卡写指针速度，不推断相位
-    PXIeHost duo-codes AB.pxduo                       同时核对双卡清单、交替回传时间和每卡四列 ADC 整段统计
-    PXIeHost stream-response <轮1.pxstream> <轮2.pxstream> <轮3.pxstream> <轮4.pxstream>    用四轮偏置对照识别同卡内部输入
-    PXIeHost stream-probe <*.pxstream|AB.pxduo>         核对各列是否符合 1 kHz 方波，仅回放，不启用输出
-    PXIeHost stream-levels <*.pxstream|AB.pxduo>        核对同目录前端与 ADC 微调回执，分频 750、1250、6250 或有完整双输入时钟回执的记录可输出表算毫伏。机内阶跃仅显示原始码
-    PXIeHost stream-start-levels <A|B.pxstream、A|B-no-start.json、AB.pxduo 或 AB-no-start.json>   v211 起复核等待边沿的表算门限。v213 双卡必须整组验证
-    PXIeHost stream-codes input.pxstream              逐列统计已验收的连续流，均值、交流及总有效值、量程边界命中次数
-    PXIeHost stream-info input.pxstream               核验每窗、停机状态和全文件摘要
-    PXIeHost stream-export input.pxstream out.csv      导出去重后的全部四列原始码
-    PXIeHost depth-info input.pxdepth            核对完整全速记录、事件和四段短窗
-    PXIeHost depth-raw input.pxdepth output.raw  导出不含对齐余量的四列原始字
-    PXIeHost depth-pair A1.pxdepth B1.pxdepth out.csv  导出同段双卡全长对照，按估计参考位置分组
-    PXIeHost stream-budget <*.pxstream|AB.pxduo>    统计回传速率、写指针余量和读窗耗时，按卡输出
-    PXIeHost stream-clock <*.pxstream>        只读比较写指针与 Mac 计时，未校准
-    PXIeHost step-ranges <*.pxburst|*.pxjoint>  逐列比较机内阶跃的过阈位置、等效变化量和共触发的六组段间隔
-    PXIeHost step-audit <*.pxedge|*.pxfast|*.pxburst|*.pxjoint>  只读复算机内阶跃的门限、等效变化和校准表偏差
-    PXIeHost lanes-return <*.pxreturn>  复核回程 DAC、锁存时间及参考后穿越
-    PXIeHost lanes-timing <*.pxinput|*.pxpassive|*.pxfast|*.pxburst|*.pxjoint|*.pxedge>  导出模拟触发的组内分数及相邻段间隔，双卡记录仅 A
-    PXIeHost lanes-levels <*.pxinput|*.pxpassive|*.pxmanual>  固定偏置各段的表算电平、RMS、边界码和采样穿越位置
-    PXIeHost lanes-audit <*.pxdepth|*.pxfast|*.pxburst|*.pxjoint|*.pxstream|*.pxduo|*.pxinput|*.pxpassive|*.pxmanual|*.pxreturn>  只读复核每卡四列在五个组间距的相关性
-    PXIeHost lanes-export <vNN-session.json|*.pxstream|*.pxdepth|*.pxedge|*.pxfast|*.pxburst|*.pxjoint|*.pxduo|*.pxinput|*.pxpassive|*.pxmanual|*.pxreturn> <新目录>  输出 ScopeDesk 可读的四列或八列有符号原始码
-    波形回放和导出仅读本地文件。window-export 保留板载字序号，pair-export 以每个参考位置为零配对。
+    PXIeHost joint-levels AB.pxjoint                 Verify fixed-offset shared-trigger records and calculate levels for 2, 4, 8 or 16 segments with each board's calibration, retaining termination and coupling
+    PXIeHost listener-levels AB.pxjoint              Verify the full set and calculate levels for 2, 4, 8 or 16 segments using receiver B's fixed zero and calibration. Requires v127 or later
+    PXIeHost duo-clock AB.pxduo                       Compare board write-pointer rates over a common interval without inferring phase
+    PXIeHost duo-codes AB.pxduo                       Verify board inventory, alternating transfer timing and full-record statistics for each board's four ADC lanes
+    PXIeHost stream-response <round1.pxstream> <round2.pxstream> <round3.pxstream> <round4.pxstream>    Identify internal input lanes by comparing four offset runs on one board
+    PXIeHost stream-probe <*.pxstream|AB.pxduo>         Check each lane for a 1 kHz square wave in playback. Leaves output disabled
+    PXIeHost stream-levels <*.pxstream|AB.pxduo>        Verify adjacent front-end and ADC trim receipts. Records with divisors 750, 1250 or 6250 or complete dual-input clock evidence can show calibrated mV. Internal steps show raw codes only
+    PXIeHost stream-start-levels <A|B.pxstream | A|B-no-start.json | AB.pxduo | AB-no-start.json>   Verify edge-wait thresholds using calibration from v211. Verify both boards as a set on v213
+    PXIeHost stream-codes input.pxstream              Show mean, AC RMS, total RMS and range-limit hits per lane in a verified stream
+    PXIeHost stream-info input.pxstream               Verify each window, the stop state and the full-file digest
+    PXIeHost stream-export input.pxstream out.csv      Export all four lanes of deduplicated raw codes
+    PXIeHost depth-info input.pxdepth            Verify a complete full-rate recording, events and four short windows
+    PXIeHost depth-raw input.pxdepth output.raw  Export four lanes of raw words without alignment padding
+    PXIeHost depth-pair A1.pxdepth B1.pxdepth out.csv  Export full-length paired segments grouped by estimated reference position
+    PXIeHost stream-budget <*.pxstream|AB.pxduo>    Report transfer rate, write-pointer headroom and window read times per board
+    PXIeHost stream-clock <*.pxstream>        Compare write-pointer progress against the Mac clock without calibration
+    PXIeHost step-ranges <*.pxburst|*.pxjoint>  Compare internal-step crossings and equivalent changes per lane and all six shared-trigger segment intervals
+    PXIeHost step-audit <*.pxedge|*.pxfast|*.pxburst|*.pxjoint>  Recalculate internal-step thresholds, equivalent changes and calibration deviations from a saved record
+    PXIeHost lanes-return <*.pxreturn>  Verify return DAC, latch time and post-reference crossing
+    PXIeHost lanes-timing <*.pxinput|*.pxpassive|*.pxfast|*.pxburst|*.pxjoint|*.pxedge>  Export analog trigger fractions within each group and adjacent segment intervals. Board A only for dual-board records
+    PXIeHost lanes-levels <*.pxinput|*.pxpassive|*.pxmanual>  Calculate calibrated segment levels, RMS, limit codes and sample crossings for fixed-offset records
+    PXIeHost lanes-audit <*.pxdepth|*.pxfast|*.pxburst|*.pxjoint|*.pxstream|*.pxduo|*.pxinput|*.pxpassive|*.pxmanual|*.pxreturn>  Check each board's four-lane correlations at five group lags in a saved record
+    PXIeHost lanes-export <vNN-session.json|*.pxstream|*.pxdepth|*.pxedge|*.pxfast|*.pxburst|*.pxjoint|*.pxduo|*.pxinput|*.pxpassive|*.pxmanual|*.pxreturn> <new-directory>  Export four or eight lanes of signed raw codes for ScopeDesk
+    Playback and export read local files only. window-export retains onboard word indexes. pair-export aligns each pair to its reference position.
     PXIeHost archive-info input.pxcap [record]
     PXIeHost archive-export input.pxcap out.csv [record [first [count]]]
     PXIeHost archive-raw input.pxcap out.csv [record [first [count]]]
-    pxcap 须通过全文件校验。段号从 1 起，段内点号从 0 起，一次至多 200 万点。raw 为有符号码，export 需要标定。
+    pxcap requires full-file verification. Segment numbers start at 1 and sample indexes at 0. Read up to 2,000,000 samples per request. raw returns signed codes. export requires calibration.
     PXIeHost analyze input [settings.json]
     PXIeHost export input out.csv [settings.json [record]]
-    input 为带 time_s 列的 CSV 或带增益的 Binary16 JSON。record 从 1 起算。
+    Use a CSV with time_s or Binary16 JSON with gain. Record numbering starts at 1.
     """
         #if PXIE_TOPAZ_CLIENT
         let roles = TopazClient.allCases.map(\.name).joined(separator: "|")
-        help += "\nPXIeHost fpga-query \(roles)            仅测试与指定卡的授权连接"
-        help += "\nPXIeHost fpga-recheck \(roles)          复核本次配置的完成位和 Ohio 标识"
+        help += "\nPXIeHost fpga-query \(roles)            Test authorized access to the selected board"
+        help += "\nPXIeHost fpga-recheck \(roles)          Recheck the current configuration done bit and Ohio signature"
         #if PXIE_DMA_MAP
         #if PXIE_DMA_LINK
         #if PXIE_DMA_STAMP
         #if PXIE_TOPAZ_A && PXIE_TOPAZ_B
-        help += "\nPXIeHost joint-input-disconnected <A-ID> <B-ID> <目录> 0|1 rising|falling <mV> [<偏置0> <偏置1>] [ac0|ac1|ac01] [50r0|50r1|50r01] [h1|h5|h10] [B <偏置0> <偏置1> [ac0|ac1|ac01] [50r0|50r1|50r01]] [4r|8r|16r] [pre25|pre50|pre75] [hold2500us|hold5000us|hold10000us|hold20000us] [wait100ms|wait200ms]    断线，A 硬件边沿经 PXI_Trig0 触发双卡，默认两段，未满仅保存到期证据。默认等待 40 ms，释抑上限随段数和等待档变化"
-        help += "\nPXIeHost joint-series-disconnected <A-ID> <B-ID> <目录> 1|2|3|4 0|1 rising|falling mV    断线时按轮次显式申请一组四段，须使用新目录"
-        help += "\nPXIeHost joint-burst-disconnected <A-ID> <B-ID> <目录> [0|1 rising|falling mV [4r|8r|16r]]    断线时一次武装，A 的比较器经 PXI_Trig0 共触发两卡，默认各四段，限两卡 1 Vpp 20 MHz，默认 A0 上升 0 mV，可设 ±40 mV，步长 5 mV"
-        help += "\nPXIeHost joint-edge-once <A-ID> <B-ID> <目录> [0|1 rising|falling mV]    仅断线，A 模拟边沿经 PXI_Trig0 共触发两卡各两段，生成 AB.pxjoint"
-        help += "\nPXIeHost prepare-disconnected <A-ID> <B-ID> <新目录>    断线状态下准备双卡并保存报告"
-        help += "\nPXIeHost deferred-disconnected A|B <0xID>    两段均停止后才启动事件 DMA"
-        help += "\nPXIeHost pair-timed-disconnected <A-ID> <B-ID>    断线共用触发，依次回传两卡事件"
-        help += "\nPXIeHost pair-events-disconnected <A-ID> <B-ID>    断线双段共用参考，B 在完成后回传事件"
-        help += "\nPXIeHost pair-trigger-disconnected <A-ID> <B-ID>    断线测试 A 经 PXI_Trig0 触发 B 两次，仅板载记录"
-        help += "\nPXIeHost listen-disconnected A|B <0xID>    断线测试 PXI_Trig0 等待状态，只接收，无 DMA"
-        help += "\nPXIeHost save-cache <finite|shared|continuous> <轮次> <新目录>    只读两卡缓存，完整校验后保存"
-        help += "\nPXIeHost acquire-disconnected <finite|shared|continuous> <轮次> <A_ID> <B_ID> <新目录>    已准备且外部线缆断开时采集一次"
-        help += "\nPXIeHost depth-rest-disconnected A1|A2|B1|B2 <A-ID> <B-ID> <vNN-session.json> <长记录目录>    从指定的下一段依序读到 B2，Ctrl-C 在段间停止"
-        help += "\nPXIeHost depth-read-disconnected A1|A2|B1|B2 <A-ID> <B-ID> <vNN-session.json> <长记录目录>    共用触发后读取当前段，不再武装"
-        help += "\n20s-pxi0、150s-pxi0、900s-pxi0 仅限机箱隔离且 PXI_Trig0 空闲。A 发一次开始触发，B 接收。纯时长参数使用独立启动。"
-        help += "\nPXIeHost duo-stream-disconnected | duo-front-disconnected <A-ID> <B-ID> <空目录> [4s|10s|16s|20s|20s-pxi0|150s-pxi0|900s-pxi0|30s|40s|45s|60s|120s|150s|180s|300s|900s]    断线双卡并行采集，交替回传。默认 8 秒。4/10/30/45/180 秒分频 1250，8/60 秒分频 2500，16/120 秒分频 5000，20/150/900 秒分频 6250，40/300 秒分频 12500。Ctrl-C 等两卡的当前逻辑窗口完整回传后停止。duo-front 可追加 [A n0 n1 [acX] [50rY]] [B n0 n1 [acX] [50rY]]"
-        help += "\nPXIeHost stream-disconnected A|B 1 <A-ID> <B-ID> <录制目录> 1 wide   断线分步验证 326 个大窗口，双卡前端均为 1 Vpp、20 MHz、1 MΩ 直流零偏置"
-        help += "\nPXIeHost stream-disconnected A|B 20|40 <A-ID> <B-ID> <录制目录> 1 wait 0|1 rising|falling <mV> [h1|h5|h10]   断线等待模拟边沿，门限为所选通道量程的 −25% 至 +25%，步长 0.25%，可选回差为量程的 1%、5% 或 10%。无沿只保存停机报告。"
-        help += "\nPXIeHost stream-disconnected A|B 1|2|3|4|8|10|12|16|18|20|30|40|45|60|120|150|180|300|900 <A-ID> <B-ID> <录制目录> [轮次] [finite1|finite2|depth|front [偏置步数0 偏置步数1 [ac0|ac1|ac01] [50r0|50r1|50r01]]]    断线连续写盘，Ctrl-C 请求提前停止。3/18 秒为分频 750，只提供原始码。45、180 秒为分频 1250，900 秒为分频 6250。这三档允许跨界，完成 A 后 B 须选相同时长，结束后不能续轮。A 新建目录，B 选择同一目录。"
-        help += "\nPXIeHost read-pair-disconnected <A-ID> <B-ID> <新目录>    已有双卡事件后回传四段，不重新武装"
-        help += "\n    shared 为第 1 轮，未分频，A 经背板共同触发两卡两段。finite 为 1 或 2 轮中的一轮，各卡先后两段。continuous 为第 1 轮，各卡先后 264 窗。"
+        help += "\nPXIeHost joint-input-disconnected <A-ID> <B-ID> <directory> 0|1 rising|falling <mV> [<offset0> <offset1>] [ac0|ac1|ac01] [50r0|50r1|50r01] [h1|h5|h10] [B <offset0> <offset1> [ac0|ac1|ac01] [50r0|50r1|50r01]] [4r|8r|16r] [pre25|pre50|pre75] [hold2500us|hold5000us|hold10000us|hold20000us] [wait100ms|wait200ms]    With cables disconnected, use A's hardware edge over PXI_Trig0 to trigger both boards. Defaults to two segments and 40 ms. An incomplete run saves timeout evidence only. Maximum holdoff depends on segment count and wait time"
+        help += "\nPXIeHost joint-series-disconnected <A-ID> <B-ID> <directory> 1|2|3|4 0|1 rising|falling mV    With cables disconnected, request one four-segment set by round. Use a new directory"
+        help += "\nPXIeHost joint-burst-disconnected <A-ID> <B-ID> <directory> [0|1 rising|falling mV [4r|8r|16r]]    With cables disconnected, arm once and trigger both boards from A's comparator over PXI_Trig0. Defaults to four segments per board, 1 Vpp and 20 MHz on both boards, and A0 rising at 0 mV. Supports ±40 mV in 5 mV steps"
+        help += "\nPXIeHost joint-edge-once <A-ID> <B-ID> <directory> [0|1 rising|falling mV]    With cables disconnected, trigger two segments per board using A's analog edge over PXI_Trig0 and write AB.pxjoint"
+        help += "\nPXIeHost prepare-disconnected <A-ID> <B-ID> <new-directory>    Prepare both boards with cables disconnected and save the report"
+        help += "\nPXIeHost deferred-disconnected A|B <0xID>    Start event DMA after both segments stop"
+        help += "\nPXIeHost pair-timed-disconnected <A-ID> <B-ID>    Use a shared trigger with cables disconnected and transfer events from both boards in order"
+        help += "\nPXIeHost pair-events-disconnected <A-ID> <B-ID>    Capture two shared-reference segments with cables disconnected and transfer B's events after completion"
+        help += "\nPXIeHost pair-trigger-disconnected <A-ID> <B-ID>    With cables disconnected, test A triggering B twice over PXI_Trig0 using onboard recording only"
+        help += "\nPXIeHost listen-disconnected A|B <0xID>    Check PXI_Trig0 wait state with cables disconnected. Receive only, without DMA"
+        help += "\nPXIeHost save-cache <finite|shared|continuous> <round> <new-directory>    Read both board caches and save after complete verification"
+        help += "\nPXIeHost acquire-disconnected <finite|shared|continuous> <round> <A_ID> <B_ID> <new-directory>    Capture once after preparation with external cables disconnected"
+        help += "\nPXIeHost depth-rest-disconnected A1|A2|B1|B2 <A-ID> <B-ID> <vNN-session.json> <deep-record-directory>    Read sequentially from the specified next segment through B2. Ctrl-C stops between segments"
+        help += "\nPXIeHost depth-read-disconnected A1|A2|B1|B2 <A-ID> <B-ID> <vNN-session.json> <deep-record-directory>    Read the current segment after a shared trigger without rearming"
+        help += "\nUse 20s-pxi0, 150s-pxi0 and 900s-pxi0 only with an isolated chassis and idle PXI_Trig0. A sends one start trigger to B. A duration alone selects independent starts."
+        help += "\nPXIeHost duo-stream-disconnected | duo-front-disconnected <A-ID> <B-ID> <empty-directory> [4s|10s|16s|20s|20s-pxi0|150s-pxi0|900s-pxi0|30s|40s|45s|60s|120s|150s|180s|300s|900s]    Capture both boards in parallel with cables disconnected and alternate transfers. Default 8 s. Divisors by duration in seconds are 1250 for 4/10/30/45/180, 2500 for 8/60, 5000 for 16/120, 6250 for 20/150/900 and 12500 for 40/300. Ctrl-C waits for both current logical windows to finish. duo-front also accepts [A n0 n1 [acX] [50rY]] [B n0 n1 [acX] [50rY]]"
+        help += "\nPXIeHost stream-disconnected A|B 1 <A-ID> <B-ID> <recording-directory> 1 wide   Verify 326 wide windows with cables disconnected. Both front ends use 1 Vpp, 20 MHz, 1 MΩ DC and zero offset"
+        help += "\nPXIeHost stream-disconnected A|B 20|40 <A-ID> <B-ID> <recording-directory> 1 wait 0|1 rising|falling <mV> [h1|h5|h10]   Wait for an analog edge with cables disconnected. Threshold spans ±25% of the selected range in 0.25% steps. Optional hysteresis is 1%, 5% or 10%. With no edge, save only the stop report."
+        help += "\nPXIeHost stream-disconnected A|B 1|2|3|4|8|10|12|16|18|20|30|40|45|60|120|150|180|300|900 <A-ID> <B-ID> <recording-directory> [round] [finite1|finite2|depth|front [offset-steps0 offset-steps1 [ac0|ac1|ac01] [50r0|50r1|50r01]]]    Stream to disk with cables disconnected. Ctrl-C requests early stop. The 3 s and 18 s profiles use divisor 750 and provide raw codes only. The 45 s and 180 s profiles use divisor 1250 and 900 s uses 6250. These three profiles allow wraps and end the round. B must use A's duration and directory. Start A in a new directory."
+        help += "\nPXIeHost read-pair-disconnected <A-ID> <B-ID> <new-directory>    Transfer four segments after both boards have events, without rearming"
+        help += "\n    shared uses round 1, full rate and two segments per board, triggered by A over the backplane. finite selects round 1 or 2, with two segments per board in sequence. continuous uses round 1 and 264 windows per board in sequence."
         #endif
-        help += "\nPXIeHost stream-blocks \(roles) [out.raw]   读取已保存的连续窗口，核验后按组去重导出"
-        help += "\nPXIeHost record-events \(roles) [1|2]    只读已保存的板载触发事件"
-        help += "\nPXIeHost dma-wave \(roles) [out.raw]   核对只读缓存，导出原始字节"
-        help += "\nPXIeHost finite \(roles) [1|2]    只读板载记录的计数与停机状态"
-        help += "\nPXIeHost edge-record-cache \(roles)   只读本次模拟边沿、事件和两段波形缓存"
-        help += "\nPXIeHost front-test-cache|edge-test-cache \(roles)    复核本次已保存的前端和硬件触发报告"
-        help += "\nPXIeHost input-cache A|B   只读固定偏置接收结果"
-        help += "\nPXIeHost input-disconnected A|B <A-ID> <B-ID> 0|1 rising|falling <mV> [<偏置0> <偏置1>] [ac0|ac1|ac01] [50r0|50r1|50r01] [h1|h5|h10] [1r|4r|8r|16r] [pre25|pre50|pre75] [hold2500us|hold5000us|hold10000us|hold20000us] [arm1…4|series1…4|wait100ms|wait200ms] <目录>   断线，一次武装等待 1、2、4、8 或 16 个边沿。默认 40 ms，延长等待仅限单次武装。arm 仅无段可续时再等，series 仅整组保存后再采。最多手动四次。16r 无 hold。超时只返回报告"
-        help += "\n固定偏置接收与共触发电平按触发输入量程的 0.25% 步进，限 ±25%，使用十进制 mV，例如 50 mVpp 档为 0.125 mV 步进"
-        help += "\nPXIeHost sense-cache A|B   只读已完成的模拟比较器静默检查"
-        help += "\nPXIeHost sense-disconnected A|B <A-ID> <B-ID> 0|1 rising|falling <mV>   断线，检查静默和恢复"
-        help += "\nPXIeHost adc-trim-cache \(roles)       只读 ADC 微调和寄存器读回报告"
-        help += "\nPXIeHost calibration-cache \(roles)   读取已校验的数值缓存，不访问 EEPROM"
-        help += "\nPXIeHost desk-calibration-history \(roles)   读取缓存中的外校和自校日期、次数及温度"
-        help += "\nPXIeHost dma-stamp \(roles)       只读回传测试缓存及原始时间戳"
+        help += "\nPXIeHost stream-blocks \(roles) [out.raw]   Read saved stream windows, verify them and export deduplicated sample groups"
+        help += "\nPXIeHost record-events \(roles) [1|2]    Read saved onboard trigger events"
+        help += "\nPXIeHost dma-wave \(roles) [out.raw]   Verify the read-only cache and export raw bytes"
+        help += "\nPXIeHost finite \(roles) [1|2]    Read onboard record counts and stop state"
+        help += "\nPXIeHost edge-record-cache \(roles)   Read cached analog edge results, events and both waveform segments"
+        help += "\nPXIeHost front-test-cache|edge-test-cache \(roles)    Verify the saved front-end and hardware trigger reports"
+        help += "\nPXIeHost input-cache A|B   Read fixed-offset capture results"
+        help += "\nPXIeHost input-disconnected A|B <A-ID> <B-ID> 0|1 rising|falling <mV> [<offset0> <offset1>] [ac0|ac1|ac01] [50r0|50r1|50r01] [h1|h5|h10] [1r|4r|8r|16r] [pre25|pre50|pre75] [hold2500us|hold5000us|hold10000us|hold20000us] [arm1…4|series1…4|wait100ms|wait200ms] <directory>   Arm once with cables disconnected and wait for 1, 2, 4, 8 or 16 edges. Default wait is 40 ms, with longer waits for single arms only. arm retries only when there are no segments to continue. series captures again only after saving the set. Up to four manual attempts. 16r disallows holdoff overrides. Timeout returns only a report"
+        help += "\nFixed-offset and shared-trigger levels use 0.25% range steps within ±25%. Enter decimal mV, such as 0.125 mV steps for 50 mVpp."
+        help += "\nPXIeHost sense-cache A|B   Read the completed analog comparator quiet check"
+        help += "\nPXIeHost sense-disconnected A|B <A-ID> <B-ID> 0|1 rising|falling <mV>   Check quiet state and recovery with cables disconnected"
+        help += "\nPXIeHost adc-trim-cache \(roles)       Read ADC trim and register readback"
+        help += "\nPXIeHost calibration-cache \(roles)   Read verified cached values without accessing EEPROM"
+        help += "\nPXIeHost desk-calibration-history \(roles)   Read cached external and self-calibration dates, counts and temperatures"
+        help += "\nPXIeHost dma-stamp \(roles)       Read the transfer test cache and raw timestamps"
         #endif
-        help += "\nPXIeHost dma-link \(roles)        只读取链检查缓存"
+        help += "\nPXIeHost dma-link \(roles)        Read the descriptor fetch check cache"
         #endif
-        help += "\nPXIeHost dma-map \(roles)        只读映射检查缓存，不触发 DMA"
+        help += "\nPXIeHost dma-map \(roles)        Read the mapping check cache without starting DMA"
         #endif
         #if PXIE_RESPONSE
-        help += "\nPXIeHost response \(roles)    只读 7 帧偏置测试缓存和各支路的响应"
+        help += "\nPXIeHost response \(roles)    Read the seven-frame offset test cache and each path's response"
         #endif
         #if PXIE_FIFO
-        help += "\nPXIeHost fifo \(roles) pattern|normal [out.csv]    查询或导出缓存的内部图样或正常模式原始短记录，不访问 BAR"
+        help += "\nPXIeHost fifo \(roles) pattern|normal [out.csv]    Inspect or export cached internal-pattern or normal-mode raw short records without accessing BARs"
         #endif
         for role in TopazClient.allCases {
-            help += "\nPXIeHost \(role.command) <0xID>    单次易失性配置 \(role.name) 卡 FPGA，会写入预定寄存器"
+            help += "\nPXIeHost \(role.command) <0xID>    Configure board \(role.name)'s volatile FPGA once. Writes preset registers"
             #if PXIE_SURVEY
-            help += "\nPXIeHost \(role.surveyCommand) <0xID>    单次读取 \(role.name) 卡状态及能力表，仅在跨页时临时切换 EEPROM 窗口"
+            help += "\nPXIeHost \(role.surveyCommand) <0xID>    Read board \(role.name)'s status and capability table once. Temporarily switches EEPROM windows at page boundaries"
             #endif
             #if PXIE_DMA_MAP
             #if PXIE_DMA_LINK
             #if PXIE_DMA_STAMP
-            help += "\nPXIeHost \(role.streamCommand) <0xID>   断开输入，一次武装 \(PXIeStreamBlocks) 个重叠窗口，临时主控"
-            help += "\nPXIeHost \(role.repeatCommand) <0xID>  首轮均通过后，断开输入再武装一次，临时主控"
-            help += "\nPXIeHost \(role.liveCommand) <0xID>  断开输入，等待参考期间只读首个 \(PXIeWaveBytes) 字节窗口，临时主控"
-            help += "\nPXIeHost \(role.recordSecondCommand) <0xID>   首轮全通过后，断开输入再采两段，临时主控"
-            help += "\nPXIeHost \(role.waveSecondCommand) <0xID> <1|2>   断开输入，回传第二轮指定段，临时主控"
-            help += "\nPXIeHost \(role.waveCommand) <0xID> <1|2>   断开输入，按段回传 \(PXIeWaveBytes) 字节 ADC 原始字，临时主控"
-            help += "\nPXIeHost \(role.recordCommand) <0xID>      断开输入，一次武装两段\(["内部图样","正常 ADC"][PXIeRecordNormalADC])及事件，临时主控、限 \(PXIeEventBytes) 字节"
-            help += "\nPXIeHost \(AnalogTest.front.command(role.name)) <0xID> [输入0量程 [带宽 [输入1量程 带宽]]]    断线 1 MΩ 直流七帧测试。量程 50 至 50000 mVpp 共十档，带宽 20、175 或 300 MHz。默认 1000 和 20。两路相同只传一组"
-            help += "\nPXIeHost \(FullAnalogTrial.command(role.name)) <A-ID> <B-ID> <目录> [0|1 rising|falling 门限mV]    断线全速模拟触发两段，门限 -40 到 40，步进 5，默认 A0 上升 B1 下降 0 mV，输出 .pxfast"
-            help += "\nPXIeHost full-edge-\(role.name.lowercased())-round-<2|3|4> <A-ID> <B-ID> <新一轮目录> [0|1 rising|falling 门限mV]    按 A、B 顺序继续断线全速自检"
-            help += "\nPXIeHost \(AnalogCapture.command(role.name)) <0xID> [0|1 rising|falling mV]    断线机内阶跃，÷1250 两段 DMA。默认 A0 上升、B1 下降，0 mV"
-            help += "\nPXIeHost \(AnalogTest.edge.command(role.name)) <0xID>    断线模拟硬件边沿双段测试，无软件参考脉冲"
-            help += "\nPXIeHost \(TomicTrimReport.command(role.name)) <0xID>    外部断线，按 A、B 各应用一次本卡 ADC 校准并读回"
-            help += "\nPXIeHost \(role.calibrationCommand) <0xID>       准备完成后按 A、B 各读一次固定校准区"
-            help += "\nPXIeHost \(role.stampCommand) <0xID>       断开输入，临时主控，一次内部事件与最多 40 字节时间戳 DMA"
+            help += "\nPXIeHost \(role.streamCommand) <0xID>   Disconnect inputs and arm \(PXIeStreamBlocks) overlapping windows once with temporary bus mastering"
+            help += "\nPXIeHost \(role.repeatCommand) <0xID>  After the first round passes, disconnect inputs and arm again with temporary bus mastering"
+            help += "\nPXIeHost \(role.liveCommand) <0xID>  Disconnect inputs and read only the first \(PXIeWaveBytes)-byte window while waiting for reference, with temporary bus mastering"
+            help += "\nPXIeHost \(role.recordSecondCommand) <0xID>   After the first round passes, disconnect inputs and capture two more segments with temporary bus mastering"
+            help += "\nPXIeHost \(role.waveSecondCommand) <0xID> <1|2>   Disconnect inputs and transfer the selected second-round segment with temporary bus mastering"
+            help += "\nPXIeHost \(role.waveCommand) <0xID> <1|2>   Disconnect inputs and transfer \(PXIeWaveBytes) bytes of raw ADC words per segment with temporary bus mastering"
+            help += "\nPXIeHost \(role.recordCommand) <0xID>      Disconnect inputs and arm two \(["internal pattern","normal ADC"][PXIeRecordNormalADC]) segments with events and temporary bus mastering. Limit \(PXIeEventBytes) bytes"
+            help += "\nPXIeHost \(AnalogTest.front.command(role.name)) <0xID> [input0-range [bandwidth [input1-range bandwidth]]]    Run a seven-frame test with cables disconnected at 1 MΩ DC. Ten ranges from 50 to 50000 mVpp and 20, 175 or 300 MHz bandwidth. Defaults to 1000 and 20. Identical inputs return one set"
+            help += "\nPXIeHost \(FullAnalogTrial.command(role.name)) <A-ID> <B-ID> <directory> [0|1 rising|falling threshold-mV]    Capture two full-rate analog-triggered segments with cables disconnected. Threshold −40 to 40 mV in 5 mV steps. Defaults to A0 rising or B1 falling at 0 mV. Writes .pxfast"
+            help += "\nPXIeHost full-edge-\(role.name.lowercased())-round-<2|3|4> <A-ID> <B-ID> <new-round-directory> [0|1 rising|falling threshold-mV]    Continue full-rate self-test with cables disconnected, in A then B order"
+            help += "\nPXIeHost \(AnalogCapture.command(role.name)) <0xID> [0|1 rising|falling mV]    Run an internal step with cables disconnected and transfer two segments at ÷1250. Defaults to A0 rising or B1 falling at 0 mV"
+            help += "\nPXIeHost \(AnalogTest.edge.command(role.name)) <0xID>    Test two analog hardware edge segments with cables disconnected and no software reference pulse"
+            help += "\nPXIeHost \(TomicTrimReport.command(role.name)) <0xID>    Disconnect external cables and apply and read back each board's ADC calibration once, A then B"
+            help += "\nPXIeHost \(role.calibrationCommand) <0xID>       After preparation, read each board's fixed calibration region once, A then B"
+            help += "\nPXIeHost \(role.stampCommand) <0xID>       Disconnect inputs, enable temporary bus mastering and capture one internal event with up to 40 timestamp bytes over DMA"
             #endif
-            help += "\nPXIeHost \(role.linkCommand) <0xID>       临时打开总线主控，一次终止链读取，两路数据流保持关闭"
+            help += "\nPXIeHost \(role.linkCommand) <0xID>       Temporarily enable bus mastering for one terminal descriptor fetch with both data streams disabled"
             #endif
-            help += "\nPXIeHost \(role.mapCommand) <0xID>        检查驱动缓冲映射和状态，不启动 DMA"
+            help += "\nPXIeHost \(role.mapCommand) <0xID>        Check driver buffer mapping and state without starting DMA"
             #endif
             #if PXIE_RESPONSE
-            help += "\nPXIeHost \(role.responseCommand) <0xID>    输入断开，执行一次固定 7 帧偏置响应测试"
+            help += "\nPXIeHost \(role.responseCommand) <0xID>    Run one fixed seven-frame offset response test with inputs disconnected"
             #endif
             #if PXIE_TOMIC
-            help += "\nPXIeHost \(role.startCommand) <0xID>      启动 \(role.name) 卡时钟、前端及板载存储，须断开 BNC"
+            help += "\nPXIeHost \(role.startCommand) <0xID>      Start board \(role.name)'s clock, front end and onboard memory with BNC cables disconnected"
             #if PXIE_FIFO
-            help += "\nPXIeHost \(role.alignCommand) <0xID>    对齐 ADC 并核对 96 个内部测试码，须断开 BNC"
-            help += "\nPXIeHost \(role.previewCommand) <0xID>    触发一帧 96 字预览，每卡至多 64 帧，输入保持断开"
+            help += "\nPXIeHost \(role.alignCommand) <0xID>    Align the ADC and verify 96 internal test codes with BNC cables disconnected"
+            help += "\nPXIeHost \(role.previewCommand) <0xID>    Trigger a 96-word preview, up to 64 frames per board. Keep inputs disconnected"
             #else
-            help += "\nPXIeHost \(role.alignCommand) <0xID>        检查 \(role.name) 卡时钟并执行一次 ADC 内部测试对齐"
+            help += "\nPXIeHost \(role.alignCommand) <0xID>        Check board \(role.name)'s clock and run one internal ADC pattern alignment"
             #endif
             #endif
         }
         #endif
         #if PXIE_NATIVE_DESK
-        help += "\nPXIeHost desk                         启动内置 ScopeDesk，直接连接本机驱动"
-        help += "\nPXIeHost desk-ram-stream-disconnected <A-ID> <B-ID> \(BulkRate.allCases.map(\.token).joined(separator:"|"))|1s-wide|秒数 [--save]   全断线，两卡已准备为 1 Vpp、20 MHz 高阻直流。先 A 后 B 在内存收流并测速。仅 --save 在停机后保存。"
-        help += "\nPXIeHost desk-ram-stream-disconnected <A-ID> <B-ID> duo-<秒数> [--save]   同上，双卡同时收流。duo-20-pxi0、duo-150-pxi0 和 duo-900-pxi0 显式请求共享启动。"
-        help += "\nPXIeHost desk-pfi1-burst <A-ID> <B-ID> A|B|AB open|coax-ch0|coax-ch1|p6139b-open|p6139b-ch0|p6139b-ch1 [--save]   四路须同档直流高阻。直连 10 Vpp、20 MHz。P6139B 专用 1 Vpp、20 或 300 MHz，接线时须用 10× 探头。禁止 50 Ω 端接和外部源。先 A 后 B 采到内存，指定卡输出约 64 ms。"
-        help += "\n旧版 desk-front-stream-disconnected 和 desk-monitor-disconnected 仍会写入录制目录。仅收至内存时用 desk-ram-stream-disconnected 或 ScopeDesk 的连续流。"
-        help += "\nPXIeHost desk-analog-prepare-disconnected <A-ID> <B-ID> <A0 mVpp> <MHz> <A1 mVpp> <MHz> <B0 mVpp> <MHz> <B1 mVpp> <MHz>   断线，ScopeDesk 直连校准表、ADC 微调和四路高阻直流验证，不武装触发器"
-        help += "\nPXIeHost desk-front-stream-disconnected A|B <A-ID> <B-ID> 20s-edge|40s-edge [A 的会话 UUID] 0|1 rising|falling <mV> [h1|h5|h10]   实验性模拟 START，断线等待指针移动。沿用本卡两路高阻直流设置，门限为所选通道量程的 −25% 至 +25%，步长 0.25%，可选回差为量程的 1%、5% 或 10%。"
-        help += "\nPXIeHost desk-front-stream-disconnected A|B <A-ID> <B-ID> 40s-ch0-rise|40s-ch1-rise|40s-ch0-fall|40s-ch1-fall [A 的会话 UUID]   实验性模拟 START，断线机内阶跃尝试启动 40 秒流，1 Vpp、20 MHz、高阻直流。上升 −40 mV，下降 +40 mV。仅原始码。"
-        help += "\nPXIeHost desk-monitor-disconnected A|B <A-ID> <B-ID> 1|2|8|12|16|40|60|120|300 [A 的会话 UUID] [偏置步数0 偏置步数1 [ac0|ac1|ac01] [50r0|50r1|50r01]]   断线单卡双输入连续流，另返回 ScopeDesk 最后一窗的预览读数和包络。时钟或校准依据不足时只显示原始码。"
-        help += "\nPXIeHost desk-monitor-disconnected A|B <A-ID> <B-ID> 1s-wide [A 的会话 UUID]   ScopeDesk 断线验证 D500 大窗口和预览，每卡限首轮一次"
-        help += "\nPXIeHost desk-front-stream-disconnected A|B <A-ID> <B-ID> <秒> [A 的会话 UUID] [偏置步数0 偏置步数1 [ac0|ac1|ac01] [50r0|50r1|50r01]]   ScopeDesk 断线固定前端连续流。10 Vpp、直流、20 MHz 高阻时，5 秒独立核对，6、9、15 秒按档各四轮核对"
-        help += "\nPXIeHost desk-return-disconnected A|B <A-ID> <B-ID>   断线 2 Vpp 高阻直流回程测试，两段本地参考"
-        help += "\nPXIeHost desk-manual-repeat-disconnected A|B <A-ID> <B-ID> <2|3|4> [n0 n1 [ac0|ac1|ac01] [50r0|50r1|50r01]]   本地参考续采，逐轮先 A 后 B"
-        help += "\nPXIeHost desk-burst-disconnected A|B <A-ID> <B-ID> [0|1 rising|falling mV [4r|8r|16r]]   ScopeDesk 比较器自测，一次武装，默认四段。断开全部线缆，本卡两路高阻直流，量程和带宽相同。门限不超过量程的 4% 或 ±40 mV 中较小值，步长 5 mV。默认 A0 上升、B1 下降，0 mV"
-        help += "\nPXIeHost desk-manual-slots-disconnected A|B <A-ID> <B-ID> 4r|8r|16r [n0 n1 [ac0|ac1|ac01] [50r0|50r1|50r01]]   ScopeDesk 本地参考，断线，一次武装，不续采"
-        help += "\nPXIeHost desk-manual-disconnected A|B <A-ID> <B-ID> [n0 n1 [ac0|ac1|ac01] [50r0|50r1|50r01]]   ScopeDesk 固定偏置本地参考双段采集，偏置为量程的 n/32，各取 −4…4。直流居中时省略。ac0、ac1 或 ac01 指定交流耦合输入。50r0、50r1 或 50r01 指定 50 Ω 输入，限 50 mVpp 至 5 Vpp，5 Vpp 时该输入只允许零偏置，外部接线须断开"
-        help += "\nPXIeHost desk-joint-input-disconnected <A-ID> <B-ID> 0|1 rising|falling <mV> [<偏置0> <偏置1>] [ac0|ac1|ac01] [50r0|50r1|50r01] [h1|h5|h10] [B <偏置0> <偏置1> [ac0|ac1|ac01] [50r0|50r1|50r01]] [4r|8r|16r] [pre25|pre50|pre75] [hold2500us|hold5000us|hold10000us|hold20000us] [wait100ms|wait200ms]   ScopeDesk 直连，固定偏置共触发，须断线，默认两段。默认等待 40 ms，释抑上限随段数和等待档变化"
-        help += "\nPXIeHost desk-input-disconnected A|B <A-ID> <B-ID> 0|1 rising|falling <mV> [<偏置0> <偏置1>] [ac0|ac1|ac01] [50r0|50r1|50r01] [h1|h5|h10] [1r|4r|8r|16r] [pre25|pre50|pre75] [hold2500us|hold5000us|hold10000us|hold20000us] [arm1…4|series1…4|wait100ms|wait200ms]   ScopeDesk 固定偏置 1、2、4、8 或 16 段接收。默认 40 ms，延长等待仅限单次武装。arm 仅无段可续时再等，series 仅整组保存后再采。最多手动四次。16r 使用默认保持时间"
-        help += "\nPXIeHost desk-tick-disconnected A|B <A-ID> <B-ID>   ScopeDesk 直连内部参考计数器，仅在全部断线时执行"
-        help += "\nPXIeHost desk-joint-gate-disconnected <A-ID> <B-ID> <0|1> <rising|falling> <-40…40 mV，步长 5>   双卡断线模拟开始，A 比较器经 PXI_Trig0 到 B，无 DMA"
-        help += "\nPXIeHost joint-gate-cache AB                         只读双卡模拟开始回执"
-        help += "\nPXIeHost desk-start-pair-disconnected <A-ID> <B-ID>   双卡断线开始试验，A 只发一次 PXI_Trig0，无波形或事件 DMA"
-        help += "\nPXIeHost start-pair-cache AB                         只读双卡开始试验回执"
-        help += "\nPXIeHost desk-tone-disconnected A|B <A-ID> <B-ID>   ScopeDesk 只选内部 TestTone 接收，全部断线，与计数器试验互斥"
-        help += "\nPXIeHost tick-cache A|B   读取上次内部参考测试结果"
-        help += "\nPXIeHost desk-sense-disconnected A|B <A-ID> <B-ID> 0|1 rising|falling <mV>   ScopeDesk 直连断线静默检查"
-        help += "\nPXIeHost duo-front-disconnected <A-ID> <B-ID> <空目录> <20s-pxi0-edge|150s-pxi0-edge|900s-pxi0-edge> <0|1> <rising|falling> <mV>    四路分别预检量程和带宽，DC / 1 MΩ 居中，保持断线。A 的比较器门限随所选输入量程限制，最大 ±40 mV，步进 5 mV。B 监听 PXI_Trig0。无沿保存 AB-no-start.json，零波形 DMA"
-        help += "\nPXIeHost desk-acquire-disconnected duo-front <A-ID> <B-ID> 20s-pxi0-step <0|1> <rising|falling>    双卡机内阶跃自检。所有外线断开，PXI_Trig0 空闲。两卡须为 1 Vpp、20 MHz、直流高阻居中。A 先回中另一输入，确认无沿，再回中指定输入，上升 −40 mV 或下降 +40 mV。B 只监听。波形仅原始码，无沿不传波形。同样可接在 duo-front-disconnected 空目录之后。"
-        help += "\nPXIeHost desk-acquire-disconnected duo-front <A-ID> <B-ID> <20s-pxi0-edge|150s-pxi0-edge|900s-pxi0-edge> <0|1> <rising|falling> <mV>    同上，使用 ScopeDesk 直连目录"
-        help += "\nPXIeHost desk-acquire-disconnected duo-front <A-ID> <B-ID> <20s-pxi0-level|150s-pxi0-level|900s-pxi0-level> <0|1> <rising|falling> <-100…100> <auto|h1|h5|h10>    A 的触发电平以所选通道量程的 1/400 为一步，迟滞选自动或 1%、5%、10%，复位过界时拒绝。可追加 [A 步0 步1 [ac0|ac1|ac01] [50r0|50r1|50r01]] [B 步0 步1 [ac0|ac1|ac01] [50r0|50r1|50r01]]。偏置每步为该输入量程的 1/32。50 Ω 仅限 5 Vpp 以内，5 Vpp 时偏置为零。也可在 duo-front-disconnected 的空目录参数后使用。"
-        help += "\nPXIeHost desk-acquire-disconnected duo-next <A-ID> <B-ID> 2|3|4    仅同一绑定内、双卡独立 20 秒完整归档后手动再采一轮。外线保持断开，四路 1 Vpp、20 MHz、直流高阻居中。每轮单独归档，提前停止即结束。"
-        help += "\nPXIeHost desk-acquire-disconnected duo|duo-front <A-ID> <B-ID> [4s|10s|16s|20s|20s-pxi0|150s-pxi0|900s-pxi0|30s|40s|45s|60s|120s|150s|180s|300s|900s]    双卡断线连续流验证，duo-front 使用各卡已验证前端，支持相同的 A/B 偏置、耦合和端接参数，保存 AB.pxduo 和两个 .pxstream"
-        help += "\nPXIeHost desk-acquire-disconnected joint-series <A-ID> <B-ID> 1|2|3|4 0|1 rising|falling mV    断线时双卡续采，每次仅一组四段"
-        help += "\nPXIeHost desk-acquire-disconnected joint-burst <A-ID> <B-ID> [0|1 rising|falling mV [4r|8r|16r]]    仅断线，两卡内部阶跃共触发，默认各四段"
-        help += "\nPXIeHost desk-acquire-disconnected joint|edge-a|edge-b|full-a|full-b <0xA> <0xB> [sessionUUID] [0|1 rising|falling mV]  断线双段自检。后续轮次使用 full-a-2、full-b-2 等，至第 4 轮。仅 full-b 需要本轮 A 的会话 UUID。短记录、全速和共享参考均可选输入、方向和门限，限量程的 ±4% 且不超过 ±40 mV，步长 5 mV"
-        help += "\nPXIeHost record-windows <文件>         逐卡列出已存分段的时间范围、参考点和段间空白"
-        help += "\nPXIeHost record-origin <文件>          校验全速档案并识别测试设备标识，文件本身无法认证实卡来源"
-        help += "\nPXIeHost trigger-list <文件>           从一份完整全速档案输出分段参考计数 CSV，不打开硬件"
-        help += "\nPXIeHost desk-record-threshold A|B 0|1 rising|falling mV auto|h1|h5|h10 [中心0 中心1 [ac0|ac1|ac01] [50r0|50r1|50r01]]  按校准表预览全速记录的门限，步长为量程的 1/2000。实际触发码可能相同。只读，不武装"
-        help += "\nPXIeHost desk-record-threshold-adc    参数同 desk-record-threshold。查表估算触发、回程在 ADC 轴上的位置和显示余量，不武装"
-        help += "\nPXIeHost desk-threshold-adc    参数同 desk-threshold。查表估算单卡流的触发、回程在 ADC 轴上的位置和显示余量，不武装"
-        help += "\nPXIeHost desk-record-threshold-steps    参数同 desk-record-threshold。查看同码设置和较低、较高的相邻可用触发电平，不武装"
-        help += "\nPXIeHost desk-threshold-steps    参数同 desk-threshold。查看单卡流的同码设置及相邻电平，不武装"
-        help += "\nPXIeHost desk-threshold A|B 0|1 rising|falling mV [auto|h1|h5|h10]  按当前前端校准表预览单卡流触发门限，不武装"
-        help += "\nPXIeHost desk-stream-map <*.pxstream|AB.pxduo> A|B [--fixture]   按真实页长汇总各路的原始码范围和上下限计数，定位全程极值及跨界页，仅回放"
-        help += "\nPXIeHost desk-record-arrays FILE OUT.pxsegments [--fixture]   导出全速记录的所有分段、触发列表和每卡一份双输入 NPY"
-        help += "\nPXIeHost desk-stream-arrays <*.pxstream|AB.pxduo> OUT.pxadc [--fixture]   导出整段双输入原始码和元数据，每卡一个 NPY 文件，仅回放"
-        help += "\nPXIeHost desk-interleave-use 参考文件 待测文件 0|1 参考频率Hz [新目录.pxphase | 段号 页码 [--mv]] [--third|--fifth]    用同一绑定、相同前端的参考记录校正该输入的任意波形。"
-        help += "\nPXIeHost desk-interleave 录制文件 0|1 参考频率Hz [整周期偏移 [新目录.pxphase | 段号 页码 [--mv|--open-mv|--tip10-mv]]] [--third|--fifth]   全速交织校正及同源双卡相位补偿。双卡输入选 0，仅回放。--third 额外使用 50 至 166 MHz 强参考的三次谐波。--fifth 同时复核 50 至 100 MHz 强参考的三次、五次谐波。"
-        help += "\nPXIeHost desk-stream-pairs <*.pxstream|AB.pxduo> A|B <页码> codes|nominal|mv|nominal-mv [--fixture]   逐码导出所选卡一页的两路 CSV，标称时轴和估算毫伏须显式选择，仅回放"
-        help += "\nPXIeHost desk-analog-paths           列出当前绑定可选的模拟参考触发和实验性 START 路径，只读，不武装"
-        help += "\nPXIeHost trig-bnc 校准表.json A|B 50|1000000 dc|ac rising|falling 电平mV [auto|迟滞mV]    离线预览 TRIG 的两只比较器和前端参数，不连接设备"
-        help += "\nPXIeHost desk-trig-bnc A|B 50|1000000 dc|ac rising|falling 电平mV [auto|迟滞mV]    从同卡缓存计算 TRIG 预览，不切换端接，不武装"
-        help += "\nPXIeHost desk-front-detail A|B       按 FIFO 列核对两卡准备后已有的七帧前端缓存，不武装"
-        help += "\nPXIeHost front-detail 记录文件      提取采集前的七帧检查。连续流需同目录的前端 JSON，双卡从清单打开"
-        help += "\nPXIeHost front-detail 校准表.json 前端.json    离线复核同卡七帧响应、偏置与门限 DAC"
-        help += "\nPXIeHost desk-live <A-ID> <B-ID> A|B|AB 4|20|80|125|200|250|263|270|278|400|500|526|556|588|625|667 <每卡 MiB> <毫秒或 0> [新目录.pxlive]    v293 起，556 和 625 档需 v296。AB 需 v298，经 PXI_Trig0 共同启动，每卡 4、20、80、200 MB/s。v300 起单卡和 AB 增加 250、278，单卡另增 526、588 档。v303 起单卡和 AB 支持 263、270 档。双输入 1 Vpp 高阻 DC 20 MHz。0 表示采到 Ctrl+C。每卡 16–1024 MiB，按 2 倍递增。默认只用内存。"
-        help += "\nPXIeHost desk-link                    查询双卡驱动绑定和宿主访问权限，无 PCI 访问"
-        help += "\nPXIeHost desk-clock <A-ID> <B-ID> <1 open|2 same-initial|3 same-shifted|4 same-verify|5…7 measure> [上轮 UUID]   专用机箱，共用参考。四轮 A1 机内阶跃，双卡同档 1 MΩ、DC、1 Vpp、300 或 20 MHz。第 1 轮全断开，第 2–4 轮固定双 10× 同点 100 MHz，A0、B1。校验通过后允许三轮测量。measure 可替换为 same-return 同点复测、第 5 或 6 轮 split-a0-b1-10x 两点分接、紧接分接的 swap-a0-b1-10x 探尖对调。"
-        help += "\nPXIeHost desk-clock <A-ID> <B-ID> <1 pfi1-open|2 pfi1-initial|3 pfi1-shifted|4 pfi1-verify|5…7 pfi1-return 或 measure> [上轮 UUID]   v304 双探头，四路 1 Vpp、1 MΩ、直流、300 MHz。第 1 组外线全断。通过且输出关闭后，双 10× 探头 A0、B1 经转接头共测 A 卡 PFI 1，先接屏蔽地，再接信号。B 卡 PFI 1、A1、B0 保持断开。仅 pfi1-* 时 A 卡短时输出。measure 后本次绑定不再输出。"
-        help += "\nPXIeHost desk-interleave AB.pxjoint 0 1000 0 [新目录.pxphase]    回放已通过第 4 组复测的 PFI 1 参考链。保留前几组原始记录，不加谐波选项。"
-        help += "\nPXIeHost desk-p6139b-pair <A-ID> <B-ID> <1 open|2 same-a0-b1-10x|3 split-a0-b1-10x|4 swap-a0-b1-10x> [上轮 UUID]    v292，专用机箱 PXI_Trig0。仅 A0/B1 接收。A1 空载机内阶跃，1 MΩ、1 Vpp、DC、20 MHz。第 2–4 轮须提供上轮 UUID。"
-        help += "\nPXIeHost desk-p6139b-buffer <A-ID> <B-ID> <1 open|2…4 only-a0-10x>    v292 接收专用。第 1 轮全断线，随后仅 A CH0 接 P6139B 10×。四路均须 1 MΩ、1 Vpp、直流、300 MHz、零偏置。PFI、其余接口始终断开。每轮 A、B 各存两段。"
-        help += "\nPXIeHost desk-check [--cache]          核对内置 ScopeDesk 状态，--cache 复核本次模拟采集缓存"
-        help += "\nPXIeHost panel                        启动原 NI SD200 诊断面板"
+        help += "\nPXIeHost desk                         Open the bundled ScopeDesk with direct local driver access"
+        help += "\nPXIeHost desk-ram-stream-disconnected <A-ID> <B-ID> \(BulkRate.allCases.map(\.token).joined(separator:"|"))|1s-wide|seconds [--save]   Disconnect all cables and prepare both boards for 1 Vpp, 20 MHz, high-impedance DC. Stream to memory and measure speed, A then B. Only --save writes a recording after stop."
+        help += "\nPXIeHost desk-ram-stream-disconnected <A-ID> <B-ID> duo-<seconds> [--save]   Same preparation, with simultaneous streaming. duo-20-pxi0, duo-150-pxi0 and duo-900-pxi0 explicitly request a shared start."
+        help += "\nPXIeHost desk-pfi1-burst <A-ID> <B-ID> A|B|AB open|coax-ch0|coax-ch1|p6139b-open|p6139b-ch0|p6139b-ch1 [--save]   Use matching high-impedance DC settings on all four inputs. Direct connection uses 10 Vpp and 20 MHz. P6139B uses 1 Vpp and 20 or 300 MHz, with a 10× probe when connected. Do not use 50 Ω termination or external sources. Capture A then B to memory. Selected boards output for about 64 ms."
+        help += "\nThe older desk-front-stream-disconnected and desk-monitor-disconnected commands write to a recording directory. For memory-only capture, use desk-ram-stream-disconnected or ScopeDesk continuous streaming."
+        help += "\nPXIeHost desk-analog-prepare-disconnected <A-ID> <B-ID> <A0 mVpp> <MHz> <A1 mVpp> <MHz> <B0 mVpp> <MHz> <B1 mVpp> <MHz>   Verify the calibration table, ADC trim and four high-impedance DC inputs directly from ScopeDesk, with cables disconnected and trigger disarmed"
+        help += "\nPXIeHost desk-front-stream-disconnected A|B <A-ID> <B-ID> 20s-edge|40s-edge [board A session UUID] 0|1 rising|falling <mV> [h1|h5|h10]   Experimental analog START. With cables disconnected, wait for the pointer to move. Retain both high-impedance DC input settings. Threshold spans ±25% in 0.25% steps. Optional hysteresis is 1%, 5% or 10%."
+        help += "\nPXIeHost desk-front-stream-disconnected A|B <A-ID> <B-ID> 40s-ch0-rise|40s-ch1-rise|40s-ch0-fall|40s-ch1-fall [board A session UUID]   Experimental analog START. With cables disconnected, use an internal step to try starting a 40 s stream at 1 Vpp, 20 MHz, high-impedance DC. Rising −40 mV or falling +40 mV. Raw codes only."
+        help += "\nPXIeHost desk-monitor-disconnected A|B <A-ID> <B-ID> 1|2|8|12|16|40|60|120|300 [board A session UUID] [offset-steps0 offset-steps1 [ac0|ac1|ac01] [50r0|50r1|50r01]]   Stream both inputs of one board with cables disconnected and report the last ScopeDesk preview readings and envelope. Raw codes only if clock or calibration evidence is missing."
+        help += "\nPXIeHost desk-monitor-disconnected A|B <A-ID> <B-ID> 1s-wide [board A session UUID]   Verify ScopeDesk D500 wide windows and preview with cables disconnected, once per board in round 1"
+        help += "\nPXIeHost desk-front-stream-disconnected A|B <A-ID> <B-ID> <seconds> [board A session UUID] [offset-steps0 offset-steps1 [ac0|ac1|ac01] [50r0|50r1|50r01]]   Stream from a fixed front end in ScopeDesk with cables disconnected. At 10 Vpp, high-impedance DC, 20 MHz, verify 5 s independently and run four rounds each at 6, 9 and 15 s"
+        help += "\nPXIeHost desk-return-disconnected A|B <A-ID> <B-ID>   Run a 2 Vpp high-impedance DC return test with cables disconnected and two local reference segments"
+        help += "\nPXIeHost desk-manual-repeat-disconnected A|B <A-ID> <B-ID> <2|3|4> [n0 n1 [ac0|ac1|ac01] [50r0|50r1|50r01]]   Continue local-reference capture in rounds, A then B"
+        help += "\nPXIeHost desk-burst-disconnected A|B <A-ID> <B-ID> [0|1 rising|falling mV [4r|8r|16r]]   ScopeDesk comparator self-test with a single arm and four segments by default. Disconnect all cables and set both inputs to matching high-impedance DC ranges and bandwidths. Threshold is limited to ±4% of range or ±40 mV, whichever is smaller, in 5 mV steps. Defaults to A0 rising or B1 falling at 0 mV"
+        help += "\nPXIeHost desk-manual-slots-disconnected A|B <A-ID> <B-ID> 4r|8r|16r [n0 n1 [ac0|ac1|ac01] [50r0|50r1|50r01]]   ScopeDesk local reference with cables disconnected. Arm once with no continuation"
+        help += "\nPXIeHost desk-manual-disconnected A|B <A-ID> <B-ID> [n0 n1 [ac0|ac1|ac01] [50r0|50r1|50r01]]   ScopeDesk two-segment local-reference capture at fixed offsets of n/32 of range, each n from −4 to 4. Omit offsets for centered DC. ac0, ac1 and ac01 select AC coupling. 50r0, 50r1 and 50r01 select 50 Ω, limited to 50 mVpp through 5 Vpp with zero offset required at 5 Vpp. Disconnect external cables"
+        help += "\nPXIeHost desk-joint-input-disconnected <A-ID> <B-ID> 0|1 rising|falling <mV> [<offset0> <offset1>] [ac0|ac1|ac01] [50r0|50r1|50r01] [h1|h5|h10] [B <offset0> <offset1> [ac0|ac1|ac01] [50r0|50r1|50r01]] [4r|8r|16r] [pre25|pre50|pre75] [hold2500us|hold5000us|hold10000us|hold20000us] [wait100ms|wait200ms]   ScopeDesk direct fixed-offset shared trigger with cables disconnected. Defaults to two segments and 40 ms. Maximum holdoff depends on segment count and wait time"
+        help += "\nPXIeHost desk-input-disconnected A|B <A-ID> <B-ID> 0|1 rising|falling <mV> [<offset0> <offset1>] [ac0|ac1|ac01] [50r0|50r1|50r01] [h1|h5|h10] [1r|4r|8r|16r] [pre25|pre50|pre75] [hold2500us|hold5000us|hold10000us|hold20000us] [arm1…4|series1…4|wait100ms|wait200ms]   ScopeDesk fixed-offset capture of 1, 2, 4, 8 or 16 segments. Default 40 ms. Longer waits are for single arms only. arm retries only when there are no segments to continue. series captures again only after saving a full set. Up to four manual attempts. 16r uses default holdoff"
+        help += "\nPXIeHost desk-tick-disconnected A|B <A-ID> <B-ID>   ScopeDesk direct internal reference counter test. Disconnect all cables"
+        help += "\nPXIeHost desk-joint-gate-disconnected <A-ID> <B-ID> <0|1> <rising|falling> <-40…40 mV, step 5>   Test analog start with both boards disconnected. Route A's comparator to B over PXI_Trig0 without DMA"
+        help += "\nPXIeHost joint-gate-cache AB                         Read the dual-board analog start report"
+        help += "\nPXIeHost desk-start-pair-disconnected <A-ID> <B-ID>   Test dual-board start with cables disconnected. A sends one PXI_Trig0 pulse without waveform or event DMA"
+        help += "\nPXIeHost start-pair-cache AB                         Read the dual-board start test report"
+        help += "\nPXIeHost desk-tone-disconnected A|B <A-ID> <B-ID>   Select internal TestTone input in ScopeDesk with all cables disconnected. Mutually exclusive with the counter test"
+        help += "\nPXIeHost tick-cache A|B   Read the last internal reference test result"
+        help += "\nPXIeHost desk-sense-disconnected A|B <A-ID> <B-ID> 0|1 rising|falling <mV>   Run ScopeDesk direct quiet check with cables disconnected"
+        help += "\nPXIeHost duo-front-disconnected <A-ID> <B-ID> <empty-directory> <20s-pxi0-edge|150s-pxi0-edge|900s-pxi0-edge> <0|1> <rising|falling> <mV>    Validate each input's range and bandwidth, centered DC at 1 MΩ, with cables disconnected. A's comparator threshold is range-limited to ±40 mV in 5 mV steps. B listens on PXI_Trig0. With no edge, write AB-no-start.json and skip waveform DMA"
+        help += "\nPXIeHost desk-acquire-disconnected duo-front <A-ID> <B-ID> 20s-pxi0-step <0|1> <rising|falling>    Dual-board internal step self-test. Disconnect all external cables and keep PXI_Trig0 idle. Set both boards to 1 Vpp, 20 MHz, centered high-impedance DC. A centers the other input first and checks for no edge, then centers the selected input, rising at −40 mV or falling at +40 mV. B only listens. Transfer raw codes only when an edge arrives. Also accepted after the empty directory in duo-front-disconnected."
+        help += "\nPXIeHost desk-acquire-disconnected duo-front <A-ID> <B-ID> <20s-pxi0-edge|150s-pxi0-edge|900s-pxi0-edge> <0|1> <rising|falling> <mV>    Same dual-board edge test using the ScopeDesk direct recording directory"
+        help += "\nPXIeHost desk-acquire-disconnected duo-front <A-ID> <B-ID> <20s-pxi0-level|150s-pxi0-level|900s-pxi0-level> <0|1> <rising|falling> <-100…100> <auto|h1|h5|h10>    A's trigger level steps are 1/400 of the selected input range. Select automatic, 1%, 5% or 10% hysteresis. Out-of-range reset is rejected. Optional settings are [A step0 step1 [ac0|ac1|ac01] [50r0|50r1|50r01]] [B step0 step1 [ac0|ac1|ac01] [50r0|50r1|50r01]]. Offset steps are 1/32 of each input range. 50 Ω supports up to 5 Vpp and requires zero offset at 5 Vpp. Also accepted after the empty directory in duo-front-disconnected."
+        help += "\nPXIeHost desk-acquire-disconnected duo-next <A-ID> <B-ID> 2|3|4    Manually capture another round within the same binding after a complete archive of independently started 20 s streams. Keep cables disconnected and all inputs centered at 1 Vpp, 20 MHz, high-impedance DC. Archive each round separately. Early stop ends the sequence."
+        help += "\nPXIeHost desk-acquire-disconnected duo|duo-front <A-ID> <B-ID> [4s|10s|16s|20s|20s-pxi0|150s-pxi0|900s-pxi0|30s|40s|45s|60s|120s|150s|180s|300s|900s]    Verify dual-board streaming with cables disconnected. duo-front uses verified front ends and accepts the same A/B offset, coupling and termination options. Saves AB.pxduo and two .pxstream files"
+        help += "\nPXIeHost desk-acquire-disconnected joint-series <A-ID> <B-ID> 1|2|3|4 0|1 rising|falling mV    Continue dual-board capture with cables disconnected, one four-segment set per call"
+        help += "\nPXIeHost desk-acquire-disconnected joint-burst <A-ID> <B-ID> [0|1 rising|falling mV [4r|8r|16r]]    Shared-trigger internal step test with cables disconnected. Defaults to four segments per board"
+        help += "\nPXIeHost desk-acquire-disconnected joint|edge-a|edge-b|full-a|full-b <0xA> <0xB> [sessionUUID] [0|1 rising|falling mV]  Two-segment self-test with cables disconnected. Use full-a-2, full-b-2 and so on through round 4. Only full-b requires A's session UUID for that round. Short, full-rate and shared-reference captures accept input, slope and threshold, limited to ±4% of range and ±40 mV, in 5 mV steps"
+        help += "\nPXIeHost record-windows <file>         List recorded segment time ranges, reference points and gaps by board"
+        help += "\nPXIeHost record-origin <file>          Verify the full-rate archive and identify fixture device IDs. The file alone cannot authenticate a physical board"
+        help += "\nPXIeHost trigger-list <file>           Export a CSV of segment reference counts from a complete full-rate archive without opening hardware"
+        help += "\nPXIeHost desk-record-threshold A|B 0|1 rising|falling mV auto|h1|h5|h10 [center0 center1 [ac0|ac1|ac01] [50r0|50r1|50r01]]  Preview calibrated full-rate thresholds in steps of 1/2000 of range. Multiple settings may use the same trigger code. Read-only, without arming"
+        help += "\nPXIeHost desk-record-threshold-adc    Same arguments as desk-record-threshold. Estimate trigger and return positions on the ADC axis and display headroom without arming"
+        help += "\nPXIeHost desk-threshold-adc    Same arguments as desk-threshold. Estimate single-board stream trigger and return positions on the ADC axis and display headroom without arming"
+        help += "\nPXIeHost desk-record-threshold-steps    Same arguments as desk-record-threshold. Show equivalent code settings and adjacent lower and higher trigger levels without arming"
+        help += "\nPXIeHost desk-threshold-steps    Same arguments as desk-threshold. Show equivalent code settings and adjacent stream trigger levels without arming"
+        help += "\nPXIeHost desk-threshold A|B 0|1 rising|falling mV [auto|h1|h5|h10]  Preview single-board stream trigger thresholds using current front-end calibration without arming"
+        help += "\nPXIeHost desk-stream-map <*.pxstream|AB.pxduo> A|B [--fixture]   Summarize lane code ranges and limit hits by actual page length. Locate recording extrema and wrap pages in playback"
+        help += "\nPXIeHost desk-record-arrays FILE OUT.pxsegments [--fixture]   Export all full-rate segments, the trigger list and one dual-input NPY per board"
+        help += "\nPXIeHost desk-stream-arrays <*.pxstream|AB.pxduo> OUT.pxadc [--fixture]   Export raw dual-input codes and metadata for the whole stream, one NPY per board, in playback"
+        help += "\nPXIeHost desk-interleave-use reference-file input-file 0|1 reference-Hz [new-directory.pxphase | segment page [--mv]] [--third|--fifth]    Correct a waveform on that input using a reference captured with the same binding and front end."
+        help += "\nPXIeHost desk-interleave recording 0|1 reference-Hz [whole-cycle-offset [new-directory.pxphase | segment page [--mv|--open-mv|--tip10-mv]]] [--third|--fifth]   Correct full-rate interleaving and dual-board phase with a shared source. Use input 0 for dual-board playback. --third also uses the third harmonic of a strong 50–166 MHz reference. --fifth checks both the third and fifth harmonics of a strong 50–100 MHz reference."
+        help += "\nPXIeHost desk-stream-pairs <*.pxstream|AB.pxduo> A|B <page> codes|nominal|mv|nominal-mv [--fixture]   Export both inputs for one page as CSV. Explicitly select nominal times or estimated mV. Playback only"
+        help += "\nPXIeHost desk-analog-paths           List analog reference trigger and experimental START paths for the current binding without arming"
+        help += "\nPXIeHost trig-bnc calibration.json A|B 50|1000000 dc|ac rising|falling level-mV [auto|hysteresis-mV]    Preview both TRIG comparators and front-end settings offline without connecting to devices"
+        help += "\nPXIeHost desk-trig-bnc A|B 50|1000000 dc|ac rising|falling level-mV [auto|hysteresis-mV]    Calculate a TRIG preview from this board's cache without switching termination or arming"
+        help += "\nPXIeHost desk-front-detail A|B       Check cached seven-frame front-end results by FIFO lane after both boards are prepared, without arming"
+        help += "\nPXIeHost front-detail recording      Extract the seven-frame pre-capture check. Stream recordings require adjacent front-end JSON. Open dual-board recordings from the manifest"
+        help += "\nPXIeHost front-detail calibration.json front-end.json    Verify seven-frame response, offset and threshold DAC values for the same board offline"
+        help += "\nPXIeHost desk-live <A-ID> <B-ID> A|B|AB 4|20|80|125|200|250|263|270|278|400|500|526|556|588|625|667 <MiB per board> <milliseconds or 0> [new-directory.pxlive]    Requires v293 or later, v296 for 556 and 625. AB requires v298 and a shared PXI_Trig0 start at 4, 20, 80 or 200 MB/s per board. v300 adds 250 and 278 for single and dual boards and 526 and 588 for single boards. v303 adds 263 and 270 to both modes. Use 1 Vpp high-impedance DC at 20 MHz on both inputs. Use 0 to capture until Ctrl-C. Per-board buffer is 16–1024 MiB in powers of two. Memory only by default."
+        help += "\nPXIeHost desk-link                    Inspect driver bindings and host access for both boards without PCI access"
+        help += "\nPXIeHost desk-clock <A-ID> <B-ID> <1 open|2 same-initial|3 same-shifted|4 same-verify|5…7 measure> [previous round UUID]   Use a dedicated chassis and shared reference. Four rounds of A1 internal steps with matching 1 MΩ DC, 1 Vpp and 300 or 20 MHz settings. Disconnect all cables in round 1. In rounds 2–4, keep both 10× probes on the same 100 MHz point via A0 and B1. After verification, up to three measurement rounds are allowed. Instead of measure, use same-return to repeat the same point, split-a0-b1-10x in round 5 or 6 for separate points, or swap-a0-b1-10x immediately afterward to swap probe tips."
+        help += "\nPXIeHost desk-clock <A-ID> <B-ID> <1 pfi1-open|2 pfi1-initial|3 pfi1-shifted|4 pfi1-verify|5…7 pfi1-return or measure> [previous round UUID]   v304 dual-probe test. All four inputs use 1 Vpp, 1 MΩ DC, 300 MHz. Disconnect all external cables for group 1. Once it passes and output is off, use an adapter to measure board A PFI 1 with two 10× probes on A0 and B1. Connect shield ground before signal. Keep board B PFI 1, A1 and B0 disconnected. Board A briefly outputs only for pfi1-* steps. After measure, the current binding cannot output again."
+        help += "\nPXIeHost desk-interleave AB.pxjoint 0 1000 0 [new-directory.pxphase]    Replay the PFI 1 reference chain verified in group 4. Retain earlier raw records and omit harmonic options."
+        help += "\nPXIeHost desk-p6139b-pair <A-ID> <B-ID> <1 open|2 same-a0-b1-10x|3 split-a0-b1-10x|4 swap-a0-b1-10x> [previous round UUID]    v292, dedicated chassis and PXI_Trig0. Only A0 and B1 receive. A1 runs an unloaded internal step at 1 MΩ, 1 Vpp, DC, 20 MHz. Rounds 2–4 require the previous UUID."
+        help += "\nPXIeHost desk-p6139b-buffer <A-ID> <B-ID> <1 open|2…4 only-a0-10x>    v292 receive-only test. Disconnect all cables for round 1, then connect only A CH0 to a P6139B 10× probe. All four inputs require 1 MΩ, 1 Vpp, DC, 300 MHz and zero offset. Leave PFI and all other ports disconnected. Save two segments per board per round."
+        help += "\nPXIeHost desk-check [--cache]          Check the bundled ScopeDesk. --cache verifies the current analog capture cache"
+        help += "\nPXIeHost panel                        Open the original NI SD200 diagnostics panel"
         #endif
         return help
     }
@@ -287,6 +287,7 @@ enum PXIeHost {
             ScopeApp.main()
             return
         }
+        ScopeStrings.shared.language = .english
         #else
         if args.isEmpty || args.first?.hasPrefix("-psn_") == true {
             ScopeApp.main()
@@ -365,17 +366,17 @@ enum PXIeHost {
             try emit(SD200DeskAcquisition.run(args))
         case ("record-windows",2):
             guard let saved=SD200SavedWindows(try SD200Recording.open(urls[0])) else {
-                throw ScopeError("需要一份含有完整分段计数的全速档案")
+                throw ScopeError("A full-rate archive with complete segment counts is required")
             }
             try emit(saved)
         case ("record-origin",2):
             guard let report=SD200RecordOrigin(try SD200Recording.open(urls[0])) else {
-                throw ScopeError("需要包含分段事件的全速记录")
+                throw ScopeError("A full-rate recording with segment events is required")
             }
             try emit(report)
         case ("trigger-list",2):
             guard let list=SD200TriggerList(try SD200Recording.open(urls[0])) else {
-                throw ScopeError("需要带有完整分段时间戳的全速记录")
+                throw ScopeError("A full-rate recording with complete segment timestamps is required")
             }
             FileHandle.standardOutput.write(Data(list.csv().utf8))
         case ("desk-stream-map",3...4):
@@ -497,7 +498,7 @@ enum PXIeHost {
         case ("prepare-disconnected",4):
             let plan=try NativePrepare.selected(Chassis.scan())
             guard plan.ids==["A":args[1],"B":args[2]],let dir=urls.last else {
-                throw ScopeError("需要当前端口 2 和 3 的双卡注册表 ID")
+                throw ScopeError("Provide the current registry IDs for the boards on ports 2 and 3")
             }
             print(try plan.run(directory:dir).path)
         case ("deferred-disconnected",3):
@@ -517,7 +518,7 @@ enum PXIeHost {
         case ("depth-read-disconnected",6), ("depth-rest-disconnected",6):
             let plan=try DepthRequest.selected(Chassis.scan())
             guard plan.label==args[1],plan.ids==["A":args[2],"B":args[3]] else {
-                throw ScopeError("须指定当前双卡的 ID 及下一段编号")
+                throw ScopeError("Provide both current board IDs and the next segment number")
             }
             if args[0]=="depth-rest-disconnected" {
                 let stop=StreamStop()
@@ -581,19 +582,19 @@ enum PXIeHost {
             let wide=args.count==8 && args[7]=="wide"
             let bulk=args.count==8 ? BulkRate(token:args[7]):nil
             let plan=try RingRequest.selected(chassis,card:args[1],seconds:seconds,stepKey:stepKey,waitKey:waitKey,doubleWindow:wide,bulk:bulk)
-            guard plan.ids==["A":args[3],"B":args[4]] else {throw ScopeError("需指定当前机箱的双卡 ID")}
-            guard String(plan.round)==(args.count>=7 ? args[6]:"1") else {throw ScopeError("请指定本次录制轮次 \(plan.round)")}
+            guard plan.ids==["A":args[3],"B":args[4]] else {throw ScopeError("Provide both board IDs for the current chassis")}
+            guard String(plan.round)==(args.count>=7 ? args[6]:"1") else {throw ScopeError("Specify recording round \(plan.round)")}
             guard let position=TomicPosition(arguments:Array(args.dropFirst(waitKey != nil ? args.count:stepKey==nil ? 8:9))),
                   position == .zero || plan.finiteSource==PXIeRingAfterFront,
                   plan.priorArgument==(args.count>=8 ? args[7]:nil) else {
-                throw ScopeError("前序采集不匹配。\(plan.priorDescription)。本轮命令末尾应为 \(plan.round) \(plan.priorArgument ?? "")")
+                throw ScopeError("Previous capture mismatch. \(plan.priorDescription). End the command for this round with \(plan.round) \(plan.priorArgument ?? "")")
             }
             let file=try interruptibleStream {try plan.capture(directory:dir,stop:$0,position:position)}
             try emit(file.report)
         case ("read-pair-disconnected",4):
             guard let directory=urls.last else { throw ScopeError(usage) }
             let plan=try DirectRequest.selected(Chassis.scan(),mode:.finite,pass:.first,cached:false,shared:true,readPair:true)
-            guard plan.ids==["A":args[1],"B":args[2]] else {throw ScopeError("需指定双卡 ID")}
+            guard plan.ids==["A":args[1],"B":args[2]] else {throw ScopeError("Provide both board IDs")}
             let file=try plan.run(directory:directory)
             try emit(["manifest":file.path,"mode":"shared","round":"1","source":"directDMA"])
         case ("save-cache", 4), ("acquire-disconnected", 6):
@@ -604,7 +605,7 @@ enum PXIeHost {
                   let directory=urls.last else { throw ScopeError(usage) }
             let plan=try DirectRequest.selected(Chassis.scan(),mode:mode,pass:pass,cached:cached,shared:shared)
             guard cached || plan.ids==["A":args[3],"B":args[4]] else {
-                throw ScopeError("需要当前端口 2 和 3 的双卡注册表 ID")
+                throw ScopeError("Provide the current registry IDs for the boards on ports 2 and 3")
             }
             let file=try plan.run(directory:directory)
             try emit(["manifest":file.path,"mode":args[1],"round":String(index),
@@ -928,7 +929,7 @@ enum PXIeHost {
             case "pxjoint": result=try BurstRanges(PairedAnalogFile.open(urls[0]))
             default: result=nil
             }
-            guard let ranges=result else {throw ScopeError("请选择完整的单卡或双卡多段机内阶跃记录")}
+            guard let ranges=result else {throw ScopeError("Select a complete single-board or dual-board segmented internal-step recording")}
             try emit(ranges)
         case ("step-audit",2):
             try emit(LaneExport.inspectSteps(urls[0]))
@@ -950,7 +951,7 @@ enum PXIeHost {
         case ("listener-levels",2):
             guard urls[0].pathExtension.lowercased()=="pxjoint",
                   let value=try PairedAnalogFile.open(urls[0]).listenerLevels
-            else {throw ScopeError("需要含接收卡固定前端回执的双卡记录")}
+            else {throw ScopeError("A dual-board recording with the receiver's fixed front-end report is required")}
             try emit(value)
         case ("duo-clock",2):
             try emit(DuoClock(DuoRecording.open(urls[0])))
@@ -985,7 +986,7 @@ enum PXIeHost {
             let record = args.count>3 ? Int(args[3]) ?? 0 : 1
             let limit = args.count>5 ? Int(args[5]) ?? 0 : Waveform.maxSamples
             guard let first = args.count>4 ? UInt64(args[4]) : UInt64(0) else {
-                throw ScopeError("段内起始点应为非负整数")
+                throw ScopeError("The starting sample within a segment must be a nonnegative integer")
             }
             let data = try CaptureArchive.raw(urls[0],record:record,first:first,limit:limit)
             let out: Data
@@ -1011,7 +1012,7 @@ enum PXIeHost {
             let records = try settings.map(waveform.windows) ?? [waveform.whole]
             if exporting {
                 let number = args.count == 5 ? Int(args[4]) ?? 0 : 1
-                guard (1...records.count).contains(number) else { throw ScopeError("记录编号超出范围") }
+                guard (1...records.count).contains(number) else { throw ScopeError("Record number out of range.") }
                 try waveform.export(records[number - 1], relative: triggered)
                     .write(to: urls[1], options: .withoutOverwriting)
             } else {

@@ -87,13 +87,12 @@ def verify(client, root):
 
 
 def check(root):
-    for language in ('en', 'zh-Hans'):
-        client = Client('--root', root.resolve(), '--language', language)
-        try:
-            verify(client, root)
-        finally:
-            client.close()
-    print('RF examples (en and zh-Hans): IF to 40941 exact IQ pairs, 4079 symbols, source positions, '
+    client = Client('--root', root.resolve())
+    try:
+        verify(client, root)
+    finally:
+        client.close()
+    print('RF examples: IF to 40941 exact IQ pairs, 4079 symbols, source positions, '
           'error vectors and 79 zero-span windows passed')
 
 

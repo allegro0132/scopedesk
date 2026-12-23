@@ -22,13 +22,13 @@ struct FirmwareReport: Encodable, Equatable {
             pxieIsTopazHeader($0.bindMemory(to: UInt8.self).baseAddress, $0.count) != 0
         }
         guard valid else {
-            throw ScopeError("文件头或长度与 5160 双通道版所用的 NI-SCOPE MX 26.8.0f236 主映像不符")
+            throw ScopeError("The file header or length does not match the NI-SCOPE MX 26.8.0f236 main image for the dual-channel 5160")
         }
         sha256 = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         payloadSHA256 = SHA256.hash(data: data.dropFirst(headerBytes))
             .map { String(format: "%02x", $0) }.joined()
         guard sha256 == Self.expectedSHA256, payloadSHA256 == Self.expectedPayloadSHA256 else {
-            throw ScopeError("主映像 SHA-256 校验失败，请核对 NI 原始文件和软件版本")
+            throw ScopeError("Main image SHA-256 verification failed. Check the original NI file and software version")
         }
     }
 

@@ -83,37 +83,37 @@ func L(_ english: String, _ arguments: Any...) -> String {
     ScopeStrings.format(ScopeStrings.text(english, fallback: english), arguments)
 }
 
-/// The shared driver predates ScopeDesk and emits Chinese ScopeError strings.
-/// Match only complete, known messages at the presentation boundary. Leave
-/// foreign errors, user data and the original driver untouched.
+/// Localize complete English driver messages at the presentation boundary.
 private enum DriverMessages {
-    static let templates: [(english: String, parts: [Substring])] = ScopeStrings.chinese.compactMap { key, value in
-        guard key.hasPrefix("driver.") else { return nil }
-        var rest = value[...]
-        var parts: [Substring] = []
-        while let marker = rest.range(of: "{\(parts.count)}") {
-            parts.append(rest[..<marker.lowerBound])
-            rest = rest[marker.upperBound...]
-        }
-        parts.append(rest)
-        return (String(key.dropFirst("driver.".count)), parts)
-    }
-
-    static func english(_ message: String) -> String {
-        for (english, parts) in templates where message.hasPrefix(parts[0]) {
-            var rest = message.dropFirst(parts[0].count)
-            var parameters = [Substring]()
-            for suffix in parts.dropFirst() {
-                if suffix.isEmpty {
-                    parameters.append(rest)
-                    rest = rest.suffix(0)
-                } else if let range = rest.range(of: suffix) {
-                    parameters.append(rest[..<range.lowerBound])
-                    rest = rest[range.upperBound...]
-                } else { break }
+    private static let prefix = "driver."
+    private static let templates: [(pattern: NSRegularExpression, translation: String)] =
+        ScopeStrings.chinese.keys.sorted().compactMap { key in
+            guard key.hasPrefix(prefix), let translation = ScopeStrings.chinese[key] else { return nil }
+            var rest = key.dropFirst(prefix.count)
+            var pattern = "\\A"
+            var index = 0
+            while let marker = rest.range(of: "{\(index)}") {
+                pattern += NSRegularExpression.escapedPattern(for: String(rest[..<marker.lowerBound])) + "(.*?)"
+                rest = rest[marker.upperBound...]
+                index += 1
             }
-            if rest.isEmpty, parameters.count + 1 == parts.count {
-                return ScopeStrings.format(english, parameters)
+            guard index > 0, let regex = try? NSRegularExpression(
+                pattern: pattern + NSRegularExpression.escapedPattern(for: String(rest)) + "\\z",
+                options: .dotMatchesLineSeparators
+            ) else { return nil }
+            return (regex, translation)
+        }
+
+    static func chinese(_ message: String) -> String {
+        if let translation = ScopeStrings.chinese[prefix + message] { return translation }
+        let fullRange = NSRange(message.startIndex..., in: message)
+        for (pattern, translation) in templates {
+            guard let match = pattern.firstMatch(in: message, range: fullRange) else { continue }
+            let arguments = (1..<match.numberOfRanges).compactMap { index in
+                Range(match.range(at: index), in: message).map { message[$0] }
+            }
+            if arguments.count == match.numberOfRanges - 1 {
+                return ScopeStrings.format(translation, arguments)
             }
         }
         return message
@@ -122,9 +122,9 @@ private enum DriverMessages {
 
 extension Error {
     var scopeDescription: String {
-        guard let error = self as? ScopeError, ScopeStrings.shared.language == .english else {
+        guard let error = self as? ScopeError, ScopeStrings.shared.language == .simplifiedChinese else {
             return localizedDescription
         }
-        return DriverMessages.english(error.message)
+        return DriverMessages.chinese(error.message)
     }
 }

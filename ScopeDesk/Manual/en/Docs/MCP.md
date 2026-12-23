@@ -6,7 +6,7 @@ Run `bash ScopeDesk/build.sh --mcp-only` to build `build/ScopeDesk/scopedesk-mcp
 
 On the workbench's MCP tab, choose **Copy Codex TOML** or **Copy JSON** to get the actual path to the bundled executable. Update the path if you move the app. Both configurations use `--shared`, giving the client access to the latest page you explicitly published. ScopeDesk leaves the client's settings untouched.
 
-With **System Default**, copied configurations keep `["--shared"]` as shown below. Selecting a desktop language manually appends `"--language"` and `"en"` or `"zh-Hans"` after `"--shared"`. Copy the new configuration and restart the client's server process to apply a change. For example, `args = ["--shared", "--language", "zh-Hans"]` shows the agent Simplified Chinese descriptions.
+Copied configurations use `["--shared"]` as shown below. MCP help, tool descriptions and errors are in English. Existing configurations with a `--language` argument remain valid.
 
 For Codex, merge this entry into `config.toml`, replacing the executable path with your own. Update the existing section if the name is already in use. See [Codex MCP configuration](https://developers.openai.com/codex/mcp/).
 
@@ -35,7 +35,6 @@ Clients that accept an `mcpServers` JSON object can use this configuration.
 | `--root /absolute/path` | List and read CSV, JSON, PXCAP, RAW, WAV, SCOPE and SigMF files directly in the specified directory. Open SigMF by its `.sigmf-meta` name, with the matching data file alongside it. Use a dedicated waveform directory since the client can see file names. Hidden files, path separators, subdirectories and symbolic links are rejected. The server prefers APFS clones. Each fallback copy is limited to 512 MiB. Temporary copies are removed after the call. |
 | `--cache` | Read validated FIFO and DMA caches on either card at least 500 ms apart. No configuration, register writes or single triggers are exposed. |
 | `--mirror-text` | Mirror large results in full for text-only clients. Otherwise prefer `structuredContent`. |
-| `--language` | Use `system` (default), `en` or `zh-Hans`. Command-line help, tool descriptions, warnings and errors can be localized. Tool names, identifiers, arguments, data fields, units and sample values stay the same. |
 
 With `--cache`, pass `{"includeStatus":true}` to `scope_list`. For each card, `status.cards` lists `reportedCaches`, the normal record's `fifoSequence` and the DMA buffer's `dmaBytes` when available. Use them to select `card` and `kind` in `scope_open`. Status reflects the last check. Opening a page validates the actual data. Status refreshes and waveform reads have separate limits of one every 500 ms. An ordinary `scope_list` does not call the host.
 

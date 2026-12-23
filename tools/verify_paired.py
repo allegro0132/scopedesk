@@ -422,7 +422,7 @@ def verify_binding(root,version=106,*,final=True,collect=False):
                 not p.path('both').exists(),'unexpected v106 output')
         stop=p.read('AB-stop')
         check(stop,'preflight',result=1,command='desk-acquire-disconnected joint',
-              stderr='PXIeHost: 驱动调用失败 (IOKit 0xE00002D5)',reportedBy='coordinator')
+              stderr='PXIeHost: \u9a71\u52a8\u8c03\u7528\u5931\u8d25 (IOKit 0xE00002D5)',reportedBy='coordinator')
         for n in 'AB':
             require(not any(k.startswith(('Joint','Fast','Edge')) for k in p.last[n]),
                     'unexpected capture state')
@@ -437,7 +437,7 @@ def verify_binding(root,version=106,*,final=True,collect=False):
                 not p.path('AB','.pxjoint').exists() and not p.path('live').exists() and
                 not p.path('both').exists(),'unexpected v107 output')
         check(p.read('AB-stop'),'handoff',result=1,command='desk-acquire-disconnected joint',
-              stderr='PXIeHost: 双卡模拟触发记录或交接时序不符',reportedBy='coordinator')
+              stderr='PXIeHost: \u53cc\u5361\u6a21\u62df\u89e6\u53d1\u8bb0\u5f55\u6216\u4ea4\u63a5\u65f6\u5e8f\u4e0d\u7b26',reportedBy='coordinator')
         for i,n in enumerate('AB'):
             require(not any(k.startswith(('Joint','Fast','Edge')) for k in p.last[n]),
                     'unexpected prior capture state')

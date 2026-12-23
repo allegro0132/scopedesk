@@ -9,7 +9,7 @@ struct LaunchReport: Codable, Equatable {
     let stoppedBytes:Int
     let pulseCount:Int
 
-    static var invalid:ScopeError { ScopeError("双卡开始触发的等待、启动或停机记录不一致") }
+    static var invalid:ScopeError { ScopeError("Dual-board start trigger wait, start or stop records disagree") }
     // The extra status is present only in a no-DMA pair's third page.
     static func validSetup(before:Int,after:Int) -> Bool {
         [0,2,0x4000].contains(before) && (after==before || after==0x4000 || (before==2 && after==0x3c076))

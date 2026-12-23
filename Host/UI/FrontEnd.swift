@@ -20,7 +20,7 @@ struct FrontEndPlan: Encodable {
             var relay = PXIeTomicRelay()
             guard let limit = Channel.offsets[input.impedanceOhm]?[input.rangeVpp],
                   pxieTomicRelay(settings, &relay) != 0 else {
-                throw ScopeError("\(name) 缺少此档位的 5160 前端数据")
+                throw ScopeError("No 5160 front-end data for this range on \(name)")
             }
             requested = input
             maximumAbsOffsetV = limit

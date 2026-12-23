@@ -33,10 +33,10 @@ if 'PXIeClientProperties' in info['IOKitPersonalities']['PXIeProbe']:
     stamp, = re.findall(r'^\s*PXIeStampAPI\s*=\s*(0x[0-9A-Fa-f]{8}),', Path('Shared/Headers/TopazAPI.h').read_text(), re.M)
     client, = re.findall(r'^\s*static let version = (\d+)\s+static let api = UInt64\(PXIeStampAPI\)', Path('Host/TopazClient.swift').read_text(), re.M)
     if not 18 <= int(client) < 65536 or int(stamp, 16) != 0x51600000 + int(client) - 5:
-        raise SystemExit('当前源码的驱动和宿主协议不一致')
+        raise SystemExit('The source driver and host protocols do not match')
     releases = ['1.6','1.8','1.10','1.12','1.13','1.14','1.15','1.16',f'1.{int(client)-1}']
     if version not in releases or role not in ('A', 'B', 'AB'):
-        raise SystemExit('现有扩展与本版客户端协议不匹配')
+        raise SystemExit('The existing extension does not match this client protocol')
     print(role, *(int(releases.index(version) >= i) for i in range(1, len(releases))))
 else:
     print('off 0 0 0 0 0 0 0 0')
@@ -74,7 +74,7 @@ fi
 hostSources=(Shared/*.swift Host/*.swift Host/{Analog,DMA,Recording,Trigger,UI}/*.swift)
 if [[ "${TOPAZ_DESK:-0}" == 1 ]]; then
     [[ "${TOPAZ_DMA_STAMP:-0}" == 1 && "${TOPAZ_CLIENT:-0}" == 1 && "${TOPAZ_CARD:-}" == AB ]] || {
-        echo "内置 ScopeDesk 需要双卡 DMA 宿主" >&2
+        echo "Bundled ScopeDesk requires the dual-board DMA host" >&2
         exit 2
     }
     source ScopeDesk/Native/sources.sh

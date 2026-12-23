@@ -30,10 +30,10 @@ import Foundation
         precondition(L("System Default") == "System Default")
         var driverCount = 0
         for (key, template) in ScopeStrings.chinese where key.hasPrefix("driver.") {
-            let args = ["A0", "2", "37"]
+            let args = [filename, "2", "37", "4"]
             let message = ScopeStrings.format(template, args)
             let english = ScopeStrings.format(String(key.dropFirst("driver.".count)), args)
-            let error = ScopeError(message)
+            let error = ScopeError(english)
             precondition(error.scopeDescription == english)
             strings.language = .simplifiedChinese
             precondition(error.scopeDescription == message)

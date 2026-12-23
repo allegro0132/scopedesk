@@ -5,7 +5,7 @@ import Foundation
 /// never presented as analog readback or a measured time offset.
 struct OscillatorReceipt:Codable,Equatable,Sendable {
     static let firstVersion=Int(PXIeApertureAPI)-0x51600000+5
-    static var invalid:ScopeError {ScopeError("时钟控制回执与本卡标定值、参考计数或锁相状态不一致")}
+    static var invalid:ScopeError {ScopeError("Clock control readback disagrees with board calibration, reference counts or PLL lock state")}
     let words:[UInt64]
     let card:String
     let registryID:String

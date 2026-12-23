@@ -229,7 +229,7 @@ struct StreamProbe: Encodable, Equatable, Sendable {
         }
     }
 
-    static var invalid:ScopeError {ScopeError("方波分析需要完整且未经改动的连续流文件")}
+    static var invalid:ScopeError {ScopeError("Square-wave analysis requires a complete, unmodified stream file")}
 
     static func measure(_ file:RingFile,progress:((_ checkedGroups:Int,_ totalGroups:Int)throws->Void)?=nil) throws -> Self {
         var checked=0

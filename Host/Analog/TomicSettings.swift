@@ -1169,7 +1169,7 @@ struct TomicBNCPreview: Encodable, Equatable, Sendable {
         let report=try JSONDecoder().decode(CalibrationReport.self,from:data)
         guard let profile=TomicProfile(report,card:request.card,registryID:report.registryID,use:.edgeArchive),
               let preview=Self(request,profile:profile) else {
-            throw ScopeError("TRIG 预览需要同卡的完整校准表和有效的比较器参数")
+            throw ScopeError("TRIG preview requires a complete calibration table for this board and valid comparator settings")
         }
         return preview
     }

@@ -19,7 +19,7 @@ struct TriggerWait:Encodable {
     }
     init(card:String,id:String,path s:[UInt64],control v:[UInt64],trace t:[UInt64]) throws {
         guard ["A","B"].contains(card),s.count==16,v.count==16,t.count==16 else {
-            throw ScopeError("触发输入检查报告长度或卡号不符")
+            throw ScopeError("Trigger input report length or board mismatch")
         }
         func lo(_ x:UInt64)->Int { Int(x&0xffff_ffff) }
         func hi(_ x:UInt64)->Int { Int(x>>32) }

@@ -6,7 +6,7 @@
 
 在工作台的 MCP 页选择“复制 Codex TOML”或“复制 JSON”，可取得应用内服务的实际路径。移动应用后须更新配置。两种配置均添加 `--shared`，让客户端读取用户主动发布的最近一页。程序不会改写客户端设置。
 
-选择“跟随系统”时，复制的参数与下方示例一致。手动指定界面语言后，参数会附加 `"--language", "en"` 或 `"--language", "zh-Hans"`。若客户端已有配置，重新复制并重启其 MCP 进程即可应用新语言。示例 `args = ["--shared", "--language", "zh-Hans"]` 会让 Agent 看到简体中文说明。
+复制的参数为下方示例中的 `["--shared"]`。MCP 的帮助、工具说明和错误消息统一使用英文。旧配置中的 `--language` 参数仍可读取。
 
 使用 Codex 时，将下面的内容合并到 `config.toml`，并把路径替换为实际的可执行文件路径。如果已经存在同名配置，请更新该段。格式见 [Codex MCP 配置](https://developers.openai.com/codex/mcp/)。
 
@@ -35,7 +35,6 @@ args = ["--shared"]
 | `--root /absolute/path` | 仅列出和读取指定目录顶层的 CSV、JSON、PXCAP、RAW、WAV、SCOPE 和 SigMF。SigMF 按 `.sigmf-meta` 名称打开同目录同名数据对。使用专用波形目录，文件名也会提供给客户端。不接受隐藏文件、路径分隔符、子目录和符号链接。优先使用 APFS 克隆，无法克隆时每个临时副本限 512 MiB，调用结束后删除 |
 | `--cache` | 开放两卡已验证的 FIFO 和 DMA 缓存。缓存读取之间至少相隔 500 ms。没有配置、写寄存器和单次触发工具 |
 | `--mirror-text` | 对只消费文本内容的客户端，完整镜像较大结果。其余情况优先读取 `structuredContent` |
-| `--language` | 接受 `system`（默认）、`en` 或 `zh-Hans`。用于命令行帮助、工具描述、错误和测量提示。工具名、参数、数据字段、单位和采样值保持一致 |
 
 启用 `--cache` 时，可向 `scope_list` 传 `{"includeStatus":true}`。返回的 `status.cards` 按卡列出 `reportedCaches`、正常记录的 `fifoSequence` 和 DMA 的 `dmaBytes`，未报告的字段省略。可据此选择 `scope_open` 的 `card` 和 `kind`。状态只反映上一次检查，打开页时会验证实际数据。状态刷新与波形读取分别限为每 500 ms 一次。普通 `scope_list` 不调用宿主。
 

@@ -24,7 +24,7 @@ struct Waveform {
     init(anchorS: Double, firstTick: Double, intervalS: Double, volts: [String: [Double]]) throws {
         let startS=anchorS+firstTick*intervalS
         guard let count = volts.values.first?.count, (1...Self.maxSamples).contains(count) else {
-            throw ScopeError("每个通道须有 1 至 200 万个样点")
+            throw ScopeError("Each channel needs 1 to 2,000,000 samples.")
         }
         // Keep squared samples and their complete sum representable.
         let limit = sqrt(Double.greatestFiniteMagnitude / Double(count) / 2)
@@ -34,7 +34,7 @@ struct Waveform {
               (startS + Double(count) * intervalS).isFinite, startS + intervalS > startS,
               Set(volts.keys).isSubset(of: ScopeSettings.names),
               volts.values.allSatisfy({ $0.count == count && $0.allSatisfy { $0.isFinite && abs($0) <= limit } })
-        else { throw ScopeError("波形的时间轴、通道或电压数据无效") }
+        else { throw ScopeError("Invalid waveform time axis, channel or voltage data.") }
         self.anchorS=anchorS
         self.firstTick=firstTick
         self.startS = startS
@@ -47,7 +47,7 @@ struct Waveform {
     // timestamps must not silently change frequency or trigger measurements.
     static func csv(_ url: URL) throws -> Waveform {
         guard let raw = String(data: try boundedFile(url, maxMiB: 128), encoding: .utf8) else {
-            throw ScopeError("请使用 UTF-8 编码的 CSV")
+            throw ScopeError("Use a UTF-8 encoded CSV file.")
         }
         var times = [Double]()
         var names = [String]()
@@ -58,7 +58,7 @@ struct Waveform {
             line += 1
             if text.isEmpty { return }
             guard text.utf8.count <= 512 else {
-                failure = ScopeError("CSV 第 \(line) 行过长")
+                failure = ScopeError("CSV line \(line) is too long.")
                 stop = true
                 return
             }
@@ -74,7 +74,7 @@ struct Waveform {
                 guard fields.first == "time_s" || fields.first == "\u{feff}time_s",
                       !names.isEmpty, Set(names).count == names.count,
                       Set(names).isSubset(of: ScopeSettings.names) else {
-                    failure = ScopeError("首列应为 time_s，后接不重复的 A0、A1、B0 或 B1 电压列")
+                    failure = ScopeError("Start with time_s and follow it with unique voltage columns named A0, A1, B0 or B1.")
                     stop = true
                     return
                 }
@@ -84,12 +84,12 @@ struct Waveform {
             let values = fields.compactMap { Double($0) }
             guard fields.count == names.count + 1, values.count == fields.count, values.allSatisfy(\.isFinite),
                   times.last.map({ values[0] > $0 }) ?? true else {
-                failure = ScopeError("CSV 第 \(line) 行列数、数值或时间顺序异常")
+                failure = ScopeError("Invalid columns, values or timestamp order on CSV line \(line).")
                 stop = true
                 return
             }
             if times.count >= Self.maxSamples {
-                failure = ScopeError("一次最多读取 200 万行，请截取一段波形")
+                failure = ScopeError("Select a waveform segment of at most 2,000,000 rows.")
                 stop = true
                 return
             }
@@ -98,13 +98,13 @@ struct Waveform {
         }
         if let failure { throw failure }
         guard times.count >= 2, let first = times.first, let last = times.last else {
-            throw ScopeError("CSV 至少需要两个采样点")
+            throw ScopeError("The CSV file needs at least two samples.")
         }
         let interval = (last - first) / Double(times.count - 1)
         for (i, time) in times.enumerated() {
             let error = abs(time - (first + Double(i) * interval))
             if error > max(interval * 1e-5, 4 * max(first.ulp, last.ulp)) {
-                throw ScopeError("采样间隔不均匀或有丢点，样点 \(i) 超出允许误差")
+                throw ScopeError("Sample \(i) exceeds the timing tolerance. Check for uneven intervals or missing samples.")
             }
         }
         return try Waveform(startS: first, intervalS: interval,
@@ -125,14 +125,14 @@ struct Waveform {
 
         func scaled() throws -> Waveform {
             guard !channels.isEmpty, Set(channels.keys).isSubset(of: ScopeSettings.names) else {
-                throw ScopeError("Binary16 通道名仅允许 A0、A1、B0、B1")
+                throw ScopeError("Binary16 accepts only A0, A1, B0 and B1 as channel names.")
             }
             let volts = try channels.mapValues { trace -> [Double] in
                 guard trace.codes.count <= Waveform.maxSamples else {
-                    throw ScopeError("每个 Binary16 通道最多 200 万点")
+                    throw ScopeError("Each Binary16 channel can contain up to 2,000,000 samples.")
                 }
                 guard trace.gain.isFinite, trace.gain != 0, trace.offset.isFinite else {
-                    throw ScopeError("Binary16 必须提供实际的增益和偏移系数")
+                    throw ScopeError("Binary16 requires the actual gain and offset coefficients.")
                 }
                 return trace.codes.map { Double($0) * trace.gain + trace.offset }
             }
@@ -160,7 +160,7 @@ struct Waveform {
         let names = settings.enabled
         let missing = names.filter { volts[$0] == nil }
         guard missing.isEmpty else {
-            throw ScopeError("文件缺少 \(missing.joined(separator: "、"))，请先在输入设置中停用这些通道")
+            throw ScopeError("Missing channels in the file: \(missing.joined(separator: ", ")). Disable them in the input settings first.")
         }
         let samples = settings.samples, pre = settings.pretrigger, trigger = settings.trigger
         if settings.mode == .continuous {
@@ -170,9 +170,9 @@ struct Waveform {
                 Window(range: start..<min(start + samples, count), reference: 0, channels: names)
             }
         }
-        guard samples <= count else { throw ScopeError("波形短于所需的单条记录") }
+        guard samples <= count else { throw ScopeError("The waveform is shorter than one requested record.") }
         guard [.immediate, .edge, .hysteresis].contains(trigger.mode) else {
-            throw ScopeError("文件回放仅支持立即触发、模拟通道边沿和迟滞触发")
+            throw ScopeError("File playback supports immediate, analog edge and hysteresis triggers.")
         }
         func sampleCeiling(_ seconds: Double) -> Int {
             let ticks = min(Double(count + 1), seconds / intervalS)
@@ -196,7 +196,7 @@ struct Waveform {
         if trigger.mode == .immediate {
             while earliest <= lastAllowed && results.count < settings.records { accept(earliest) }
         } else {
-            guard let trace = volts[trigger.source] else { throw ScopeError("文件中没有该模拟触发源") }
+            guard let trace = volts[trigger.source] else { throw ScopeError("The selected analog trigger source is missing from the file.") }
             var detector = EdgeDetector(trigger)
             for i in trace.indices {
                 if i > lastAllowed || results.count == settings.records { break }
@@ -204,7 +204,7 @@ struct Waveform {
             }
         }
         guard results.count == settings.records else {
-            throw ScopeError("只找到 \(results.count) / \(settings.records) 条完整记录，请调整触发或记录长度")
+            throw ScopeError("Found only \(results.count) of \(settings.records) complete records. Adjust the trigger or record length.")
         }
         return results
     }

@@ -31,7 +31,7 @@ struct StreamResponse: Encodable, Equatable, Sendable {
     let consistent:Bool
     let physicalChannelsVerified=false,voltageVerified=false,sampleOrderVerified=false
 
-    static var invalid:ScopeError {ScopeError("需要同卡、同一绑定与前端配置下连续完成的四轮偏置记录和相邻前端文件")}
+    static var invalid:ScopeError {ScopeError("Four consecutive offset recordings and their adjacent front-end files must share the board, binding and front-end configuration")}
 
     static func identify(column:Int,observed:[Double],rails:Int,expected:[Double]) throws -> Lane {
         guard (0...3).contains(column),observed.count==4,rails>=0,expected.count==2,

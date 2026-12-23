@@ -22,21 +22,21 @@ struct CapturePage {
     init(url: URL, record: Int=1, page: UInt64=1, capacity: Int=Waveform.maxSamples,
          matching expectedDigest: String?=nil) throws {
         guard page>0, (1...Waveform.maxSamples).contains(capacity) else {
-            throw ScopeError("页号或窗口大小无效")
+            throw ScopeError("Invalid page number or window size")
         }
         let (offset,overflow)=(page-1).multipliedReportingOverflow(by:UInt64(capacity))
-        guard !overflow else { throw ScopeError("页号超出范围") }
+        guard !overflow else { throw ScopeError("Page number out of range") }
         let next=try CaptureArchive.raw(url,record:record,first:offset,limit:capacity)
         let summary=next.summary
         guard let selected=summary.selectedTrigger, selected.record==record,
               expectedDigest == nil || expectedDigest==summary.sha256 else {
-            throw ScopeError("记录文件已改变，请重新打开")
+            throw ScopeError("Recording file changed. Reopen it")
         }
         let size=summary.header.settings.mode == .finite ?
             UInt64(summary.header.settings.samples) : summary.samplesPerChannel
         guard offset<size, !next.samples.isEmpty,
               next.samples.values.allSatisfy({ UInt64($0.count)==min(size-offset,UInt64(capacity)) }) else {
-            throw ScopeError("记录窗口不完整")
+            throw ScopeError("Incomplete record window")
         }
         self.url=url
         self.codes=next
@@ -47,7 +47,7 @@ struct CapturePage {
 
     func selecting(record: Int, page: UInt64) throws -> Self {
         guard (1...summary.records).contains(record), page>0, page<=pages else {
-            throw ScopeError("记录或页号超出范围")
+            throw ScopeError("Record or page number out of range")
         }
         return try Self(url:url,record:record,page:page,capacity:capacity,matching:summary.sha256)
     }
@@ -70,7 +70,7 @@ struct RecordPosition {
     }
 
     init(start: UInt64, reference: UInt64, sync: UInt64, tdc: UInt64?, stop: UInt64, divisor: Int, waiting: Bool=false) throws {
-        let error=ScopeError("段内时间戳、停止计数或分频与 DMA 窗口不符")
+        let error=ScopeError("Segment timestamp, stop count or divisor disagrees with the DMA window")
         guard divisor==1 || divisor==125, start>0, reference>start, sync==reference,
               reference<UInt64(1)<<61, stop<=4096 else { throw error }
         if let tdc {
@@ -132,7 +132,7 @@ struct DMAWindow {
             let startupPolls, cursorPolls: Int?
 
             func decode(_ version:Int,card name:String,raw:URL,tail:URL) throws -> ([Int16],[Int]) {
-                let bad=ScopeError("连续采集的写指针、数据窗口或文件校验不符")
+                let bad=ScopeError("Stream write pointer, data window or file verification mismatch")
                 guard (62...304).contains(version) else { throw bad }
                 let step=version==62 ? 16384 : 30720
                 let end=version>=66 ? 1300000 : version>=64 ? 95000 : version==62 ? 20000 : 25000
@@ -199,7 +199,7 @@ struct DMAWindow {
             let wave: Entry?
 
             func positions(_ version: Int, card: String, pass expected: Int) throws -> [Int] {
-                let error=ScopeError("采集中读取的槽位、时间或进度不匹配")
+                let error=ScopeError("Slot, time or progress disagrees with the read during capture")
                 guard version>=51, (version<54 ? expected==1 : pass==expected), driverVerified==true, progressVerified==true,
                       revalidatedOffline==true, continuousVerified==false, synchronized==false,
                       verified==(version != 51 || card != "A"), ratio==250, triggerMask==0,
@@ -246,9 +246,9 @@ struct DMAWindow {
             let tdc: String?
             func position(_ divisor: Int, waiting: Bool) throws -> RecordPosition {
                 guard let a=UInt64(start),let b=UInt64(reference),let c=UInt64(sync),
-                      let e=UInt64(stopCount), waiting == (tdc == nil) else { throw ScopeError("事件计数格式无效") }
+                      let e=UInt64(stopCount), waiting == (tdc == nil) else { throw ScopeError("Invalid event count format") }
                 let phase=tdc.flatMap { UInt64($0) }
-                guard tdc==nil || phase != nil else { throw ScopeError("精细时间字格式无效") }
+                guard tdc==nil || phase != nil else { throw ScopeError("Invalid fine timestamp word format") }
                 return try RecordPosition(start:a,reference:b,sync:c,tdc:phase,stop:e,divisor:divisor,waiting:waiting)
             }
         }
@@ -316,7 +316,7 @@ struct DMAWindow {
         try data.withUnsafeBytes { bytes in
             try (0..<(data.count/2)).map { i in
                 let v=Int16(littleEndian:bytes.loadUnaligned(fromByteOffset:i*2,as:Int16.self))
-                guard v & 63 == 0 else { throw ScopeError("预期为左对齐的 10 位码") }
+                guard v & 63 == 0 else { throw ScopeError("Expected a left-aligned 10-bit code") }
                 return v >> 6
             }
         }
@@ -335,7 +335,7 @@ struct DMAWindow {
                                       _ key:String,_ manifest:URL,_ digest:Data,
                                       raw:(String)throws->Data) throws -> Self {
         let version=report.probeVersion
-        let bad=ScopeError("共用触发的波形、位置或板卡标识不一致")
+        let bad=ScopeError("Shared-trigger waveforms, positions or board IDs do not match")
         guard version>=80, report.mode=="finite",report.round==1,
               report.synchronized==false,report.timebaseVerified==false,report.calibrated==false,
               report.referenceSource=="PXI_Clk10",report.cards.count==2,choices==["A1","A2","B1","B2"]
@@ -359,7 +359,7 @@ struct DMAWindow {
                   let sha=w.sha256 else {throw bad}
             let bytes=try raw(k)
             guard bytes.count==16640,SHA256.hash(data:bytes).map({String(format:"%02x",$0)}).joined()==sha
-            else {throw ScopeError("共用触发 \(k) 数据与报告不符")}
+            else {throw ScopeError("Shared-trigger data for \(k) disagrees with the report")}
             let codes=try decodeCodes(bytes)
             guard !matchesPattern(codes),Set(codes).count>1 else {throw bad}
             if k==key {
@@ -381,7 +381,7 @@ struct DMAWindow {
         throws -> (window:Self,registryID:String,stopBytes:Int) {
         let r=try JSONDecoder().decode(Report.self,from:content)
         let names=["A1","A2","B1","B2"]
-        let bad=ScopeError("长记录缺少全速双卡参考数据")
+        let bad=ScopeError("Deep record lacks full-rate dual-board reference data")
         guard raw.keys.sorted()==names,names.contains(label),(82...9999).contains(r.probeVersion),
               let shared=r.sharedReference else {throw bad}
         let w=try checkedShared(shared,r,names,label,path,Data(SHA256.hash(data:content))) { key in
@@ -397,9 +397,9 @@ struct DMAWindow {
 
     static func open(_ url: URL, selection: String?=nil, expectedDigest: Data?=nil) throws -> Self {
         let name=url.lastPathComponent
-        guard url.isFileURL else { throw ScopeError("请打开本地数据文件") }
+        guard url.isFileURL else { throw ScopeError("Open a local data file") }
         let parts=name.split(separator:"-",omittingEmptySubsequences:false)
-        let bad=ScopeError("请选择包含 DMA 数据的 vNN-session.json 或同目录中对应的原始波形")
+        let bad=ScopeError("Select a vNN-session.json containing DMA data or the corresponding raw waveform from the same directory")
         guard let token=parts.first, token.first=="v", let version=Int(token.dropFirst()),
               (28...9999).contains(version), token=="v\(version)" else { throw bad }
         let base=url.deletingLastPathComponent()
@@ -407,7 +407,7 @@ struct DMAWindow {
         let manifest=base.appendingPathComponent(file)
         let content=try boundedFile(manifest,maxMiB:4)
         let digest=Data(SHA256.hash(data:content))
-        if let expectedDigest, digest != expectedDigest { throw ScopeError("诊断报告已更改，请重新打开") }
+        if let expectedDigest, digest != expectedDigest { throw ScopeError("Diagnostic report changed. Reopen it") }
         let report=try JSONDecoder().decode(Report.self,from:content)
         guard report.probeVersion==version else { throw bad }
         func rawName(_ key: String) -> String {
@@ -475,7 +475,7 @@ struct DMAWindow {
         let payload=try boundedFile(base.appendingPathComponent(rawName(key)),maxMiB:1)
         guard payload.count==size,
               let sha=entry.sha256, sha==SHA256.hash(data:payload).map({String(format:"%02x",$0)}).joined()
-        else { throw ScopeError("DMA 原始波形与报告中的 SHA-256 不符") }
+        else { throw ScopeError("Raw DMA waveform does not match the SHA-256 digest in the report") }
         let codes=try decodeCodes(payload)
         let isPattern=entry.internalPatternVerified==true
         if isPattern {
@@ -714,7 +714,7 @@ struct SharedWindow {
     let delta: Int64
 
     init(_ url: URL, record: Int, expectedDigest: Data? = nil) throws {
-        let error=ScopeError("请选择两卡通过共用触发校验的同段波形")
+        let error=ScopeError("Select corresponding segments from both boards with a verified shared trigger")
         guard (1...2).contains(record) else { throw error }
         let a=try DMAWindow.open(url,selection:"A\(record)",expectedDigest:expectedDigest)
         guard a.card=="A",a.record==record,let delta=a.sharedIntervalDelta,
@@ -759,7 +759,7 @@ struct SharedWindow {
 extension RingPage {
     var traces:[CodeTrace] {
         let labels=file.report.hasPairedColumns ?
-            ["4n · 偏置 0","4n+1 · 偏置 1","4n+2 · 偏置 0","4n+3 · 偏置 1"]:["4n","4n+1","4n+2","4n+3"]
+            ["4n · Offset 0","4n+1 · Offset 1","4n+2 · Offset 0","4n+3 · Offset 1"]:["4n","4n+1","4n+2","4n+3"]
         return columns.indices.map {CodeTrace(name:labels[$0],data:columns[$0])}
     }
 }
@@ -788,17 +788,17 @@ enum Playback {
     var title: String {
         switch self {
         case .depth(let p):
-            return "v\(p.file.report.probeVersion) · \(p.label) · 全速长记录 · 第 \(p.number)/\(p.file.pages) 页"
+            return "v\(p.file.report.probeVersion) · \(p.label) · Full-rate deep record · Page \(p.number)/\(p.file.pages)"
         case .stream(let p):
             let r=p.file.report
-            return "v\(r.probeVersion) · \(r.card) 卡 · 连续流 \(r.round) ÷\(String(r.divisor)) · 第 \(p.number)/\(p.file.pages) 页"
-        case .paired(let pair): return "v\(pair.a.version) · 双卡对照 · 第 \(pair.a.record) 段"
-        case .capture(let p): return p.url.lastPathComponent+" · 第 \(p.record) 段 · 第 \(p.number) 页"
+            return "v\(r.probeVersion) · Board \(r.card) · Stream \(r.round) ÷\(String(r.divisor)) · Page \(p.number)/\(p.file.pages)"
+        case .paired(let pair): return "v\(pair.a.version) · Dual-board comparison · Segment \(pair.a.record)"
+        case .capture(let p): return p.url.lastPathComponent+" · Segment \(p.record) · Page \(p.number)"
         case .dma(let w):
-            if w.sharedIntervalDelta != nil {return "v\(w.version) · 背板共用触发 · \(w.card) 卡 · 第 \(w.record) 段"}
-            if let n=w.streamBlockCount { return "v\(w.version) · \(w.card) 卡 · 连续读取 \(n) 窗" }
-            if w.activeProgress != nil { return "v\(w.version) · \(w.card) 卡 · 采集中读取 \(w.activePass ?? 1)" }
-            return "v\(w.version) · \(w.card) 卡 · 第 \(w.record) 段"
+            if w.sharedIntervalDelta != nil {return "v\(w.version) · Shared backplane trigger · Board \(w.card) · Segment \(w.record)"}
+            if let n=w.streamBlockCount { return "v\(w.version) · Board \(w.card) · \(n) stream windows" }
+            if w.activeProgress != nil { return "v\(w.version) · Board \(w.card) · Read during capture \(w.activePass ?? 1)" }
+            return "v\(w.version) · Board \(w.card) · Segment \(w.record)"
         }
     }
     var calibrated: Waveform? {
@@ -816,7 +816,7 @@ enum Playback {
     }
     var codeTraces: [CodeTrace] {
         switch self {
-        case .depth(let p): return p.columns.indices.map {CodeTrace(name:"L\($0%4) · 偏置 \(($0%4)/2)",data:p.columns[$0])}
+        case .depth(let p): return p.columns.indices.map {CodeTrace(name:"L\($0%4) · Offset \(($0%4)/2)",data:p.columns[$0])}
         case .stream(let p): return p.traces
         case .paired(let pair): return pair.traces
         case .capture(let page):
@@ -827,7 +827,7 @@ enum Playback {
             let groups=window.inputBiasGroups ?? ((37...39).contains(window.version) ? [[0],[2]] : [])
             let names=["4n","4n+1","4n+2","4n+3"].enumerated().map { i,name in
                 guard let input=groups.firstIndex(where:{ $0.contains(i) }) else { return name }
-                return name+" · 偏置 "+String(input)
+                return name+" · Offset "+String(input)
             }
             return names.indices.map { offset in
                 let column=stride(from:offset,to:window.values.count,by:4).map { window.values[$0] }

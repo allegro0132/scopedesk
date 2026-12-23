@@ -88,7 +88,7 @@ def pci_devices(raw):
                                link_width=(link >> 4) & 63 if link is not None else None,
                                probe=probe, pxie5160_channels=channels))
     if not result and '"vendor-id"' in raw and not raw.startswith('+-o '):
-        raise ValueError('无法解析 ioreg 输出')
+        raise ValueError('Could not parse ioreg output')
     for entry in result:
         address = bdf_tuple(entry['bdf'])
         if address and entry['via_8379']:
@@ -109,7 +109,7 @@ def scan():
     raw = subprocess.check_output(['/usr/sbin/ioreg', '-r', '-c', 'IOPCIDevice',
                                    '-l', '-d', '2', '-w', '0'], text=True)
     if '"vendor-id"' not in raw:
-        raise ValueError('未取得 PCI 设备信息')
+        raise ValueError('No PCI device information was returned')
     profile = json.loads(subprocess.check_output(
         ['/usr/sbin/system_profiler', 'SPThunderboltDataType', '-json']))
     devices = pci_devices(raw)
@@ -282,18 +282,18 @@ def check(data):
                    key=lambda d: (d.get('port', 256), bdf_tuple(d['bdf']) or ()))
     errors = []
     if data['thunderbolt'].count('PXIe-8379') != 1 or len(controllers) != 1:
-        errors.append('未识别到唯一的 PXIe-8379 雷雳设备和 PCI 控制功能')
+        errors.append('Could not identify exactly one PXIe-8379 Thunderbolt device and PCI controller function')
     if len(cards) != 2 or any(d['pxie5160_channels'] != 2 for d in cards):
-        errors.append('8379 下应有两张双通道 PXIe-5160')
+        errors.append('The 8379 must have two dual-channel PXIe-5160 boards')
     for key in ('registry_id', 'bdf'):
         values = {bdf_tuple(d[key]) if key == 'bdf' else d[key] for d in cards + controllers}
         if None in values or len(values) != len(cards + controllers):
-            errors.append(f'设备 {key} 缺失或重复')
+            errors.append(f'Device {key} is missing or duplicated')
     for card in cards:
         if not card['resourced'] or card['memory_bytes'] != BAR0_BYTES:
-            errors.append(f"{card['registry_id']} 未确认 256 KiB PCI 内存资源")
+            errors.append(f"Could not verify the 256 KiB PCI memory resource for {card['registry_id']}")
         if card.get('link_width') == 0 or card.get('link_gen') == 0:
-            errors.append(f"{card['registry_id']} PCIe 链路未就绪")
+            errors.append(f"PCIe link is not ready for {card['registry_id']}")
     # Older macOS releases may omit the port. Inventory still works, but
     # clients requiring repeatable channel names must check routing_ok.
     routing = (not errors and all('port' in d for d in cards + controllers)
@@ -334,10 +334,10 @@ def identification_ids(data):
             or any(c['subsystem'] != '1093:76d0' or c['revision'] != 0
                    or (c['link_gen'], c['link_width']) != (1, 4)
                    for c in data['cards'])):
-        raise ValueError('受限识别只允许当前 8379 下两张 Gen1 ×4 的双通道 5160 rev 0')
+        raise ValueError('Restricted identification requires two Gen1 ×4 dual-channel 5160 rev 0 boards under the current 8379')
     ids = [int(c['registry_id'], 16) for c in data['cards']]
     if any(i <= 0 or i >= 2**64 for i in ids) or ids[0] == ids[1]:
-        raise ValueError('设备注册表 ID 无效或重复')
+        raise ValueError('Invalid or duplicate device registry ID')
     return list(map(hex, ids))
 
 
@@ -345,12 +345,12 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--watch', action='store_true')
     mode = p.add_mutually_exclusive_group()
-    mode.add_argument('--check', action='store_true', help='核对单台 8379 下的双卡和 PCI 资源')
-    mode.add_argument('--require-probe', action='store_true', help='同时要求两张卡均通过 DriverKit 探测')
+    mode.add_argument('--check', action='store_true', help='Verify both boards and PCI resources under one 8379')
+    mode.add_argument('--require-probe', action='store_true', help='Require both boards to pass DriverKit probing')
     mode.add_argument('--require-capabilities', action='store_true',
-                      help='同时验证双卡端口、CHInCh 标识和能力描述，仅检查已发布的数据')
-    mode.add_argument('--require-alignment', action='store_true', help='要求两卡完成内部 ADC 对齐')
-    mode.add_argument('--require-inventory', action='store_true', help='同时要求两卡的板上能力表已通过校验')
+                      help='Verify board ports, CHInCh signatures and capability descriptors using only published data')
+    mode.add_argument('--require-alignment', action='store_true', help='Require both boards to complete internal ADC alignment')
+    mode.add_argument('--require-inventory', action='store_true', help='Require verified onboard capability tables on both boards')
     args = p.parse_args()
     last = None
     while True:
@@ -361,7 +361,7 @@ def main():
         if data != last:
             print(json.dumps(data, indent=2, ensure_ascii=False), flush=True)
             if 'pci' in data and not any(d['ni'] for d in data['pci']):
-                print('没有枚举到 NI PCI 功能。请检查雷电链路和机箱供电。', file=sys.stderr)
+                print('No NI PCI functions were enumerated. Check the Thunderbolt link and chassis power.', file=sys.stderr)
         if not args.watch:
             if data.get('enumeration_ok') is False:
                 return 2

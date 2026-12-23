@@ -23,7 +23,7 @@ Open `ZeroSpan.scope`. This separate three-carrier and sweep example shows two r
 
 ## Verify over MCP
 
-Start the local stdio server `scopedesk-mcp` with `--root` and the absolute path to this directory. Add `--language en` to request English tool descriptions. File names in calls are relative to the directory.
+Start the local stdio server `scopedesk-mcp` with `--root` and the absolute path to this directory. Tool descriptions are in English. File names in calls are relative to the directory.
 
 ```json
 {"name":"scope_open","arguments":{"source":"file","file":"IF.scope"}}

@@ -18,17 +18,17 @@ final class RingMapping {
 
     init(_ conn:io_connect_t,payload:Bool,depth:Bool=false,full:Bool=false,large:Bool=false,eight:Bool=false,pairBuffer:Bool=false) throws {
         guard !pairBuffer || full,!eight || large,!large || (payload && !depth && !full) else {throw StreamMemory.invalid}
-        guard !full || depth else { throw ScopeError("全速模拟映射只允许使用只读长记录区") }
-        guard !depth || payload else {throw ScopeError("长记录数据区仅允许只读映射")}
+        guard !full || depth else { throw ScopeError("Full-rate analog mapping requires the read-only deep record region") }
+        guard !depth || payload else {throw ScopeError("The deep record data region can only be mapped read-only")}
         let type=full ? UInt32(pairBuffer ? PXIePairBufferMemory:PXIeFullMemory):depth ? UInt32(PXIeDepthMemory):UInt32(eight ? PXIeEightMemory:large ? PXIeLargeMemory:payload ? PXIeRingMemory : PXIeRingControlMemory)
         var address:mach_vm_address_t=0, count:mach_vm_size_t=0
         let flags=IOOptionBits(payload ? kIOMapAnywhere|kIOMapReadOnly : kIOMapAnywhere)
         let r=IOConnectMapMemory64(conn,type,mach_task_self_,&address,&count,flags)
-        guard r==KERN_SUCCESS else {throw ScopeError("采集内存映射失败（\(r)）")}
+        guard r==KERN_SUCCESS else {throw ScopeError("Capture memory mapping failed (\(r))")}
         guard address>0,address%8==0,count==(depth ? UInt64(pairBuffer ? PXIeEightBufferBytes:PXIeDepthMemoryBytes):UInt64(eight ? PXIeEightBytes:large ? PXIeLargeBytes:payload ? PXIeRingBytes:PXIeRingPage)),
               address<=UInt64(Int.max)-count else {
             IOConnectUnmapMemory64(conn,type,mach_task_self_,address)
-            throw ScopeError("采集映射的地址或长度异常")
+            throw ScopeError("Invalid capture mapping address or length")
         }
         self.address=address; connection=conn; kind=type
     }
@@ -43,7 +43,7 @@ final class RingMapping {
     func finishDepth(_ phase:String) throws {
         guard close() else {
             let code=String(format:"0x%08X",UInt32(bitPattern:releaseStatus ?? KERN_FAILURE))
-            throw ScopeError("长记录只读映射解除失败（"+phase+"，"+code+"）")
+            throw ScopeError("Could not unmap the read-only deep record ("+phase+", "+code+")")
         }
     }
     deinit {close()}
@@ -67,7 +67,7 @@ final class RingReader: @unchecked Sendable {
         guard seconds==writer.seconds,a.address+UInt64(writer.layout.storage)<=b.address || b.address+UInt64(PXIeRingPage)<=a.address,
               let h=UnsafePointer<PXIeRingHeader>(bitPattern:UInt(a.address)),
               let c=UnsafeMutablePointer<PXIeRingControl>(bitPattern:UInt(b.address)) else {
-            throw ScopeError("连续流的数据和控制页异常")
+            throw ScopeError("Invalid stream data or control pages")
         }
         payload=a; commands=b; header=h; control=c
         id=registry; self.card=card; limit=writer.layout.limit(seconds); periodNS=writer.layout.periodNS(seconds)
@@ -103,7 +103,7 @@ final class RingReader: @unchecked Sendable {
                       RingStep.waitSelector(writer.seconds,version:writer.version) != nil,
                       header.pointee.duo==0,PXIeDuoOffer(header)==0,PXIeRingCount(header)==0,
                       writer.frames==0,PXIeRingCopied(control)==0,PXIeRingStopping(control)==0
-                else {throw ScopeError("未触发报告中的设备或数据计数异常")}
+                else {throw ScopeError("Invalid device or sample count in the no-trigger report")}
                 return
             }
             if state==PXIeRingRunning || state==PXIeRingDone {
@@ -111,7 +111,7 @@ final class RingReader: @unchecked Sendable {
                 guard header.pointee.api==PXIeStampAPI,header.pointee.registry==id,
                       header.pointee.limit==limit,header.pointee.divisor==periodNS*5/4,
                       n>=writer.frames,n<=limit,n-writer.frames<=layout.slots else {
-                    throw ScopeError("连续流设备标识或窗口计数异常")
+                    throw ScopeError("Invalid stream device ID or window count")
                 }
                 if stop.requested {PXIeRingStop(control)}
                 while writer.frames<n {
@@ -127,7 +127,7 @@ final class RingReader: @unchecked Sendable {
                             address=PXIeRingRead(header,control,id,UInt32(limit),UInt32(i)).map {UnsafeRawPointer($0)}
                         }
                         guard let f=address else {
-                            throw ScopeError("连续流第 \(i+1) 窗无法安全读取")
+                            throw ScopeError("Could not safely read stream window \(i+1)")
                         }
                         if i==0 && writer.version>=231 && layout.hasFrontClock(writer.seconds,version:writer.version) {
                             var live=PXIeRingLiveClock()
@@ -136,14 +136,14 @@ final class RingReader: @unchecked Sendable {
                             }
                         }
                         if layout.units>1 && previewClock==nil {
-                            throw ScopeError("大窗口缺少前端和时钟回读")
+                            throw ScopeError("Wide window is missing front-end and clock readback")
                         }
                         var copy=writer.copySlot(f)
                         let time=(DispatchTime.now().uptimeNanoseconds-start.uptimeNanoseconds)/1000
                         let published=PXIeRingCount(header)
                         try writer.appendOwned(&copy,receivedUS:time,published:published)
                         guard PXIeRingAcknowledge(control,UInt32(i)) != 0 else {
-                            throw ScopeError("连续流第 \(i+1) 窗确认失败")
+                            throw ScopeError("Stream window \(i+1) acknowledgement failed")
                         }
                         writer.acknowledged(copy,index:i)
                         // The producer may reuse this slot immediately after ACK.
@@ -186,13 +186,13 @@ final class RingReader: @unchecked Sendable {
                     }
                 }
                 if state==PXIeRingDone {
-                    guard preview.finished,turnPreview.finished else {throw ScopeError("连续流跨界预览数据不完整")}
+                    guard preview.finished,turnPreview.finished else {throw ScopeError("Incomplete stream wraparound preview")}
                     return
                 }
             } else if state != 0 {
-                throw ScopeError("驱动拒绝连续流，已复制 \(writer.frames) 窗，不发布记录")
+                throw ScopeError("The driver rejected the stream after \(writer.frames) windows were copied. No recording was published")
             }
-            if leaving {throw ScopeError("驱动未提交完整的停机报告")}
+            if leaving {throw ScopeError("The driver did not provide a complete stop report")}
             // A CPU slot can be reused as soon as its private copy has
             // passed the inline audit. Drain any backlog immediately. In
             // large-window captures recheck once after 60 µs, then at
@@ -206,7 +206,7 @@ final class RingReader: @unchecked Sendable {
             }
             leaving=returned.wait(timeout:.now() + .microseconds(interval)) == .success
         }
-        throw ScopeError("连续流超时，已请求停止")
+        throw ScopeError("Stream timed out. Stop requested")
     }
 
     private func collect(_ receive:@escaping @Sendable (ScopeUpdate)->Void,
@@ -242,7 +242,7 @@ final class RingReader: @unchecked Sendable {
               PXIeDuoOffer(header)==0,PXIeDuoReleased(control)==0,PXIeDuoCancelled(control)==0,
               PXIeRingState(header)==0,PXIeRingCount(header)==0,
               PXIeRingCopied(control)==0,PXIeRingStopping(control)==0 else {
-            throw ScopeError("已取消启动或连续流连接并非初始状态")
+            throw ScopeError("Start was cancelled or the stream connection was already in use")
         }
         used=true
         let result=try collect(receive,perform:perform)
@@ -253,15 +253,15 @@ final class RingReader: @unchecked Sendable {
               quiet ? (writer.frames==0 && !stop.requested && PXIeRingStopping(control)==0) :
                 (PXIeRingState(header)==PXIeRingDone && writer.frames>0 &&
                  (writer.frames==limit || (stop.requested && PXIeRingStopping(control)==1))) else {
-            throw ScopeError("连续流结束状态不完整或意外提前结束")
+            throw ScopeError("Stream ended prematurely or with an incomplete stop state")
         }
         func words(_ vector:Int)->[UInt64] {
             (0..<16).map {UnsafeRawPointer(header).load(fromByteOffset:32+128*vector+8*$0,as:UInt64.self)}
         }
         let summary=words(0),last=words(1),trace=words(2)
-        guard result==summary else {throw ScopeError("连续流共享区与驱动返回值不符")}
+        guard result==summary else {throw ScopeError("Shared stream memory disagrees with the driver result")}
         let closedCommands=commands?.close() ?? true, closedPayload=payload?.close() ?? true
-        guard closedCommands && closedPayload else {throw ScopeError("连续流映射未完全释放")}
+        guard closedCommands && closedPayload else {throw ScopeError("Stream mappings were not fully released")}
         let origin=payload==nil ? "fixture":"directDMA"
         if quiet {
             return .quiet(try writer.finishNoStart(summary:summary,control:last,trace:trace,origin:origin,front:try front()))
@@ -280,7 +280,7 @@ private struct BulkTurnPreview {
     init(layout:RingLayout) {self.layout=layout}
     var finished:Bool {tail==nil && (next==0 || PXIeSweepComplete(UInt32(next),layout.largeFlag) != 0)}
     mutating func accept(_ i:Int,_ frame:Data) throws -> (Int,Data)? {
-        let error=ScopeError("高速流跨界预览顺序异常")
+        let error=ScopeError("Invalid high-speed stream wraparound preview order")
         guard i==next,layout.turns,i<(layout.bulk?.count ?? 0),frame.count==layout.frame else {throw error}
         let w=PXIeSweepAt(UInt32(i),layout.largeFlag)
         next+=1
@@ -331,13 +331,13 @@ struct RingPreviewJoiner {
     mutating func skipToLast(_ frame:Int,units:Int) throws {
         guard !circular,units==2 || units==PXIeBulkUnits || (turns && (units==PXIeLargeUnits || units==PXIeEightUnits)),next%units==0,
               frame==next/units,validLimit,next<=limit-units else {
-            throw ScopeError("大窗口预览顺序异常")
+            throw ScopeError("Invalid wide-window preview order")
         }
         next+=units-1
     }
     mutating func accept(_ index:Int,_ samples:Data) throws -> (Int,Data)? {
         guard index==next, index<limit,(circular || validLimit),
-              samples.count==PXIeStreamWindowBytes else {throw ScopeError("连续流跨界预览数据不完整")}
+              samples.count==PXIeStreamWindowBytes else {throw ScopeError("Incomplete stream wraparound preview")}
         next+=1
         if !circular {return (index,samples)}
         let position=UInt32(index),blockIndex=Int(PXIeFlowLogical(UInt32(next)))-1
@@ -348,7 +348,7 @@ struct RingPreviewJoiner {
             return nil
         case 3:
             guard var block=prefix,block.count+Int(PXIeFlowKeep(position))==PXIeStreamBlockBytes
-            else {throw ScopeError("连续流跨界预览数据不完整")}
+            else {throw ScopeError("Incomplete stream wraparound preview")}
             block.append(samples.prefix(PXIeStreamWindowBytes-block.count))
             prefix=nil
             return (blockIndex,block)

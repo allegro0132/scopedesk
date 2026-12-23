@@ -62,7 +62,7 @@ struct ManualReport:Codable,Equatable {
     }
     var depth:InputDepth? { words.first.flatMap(InputDepth.init(local:)) }
     var round:Int { fields["ManualRound",default:1] }
-    static var invalid:ScopeError { ScopeError("本地参考、固定偏置或 DMA 交接证据不一致") }
+    static var invalid:ScopeError { ScopeError("Local reference, fixed offset or DMA handoff evidence is inconsistent") }
     let card,registryID,tableSHA256:String
     let words:[UInt64]
     let rangeMV,bandMHz,elapsedUS:Int

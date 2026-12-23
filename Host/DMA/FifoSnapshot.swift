@@ -43,7 +43,7 @@ struct FifoSnapshot: Encodable {
                         "configMismatch", "notArmed", "noEdge", "timeout", "release", "restore",
                         "pciRestore", "incomplete"]
         guard meta.count == PXIeFifoScalars, meta.allSatisfy({ $0 <= UInt32.max }),
-              card == "A" || card == "B" else { throw ScopeError("FIFO 报告长度或目标错误") }
+              card == "A" || card == "B" else { throw ScopeError("Invalid FIFO report length or target") }
         let v = meta.map { Int($0) }
         let result = v[PXIeFifoResult], e = result & 255
         sequence = result >> 16
@@ -53,7 +53,7 @@ struct FifoSnapshot: Encodable {
               normal ? (1...PXIeFifoLimit).contains(sequence) : (sequence == 0 && !completionPulse),
               (result & 256 != 0) == normal, v[PXIeFifoConfig] == 0x02000301,
               v[PXIeFifoCount] <= 96, v[PXIeFifoWrites] <= 5, v[PXIeFifoPolls] <= 8192
-        else { throw ScopeError("FIFO 来源、设置或计数异常") }
+        else { throw ScopeError("Invalid FIFO source, settings or count") }
         self.card = card
         registryID = id
         source = diagnostic ? "offsetResponse" : (normal ? "normal" : "internalFlash11")
@@ -86,14 +86,14 @@ struct FifoSnapshot: Encodable {
         if complete {
             for index in 0..<3 {
                 let pair = try block(index)
-                guard pair.count == PXIeFifoScalars else { throw ScopeError("FIFO 数据块长度错误") }
+                guard pair.count == PXIeFifoScalars else { throw ScopeError("Invalid FIFO data block length") }
                 for item in pair {
                     raw.append(UInt32(truncatingIfNeeded: item))
                     raw.append(UInt32(item >> 32))
                 }
             }
             guard raw.count == PXIeFifoSamples, !raw.contains(.max) else {
-                throw ScopeError("FIFO 包含无效读数")
+                throw ScopeError("FIFO contains invalid readings")
             }
         }
         rawWords = raw
@@ -110,7 +110,7 @@ struct FifoSnapshot: Encodable {
     }
 
     func csv() throws -> Data {
-        guard rawWords.count == 96 && codes.count == 96 else { throw ScopeError("没有完整的 FIFO 记录") }
+        guard rawWords.count == 96 && codes.count == 96 else { throw ScopeError("No complete FIFO recording") }
         var text = "card,source,sequence,index,word,code10\n"
         for (index, word) in rawWords.enumerated() {
             text += "\(card),\(source),\(sequence),\(index),\(word),\(codes[index])\n"

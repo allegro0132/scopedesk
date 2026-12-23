@@ -17,7 +17,7 @@ extension ManualSource:CenteredCapture {}
 /// Calibration-table estimates for raw full-rate columns. The input number
 /// describes the internal signal path. It is not a claim of BNC verification.
 struct CenteredLevels:Codable,Equatable {
-    static var invalid:ScopeError {ScopeError("固定零点、量程、原始码或参考事件与校准表不一致")}
+    static var invalid:ScopeError {ScopeError("Fixed zero, range, raw codes or reference events disagree with the calibration table")}
     struct Scale:Codable,Equatable {
         let input:Int
         let columns:[Int]

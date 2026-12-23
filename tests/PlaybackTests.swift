@@ -171,7 +171,7 @@ struct PlaybackTests {
                 precondition(traces.count==4 && traces.allSatisfy({$0.data.count==selected.values.count/4}))
                 if (63...69).contains(v) {
                     precondition(selected.inputBiasGroups==[[0,2],[1,3]])
-                    precondition(traces.map(\.name)==["4n · 偏置 0","4n+1 · 偏置 1","4n+2 · 偏置 0","4n+3 · 偏置 1"])
+                    precondition(traces.map(\.name)==["4n · Offset 0","4n+1 · Offset 1","4n+2 · Offset 0","4n+3 · Offset 1"])
                 }
                 for i in selected.values.indices { precondition(traces[i%4].data[i/4]==selected.values[i]) }
                 total+=1

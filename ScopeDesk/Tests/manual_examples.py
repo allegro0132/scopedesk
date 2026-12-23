@@ -63,10 +63,10 @@ def check(name, args, result):
         assert math.isclose(held["traces"]["maxPower"][0], 4.5)
 
 
-def run(language, groups):
+def run(groups):
     count, called, catalog = 0, set(), set()
     for doc, title, examples in groups:
-        client = Client("--language", language)
+        client = Client()
         try:
             if not catalog:
                 catalog = {tool["name"][6:] for tool in client.rpc("tools/list")["tools"]}
@@ -85,19 +85,16 @@ def run(language, groups):
         finally:
             client.close()
     assert called and catalog == called, ("missing manual examples", catalog - called)
-    print(f"Manual examples ({language}) passed: {count} calls across {len(called)} tools, including zero span and 16-QAM")
+    print(f"Manual examples passed: {count} calls across {len(called)} tools, including zero span and 16-QAM")
 
 
 def main():
     english = list(sections(ROOT / "Manual" / "en" / "Docs"))
     chinese = list(sections(ROOT / "Docs"))
     assert len(english) == len(chinese)
-    aligned = []
     for (doc, title, en), (other, _, zh) in zip(english, chinese):
         assert doc == other and [body for _, body in en] == [body for _, body in zh], (doc, title)
-        aligned.append((doc, title, zh))
-    run("en", english)
-    run("zh-Hans", aligned)
+    run(english)
 
 
 if __name__ == "__main__":

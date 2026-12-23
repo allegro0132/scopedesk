@@ -286,7 +286,7 @@
   "Share only the math channel": "仅发布数学通道",
   "Share the latest frame on next run": "下次运行时共享最新显示帧",
   "Share with agents": "共享给 Agent",
-  "Shares only the snapshot. Copy again after moving the app or changing its language.": "配置只开启共享快照。移动应用或更换界面语言后，请重新复制配置。",
+  "Shares only the snapshot. Copy again after moving the app.": "仅共享快照。移动应用后请重新复制配置。",
   "Shift": "位移",
   "Show cursors A / B": "显示游标 A / B",
   "Show full decode range": "显示完整解码范围",

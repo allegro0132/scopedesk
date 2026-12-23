@@ -276,7 +276,7 @@ struct DeskLogicControls: View {
             DeskHint(L("Suggested · {0} · {1}", edge, sync))
         }
         if let choices = fields["possibleLayouts"] ?? evidence?["possibleLayouts"] {
-            DeskHint(L("Several slot counts and widths fit. Check ") + choices.replacingOccurrences(of: ",", with: "、"))
+            DeskHint(L("Several slot counts and widths fit. Check ") + choices.replacingOccurrences(of: ",", with: L(", ")))
         } else if fields["ambiguity"] == "lj,rj" {
             DeskHint(L("LJ and RJ timing is identical when word and slot widths match."))
         } else if fields["reason"] != nil {

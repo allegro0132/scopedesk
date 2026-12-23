@@ -26,7 +26,7 @@ struct TopazResult: Encodable {
     init(_ role: TopazClient, _ endpoint: Endpoint, _ result: [UInt64]) throws {
         guard result.count == PXIeTopazCount, endpoint.port == role.port,
               result.enumerated().allSatisfy({ $0.offset == PXIeTopazElapsedUS || $0.element <= UInt32.max })
-        else { throw ScopeError("驱动返回目标、宽度或长度异常") }
+        else { throw ScopeError("Invalid target, width or length in driver response") }
         let stages = ["preflight", "handshakeBefore", "waitReady", "transfer", "waitDone",
                       "handshakeAfter", "verify", "readInfo", "complete"]
         let failures = ["none", "image", "wrongCard", "busy", "decode", "identity", "notCold",
@@ -35,7 +35,7 @@ struct TopazResult: Encodable {
         func value(_ index: Int) -> UInt64 { result[index] }
         func hex(_ index: Int) -> String { String(format: "0x%08llX", value(index)) }
         guard value(PXIeTopazStage) < stages.count, value(PXIeTopazFailure) < failures.count else {
-            throw ScopeError("驱动返回未知阶段或错误码")
+            throw ScopeError("Driver returned an unknown phase or error code")
         }
         registryID = TopazClient.id(endpoint)
         card = role.name
@@ -77,7 +77,7 @@ struct TopazCheck: Encodable {
         guard role.port == endpoint.port, values.count == PXIeCheckCount,
               values.allSatisfy({ $0 <= UInt32.max }), values[PXIeCheckSequence] > 0,
               (1...4).contains(values[PXIeCheckVerdict]), values[PXIeCheckRestored] <= 1
-        else { throw ScopeError("复核返回值无效") }
+        else { throw ScopeError("Invalid recheck result") }
         card = role.name
         registryID = TopazClient.id(endpoint)
         sequence = values[PXIeCheckSequence]
@@ -170,15 +170,15 @@ enum TopazClient: String, CaseIterable {
         guard chassis.capabilitiesOK, chassis.cards.map(\.port) == [2, 3],
               chassis.cards.allSatisfy({ $0.probe["ProbeVersion"] == Self.version && $0.probe["PCICommand"] == 0 }),
               let candidate = chassis.cards.first(where: { $0.port == port }) else {
-            throw ScopeError("需要同一机箱上已识别的双卡及专用 v\(Self.version) 扩展")
+            throw ScopeError("Require both identified boards on one chassis and the dedicated v\(Self.version) extension")
         }
         let p = candidate.probe
         guard p["CoreDescriptor"] == 0x50489030, p["IOPortDescriptor"] == 0x02090004,
-              p["DMABase"] == 0x2000 else { throw ScopeError("\(name) 卡接口能力不匹配") }
+              p["DMABase"] == 0x2000 else { throw ScopeError("Board \(name) interface capability mismatch") }
         if cold {
             guard p["ConfigStatus"] == 1, p["FPGAProbe"] == 1, p["FPGASignature"] == 0,
                   p["TopazStage"] == nil else {
-                throw ScopeError("\(name) 卡（端口 \(port)）未确认冷启动状态或已尝试配置")
+                throw ScopeError("Board \(name) (port \(port)) has an unverified cold-start state or a prior configuration attempt")
             }
         }
         return candidate
@@ -186,14 +186,14 @@ enum TopazClient: String, CaseIterable {
 
     private func connection(_ card: Endpoint) throws -> io_connect_t {
         let parent = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(card.registryID))
-        guard parent != 0 else { throw ScopeError("\(name) 卡已断开") }
+        guard parent != 0 else { throw ScopeError("Board \(name) disconnected") }
         defer { IOObjectRelease(parent) }
         var children: io_iterator_t = 0
         guard IORegistryEntryGetChildIterator(parent, kIOServicePlane, &children) == KERN_SUCCESS else {
-            throw ScopeError("无法读取 \(name) 卡服务")
+            throw ScopeError("Could not read the service for board \(name)")
         }
         defer { IOObjectRelease(children) }
-        guard let bundle = Bundle.main.bundleIdentifier else { throw ScopeError("请运行已签名的宿主") }
+        guard let bundle = Bundle.main.bundleIdentifier else { throw ScopeError("Run the signed host") }
         while case let service = IOIteratorNext(children), service != 0 {
             defer { IOObjectRelease(service) }
             func property(_ key: String) -> String? {
@@ -205,14 +205,14 @@ enum TopazClient: String, CaseIterable {
             if let expected = card.serviceID {
                 var live: UInt64 = 0
                 guard expected != 0, IORegistryEntryGetRegistryEntryID(service,&live) == KERN_SUCCESS,
-                      live == expected else { throw ScopeError("设备驱动实例已更换") }
+                      live == expected else { throw ScopeError("Device driver instance changed") }
             }
             var client: io_connect_t = 0
             let code = IOServiceOpen(service, mach_task_self_, 0, &client)
-            guard code == KERN_SUCCESS else { throw error("连接被拒绝", code) }
+            guard code == KERN_SUCCESS else { throw error("Connection refused", code) }
             return client
         }
-        throw ScopeError("未找到当前宿主对应的 \(name) 卡驱动")
+        throw ScopeError("Could not find the driver for board \(name) bound to this host")
     }
 
     private func error(_ action: String, _ code: kern_return_t) -> ScopeError {
@@ -227,15 +227,15 @@ enum TopazClient: String, CaseIterable {
         var n = UInt32(count)
         let code = IOConnectCallScalarMethod(connection, UInt32(selector), input, UInt32(input.count),
                                              &output, &n)
-        guard code == KERN_SUCCESS else { throw error("\(name) 卡驱动调用失败，方法 0x"+String(selector,radix:16), code) }
-        guard Int(n) == count else { throw ScopeError("驱动响应长度不匹配") }
+        guard code == KERN_SUCCESS else { throw error("Driver call failed on board \(name), method 0x"+String(selector,radix:16), code) }
+        guard Int(n) == count else { throw ScopeError("Driver response length mismatch") }
         return output
     }
 
     private func query(_ connection: io_connect_t, _ card: Endpoint) throws -> Access {
         let info = try call(connection, card, PXIeTopazQuery, count: 3)
         guard info[0] == Self.api, info[1] == card.registryID, info[2] <= 1 else {
-            throw ScopeError("驱动版本或目标设备不一致")
+            throw ScopeError("Driver version or target device mismatch")
         }
         return Access(registryID: Self.id(card), authorized: true, consumed: info[2] == 1)
     }
@@ -243,10 +243,10 @@ enum TopazClient: String, CaseIterable {
     func recheck() throws -> TopazCheck {
         let card = try target(Chassis.scan(), cold: false)
         guard card.verifiedAtLoad || (Self.version >= 8 && card.probe["TopazStage"] == nil &&
-                card.fpgaSignatureOK) else { throw ScopeError("仅复核已通过 FPGA 校验的卡") }
+                card.fpgaSignatureOK) else { throw ScopeError("Recheck is limited to boards that passed FPGA verification") }
         let conn = try connection(card)
         defer { IOServiceClose(conn) }
-        guard try query(conn, card).consumed else { throw ScopeError("当前驱动尚未执行配置") }
+        guard try query(conn, card).consumed else { throw ScopeError("This driver has not run configuration yet") }
         return try TopazCheck(self, card, call(conn, card, PXIeTopazRecheck, count: PXIeCheckCount))
     }
 
@@ -280,7 +280,7 @@ enum TopazClient: String, CaseIterable {
         let testing = AnalogTest.allCases.first { $0.page == key }
         guard testing.map({ bytes == $0.byteCount }) ??
                 (calibration ? bytes == PXIeCalibrationBytes : (bytes == PXIeStreamPageBytes || bytes == PXIeStreamOverlap))
-        else { throw ScopeError("缓存页长度错误") }
+        else { throw ScopeError("Invalid cache page length") }
         let input=[Self.api,card.registryID]
         var header=[UInt64](repeating:0,count:PXIeStreamPageScalars)
         var n=UInt32(header.count), count=bytes
@@ -289,9 +289,9 @@ enum TopazClient: String, CaseIterable {
             IOConnectCallMethod(conn,UInt32(key),input,UInt32(input.count),nil,0,
                                 &header,&n,raw.baseAddress,&count)
         }
-        guard rc==KERN_SUCCESS else { throw error("读取驱动缓存页失败",rc) }
+        guard rc==KERN_SUCCESS else { throw error("Could not read driver cache page",rc) }
         guard Int(n)==header.count && header==[Self.api,card.registryID,UInt64(key),UInt64(bytes)],
-              count==bytes else { throw ScopeError("缓存页设备、页号或长度不符") }
+              count==bytes else { throw ScopeError("Cache page device, page number or length mismatch") }
         return data
     }
 
@@ -300,7 +300,7 @@ enum TopazClient: String, CaseIterable {
             let data=try readPage(conn,card,key,size)
             let seed=card.registryID ^ (UInt64(key)<<32)
             guard data.indices.allSatisfy({ data[$0] == seed ^ UInt64($0) }) else {
-                throw ScopeError("驱动缓存传输自检失败")
+                throw ScopeError("Driver cache transfer self-test failed")
             }
         }
     }
@@ -310,10 +310,10 @@ enum TopazClient: String, CaseIterable {
     func surveyOnce(_ confirmation: String) throws -> BoardSurvey {
         let card = try target(Chassis.scan(), cold: false)
         guard confirmation == Self.id(card), card.fpgaSignatureOK, card.probe["SurveyFailure"] == nil
-        else { throw ScopeError("需要已通过 FPGA 校验、尚未读取能力表的 \(name) 卡和当前注册表 ID") }
+        else { throw ScopeError("Provide the current registry ID for board \(name) after FPGA verification and before reading its capability table") }
         let conn = try connection(card)
         defer { IOServiceClose(conn) }
-        guard try query(conn, card).consumed else { throw ScopeError("加载入口尚未锁定") }
+        guard try query(conn, card).consumed else { throw ScopeError("The load entry point is not locked yet") }
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                   appropriateFor: nil, create: true)
         try Self.reserveBinding(directory: support.appendingPathComponent("PXIeHost/Inventory"),
@@ -338,12 +338,12 @@ enum TopazClient: String, CaseIterable {
               p["FPGAOptions"] == 0x728, p["ADCStatus"] == 0x10805,
               p["ClockStatus"] == 0x800004c0, p["PLLStatus"] == 13,
               p["AlignStage"] == nil, align ? BoardStartup(card) != nil : p["StartStage"] == nil
-        else { throw ScopeError("需要匹配的实卡、当前注册表 ID、固件复核和已验证的前一阶段") }
+        else { throw ScopeError("Require a matching physical board, current registry ID, firmware recheck and verified previous stage") }
         guard name != "B" || chassis.startupByCard["A"]?.adcAligned == true
-        else { throw ScopeError("A 卡未完成 ADC 对齐，不能启动 B 卡") }
+        else { throw ScopeError("Board A must complete ADC alignment before board B can start") }
         let conn = try connection(card)
         defer { IOServiceClose(conn) }
-        guard try query(conn, card).consumed else { throw ScopeError("加载入口尚未锁定") }
+        guard try query(conn, card).consumed else { throw ScopeError("The load entry point is not locked yet") }
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                   appropriateFor: nil, create: true)
         try Self.reserveBinding(directory: support.appendingPathComponent(align ? "PXIeHost/Align" : "PXIeHost/Startup"),
@@ -365,12 +365,12 @@ enum TopazClient: String, CaseIterable {
     #if PXIE_FIFO
     private func fifo(_ conn: io_connect_t, _ card: Endpoint, normal: Bool,
                       capture: Bool) throws -> FifoSnapshot {
-        guard normal || !capture else { throw ScopeError("对齐期间才可采集内部图样") }
+        guard normal || !capture else { throw ScopeError("Internal pattern capture is available only during alignment") }
         let meta = capture ? PXIePreviewCapture : (normal ? PXIePreviewMeta : PXIePatternMeta)
         let first = normal ? PXIePreviewFirst : PXIePatternFirst
         let next = capture ? UInt64(card.probe["PreviewSequence", default: 0] + 1) : nil
         let values = try call(conn, card, meta, count: PXIeFifoScalars, sequence: next)
-        if let next, values[PXIeFifoResult] >> 16 != next { throw ScopeError("采集帧号不匹配") }
+        if let next, values[PXIeFifoResult] >> 16 != next { throw ScopeError("Capture frame number mismatch") }
         return try FifoSnapshot(card: name, id: Self.id(card), normal: normal, meta: values) { offset in
             try call(conn, card, first + offset, count: PXIeFifoScalars,
                      sequence: normal ? values[PXIeFifoResult] >> 16 : nil)
@@ -402,9 +402,9 @@ enum TopazClient: String, CaseIterable {
                              p["PreviewFailure"] == nil &&
                              (p["ResponseFailure"] == nil || OffsetResponse.published(p))
                   }), name == "A" || OffsetResponse.published(chassis.cards[0].probe)
-            else { throw ScopeError("需要两卡已对齐，先 A 后 B 各执行一次偏置测试，输入必须断开") }
+            else { throw ScopeError("Align both boards and disconnect inputs before running one offset test each, A then B") }
             let pattern = try fifo(conn, card, normal: false, capture: false)
-            guard pattern.verified, Set(pattern.codes) == [341, 1023] else { throw ScopeError("ADC 图样错误") }
+            guard pattern.verified, Set(pattern.codes) == [341, 1023] else { throw ScopeError("Invalid ADC pattern") }
             let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                       appropriateFor: nil, create: true)
             try Self.reserveBinding(directory: support.appendingPathComponent("PXIeHost/Response"), cardID: Self.id(card))
@@ -428,7 +428,7 @@ enum TopazClient: String, CaseIterable {
         if pass.rearmed {
             let prior=try readEvents(conn,card,pass:.first)
             guard prior.verified, let last=prior.segments.last, let tick=UInt64(last.reference), tick>0
-            else { throw ScopeError("上一轮没有完整的参考事件") }
+            else { throw ScopeError("The previous round has no complete reference event") }
             previous=tick
         }
         let v=try call(conn,card,pass.offset+PXIeEventsQuery,count:PXIeLinkScalars)
@@ -443,11 +443,11 @@ enum TopazClient: String, CaseIterable {
         return try readEvents(conn,card,pass:pass)
     }
     func wave(confirmation: String? = nil, record:Int=1, pass:FinitePass = .first) throws -> DMAWave {
-        guard (1...PXIeRecordSegments).contains(record) else { throw ScopeError("段号必须为 1 或 2") }
+        guard (1...PXIeRecordSegments).contains(record) else { throw ScopeError("Segment number must be 1 or 2") }
         let offset=pass.offset+(record-1)*PXIeWaveSelectorStride
         let chassis = try Chassis.scan()
         let card = try target(chassis, cold: false)
-        guard card.probe["LiveFailure"]==nil else { throw ScopeError("请使用采集中读取时保存的窗口报告") }
+        guard card.probe["LiveFailure"]==nil else { throw ScopeError("Use a window report saved from a read during capture") }
         try SD200Diagnostics.requireEarly(card.probe)
         let conn = try connection(card)
         defer { IOServiceClose(conn) }
@@ -460,17 +460,17 @@ enum TopazClient: String, CaseIterable {
                           FiniteRecord.published(fields,rearmed:pass.rearmed) && DMAEvents.published(fields) && p["PatternMatched"]==1 && p["RecheckRestored"]==1 &&
                           p["PreviewFailure"]==nil && p["ResponseFailure"]==nil
                   })
-            else { throw ScopeError("两卡需先完成板载记录，保持断开，按 A1、A2、B1、B2 的顺序每段回传一次") }
+            else { throw ScopeError("Finish onboard recording on both boards with cables disconnected, then transfer each segment once in A1, A2, B1, B2 order") }
             for role in Self.allCases {
                 guard try role.finite(pass:pass).verified, try role.recordEvents(pass:pass).verified else {
-                    throw ScopeError("板载计数或事件未通过复核")
+                    throw ScopeError("Onboard count or events failed recheck")
                 }
             }
             for role in Self.allCases {
                 let last=role.port<port ? PXIeRecordSegments : (role==self ? record-1 : 0)
                 for index in 0..<last {
                     let previous=try role.wave(record:index+1,pass:pass)
-                    guard previous.payloadQualified else { throw ScopeError("前一段回传数据校验未通过") }
+                    guard previous.payloadQualified else { throw ScopeError("Previous segment transfer failed verification") }
                 }
             }
             let support = try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
@@ -503,7 +503,7 @@ enum TopazClient: String, CaseIterable {
                         p["RecheckRestored"]==1,p["Recheck"]==2,DMAMapping.published(p),
                         DMALink.published(p,wide:true),DMAStamp.published(p) else { return false }
                   return (e.port ?? 0)<port ? TriggerWait.prior(p) : p["ListenReady"]==nil
-              }), try stamp().verified else { throw ScopeError("需先完成双卡准备，先 A 后 B 验证接收状态") }
+              }), try stamp().verified else { throw ScopeError("Prepare both boards, then verify receive state on A followed by B") }
         let conn=try connection(card)
         defer { IOServiceClose(conn) }
         let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
@@ -524,19 +524,19 @@ enum TopazClient: String, CaseIterable {
         guard current.ids==ids,current.label==source.label,current.role==self,
               source.card==name,source.registryID==Self.id(card),source.registry==card.registryID,
               source.version==Self.version,source.api==Self.api else {
-            throw ScopeError("长记录卡号、段号或绑定已改变")
+            throw ScopeError("Deep record board, segment or binding changed")
         }
         let conn=try connection(card)
         defer {IOServiceClose(conn)}
         // Map and release the zeroed CPU-only buffer before consuming the
         // slot or issuing a DMA request. Unmap needs the same descriptor.
         let probe=try RingMapping(conn,payload:true,depth:true)
-        try probe.finishDepth("传输前")
+        try probe.finishDepth("Before transfer")
         let map=try RingMapping(conn,payload:true,depth:true)
         defer {map.close()}
         let size=PXIeDepthFrameBytes*PXIeDepthPerBatch
         guard size>0,size<=PXIeDepthMemoryBytes,let address=UnsafeRawPointer(bitPattern:UInt(map.address))
-        else {throw ScopeError("长记录映射无效")}
+        else {throw ScopeError("Invalid deep record mapping")}
         let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
                                                  appropriateFor:nil,create:true)
         try Self.reserveBinding(directory:support.appendingPathComponent("PXIeHost/Depth/\(source.slot+1)"),
@@ -547,7 +547,7 @@ enum TopazClient: String, CaseIterable {
             // subsequent call is sent until all 16 copies pass validation.
             try writer.append(Data(bytes:address,count:size),summary:report)
         }
-        try map.finishDepth("接收后")
+        try map.finishDepth("After receive")
         let file=try writer.finish(origin:"directDMA",beforePublish:beforePublish)
         let receipt=try call(conn,card,PXIeDepthReceipt,count:16,sequence:UInt64(source.slot+1))
         try writer.audit.verify(receipt,committed:true)
@@ -694,7 +694,7 @@ enum TopazClient: String, CaseIterable {
                   return DMAMapping.published(p) && DMALink.published(p,wide:true) && DMAStamp.published(p) &&
                       p["PatternMatched"]==1 && p["PatternRestored"]==1 && p["RecheckRestored"]==1
               }),!stop.requested,(preset != nil)==(finiteSource==PXIeRingAfterFront)
-        else {throw ScopeError("连续流启动条件不满足或已取消")}
+        else {throw ScopeError("Stream start requirements are unmet or start was cancelled")}
         if RingReport.clockCheck(seconds) {
             guard let preset,RingReport.clockPoint(round,key:try preset.checkedKey(position),seconds:seconds)
             else {throw StreamFrontPlan.invalid}
@@ -704,7 +704,7 @@ enum TopazClient: String, CaseIterable {
                   preset.table.card==name,try preset.qualified().testPresetField==RingFront.settings(card.probe)
             else {throw StreamFrontPlan.invalid}
         } else {
-            guard try stamp().verified else {throw ScopeError("连续流时间戳预检未通过")}
+            guard try stamp().verified else {throw ScopeError("Stream timestamp preflight failed")}
         }
         let conn=try connection(card)
         defer {IOServiceClose(conn)}
@@ -745,11 +745,11 @@ enum TopazClient: String, CaseIterable {
         guard (r.front?.pfi1 != nil)==pfi1,!pfi1 || r.front?.pfi1?.probeX==factor
         else {throw StreamFrontPlan.invalid}
         guard r.layout==writer.layout,r.stimulus?.internalKey==stepKey,r.stimulus?.waitKey==waitKey,r.round==round,r.finiteSource==finiteSource,r.registryID==confirmation,r.card==name,r.seconds==seconds else {
-            throw ScopeError("连续流的设备或轮次不匹配")
+            throw ScopeError("Stream device or round mismatch")
         }
         let receipt=try call(conn,card,PXIeRingCommit,count:5,sequence:sequence)
         guard receipt==[Self.api,card.registryID,UInt64(round),UInt64(r.frames),r.summary[2]&0xffffffff] else {
-            throw ScopeError("驱动没有确认本轮窗口和停止位置")
+            throw ScopeError("Driver did not acknowledge this round's windows and stop position")
         }
         return file
     }
@@ -767,10 +767,10 @@ enum TopazClient: String, CaseIterable {
                           p["PatternMatched"]==1 && p["PatternRestored"]==1 && p["ADCIdentifier"]==0x41c &&
                           p["AlignADC"]==0x8e0 && p["Recheck",default:0]>=2 && p["RecheckRestored"]==1
                   }), try stamp().verified
-            else { throw ScopeError("断开外部信号，先完成两卡准备和时间戳测试，再依次读取 A、B") }
+            else { throw ScopeError("Disconnect external signals and complete preparation and timestamp tests on both boards, then read A followed by B") }
             if name=="B" {
                 guard let peer=Self(rawValue:"A"), try peer.streamBlocks().verified else {
-                    throw ScopeError("A 卡连续窗口校验失败")
+                    throw ScopeError("Board A stream window verification failed")
                 }
             }
         }
@@ -797,11 +797,11 @@ enum TopazClient: String, CaseIterable {
         }
         guard !report.verified || (cache.pagesRead==PXIeStreamBlocks*PXIeStreamPageCount &&
               StreamBlocks.priorRounds(card.probe)==report.priorFiniteRounds) else {
-            throw ScopeError("连续窗口页数不完整")
+            throw ScopeError("Incomplete stream window page count")
         }
         if let feed {
             if report.verified {report.preview=try feed.proof(report)}
-            guard feed.close() else {throw ScopeError("无法解除预览映射")}
+            guard feed.close() else {throw ScopeError("Could not unmap the preview")}
         }
         return report
     }
@@ -820,7 +820,7 @@ enum TopazClient: String, CaseIterable {
                       p["PreviewFailure"]==nil && p["ResponseFailure"]==nil && p["WaveFailure"]==nil &&
                       p["RecordFailure"]==nil && p["EventsFailure"]==nil
               })
-        else { throw ScopeError("采集中读取需先完成双卡准备和时间戳验证，保持输入断开，按 A、B 顺序各一次") }
+        else { throw ScopeError("Prepare both boards and verify timestamps. Keep inputs disconnected and read once during capture, A then B") }
         let conn=try connection(card)
         defer { IOServiceClose(conn) }
         let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
@@ -842,7 +842,7 @@ enum TopazClient: String, CaseIterable {
     }
 
     func timed(confirmation:String,pass:FinitePass = .first,deferred:Bool=false) throws -> TimedReport {
-        guard !deferred || !pass.rearmed else {throw ScopeError("延后回传仅适用于第一轮")}
+        guard !deferred || !pass.rearmed else {throw ScopeError("Deferred transfer is available only in the first round")}
         let chassis=try Chassis.scan()
         let card=try target(chassis,cold:false)
         let conn=try connection(card)
@@ -857,15 +857,15 @@ enum TopazClient: String, CaseIterable {
                       p["AlignADC"]==0x8e0 && p["Recheck",default:0]>=2 && p["RecheckRestored"]==1 &&
                       p["PreviewFailure"]==nil && p["ResponseFailure"]==nil && p["LiveFailure"]==nil
               })
-        else { throw ScopeError("两卡需通过时间戳 DMA，保持断开，按 A、B 顺序采集两段记录和触发事件") }
+        else { throw ScopeError("Verify timestamp DMA on both boards and keep inputs disconnected. Capture two records with trigger events on A followed by B") }
         if pass.rearmed {
             for role in Self.allCases {
                 guard try role.finite().verified, try role.recordEvents().verified else {
-                    throw ScopeError("上一轮硬件记录和时间戳未完成")
+                    throw ScopeError("Hardware recording and timestamps from the previous round are incomplete")
                 }
                 for index in 1...PXIeRecordSegments {
                     guard try role.wave(record:index).payloadQualified else {
-                        throw ScopeError("上一轮仍有未核验的数据段")
+                        throw ScopeError("The previous round still has unverified segments")
                     }
                 }
             }
@@ -873,10 +873,10 @@ enum TopazClient: String, CaseIterable {
         if name=="B", let peer=Self(rawValue:"A") {
             let prior=try peer.recordEvents(pass:pass)
             guard try peer.finite(pass:pass).verified, prior.verified,(prior.deferred==true)==deferred else {
-                throw ScopeError("A 卡本轮计数或事件未通过校验")
+                throw ScopeError("Board A count or events failed verification this round")
             }
         }
-        guard try stamp().verified else { throw ScopeError("未核实数据通路触发") }
+        guard try stamp().verified else { throw ScopeError("Data-path trigger is unverified") }
         let support=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
                                                   appropriateFor:nil,create:true)
         try Self.reserveBinding(directory:support.appendingPathComponent("PXIeHost/\(pass.directory)Timed"),cardID:Self.id(card))
@@ -885,7 +885,7 @@ enum TopazClient: String, CaseIterable {
         let progress=try call(conn,card,pass.offset+PXIeRecordProgress,count:PXIeRecordScalars)
         let record=try FiniteRecord(card:name,id:Self.id(card),meta:v,trace:trace,progress:progress,rearmed:pass.rearmed)
         let events=try readEvents(conn,card,pass:pass)
-        guard (events.deferred==true)==deferred else {throw ScopeError("驱动返回的时间戳读取模式不匹配")}
+        guard (events.deferred==true)==deferred else {throw ScopeError("Driver returned a different timestamp read mode")}
         return try TimedReport(record:record,events:events)
     }
     func adcTrim(confirmation: String? = nil) throws -> TomicTrimReport {
@@ -1495,7 +1495,7 @@ enum TopazClient: String, CaseIterable {
         defer {IOServiceClose(conn)}
         guard try query(conn,card).consumed else {throw invalid}
         let test=try RingMapping(conn,payload:true,depth:true,full:true,pairBuffer:layout == .pair)
-        try test.finishDepth("固定偏置接收前")
+        try test.finishDepth("Before fixed-offset capture")
         let map=try RingMapping(conn,payload:true,depth:true,full:true,pairBuffer:layout == .pair)
         defer {map.close()}
         let latest=try Chassis.scan()
@@ -1537,7 +1537,7 @@ enum TopazClient: String, CaseIterable {
                 receipt=ack
                 return data
             },commit:{
-                try map.finishDepth("固定偏置记录读出后")
+                try map.finishDepth("After fixed-offset record readout")
                 guard receipt.count==16,receipt[9]==1,try bindings()==bound else {throw invalid}
                 receipt[9]=2
                 let finish=manual ? PXIeManualCommit:PXIeInputCommit
@@ -1578,7 +1578,7 @@ enum TopazClient: String, CaseIterable {
         guard let observed=InputWait(marker:header[0]) else {throw invalid}
         if header[0]>>32==observed.tag(origin.marker(depth.expiry)) {
             guard header.dropFirst(16).allSatisfy({ $0==0 }) else {throw invalid}
-            try map.finishDepth("固定偏置等待结束后")
+            try map.finishDepth("After fixed-offset wait")
             report=try InputReport.decode(result,profile:profile,choice:choice,transfers:0)
         } else {
             let source=InputSource(source:"directDMA",table:tables[index],front:fronts[index],
@@ -1605,7 +1605,7 @@ enum TopazClient: String, CaseIterable {
         let card = try target(chassis,cold:false)
         let table = try calibration()
         guard let profile = TomicProfile(table,card:name,registryID:Self.id(card)) else {
-            throw ScopeError("无法匹配本卡校准缓存")
+            throw ScopeError("Could not match this board's calibration cache")
         }
         if let confirmation {
             try Self.validateTrims(chassis)
@@ -1613,7 +1613,7 @@ enum TopazClient: String, CaseIterable {
                 guard let preset=TomicFrontPreset(snapshot:card.probe),!preset.split,
                       profile.qualified(preset)?.fullTrigger(edgeChoice) != nil else { throw AnalogCapture.invalid }
             }
-            if recordEdge && profile.tdc == nil { throw ScopeError("本卡的 TDC 校准上下限无效，未启动模拟边沿 DMA") }
+            if recordEdge && profile.tdc == nil { throw ScopeError("Invalid board TDC calibration limits. Analog-edge DMA was not started") }
             guard confirmation == Self.id(card), chassis.adcAlignmentOK,
                   let next = AnalogTest.next(chassis.cards.map(\.probe)), next.0 == test, next.1 == name,
                   chassis.cards.allSatisfy({ c in
@@ -1621,7 +1621,7 @@ enum TopazClient: String, CaseIterable {
                       return DMAMapping.published(p) && DMALink.published(p,wide:true) &&
                           DMAStamp.published(p) && p["PatternMatched"] == 1 && p["PatternRestored"] == 1 &&
                           p["PatternCount"] == 96 && p["PatternFailure"] == 0
-                  }) else { throw ScopeError("模拟测试要求双卡先各读一次校准表，前端 A、B 通过后才允许边沿 A、B") }
+                  }) else { throw ScopeError("Read each board's calibration table once. Verify front ends in A then B order before testing edges in A then B order") }
             if test == .edge, port==3 {
                 let prior=chassis.cards[0].probe
                 if recordEdge {
@@ -1635,20 +1635,20 @@ enum TopazClient: String, CaseIterable {
                 let which = try peer.target(chassis,cold:false)
                 let previous = peer == self ? table : try peer.calibration()
                 guard let p = TomicProfile(previous,card:peer.name,registryID:Self.id(which)) else {
-                    throw ScopeError("双卡校准表与目标不一致")
+                    throw ScopeError("Dual-board calibration tables do not match their targets")
                 }
                 for prior in AnalogTest.allCases where prior.qualified(which.probe,index:peer.port-2) {
-                    guard try peer.analogTest(prior).verified(against:p) else { throw ScopeError("前序测试证据不一致") }
+                    guard try peer.analogTest(prior).verified(against:p) else { throw ScopeError("Prior test evidence is inconsistent") }
                 }
             }
             let current = try Chassis.scan()
             guard current.cards.map(\.probe) == chassis.cards.map(\.probe),
                   current.cards.map(\.registryID) == chassis.cards.map(\.registryID)
-            else { throw ScopeError("准备期间驱动状态改变") }
+            else { throw ScopeError("Driver state changed during preparation") }
         }
         let conn = try connection(card)
         defer { IOServiceClose(conn) }
-        guard try query(conn,card).consumed else { throw ScopeError("驱动尚未准备") }
+        guard try query(conn,card).consumed else { throw ScopeError("Driver is not ready") }
         let selector = recordEdge && confirmation != nil ? PXIeEdgeDMABegin : test.selector(start:confirmation != nil)
         let reply = try call(conn,card,selector,count:16,sequence:frontStart ? UInt64(request.field):edgeChoice.map {UInt64($0.key)})
         let words = try readPage(conn,card,test.page,test.byteCount)
@@ -1661,7 +1661,7 @@ enum TopazClient: String, CaseIterable {
               report.shortChoice?.key==current.probe["EdgeChoice"] || test == .front || !report.passed,
               edgeChoice==nil || !report.passed || report.shortChoice==edgeChoice,
               !report.passed || report.verified(against:profile)
-        else { throw ScopeError("模拟测试报告、原始字、状态或校准系数不一致") }
+        else { throw ScopeError("Analog test report, raw words, state or calibration coefficients disagree") }
         return report
     }
 
@@ -1720,7 +1720,7 @@ enum TopazClient: String, CaseIterable {
         defer { IOServiceClose(conn) }
         guard try query(conn,card).consumed else { throw invalid }
         let test=try RingMapping(conn,payload:true,depth:true,full:true)
-        try test.finishDepth("全速模拟触发前")
+        try test.finishDepth("Before full-rate analog trigger")
         let map=try RingMapping(conn,payload:true,depth:true,full:true)
         defer { map.close() }
         let latest=try Chassis.scan()
@@ -1752,7 +1752,7 @@ enum TopazClient: String, CaseIterable {
             receipt=ack
             return data
         },commit:{
-            try map.finishDepth("全速模拟读出后")
+            try map.finishDepth("After full-rate analog readout")
             guard receipt.count==16,receipt[9]==1,try bindings()==tokens else { throw invalid }
             receipt[9]=2
             let result=try call(conn,card,PXIeFullCommit,count:16,sequence:UInt64(PXIeFullBatches+1))
@@ -1849,14 +1849,14 @@ enum TopazClient: String, CaseIterable {
                   }), chassis.cards[1].probe["CalFailure"] == nil,
                   name == "A" ? chassis.cards[0].probe["CalFailure"] == nil :
                       chassis.cards[0].probe["CalReady"] == 1
-            else { throw ScopeError("校准读取仅限已准备的双卡，断开输入并按 A、B 顺序各一次") }
+            else { throw ScopeError("Calibration read requires both boards prepared and inputs disconnected. Read each board once, A then B") }
             if name == "B" {
-                guard let peer = Self(rawValue:"A"), try peer.calibration().verified else { throw ScopeError("A 卡校准缓存校验失败") }
+                guard let peer = Self(rawValue:"A"), try peer.calibration().verified else { throw ScopeError("Board A calibration cache verification failed") }
             }
         }
         let conn = try connection(card)
         defer { IOServiceClose(conn) }
-        guard try query(conn,card).consumed else { throw ScopeError("驱动尚未准备") }
+        guard try query(conn,card).consumed else { throw ScopeError("Driver is not ready") }
         let r = try calibrationReport(conn,card,start:confirmation != nil)
         var history: CalibrationHistory?
         if includeHistory {
@@ -1868,7 +1868,7 @@ enum TopazClient: String, CaseIterable {
         let current = try target(Chassis.scan(), cold:false)
         guard current.registryID == card.registryID, r.published.allSatisfy({current.probe[$0.key] == $0.value}),
               !includeHistory || card.probe == current.probe
-        else { throw ScopeError("校准报告与驱动状态不一致") }
+        else { throw ScopeError("Calibration report disagrees with driver state") }
         return (r,history)
     }
     func stamp(confirmation: String? = nil) throws -> DMAStamp {
@@ -1890,10 +1890,10 @@ enum TopazClient: String, CaseIterable {
                           p["RecheckRestored"] == 1 && p["PreviewFailure"] == nil &&
                           p["ResponseFailure"] == nil && (p["StampFailure"] == nil || DMAStamp.published(p))
                   }), name == "A" || DMAStamp.published(chassis.cards[0].probe)
-            else { throw ScopeError("时间戳测试需要两卡完成双链检查，保持断开并按 A、B 顺序各一次") }
+            else { throw ScopeError("Complete both descriptor chain checks on both boards before testing timestamps. Keep inputs disconnected and test each board once, A then B") }
             let fetched = try DMALink(card:name,id:Self.id(card),
                 values:call(conn,card,PXIeLinkQuery,count:PXIeLinkScalars),wide:true)
-            guard fetched.verified else { throw ScopeError("未核实本卡的取链证据") }
+            guard fetched.verified else { throw ScopeError("Descriptor fetch evidence is unverified for this board") }
             let support = try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
                                                       appropriateFor:nil,create:true)
             try Self.reserveBinding(directory:support.appendingPathComponent("PXIeHost/Stamp"),cardID:Self.id(card))
@@ -1921,13 +1921,13 @@ enum TopazClient: String, CaseIterable {
                           p["RecheckRestored"] == 1 && p["PreviewFailure"] == nil &&
                           p["ResponseFailure"] == nil && (p["LinkFailure"] == nil || DMALink.published(p, wide: Self.version >= 17))
                   }), name == "A" || DMALink.published(chassis.cards[0].probe, wide: Self.version >= 17)
-            else { throw ScopeError("取链自检需要两卡图样、复核、映射通过，先 A 后 B 各一次，输入保持断开") }
+            else { throw ScopeError("Verify the pattern, recheck and DMA mapping on both boards first. Keep inputs disconnected and test each board once, A then B") }
             let map = try DMAMapping(card: name, id: Self.id(card),
                                      values: call(conn, card, PXIeMapQuery, count: PXIeMapScalars))
             guard map.verified, map.directionFlags == [1,2,1,2], map.segments == [1,1],
                   !map.requires64Bit.contains(true), map.registers["0xA4"] == "0x19990010",
                   map.registers["0x24800"] == "0x00040402", ["0x00000402","0x00040402"].contains(map.registers["0x26800"] ?? "")
-            else { throw ScopeError("实测映射或流状态不满足受限取链条件") }
+            else { throw ScopeError("Measured mapping or stream state does not meet the restricted descriptor fetch conditions") }
             let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                       appropriateFor: nil, create: true)
             try Self.reserveBinding(directory: support.appendingPathComponent("PXIeHost/Link"), cardID: Self.id(card))
@@ -1954,9 +1954,9 @@ enum TopazClient: String, CaseIterable {
                           (p["ResponseFailure"] == nil || OffsetResponse.published(p)) &&
                           (p["MapFailure"] == nil || DMAMapping.published(p))
                   }), name == "A" || DMAMapping.published(chassis.cards[0].probe)
-            else { throw ScopeError("映射检查需要两卡内部图样、复核通过，先 A 后 B 各一次，输入保持断开") }
+            else { throw ScopeError("Verify both internal patterns and rechecks before testing mapping. Keep inputs disconnected and test each board once, A then B") }
             let pattern = try fifo(conn, card, normal: false, capture: false)
-            guard pattern.verified, Set(pattern.codes) == [341, 1023] else { throw ScopeError("ADC 图样错误") }
+            guard pattern.verified, Set(pattern.codes) == [341, 1023] else { throw ScopeError("Invalid ADC pattern") }
             let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                       appropriateFor: nil, create: true)
             try Self.reserveBinding(directory: support.appendingPathComponent("PXIeHost/Map"), cardID: Self.id(card))
@@ -1990,13 +1990,13 @@ enum TopazClient: String, CaseIterable {
         let chassis = try Chassis.scan()
         let card = try target(chassis, cold: false)
         guard confirmation == Self.id(card), canCapture(chassis) else {
-            throw ScopeError("需要双卡完成图样校验、上次记录有效、帧数在限额内，首次须先验证 A 卡")
+            throw ScopeError("Verify both patterns, ensure the last record is valid and stay within the frame limit. Verify A first on the initial run")
         }
         let conn = try connection(card)
         defer { IOServiceClose(conn) }
         let pattern = try fifo(conn, card, normal: false, capture: false)
         guard pattern.verified, Set(pattern.codes) == [341, 1023] else {
-            throw ScopeError("内部图样不匹配")
+            throw ScopeError("Internal pattern mismatch")
         }
         return try fifo(conn, card, normal: true, capture: true)
     }
@@ -2006,7 +2006,7 @@ enum TopazClient: String, CaseIterable {
         #if PXIE_DMA_STAMP
         let tokens=try cardID.split(separator:"-",omittingEmptySubsequences:false).map { text -> String in
             guard text.hasPrefix("0x"),let id=UInt64(text.dropFirst(2),radix:16),
-                  text=="0x"+String(id,radix:16) else {throw ScopeError("注册表标识不正确")}
+                  text=="0x"+String(id,radix:16) else {throw ScopeError("Incorrect registry ID")}
             return String(try Chassis.driverBinding(id),radix:16)
         }
         let scoped=cardID+"-binding-"+tokens.joined(separator:"-")
@@ -2022,7 +2022,7 @@ enum TopazClient: String, CaseIterable {
         do {
             try Data(Date().description.utf8).write(to: marker, options: .withoutOverwriting)
         } catch {
-            throw ScopeError("本卡已有尝试记录或无法创建一次性标记，已中止。\(marker.path)")
+            throw ScopeError("A prior attempt exists or the one-time marker could not be created. Stopped. \(marker.path)")
         }
     }
 
@@ -2034,14 +2034,14 @@ enum TopazClient: String, CaseIterable {
             guard chassis.startupByCard["A"]?.adcAligned == true,
                   chassis.cards.first?.probe["PatternMatched"] == 1,
                   chassis.cards.first?.probe["PatternRestored"] == 1 else {
-                throw ScopeError("A 卡内部图样尚未通过，不能配置 B 卡")
+                throw ScopeError("Board A must pass the internal pattern test before configuring board B")
             }
         }
         #endif
-        guard confirmation == Self.id(card) else { throw ScopeError("必须显式指定 \(name) 卡当前注册表 ID") }
+        guard confirmation == Self.id(card) else { throw ScopeError("Explicitly specify the current registry ID for board \(name)") }
         let conn = try connection(card)
         defer { IOServiceClose(conn) }
-        guard try !query(conn, card).consumed else { throw ScopeError("本次绑定已执行过配置") }
+        guard try !query(conn, card).consumed else { throw ScopeError("This binding has already been configured") }
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                   appropriateFor: nil, create: true)
         try Self.reserveBinding(directory: support.appendingPathComponent("PXIeHost"), cardID: Self.id(card))
@@ -2073,7 +2073,7 @@ struct BoardSurvey: Encodable {
     init(_ role: TopazClient, _ endpoint: Endpoint, _ output: [UInt64]) throws {
         guard output.count == PXIeSurveyCount, endpoint.port == role.port,
               output[PXIeSurveyStatus...PXIeSurveyPLL].allSatisfy({ $0 <= UInt32.max }) else {
-            throw ScopeError("能力表报告目标或长度错误")
+            throw ScopeError("Invalid capability table report target or length")
         }
         let problems = ["none", "busy", "decode", "identity", "fpga", "unavailable",
                         "geometry", "mode", "setup", "table", "restoreSPI", "restorePCI"]
@@ -2086,7 +2086,7 @@ struct BoardSurvey: Encodable {
         guard code < problems.count, tableCode < tableProblems.count,
               result & 0xfc0000 == 0, valid & 0x0000fffff0000000 == 0,
               bytesRead <= 216, directoryNodes <= 16 else {
-            throw ScopeError("能力表报告计数或状态错误")
+            throw ScopeError("Invalid capability table report count or state")
         }
         failure = code == 0 ? nil : problems[code]
         tableError = tableCode == 0 ? nil : tableProblems[tableCode]
@@ -2105,12 +2105,12 @@ struct BoardSurvey: Encodable {
             if valid & (1 << (16 + i)) != 0 {
                 values[tag] = Int(slot)
             } else if slot != 0 {
-                throw ScopeError("能力表返回了未标记的字段")
+                throw ScopeError("Capability table returned unmarked fields")
             }
         }
         let accepted = code == 0 && tableCode == 0 && spiRestored && pciRestored
         guard accepted || (values.isEmpty && valid & 0xffff == 0) else {
-            throw ScopeError("未通过完整校验的能力表包含有效字段")
+            throw ScopeError("Capability table contains valid fields without complete verification")
         }
         if accepted {
             let body = bytesRead - (12 + 4 * directoryNodes + 4 + 4)
@@ -2122,7 +2122,7 @@ struct BoardSurvey: Encodable {
                   output[PXIeSurveyCommand] == 0x30006,
                   directoryNodes > 0, (8...132).contains(body), body % 4 == 0,
                   values.count <= body / 4 - 1, values[1] != nil else {
-                throw ScopeError("能力表与 FPGA 状态或字节数不一致")
+                throw ScopeError("Capability table disagrees with FPGA state or byte count")
             }
         }
         verified = accepted
@@ -2174,13 +2174,13 @@ struct TomicReport: Encodable {
                         "adcHandshake", "deskew", "flags"]
         guard data.count == PXIeTomicCount, role.port == endpoint.port,
               data.dropLast().allSatisfy({ $0 <= UInt32.max }) else {
-            throw ScopeError("启动报告目标或长度错误")
+            throw ScopeError("Invalid startup report target or length")
         }
         func val(_ i: Int) -> Int { Int(data[i] & 0xffffffff) }
         let result = val(PXIeTomicResult), index = result & 255, code = result >> 8 & 255
         guard result >> 17 == (align ? 1 : 0), index < stages.count, code < problems.count,
               index <= 1 || (align ? index >= 15 : index <= 14) else {
-            throw ScopeError("启动报告的阶段或错误码超出范围")
+            throw ScopeError("Startup report phase or error code is out of range")
         }
         card = role.name
         registryID = TopazClient.id(endpoint)
@@ -2196,7 +2196,7 @@ struct TomicReport: Encodable {
         let startupCount = TopazClient.version>=68 ? 76 : 75
         guard writes <= (align ? 2001 + TopazClient.alignFixed : startupCount), frames <= (align ? TopazClient.alignFrames : 27),
               cycles <= (align ? 1000 : 0), polls <= 200001 else {
-            throw ScopeError("启动报告计数异常")
+            throw ScopeError("Invalid startup report count")
         }
         let names = ["lastOffset", "lastValue", "0x21030", "0x20100", "0x20e08", "0x20e14",
                      align ? "lock1" : "assert", align ? "lock2" : "release",
@@ -2247,7 +2247,7 @@ extension TopazClient {
                              previewScale:(([StreamPreviewScale])->Void)?=nil,
                              preview:@escaping @Sendable (ScopeUpdate)->Void={_ in}) throws -> DuoOutcome {
         let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
-                                                          reason:"PXIe-5160 双卡连续采集和交替读出")
+                                                          reason:"PXIe-5160 dual-board continuous capture and alternating readout")
         defer {ProcessInfo.processInfo.endActivity(activity)}
         let roles:[Self]=[.a,.b],initial=try Chassis.scan()
         let cards=try roles.map {try $0.target(initial,cold:false)}
@@ -2517,7 +2517,7 @@ extension TopazClient {
         for i in 0...1 {
             let (map,control)=try open(i)
             guard control.close() else { throw invalid }
-            try map.finishDepth("双卡模拟触发前")
+            try map.finishDepth("Before dual-board analog trigger")
         }
         let maps=try [open(0),open(1)]
         defer { for (map,control) in maps { control.close(); map.close() } }
@@ -2645,7 +2645,7 @@ extension TopazClient {
             try verifyState(expected,topology:fixed != nil || burst)
             if expired {
                 stage = .unmap
-                for i in 0...1 {try maps[i].0.finishDepth("双卡输入到期")}
+                for i in 0...1 {try maps[i].0.finishDepth("Dual-board input timeout")}
                 stage = .expiry
                 guard PairedAnalogTrial.finishedInput(expected,expected:fixed,records:check.input?.records,listener:listener,origin:origin,holdoff:holdoff,depth:depth,deadline:deadline) else {throw invalid}
                 stage = .save
@@ -2666,11 +2666,11 @@ extension TopazClient {
                 receipt=ack
                 return data
             },commit:{ i in
-                try maps[i].0.finishDepth("双卡模拟读出后")
+                try maps[i].0.finishDepth("After dual-board analog readout")
                 guard try bindings()==tokens else {throw invalid}
                 receipt=try PairedAnalogTrial.commitReceipt(receipt,id:cards[i].registryID,fixed:fixed != nil,burst:burst,stepDepth:stepDepth,origin:origin,holdoff:holdoff,depth:depth,deadline:deadline)
                 let ack=try roles[i].call(channels[i],cards[i],begin+2,count:16,sequence:UInt64(batchCount+1))
-                guard ack==receipt else { throw ScopeError("\(roles[i].name) 卡双卡记录提交回执不符") }
+                guard ack==receipt else { throw ScopeError("Board \(roles[i].name) dual-board recording commit acknowledgement mismatch") }
                 expected[i].merge(try fields(i,done:true,transfers:Int(receipt[5]))) { _,new in new }
                 try verifyState(expected)
             })
@@ -2698,7 +2698,7 @@ extension TopazClient {
     }
 
     private func cross(_ conn:io_connect_t,_ card:Endpoint,_ peerWait:UInt64?,events:Bool=false,joint:Bool=false) throws -> ReferenceBurst {
-        guard (self == .a)==(peerWait != nil) else { throw ScopeError("触发方向不匹配") }
+        guard (self == .a)==(peerWait != nil) else { throw ScopeError("Trigger slope mismatch") }
         let method=self == .a ? (events ? PXIeCrossTimedExport : PXIeCrossExport) :
             (joint ? PXIeCrossWaitReceive : (events ? PXIeCrossTimedReceive : PXIeCrossReceive))
         let path=try call(conn,card,method,count:16,sequence:peerWait)
@@ -2706,7 +2706,7 @@ extension TopazClient {
         let trace=try call(conn,card,PXIeCrossTrace,count:16)
         let times=try call(conn,card,PXIeCrossTimes,count:16)
         let burst=try ReferenceBurst(card:name,id:Self.id(card),path:path,control:meta,trace:trace,times:times,eventDMA:events)
-        guard burst.layout == .forVersion(Self.version) else { throw ScopeError("驱动的背板采集分频不符") }
+        guard burst.layout == .forVersion(Self.version) else { throw ScopeError("Driver backplane capture divisor mismatch") }
         return burst
     }
 
@@ -2724,10 +2724,10 @@ extension TopazClient {
         let c=try Chassis.scan()
         try c.verifyTriggerTopology()
         guard SharedCapture.completed(c.cards.map(\.probe)), let announced=c.cards[1].probe["CrossWaitUS"],
-              announced>0 else {throw ScopeError("双卡共用触发未完成，不能读取记录")}
+              announced>0 else {throw ScopeError("Complete dual-board shared triggering before reading records")}
         func recall(_ role:Self) throws -> (ReferenceBurst,DMAEvents) {
             let card=try role.target(c,cold:false)
-            guard id(card)==ids[role.name] else { throw ScopeError("实卡身份与共用触发不符") }
+            guard id(card)==ids[role.name] else { throw ScopeError("Physical board identity does not match the shared trigger") }
             let conn=try role.connection(card)
             defer {IOServiceClose(conn)}
             let path=try role.call(conn,card,PXIeCrossPath,count:16)
@@ -2735,19 +2735,19 @@ extension TopazClient {
             let trace=try role.call(conn,card,PXIeCrossTrace,count:16)
             let times=try role.call(conn,card,PXIeCrossTimes,count:16)
             let cardResult=try ReferenceBurst(card:role.name,id:id(card),path:path,control:meta,trace:trace,times:times,eventDMA:true)
-            guard cardResult.layout == .forVersion(Self.version) else { throw ScopeError("缓存中的背板采集分频不符") }
+            guard cardResult.layout == .forVersion(Self.version) else { throw ScopeError("Cached backplane capture divisor mismatch") }
             return try (cardResult,role.crossEvents(conn,card))
         }
         let (a,ea)=try recall(.a)
         let (b,eb)=try recall(.b)
         let trial=ReferenceTrial(a,b,UInt64(announced),[],eb,ea,joint:true)
-        guard trial.verified else {throw ScopeError("双卡事件缓存、主控交接或时间间隔不符")}
+        guard trial.verified else {throw ScopeError("Dual-board event cache, bus master handoff or timing interval mismatch")}
         return trial
     }
 
     func sharedWave(_ trial:ReferenceTrial,ids:[String:String],record:Int,cached:Bool) throws -> DMAWave {
         guard trial.verified,let timing=trial.timing,timing.verified,
-              (1...PXIeRecordSegments).contains(record) else {throw ScopeError("共用触发段号或事件不符")}
+              (1...PXIeRecordSegments).contains(record) else {throw ScopeError("Shared-trigger segment number or event mismatch")}
         let c=try Chassis.scan()
         try c.verifyTriggerTopology()
         let card=try target(c,cold:false)
@@ -2757,16 +2757,16 @@ extension TopazClient {
               let wait=trial.announcedUS,UInt64(exactly:probes[1]["CrossWaitUS"] ?? -1)==wait,
               probes.allSatisfy({ DMAMapping.published($0) && DMALink.published($0,wide:true) &&
                   DMAStamp.published($0) && $0["PatternMatched"]==1 && $0["RecheckRestored"]==1 }) else {
-            throw ScopeError("共用触发或设备绑定已改变")
+            throw ScopeError("Shared trigger or device binding changed")
         }
         let fields=probes.map(SharedCapture.waveFields)
         if cached {
             guard fields.allSatisfy({ DMAWave.published($0) && DMAWave.published($0,record:2) }) else {
-                throw ScopeError("共用触发波形缓存不完整")
+                throw ScopeError("Incomplete shared-trigger waveform cache")
             }
         } else {
             guard DMAWave.canRead(fields,card:name,record:record) else {
-                throw ScopeError("每段只可回传一次，顺序为 A1、A2、B1、B2")
+                throw ScopeError("Transfer each segment once, in A1, A2, B1, B2 order")
             }
         }
         let conn=try connection(card)
@@ -2798,7 +2798,7 @@ extension TopazClient {
                   p["RecheckRestored"]==1 && p["Recheck"]==2 && DMAMapping.published(p) &&
                   DMALink.published(p,wide:true) && DMAStamp.published(p)
               }), try Self.a.stamp().verified,try Self.b.stamp().verified else {
-            throw ScopeError("双卡身份或触发前检查不匹配")
+            throw ScopeError("Dual-board identity or pre-trigger check mismatch")
         }
         let sender=try Self.a.connection(x)
         defer {IOServiceClose(sender)}
@@ -2829,7 +2829,7 @@ extension TopazClient {
                           now.cards[0].probe["CrossArmed"]==nil,
                           now.cards[1].probe["CrossArmed"]==1,
                           Chassis.pendingTriggerWait(y.registryID)==t,pending.read()==nil else {
-                        throw ScopeError("接收窗口已过或设备变化，未发送脉冲")
+                        throw ScopeError("Receive window expired or device changed. No pulse sent")
                     }
                     wait=t
                     a=try Self.a.cross(sender,x,t,events:joint)
@@ -2840,7 +2840,7 @@ extension TopazClient {
                               dataA.dma.linkCleared,dataA.dma.pciRestored,!dataA.dma.buffersRetained,
                               dataA.dma.afterStopMask==0xffff,dataA.dma.completed==3,
                               pending.read()==nil else {
-                            throw ScopeError("发送卡事件和主控释放未通过，取消接收卡回传")
+                            throw ScopeError("Sender event and bus master release verification failed. Receiver transfer cancelled")
                         }
                         try ticket.confirm(t)
                         handed=true
@@ -2849,7 +2849,7 @@ extension TopazClient {
                 }
                 Thread.sleep(forTimeInterval:0.0005)
             }
-            if wait==nil { notes.append("未确认 B 卡等待参考，未开启输出") }
+            if wait==nil { notes.append("Board B did not confirm reference wait. Output was not enabled") }
         } catch { notes.append(error.localizedDescription) }
         if !handed { ticket?.cancel() }
         // Join even on failure. Never close B's connection while it is
@@ -2860,7 +2860,7 @@ extension TopazClient {
         if (events || joint) && b != nil {
             do { data=try Self.b.crossEvents(receiver,y) } catch { notes.append(error.localizedDescription) }
         }
-        if ticket?.close()==false {notes.append("双卡交接页未正常解除")}
+        if ticket?.close()==false {notes.append("Dual-board handoff page was not released cleanly")}
         return ReferenceTrial(a,b,wait,notes,data,dataA,joint:joint)
     }
 }

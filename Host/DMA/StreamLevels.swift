@@ -90,7 +90,7 @@ struct StreamFrontPlan:Codable,Equatable {
         else {throw Self.invalid}
         return p
     }
-    static var invalid:ScopeError {ScopeError("连续流的校准表、ADC 微调、前端设置或复原证据不符")}
+    static var invalid:ScopeError {ScopeError("Stream calibration table, ADC trim, front-end settings or restore evidence does not match")}
     func checkedKey(_ position:TomicPosition,replay:Bool=false) throws -> Int {
         let p=try qualified(replay:replay)
         guard position.loadMask==0 || table.version>=141,position == .zero || table.version>=125,
@@ -359,7 +359,7 @@ struct StreamStartLevels:Encodable,Equatable {
 struct StreamLevels:Encodable,Equatable {
     static func hasTwoInputs(_ divisor:Int)->Bool { RingReport.hasTwoInputs(divisor) }
     static var unknownLayout:ScopeError {
-        ScopeError("这份记录未确认稳定的双输入列分组。请使用 stream-codes 或 duo-codes 查看原始码。")
+        ScopeError("Stable dual-input lane grouping could not be verified. Use stream-codes or duo-codes to inspect raw codes.")
     }
 
     struct Lane:Encodable,Equatable {

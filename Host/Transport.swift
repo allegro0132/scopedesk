@@ -113,26 +113,26 @@ struct Preflight: Encodable {
                 else if !card.fpgaSignatureOK { blockers.append("\(name) · FPGA \(card.fpgaDescription)") }
                 if let info = chassis.inventoryByCard[name] {
                     if let state = chassis.startupByCard[name] {
-                        if !state.adcAligned { blockers.append("\(name) · ADC 尚未对齐") }
+                        if !state.adcAligned { blockers.append("\(name) · ADC alignment pending") }
                     } else if card.probe["StartStage"] != nil {
-                        blockers.append("\(name) · 启动或对齐未通过")
+                        blockers.append("\(name) · Startup or alignment failed")
                     } else if info.adcClockFlag {
-                        blockers.append("\(name) · 初始化前的 ADC 时钟状态位 16 置位")
+                        blockers.append("\(name) · ADC clock status bit 16 set before initialization")
                     }
-                    if info.versionRangesOverlap == false { blockers.append("\(name) · 硬件或固件版本区间不兼容") }
-                    if boards[name]?.withinDeclaredCapacity == false { blockers.append("\(name) · 超过板卡声明的存储容量") }
-                } else { blockers.append("\(name) · 缺少有效的板卡能力表") }
+                    if info.versionRangesOverlap == false { blockers.append("\(name) · Incompatible hardware or firmware version range") }
+                    if boards[name]?.withinDeclaredCapacity == false { blockers.append("\(name) · Exceeds reported onboard memory capacity") }
+                } else { blockers.append("\(name) · No valid board capability table") }
             }
         }
-        blockers.append("BNC 定标、时基、硬件触发及板载长记录尚未完成验证")
+        blockers.append("BNC calibration, timebase, hardware triggering and onboard deep recording are still unverified")
         if let stream=plan.streaming {
-            if !stream.rawRateFits { blockers.append("当前四位置原始数据率超过保留 20% 余量的链路预算") }
-            if !stream.rawRingFits { blockers.append("原始环形缓冲区超过 256 MiB") }
-            blockers.append("循环读出和双卡共享链路持续带宽尚未实测")
+            if !stream.rawRateFits { blockers.append("Raw four-lane data rate exceeds the link budget with a 20% reserve") }
+            if !stream.rawRingFits { blockers.append("Raw ring buffer exceeds 256 MiB") }
+            blockers.append("Ring readout and sustained dual-board shared-link bandwidth have not been measured")
         } else {
-            blockers.append("已实测两段有限 DMA，任意记录长度与触发参数尚未验证")
+            blockers.append("Two-segment finite DMA has been measured. Arbitrary record lengths and trigger settings remain unverified")
         }
-        if plan.requiresBoardSync { blockers.append("尚未建立跨卡时钟和触发同步") }
+        if plan.requiresBoardSync { blockers.append("Cross-board clock and trigger synchronization has yet to be established") }
         self.boards = boards
         self.blockers = blockers
     }

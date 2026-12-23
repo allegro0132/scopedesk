@@ -19,12 +19,12 @@ DEVELOPMENT_PCI = [{'IOPCIPrimaryMatch': '0xFFFFFFFF&0x00000000'}]
 
 def signing_values(profile, identifier, required):
     if profile['ExpirationDate'] <= datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None):
-        raise ValueError(f'{identifier} 描述文件已过期')
+        raise ValueError(f'Provisioning profile for {identifier} has expired')
     allowed = profile['Entitlements']
     team = allowed['com.apple.developer.team-identifier']
     app_id = allowed['com.apple.application-identifier']
     if app_id != profile['ApplicationIdentifierPrefix'][0] + '.' + identifier:
-        raise ValueError(f'{identifier} 与描述文件不匹配')
+        raise ValueError(f'{identifier} does not match the provisioning profile')
     values = required.copy()
     for key, value in required.items():
         grant = allowed.get(key)
@@ -34,7 +34,7 @@ def signing_values(profile, identifier, required):
         if key == PCI and grant == DEVELOPMENT_PCI and value in ([MATCH], [CLIENT_MATCH]) and profile.get('ProvisionedDevices'):
             values[key] = grant
         elif grant != value and not (isinstance(value, list) and grant == ['*']):
-            raise ValueError(f'{identifier} 缺少匹配授权 {key}，请核对描述文件')
+            raise ValueError(f'{identifier} lacks a matching {key} entitlement. Check the provisioning profile')
     return dict(values, **{'com.apple.application-identifier': app_id,
                            'com.apple.developer.team-identifier': team})
 
@@ -42,7 +42,7 @@ def signing_values(profile, identifier, required):
 def check_personality(info):
     personalities = info['IOKitPersonalities']
     if set(personalities) != {'PXIeProbe'}:
-        raise ValueError('只允许签署单个 PXIeProbe 匹配项')
+        raise ValueError('Sign only a single PXIeProbe personality')
     personality = personalities['PXIeProbe']
     client = 'PXIeClientProperties' in personality
     match = CLIENT_MATCH if client or info.get('PXIeChassisBound') is True else MATCH
@@ -50,21 +50,21 @@ def check_personality(info):
             or personality.get('IOClass') != 'IOUserService'
             or personality.get('IOUserClass') != 'PXIeProbe'
             or {k: v for k, v in personality.items() if k.startswith('IOPCI') and 'Match' in k} != match):
-        raise ValueError('PCI 匹配必须限定为 PXIe-5160')
+        raise ValueError('PCI matching must be restricted to PXIe-5160')
     if client and personality['PXIeClientProperties'] != CLIENT_PROPERTIES:
-        raise ValueError('拒绝缺少宿主权限检查的客户端')
+        raise ValueError('Client lacks host entitlement verification')
     return client
 
 
 def check_linked_image(binary, client):
     # Only the opt-in arm64 driver is allowed to contain the firmware.
     if struct.unpack_from('<II', binary) != (0xfeedfacf, 0x0100000c):
-        raise ValueError('仅支持单架构 arm64 Mach-O')
+        raise ValueError('A single-architecture arm64 Mach-O is required')
     pos, found = 32, 0
     for _ in range(struct.unpack_from('<I', binary, 16)[0]):
         command, size = struct.unpack_from('<II', binary, pos)
         if size < 8 or pos + size > len(binary):
-            raise ValueError('无效的 Mach-O 加载命令')
+            raise ValueError('Invalid Mach-O load command')
         if command == 0x19:  # LC_SEGMENT_64
             count = struct.unpack_from('<I', binary, pos + 64)[0]
             for idx in range(count):
@@ -73,12 +73,12 @@ def check_linked_image(binary, client):
                 if name.rstrip(b'\0') == b'__pxiecfg':
                     if (segment.rstrip(b'\0') != b'__TEXT' or
                             struct.unpack_from('<I', binary, pos + 60)[0] & 2):
-                        raise ValueError('映像必须在只读代码段')
+                        raise ValueError('The image must be in a read-only code segment')
                     verified(binary[offset:offset + length])
                     found += 1
         pos += size
     if found != int(client) or (b'MemoryWrite32' in binary) != client:
-        raise ValueError('加载器、写接口和授权模式不一致')
+        raise ValueError('Loader, write interface and authorization mode disagree')
 
 
 def code_directory(path):
@@ -87,7 +87,7 @@ def code_directory(path):
                                       text=True)
     digest = re.search(r'^CDHash=([a-f0-9]{40,64})$', details, re.MULTILINE)
     if not digest:
-        raise ValueError(f'无法确认代码目录哈希 {path}')
+        raise ValueError(f'Could not verify code directory hash for {path}')
     return digest[1]
 
 
@@ -109,13 +109,13 @@ def normalize_package(app, dext):
         elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
             mode = 0o755 if path.relative_to(app).as_posix() in binaries else 0o644
         else:
-            raise ValueError(f'不支持应用包内的链接或特殊文件 {path}')
+            raise ValueError(f'Links and special files are unsupported in app bundles: {path}')
         modes[path] = mode
     for path, mode in modes.items():
         if stat.S_IMODE(path.lstat().st_mode) != mode:
             path.chmod(mode)
         if stat.S_IMODE(path.lstat().st_mode) != mode:
-            raise ValueError(f'应用包权限核对失败 {path}')
+            raise ValueError(f'App bundle permission verification failed for {path}')
 
 
 def keep_probe(old, new, backup):
@@ -124,7 +124,7 @@ def keep_probe(old, new, backup):
     if (not old.is_dir() or old.name != new.name or code_directory(old) != code_directory(new)
             or any((old / p).read_bytes() != (new / p).read_bytes()
                    for p in ['Contents/Info.plist', 'Contents/embedded.provisionprofile'])):
-        raise ValueError('已安装扩展与本次构建不一致，不能仅更新宿主')
+        raise ValueError('Installed extension differs from this build. A host-only update is unavailable')
     new.rename(backup)
     shutil.copytree(old, new)
 
@@ -135,7 +135,7 @@ def main():
     parser.add_argument('host_profile', type=Path)
     parser.add_argument('probe_profile', type=Path)
     parser.add_argument('--keep-probe-from', type=Path, metavar='PXIeHost.app',
-                        help='仅更新宿主，要求已有签名驱动与新构建的代码目录、标识和描述文件相同')
+                        help='A host-only update requires the existing signed driver and new build to share the code directory, identifier and provisioning profile')
     args = parser.parse_args()
     source = BUILD / 'PXIeHost.app'
     dext, = (source / 'Contents/Library/SystemExtensions').glob('*.dext')
@@ -151,22 +151,22 @@ def main():
         if name == 'Probe':
             client = check_personality(info)
             if (CLIENT_ACCESS in values) != client:
-                raise ValueError('客户端权限和扩展模式不一致')
+                raise ValueError('Client entitlements do not match extension mode')
             binary = (path / 'Contents/MacOS/PXIeProbe').read_bytes()
             check_linked_image(binary, client)
             if client:
                 if not profile.get('ProvisionedDevices'):
-                    raise ValueError('加载器只能使用开发描述文件')
+                    raise ValueError('The loader requires a development provisioning profile')
                 host_id = info['IOKitPersonalities']['PXIeProbe']['PXIeHostApplicationIdentifier']
                 if (host_id + '.probe' != values['com.apple.application-identifier']
                         or host_id.encode() + b'\0' not in binary):
-                    raise ValueError('驱动内绑定的宿主与签名团队不匹配')
+                    raise ValueError('Host binding in the driver does not match the signing team')
         elif client and host_id != values['com.apple.application-identifier']:
-            raise ValueError('宿主与驱动内绑定的应用标识不一致')
+            raise ValueError('Host application identifier does not match the binding embedded in the driver')
         teams.add(values['com.apple.developer.team-identifier'])
         jobs.append((name, path.relative_to(source), profile_path, values))
     if len(teams) != 1:
-        raise ValueError('宿主和驱动必须属于同一团队')
+        raise ValueError('Host and driver must belong to the same team')
     dest = Path(tempfile.mkdtemp(prefix='signed-', dir=BUILD)) / source.name
     shutil.copytree(source, dest)
     helper = dest / 'Contents/Helpers/PXIeAccessCheck'

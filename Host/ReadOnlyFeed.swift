@@ -38,12 +38,12 @@ final class ReadOnlyFeed: @unchecked Sendable {
         var address=mach_vm_address_t(0),size=mach_vm_size_t(0)
         let result=IOConnectMapMemory64(conn,UInt32(PXIeFeedMemory),mach_task_self_,&address,&size,
                                         IOOptionBits(kIOMapAnywhere|kIOMapReadOnly))
-        guard result==KERN_SUCCESS else { throw ScopeError("无法建立只读预览缓冲（\(result)）") }
+        guard result==KERN_SUCCESS else { throw ScopeError("Could not create a read-only preview buffer (\(result))") }
         guard address>0, address<=UInt64(Int.max),address%8==0, size==PXIeFeedBytes,
               let p=UnsafePointer<PXIeFeedHeader>(bitPattern:UInt(address)),
               PXIeFeedState(p)==0, PXIeFeedCount(p)==0 else {
             IOConnectUnmapMemory64(conn,UInt32(PXIeFeedMemory),mach_task_self_,address)
-            throw ScopeError("预览缓冲长度或状态不符")
+            throw ScopeError("Invalid preview buffer length or state")
         }
         self.conn=conn
         self.card=card
@@ -113,7 +113,7 @@ final class ReadOnlyFeed: @unchecked Sendable {
 
     func capture(_ receive:@escaping @Sendable (ScopeUpdate)->Void,
                  perform:() throws -> [UInt64]) throws -> [UInt64] {
-        guard !closed,!used else {throw ScopeError("预览连接已结束或已使用")}
+        guard !closed,!used else {throw ScopeError("Preview connection has closed or already been used")}
         used=true
         DispatchQueue.global(qos:.userInitiated).async(group:group) { self.poll(receive) }
         started.wait()
@@ -127,10 +127,10 @@ final class ReadOnlyFeed: @unchecked Sendable {
               try matches({ i in
                  let b=stream.windows[i]
                  return (b.endUS,b.before.rawBytes,try b.wave.data())
-              }) else {throw ScopeError("预览与已封存的驱动缓存不一致")}
+              }) else {throw ScopeError("Preview differs from the sealed driver cache")}
         let proof=StreamBlocks.Preview(receivedUS:receivedUS,availableAtReceipt:availableAtReceipt,
             initialBatch:initialBlockCount,beforeLastWindow:liveBlocks,checkedBytes:windows.count*PXIeStreamWindowBytes)
-        guard proof.valid else {throw ScopeError("预览进度或窗口数无效")}
+        guard proof.valid else {throw ScopeError("Invalid preview progress or window count")}
         return proof
     }
 

@@ -1,4 +1,4 @@
-"""Check each board's CSV independently against its signed 10-bit DMA words."""
+"""Check each board CSV independently against its signed 10-bit DMA words."""
 import argparse
 from hashlib import sha256
 import json
@@ -136,37 +136,38 @@ def package(output,info,paths,hashes):
     divider=info['index']['divisor']
     extras=front_evidence(paths['AB.pxduo'],info['index'])
     notes=(
-        'NI SD200 · PXIe-5160 双卡连续采集\n\n'
-        '在 ScopeDesk 中打开 AB.pxduo。A.pxstream 和 B.pxstream 须保存在同一目录。\n'
-        'A 和 B 使用 PXI_Clk10 参考，各自从第一组开始计数。没有共用触发。'
-        f'时间轴使用 {divider} 分频下标称的每组 {divider/1250:g} 微秒，时基和卡间相位未校准。\n'
-        'AS 是 A 卡，BS 是 B 卡。各卡按文件号递增拼接，sample 是该卡的组号。'
-        'L0 至 L3 是有符号 10 位 ADC 原始字序，未对应物理通道或标定电压。\n'
-        'verification.json 保存窗口数、交替传输间隔、写入重叠时长和散列值。\n')
+        'NI SD200 · PXIe-5160 Dual-board Streaming\n\n'
+        'Open AB.pxduo in ScopeDesk. Keep A.pxstream and B.pxstream in the same directory.\n'
+        'A and B reference PXI_Clk10 and count independently from their first group. There was no shared trigger. '
+        f'The nominal time axis uses {divider/1250:g} µs per group at divisor {divider}. Timebase and inter-board phase are uncalibrated.\n'
+        'AS is board A and BS is board B. Concatenate files for each board in numeric order. '
+        'The sample column gives the group number within the board. '
+        'L0 through L3 are signed 10-bit ADC words in raw order, without physical channel mapping or voltage calibration.\n'
+        'verification.json records window counts, alternating transfer intervals, write overlap durations and hashes.\n')
     if info['index'].get('requestedSeconds') in FLOW_PROFILES:
         member=info['cards']['A']
-        notes+=(f"每卡跨越槽尾 {member['slotRollovers']} 次，保留 {member['logicalWindows']} 个逻辑窗口。"
-                "CSV 保留完整波形，重复读取的部分只用于校验。\n")
+        notes+=(f"Each board crossed the end of its slot {member['slotRollovers']} times and retained {member['logicalWindows']} logical windows. "
+                "CSV contains the full waveform. Duplicate reads are used only for verification.\n")
     if 'fronts' in info['index']:
-        notes+='两卡分别使用各自的模拟前端设置。实际增益、带宽和端子对应关系未检定。\n'
+        notes+='Each board uses its own analog front-end settings. Actual gain, bandwidth and connector mapping are unverified.\n'
         for k in 'AB':
             front=info['cards'][k]['front']
             spans=front.get('rangesMV',[front['rangeMV']]*2)
-            notes+=f"{k} 卡\n"
+            notes+=f"Board {k}\n"
             for i in (0,1):
                 ohms=front.get('impedanceOhms',[1000000]*2)[i]
                 ac=front.get('coupling',['DC']*2)[i]
                 mhz=front.get('bandwidthMHz',[front['filterMHz']]*2)[i]
                 mv=front.get('requestedOffsetMV',[0]*2)[i]
-                notes+=f"输入 {i} 请求 {spans[i]/1000:g} Vpp，{ohms} Ω，{ac}，{mhz} MHz，偏置 {mv:g} mV。\n"
+                notes+=f"Input {i} requested {spans[i]/1000:g} Vpp, {ohms} Ω, {ac}, {mhz} MHz and {mv:g} mV offset.\n"
         if 'stream-levels.json' in extras:
-            notes+=('请将 A-front.json 和 B-front.json 与录制文件放在同一目录。'
-                    f'分频 {divider} 下按内部输入 0 对应 L0、L2，输入 1 对应 L1、L3 估算毫伏。'
-                    'stream-levels.json 保存各列统计，CSV 保留 ADC 原码。\n')
+            notes+=('Keep A-front.json and B-front.json with the recording files. '
+                    f'At divisor {divider}, estimated mV maps internal input 0 to L0 and L2 and input 1 to L1 and L3. '
+                    'stream-levels.json contains per-lane statistics. CSV retains raw ADC codes.\n')
         elif extras:
-            notes+='已核对两卡的前端设置与校准表。此分频的四列可能只来自一路，保留 ADC 原码，不估算毫伏。\n'
+            notes+='Both front-end settings and calibration tables were verified. At this divisor, all four lanes may come from one input, so the data retains raw ADC codes only.\n'
         else:
-            notes+='录制目录没有前端校准表副本，仅提供原始码。\n'
+            notes+='The recording directory has no front-end calibration table copy. Raw codes only.\n'
     extras.update({'README.txt':notes.encode(),'verification.json':json.dumps(info,indent=2).encode()+b'\n'})
     sums=dict(hashes)
     sums.update({name:sha256(v).hexdigest() for name,v in extras.items()})

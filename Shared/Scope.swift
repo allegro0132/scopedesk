@@ -19,7 +19,7 @@ enum SD200Diagnostics {
 
     static func requireEarly(_ snapshot:[String:Int]) throws {
         if closed(snapshot) {
-            throw ScopeError("当前采集阶段已关闭早期诊断缓存。请查看准备报告中的图样或打开本轮记录。")
+            throw ScopeError("The early diagnostics cache is closed for this capture stage. View the pattern in the preparation report or open the current recording.")
         }
     }
 }
@@ -63,13 +63,13 @@ struct Channel: Codable, Equatable {
 
     func validate(_ name: String) throws {
         guard let maxOffset = Self.offsets[impedanceOhm]?[rangeVpp] else {
-            throw ScopeError("\(name) 的输入阻抗和峰峰值量程组合无效")
+            throw ScopeError("Invalid input impedance and peak-to-peak range for \(name).")
         }
         guard offsetV.isFinite, abs(offsetV) <= maxOffset else {
-            throw ScopeError("\(name) 偏置超出 ±\(maxOffset) V")
+            throw ScopeError("The offset on \(name) exceeds ±\(maxOffset) V.")
         }
         guard [0, 20, 175].contains(bandwidthMHz) else {
-            throw ScopeError("\(name) 带宽仅支持全带宽、20 或 175 MHz")
+            throw ScopeError("Set the bandwidth on \(name) to full, 20 MHz or 175 MHz.")
         }
     }
 }
@@ -93,23 +93,23 @@ struct Trigger: Codable, Equatable {
 
     func validate(_ inputs: [String: Channel]) throws {
         guard (0...73_786_976).contains(delayS) else {
-            throw ScopeError("触发延迟须为 0 至 73,786,976 s")
+            throw ScopeError("Set the trigger delay between 0 and 73,786,976 s.")
         }
         guard holdoffS == 0 || (6.4e-9...27.4).contains(holdoffS) else {
-            throw ScopeError("触发释抑为 0 或 6.4 ns 至 27.4 s")
+            throw ScopeError("Set trigger holdoff to zero or a value from 6.4 ns to 27.4 s.")
         }
         guard levelV.isFinite, hysteresisV.isFinite,
               mode == .hysteresis ? hysteresisV > 0 : hysteresisV == 0 else {
-            throw ScopeError("仅迟滞触发需要正的迟滞电压")
+            throw ScopeError("Only hysteresis triggering requires a positive hysteresis voltage.")
         }
         guard [50, 1_000_000].contains(externalImpedanceOhm) else {
-            throw ScopeError("外触发阻抗仅支持 50 Ω 或 1 MΩ")
+            throw ScopeError("Select 50 Ω or 1 MΩ for the external trigger input.")
         }
         switch mode {
         case .immediate, .software:
             return
         case .digital:
-            guard Self.digital.contains(source) else { throw ScopeError("请选择 PFI 或 PXI_TRIG0…6") }
+            guard Self.digital.contains(source) else { throw ScopeError("Select PFI or PXI_TRIG0…6.") }
         case .edge, .hysteresis:
             let limits: ClosedRange<Double>
             if Self.external.contains(source) {
@@ -118,14 +118,14 @@ struct Trigger: Codable, Equatable {
             } else if let channel = inputs[source], channel.enabled {
                 limits = channel.span
             } else {
-                throw ScopeError("模拟触发源必须是启用的通道或 TRIG 输入")
+                throw ScopeError("Select an enabled analog channel or the TRIG input as the analog trigger source.")
             }
             guard limits.contains(levelV), limits.contains(armLevelV) else {
-                throw ScopeError("\(source) 的触发或迟滞电平超出输入范围")
+                throw ScopeError("The trigger or hysteresis level on \(source) is outside the input range.")
             }
         }
         if source.contains("."), !inputs.contains(where: { $0.key.first == source.first && $0.value.enabled }) {
-            throw ScopeError("触发源所在板卡没有启用的模拟通道")
+            throw ScopeError("Enable an analog channel on the board that supplies the trigger.")
         }
     }
 }
@@ -145,17 +145,17 @@ struct ScopeSettings: Codable, Equatable {
 
     func plan() throws -> AcquisitionPlan {
         guard Set(channels.keys) == Set(Self.names), !enabled.isEmpty else {
-            throw ScopeError("需要 A0、A1、B0、B1 四个配置，至少启用一个通道")
+            throw ScopeError("Configure A0, A1, B0 and B1 and enable at least one channel.")
         }
         for (name, input) in channels { try input.validate(name) }
         try trigger.validate(channels)
         try stream.validate()
         guard (76_299...2_500_000_000).contains(minimumRateHz) else {
-            throw ScopeError("双通道版实时采样率须在 76.299 kS/s 至 2.5 GS/s 之间")
+            throw ScopeError("The two-channel model supports real-time rates from 76.299 kS/s to 2.5 GS/s.")
         }
         guard (1...1_073_741_824).contains(samples), (0...samples).contains(pretrigger),
               (1...100_000).contains(records) else {
-            throw ScopeError("请检查每条记录的点数、预触发点数和记录数 (1…100000)")
+            throw ScopeError("Check the record length, pretrigger sample count and number of records (1…100,000).")
         }
         // Model an onboard clock, not RIS. This is a candidate rate and
         // not a readback of the actual sample clock.
@@ -175,7 +175,7 @@ struct ScopeSettings: Codable, Equatable {
             if count == 0 { continue }
             let bytes = streaming == nil ? count * records * perRecord : StreamPlan.rawGroupBytesPerBoard / 2 * perRecord
             guard bytes <= 2 * 1024 * 1024 * 1024 else {
-                throw ScopeError("板卡 \(board) 的有限记录预算超过 2 GiB，请减少点数或记录数")
+                throw ScopeError("The finite capture on board \(board) exceeds 2 GiB. Reduce the record length or record count.")
             }
             required[board] = bytes
         }
@@ -222,7 +222,7 @@ extension ScopeSettings {
     static func load(_ url: URL) throws -> ScopeSettings {
         let data = try boundedFile(url, maxMiB: 1)
         guard var input = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw ScopeError("配置须为 JSON 对象")
+            throw ScopeError("The configuration must be a JSON object.")
         }
         // v14 and earlier had neither key. Upgrade only this exact legacy shape.
         if input["mode"] == nil && input["stream"] == nil {
@@ -234,7 +234,7 @@ extension ScopeSettings {
         // Reject misspelled fields instead of silently ignoring a user setting.
         let decoded = try JSONSerialization.jsonObject(with: json(settings)) as? NSDictionary
         guard input as NSDictionary == decoded else {
-            throw ScopeError("配置包含未知字段或数据类型错误，请从 example 生成模板")
+            throw ScopeError("Unknown configuration field or invalid data type. Generate a template with example.")
         }
         _ = try settings.plan()
         return settings
@@ -248,12 +248,12 @@ func boundedFile(_ url: URL, maxMiB: Int) throws -> Data {
     let file = try fresh.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
     let limit = maxMiB * 1024 * 1024
     guard file.isRegularFile == true, let size = file.fileSize, size <= limit else {
-        throw ScopeError("请选择不超过 \(maxMiB) MiB 的普通文件")
+        throw ScopeError("Select a regular file up to \(maxMiB) MiB.")
     }
     let handle = try FileHandle(forReadingFrom: url)
     defer { try? handle.close() }
     guard let data = try handle.read(upToCount: size + 1), !data.isEmpty, data.count == size else {
-        throw ScopeError("文件为空或在读取时发生变化")
+        throw ScopeError("The file is empty or changed while it was being read.")
     }
     return data
 }

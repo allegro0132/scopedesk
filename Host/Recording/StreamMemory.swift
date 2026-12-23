@@ -102,7 +102,7 @@ final class StreamMemory: @unchecked Sendable {
 
     init(id: UUID = UUID()) { self.id = id }
 
-    static var invalid: ScopeError { ScopeError("连续流内存记录不完整或与当前会话不符") }
+    static var invalid: ScopeError { ScopeError("In-memory stream recording is incomplete or does not match this session") }
     var ready: Bool { lock.withLock { sealed } }
     var empty: Bool { lock.withLock { !sealed && notes.isEmpty && waves.isEmpty } }
     var byteCount: Int {
@@ -147,7 +147,7 @@ final class StreamMemory: @unchecked Sendable {
 
     static func require(_ bytes: Int) throws {
         guard bytes > 0, let space = availableBytes(), space >= bytes else {
-            throw ScopeError("可用内存不足，无法预留 \(bytes / 1048576 + 1) MiB。请缩短录制或释放已有记录。")
+            throw ScopeError("Could not reserve \(bytes / 1048576 + 1) MiB of memory. Shorten the recording or release an existing recording.")
         }
     }
 
@@ -235,9 +235,9 @@ final class StreamMemory: @unchecked Sendable {
               destination.standardizedFileURL.path == destination.path,
               parent.resolvingSymlinksInPath().standardizedFileURL.path == parent.path,
               let free = try parent.resourceValues(forKeys: [.volumeAvailableCapacityKey]).volumeAvailableCapacity,
-              free >= byteCount + 4 * 1024 * 1024 else { throw ScopeError("目录不可用或磁盘空间不足，记录仍在内存中") }
+              free >= byteCount + 4 * 1024 * 1024 else { throw ScopeError("Directory unavailable or insufficient disk space. Recording remains in memory") }
         var st = stat()
-        guard lstat(destination.path, &st) != 0, errno == ENOENT else { throw ScopeError("目标已存在，请选择新目录") }
+        guard lstat(destination.path, &st) != 0, errno == ENOENT else { throw ScopeError("The destination already exists. Choose a new directory") }
         let stage = parent.appendingPathComponent(".sd200-\(UUID().uuidString)", isDirectory: true)
         let manager = FileManager.default
         try manager.createDirectory(at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

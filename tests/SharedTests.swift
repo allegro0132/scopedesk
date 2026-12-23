@@ -142,7 +142,7 @@ extension DirectTests {
                         let current=planned(i)
                         if i != point {return current}
                         switch change {
-                        case 0: throw ScopeError("扫描失败")
+                        case 0: throw ScopeError("Scan failed")
                         case 1: return planned((i+1)%4)
                         case 2: return DepthRequest(role:current.role,label:current.label,ids:["A":"0x123","B":"0xddd"])
                         case 3: return DepthRequest(role:current.role == .a ? .b:.a,label:current.label,ids:ids)
@@ -151,7 +151,7 @@ extension DirectTests {
                         }
                         return current
                     }) { item in
-                        if i==point && change==5 {throw ScopeError("文件保存失败")}
+                        if i==point && change==5 {throw ScopeError("File save failed")}
                         i+=1
                         return item.label
                     }

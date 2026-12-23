@@ -3,7 +3,7 @@ import Foundation
 /// Common 32-word receipt for an isolated start or a paired stream.
 /// Before the first DMA, release and stop are explicitly unavailable.
 enum StartProof {
-    static var invalid:ScopeError { ScopeError("双卡共同启动的时间或顺序无效") }
+    static var invalid:ScopeError { ScopeError("Invalid timing or order for the dual-board shared start") }
     private static let earliest=0x516000c6
 
     static func profile(_ seconds:Int,api:Int) -> Int? {

@@ -15,17 +15,17 @@ final class JointBarrier {
     private var released:Bool?
 
     init(_ client:io_connect_t,launch:Bool=false,gate:Bool=false) throws {
-        guard !launch || !gate else {throw ScopeError("双卡启动和模拟门控不能共用交接页")}
+        guard !launch || !gate else {throw ScopeError("Dual-board startup and analog gating cannot share a handoff page")}
         kind=UInt32(gate ? PXIeGateMemory:launch ? PXIeLaunchMemory:PXIeJointControlMemory)
         var ptr:mach_vm_address_t=0,size:mach_vm_size_t=0
         let result=IOConnectMapMemory64(client,kind,mach_task_self_,
                                         &ptr,&size,IOOptionBits(kIOMapAnywhere))
-        guard result==KERN_SUCCESS else { throw ScopeError("双卡模拟交接页映射失败（\(result)）") }
+        guard result==KERN_SUCCESS else { throw ScopeError("Dual-board analog handoff mapping failed (\(result))") }
         guard size==PXIeBarrierBytes,ptr>0,ptr<=UInt64(Int.max)-size,ptr%8==0,
               let base=UnsafeMutablePointer<PXIeBarrier>(bitPattern:UInt(ptr)),
               JointExchange.fresh(base,fixed:true) else {
             IOConnectUnmapMemory64(client,kind,mach_task_self_,ptr)
-            throw ScopeError("双卡模拟交接页状态异常")
+            throw ScopeError("Invalid dual-board analog handoff page state")
         }
         page=base
         address=ptr
@@ -87,7 +87,7 @@ enum JointExchange {
             done.wait()
         }
         func value() throws -> [UInt64] {
-            guard ended,let result else { throw ScopeError("双卡采集调用未结束") }
+            guard ended,let result else { throw ScopeError("Dual-board capture call is still running") }
             return try result.get()
         }
     }
@@ -105,7 +105,7 @@ enum JointExchange {
     /// No registry scan, file operation or app event loop runs in the waits.
     static func run(a:Ticket,b:Ticket,fixed:Bool=false,burst:Bool=false,inputCount:Int=2,stepCount:Int=4,originCode:Int=0,holdoffCode:Int=0,deadlineCode:Int=0,send:@escaping Call,listen:@escaping Call,preview:Call,
                     validateReceiver:([UInt64]) throws -> Void) throws -> [[UInt64]] {
-        let invalid=ScopeError("双卡模拟交接状态或时序不符，未继续发放传输额度")
+        let invalid=ScopeError("Dual-board analog handoff state or timing mismatch. No further transfer allowance issued")
         let first=UInt(bitPattern:a),second=UInt(bitPattern:b)
         guard originCode==0 || (fixed && (1...3).contains(originCode) && PXIeStampAPI>=0x516000a0) else {throw invalid}
         guard holdoffCode==0 || (fixed && (1...4).contains(holdoffCode) && PXIeStampAPI>=0x516000ad) else {throw invalid}
@@ -169,7 +169,7 @@ enum JointExchange {
                 if try predicate() { return }
                 Thread.sleep(forTimeInterval:0.0001)
             }
-            throw ScopeError("双卡模拟交接超时，已取消未完成的步骤")
+            throw ScopeError("Dual-board analog handoff timed out. Unfinished steps cancelled")
         }
         func active(_ worker:Worker) throws {
             if worker.ended { _=try worker.value(); throw invalid }

@@ -22,28 +22,28 @@ def stream_files(root, version, csv, payload, report):
     rows=[headers]
     n,normal,_,_,step=VERSIONS[version]
     devices='A' if version in (66,68) else 'AB'
-    note='AS 和 BS 对应 A 卡及 B 卡的独立采集。外部线缆断开，双卡没有共用时基。'
+    note='AS and BS are independent captures from boards A and B. External cables were disconnected and the boards had no common timebase.'
     if version==66:
         stopped=report['cards']['B']['streamFailure']
         require(stopped['reason']=='finalPointerPollBudget' and stopped['retainedBytes']==0 and
                 not stopped['verified'] and 'streamBlocks' not in report['cards']['B'],'invalid B failure')
-        note='只有 A 卡的 AS 可回放。B 卡缺少最后的写指针复核，未放行数据。外部线缆断开。'
+        note='Only AS from board A is available for playback. Board B lacked the final write-pointer recheck and its data was withheld. External cables were disconnected.'
     if version>=68 and report.get('source') in ('driverCache','directDMA'):
         require(report['referenceSource']=='PXI_Clk10' and report['synchronized'] is False,
                 'invalid direct timing')
-        note='两卡都选择 PXI_Clk10 参考，采集先后进行，没有共用触发或标定时差。外部线缆断开。'
+        note='Both boards selected the PXI_Clk10 reference and captured in sequence without a shared trigger or calibrated time offset. External cables were disconnected.'
     elif version>=68:
         for role in 'AB':
             start=report['cards'][role]['startup']
             require(start['referenceSource']=='PXI_Clk10' and start['control']==0x10df and
                     start['PLL']=='0x00000008','backplane reference mismatch')
-        note='两卡都选择 PXI_Clk10 参考，采集先后进行，没有共用触发或标定时差。外部线缆断开。'
+        note='Both boards selected the PXI_Clk10 reference and captured in sequence without a shared trigger or calibrated time offset. External cables were disconnected.'
     if version==68:
         stopped=report['cards']['B']['streamFailure']
         require(stopped['reason']=='activeSeekRejected' and stopped['retainedBytes']==0 and
                 stopped['controller']==0x93 and stopped['waveBusMasterEnabled'] is False and
                 not stopped['verified'] and 'streamBlocks' not in report['cards']['B'],'invalid seek failure')
-        note+='只有 A 卡的 AS 可回放。B 卡在第一窗定位时停止，没有传输波形。'
+        note+='Only AS from board A is available for playback. Board B stopped while locating the first window and transferred no waveform.'
     for name in devices:
         channel=report['cards'][name]['streamBlocks']
         raw,tail=reconstruct(root,version,name,channel)
@@ -63,15 +63,15 @@ def stream_files(root, version, csv, payload, report):
         require(not fields.read(1),'stream CSV suffix')
         payload[file.name]=data
     payload['windows.csv']=('\n'.join(rows)+'\n').encode('ascii')
-    payload['README.txt']=f"""SD200 · PXIe-5160 · v{version} · {'正常 ADC' if normal else '内部测试图样'}
+    payload['README.txt']=f"""SD200 · PXIe-5160 · v{version} · {'Normal ADC' if normal else 'Internal Test Pattern'}
 
-解压后用 PXIeHost 打开 v{version}-session.json。保留同目录下的所有 raw。
+Extract the files and open v{version}-session.json in PXIeHost. Keep all raw files in the same directory.
 {note}
-每卡一次武装，{n} 个相邻窗口。每窗保留 {step} 字节，后一窗口的首 256 字节和前窗末尾逐字相同。
-blocks.raw 按原始次序保存每组四个小端 16 位字。tail.raw 为最后 256 字节，供验证末窗。
-{'AS.csv' if devices=='A' else 'AS.csv 和 BS.csv'} 的 word 从 0 起，code 等于有符号原始字算术右移 6 位。
-按 word 除以 4 的余数分开四列。电压、时基、连接器映射和同组内的采样顺序均未标定。
-windows.csv 的时间为本卡时序启动后的主机微秒数，写指针为槽内字节位置。采集限于本次单槽。
+Each board armed once for {n} adjacent windows. Each window contributes {step} bytes. The first 256 bytes of the next window match the end of the previous window word for word.
+blocks.raw retains four little-endian 16-bit words per group in original order. tail.raw contains the last 256 bytes for final-window verification.
+{'AS.csv' if devices=='A' else 'AS.csv and BS.csv'}. The word index starts at 0. code is the signed raw word shifted right arithmetically by 6 bits.
+Separate the four lanes by word modulo 4. Voltage, timebase, connector mapping and sampling order within a group are uncalibrated.
+windows.csv records host microseconds since the board sequence started and write pointer byte offsets within the slot. Capture uses this single slot.
 """.encode('utf-8')
     return payload
 
@@ -105,15 +105,15 @@ def active_files(root, version, csv, payload, report):
         progress=[p['rawBytes'] for p in active['writeProgress']]
         rows.append(','.join(map(str,(selection,250,*progress,len(raw),digest))))
     payload['windows.csv']=('\\n'.join(rows)+'\\n').encode('ascii')
-    mode='正常 ADC' if version not in (51,53) else '内部图样'
+    mode='Normal ADC' if version not in (51,53) else 'Internal Pattern'
     payload['README.txt']=f"""SD200 · PXIe-5160 · v{version} · {mode}
 
-解压后用 PXIeHost 打开 v{version}-session.json，保留同目录下的全部 raw。
-AL 和 BL 对应端口 2 和 3 的采集中窗口。若有 AR 和 BR，它们是重新武装后的独立采集。两卡未同步。
-每卡一份 16640 字节的小端有符号 16 位原始数据。算术右移 6 位即为 10 位码。
-每份 CSV 取前 2048 组，按 word 除以 4 的余数区分位置。末尾 32 组余量保留在 raw 中。
-record=1 表示首槽。未发参考脉冲，未完成分段。windows.csv 按时间顺序列出三次写入位置。
-外部线缆断开。数据未做电压标定，不用于判定外部时基、连续吞吐量或两卡相位。
+Extract the files and open v{version}-session.json in PXIeHost. Keep all raw files in the same directory.
+AL and BL are windows read during capture from ports 2 and 3. AR and BR, when present, are independent captures after rearming. The boards are unsynchronized.
+Each board has 16,640 bytes of little-endian signed 16-bit data. An arithmetic right shift of 6 bits yields the 10-bit codes.
+Each CSV takes the first 2048 groups and separates positions by word modulo 4. Raw files retain 32 additional groups at the end.
+record=1 is the first slot. No reference pulse was sent and segmentation did not complete. windows.csv lists three write positions in time order.
+External cables were disconnected. Data is uncalibrated for voltage and cannot establish the external timebase, sustained throughput or relative board phase.
 """.encode()
     return payload
 
@@ -158,14 +158,14 @@ def files(root, version, csv):
     payload['windows.csv']=('\n'.join(rows)+'\n').encode('ascii')
     payload['README.txt']=f"""SD200 · PXIe-5160 · v{version}
 
-解压全部文件后用 PXIeHost 打开 {manifest.name}。保留同目录下的四份 raw。
-A 和 B 分别对应端口 2 和 3。记录 1 和 2 使用本卡独立时间戳，两卡未同步。
-例如 A1.csv 表示 A 卡的第 1 段，文件内含四个字位置。
-每行的 word 是本段中的绝对字序号。按 word 除以 4 的余数分开四个位置。
-code 是 10 位有符号码。线缆断开，不能据此标定外部输入的时基或电压。
-raw 为完整回传窗口，按小端有符号 16 位读取后算术右移 6 位。
-windows.csv 列出首组、分频、裁切后参考点索引估计、精细计时字是否存在和文件指纹。
-数据来源见会话内各卡 record.source，采集与回传状态见 record、recordEvents、wave、secondWave。
+Extract all files and open {manifest.name} in PXIeHost. Keep all four raw files in the same directory.
+A and B are ports 2 and 3. Records 1 and 2 use each board's own timestamps. The boards are unsynchronized.
+For example, A1.csv is board A segment 1 and contains four word positions.
+Each row's word is the absolute word index within the segment. Separate the four positions by word modulo 4.
+code is a signed 10-bit code. Cables were disconnected, so this cannot calibrate external input timing or voltage.
+Raw files contain the full returned window. Read as little-endian signed 16-bit words and shift right arithmetically by 6 bits.
+windows.csv lists the first group, divisor, estimated reference index after trimming, fine timestamp word presence and file digest.
+See record.source for each board's data source and record, recordEvents, wave and secondWave for capture and transfer status.
 """.encode('utf-8')
     return payload
 

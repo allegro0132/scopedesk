@@ -570,7 +570,7 @@ struct DMAEvents: Encodable {
                (routed && !analog && !localRepeat && (prior==0 || jointRepeat) && (depth == .four || depth == .eight || depth == .sixteen) &&
                 origin == .standard && holdoff == .off) || (analog && (prior==0 || jointRepeat) && !localRepeat && !routed)),
               v.count==PXIeStampScalars && t.count==capacity+5 else {
-            throw ScopeError("记录事件报告长度不符")
+            throw ScopeError("Record event report length mismatch")
         }
         let info=Int(UInt32(truncatingIfNeeded:t[capacity]))
         let delayed=info&0x10000 != 0
@@ -581,14 +581,14 @@ struct DMAEvents: Encodable {
               loadMask==0 || ((routed || analog) && held && statusAtCompletion==(0xc03^loadMask)),
               !localRepeat || (routed && held && prior>UInt64(PXIeCrossPreTicks) && statusAtCompletion==(0xc03^loadMask)),
               !analog || (!routed && held && statusAtCompletion==(0xc03^loadMask)), prior < 1<<61,
-              held ? (prior==0 || analog || localRepeat || jointRepeat) && trailer&0x100==0 : trailer==prior else { throw ScopeError("前一轮的末参考计数不匹配") }
+              held ? (prior==0 || analog || localRepeat || jointRepeat) && trailer&0x100==0 : trailer==prior else { throw ScopeError("Final reference count from the previous round does not match") }
         previousReference=prior==0 ? nil : String(prior)
         let d=try DMALink(card:card,id:id,values:link,wide:true,stamp:true,eventReadout:true,rearmed:prior != 0,completionLatch:held,repeatedAnalog:analog && held && prior != 0,repeatedLocal:localRepeat,repeatedListener:jointRepeat && sharedBurstReceiver,eventRecords:depth.rawValue)
         func lo(_ i:Int)->Int { Int(UInt32(truncatingIfNeeded:v[i])) }
         func hi(_ i:Int)->Int { Int(v[i]>>32) }
         guard hi(0)<=1, lo(0)<=32767, hi(3)<=512, hi(5)<=512, lo(6)<=limitBytes, hi(6)<=capacity,
               lo(9)<=1024, hi(9)<=lo(9), lo(14)<=255, hi(14)<=1, lo(15)==limitBytes, hi(15)==descriptorBytes
-        else { throw ScopeError("记录事件字段越界") }
+        else { throw ScopeError("Record event fields are out of bounds") }
         self.card=card
         registryID=id
         dma=d
@@ -637,7 +637,7 @@ struct DMAEvents: Encodable {
         let valid = (!routed || held) && d.verified && flags==13959 && hi(0)==1 && setup && flow && counts
         let words=valid ? Array(t.prefix(changedWords)) : []
         guard t[words.count..<capacity].allSatisfy({$0==0}) else {
-            throw ScopeError("记录事件缓存超出已核对的 DMA 区间")
+            throw ScopeError("Event cache exceeds the verified DMA range")
         }
         var mask=0
         for (index,word) in words.enumerated() {
@@ -646,7 +646,7 @@ struct DMAEvents: Encodable {
                 let i=index*8+byte
                 guardWord |= UInt64(UInt8(truncatingIfNeeded:0x79 ^ i ^ (i>>8))) << (byte*8)
             }
-            guard word != UInt64.max && word != guardWord else { throw ScopeError("事件缓存含无效字") }
+            guard word != UInt64.max && word != guardWord else { throw ScopeError("Event cache contains an invalid word") }
             let tag=Int(word>>61)
             mask |= 1<<tag
         }
@@ -674,7 +674,7 @@ struct TimedReport: Encodable {
 
     init(record: FiniteRecord, events: DMAEvents) throws {
         guard record.card==events.card && record.registryID==events.registryID else {
-            throw ScopeError("板载记录与事件来自不同设备")
+            throw ScopeError("Onboard recording and events come from different devices")
         }
         self.record=record
         self.events=events

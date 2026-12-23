@@ -20,7 +20,6 @@
   "Invalid tool catalog": "工具目录无效。",
   "Invalid tool output": "工具返回的数据无效。",
   "JTAG requires TDI, TCK, TDO and TMS": "JTAG 需要 TDI、TCK、TDO 和 TMS。",
-  "Language for tool descriptions and messages. Default is system.": "设置工具说明和消息的语言，默认跟随系统。",
   "Method not found": "找不到该方法。",
   "Missing argument: {0}": "缺少参数 {0}。",
   "PWM summary unavailable": "PWM 分析摘要不可用。",
