@@ -791,7 +791,7 @@
   "Completed records · {0}": "已完成段数 · {0}",
   "Continuous stream": "连续写盘",
   "Copy the read-only MCP settings from the standalone ScopeDesk app.": "请在独立版 ScopeDesk 复制只读 MCP 设置。",
-  "Direct DriverKit connection · PXIeHost": "DriverKit 直连 · PXIeHost",
+  "Direct DriverKit connection · ScopeDesk": "DriverKit 直连 · ScopeDesk",
   "Edge DMA stopped on {0} · code {1} · {2}/2 records verified": "{0} 卡边沿 DMA 已停止 · 代码 {1} · 已验证 {2}/2 段",
   "Edge delay · {0} ns in table": "边沿时延 · 表值 {0} ns",
   "Edge source · preview": "边沿触发源 · 预览",

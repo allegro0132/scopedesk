@@ -69,7 +69,7 @@ struct NativePrepare:Equatable {
         let app=Bundle.main.bundleURL
         let url=app.appendingPathComponent("Contents/Helpers/PXIeAccessCheck")
         guard Bundle.main.bundleIdentifier=="com.allegro.pxiehost",
-              app.path=="/Applications/PXIeHost.app",FileManager.default.isExecutableFile(atPath:url.path)
+              ["/Applications/ScopeDesk.app","/Applications/PXIeHost.app"].contains(app.path),FileManager.default.isExecutableFile(atPath:url.path)
         else {throw ScopeError("Install the signed PXIeHost with the access denial test")}
         let check=Process()
         check.executableURL=URL(fileURLWithPath:"/usr/bin/codesign")

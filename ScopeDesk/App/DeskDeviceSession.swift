@@ -613,9 +613,31 @@ extension DeskModel {
         defer {if followUp {scheduleInventory()}}
         if result.binding != nil { retiredDeviceEntries.removeAll() }
         if previous.binding != result.binding || previous.state != result.state { clearDriverInfo() }
+        let launch = devices.followStartup && canShowStartupLive && result.status?.cards.isEmpty == false
+        if devices.displaying && result.status?.cards.isEmpty == false { devices.followStartup = false }
         applyDeviceRead(result, explicit: force || revalidate)
         updateDriverInfo(result,using:source,refresh:force || revalidate)
         await previewSD200Tables(using:source)
+        guard launch, !Task.isCancelled, !locked, !waitingForDevice, canShowStartupLive,
+              devices.observation == result else { return }
+        presentLive()
+        // Hotplug and manual scans may show Live but never arm the hardware.
+        if previous.state == .idle && !force && !revalidate && tablePreview == .loaded {
+            startLive()
+        }
+    }
+
+    private var canShowStartupLive:Bool {
+        devices.displaying && devices.automatic && request.source == .device && serial == 1 &&
+        !showingLive && liveRecording == nil && !showingPairLibrary && !showingStreamMemory && !showingClock
+    }
+
+    // Start on a real device source, even while the first inventory is pending.
+    func beginDeviceWorkspace(live:Bool) {
+        request.source = .device
+        devices.displaying = true
+        devices.followStartup = live && devices.automatic
+        status = L("Device discovery")
     }
 
     func applyDeviceRead(_ next: DeskObservation, explicit: Bool) {
@@ -696,6 +718,7 @@ extension DeskModel {
 
     func returnFromDevices() {
         guard !locked else { return }
+        devices.followStartup = false
         let previous = devices.back
         devices.back = nil
         devices.displaying = false

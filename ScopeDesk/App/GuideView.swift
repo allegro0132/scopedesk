@@ -18,7 +18,7 @@ struct DeskCommands: Commands {
             Button(L("Open SD200…")) { desk.chooseSD200() }
                 .keyboardShortcut("o", modifiers: [.command, .shift]).disabled(desk.locked)
         }
-        CommandMenu(L("Examples")) {
+        CommandMenu("Debug") {
             Button(L("Four-Channel Simulator")) { load { desk.showAnalogDemo() } }.disabled(desk.locked)
             Button(L("Digital Multimeter · Supply Ripple")) { load { desk.showMeterDemo(.dmm) } }.disabled(desk.locked)
             Button(L("Frequency Counter · Sweep")) { load { desk.showMeterDemo(.counter) } }.disabled(desk.locked)

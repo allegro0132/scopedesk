@@ -840,8 +840,28 @@ final class DeskModel: ObservableObject {
         }
     }
 
-    #if PXIE_NATIVE_DESK
     @Published var showingClock=false
+    #if PXIE_NATIVE_DESK
+    @Published private(set) var driverRequest:ExtensionRequest?
+    @Published private(set) var driverMessage:String?
+
+    func enableDriver() {
+        guard !locked, driverRequest == nil, devices.state == .noService else {return}
+        do {try SD200Plan.checkedHost()} catch {driverMessage=error.scopeDescription;return}
+        driverMessage=nil
+        driverRequest=ExtensionRequest { [weak self] message,code in
+            Task { @MainActor in
+                guard let self else {return}
+                self.driverMessage=message
+                if code != nil {
+                    self.driverRequest=nil
+                    self.rescanDevices()
+                }
+            }
+        }
+        driverRequest?.submit(activate:true)
+    }
+
     @Published private var lastClockNote:DeskProbeChain.Note?
     @Published private(set) var clockLoading=false
     private var clockLoadID:UUID?
@@ -1041,13 +1061,20 @@ final class DeskModel: ObservableObject {
             }
         }
     }
+    var liveSetup:DeskSetupPlan? {
+        guard let hardware, let target=try? SD200Target(hardware),
+              [devices.a,devices.b].allSatisfy({ $0.rangeMV==1000 && $0.bandMHz==20 && !$0.independent })
+        else {return nil}
+        return setupPlan(target)
+    }
+
     func presentLive() {
         guard !locked else {return}
         if liveRecording==nil {
             if liveCard != "AB" || liveTarget?.livePairAvailable != true {
                 liveCard=devices.selectedCard ?? request.card
             }
-            if liveCard != "AB" && (liveTarget?.liveRound(card:liveCard) ?? Int.max)>65535 {
+            if liveTarget != nil && liveCard != "AB" && (liveTarget?.liveRound(card:liveCard) ?? Int.max)>65535 {
                 liveCard=(liveTarget?.liveRound(card:"A") ?? Int.max)>65535 ? "B":"A"
             }
         }
@@ -1710,7 +1737,15 @@ final class DeskModel: ObservableObject {
     }
 
     #if PXIE_NATIVE_DESK
-    func prepareSD200Analog(_ start:DeskSetupPlan) {
+    func prepareLive(_ plan:DeskSetupPlan) {
+        guard showingLive, liveRecording == nil, liveSetup != nil,
+              plan.accepts(devices.observation,a:devices.a,b:devices.b) else {return}
+        sdDisconnected=true
+        showingLive=false
+        prepareSD200Analog(plan,thenLive:true)
+    }
+
+    func prepareSD200Analog(_ start:DeskSetupPlan,thenLive:Bool=false) {
         guard sdDisconnected,setupPlan(start.initial) != nil,
               start.accepts(devices.observation,a:devices.a,b:devices.b) else {return}
         request.monitorCache=false
@@ -1719,11 +1754,17 @@ final class DeskModel: ObservableObject {
         busy=true
         sdStopping=false
         Task {
+            var passed=false
             defer {
                 sdDisconnected=false
                 sdStopping=false
                 sdTransfer=nil
                 busy=false
+                if thenLive && passed && !Task.isCancelled && !waitingForDevice &&
+                    devices.displaying && devices.observation.binding == start.origin.binding {
+                    showingLive=true
+                    startLive()
+                }
                 scheduleInventory()
             }
             let began=Date()
@@ -1779,6 +1820,7 @@ final class DeskModel: ObservableObject {
                         sdProfiles=state.profiles
                         sdTrims=state.trims
                         sdReports=state.reports
+                        passed=true
                         status=L("All four inputs passed. Choose a capture mode to continue.")
                     }
                 }
@@ -2180,6 +2222,7 @@ final class DeskModel: ObservableObject {
     }
 
     func open(_ url: URL) {
+        devices.followStartup = false
         guard !locked else { return }
         if let folder=DeskPhaseArchive.folder(for:url) {openPhase(folder);return}
         if let folder=liveFolder(url) {openLive(folder);return}

@@ -727,7 +727,7 @@ xcrun --sdk macosx swiftc -O -whole-module-optimization -warnings-as-errors -mod
     Host/DMA/StreamBlocks.swift Host/Trigger/StartProof.swift Host/Recording/RingArchive.swift Host/Recording/StreamMemory.swift Host/Recording/Playback.swift Host/Recording/DepthArchive.swift tests/PlaybackTests.swift -o "$out/check-playback"
 # Keep CLI tests separate from the GUI and from the signed development client.
 echo 'enum ScopeApp { static func main() { fatalError("headless tests") } }' > "$out/NoPanel.swift"
-xcrun --sdk macosx swiftc -O -whole-module-optimization "${swift[@]}" Host/Host.swift "${depth_sources[@]}" Host/UI/FrontEnd.swift Host/Recording/LaneExport.swift "$out/NoPanel.swift" -o "$out/cli"
+xcrun --sdk macosx swiftc -O -whole-module-optimization "${swift[@]}" Host/Host.swift Host/ExtensionRequest.swift "${depth_sources[@]}" Host/UI/FrontEnd.swift Host/Recording/LaneExport.swift "$out/NoPanel.swift" -o "$out/cli"
 python3 -B tests/verify_reference.py "$out/cli" --capture "$burst_dir/A.pxburst" "$burst_dir/B.pxburst"
 python3 -B tests/verify_analog_lanes.py "$out/cli" "$burst_dir/A.pxburst" "$burst_dir/B.pxburst"
 python3 -B tests/verify_step_ranges.py "$out/cli" "$burst_dir/A.pxburst" "$burst_dir/B.pxburst" "$quad"

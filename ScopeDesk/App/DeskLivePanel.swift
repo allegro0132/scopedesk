@@ -105,7 +105,7 @@ struct DeskLivePanel:View {
         if active {return desk.sdStopping ? L("Stopping…"):held ? L("Display held · still recording"):L("Receiving")}
         if recording?.replay==true {return L("Live history · saved recording")}
         if recording != nil {return desk.liveSaved==nil ? L("Stopped · in RAM"):L("Saved")}
-        return desk.liveTarget==nil ? L("Waiting for card"):L("Ready")
+        return ready ? L("Ready") : desk.devices.state.title
     }
     private func refresh(_ memory:RollingMemory?) {
         var next=display
@@ -451,26 +451,51 @@ struct DeskLivePanel:View {
                     }
                 }.disabled(desk.locked)
             } else {
-                Button {desk.startLive()} label: {
-                    Label(L("Start Live"),systemImage:"play.fill").frame(maxWidth:.infinity)
-                }.buttonStyle(.borderedProminent).tint(DeskColor.accent)
-                    .disabled(!ready).keyboardShortcut(.space,modifiers:[])
-                    .accessibilityIdentifier("desk.startLive")
-                Button(L("Open Live recording…")) {desk.chooseLive()}
-                    .disabled(desk.locked || desk.readingTables)
-                if paired,let target=desk.liveTarget,target.version<RollingRate.pairVersion {
-                    Text(L("A + B requires driver v298 or later.")).foregroundStyle(DeskColor.amber).font(.caption)
-                } else if !ready {
-                    Text(L("Prepare both cards at 1 Vpp, 20 MHz, DC, 1 MΩ on a fresh binding."))
-                        .foregroundStyle(DeskColor.amber).font(.caption)
+                #if PXIE_NATIVE_DESK
+                if let plan=desk.liveSetup {
+                    Text(L("Disconnect all probes, signal, trigger and clock cables. Keep them disconnected during setup and capture."))
+                        .foregroundStyle(DeskColor.amber).font(.caption).fixedSize(horizontal:false,vertical:true)
+                    Button {desk.prepareLive(plan)} label: {
+                        Label(L("Cables disconnected · Start Live"),systemImage:"play.fill").frame(maxWidth:.infinity)
+                    }.buttonStyle(.borderedProminent).tint(DeskColor.accent)
+                        .accessibilityIdentifier("desk.prepareLive")
+                } else if desk.liveTarget == nil && !desk.devices.state.linked {
+                    Text(desk.devices.state.explanation).font(.caption).foregroundStyle(DeskColor.amber)
+                    if desk.devices.state == .noService {
+                        Button(L("Enable driver"),action:desk.enableDriver)
+                            .buttonStyle(.borderedProminent).disabled(desk.driverRequest != nil)
+                        if let message=desk.driverMessage {Text(message).font(.caption)}
+                    }
+                    Button(L("Devices")) {desk.showingLive=false}
                 } else {
-                    Text(paired ? L("Both cards start on one pulse. Phase and probe delay have not been verified in Live."):
-                         L("One card per run. Live keeps this binding until the next driver restart."))
-                        .font(.caption).foregroundStyle(DeskColor.muted)
+                    startControls
                 }
+                #else
+                startControls
+                #endif
             }
             Spacer(minLength:0)
-        }.controlSize(.regular)
+        }
+    }
+
+    @ViewBuilder private var startControls:some View {
+        Button {desk.startLive()} label: {
+            Label(L("Start Live"),systemImage:"play.fill").frame(maxWidth:.infinity)
+        }.buttonStyle(.borderedProminent).tint(DeskColor.accent)
+            .disabled(!ready).keyboardShortcut(.space,modifiers:[])
+            .accessibilityIdentifier("desk.startLive")
+        Button(L("Open Live recording…")) {desk.chooseLive()}
+            .disabled(desk.locked || desk.readingTables)
+        if paired,let target=desk.liveTarget,target.version<RollingRate.pairVersion {
+            Text(L("A + B requires driver v298 or later.")).foregroundStyle(DeskColor.amber).font(.caption)
+        } else if !ready {
+            Text(L("Prepare both cards at 1 Vpp, 20 MHz, DC, 1 MΩ on a fresh binding."))
+                .foregroundStyle(DeskColor.amber).font(.caption)
+        } else {
+            Text(paired ? L("Both cards start on one pulse. Phase and probe delay have not been verified in Live."):
+                 L("One card per run. Live keeps this binding until the next driver restart."))
+                .font(.caption).foregroundStyle(DeskColor.muted)
+        }
     }
 }
 

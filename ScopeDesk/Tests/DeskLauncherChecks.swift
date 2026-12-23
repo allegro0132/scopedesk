@@ -9,7 +9,7 @@ enum DeskLauncherChecks {
             "CFBundleIdentifier": "com.allegro.pxiehost", "CFBundleExecutable": "PXIeHost",
             "CFBundleVersion": "280", "SD200DeskLinkVersion": 280, "SD200NativeDesk": true
         ]
-        precondition(DeskHostIdentity.executable.path == "/Applications/PXIeHost.app/Contents/MacOS/PXIeHost")
+        precondition(DeskHostIdentity.executable.path == DeskHostIdentity.bundle.path + "/Contents/MacOS/PXIeHost")
         precondition(DeskHostBuild(info)?.linkVersion == 280)
         for (key, value) in [
             ("CFBundleIdentifier", "com.example"), ("CFBundleExecutable", "Other"),

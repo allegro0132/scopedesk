@@ -167,7 +167,8 @@ def main():
         jobs.append((name, path.relative_to(source), profile_path, values))
     if len(teams) != 1:
         raise ValueError('Host and driver must belong to the same team')
-    dest = Path(tempfile.mkdtemp(prefix='signed-', dir=BUILD)) / source.name
+    product = 'ScopeDesk.app' if info.get('SD200NativeDesk') else source.name
+    dest = Path(tempfile.mkdtemp(prefix='signed-', dir=BUILD)) / product
     shutil.copytree(source, dest)
     helper = dest / 'Contents/Helpers/PXIeAccessCheck'
     if helper.is_file():

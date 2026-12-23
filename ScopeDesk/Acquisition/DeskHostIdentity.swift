@@ -4,7 +4,9 @@ import Security
 /// A single, fixed destination for the CLI client, native workspace and
 /// Finder launcher. This file contains no driver imports or process control.
 enum DeskHostIdentity {
-    static let bundle = URL(fileURLWithPath: "/Applications/PXIeHost.app", isDirectory: true)
+    static let installed = URL(fileURLWithPath: "/Applications/ScopeDesk.app", isDirectory: true)
+    static let legacy = URL(fileURLWithPath: "/Applications/PXIeHost.app", isDirectory: true)
+    static let bundle = FileManager.default.fileExists(atPath: installed.appendingPathComponent("Contents/MacOS/PXIeHost").path) ? installed : legacy
     static let executable = bundle.appendingPathComponent("Contents/MacOS/PXIeHost")
     static let identifier = "com.allegro.pxiehost"
 

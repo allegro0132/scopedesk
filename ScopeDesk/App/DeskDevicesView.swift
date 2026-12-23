@@ -14,7 +14,7 @@ extension DeskDeviceState {
         case .unsupported: return L("Inventory only")
         case .ambiguous: return L("Check chassis layout")
         case .resources: return L("PCIe link unavailable")
-        case .hostMissing: return L("Install PXIeHost")
+        case .hostMissing: return L("Install ScopeDesk")
         case .hostInvalid: return L("Signature check failed")
         case .noService: return L("Driver unavailable")
         case .incompatible: return L("Driver version mismatch")
@@ -42,9 +42,9 @@ extension DeskDeviceState {
         case .unsupported: return L("This model or revision is outside the two-channel 5160 acquisition profile.")
         case .ambiguous: return L("The controller and both digitizers must have distinct addresses and share one PCIe switch.")
         case .resources: return L("Check both Gen1 ×4 links and the PCI resources assigned by macOS.")
-        case .hostMissing: return L("Install the signed PXIeHost app in Applications to connect the driver.")
+        case .hostMissing: return L("Install the signed ScopeDesk app in Applications to connect the driver.")
         case .hostInvalid: return L("Check the installed host, its signature and the development team.")
-        case .noService: return L("Enable PXIeHost in System Settings → General → Login Items & Extensions → Driver Extensions.")
+        case .noService: return L("Enable ScopeDesk in System Settings → General → Login Items & Extensions → Driver Extensions.")
         case .incompatible: return L("The active services must match this version of ScopeDesk. Check the version on each card.")
         case .changed: return L("The driver could not verify the chassis, port or current PCI identity. Refresh after the correct driver attaches.")
         case .interrupted: return L("The device list changed during verification. Scan again once the connection is stable.")
@@ -107,7 +107,7 @@ struct DeskDeviceToolbar: View {
             if desk.clockTarget != nil || desk.hasClock {
                 DeskClockButton(desk:desk,compact:true)
             }
-            if desk.liveTarget != nil || desk.liveRecording != nil {
+            if desk.liveTarget != nil || desk.liveSetup != nil || desk.liveRecording != nil || desk.devices.state == .noService {
                 DeskLiveButton(desk:desk,compact:true)
             }
             #endif
@@ -133,7 +133,7 @@ struct DeskDeviceToolbar: View {
             Button {
                 desk.returnFromDevices()
             } label: {
-                Label(desk.serial == 1 && desk.devices.back?.request.source != .file ? L("Simulator") : L("Back to trace"),
+                Label(desk.serial == 1 && desk.devices.back?.request.source != .file ? "Debug" : L("Back to trace"),
                       systemImage: "waveform")
                     .padding(.horizontal, 11).frame(height: 29)
                     .background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 6))
@@ -954,7 +954,7 @@ private struct DeskRegisteredDrivers:View {
                     if entries.contains(where:{$0.state == .removing}) {
                         DeskHint(L("A previous extension is still exiting. Check both ports again when it finishes."))
                     } else if entries.contains(where:{$0.state == .approval}) {
-                        DeskHint(L("Approve PXIeHost under Driver Extensions in System Settings."))
+                        DeskHint(L("Approve ScopeDesk under Driver Extensions in System Settings."))
                     } else if entries.contains(where:{$0.state == .enabled}) {
                         DeskHint(L("Check the active driver on each port before connecting."))
                     }
@@ -986,7 +986,7 @@ struct DeskConnectionControls: View {
                      ? L("Cards found · capture stopped"):devices.state.title).foregroundStyle(devices.state.tint)
                 if let host = devices.observation.installed, !devices.state.linked {
                     HStack {
-                        Text(verbatim:"PXIeHost")
+                        Text(verbatim:"ScopeDesk")
                         Spacer()
                         Text(L("Build {0}",String(host.number))).font(mono(11))
                     }
@@ -1021,16 +1021,16 @@ struct DeskConnectionControls: View {
                 }
                 if devices.state.linked {
                     #if PXIE_NATIVE_DESK
-                    Text(L("Direct DriverKit connection · PXIeHost")).font(.caption)
+                    Text(L("Direct DriverKit connection · ScopeDesk")).font(.caption)
                     #else
-                    Text(L("Connected through the signed PXIeHost app")).font(.caption)
+                    Text(L("Connected through the signed ScopeDesk app")).font(.caption)
                     if devices.observation.hasNativeWorkspace {
                         Button {
                             Task {await desk.openNativeWorkspace()}
                         } label:{
                             Label(L("Open built-in ScopeDesk"),systemImage:"arrow.up.forward.app")
                         }
-                        .help(L("Use PXIeHost for guided setup and live DMA previews. It checks both cards again."))
+                        .help(L("Use ScopeDesk for guided setup and live DMA previews. It checks both cards again."))
                         .disabled(desk.locked || desk.waitingForDevice || devices.scanning ||
                                   desk.hardware != devices.observation.trusted)
                     }

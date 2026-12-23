@@ -1,4 +1,4 @@
-# 在签名 PXIeHost 内运行 ScopeDesk
+# ScopeDesk 签名应用与驱动
 
 v143 新增[双卡固定偏置接收](joint-input.md)。可在签名版面板设置 A 端的模拟硬件门限并按卡回放表算毫伏。
 
@@ -6,10 +6,10 @@ v143 新增[双卡固定偏置接收](joint-input.md)。可在签名版面板设
 
 ## 两种启动方式
 
-可选的 `TOPAZ_DESK=1` 构建把 ScopeDesk 编入双卡签名宿主。安装该构建后，从访达打开 `/Applications/PXIeHost.app` 即进入 ScopeDesk。也可以在终端选择界面。旧版宿主仍使用原面板。
+使用双卡配置和 `TOPAZ_DESK=1` 构建。内部构建目录仍用 `build/PXIeHost.app`，运行 `sign.py` 后输出 `build/signed-*/ScopeDesk.app`。将签名应用安装到 `/Applications/ScopeDesk.app`。保留原有的签名标识、驱动标识和命令行程序名。
 
 ```sh
-host=/Applications/PXIeHost.app/Contents/MacOS/PXIeHost
+host=/Applications/ScopeDesk.app/Contents/MacOS/PXIeHost
 "$host" desk
 "$host" panel
 ```
@@ -18,24 +18,13 @@ host=/Applications/PXIeHost.app/Contents/MacOS/PXIeHost
 
 ### 访达里的直连入口
 
-在已安装签名宿主的 Mac 上，可使用个人「应用程序」中的 `ScopeDesk.app` 打开直连工作台。它会打开或激活 `/Applications/PXIeHost.app`。主窗口标题是 ScopeDesk，系统中的驱动宿主仍叫 PXIeHost。若已打开工作台，录制和草稿都留在原进程。
+双击系统「应用程序」里的 **ScopeDesk**。签名版内含 DriverKit 驱动，无需单独安装启动器。首次使用若提示驱动不可用，点「启用驱动」，按 macOS 提示批准扩展。
 
-这个小程序的标识是 `com.allegro.ScopeDesk.Launcher`，只负责启动，不包含驱动、采集逻辑或文件关联。独立版的标识是 `com.allegro.ScopeDesk`，可以用来单独分析文件。双击录制文件时，在「打开方式」中选择 PXIeHost 或独立版。两种程序不会把录制路径传给启动入口。
+- **双卡已就绪**时，启动检查通过后直接进入 Live，默认从 A 卡按 200 MB/s 采集，保留最近 128 MiB。停止后可保存、回看或释放内存。
+- **需要初始化**时，先断开全部外线，再点「已断开全部外线，开始实时采集」。准备和采集期间保持断开。自检通过后会自动开始，失败或中止时不会继续。
+- **没有采集卡**时，设备页等待连接，可直接打开记录。模拟波形在 **Debug** 菜单里。运行中接入设备或手动重扫不会自动开始采集。当前驱动需要两张双通道 PXIe-5160，即使只采 A 卡也需两张卡就绪。
 
-[启动入口源码](../ScopeDesk/Launcher/DeskLauncher.swift)和[宿主校验](../ScopeDesk/Acquisition/DeskHostIdentity.swift)共用固定路径和签名要求。入口核对宿主名称、原生界面标记、版本字段、团队签名和正在运行的进程。第 3 版启动入口还会比较已载入进程与安装包的代码签名标识。升级后旧窗口若仍在运行，会显示两个版本号并保留旧工作台，不会自动退出或启动另一份。请先保存录制和草稿，再退出原窗口所属的 PXIeHost 并重新打开 ScopeDesk。它自身只做本机临时签名，没有访问 DriverKit 的授权。用户客户端和板卡握手由签名宿主完成。系统里若有另一份同标识的宿主，先结束采集，再退出多余的程序。
-
-在其他已部署签名宿主的开发机上，下面的命令依次用于编译、检查当前窗口复用，以及首次安装。安装时若个人应用目录已有同名项目，将保留原项目并退出。
-
-```sh
-bash ScopeDesk/Launcher/build.sh
-# 需已打开内置版，后台验证进程复用
-bash ScopeDesk/Launcher/build.sh --running
-# 首次安装时运行一次
-bash ScopeDesk/Launcher/build.sh --install
-"$HOME/Applications/ScopeDesk.app/Contents/MacOS/ScopeDesk" --check
-```
-
-`--check` 只检查安装和进程状态。确认卡的连接状态请看[实卡设备页](scopedesk-devices.md#v280-自动连接实测)。
+旧版的个人目录启动器仅供旧安装使用。新版直接双击系统应用目录的 ScopeDesk。
 
 ## 从访达回放 SD200 录制
 
@@ -87,7 +76,7 @@ v274 起，独立的 ScopeDesk 和内置 ScopeDesk 的 PXIeHost 在应用包中�
 
 宿主或驱动服务更换时，应用先清除旧连接的设置和确认。如果两张双通道卡均未完成前端检查，且控制器、两卡与交换芯片的 PCI 标识和资源仍匹配，可在四路表中手动恢复先前的非默认输入草稿。允许服务短暂缺失，但匹配前不会显示恢复按钮。恢复步骤只在内存中重新验证两份量程、带宽和联动选择。新编辑、手动断开、设备变化或进入前端已核验阶段后，旧按钮失效。它不提供新的设备身份或连接权限。
 
-「打开内置 ScopeDesk」只在双卡握手已通过，宿主声明了准确的 `SD200DeskLinkVersion`，且服务标识与当前双卡一致时出现。点击后强制重查签名、宿主构建和文件标识、设备及两个服务。相同的结果才允许通过 NSWorkspace 打开或激活 `/Applications/PXIeHost.app`。不传命令行参数、不自动开始准备和采集。独立版清除断线与单次确认，内置版独立管理设备连接。从独立版转交草稿时，可先在「本机输入预设」点「保存两卡」，切到内置版后核对并点「调入两卡」。两卡仍按端口分别保存，可单独更新。调入前重查两份预设和可编辑行。任一项改变，本次调入不会修改任何输入，也不会执行前端检查。
+「打开内置 ScopeDesk」只在双卡握手已通过，宿主声明了准确的 `SD200DeskLinkVersion`，且服务标识与当前双卡一致时出现。点击后强制重查签名、宿主构建和文件标识、设备及两个服务。相同的结果才允许通过 NSWorkspace 打开或激活 `/Applications/ScopeDesk.app`。直连版按上述启动规则处理。独立版清除断线与单次确认，内置版独立管理设备连接。从独立版转交草稿时，可先在「本机输入预设」点「保存两卡」，切到内置版后核对并点「调入两卡」。两卡仍按端口分别保存，可单独更新。调入前重查两份预设和可编辑行。任一项改变，本次调入不会修改任何输入，也不会执行前端检查。
 
 ### 准备全部四路
 
@@ -215,7 +204,7 @@ v274 起，独立的 ScopeDesk 和内置 ScopeDesk 的 PXIeHost 在应用包中�
 用安装在本机的签名宿主检查设备。查询和复核缓存均不会武装采集。
 
 ```sh
-host=/Applications/PXIeHost.app/Contents/MacOS/PXIeHost
+host=/Applications/ScopeDesk.app/Contents/MacOS/PXIeHost
 "$host" status
 "$host" desk-check
 "$host" desk-link
@@ -304,7 +293,7 @@ TEAM_ID="$TEAM_ID" TOPAZ_IMAGE="$TOPAZ_IMAGE" CHECK_FPGA=1 IDENTIFY_ATTACHED=1 b
 build/PXIeHost desk-check
 ```
 
-签名与部署沿用[原项目步骤](../README.md#构建与测试)。`desk-check` 只读 IORegistry 与宿主签名。`installedHost` 表示当前进程通过已安装宿主检查。`ready` 表示驱动版本及双卡状态满足桌面入口的结构要求，冷态也可以满足，不表示已经采集。有本次校准缓存后，已安装宿主可执行 `desk-check --cache`，核对校准、前端、边沿及波形缓存。后者允许读取现有驱动缓存，不发送状态变更命令。不得把未安装宿主的自检结果当作实卡成功记录。
+签名与部署沿用[原项目步骤](../README.zh-CN.md#构建与测试)。`desk-check` 只读 IORegistry 与宿主签名。`installedHost` 表示当前进程通过已安装宿主检查。`ready` 表示驱动版本及双卡状态满足桌面入口的结构要求，冷态也可以满足，不表示已经采集。有本次校准缓存后，已安装宿主可执行 `desk-check --cache`，核对校准、前端、边沿及波形缓存。后者允许读取现有驱动缓存，不发送状态变更命令。不得把未安装宿主的自检结果当作实卡成功记录。
 
 
 当前源码在 `desk-check --cache` 的 `screening` 中按卡列出两路各两个方向。每个方向以 102 个设置检查表值并试算零偏置和零电平。`checked` 为总数，`usable` 表示通过两项检查的数量。`flagged` 与 `unresolved` 分别指表值告警和无法计算的数量，两者可能重叠。`issueMask` 汇总 [TomicHealth.h](../Shared/Headers/TomicHealth.h) 中对应的位。`firstWarning` 只带首个受影响的档位、状态和告警位。摘要不带校准系数、偏置码或波形。未请求缓存时 `screening` 为空数组，程序不为这项检查打开驱动连接。
@@ -336,7 +325,7 @@ v154 将两卡前端准备整合到同一个直连流程。先完成机箱准备
 签名 PXIeHost 内置的 ScopeDesk 和命令行使用同一个执行器。下面的示例顺序为 A0、A1、B0、B1，每路给出量程（mVpp）和滤波（MHz）。只在准备好且尚未读表的本次绑定中使用，需由宿主核对两个实际设备 ID。
 
 ```sh
-/Applications/PXIeHost.app/Contents/MacOS/PXIeHost desk-analog-prepare-disconnected "$A_ID" "$B_ID" 1000 20 50 175 5000 20 50000 300
+/Applications/ScopeDesk.app/Contents/MacOS/PXIeHost desk-analog-prepare-disconnected "$A_ID" "$B_ID" 1000 20 50 175 5000 20 50000 300
 ```
 
 1. 依次读出 A、B 校准表，检查两卡身份、TDC 上下限、两路偏置回读计划、各自量程及带宽对应的校准数据。按每个触发源校验全套整数毫伏门限，含零点和两个方向。任何一张表缺项都会在 ADC 调整前停止。
@@ -398,7 +387,7 @@ v223 的全速多段面板与[连续流门限匹配](front-stream.md#按毫伏�
 下列命令仅预览指定输入的全速门限。两张卡需要在同一次绑定中完成校准读取、ADC 微调和模拟前端检查。斜率后面的数值是相对输入零点的毫伏请求。迟滞参数必填。末尾两项中心位置的单位是各自量程的 1/32，随后可选交流耦合和 50 Ω 档。默认位置、直流、高阻时省略整个末尾设置。
 
 ```sh
-host=/Applications/PXIeHost.app/Contents/MacOS/PXIeHost
+host=/Applications/ScopeDesk.app/Contents/MacOS/PXIeHost
 "$host" desk-record-threshold A 0 rising 101.125 h5 -2 1 ac0 50r1
 "$host" desk-record-threshold B 1 falling -86.25 auto
 ```
@@ -535,7 +524,7 @@ v227 在签名 PXIeHost 的 ScopeDesk 单卡流菜单中加入 5 秒检查和 6�
 在已安装且与当前驱动版本一致的签名宿主中执行以下命令，可检查当前状态下可用的路径。宿主读取两次 IORegistry，状态一致才输出。它不打开设备、不读取寄存器、不武装采集。
 
 ```sh
-/Applications/PXIeHost.app/Contents/MacOS/PXIeHost desk-analog-paths
+/Applications/ScopeDesk.app/Contents/MacOS/PXIeHost desk-analog-paths
 ```
 
 - `reference` 中 `input`、`sharedInput` 等待比较器事件。`internalPair`、`internalSeries`、`sharedSteps` 使用机内偏置阶跃。v249 还提供降采样的 `internalShort`。
@@ -551,7 +540,7 @@ v227 在签名 PXIeHost 的 ScopeDesk 单卡流菜单中加入 5 秒检查和 6�
 v255 的签名宿主可以在两卡完成校准表、ADC 读回与前端检查后，从本次绑定的缓存生成相同的比较。命令读取前后两次核对卡的身份与状态。原有 `desk-record-threshold` 和 `desk-threshold` 继续仅输出选中的一项。
 
 ```sh
-host=/Applications/PXIeHost.app/Contents/MacOS/PXIeHost
+host=/Applications/ScopeDesk.app/Contents/MacOS/PXIeHost
 "$host" desk-record-threshold-steps A 0 rising 101.125 h5 -2 1 ac0 50r1
 "$host" desk-threshold-steps A 0 rising 101.125 h5
 python3 -B tools/check_threshold.py build/verified-v229 A 0 rising 101.125 h5 \
@@ -572,7 +561,7 @@ python3 -B tools/check_threshold.py build/verified-v229 A 0 rising 101.125 h5 \
 宿主使用本次绑定中的校准缓存，先核对选定的 DAC 码、卡号、输入、配置与偏置。按该通道的零码电压和每码增量分别换算两个电平。命令与普通门限预览使用相同参数。全速记录允许指定前端偏置、耦合及端接，单卡流使用当前配置。
 
 ```sh
-host=/Applications/PXIeHost.app/Contents/MacOS/PXIeHost
+host=/Applications/ScopeDesk.app/Contents/MacOS/PXIeHost
 "$host" desk-record-threshold-adc A 0 rising 101.125 h5 -2 1 ac0 50r1
 "$host" desk-record-threshold-adc B 1 falling -86.250 auto
 "$host" desk-threshold-adc A 1 rising 35 h5
@@ -639,7 +628,7 @@ bash tests/full_preview.sh build/verified-v240/v240-A.pxburst build/verified-v24
 单卡文件只需核对该卡的注册表编号，但必须同时匹配两项绑定。双卡文件需要两张卡各自的编号均匹配。这个规则用于提示已知模拟数据，无法排除任意第三方生成的文件。文件摘要只能检查内容，`hardwareVerified` 始终为 `false`。实测来源需另对照保存时的签名宿主、本次绑定、会话清单和原文件摘要。此显示逻辑不参与驱动准入。
 
 ```sh
-host=/Applications/PXIeHost.app/Contents/MacOS/PXIeHost
+host=/Applications/ScopeDesk.app/Contents/MacOS/PXIeHost
 file=simulated-A.pxinput
 "$host" record-origin "$file" > origin.json
 "$host" trigger-list "$file" > trigger.csv
@@ -668,7 +657,7 @@ python3 -B tools/verify_front_detail.py "$file" --report front.json
 v273 及以后版本的宿主可在离线回放时生成逐卡报告。下面以 v240 机内阶跃档案为例。对于头部带 `fixture` 标记的档案，另给 Python 命令加 `--fixture`。核对模拟档案来源请看[来源标记](#全速记录的来源标记)。
 
 ```sh
-host=/Applications/PXIeHost.app/Contents/MacOS/PXIeHost
+host=/Applications/ScopeDesk.app/Contents/MacOS/PXIeHost
 file=build/verified-v240/v240-A.pxburst
 "$host" record-windows "$file" > windows.json
 python3 -B tools/verify_saved_windows.py "$file" windows.json

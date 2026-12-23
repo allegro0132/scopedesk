@@ -701,6 +701,18 @@ enum DeskDeviceTests {
         typealias F=DeskBusFixture
         let devices=F.prepared(front:true), state=F.status(devices)
         let a=try table("A",12), b=try table("B",13)
+        let startup=DeskModel()
+        startup.beginDeviceWorkspace(live:true)
+        var ready=F.feed(state)
+        ready.cachedCalibration={ name,_ in name=="A" ? a:b }
+        await startup.refreshDevices(using:ready)
+        precondition(startup.showingLive && startup.tablePreview == .loaded)
+        precondition(startup.liveTarget?.liveAvailable(card:startup.liveCard,rate:startup.liveRate)==true)
+        let debug=DeskModel()
+        debug.beginDeviceWorkspace(live:true)
+        debug.returnFromDevices()
+        await debug.refreshDevices(using:ready)
+        precondition(!debug.devices.displaying && !debug.showingLive && debug.request.source == .simulation)
         let fetches=DeskBusCounter()
         var source=F.feed(state)
         source.cachedCalibration={ name,_ in
@@ -1809,7 +1821,7 @@ enum DeskDeviceTests {
         let expected=native.read(previous:nil,force:true)
         precondition(expected.hasNativeWorkspace)
         let url=try native.nativeWorkspace(matching:expected)
-        precondition(url.path=="/Applications/PXIeHost.app" && url.isFileURL)
+        precondition(url.path==DeskHostIdentity.bundle.path && url.isFileURL)
         var rejected=native
         rejected.hostBuild={diagnostic}
         precondition(!rejected.read(previous:nil,force:true).hasNativeWorkspace)
@@ -1963,11 +1975,20 @@ enum DeskDeviceTests {
         readyModel.chooseEdge("A",target:target)
         precondition(readyModel.devices.preferred == .single)
         let model = DeskModel()
+        model.beginDeviceWorkspace(live:true)
+        precondition(model.devices.displaying && model.request.source == .device)
+        await model.refreshDevices(using:F.feed(F.status([])))
+        precondition(model.devices.displaying && model.devices.followStartup && !model.showingLive)
         let seen = DeskBusCounter()
         let online = DeskDiscovery(inventory:{ status },stamp:{ [40] },check:{},
                                    connect:{ _ = seen.next(); return proof })
         let page = model.page.id
         for _ in 0..<4 { await model.refreshDevices(using:online) }
+        precondition(model.showingLive && model.liveCard=="A" && model.liveActive==nil)
+        model.showingLive=false
+        await model.refreshDevices(using:online)
+        precondition(!model.showingLive)
+        precondition(!model.devices.followStartup && model.liveSetup != nil && model.liveTarget == nil)
         precondition(seen.next() == 2 && model.devices.state == .cold && model.hardware == status)
         precondition(model.request.source == .device && model.devices.displaying && model.page.id == page)
         precondition(!model.sdDisconnected && !model.confirmSingle && !model.running && !model.busy)

@@ -80,7 +80,7 @@ class RecordingTypes(unittest.TestCase):
             base = Path(scratch)
             out = base / "build"
             out.mkdir()
-            for name in ("PXIeHost", "PXIeAccessCheck", "PXIeProbe"):
+            for name in ("PXIeHost", "PXIeAccessCheck", "PXIeProbe", "ScopeDesk.icns"):
                 (out / name).write_bytes(b"placeholder")
             for native in (False, True):
                 if native:
@@ -102,6 +102,9 @@ class RecordingTypes(unittest.TestCase):
                     self.assertEqual(key in info, native)
                 self.assertNotIn("UTImportedTypeDeclarations", info)
                 if native:
+                    self.assertEqual(info["CFBundleName"], "ScopeDesk")
+                    self.assertEqual(info["CFBundleDisplayName"], "ScopeDesk")
+                    self.assertTrue((app / "Resources" / info["CFBundleIconFile"]).is_file())
                     self.assertIs(info["SD200NativeDesk"], True)
                     self.assertEqual(info["SD200RAMPreview"], "windows-1")
                     self.assertEqual(info["SD200RAMForward"], "frames-1")

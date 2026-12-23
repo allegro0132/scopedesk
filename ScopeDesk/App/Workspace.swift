@@ -39,8 +39,10 @@ struct DeskWorkspace: View {
                     } else {
                         signalWorkspace
                     }
-                    DeskDivider(vertical: true)
-                    DeskInspector(desk: desk, language: language).frame(width: 322).background(DeskColor.panel)
+                    if !desk.devices.displaying || !desk.devices.list.isEmpty {
+                        DeskDivider(vertical: true)
+                        DeskInspector(desk: desk, language: language).frame(width: 322).background(DeskColor.panel)
+                    }
                 }
             }
             if desk.sdStop != nil || desk.sdTransfer?.canStopAfterStep==true {

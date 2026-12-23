@@ -41,6 +41,11 @@ struct ScopeDeskApp: App {
         let model = DeskModel()
         model.devices.automatic = UserDefaults.standard.object(forKey: DeskModel.autoConnectKey) as? Bool ?? true
         if !model.devices.automatic { model.devices.observation = DeskObservation(.paused) }
+        #if PXIE_NATIVE_DESK
+        model.beginDeviceWorkspace(live:true)
+        #else
+        model.beginDeviceWorkspace(live:false)
+        #endif
         _desk = StateObject(wrappedValue: model)
         _guide = StateObject(wrappedValue: GuideLibrary(language: preferences))
     }

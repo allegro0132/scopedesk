@@ -89,12 +89,15 @@ if [[ "${TOPAZ_DESK:-0}" == 1 ]]; then
             -typecheck -import-objc-header Shared/Headers/PXIeSupport.h "${swiftFlags[@]}" "${hostSources[@]}"
         exit
     fi
+    "${compiler[@]}" ScopeDesk/Assets/{Pulse,Icon}.swift -o "$out/draw-icon"
+    "$out/draw-icon" "$out/ScopeDesk.iconset"
+    /usr/bin/iconutil -c icns -o build/ScopeDesk.icns "$out/ScopeDesk.iconset"
 fi
 xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -module-cache-path "$PWD/build/modules" \
     -import-objc-header Shared/Headers/PXIeSupport.h "${swiftFlags[@]}" "${hostSources[@]}" -o build/PXIeHost
 if [[ "${1:-}" == --refresh ]]; then
     cp build/PXIeHost build/PXIeHost.app/Contents/MacOS/PXIeHost
     if [[ "$TOPAZ_DESK" == 1 ]]; then
-        python3 -B -c "from bundle import BUILD, desk_resources; desk_resources(BUILD / 'PXIeHost.app')"
+        python3 -B -c "from bundle import BUILD, refresh_desk; refresh_desk(BUILD / 'PXIeHost.app')"
     fi
 fi

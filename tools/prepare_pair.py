@@ -32,7 +32,9 @@ else:
     )
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = Path("/Applications/PXIeHost.app")
+APP = Path("/Applications/ScopeDesk.app")
+if not (APP / "Contents/MacOS/PXIeHost").is_file():
+    APP = Path("/Applications/PXIeHost.app")
 HOST = APP / "Contents/MacOS/PXIeHost"
 PROBE = APP / "Contents/Library/SystemExtensions/com.allegro.pxiehost.probe.dext"
 

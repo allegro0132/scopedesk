@@ -1,6 +1,10 @@
 # ScopeDesk oscilloscope workbench
 
-ScopeDesk is a standalone macOS oscilloscope with a logic analyzer, a spectrum analyzer, and vector signal analysis. The desktop app and the local MCP server share the same acquisition, indexing, and signal processing code. On launch ScopeDesk searches this Mac for the SD200. A four-channel simulator is available without a chassis. All examples work offline.
+Open ScopeDesk in Applications. The signed app includes its DriverKit extension. If prompted, choose Enable driver and approve the extension in System Settings.
+
+With both cards ready and calibration verified, Live starts on card A at 200 MB/s with a 128 MiB rolling window. If setup is needed, disconnect all external cables, confirm in Live and keep them disconnected through capture. A failed or stopped check cancels the start.
+
+Without cards, the device view waits for a connection. Open a recording or use **Debug** for simulated signals. Connecting later or rescanning does not start capture automatically.
 
 ## Start with the device view
 
@@ -18,17 +22,17 @@ Click the globe in the main window, or press ⌘, to open **Settings > Interface
 
 | Task | What to do and what to expect |
 | --- | --- |
-| Waveforms and phase | Choose Examples > Four-Channel Simulator. Use ⌘R to start or stop and ⌘U to autoscale. Switch to XY. A1 leads A0 by about 60°. |
-| Spectrum analyzer | Open Examples > RF and Vector > Three carriers and a sweep. Look for about 3.98 dBm at 1 MHz and adjacent channels at −20 and −30 dBc. In Zero span, set the band to 350000…410000 Hz to see when the sweep enters the band twice. |
-| I/Q | Choose Examples > RF and Vector > I/Q · AM and FM. Switch the trend between Envelope, Instantaneous frequency, and Phase. The mean frequency is about 125 kHz. |
-| IF demodulation | Choose Examples > RF and Vector > 16-QAM · 1 MHz IF, then DDC → VSA. This converts 4 MS/s real samples to 1 MS/s complex baseband. Recover the constellation at 100 ksym/s. The first frame has about +420 Hz offset and 0.29% RMS EVM. |
-| Digital multimeter | Choose Examples > Digital Multimeter · Supply Ripple. Switch between DC mean and true AC RMS. Use REL to set zero or HOLD to freeze the reading. |
-| Frequency counter | Choose Examples > Frequency Counter · Sweep. Check frequency error with a 1 ms gate. Click an orange outlier to inspect a window outside ±15,000 ppm. |
-| Audio | Choose Examples > Audio Test Tone · Harmonics and Noise. A0 has about 1.118% THD. Select H2 and H3 to check the −40 and −46 dBc lines. |
-| Digital audio | Choose Examples > Digital Audio > TDM, then Extract PCM → Audio. The fundamentals of PCM0…PCM3 are 750, 1500, 2250, and 3000 Hz. Use Bus word to inspect the word at the cursor or return to its event in Logic. |
-| PWM | Choose Examples > PWM Modulation. The first frame contains 80 complete cycles. Apply the 25%–75% limits, show only violations, and click a cycle to locate it in time. |
-| Signal integrity | Choose Examples > NRZ Eye and TIE. Inspect the eye at about 25 kbit/s. Use the TIE trend to locate the largest error. Set the mask to 0.96 UI wide and 90% high to see violations. |
-| Protocols | Choose Examples > Serial and Automotive > CAN FD. You should see two data frames. Click Auto detect to check the protocol, pins, and rate. Select an event to inspect its fields, bytes, and checks. |
+| Waveforms and phase | Choose Debug > Four-Channel Simulator. Use ⌘R to start or stop and ⌘U to autoscale. Switch to XY. A1 leads A0 by about 60°. |
+| Spectrum analyzer | Open Debug > RF and Vector > Three carriers and a sweep. Look for about 3.98 dBm at 1 MHz and adjacent channels at −20 and −30 dBc. In Zero span, set the band to 350000…410000 Hz to see when the sweep enters the band twice. |
+| I/Q | Choose Debug > RF and Vector > I/Q · AM and FM. Switch the trend between Envelope, Instantaneous frequency, and Phase. The mean frequency is about 125 kHz. |
+| IF demodulation | Choose Debug > RF and Vector > 16-QAM · 1 MHz IF, then DDC → VSA. This converts 4 MS/s real samples to 1 MS/s complex baseband. Recover the constellation at 100 ksym/s. The first frame has about +420 Hz offset and 0.29% RMS EVM. |
+| Digital multimeter | Choose Debug > Digital Multimeter · Supply Ripple. Switch between DC mean and true AC RMS. Use REL to set zero or HOLD to freeze the reading. |
+| Frequency counter | Choose Debug > Frequency Counter · Sweep. Check frequency error with a 1 ms gate. Click an orange outlier to inspect a window outside ±15,000 ppm. |
+| Audio | Choose Debug > Audio Test Tone · Harmonics and Noise. A0 has about 1.118% THD. Select H2 and H3 to check the −40 and −46 dBc lines. |
+| Digital audio | Choose Debug > Digital Audio > TDM, then Extract PCM → Audio. The fundamentals of PCM0…PCM3 are 750, 1500, 2250, and 3000 Hz. Use Bus word to inspect the word at the cursor or return to its event in Logic. |
+| PWM | Choose Debug > PWM Modulation. The first frame contains 80 complete cycles. Apply the 25%–75% limits, show only violations, and click a cycle to locate it in time. |
+| Signal integrity | Choose Debug > NRZ Eye and TIE. Inspect the eye at about 25 kbit/s. Use the TIE trend to locate the largest error. Set the mask to 0.96 UI wide and 90% high to see violations. |
+| Protocols | Choose Debug > Serial and Automotive > CAN FD. You should see two data frames. Click Auto detect to check the protocol, pins, and rate. Select an event to inspect its fields, bytes, and checks. |
 | Agent access | In the MCP panel, click Publish range and copy the configuration to your client. Ask the agent to open the shared snapshot, reuse `analysis`, and fetch samples only near the anomaly. |
 
 Open **Help > Help for Current View** to go directly to the active measurement or protocol. Search the guide by title or body text, and copy commands and example calls from the page.

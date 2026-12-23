@@ -40,7 +40,7 @@ enum ScopeIcon {
             let ramp = CGGradient(colorsSpace: rgb, colors: [start, end] as CFArray, locations: nil)!
             c.drawLinearGradient(ramp, start: from, end: to, options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
         }
-        gradient(color(0.14, 0.23, 0.28), color(0.018, 0.032, 0.064), from: CGPoint(x: 330, y: 100),
+        gradient(color(0.13, 0.32, 0.69), color(0.018, 0.035, 0.17), from: CGPoint(x: 330, y: 100),
                  to: CGPoint(x: 620, y: 924))
         if size >= 64 {
             for k in -4...4 {
@@ -57,8 +57,8 @@ enum ScopeIcon {
         c.strokePath()
         c.setLineCap(.round)
         c.setLineJoin(.round)
-        c.setLineWidth(size < 64 ? 76 : 60)
-        let pulse = ScopePulse.path(in: CGRect(x: 184, y: 197, width: 656, height: 596))
+        c.setLineWidth(size < 64 ? 90 : 68)
+        let pulse = ScopePulse.path(in: CGRect(x: 200, y: 217, width: 624, height: 590))
         c.saveGState()
         c.setShadow(offset: .zero, blur: 38 * scale, color: color(0.08, 0.95, 0.8, 0.58))
         c.setStrokeColor(color(0.25, 0.88, 0.8))
@@ -66,10 +66,14 @@ enum ScopeIcon {
         c.strokePath()
         c.restoreGState()
         c.addPath(pulse)
+        c.saveGState()
         c.replacePathWithStrokedPath()
         c.clip()
-        gradient(color(0.53, 1, 0.74), color(0.15, 0.8, 0.96), from: CGPoint(x: 300, y: 290),
+        gradient(color(0.94, 1, 1), color(0.10, 0.93, 0.95), from: CGPoint(x: 300, y: 290),
                  to: CGPoint(x: 670, y: 735))
+        c.restoreGState()
+        c.setFillColor(color(1, 0.69, 0.16))
+        c.fillEllipse(in: CGRect(x: 764, y: 452, width: 120, height: 120))
         guard let png = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil),
               let image = c.makeImage() else { throw CocoaError(.fileWriteUnknown) }
         CGImageDestinationAddImage(png, image, nil)

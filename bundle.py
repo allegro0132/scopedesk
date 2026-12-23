@@ -33,7 +33,7 @@ def bundle(path, name, identifier, kind, **extra):
     contents = path / 'Contents'
     (contents / 'MacOS').mkdir(parents=True, exist_ok=True)
     shutil.copy2(BUILD / name, contents / 'MacOS' / name)
-    info = dict(CFBundleIdentifier=identifier, CFBundleName=name,
+    info = dict(CFBundleIdentifier=identifier, CFBundleName=extra.get("CFBundleDisplayName", name),
                 CFBundleExecutable=name, CFBundlePackageType=kind,
                 CFBundleVersion=os.environ.get('BUILD_NUMBER', VERSION[0]),
                 CFBundleShortVersionString=VERSION[1], **extra)
@@ -51,19 +51,31 @@ def desk_document_types():
             or any(not i.startswith("com.allegro.scopedesk.sd200.") for i in identifiers)):
         raise ValueError("Invalid SD200 document types")
     # The installer build number may differ from the supported driver ABI.
-    return dict(SD200NativeDesk=True, SD200DeskLinkVersion=int(VERSION[0]),
+    return dict(CFBundleDisplayName="ScopeDesk", CFBundleIconFile="ScopeDesk.icns",
+                SD200NativeDesk=True, SD200DeskLinkVersion=int(VERSION[0]),
                 SD200RAMPreview="windows-1", SD200RAMForward="frames-1", CFBundleDocumentTypes=viewers,
                 UTExportedTypeDeclarations=types)
 
 
 def desk_resources(app):
     """Install the two offline manuals for both full and host-only builds."""
+    resources = app / 'Contents/Resources'
+    resources.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(BUILD / 'ScopeDesk.icns', resources)
     for language in ('en', 'zh-Hans'):
         root = Path('ScopeDesk') if language == 'zh-Hans' else Path('ScopeDesk/Manual/en')
         dest = app / 'Contents/Resources' / (language + '.lproj') / 'Manual'
         (dest / 'Docs').mkdir(parents=True,exist_ok=True)
         for source in (root / 'README.md', *(root / 'Docs').glob('*.md')):
             shutil.copy2(source, dest / source.relative_to(root))
+
+
+def refresh_desk(app):
+    desk_resources(app)
+    path = app / 'Contents/Info.plist'
+    info = plistlib.loads(path.read_bytes())
+    info.update(CFBundleName="ScopeDesk", CFBundleDisplayName="ScopeDesk", CFBundleIconFile="ScopeDesk.icns")
+    path.write_bytes(plistlib.dumps(info))
 
 
 if __name__ == '__main__':

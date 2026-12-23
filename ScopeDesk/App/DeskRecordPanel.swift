@@ -113,7 +113,7 @@ struct DeskStartReportView:View {
             HStack(spacing:12) {
                 Button {desk.revealPreviousRecording()} label:{
                     Label(desk.serial==1 && desk.devices.back?.request.source != .file
-                          ? L("Simulator"):L("Return to the previous trace"),systemImage:"waveform")
+                          ? "Debug":L("Return to the previous trace"),systemImage:"waveform")
                 }
                 Spacer()
                 Button {desk.configureAfterReport()} label:{
