@@ -697,7 +697,67 @@ enum DeskDeviceTests {
         }
     }
 
+    static func checkFeed() async throws {
+        let data=Data((0..<8192).flatMap { _ -> [UInt8] in [64,0,128,0,192,0,0,255] })
+        let memory=try RollingMemory(rate:.mb200,capacityMiB:16,paired:true)
+        let live=DeskFeed.rolling(memory,"A")
+        try memory.append(data,tail:Data(),at:0,frames:1,highWater:1,us:100) {true}
+        let pending=try live.snapshot(samples:8192,estimate:false,after:nil)
+        precondition(pending==nil)
+        try memory.companion!.append(data,tail:Data(),at:0,frames:1,highWater:1,us:100) {true}
+        let desk=DeskModel()
+        guard let first=try await desk.updateFeed(live,samples:8192,estimate:true,after:nil) else {throw RollingMemory.invalid}
+        let f=desk.frame
+        precondition(f.count==8192 && f.first==8192 && f.nominalClock && f.unit=="code" && !first.canEstimate)
+        precondition(f.channels.count==4 && f.metadata.details["relativeDelayVerified"]=="false")
+        precondition(desk.history.count==1 && desk.history.first?.frame.metadata.origin=="SD200")
+        precondition(f.values[f.channels[0]]?.prefix(2)==[1,3] && f.values[f.channels[3]]?.prefix(2)==[2,-4])
+        let same=try live.snapshot(samples:8192,estimate:false,after:first.position)
+        precondition(same==nil)
+        desk.plot = .spectrum
+        desk.viewport.set(first:120,count:4096)
+        desk.a=131;desk.b=300
+        try memory.append(data,tail:Data(),at:65536,frames:2,highWater:1,us:200) {true}
+        try memory.companion!.append(data,tail:Data(),at:65536,frames:2,highWater:1,us:200) {true}
+        _=try await desk.updateFeed(live,samples:8192,estimate:false,after:first.position)
+        precondition(desk.current?.spectrum != nil && desk.viewport.range.lowerBound==120 && desk.a==131 && desk.b==300)
+        let stream=SD200StreamMonitor(.duo)!
+        for name in ["A","B"] {
+            stream.push(.init(name:name,index:2,target:1042,divisor:2500,bytes:data.prefix(PXIeStreamWindowBytes)))
+        }
+        guard let block=try DeskFeed.stream(stream,"B").snapshot(samples:8192,estimate:false,after:nil)
+        else {throw RollingMemory.invalid}
+        precondition(block.frame.metadata.details["card"]=="B" && block.frame.nominalClock)
+        precondition(block.frame.count*block.frame.channels.count==PXIeStreamBlockBytes/2)
+        precondition(block.frame.first==block.frame.count*2)
+        // Exercise both transports with quadrature square waves, including
+        // the secondary channel selection used by I/Q, VSA and XY.
+        var pulse=Data()
+        for i in 0..<16384 {
+            pulse.append(contentsOf:[0,i%32<16 ? 32:224,0,(i+8)%32<16 ? 32:224])
+        }
+        try memory.append(pulse,tail:Data(),at:131072,frames:3,highWater:1,us:300) {true}
+        try memory.companion!.append(pulse,tail:Data(),at:131072,frames:3,highWater:1,us:300) {true}
+        for name in ["A","B"] {
+            stream.push(.init(name:name,index:3,target:1042,divisor:2500,bytes:pulse.prefix(PXIeStreamWindowBytes)))
+        }
+        for feed in [live,DeskFeed.stream(stream,"B")] {
+            let model=DeskModel()
+            for mode in DeskPlot.allCases {
+                model.plot=mode
+                let result=try await model.updateFeed(feed,samples:8192,estimate:false,after:nil)
+                guard result != nil,let report=model.current else {
+                    throw ScopeError("Feed \(mode.rawValue) failed: " + (model.analysisError ?? "missing result"))
+                }
+                if mode == .xy {precondition(report.phase != nil)}
+            }
+            print(model.frame.source,DeskPlot.allCases.count,"analysis modes passed")
+        }
+        print("Live and Stream analysis: paired time range, ADC lanes, overlap exclusion, FFT and cursor persistence passed")
+    }
+
     static func checkPreview() async throws {
+        try await checkFeed()
         typealias F=DeskBusFixture
         let devices=F.prepared(front:true), state=F.status(devices)
         let a=try table("A",12), b=try table("B",13)

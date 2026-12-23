@@ -23,6 +23,14 @@ Connecting hardware after launch or rescanning manually does not automatically s
 
 If a check fails, keep the first failure report. The driver may block further operations until macOS binds the devices again. A new binding may require approval.
 
+## Analyze a running capture
+
+Live and Stream use the main ScopeDesk workspace. Switch plots in the toolbar, select a channel, or use the **Trigger**, **Analyze** and **Bus** tabs while acquisition continues. **Hold display** freezes the analysis frame. **Stop** ends acquisition. Export uses the selected frame and measurement range.
+
+Live analyzes the latest 8,192 samples per input by default. Choose between 1,024 and 32,768 samples in **Acquire**. In paired Live, the frame covers only samples still available on both cards. Use **History** for the full rolling overview and edge alignment, then **Analyze** to return. After stopping, drag the history slider to analyze another interval. **Save NPY** retains the complete stopped window.
+
+Stream analyzes the last acknowledged block without its overlap. Select A or B for a dual-card run. **Overview** shows transfer details. Once the recording passes verification, ScopeDesk opens it for playback. Sample rates are nominal, and millivolts are estimates available only with matching calibration data.
+
 ## Choosing a capture mode
 
 | Goal | Mode | Behavior |

@@ -22,6 +22,9 @@ struct DeskLiveButton:View {
 /// view. The main actor never processes or retains a queue of DMA frames.
 struct DeskLivePanel:View {
     @ObservedObject var desk:DeskModel
+    @ObservedObject var language:DeskLanguage
+    @StateObject private var analysis=DeskModel()
+    @State private var overview=false
     @State private var held=false
     @State private var fraction=1
     @State private var autoScale=true
@@ -35,8 +38,10 @@ struct DeskLivePanel:View {
     @State private var edge=RollingDetail.Edge.free
     @State private var level=0.0
     private let initialEstimate:Bool
-    init(desk:DeskModel,samples:Bool=false,alignment:RollingDetail.Edge = .free,estimated:Bool=false) {
+    @MainActor init(desk:DeskModel,language:DeskLanguage?=nil,samples:Bool=false,alignment:RollingDetail.Edge = .free,estimated:Bool=false) {
         self.desk=desk
+        self.language=language ?? DeskLanguage()
+        _overview=State(initialValue:samples)
         initialEstimate=estimated
         _estimate=State(initialValue:estimated)
         _showPoints=State(initialValue:samples)
@@ -115,7 +120,91 @@ struct DeskLivePanel:View {
         }
     }
 
+    private var actions:some View {
+        HStack(spacing:10) {
+            Button {overview=true} label:{
+                Label(L("History"),systemImage:"waveform")
+            }
+            if active {
+                Button {held.toggle()} label:{
+                    Label(held ? L("Resume display"):L("Hold display"),systemImage:held ? "play":"pause")
+                }.disabled(desk.sdStopping || analysis.serial==1)
+                Button {desk.stop()} label:{
+                    Label(L("Stop"),systemImage:"stop.fill")
+                }.buttonStyle(.borderedProminent).tint(DeskColor.amber)
+                    .keyboardShortcut(.space,modifiers:[]).disabled(desk.sdStopping)
+            } else {
+                Button(L("Done")) {desk.showingLive=false}
+                    .keyboardShortcut(.cancelAction).disabled(desk.liveSaving)
+            }
+        }
+    }
+
+    private var feed:DeskFeed? {
+        if let recording {
+            return .saved(recording,Int((Double(max(0,recording.groups-1))*selected).rounded()))
+        }
+        return desk.liveActive.map { .rolling($0,board) }
+    }
+
+    @ViewBuilder private var feedControls:some View {
+        if let buffer {
+            fixedSettings(buffer)
+            if let p=display.progress {
+                ProgressView(value:Double(p.retained),total:Double(p.capacity))
+                LabeledContent(paired ? L("Combined rate"):L("Payload rate"),
+                    value:String(format:"%.1f MB/s",(paired ? 2:1)*p.throughput))
+                LabeledContent(L("Received"),value:storage((paired ? 2:1)*p.bytes))
+            }
+            if recording != nil {
+                Text(L("History")).font(.headline)
+                Slider(value:$selected,in:0...1)
+                HStack {
+                    Button(desk.liveSaving ? L("Saving…"):L("Save NPY…")) {desk.exportLive()}
+                    Spacer()
+                    Button(L("Release from RAM")) {
+                        if desk.liveUnsaved {release=true} else {desk.releaseLive()}
+                    }
+                }.disabled(desk.locked)
+            }
+        }
+    }
+
     var body:some View {
+        VStack(spacing:0) {
+            if let feed,!overview {
+                DeskFeedWorkspace(analysis:analysis,language:language,source:feed,name:"Live",
+                    actions:AnyView(actions),controls:AnyView(feedControls),held:$held,estimate:$estimate)
+            } else {
+                historyWorkspace
+            }
+            DeskDivider()
+            notices
+        }
+        .frame(maxWidth:.infinity,maxHeight:.infinity).foregroundStyle(DeskColor.ink)
+        .background(DeskColor.background).preferredColorScheme(.dark)
+        .task(id:buffer.map(ObjectIdentifier.init)) {
+            held=false
+            selected=1
+            estimate=initialEstimate
+            refresh(buffer)
+            while active && !Task.isCancelled {
+                do {try await Task.sleep(nanoseconds:overview ? 50_000_000:200_000_000)} catch {return}
+                refresh(buffer)
+            }
+        }
+        .onChange(of:active) { _ in held=false;fraction=1;selected=1;refresh(buffer) }
+        .onChange(of:detail) { _ in if !held {refresh(buffer)} }
+        .onChange(of:fraction) { _ in if !held {refresh(buffer)} }
+        .onChange(of:edgeOnB) { _ in if !held {refresh(buffer)} }
+        .onChange(of:held) { stopped in if !stopped {refresh(buffer)} }
+        .confirmationDialog(L("Release the unsaved Live history?"),isPresented:$release) {
+            Button(L("Release from RAM"),role:.destructive) {desk.releaseLive()}
+            Button(L("Cancel"),role:.cancel) {}
+        }
+    }
+
+    private var historyWorkspace:some View {
         VStack(spacing:0) {
             HStack(spacing:12) {
                 Image(systemName:"waveform.path").font(.title2).foregroundStyle(DeskColor.accent)
@@ -124,6 +213,11 @@ struct DeskLivePanel:View {
                 Spacer()
                 Circle().fill(active && !held ? DeskColor.accent:DeskColor.amber).frame(width:7,height:7)
                 Text(title).font(.system(size:12,weight:.medium))
+                if buffer != nil {
+                    Button {overview=false} label:{
+                        Label(L("Analyze"),systemImage:"chart.xyaxis.line")
+                    }.buttonStyle(.borderedProminent).tint(DeskColor.accent)
+                }
                 Button(L("Done")) {desk.showingLive=false}.keyboardShortcut(.cancelAction)
                     .disabled(active || desk.liveSaving)
             }.padding(18)
@@ -142,9 +236,12 @@ struct DeskLivePanel:View {
                     if buffer == nil {plannedWindow} else {counters}
                 }.padding(20)
                 DeskDivider(vertical:true)
-                controls.frame(width:264).padding(20).background(DeskColor.panel)
+                ScrollView {controls.padding(20)}.frame(width:322).background(DeskColor.panel)
             }
-            DeskDivider()
+        }
+    }
+
+    private var notices:some View {
             HStack(spacing:12) {
                 if let warning=desk.liveError {
                     Image(systemName:"exclamationmark.triangle").foregroundStyle(DeskColor.amber)
@@ -166,34 +263,15 @@ struct DeskLivePanel:View {
                     Button(L("Show in Finder")) {NSWorkspace.shared.activateFileViewerSelecting([saved])}
                     Text(saved.lastPathComponent).lineLimit(1)
                 } else {
+                    if buffer != nil {
+                        Circle().fill(active && !held ? DeskColor.accent:DeskColor.amber).frame(width:7,height:7)
+                        Text(title).foregroundStyle(DeskColor.ink)
+                    }
                     Image(systemName:"memorychip")
                     Text(L("Old samples are overwritten when RAM fills. Only Save writes a waveform file."))
                 }
                 Spacer()
-            }.font(.callout).foregroundStyle(DeskColor.muted).padding(.horizontal,20).frame(minHeight:50)
-        }
-        .frame(width:1000,height:608).foregroundStyle(DeskColor.ink)
-        .background(DeskColor.background).preferredColorScheme(.dark)
-        .interactiveDismissDisabled(active || desk.liveSaving)
-        .task(id:buffer.map(ObjectIdentifier.init)) {
-            held=false
-            selected=1
-            estimate=initialEstimate
-            refresh(buffer)
-            while active && !Task.isCancelled {
-                do {try await Task.sleep(nanoseconds:50_000_000)} catch {return}
-                refresh(buffer)
-            }
-        }
-        .onChange(of:active) { _ in held=false;fraction=1;selected=1;refresh(buffer) }
-        .onChange(of:detail) { _ in if !held {refresh(buffer)} }
-        .onChange(of:fraction) { _ in if !held {refresh(buffer)} }
-        .onChange(of:edgeOnB) { _ in if !held {refresh(buffer)} }
-        .onChange(of:held) { stopped in if !stopped {refresh(buffer)} }
-        .confirmationDialog(L("Release the unsaved Live history?"),isPresented:$release) {
-            Button(L("Release from RAM"),role:.destructive) {desk.releaseLive()}
-            Button(L("Cancel"),role:.cancel) {}
-        }
+            }.font(.callout).foregroundStyle(DeskColor.muted).padding(.horizontal,20).frame(minHeight:36)
     }
 
     private var graphHeader:some View {

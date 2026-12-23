@@ -531,6 +531,7 @@ final class SD200StreamMonitor: @unchecked Sendable {
     struct Display {
         let window:Window
         let inputs:Inputs?
+        let scales:[CenteredLevels.Scale]?
         // Match the unpaired view, merging both lanes at every x.
         func inputBins(_ input:Int,expanded:Bool=false)->[Envelope] {
             guard inputs != nil,(0...1).contains(input) else {return []}
@@ -638,7 +639,7 @@ final class SD200StreamMonitor: @unchecked Sendable {
             let paired=switched==nil ? (StreamLevels.hasTwoInputs(w.divisor) && w.previewClock==nil):plan != nil
             let inputs=paired ? Inputs(codes:traces.inputs.map {Reading($0,scale:nil)},
                 estimates:plan.map { p in traces.inputs.map {Reading($0,scale:p.scales[$0.column])} }):nil
-            result.append(Display(window:w,inputs:inputs,codes:codes,estimates:estimates,
+            result.append(Display(window:w,inputs:inputs,scales:plan?.scales,codes:codes,estimates:estimates,
                                   tableSHA256:plan?.tableSHA256,binding:plan?.binding))
         }
         return result

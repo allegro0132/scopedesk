@@ -1,0 +1,97 @@
+import Foundation
+
+/// A bounded, read-only source for the normal DeskPage analysis pipeline.
+/// The transport owns capture and validation. No preview is a saved record.
+enum DeskFeed: Sendable {
+    case rolling(RollingMemory,String)
+    case saved(SD200LiveRecording,Int)
+    case stream(SD200StreamMonitor,String)
+
+    struct Snapshot:Sendable {
+        let frame:ScopeFrame
+        let canEstimate:Bool
+        let position:UInt64
+    }
+
+    func snapshot(samples:Int,estimate:Bool,after last:UInt64?) throws -> Snapshot? {
+        guard (2...32768).contains(samples),samples%2==0 else {throw RollingMemory.invalid}
+        switch self {
+        case let .saved(recording,offset):
+            guard last==nil else {return nil}
+            let frame=try recording.frame(start:max(0,min(recording.groups-samples/2,offset-samples/4)),count:samples/2,estimate:estimate && recording.allowsEstimate)
+            return Snapshot(frame:frame,canEstimate:recording.allowsEstimate,position:UInt64(offset))
+        case let .rolling(memory,card):
+            var progress=memory.progress
+            if let peer=memory.companion {
+                guard let common=progress.intersection(peer.progress) else {return nil}
+                progress=common
+            }
+            let end=progress.groups.upperBound
+            guard end != last,progress.retained>=samples*4 else {return nil}
+            let groups=(end-UInt64(samples/2))..<end
+            guard let (raw,preview)=memory.analysisCopy(groups) else {return nil}
+            var blocks=[raw]
+            var scales=preview?.card==card ? preview?.scales:nil
+            if let peer=memory.companion {
+                guard card=="A",let (other,scale)=peer.analysisCopy(groups) else {return nil}
+                blocks.append(other)
+                if let first=scales,let scale,scale.card=="B" {scales=first+scale.scales}
+                else {scales=nil}
+            }
+            return try Self.decode(blocks,card:blocks.count==2 ? "AB":card,first:groups.lowerBound,
+                                   divisor:memory.rate.divisor,paired:true,scales:scales,
+                                   estimate:estimate,position:end,live:true)
+        case let .stream(monitor,card):
+            // Independent card clocks must never be merged into one time axis.
+            guard let display=monitor.display().first(where:{$0.window.name==card}) else {return nil}
+            let window=display.window,index=UInt64(window.index)
+            guard last != index else {return nil}
+            let groups=PXIeStreamBlockBytes/8
+            // The trailing overlap belongs to the next block.
+            return try Self.decode([window.bytes.prefix(PXIeStreamBlockBytes)],card:card,
+                first:index*UInt64(groups),divisor:window.divisor,paired:display.inputs != nil,
+                scales:display.inputs==nil ? nil:display.scales,estimate:estimate,position:index,live:false)
+        }
+    }
+
+    private static func decode(_ blocks:[Data],card:String,first:UInt64,divisor:Int,paired:Bool,
+                               scales:[CenteredLevels.Scale]?,estimate:Bool,position:UInt64,live:Bool) throws -> Snapshot {
+        let joint=blocks.count==2
+        let labels=joint ? ScopeFrame.jointStreamLabels(divisor) :
+            paired ? ScopeFrame.streamPairLabels(divisor):ScopeFrame.laneNames
+        let stride=paired ? 4:8
+        let count=blocks[0].count/stride
+        let dt=Double(divisor)/(paired ? 2.5e9:1.25e9)
+        let canEstimate=scales?.count==labels.count
+        let scaled=estimate && canEstimate
+        var values=[String:[Double]]()
+        for (i,name) in labels.enumerated() {
+            let scale=scaled ? scales?[i]:nil
+            let gain=scale?.mvPerCode ?? 1,zero=scale?.zeroMV ?? 0
+            let lane=paired ? i%2:i
+            values[name]=blocks[joint ? i/2:0].withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+                var row=[Double](repeating:0,count:count)
+                for j in row.indices {
+                    let word=raw.loadUnaligned(fromByteOffset:j*stride+lane*2,as:Int16.self)
+                    row[j]=Double(Int16(littleEndian:word)>>6)*gain+zero
+                }
+                return row
+            }
+        }
+        var details=["card":card,"encoding":"signed10","timingMode":"nominal","preview":"true",
+                     "divisor":String(divisor),"timebaseVerified":"false","physicalChannelsVerified":"false",
+                     "firstGroupSinceArm":String(first),"voltageVerified":"false","calibrated":"false"]
+        if paired {ScopeFrame.describeStreamPairs(divisor,in:&details)}
+        if joint {
+            details["relativeDelayVerified"]="false"
+            details["hardwarePhaseVerified"]="false"
+            if scaled {details["perCardScale"]="true"}
+        }
+        if scaled {details["levelEstimate"]="fixedOffsetTable"}
+        let start=Int(first)*(paired ? 2:1)
+        let frame=try ScopeFrame(channels:labels,values:values,unit:scaled ? ScopeFrame.estimatedMV:"code",
+            startS:Double(start)*dt,intervalS:dt,source:"PXIe-5160 · "+card+(live ? " · Live":" · Stream"),
+            first:start,metadata:.init(format:live ? "live":"stream",origin:"SD200",totalSamples:start+count,details:details))
+        return Snapshot(frame:frame,canEstimate:canEstimate,position:position)
+    }
+}

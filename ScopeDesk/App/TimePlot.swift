@@ -158,6 +158,14 @@ struct Lane {
 }
 
 extension DeskModel {
+    // Keep the lane pair visible even on narrow axes. Exports retain the full ID.
+    func channelTitle(_ name:String) -> String {
+        guard let card=frame.metadata.details["card"], ["A","B","AB"].contains(card),
+              ScopeFrame.streamPairDivisor(for:[name]) != nil else {return name}
+        let role=card=="AB" ? String(name.prefix(1)):card
+        return role + (name.contains("Pair02") ? "·02":"·13")
+    }
+
     func xValue(_ index: Int) -> String {
         if let interval = frame.intervalS, let event = match {
             return compact(Double(index - event.index) * interval, "s", digits: 5)
@@ -165,7 +173,11 @@ extension DeskModel {
         if let i=bufferReferenceIndex,!sdTDCOrigin,let dt=frame.intervalS {
             return compact(Double(index-i)*dt,"s",digits:5)
         }
-        if let t = frame.time(index) { return compact(t, "s", digits: 5) }
+        if let t = frame.time(index) {
+            // A short window may be seconds from the start of acquisition.
+            let digits = frame.metadata.details["preview"]=="true" || frame.metadata.format=="live" ? 13:5
+            return compact(t, "s", digits: digits)
+        }
         return "#" + String(frame.first + index)
     }
 
@@ -233,7 +245,8 @@ struct TimePlot: View {
         let count = max(1, range.count - 1)
         func x(_ i: Int) -> CGFloat { g.x(Double(i - range.lowerBound) / Double(count)) }
         let gridTicks=desk.bufferSpan != nil && count%10==0 && g.width>=625 && !desk.sdTDCOrigin
-        let ticks = min(gridTicks ? 10:5,range.count-1)
+        let tickLimit = desk.xValue(range.upperBound-1).count > 10 ? max(1,Int(g.width/125)-1):10
+        let ticks = min(gridTicks ? 10:5,range.count-1,tickLimit)
         for k in 0...ticks {
             let i = view.index(at: Double(k) / Double(max(1, ticks)))
             g.label(desk.xValue(i), x(i), g.y(1) + 14, &context,
@@ -254,7 +267,8 @@ struct TimePlot: View {
                 // The fixed plot gutter fits only the two lane identifiers.
                 let stream = ScopeFrame.streamPairDivisor(for:[lane.name]) != nil ||
                     ScopeFrame.streamMeanSpec(for:[lane.name]) != nil
-                let axisName = stream ? String(lane.name.prefix(6)):lane.name
+                let title=desk.channelTitle(lane.name)
+                let axisName = stream ? String(title.prefix(6)):title
                 g.label(axisName, g.left - 8, small ? middle : middle - 8, &context, anchor: .trailing,
                         color: lane.color, size: lane.name.count >= 7 ? 10 : 11, weight: .bold)
                 if !small {
@@ -408,7 +422,7 @@ struct TimePlot: View {
                     }.foregroundStyle(DeskColor.trace(desk.primary))
                 } else {
                     ForEach(readings, id: \.name) { lane in
-                        Text(lane.name + " " + compact(lane.index.samples[i], desk.page.unit(lane.name)))
+                        Text(desk.channelTitle(lane.name) + " " + compact(lane.index.samples[i], desk.page.unit(lane.name)))
                             .foregroundStyle(lane.color)
                     }
                 }
@@ -439,7 +453,7 @@ struct TimePlot: View {
                     .help(L("Nominal 400 ps · {0} points per input. Sample order and timebase are unverified.",desk.viewport.range.count))
                 }
                 ForEach(readings, id: \.name) { lane in
-                    Text(lane.name + " " + compact(lane.division, desk.page.unit(lane.name)) + "/div")
+                    Text(desk.channelTitle(lane.name) + " " + compact(lane.division, desk.page.unit(lane.name)) + "/div")
                         .foregroundStyle(lane.color)
                 }
             }

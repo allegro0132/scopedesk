@@ -131,9 +131,9 @@ enum DeskDevicePanels {
             let model=DeskModel(streamLibrary:resume ? archive:nil)
             let library=key.hasPrefix("ram-library-")
             let aperture=key.hasPrefix("aperture-")
-            let w = key.hasPrefix("cycle-clock-") ? 800:aperture ? 790:key.hasPrefix("live-rolling-") ? 1000:library ? 720:wide ? 1350 : 1130
+            let w = key.hasPrefix("cycle-clock-") ? 800:aperture ? 790:key.hasPrefix("live-rolling-") ? 1450:library ? 720:wide ? 1350 : 1130
             let savedLibrary=key.hasPrefix("ram-library-saved-")
-            let h = key.hasPrefix("cycle-clock-") ? 702:aperture ? 760:key.hasPrefix("live-rolling-") ? 608:library ? (savedLibrary ? 760:480):key.hasPrefix("paths-") || key.hasPrefix("rates-") ? 1320:key.hasPrefix("front-grid-memory") || key.hasPrefix("reconnect-") ? 1060:
+            let h = key.hasPrefix("cycle-clock-") ? 702:aperture ? 760:key.hasPrefix("live-rolling-") ? 870:library ? (savedLibrary ? 760:480):key.hasPrefix("paths-") || key.hasPrefix("rates-") ? 1320:key.hasPrefix("front-grid-memory") || key.hasPrefix("reconnect-") ? 1060:
                 ["tables-segments","shared-segments","resume-available","resume-selected"].contains(key) ? 1110:wide ? 842:735
             var deskStatus=F.status(nodes)
             if key.contains("extra-pci") {deskStatus.otherTunnelFunctions=1}
@@ -515,9 +515,13 @@ enum DeskDevicePanels {
                     guard model.liveActive===memory else {throw ScopeError(key)}
                 }
                 #endif
-                content=AnyView(DeskLivePanel(desk:model,samples:key.contains("-samples-"),
+                if key.contains("-analysis-") {
+                    content=AnyView(DeskWorkspace(desk:model,language:language))
+                } else {
+                    content=AnyView(DeskLivePanel(desk:model,language:language,samples:key.contains("-samples-"),
                                                alignment:key.contains("-active-") ? .up0:.free,
                                                estimated:key.contains("-mv-") || (pair && key.contains("-active-"))))
+                }
             } else if key.hasPrefix("bandwidth-") {
                 let rows=[DeskBandwidthInput(id:"A0",rangeMV:1000,filter:300,ohms:50),
                           DeskBandwidthInput(id:"A1",rangeMV:2000,filter:300,ohms:1000000),
@@ -704,8 +708,14 @@ enum DeskDevicePanels {
                 }
                 let full=waiting ? plan.finitePreview():nil
                 let run=DeskTransfer(plan,step:step,startsCold:key.hasPrefix("guided-"))
-                content=AnyView(DeskTransferWorkspace(run:run,stream:stream,full:full,stopping:false)
-                    .foregroundStyle(DeskColor.ink).background(DeskColor.background).tint(DeskColor.accent))
+                if key.hasPrefix("pipe-live-analysis"),let stream {
+                    model.status=run.label
+                    content=AnyView(DeskStreamWorkspace(desk:model,language:language,monitor:stream,run:run)
+                        .foregroundStyle(DeskColor.ink).background(DeskColor.background).tint(DeskColor.accent))
+                } else {
+                    content=AnyView(DeskTransferWorkspace(run:run,stream:stream,full:full,stopping:false)
+                        .foregroundStyle(DeskColor.ink).background(DeskColor.background).tint(DeskColor.accent))
+                }
             } else {
                 content=AnyView(DeskWorkspace(desk:model,language:language))
             }
@@ -724,7 +734,7 @@ enum DeskDevicePanels {
             host.frame = bounds
             window.contentView = host
             host.layoutSubtreeIfNeeded()
-            try await Task.sleep(nanoseconds:180_000_000)
+            try await Task.sleep(nanoseconds:key.contains("-analysis-") ? 800_000_000:180_000_000)
             host.layoutSubtreeIfNeeded()
             guard let rep = host.bitmapImageRepForCachingDisplay(in:bounds) else { throw ScopeError(key) }
             host.cacheDisplay(in:bounds,to:rep)
@@ -778,6 +788,13 @@ enum DeskDevicePanels {
             print(key,rep.pixelsWide,rep.pixelsHigh,png.count)
             return png
         }
+        #if PXIE_NATIVE_DESK
+        _=try await snapshot("live-rolling-active-analysis-zh",F.prepared(front:true))
+        _=try await snapshot("live-rolling-paired-active-analysis-zh",F.prepared(front:true))
+        _=try await snapshot("pipe-live-analysis-zh",F.prepared(front:true),wide:true,
+                             action:.stream("A",4,1,BulkRate.large500.token),waiting:true)
+        if ProcessInfo.processInfo.environment["SCOPE_TEST_FEED_ONLY"]=="1" {return}
+        #endif
         _=try await snapshot("bandwidth-zh",F.prepared(front:true))
         let first = try await snapshot("dual-zh",pair)
         let second = try await snapshot("input-b",pair,index:2,wide:true)

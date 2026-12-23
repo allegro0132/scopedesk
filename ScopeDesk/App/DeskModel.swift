@@ -309,6 +309,7 @@ final class DeskModel: ObservableObject {
     /// A followed file can remain unchanged indefinitely. View edits must
     /// still take effect while the acquisition loop is waiting for new data.
     func refreshForView() async {
+        if key == liveQuery {return}
         if running {
             let query = key
             do { try await Task.sleep(nanoseconds: 35_000_000) } catch { return }
@@ -1152,6 +1153,46 @@ final class DeskModel: ObservableObject {
             } catch {liveError=error.scopeDescription}
         }
     }
+    // Only called on the analysis workspace's model. The owning model keeps
+    // the hardware lock and never gets an unverified preview in its history.
+    func updateFeed(_ source:DeskFeed,samples:Int,estimate:Bool,after position:UInt64?) async throws -> DeskFeed.Snapshot? {
+        guard !locked,pcmBus==nil else {return nil}
+        let prior=page.id
+        let math=appliedMath,search=armed ? trigger:nil,channel=triggerChannel
+        let chain=inputs.map(\.converter)
+        let result=try await Task.detached(priority:.userInitiated) { () throws ->
+            (DeskFeed.Snapshot,DeskPage,[DeskCapture.Parent],TriggerSearch.Result?)? in
+            guard let snapshot=try source.snapshot(samples:samples,estimate:estimate,after:position) else {return nil}
+            var frame=snapshot.frame,parents=[DeskCapture.Parent]()
+            for converter in chain {
+                let (next,parent)=try converter.convert(frame)
+                parents.append(parent)
+                frame=next
+            }
+            let hits=try search?.find(frame.samples(channel,0..<frame.count),limit:4096)
+            return (snapshot,try DeskPage(frame,math:math),parents,hits)
+        }.value
+        guard !Task.isCancelled,!locked,page.id==prior,let (snapshot,next,updates,hits)=result else {return nil}
+        let initial=serial==1
+        if initial {
+            history.removeAll()
+            request.source = .device
+            stacked=true
+        }
+        var parents=inputs
+        for (i,update) in updates.enumerated() {
+            parents[i].replaceInput(update,request:i==0 ? request:nil)
+        }
+        install(next,hits:hits,applied:search.map{($0,channel)},remember:false,preserve:!initial,resetRadio:initial)
+        inputs=parents
+        lastRequest=parents.isEmpty ? request:nil
+        rememberInput(snapshot.frame)
+        liveQuery=key
+        await refreshAnalysis()
+        liveQuery=nil
+        return snapshot
+    }
+
     func inspectLive(start:Int,count:Int=SD200LiveRecording.pageGroups,estimate:Bool) {
         guard !locked,let recording=liveRecording else {return}
         busy=true

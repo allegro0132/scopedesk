@@ -4,6 +4,7 @@ import SwiftUI
 struct DeskInspector: View {
     @ObservedObject var desk: DeskModel
     @ObservedObject var language: DeskLanguage
+    var feedControls:AnyView?=nil
 
     var body: some View {
         VStack(spacing: 0) {
@@ -34,7 +35,12 @@ struct DeskInspector: View {
                         DeskConnectionControls(desk:desk).disabled(desk.locked)
                     } else {
                     switch desk.inspector {
-                    case 0: sources
+                    case 0:
+                        if let feedControls {
+                            feedControls
+                            DeskDivider()
+                            vertical
+                        } else {sources}
                     case 1: triggers
                     case 2: DeskAnalysisControls(desk: desk)
                     case 4: DeskLogicControls(desk: desk)

@@ -514,6 +514,16 @@ final class RollingMemory: @unchecked Sendable {
         return data
     }
 
+    /// A preview may skip a frame if DMA owns the ring. Recheck the range
+    /// under the lock because it may have wrapped since the progress poll.
+    func analysisCopy(_ range:Range<UInt64>) -> (Data,Preview?)? {
+        guard !range.isEmpty, range.upperBound-range.lowerBound<=16384, lock.try() else {return nil}
+        defer {lock.unlock()}
+        let kept=metrics().groups
+        guard !failed,range.lowerBound>=kept.lowerBound,range.upperBound<=kept.upperBound else {return nil}
+        return (copyOut(startByte:range.lowerBound*8,count:Int(range.upperBound-range.lowerBound)*8),preview)
+    }
+
     /// Stale selections are rejected. Group numbers are absolute from ARM,
     /// even when the current oldest group falls in the middle of an ADC page.
     func read(_ range:Range<UInt64>) throws -> Data {

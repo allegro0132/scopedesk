@@ -5,7 +5,63 @@ struct DeskWorkspace: View {
     @ObservedObject var language: DeskLanguage
 
     var body: some View {
-        VStack(spacing: 0) {
+        Group {
+            if desk.showingLive {
+                DeskLivePanel(desk:desk,language:language)
+                    .id((desk.liveActive ?? desk.liveRecording?.memory).map(ObjectIdentifier.init))
+            } else if let monitor=desk.sdStreamMonitor,let run=desk.sdTransfer {
+                DeskStreamWorkspace(desk:desk,language:language,monitor:monitor,run:run)
+                    .id(run.began)
+            } else {
+                standardWorkspace
+            }
+        }
+        // Redraw even cached Canvas labels, without recreating DeskModel or
+        // detaching the acquisition lifetime handlers below.
+        .id(language.active)
+        .environment(\.locale, language.locale)
+        .foregroundStyle(DeskColor.ink).background(DeskColor.background)
+        .tint(DeskColor.accent)
+        .frame(minWidth: 1130, minHeight: 735)
+        .preferredColorScheme(.dark)
+        .task(id: desk.key) { await desk.refreshForView() }
+        .onChange(of: language.active) { value in
+            desk.status = L("Language changed to {0}.", value.nativeName)
+            if !desk.running { Task { await desk.refreshAnalysis() } }
+        }
+        .onChange(of: desk.running) { running in
+            if !running, desk.current == nil { Task { await desk.refreshAnalysis() } }
+        }
+        #if PXIE_NATIVE_DESK
+        .sheet(isPresented:$desk.showingClock) {DeskClockPanel(desk:desk)}
+        #endif
+        .sheet(isPresented:$desk.showingStreamMemory) {DeskRAMLibrary(desk:desk)}
+        .sheet(isPresented:$desk.showingPairLibrary,onDismiss:{
+            if desk.chooseAfterLibrary {
+                desk.chooseAfterLibrary=false
+                desk.chooseSD200()
+            }
+        }) {DeskRecordLibrary(desk:desk)}
+        .onOpenURL { url in if url.isFileURL { desk.open(url) } }
+        .dropDestination(for:URL.self) { urls,_ in
+            guard !desk.locked,!desk.readingTables,urls.count==1,let url=urls.first,url.isFileURL else {return false}
+            desk.open(url)
+            return true
+        }
+        .onDisappear { desk.stop() }
+        .alert("ScopeDesk", isPresented: Binding(get: { desk.error != nil }, set: { if !$0 { desk.error = nil } })) {
+            Button(L("OK")) { desk.error = nil }
+        } message: { Text(desk.error ?? "") }
+        .alert(L("Capture the next frame from card {0}?", desk.request.card), isPresented: $desk.confirmSingle) {
+            Button(L("Cancel"), role: .cancel) {}
+            Button(L("Disconnected, Capture Once")) { desk.scan(single: true) }
+        } message: {
+            Text(L("Confirm that both cards are disconnected from all BNC cables, probes, external clocks and trigger lines. The host will arm the FIFO once, send a completion pulse if needed and replace the normal capture cache for the selected card."))
+        }
+    }
+
+    private var standardWorkspace:some View {
+        VStack(spacing:0) {
             if desk.sdOpening != nil || desk.sdStartReport != nil {
                 HStack(spacing:14) {
                     PulseMark().frame(width:32,height:24)
@@ -37,7 +93,7 @@ struct DeskWorkspace: View {
                     if desk.devices.displaying {
                         DeskDeviceWorkspace(desk:desk)
                     } else {
-                        signalWorkspace
+                        signalWorkspace()
                     }
                     if !desk.devices.displaying || !desk.devices.list.isEmpty {
                         DeskDivider(vertical: true)
@@ -71,57 +127,18 @@ struct DeskWorkspace: View {
                 footer
             }
         }
-        // Redraw even cached Canvas labels, without recreating DeskModel or
-        // detaching the acquisition lifetime handlers below.
-        .id(language.active)
-        .environment(\.locale, language.locale)
-        .foregroundStyle(DeskColor.ink).background(DeskColor.background)
-        .tint(DeskColor.accent)
-        .frame(minWidth: 1130, minHeight: 735)
-        .preferredColorScheme(.dark)
-        .task(id: desk.key) { await desk.refreshForView() }
-        .onChange(of: language.active) { value in
-            desk.status = L("Language changed to {0}.", value.nativeName)
-            if !desk.running { Task { await desk.refreshAnalysis() } }
-        }
-        .onChange(of: desk.running) { running in
-            if !running, desk.current == nil { Task { await desk.refreshAnalysis() } }
-        }
-        #if PXIE_NATIVE_DESK
-        .sheet(isPresented:$desk.showingClock) {DeskClockPanel(desk:desk)}
-        #endif
-        .sheet(isPresented:$desk.showingLive) {DeskLivePanel(desk:desk)}
-        .sheet(isPresented:$desk.showingStreamMemory) {DeskRAMLibrary(desk:desk)}
-        .sheet(isPresented:$desk.showingPairLibrary,onDismiss:{
-            if desk.chooseAfterLibrary {
-                desk.chooseAfterLibrary=false
-                desk.chooseSD200()
-            }
-        }) {DeskRecordLibrary(desk:desk)}
-        .onOpenURL { url in if url.isFileURL { desk.open(url) } }
-        .dropDestination(for:URL.self) { urls,_ in
-            guard !desk.locked,!desk.readingTables,urls.count==1,let url=urls.first,url.isFileURL else {return false}
-            desk.open(url)
-            return true
-        }
-        .onDisappear { desk.stop() }
-        .alert("ScopeDesk", isPresented: Binding(get: { desk.error != nil }, set: { if !$0 { desk.error = nil } })) {
-            Button(L("OK")) { desk.error = nil }
-        } message: { Text(desk.error ?? "") }
-        .alert(L("Capture the next frame from card {0}?", desk.request.card), isPresented: $desk.confirmSingle) {
-            Button(L("Cancel"), role: .cancel) {}
-            Button(L("Disconnected, Capture Once")) { desk.scan(single: true) }
-        } message: {
-            Text(L("Confirm that both cards are disconnected from all BNC cables, probes, external clocks and trigger lines. The host will arm the FIFO once, send a completion pulse if needed and replace the normal capture cache for the selected card."))
-        }
     }
 
-    private func toolbar(dense: Bool) -> some View {
+    func toolbar(dense: Bool, feedActions:AnyView?=nil,feedName:String="") -> some View {
         HStack(spacing: dense ? 8 : 13) {
             PulseMark().frame(width: 32, height: 24)
             Text("ScopeDesk").font(.system(size: 19, weight: .semibold))
-            DeskDeviceButton(desk:desk)
-            if desk.liveRecording != nil { DeskLiveButton(desk:desk,compact:true) }
+            if feedActions != nil {
+                Label(feedName,systemImage:"waveform.path").foregroundStyle(DeskColor.accent)
+            } else {
+                DeskDeviceButton(desk:desk)
+                if desk.liveRecording != nil { DeskLiveButton(desk:desk,compact:true) }
+            }
             Spacer()
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 3) { plotChoices() }.fixedSize()
@@ -138,8 +155,10 @@ struct DeskWorkspace: View {
             .padding(3).background(DeskColor.background, in: RoundedRectangle(cornerRadius: 8))
             Spacer()
             LanguageMenu(language: language)
-            Button { desk.choose() } label: { Label(L("Open"), systemImage: "folder") }
-                .buttonStyle(.plain).keyboardShortcut("o").disabled(desk.locked)
+            if feedActions == nil {
+                Button { desk.choose() } label: { Label(L("Open"), systemImage: "folder") }
+                    .buttonStyle(.plain).keyboardShortcut("o").disabled(desk.locked)
+            }
             Menu {
                 Button(L("Export Selection as CSV…")) { desk.export(.csv) }.keyboardShortcut("e")
                 if desk.frame.unit == "FS", !desk.exportMath, desk.frame.intervalS != nil {
@@ -194,7 +213,8 @@ struct DeskWorkspace: View {
             } label: { Label(L("Export"), systemImage: "square.and.arrow.up") }
                 .menuStyle(.borderlessButton).fixedSize().disabled(desk.locked)
             DeskDivider(vertical: true).frame(height: 21)
-            if desk.corrected != nil {
+            if let feedActions {feedActions}
+            else if desk.corrected != nil {
                 Button {desk.reopenOriginal()} label:{
                     Label(L("Original recording"),systemImage:"arrow.uturn.backward")
                 }.disabled(desk.locked)
@@ -298,16 +318,16 @@ struct DeskWorkspace: View {
         }
     }
 
-    @ViewBuilder private var sourceInfo: some View {
+    @ViewBuilder private func sourceInfo(receiving:Bool) -> some View {
         let frame = desk.frame
         let origin = frame.metadata.origin
         HStack(spacing: 9) {
-            Circle().fill(desk.running ? DeskColor.accent : DeskColor.muted).frame(width: 7, height: 7)
+            Circle().fill(desk.running || receiving ? DeskColor.accent : DeskColor.muted).frame(width: 7, height: 7)
             if let item = desk.sdRecording, !desk.running {
                 Label(L("Recording replay"),systemImage:"folder").font(.system(size:12,weight:.semibold))
                     .foregroundStyle(DeskColor.blue).help(item.file.lastPathComponent)
             } else {
-                Text(desk.running ? L("Running") : L("Frozen")).font(.system(size: 12, weight: .semibold))
+                Text(desk.running || receiving ? L("Running") : L("Frozen")).font(.system(size: 12, weight: .semibold))
             }
             let source=desk.recordingDisplay?.sourceLabel(frame.displaySource) ?? frame.displaySource
             Text(source).lineLimit(1).truncationMode(.middle).foregroundStyle(DeskColor.muted)
@@ -393,11 +413,12 @@ struct DeskWorkspace: View {
             .help(L("Return to the bus word for sample {0}", desk.primary))
     }
 
-    private var historyMenu: some View {
+    private func historyMenu(hold:Binding<Bool>?) -> some View {
         Menu {
             ForEach(desk.history) { saved in
                 let frame = saved.frame
                 Button(L("#{0}   {1}   ·   {2} samples   ·   start {3}", saved.serial, frame.displaySource, frame.count, frame.first)) {
+                    hold?.wrappedValue=true
                     desk.restore(saved)
                 }
             }
@@ -442,7 +463,7 @@ struct DeskWorkspace: View {
                         Image(systemName: visible ? "eye" : "eye.slash").font(.system(size: 11))
                     }
                     .help(L("Show or hide {0}", name))
-                    Button { desk.select(name) } label: { Text(name).font(mono(12, .semibold)) }
+                    Button { desk.select(name) } label: { Text(desk.channelTitle(name)).help(name).font(mono(12, .semibold)) }
                         .help(L("Use {0} as the primary measurement channel", name))
                 }
                 .buttonStyle(.plain).foregroundStyle(color).opacity(visible ? 1 : 0.46)
@@ -459,7 +480,7 @@ struct DeskWorkspace: View {
                 channelButtons
                 HStack {
                     Picker(L("Primary"), selection: Binding(get: { desk.primary }, set: desk.select)) {
-                        ForEach(desk.channels, id: \.self) { name in Text(name).tag(name) }
+                        ForEach(desk.channels, id: \.self) { name in Text(desk.channelTitle(name)).help(name).tag(name) }
                     }.fixedSize()
                     Menu(L("Showing {0} / {1}", desk.visible.count, desk.channels.count)) {
                         ForEach(desk.channels, id: \.self) { name in
@@ -534,16 +555,16 @@ struct DeskWorkspace: View {
         }.foregroundStyle(DeskColor.muted).font(.system(size: 11.5)).padding(.horizontal, 18).frame(height: 32)
     }
 
-    private var signalWorkspace:some View {
+    func signalWorkspace(receiving:Bool=false,hold:Binding<Bool>?=nil) -> some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
-                sourceInfo
+                sourceInfo(receiving:receiving)
                 Spacer(minLength: 8)
                 if desk.pcmBus != nil, desk.frame.channels.contains(desk.primary) {
                     wordMenu
                 }
                 if desk.hasDDC { inputMenu }
-                historyMenu
+                historyMenu(hold:hold)
             }.frame(height: 25)
             if desk.plot == .time, let selected=desk.corrected {
                 DeskCorrectedBar(desk:desk,selection:selected)
@@ -609,7 +630,7 @@ private struct MeasurementsTable: View {
                     let timed = desk.frame.intervalS != nil
                     GridRow {
                         Button { desk.select(name) } label: {
-                            Text(name).foregroundStyle(DeskColor.trace(name)).font(mono(12, .semibold))
+                            Text(desk.channelTitle(name)).help(name).foregroundStyle(DeskColor.trace(name)).font(mono(12, .semibold))
                         }.buttonStyle(.plain).gridColumnAlignment(.leading)
                         cell(m?.minimum, unit)
                         cell(m?.maximum, unit)

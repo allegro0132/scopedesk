@@ -6,6 +6,14 @@ With both cards ready and calibration verified, Live starts on card A at 200 MB/
 
 Without cards, the device view waits for a connection. Open a recording or use **Debug** for simulated signals. Connecting later or rescanning does not start capture automatically.
 
+## Analyze a running capture
+
+Live and Stream use the main ScopeDesk workspace. Switch plots in the toolbar, select a channel, or use the **Trigger**, **Analyze** and **Bus** tabs while acquisition continues. **Hold display** freezes the analysis frame. **Stop** ends acquisition. Export uses the selected frame and measurement range.
+
+Live analyzes the latest 8,192 samples per input by default. Choose between 1,024 and 32,768 samples in **Acquire**. In paired Live, the frame covers only samples still available on both cards. Use **History** for the full rolling overview and edge alignment, then **Analyze** to return. After stopping, drag the history slider to analyze another interval. **Save NPY** retains the complete stopped window.
+
+Stream analyzes the last acknowledged block without its overlap. Select A or B for a dual-card run. **Overview** shows transfer details. Once the recording passes verification, ScopeDesk opens it for playback. Sample rates are nominal, and millivolts are estimates available only with matching calibration data.
+
 ## Start with the device view
 
 Press ⌥⌘O to browse [local dual-card recordings](Docs/Acquisition.md#local-dual-card-recordings-and-input-drafts) and review front-end settings for streams or segmented captures.
