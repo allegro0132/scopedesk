@@ -988,7 +988,14 @@ struct SD200Target {
     }
 
     private func fixedActions(stream:inout StreamSlot?)->[SD200Action] {
-        if hasLiveHistory {return []}
+        if hasLiveHistory {
+            guard canResumeBuffer else {return []}
+            let rows=cards.map(\.probe)
+            var options:[SD200Action]=[]
+            if let name=InputReport.repeatable(rows) {options.append(.input(name))}
+            if let name=InputReport.next(rows) {options.append(.input(name))}
+            return options
+        }
         if cold { return [.prepare] }
         let p = cards.map(\.probe)
         if JointGate.hasData(p) {return []}
@@ -2635,19 +2642,37 @@ extension SD200Target {
     var hasLiveHistory:Bool {
         cards.contains {$0.probe.keys.contains(where:{$0.hasPrefix("Rolling")})}
     }
-    /// The live path owns this pair until a rebind. Independent start/stop
+    var canResumeBuffer:Bool {
+        guard hasLiveHistory,version>=305 else {return false}
+        return ["A","B"].allSatisfy { (liveRound(card:$0) ?? Int.max)<=65535 }
+    }
+
+    // InputReport validates all retained slots, restored hardware, DMA
+    // closure and the timeout receipt before checking the underlying front.
+    private var livePredecessor:Bool {
+        let rows=cards.map(\.probe)
+        if !rows.contains(where:{$0.keys.contains(where:{$0.hasPrefix("Input")})}) {
+            return RingReport.predecessor(rows)==PXIeRingAfterFront
+        }
+        guard version>=305,(InputReport.count(rows) ?? 0)>0,
+              rows.allSatisfy({$0["ManualSource"]==nil && $0["InputStimulus"]==nil}) else {return false}
+        return RingReport.predecessor(rows.map{$0.filter{!$0.key.hasPrefix("Input")}})==PXIeRingAfterFront
+    }
+    /// Independent start/stop
     /// histories on A and B do not establish simultaneous acquisition.
     var livePairAvailable:Bool {
         version>=RollingRate.pairVersion && ["A","B"].allSatisfy {(liveRound(card:$0) ?? Int.max)<=65535}
     }
     func liveAvailable(card:String,rate:RollingRate)->Bool {
         if card=="AB" {return version>=rate.firstVersion && livePairAvailable && rate.pairSelector != nil}
+        if card=="A",cards[1].probe["InputReady"] != nil {return false}
         return version>=rate.firstVersion && (liveRound(card:card) ?? Int.max)<=65535
     }
     func liveRound(card:String)->Int? {
         guard version>=293,!cold,otherTunnelFunctions==0,adjusted==2,tables==2,
               frontTests==2,edgeTests==0,cards.count==2,["A","B"].contains(card),
-              RingReport.predecessor(cards.map(\.probe))==PXIeRingAfterFront else {return nil}
+              livePredecessor else {return nil}
+
         let names=["A","B"]
         var next:Int?
         for (i,c) in cards.enumerated() {
@@ -2656,7 +2681,7 @@ extension SD200Target {
                   RingFront.settings(p)==PXIeRollingFront,
                   p["PatternMatched"]==1,p["PatternRestored"]==1,p["RecheckRestored"]==1,
                   !p.keys.contains(where:{ key in
-                      ["Record","Ring","Stream","PFI1","Cross","Depth","Joint","Manual","Input","Fast",
+                      ["Record","Ring","Stream","PFI1","Cross","Depth","Joint","Manual","Fast",
                        "Edge","Sense","Tick","Launch","Comparator","Gate","Listen"].contains(where:key.hasPrefix)
                   }) else {return nil}
             if !p.keys.contains(where:{$0.hasPrefix("Rolling")}) {

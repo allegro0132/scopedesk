@@ -281,7 +281,9 @@ struct DeskLivePanel:View {
                 Label(L("Live settings"),systemImage:"slider.horizontal.3")
             }.buttonStyle(Chip(color:DeskColor.accent,active:true,inset:7)).fixedSize()
             DeskBufferButton(desk:desk,onSwitch:{
-                if active {switchingBuffer=true;confirmSettings=true} else {desk.openBuffer()}
+                if !active {desk.openBuffer()}
+                else if desk.continuous == nil {desk.stopForSettings(buffer:true)}
+                else {switchingBuffer=true;confirmSettings=true}
             }).disabled(desk.sdStopping || desk.liveSaving || copying)
         }
     }
@@ -401,7 +403,7 @@ struct DeskLivePanel:View {
             }
             Button(L("Cancel"),role:.cancel) {}
         } message:{
-            if switchingBuffer {Text(L("Buffer requires a fresh driver binding after Live. Your Live history is still available."))}
+            if switchingBuffer {Text(L("Live will stop and keep its history in memory. Active recording will finish."))}
         }
         .confirmationDialog(L("Replace the unsaved recording with a new Live capture?"),isPresented:$restart) {
             Button(L("Restart Live"),role:.destructive) {desk.startLive(replacing:true)}
@@ -756,8 +758,8 @@ struct DeskLivePanel:View {
                         .accessibilityIdentifier("desk.prepareLive")
                 } else if desk.liveTarget == nil && !desk.devices.state.linked {
                     Text(desk.devices.state.explanation).font(.caption).foregroundStyle(DeskColor.amber)
-                    if desk.devices.state == .noService {
-                        Button(L("Enable driver"),action:desk.enableDriver)
+                    if desk.canEnableDriver {
+                        Button(desk.devices.state == .incompatible ? L("Update driver"):L("Enable driver"),action:desk.enableDriver)
                             .buttonStyle(.borderedProminent).disabled(desk.driverRequest != nil)
                         if let message=desk.driverMessage {Text(message).font(.caption)}
                     }

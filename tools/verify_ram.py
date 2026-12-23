@@ -111,7 +111,7 @@ def timing(r, b, n, d, units):
 def audit(root, version, modes, *, include_timing=False):
     require(root.is_dir() and root.resolve(strict=True) == root.absolute(), "unsafe receipt directory")
     require((version == 280 and modes == ["wide"]) or
-            (version in (281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304) and 0 < len(modes) <= 16 and all(k in MODES and k != "wide" and
+            (version in (281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305) and 0 < len(modes) <= 16 and all(k in MODES and k != "wide" and
              version >= bulk_version(MODES[k][0]) and
              (MODES[k][0] in TURN_PERIOD or not i or MODES[modes[i-1]][0] not in TURN_PERIOD)
              for i, k in enumerate(modes))),

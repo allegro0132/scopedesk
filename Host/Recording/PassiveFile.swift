@@ -61,7 +61,7 @@ struct PassiveSource:FullCaptureSource {
               lo(10)==10,hi(10)==1,lo(11)==depth.rawValue,hi(11)==depth.rawValue,
               (polls...PXIeStreamMaxReads).contains(lo(12)),(lo(4)...PXIeStreamMaxWrites).contains(hi(12)),
               liveInput || (lo(12)>=184+2*n+polls && hi(12)==60+lo(4)+polls*2),
-              (liveInput ? wait.acceptsInitialRX(lo(13)):lo(13)==2), [2,0x3c076].contains(hi(13)),TomicInputRoute.valid(lo(14),hi(14),version:profile.version),
+              (liveInput ? wait.acceptsInitialRX(lo(13),version:profile.version):lo(13)==2), [2,0x3c076].contains(hi(13)),TomicInputRoute.valid(lo(14),hi(14),version:profile.version),
               lo(15)==0x10df,hi(15)==0x11df else {throw Self.invalid}
 
         var trace=Array(v.dropFirst(48))

@@ -125,8 +125,9 @@ struct InputWait:Equatable {
         let mode=series ? PXIeInputSeriesTag:0
         return base | mode | (deadline.rawValue*PXIeInputWindowTag) | (holdoff.rawValue<<16) | (number<<4) | (canWait ? PXIeInputRenewable:0)
     }
-    func acceptsInitialRX(_ value:Int)->Bool {
-        number>1 ? value==0x3c076:series ? value==2:[0,2,0x4000].contains(value)
+    func acceptsInitialRX(_ value:Int,version:Int=0)->Bool {
+        if version>=305 && value==0x3c076 {return true}
+        return number>1 ? value==0x3c076:series ? value==2:[0,2,0x4000].contains(value)
     }
 }
 

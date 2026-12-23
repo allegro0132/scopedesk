@@ -3,9 +3,10 @@
 #include <cstdio>
 
 static unsigned attempts=0;
-static passive::Outcome trial(const AnalogCal &cal,const analog::Sweep &sweep,PassiveEvents &d,unsigned key,Status expected) {
+static passive::Outcome trial(const AnalogCal &cal,const analog::Sweep &sweep,PassiveEvents &d,unsigned key,Status expected,uint64_t liveStop=0) {
     ++attempts;
     passive::Outcome report{};
+    report.frontend.edge.control.handoff={liveStop,0,false};
     passive::Transfer op(&d,7,d,&d.board.available,report);
     op.run(&cal,&sweep,key,d);
     auto &r=report.frontend.edge.control;
@@ -64,6 +65,21 @@ static void checkTerminations() {
 }
 int main(int argc,char **argv) {
     checkTerminations();
+    {
+        auto cal=tableFixture();
+        auto sweep=frontCheck(cal,1000,20);
+        constexpr uint64_t stop=(1ull<<34)+PXIeBulkWindowBytes;
+        for (unsigned count:{0u,1u,2u}) {
+            PassiveEvents card(1000,9);
+            card.incoming=count;
+            card.liveCursor=stop;
+            trial(cal,sweep,card,9,count==2 ? Status::recorded:Status::expired,stop);
+        }
+        PassiveEvents stale(1000,9);
+        stale.liveCursor=uint32_t(stop);
+        trial(cal,sweep,stale,9,Status::failed,stop);
+        assert(!stale.masterStarts && !stale.board.armed);
+    }
     assert(argc==1 || argc==2);
     auto cal=tableFixture();
     auto sweep=frontCheck(cal,10000);

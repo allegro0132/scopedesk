@@ -251,7 +251,7 @@ class Dual5160(unittest.TestCase):
 
     def test_probe_protocol_boundary(self):
         # More versions are added as the native protocol evolves.
-        current = 304
+        current = 305
         self.assertTrue(self.report(ProbeVersion=current)['probe_ok'])
         for invalid in (0, 1, current + 1):
             self.assertFalse(self.report(ProbeVersion=invalid)['probe_ok'])

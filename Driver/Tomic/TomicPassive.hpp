@@ -90,7 +90,11 @@ template<unsigned slots> struct SlotOutcome {
     bool baseline() const {
         const auto &e=frontend.edge;
         const auto &r=e.control;
-        if (!wait.valid(slots) || r.quietCursor!=wait.cursor || r.rearmed!=bool(wait.cursor || wait.previous)) return false;
+        if (!wait.valid(slots) || r.quietCursor!=wait.cursor || r.rearmed!=bool(wait.cursor || wait.previous || r.handoff.active())) return false;
+        if (r.handoff.active())
+            return !r.handoff.fromBuffer && !wait.previous && !wait.cursor && !r.resumedInputDepth &&
+                r.handoff.matches(r.initialRaw,r.initialRecords) && e.admissibleRoute() &&
+                (!wait.series || (e.before.input==2 && !e.before.route) || idleReceiver(e.before));
         if (wait.previous)
             return !r.initialRaw && (slots==2 ? (!r.resumedInputDepth && r.baselineOK()) :
                 r.template resumedInputBaseline<slots>()) && e.previousReceiver==analogIdleRX &&
@@ -404,7 +408,10 @@ struct Transfer final: dma::EventBatch<slots> {
         if (out.status!=Status::fresh || !r.begin() || !begin()) return;
         out.status=Status::failed;
         if (!out.wait.valid(slots) || (Reference::paired && !out.wait.shared())) return;
-        if (out.wait.previous) {
+        if (r.handoff.active()) {
+            r.rearmed=true;
+            e.previousReceiver=analogIdleRX;
+        } else if (out.wait.previous) {
             this->previousReference=out.wait.previous;
             this->repeatedAnalog=true;
             if constexpr (slots!=2) r.resumedInputDepth=slots;
@@ -453,6 +460,7 @@ public:
         result.origin=value;
         return true;
     }
+    void afterLive(uint64_t stop) { result.frontend.edge.control.handoff={stop,0,false}; }
     const SlotOutcome<slots> &outcome() const { return result; }
     const FullEdge &report() const { return result.frontend.edge; }
     bool ready() const { return started && reader.active && reader.fault==fast::Fault::none; }

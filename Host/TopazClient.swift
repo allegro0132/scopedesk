@@ -107,7 +107,7 @@ enum TopazClient: String, CaseIterable {
     #if PXIE_DMA_MAP
     #if PXIE_DMA_LINK
     #if PXIE_DMA_STAMP
-    static let version = 304
+    static let version = 305
     static let api = UInt64(PXIeStampAPI)
     var streamCommand: String { "stream-blocks-\(name.lowercased())-once" }
     var repeatCommand: String { "live-repeat-\(name.lowercased())-once" }
@@ -638,7 +638,9 @@ enum TopazClient: String, CaseIterable {
             guard try Chassis.driverBinding(card.registryID)==preset.binding,check.serviceID==card.serviceID,
                   check.registryID==card.registryID,snapshot.cards.count==after.cards.count,
                   (paired || snapshot.cards.filter({$0.port != role.port})==after.cards.filter({$0.port != role.port})),
-                  row.filter({!$0.key.hasPrefix("Rolling")})==card.probe.filter({!$0.key.hasPrefix("Rolling")}),
+                  row.filter({!$0.key.hasPrefix("Rolling")})==card.probe.filter({
+                      !$0.key.hasPrefix("Rolling") && !$0.key.hasPrefix("Input")
+                  }),
                   row["RollingFrames"]==receipt.frames,row["RollingPrevious"]==Int(receipt.previousStop),
                   row["RollingRound"]==receipt.round,row["RollingOffset0"]==centers[0],row["RollingOffset1"]==centers[1],
                   row["RollingHighWater"]==receipt.peakOutstanding,row["RollingMethod"]==Int(methods[i]),

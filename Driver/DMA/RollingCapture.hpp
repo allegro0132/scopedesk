@@ -412,7 +412,8 @@ struct RollingRun {
         if (!n || !s.stopHere() || r.error!=record::Error::none || r.code ||
             !r.attempted || !r.finished || r.flags!=live::required ||
             r.stage!=record::Stage::final || r.rearmed!=bool(s.previous) ||
-            r.initialRecords || (r.initialRaw && r.initialRaw!=s.previous) ||
+            (r.handoff.fromBuffer ? !r.handoff.matches(r.initialRaw,r.initialRecords) :
+                (r.initialRecords || (r.initialRaw && r.initialRaw!=s.previous))) ||
             r.before!=1 || r.state!=5 || r.finalState!=1 || (r.seen!=32 && r.seen!=40) ||
             r.clockSteps!=31 || r.ratio!=(Capture::rate|0x02000000u) ||
             !record::inputMatches(r.status,0) || r.emitted || r.sources!=4 ||

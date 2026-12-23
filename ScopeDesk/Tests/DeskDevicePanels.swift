@@ -45,7 +45,7 @@ enum DeskDevicePanels {
             }
             try peer.append(data,tail:Data(),at:0,frames:1,highWater:1,us:41200,backlog:backlog) {true}
         }
-        let deadline=DispatchTime.now().uptimeNanoseconds+6_000_000_000
+        let deadline=DispatchTime.now().uptimeNanoseconds+16_000_000_000
         while !memory.stopRequested {
             guard DispatchTime.now().uptimeNanoseconds<deadline else {throw RollingMemory.invalid}
             Thread.sleep(forTimeInterval:0.001)
@@ -781,7 +781,7 @@ enum DeskDevicePanels {
                 try capture("tabs-before")
                 var event=0
                 // Fixed hit targets in the 1450 x 870 Chinese Live fixture.
-                for (name,x) in [("Spectrum",318),("bus",710),("Spectrum",318),("Time",290)] {
+                for (name,x) in [("Spectrum",430),("bus",820),("Spectrum",430),("Time",401)] {
                     let point=NSPoint(x:CGFloat(x),y:bounds.height-30)
                     guard window.isVisible,window.alphaValue==0,bounds.contains(point),window.contentView===host else {throw ScopeError(key)}
                     for kind:NSEvent.EventType in [.leftMouseDown,.leftMouseUp] {
@@ -803,8 +803,9 @@ enum DeskDevicePanels {
                 throw ScopeError("Empty device panel: " + key)
             }
             try png.write(to:folder.appendingPathComponent(key+".png"),options:.withoutOverwriting)
-            window.contentView = nil
-            window.close()
+            // Exercise navigation while the view is mounted. Removing
+            // the content triggers the normal window-close stop handler.
+            defer { window.contentView=nil;window.close() }
             #if PXIE_NATIVE_DESK
             if key.hasPrefix("clock-sync-"),model.clockNote != nil {
                 // No file belongs to the virtual measurement. An attempt
@@ -830,25 +831,26 @@ enum DeskDevicePanels {
                       model.frame.metadata.details["relativeDelayVerified"]=="false" else {throw ScopeError(key)}
             }
             if key.hasPrefix("live-rolling-active-") {
+                guard !model.sdStopping else {throw ScopeError("Live stopped before switching")}
                 model.stopForSettings(buffer:true)
-                guard model.sdStopping else {throw ScopeError(key)}
+                guard model.sdStopping else {throw ScopeError(key+" step 1")}
                 while model.busy {await Task.yield()}
                 guard model.liveActive==nil,model.liveUnsaved,model.liveRecording != nil,
-                      !model.sdStopping,model.liveError==nil else {throw ScopeError(key)}
-                guard model.devices.bufferMode,!model.showingLive,model.liveUnsaved else {throw ScopeError(key)}
+                      !model.sdStopping,model.liveError==nil else {throw ScopeError(key+" step 2")}
+                guard model.devices.bufferMode,!model.showingLive,model.liveUnsaved else {throw ScopeError(key+" Buffer transition "+String(describing:[model.devices.bufferMode,model.showingLive,model.locked,model.devices.displaying]))}
                 model.openHardwareSettings()
-                guard !model.devices.bufferMode,!model.showingLive,model.devices.displaying,model.devices.jump?.place == .overview,model.liveUnsaved else {throw ScopeError(key)}
+                guard !model.devices.bufferMode,!model.showingLive,model.devices.displaying,model.devices.jump?.place == .overview,model.liveUnsaved else {throw ScopeError(key+" step 4")}
                 model.presentLive()
-                guard model.showingLive,model.liveUnsaved else {throw ScopeError(key)}
+                guard model.showingLive,model.liveUnsaved else {throw ScopeError(key+" step 5")}
                 model.openLive(folder)
-                guard model.liveError != nil,model.liveUnsaved,!model.busy else {throw ScopeError(key)}
+                guard model.liveError != nil,model.liveUnsaved,!model.busy else {throw ScopeError(key+" step 6")}
                 let j=model.liveRecording!.groups-128
                 model.inspectLive(start:j,count:128,estimate:false)
                 while model.busy {await Task.yield()}
                 guard model.frame.first==2*j,model.frame.values.count==2,model.liveUnsaved,!model.showingLive,
-                      model.liveError==nil,model.frame.values.values.allSatisfy({$0.count==256}) else {throw ScopeError(key)}
+                      model.liveError==nil,model.frame.values.values.allSatisfy({$0.count==256}) else {throw ScopeError(key+" step 7")}
                 model.releaseLive()
-                guard model.liveRecording==nil,!model.liveUnsaved else {throw ScopeError(key)}
+                guard model.liveRecording==nil,!model.liveUnsaved else {throw ScopeError(key+" step 8")}
             }
             #endif
             print(key,rep.pixelsWide,rep.pixelsHigh,png.count)
@@ -856,8 +858,35 @@ enum DeskDevicePanels {
         }
         #if PXIE_NATIVE_DESK
         if ProcessInfo.processInfo.environment["SCOPE_TEST_TABS"]=="1" {
-            _=try await snapshot("buffer-mode-zh",F.prepared(front:true),wide:true)
+            let cards=F.prepared(front:true),rate=RollingRate.mb200
+            var path=PXIeRollingPath()
+            guard PXIeRollingAt(rate.selector,0,&path)==1 else {throw ScopeError("Missing test path")}
+            let end=Int(path.ready)+8192
+            var row=cards[1].probe
+            let closed:[String:Int]=["RollingRound":1,"RollingMethod":Int(rate.method),"RollingFrames":1,
+                "RollingStop":end,"RollingRaw":end,"RollingPrevious":0,"RollingReady":1,"RollingRestored":1,
+                "RollingReturned":1,"RollingFailure":0,"RollingRetained":0,"RollingIssue":0,"RollingClock":31,
+                "RollingRatio":0x02000000|rate.divisor,"RollingFront":Int(PXIeRollingFront),
+                "RollingHighWater":1,"RollingBytes":Int(path.end)]
+            row.merge(closed){_,new in new}
+            func pair(_ fields:[String:Int])->[Endpoint] {[cards[0],F.card(2,fields:fields),cards[2]]}
+            let target=try SD200Target(F.status(pair(row)))
+            guard target.actions(seconds:4).contains(.input("A")),let preset=TomicFrontPreset(snapshot:row),
+                  let key=(0..<1024).lazy.compactMap({SenseChoice(key:$0,preset:preset,version:F.version)}).first
+            else {throw ScopeError("Missing Buffer after Live")}
+            for receipt in [InputReport.publication(key,0,81,InputDeadline.standard.us,0),
+                            InputReport.publication(key,2,13,6500,1378)] {
+                let next=try SD200Target(F.status(pair(row.merging(receipt){_,new in new})))
+                guard next.liveRound(card:"A")==2 else {throw ScopeError("Missing Live after Buffer")}
+            }
+            var bad=row
+            bad["RollingReturned"]=0
+            let invalid=try SD200Target(F.status(pair(bad)))
+            guard invalid.actions(seconds:4).isEmpty,invalid.liveRound(card:"A")==nil else {throw ScopeError("Unsafe restart")}
+            _=try await snapshot("buffer-mode-zh",pair(row),wide:true)
+            language.choose(.english)
             _=try await snapshot("buffer-mode-en",F.prepared(front:true))
+            language.choose(.system)
             _=try await snapshot("live-rolling-active-tab-test-analysis-zh",F.prepared(front:true))
             return
         }

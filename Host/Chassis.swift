@@ -30,7 +30,7 @@ struct Endpoint: Encodable, Equatable {
     var probeOK: Bool {
         guard let address, channels == 2, revision >= 0, resourced, barBytes == 0x40000,
               probe["ChassisPort"] == nil || ((port == 2 || port == 3) && probe["ChassisPort"] == port),
-              (2...304).contains(probe["ProbeVersion", default: 0]),
+              (2...305).contains(probe["ProbeVersion", default: 0]),
               [0, 4, 8, 12].contains(probe["BAR0Type", default: -1]),
               (0..<0xffff).contains(probe["PCICommand", default: -1]),
               (0..<0xffff).contains(probe["DeviceControl", default: -1]),
@@ -51,7 +51,7 @@ struct Endpoint: Encodable, Equatable {
     }
 
     var fpgaSignatureOK: Bool {
-        guard chipOK, (4...304).contains(probe["ProbeVersion", default: 0]), probe["FPGAProbe"] == 2,
+        guard chipOK, (4...305).contains(probe["ProbeVersion", default: 0]), probe["FPGAProbe"] == 2,
               let status = probe["ConfigStatus"], (0..<0xffffffff).contains(status),
               status & 0x20 != 0, probe["FPGASignature"] == 0x4f68696f,
               probe["CoreDescriptor"] == 0x50489030, probe["IOPortDescriptor"] == 0x02090004,
@@ -64,7 +64,7 @@ struct Endpoint: Encodable, Equatable {
     // Keep completed transfers separate from the last observation of DONE.
     // Rechecking or rebinding can change what the driver currently observes.
     var verifiedAtLoad: Bool {
-        guard chipOK, let version = probe["ProbeVersion"], (5...304).contains(version),
+        guard chipOK, let version = probe["ProbeVersion"], (5...305).contains(version),
               probe["TopazStage"] == 8, probe["TopazRestored"] == 1, probe["TopazFailure"] == 0,
               probe["TopazWords"] == 1_481_666, probe["TopazDrains"] == 185_209,
               let current = probe["Info14"], (0..<0xffffffff).contains(current),
@@ -78,7 +78,7 @@ struct Endpoint: Encodable, Equatable {
 
     var fpgaDescription: String {
         if fpgaSignatureOK { return probe["Recheck"] == nil ? "Ohio signature matches" : "Ohio recheck passed" }
-        guard chipOK, (4...304).contains(probe["ProbeVersion", default: 0]) else { return "Not checked" }
+        guard chipOK, (4...305).contains(probe["ProbeVersion", default: 0]) else { return "Not checked" }
         switch probe["FPGAProbe"] {
         case 0: return "Not checked"
         case 1: return verifiedAtLoad ? "Previously verified; done bit is now zero" : "Done bit is zero; signature was not read"
@@ -148,7 +148,7 @@ struct BoardInventory: Encodable, Equatable {
 
     init?(_ card: Endpoint) {
         let p = card.probe
-        guard card.fpgaSignatureOK, (9...304).contains(p["ProbeVersion", default: 0]), p["SurveyFailure"] == 0,
+        guard card.fpgaSignatureOK, (9...305).contains(p["ProbeVersion", default: 0]), p["SurveyFailure"] == 0,
               p["TableFailure"] == 0, p["SurveyRestored"] == 1,
               let nodes = p["TableNodes"], (1...16).contains(nodes),
               let n = p["TableReads"], (52...216).contains(n), n.isMultiple(of: 4),
@@ -197,7 +197,7 @@ struct BoardStartup: Encodable, Equatable {
 
     init?(_ card: Endpoint) {
         let p = card.probe
-        guard (11...304).contains(p["ProbeVersion", default: 0]), card.verifiedAtLoad, card.fpgaSignatureOK,
+        guard (11...305).contains(p["ProbeVersion", default: 0]), card.verifiedAtLoad, card.fpgaSignatureOK,
               let inventory = BoardInventory(card), inventory.crc16 == 0x625f,
               p["StartStage"] == 14, p["StartFailure"] == 0, p["StartRestored"] == 1,
               p["StartWrites"] == (p["ProbeVersion",default:0]>=68 ? 76 : 75), p["StartFrames"] == 27,
@@ -400,6 +400,27 @@ private enum Registry {
             var result = [String: Int]()
             for (key, field) in dict where key.hasPrefix("PXIe") {
                 result[String(key.dropFirst(4))] = (field as? NSNumber)?.intValue
+            }
+            // Registry properties survive across transfers on a single
+            // binding. Only a newer sealed Live round retires input fields.
+            if result["ProbeVersion"]==305,let epoch=result.removeValue(forKey:"InputEpoch") {
+                let round=result["RollingRound"] ?? 0
+                guard epoch>=0,epoch<=round else {return [:]}
+                if epoch<round {
+                    guard result["RollingReady"]==1,result["RollingRestored"]==1,
+                          result["RollingReturned"]==1,result["RollingFailure"]==0,
+                          result["RollingRetained"]==0,result["RollingIssue"]==0,
+                          result["InputReady"]==1,result["InputRestored"]==1,result["InputRetained"]==0,
+                          result["InputFailure"]==0,result["InputReadFailure"]==0 else {return [:]}
+                    result=result.filter{!$0.key.hasPrefix("Input")}
+                } else {
+                    if result["InputTarget"]==2 {result["InputTarget"]=nil}
+                    if result["InputArm"]==0 {result["InputArm"]=nil;result["InputCanWait"]=nil}
+                    if result["InputSeries"]==0 {result["InputSeries"]=nil;result["InputCanPair"]=nil}
+                    for name in ["InputOrigin","InputDeadlineUS","InputHoldoffTicks"] where result[name]==0 {
+                        result[name]=nil
+                    }
+                }
             }
             match = result
             found = entryID

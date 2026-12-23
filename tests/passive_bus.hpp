@@ -9,6 +9,7 @@ using Status=passive::Status;
 struct PassiveEvents:EdgeBus {
     unsigned incoming=2,slots=0,late=0,masterStarts=0,issue=0;
     bool wrapped=false;
+    uint64_t liveCursor=0;
     static constexpr uint64_t wrap=PXIeCrossStride/64;
     uint64_t duration(unsigned index) const {
         return index? 293750:(wrapped? wrap-8 : 312500);
@@ -48,7 +49,11 @@ struct PassiveEvents:EdgeBus {
         EdgeBus::MemoryRead32(bar,regID,v);
         if (*v==UINT32_MAX || board.gone) return;
         if (issue==13 && regID==0x26800 && reset==2 && (*v&0x700)==0x400) *v|=8;
-        if (regID==trig::rx) *v=board.selected ? (board.reg(0x20e00)==analog::analogClock ? 0x46:0x3c076):2;
+        if (!board.armed && liveCursor) {
+            if (regID==0x2109c) *v=uint32_t(liveCursor);
+            if (regID==0x210a0) *v=uint32_t(liveCursor>>32);
+        }
+        if (regID==trig::rx) *v=board.selected ? (board.reg(0x20e00)==analog::analogClock ? 0x46:0x3c076):(liveCursor ? 0x3c076:2);
         if (regID==0x201a0 && board.arm) {
             unsigned j=slots++;
             if (j<late) {*v=5;return;}

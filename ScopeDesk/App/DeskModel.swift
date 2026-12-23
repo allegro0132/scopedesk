@@ -884,8 +884,13 @@ final class DeskModel: ObservableObject {
     @Published private(set) var driverRequest:ExtensionRequest?
     @Published private(set) var driverMessage:String?
 
+    var canEnableDriver:Bool {
+        if devices.state == .noService {return true}
+        guard devices.state == .incompatible,let cards=devices.observation.status?.cards,cards.count==2 else {return false}
+        return cards.allSatisfy { (1...SD200Target.versionNumber).contains($0.probe["ProbeVersion"] ?? 0) }
+    }
     func enableDriver() {
-        guard !locked, driverRequest == nil, devices.state == .noService else {return}
+        guard !locked,driverRequest==nil,canEnableDriver else {return}
         do {try SD200Plan.checkedHost()} catch {driverMessage=error.scopeDescription;return}
         driverMessage=nil
         driverRequest=ExtensionRequest { [weak self] message,code in
@@ -1113,8 +1118,8 @@ final class DeskModel: ObservableObject {
             if liveCard != "AB" || liveTarget?.livePairAvailable != true {
                 liveCard=devices.selectedCard ?? request.card
             }
-            if liveTarget != nil && liveCard != "AB" && (liveTarget?.liveRound(card:liveCard) ?? Int.max)>65535 {
-                liveCard=(liveTarget?.liveRound(card:"A") ?? Int.max)>65535 ? "B":"A"
+            if liveTarget != nil && liveCard != "AB" && liveTarget?.liveAvailable(card:liveCard,rate:liveRate) != true {
+                liveCard=liveTarget?.liveAvailable(card:"A",rate:liveRate)==true ? "A":"B"
             }
         }
         liveError=nil
@@ -1165,6 +1170,22 @@ final class DeskModel: ObservableObject {
         stop()
     }
 
+    private func finishLive() {
+        let destination=settingsAfterLive
+        settingsAfterLive=nil
+        continuous?.finish()
+        liveActive=nil
+        sdStopping=false
+        busy=false
+        if liveRecording != nil,let destination {
+            switch destination {
+            case .buffer: openBuffer()
+            case .hardware: openHardwareSettings()
+            }
+        }
+        scheduleInventory()
+    }
+
     func startLive(replacing:Bool=false) {
         #if PXIE_NATIVE_DESK
         startLive(replacing:replacing) { target,card,memory in
@@ -1190,19 +1211,7 @@ final class DeskModel: ObservableObject {
             busy=true
             status=L("Live · receiving into RAM")
             Task {
-                defer {
-                    continuous?.finish()
-                    liveActive=nil
-                    sdStopping=false
-                    busy=false
-                    if let destination=settingsAfterLive {
-                        settingsAfterLive=nil
-                        if liveRecording != nil {
-                            if destination == .buffer {openBuffer()} else {openHardwareSettings()}
-                        }
-                    }
-                    scheduleInventory()
-                }
+                defer {self.finishLive()}
                 do {
                     let (recording,updated)=try await Task.detached(priority:.userInitiated) {
                         try acquire(t,card,memory)

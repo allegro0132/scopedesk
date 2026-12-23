@@ -66,6 +66,7 @@ struct PXIeProbe_IVars {
     topaz::analog::Sweep *analog = nullptr;
     topaz::analog::Edge *edge = nullptr;
     topaz::analog::passive::Lease inputLease{};
+    topaz::record::Handoff sealedInput{};
     topaz::analog::sense::Report *sense = nullptr;
     topaz::tick::Report *tick = nullptr;
     topaz::launch::Report *launch = nullptr;

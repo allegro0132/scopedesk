@@ -9,7 +9,7 @@ The current driver expects two dual-input PXIe-5160 modules, even when capturing
 ## Getting started
 
 1. Open the disk image and drag **ScopeDesk.app** to **Applications**. Launch it from `/Applications/ScopeDesk.app`. The signed app needs no separate launcher.
-2. If the driver is unavailable, click **Enable driver** and approve the extension when macOS prompts you.
+2. For a first install, click **Enable driver**. If ScopeDesk detects an older driver, choose **Update driver**. Approve the extension when macOS prompts you.
 3. With automatic connection enabled, ScopeDesk checks the cards and opens **Live**. What happens next depends on the first scan.
 
 | Card status | What to expect |
@@ -49,7 +49,7 @@ Choose a disk that can sustain the combined input rate. At 200 MB/s per card, tw
 
 Choose **Buffer** beside Live. Select the capture method above the chassis, then select a card and input. Configure the trigger and segments for the selected method. Review the acquisition controls on the right before starting. Choosing Buffer alone never arms a card.
 
-Enable **Start in Buffer** to skip automatic Live acquisition on future launches. If Live already ran on the current driver binding, save any needed history and obtain a fresh binding before capturing in Buffer. Restarting the app alone does not reset the binding. Choose **Chassis & cards** to inspect the controller, ports and input settings.
+ScopeDesk starts in Live by default. With driver v305, switching to hardware-triggered single-card Buffer stops Live and keeps its history in RAM. Finish the Buffer transfer or wait for the trigger timeout, then choose **Live** and **Restart Live**. Both paths reuse the same verified driver connection with the Live front-end preset. Save any history you need before replacing it. Choose **Chassis & cards** to inspect the controller, ports and input settings.
 
 To change the card, rate or memory window, stop Live, edit **Next Live capture** and choose **Restart Live**. Save any unsaved history you want to keep first. Use **Chassis & cards** to inspect the devices.
 
@@ -64,7 +64,7 @@ To change the card, rate or memory window, stop Live, edit **Next Live capture**
 | Correct interleaving errors | [Interleave correction](docs/interleave.md) | Use a reference from the same input and settings to estimate gain, offset and aperture skew. Preserve the original codes and save corrections as `.pxphase`. |
 | Measure timing between cards | [Clock alignment](docs/clock-alignment.md) | Start with a fresh binding and a disconnected baseline. Use a common reference, adjust the hardware, then remeasure at full rate before compensating residual delay. |
 
-A shared start aligns sample indices. It does not establish sampling phase or probe delay. Live uses the current driver binding. Switching from Live to Buffer requires a new binding.
+A shared start aligns sample indices. It does not establish sampling phase or probe delay.
 
 ### Measured performance
 

@@ -74,7 +74,8 @@ struct Lease {
             origin.valid() && nextReference>PXIeCrossPreTicks && nextReference>wait.previous &&
             nextReference<(uint64_t(1)<<61) && receipt[1] && receipt[11]==pair(target,target) &&
             receipt[5]==pair(record::success,sealedStatus(inputLoad())) && receipt[10]==pair(10,1) &&
-            receipt[13]==pair(wait.previous ? analogIdleRX:2,analogIdleRX) &&
+            (receipt[13]==pair(wait.previous ? analogIdleRX:2,analogIdleRX) ||
+             (PXIeStampAPI>=PXIeHandoffAPI && receipt[13]==pair(analogIdleRX,analogIdleRX))) &&
             pxieInputKeyValid(uint32_t(receipt[2]),PXIeStampAPI) &&
             receipt[0]==pair(PXIeStampAPI,wait.tag(origin.marker(completedTag)));
     }

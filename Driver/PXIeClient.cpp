@@ -392,6 +392,17 @@ static bool depthPlans(PXIeProbe_IVars *s,topaz::depth::Plan (&plan)[2],bool com
     return true;
 }
 
+// Only a fully read and committed passive capture or a certified
+// timeout may surrender the service. An open map is not a receipt.
+static bool inputHandoff(const PXIeProbe_IVars *s) {
+    const auto &l=s->inputLease;
+    return l.closed() && !l.internal && !l.stimulus && l.receipt[1]==s->attachment.entry &&
+        s->sealedInput.fromBuffer && s->sealedInput.matches(s->sealedInput.raw,s->sealedInput.records) &&
+        s->verified && s->compatible && !s->quarantine && !s->jointSession &&
+        s->fullPhase==topaz::analog::fullRate::Phase::fresh && s->analog && s->analog->ok() &&
+        s->analog->profile.key()==PXIeRollingFront;
+}
+
 // Derive the predecessor entirely from this device's journal. The scalar
 // sequence from the signed host can only veto a stale selection.
 static bool streamOrigin(PXIeProbe_IVars *s,bool ring,uint32_t &prior,uint32_t &source) {
@@ -399,7 +410,7 @@ static bool streamOrigin(PXIeProbe_IVars *s,bool ring,uint32_t &prior,uint32_t &
     if (!topaz::record::beforeStream(s->shots,prior) || s->depth.failed || s->depth.open)
         return false;
     if (s->trim) {
-        if (!ring || prior || s->cross.attempted || s->depth.closed || !s->inputLease.fresh() ||
+        if (!ring || prior || s->cross.attempted || s->depth.closed || (!s->inputLease.fresh() && !inputHandoff(s)) ||
             s->edge || s->edgeRecords || s->jointSession || s->sense || s->tick || s->comparator || s->jointGate ||
             !s->trim->ok() || !s->analog || !s->analog->ok() ||
             !s->calibration || !s->calibration->ok()) return false;
@@ -437,7 +448,8 @@ struct MethodLock {
                        topaz::launch::permits(s->launch,selector) &&
                        topaz::analog::comparator::permits(s->comparator,selector) &&
                        topaz::analog::jointgate::permits(s->jointGate,selector) &&
-                       s->inputLease.permits(selector);
+                       (s->inputLease.permits(selector) ||
+                        (PXIeRollingDivisor(selector) && inputHandoff(s)));
 #else
         (void)selector;
 #endif
@@ -480,6 +492,7 @@ kern_return_t rollingRequest(PXIeProbe *probe,PXIeClient_IVars *client,Port &por
     stream::RollingState session(client->ring,state->attachment.entry,method,book,role);
     if (!session.begin(book,request)) {delete pair;return kIOReturnNotReady;}
     auto &r=session.result;
+    if (inputHandoff(state)) r.handoff=state->sealedInput;
     const auto status=pci->Open(probe);
     if (status!=kIOReturnSuccess) {
         r.begin();
@@ -548,6 +561,10 @@ kern_return_t rollingRequest(PXIeProbe *probe,PXIeClient_IVars *client,Port &por
     }
     session.finish(book,out,published && !state->quarantine);
     if (!session.accepted) state->verified=state->compatible=false;
+    else if (r.handoff.fromBuffer) {
+        state->inputLease={};
+        state->sealedInput={};
+    }
     return kIOReturnSuccess;
 }
 
@@ -622,7 +639,8 @@ static bool fullPrerequisites(PXIeProbe_IVars *s,bool local,bool receiverPath,bo
         s->pattern.matchesPattern() && s->checked==2 && s->previews.next==1 && !s->response.attempted &&
         !s->quarantine && topaz::dma::link::acceptable(s->mapping) && s->link.wide && s->link.ok() &&
         s->stamp.ok() && !s->listen.attempted && !s->cross.attempted && !s->stream &&
-        !s->recordings.attempted && !s->active[0].control.attempted &&
+        (!s->recordings.attempted || (allowRenew && s->recordings.rollingReady() &&
+          s->analog->profile.key()==PXIeRollingFront)) && !s->active[0].control.attempted &&
         topaz::record::beforeStream(s->shots,prior) && !prior &&
         __atomic_load_n(&s->online,__ATOMIC_ACQUIRE);
 }
@@ -766,7 +784,14 @@ template<class C> static bool publishInput(PXIeProbe *probe,const C &run) {
         put(data,"PXIeInputLastPhase",run.last.phase) &&
         put(data,"PXIeInputLastFault",run.last.fault) &&
         put(data,"PXIeInputLastAttempt",run.last.number));
-    const bool ok=diagnostics &&
+    // IORegistry merges dictionaries. Explicitly retire optional fields
+    // when the next epoch has different depth, origin or wait settings.
+    const bool epoch=lease.internal || (put(data,"PXIeInputEpoch",state->recordings.closed) &&
+        put(data,"PXIeInputArm",0) && put(data,"PXIeInputCanWait",0) &&
+        put(data,"PXIeInputTarget",2) && put(data,"PXIeInputOrigin",0) &&
+        put(data,"PXIeInputSeries",0) && put(data,"PXIeInputCanPair",0) &&
+        put(data,"PXIeInputHoldoffTicks",0) && put(data,"PXIeInputDeadlineUS",0));
+    const bool ok=diagnostics && epoch &&
         (!lease.stimulus || put(data,"PXIeInputStimulus",1)) &&
         (!lease.internal || lease.stimulus || put(data,"PXIeManualSource",1)) &&
         (!lease.internal || lease.stimulus || topaz::analog::manual::returnKey(run.key) ||
@@ -851,7 +876,12 @@ static kern_return_t inputLocked(PXIeClient_IVars *client,PXIeProbe *probe,uint6
         }
         run=new Controller{};
         if (!run) return kIOReturnNoMemory;
+        if constexpr (!local) {
+            if (lease.fresh() && s->recordings.rollingReady())
+                run->session.afterLive(s->recordings.rollingStop);
+        }
         if (!run->begin(lease,s->attachment.entry,request)) return kIOReturnNotReady;
+        s->sealedInput={};
         auto pci=s->pci;
         Port port{pci,0,{}};
         auto reason=fast::Failure::context;
@@ -908,6 +938,15 @@ static kern_return_t inputLocked(PXIeClient_IVars *client,PXIeProbe *probe,uint6
         run->abort(lease,page,fast::Failure::publish);
         s->verified=s->compatible=false;
         return kIOReturnError;
+    }
+    if constexpr (!local) {
+        if (ok && lease.closed() && !s->quarantine) {
+            const auto &capture=run->session.outcome();
+            const auto &control=run->session.report().control;
+            if (capture.restored() && control.finalState==1 &&
+                (capture.received() || capture.noTransfer()))
+                s->sealedInput={control.afterRaw,control.afterRecords,true};
+        }
     }
     return ok ? kIOReturnSuccess:kIOReturnError;
 }
@@ -1503,7 +1542,7 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
         *memory=ivars->fullMemory;
         return kIOReturnSuccess;
     }
-    if (!state->inputLease.fresh() && !(full && (state->inputLease.repeatable() || state->inputLease.resumable()))) return kIOReturnBusy;
+    if (!state->inputLease.fresh() && !(rolling && inputHandoff(state)) && !(full && (state->inputLease.repeatable() || state->inputLease.resumable()))) return kIOReturnBusy;
     if (joint) {
         if (ivars->jointMemory) {
             ivars->jointMemory->retain();
@@ -2671,7 +2710,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         auto feed=ivars->feedMemory ? &ivars->feed : nullptr;
         const bool conditioned=source==PXIeRingAfterFront;
         if (rolling) {
-            if (!conditioned || feed || state->checked!=2 || prior || !state->inputLease.fresh())
+            if (!conditioned || feed || state->checked!=2 || prior || (!state->inputLease.fresh() && !inputHandoff(state)))
                 return kIOReturnNotReady;
             const auto method=uint32_t(selector);
             const auto request=args->scalarInput[2];

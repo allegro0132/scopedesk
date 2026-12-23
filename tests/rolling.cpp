@@ -190,7 +190,7 @@ using ObjectPool=WindowObjects<MapBackend>;
 
 
 template<unsigned divider>
-static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=LiveFault::none,FILE *file=nullptr,bool compact=false,uint32_t tag=0) {
+static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=LiveFault::none,FILE *file=nullptr,bool compact=false,uint32_t tag=0,topaz::record::Handoff handoff={}) {
     const uint64_t rid=tag==PXIeLaunchListener ? 0xcaff:0xcafe;
     using Pair=RollingPair<divider>;
     using Wave=typename Pair::Wave;
@@ -204,7 +204,8 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
     if (divider%5) c.fractionalDivider=divider;
     assert(PXIeRollingDivisor(method)==divider);
     c.simulatedStep=Wave::blockBytes;
-    c.previous=book.rollingStop;
+    c.previous=handoff.fromBuffer ? handoff.raw:book.rollingStop;
+    c.initialRecords=unsigned(handoff.records);
     c.fault=fault;
     if (fault==LiveFault::stale) c.previous+=64;
     if (fault==LiveFault::staleHigh) c.previous^=1ull<<32;
@@ -232,6 +233,7 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
     Front<RollingBus,RollingBus> front(&c,7,c,&c.available);
     assert(front.resolve(&cal,&sweep,0));
     RollingState s(out,rid,method,book,tag);
+    s.result.handoff=handoff;
     assert(book.canMap() && s.previous==book.rollingStop && !s.begin(book,0));
     out.largeMapping=large ? 0:2;
     assert(!s.begin(book,PXIeRollingRequest(s.round)));
@@ -396,6 +398,15 @@ static void exportTransport(const char *dir,unsigned rate,unsigned selector,unsi
 
 int main(int argc,char **argv) {
     geometry();
+    if (argc==1) {
+        Journal alternating;
+        trial<50>(PXIeRolling200,alternating,3);
+        trial<50>(PXIeRolling200,alternating,3,LiveFault::none,nullptr,false,0,{0,16,true});
+        trial<50>(PXIeRolling200,alternating,3,LiveFault::none,nullptr,false,0,{8192,1,true});
+        assert(alternating.closed==3);
+        trial<50>(PXIeRolling200,alternating,3,LiveFault::stale,nullptr,false,0,{8192,0,true});
+        assert(!alternating.canMap());
+    }
     Journal book;
     if (argc==3 && (!strcmp(argv[1],"--paired") || !strcmp(argv[1],"--paired250") ||
                     !strcmp(argv[1],"--paired263") || !strcmp(argv[1],"--paired270") || !strcmp(argv[1],"--paired278"))) {

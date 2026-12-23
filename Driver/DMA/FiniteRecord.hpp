@@ -48,7 +48,23 @@ constexpr uint32_t inputStatus(unsigned loadMask) {
 constexpr bool inputMatches(uint32_t word,unsigned loadMask) {
     return loadMask<=3 && word==inputStatus(loadMask);
 }
+// Only the service fills this from an accepted transfer. These values
+// qualify a stopped counter snapshot, never an address, length or grant.
+struct Handoff {
+    uint64_t raw=0, records=0;
+    bool fromBuffer=false;
+    bool active() const {return fromBuffer || raw;}
+    bool matches(uint64_t bytes,uint64_t count) const {
+        if (!active() || PXIeStampAPI<PXIeHandoffAPI) return false;
+        if (fromBuffer) {
+            if (records>16 || raw%8 || (raw && raw<64)) return false;
+        } else if (records || raw<PXIeBulkWindowBytes || raw%64) return false;
+        return (!bytes && !count) || (bytes==raw && count==records);
+    }
+};
+
 struct Result {
+    Handoff handoff{};
     bool attempted=false, finished=false, rearmed=false;
     // Pinned only by the passive controller using a sealed last reference.
     // Other users of rearmed must keep their original two-slot rules.
@@ -158,6 +174,10 @@ struct Result {
     template<unsigned slots=segments>
     bool slotReady(unsigned loadMask=0) const {
         static_assert(slots==1 || slots==2 || slots==4 || slots==8 || slots==16);
+        if (handoff.active())
+            return !handoff.fromBuffer && handoff.matches(initialRaw,initialRecords) &&
+                !raw && !afterRaw && records==slots && afterRecords==slots &&
+                state==10 && inputMatches(status,loadMask);
         if (resumedJointSteps)
             return !loadMask && jointBaseline<slots>() && !raw && !afterRaw && records==slots &&
                 afterRecords==slots && state==10 && status==0xc03;
@@ -555,7 +575,12 @@ struct Capture {
         // open bytes. A previous streaming stop must
         // have zero records and either its own byte cursor or zero.
         if (!counts(r.initialRaw,r.initialRecords)) return false;
-        if (rollingStop) {
+        if (r.handoff.active()) {
+            if (previous || priorTurn || r.resumedInputDepth || r.resumedJointSteps || r.quietCursor ||
+                (r.handoff.fromBuffer ? !(ring && blocks && clockPair) :
+                    (!shared || !restoreAnalog || jointListener || extendedSteps || rollingStop)) ||
+                !r.handoff.matches(r.initialRaw,r.initialRecords)) return r.fail(Error::count);
+        } else if (rollingStop) {
             if (r.initialRecords || (r.initialRaw && r.initialRaw!=rollingStop))
                 return r.fail(Error::count);
         } else if (r.resumedJointSteps) {

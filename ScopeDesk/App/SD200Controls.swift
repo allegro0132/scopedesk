@@ -254,7 +254,7 @@ struct SD200Controls: View {
                         }.font(.callout)
                     } else {
                         #if PXIE_NATIVE_DESK
-                        if desk.clockTarget != nil || desk.hasClock {
+                        if !desk.devices.bufferMode && (desk.clockTarget != nil || desk.hasClock) {
                             DeskClockButton(desk:desk)
                         }
                         if !desk.devices.bufferMode && (desk.liveTarget != nil || desk.liveRecording != nil) {
@@ -263,7 +263,7 @@ struct SD200Controls: View {
                         #endif
                         if target.cards.contains(where:{$0.probe["OscStep"] != nil}) {
                             DeskHint(L("Use Clock sync to continue this reference session or capture the two test points."))
-                        } else if !target.hasLiveHistory {actions(target)}
+                        } else if !target.hasLiveHistory || target.canResumeBuffer {actions(target)}
                         else {DeskHint(L("Use Record in Live for history clips, timed or continuous recording."))}
                     }
                 } else {

@@ -91,10 +91,12 @@ struct DeskDeviceToolbar: View {
     @ObservedObject var language: DeskLanguage
 
     var body: some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 10) {
             PulseMark().frame(width: 32, height: 24)
-            Text("ScopeDesk").font(.system(size: 19, weight: .semibold))
-            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(DeskColor.muted)
+            ViewThatFits(in:.horizontal) {
+                Text("ScopeDesk").font(.system(size:19,weight:.semibold)).fixedSize()
+                Color.clear.frame(width:0,height:1)
+            }
             Button(L("Chassis & cards")) {desk.openHardwareSettings()}
                 .buttonStyle(.borderless).disabled(desk.locked)
             #if PXIE_NATIVE_DESK
@@ -109,13 +111,13 @@ struct DeskDeviceToolbar: View {
             }
             Spacer(minLength:2)
             #if PXIE_NATIVE_DESK
-            if desk.clockTarget != nil || desk.hasClock {
+            if !desk.devices.bufferMode && (desk.clockTarget != nil || desk.hasClock) {
                 DeskClockButton(desk:desk,compact:true)
             }
             #endif
             Toggle(L("Auto-connect"), isOn: Binding(get: { desk.devices.automatic },
                                                     set: { desk.setAutomatic($0) }))
-                .toggleStyle(.switch).controlSize(.small).disabled(desk.locked)
+                .toggleStyle(.switch).controlSize(.small).fixedSize().disabled(desk.locked)
             Button { desk.rescanDevices() } label: {
                 Label(desk.devices.automatic ? L("Rescan") : L("Connect once"), systemImage: "arrow.clockwise")
                     .frame(height: 27)
@@ -125,11 +127,14 @@ struct DeskDeviceToolbar: View {
             DeskDivider(vertical: true).frame(height: 20)
             LanguageMenu(language: language)
             Button {desk.showingPairLibrary=true} label:{
-                Label(L("Dual-card recordings"),systemImage:"tray.full")
+                ViewThatFits(in:.horizontal) {
+                    Label(L("Dual-card recordings"),systemImage:"tray.full").fixedSize()
+                    Image(systemName:"tray.full").accessibilityLabel(L("Dual-card recordings"))
+                }
             }
             .buttonStyle(.borderless)
             .disabled(desk.locked || desk.streamLibrary==nil)
-            .accessibilityIdentifier("desk.openLocalPairs")
+            .help(L("Dual-card recordings")).accessibilityIdentifier("desk.openLocalPairs")
             Button { desk.choose() } label: { Label(L("Open"), systemImage: "folder") }
                 .buttonStyle(.plain).keyboardShortcut("o").disabled(desk.locked)
             Button {
@@ -141,7 +146,7 @@ struct DeskDeviceToolbar: View {
                     .background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 6))
             }.buttonStyle(.plain).disabled(desk.locked)
         }
-        .font(.system(size: 12, weight: .medium))
+        .font(.system(size: 12, weight: .medium)).lineLimit(1)
         .padding(.horizontal, 18).frame(height: 60).background(DeskColor.panel)
     }
 
@@ -179,7 +184,6 @@ struct DeskDeviceWorkspace: View {
     @State private var signalMap:DeskSignalMap?
     private var devices: DeskDevices { desk.devices }
     private var state: DeskDeviceState { devices.state }
-    @AppStorage("ScopeDesk.startInBuffer") private var startInBuffer=false
     private var completedLaunch:SD200Target? {
         guard state == .finished,devices.observation.state == .finished,
               let status=devices.observation.trusted,status==desk.hardware,
@@ -197,8 +201,8 @@ struct DeskDeviceWorkspace: View {
                 VStack(alignment: .leading, spacing: 18) {
                     header
                     if devices.bufferMode,let target=desk.hardware.flatMap({try? SD200Target($0)}) {
-                        if target.hasLiveHistory {
-                            Label(L("Buffer requires a fresh driver binding after Live. Your Live history is still available."),systemImage:"exclamationmark.triangle")
+                        if target.hasLiveHistory && !target.canResumeBuffer {
+                            Label(L("Buffer unavailable. Check the last transfer and driver status."),systemImage:"exclamationmark.triangle")
                                 .foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
                         } else if !devices.trigger,devices.selectedCard != nil {
                             DeskDeviceMethods(desk:desk,target:target)
@@ -283,10 +287,6 @@ struct DeskDeviceWorkspace: View {
                 .padding(.horizontal, 10).padding(.vertical, 5)
                 .background(state.tint.opacity(0.10), in: Capsule())
                 Spacer()
-                if devices.bufferMode {
-                    Toggle(L("Start in Buffer"),isOn:$startInBuffer).toggleStyle(.switch).controlSize(.small)
-                        .help(L("Open Buffer on launch without starting Live."))
-                }
                 if devices.scanning {
                     ProgressView().controlSize(.small)
                 } else if let time = devices.checkedAt {
@@ -1006,6 +1006,13 @@ struct DeskConnectionControls: View {
                         DeskHint(L("This host package does not advertise a ScopeDesk connection. Install the matching integrated host."))
                     }
                 }
+                #if PXIE_NATIVE_DESK
+                if desk.canEnableDriver {
+                    Button(devices.state == .incompatible ? L("Update driver"):L("Enable driver"),action:desk.enableDriver)
+                        .buttonStyle(.borderedProminent).disabled(desk.locked || desk.driverRequest != nil)
+                    if let message=desk.driverMessage {Text(message).font(.caption)}
+                }
+                #endif
                 if devices.state.needsDriverInfo {
                     DeskRegisteredDrivers(check:desk.driverCheck)
                     Text(L("Driver on each port")).font(.caption.weight(.semibold))
