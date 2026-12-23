@@ -903,26 +903,134 @@ final class DeskModel: ObservableObject {
     @Published private(set) var driverRequest:ExtensionRequest?
     @Published private(set) var driverMessage:String?
 
-    var canEnableDriver:Bool {
-        if devices.state == .noService {return true}
-        guard devices.state == .incompatible,let cards=devices.observation.status?.cards,cards.count==2 else {return false}
-        return cards.allSatisfy { (1...SD200Target.versionNumber).contains($0.probe["ProbeVersion"] ?? 0) }
+    @Published private(set) var driverProgress: DeskDriverStep?
+
+    @Published private(set) var continuingDriverUpdate = false
+    private var upgradeCards: [UInt64]?
+    private var upgradeDeadline: ContinuousClock.Instant?
+    private var attemptedServices: [UInt64] = []
+
+    var driverStep: DeskDriverStep? {
+        guard devices.state == .noService || devices.state == .incompatible ||
+              (continuingDriverUpdate && devices.state == .empty) else { return nil }
+        let versions = devices.observation.status?.cards.map { $0.probe["ProbeVersion"] } ?? []
+        let step = DeskDriverStep.resolve(driverCheck, target: SD200Target.versionNumber,
+                                          versions: versions, incompatible: devices.state == .incompatible)
+        if step == .newerApp { return step }
+        if case .previousUpdate = step, driverRequest == nil, driverProgress != .restart { return step }
+        return driverProgress ?? step
     }
+
+    func openDriverSettings() {
+        if let url = URL(string:"x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
     func enableDriver() {
-        guard !locked,driverRequest==nil,canEnableDriver else {return}
-        do {try SD200Plan.checkedHost()} catch {driverMessage=error.scopeDescription;return}
-        driverMessage=nil
-        driverRequest=ExtensionRequest { [weak self] message,code in
+        guard !locked, !waitingForDevice, !devices.scanning, driverRequest == nil,
+              driverStep == .install || driverStep == .update else { return }
+        do { try SD200Plan.checkedHost() } catch { driverMessage = error.scopeDescription; return }
+        driverMessage = nil
+        if !devices.bufferMode && liveRecording == nil && playback == nil { presentLive() }
+        rememberUpgradeCards()
+        driverProgress = .checking
+        driverRequest = ExtensionRequest { [weak self] message, code in
             Task { @MainActor in
-                guard let self else {return}
-                self.driverMessage=message
-                if code != nil {
-                    self.driverRequest=nil
-                    self.rescanDevices()
+                guard let self, let request = self.driverRequest else { return }
+                guard let code else {
+                    if self.driverProgress != .approval {
+                        self.driverProgress = .approval
+                        self.openDriverSettings()
+                    }
+                    return
                 }
+                self.driverRequest = nil
+                if code != 0 {
+                    self.upgradeCards = nil
+                    self.driverMessage = request.extensionNotFound
+                        ? L("macOS could not activate the driver (Code 4). Check again after the previous update finishes. If this persists, reinstall ScopeDesk in Applications.")
+                        : message
+                    self.driverProgress = nil
+                    self.rescanDevices()
+                    return
+                }
+                if request.restartRequired {
+                    self.upgradeCards = nil
+                    self.driverProgress = .restart
+                } else {
+                    self.verifyReplacement()
+                }
+                self.rescanDevices()
             }
         }
         driverRequest?.submit(activate:true)
+    }
+
+    private func rememberUpgradeCards() {
+        guard showingLive, liveRecording == nil, playback == nil,
+              let cards = devices.observation.status?.cards, cards.count == 2 else { return }
+        upgradeCards = cards.map(\.registryID)
+        upgradeDeadline = .now.advanced(by: .seconds(120))
+    }
+
+    private func verifyReplacement() {
+        guard driverProgress != .verifying else { return }
+        driverProgress = .verifying
+        Task { [weak self] in
+            for _ in 0..<6 {
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                guard let self, self.driverProgress == .verifying else { return }
+                if self.devices.state.linked || self.locked || self.devicesSleeping { break }
+                self.rescanDevices()
+            }
+            if self?.driverProgress == .verifying { self?.driverProgress = nil }
+        }
+    }
+
+    func resumeDriverUpgrade(_ entries: [DeskDriverEntry]) {
+        if case .previousUpdate = driverStep {
+            continuingDriverUpdate = true
+            driverMessage = nil
+            return
+        }
+        if driverStep == .attach { driverMessage = nil }
+        guard !locked, !waitingForDevice, driverRequest == nil, driverProgress != .restart,
+              devices.state == .incompatible, let status = devices.observation.status,
+              entries.contains(.init(build: SD200Target.versionNumber, state: .enabled)) else { return }
+        let services = status.cards.compactMap(\.serviceID)
+        guard services.count == 2, services != attemptedServices else { return }
+        if upgradeCards == nil { rememberUpgradeCards() }
+        guard DeskDriverEntry.canRetire(entries, target: SD200Target.versionNumber, cards: status.cards) else { return }
+        attemptedServices = services
+        verifyReplacement()
+        Task {
+            do {
+                try await Task.detached(priority: .userInitiated) { try TopazClient.retirePair(status) }.value
+            } catch {
+                driverMessage = L("The cards could not be released together. Close other capture apps and check again.")
+            }
+            rescanDevices()
+        }
+    }
+
+    func finishDriverUpgrade(_ result: DeskObservation) {
+        guard result.state.linked, driverRequest == nil, devices.observation == result else { return }
+        defer { upgradeCards = nil; upgradeDeadline = nil; attemptedServices = [] }
+        guard let expected = upgradeCards, let deadline = upgradeDeadline, ContinuousClock.now < deadline,
+              showingLive, !devices.bufferMode, request.source == .device, !locked, !waitingForDevice,
+              playback == nil, liveRecording == nil, liveActive == nil,
+              result.trusted?.cards.map(\.registryID) == expected, tablePreview == .loaded,
+              liveTarget != nil else { return }
+        presentLive()
+        startLive()
+    }
+
+    func clearResolvedDriverRequest() {
+        guard devices.state.linked, driverRequest == nil else { return }
+        if continuingDriverUpdate { continuingDriverUpdate = false }
+        if driverProgress != nil { driverProgress = nil }
+        if driverMessage != nil { driverMessage = nil }
     }
 
     @Published private var lastClockNote:DeskProbeChain.Note?

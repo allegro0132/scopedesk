@@ -107,7 +107,7 @@ enum TopazClient: String, CaseIterable {
     #if PXIE_DMA_MAP
     #if PXIE_DMA_LINK
     #if PXIE_DMA_STAMP
-    static let version = 305
+    static let version = 306
     static let api = UInt64(PXIeStampAPI)
     var streamCommand: String { "stream-blocks-\(name.lowercased())-once" }
     var repeatCommand: String { "live-repeat-\(name.lowercased())-once" }
@@ -214,6 +214,42 @@ enum TopazClient: String, CaseIterable {
         }
         throw ScopeError("Could not find the driver for board \(name) bound to this host")
     }
+
+    #if PXIE_NATIVE_DESK
+    /// Called only after macOS has enabled our replacement. Open both exact
+    /// service instances and reserve both before asking either one to exit.
+    static func retirePair(_ previous: InstrumentStatus) throws {
+        try SD200Plan.checkedHost()
+        try SD200Native.serialized {
+            let scan = try Chassis.scanForDesk()
+            let cards = scan.chassis.cards
+            guard scan.other == 0, cards.count == 2, cards.map(\.port) == [2,3],
+                  cards.map(\.serviceID) == previous.cards.map(\.serviceID),
+                  cards.map(\.registryID) == previous.cards.map(\.registryID),
+                  let old = cards.first?.probe["ProbeVersion"], old >= 306, old < version,
+                  cards.allSatisfy({ $0.probe["ProbeVersion"] == old && $0.probe["UpgradeProtocol"] == 1 &&
+                      $0.probe["IDStatus"] == 1 && $0.probe["ChassisPort"] == $0.port &&
+                      $0.serviceID != nil && $0.probe["PCICommand"] == 0 }) else { throw SD200Plan.changed }
+            try scan.chassis.verifyTunnelMembers()
+            let a = try TopazClient.a.connection(cards[0])
+            defer { IOServiceClose(a) }
+            let b = try TopazClient.b.connection(cards[1])
+            defer { IOServiceClose(b) }
+            func send(_ selector: Int, _ client: io_connect_t, _ card: Endpoint) throws {
+                let input = [UInt64(0x51600000 + old - 5), card.registryID]
+                var receipt: UInt64 = 0
+                var count: UInt32 = 1
+                guard IOConnectCallScalarMethod(client, UInt32(selector), input, 2, &receipt, &count) == KERN_SUCCESS,
+                      count == 1, receipt == card.registryID else { throw SD200Plan.changed }
+            }
+            try send(PXIeReserveUpgrade, a, cards[0])
+            try send(PXIeReserveUpgrade, b, cards[1])
+            guard try Chassis.scan() == scan.chassis else { throw SD200Plan.changed }
+            try send(PXIeReleaseUpgrade, a, cards[0])
+            try send(PXIeReleaseUpgrade, b, cards[1])
+        }
+    }
+    #endif
 
     private func error(_ action: String, _ code: kern_return_t) -> ScopeError {
         ScopeError("\(action) (IOKit " + String(format: "0x%08X", code) + ")")

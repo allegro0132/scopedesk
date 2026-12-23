@@ -10,7 +10,7 @@
 #include "ProbeState.hpp"
 #include "Topaz/TopazLoader.hpp"
 #if defined(PXIE_DMA_STAMP)
-constexpr unsigned version = 305;
+constexpr unsigned version = 306;
 #elif defined(PXIE_DMA_WIDE)
 constexpr unsigned version = 17;
 #elif defined(PXIE_DMA_LINK)
@@ -219,6 +219,9 @@ kern_return_t IMPL(PXIeProbe, Start)
             !put(props, "PXIeFPGASignature", identity.fpgaSignature) ||
 #ifdef PXIE_PIN_CHASSIS
             !put(props, "PXIeChassisPort", attachment.port) ||
+#endif
+#ifdef PXIE_DMA_STAMP
+            !put(props, "PXIeUpgradeProtocol", 1) ||
 #endif
             !put(props, "PXIeProbeVersion", version) ||
             !put(props, "PXIeChannels", subsystem == 0x76d01093u ? 2 : 4) ||

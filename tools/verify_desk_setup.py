@@ -40,7 +40,7 @@ class DeskInventory(NativePair):
     """Read the cold, signed host and independent inventories before setup."""
 
     def __init__(self, root, version=274):
-        require(type(version) is int and version in (274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305), "unrecognized setup version")
+        require(type(version) is int and version in (274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306), "unrecognized setup version")
         super().__init__(version, Path(root))
         self.prefix = ""
 
@@ -260,7 +260,7 @@ def verify(root, paired=None, *, groups=None, version=274, full_bandwidth=False,
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
-    parser.add_argument("--version", type=int, choices=(274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305), default=274)
+    parser.add_argument("--version", type=int, choices=(274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306), default=274)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--full-bandwidth", action="store_true",
                       help="require the full-bandwidth 1 MΩ setup for subsequent Buffer captures")

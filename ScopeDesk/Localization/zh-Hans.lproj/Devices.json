@@ -1,4 +1,8 @@
 {
+  "macOS enabled v{1}, but v{0} is still exiting. Close other capture apps and check again. If this persists, save your work and restart the Mac. Leave MXI cables connected.": "macOS 已启用 v{1}，v{0} 仍在退出。请关闭其他采集应用后点「重新检查」。若仍卡住，请保存工作并重启 Mac。保持 MXI 线连接。",
+  "Waiting for v{0} to exit. Check again before updating v{1}.": "正在等待 v{0} 退出。请点「重新检查」，等 v{1} 可以更新后再继续。",
+  "The new driver is enabled. ScopeDesk will check both cards when they are detected.": "新驱动已启用。检测到板卡后，ScopeDesk 会自动检查两张卡。",
+  "macOS could not activate the driver (Code 4). Check again after the previous update finishes. If this persists, reinstall ScopeDesk in Applications.": "macOS 无法激活驱动（代码 4）。请等待上一次更新结束后重新检查。若仍失败，请将 ScopeDesk 重新安装到「应用程序」。",
   "Update driver": "更新驱动",
   "Enable driver": "启用驱动",
   "Recorded ADC waveform · L{0} · 5 ms": "实测 ADC 波形 · L{0} · 5 ms",
@@ -674,5 +678,16 @@
   "Dual-card start check": "双卡启动自检",
   "Shared start timing": "共同启动时序",
   "Checking the saved start receipt…": "正在核对已保存的启动回执…",
-  "Start details unavailable. Load the driver reports to check the receipt.": "暂时无法显示启动详情。请载入详细检查报告以核对回执。"
+  "Start details unavailable. Load the driver reports to check the receipt.": "暂时无法显示启动详情。请载入详细检查报告以核对回执。",
+  "A newer driver was detected. Install the matching or newer ScopeDesk in Applications.": "检测到更高版本的驱动。请在「应用程序」中安装匹配或更新版本的 ScopeDesk。",
+  "Check again": "重新检查",
+  "Checking the driver on both cards…": "正在核对两张卡实际运行的驱动…",
+  "Checking the driver with macOS…": "正在向 macOS 查询驱动状态…",
+  "Driver setup": "驱动更新向导",
+  "Keep ScopeDesk open. In General → Login Items & Extensions → Drivers, enable ScopeDesk (PXIeProbe) and approve the macOS prompt.": "保持 ScopeDesk 打开。在「通用 → 登录项与扩展 → 驱动程序」中启用 ScopeDesk（PXIeProbe），按系统提示授权。",
+  "Required v{0}   ·   A {1}   ·   B {2}": "需要 v{0}   ·   A 卡 {1}   ·   B 卡 {2}",
+  "Waiting for both cards. Keep MXI cables connected. If the old driver stays attached, save your work and restart the Mac.": "正在等待双卡连接。请保持 MXI 线连接。若旧驱动一直未退出，请保存工作并重启 Mac。",
+  "macOS requires a restart to finish this update. Save your work before restarting.": "macOS 要求重新启动才能完成本次更新。请先保存工作。",
+  "The cards could not be released together. Close other capture apps and check again.": "未能同时释放两张卡。请关闭其他采集应用后重新检查。",
+  "Use the driver included with ScopeDesk. If macOS asks, approve with Touch ID or an administrator password.": "使用 ScopeDesk 随附的驱动。按 macOS 提示使用触控 ID 或管理员密码授权。"
 }

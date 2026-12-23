@@ -70,11 +70,16 @@ extension DeskModel {
     /// Run outside the link and calibration paths and never on a healthy
     /// connection. Idle inventory ticks must not launch any processes.
     func updateDriverInfo(_ origin:DeskObservation,using source:DeskDiscovery,refresh:Bool) {
-        guard origin.state.needsDriverInfo, !origin.endpoints.isEmpty else {
+        var inspect = origin.state.needsDriverInfo && !origin.endpoints.isEmpty
+        #if PXIE_NATIVE_DESK
+        // Keep the in-progress upgrade visible while the legacy driver unloads.
+        if continuingDriverUpdate && origin.state == .empty { inspect = true }
+        #endif
+        guard inspect else {
             clearDriverInfo()
             return
         }
-        guard !devicesSleeping,devices.displaying,!locked,let query=source.driverListing,
+        guard !devicesSleeping,(devices.displaying || showingLive),!locked,let query=source.driverListing,
               driverLookup==nil,driverCheck == .idle || refresh else {return}
         let token=UUID()
         driverLookupToken=token
@@ -93,8 +98,57 @@ extension DeskModel {
                 self.driverCheck = .idle
                 return
             }
-            if let result {self.driverCheck = .observed(result)}
+            if let result {
+                self.driverCheck = .observed(result)
+                #if PXIE_NATIVE_DESK
+                self.resumeDriverUpgrade(result)
+                #endif
+            }
             else {self.driverCheck = .unavailable}
         }
+    }
+}
+
+/// Registration and card attachments can change independently during replacement.
+enum DeskDriverStep: Equatable {
+    case previousUpdate(Int, Int), attach
+    case checking, install, update, approval, verifying, reconnect, restart, newerApp
+
+    static func resolve(_ check: DeskDriverCheck, target: Int, versions: [Int?],
+                        incompatible: Bool) -> Self {
+        if versions.compactMap({ $0 }).contains(where: { $0 > target }) { return .newerApp }
+        switch check {
+        case .idle, .checking: return .checking
+        case .observed(let entries):
+            if entries.contains(where: { $0.build > target && [.enabled,.approval,.disabled].contains($0.state) }) {
+                return .newerApp
+            }
+            switch entries.first(where: { $0.build == target })?.state {
+            case .approval, .disabled: return .approval
+            case .reboot: return .restart
+            case .removing: return .reconnect
+            case .enabled: return versions.isEmpty ? .attach : .reconnect
+            default: break
+            }
+            if let enabled = entries.first(where: { $0.build < target && $0.state == .enabled }) {
+                // sysextd rejects a third activation until the previous upgrade finishes.
+                if let old = entries.first(where: { $0.state == .removing && $0.build < enabled.build }) {
+                    return .previousUpdate(old.build, enabled.build)
+                }
+                return .update
+            }
+        case .unavailable: break
+        }
+        return incompatible ? .update : .install
+    }
+}
+
+extension DeskDriverEntry {
+    static func canRetire(_ entries: [Self], target: Int, cards: [InstrumentStatus.Card]) -> Bool {
+        guard cards.map(\.port) == [2,3], let old = cards.first?.probe["ProbeVersion"],
+              old >= 306, old < target, entries.filter({ $0.state == .enabled }).map(\.build) == [target],
+              entries.contains(.init(build: old, state: .removing)),
+              Set(cards.compactMap(\.serviceID)).count == 2 else { return false }
+        return cards.allSatisfy { $0.probe["ProbeVersion"] == old && $0.probe["UpgradeProtocol"] == 1 }
     }
 }

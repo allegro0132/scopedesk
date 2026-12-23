@@ -48,6 +48,7 @@ extern const uint8_t imageEnd[] asm("section$end$__TEXT$__pxiecfg");
 
 struct PXIeClient_IVars {
     PXIeProbe *probe = nullptr;
+    bool reserved = false;
 #ifdef PXIE_DMA_STAMP
     IOBufferMemoryDescriptor *ticketMemory=nullptr;
     IOBufferMemoryDescriptor *launchMemory=nullptr;
@@ -116,7 +117,7 @@ bool PXIeClient::init()
 void PXIeClient::free()
 {
     if (ivars) {
-        if (ivars->probe) ivars->probe->release();
+
 #ifdef PXIE_DMA_STAMP
         if (ivars->ticketMemory) ivars->ticketMemory->release();
         if (ivars->launchMemory) ivars->launchMemory->release();
@@ -151,6 +152,12 @@ void PXIeClient::free()
         delete ivars->jointInputEight;
         delete ivars->jointInputSixteen;
 #endif
+        if (auto probe = ivars->probe) {
+            auto &clients = probe->ivars->clients;
+            if (ivars->reserved) __atomic_store_n(&clients, 0u, __ATOMIC_RELEASE);
+            else __atomic_fetch_sub(&clients, 1u, __ATOMIC_ACQ_REL);
+            probe->release();
+        }
         delete ivars;
     }
     super::free();
@@ -160,7 +167,13 @@ kern_return_t IMPL(PXIeClient, Start)
 {
     auto probe = OSDynamicCast(PXIeProbe, provider);
     if (!probe) return kIOReturnUnsupported;
+    auto &clients = probe->ivars->clients;
+    uint32_t count = __atomic_load_n(&clients, __ATOMIC_ACQUIRE);
+    if (count >= UINT32_MAX - 1 || !__atomic_load_n(&probe->ivars->online, __ATOMIC_ACQUIRE) ||
+        !__atomic_compare_exchange_n(&clients, &count, count+1, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        return kIOReturnBusy;
     auto status = Start(provider, SUPERDISPATCH);
+    if (status != kIOReturnSuccess) __atomic_fetch_sub(&clients, 1u, __ATOMIC_ACQ_REL);
     if (status == kIOReturnSuccess) {
         probe->retain();
         ivars->probe = probe;
@@ -1668,6 +1681,29 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         return kIOReturnNotReady;
     auto state = probe->ivars;
     if (!state->attachment.entry || args->scalarInput[1] != state->attachment.entry) return kIOReturnBadArgument;
+#ifdef PXIE_DMA_STAMP
+    if (selector == PXIeReserveUpgrade || selector == PXIeReleaseUpgrade) {
+        if (args->scalarOutputCount != 1) return kIOReturnBadArgument;
+        topaz::Lock lock(state->busy);
+        if (!lock.flag || state->quarantine || !state->verified ||
+            !__atomic_load_n(&state->online, __ATOMIC_ACQUIRE)) return kIOReturnBusy;
+        if (selector == PXIeReserveUpgrade) {
+            uint32_t sole = 1;
+            if (!__atomic_compare_exchange_n(&state->clients, &sole, UINT32_MAX, false,
+                                             __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return kIOReturnBusy;
+            ivars->reserved = true;
+        } else {
+            if (!ivars->reserved) return kIOReturnNotPermitted;
+            // Asynchronous DriverKit teardown. Never terminate the PCI provider.
+            auto result = probe->Terminate(0);
+            if (result != kIOReturnSuccess) return result;
+            __atomic_store_n(&state->online, 0u, __ATOMIC_RELEASE);
+        }
+        args->scalarOutput[0] = state->attachment.entry;
+        return kIOReturnSuccess;
+    }
+    if (ivars->reserved) return kIOReturnBusy;
+#endif
     if (selector == PXIeTopazQuery) {
         if (args->scalarOutputCount != 3) return kIOReturnBadArgument;
         args->scalarOutput[0] = clientAPI;

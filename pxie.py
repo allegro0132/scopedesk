@@ -9,7 +9,7 @@ import time
 
 MODELS = {0x76d0: 2, 0x76d1: 4}
 BAR0_BYTES = 256 * 1024
-MAX_PROBE_VERSION = 305
+MAX_PROBE_VERSION = 306
 
 
 def bdf_tuple(value):

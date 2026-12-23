@@ -34,9 +34,9 @@ Choose a disk that can sustain the combined input rate. At 200 MB/s per card, tw
 
 Choose **Buffer** beside Live. Select the capture method above the chassis, then select a card and input. Configure the trigger and segments for the selected method. Review the acquisition controls on the right before starting. Choosing Buffer alone never arms a card.
 
-ScopeDesk starts in Live by default. With driver v305, switching to hardware-triggered single-card Buffer stops Live and keeps its history in RAM. Finish the Buffer transfer or wait for the trigger timeout, then choose **Live** and **Restart Live**. Both paths reuse the same verified driver connection with the Live front-end preset. Save any history you need before replacing it. Choose **Chassis & cards** to inspect the controller, ports and input settings.
+ScopeDesk starts in Live by default. With driver v305, switching to hardware-triggered single-card Buffer stops Live and keeps its history in RAM. Finish the Buffer transfer or wait for the trigger timeout, then choose **Live** and **Restart Live**. Both paths reuse the same verified driver connection with the Live front-end preset. Save any history you need before replacing it. Choose **Hardware** to inspect the controller, ports and input settings.
 
-To change the card, rate or memory window, stop Live, edit **Next Live capture** and choose **Restart Live**. Save any unsaved history you want to keep first. Use **Chassis & cards** to inspect the devices.
+To change the card, rate or memory window, stop Live, edit **Next Live capture** and choose **Restart Live**. Save any unsaved history you want to keep first. Use **Hardware** to inspect the devices.
 
 ## Start with the device view
 

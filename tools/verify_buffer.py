@@ -124,7 +124,7 @@ def audit(root, library, count, *, command_times=False, version=281):
     require(library.is_dir() and library.resolve(strict=True) == library.absolute(), "unsafe library")
     require(type(count) is int and 1 <= count <= len(SEQUENCE), "unknown Buffer phase")
     root, library = root.absolute(), library.absolute()
-    require(type(version) is int and version in (281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305), "unsupported Buffer session")
+    require(type(version) is int and version in (281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306), "unsupported Buffer session")
     p = DeskEvidence(root, version)
     setup = verify(root, version=version, full_bandwidth=True)
     require(identical(setup, p.read("verified-setup")), "setup changed")
@@ -181,7 +181,7 @@ if __name__ == "__main__":
     parser.add_argument("root", type=Path)
     parser.add_argument("library", type=Path)
     parser.add_argument("count", type=int, choices=range(1, 5))
-    parser.add_argument("--version", type=int, choices=(281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305), default=281)
+    parser.add_argument("--version", type=int, choices=(281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306), default=281)
     parser.add_argument("--command-times", action="store_true", help="require separate monotonic CLI elapsed times")
     args = parser.parse_args()
     print(json.dumps(audit(args.root, args.library, args.count, command_times=args.command_times,

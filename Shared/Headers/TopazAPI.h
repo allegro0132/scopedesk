@@ -594,7 +594,10 @@ enum {
     PXIePilotReturnAPI = 0x5160012au,
     PXIePulseClockAPI = 0x5160012bu,
     PXIeHandoffAPI = 0x5160012cu,
-    PXIeStampAPI = 0x5160012c,
+    PXIeStampAPI = 0x5160012d,
+    // Stable lifecycle selectors. Never use these for acquisition or register access.
+    PXIeReserveUpgrade = 0x55470001,
+    PXIeReleaseUpgrade = 0x55470002,
     PXIeShortChoiceAPI = 0x516000f4,
     PXIeWideAPI = 0x5160000c,
     PXIeLinkAPI = 0x5160000b,

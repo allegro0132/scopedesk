@@ -74,7 +74,7 @@ struct DeskDeviceButton: View {
         Button { desk.openHardwareSettings() } label: {
             HStack(spacing: 6) {
                 Circle().fill(desk.devices.state.tint).frame(width: 6, height: 6)
-                Text(L("Chassis & cards"))
+                Text(L("Hardware"))
                     .font(.system(size: 12, weight: .medium))
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
             }
@@ -97,7 +97,7 @@ struct DeskDeviceToolbar: View {
                 Text("ScopeDesk").font(.system(size:19,weight:.semibold)).fixedSize()
                 Color.clear.frame(width:0,height:1)
             }
-            Button(L("Chassis & cards")) {desk.openHardwareSettings()}
+            Button(L("Hardware")) {desk.openHardwareSettings()}
                 .buttonStyle(.borderless).disabled(desk.locked)
             #if PXIE_NATIVE_DESK
             DeskLiveButton(desk:desk,compact:true)
@@ -200,6 +200,9 @@ struct DeskDeviceWorkspace: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     header
+                    #if PXIE_NATIVE_DESK
+                    DeskDriverGuide(desk:desk)
+                    #endif
                     if devices.bufferMode,let target=desk.hardware.flatMap({try? SD200Target($0)}) {
                         if target.hasLiveHistory && !target.canResumeBuffer {
                             Label(L("Buffer unavailable. Check the last transfer and driver status."),systemImage:"exclamationmark.triangle")
@@ -996,23 +999,18 @@ struct DeskConnectionControls: View {
                     }
                     if let api = host.linkVersion {
                         Text(L("Host interface · v{0}",api)).foregroundStyle(DeskColor.muted)
+                        #if !PXIE_NATIVE_DESK
                         if api == SD200Target.versionNumber,
                            devices.state == .noService || devices.state == .incompatible,
                            let pane = URL(string:"x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
                             Link(L("Open Login Items & Extensions"),destination:pane)
                                 .help(L("View Driver Extensions in System Settings."))
                         }
+                        #endif
                     } else if [.noService,.incompatible,.accessDenied].contains(devices.state) {
                         DeskHint(L("This host package does not advertise a ScopeDesk connection. Install the matching integrated host."))
                     }
                 }
-                #if PXIE_NATIVE_DESK
-                if desk.canEnableDriver {
-                    Button(devices.state == .incompatible ? L("Update driver"):L("Enable driver"),action:desk.enableDriver)
-                        .buttonStyle(.borderedProminent).disabled(desk.locked || desk.driverRequest != nil)
-                    if let message=desk.driverMessage {Text(message).font(.caption)}
-                }
-                #endif
                 if devices.state.needsDriverInfo {
                     DeskRegisteredDrivers(check:desk.driverCheck)
                     Text(L("Driver on each port")).font(.caption.weight(.semibold))
@@ -1151,3 +1149,78 @@ struct DeskConnectionControls: View {
         }
     }
 }
+
+#if PXIE_NATIVE_DESK
+struct DeskDriverGuide: View {
+    @ObservedObject var desk: DeskModel
+
+    private func version(_ port: Int) -> String {
+        guard let card = desk.devices.list.first(where: { $0.port == port }),
+              let version = card.probe["ProbeVersion"] else { return "—" }
+        return "v" + String(version)
+    }
+
+    private func instruction(_ step: DeskDriverStep) -> String {
+        switch step {
+        case .previousUpdate(let old, let active):
+            if desk.devices.state == .empty {
+                return L("Waiting for v{0} to exit. Check again before updating v{1}.", old, active)
+            }
+            return L("macOS enabled v{1}, but v{0} is still exiting. Close other capture apps and check again. If this persists, save your work and restart the Mac. Leave MXI cables connected.", old, active)
+        case .attach: return L("The new driver is enabled. ScopeDesk will check both cards when they are detected.")
+        case .checking: return L("Checking the driver with macOS…")
+        case .install, .update:
+            return L("Use the driver included with ScopeDesk. If macOS asks, approve with Touch ID or an administrator password.")
+        case .approval:
+            return L("Keep ScopeDesk open. In General → Login Items & Extensions → Drivers, enable ScopeDesk (PXIeProbe) and approve the macOS prompt.")
+        case .verifying: return L("Checking the driver on both cards…")
+        case .reconnect:
+            return L("Waiting for both cards. Keep MXI cables connected. If the old driver stays attached, save your work and restart the Mac.")
+        case .restart:
+            return L("macOS requires a restart to finish this update. Save your work before restarting.")
+        case .newerApp:
+            return L("A newer driver was detected. Install the matching or newer ScopeDesk in Applications.")
+        }
+    }
+
+    var body: some View {
+        if let step = desk.driverStep {
+            HStack(spacing: 16) {
+                Image(systemName: "cpu").font(.title).foregroundStyle(DeskColor.accent)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 14) {
+                        Text(L("Driver setup")).font(.headline)
+                        Text(L("Required v{0}   ·   A {1}   ·   B {2}", SD200Target.versionNumber, version(2), version(3)))
+                            .font(mono(12)).foregroundStyle(DeskColor.amber)
+                    }
+                    Text(instruction(step)).fixedSize(horizontal: false, vertical: true)
+                    if let message = desk.driverMessage {
+                        Text(message).font(.caption).foregroundStyle(DeskColor.amber).textSelection(.enabled)
+                    }
+                }
+                Spacer(minLength: 0)
+                switch step {
+                case .checking, .verifying:
+                    ProgressView().controlSize(.small)
+                case .install, .update:
+                    Button(step == .install ? L("Enable driver") : L("Update driver"), action: desk.enableDriver)
+                        .buttonStyle(.borderedProminent).accessibilityIdentifier("desk.driver.activate")
+                case .approval:
+                    Button(L("Open Login Items & Extensions"), action: desk.openDriverSettings)
+                        .buttonStyle(.borderedProminent)
+                case .previousUpdate, .attach, .reconnect, .restart, .newerApp: EmptyView()
+                }
+                if step != .checking && step != .verifying {
+                    Button(L("Check again"), action: desk.rescanDevices)
+                }
+            }
+            .disabled(desk.locked || desk.waitingForDevice || desk.devices.scanning)
+            .padding(16).background(DeskColor.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                if case .previousUpdate = step { desk.rescanDevices() }
+                else if step == .approval || step == .reconnect || step == .restart { desk.rescanDevices() }
+            }
+        }
+    }
+}
+#endif

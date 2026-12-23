@@ -485,7 +485,7 @@ def inspect_no_start(path,fixture=False,*,table=None,paired=False):
             data==json.dumps(r,sort_keys=True,separators=(',',':'),allow_nan=False).encode(),
             'noncanonical edge report')
     rid=r['registryID']
-    require(type(r['probeVersion']) is int and 207<=r['probeVersion']<=305 and r['card'] in ('A','B') and
+    require(type(r['probeVersion']) is int and 207<=r['probeVersion']<=306 and r['card'] in ('A','B') and
             type(rid) is str and len(rid)<=18 and 0<int(rid,16)<1<<64 and hex(int(rid,16))==rid,
             'edge report identity')
     zeros=('firstEndUS firstProgress firstReceiveUS frames lastAcknowledgement lastEndUS lastProgress '
@@ -839,7 +839,7 @@ def control(report,n,first,last,stats):
     require(source in range(5) and (not source or report['probeVersion']>=87)
             and ('front' in report)==(source==4),'finite source')
     if source==4:
-        require(118<=report['probeVersion']<=305 and ('pairedArm' not in report or report['probeVersion']>=121) and t[15]==(0,0),
+        require(118<=report['probeVersion']<=306 and ('pairedArm' not in report or report['probeVersion']>=121) and t[15]==(0,0),
                 'fixed-front stream version or record count')
         front=front_fields(report,final[1])
         if 'start' in front:
@@ -962,7 +962,7 @@ def inspect(path,fixture=False,*,paired=False,turns=None,retained_block=None,fin
                              'referenceSource','registryID','seconds','sha256','stats','summary',
                              'synchronized','timebaseVerified','trace'},'noncanonical fixed-front stream')
         if paired:
-            require(108<=r['probeVersion']<=305 and
+            require(108<=r['probeVersion']<=306 and
                     (r['seconds']==8 or (r['probeVersion']>=148 and r['seconds'] in (16,40,60,120,300)) or
                      (r['probeVersion']>=166 and r['seconds'] in (4,10,30)) or
                      (r['probeVersion']>=170 and r['seconds'] in (20,150)) or

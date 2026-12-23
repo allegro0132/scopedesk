@@ -617,8 +617,14 @@ extension DeskModel {
         let launch = devices.followStartup && canShowStartupLive && result.status?.cards.isEmpty == false
         if devices.displaying && result.status?.cards.isEmpty == false { devices.followStartup = false }
         applyDeviceRead(result, explicit: force || revalidate)
+        #if PXIE_NATIVE_DESK
+        clearResolvedDriverRequest()
+        #endif
         updateDriverInfo(result,using:source,refresh:force || revalidate)
         await previewSD200Tables(using:source)
+        #if PXIE_NATIVE_DESK
+        if !Task.isCancelled { finishDriverUpgrade(result) }
+        #endif
         guard launch, !Task.isCancelled, !locked, !waitingForDevice, canShowStartupLive,
               devices.observation == result else { return }
         presentLive()

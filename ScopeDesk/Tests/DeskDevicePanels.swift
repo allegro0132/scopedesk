@@ -331,7 +331,38 @@ enum DeskDevicePanels {
                       !model.armed,!model.sdDisconnected,model.sdTransfer==nil else {throw ScopeError(key)}
             }
             let content:AnyView
-            if key.hasPrefix("clock-sync-") {
+            if key.hasPrefix("driver-guide-") {
+                #if PXIE_NATIVE_DESK
+                if key.contains("pending") {
+                    let stuck = [DeskDriverEntry(build:F.version-1,state:.enabled), .init(build:F.version-2,state:.removing)]
+                    model.driverCheck = .observed(stuck)
+                    model.resumeDriverUpgrade(stuck)
+                    model.enableDriver()
+                    guard model.driverStep == .previousUpdate(F.version-2,F.version-1),
+                          model.driverRequest == nil, model.continuingDriverUpdate, model.driverMessage == nil else {
+                        throw ScopeError(key)
+                    }
+                    if key.contains("unplugged") {
+                        model.applyDeviceRead(.init(.empty), explicit:true)
+                        guard model.driverStep == .previousUpdate(F.version-2,F.version-1) else { throw ScopeError(key) }
+                        model.driverCheck = .observed([stuck[0]])
+                        guard model.driverStep == .update else { throw ScopeError(key) }
+                        model.driverCheck = .observed([.init(build:F.version,state:.enabled)])
+                        guard model.driverStep == .attach else { throw ScopeError(key) }
+                    }
+                } else {
+                    let current = key.contains("reconnect")
+                    model.driverCheck = .observed([.init(build:current ? F.version : F.version-1,state:.enabled)])
+                    guard model.driverStep == (current ? .reconnect : .update), model.driverRequest == nil else {
+                        throw ScopeError(key)
+                    }
+                }
+                model.presentLive()
+                content=AnyView(DeskWorkspace(desk:model,language:language))
+                #else
+                throw ScopeError(key)
+                #endif
+            } else if key.hasPrefix("clock-sync-") {
                 #if PXIE_NATIVE_DESK
                 if key.contains("verified") || key.contains("complete") {
                     let n=key.contains("verified") ? 4:7
@@ -803,7 +834,7 @@ enum DeskDevicePanels {
                 try capture("tabs-before")
                 var event=0
                 // Fixed hit targets in the 1450 x 870 Chinese Live fixture.
-                for (name,x) in [("Spectrum",430),("bus",820),("Spectrum",430),("Time",401)] {
+                for (name,x) in [("Spectrum",373),("bus",830),("Spectrum",373),("Time",339)] {
                     let point=NSPoint(x:CGFloat(x),y:bounds.height-30)
                     guard window.isVisible,window.alphaValue==0,bounds.contains(point),window.contentView===host else {throw ScopeError(key)}
                     for kind:NSEvent.EventType in [.leftMouseDown,.leftMouseUp] {
@@ -816,6 +847,8 @@ enum DeskDevicePanels {
                         try await Task.sleep(nanoseconds:30_000_000)
                     }
                     try await Task.sleep(nanoseconds:250_000_000)
+                    guard analysis.plot == (name == "bus" ? .logic : DeskPlot(rawValue:name)),
+                          model.liveActive === live, !live.stopRequested else { throw ScopeError("Wrong Live tab: " + name) }
                     try capture("tabs-"+String(event)+"-"+name)
                 }
             }
@@ -905,6 +938,12 @@ enum DeskDevicePanels {
             bad["RollingReturned"]=0
             let invalid=try SD200Target(F.status(pair(bad)))
             guard invalid.actions(seconds:4).isEmpty,invalid.liveRound(card:"A")==nil else {throw ScopeError("Unsafe restart")}
+            let previous=[F.bridge(),F.card(2,fields:["ProbeVersion":F.version-1]),F.card(3,fields:["ProbeVersion":F.version-1])]
+            let pending=[F.bridge(),F.card(2,fields:["ProbeVersion":F.version-2]),F.card(3,fields:["ProbeVersion":F.version-2])]
+            _=try await snapshot("driver-guide-pending-zh",pending)
+            _=try await snapshot("driver-guide-pending-unplugged-zh",pending)
+            _=try await snapshot("driver-guide-reconnect-zh",previous)
+            _=try await snapshot("driver-guide-update-en",previous)
             _=try await snapshot("buffer-mode-zh",pair(row),wide:true)
             language.choose(.english)
             _=try await snapshot("buffer-mode-en",F.prepared(front:true))

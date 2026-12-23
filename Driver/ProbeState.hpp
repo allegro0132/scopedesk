@@ -54,6 +54,8 @@ struct PXIeProbe_IVars {
     uint32_t used = 0;
     uint32_t checked = 0;
     uint32_t busy = 0;
+    // Counts open clients. UINT32_MAX reserves the sole connection for upgrade.
+    uint32_t clients = 0;
     bool verified = false;
 #ifdef PXIE_DMA_MAP
     topaz::dma::Report mapping;

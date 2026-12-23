@@ -2,6 +2,8 @@ import Foundation
 import SystemExtensions
 
 final class ExtensionRequest: NSObject, OSSystemExtensionRequestDelegate {
+    private(set) var restartRequired = false
+    private(set) var extensionNotFound = false
     private let update: (String, Int32?) -> Void
 
     init(update: @escaping (String, Int32?) -> Void) { self.update = update }
@@ -22,7 +24,9 @@ final class ExtensionRequest: NSObject, OSSystemExtensionRequestDelegate {
     func request(_ request: OSSystemExtensionRequest,
                  actionForReplacingExtension old: OSSystemExtensionProperties,
                  withExtension new: OSSystemExtensionProperties) -> OSSystemExtensionRequest.ReplacementAction {
-        .replace
+        guard let current = Int(old.bundleVersion), let incoming = Int(new.bundleVersion),
+              incoming >= current else { return .cancel }
+        return .replace
     }
 
     func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
@@ -30,10 +34,14 @@ final class ExtensionRequest: NSObject, OSSystemExtensionRequestDelegate {
     }
 
     func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
+        restartRequired = result != .completed
         update(result == .completed ? "Extension request completed. Use status to confirm both driver bindings." : "The system reports that a restart is required. Check again with status.", 0)
     }
 
     func request(_ request: OSSystemExtensionRequest, didFailWithError error: Error) {
-        update(String(describing: error as NSError), 1)
+        let nsError = error as NSError
+        extensionNotFound = nsError.domain == OSSystemExtensionErrorDomain &&
+            nsError.code == OSSystemExtensionError.Code.extensionNotFound.rawValue
+        update(String(describing: nsError), 1)
     }
 }

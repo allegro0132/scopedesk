@@ -150,7 +150,7 @@ struct DeskLivePanel:View {
             switchingBuffer=false
             if active {confirmSettings=true} else {desk.openHardwareSettings()}
         } label:{
-            Text(L("Chassis & cards")).font(.system(size:12,weight:.semibold))
+            Text(L("Hardware")).font(.system(size:12,weight:.semibold))
                 .padding(.horizontal,8).frame(height:28)
                 .background(DeskColor.raised,in:RoundedRectangle(cornerRadius:7))
         }.buttonStyle(.plain).fixedSize().foregroundStyle(DeskColor.accent)
@@ -327,7 +327,7 @@ struct DeskLivePanel:View {
                 Text(L("Next Live capture")).font(.headline)
                 liveParameters
                 if !ready {
-                    Text(L("Check the module and driver connection under Chassis & cards."))
+                    Text(L("Check the module and driver connection under Hardware."))
                         .font(.caption).foregroundStyle(DeskColor.amber)
                 }
             }
@@ -432,6 +432,9 @@ struct DeskLivePanel:View {
                 if recording != nil {restartButton}
             }.padding(18)
             DeskDivider()
+            #if PXIE_NATIVE_DESK
+            DeskDriverGuide(desk:desk)
+            #endif
             HStack(spacing:0) {
                 VStack(alignment:.leading,spacing:12) {
                     graphHeader
@@ -757,11 +760,8 @@ struct DeskLivePanel:View {
                     }.buttonStyle(.borderedProminent).tint(DeskColor.accent)
                         .accessibilityIdentifier("desk.prepareLive")
                 } else if desk.liveTarget == nil && !desk.devices.state.linked {
-                    Text(desk.devices.state.explanation).font(.caption).foregroundStyle(DeskColor.amber)
-                    if desk.canEnableDriver {
-                        Button(desk.devices.state == .incompatible ? L("Update driver"):L("Enable driver"),action:desk.enableDriver)
-                            .buttonStyle(.borderedProminent).disabled(desk.driverRequest != nil)
-                        if let message=desk.driverMessage {Text(message).font(.caption)}
+                    if desk.driverStep == nil {
+                        Text(desk.devices.state.explanation).font(.caption).foregroundStyle(DeskColor.amber)
                     }
                     Button(L("Devices")) {desk.showingLive=false}
                 } else {

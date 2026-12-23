@@ -1731,6 +1731,32 @@ enum DeskDeviceTests {
         let data=Data([other,old,good].joined(separator:"\n").utf8)
         let listed=[DeskDriverEntry(build:241,state:.enabled),.init(build:240,state:.removing)]
         precondition(DeskDriverEntry.parse(data)==listed)
+        func step(_ state: DeskDriverEntry.State, _ versions: [Int?] = [304,304]) -> DeskDriverStep {
+            DeskDriverStep.resolve(.observed([.init(build:305,state:state),.init(build:304,state:.removing)]),
+                                   target:305,versions:versions,incompatible:true)
+        }
+        let transition = [DeskDriverEntry(build:307,state:.enabled), .init(build:306,state:.removing)]
+        func mayRelease(_ a:Int, _ b:Int, protocolVersion:Int = 1, active:Bool = true) -> Bool {
+            let pair = F.status([F.bridge(),F.card(2,fields:["ProbeVersion":a,"UpgradeProtocol":protocolVersion]),
+                                 F.card(3,fields:["ProbeVersion":b,"UpgradeProtocol":protocolVersion])])
+            return DeskDriverEntry.canRetire(active ? transition : [.init(build:307,state:.approval)],
+                                             target:307,cards:pair.cards)
+        }
+        precondition(mayRelease(306,306) && !mayRelease(306,306,active:false))
+        precondition(!mayRelease(306,306,protocolVersion:0) && !mayRelease(305,305))
+        precondition(!mayRelease(306,307) && !mayRelease(307,307))
+        precondition(step(.enabled) == .reconnect && step(.enabled,[305,304]) == .reconnect)
+        precondition(step(.approval) == .approval && step(.disabled) == .approval)
+        precondition(step(.reboot) == .restart && step(.enabled,[306,nil]) == .newerApp)
+        precondition(DeskDriverStep.resolve(.observed(listed),target:305,versions:[241,241],incompatible:true) == .previousUpdate(240,241))
+        let stuck = [DeskDriverEntry(build:305,state:.enabled), .init(build:304,state:.removing),
+                     .init(build:292,state:.unknown)]
+        precondition(DeskDriverStep.resolve(.observed(stuck),target:306,versions:[304,304],incompatible:true) == .previousUpdate(304,305))
+        precondition(DeskDriverStep.resolve(.observed(stuck),target:306,versions:[],incompatible:false) == .previousUpdate(304,305))
+        precondition(DeskDriverStep.resolve(.observed([stuck[0]]),target:306,versions:[],incompatible:false) == .update)
+        precondition(DeskDriverStep.resolve(.observed([.init(build:306,state:.enabled)]),target:306,versions:[],incompatible:false) == .attach)
+        precondition(DeskDriverStep.resolve(.unavailable,target:305,versions:[nil,nil],incompatible:false) == .install)
+        precondition(DeskDriverStep.resolve(.checking,target:305,versions:[304,304],incompatible:true) == .checking)
         precondition(DeskDriverEntry.parse(Data(pending.utf8))==[.init(build:274,state:.approval)])
         for bad in [other,good+"\n"+good,"",good.replacingOccurrences(of:"probe ",with:"probe.other "),
                     good.replacingOccurrences(of:"/241",with:"/0"),good.replacingOccurrences(of:"/241",with:"/00241"),
