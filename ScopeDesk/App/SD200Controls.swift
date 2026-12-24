@@ -196,6 +196,7 @@ private struct DeskStreamResume: View {
 }
 
 struct SD200Controls: View {
+    @State private var bufferExpanded=false
     @State private var burstDepth=InputDepth.four
     @State private var showChecks=false
     @ObservedObject var desk: DeskModel
@@ -263,7 +264,16 @@ struct SD200Controls: View {
                         #endif
                         if target.cards.contains(where:{$0.probe["OscStep"] != nil}) {
                             DeskHint(L("Use Clock sync to continue this reference session or capture the two test points."))
-                        } else if !target.hasLiveHistory || target.canResumeBuffer {actions(target)}
+                        } else if !target.hasLiveHistory || target.canResumeBuffer {
+                            #if PXIE_NATIVE_DESK
+                            if desk.devices.bufferMode,!desk.bufferFixed,let name=desk.devices.selectedCard,
+                               desk.devices.preferred == .hardware,desk.canConfigureEdge(name,target:target) {
+                                bufferOptions(target,name)
+                            } else {actions(target)}
+                            #else
+                            actions(target)
+                            #endif
+                        }
                         else {DeskHint(L("Use Record in Live for history clips, timed or continuous recording."))}
                     }
                 } else {
@@ -378,6 +388,32 @@ struct SD200Controls: View {
             }
         }
     }
+
+    #if PXIE_NATIVE_DESK
+    @ViewBuilder private func bufferOptions(_ target:SD200Target,_ name:String) -> some View {
+        let edge=name=="A" ? $desk.devices.edgeA:$desk.devices.edgeB
+        let segments=name=="A" ? $desk.devices.segmentsA:$desk.devices.segmentsB
+        DeskHint(L("Use Start capture above. Changes here apply to the next capture."))
+        if let profile=desk.sdProfiles.first(where:{$0.card==name})?
+            .qualified(TomicFrontPreset(snapshot:target.cards[name=="A" ? 0:1].probe)) {
+            SD200SenseControl(profile:profile,receiver:true,pick:edge,segments:segments,enabled:true,expanded:$bufferExpanded)
+                .onChange(of:desk.devices.jump) { jump in
+                    if jump?.place == .controls {bufferExpanded=true}
+                }
+                .onChange(of:edge.wrappedValue.input) { input in
+                    desk.focusDevice(desk.devices.selected,input:input)
+                }
+            if bufferExpanded {
+                Button(L("Reset trigger and segments")) {
+                    edge.wrappedValue=DeskEdgePick(input:desk.devices.input,rising:true)
+                    segments.wrappedValue=DeskSegmentDraft()
+                }
+            }
+        } else {
+            Button(L("Load calibration for advanced options")) {desk.prepareBufferEdge(target,start:false)}
+        }
+    }
+    #endif
 
     @ViewBuilder private func actions(_ target: SD200Target) -> some View {
         let states=target.cards.map(\.probe)
@@ -3152,10 +3188,12 @@ private struct SD200JointInputControls:View {
 }
 
 private struct SD200SenseControl: View {
+    @State private var localExpanded=false
+    private let expanded:Binding<Bool>?
     let receiver,joint:Bool
     let profile:TomicProfile
     let enabled:Bool
-    let check:(SenseChoice,InputDepth,InputOrigin,Int,InputHoldoff,Bool,InputDeadline)->Void
+    let check:((SenseChoice,InputDepth,InputOrigin,Int,InputHoldoff,Bool,InputDeadline)->Void)?
     private typealias Renewal=DeskSegmentDraft.Renewal
     @Binding private var segments:DeskSegmentDraft
     private var renewal:Renewal { segments.renewal }
@@ -3251,7 +3289,8 @@ private struct SD200SenseControl: View {
         profile.split ? TomicFrontPreset(encoded:UInt64(profile.testPresetField),api:profile.api):nil
     }
 
-    init(profile:TomicProfile,receiver:Bool,joint:Bool=false,pick:Binding<DeskEdgePick>?=nil,segments:Binding<DeskSegmentDraft>,enabled:Bool,check:@escaping (SenseChoice,InputDepth,InputOrigin,Int,InputHoldoff,Bool,InputDeadline)->Void) {
+    init(profile:TomicProfile,receiver:Bool,joint:Bool=false,pick:Binding<DeskEdgePick>?=nil,segments:Binding<DeskSegmentDraft>,enabled:Bool,expanded:Binding<Bool>?=nil,check:((SenseChoice,InputDepth,InputOrigin,Int,InputHoldoff,Bool,InputDeadline)->Void)?=nil) {
+        self.expanded=expanded
         self.joint=joint
         self.receiver=receiver
         self.profile=profile
@@ -3285,11 +3324,15 @@ private struct SD200SenseControl: View {
                        request.formatted(),String(format:"%.3f",p.highMV-p.lowMV)))
                     .font(.caption.monospacedDigit())
             }
-            Button(joint ? L("{0} edges · A{1} · {2} mV → both cards",requested.rawValue,input,mv) :
+            if let check {
+                Button(joint ? L("{0} edges · A{1} · {2} mV → both cards",requested.rawValue,input,mv) :
                    receiver ? L("{0} edges · {1}{2} · {3} mV",requested.rawValue,profile.card,input,mv)
                             : L("Quiet check · {0}{1} · {2} mV",profile.card,input,mv)) {
-                check(c,requested,activeOrigin,requestArm,activeHoldoff,series,activeDeadline)
-            }.disabled(!enabled)
+                    check(c,requested,activeOrigin,requestArm,activeHoldoff,series,activeDeadline)
+                }.disabled(!enabled)
+            } else if draft.inMillivolts {
+                Button(L("Apply trigger level")) {edge.wrappedValue.setSteps(c.levelUV*2/c.rangeMV)}
+            }
         } else {
             DeskHint(L("The calibration table does not support this threshold."))
         }
@@ -3340,7 +3383,7 @@ private struct SD200SenseControl: View {
     var body:some View {
         let title=joint ? L("{0} hardware edges · A → PXI_Trig0 → B",requested.rawValue) :
             receiver ? L("Hardware edge records · {0}",profile.card):L("Check quiet comparator · {0}",profile.card)
-        DisclosureGroup(title) {
+        DisclosureGroup(check == nil ? L("Advanced options"):title,isExpanded:expanded ?? $localExpanded) {
             VStack(alignment:.leading,spacing:6) {
                 if joint {
                     if depthOptions.count>1 {depthSelector}

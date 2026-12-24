@@ -2501,8 +2501,16 @@ final class DeskModel: ObservableObject {
               !verifyAfterWake, tablePreview == .idle, !readingTables, sdProfiles.isEmpty,
               source.cachedCalibration != nil, let status = origin.trusted, status == hardware,
               let target = try? SD200Target(status), target.tables > 0 else { return }
-        let task = Task.detached(priority:.utility) {
-            try origin.preview(using:source)
+        #if PXIE_NATIVE_DESK
+        let buffer=devices.bufferMode && target.hasLiveHistory && target.canResumeBuffer && source.cachedFronts != nil
+        #endif
+        let task = Task.detached(priority:.utility) { () throws -> (tables:[TomicProfile],launch:LaunchPair?) in
+            #if PXIE_NATIVE_DESK
+            if buffer {
+                return (try origin.bufferProfiles(target,using:source),nil)
+            }
+            #endif
+            return try origin.preview(using:source)
         }
         tableWorker = task
         tablePreview = .reading
@@ -2526,6 +2534,60 @@ final class DeskModel: ObservableObject {
             scheduleInventory()
         }
     }
+
+    #if PXIE_NATIVE_DESK
+    /// A click may need a fresh read of the signed front-end reports. Never
+    /// carry that click across a device, trigger or segment selection change.
+    func prepareBufferEdge(_ target:SD200Target,start:Bool) {
+        let origin=devices.observation,source=discovery
+        guard devices.bufferMode,!bufferFixed,!locked,!waitingForDevice,!devices.scanning,
+              !devices.rechecking,origin.trusted==hardware,hardware?.cards==target.cards,
+              let name=devices.selectedCard,!devices.trigger,squareSource==nil else {return}
+        let menu=SD200Operations.buffer(SD200SingleStreams(target,preferred:sdSeconds).actions,preferred:devices.preferred)
+        let shared=menu.selected == .sharedInput
+        guard shared ? (name=="A" && menu.actions.contains(.jointInput)):menu.actions.contains(.input(name)) else {return}
+        let before=devices
+        func submit() {
+            guard devices.observation==origin,devices.selectedCard==name,devices.input==before.input,
+                  devices.preferred==before.preferred,devices.edgeA==before.edgeA,devices.edgeB==before.edgeB,
+                  devices.sharedEdge==before.sharedEdge,devices.pathB.position==before.pathB.position,
+                  devices.segmentsA==before.segmentsA,devices.segmentsB==before.segmentsB,
+                  devices.segmentsAB==before.segmentsAB,!bufferFixed,squareSource==nil,
+                  let plan=bufferPlan(target,menu:menu) else {
+                error=L("Buffer settings changed or are unsupported. Check the trigger level and segment count.")
+                return
+            }
+            sdDisconnected=true
+            captureSD200(plan)
+        }
+        if start,bufferPlan(target,menu:menu) != nil {submit();return}
+        busy=true
+        error=nil
+        status=L("Checking cached calibration…")
+        Task {
+            do {
+                let (profiles,inputs)=try await Task.detached(priority:.userInitiated) {
+                    let profiles=try origin.bufferProfiles(target,using:source)
+                    let inputs=try SD200Plan.inputs(in:target,profiles:profiles)
+                    try origin.verifySnapshot(using:source)
+                    return (profiles,inputs)
+                }.value
+                guard devices.observation==origin,origin.trusted==hardware,!waitingForDevice,
+                      profiles.count==2 else {throw SD200Plan.changed}
+                sdProfiles=profiles
+                sdInputs=inputs
+                tablePreview = .loaded
+                busy=false
+                status=L("Cached calibration verified")
+                if start {submit()}
+            } catch {
+                busy=false
+                status=L("Buffer calibration failed. Reconnect the cards and try again.")
+                self.error=status+"\n"+error.scopeDescription
+            }
+        }
+    }
+    #endif
 
     func readSD200History(_ target: SD200Target) {
         guard !locked, !waitingForDevice, request.source == .device, hardware?.cards == target.cards else { return }

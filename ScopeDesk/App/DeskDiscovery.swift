@@ -170,6 +170,7 @@ struct DeskDiscovery: Sendable {
     // This capability can only fetch an existing DEXT cache. There is
     // deliberately no confirmation, address or start selector in its API.
     var cachedCalibration: (@Sendable (String,SD200Target) throws -> CalibrationReport)? = nil
+    var cachedFronts: (@Sendable (SD200Target) throws -> [StreamFrontPlan])? = nil
     var cachedLaunch: (@Sendable (SD200Target) throws -> LaunchPair?)? = nil
     var driverListing: (@Sendable () throws -> Data)? = nil
 
@@ -205,6 +206,12 @@ struct DeskDiscovery: Sendable {
             #endif
         },hostBuild:{ DeskHostBuild.read() },cachedCalibration:{ card,target in
             try SD200Plan.cachedTable(card,in:target)
+        },cachedFronts:{ target in
+            #if PXIE_NATIVE_DESK
+            return try SD200Native.captureFronts(target,stream:false)
+            #else
+            throw SD200Plan.changed
+            #endif
         },cachedLaunch:{ target in
             try SD200Plan.launch(in:target)
         },driverListing:{

@@ -197,7 +197,7 @@ struct DeskDeviceToolbar: View {
             if !desk.devices.trigger && desk.duoMatch != nil {
                 jump(.recordings,L("Playback"),"play.rectangle",showTitles)
             } else if !desk.devices.trigger && desk.devices.selectedCard != nil && desk.hardware != nil {
-                jump(.controls,L("Acquisition options"),"waveform",showTitles)
+                jump(.controls,desk.devices.bufferMode ? L("Advanced options"):L("Acquisition options"),"waveform",showTitles)
             }
         }.fixedSize()
     }
@@ -1133,7 +1133,7 @@ struct DeskConnectionControls: View {
                         LabeledContent(L("Samples per input"),value:String(record.samples))
                         Text("÷"+String(record.rate.divisor)+" · "+compact(record.rate.samplesPerSecond,"S/s",digits:7)).font(mono(12))
                     }
-                }
+                }.id(DeskDeviceJump.Place.controls)
             } else if !devices.list.isEmpty || desk.sdRecording != nil {
                 DeskDivider()
                 SD200Controls(desk:desk).disabled(desk.verifyAfterWake).id(DeskDeviceJump.Place.controls)
@@ -1378,9 +1378,10 @@ struct DeskBufferBar: View {
         }
         Spacer()
         Button(action:action) {
-            Label(title,systemImage:"play.fill").font(.headline).padding(.horizontal,12).frame(height:29)
-                .foregroundStyle(DeskColor.background).padding(5)
-                .background(DeskColor.accent,in:RoundedRectangle(cornerRadius:8))
+            Label(title,systemImage:"play.fill").font(.system(size:16,weight:.bold))
+                .padding(.horizontal,20).frame(minWidth:196,minHeight:46)
+                .foregroundStyle(DeskColor.background)
+                .background(DeskColor.accent,in:RoundedRectangle(cornerRadius:10))
         }.buttonStyle(.plain).accessibilityIdentifier("desk.startBuffer")
     }
 
@@ -1428,21 +1429,34 @@ struct DeskBufferBar: View {
             } else {
                 let menu=SD200Operations.buffer(SD200SingleStreams(t,preferred:desk.sdSeconds).actions,preferred:devices.preferred)
                 if let plan=desk.bufferPlan(t,menu:menu) {
-                    launch(L("Confirm disconnected · Start capture"),detail:plan.title+" · "+L("Nominal 2.5 GS/s")) {
-                        guard desk.devices.observation.trusted==desk.hardware,desk.hardware?.cards==plan.target.cards else {return}
-                        desk.sdDisconnected=true
-                        desk.captureSD200(plan)
+                    let slope=plan.sense.map {$0.rising ? " ↑":" ↓"} ?? ""
+                    launch(L("Confirm disconnected · Start capture"),detail:plan.title+slope+" · "+L("Nominal 2.5 GS/s")) {
+                        desk.prepareBufferEdge(t,start:true)
                     }
                 } else if let card=menu.onlyCard,card != devices.selectedCard {
                     Text(L("Next operation · card {0}",card))
                     Spacer()
                     Button(L("View card {0}",card)) {desk.focusOperation(menu)}
+                } else if t.hasLiveHistory && !t.canResumeBuffer {
+                    blocked(L("Buffer unavailable. Check the last transfer and driver status."))
                 } else if menu.selected == nil {
                     blocked(L("No further DMA operations are available in this state."))
+                } else if let name=devices.selectedCard,menu.actions.contains(.input(name)) || menu.selected == .sharedInput {
+                    let repeatArm=InputReport.repeatable(t.cards.map(\.probe))==name
+                    let edge=menu.selected == .sharedInput ? devices.sharedEdge:(name=="A" ? devices.edgeA:devices.edgeB)
+                    if !desk.bufferTimingReady || (repeatArm && desk.sdInputs.last?.card != name) {
+                        launch(L("Confirm disconnected · Start capture"),detail:L("Calibration will be checked before capture. No data will be taken if verification fails.")) {
+                            desk.prepareBufferEdge(t,start:true)
+                        }
+                    } else if edge.inMillivolts {
+                        blocked(L("Apply the trigger level in Advanced options, then start capture."))
+                    } else {
+                        blocked(L("Buffer settings changed or are unsupported. Check the trigger level and segment count."))
+                    }
                 } else {
-                    Text(L("Review the selected method and confirm the wiring in Acquisition options."))
+                    Text(L("This method has its own start button in Advanced options."))
                     Spacer()
-                    Button(L("Acquisition options")) {desk.devices.jump=DeskDeviceJump(place:.safety)}
+                    Button(L("Advanced options")) {desk.devices.jump=DeskDeviceJump(place:.controls)}
                         .buttonStyle(.borderedProminent)
                 }
             }

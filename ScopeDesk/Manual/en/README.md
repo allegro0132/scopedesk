@@ -42,9 +42,11 @@ The nominal 1 kHz, 50% source can be switched during Live without stopping acqui
 
 ### Set up Buffer
 
-Choose **Buffer → Fixed length**. The selected Live input and active front end carry over. Set the sample rate in MS/s and samples per input independently of Live. Choose a hardware clock or enter a target within the supported range. Check the actual rate shown before starting. Driver v306 offers 16 single-card rates (1–166.67 MS/s) and eight dual-card rates (1–69.44 MS/s). The default is 50 MS/s. The cards transfer whole DMA blocks and ScopeDesk keeps the requested samples without resampling.
+Choose **Buffer → Fixed length**. The Live card selection, active front end and sample rate carry over. You can change the rate and samples per input without changing Live. Check the actual rate shown before starting. Driver v306 offers 16 single-card rates (1–166.67 MS/s) and eight dual-card rates (1–69.44 MS/s).
 
-Disconnect all external signal, probe, trigger and clock cables on both cards. If prompted, prepare the cards first. Once ready, choose **Confirm disconnected · Start capture** to open the result in the main analysis workspace. For onboard hardware triggering, choose **Edge segments** and configure the trigger and segment count. This path has a fixed nominal rate of 2.5 GS/s per input.
+Disconnect all external signal, probe, trigger and clock cables on both cards. If prompted, prepare the cards first. Choose **Confirm disconnected · Start capture** at the top. Capture requires successful verification.
+
+**Edge segments** runs at a fixed nominal 2.5 GS/s per input. Live edge alignment supplies the trigger input and slope when available. A calibrated level within range is rounded to the nearest hardware step. Check the displayed trigger settings. Change the segment count, pre-trigger or level directly, or expand **Advanced options** in the sidebar. Use the same start button after editing.
 
 ScopeDesk starts in Live by default. With driver v305, switching to hardware-triggered single-card Buffer stops Live and keeps its history in RAM. Finish the Buffer transfer or wait for the trigger timeout, then choose **Live** and **Restart Live**. Both paths reuse the same verified driver connection with the Live front-end preset. Save any history you need before replacing it. Choose **Hardware** to inspect the controller, ports and input settings.
 

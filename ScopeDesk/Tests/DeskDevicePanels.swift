@@ -215,6 +215,7 @@ enum DeskDevicePanels {
                 }
                 #endif
                 if key.hasPrefix("buffer-mode-") {
+                    model.bufferFixed = !key.contains("-edge-")
                     model.openBuffer()
                     guard model.devices.bufferMode,model.devices.displaying,!model.showingLive,
                           model.devices.preferred?.group == .finite,!model.armed,model.sdTransfer==nil else {throw ScopeError(key)}
@@ -1042,6 +1043,7 @@ enum DeskDevicePanels {
             _=try await snapshot("square-output-zh",pair(row),wide:true)
             _=try await snapshot("pfi1-passive-zh",cards)
             _=try await snapshot("buffer-mode-zh",pair(row),wide:true)
+            _=try await snapshot("buffer-mode-edge-zh",pair(row),wide:true)
             language.choose(.english)
             _=try await snapshot("square-output-en",cards)
             _=try await snapshot("buffer-mode-en",F.prepared(front:true))

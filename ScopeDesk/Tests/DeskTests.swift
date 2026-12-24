@@ -84,6 +84,29 @@ struct DeskTests {
         precondition(!model.bufferReady)
         model.openHardwareSettings()
         precondition(!model.bufferReady && !model.devices.bufferMode)
+        model.presentLive()
+        model.liveCard="A"
+        model.liveRate = .mb80
+        model.bufferReference=DeskBufferReference(card:"A",input:1,rising:false,levelMV:-45.1)
+        model.openBuffer()
+        precondition(model.bufferRate == .mb80 && model.bufferCard=="A" && !model.bufferPaired)
+        precondition(model.devices.edgeA.input==1 && !model.devices.edgeA.rising)
+        precondition(model.devices.edgeA.steps(1000) == -90)
+        model.bufferFixed=false
+        model.openBuffer()
+        model.devices.segmentsA.depth = .four
+        model.devices.edgeA.setSteps(71)
+        model.openBuffer()
+        precondition(model.devices.segmentsA.depth == .four && model.devices.edgeA.steps(1000)==71)
+        precondition(!model.sdDisconnected && !model.armed && model.sdTransfer==nil)
+        precondition(DeskBufferReference(card:"A",input:1,rising:true,levelMV:260).steps(spanMV:1000)==nil)
+        let target=try SD200Target(model.hardware!)
+        var empty=F.feed(model.hardware!)
+        empty.cachedFronts={ _ in [] }
+        precondition((try? model.devices.observation.bufferProfiles(target,using:empty))==nil)
+        var replaced=F.feed(F.status([F.bridge(),F.card(2,service:202),F.card(3,service:203)]))
+        replaced.cachedFronts={ _ in preconditionFailure("Read after service change") }
+        precondition((try? model.devices.observation.bufferProfiles(target,using:replaced))==nil)
         print("Buffer clock selection, paired bounds, independent DMA limits and Live input passed")
     }
 

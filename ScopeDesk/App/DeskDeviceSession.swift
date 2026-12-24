@@ -44,6 +44,20 @@ extension DeskObservation {
         return result
     }
 
+    func bufferProfiles(_ target:SD200Target,using source:DeskDiscovery) throws -> [TomicProfile] {
+        guard trusted?.cards==target.cards,let fetch=source.cachedFronts else {throw SD200Plan.changed}
+        try source.check()
+        try verifySnapshot(using:source)
+        let fronts=try fetch(target)
+        guard fronts.count==2 else {throw SD200Plan.changed}
+        let profiles=try fronts.enumerated().map { i,front in
+            let card=target.cards[i]
+            return try front.captureProfile(i==0 ? "A":"B",card.identity,binding:card.serviceID,row:card.probe)
+        }
+        try verifySnapshot(using:source)
+        return profiles
+    }
+
     /// Only a completed, isolated self-test has this cache. A missing
     /// optional receipt must not hide valid calibration tables. Any change
     /// to the binding while fetching it invalidates the entire preview.
@@ -765,9 +779,12 @@ extension DeskModel {
 
     func openBuffer() {
         guard !locked else {return}
-        if showingLive && liveRecording?.replay != true { bufferPaired = (liveRecording?.cards ?? liveCard)=="AB" }
+        if showingLive && liveRecording?.replay != true {
+            bufferPaired = (liveRecording?.cards ?? liveCard)=="AB"
+            bufferRate = liveRecording?.receipt.rate ?? liveRate
+        }
         if bufferPaired && bufferRate.pairSelector == nil {bufferRate = .mb200}
-        let selected = bufferFixed && !devices.trigger && devices.displaying && !showingLive ?
+        let selected = !devices.trigger && devices.displaying && !showingLive ?
             devices.selectedCard.map { DeskBufferReference(card:$0,input:devices.input,rising:nil) }:nil
         let reference = bufferReference ?? selected ?? (showingLive && liveRecording?.replay != true ?
             DeskBufferReference(card: liveCard == "B" ? "B":"A", input:0, rising:nil) : nil)
@@ -776,6 +793,10 @@ extension DeskModel {
         devices.bufferMode=true
         selectBufferMethod()
         if let reference { applyBufferReference(reference) }
+        if !bufferFixed,let target=hardware.flatMap({try? SD200Target($0)}) {
+            let menu=SD200Operations.buffer(target.actions(seconds:sdSeconds),preferred:devices.preferred)
+            if let next=menu.onlyCard,next != devices.selectedCard {focusOperation(menu)}
+        }
         devices.jump=DeskDeviceJump(place:.overview)
     }
 
@@ -944,6 +965,13 @@ struct DeskBufferReference {
     let card: String
     let input: Int
     let rising: Bool?
+    var levelMV: Double? = nil
+
+    func steps(spanMV:Int) -> Int? {
+        guard let levelMV,levelMV.isFinite,spanMV>0 else {return nil}
+        let steps=(levelMV*2000/Double(spanMV)).rounded()
+        return (-500...500).contains(steps) ? Int(steps):nil
+    }
 }
 
 extension DeskModel {
@@ -956,13 +984,14 @@ extension DeskModel {
             else if !bufferFixed {return}
         }
         focusDevice(index,input:reference.input)
-        if reference.card=="B" {
-            devices.edgeB.input=reference.input
-            if let rising=reference.rising { devices.edgeB.rising=rising }
-        } else {
-            devices.edgeA.input=reference.input
-            if let rising=reference.rising { devices.edgeA.rising=rising }
+        var pick=reference.card=="B" ? devices.edgeB:devices.edgeA
+        pick.input=reference.input
+        if let rising=reference.rising {
+            pick.rising=rising
+            if let row=hardware?.card(reference.card)?.probe,let preset=TomicFrontPreset(snapshot:row),
+               let steps=reference.steps(spanMV:preset.range(reference.input)) {pick.setSteps(steps)}
         }
+        if reference.card=="B" {devices.edgeB=pick} else {devices.edgeA=pick}
     }
 
     var bufferTimingReady: Bool {
@@ -972,7 +1001,7 @@ extension DeskModel {
         }
     }
 
-    // Build from the verified driver receipt, never from the Live display rate or ADC threshold.
+    // Always resolve the draft against the verified front end and hardware DAC grid.
     func bufferPlan(_ target: SD200Target, menu: SD200Operations) -> SD200Plan? {
         guard devices.bufferMode, devices.displaying, !devices.trigger, !locked, !waitingForDevice,
               !devices.scanning, !devices.rechecking, devices.observation.trusted == hardware,

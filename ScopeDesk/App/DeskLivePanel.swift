@@ -300,7 +300,9 @@ struct DeskLivePanel:View {
             let source = paired ? (aligned ? (edgeOnB ? "B":"A") : (index>=2 ? "B":"A")) : board
             let input = aligned ? edge.input : index%2
             if recording?.replay != true {
-                desk.bufferReference = DeskBufferReference(card:source,input:input,rising:aligned ? edge.rising:nil)
+                let lane=(paired && source=="B" ? 2:0)+input
+                let mv=aligned ? scales.flatMap { $0.indices.contains(lane) ? $0[lane].mv(Int(level)):nil }:nil
+                desk.bufferReference = DeskBufferReference(card:source,input:input,rising:aligned ? edge.rising:nil,levelMV:mv)
             }
             if !active {desk.openBuffer()}
             else if desk.continuous == nil {desk.stopForSettings(buffer:true)}
