@@ -29,6 +29,33 @@ struct TriggerSearch: Codable, Equatable {
     var pulse: Bool { mode == .positivePulse || mode == .negativePulse }
     var falling: Bool { mode == .falling || mode == .negativePulse }
 
+    func resampled(ratio: Double, limit: Int) -> Self {
+        func scaled(_ value: Int) -> Int {
+            Int(min(Double(Waveform.maxSamples), max(0, Double(value) * ratio)).rounded())
+        }
+        var result = self
+        result.length = min(max(1, limit - 2), max(2, scaled(length)))
+        result.pretrigger = min(result.length - 1, scaled(pretrigger))
+        result.delay = scaled(delay)
+        result.holdoff = scaled(holdoff)
+        result.minimumWidth = max(1, scaled(minimumWidth))
+        result.maximumWidth = maximumWidth == Waveform.maxSamples ? maximumWidth : max(result.minimumWidth, scaled(maximumWidth))
+        return result
+    }
+
+    /// The event lies at pretrigger - delay in a complete record.
+    var position: Double {
+        get {
+            guard length > 1 else { return 0 }
+            return min(1, max(0, (Double(pretrigger) - Double(delay)) / Double(length - 1)))
+        }
+        set {
+            guard (1...Waveform.maxSamples).contains(length), newValue.isFinite else { return }
+            delay = 0
+            pretrigger = Int((min(1, max(0, newValue)) * Double(length - 1)).rounded())
+        }
+    }
+
     func validate(count: Int) throws {
         let limit = Waveform.maxSamples
         guard level.isFinite, hysteresis.isFinite, hysteresis >= 0,

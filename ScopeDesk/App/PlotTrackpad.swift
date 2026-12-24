@@ -14,6 +14,7 @@ struct PlotTrackpad: NSViewRepresentable {
         private var monitor: Any?
         private var pan = ScopePan()
         private var scrolling: DeskPlot?
+        private var zoomChannel: String?
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
@@ -31,6 +32,7 @@ struct PlotTrackpad: NSViewRepresentable {
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
             scrolling = nil
+            zoomChannel = nil
         }
 
         private func handle(_ event: NSEvent) -> Bool {
@@ -61,8 +63,24 @@ struct PlotTrackpad: NSViewRepresentable {
                 else { view = ScopeViewport(view.bounds) }
             } else {
                 guard event.hasPreciseScrollingDeltas else { return false }
-                if event.phase.contains(.began) { scrolling = nil }
-                guard abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY), view.travel > 0 else { return false }
+                if event.phase.contains(.began) || (event.phase.isEmpty && event.momentumPhase.isEmpty) {
+                    scrolling = nil
+                    zoomChannel = nil
+                }
+                let dx = event.scrollingDeltaX, dy = event.scrollingDeltaY
+                if scrolling == nil, desk.plot == .time, abs(dy) > abs(dx), event.momentumPhase.isEmpty {
+                    zoomChannel = desk.primary
+                }
+                if let name = zoomChannel, desk.plot == .time {
+                    // Ignore inertia and lock the axis so a diagonal gesture cannot pan too.
+                    guard event.momentumPhase.isEmpty, dy != 0, name == desk.primary,
+                          let lane = Lane.make(desk).first(where: { $0.name == name }) else { return true }
+                    var style = desk.vertical[name] ?? .init()
+                    style.zoom(delta: event.isDirectionInvertedFromDevice ? -dy : dy, division: lane.division)
+                    desk.vertical[name] = style
+                    return true
+                }
+                guard scrolling == desk.plot || abs(dx) > abs(dy), view.travel > 0 else { return false }
                 if scrolling != desk.plot {
                     guard event.momentumPhase.isEmpty else { return false }
                     scrolling = desk.plot

@@ -105,10 +105,96 @@ enum DeskFeed: Sendable {
         let canEstimate:Bool
         let position:UInt64
         var scales:[CenteredLevels.Scale]?
+        var alignedTrigger: TriggerSearch?
     }
 
-    func snapshot(samples:Int,estimate:Bool,after last:UInt64?) throws -> Snapshot? {
-        guard (2...32768).contains(samples),samples%2==0 else {throw RollingMemory.invalid}
+    struct LiveTrigger {
+        let channel: String
+        var settings: TriggerSearch
+        let automaticLevel: Bool
+        let unit: String
+    }
+
+    static let pageSizes = [1024,4096,8192,16384,32768,65536,131072,262144]
+
+    // Keep every lock acquisition at the existing 16K-group limit. Old
+    // absolute indices are rejected if the producer laps us between chunks.
+    private static func copy(_ memory: RollingMemory, _ range: Range<UInt64>) -> (Data, RollingMemory.Preview?)? {
+        if range.count <= 16384 { return memory.analysisCopy(range) }
+        var result = Data(capacity: range.count * 8)
+        var preview: RollingMemory.Preview?
+        var first = range.lowerBound
+        while first < range.upperBound {
+            let next = min(first + 16384, range.upperBound)
+            guard let (bytes, scale) = memory.analysisCopy(first..<next) else { return nil }
+            result.append(bytes)
+            preview = scale
+            first = next
+        }
+        return (result, preview)
+    }
+
+    static func setupSignal(_ memory: RollingMemory, index: Int, scale: CenteredLevels.Scale?) throws -> [Double]? {
+        guard (0..<4).contains(index), let source = index < 2 ? memory : memory.companion else { return nil }
+        let available = source.progress.groups
+        // Observe up to 16 ms, bounded to one million samples per input.
+        let count = min(available.count, 500_000, Int(ceil(source.rate.samplesPerSecond * 0.008)))
+        guard count > 0 else { return nil }
+        return try signal(source, groups: (available.upperBound - UInt64(count))..<available.upperBound,
+                          input: index % 2, scale: scale)
+    }
+
+    private static func signal(_ memory: RollingMemory, groups: Range<UInt64>, input: Int,
+                               scale: CenteredLevels.Scale?) throws -> [Double]? {
+        var values = [Double]()
+        values.reserveCapacity(groups.count * 2)
+        var cursor = groups.lowerBound
+        let gain = scale?.mvPerCode ?? 1, zero = scale?.zeroMV ?? 0
+        while cursor < groups.upperBound {
+            try Task.checkCancellation()
+            let stop = min(groups.upperBound, cursor + 16384)
+            guard let (data, _) = memory.analysisCopy(cursor..<stop) else { return nil }
+            data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) in
+                for i in stride(from: 2 * input, to: bytes.count, by: 4) {
+                    let raw = bytes.loadUnaligned(fromByteOffset: i, as: Int16.self)
+                    values.append(Double(Int16(littleEndian: raw) >> 6) * gain + zero)
+                }
+            }
+            cursor = stop
+        }
+        return values
+    }
+
+    // At 50 MS/s the default 8192 points can lie entirely on one plateau
+    // of the 1 kHz probe signal. Search more history without enlarging the
+    // displayed page or holding the DMA lock while looking for an edge.
+    private static func alignedEnd(_ memory: RollingMemory, available: Range<UInt64>,
+                                   samples: Int, input: Int, scale: CenteredLevels.Scale?,
+                                   trigger: inout LiveTrigger) throws -> UInt64? {
+        let end = available.upperBound
+        let extra = max(Int(ceil(memory.rate.samplesPerSecond * 0.00125 / 2)), min(500_000, trigger.settings.holdoff))
+        let count = min(available.count, samples / 2 + extra)
+        let start = end - UInt64(count)
+        guard let values = try signal(memory, groups:start..<end, input:input, scale:scale) else { return nil }
+        var settings = trigger.settings
+        let changedUnit = trigger.unit != (scale == nil ? "code" : ScopeFrame.estimatedMV)
+        if trigger.automaticLevel || changedUnit, let lo = values.min(), let hi = values.max() {
+            let band = (hi - lo) * 0.02
+            // Reacquire when a signal appears after a quiet frame. Keep a
+            // stable threshold for ordinary noise and never chase small peaks.
+            if changedUnit || band > settings.hysteresis * 2 || settings.level <= lo || settings.level >= hi {
+                settings.level = lo + (hi - lo) * 0.5
+                settings.hysteresis = band
+                trigger.settings = settings
+            }
+        }
+        guard let hit = try settings.find(values[...], limit: 4096).matches.last else { return end }
+        let first = max(0, min(values.count - samples, hit.first - (samples - hit.count) / 2))
+        return start + UInt64((first + samples) / 2)
+    }
+
+    func snapshot(samples:Int,estimate:Bool,after last:UInt64?,trigger:LiveTrigger? = nil) throws -> Snapshot? {
+        guard (2...262144).contains(samples),samples%2==0 else {throw RollingMemory.invalid}
         switch self {
         case let .playback(file,offset):
             guard last==nil else {return nil}
@@ -131,18 +217,45 @@ enum DeskFeed: Sendable {
             let end=progress.groups.upperBound
             guard end != last,progress.retained>=samples*4 else {return nil}
             let groups=(end-UInt64(samples/2))..<end
-            guard let (raw,preview)=memory.analysisCopy(groups) else {return nil}
+            // Read just the scale metadata up front when looking back; copy
+            // the full display window only once after choosing its position.
+            let lookup = trigger != nil && (trigger?.settings.length ?? samples) < samples
+            let probe = lookup ? (end-1)..<end : groups
+            guard let (raw,preview)=Self.copy(memory,probe) else {return nil}
             var blocks=[raw]
             var scales=preview?.card==card ? preview?.scales:nil
             if let peer=memory.companion {
-                guard card=="A",let (other,scale)=peer.analysisCopy(groups) else {return nil}
+                guard card=="A",let (other,scale)=Self.copy(peer,probe) else {return nil}
                 blocks.append(other)
                 if let first=scales,let scale,scale.card=="B" {scales=first+scale.scales}
                 else {scales=nil}
             }
-            return try Self.decode(blocks,card:blocks.count==2 ? "AB":card,first:groups.lowerBound,
+            var first=groups.lowerBound
+            var aligned:TriggerSearch?
+            if var trigger, lookup {
+                let names = blocks.count == 2 ? ScopeFrame.jointStreamLabels(memory.rate.divisor)
+                    : ScopeFrame.streamPairLabels(memory.rate.divisor)
+                if let i = names.firstIndex(of: trigger.channel) {
+                    guard let source = i < 2 ? memory : memory.companion else { return nil }
+                    let scale = estimate && scales?.count == names.count ? scales?[i] : nil
+                    guard let stop = try Self.alignedEnd(source, available: progress.groups, samples: samples,
+                                                         input: i % 2, scale: scale, trigger: &trigger) else { return nil }
+                    aligned = trigger.settings
+                    first = stop - UInt64(samples / 2)
+                }
+                let selection = first..<(first + UInt64(samples / 2))
+                guard let (a, _) = Self.copy(memory,selection) else { return nil }
+                blocks[0] = a
+                if let peer = memory.companion {
+                    guard let (b, _) = Self.copy(peer,selection) else { return nil }
+                    blocks[1] = b
+                }
+            }
+            var snapshot = try Self.decode(blocks,card:blocks.count==2 ? "AB":card,first:first,
                                    divisor:memory.rate.divisor,paired:true,scales:scales,
                                    estimate:estimate,position:end,live:true)
+            snapshot.alignedTrigger = aligned
+            return snapshot
         case let .stream(monitor,card):
             // Independent card clocks must never be merged into one time axis.
             guard let display=monitor.display().first(where:{$0.window.name==card}) else {return nil}

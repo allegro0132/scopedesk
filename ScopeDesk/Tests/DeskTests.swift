@@ -80,6 +80,15 @@ struct DeskTests {
     }
 
     static func trackpadNavigation() {
+        var vertical = DeskModel.Vertical()
+        vertical.zoom(delta: 120, division: 0.05)
+        precondition(vertical.gain == 2 && vertical.baseDivision == 0.05)
+        vertical.zoom(delta: -120, division: 0.1)
+        precondition(vertical.gain == 1 && vertical.baseDivision == 0.05)
+        vertical.zoom(delta: 2000, division: 0.05)
+        precondition(vertical.gain == 8)
+        vertical.zoom(delta: -2000, division: 0.05)
+        precondition(vertical.gain == 0.25)
         var view = ScopeViewport(100..<1100)
         var pan = ScopePan()
         view.set(first: 300, count: 10)

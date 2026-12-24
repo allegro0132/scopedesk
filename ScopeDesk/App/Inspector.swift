@@ -5,6 +5,7 @@ struct DeskInspector: View {
     @ObservedObject var desk: DeskModel
     @ObservedObject var language: DeskLanguage
     var feedControls:AnyView?=nil
+    var setupAction: (() -> Void)? = nil
     @AppStorage("ScopeDesk.triggerUnit") private var triggerUnit = TriggerScale.Unit.millivolts
 
     var body: some View {
@@ -369,6 +370,19 @@ struct DeskInspector: View {
         let style = Binding(get: { desk.vertical[name] ?? DeskModel.Vertical() },
                             set: { desk.vertical[name] = $0 })
         return DeskSection(L("Vertical · ") + name, "arrow.up.and.down") {
+            if let lane = Lane.make(desk).first(where: { $0.name == name }) {
+                HStack {
+                    Text(desk.divisionLabel(lane)).font(mono(12)).foregroundStyle(lane.color)
+                    Spacer()
+                    ForEach([-1, 1], id: \.self) { direction in
+                        Button {
+                            var next = style.wrappedValue
+                            next.zoom(delta: Double(direction) * 120, division: lane.division)
+                            style.wrappedValue = next
+                        } label: { Image(systemName: direction > 0 ? "plus.magnifyingglass" : "minus.magnifyingglass") }
+                    }
+                }
+            }
             HStack {
                 Text(L("Gain"))
                 Slider(value: style.gain, in: 0.25...8)
@@ -379,7 +393,7 @@ struct DeskInspector: View {
                 Slider(value: style.shift, in: -1...1)
                 Button(L("Reset")) { desk.vertical[name] = nil }
             }
-            DeskHint(L("Display changes apply to the selected channel only. Data and measurements are preserved."))
+            DeskHint(L("Scroll vertically with two fingers on the waveform to zoom the selected channel. The input range and samples stay unchanged."))
         }
     }
 
@@ -393,6 +407,37 @@ struct DeskInspector: View {
     @ViewBuilder private var triggers: some View {
         Group {
             DeskSection(L("Software trigger"), "bolt") {
+                Button {
+                    if let setupAction { setupAction() }
+                    else { Task { await desk.setupOnce() } }
+                } label: {
+                    Label(desk.settingUp ? L("Measuring signal…") : L("Auto setup once"), systemImage: "wand.and.stars")
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent).controlSize(.regular)
+                .disabled(desk.capture.mode == .roll)
+                .help(L("Measure the source once, then set trigger, timebase and vertical scale. Live rate changes apply on the next start."))
+                if let result = desk.lastSetup, desk.armed, result.channel == desk.triggerChannel {
+                    VStack(alignment:.leading,spacing:3) {
+                        if let hz = result.frequency {
+                            Text(L("Detected · {0} · {1}", result.channel, compact(hz,"Hz")))
+                        }
+                        if let rate = result.nextRate {
+                            Text(L("Next Live start · {0} per input",compact(rate.samplesPerSecond,"S/s")))
+                            if result.limited { Text(L("Highest supported rate selected.")).foregroundStyle(DeskColor.amber) }
+                        }
+                    }.font(.caption).foregroundStyle(DeskColor.muted)
+                }
+                HStack {
+                    Toggle(L("Auto trigger"), isOn: Binding(get: { desk.armed }, set: desk.setAutoTrigger))
+                        .toggleStyle(.switch).disabled(desk.capture.mode == .roll)
+                        .help(L("Start at the signal midpoint and align each frame. Show the full waveform when no event matches."))
+                    Spacer()
+                    if desk.armed {
+                        Text(desk.match == nil ? L("Free run") : L("Triggered"))
+                            .font(.caption).foregroundStyle(desk.match == nil ? DeskColor.muted : DeskColor.accent)
+                    }
+                }
                 Picker(L("Source"), selection: $desk.triggerChannel) {
                     ForEach(desk.frame.channels, id: \.self) { Text($0).tag($0) }
                 }
@@ -408,17 +453,36 @@ struct DeskInspector: View {
                         ForEach(scale.units, id: \.self) { Text(verbatim: $0.rawValue).tag($0) }
                     }.pickerStyle(.segmented)
                     number(L("Level"), converted($desk.trigger.level, scale.conversion(unit)), unit.rawValue)
-                    number(L("Hysteresis"), converted($desk.trigger.hysteresis, scale.conversion(unit, width: true)), unit.rawValue)
                 } else {
                     number(L("Level"), $desk.trigger.level, desk.frame.unit)
-                    number(L("Hysteresis"), $desk.trigger.hysteresis, desk.frame.unit)
                 }
                 if let range = desk.triggerLevelRange, let stats = desk.page.metrics[desk.triggerChannel] {
                     HStack {
-                        Slider(value: $desk.trigger.level, in: range)
-                        Button("50%") { desk.trigger.level = stats.midLevel }
+                        Slider(value: $desk.trigger.level, in: range, onEditingChanged: { editing in
+                            if !editing && desk.armed { desk.search() }
+                        }).accessibilityLabel(L("Trigger level"))
+                        Button("50%") {
+                            desk.trigger.level = stats.midLevel
+                            if desk.armed { desk.search() }
+                        }
                     }
                 }
+                if let scale = desk.triggerScale {
+                    let unit = scale.units.contains(triggerUnit) ? triggerUnit : scale.units[0]
+                    number(L("Hysteresis"), converted($desk.trigger.hysteresis, scale.conversion(unit, width: true)), unit.rawValue)
+                } else {
+                    number(L("Hysteresis"), $desk.trigger.hysteresis, desk.frame.unit)
+                }
+                HStack {
+                    Text(L("Trigger position"))
+                    Slider(value: $desk.trigger.position, in: 0...1, onEditingChanged: { editing in
+                        if !editing { desk.search() }
+                    }).disabled(desk.trigger.length < 2).accessibilityLabel(L("Trigger position"))
+                    Button(String(format: "%.0f%%", desk.trigger.position * 100)) {
+                        desk.trigger.position = 0.5
+                        desk.search()
+                    }.help(L("Center the trigger and clear delay"))
+                }.help(L("Adjust the event position in the record. Moving the slider clears delay."))
                 if desk.trigger.pulse {
                     integer(L("Min pulse width"), $desk.trigger.minimumWidth)
                     integer(L("Max pulse width"), $desk.trigger.maximumWidth)
@@ -430,11 +494,10 @@ struct DeskInspector: View {
                 integer(L("Length"), $desk.trigger.length)
                 integer(L("Pre-trigger"), $desk.trigger.pretrigger)
                 integer(L("Delay"), $desk.trigger.delay)
-                Toggle(L("Search every frame"), isOn: $desk.armed)
-                    .disabled(desk.capture.mode == .roll)
                 HStack {
                     Button(L("Find triggers")) { desk.plot = .time; desk.search() }.controlSize(.regular)
-                    Button(L("Full waveform")) { desk.clearTrigger() }.disabled(desk.matches.isEmpty)
+                    Button(L("Full waveform")) { desk.armed = false; desk.clearTrigger() }
+                        .disabled(!desk.armed && desk.matches.isEmpty)
                 }
                 if let hit = desk.match {
                     Stepper(L("Record {0} / {1}", desk.matchIndex + 1, desk.matches.count),

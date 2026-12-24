@@ -12,6 +12,15 @@ final class DeskModel: ObservableObject {
     struct Vertical: Equatable {
         var gain = 1.0
         var shift = 0.0
+        var baseDivision: Double?
+        var center: Double?
+
+        mutating func zoom(delta: Double, division: Double) {
+            guard delta.isFinite, delta != 0, division.isFinite, division > 0 else { return }
+            // Freeze the scale at the start of manual zoom, even as Live peaks change.
+            if baseDivision == nil { baseDivision = division * gain }
+            gain = min(8, max(0.25, gain * exp2(delta / 120)))
+        }
     }
 
     @Published var devices = DeskDevices()
@@ -263,12 +272,20 @@ final class DeskModel: ObservableObject {
     @Published var a = 0
     @Published var b = 0
 
-    @Published var trigger = TriggerSearch(hysteresis: 0.02, pretrigger: 500, length: 2_000)
+    @Published var trigger = TriggerSearch(hysteresis: 0.02, pretrigger: 500, length: 2_000) {
+        didSet {
+            if trigger.level != oldValue.level || trigger.hysteresis != oldValue.hysteresis {
+                automaticLiveLevel = false
+            }
+        }
+    }
+    private var automaticLiveLevel = false
     @Published var triggerChannel = "A0"
     private var feedScales: [CenteredLevels.Scale]?
-    var triggerScale: TriggerScale? {
+    var triggerScale: TriggerScale? { adcScale(triggerChannel) }
+    func adcScale(_ channel: String) -> TriggerScale? {
         guard frame.metadata.details["encoding"] == "signed10",
-              let index = frame.channels.firstIndex(of: triggerChannel),
+              let index = frame.channels.firstIndex(of: channel),
               frame.unit == "code" || frame.unit == ScopeFrame.estimatedMV else { return nil }
         let scale = feedScales?.count == frame.channels.count ? feedScales?[index] : nil
         return TriggerScale(calibration: scale, estimated: frame.unit == ScopeFrame.estimatedMV)
@@ -282,7 +299,9 @@ final class DeskModel: ObservableObject {
     @Published private(set) var totalMatches = 0
     @Published private(set) var matchIndex = 0
     private var matchedSettings: (TriggerSearch, String)?
-    @Published var armed = false
+    @Published var armed = false {
+        didSet { if !armed { lastSetup = nil; automaticLiveLevel = false } }
+    }
     @Published var formula = DeskMath()
     @Published private(set) var appliedMath: DeskMath?
     @Published var window = FFTWindow.hann
@@ -462,6 +481,97 @@ final class DeskModel: ObservableObject {
         if primary == name, let next = visible.first { select(next) }
     }
 
+    struct SetupResult {
+        let channel: String
+        let frequency: Double?
+        let samples: Int
+        let nextRate: RollingRate?
+        let limited: Bool
+    }
+    @Published private(set) var lastSetup: SetupResult?
+    @Published private(set) var settingUp = false
+
+    /// Run once on a frozen copy. Never stop or re-arm a hardware session.
+    @discardableResult
+    func setupOnce(memory: RollingMemory? = nil, rates: [RollingRate] = []) async -> SetupResult? {
+        guard !locked, capture.mode != .roll else { return nil }
+        let input = frame, id = page.id, preferred = triggerChannel
+        let live = inputs.isEmpty ? memory : nil
+        let scales = feedScales
+        let names = [preferred] + input.channels.filter { $0 != preferred }
+        busy = true
+        settingUp = true
+        defer { settingUp = false; busy = false }
+        do {
+            let candidate = try await Task.detached(priority: .userInitiated) { () throws -> (String,ScopeAutoSetup)? in
+                for name in names {
+                    guard let i = input.channels.firstIndex(of:name), var signal = input.values[name] else { continue }
+                    let scale = input.unit == ScopeFrame.estimatedMV && scales?.count == input.channels.count ? scales?[i] : nil
+                    if let live {
+                        guard let copy = try DeskFeed.setupSignal(live,index:i,scale:scale) else {
+                            throw ScopeError(L("Live history changed during setup. Try again."))
+                        }
+                        signal = copy
+                    }
+                    let resolution = input.unit == "code" ? 1 : scale?.mvPerCode ?? 0
+                    if let plan = ScopeAutoSetup.measure(signal,resolution:resolution) { return (name,plan) }
+                }
+                return nil
+            }.value
+            guard !Task.isCancelled, page.id == id, preferred == triggerChannel else { return nil }
+            guard let (name,plan) = candidate else {
+                throw ScopeError(L("No stable repeating signal found. Check the connection or capture more cycles. Settings were kept."))
+            }
+            let hz = input.intervalS.map { 1 / ($0 * plan.period) }
+            var rate: RollingRate?
+            var limited = false
+            var count = input.count
+            if let live {
+                // Aim for 512 points per period and at least 32 across a short pulse.
+                let target = live.rate.samplesPerSecond * max(512 / plan.period, 32 / plan.narrowWidth)
+                rate = rates.first { $0.samplesPerSecond >= target } ?? rates.last
+                limited = (rate?.samplesPerSecond ?? live.rate.samplesPerSecond) < target
+                count = DeskFeed.pageSizes.first { Double($0) >= 4 * plan.period } ?? 262144
+            }
+            let settings = plan.settings(limit: live == nil ? max(1, input.count - Int(ceil(plan.period)) - 1) : count * 3 / 4)
+            let matches = try await Task.detached {
+                guard settings.length <= input.count else { return TriggerSearch.Result(total:0,matches:[]) }
+                return try settings.find(input.samples(name, 0..<input.count), limit:4096)
+            }.value
+            guard !Task.isCancelled, page.id == id else { return nil }
+            let result = SetupResult(channel:name,frequency:hz,samples:count,nextRate:rate,limited:limited)
+            select(name)
+            stacked = true
+            plot = .time
+            triggerChannel = name
+            trigger = settings
+            automaticLiveLevel = false
+            armed = true
+            vertical[name] = Vertical(baseDivision:plan.division(rows:visible.count),center:plan.center)
+            updateMatches(matches,applied:(settings,name))
+            lastSetup = result
+            return result
+        } catch {
+            self.error = error.scopeDescription
+            return nil
+        }
+    }
+
+    func setAutoTrigger(_ enabled: Bool) {
+        guard !locked, capture.mode != .roll else { return }
+        armed = enabled
+        guard enabled else { clearTrigger(); return }
+        plot = .time
+        if let m = page.metrics[triggerChannel] {
+            trigger.level = m.midLevel
+            trigger.hysteresis = m.peakToPeak * 0.02
+        }
+        trigger.length = min(max(2, trigger.length), max(1, frame.count / 2))
+        trigger.position = 0.5
+        automaticLiveLevel = true
+        search()
+    }
+
     func clearTrigger() {
         if !matches.isEmpty { status = L("Showing the full waveform") }
         matches = []
@@ -555,6 +665,7 @@ final class DeskModel: ObservableObject {
         if !frame.channels.contains(formula.secondary) { formula.secondary = frame.channels.last ?? formula.primary }
         if next.math == nil { exportMath = false }
         if previous.frame.channels != frame.channels || previous.frame.unit != frame.unit {
+            lastSetup = nil
             vertical = [:]
             hidden = []
             if hits == nil, let m = page.metrics[triggerChannel] {
@@ -1707,21 +1818,53 @@ final class DeskModel: ObservableObject {
     func updateFeed(_ source:DeskFeed,samples:Int,estimate:Bool,after position:UInt64?) async throws -> DeskFeed.Snapshot? {
         guard !locked,pcmBus==nil else {return nil}
         let prior=page.id
-        let math=appliedMath,search=armed ? trigger:nil,channel=triggerChannel
+        let math=appliedMath,requested=armed ? trigger:nil,originalChannel=triggerChannel
+        let oldUnit=frame.unit
         let chain=inputs.map(\.converter)
+        let automatic=automaticLiveLevel
+        // Pair labels include the rate divisor. Carry the physical input and
+        // time settings into the next Live run when the selected rate changes.
+        var nextChannel=originalChannel, nextSettings=requested
+        if case .rolling(let memory,_) = source, chain.isEmpty, let index=frame.channels.firstIndex(of:originalChannel),
+           let divisor=ScopeFrame.streamPairDivisor(for:frame.channels), divisor != memory.rate.divisor {
+            let names = memory.companion == nil ? ScopeFrame.streamPairLabels(memory.rate.divisor)
+                : ScopeFrame.jointStreamLabels(memory.rate.divisor)
+            if names.indices.contains(index) { nextChannel=names[index] }
+            if let old=requested {
+                nextSettings=old.resampled(ratio:Double(divisor)/Double(memory.rate.divisor),limit:samples)
+            }
+        }
+        let channel=nextChannel, adjusted=nextSettings
+        let liveTrigger = chain.isEmpty ? adjusted.map {
+            DeskFeed.LiveTrigger(channel: channel, settings: $0, automaticLevel: automatic, unit: oldUnit)
+        } : nil
         let result=try await Task.detached(priority:.userInitiated) { () throws ->
-            (DeskFeed.Snapshot,DeskPage,[DeskCapture.Parent],TriggerSearch.Result?)? in
-            guard let snapshot=try source.snapshot(samples:samples,estimate:estimate,after:position) else {return nil}
+            (DeskFeed.Snapshot,DeskPage,[DeskCapture.Parent],TriggerSearch?,TriggerSearch.Result?)? in
+            guard let snapshot=try source.snapshot(samples:samples,estimate:estimate,after:position,trigger:liveTrigger) else {return nil}
             var frame=snapshot.frame,parents=[DeskCapture.Parent]()
             for converter in chain {
                 let (next,parent)=try converter.convert(frame)
                 parents.append(parent)
                 frame=next
             }
+            let page=try DeskPage(frame,math:math)
+            var search=snapshot.alignedTrigger ?? adjusted
+            if var settings=search {
+                if let m=page.metrics[channel],frame.unit != oldUnit,snapshot.alignedTrigger == nil {
+                    settings.level=m.midLevel
+                    settings.hysteresis=m.peakToPeak*0.02
+                }
+                if settings.length>frame.count {
+                    let position=settings.position
+                    settings.length=max(1,frame.count/2)
+                    settings.position=position
+                }
+                search=settings
+            }
             let hits=try search?.find(frame.samples(channel,0..<frame.count),limit:4096)
-            return (snapshot,try DeskPage(frame,math:math),parents,hits)
+            return (snapshot,page,parents,search,hits)
         }.value
-        guard !Task.isCancelled,!locked,page.id==prior,let (snapshot,next,updates,hits)=result else {return nil}
+        guard !Task.isCancelled,!locked,page.id==prior,let (snapshot,next,updates,search,hits)=result else {return nil}
         let initial=serial==1
         // Keep the displayed page and its analysis together until the next
         // result is ready. Never expose a new page with the previous FFT.
@@ -1740,6 +1883,13 @@ final class DeskModel: ObservableObject {
             prepared=await computeAnalysis(next,pending)
             guard !Task.isCancelled,!locked,key==displayed else {return nil}
         }
+        guard originalChannel==triggerChannel, requested == (armed ? trigger:nil) else {return nil}
+        let previousStyle = vertical[originalChannel]
+        if channel != originalChannel { triggerChannel=channel }
+        if let search, search != trigger {
+            trigger=search
+            automaticLiveLevel=automatic
+        }
         if initial {
             history.removeAll()
             request.source = .device
@@ -1751,6 +1901,10 @@ final class DeskModel: ObservableObject {
         }
         install(next,hits:hits,applied:search.map{($0,channel)},remember:false,preserve:!initial,resetRadio:initial,
                 scales:chain.isEmpty ? snapshot.scales : nil)
+        if channel != originalChannel, oldUnit == frame.unit, frame.channels.contains(channel) {
+            vertical[channel]=previousStyle
+            select(channel)
+        }
         inputs=parents
         lastRequest=parents.isEmpty ? request:nil
         rememberInput(snapshot.frame)

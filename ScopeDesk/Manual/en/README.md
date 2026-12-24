@@ -14,6 +14,8 @@ Choose **Live** for a rolling waveform or **Buffer** for a fixed sample count or
 
 With the pointer over a plot, swipe horizontally with three fingers to switch analysis views without interrupting acquisition or recording. Option–Left and Option–Right also work. On Time and Bus plots, pinch to zoom and slide two fingers horizontally to pan the enlarged trace. Double-tap with two fingers to zoom at the pointer or restore the full span. Swipe and Smart Zoom depend on macOS trackpad settings.
 
+On the Time plot, select a channel and slide two fingers vertically to change volts per division. You can also use the zoom buttons under Acquire → Vertical. Manual zoom holds the scale until you select Reset. The hardware input range and original samples stay unchanged.
+
 Live analyzes the latest 8,192 samples per input by default. Choose between 1,024 and 32,768 samples in **Acquire**. In paired Live, the frame covers only samples still available on both cards. Use **History** for the full rolling overview and edge alignment, then **Analyze** to return. After stopping, drag the history slider to analyze another interval. **Save .scope** retains the complete stopped window.
 
 ### Record in Live
@@ -109,6 +111,11 @@ The app uses a local ad hoc signature and includes `Contents/MacOS/scopedesk-mcp
 1. Inspect the simulated sine on A0. The default is 1 MS/s with 8192 samples per channel. A0 is 1 kHz and about 2 V peak-to-peak. Click Single for the next page or use ⌘R to start and stop a run. The refresh rate controls screen updates.
 2. Click a channel name to select the primary channel. Toggle the eye icon to show or hide a trace. Choose separate lanes or an overlay. Pinch to zoom and drag the plot or the overview below it to pan. Enable cursors and drag the nearest one to read Δt, its reciprocal, and the amplitude difference.
 3. In Trigger, select a rising edge, falling edge, positive pulse width, or negative pulse width. Set threshold, hysteresis, pretrigger, delay, and holdoff. Search for triggers and step through the matches. Software triggering operates on samples already acquired.
+   Auto trigger starts at the signal midpoint and centers the event. Each frame uses the selected level and shows the full waveform if no complete record matches. Drag Trigger position to change the proportion of samples before the event and clear delay. Click the percentage to center the event. The 50% button beside Level only adjusts the threshold.
+
+   **Trigger → Auto setup once** checks the trigger source first, then the other inputs if needed. It selects an edge or narrow pulse, threshold, hysteresis, holdoff, record window and vertical scale once. Manual edits persist. If no stable period is found, settings stay unchanged. Live examines up to 16 ms of history, capped at one million samples per input, and aims to show about 2.5 cycles. Hold and playback use the current page.
+
+   Live keeps the running hardware clock. Setup selects a supported rate for the next start, targeting at least 512 points per cycle and 32 per narrow pulse. You can change it after stopping. The hardware input stays at 1 Vpp. Display zoom cannot recover clipping or aliasing.
 4. Set the measurement and export range to the record, the visible time span, or the region between cursors. In FFT, drag horizontally to read band RMS and the strongest bin. Choose Analyzer for segment averaging, two-sided spectra, or power. XY plots paired samples or density from the same frame. Above 32,768 samples it automatically shows the density of the full selection. The histogram also uses the entire selection.
 5. In Analyze, choose Pin full page of A0 under Reference waveform. Select A1 and set Max lag to 250 samples. In the default simulation A0 lags A1 by about 167 µs. You can also subtract the signals and analyze or export the difference as M.
 6. Use ⌘O to open a file and ⇧⌘R to read once. Export CSV, a lossless snapshot, a measurement report, or FFT amplitudes. Stop a run before switching history frames. Recording uses its own directory. Follow mode observes the latest complete version at each refresh and can skip intermediate updates.

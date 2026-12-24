@@ -764,8 +764,99 @@ enum DeskDeviceTests {
         print("Continuous Live: 21 MiB per 16 MiB ring, all paired boundaries, independent stop, exact timer and overrun rejection passed")
     }
 
+    static func checkAutoSetup() async throws {
+        precondition(ScopeAutoSetup.measure(Array(repeating:0.1,count:4096)) == nil)
+        var seed: UInt64 = 42
+        let noise = (0..<8192).map { _ -> Double in
+            seed = seed &* 6364136223846793005 &+ 1
+            return Double(seed >> 48) / 65536
+        }
+        precondition(ScopeAutoSetup.measure(noise) == nil)
+        for mode in TriggerSearch.Mode.allCases {
+            var x = (0..<8192).map { i -> Double in
+                let phase = i % 128
+                switch mode {
+                case .rising: return sin(Double(phase) * Double.pi / 64)
+                case .falling: return Double(phase) / 64 - 1
+                case .positivePulse: return phase < 9 ? 1 : -1
+                case .negativePulse: return phase < 9 ? -1 : 1
+                }
+            }
+            for i in x.indices { x[i] += noise[i] * 0.01 }
+            x[121] = 1000
+            guard let plan = ScopeAutoSetup.measure(x) else { throw RollingMemory.invalid }
+            let settings = plan.settings(limit:4096)
+            let hits = try settings.find(x[...])
+            precondition(settings.mode == mode && abs(plan.period - 128) < 1 && !hits.matches.isEmpty,
+                         "Expected \(mode), measured \(plan), hits \(hits.total)")
+            precondition(abs(settings.level) < 0.02 && plan.span < 2.1)
+        }
+        // Channel 0 is quiet. Channel 1 has a 1 kHz square wave, first at
+        // 50 MS/s and then at the hardware rate selected by the setup.
+        let desk = DeskModel()
+        for rate in [RollingRate.mb200, .mb4] {
+            let memory = try RollingMemory(rate:rate,capacityMiB:16)
+            let period = Int(rate.samplesPerSecond / 1000)
+            var data = Data()
+            for i in 0..<327680 {
+                data.append(contentsOf:[0,0,0,i%period < period/2 ? 64:0])
+            }
+            try memory.append(data,tail:Data(),at:0,frames:1,highWater:1,us:1000) {true}
+            let feed = DeskFeed.rolling(memory,"A")
+            if rate == .mb200 {
+                _ = try await desk.updateFeed(feed,samples:8192,estimate:false,after:nil)
+                guard let setup = await desk.setupOnce(memory:memory,rates:RollingRate.choices(paired:false,version:308))
+                    else {throw RollingMemory.invalid}
+                precondition(setup.nextRate == .mb4 && setup.samples == 262144 && setup.frequency == 1000)
+                precondition(desk.trigger.level == 128 && desk.trigger.length == 125000)
+                precondition(desk.vertical[desk.primary]?.baseDivision == 80)
+            }
+            _ = try await desk.updateFeed(feed,samples:262144,estimate:false,after:nil)
+            precondition(desk.match != nil && desk.armed && desk.trigger.length == period * 5 / 2)
+            precondition(desk.triggerChannel == desk.frame.channels[1] && desk.primary == desk.triggerChannel)
+            desk.trigger.level = 111
+            _ = try await desk.updateFeed(feed,samples:262144,estimate:false,after:nil)
+            precondition(desk.trigger.level == 111)
+        }
+        print("One-shot setup: noise rejection, four modes, outliers, source, scale and Live rate transition passed")
+    }
+
+    static func checkSquareTrigger() async throws {
+        let memory=try RollingMemory(rate:.mb200,capacityMiB:16)
+        let live=DeskFeed.rolling(memory,"A")
+        // 1 kHz at 50 MS/s. The newest 8192 samples all lie on the high plateau.
+        let count=65536
+        var data=Data()
+        for i in 0..<count {
+            let code = (i % 50000 < 25000 ? 310 : 0) + (i % 3 - 1)
+            let raw=UInt16(bitPattern:Int16(code << 6))
+            data.append(contentsOf:[UInt8(truncatingIfNeeded:raw),UInt8(raw>>8),0,0])
+        }
+        try memory.append(data,tail:Data(),at:0,frames:1,highWater:1,us:1300) {true}
+        let desk=DeskModel()
+        _=try await desk.updateFeed(live,samples:8192,estimate:false,after:nil)
+        precondition(desk.page.metrics[desk.triggerChannel]?.minimum==309)
+        desk.setAutoTrigger(true)
+        while desk.busy {await Task.yield()}
+        for mode in [TriggerSearch.Mode.rising,.falling] {
+            desk.trigger.mode=mode
+            let snapshot=try await desk.updateFeed(live,samples:8192,estimate:false,after:nil)
+            guard let event=desk.match else {throw RollingMemory.invalid}
+            precondition(desk.trigger.level==155 && desk.frame.count==8192)
+            precondition(event.index+desk.frame.first == (mode == .rising ? 50000:25000))
+            precondition(event.index-event.first==desk.trigger.pretrigger)
+            precondition(snapshot?.position==UInt64(count/2))
+        }
+        desk.trigger.level=400
+        _=try await desk.updateFeed(live,samples:8192,estimate:false,after:nil)
+        precondition(desk.match==nil && desk.trigger.level==400 && desk.frame.first==count-8192)
+        print("Live 1 kHz: plateau-only preview, rising/falling alignment and manual threshold passed")
+    }
+
     static func checkFeed() async throws {
         try await checkContinuous()
+        try await checkAutoSetup()
+        try await checkSquareTrigger()
         let calibration=CenteredLevels.Scale(input:0,columns:[0,2],offsetDAC:0,mvPerCode:2,zeroMV:10)
         let raw=TriggerScale(calibration:calibration,estimated:false)
         let mv=TriggerScale(calibration:calibration,estimated:true)
@@ -805,6 +896,26 @@ enum DeskDeviceTests {
         precondition(desk.page.metrics[desk.triggerChannel]?.maximum==7)
         precondition(desk.triggerLevelRange == -512...511 && desk.trigger.level==2 && desk.trigger.hysteresis==band)
         precondition(desk.current?.spectrum != nil && desk.viewport.range.lowerBound==120 && desk.a==131 && desk.b==300)
+        let auto=DeskModel()
+        _=try await auto.updateFeed(live,samples:8192,estimate:false,after:nil)
+        auto.setAutoTrigger(true)
+        while auto.busy {await Task.yield()}
+        precondition(auto.armed && auto.trigger.level==4 && auto.match != nil)
+        for fraction in [0.0,0.25,0.5,1.0] {
+            auto.trigger.delay=12
+            auto.trigger.position=fraction
+            _=try await auto.updateFeed(live,samples:8192,estimate:false,after:nil)
+            guard let event=auto.match else {throw RollingMemory.invalid}
+            precondition(auto.trigger.delay==0 && event.index-event.first==Int((fraction*Double(event.count-1)).rounded()))
+        }
+        auto.trigger.level=400
+        _=try await auto.updateFeed(live,samples:8192,estimate:false,after:nil)
+        precondition(auto.armed && auto.match==nil && auto.viewport.range==0..<8192)
+        auto.trigger.level=4
+        _=try await auto.updateFeed(live,samples:1024,estimate:false,after:nil)
+        precondition(auto.match != nil && auto.trigger.length==512 && auto.trigger.position==1)
+        auto.setAutoTrigger(false)
+        precondition(!auto.armed && auto.viewport.range==0..<1024)
         desk.selectPlot(.spectrum)
         desk.setGate(.visible)
         let range=desk.gateRange

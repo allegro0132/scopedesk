@@ -12,6 +12,8 @@ struct DeskFeedWorkspace:View {
     let controls:AnyView
     @Binding var held:Bool
     @Binding var estimate:Bool
+    var liveOwner: DeskModel? = nil
+    @State private var setupTask: Task<Void,Never>?
     @State private var samples=8192
     @State private var canEstimate=false
     @State private var failure:String?
@@ -59,7 +61,7 @@ struct DeskFeedWorkspace:View {
             controls
             if !isStream {
                 Picker(L("Samples per input"),selection:$samples) {
-                    ForEach([1024,4096,8192,16384,32768],id:\.self) {Text(String($0)).tag($0)}
+                    ForEach(DeskFeed.pageSizes,id:\.self) {Text(String($0)).tag($0)}
                 }.disabled(held)
             }
             if canEstimate {
@@ -82,7 +84,7 @@ struct DeskFeedWorkspace:View {
                 HStack(spacing:0) {
                     workspace.signalWorkspace(receiving:receiving,hold:receiving ? $held:nil)
                     DeskDivider(vertical:true)
-                    DeskInspector(desk:analysis,language:language,feedControls:AnyView(acquisition))
+                    DeskInspector(desk:analysis,language:language,feedControls:AnyView(acquisition),setupAction:setupOnce)
                         .frame(width:322).background(DeskColor.panel)
                 }
             } else {
@@ -105,12 +107,32 @@ struct DeskFeedWorkspace:View {
             }
         }
         .task(id:query) {await follow(query)}
+        .onChange(of:query) { _ in setupTask?.cancel() }
+        .onDisappear { setupTask?.cancel() }
         .task(id:analysis.key) {
             if analysis.serial>1 && analysis.current==nil {await analysis.refreshForView()}
         }
         .alert("ScopeDesk",isPresented:Binding(get:{analysis.error != nil},set:{if !$0 {analysis.error=nil}})) {
             Button(L("OK")) {analysis.error=nil}
         } message:{Text(analysis.error ?? "")}
+    }
+
+    private func setupOnce() {
+        setupTask?.cancel()
+        setupTask = Task { @MainActor in
+            guard case .rolling(let memory,_) = source, !held, let owner = liveOwner,
+                  owner.liveActive === memory else {
+                await analysis.setupOnce()
+                return
+            }
+            let target = owner.liveTarget
+            let choices = RollingRate.choices(paired:memory.companion != nil,version:target?.version)
+                .filter { target?.liveAvailable(card:owner.liveCard,rate:$0) == true }
+            guard let result = await analysis.setupOnce(memory:memory,rates:choices),
+                  !Task.isCancelled, owner.liveActive === memory else {return}
+            samples = result.samples
+            if let rate = result.nextRate { owner.liveRate = rate }
+        }
     }
 
     /// Backpressure is limited to the preview. Never queue a second analysis

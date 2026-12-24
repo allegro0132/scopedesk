@@ -98,8 +98,8 @@ struct Lane {
             let style = desk.vertical[name] ?? .init()
             let base = pow(10.0, floor(log10(max(1e-280, desired))))
             let step = [1.0, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].first { $0 * base >= desired } ?? 10
-            return Lane(name: name, index: index, color: DeskColor.trace(name), center: center,
-                        division: base * step / style.gain,
+            return Lane(name: name, index: index, color: DeskColor.trace(name), center: desk.stacked ? style.center ?? center : center,
+                        division: (style.baseDivision ?? base * step) / style.gain,
                         position: (Double(desk.stacked ? k : 0) + 0.5) / Double(rows),
                         height: 1 / Double(rows), divisions: divisions, shift: style.shift)
         }
@@ -158,6 +158,16 @@ struct Lane {
 }
 
 extension DeskModel {
+    func divisionLabel(_ lane: Lane) -> String {
+        if let scale = adcScale(lane.name) {
+            if scale.units.contains(.volts) {
+                return "≈" + compact(scale.conversion(.volts, width: true).display(lane.division), "V") + "/div"
+            }
+            return compact(scale.conversion(.percent, width: true).display(lane.division), "%FS") + "/div"
+        }
+        return compact(lane.division, page.unit(lane.name)) + "/div"
+    }
+
     // Keep the lane pair visible even on narrow axes. Exports retain the full ID.
     func channelTitle(_ name:String) -> String {
         guard let card=frame.metadata.details["card"], ["A","B","AB"].contains(card),
@@ -312,7 +322,7 @@ struct TimePlot: View {
                     trace.stroke(line,with:.color(DeskColor.accent.opacity(isEdge ? 0.8:0.66)),style:style)
                 }
             }
-            if desk.inspector == 1 && lane.name == desk.triggerChannel {
+            if (desk.inspector == 1 || desk.armed) && lane.name == desk.triggerChannel {
                 let y = g.y(lane.y(desk.trigger.level))
                 var line = Path()
                 line.move(to: CGPoint(x: g.left, y: y))
@@ -411,6 +421,9 @@ struct TimePlot: View {
         let readings = lanes.count > 4 ? lanes.filter { $0.name == desk.primary || $0.name == desk.secondary } : lanes
         return HStack(spacing: 15) {
             if let i {
+                if let lane = lanes.first(where: { $0.name == desk.primary }) {
+                    Text(desk.divisionLabel(lane)).foregroundStyle(lane.color)
+                }
                 Text(desk.xValue(i))
                 if let width = desk.frame.peakWidth, desk.primary != "M", let index = desk.page.index(desk.primary) {
                     let first = i / width * width
@@ -453,7 +466,7 @@ struct TimePlot: View {
                     .help(L("Nominal 400 ps · {0} points per input. Sample order and timebase are unverified.",desk.viewport.range.count))
                 }
                 ForEach(readings, id: \.name) { lane in
-                    Text(desk.channelTitle(lane.name) + " " + compact(lane.division, desk.page.unit(lane.name)) + "/div")
+                    Text(desk.channelTitle(lane.name) + " " + desk.divisionLabel(lane))
                         .foregroundStyle(lane.color)
                 }
             }

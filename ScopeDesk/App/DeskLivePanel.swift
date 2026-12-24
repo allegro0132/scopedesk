@@ -379,7 +379,7 @@ struct DeskLivePanel:View {
                     .id(ObjectIdentifier(clip))
             } else if let feed,!overview {
                 DeskFeedWorkspace(analysis:analysis,language:language,source:feed,name:"Live",hardwareButton:AnyView(navigation),
-                    actions:AnyView(actions),controls:AnyView(feedControls),held:$held,estimate:$estimate)
+                    actions:AnyView(actions),controls:AnyView(feedControls),held:$held,estimate:$estimate,liveOwner:desk)
             } else {
                 historyWorkspace
             }
