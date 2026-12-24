@@ -360,8 +360,10 @@ final class DeskModel: ObservableObject {
     }
     var plotTriggerPosition:Double {
         if let triggerPreview {return triggerPreview.plot}
-        if let view=historyView,armed,historyTrace?.selectedEvent==nil {
-            return plotFraction(committedTarget,in:view)
+        if let view=historyView,armed,let window=historyTrace,window.selectedEvent==nil {
+            let projected=plotFraction(committedTarget,in:view)
+            if triggerPanned || !(0...1).contains(projected) || preciseTarget != nil {return projected}
+            return trigger.position
         }
         if let local=pannedTriggerLocal,let window=historyTrace {
             return Double(local)/Double(max(1,window.span-1))+pendingPanOffset
