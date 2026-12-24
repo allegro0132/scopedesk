@@ -213,6 +213,7 @@ enum DeskFeed: Sendable {
     struct History:Sendable {
         let span:Int
         let traces:[String:PeakIndex]
+        var frozen:RollingMemory.Frozen?
         func levels(_ name:String)->ClosedRange<Double>? {
             guard let trace=traces[name],!trace.samples.isEmpty else {return nil}
             let pair=trace.extrema(trace.samples.indices)
@@ -247,7 +248,7 @@ enum DeskFeed: Sendable {
 
     static func window(_ memory:RollingMemory,progress p:RollingMemory.Progress,
                        view:ScopeViewport,template:ScopeFrame,scales:[CenteredLevels.Scale]?,
-                       event:Int?=nil) throws -> Window? {
+                       event:Int?=nil,frozen:RollingMemory.Frozen?=nil) throws -> Window? {
         let boards=[memory,memory.companion].compactMap {$0}
         guard template.channels.count==boards.count*2,p.retained>0 else {return nil}
         var width=1
@@ -262,7 +263,8 @@ enum DeskFeed: Sendable {
         var bins=[[PXIeRollingTile]](),values=[String:[Double]]()
         for (k,board) in boards.enumerated() {
             if width==1 {
-                guard let (data,_)=copy(board,(start/2)..<((end+1)/2)) else {return nil}
+                let range=(start/2)..<((end+1)/2)
+                guard let data=frozen.map({$0.read(range,board:k)}) ?? copy(board,range)?.0 else {return nil}
                 for i in 0..<2 {
                     let index=k*2+i,scale=scales?[index]
                     let gain=scale?.mvPerCode ?? 1,zero=scale?.zeroMV ?? 0
@@ -278,7 +280,7 @@ enum DeskFeed: Sendable {
                 }
             } else {
                 let tiles:[PXIeRollingTile]
-                if width==RollingMemory.tile/4 {
+                if width==RollingMemory.tile/4 && frozen==nil {
                     guard let index=board.historyTiles((start/UInt64(width))..<(end/UInt64(width))) else {return nil}
                     tiles=index
                 } else {
@@ -288,7 +290,8 @@ enum DeskFeed: Sendable {
                     var cursor=start/2
                     while cursor<end/2 {
                         let next=min(end/2,cursor+16384)
-                        guard let (data,_)=board.analysisCopy(cursor..<next,waitForWriter:true) else {return nil}
+                        let range=cursor..<next
+                        guard let data=frozen.map({$0.read(range,board:k)}) ?? board.analysisCopy(range,waitForWriter:true)?.0 else {return nil}
                         let offset=Int(cursor*2-start)/width
                         index.withUnsafeMutableBufferPointer { out in
                             data.withUnsafeBytes { raw in

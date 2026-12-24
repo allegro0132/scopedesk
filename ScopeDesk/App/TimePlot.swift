@@ -210,7 +210,7 @@ extension DeskModel {
         if let window=historyTrace,frame.metadata.format=="live",let interval=frame.intervalS {
             let width=Double(window.span)/Double(frame.count)
             if armed {
-                let target=alignedTriggerSample.map {Double($0)} ?? (trigger.position*Double(window.span-1)).rounded()
+                let target=(pinnedTriggerLocal ?? alignedTriggerSample).map {Double($0)} ?? (trigger.position*Double(window.span-1)).rounded()
                 return compact((Double(index)-target/width)*interval,"s",digits:7)
             }
             return compact((Double(index-frame.count+1)-(Double(window.behind)+width-1)/width)*interval,"s",digits:7)
@@ -302,6 +302,9 @@ struct TimePlot: View {
     }
 
     private func positionX(_ view:ScopeViewport, _ grid:PlotGeometry) -> CGFloat {
+        if let local=desk.pinnedTriggerLocal,let window=desk.historyTrace {
+            return grid.x(Double(local)/Double(max(1,window.span-1)))
+        }
         if desk.frame.metadata.format=="live" {return grid.x(desk.trigger.position)}
         let sample=Double(view.bounds.lowerBound)+desk.trigger.position*Double(view.bounds.count-1)
         return grid.x(min(1,max(0,(sample-Double(view.range.lowerBound))/Double(max(1,view.range.count-1)))))
@@ -381,7 +384,7 @@ struct TimePlot: View {
                         return
                     case .position(let origin):
                         if desk.frame.metadata.format=="live" {
-                            desk.setTriggerPosition(grid.fraction(value.location))
+                            desk.setTriggerPosition(desk.bufferFraction(at:grid.fraction(value.location)))
                             return
                         }
                         let index=origin.index(at:grid.fraction(value.location))
@@ -406,7 +409,7 @@ struct TimePlot: View {
                                 return
                             }
                         }
-                        let origin = dragStart ?? desk.horizontalView
+                        let origin = dragStart ?? desk.panOrigin
                         dragStart = origin
                         let delta = Int((value.translation.width / grid.width * Double(origin.range.count)).rounded())
                         var moved=origin
@@ -638,14 +641,19 @@ struct TimePlot: View {
         }
         if showAxes {
             let u=positionX(view,g)
-            g.rule(u,color:DeskColor.amber,&context,dashed:true)
-            if desk.alignedTriggerSample != nil {
-                context.fill(Path(ellipseIn:CGRect(x:u-3,y:g.top,width:6,height:6)),with:.color(DeskColor.amber))
+            if (g.left...g.x(1)).contains(u) {
+                g.rule(u,color:DeskColor.amber,&context,dashed:true)
+                if desk.alignedTriggerSample != nil {
+                    context.fill(Path(ellipseIn:CGRect(x:u-3,y:g.top,width:6,height:6)),with:.color(DeskColor.amber))
+                }
+                context.fill(Path(roundedRect:CGRect(x:u-15,y:0,width:30,height:16),cornerRadius:4),with:.color(DeskColor.amber))
+                g.label("↔T",u,8,&context,color:DeskColor.background,size:11,weight:.bold)
+            } else {
+                let left=u<g.left
+                g.label(left ? "← T":"T →",left ? g.left+16:g.x(1)-16,8,&context,color:DeskColor.amber,weight:.bold)
             }
-            context.fill(Path(roundedRect:CGRect(x:u-15,y:0,width:30,height:16),cornerRadius:4),with:.color(DeskColor.amber))
-            g.label("↔T",u,8,&context,color:DeskColor.background,size:11,weight:.bold)
             if case .position = axisDrag {
-                g.label(String(format:"%.1f%%",desk.trigger.position*100),u,g.top+12,&context,color:DeskColor.amber,size:12,weight:.bold)
+                g.label(String(format:"%.1f%%",desk.bufferTriggerPosition*100),u,g.top+12,&context,color:DeskColor.amber,size:12,weight:.bold)
             }
         } else if let event=desk.match,range.contains(event.index) {
             g.rule(x(event.index),color:DeskColor.amber,&context,dashed:true)

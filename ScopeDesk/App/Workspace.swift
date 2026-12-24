@@ -399,7 +399,9 @@ struct DeskWorkspace: View {
             } else if frame.metadata.details["acquisition"] == "roll" {
                 Text(L("Roll")).font(mono(12, .medium)).foregroundStyle(DeskColor.accent)
             }
-            if desk.match != nil {
+            if desk.panTrigger != nil {
+                Text(L("Trigger pinned · acquisition continues")).foregroundStyle(DeskColor.amber)
+            } else if desk.match != nil {
                 Text(L("Trigger {0}/{1}", desk.matchIndex + 1, desk.matches.count)).foregroundStyle(DeskColor.amber)
             }
         }.lineLimit(1).fixedSize(horizontal: false, vertical: true)
@@ -681,9 +683,9 @@ private struct MeasurementsTable: View {
                         if let reason=DeskPeriodNotice.warning(m,timed:timed && replay), let m {
                             let details=reason.reason+"\n"+L("Crossing statistics · {0} · {1}",
                                 compact(m.frequencyHz,"Hz",digits:6),compact(m.dutyCycle.map { $0*100 },"%"))
-                            Text(reason.title).font(.caption).foregroundStyle(DeskColor.amber)
+                            Text(reason.title).font(.system(size:11)).frame(height:16).foregroundStyle(DeskColor.amber)
                                 .gridColumnAlignment(.leading).help(details).accessibilityHint(details)
-                            Text("—").foregroundStyle(DeskColor.muted).gridColumnAlignment(.leading)
+                            Text("—").font(mono(11.8)).frame(height:16).foregroundStyle(DeskColor.muted).gridColumnAlignment(.leading)
                                 .help(details).accessibilityLabel(details)
                         } else {
                             cell(timed ? m?.frequencyHz : nil, "Hz")
@@ -699,7 +701,7 @@ private struct MeasurementsTable: View {
     }
 
     private func cell(_ value: Double?, _ unit: String) -> some View {
-        Text(compact(value, unit)).font(mono(11.8)).gridColumnAlignment(.leading)
+        Text(compact(value, unit)).font(mono(11.8)).frame(height:16).gridColumnAlignment(.leading)
             .help(compact(value, unit, digits: 10))
     }
 }

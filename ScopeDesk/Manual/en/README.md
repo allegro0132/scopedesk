@@ -24,7 +24,9 @@ During Live, click the sample count beside **Live** in the header to resize both
 
 **Find triggers** searches the retained raw samples common to the active cards. Zooming out or pressing ⌘0 aligns the triggered edge with ↔T. Areas outside the retained interval stay blank. The overview shows the full history in acquisition order, with yellow ticks for events. Drag the selection to inspect another interval.
 
-Live keeps triggering after zooming or panning. The overview box stays at the requested position while the plot aligns to a nearby qualifying event. Select **Full waveform** to inspect the exact interval without alignment. Panning keeps the trigger line and percentage fixed. Use the top ↔T handle or the position slider to change trigger position. Drag the ↕ handle on the right edge to adjust the level.
+**Buffer trigger position** runs from the oldest retained sample (0%) to the newest (100%). Drag the slider or the top ↔T handle to select a nearby qualifying event. The percentage and the yellow overview marker show the actual event.
+
+Panning pins the triggered capture while acquisition continues. Drag the plot or overview to inspect samples before and after the same event. Time zero stays fixed, and an arrow points to the event when it leaves the plot. Click **Follow latest samples** to resume live display. A pinned capture can use roughly one additional buffer of memory.
 
 Live uses the retained history to set the vertical scale and initial trigger level, even when the preview shows only one plateau. In free run, click **50%** to use the midpoint of the retained levels, or **Auto setup once** to set hysteresis and vertical scale as well. Refreshing the display preserves manual trigger levels.
 

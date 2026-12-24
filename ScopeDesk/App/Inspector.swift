@@ -430,7 +430,9 @@ struct DeskInspector: View {
                         }
                     }.font(.caption).foregroundStyle(DeskColor.muted)
                 }
-                if desk.armed {
+                if desk.panTrigger != nil {
+                    Text(L("Trigger pinned · acquisition continues")).font(.caption).foregroundStyle(DeskColor.amber)
+                } else if desk.armed {
                     Text(desk.match == nil ? L("Free run") : L("Triggered"))
                         .font(.caption).foregroundStyle(desk.match == nil ? DeskColor.muted : DeskColor.accent)
                 }
@@ -465,14 +467,14 @@ struct DeskInspector: View {
                     number(L("Hysteresis"), $desk.trigger.hysteresis, desk.frame.unit)
                 }
                 HStack {
-                    Text(L("Trigger position"))
+                    Text(desk.retainedSamples>0 ? L("Buffer trigger position"):L("Trigger position"))
                     Spacer()
-                    Button(String(format: "%.0f%%", desk.trigger.position * 100)) {
+                    Button(String(format: "%.1f%%", desk.bufferTriggerPosition * 100)) {
                         desk.setTriggerPosition(0.5)
                         desk.search(keepingView:desk.frame.metadata.format=="live")
                     }.help(L("Center the trigger and clear delay"))
                 }
-                Slider(value:Binding(get:{desk.trigger.position},set:desk.setTriggerPosition),in:0...1) { editing in
+                Slider(value:Binding(get:{desk.bufferTriggerPosition},set:desk.setTriggerPosition),in:0...1) { editing in
                     if !editing {desk.search(keepingView:desk.frame.metadata.format=="live")}
                 }.accessibilityLabel(L("Trigger position"))
                 if desk.trigger.pulse {
@@ -491,7 +493,10 @@ struct DeskInspector: View {
                     Button(L("Full waveform")) { desk.armed = false; desk.clearTrigger() }
                         .disabled(!desk.armed && desk.matches.isEmpty)
                 }
-                if let hit = desk.match {
+                if let hit=desk.panTrigger {
+                    LabeledContent(L("Event sample"), value:String(hit.index))
+                    Button(L("Follow latest samples")) {desk.followLatest()}
+                } else if let hit = desk.match {
                     Stepper(L("Record {0} / {1}", desk.matchIndex + 1, desk.matches.count),
                             value: Binding(get: { desk.matchIndex }, set: desk.show), in: 0...max(0, desk.matches.count - 1))
                     LabeledContent(L("Event sample"), value: String(desk.rawHistoryHit.map {desk.memoryStart+$0.index} ?? (hit.index + desk.frame.first)))
@@ -501,7 +506,9 @@ struct DeskInspector: View {
                     }
                     if desk.historyTrace==nil,desk.totalMatches > desk.matches.count { DeskHint(L("{0} total. Showing the first 4,096.", desk.totalMatches)) }
                 }
-                if desk.historyView != nil {
+                if desk.panTrigger != nil {
+                    DeskHint(L("Pan to inspect the same capture. Time zero stays at the pinned event."))
+                } else if desk.historyView != nil {
                     LabeledContent(L("History in RAM"),value:L("Records found · {0}",desk.totalMatches))
                     DeskHint(L("Search all retained samples. Pulse width and holdoff use the original sample rate."))
                 } else {

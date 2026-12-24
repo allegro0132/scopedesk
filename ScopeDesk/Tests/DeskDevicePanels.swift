@@ -875,6 +875,44 @@ enum DeskDevicePanels {
                     }
                     return nil
                 }
+                // In free run, the same short preview can contain a plateau,
+                // too few crossings, irregular crossings, or a stable period.
+                let free=DeskModel()
+                let ring=try RollingMemory(rate:.mb125,capacityMiB:1)
+                let feed=DeskFeed.rolling(ring,"A")
+                let plot=DeskWorkspace(desk:free,language:language).signalWorkspace(receiving:true)
+                    .frame(width:1127,height:775)
+                let panel=NSHostingView(rootView:plot)
+                panel.frame=NSRect(x:0,y:0,width:1127,height:775)
+                let fixture=NSWindow(contentRect:panel.frame,styleMask:[.borderless],backing:.buffered,defer:false)
+                fixture.contentView=panel
+                var frames=[NSRect]()
+                for (i,period) in [0,4096,256,0,256,4096].enumerated() {
+                    var data=Data(count:8192*4)
+                    data.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+                        let words=raw.bindMemory(to:Int16.self)
+                        for j in 0..<8192 {
+                            let value:Int16=period>0 && j%period<period/2 ? 300:0
+                            words[2*j]=value<<6
+                            words[2*j+1]=value<<5
+                        }
+                    }
+                    try ring.append(data,tail:Data(),at:UInt64(i*data.count),frames:i+1,highWater:1,us:UInt64(i+1)) {true}
+                    _=try await free.updateFeed(feed,samples:8192,estimate:false,after:nil)
+                    await free.refreshHistory(ring)
+                    try await Task.sleep(nanoseconds:60_000_000)
+                    panel.layoutSubtreeIfNeeded()
+                    guard !free.armed,let receiver=receiver(panel) else {throw ScopeError("Missing free-run time plot")}
+                    let rect=receiver.convert(receiver.bounds,to:panel)
+                    frames.append(rect)
+                    let warning=DeskPeriodNotice.warning(free.stats[free.primary],timed:true)
+                    print("Free run",period,warning?.title ?? "—",rect)
+                    guard (warning != nil)==(period==4096) else {throw ScopeError("Unexpected free-run measurements")}
+                }
+                fixture.contentView=nil
+                guard Set(frames.map(\.height)).count==1,Set(frames.map(\.minY)).count==1 else {
+                    throw ScopeError("Free-run plot moved: \(frames)")
+                }
                 guard let target = receiver(host), let analysis = target.desk,
                       let live = model.liveActive, analysis.plot == .time,
                       target.visibleRect.width > 100 else { throw ScopeError("Missing Live plot receiver") }
@@ -936,15 +974,18 @@ enum DeskDevicePanels {
                       analysis.match != nil else {throw ScopeError("Live level drag")}
                 let origin=analysis.xValue(0),level=analysis.trigger.level
                 analysis.trigger.level=10000
-                try await Task.sleep(nanoseconds:300_000_000)
-                guard analysis.match==nil,analysis.xValue(0)==origin else {throw ScopeError("Live time origin moved on trigger loss")}
+                for _ in 0..<40 where analysis.match != nil {try await Task.sleep(nanoseconds:50_000_000)}
+                guard analysis.match==nil,analysis.xValue(0)==origin else {
+                    throw ScopeError("Live trigger loss: \(origin) → \(analysis.xValue(0)), match \(String(describing:analysis.match)), pinned \(String(describing:analysis.panTrigger))")
+                }
                 analysis.trigger.level=level
-                try await Task.sleep(nanoseconds:300_000_000)
+                for _ in 0..<40 where analysis.match==nil {try await Task.sleep(nanoseconds:50_000_000)}
                 guard analysis.match?.index==Int((analysis.trigger.position*Double(analysis.frame.count-1)).rounded()),
                       analysis.xValue(0)==origin else {throw ScopeError("Live reacquisition failed")}
                 let marker=73+1018*analysis.trigger.position
+                let bufferTarget=analysis.bufferFraction(at:(390.0-73)/1018)
                 try await dragAxis(.init(x:marker,y:167),.init(x:390,y:167))
-                guard (0.27...0.36).contains(analysis.trigger.position),model.liveActive===live,!live.stopRequested,
+                guard abs(analysis.trigger.position-bufferTarget)<0.03,model.liveActive===live,!live.stopRequested,
                       analysis.viewport==beforeTrigger,analysis.match != nil
                 else {throw ScopeError("Live position drag")}
                 try capture("trigger-dragged")
@@ -979,7 +1020,7 @@ enum DeskDevicePanels {
                 guard analysis.visible==[inputs[1],inputs[0]],Lane.make(analysis).allSatisfy({$0.shift==0})
                 else {throw ScopeError("Overlay offset leaked into stacked lanes")}
                 analysis.zoomTime(0.001)
-                for _ in 0..<100 where analysis.historyTrace==nil {try await Task.sleep(nanoseconds:100_000_000)}
+                for _ in 0..<100 where analysis.historyTrace?.span != live.progress.retained/4 {try await Task.sleep(nanoseconds:100_000_000)}
                 guard analysis.historyTrace?.span==live.progress.retained/4,
                       analysis.historyView?.travel==0,analysis.trigger==trigger,
                       analysis.rawHistoryHit != nil,analysis.totalMatches>0
@@ -997,10 +1038,10 @@ enum DeskDevicePanels {
                 try await dragAxis(.init(x:lineX,y:285),.init(x:lineX+80,y:285))
                 guard analysis.trigger==beforePan else {throw ScopeError("Live pan moved the trigger axis")}
                 try await dragAxis(.init(x:568,y:655),.init(x:1061,y:655))
-                for _ in 0..<50 where analysis.horizontalView.position<0.95 || analysis.rawHistoryHit==nil {
+                for _ in 0..<50 where analysis.horizontalView.position<0.95 || analysis.historyTrace?.behind != 0 {
                     try await Task.sleep(nanoseconds:100_000_000)
                 }
-                guard analysis.horizontalView.position>0.95,analysis.trigger==beforePan,analysis.alignedTriggerSample != nil,
+                guard analysis.horizontalView.position>0.95,analysis.trigger==beforePan,analysis.panTrigger != nil,
                       (analysis.stats[analysis.primary]?.peakToPeak ?? 0)>0
                 else {throw ScopeError("Live overview drag")}
                 try capture("live-memory-drag")

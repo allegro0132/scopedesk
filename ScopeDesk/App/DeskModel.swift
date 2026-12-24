@@ -314,8 +314,12 @@ final class DeskModel: ObservableObject {
     private var scannedTrigger:TriggerSearch?
     private var scannedChannel:String?
     private var seekTrigger=false
-    private var positionEvent:Int?
-    private var panTriggerSample:Int?
+    @Published private(set) var panTrigger:TriggerSearch.Match?
+    var panTriggerSample:Int? {panTrigger?.index}
+    var pinnedTriggerLocal:Int? {
+        guard let panTriggerSample,let window=historyTrace else {return nil}
+        return panTriggerSample-memoryStart-(retainedSamples-window.behind-window.span)
+    }
     var overviewTriggerIndex:Int? {
         guard armed,retainedSamples>0 else {return nil}
         if let panTriggerSample {
@@ -327,25 +331,31 @@ final class DeskModel: ObservableObject {
         let index=frame.first+match.index-memoryStart
         return (0..<retainedSamples).contains(index) ? index:nil
     }
+    var bufferTriggerPosition:Double {
+        guard retainedSamples>1,let index=overviewTriggerIndex else {return trigger.position}
+        return Double(index)/Double(retainedSamples-1)
+    }
+
+    func bufferFraction(at fraction:Double)->Double {
+        guard retainedSamples>1 else {return fraction}
+        let first=historyTrace.map {retainedSamples-$0.span-$0.behind} ?? (frame.first-memoryStart)
+        let stride=(historyTrace?.span ?? frame.count)/frame.count
+        let local=(fraction-fullTriggerOffset)*Double(frame.count-1)
+        return min(1,max(0,(Double(first)+local*Double(stride))/Double(retainedSamples-1)))
+    }
+
     func setTriggerPosition(_ fraction:Double) {
         guard fraction.isFinite,!locked else {return}
-        panTriggerSample=nil
-        if retainedSamples>0,historyView != nil || viewport.travel>0 {
-            if positionEvent==nil {
-                if let hit=rawHistoryHit {positionEvent=memoryStart+hit.index}
-                else if historyTrace==nil,let match {positionEvent=frame.first+match.index}
-            }
-            if historyView==nil {historyView=horizontalView}
+        panTrigger=nil
+        if retainedSamples>0 {
+            var view=horizontalView
+            view.pan(to:fraction)
+            historyView=view
             historyRevision+=1
             seekTrigger=true
         }
         trigger.position=fraction
         armed=true
-        if let positionEvent,var view=historyView {
-            let offset=view.index(at:trigger.position)-view.range.lowerBound
-            view.set(first:positionEvent-memoryStart-offset,count:view.range.count)
-            historyView=view
-        }
     }
     private var historyRevision=0
     var historyEvents:[TriggerSearch.Match] { armed ? historyTrace?.events?.matches ?? []:[] }
@@ -376,7 +386,9 @@ final class DeskModel: ObservableObject {
 
     func followLatest() {
         guard let view=historyView else {return}
-        panTriggerSample=nil
+        panTrigger=nil
+        historyRevision+=1
+        loadedWindow=nil
         followSpan=view.range.count
         if view.range.count<=262144 {
             historyView=nil
@@ -409,16 +421,22 @@ final class DeskModel: ObservableObject {
         return view
     }
 
-    func moveHorizontal(_ view:ScopeViewport) {
+    var panOrigin:ScopeViewport {
+        var view=horizontalView
+        if panTriggerSample==nil,let window=historyTrace,window.aligned {
+            view.set(first:retainedSamples-window.span-window.behind,count:view.range.count)
+        }
+        return view
+    }
+
+    func moveHorizontal(_ view:ScopeViewport,panning:Bool=true) {
         if retainedSamples>0 {
-            // Preserve the original overview marker until it is overwritten.
-            // The live detector still runs at the newly requested position.
-            if view.travel==0 || !armed {panTriggerSample=nil}
-            else if panTriggerSample==nil,let index=overviewTriggerIndex {
-                panTriggerSample=memoryStart+index
+            if panning,armed,panTrigger==nil,memoryOverview?.frozen != nil,let hit=rawHistoryHit ?? match {
+                let base=historyTrace==nil ? frame.first:memoryStart
+                panTrigger = .init(index:base+hit.index,width:hit.width,first:base+hit.first,count:hit.count)
+                loadedWindow=nil
             }
             historyRevision+=1
-            positionEvent=nil
             seekTrigger=false
             historyView=view
         }
@@ -438,8 +456,7 @@ final class DeskModel: ObservableObject {
         historyEnd=0
         scannedTrigger=nil
         scannedChannel=nil
-        panTriggerSample=nil
-        positionEvent=nil
+        panTrigger=nil
         seekTrigger=false
         historyRevision+=1
         historySource=nil
@@ -453,14 +470,13 @@ final class DeskModel: ObservableObject {
             return
         }
         var view=horizontalView
-        view.magnify(factor,anchor:armed && factor<1 ? trigger.position:anchor)
-        moveHorizontal(view)
-        panTriggerSample=nil
+        view.magnify(factor,anchor:armed && panTriggerSample==nil && factor<1 ? trigger.position:anchor)
+        moveHorizontal(view,panning:false)
     }
 
     // The record gate follows the ring independently of the time zoom.
     var fullHistoryAnalysis:Bool {
-        plot != .time && activeGate == .record && inputs.isEmpty && frame.metadata.format=="live"
+        panTrigger==nil && plot != .time && activeGate == .record && inputs.isEmpty && frame.metadata.format=="live"
     }
     var previewDelay:UInt64 {plot == .time ? 80_000_000 : 250_000_000}
 
@@ -478,13 +494,14 @@ final class DeskModel: ObservableObject {
         let triggerChanged=settings != scannedTrigger || channel != scannedChannel
         let changed=triggerChanged || full != loadedFull
         let seekTriggerRequested=seekTrigger
-        let seek=settings != nil && !full
-        let pinned=positionEvent
+        let held=triggerChanged || panTriggerSample==nil ? nil:memoryOverview
+        let anchor=held==nil ? nil:panTrigger
+        let seek=settings != nil && !full && held==nil
         do {
             typealias HistoryUpdate=(UInt64,DeskFeed.History,ScopeViewport?,DeskFeed.Window?,DeskPage?)
             let result=try await Task.detached(priority:.userInitiated) { () throws -> HistoryUpdate? in
-                var p=memory.progress
-                if let peer=memory.companion {
+                var p=held?.frozen?.progress ?? memory.progress
+                if held==nil,let peer=memory.companion {
                     guard let common=p.intersection(peer.progress) else {return nil}
                     p=common
                 }
@@ -499,27 +516,32 @@ final class DeskModel: ObservableObject {
                     if available != request.bounds.count {navigation.pan(to:request.position)}
                 }
                 var selection=navigation
-                guard let overview=DeskFeed.overview(memory,progress:p,names:template.channels,scales:scales) else {return nil}
+                guard var overview=held ?? DeskFeed.overview(memory,progress:p,names:template.channels,scales:scales) else {return nil}
+                if settings != nil,!full,held==nil {
+                    guard let snapshot=memory.freeze(p) else {return nil}
+                    overview.frozen=snapshot
+                }
                 guard full || request != nil else {return (end,overview,nil,nil,nil)}
                 // Pin the visible range before the scan. On a filled ring
                 // the next DMA write may already replace its oldest bytes.
                 var captured:DeskFeed.Window?
                 if !seek || selection.travel==0 {
-                    guard let copy=try DeskFeed.window(memory,progress:p,view:selection,template:template,scales:scales) else {return nil}
+                    guard let copy=try DeskFeed.window(memory,progress:p,view:selection,template:template,scales:scales,
+                                                       frozen:held?.frozen) else {return nil}
                     captured=copy
                 }
                 var events:TriggerSearch.Result?
                 var selectedEvent:TriggerSearch.Match?
-                if !full,let settings,let i=template.channels.firstIndex(of:channel),settings.length<=available {
-                    let target=selection.index(at:settings.position)
-                    let offset=target-selection.range.lowerBound
-                    let fitting=offset...(offset+selection.travel)
-                    let priorEvent=pinned.map {$0-Int(end)+available}
-                    let nearest=priorEvent.flatMap {selection.bounds.contains($0) ? $0:nil} ?? target
+                if let anchor,!full {
+                    let base=Int(end)-available
+                    let hit=TriggerSearch.Match(index:anchor.index-base,width:anchor.width,first:anchor.first-base,count:anchor.count)
+                    events = .init(total:1,matches:[hit])
+                } else if !full,let settings,let i=template.channels.firstIndex(of:channel),settings.length<=available {
+                    let target=Int((Double(available-1)*settings.position).rounded())
+                    let offset=selection.index(at:settings.position)-selection.range.lowerBound
                     guard let board=i<2 ? memory:memory.companion,
                           let scan=try DeskFeed.scan(board,available:p.groups,input:i,scale:scales?[i],
-                                                     settings:settings,target:nearest,snapshot:captured,
-                                                     fitting:seek && pinned==nil ? fitting:nil) else {return nil}
+                                                     settings:settings,target:target,snapshot:captured) else {return nil}
                     var matches=scan.matches
                     if let hit=scan.nearestFitting ?? scan.nearest {
                         selectedEvent=hit
@@ -562,8 +584,8 @@ final class DeskModel: ObservableObject {
             }
             historyEnd=end
             retainedSamples=overview.span
-            if triggerChanged || selection?.travel==0 || (panTriggerSample ?? Int.max)<memoryStart {
-                panTriggerSample=nil
+            if triggerChanged || (panTriggerSample ?? Int.max)<memoryStart {
+                panTrigger=nil
             }
             memoryOverview=overview
             updateLiveLevels(overview)
@@ -575,7 +597,6 @@ final class DeskModel: ObservableObject {
             historyTrace=window
             scannedTrigger=settings
             scannedChannel=channel
-            positionEvent=nil
             seekTrigger=false
             if let next {
                 install(next,hits:window?.projected(total:overview.span),remember:false,preserve:true,resetRadio:false,scales:feedScales)
@@ -658,7 +679,7 @@ final class DeskModel: ObservableObject {
     @Published private(set) var matchIndex = 0
     private var matchedSettings: (TriggerSearch, String)?
     @Published var armed = false {
-        didSet { if !armed { lastSetup = nil } }
+        didSet { if !armed { lastSetup = nil;panTrigger=nil } }
     }
     @Published var formula = DeskMath()
     @Published private(set) var appliedMath: DeskMath?
@@ -982,7 +1003,7 @@ final class DeskModel: ObservableObject {
 
     func search(keepingView:Bool=false) {
         guard !locked else { return }
-        panTriggerSample=nil
+        panTrigger=nil
         if historySource != nil,retainedSamples>0,armed,historyView != nil || !keepingView {
             if historyView==nil {historyView=horizontalView}
             historyRevision+=1
@@ -2379,7 +2400,7 @@ final class DeskModel: ObservableObject {
             prepared=await computeAnalysis(next,pending)
             guard !Task.isCancelled,!locked,key==displayed else {return nil}
         }
-        guard originalChannel==triggerChannel, requested == (armed ? trigger:nil) else {return nil}
+        guard originalChannel==triggerChannel, requested == (armed ? trigger:nil),panTrigger==nil else {return nil}
         let previousStyle = vertical[originalChannel]
         if channel != originalChannel { triggerChannel=channel }
         if let search, search != trigger {
