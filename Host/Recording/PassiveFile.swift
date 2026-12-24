@@ -81,7 +81,8 @@ struct PassiveSource:FullCaptureSource {
         let load=choice.statusLoad(version:profile.version)
         let timing=try DMAEvents(card:card,id:table.registryID,link:Array(v[16..<32]),
                      details:Array(v[32..<48]),trace:trace,previousReference:previous,
-                     analog:true,loadMask:load,depth:depth,origin:origin,holdoff:wait.holdoff,inputSeries:wait.series,inputDeadline:wait.deadline)
+                     analog:true,loadMask:load,depth:depth,origin:origin,holdoff:wait.holdoff,inputSeries:wait.series,inputDeadline:wait.deadline,
+                     liveHandoff:liveInput && !jointFixture && profile.version>=305 && wait.number<=1 && lo(13)==0x3c076)
         let window=timing.hostWindowUS
         guard timing.verified,timing.deferred==true,timing.statusAtCompletion==(0xc03^load),
               timing.observedBytes==40*depth.rawValue,timing.changedWords==5*depth.rawValue,timing.tagMask==0xbc,

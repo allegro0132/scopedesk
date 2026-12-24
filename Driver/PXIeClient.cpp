@@ -781,6 +781,10 @@ template<class C> static bool publishInput(PXIeProbe *probe,const C &run) {
         put(data,"PXIeInputMasterUS",link.masterUS) &&
         put(data,"PXIeInputEventError",uint32_t(link.fault)) &&
         put(data,"PXIeInputEventAt",link.errorAt) &&
+        put(data,"PXIeInputIdleIssues",link.snapshotIssues) &&
+        put(data,"PXIeInputIdleWave",link.idleWave) &&
+        put(data,"PXIeInputIdleStamp",link.idleStamp) &&
+        put(data,"PXIeInputIdleStopped",link.idleStopped) &&
         put(data,"PXIeInputEventFlags",link.flags) &&
         put(data,"PXIeInputControlAt",r.errorAt) &&
         put(data,"PXIeInputObserved",r.errorValue) &&

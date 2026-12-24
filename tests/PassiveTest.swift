@@ -52,6 +52,17 @@ import CryptoKit
             }
             let alternate=PassiveSource(source:"directDMA",table:table,front:front,receipt:v)
             reject { _=try alternate.audit(replay:true) }
+            var live=v
+            live[16+PXIeLinkStreams] &= ~UInt64(0x40000)
+            func checkLive(_ words:[UInt64]) throws {
+                _=try PassiveSource(source:"directDMA",table:table,front:front,receipt:words)
+                    .checked(replay:true,liveInput:true)
+            }
+            reject { try checkLive(live) }
+            live[13]=(live[13] & 0xffff_ffff_0000_0000) | 0x3c076
+            try checkLive(live)
+            live[16+PXIeLinkStreams] |= 1
+            reject { try checkLive(live) }
             for i in 0..<64 {
                 var corrupted=v
                 corrupted[i]=UInt64.max

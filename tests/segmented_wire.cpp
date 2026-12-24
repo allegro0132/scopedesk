@@ -417,6 +417,17 @@ void suite(unsigned input,std::ofstream *file,rec::Origin pos={},unsigned arm=0,
                          N==16 ? pxieRecordSetpoint(50,-387,0,1,PXIeStampAPI):544u;
     const unsigned other=N==8 ? pxieRecordSetpoint(2000,381,1,0,PXIeStampAPI):539u;
     const unsigned key=(high&0xfff0000u)|(input ? (other|(2u<<10)):(level|(1u<<10)));
+    if (!file && !arm && !series && !window && !hold.code && !pos.code) {
+        auto bus=std::make_unique<SegmentsBus<N>>(sweep,key);
+        bus->previous=true;
+        bus->progress=PXIeBulkWindowBytes;
+        bus->afterLive(bus->progress);
+        auto session=std::make_unique<passive::SlotSession<N>>();
+        session->afterLive(bus->progress);
+        assert(session->acquire(bus.get(),7,*bus,&bus->board.available,&table,&sweep,key,*bus,
+            [](auto *,const auto &link){assert(link.completed==3);}));
+        assert(session->outcome().received() && !session->outcome().timing.previousReference);
+    }
     if (file) {
         const unsigned entry=456+input;
         uint64_t v[16]{};

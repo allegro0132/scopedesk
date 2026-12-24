@@ -550,7 +550,7 @@ struct DMAEvents: Encodable {
             DMALink.proof(p["EventsEvidence"] ?? 0,wide:true)
     }
 
-    init(card:String, id:String, link:[UInt64], details v:[UInt64], trace t:[UInt64], previousReference prior:UInt64=0, routed:Bool=false, analog:Bool=false, localRepeat:Bool=false, loadMask:Int=0, depth:InputDepth = .two, origin:InputOrigin = .standard, holdoff:InputHoldoff = .off, inputSeries:Bool=false, inputDeadline:InputDeadline = .standard, internalBurst:Bool=false,sharedBurstReceiver:Bool=false,localSteps:Bool=false,jointRepeat:Bool=false) throws {
+    init(card:String, id:String, link:[UInt64], details v:[UInt64], trace t:[UInt64], previousReference prior:UInt64=0, routed:Bool=false, analog:Bool=false, localRepeat:Bool=false, loadMask:Int=0, depth:InputDepth = .two, origin:InputOrigin = .standard, holdoff:InputHoldoff = .off, inputSeries:Bool=false, inputDeadline:InputDeadline = .standard, internalBurst:Bool=false,sharedBurstReceiver:Bool=false,localSteps:Bool=false,jointRepeat:Bool=false,liveHandoff:Bool=false) throws {
         // The routed receiver also waits for A's internal comparator steps.
         // Neither mode extends the PCI bus master window.
         guard !jointRepeat || (depth == .four && prior>0 && (internalBurst || sharedBurstReceiver) &&
@@ -579,12 +579,13 @@ struct DMAEvents: Encodable {
         let held=delayed && trailer>>32==0x434f4d50
         statusAtCompletion=held ? Int(trailer&0xffff_ffff) : nil
         guard (0...3).contains(loadMask),
+              !liveHandoff || (analog && prior==0 && !internalBurst && !jointRepeat),
               loadMask==0 || ((routed || analog) && held && statusAtCompletion==(0xc03^loadMask)),
               !localRepeat || (routed && held && prior>UInt64(PXIeCrossPreTicks) && statusAtCompletion==(0xc03^loadMask)),
               !analog || (!routed && held && statusAtCompletion==(0xc03^loadMask)), prior < 1<<61,
               held ? (prior==0 || analog || localRepeat || jointRepeat) && trailer&0x100==0 : trailer==prior else { throw ScopeError("Final reference count from the previous round does not match") }
         previousReference=prior==0 ? nil : String(prior)
-        let d=try DMALink(card:card,id:id,values:link,wide:true,stamp:true,eventReadout:true,rearmed:prior != 0,completionLatch:held,repeatedAnalog:analog && held && prior != 0,repeatedLocal:localRepeat,repeatedListener:jointRepeat && sharedBurstReceiver,eventRecords:depth.rawValue)
+        let d=try DMALink(card:card,id:id,values:link,wide:true,stamp:true,liveHandoff:liveHandoff,eventReadout:true,rearmed:prior != 0,completionLatch:held,repeatedAnalog:analog && held && prior != 0,repeatedLocal:localRepeat,repeatedListener:jointRepeat && sharedBurstReceiver,eventRecords:depth.rawValue)
         func lo(_ i:Int)->Int { Int(UInt32(truncatingIfNeeded:v[i])) }
         func hi(_ i:Int)->Int { Int(v[i]>>32) }
         guard hi(0)<=1, lo(0)<=32767, hi(3)<=512, hi(5)<=512, lo(6)<=limitBytes, hi(6)<=capacity,

@@ -22,6 +22,8 @@
   "Cables disconnected · Reinitialize": "已断开线缆 · 重新初始化",
   "Buffer stopped on {0} · stage {1} · failure {2}": "{0} 卡 Buffer 采集停止 · 阶段 {1} · 错误码 {2}",
   "Control {0} · register {1} · observed {2} · read error {3}": "控制器代码 {0} · 寄存器 {1} · 读值 {2} · 读取错误码 {3}",
+  "DMA state check failed before arming. No trigger result.": "DMA 状态检查未通过，尚未开始等待触发。",
+  "Check mask {0} · waveform {1} · timestamp {2}": "检查掩码 {0} · 波形通道 {1} · 时间戳通道 {2}",
   "Starting PFI 1…": "正在启动 PFI 1…",
   "More hardware options": "更多硬件选项",
   "PFI 1 square wave": "PFI 1 方波",

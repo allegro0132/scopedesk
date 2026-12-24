@@ -10,6 +10,12 @@ struct PassiveEvents:EdgeBus {
     unsigned incoming=2,slots=0,late=0,masterStarts=0,issue=0;
     bool wrapped=false;
     uint64_t liveCursor=0;
+    void afterLive(uint64_t cursor,unsigned idle=0x402) {
+        liveCursor=cursor;
+        expectedIdle=reg(0x24800)=idle;
+        reg(0x2160)=0x1000c001;
+        reg(0x2260)=0x1000c002;
+    }
     static constexpr uint64_t wrap=PXIeCrossStride/64;
     uint64_t duration(unsigned index) const {
         return index? 293750:(wrapped? wrap-8 : 312500);

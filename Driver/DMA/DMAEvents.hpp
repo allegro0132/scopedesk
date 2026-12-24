@@ -32,8 +32,14 @@ struct EventBatch : Stamp {
     // Only the controller holding a committed acquisition may supply a prior
     // reference. Comparator pairs and local pairs have distinct tag counts.
     bool repeatedAnalog=false,repeatedLocal=false,repeatedListener=false;
-    bool afterReadout() const { return previousReference!=0; }
+    // Rolling readout leaves the waveform stream idle but supplies no
+    // previous trigger timestamp or completed event batch.
+    bool liveHandoff=false;
+    bool afterReadout() const { return liveHandoff || previousReference!=0; }
     bool deferredBaseline(uint64_t bytes) const {
+        if (liveHandoff)
+            return deferred && !previousReference && !repeatedAnalog && !repeatedLocal &&
+                !repeatedListener && bytes<=Stamp::limit && !(bytes&7);
         // B has four digital words per slot, A has five analog words.
         // Do not reuse a local two-slot counter on either endpoint.
         if (repeatedListener)
@@ -210,7 +216,7 @@ struct EventBatch : Stamp {
         uint32_t wave=0,mode=0,op=0,control=0,gateValue=0;
         if (!(io.command(2) && io.backend.online() && io.get(0xa4,gateValue) &&
             gateValue==dma::link::originalMode && io.get(0x24800,wave) &&
-            (wave==dma::link::waveOff || ((repeatedAnalog || repeatedLocal || repeatedListener) && dma::link::stampIdle(wave))) &&
+            (wave==dma::link::waveOff || ((liveHandoff || repeatedAnalog || repeatedLocal || repeatedListener) && dma::link::stampIdle(wave))) &&
             io.get(stream,mode) && (producing ? (mode&transferMask)==running : standby(mode)) &&
             io.get(0x2258,op) && (op&3)==2 &&
             io.get(0x2254,control) && (control&dma::link::controlMask)==2 &&

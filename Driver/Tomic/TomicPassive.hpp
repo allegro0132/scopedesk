@@ -147,7 +147,7 @@ template<unsigned slots> struct SlotOutcome {
             d.oldMemory==0xd3 && d.finalMemory==d.oldMemory && d.route.verified() &&
             d.deferredBaseline(d.preArmCount) &&
             d.deferred && d.baselineChecks==2 && !d.preArmCredit && d.previousReference==wait.previous &&
-            d.repeatedAnalog==bool(wait.previous) && !d.repeatedLocal &&
+            d.liveHandoff==r.handoff.active() && d.repeatedAnalog==bool(wait.previous) && !d.repeatedLocal &&
             b.finished && !(b.flags&link::retained) && (b.flags&link::restored)!=0 &&
             b.isolated==link::all && b.prepared==3 && b.completed==3;
     }
@@ -409,6 +409,9 @@ struct Transfer final: dma::EventBatch<slots> {
         out.status=Status::failed;
         if (!out.wait.valid(slots) || (Reference::paired && !out.wait.shared())) return;
         if (r.handoff.active()) {
+            if (Reference::paired || r.handoff.fromBuffer || out.wait.previous || out.wait.cursor ||
+                !r.handoff.matches(r.handoff.raw,0)) return;
+            this->liveHandoff=true;
             r.rearmed=true;
             e.previousReceiver=analogIdleRX;
         } else if (out.wait.previous) {
@@ -481,13 +484,14 @@ public:
             !run.b.serial.command(0)) return false;
         if constexpr (slots==2) {
             if (!result.origin.code && !result.wait.holdoff.code && !result.wait.series && !result.wait.window) {
-                started=reader.begin(result.timing.events,result.timing.changed,result.frontend.edge.bounds);
+                started=reader.begin(result.timing.events,result.timing.changed,result.frontend.edge.bounds,result.timing.liveHandoff);
                 return started;
             }
         }
         fast::Segmented<slots,true> index;
         started=index.parse(result.timing.events,result.timing.changed,result.frontend.edge.bounds,result.origin,nullptr,result.wait.window) &&
             reader.template beginSegments<true,true>(index,result.wait.previous);
+        if (started && result.timing.liveHandoff) reader.rearmed=true;
         return started;
     }
     template<class Get>

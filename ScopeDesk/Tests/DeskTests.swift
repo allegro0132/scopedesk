@@ -13,6 +13,14 @@ struct DeskTests {
         let before=snapshot([:]),after=snapshot(failed)
         let report=SD200StopReport.fresh(.buffer,card:"A",before:before,after:after)
         precondition(report?.details.first?.contains("0x20a50")==true)
+        var admission=failed.merging(["InputStage":0,"InputControl":19,"InputEventError":8,
+                                      "InputControlAt":0,"InputObserved":0,"InputEventAt":0x21070]){$1}
+        let legacy=DeskObservation(.fault,snapshot(admission)).bufferStop
+        precondition(legacy?.details.first?.contains("DMA")==true && legacy?.details.count==1)
+        admission.merge(["InputIdleIssues":4,"InputIdleWave":0x403,"InputIdleStamp":0x402,
+                         "InputIdleStopped":65535]){$1}
+        let idle=DeskObservation(.fault,snapshot(admission)).bufferStop
+        precondition(idle?.details.last?.contains("0x403")==true && idle?.counters["InputIdleStopped"]==65535)
         precondition(DeskObservation(.fault,after).bufferStop==report)
         precondition(SD200StopReport.fresh(.buffer,card:"A",before:after,after:after)==nil)
         for extra in [["InputEpoch":0],["ManualSource":1],["InputReady":1],["InputPhase":5]] {

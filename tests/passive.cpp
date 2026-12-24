@@ -69,14 +69,20 @@ int main(int argc,char **argv) {
         auto cal=tableFixture();
         auto sweep=frontCheck(cal,1000,20);
         constexpr uint64_t stop=(1ull<<34)+PXIeBulkWindowBytes;
-        for (unsigned count:{0u,1u,2u}) {
+        for (unsigned idle:{0x40402u,0x402u}) for (unsigned count:{0u,1u,2u}) {
             PassiveEvents card(1000,9);
+            card.afterLive(stop,idle);
             card.incoming=count;
-            card.liveCursor=stop;
             trial(cal,sweep,card,9,count==2 ? Status::recorded:Status::expired,stop);
         }
+        for (bool live:{false,true}) {
+            PassiveEvents card(1000,9);
+            card.afterLive(live ? stop:0,live ? 0x403:0x402);
+            auto result=trial(cal,sweep,card,9,Status::failed,card.liveCursor);
+            assert(result.timing.bus.snapshotIssues==4 && !card.masterStarts && !card.board.armed);
+        }
         PassiveEvents stale(1000,9);
-        stale.liveCursor=uint32_t(stop);
+        stale.afterLive(uint32_t(stop));
         trial(cal,sweep,stale,9,Status::failed,stop);
         assert(!stale.masterStarts && !stale.board.armed);
     }

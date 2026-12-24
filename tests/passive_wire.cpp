@@ -20,6 +20,10 @@ static void generate(unsigned key,unsigned mv,uint64_t id,bool wrap,std::ofstrea
     bus.wrapped=wrap;
     bus.late=wrap?55:0;
     auto session=std::make_unique<passive::Session>();
+    if (broken) {
+        bus.afterLive((1ull<<34)+PXIeBulkWindowBytes);
+        session->afterLive(bus.liveCursor);
+    }
     auto batch=std::make_unique<passive::Batch>();
     auto page=std::make_unique<fast::Page>();
     uint64_t header[passive::words]{};
@@ -41,7 +45,7 @@ static void generate(unsigned key,unsigned mv,uint64_t id,bool wrap,std::ofstrea
         W *w;
         if constexpr (std::is_same_v<W,AnalogAnchorWave>) w=&shortWave;
         else w=&longWave;
-        assert(!bus.cmd && slot<2 && seek%128==0 && resume==(calls!=0));
+        assert(!bus.cmd && slot<2 && seek%128==0 && resume==(broken || calls!=0));
         if (++calls==broken) return nullptr;
         *w={};
         w->slot=slot; w->seek=seek; w->resuming=resume;

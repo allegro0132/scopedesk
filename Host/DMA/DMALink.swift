@@ -60,10 +60,12 @@ struct DMALink: Encodable {
     }
 
     init(card: String, id: String, values v: [UInt64], wide: Bool = false, stamp: Bool = false, wave: Bool = false,
+         liveHandoff: Bool = false,
          eventReadout: Bool = false, split: Bool = false, rearmed: Bool = false, stream: Bool = false, doubleWindow:Bool=false, bulkWindow:Bool=false, largeWindow:Bool=false, eightWindow:Bool=false, pairWindow:Bool=false, completionLatch:Bool=false, repeatedAnalog:Bool=false,repeatedLocal:Bool=false,repeatedListener:Bool=false,eventRecords:Int=2) throws {
         let selected = stamp ? 2 : 1
         engine = selected
-        guard !repeatedListener || (card=="B" && eventRecords==4 && !repeatedLocal && !repeatedAnalog),
+        guard !liveHandoff || (completionLatch && !rearmed),
+              !repeatedListener || (card=="B" && eventRecords==4 && !repeatedLocal && !repeatedAnalog),
               eventRecords==2 || ([1,4,8,16].contains(eventRecords) && eventReadout && completionLatch && (!rearmed || repeatedAnalog || repeatedListener)),
               (!completionLatch || eventReadout), !(repeatedLocal && repeatedAnalog), (repeatedAnalog || repeatedLocal || repeatedListener)==(completionLatch && rearmed), (!doubleWindow || stream && !bulkWindow), (!bulkWindow || stream), (!largeWindow || bulkWindow), (!eightWindow || largeWindow), (!pairWindow || (bulkWindow && !largeWindow)), (!stream || wave && !split), (!rearmed || eventReadout), (!split || wave), (!eventReadout || stamp), (!stamp || !wave), (!(stamp || wave) || wide), v.count == PXIeLinkScalars, ["A","B"].contains(card) else {
             throw ScopeError("Invalid descriptor fetch report length or board")
@@ -143,7 +145,7 @@ struct DMALink: Encodable {
             afterStopMask == 65535 && Self.proof(evidence,wide: wide) && engineOK &&
             lo(PXIeLinkControls) & 0x0e008003 == 2 && fetchPolls > 0 && stopPolls > 0 &&
             ioOK &&
-            busMasterWindowUS <= elapsedUS && (lo(PXIeLinkStreams) == 0x40402 || (wave || rearmed) && lo(PXIeLinkStreams) == 0x402) &&
+            busMasterWindowUS <= elapsedUS && (lo(PXIeLinkStreams) == 0x40402 || (wave || rearmed || liveHandoff) && lo(PXIeLinkStreams) == 0x402) &&
             (hi(PXIeLinkStreams) & ~0x40000) == 0x402
         dmaTransferVerified = (stamp || wave) && verified
     }

@@ -34,6 +34,7 @@ struct SD200StopReport: Encodable, Equatable {
     private static let bufferKeys="""
         InputEpoch RollingRound InputBeforeRX InputActiveRX InputAfterRX InputActiveTX InputActiveMux
         InputPulses InputStates InputFinal InputEventAt InputControlAt InputObserved InputFlags
+        InputIdleIssues InputIdleWave InputIdleStamp InputIdleStopped
         InputExpectedStatus InputHeldStatus InputReleasedStatus InputRaw InputAfterRaw InputEndCount
         InputDraining InputLastPhase InputLastFault InputLastAttempt InputArm InputOrigin InputDeadlineUS
         """
@@ -179,6 +180,14 @@ struct SD200StopReport: Encodable, Equatable {
             func hex(_ key:String) -> String {
                 guard let value=p[key],value != Int(UInt32.max) else {return "—"}
                 return "0x"+String(value,radix:16)
+            }
+            if p["InputStage"]==0,p["InputEventError"]==8 {
+                var lines=[L("DMA state check failed before arming. No trigger result.")]
+                if let issues=p["InputIdleIssues"],issues != 0 {
+                    lines.append(L("Check mask {0} · waveform {1} · timestamp {2}",
+                                   hex("InputIdleIssues"),hex("InputIdleWave"),hex("InputIdleStamp")))
+                }
+                return lines
             }
             return [L("Control {0} · register {1} · observed {2} · read error {3}",
                       p["InputControl"] ?? 0,hex("InputControlAt"),hex("InputObserved"),p["InputReadFailure"] ?? 0)]
