@@ -492,11 +492,19 @@ struct DeskInspector: View {
                 if let hit = desk.match {
                     Stepper(L("Record {0} / {1}", desk.matchIndex + 1, desk.matches.count),
                             value: Binding(get: { desk.matchIndex }, set: desk.show), in: 0...max(0, desk.matches.count - 1))
-                    LabeledContent(L("Event sample"), value: String(hit.index + desk.frame.first))
-                    if let width = hit.width { LabeledContent(L("Pulse width"), value: desk.duration(width)) }
-                    if desk.totalMatches > desk.matches.count { DeskHint(L("{0} total. Showing the first 4,096.", desk.totalMatches)) }
+                    LabeledContent(L("Event sample"), value: String(desk.rawHistoryHit.map {desk.memoryStart+$0.index} ?? (hit.index + desk.frame.first)))
+                    if let width = hit.width {
+                        let step=desk.historyTrace.map {$0.span/desk.frame.count} ?? 1
+                        LabeledContent(L("Pulse width"), value: desk.duration(width,per:step))
+                    }
+                    if desk.historyTrace==nil,desk.totalMatches > desk.matches.count { DeskHint(L("{0} total. Showing the first 4,096.", desk.totalMatches)) }
                 }
-                DeskHint(L("Length, width, holdoff and delay are in samples. Search the current page for complete records. Relative time starts at the trigger event."))
+                if desk.historyView != nil {
+                    LabeledContent(L("History in RAM"),value:L("Records found · {0}",desk.totalMatches))
+                    DeskHint(L("Search all retained samples. Pulse width and holdoff use the original sample rate."))
+                } else {
+                    DeskHint(L("Length, width, holdoff and delay are in samples. Search the current page for complete records. Relative time starts at the trigger event."))
+                }
             }
         }.disabled(desk.locked)
         DeskDivider()

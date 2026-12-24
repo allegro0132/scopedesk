@@ -277,6 +277,7 @@
   "Displayed on this input: {0}": "当前输入显示为 {0}",
   "Voltage uses the channel calibration when available. Without calibration, signed ADC samples use percent of full scale. Recorded samples are unchanged.": "电压按通道校准表估算。没有校准表时，有符号 ADC 样点以满量程百分比显示。原始记录保持不变。",
   "Auto setup once": "一键整定",
+  "Search all retained samples. Pulse width and holdoff use the original sample rate.": "搜索内存中保留的全部样点。脉宽和释抑按原始采样率计算。",
   "Follow latest samples": "跟随最新样点",
   "Levels use all samples. Timing, spectrum and export use averages of 512 samples.": "电平统计使用全部样点。时序、频谱和导出使用每 512 点的平均值。",
   "Measuring signal…": "正在分析信号…",

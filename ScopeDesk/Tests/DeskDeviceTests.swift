@@ -957,7 +957,84 @@ enum DeskDeviceTests {
         print("Live trigger: 32 phase/position checks locked to the exact sample")
     }
 
+    static func checkRollingResizeAndTriggers() async throws {
+        let memory=try RollingMemory(rate:.mb200,capacityMiB:16,paired:true)
+        let peer=memory.companion!
+        let chunk=1<<19
+        let edge=7*chunk/4+511
+        func append(_ i:Int,_ board:RollingMemory) throws {
+            var data=Data(count:chunk)
+            data.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+                let words=raw.bindMemory(to:Int16.self)
+                for j in 0..<(chunk/4) {words[j*2]=Int16(i)<<6}
+                if board===peer && i==7 {
+                    for j in 511...513 {words[j*2+1]=300<<6}
+                }
+            }
+            try board.append(data,tail:Data(),at:UInt64(i*chunk),frames:i+1,highWater:1,us:UInt64(i+1)) {true}
+        }
+        for i in 0..<35 {
+            try append(i,memory)
+            try append(i,peer)
+        }
+        let source=DeskFeed.rolling(memory,"A")
+        let desk=DeskModel()
+        desk.prepareHistory(source)
+        _=try await desk.updateFeed(source,samples:8192,estimate:false,after:nil)
+        desk.triggerChannel=desk.frame.channels[3]
+        desk.trigger=TriggerSearch(mode:.positivePulse,level:150,hysteresis:5,minimumWidth:3,maximumWidth:3,
+                                   pretrigger:1000,length:2000)
+        desk.armed=true
+        _=try await desk.updateFeed(source,samples:8192,estimate:false,after:nil)
+        precondition(desk.match?.width==3 && desk.frame.first+desk.match!.index==edge)
+        await desk.refreshHistory(memory)
+        desk.zoomTime(0.00001)
+        await desk.refreshHistory(memory)
+        precondition(desk.historyView?.travel==0 && desk.rawHistoryHit?.width==3)
+        precondition(desk.memoryStart+desk.rawHistoryHit!.index==edge && desk.totalMatches==1)
+        precondition(desk.frame.values[desk.triggerChannel]!.max()!<150)
+        desk.trigger.minimumWidth=4
+        desk.trigger.maximumWidth=4
+        await desk.refreshHistory(memory)
+        precondition(desk.match==nil && desk.totalMatches==0)
+        desk.trigger.minimumWidth=3
+        desk.trigger.maximumWidth=3
+        await desk.refreshHistory(memory)
+        precondition(desk.rawHistoryHit?.width==3)
+        let before=memory.progress.groups
+        try memory.resize(capacityMiB:32)
+        precondition(memory.progress.groups==before && peer.progress.groups==before)
+        precondition(memory.capacity==32<<20 && memory.capacity==peer.capacity)
+        func check(_ board:RollingMemory,_ range:Range<Int>) throws {
+            for i in range {
+                let start=UInt64(i*chunk/8)
+                let data=try board.read(start..<(start+UInt64(chunk/8)))
+                let first=data.withUnsafeBytes {$0.loadUnaligned(as:Int16.self)}
+                let last=data.withUnsafeBytes {$0.loadUnaligned(fromByteOffset:chunk-4,as:Int16.self)}
+                precondition(Int(first>>6)==i && last==first)
+            }
+        }
+        try check(memory,3..<35)
+        for i in 35..<69 {
+            try append(i,memory)
+            try append(i,peer)
+        }
+        try check(peer,5..<69)
+        await desk.refreshHistory(memory)
+        precondition(desk.rawHistoryHit?.width==3 && desk.historyTrace?.span==32<<18)
+        try memory.resize(capacityMiB:16)
+        try check(memory,37..<69)
+        try check(peer,37..<69)
+        await desk.refreshHistory(memory)
+        precondition(desk.match==nil && desk.totalMatches==0 && desk.historyTrace?.span==16<<18)
+        precondition(memory.view(columns:100)?.columns.first?.lo0==37)
+        memory.requestStop()
+        precondition((try? memory.resize(capacityMiB:32))==nil && peer.capacity==16<<20)
+        print("Live paired resize, wrapped history, B CH1 raw three-sample trigger and overwrite passed")
+    }
+
     static func checkFeed() async throws {
+        try await checkRollingResizeAndTriggers()
         try await checkContinuous()
         try await checkAutoSetup()
         try await checkSquareTrigger()

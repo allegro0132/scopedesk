@@ -26,6 +26,14 @@ def example(rate=4, frame=1, *, round_no=1, previous=0):
 
 
 class RollingAudit(unittest.TestCase):
+    def test_grown_history(self):
+        r = example(200, 3)
+        r.update(capacityBytes=32 << 20, resizeFloor=r["droppedFromHistory"])
+        self.assertEqual(receipt(r)["Bytes"], r["acquiredBytes"])
+        for invalid in (0, -1, True, r["resizeFloor"] + 8, r["acquiredBytes"]):
+            with self.assertRaises(ValueError):
+                receipt(dict(r, resizeFloor=invalid))
+
     def test_wraps_and_restart(self):
         for rate in PERIOD:
             block, windows = (491520, 546) if rate < 200 else (7864320, 34)

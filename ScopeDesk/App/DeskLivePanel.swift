@@ -122,6 +122,8 @@ struct DeskLivePanel:View {
     @State private var switchingBuffer=false
     @State private var showClip=false
     @State private var copying=false
+    @State private var resizing=false
+    @State private var shrinkTo:Int?
     @State private var historyPosition=1.0
     @State private var recordMode=0
     @State private var timedSeconds=5.0
@@ -382,7 +384,7 @@ struct DeskLivePanel:View {
             clipSettings
             DeskDivider()
             if active {
-                Text(L("Stop Live to change the module, sample rate or memory window."))
+                Text(L("Stop Live to change the module or sample rate."))
                     .font(.caption).foregroundStyle(DeskColor.muted)
                 fixedSettings(buffer)
             } else {
@@ -461,6 +463,13 @@ struct DeskLivePanel:View {
         .onChange(of:fraction) { _ in if !held {refresh(buffer)} }
         .onChange(of:edgeOnB) { _ in if !held {refresh(buffer)} }
         .onChange(of:held) { stopped in if !stopped {refresh(buffer)} }
+        .confirmationDialog(L("Reduce the memory window?"),isPresented:Binding(
+            get:{shrinkTo != nil},set:{if !$0 {shrinkTo=nil}}),presenting:shrinkTo) { size in
+            Button(L("Reduce to {0} MiB per card",size),role:.destructive) {resize(size)}
+            Button(L("Cancel"),role:.cancel) {}
+        } message:{ _ in
+            Text(L("Live will continue. Older samples outside the smaller window will be discarded."))
+        }
         .confirmationDialog(L("Stop Live and keep this recording in RAM?"),isPresented:$confirmSettings) {
             Button(switchingBuffer ? L("Stop and open Buffer"):L("Stop and open settings")) {
                 desk.stopForSettings(buffer:switchingBuffer)
@@ -707,6 +716,23 @@ struct DeskLivePanel:View {
                 .lineLimit(1).minimumScaleFactor(0.84)
         }
     }
+    private func resize(_ size:Int) {
+        guard let memory=desk.liveActive,!resizing,!desk.sdStopping,desk.continuous==nil else {return}
+        resizing=true
+        Task { @MainActor in
+            defer {resizing=false}
+            do {
+                try await Task.detached(priority:.userInitiated) {try memory.resize(capacityMiB:size)}.value
+                guard desk.liveActive===memory else {return}
+                desk.liveCapacity=size
+                clipError=nil
+                refresh(memory)
+            } catch {
+                if desk.liveActive===memory {clipError=error.scopeDescription}
+            }
+        }
+    }
+
     private func fixedSettings(_ memory:RollingMemory)->some View {
         let p=display.progress
         let total=p?.bytes ?? 0,retained=UInt64(p?.retained ?? 0)
@@ -725,7 +751,19 @@ struct DeskLivePanel:View {
                     .help(L("Both cards start on one pulse. Phase and probe delay have not been verified in Live."))
             }
             fact(paired ? L("Rate per card"):L("Nominal rate"),memory.rate.label)
-            fact(paired ? L("RAM per card"):L("Memory window"),"\(size>>20) MiB  ·  "+duration(size,memory.rate))
+            if active {
+                Text(paired ? L("RAM per card"):L("Memory window")).font(.headline)
+                Picker(L("Memory window"),selection:Binding(get:{Int(size>>20)},set:{ value in
+                    if value<Int(size>>20) {shrinkTo=value}
+                    else if value>Int(size>>20) {resize(value)}
+                })) {
+                    ForEach(RollingMemory.sizes,id:\.self) { value in
+                        Text(verbatim:"\(value) MiB  ·  "+duration(UInt64(value)<<20,memory.rate)).tag(value)
+                    }
+                }.labelsHidden().disabled(resizing || desk.sdStopping || copying || desk.continuous != nil)
+            } else {
+                fact(paired ? L("RAM per card"):L("Memory window"),"\(size>>20) MiB  ·  "+duration(size,memory.rate))
+            }
             HStack {
                 fact(L("Retained time"),duration(retained,memory.rate))
                 Spacer()

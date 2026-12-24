@@ -275,6 +275,18 @@ final class DeskModel: ObservableObject {
     @Published private(set) var memoryOverview:DeskFeed.History?
     private var historyEnd:UInt64=0
     private var loadedWindow:ScopeViewport?
+    private var scannedTrigger:TriggerSearch?
+    private var scannedChannel:String?
+    private var seekTrigger=false
+    private var historyRevision=0
+    var historyEvents:[TriggerSearch.Match] { armed ? historyTrace?.events?.matches ?? []:[] }
+    var rawHistoryHit:TriggerSearch.Match? {
+        guard let window=historyTrace,let match,armed else {return nil}
+        let first=retainedSamples-window.span-window.behind
+        let width=window.span/frame.count
+        return historyEvents.first {$0.index>=first && ($0.index-first)/width==match.index}
+    }
+    var memoryStart:Int {Int(historyEnd)-retainedSamples}
     private var historySource:ObjectIdentifier?
     private var followSpan:Int?
 
@@ -324,6 +336,10 @@ final class DeskModel: ObservableObject {
         memoryOverview=nil
         loadedWindow=nil
         historyEnd=0
+        scannedTrigger=nil
+        scannedChannel=nil
+        seekTrigger=false
+        historyRevision+=1
         historySource=nil
         followSpan=nil
     }
@@ -347,7 +363,10 @@ final class DeskModel: ObservableObject {
         }
         let request=historyView,template=frame,prior=page.id,math=appliedMath
         let scales=frame.unit==ScopeFrame.estimatedMV ? feedScales:nil
-        let last=historyEnd,loaded=loadedWindow
+        let last=historyEnd,loaded=loadedWindow,previousCount=retainedSamples
+        let settings=armed ? trigger:nil,channel=triggerChannel,revision=historyRevision
+        let changed=settings != scannedTrigger || channel != scannedChannel
+        let seek=seekTrigger || (changed && loaded != nil)
         do {
             typealias Result=(UInt64,DeskFeed.History,ScopeViewport?,DeskFeed.Window?,DeskPage?)
             let result=try await Task.detached(priority:.userInitiated) { () throws -> Result? in
@@ -357,18 +376,36 @@ final class DeskModel: ObservableObject {
                     p=common
                 }
                 let available=p.retained/4,end=p.bytes/4
-                guard available>0,end != last || request != loaded else {return nil}
+                guard available>0,available != previousCount || end != last || request != loaded || changed || seek else {return nil}
                 var selection=ScopeViewport(0..<available)
                 if let request,request.travel>0 {
                     selection.set(first:available-request.bounds.count+request.range.lowerBound,count:request.range.count)
                 }
                 guard let overview=DeskFeed.overview(memory,progress:p,names:template.channels,scales:scales) else {return nil}
                 guard request != nil else {return (end,overview,nil,nil,nil)}
-                guard let window=try DeskFeed.window(memory,progress:p,view:selection,template:template,scales:scales) else {return nil}
+                var events:TriggerSearch.Result?
+                if let settings,let i=template.channels.firstIndex(of:channel),settings.length<=available {
+                    let target=selection.index(at:settings.position)
+                    guard let board=i<2 ? memory:memory.companion,
+                          let scan=try DeskFeed.scan(board,available:p.groups,input:i%2,scale:scales?[i],
+                                                     settings:settings,target:target) else {return nil}
+                    var matches=scan.matches
+                    if let hit=scan.nearest {
+                        if seek {
+                            let offset=target-selection.range.lowerBound
+                            selection.set(first:hit.index-offset,count:selection.range.count)
+                        }
+                        if matches.last.map({$0.index<hit.index})==true {matches[matches.count-1]=hit}
+                    }
+                    events = .init(total:scan.total,matches:matches)
+                }
+                guard var window=try DeskFeed.window(memory,progress:p,view:selection,template:template,scales:scales) else {return nil}
+                window.events=events
                 let next=try DeskPage(window.frame,math:math,bins:window.bins,scales:scales)
                 return (end,overview,selection,window,next)
             }.value
-            guard !Task.isCancelled,!locked,prior==page.id,request==historyView,
+            guard !Task.isCancelled,!locked,prior==page.id,request==historyView,revision==historyRevision,
+                  settings==(armed ? trigger:nil),channel==triggerChannel,
                   let (end,overview,selection,window,next)=result else {return}
             historyEnd=end
             retainedSamples=overview.span
@@ -376,9 +413,12 @@ final class DeskModel: ObservableObject {
             loadedWindow=selection
             historyView=selection
             historyTrace=window
+            scannedTrigger=settings
+            scannedChannel=channel
+            seekTrigger=false
             if let next {
                 let oldA=a,oldB=b,oldCount=max(1,frame.count-1)
-                install(next,remember:false,preserve:true,resetRadio:false,scales:feedScales)
+                install(next,hits:window?.projected(total:overview.span),remember:false,preserve:true,resetRadio:false,scales:feedScales)
                 viewport=ScopeViewport(0..<frame.count)
                 a=min(frame.count-1,oldA*(frame.count-1)/oldCount)
                 b=min(frame.count-1,oldB*(frame.count-1)/oldCount)
@@ -769,6 +809,11 @@ final class DeskModel: ObservableObject {
 
     func search(keepingView:Bool=false) {
         guard !locked else { return }
+        if historyView != nil,historySource != nil {
+            historyRevision+=1
+            seekTrigger=true
+            return
+        }
         let settings = trigger, name = triggerChannel, source = frame, sourceID=page.id
         busy = true
         Task {

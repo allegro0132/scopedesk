@@ -195,7 +195,7 @@ final class RollingReader: @unchecked Sendable {
     }
     private func finish(_ x:[UInt64],elapsed:UInt64,launch:RingStart?) throws -> RollingReceipt {
         guard x.count==16,paired==(launch != nil) else {throw RollingMemory.invalid}
-        let metrics=memory.progress
+        let metrics=memory.finalProgress()
         var final=oldPath
         let summary=withUnsafeBytes(of:header.pointee.summary) {Array($0.bindMemory(to:UInt64.self))}
         guard PXIeRingState(header)==PXIeRingDone,PXIeRingStopping(control)==1,
@@ -222,7 +222,9 @@ final class RollingReader: @unchecked Sendable {
                               elapsedUS:last,elapsedHostUS:elapsed,nominalBytesPerSecond:rate.bytesPerSecond,
                               measuredBytesPerSecond:Double(consumed)*1e6/Double(last),
                               sampleIntervalNS:Double(rate.period)/2,
-                              centers:[Int(centers&65535),Int(centers>>16)],restored:true,backlog:backlog,launch:launch)
+                              centers:[Int(centers&65535),Int(centers>>16)],restored:true,backlog:backlog,launch:launch,
+                              resizeFloor:metrics.retained<metrics.capacity && UInt64(metrics.retained)<consumed
+                                  ? consumed-UInt64(metrics.retained):nil)
         try receipt.validateForReplay()
         return receipt
     }

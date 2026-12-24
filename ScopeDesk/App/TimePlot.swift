@@ -204,6 +204,10 @@ extension DeskModel {
     func xValue(_ index: Int) -> String {
         if let window=historyTrace,frame.metadata.format=="live",let interval=frame.intervalS {
             let width=Double(window.span)/Double(frame.count)
+            if let hit=rawHistoryHit {
+                let local=hit.index-(retainedSamples-window.behind-window.span)
+                return compact((Double(index)-(Double(local)-(width-1)/2)/width)*interval,"s",digits:7)
+            }
             return compact((Double(index-frame.count+1)-(Double(window.behind)+(width-1)/2)/width)*interval,"s",digits:7)
         }
         if armed,frame.metadata.format=="live",frame.metadata.details["preview"]=="true",
@@ -262,7 +266,7 @@ struct TimePlot: View {
         case level(Lane), position(ScopeViewport), channel(Lane), waveform
     }
     @State private var axisDrag:AxisDrag?
-    private var showAxes:Bool { desk.historyView==nil && (desk.inspector == 1 || desk.armed) && desk.capture.mode != .roll }
+    private var showAxes:Bool { (desk.inspector == 1 || desk.armed) && desk.capture.mode != .roll }
 
     private func move(_ lane:Lane,by dy:CGFloat,in grid:PlotGeometry) {
         if desk.stacked {
@@ -612,7 +616,12 @@ struct TimePlot: View {
         }
         if showAxes {
             let u=positionX(view,g)
-            g.rule(u,color:DeskColor.amber,&context,dashed:true)
+            if let window=desk.historyTrace,let hit=desk.rawHistoryHit {
+                let local=hit.index-(desk.retainedSamples-window.behind-window.span)
+                let actual=g.x(Double(local)/Double(max(1,window.span-1)))
+                g.rule(actual,color:DeskColor.amber,&context,dashed:true)
+                if abs(actual-u)>16 {g.label("T",actual,8,&context,color:DeskColor.amber,weight:.bold)}
+            } else {g.rule(u,color:DeskColor.amber,&context,dashed:true)}
             context.fill(Path(roundedRect:CGRect(x:u-15,y:0,width:30,height:16),cornerRadius:4),with:.color(DeskColor.amber))
             g.label("↔T",u,8,&context,color:DeskColor.background,size:11,weight:.bold)
             if case .position = axisDrag {
@@ -721,6 +730,18 @@ struct Overview: View {
                     context.stroke(mini.path(range, rect), with: .color(lane.color.opacity(0.52)), lineWidth: 1)
                 }
                 let step = size.width / CGFloat(view.bounds.count)
+                if !logical,overview != nil {
+                    var ticks=Path()
+                    var last:CGFloat = -2
+                    for hit in desk.historyEvents {
+                        let x=CGFloat(hit.index)*step
+                        if x-last<2 {continue}
+                        ticks.move(to:CGPoint(x:x,y:0))
+                        ticks.addLine(to:CGPoint(x:x,y:5))
+                        last=x
+                    }
+                    context.stroke(ticks,with:.color(DeskColor.amber),lineWidth:1.3)
+                }
                 let first = CGFloat(view.range.lowerBound - view.bounds.lowerBound) * step
                 let box = CGRect(x: first, y: 0, width: max(3, step * CGFloat(view.range.count)), height: size.height)
                 context.fill(Path(box), with: .color(DeskColor.accent.opacity(0.09)))

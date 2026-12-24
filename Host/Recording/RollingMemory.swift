@@ -110,6 +110,8 @@ struct RollingReceipt: Codable, Equatable, Sendable {
     let restored:Bool
     var backlog:RollingBacklog? = nil
     var launch:RingStart? = nil
+    // A grown ring may still be filling after its old head was overwritten.
+    var resizeFloor:UInt64? = nil
 
     /// Validate archive geometry independently of any current service.
     /// The file carries the final retained interval, possibly starting in
@@ -117,6 +119,12 @@ struct RollingReceipt: Codable, Equatable, Sendable {
     private var repeatedStart:Bool {version>=Int(PXIeRollingRearmAPI)-0x51600000+5 && previousStop != 0}
     func validateForReplay() throws {
         var path=PXIeRollingPath()
+        let floor=resizeFloor ?? 0
+        if resizeFloor != nil {
+            guard floor>0,floor%UInt64(RollingMemory.tile)==0,floor<acquiredBytes,
+                  acquiredBytes-floor>=16<<20,acquiredBytes-floor<UInt64(max(0,capacityBytes))
+            else {throw RollingMemory.invalid}
+        }
         guard (rate.firstVersion...TomicFrontPreset.current).contains(version),["A","B"].contains(card),
               registryID.hasPrefix("0x"),let entry=UInt64(registryID.dropFirst(2),radix:16),
               entry>0,registryID=="0x"+String(entry,radix:16),
@@ -129,7 +137,7 @@ struct RollingReceipt: Codable, Equatable, Sendable {
               PXIeRollingBoundary(rate.selector,UInt32(frames)) != 0,
               PXIeRollingAt(rate.selector,UInt32(frames-1),&path) != 0,
               acquiredBytes==path.end,
-              retainedBytes==min(UInt64(capacityBytes),acquiredBytes),
+              retainedBytes==min(UInt64(capacityBytes),acquiredBytes-floor),
               droppedFromHistory==acquiredBytes-UInt64(retainedBytes),
               firstGroup==droppedFromHistory/8,droppedFromHistory%8==0,
               laps==Int(acquiredBytes/UInt64(PXIeRingStride)),
@@ -256,11 +264,25 @@ final class RollingMemory: @unchecked Sendable {
     static var invalid:ScopeError {ScopeError("Invalid live capture data, read/write order or device state")}
     static let tile=Int(PXIeRollingTileBytes)
     let rate:RollingRate
-    let capacity:Int
+    private var limit:Int
+    var capacity:Int {lock.withLock {limit}}
+    private var floor:UInt64=0
+    private var closing=false
     let companion:RollingMemory?
     let stopAfterBytes:UInt64?
-    private let bytes:UnsafeMutableRawPointer
-    private let tiles:UnsafeMutablePointer<PXIeRollingTile>
+    // One spare MiB lets the first and last partial banks coexist. Resizing
+    // remaps references by absolute bank number without copying the payload.
+    private final class Bank {
+        static let size=1<<20
+        let bytes:UnsafeMutableRawPointer
+        init() throws {
+            guard let storage=malloc(Self.size) else {throw RollingMemory.invalid}
+            bytes=storage
+        }
+        deinit {free(bytes)}
+    }
+    private var banks:[Bank]
+    private var tiles:UnsafeMutablePointer<PXIeRollingTile>
     private let lock=NSLock()
     private var written:UInt64=0
     private var frameCount=0
@@ -353,19 +375,73 @@ final class RollingMemory: @unchecked Sendable {
         guard Self.sizes.contains(capacityMiB),!paired || rate.pairSelector != nil else {throw Self.invalid}
         let n=capacityMiB<<20
         guard n>=2*rate.block,n%Self.tile==0 else {throw Self.invalid}
-        try StreamMemory.require((paired ? 2:1)*(n+n/Self.tile*MemoryLayout<PXIeRollingTile>.stride+rate.mappedBytes+4*rate.block))
+        try StreamMemory.require((paired ? 2:1)*(n+Bank.size+n/Self.tile*MemoryLayout<PXIeRollingTile>.stride+rate.mappedBytes+4*rate.block))
         companion=paired ? try RollingMemory(rate:rate,capacityMiB:capacityMiB,bufferSamples:bufferSamples):nil
-        guard let storage=malloc(n) else {throw Self.invalid}
+        banks=try (0...capacityMiB).map {_ in try Bank()}
         guard let bins=malloc(n/Self.tile*MemoryLayout<PXIeRollingTile>.stride) else {
-            free(storage)
             throw Self.invalid
         }
-        bytes=storage
         tiles=bins.bindMemory(to:PXIeRollingTile.self,capacity:n/Self.tile)
         self.rate=rate
-        capacity=n
+        limit=n
     }
-    deinit {free(bytes);free(tiles)}
+    deinit {free(tiles)}
+
+    func resize(capacityMiB:Int) throws {
+        let old=capacity,n=capacityMiB<<20
+        guard Self.sizes.contains(capacityMiB),n>=2*rate.block else {throw Self.invalid}
+        if old==n {return}
+        let boards=[self,companion].compactMap {$0}
+        let extra=max(0,n-old),indexSize=n/Self.tile*MemoryLayout<PXIeRollingTile>.stride
+        if extra>0 {try StreamMemory.require(boards.count*(extra+indexSize))}
+        let added=try boards.map {_ in try (0..<(extra/Bank.size)).map {_ in try Bank()}}
+        var indexes=[UnsafeMutablePointer<PXIeRollingTile>]()
+        var retired=[[Bank]]()
+        defer {
+            for index in indexes {free(index)}
+            withExtendedLifetime(retired) {}
+        }
+        for _ in boards {
+            guard let storage=malloc(indexSize) else {throw Self.invalid}
+            indexes.append(storage.bindMemory(to:PXIeRollingTile.self,capacity:n/Self.tile))
+        }
+        // Always acquire A before B. Commit both or neither; stop and seal
+        // must observe identical geometry even between paired DMA offers.
+        for board in boards {board.lock.lock()}
+        defer {for board in boards.reversed() {board.lock.unlock()}}
+        guard boards.allSatisfy({$0.limit==old && !$0.failed && !$0.stopping && !$0.closing &&
+                                   $0.ended==nil && $0.stopAfterBytes==nil}) else {throw Self.invalid}
+        let newest=boards.map(\.written).max() ?? 0
+        let keep=UInt64(min(old,n))
+        let start=max(boards.map(\.floor).max() ?? 0,newest>keep ? newest-keep:0)
+        guard boards.allSatisfy({$0.written>=start}) else {throw Self.invalid}
+        for (i,board) in boards.enumerated() {
+            let count=capacityMiB+1,previous=board.banks
+            let last=Int((board.written+UInt64(Bank.size-1))/UInt64(Bank.size))
+            var remapped=Array(repeating:previous[0],count:count)
+            for k in 0..<count {
+                let number=last-1-k
+                remapped[(number+count)%count] = k<previous.count
+                    ? previous[(number+previous.count)%previous.count] : added[i][k-previous.count]
+            }
+            var cursor=start
+            while cursor<board.written {
+                let src=Int(cursor%UInt64(old)),dst=Int(cursor%UInt64(n))
+                let length=min(old-src,n-dst,Int(board.written-cursor))
+                (indexes[i]+dst/Self.tile).update(from:board.tiles+src/Self.tile,count:length/Self.tile)
+                cursor+=UInt64(length)
+            }
+            retired.append(previous)
+            board.banks=remapped
+            swap(&board.tiles,&indexes[i])
+            board.limit=n
+            board.floor=start
+        }
+    }
+
+    func finalProgress() -> Progress {
+        lock.withLock {closing=true;return metrics()}
+    }
 
     private var requestedPFI=false
     private var routedPFI=false
@@ -389,7 +465,7 @@ final class RollingMemory: @unchecked Sendable {
     var receipt:RollingReceipt? {lock.lock();defer {lock.unlock()};return ended}
 
     private func metrics()->Progress {
-        Progress(bytes:written,retained:Int(min(written,UInt64(capacity))),capacity:capacity,
+        Progress(bytes:written,retained:Int(min(written-floor,UInt64(limit))),capacity:limit,
                  frames:frameCount,highWater:high,backlog:backlog,elapsedUS:lastUS,stopping:stopping)
     }
     var progress:Progress {lock.lock();defer {lock.unlock()};return metrics()}
@@ -401,19 +477,20 @@ final class RollingMemory: @unchecked Sendable {
     }
 
     private func copy(_ data:Data,at start:UInt64) {
-        let base=Int(start%UInt64(capacity))
         data.withUnsafeBytes { (input:UnsafeRawBufferPointer) in
             guard let src=input.baseAddress else {return}
-            func part(_ source:Int,_ dest:Int,_ n:Int) {
-                guard n>0 else {return}
-                let address=bytes.advanced(by:dest)
+            var source=0
+            while source<data.count {
+                let offset=Int(start)+source
+                let bank=banks[(offset/Bank.size)%banks.count]
+                let within=offset%Bank.size
+                let n=min(data.count-source,Bank.size-within)
+                let address=bank.bytes.advanced(by:within)
                 address.copyMemory(from:src.advanced(by:source),byteCount:n)
                 PXIeRollingEnvelope(address.assumingMemoryBound(to:Int16.self),
-                                    tiles+dest/Self.tile,UInt32(n/Self.tile))
+                                    tiles+(offset%limit)/Self.tile,UInt32(n/Self.tile))
+                source+=n
             }
-            let first=min(data.count,capacity-base)
-            part(0,base,first)
-            part(first,0,data.count-first)
         }
     }
 
@@ -424,7 +501,7 @@ final class RollingMemory: @unchecked Sendable {
         let count=data.count+tail.count
         lock.lock()
         defer {lock.unlock()}
-        guard ended==nil,!failed,start==written,count>0,count<=capacity,
+        guard ended==nil,!failed,start==written,count>0,count<=limit,
               data.count%Self.tile==0,tail.count%Self.tile==0,
               UInt64(count)<=UInt64.max-written,frames>frameCount,us>lastUS,
               (1...PXIeBulkSlots).contains(highWater) else {throw Self.invalid}
@@ -456,6 +533,7 @@ final class RollingMemory: @unchecked Sendable {
         }
         guard cursor==r.acquiredBytes else {throw invalid}
         memory.written=cursor
+        memory.floor=r.resizeFloor ?? 0
         memory.frameCount=r.frames
         memory.high=r.peakOutstanding
         memory.backlog=r.backlog
@@ -470,7 +548,7 @@ final class RollingMemory: @unchecked Sendable {
         defer {lock.unlock()}
         guard !failed,ended==nil,receipt.restored,receipt.rate==rate,receipt.acquiredBytes==written,
               receipt.retainedBytes==metrics().retained,receipt.firstGroup==metrics().groups.lowerBound,
-              receipt.capacityBytes==capacity,receipt.frames==frameCount,frameCount>0,
+              receipt.capacityBytes==limit,receipt.frames==frameCount,frameCount>0,
               receipt.backlog==backlog,preview?.matches(receipt) != false else {throw Self.invalid}
         ended=receipt
     }
@@ -482,18 +560,18 @@ final class RollingMemory: @unchecked Sendable {
         defer {lock.unlock()}
         guard !failed,written>0 else {return nil}
         let p=shared ?? metrics(),maxTiles=p.retained/Self.tile
-        guard maxTiles>0,p.bytes<=written,p.retained<=capacity,p.bytes%UInt64(Self.tile)==0 else {return nil}
+        guard maxTiles>0,p.bytes<=written,p.retained<=limit,p.bytes%UInt64(Self.tile)==0 else {return nil}
         let groupsPerTile=Self.tile/8
         guard skipTiles>=0,skipTiles<maxTiles else {return nil}
         let available=maxTiles-skipTiles
         let n=latestGroups.map {max(1,min($0/groupsPerTile,available))} ?? available
         let end=p.bytes-UInt64(skipTiles*Self.tile)
-        let from=end-UInt64(n*Self.tile),start=Int(from%UInt64(capacity))/Self.tile
+        let from=end-UInt64(n*Self.tile),start=Int(from%UInt64(limit))/Self.tile
         guard from>=metrics().groups.lowerBound*8 else {return nil}
         let size=min(n,columns)
         var bins=[PXIeRollingTile](repeating:PXIeRollingTile(),count:size)
         bins.withUnsafeMutableBufferPointer {
-            PXIeRollingReduce(tiles,UInt32(capacity/Self.tile),UInt32(start),UInt32(n),$0.baseAddress,UInt32(size))
+            PXIeRollingReduce(tiles,UInt32(limit/Self.tile),UInt32(start),UInt32(n),$0.baseAddress,UInt32(size))
         }
         return View(progress:p,firstSample:from/4,endSample:end/4,columns:bins,detail:nil,crossing:nil,preview:preview)
     }
@@ -528,12 +606,16 @@ final class RollingMemory: @unchecked Sendable {
     }
 
     private func copyOut(startByte:UInt64,count n:Int) -> Data {
-        let start=Int(startByte%UInt64(capacity))
-        let first=min(n,capacity-start)
         var data=Data(count:n)
         data.withUnsafeMutableBytes { (dst:UnsafeMutableRawBufferPointer) in
-            dst.baseAddress!.copyMemory(from:bytes+start,byteCount:first)
-            if n>first { (dst.baseAddress!+first).copyMemory(from:bytes,byteCount:n-first) }
+            var done=0
+            while done<n {
+                let offset=Int(startByte)+done,within=offset%Bank.size
+                let count=min(n-done,Bank.size-within)
+                let bank=banks[(offset/Bank.size)%banks.count]
+                (dst.baseAddress!+done).copyMemory(from:bank.bytes+within,byteCount:count)
+                done+=count
+            }
         }
         return data
     }
@@ -551,16 +633,16 @@ final class RollingMemory: @unchecked Sendable {
     // Absolute tile indices. Copy short runs, oldest first, so a wrap can
     // invalidate a request but can never mix generations in one result.
     func historyTiles(_ range:Range<UInt64>) -> [PXIeRollingTile]? {
-        let size=UInt64(Self.tile),limit=capacity/Self.tile
-        guard !range.isEmpty,range.count<=limit else {return nil}
+        let size=UInt64(Self.tile),slots=capacity/Self.tile
+        guard !range.isEmpty,range.count<=slots else {return nil}
         var result=[PXIeRollingTile]()
         result.reserveCapacity(range.count)
         var cursor=range.lowerBound
         while cursor<range.upperBound {
-            let start=Int(cursor%UInt64(limit))
-            let n=min(4096,limit-start,Int(range.upperBound-cursor))
+            let start=Int(cursor%UInt64(slots))
+            let n=min(4096,slots-start,Int(range.upperBound-cursor))
             guard lock.try() else {return nil}
-            let valid = !failed && range.upperBound<=written/size &&
+            let valid = !failed && limit/Self.tile==slots && range.upperBound<=written/size &&
                 cursor >= (written-UInt64(metrics().retained))/size
             if valid {result.append(contentsOf:UnsafeBufferPointer(start:tiles+start,count:n))}
             lock.unlock()

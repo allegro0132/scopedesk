@@ -133,6 +133,57 @@ enum DeskFeed: Sendable {
         var skipSample = false
     }
 
+    // Each tile has exact extrema for 512 consecutive samples. A tile
+    // strictly on one side can only cross at its first sample. Its far
+    // extreme also tells the detector whether it rearmed. For ambiguous
+    // tiles always read the original words, never the displayed averages.
+    static func scan(_ memory:RollingMemory,available:Range<UInt64>,input:Int,
+                     scale:CenteredLevels.Scale?,settings:TriggerSearch,target:Int) throws -> TriggerSearch.Scanner? {
+        let groups=RollingMemory.tile/8
+        let first=available.lowerBound/UInt64(groups)
+        let end=available.upperBound/UInt64(groups)
+        let count=available.count*2
+        try settings.validate(count:count)
+        guard first*UInt64(groups)==available.lowerBound,end*UInt64(groups)==available.upperBound,
+              (0...1).contains(input) else {throw RollingMemory.invalid}
+        let gain=scale?.mvPerCode ?? 1,zero=scale?.zeroMV ?? 0
+        var detector=TriggerSearch.Scanner(settings,bounds:0..<count,target:target)
+        var cursor=first
+        while cursor<end {
+            try Task.checkCancellation()
+            let stop=min(end,cursor+4096)
+            guard let tiles=memory.historyTiles(cursor..<stop) else {return nil}
+            var raw=Data(),base = -1
+            for (i,t) in tiles.enumerated() {
+                let index=(Int(cursor-first)+i)*groups*2
+                let low=Double(input==0 ? t.lo0:t.lo1)*gain+zero
+                let high=Double(input==0 ? t.hi0:t.hi1)*gain+zero
+                if high<settings.level || low==high {
+                    detector.push(low,at:index)
+                } else if low>settings.level {
+                    detector.push(high,at:index)
+                } else {
+                    if base<0 || (i-base)*RollingMemory.tile>=raw.count {
+                        let start=(cursor+UInt64(i))*UInt64(groups)
+                        let last=min(available.upperBound,start+16384)
+                        guard let (bytes,_)=memory.analysisCopy(start..<last) else {return nil}
+                        raw=bytes
+                        base=i
+                    }
+                    raw.withUnsafeBytes { bytes in
+                        let offset=(i-base)*RollingMemory.tile+2*input
+                        for j in 0..<(groups*2) {
+                            let word=bytes.loadUnaligned(fromByteOffset:offset+4*j,as:Int16.self)
+                            detector.push(Double(Int16(littleEndian:word)>>6)*gain+zero,at:index+j)
+                        }
+                    }
+                }
+            }
+            cursor=stop
+        }
+        return detector
+    }
+
     static let pageSizes = [1024,4096,8192,16384,32768,65536,131072,262144]
 
     // Initial zoom only. Navigation and analysis can use the entire ring.
@@ -159,6 +210,21 @@ enum DeskFeed: Sendable {
         let frame:ScopeFrame
         let bins:[[PXIeRollingTile]]
         let span,behind:Int
+        var events:TriggerSearch.Result?
+
+        // The plot may use 512-sample bins. Keep raw event coordinates
+        // separately so the inspector never reports a rounded pulse width.
+        func projected(total:Int) -> TriggerSearch.Result {
+            let start=total-behind-span,step=span/frame.count
+            let hits=(events?.matches ?? []).compactMap { hit -> TriggerSearch.Match? in
+                guard (start..<(start+span)).contains(hit.index) else {return nil}
+                let first=max(0,(hit.first-start)/step)
+                let end=min(frame.count,(hit.first+hit.count-start+step-1)/step)
+                return .init(index:(hit.index-start)/step,width:hit.width,
+                             first:min(first,frame.count-1),count:max(1,end-first))
+            }
+            return .init(total:events?.total ?? 0,matches:hits)
+        }
     }
 
     static func window(_ memory:RollingMemory,progress p:RollingMemory.Progress,
@@ -314,15 +380,23 @@ enum DeskFeed: Sendable {
         window.pretrigger=target
         window.delay=0
         trigger.hits = .init(total:0,matches:[])
-        guard recordStart>=0,recordStart+settings.length<=samples,
-              let hit=try window.find(values[...],limit:4096).matches.last else {return end}
+        guard recordStart>=0,recordStart+settings.length<=samples else {return end}
+        var origin=start
+        var event=try window.find(values[...],limit:4096).matches.last
+        if event==nil,start>available.lowerBound {
+            guard let search=try scan(memory,available:available,input:input,scale:scale,
+                                      settings:window,target:available.count*2) else {return nil}
+            event=search.nearest
+            origin=available.lowerBound
+        }
+        guard let hit=event else {return end}
         // Each DMA group spans two samples. Include one extra group when
         // the aligned page starts on the second sample, on both boards.
         trigger.skipSample = !hit.first.isMultiple(of:2)
         trigger.hits = .init(total:1,matches:[
             .init(index:target,width:hit.width,first:recordStart,count:settings.length)
         ])
-        return start + UInt64((hit.first + samples) / 2)
+        return origin + UInt64((hit.first + samples) / 2)
     }
 
     func snapshot(samples:Int,estimate:Bool,after last:UInt64?,trigger:LiveTrigger? = nil) throws -> Snapshot? {

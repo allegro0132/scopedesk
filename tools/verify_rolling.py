@@ -70,6 +70,8 @@ def receipt(r, *, paired=False):
     extra = {"backlog"} if type(r.get("version")) is int and r["version"] >= 296 else set()
     if paired:
         extra.add("launch")
+    if "resizeFloor" in r:
+        extra.add("resizeFloor")
     require(set(r) == {*ints, *numbers, "centers", "card", "registryID", "restored", *extra} and
             all(type(r[k]) is int and 0 <= r[k] < 1 << 64 for k in ints) and
             all(type(r[k]) in (int, float) and math.isfinite(r[k]) for k in numbers), "receipt types")
@@ -84,7 +86,11 @@ def receipt(r, *, paired=False):
             r["restored"] is True and type(r["centers"]) is list and len(r["centers"]) == 2 and
             all(type(x) is int and 0 < x < 65535 for x in r["centers"]), "request or restoration")
     start, total = geometry(rate, frames)
-    retained = min(total, capacity)
+    floor = r.get("resizeFloor", 0)
+    if "resizeFloor" in r:
+        require(type(floor) is int and floor > 0 and floor % 2048 == 0 and
+                16 << 20 <= total - floor < capacity, "invalid resize boundary")
+    retained = min(total - floor, capacity)
     require(r["acquiredBytes"] == total and r["retainedBytes"] == retained and
             r["firstGroup"] * 8 == r["droppedFromHistory"] == total - retained and
             r["laps"] == total // STRIDE, "retention or turn count")

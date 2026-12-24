@@ -76,39 +76,65 @@ struct TriggerSearch: Codable, Equatable {
         guard (0...Waveform.maxSamples).contains(offset), (1...4096).contains(limit) else {
             throw ScopeError(L("Invalid event page range."))
         }
-        let slope: Slope = falling ? .falling : .rising
-        let kind: TriggerMode = hysteresis == 0 ? .edge : .hysteresis
-        var leading = EdgeDetector(Trigger(mode: kind, slope: slope, levelV: level, hysteresisV: hysteresis))
-        var trailing = EdgeDetector(Trigger(mode: kind, slope: falling ? .rising : .falling,
-                                            levelV: level, hysteresisV: hysteresis))
-        var matches = [Match]()
-        var total = 0
-        var next = samples.startIndex
+        var scanner=Scanner(self,bounds:samples.indices,offset:offset,limit:limit)
+        for i in samples.indices {scanner.push(samples[i],at:i)}
+        return scanner.result
+    }
+
+    // Keep detector state across DMA chunks, including pulses straddling
+    // the ring wrap. Result storage is bounded independently of the scan.
+    struct Scanner {
+        let settings:TriggerSearch
+        let bounds:Range<Int>
+        let offset,limit:Int
+        var leading,trailing:EdgeDetector
+        var matches=[Match]()
+        var total=0
+        var next:Int
         var open: Int?
-        func accept(_ index: Int, width: Int?) {
-            let first = index + delay - pretrigger
-            guard index >= next, first >= samples.startIndex, first + length <= samples.endIndex else { return }
-            if total >= offset && matches.count < limit {
-                matches.append(Match(index: index, width: width, first: first, count: length))
+        var nearest:Match?
+        let target:Int?
+        var result:Result {Result(total:total,matches:matches)}
+
+        init(_ settings:TriggerSearch,bounds:Range<Int>,offset:Int=0,limit:Int=4096,target:Int?=nil) {
+            self.settings=settings
+            self.bounds=bounds
+            self.offset=offset
+            self.limit=limit
+            self.target=target
+            next=bounds.lowerBound
+            let kind:TriggerMode=settings.hysteresis==0 ? .edge:.hysteresis
+            leading=EdgeDetector(Trigger(mode:kind,slope:settings.falling ? .falling:.rising,
+                                         levelV:settings.level,hysteresisV:settings.hysteresis))
+            trailing=EdgeDetector(Trigger(mode:kind,slope:settings.falling ? .rising:.falling,
+                                          levelV:settings.level,hysteresisV:settings.hysteresis))
+        }
+
+        mutating func accept(_ index: Int, width: Int?) {
+            let first=index+settings.delay-settings.pretrigger
+            guard index>=next,first>=bounds.lowerBound,first+settings.length<=bounds.upperBound else {return}
+            let hit=Match(index:index,width:width,first:first,count:settings.length)
+            if total>=offset && matches.count<limit {matches.append(hit)}
+            if let target,nearest.map({abs(index-target)<=abs($0.index-target)}) ?? true {
+                nearest=hit
             }
             total += 1
-            next = index + max(length, holdoff)
+            next = index + max(settings.length, settings.holdoff)
         }
-        let searchPulse = pulse
-        for i in samples.indices {
-            let above = leading.push(samples[i])
-            if !searchPulse {
+
+        mutating func push(_ value:Double,at i:Int) {
+            let above = leading.push(value)
+            if !settings.pulse {
                 if above { accept(i, width: nil) }
             } else {
-                let below = trailing.push(samples[i])
+                let below = trailing.push(value)
                 if above { open = i }
                 if below, let start = open {
                     let width = i - start
-                    if (minimumWidth...maximumWidth).contains(width) { accept(start, width: width) }
+                    if (settings.minimumWidth...settings.maximumWidth).contains(width) { accept(start, width: width) }
                     open = nil
                 }
             }
         }
-        return Result(total: total, matches: matches)
     }
 }
