@@ -107,7 +107,7 @@ enum TopazClient: String, CaseIterable {
     #if PXIE_DMA_MAP
     #if PXIE_DMA_LINK
     #if PXIE_DMA_STAMP
-    static let version = 308
+    static let version = 309
     static let api = UInt64(PXIeStampAPI)
     var streamCommand: String { "stream-blocks-\(name.lowercased())-once" }
     var repeatCommand: String { "live-repeat-\(name.lowercased())-once" }

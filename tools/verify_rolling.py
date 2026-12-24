@@ -29,7 +29,7 @@ DIVIDER = {4: 2500, 20: 500, 80: 125, 125: 80, 200: 50, 400: 25, 500: 20, 667: 1
 PERIOD = {key: div * 4 / 5 for key, div in DIVIDER.items()}
 METHOD = {rate: 0x3ee00 + i for i, rate in enumerate(DIVIDER)}
 PAIR = {4: 0x3ee20, 20: 0x3ee21, 80: 0x3ee22, 200: 0x3ee23, 250: 0x3ee24, 278: 0x3ee25, 263: 0x3ee26, 270: 0x3ee27}
-VERSIONS = (293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308)
+VERSIONS = (293, 294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309)
 
 
 def require(ok, reason):

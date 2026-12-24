@@ -894,7 +894,7 @@ struct SD200PassiveProbeRequest {
 
     func plan(_ target:SD200Target,card:String) throws -> SD200Plan {
         let rows=target.cards.map(\.probe)
-        guard (292...308).contains(target.version),!target.cold,!target.hasLiveHistory,target.otherTunnelFunctions==0,
+        guard (292...309).contains(target.version),!target.cold,!target.hasLiveHistory,target.otherTunnelFunctions==0,
               target.tables==2,target.adjusted==2,target.frontTests==2,target.edgeTests==0,
               target.cards.map(\.identity)==ids,["A","B"].contains(card),
               let preset=TomicFrontPreset(rangeMV:1000,bandMHz:300,version:target.version),
@@ -987,7 +987,7 @@ struct SD200DualProbeRequest {
 
     func plan(_ target:SD200Target) throws -> SD200Plan {
         let rows=target.cards.map(\.probe)
-        guard (292...308).contains(target.version),!target.cold,!target.hasLiveHistory,target.otherTunnelFunctions==0,
+        guard (292...309).contains(target.version),!target.cold,!target.hasLiveHistory,target.otherTunnelFunctions==0,
               target.tables==2,target.adjusted==2,target.frontTests==2,target.edgeTests==0,
               target.cards.map(\.identity)==ids,Set(ids).count==2,
               let fixed=TomicFrontPreset(rangeMV:1000,bandMHz:20,version:target.version),

@@ -59,7 +59,7 @@ struct Lane {
     let color: Color
     let center: Double
     let division: Double
-    let position: Double
+    var position: Double
     let height: Double
     let divisions: Int
     let shift: Double
@@ -202,7 +202,24 @@ extension DeskModel {
     }
 }
 
+// Interpolate only the lane centers. Live keeps supplying fresh samples,
+// and a second swap starts at the current on-screen positions.
+struct LaneMotion {
+    static let duration=0.18
+    let start:Double
+    let origins:[String:Double]
+
+    func position(_ name:String,to destination:Double,at time:Double) -> Double {
+        guard let origin=origins[name] else {return destination}
+        let t=min(1,max(0,(time-start)/Self.duration))
+        let remaining=(1-t)*(1-t)*(1+2*t)
+        return destination+(origin-destination)*remaining
+    }
+}
+
 struct TimePlot: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var motion:LaneMotion?
     @AppStorage(TriggerScale.Unit.key) private var preference = TriggerScale.Unit.millivolts
     @ObservedObject var desk: DeskModel
     @State private var hover: Double?
@@ -217,8 +234,24 @@ struct TimePlot: View {
 
     private func move(_ lane:Lane,by dy:CGFloat,in grid:PlotGeometry) {
         if desk.stacked {
-            let row=Int(floor((lane.position+dy/grid.height)/lane.height))
-            desk.moveLane(lane.name,to:min(desk.visible.count-1,max(0,row)))
+            let names=desk.visible
+            guard let current=names.firstIndex(of:lane.name) else {return}
+            let row=(lane.position+dy/grid.height)/lane.height
+            // Leave a small dead band around a boundary when reversing.
+            let margin=min(0.08,6/(grid.height*lane.height))
+            guard row<Double(current)-margin || row>Double(current+1)+margin else {return}
+            let target=min(names.count-1,max(0,Int(floor(row))))
+            guard target != current else {return}
+            if !reduceMotion {
+                let now=ProcessInfo.processInfo.systemUptime
+                var origins=[String:Double]()
+                for (i,name) in names.enumerated() {
+                    let center=(Double(i)+0.5)/Double(names.count)
+                    origins[name]=motion?.position(name,to:center,at:now) ?? center
+                }
+                motion=LaneMotion(start:now,origins:origins)
+            }
+            desk.moveLane(lane.name,to:target)
             return
         }
         if desk.primary != lane.name {desk.select(lane.name)}
@@ -255,8 +288,23 @@ struct TimePlot: View {
         VStack(spacing: 0) {
             GeometryReader { geometry in
                 let grid = PlotGeometry(geometry.size)
-                Canvas { context, _ in
-                    draw(&context, grid, view, lanes, selected)
+                TimelineView(.animation(paused:motion == nil || reduceMotion || !desk.stacked)) { _ in
+                    let now=ProcessInfo.processInfo.systemUptime
+                    Canvas { context, _ in
+                        var displayed=lanes
+                        if let motion,desk.stacked,!reduceMotion {
+                            for i in displayed.indices {
+                                let lane=lanes[i]
+                                displayed[i].position=motion.position(lane.name,to:lane.position,at:now)
+                            }
+                        }
+                        draw(&context, grid, view, displayed, selected)
+                    }
+                }
+                .task(id:motion?.start) {
+                    guard let start=motion?.start else {return}
+                    try? await Task.sleep(nanoseconds:UInt64(LaneMotion.duration*1e9))
+                    if !Task.isCancelled,motion?.start==start {motion=nil}
                 }
                 .contentShape(Rectangle())
                 .onContinuousHover { phase in

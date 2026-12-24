@@ -944,6 +944,13 @@ enum DeskDevicePanels {
                 else {throw ScopeError("Live position drag")}
                 try capture("trigger-dragged")
                 let inputs=analysis.frame.channels,trigger=analysis.trigger
+                let swap=LaneMotion(start:0,origins:[inputs[0]:0.25,inputs[1]:0.75])
+                let middle=swap.position(inputs[0],to:0.75,at:LaneMotion.duration/2)
+                let reverse=LaneMotion(start:LaneMotion.duration/2,origins:[inputs[0]:middle])
+                guard middle==0.5,swap.position(inputs[1],to:0.25,at:LaneMotion.duration)==0.25,
+                      reverse.position(inputs[0],to:0.25,at:reverse.start)==middle,
+                      reverse.position(inputs[0],to:0.25,at:1)==0.25
+                else {throw ScopeError("Lane animation continuity")}
                 try await dragAxis(.init(x:43,y:275),.init(x:43,y:475))
                 guard analysis.visible==[inputs[1],inputs[0]],analysis.vertical.isEmpty,
                       analysis.viewport==beforeTrigger,analysis.trigger==trigger,analysis.triggerChannel==inputs[1]

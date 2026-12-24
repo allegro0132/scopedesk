@@ -25,7 +25,7 @@ else:
 WIRING = ("open", "same-initial", "same-shifted", "same-verify", "measure", "measure", "measure")
 PULSE = ("pfi1-open", "pfi1-initial", "pfi1-shifted", "pfi1-verify", *("pfi1-return",)*3)
 PERIOD_AS = 400_000_000
-VERSIONS = (294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308)
+VERSIONS = (294, 295, 296, 297, 298, 299, 300, 301, 302, 303, 304, 305, 306, 307, 308, 309)
 
 
 def require(ok, label):
