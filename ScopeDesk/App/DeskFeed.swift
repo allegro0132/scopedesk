@@ -1,3 +1,4 @@
+import Accelerate
 import Foundation
 
 /// Trigger search stays in sample units. Only absolute levels include the DC offset.
@@ -138,16 +139,24 @@ enum DeskFeed: Sendable {
     // extreme also tells the detector whether it rearmed. For ambiguous
     // tiles always read the original words, never the displayed averages.
     static func scan(_ memory:RollingMemory,available:Range<UInt64>,input:Int,
-                     scale:CenteredLevels.Scale?,settings:TriggerSearch,target:Int) throws -> TriggerSearch.Scanner? {
+                     scale:CenteredLevels.Scale?,settings:TriggerSearch,target:Int,
+                     snapshot:Window?=nil) throws -> TriggerSearch.Scanner? {
         let groups=RollingMemory.tile/8
         let first=available.lowerBound/UInt64(groups)
         let end=available.upperBound/UInt64(groups)
         let count=available.count*2
         try settings.validate(count:count)
         guard first*UInt64(groups)==available.lowerBound,end*UInt64(groups)==available.upperBound,
-              (0...1).contains(input) else {throw RollingMemory.invalid}
+              (0...3).contains(input) else {throw RollingMemory.invalid}
+        let lane=input%2
         let gain=scale?.mvPerCode ?? 1,zero=scale?.zeroMV ?? 0
         var detector=TriggerSearch.Scanner(settings,bounds:0..<count,target:target)
+        if let snapshot,snapshot.span==count,snapshot.bins.isEmpty,snapshot.frame.channels.indices.contains(input) {
+            if let samples=snapshot.frame.values[snapshot.frame.channels[input]] {
+                for i in samples.indices {detector.push(samples[i],at:i)}
+                return detector
+            }
+        }
         var cursor=first
         while cursor<end {
             try Task.checkCancellation()
@@ -156,8 +165,8 @@ enum DeskFeed: Sendable {
             var raw=Data(),base = -1
             for (i,t) in tiles.enumerated() {
                 let index=(Int(cursor-first)+i)*groups*2
-                let low=Double(input==0 ? t.lo0:t.lo1)*gain+zero
-                let high=Double(input==0 ? t.hi0:t.hi1)*gain+zero
+                let low=Double(lane==0 ? t.lo0:t.lo1)*gain+zero
+                let high=Double(lane==0 ? t.hi0:t.hi1)*gain+zero
                 if high<settings.level || low==high {
                     detector.push(low,at:index)
                 } else if low>settings.level {
@@ -166,12 +175,12 @@ enum DeskFeed: Sendable {
                     if base<0 || (i-base)*RollingMemory.tile>=raw.count {
                         let start=(cursor+UInt64(i))*UInt64(groups)
                         let last=min(available.upperBound,start+16384)
-                        guard let (bytes,_)=memory.analysisCopy(start..<last) else {return nil}
+                        guard let (bytes,_)=memory.analysisCopy(start..<last,waitForWriter:true) else {return nil}
                         raw=bytes
                         base=i
                     }
                     raw.withUnsafeBytes { bytes in
-                        let offset=(i-base)*RollingMemory.tile+2*input
+                        let offset=(i-base)*RollingMemory.tile+2*lane
                         for j in 0..<(groups*2) {
                             let word=bytes.loadUnaligned(fromByteOffset:offset+4*j,as:Int16.self)
                             detector.push(Double(Int16(littleEndian:word)>>6)*gain+zero,at:index+j)
@@ -257,8 +266,21 @@ enum DeskFeed: Sendable {
                 bins.append(tiles)
                 for i in 0..<2 {
                     let index=k*2+i,scale=scales?[index]
-                    let gain=(scale?.mvPerCode ?? 1)/Double(width),zero=scale?.zeroMV ?? 0
-                    values[template.channels[index]]=tiles.map {Double(i==0 ? $0.sum0:$0.sum1)*gain+zero}
+                    var gain=(scale?.mvPerCode ?? 1)/Double(width),zero=scale?.zeroMV ?? 0
+                    // Read the strided int32 sums directly from the C history index.
+                    let field = i == 0 ? \PXIeRollingTile.sum0 : \PXIeRollingTile.sum1
+                    let offset=MemoryLayout<PXIeRollingTile>.offset(of:field)!
+                    let stride=MemoryLayout<PXIeRollingTile>.stride/MemoryLayout<Int32>.stride
+                    values[template.channels[index]]=tiles.withUnsafeBytes { raw in
+                        var samples=[Double](repeating:0,count:tiles.count)
+                        let sums=raw.baseAddress!.advanced(by:offset).assumingMemoryBound(to:Int32.self)
+                        samples.withUnsafeMutableBufferPointer { output in
+                            let dst=output.baseAddress!,n=vDSP_Length(output.count)
+                            vDSP_vflt32D(sums,stride,dst,1,n)
+                            vDSP_vsmsaD(dst,1,&gain,&zero,dst,1,n)
+                        }
+                        return samples
+                    }
                 }
             }
         }

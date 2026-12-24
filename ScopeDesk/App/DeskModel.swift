@@ -275,6 +275,8 @@ final class DeskModel: ObservableObject {
     @Published private(set) var memoryOverview:DeskFeed.History?
     private var historyEnd:UInt64=0
     private var loadedWindow:ScopeViewport?
+    private var loadedFull=false
+    private var timeSelection:(view:ScopeViewport,a:Int,b:Int)?
     private var scannedTrigger:TriggerSearch?
     private var scannedChannel:String?
     private var seekTrigger=false
@@ -330,6 +332,8 @@ final class DeskModel: ObservableObject {
     }
 
     func resetHistory() {
+        loadedFull=false
+        timeSelection=nil
         retainedSamples=0
         historyView=nil
         historyTrace=nil
@@ -355,6 +359,12 @@ final class DeskModel: ObservableObject {
         moveHorizontal(view)
     }
 
+    // The record gate follows the ring independently of the time zoom.
+    var fullHistoryAnalysis:Bool {
+        plot != .time && activeGate == .record && inputs.isEmpty && frame.metadata.format=="live"
+    }
+    var previewDelay:UInt64 {plot == .time ? 80_000_000 : 250_000_000}
+
     func refreshHistory(_ memory:RollingMemory) async {
         guard !locked else {return}
         guard inputs.isEmpty,frame.metadata.format=="live" else {
@@ -362,33 +372,42 @@ final class DeskModel: ObservableObject {
             return
         }
         let request=historyView,template=frame,prior=page.id,math=appliedMath
+        let full=fullHistoryAnalysis,displayed=key
         let scales=frame.unit==ScopeFrame.estimatedMV ? feedScales:nil
         let last=historyEnd,loaded=loadedWindow,previousCount=retainedSamples
         let settings=armed ? trigger:nil,channel=triggerChannel,revision=historyRevision
-        let changed=settings != scannedTrigger || channel != scannedChannel
-        let seek=seekTrigger || (changed && loaded != nil)
+        let triggerChanged=settings != scannedTrigger || channel != scannedChannel
+        let changed=triggerChanged || full != loadedFull
+        let seek=seekTrigger || (triggerChanged && loaded != nil)
         do {
-            typealias Result=(UInt64,DeskFeed.History,ScopeViewport?,DeskFeed.Window?,DeskPage?)
-            let result=try await Task.detached(priority:.userInitiated) { () throws -> Result? in
+            typealias HistoryUpdate=(UInt64,DeskFeed.History,ScopeViewport?,DeskFeed.Window?,DeskPage?)
+            let result=try await Task.detached(priority:.userInitiated) { () throws -> HistoryUpdate? in
                 var p=memory.progress
                 if let peer=memory.companion {
                     guard let common=p.intersection(peer.progress) else {return nil}
                     p=common
                 }
                 let available=p.retained/4,end=p.bytes/4
-                guard available>0,available != previousCount || end != last || request != loaded || changed || seek else {return nil}
+                guard available>0,available != previousCount || end != last || (!full && request != loaded) || changed || seek else {return nil}
                 var selection=ScopeViewport(0..<available)
-                if let request,request.travel>0 {
+                if !full,let request,request.travel>0 {
                     selection.set(first:available-request.bounds.count+request.range.lowerBound,count:request.range.count)
                 }
                 guard let overview=DeskFeed.overview(memory,progress:p,names:template.channels,scales:scales) else {return nil}
-                guard request != nil else {return (end,overview,nil,nil,nil)}
+                guard full || request != nil else {return (end,overview,nil,nil,nil)}
+                // Pin the visible range before the scan. On a filled ring
+                // the next DMA write may already replace its oldest bytes.
+                var captured:DeskFeed.Window?
+                if !seek || selection.travel==0 {
+                    guard let copy=try DeskFeed.window(memory,progress:p,view:selection,template:template,scales:scales) else {return nil}
+                    captured=copy
+                }
                 var events:TriggerSearch.Result?
-                if let settings,let i=template.channels.firstIndex(of:channel),settings.length<=available {
+                if !full,let settings,let i=template.channels.firstIndex(of:channel),settings.length<=available {
                     let target=selection.index(at:settings.position)
                     guard let board=i<2 ? memory:memory.companion,
-                          let scan=try DeskFeed.scan(board,available:p.groups,input:i%2,scale:scales?[i],
-                                                     settings:settings,target:target) else {return nil}
+                          let scan=try DeskFeed.scan(board,available:p.groups,input:i,scale:scales?[i],
+                                                     settings:settings,target:target,snapshot:captured) else {return nil}
                     var matches=scan.matches
                     if let hit=scan.nearest {
                         if seek {
@@ -399,32 +418,55 @@ final class DeskModel: ObservableObject {
                     }
                     events = .init(total:scan.total,matches:matches)
                 }
-                guard var window=try DeskFeed.window(memory,progress:p,view:selection,template:template,scales:scales) else {return nil}
+                guard var window=try captured ?? DeskFeed.window(memory,progress:p,view:selection,template:template,scales:scales) else {return nil}
                 window.events=events
                 let next=try DeskPage(window.frame,math:math,bins:window.bins,scales:scales)
                 return (end,overview,selection,window,next)
             }.value
-            guard !Task.isCancelled,!locked,prior==page.id,request==historyView,revision==historyRevision,
-                  settings==(armed ? trigger:nil),channel==triggerChannel,
-                  let (end,overview,selection,window,next)=result else {return}
+            func valid() -> Bool {
+                !Task.isCancelled && !locked && prior==page.id && request==historyView && revision==historyRevision &&
+                    settings==(armed ? trigger:nil) && channel==triggerChannel && full==fullHistoryAnalysis && displayed==key
+            }
+            guard valid(),let (end,overview,selection,window,next)=result else {return}
+            var pending=displayed
+            var prepared:Result<DeskPage.Analysis,Error>?
+            let oldA=a,oldB=b
+            let restore=full ? nil : timeSelection
+            let oldCount=max(1,(restore?.view.bounds.count ?? frame.count)-1)
+            let newLast=(next?.frame.count ?? frame.count)-1
+            let nextA=(restore?.a ?? oldA)*newLast/oldCount,nextB=(restore?.b ?? oldB)*newLast/oldCount
+            if let next {
+                pending.id=next.id
+                pending.range=activeGate == .cursors ? min(nextA,nextB)..<(max(nextA,nextB)+1) : 0..<next.frame.count
+                pending.logicOffset=0
+                pending.signalOffset=0
+                prepared=await computeAnalysis(next,pending)
+                guard valid(),oldA==a,oldB==b else {return}
+            }
             historyEnd=end
             retainedSamples=overview.span
             memoryOverview=overview
             loadedWindow=selection
-            historyView=selection
+            if full && !loadedFull {timeSelection=(viewport,a,b)}
+            if !full && next != nil {timeSelection=nil}
+            loadedFull=full
+            if !full {historyView=selection}
             historyTrace=window
             scannedTrigger=settings
             scannedChannel=channel
             seekTrigger=false
             if let next {
-                let oldA=a,oldB=b,oldCount=max(1,frame.count-1)
                 install(next,hits:window?.projected(total:overview.span),remember:false,preserve:true,resetRadio:false,scales:feedScales)
                 viewport=ScopeViewport(0..<frame.count)
-                a=min(frame.count-1,oldA*(frame.count-1)/oldCount)
-                b=min(frame.count-1,oldB*(frame.count-1)/oldCount)
-                liveQuery=key
-                await refreshAnalysis()
-                liveQuery=nil
+                a=nextA
+                b=nextB
+                if let prepared,pending==key {
+                    publishAnalysis(prepared,pending)
+                } else {
+                    liveQuery=key
+                    await refreshAnalysis()
+                    liveQuery=nil
+                }
             }
         } catch {if !Task.isCancelled {analysisError=error.scopeDescription}}
     }
@@ -809,7 +851,8 @@ final class DeskModel: ObservableObject {
 
     func search(keepingView:Bool=false) {
         guard !locked else { return }
-        if historyView != nil,historySource != nil {
+        if historySource != nil,retainedSamples>0,armed,historyView != nil || !keepingView {
+            if historyView==nil {historyView=horizontalView}
             historyRevision+=1
             seekTrigger=true
             return
@@ -1148,7 +1191,9 @@ final class DeskModel: ObservableObject {
             }
             do {
                 while !Task.isCancelled {
-                    let pause: UInt64 = monitor ? 500_000_000 : 1_000_000_000 / UInt64(max(1, fps))
+                    let interval:UInt64 = 1_000_000_000 / UInt64(max(1, fps))
+                    let pause:UInt64 = monitor ? 500_000_000 :
+                        (plot == .time || recording != nil ? interval : max(interval,previewDelay))
                     guard let update = try await stream.next() else {
                         try await publish()
                         try await Task.sleep(nanoseconds: pause)
@@ -1164,6 +1209,22 @@ final class DeskModel: ObservableObject {
                         }
                         if follow { try await Task.sleep(nanoseconds: pause) }
                         continue
+                    }
+                    // Keep the last complete analysis visible during continuous
+                    // simulation and replay, just as for the hardware preview.
+                    var pendingKey=key
+                    var prepared:Result<DeskPage.Analysis,Error>?
+                    if loop,pages>0,plot != .time,result.frame.count==frame.count,
+                       result.channels==channels,result.frame.intervalS==frame.intervalS,result.frame.unit==frame.unit {
+                        pendingKey.id=result.id
+                        pendingKey.logicOffset=0
+                        pendingKey.signalOffset=0
+                        if update.hits != nil || !matches.isEmpty {
+                            let range=update.hits?.matches.first?.range ?? 0..<result.frame.count
+                            if activeGate != .cursors {pendingKey.range=range}
+                        }
+                        prepared=await computeAnalysis(result,pendingKey)
+                        try Task.checkCancellation()
                     }
                     // Preserve user-facing page size, seed and source settings.
                     // Roll can consume smaller chunks and averages use trial seeds.
@@ -1190,9 +1251,13 @@ final class DeskModel: ObservableObject {
                     }
                     pages += 1
                     if loop {
-                        liveQuery = key
-                        await refreshAnalysis()
-                        liveQuery = nil
+                        if let prepared,pendingKey==key {
+                            publishAnalysis(prepared,pendingKey)
+                        } else {
+                            liveQuery = key
+                            await refreshAnalysis()
+                            liveQuery = nil
+                        }
                         if sharing { pending = selection.annotated(result.frame, analysis: current) }
                         try Task.checkCancellation()
                     }
@@ -2200,8 +2265,21 @@ final class DeskModel: ObservableObject {
         for (i,update) in updates.enumerated() {
             parents[i].replaceInput(update,request:i==0 ? request:nil)
         }
+        if loadedFull {
+            historyTrace=nil
+            loadedWindow=nil
+            loadedFull=false
+        }
         install(next,hits:hits,applied:search.map{($0,channel)},remember:false,preserve:!initial,resetRadio:initial,
                 preserveFeedView:sameGrid,scales:chain.isEmpty ? snapshot.scales : nil)
+        if let saved=timeSelection {
+            timeSelection=nil
+            if saved.view.bounds==0..<frame.count {
+                viewport=saved.view
+                a=saved.a
+                b=saved.b
+            }
+        }
         if channel != originalChannel, oldUnit == frame.unit, frame.channels.contains(channel) {
             vertical[channel]=previousStyle
             select(channel)

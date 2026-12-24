@@ -16,9 +16,13 @@ With the pointer over a plot, swipe horizontally with three fingers to switch an
 
 On the Time plot, select a channel and slide two fingers vertically to change volts per division. You can also use the zoom buttons under Acquire → Vertical. Manual zoom holds the scale until you select Reset. The hardware input range and original samples stay unchanged.
 
-Live analyzes the latest 8,192 samples per input by default. Choose between 1,024 and 32,768 samples in **Acquire**. In paired Live, the frame covers only samples still available on both cards. Use **History** for the full rolling overview and edge alignment, then **Analyze** to return. After stopping, drag the history slider to analyze another interval. **Save .scope** retains the complete stopped window.
+Live sets the initial zoom from the configured memory window. In paired Live, the frame covers only samples still available on both cards. Use **History** for the full rolling overview and edge alignment, then **Analyze** to return. After stopping, drag the history slider to analyze another interval. **Save .scope** retains the complete stopped window.
 
 ### Record in Live
+
+During Live, use **Acquire → Memory window** to resize both cards together (16–1,024 MiB per card). Growing keeps the existing samples and fills the extra space as new samples arrive. Shrinking asks for confirmation and keeps the newest data. Finish any clip copy, timed recording or continuous recording before resizing. Stop Live before changing the module or sample rate.
+
+**Find triggers** searches the retained raw samples common to the active cards. Yellow ticks mark events in the overview. Press ⌘0 to see the full buffer. The dashed line marks the actual event; drag ↔T to set the target position. Pulse width, holdoff and event indices use raw samples even when Average ×512 is shown.
 
 Open **Record Live** to choose a recording type. **Stop recording** closes the recording and leaves Live running. **Stop Live** ends acquisition and finishes any active recording.
 
@@ -119,7 +123,9 @@ The app uses a local ad hoc signature and includes `Contents/MacOS/scopedesk-mcp
 
    Choose mV, V, %FS or FS in **Settings → Waveform units** or the globe menu. The saved preference applies to waveforms, cursors, triggers and measurements. Uncalibrated signed 10-bit inputs default to %FS. Changing units preserves recorded samples.
 
-   The Live overview spans all retained data, limited to common history for two cards. Pinch to zoom, drag the selection to inspect any interval, or press ⌘0 to see everything. Measurements and analysis follow the selection. Use cursors to narrow it further. Choose Follow latest samples to return to the end. The maximum duration is memory per card divided by its data rate.
+   The Live overview spans all retained data, limited to common history for two cards. Pinch to zoom, drag the selection to inspect any interval, or press ⌘0 to see everything. Choose Follow latest samples to return to the end. The maximum duration is memory per card divided by its data rate.
+
+   Outside the time view, Live analysis uses the entire retained interval for the Record gate and refreshes at most four times per second. Choose Time view or Between cursors to analyze raw samples after zooming in. Bus decoding has its own gate.
 
    Selections up to two million samples use raw data. Longer selections show a peak envelope. Minimum, maximum, mean and RMS include all samples. When Average ×512 appears, timing, spectrum and waveform export use averages of 512 samples. Zoom in to inspect fast edges or high frequencies.
 

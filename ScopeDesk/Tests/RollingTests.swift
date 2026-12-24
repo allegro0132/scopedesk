@@ -283,6 +283,20 @@ import Foundation
                 try write(part)
             }
         }
+        // A resize after the first wrap cannot bring discarded samples back.
+        // Stop before the enlarged window fills and replay only the valid tail.
+        var grownJSON=try JSONSerialization.jsonObject(with:JSONEncoder().encode(r)) as! [String:Any]
+        grownJSON["capacityBytes"]=32<<20
+        grownJSON["resizeFloor"]=skip
+        let grown=try JSONDecoder().decode(RollingReceipt.self,from:JSONSerialization.data(withJSONObject:grownJSON))
+        let restored=try RollingMemory.restore(grown) { write in
+            for i in 0..<16 {
+                let first=r.firstGroup+UInt64(i<<17)
+                try write(ram.read(first..<(first+131072)))
+            }
+        }
+        precondition(restored.capacity==32<<20 && restored.progress.groups==ram.progress.groups)
+        precondition(restored.view(columns:512)?.firstSample==UInt64(skip/4))
         let forB=url.deletingLastPathComponent().appendingPathComponent("replay-B.pxlive")
         let scales=[CenteredLevels.Scale(input:0,columns:[0,2],offsetDAC:32000,mvPerCode:.init(0.98),zeroMV:0.1),
                     CenteredLevels.Scale(input:1,columns:[1,3],offsetDAC:33000,mvPerCode:.init(0.97),zeroMV:0.2)]

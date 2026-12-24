@@ -140,6 +140,7 @@ struct DeskFeedWorkspace:View {
         analysis.prepareHistory(source)
         let initialSpan=source.liveInitialSpan ?? request.samples
         var position:UInt64?
+        var liveReady=false
         var previousTrigger:TriggerSearch?
         var previousChannel:String?
         while !Task.isCancelled {
@@ -148,12 +149,13 @@ struct DeskFeedWorkspace:View {
                 let trigger=analysis.armed ? analysis.trigger:nil
                 let channel=analysis.triggerChannel
                 let changed=trigger != previousTrigger || channel != previousChannel
-                if analysis.historyView != nil {position=nil}
+                if analysis.historyView != nil || (liveReady && analysis.fullHistoryAnalysis) {position=nil}
                 else if let next=try await analysis.updateFeed(source,samples:analysis.followingSamples(initialSpan),
                                                          estimate:request.estimate,after:changed ? nil:position) {
                     guard !Task.isCancelled else {return}
                     failure=nil
                     position=next.position
+                    if case .rolling = source {liveReady=true}
                     previousTrigger=trigger
                     previousChannel=channel
                     if fixed {return}
@@ -166,7 +168,7 @@ struct DeskFeedWorkspace:View {
                 failure=error.scopeDescription
                 if fixed {return}
             }
-            do {try await Task.sleep(nanoseconds:80_000_000)} catch {return}
+            do {try await Task.sleep(nanoseconds:analysis.previewDelay)} catch {return}
         }
     }
 }

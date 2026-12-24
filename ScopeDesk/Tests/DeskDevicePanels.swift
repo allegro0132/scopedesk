@@ -981,7 +981,8 @@ enum DeskDevicePanels {
                 analysis.zoomTime(0.001)
                 for _ in 0..<100 where analysis.historyTrace==nil {try await Task.sleep(nanoseconds:100_000_000)}
                 guard analysis.historyTrace?.span==live.progress.retained/4,
-                      analysis.historyView?.travel==0,analysis.trigger==trigger
+                      analysis.historyView?.travel==0,analysis.trigger==trigger,
+                      analysis.rawHistoryHit != nil,analysis.totalMatches>0
                 else {throw ScopeError("Live memory time axis")}
                 try capture("live-memory-axis")
                 analysis.zoomTime(8)

@@ -828,6 +828,12 @@ enum DeskDeviceTests {
             _ = try await desk.updateFeed(feed,samples:8192,estimate:false,after:nil)
             precondition(desk.trigger.level == 111)
             await desk.refreshHistory(memory)
+            desk.plot = .histogram
+            await desk.refreshHistory(memory)
+            precondition(desk.current?.histogram != nil && desk.frame.count==327680 && desk.historyView==nil)
+            desk.plot = .time
+            _ = try await desk.updateFeed(feed,samples:8192,estimate:false,after:nil)
+            precondition(desk.viewport==view && desk.a==a && desk.b==b && desk.historyTrace==nil)
             desk.zoomTime(0.001)
             await desk.refreshHistory(memory)
             precondition(desk.historyView?.range.count==327680 && desk.historyTrace?.span==327680)
@@ -875,6 +881,20 @@ enum DeskDeviceTests {
             desk.moveHorizontal(moved)
             await desk.refreshHistory(memory)
             precondition(desk.stats[desk.primary]?.maximum==0 && desk.horizontalView.position==1)
+            let timeView=desk.historyView
+            desk.plot = .histogram
+            precondition(desk.previewDelay==250_000_000)
+            await desk.refreshHistory(memory)
+            precondition(desk.historyView==timeView && desk.historyTrace?.span==memory.capacity/4)
+            precondition(desk.current?.histogram?.maximum==0.5 && desk.stats[desk.primary]?.maximum==256)
+            precondition(desk.frame.values[desk.secondary]?.first==0)
+            desk.plot = .spectrum
+            try memory.append(block,tail:Data(),at:UInt64((size+1)*block.count),frames:size+2,highWater:1,us:UInt64(size+2)) {true}
+            await desk.refreshHistory(memory)
+            precondition(desk.current?.spectrum != nil && desk.gateRange==0..<desk.frame.count)
+            desk.plot = .time
+            await desk.refreshHistory(memory)
+            precondition(desk.historyView==timeView && desk.historyTrace?.span==memory.capacity/4096)
         }
         print("Live time axis: retained history, pan, peaks and wrapped 16/32 MiB limits passed")
     }

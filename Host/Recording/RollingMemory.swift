@@ -622,8 +622,11 @@ final class RollingMemory: @unchecked Sendable {
 
     /// A preview may skip a frame if DMA owns the ring. Recheck the range
     /// under the lock because it may have wrapped since the progress poll.
-    func analysisCopy(_ range:Range<UInt64>) -> (Data,Preview?)? {
-        guard !range.isEmpty, range.upperBound-range.lowerBound<=16384, lock.try() else {return nil}
+    func analysisCopy(_ range:Range<UInt64>,waitForWriter:Bool=false) -> (Data,Preview?)? {
+        guard !range.isEmpty, range.upperBound-range.lowerBound<=16384 else {return nil}
+        // A multi-chunk background search can span many DMA completions.
+        // Wait for a busy writer between chunks, then revalidate the range.
+        if waitForWriter {lock.lock()} else if !lock.try() {return nil}
         defer {lock.unlock()}
         let kept=metrics().groups
         guard !failed,range.lowerBound>=kept.lowerBound,range.upperBound<=kept.upperBound else {return nil}
@@ -641,7 +644,7 @@ final class RollingMemory: @unchecked Sendable {
         while cursor<range.upperBound {
             let start=Int(cursor%UInt64(slots))
             let n=min(4096,slots-start,Int(range.upperBound-cursor))
-            guard lock.try() else {return nil}
+            lock.lock()
             let valid = !failed && limit/Self.tile==slots && range.upperBound<=written/size &&
                 cursor >= (written-UInt64(metrics().retained))/size
             if valid {result.append(contentsOf:UnsafeBufferPointer(start:tiles+start,count:n))}
@@ -715,14 +718,14 @@ struct RollingDisplay {
             return populated || changed
         case .current(let status):
             if hold && trace != nil {
-                if status.bytes==progress?.bytes,status.retained==progress?.retained {return changed}
+                if status.bytes==progress?.bytes,status.retained==progress?.retained,status.capacity==progress?.capacity {return changed}
                 progress=status
                 return true
             }
             let steps=[1,4,16,64].contains(division) ? division:1
             let fromB=triggerOnB && companion != nil && detail != nil && detail?.edge != .free
             if self.division==steps && status.bytes==trace?.progress.bytes &&
-               status.retained==trace?.progress.retained && detail==trace?.detail &&
+               status.retained==trace?.progress.retained && status.capacity==trace?.progress.capacity && detail==trace?.detail &&
                trace?.triggerOnB==fromB {return changed}
             let n=steps>1 ? memory.capacity/(8*steps):nil
             let lead=fromB ? (companion ?? memory):memory
