@@ -182,7 +182,8 @@ struct RadioTable: View {
                 }
             }
         } else if let iq = data.iq {
-            cells([L("Range #"), L("Page sample"), "I · " + iq.unit, "Q · " + iq.unit, L("Envelope · ") + iq.unit, L("Phase °"),
+            let display=displayUnit(iq.unit)
+            cells([L("Range #"), L("Page sample"), "I · " + display.label, "Q · " + display.label, L("Envelope · ") + display.label, L("Phase °"),
                    iq.sampleRateHz == nil ? L("Cycles/sample") : L("Inst. freq.")], header: true)
             DeskDivider()
             VStack(spacing: 1) {
@@ -190,8 +191,8 @@ struct RadioTable: View {
                     let p = iq.point(iq.firstSample + k)
                     let f = iq.sampleRateHz == nil ? compact(p.cyclesPerSample, digits: 6) : compact(p.frequencyHz, "Hz", digits: 6)
                     Button { desk.selectVector(k) } label: {
-                        cells([String(k), String(p.sample), compact(p.i, digits: 6), compact(p.q, digits: 6),
-                               compact(p.magnitude, digits: 6), compact(p.phaseDeg, digits: 6), f],
+                        cells([String(k), String(p.sample), compact(p.i * display.gain, digits: 6), compact(p.q * display.gain, digits: 6),
+                               compact(p.magnitude * display.gain, digits: 6), compact(p.phaseDeg, digits: 6), f],
                               active: index == k, alternate: k % 2 == 1, tint: DeskColor.amber)
                     }.buttonStyle(.plain)
                 }

@@ -93,7 +93,7 @@ struct MeterPlot: View {
                     Text(name(bin) + "   " + compact(bin.values?.mean, unit, digits: 7)).font(mono(11.5, .medium))
                         .foregroundStyle(bin.alerts > 0 ? DeskColor.amber : tint)
                 } else {
-                    Text(history ? L("Last {0} frames · final window of each", series.count) : L("{0} windows · {1}", plan?.total ?? 0, unit))
+                    Text(history ? L("Last {0} frames · final window of each", series.count) : L("{0} windows · {1}", plan?.total ?? 0, displayUnit(unit).label))
                         .foregroundStyle(DeskColor.muted)
                 }
                 Spacer(minLength: 0)

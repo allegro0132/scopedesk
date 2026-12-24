@@ -149,8 +149,8 @@ struct DeskCyclePanel:View {
             ForEach(data.traces,id:\.name) { t in
                 GridRow {
                     Text(verbatim:t.name).foregroundStyle(DeskColor.trace(t.name)).frame(width:70)
-                    Text(verbatim:number(t.mean)+" "+frame.unit).frame(maxWidth:.infinity)
-                    Text(verbatim:number(t.peak)+" "+frame.unit).frame(maxWidth:.infinity)
+                    Text(verbatim:compact(t.mean,frame.unit,digits:6)).frame(maxWidth:.infinity)
+                    Text(verbatim:compact(t.peak,frame.unit,digits:6)).frame(maxWidth:.infinity)
                     Text(verbatim:String(format:"%.3f°",t.phaseSpanDeg)).frame(maxWidth:.infinity)
                 }.font(mono(12))
             }

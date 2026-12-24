@@ -158,14 +158,11 @@ struct Lane {
 }
 
 extension DeskModel {
+    func amplitude(_ value:Double, _ name:String, width:Bool=false, digits:Int=4) -> String {
+        adcScale(name)?.text(value,.preferred,width:width,digits:digits) ?? compact(value,page.unit(name),digits:digits)
+    }
     func divisionLabel(_ lane: Lane) -> String {
-        if let scale = adcScale(lane.name) {
-            if scale.units.contains(.volts) {
-                return "≈" + compact(scale.conversion(.volts, width: true).display(lane.division), "V") + "/div"
-            }
-            return compact(scale.conversion(.percent, width: true).display(lane.division), "%FS") + "/div"
-        }
-        return compact(lane.division, page.unit(lane.name)) + "/div"
+        amplitude(lane.division,lane.name,width:true) + "/div"
     }
 
     // Keep the lane pair visible even on narrow axes. Exports retain the full ID.
@@ -199,6 +196,7 @@ extension DeskModel {
 }
 
 struct TimePlot: View {
+    @AppStorage(TriggerScale.Unit.key) private var preference = TriggerScale.Unit.millivolts
     @ObservedObject var desk: DeskModel
     @State private var hover: Double?
     @State private var dragStart: ScopeViewport?
@@ -283,7 +281,7 @@ struct TimePlot: View {
                         color: lane.color, size: lane.name.count >= 7 ? 10 : 11, weight: .bold)
                 if !small {
                     let offset = lane.center - lane.shift * 0.5 * lane.division * Double(lane.divisions)
-                    let caption = compact(offset, desk.page.unit(lane.name) == "V" ? "V" : "", digits: 3)
+                    let caption = desk.adcScale(lane.name)?.text(offset,preference,digits:3) ?? compact(offset,desk.page.unit(lane.name),digits:3)
                     g.label(caption, g.left - 8, middle + 8, &context, anchor: .trailing, size: caption.count > 8 ? 8 : 9)
                 }
                 var axis = Path()
@@ -429,13 +427,13 @@ struct TimePlot: View {
                     let first = i / width * width
                     let pair = index.extrema(first..<min(first + width, index.samples.count))
                     Group {
-                        Text(desk.primary + "  " + compact(index.samples[i], desk.frame.unit))
-                        Text("↓ " + compact(index.samples[pair.low], desk.frame.unit) + " @ " + desk.xValue(pair.low))
-                        Text("↑ " + compact(index.samples[pair.high], desk.frame.unit) + " @ " + desk.xValue(pair.high))
+                        Text(desk.primary + "  " + desk.amplitude(index.samples[i],desk.primary))
+                        Text("↓ " + desk.amplitude(index.samples[pair.low],desk.primary) + " @ " + desk.xValue(pair.low))
+                        Text("↑ " + desk.amplitude(index.samples[pair.high],desk.primary) + " @ " + desk.xValue(pair.high))
                     }.foregroundStyle(DeskColor.trace(desk.primary))
                 } else {
                     ForEach(readings, id: \.name) { lane in
-                        Text(desk.channelTitle(lane.name) + " " + compact(lane.index.samples[i], desk.page.unit(lane.name)))
+                        Text(desk.channelTitle(lane.name) + " " + desk.amplitude(lane.index.samples[i],lane.name))
                             .foregroundStyle(lane.color)
                     }
                 }
@@ -451,7 +449,7 @@ struct TimePlot: View {
                     Text("1/|Δ| " + compact(1 / (dt * Double(abs(delta))), "Hz"))
                 }
                 if let column = desk.page.index(desk.primary)?.samples {
-                    Text("Δ" + desk.primary + " " + compact(column[desk.b] - column[desk.a], desk.page.unit(desk.primary)))
+                    Text("Δ" + desk.primary + " " + desk.amplitude(column[desk.b] - column[desk.a],desk.primary,width:true))
                         .foregroundStyle(DeskColor.trace(desk.primary))
                 }
             } else {

@@ -6,7 +6,7 @@ struct DeskInspector: View {
     @ObservedObject var language: DeskLanguage
     var feedControls:AnyView?=nil
     var setupAction: (() -> Void)? = nil
-    @AppStorage("ScopeDesk.triggerUnit") private var triggerUnit = TriggerScale.Unit.millivolts
+    @AppStorage(TriggerScale.Unit.key) private var triggerUnit = TriggerScale.Unit.millivolts
 
     var body: some View {
         VStack(spacing: 0) {
@@ -263,7 +263,7 @@ struct DeskInspector: View {
                 integer(L("Record no."), $desk.request.record, "")
                 integer(L("Start in record"), $desk.request.offset)
                 integer(L("Page limit"), $desk.request.limit)
-                Toggle(L("Prefer raw codes or words"), isOn: $desk.request.raw)
+                Toggle(L("Prefer raw samples or words"), isOn: $desk.request.raw)
                     .disabled(file.pathExtension.lowercased() == "scope")
                 if desk.frame.canSplitLanes || desk.request.splitLanes {
                     lanes
@@ -324,7 +324,7 @@ struct DeskInspector: View {
                 Toggle(L("Keep raw 32-bit words"), isOn: $desk.request.raw)
             } else {
                 Toggle(L("Keep raw 16-bit words for normal ADC"), isOn: $desk.request.raw)
-                DeskHint(L("Reports marked as normal ADC can show signed 10-bit codes. Internal patterns always show raw words."))
+                DeskHint(L("Normal ADC reports support signed 10-bit samples. Internal patterns always show raw words."))
             }
             lanes
             HStack {
@@ -428,15 +428,9 @@ struct DeskInspector: View {
                         }
                     }.font(.caption).foregroundStyle(DeskColor.muted)
                 }
-                HStack {
-                    Toggle(L("Auto trigger"), isOn: Binding(get: { desk.armed }, set: desk.setAutoTrigger))
-                        .toggleStyle(.switch).disabled(desk.capture.mode == .roll)
-                        .help(L("Start at the signal midpoint and align each frame. Show the full waveform when no event matches."))
-                    Spacer()
-                    if desk.armed {
-                        Text(desk.match == nil ? L("Free run") : L("Triggered"))
-                            .font(.caption).foregroundStyle(desk.match == nil ? DeskColor.muted : DeskColor.accent)
-                    }
+                if desk.armed {
+                    Text(desk.match == nil ? L("Free run") : L("Triggered"))
+                        .font(.caption).foregroundStyle(desk.match == nil ? DeskColor.muted : DeskColor.accent)
                 }
                 Picker(L("Source"), selection: $desk.triggerChannel) {
                     ForEach(desk.frame.channels, id: \.self) { Text($0).tag($0) }
@@ -448,10 +442,7 @@ struct DeskInspector: View {
                     Text(L("Negative pulse")).tag(TriggerSearch.Mode.negativePulse)
                 }
                 if let scale = desk.triggerScale {
-                    let unit = scale.units.contains(triggerUnit) ? triggerUnit : scale.units[0]
-                    Picker(L("Display unit"), selection: Binding(get: { unit }, set: { triggerUnit = $0 })) {
-                        ForEach(scale.units, id: \.self) { Text(verbatim: $0.rawValue).tag($0) }
-                    }.pickerStyle(.segmented)
+                    let unit = scale.resolved(triggerUnit)
                     number(L("Level"), converted($desk.trigger.level, scale.conversion(unit)), unit.rawValue)
                 } else {
                     number(L("Level"), $desk.trigger.level, desk.frame.unit)
@@ -468,7 +459,7 @@ struct DeskInspector: View {
                     }
                 }
                 if let scale = desk.triggerScale {
-                    let unit = scale.units.contains(triggerUnit) ? triggerUnit : scale.units[0]
+                    let unit = scale.resolved(triggerUnit)
                     number(L("Hysteresis"), converted($desk.trigger.hysteresis, scale.conversion(unit, width: true)), unit.rawValue)
                 } else {
                     number(L("Hysteresis"), $desk.trigger.hysteresis, desk.frame.unit)
@@ -495,7 +486,7 @@ struct DeskInspector: View {
                 integer(L("Pre-trigger"), $desk.trigger.pretrigger)
                 integer(L("Delay"), $desk.trigger.delay)
                 HStack {
-                    Button(L("Find triggers")) { desk.plot = .time; desk.search() }.controlSize(.regular)
+                    Button(L("Find triggers")) { desk.plot = .time; desk.armed = desk.capture.mode != .roll; desk.search() }.controlSize(.regular)
                     Button(L("Full waveform")) { desk.armed = false; desk.clearTrigger() }
                         .disabled(!desk.armed && desk.matches.isEmpty)
                 }
@@ -557,7 +548,7 @@ struct DeskInspector: View {
         DeskSection(L("Current frame"), "doc.text") {
             LabeledContent(L("Format"), value: desk.frame.metadata.format)
             LabeledContent(L("Source"), value: desk.frame.metadata.origin)
-            LabeledContent(L("Unit"), value: desk.frame.unit)
+            LabeledContent(L("Unit"), value: desk.adcScale(desk.primary)?.resolved(triggerUnit).rawValue ?? displayUnit(desk.frame.unit).label)
             ForEach(desk.frame.metadata.details.keys.sorted(), id: \.self) { k in
                 LabeledContent(k, value: desk.frame.metadata.details[k] ?? "").font(mono(10)).textSelection(.enabled)
             }
@@ -579,12 +570,14 @@ struct DeskInspector: View {
 }
 
 func number(_ label: String, _ value: Binding<Double>, _ suffix: String) -> some View {
-    HStack(spacing: 7) {
+    let format=displayUnit(suffix)
+    let shown=Binding<Double>(get:{value.wrappedValue * format.gain},set:{value.wrappedValue=$0 / format.gain})
+    return HStack(spacing: 7) {
         Text(label)
         Spacer(minLength: 5)
-        TextField(label, value: value, format: .number.grouping(.never).precision(.significantDigits(1...12)))
+        TextField(label, value: shown, format: .number.grouping(.never).precision(.significantDigits(1...12)))
             .labelsHidden().multilineTextAlignment(.trailing).font(mono(12)).frame(width: 108)
-        Text(suffix).font(mono(11)).foregroundStyle(DeskColor.muted).lineLimit(1).minimumScaleFactor(0.82)
+        Text(format.label).font(mono(11)).foregroundStyle(DeskColor.muted).lineLimit(1).minimumScaleFactor(0.82)
             .frame(width: 51, alignment: .leading)
     }
 }

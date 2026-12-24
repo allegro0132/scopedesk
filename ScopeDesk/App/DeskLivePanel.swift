@@ -35,6 +35,12 @@ struct DeskNavigation: View {
             tab("Buffer", "memorychip", "openBuffer", (device && desk.devices.bufferMode) || (!inLive && desk.playback == nil && !device && desk.frame.metadata.format=="buffer")) {
                 if let buffer { buffer() } else { leaveResult(); desk.openBuffer() }
             }.disabled(buffer == nil && desk.locked)
+            #if PXIE_NATIVE_DESK
+            if desk.squareSource != nil || ((inLive || device) && desk.liveRecording?.replay != true &&
+                (inLive || !desk.devices.bufferMode || desk.bufferFixed)) {
+                DeskSquareOutput(desk:desk)
+            }
+            #endif
         }.padding(3).background(DeskColor.background, in: RoundedRectangle(cornerRadius: 8))
     }
 }
@@ -68,7 +74,8 @@ struct DeskLivePanel:View {
     @State private var fraction=1
     @State private var autoScale=true
     @State private var edgeOnB=false
-    @State private var estimate=false
+    @State private var estimate=true
+    @AppStorage(TriggerScale.Unit.key) private var preference = TriggerScale.Unit.millivolts
     @State private var release=false
     @State private var restart=false
     @State private var confirmSettings=false
@@ -85,13 +92,10 @@ struct DeskLivePanel:View {
     @State private var points=256
     @State private var edge=RollingDetail.Edge.free
     @State private var level=0.0
-    private let initialEstimate:Bool
-    @MainActor init(desk:DeskModel,language:DeskLanguage?=nil,samples:Bool=false,alignment:RollingDetail.Edge = .free,estimated:Bool=false) {
+    @MainActor init(desk:DeskModel,language:DeskLanguage?=nil,samples:Bool=false,alignment:RollingDetail.Edge = .free) {
         self.desk=desk
         self.language=language ?? DeskLanguage()
         _overview=State(initialValue:samples)
-        initialEstimate=estimated
-        _estimate=State(initialValue:estimated)
         _showPoints=State(initialValue:samples)
         _edge=State(initialValue:alignment)
     }
@@ -109,10 +113,8 @@ struct DeskLivePanel:View {
     private var shownScales:[CenteredLevels.Scale]? {estimate ? scales:nil}
     private var levelText:String {
         let index=(paired && edgeOnB ? 2:0)+edge.input
-        if let s=shownScales,s.indices.contains(index),let mv=s[index].mv(Int(level)) {
-            return String(format:"%+.2f mV",mv)
-        }
-        return String(format:"%+d",Int(level))
+        let scale=shownScales.flatMap { $0.indices.contains(index) ? $0[index]:nil }
+        return TriggerScale(calibration:scale,estimated:false).text(Double(level),preference,digits:5)
     }
     private var lag:RollingBacklog? {
         if let a=recording?.receipt.backlog,let b=recording?.companion?.receipt.backlog {
@@ -222,8 +224,8 @@ struct DeskLivePanel:View {
                     }
                 }
                 Text(desk.clipSamples==0 ? L("Capture the displayed measurement range, including a zoom or cursor selection."):
-                    recording==nil ? L("Choose a position in the rolling window. The clip keeps raw ADC codes."):
-                    L("Capture ADC codes around the history slider."))
+                    recording==nil ? L("Choose a position in the rolling window. The clip keeps raw samples."):
+                    L("Capture samples around the history slider."))
                     .font(.caption).foregroundStyle(DeskColor.muted)
                 Button(copying ? L("Copying…"):L("Capture history"),action:captureClip)
                     .disabled(copying || analysis.serial==1)
@@ -383,11 +385,6 @@ struct DeskLivePanel:View {
             } else {
                 historyWorkspace
             }
-            #if PXIE_NATIVE_DESK
-            if desk.squareSource != nil || (desk.liveTarget != nil && recording?.replay != true) {
-                DeskSquareOutput(desk:desk)
-            }
-            #endif
             if let writer=desk.continuous {
                 TimelineView(.periodic(from:.now,by:0.2)) { _ in
                     HStack {
@@ -411,7 +408,6 @@ struct DeskLivePanel:View {
         .task(id:buffer.map(ObjectIdentifier.init)) {
             held=false
             selected=1
-            estimate=initialEstimate
             refresh(buffer)
             while active && !Task.isCancelled {
                 do {try await Task.sleep(nanoseconds:overview ? 50_000_000:200_000_000)} catch {return}
@@ -538,16 +534,7 @@ struct DeskLivePanel:View {
                 }.labelsHidden().frame(width:106).disabled(held)
             }
             Spacer()
-            if scales != nil {
-                Picker(L("Display unit"),selection:$estimate) {
-                    Text(verbatim:"ADC").tag(false)
-                    Text(verbatim:"≈ mV").tag(true)
-                }.labelsHidden().pickerStyle(.segmented).frame(width:117)
-                    .accessibilityIdentifier("desk.live.units")
-                    .help(L("Estimate BNC millivolts from each input’s calibration table. The ADC threshold and saved codes stay unchanged."))
-            } else {
-                Text(L("ADC codes")).font(.caption).foregroundStyle(DeskColor.muted)
-            }
+            WaveformUnitPicker().labelsHidden().frame(width:95)
             Toggle(L("Auto scale"),isOn:$autoScale)
         }.controlSize(.small)
     }
@@ -572,7 +559,7 @@ struct DeskLivePanel:View {
                     Stepper(value:$level,in:-510...509,step:1) {
                         Text(verbatim:levelText).monospacedDigit()
                             .frame(width:shownScales==nil ? 36:86,alignment:.trailing)
-                            .help(L("One step is one ADC code. Only the display threshold changes."))
+                            .help(L("Only the display threshold changes."))
                     }.fixedSize()
                     Spacer(minLength:2)
                     let found=view?.crossing != nil
@@ -593,7 +580,7 @@ struct DeskLivePanel:View {
                 Spacer()
                 Button(L("Latest")) {selected=1}.disabled(end>=rec.groups)
             } else {
-                Text(paired ? L("Original ADC codes · four inputs"):L("Original ADC codes · both inputs")).foregroundStyle(DeskColor.muted)
+                Text(paired ? L("Raw samples · four inputs"):L("Raw samples · both inputs")).foregroundStyle(DeskColor.muted)
                 Spacer()
             }
         }.controlSize(.small).font(.callout).disabled(held)
@@ -764,7 +751,7 @@ struct DeskLivePanel:View {
                 Text(showPoints ? L("Move through the saved samples."):L("Click the trace to choose an interval.")).font(.caption).foregroundStyle(DeskColor.muted)
                 Slider(value:$selected,in:0...1).disabled(r.groups<=span)
                 if shownScales != nil {
-                    Text(L("Estimated BNC mV · NPY saves ADC codes")).font(.caption).foregroundStyle(DeskColor.muted)
+                    Text(L("NPY preserves raw samples")).font(.caption).foregroundStyle(DeskColor.muted)
                 }
                 Button {desk.inspectLive(start:destination,count:span,estimate:shownScales != nil)} label: {
                     Label(L("Open selected samples"),systemImage:"scope").frame(maxWidth:.infinity)
@@ -825,6 +812,7 @@ struct DeskLivePanel:View {
 }
 
 private struct DeskLivePlot:View {
+    @AppStorage(TriggerScale.Unit.key) private var preference = TriggerScale.Unit.millivolts
     let view:RollingMemory.View?
     let automatic:Bool
     let card:String
@@ -907,18 +895,15 @@ private struct DeskLivePlot:View {
             canvas.stroke(top,with:.color(color),lineWidth:0.9)
             canvas.stroke(bottom,with:.color(color),lineWidth:0.9)
         }
-        let bounds:String
-        if let a=scale?.mv(Int(low)),let b=scale?.mv(Int(high)) {
-            bounds=String(format:"≈ %.2f … %.2f mV",a,b)
-        } else {bounds="\(low) … \(high)"}
+        let units=TriggerScale(calibration:scale,estimated:false)
+        let bounds=units.text(Double(low),preference)+" … "+units.text(Double(high),preference)
         let label=Text(verbatim:"\(board) · CH \(i)    "+bounds).font(.system(size:11,weight:.medium,design:.monospaced))
         canvas.draw(label.foregroundColor(color),at:CGPoint(x:10,y:origin+7),anchor:.topLeading)
         if let j=hit {
             let value=i==0 ? columns[j].lo0:columns[j].lo1
             let point=CGPoint(x:x(j),y:y(value))
             canvas.fill(Path(ellipseIn:CGRect(x:point.x-3,y:point.y-3,width:6,height:6)),with:.color(color))
-            let estimate=scale?.mv(Int(value)).map {String(format:"  ≈ %.2f mV",$0)} ?? ""
-            let info=Text(verbatim:"#\(view.firstSample+UInt64(j))    \(value)"+estimate).font(.system(size:11,design:.monospaced))
+            let info=Text(verbatim:"#\(view.firstSample+UInt64(j))    "+units.text(Double(value),preference,digits:6)).font(.system(size:11,design:.monospaced))
             canvas.draw(info.foregroundColor(color),at:CGPoint(x:w-10,y:origin+7),anchor:.topTrailing)
         }
     }

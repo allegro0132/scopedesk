@@ -272,14 +272,7 @@ final class DeskModel: ObservableObject {
     @Published var a = 0
     @Published var b = 0
 
-    @Published var trigger = TriggerSearch(hysteresis: 0.02, pretrigger: 500, length: 2_000) {
-        didSet {
-            if trigger.level != oldValue.level || trigger.hysteresis != oldValue.hysteresis {
-                automaticLiveLevel = false
-            }
-        }
-    }
-    private var automaticLiveLevel = false
+    @Published var trigger = TriggerSearch(hysteresis: 0.02, pretrigger: 500, length: 2_000)
     @Published var triggerChannel = "A0"
     private var feedScales: [CenteredLevels.Scale]?
     var triggerScale: TriggerScale? { adcScale(triggerChannel) }
@@ -300,7 +293,7 @@ final class DeskModel: ObservableObject {
     @Published private(set) var matchIndex = 0
     private var matchedSettings: (TriggerSearch, String)?
     @Published var armed = false {
-        didSet { if !armed { lastSetup = nil; automaticLiveLevel = false } }
+        didSet { if !armed { lastSetup = nil } }
     }
     @Published var formula = DeskMath()
     @Published private(set) var appliedMath: DeskMath?
@@ -545,7 +538,6 @@ final class DeskModel: ObservableObject {
             plot = .time
             triggerChannel = name
             trigger = settings
-            automaticLiveLevel = false
             armed = true
             vertical[name] = Vertical(baseDivision:plan.division(rows:visible.count),center:plan.center)
             updateMatches(matches,applied:(settings,name))
@@ -555,21 +547,6 @@ final class DeskModel: ObservableObject {
             self.error = error.scopeDescription
             return nil
         }
-    }
-
-    func setAutoTrigger(_ enabled: Bool) {
-        guard !locked, capture.mode != .roll else { return }
-        armed = enabled
-        guard enabled else { clearTrigger(); return }
-        plot = .time
-        if let m = page.metrics[triggerChannel] {
-            trigger.level = m.midLevel
-            trigger.hysteresis = m.peakToPeak * 0.02
-        }
-        trigger.length = min(max(2, trigger.length), max(1, frame.count / 2))
-        trigger.position = 0.5
-        automaticLiveLevel = true
-        search()
     }
 
     func clearTrigger() {
@@ -1430,7 +1407,8 @@ final class DeskModel: ObservableObject {
     #if PXIE_NATIVE_DESK
     // The requested output follows the same binding across Hardware, Live
     // and fixed Buffer. One owner at a time controls the physical pin.
-    @Published private(set) var squareSource:String?
+    @Published private(set) var squareSources=Set<String>()
+    var squareSource:String? { squareSources.isEmpty ? nil : squareSources.sorted().joined() }
     @Published private(set) var squareActive=false
     @Published private(set) var squareStopping=false
     private(set) var squareLease:TopazClient.SquareLease?
@@ -1439,7 +1417,7 @@ final class DeskModel: ObservableObject {
     private var squareMemory:RollingMemory? {liveActive ?? bufferCapture}
 
     var squareCard:String? {
-        guard (!locked || liveActive != nil),!readingTables,!waitingForDevice,!verifyAfterWake,
+        guard (!locked || liveActive != nil),liveActive?.stopRequested != true,!readingTables,!waitingForDevice,!verifyAfterWake,
               !devices.scanning,!devices.rechecking,!sdStopping,request.source == .device,
               let hardware,devices.observation.trusted==hardware,
               let target=try? SD200Target(hardware) else {return nil}
@@ -1453,31 +1431,47 @@ final class DeskModel: ObservableObject {
     }
 
     private func routeSquare(_ memory:RollingMemory,card:String) {
-        memory.setCalibration(squareSource==(card=="AB" ? "A":card))
-        memory.companion?.setCalibration(squareSource=="B")
+        memory.setCalibration(squareSources.contains(card=="AB" ? "A":card))
+        memory.companion?.setCalibration(squareSources.contains("B"))
     }
 
-    func stopSquare() {
-        squareSource=nil
+    func stopSquare(_ card:String? = nil) {
+        if let card {
+            guard squareSources.remove(card) != nil else {return}
+        } else {squareSources.removeAll()}
+        if let memory=squareMemory {routeSquare(memory,card:liveCard)}
+        guard squareSources.isEmpty else {return}
         squareBinding=nil
         squareActive=false
-        if let memory=squareMemory {routeSquare(memory,card:liveCard)}
         if let lease=squareLease {squareStopping=true;lease.stop()}
     }
 
+    func canStartSquare(_ name:String)->Bool {
+        guard ["A","B"].contains(name),!squareSources.contains(name),!squareStopping,
+              bufferCapture==nil,playback==nil,liveRecording?.replay != true,
+              let selected=squareCard,let binding=devices.observation.binding,
+              liveTarget?.canDrivePFI(name)==true else {return false}
+        if let memory=liveActive {
+            // Each board owns a separate control page during paired Live.
+            // Never open a second standalone lease alongside a running capture.
+            guard squareLease==nil,squareBinding==nil || squareBinding==binding else {return false}
+            return liveCard=="AB" ? memory.companion != nil : name==liveCard
+        }
+        guard squareSources.isEmpty,squareLease==nil else {return false}
+        return name==selected || (showingLive ? liveCard=="AB":bufferPaired || !devices.bufferMode)
+    }
+
     func startSquare(_ name:String) {
-        guard squareSource==nil,!squareStopping,let card=squareCard,
-              name==card || (name=="A" || name=="B") && (showingLive ? liveCard=="AB":bufferPaired),
-              liveTarget?.canDrivePFI(name)==true,let binding=devices.observation.binding else {return}
+        guard canStartSquare(name),let binding=devices.observation.binding else {return}
         sdDisconnected=false
         squareBinding=binding
-        squareSource=name
+        squareSources.insert(name)
         if let memory=liveActive {routeSquare(memory,card:liveCard)}
         else {resumeSquare()}
     }
 
     func resumeSquare() {
-        guard let name=squareSource,squareLease==nil,!locked,!squareStopping,
+        guard squareSources.count==1,let name=squareSource,squareLease==nil,!locked,!squareStopping,
               let expected=hardware,devices.observation.trusted==expected,
               squareBinding==devices.observation.binding,liveTarget?.canDrivePFI(name)==true else {return}
         let lease=TopazClient.SquareLease(name)
@@ -1500,14 +1494,14 @@ final class DeskModel: ObservableObject {
             do {
                 try await Task.detached(priority:.userInitiated) {try TopazClient.square(lease,expected:expected)}.value
                 if !squareStopping || squareSource==nil {
-                    squareSource=nil
+                    squareSources.removeAll()
                     squareBinding=nil
                     status=L("PFI 1 · {0} · output released",name)
                     scheduleInventory()
                 }
                 return true
             } catch {
-                squareSource=nil
+                squareSources.removeAll()
                 squareBinding=nil
                 status=L("PFI 1 release unconfirmed. Check the card before reconnecting.")
                 self.error=status+" "+error.scopeDescription
@@ -1672,6 +1666,11 @@ final class DeskModel: ObservableObject {
         defer { bufferReference=nil }
         settingsAfterLive=nil
         continuous?.finish()
+        #if PXIE_NATIVE_DESK
+        // Standalone output has a single exclusive lease. Do not choose one
+        // of two active outputs to restart implicitly when paired Live ends.
+        if squareSources.count > 1 {stopSquare()}
+        #endif
         liveActive=nil
         sdStopping=false
         busy=false
@@ -1769,6 +1768,20 @@ final class DeskModel: ObservableObject {
             Task {
                 defer {self.finishLive()}
                 do {
+                    // Preparation and a just-finished capture publish a new
+                    // status before the idle inventory poll can run. Refresh
+                    // the handshake now; Live owns the clients afterwards.
+                    if let expected=hardware,devices.observation.trusted != expected {
+                        let before=devices.observation, feed=discovery
+                        let fresh=await Task.detached(priority:.userInitiated) {
+                            feed.read(previous:nil,force:true)
+                        }.value
+                        guard !waitingForDevice,!memory.stopRequested,!Task.isCancelled,
+                              devices.observation==before,let binding=before.binding,
+                              fresh.binding==binding,fresh.trusted==expected,hardware==expected
+                        else {throw SD200Plan.changed}
+                        applyDeviceRead(fresh,explicit:false)
+                    }
                     try await handoffSquare(memory,card:card)
                     let (recording,updated)=try await Task.detached(priority:.userInitiated) {
                         try acquire(t,card,memory)
@@ -1821,7 +1834,6 @@ final class DeskModel: ObservableObject {
         let math=appliedMath,requested=armed ? trigger:nil,originalChannel=triggerChannel
         let oldUnit=frame.unit
         let chain=inputs.map(\.converter)
-        let automatic=automaticLiveLevel
         // Pair labels include the rate divisor. Carry the physical input and
         // time settings into the next Live run when the selected rate changes.
         var nextChannel=originalChannel, nextSettings=requested
@@ -1836,7 +1848,7 @@ final class DeskModel: ObservableObject {
         }
         let channel=nextChannel, adjusted=nextSettings
         let liveTrigger = chain.isEmpty ? adjusted.map {
-            DeskFeed.LiveTrigger(channel: channel, settings: $0, automaticLevel: automatic, unit: oldUnit)
+            DeskFeed.LiveTrigger(channel: channel, settings: $0, unit: oldUnit)
         } : nil
         let result=try await Task.detached(priority:.userInitiated) { () throws ->
             (DeskFeed.Snapshot,DeskPage,[DeskCapture.Parent],TriggerSearch?,TriggerSearch.Result?)? in
@@ -1888,7 +1900,6 @@ final class DeskModel: ObservableObject {
         if channel != originalChannel { triggerChannel=channel }
         if let search, search != trigger {
             trigger=search
-            automaticLiveLevel=automatic
         }
         if initial {
             history.removeAll()

@@ -1070,10 +1070,10 @@ struct SD200Controls: View {
                     Text(guide.input+" · "+(guide.rising ? L("Rising"):L("Falling"))+" · TDC")
                         .font(mono(11,.medium)).foregroundStyle(DeskColor.accent)
                     if let band=guide.band {
-                        let a=band.active.formatted(.number.precision(.fractionLength(0...4)))
-                        let b=band.rearm.formatted(.number.precision(.fractionLength(0...4)))
-                        let unit=band.unit=="code" ? L("ADC codes"):L("Estimated mV")
-                        Text(L("Trigger {0} · rearm {1} · {2}",a,b,unit)).font(mono(11))
+                        let format=displayUnit(band.unit)
+                        let a=compact(band.active * format.gain,digits:5)
+                        let b=compact(band.rearm * format.gain,digits:5)
+                        Text(L("Trigger {0} · rearm {1} · {2}",a,b,format.label)).font(mono(11))
                         DeskHint(L("Solid and dotted lines show the table estimates on the trigger input. The vertical line marks the estimated hardware edge."))
                     } else {
                         DeskHint(L("The vertical line marks the estimated hardware edge."))

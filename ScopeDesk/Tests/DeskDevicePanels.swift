@@ -128,7 +128,7 @@ enum DeskDevicePanels {
             for port in [2,3] {store.removeObject(forKey:DeskInputPreset.key(port))}
             let resume=key.hasPrefix("resume-")
             let archive=folder.appendingPathComponent("sessions",isDirectory:true)
-            let model=DeskModel(streamLibrary:resume ? archive:nil)
+            let model=DeskModel(discovery:F.feed(F.status(nodes)),streamLibrary:resume ? archive:nil)
             let library=key.hasPrefix("ram-library-")
             let aperture=key.hasPrefix("aperture-")
             let w = key.contains("-narrow-") ? 1130:key.hasPrefix("cycle-clock-") ? 800:aperture ? 790:key.hasPrefix("live-rolling-") ? 1450:library ? 720:wide ? 1350 : 1130
@@ -572,6 +572,14 @@ enum DeskDevicePanels {
                     model.liveCapacity=16
                     model.liveRate = .mb200
                     model.liveCard=pair ? "AB":"A"
+                    if key.contains("-square-") {
+                        // Directly entering Live after front-end setup leaves
+                        // discovery on the earlier snapshot until revalidated.
+                        let before=F.feed(F.status(F.prepared(front:false))).read(previous:nil,force:true)
+                        guard before.binding==model.devices.observation.binding, before.trusted != model.hardware
+                        else {throw ScopeError(key+" stale fixture")}
+                        model.devices.observation=before
+                    }
                     model.startLive {try simulateLive($0,$1,$2)}
                     guard let memory=model.liveActive,model.locked,model.liveRecording==nil else {throw ScopeError(key)}
                     while (memory.progress.bytes==0 || memory.companion?.progress.bytes==0) && model.busy {await Task.yield()}
@@ -596,6 +604,23 @@ enum DeskDevicePanels {
                             guard a.calibrationRequest==0,b.calibrationRequest==0,model.liveActive===memory,
                                   !memory.stopRequested else {throw ScopeError(key+" calibration stop")}
                         }
+                        if pair {
+                            model.startSquare("A")
+                            model.startSquare("B")
+                            var a=PXIeRingControl(),b=PXIeRingControl()
+                            memory.updateCalibration(&a)
+                            memory.companion?.updateCalibration(&b)
+                            guard a.calibrationRequest != 0,b.calibrationRequest != 0,
+                                  model.squareSources==["A","B"],model.squareCompatible("AB"),
+                                  !model.squareCompatible("A"),!model.squareCompatible("B")
+                            else {throw ScopeError(key+" both outputs")}
+                            model.stopSquare("A")
+                            memory.updateCalibration(&a)
+                            memory.companion?.updateCalibration(&b)
+                            guard a.calibrationRequest==0,b.calibrationRequest != 0,model.squareSource=="B"
+                            else {throw ScopeError(key+" independent stop")}
+                            model.stopSquare()
+                        } else if model.canStartSquare("B") {throw ScopeError(key+" inactive board")}
                     }
                 }
                 #endif
@@ -608,8 +633,7 @@ enum DeskDevicePanels {
                     content=AnyView(DeskWorkspace(desk:model,language:language))
                 } else {
                     content=AnyView(DeskLivePanel(desk:model,language:language,samples:key.contains("-samples-"),
-                                               alignment:key.contains("-active-") ? .up0:.free,
-                                               estimated:key.contains("-mv-") || (pair && key.contains("-active-"))))
+                                               alignment:key.contains("-active-") ? .up0:.free))
                 }
             } else if key.hasPrefix("bandwidth-") {
                 let rows=[DeskBandwidthInput(id:"A0",rangeMV:1000,filter:300,ohms:50),
@@ -863,7 +887,7 @@ enum DeskDevicePanels {
                 try capture("tabs-before")
                 var event=0
                 // Fixed hit targets in the 1450 x 870 Chinese Live fixture.
-                for (name,x) in [("Spectrum",391),("bus",816),("bus",816),("Spectrum",391),("Time",357)] {
+                for (name,x) in [("Spectrum",414),("bus",838),("bus",838),("Spectrum",414),("Time",380)] {
                     let point=NSPoint(x:CGFloat(x),y:bounds.height-30)
                     guard window.isVisible,window.alphaValue==0,bounds.contains(point),window.contentView===host else {throw ScopeError(key)}
                     for kind:NSEvent.EventType in [.leftMouseDown,.leftMouseUp] {

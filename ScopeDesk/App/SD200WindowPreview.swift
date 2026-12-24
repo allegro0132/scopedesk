@@ -6,7 +6,6 @@ struct SD200WindowPreview:View {
     let monitor:SD200StreamMonitor
     var expanded = false
 
-    @State private var unitsMV=true
     @State private var fit=false
     @State private var showInputs=false
 
@@ -20,7 +19,7 @@ struct SD200WindowPreview:View {
                 }
                 if handoff==nil || !displays.isEmpty {
                     SD200WindowSnapshot(displays:displays,waiting:displays.isEmpty && monitor.snapshot().isEmpty,
-                                        unitsMV:$unitsMV,fit:$fit,showInputs:$showInputs,expanded:expanded,
+                                        fit:$fit,showInputs:$showInputs,expanded:expanded,
                                         volume:handoff==nil ? monitor.volume:nil)
                 }
             }
@@ -55,7 +54,8 @@ struct SD200MemoryProgress:View {
 struct SD200WindowSnapshot:View {
     let displays:[SD200StreamMonitor.Display]
     let waiting:Bool
-    @Binding var unitsMV:Bool
+    @AppStorage(TriggerScale.Unit.key) private var preference = TriggerScale.Unit.millivolts
+    private var unitsMV:Bool { preference == .millivolts || preference == .volts }
     @Binding var fit:Bool
     @Binding var showInputs:Bool
     var expanded = false
@@ -147,7 +147,7 @@ struct SD200WindowSnapshot:View {
         Toggle(L("Fit each preview trace"),isOn:$fit)
             .help(L("Each column is centered and scaled separately. The numbers still use the full data."))
         if scaled {
-            Toggle(L("Estimate mV from the front-end plan"),isOn:$unitsMV)
+            WaveformUnitPicker()
         }
     }
 
@@ -159,11 +159,11 @@ struct SD200WindowSnapshot:View {
         let source=paired ? display.inputs:nil
         let codes=source?.codes ?? display.codes
         let rows=mv ? (source?.estimates ?? display.estimates ?? codes):codes
-        let unit=mv ? L("Estimated mV"):L("ADC codes")
+        let format=displayUnit(mv ? ScopeFrame.estimatedMV:"code",preference:preference)
         let name=display.window.name
         return VStack(alignment:.leading,spacing:3) {
             HStack(spacing:6) {
-                Text(name+" · "+unit+(mv ? " · "+String((display.tableSHA256 ?? "").prefix(10)):""))
+                Text(name+" · "+format.label+(mv ? " · "+String((display.tableSHA256 ?? "").prefix(10)):""))
                     .foregroundStyle(.secondary).lineLimit(1)
                 if let actual=display.window.hostBytesPerSecond {
                     let rate=(Double(actual)/1e6).formatted(.number.precision(.fractionLength(2)))
@@ -182,9 +182,9 @@ struct SD200WindowSnapshot:View {
                 ForEach(rows,id:\.column) { row in
                     GridRow {
                         Text(label(row.column,paired)).foregroundStyle(DeskColor.trace(name+"L"+String(row.column)))
-                        Text(compact(row.mean))
-                        Text(compact(row.peakToPeak))
-                        Text(compact(row.acRMS))
+                        Text(compact(row.mean * format.gain))
+                        Text(compact(row.peakToPeak * format.gain))
+                        Text(compact(row.acRMS * format.gain))
                     }
                 }
             }.lineLimit(1).minimumScaleFactor(0.72)

@@ -4,6 +4,10 @@ import Foundation
 struct TriggerScale {
     enum Unit: String, CaseIterable {
         case millivolts = "≈ mV", volts = "≈ V", percent = "%FS", fullScale = "FS"
+        static let key = "ScopeDesk.triggerUnit"
+        static var preferred: Self {
+            UserDefaults.standard.string(forKey:key).flatMap(Self.init(rawValue:)) ?? .millivolts
+        }
     }
     let calibration: CenteredLevels.Scale?
     let estimated: Bool
@@ -24,6 +28,13 @@ struct TriggerScale {
         let gain, offset: Double
         func display(_ value: Double) -> Double { value * gain + offset }
         func native(_ value: Double) -> Double { (value - offset) / gain }
+        func rms(_ value: Double, mean: Double) -> Double {
+            hypot(gain * sqrt(max(0, value * value - mean * mean)), display(mean))
+        }
+    }
+
+    func resolved(_ preference: Unit) -> Unit {
+        units.contains(preference) ? preference : units[0]
     }
 
     func conversion(_ unit: Unit, width: Bool = false) -> Conversion {
@@ -38,6 +49,11 @@ struct TriggerScale {
             return Conversion(gain: factor / (estimated ? gain : 1), offset: estimated ? -zero * factor / gain : 0)
         }
     }
+}
+
+// Logarithmic plots retain their original numerical reference.
+func amplitudeReference(_ unit:String) -> String {
+    unit == "code" ? "1/512 FS" : "1 " + (unit == ScopeFrame.estimatedMV ? "≈ mV" : unit)
 }
 
 /// A bounded, read-only source for the normal DeskPage analysis pipeline.
@@ -111,7 +127,6 @@ enum DeskFeed: Sendable {
     struct LiveTrigger {
         let channel: String
         var settings: TriggerSearch
-        let automaticLevel: Bool
         let unit: String
     }
 
@@ -178,15 +193,10 @@ enum DeskFeed: Sendable {
         guard let values = try signal(memory, groups:start..<end, input:input, scale:scale) else { return nil }
         var settings = trigger.settings
         let changedUnit = trigger.unit != (scale == nil ? "code" : ScopeFrame.estimatedMV)
-        if trigger.automaticLevel || changedUnit, let lo = values.min(), let hi = values.max() {
-            let band = (hi - lo) * 0.02
-            // Reacquire when a signal appears after a quiet frame. Keep a
-            // stable threshold for ordinary noise and never chase small peaks.
-            if changedUnit || band > settings.hysteresis * 2 || settings.level <= lo || settings.level >= hi {
-                settings.level = lo + (hi - lo) * 0.5
-                settings.hysteresis = band
-                trigger.settings = settings
-            }
+        if changedUnit, let lo = values.min(), let hi = values.max() {
+            settings.level = lo + (hi - lo) * 0.5
+            settings.hysteresis = (hi - lo) * 0.02
+            trigger.settings = settings
         }
         guard let hit = try settings.find(values[...], limit: 4096).matches.last else { return end }
         let first = max(0, min(values.count - samples, hit.first - (samples - hit.count) / 2))

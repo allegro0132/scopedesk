@@ -59,11 +59,32 @@ func mono(_ size: CGFloat = 12, _ weight: Font.Weight = .regular) -> Font {
     .system(size: size, weight: weight, design: .monospaced)
 }
 
+extension TriggerScale {
+    func text(_ value: Double, _ preference: Unit, width: Bool = false, digits: Int = 4) -> String {
+        let unit = resolved(preference)
+        return compact(conversion(unit,width:width).display(value),unit.rawValue,digits:digits)
+    }
+}
+
+// Fallback for analysis views without a channel-specific calibration.
+func displayUnit(_ unit:String, preference:TriggerScale.Unit = .preferred) -> (label:String, gain:Double) {
+    switch unit {
+    case "code": return preference == .fullScale ? ("FS",1/512.0) : ("%FS",100/512.0)
+    case ScopeFrame.estimatedMV: return preference == .volts ? ("≈ V",0.001) : ("≈ mV",1)
+    case "V": return preference == .millivolts ? ("mV",1000) : ("V",1)
+    default: return (unit,1)
+    }
+}
+
 func compact(_ value: Double?, _ unit: String = "", digits: Int = 4) -> String {
     guard let value, value.isFinite else { return "—" }
+    if unit == "code" || unit == ScopeFrame.estimatedMV || unit == "V" {
+        let format=displayUnit(unit)
+        return String(format:"%.*g",digits,value * format.gain) + " " + format.label
+    }
     let choices: [(Double, String)] = [(1e12,"T"), (1e9,"G"), (1e6,"M"), (1e3,"k"), (1,""),
                                         (1e-3,"m"), (1e-6,"µ"), (1e-9,"n"), (1e-12,"p"), (1e-15,"f")]
-    if ["word", "code"].contains(unit), let n = Int(exactly: value) { return String(n) + " " + unit }
+    if unit == "word", let n = Int(exactly: value) { return String(n) + " " + unit }
     // A prefix on the V of V² is itself squared. Keep products in V².
     let physical = ["V", "A", "Ω", "s", "Hz", "S/s", "V/s", "V·s", "bit/s"].contains(unit)
     let (factor, prefix) = physical ? choices.first { abs(value) >= $0.0 } ?? (1, "") : (1, "")

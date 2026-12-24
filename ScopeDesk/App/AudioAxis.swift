@@ -43,7 +43,7 @@ struct AudioAxis {
             unit = "dBV"
         } else {
             referenceDB = 0
-            unit = "dB re 1 \(audio.unit) pk"
+            unit = "dB re \(amplitudeReference(audio.unit)) pk"
         }
         let peak = peaks.samples[peaks.extrema(bins.lowerBound..<(last + 1)).high]
         let level = peak > 0 ? 20 * log10(peak) - referenceDB : -20

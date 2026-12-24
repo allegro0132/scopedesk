@@ -36,7 +36,7 @@ Choose a disk that can sustain the combined input rate. At 200 MB/s per card, tw
 
 ### Continuous PFI 1 output
 
-Use **PFI 1 square wave → Continuous output** in Hardware, Live or Buffer. Prepare both cards at 1 Vpp, 1 MΩ, DC, 20 MHz with v308. For same-card compensation select A or B. For cross-card compensation select A+B, choose the PFI 1 source, then display the receiving channel on the other card. Use a 10× high-impedance probe and connect ground first. Disconnect other sources and terminators. Never drive a 50 Ω input directly.
+Use **… → PFI 1 square wave** in Hardware, Live or fixed-length Buffer. A+B Live supports independent switches and simultaneous output. If both are on, stopping Live releases both. Prepare both cards at 1 Vpp, 1 MΩ, DC, 20 MHz with v308. Use a 10× high-impedance probe and connect ground first. Disconnect other sources and terminators. Never join outputs or drive a 50 Ω input directly.
 
 The nominal 1 kHz, 50% source can be switched during Live without stopping acquisition. In Buffer choose **Fixed length** and enable output before capture. Allow several cycles in the record. At 50 MS/s, 262144 points span about 5.24 ms. The driver releases and re-arms the route across acquisition transitions, so phase continuity is not guaranteed. The switch reports driver state, not measured voltage. Edge segments require output off. The original 64 ms test remains available on the PFI 1 jack.
 
@@ -111,7 +111,9 @@ The app uses a local ad hoc signature and includes `Contents/MacOS/scopedesk-mcp
 1. Inspect the simulated sine on A0. The default is 1 MS/s with 8192 samples per channel. A0 is 1 kHz and about 2 V peak-to-peak. Click Single for the next page or use ⌘R to start and stop a run. The refresh rate controls screen updates.
 2. Click a channel name to select the primary channel. Toggle the eye icon to show or hide a trace. Choose separate lanes or an overlay. Pinch to zoom and drag the plot or the overview below it to pan. Enable cursors and drag the nearest one to read Δt, its reciprocal, and the amplitude difference.
 3. In Trigger, select a rising edge, falling edge, positive pulse width, or negative pulse width. Set threshold, hysteresis, pretrigger, delay, and holdoff. Search for triggers and step through the matches. Software triggering operates on samples already acquired.
-   Auto trigger starts at the signal midpoint and centers the event. Each frame uses the selected level and shows the full waveform if no complete record matches. Drag Trigger position to change the proportion of samples before the event and clear delay. Click the percentage to center the event. The 50% button beside Level only adjusts the threshold.
+   After setup each frame uses the selected level and shows the full waveform if no complete record matches. Drag Trigger position to change the proportion of samples before the event and clear delay. Click the percentage to center the event. The 50% button beside Level only adjusts the threshold.
+
+   Choose mV, V, %FS or FS in **Settings → Waveform units** or the globe menu. The saved preference applies to waveforms, cursors, triggers and measurements. Uncalibrated signed 10-bit inputs default to %FS. Changing units preserves recorded samples.
 
    **Trigger → Auto setup once** checks the trigger source first, then the other inputs if needed. It selects an edge or narrow pulse, threshold, hysteresis, holdoff, record window and vertical scale once. Manual edits persist. If no stable period is found, settings stay unchanged. Live examines up to 16 ms of history, capped at one million samples per input, and aims to show about 2.5 cycles. Hold and playback use the current page.
 

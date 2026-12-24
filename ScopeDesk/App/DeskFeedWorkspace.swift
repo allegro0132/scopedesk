@@ -15,8 +15,8 @@ struct DeskFeedWorkspace:View {
     var liveOwner: DeskModel? = nil
     @State private var setupTask: Task<Void,Never>?
     @State private var samples=8192
-    @State private var canEstimate=false
     @State private var failure:String?
+    @AppStorage(TriggerScale.Unit.key) private var preference = TriggerScale.Unit.millivolts
 
     private struct Query:Equatable {
         let identity:ObjectIdentifier
@@ -64,11 +64,10 @@ struct DeskFeedWorkspace:View {
                     ForEach(DeskFeed.pageSizes,id:\.self) {Text(String($0)).tag($0)}
                 }.disabled(held)
             }
-            if canEstimate {
-                Picker(L("Display unit"),selection:$estimate) {
-                    Text(verbatim:"ADC").tag(false)
-                    Text(verbatim:"≈ mV").tag(true)
-                }.pickerStyle(.segmented).disabled(held)
+            WaveformUnitPicker()
+            if let scale=analysis.adcScale(analysis.primary), !scale.units.contains(preference) {
+                Text(L("Displayed on this input: {0}",scale.resolved(preference).rawValue))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
             }
         }
     }
@@ -147,7 +146,6 @@ struct DeskFeedWorkspace:View {
                     guard !Task.isCancelled else {return}
                     failure=nil
                     position=next.position
-                    canEstimate=next.canEstimate
                     if fixed {return}
                 }
             } catch {
@@ -167,7 +165,7 @@ struct DeskStreamWorkspace:View {
     let run:DeskTransfer
     @StateObject private var analysis=DeskModel()
     @State private var held=false
-    @State private var estimate=false
+    @State private var estimate=true
     @State private var card="A"
     @State private var overview=false
 

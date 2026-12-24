@@ -836,8 +836,9 @@ enum DeskDeviceTests {
         let desk=DeskModel()
         _=try await desk.updateFeed(live,samples:8192,estimate:false,after:nil)
         precondition(desk.page.metrics[desk.triggerChannel]?.minimum==309)
-        desk.setAutoTrigger(true)
-        while desk.busy {await Task.yield()}
+        desk.trigger.level=155
+        desk.trigger.hysteresis=6
+        desk.armed=true
         for mode in [TriggerSearch.Mode.rising,.falling] {
             desk.trigger.mode=mode
             let snapshot=try await desk.updateFeed(live,samples:8192,estimate:false,after:nil)
@@ -866,6 +867,12 @@ enum DeskDeviceTests {
         precondition(mv.conversion(.percent).native(50)==522)
         precondition(mv.conversion(.fullScale,width:true).display(512)==0.5)
         precondition(mv.range == -1014...1032)
+        precondition(raw.conversion(.millivolts).rms(5,mean:3) == hypot(8,16))
+        precondition(TriggerScale(calibration:nil,estimated:false).resolved(.volts) == .percent)
+        for unit in TriggerScale.Unit.allCases {
+            precondition(raw.resolved(unit)==unit && mv.resolved(unit)==unit)
+            precondition(abs(raw.conversion(unit).display(155)-mv.conversion(unit).display(320)) < 1e-10)
+        }
         let data=Data((0..<8192).flatMap { _ -> [UInt8] in [64,0,128,0,192,0,0,255] })
         let memory=try RollingMemory(rate:.mb200,capacityMiB:16,paired:true)
         let live=DeskFeed.rolling(memory,"A")
@@ -898,7 +905,9 @@ enum DeskDeviceTests {
         precondition(desk.current?.spectrum != nil && desk.viewport.range.lowerBound==120 && desk.a==131 && desk.b==300)
         let auto=DeskModel()
         _=try await auto.updateFeed(live,samples:8192,estimate:false,after:nil)
-        auto.setAutoTrigger(true)
+        auto.trigger.level=4
+        auto.armed=true
+        auto.search()
         while auto.busy {await Task.yield()}
         precondition(auto.armed && auto.trigger.level==4 && auto.match != nil)
         for fraction in [0.0,0.25,0.5,1.0] {
@@ -914,7 +923,8 @@ enum DeskDeviceTests {
         auto.trigger.level=4
         _=try await auto.updateFeed(live,samples:1024,estimate:false,after:nil)
         precondition(auto.match != nil && auto.trigger.length==512 && auto.trigger.position==1)
-        auto.setAutoTrigger(false)
+        auto.armed=false
+        auto.clearTrigger()
         precondition(!auto.armed && auto.viewport.range==0..<1024)
         desk.selectPlot(.spectrum)
         desk.setGate(.visible)

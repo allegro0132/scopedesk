@@ -92,6 +92,7 @@ struct AnalysisPlot: View {
     private func spectrumView(_ spec: TraceSpectrum, band: SpectralBand?) -> some View {
         let color = DeskColor.trace(desk.primary)
         let unit = desk.page.unit(desk.primary)
+        let format = displayUnit(unit)
         let values = spec.amplitudes
         let autoEnd = focus && !spec.peaks.isEmpty && desk.frequencyRange == nil
             ? min(values.count - 1, max(32, (spec.peaks.first?.bin ?? 1) * 4)) : values.count - 1
@@ -110,7 +111,7 @@ struct AnalysisPlot: View {
                 if right > left { desk.frequencyRange = (Double(left) * spec.binHz)...(Double(right) * spec.binHz) }
             }) { context, g in
                 axes(&context, g, x: { compact((Double(start) + $0 * Double(span)) * spec.binHz, "Hz", digits: 6) },
-                     y: { compact(bottom + $0 * (top - bottom), digits: 3) })
+                     y: { compact((bottom + $0 * (top - bottom)) * (logarithmic ? 1:format.gain), digits: 3) })
                 var path = Path()
                 let buckets = min(max(1, Int(g.width)), span + 1)
                 for j in 0..<buckets {
@@ -146,7 +147,7 @@ struct AnalysisPlot: View {
                 } else {
                     Text(L("{0} samples · FFT {1}", spec.sampleCount, spec.fftSize))
                     Text("Δf " + compact(spec.binHz, "Hz"))
-                    Text(logarithmic ? "dB re 1 " + unit : L("Linear peak ") + unit)
+                    Text(logarithmic ? "dB re " + amplitudeReference(unit) : L("Linear peak ") + format.label)
                 }
                 Spacer()
                 if desk.frequencyRange != nil {
@@ -221,7 +222,7 @@ struct AnalysisPlot: View {
             let density = desk.xyDensity || points.count > 32_768
             plot { context, g in
                 axes(&context, g, x: { compact(mx.midLevel + ($0 - 0.5) * dx, desk.page.unit(key.channel)) },
-                     y: { compact(my.midLevel + ($0 - 0.5) * dy, digits: 3) })
+                     y: { compact(my.midLevel + ($0 - 0.5) * dy,desk.page.unit(key.other), digits: 3) })
                 if density, let image = data.phaseImage {
                     context.draw(Image(decorative: image, scale: 1).interpolation(.none), in: g.rect)
                     return
@@ -240,8 +241,8 @@ struct AnalysisPlot: View {
             }
             HStack(spacing: 24) {
                 Text(density ? L("XY density") : L("Lissajous")).foregroundStyle(DeskColor.muted)
-                Text("X  " + key.channel + " · " + desk.page.unit(key.channel)).foregroundStyle(DeskColor.trace(key.channel))
-                Text("Y  " + key.other + " · " + desk.page.unit(key.other)).foregroundStyle(DeskColor.trace(key.other))
+                Text("X  " + key.channel + " · " + displayUnit(desk.page.unit(key.channel)).label).foregroundStyle(DeskColor.trace(key.channel))
+                Text("Y  " + key.other + " · " + displayUnit(desk.page.unit(key.other)).label).foregroundStyle(DeskColor.trace(key.other))
                 if let phase = data.phase?.phaseDegrees {
                     Text(String(format: "Δφ  %+.2f°", phase)).foregroundStyle(DeskColor.accent)
                 }

@@ -83,7 +83,7 @@ extension RFReport {
         if settings.impedanceOhms != nil { return "dBm" }
         if unit == "V" { return "dBV" }
         if unit == "FS" { return "dBFS" }
-        return "dB re 1 " + unit
+        return "dB re " + amplitudeReference(unit)
     }
 
     /// Reference is 1 mW into an explicit load, 1 V RMS, a full-scale

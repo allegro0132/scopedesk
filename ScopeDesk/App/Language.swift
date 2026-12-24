@@ -71,11 +71,22 @@ struct LanguagePicker: View {
     }
 }
 
+struct WaveformUnitPicker: View {
+    @AppStorage(TriggerScale.Unit.key) private var unit = TriggerScale.Unit.millivolts
+    var body: some View {
+        Picker(L("Waveform units"), selection: $unit) {
+            ForEach(TriggerScale.Unit.allCases, id: \.self) { Text(verbatim:$0.rawValue).tag($0) }
+        }
+    }
+}
+
 struct LanguageMenu: View {
     @ObservedObject var language: DeskLanguage
     var body: some View {
         Menu {
             LanguagePicker(language: language).pickerStyle(.inline)
+            Divider()
+            WaveformUnitPicker()
         } label: {
             Image(systemName: "globe").font(.system(size: 15))
                 .frame(width: 22, height: 27)
@@ -95,6 +106,10 @@ struct DeskSettings: View {
                 .labelsHidden().pickerStyle(.radioGroup)
             Text(L("Changes take effect immediately. Capture and analysis settings stay in place."))
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Divider()
+            WaveformUnitPicker().pickerStyle(.segmented)
+            Text(L("Voltage uses the channel calibration when available. Without calibration, signed ADC samples use percent of full scale. Recorded samples are unchanged."))
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
         }
         .frame(width: 330, alignment: .leading).padding(24)
         .environment(\.locale, language.locale)

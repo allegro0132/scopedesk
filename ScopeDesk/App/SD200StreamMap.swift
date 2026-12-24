@@ -3,6 +3,7 @@ import SwiftUI
 /// The envelope shows all retained groups on this card. Changing the page
 /// still goes through the recording reader, including its frame hash check.
 struct SD200StreamMap: View {
+    @AppStorage(TriggerScale.Unit.key) private var preference = TriggerScale.Unit.millivolts
     let map: RingOverview
     let number: Int
     let scales: [CenteredLevels.Scale]?
@@ -26,9 +27,9 @@ struct SD200StreamMap: View {
               scales[channel].columns==map.columns[channel] else { return nil }
         return scales[channel]
     }
-    private func value(_ code: Double) -> String {
-        if let scale {return String(format:"%.3f",code*scale.mvPerCode+scale.zeroMV)}
-        return code.rounded()==code ? String(Int(code)):String(format:"%.2f",code)
+    private var units:TriggerScale { TriggerScale(calibration:scale,estimated:false) }
+    private func value(_ sample: Double) -> String {
+        compact(units.conversion(units.resolved(preference)).display(sample),digits:5)
     }
 
     private func plot(_ focus: RingOverview.Page, _ markers: RingOverview.Markers) -> some View {
@@ -122,7 +123,7 @@ struct SD200StreamMap: View {
                     HStack {
                         Text(L("Page {0}",page.number)).foregroundStyle(tint)
                         Spacer()
-                        Text(scale == nil ? L("ADC codes"):L("Estimated mV"))
+                        Text(units.resolved(preference).rawValue)
                     }.font(mono(11))
                     plot(page,marker)
                     let range=L("Range {0} … {1}",value(Double(b.low)),value(Double(b.high)))

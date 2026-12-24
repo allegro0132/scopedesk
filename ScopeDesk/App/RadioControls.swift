@@ -271,10 +271,11 @@ struct RadioControls: View {
             Toggle(label, isOn: Binding(get: { value.wrappedValue != nil }, set: { value.wrappedValue = $0 ? fallback : nil }))
             Spacer(minLength: 0)
             if value.wrappedValue != nil {
-                TextField(label, value: Binding(get: { value.wrappedValue ?? fallback }, set: { value.wrappedValue = $0 }),
+                let display=displayUnit(suffix)
+                TextField(label, value: Binding(get: { (value.wrappedValue ?? fallback) * display.gain }, set: { value.wrappedValue = $0 / display.gain }),
                           format: .number.grouping(.never).precision(.significantDigits(1...12)))
                     .labelsHidden().multilineTextAlignment(.trailing).font(mono()).frame(width: 109)
-                Text(suffix).font(mono(11)).foregroundStyle(DeskColor.muted).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .leading)
+                Text(display.label).font(mono(11)).foregroundStyle(DeskColor.muted).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50, alignment: .leading)
             } else { Text(off).foregroundStyle(DeskColor.muted).font(.caption) }
         }.frame(minHeight: 20)
     }

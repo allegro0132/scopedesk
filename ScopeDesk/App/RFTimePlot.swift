@@ -32,7 +32,7 @@ struct RFTimePlot: View {
             chart
             DeskDivider()
             HStack(spacing: 12) {
-                Text(unit).foregroundStyle(DeskColor.accent)
+                Text(displayUnit(unit).label).foregroundStyle(DeskColor.accent)
                 Text("#" + String(selected)).foregroundStyle(DeskColor.amber)
                 Text("t + " + compact(trend.timeS(selected), "s", digits: 6))
                 Text(formatted(trend.power[selected])).foregroundStyle(DeskColor.amber)

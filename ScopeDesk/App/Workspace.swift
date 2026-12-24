@@ -129,11 +129,6 @@ struct DeskWorkspace: View {
             DeskDivider()
             #if PXIE_NATIVE_DESK
             if desk.devices.displaying {DeskRecoveryBar(desk:desk)}
-            if desk.squareSource != nil || (desk.devices.displaying && desk.sdTransfer==nil &&
-                (!desk.devices.bufferMode || desk.bufferFixed) && desk.devices.list.contains(where:{$0.channels==2})) {
-                DeskSquareOutput(desk:desk)
-                DeskDivider()
-            }
             if desk.devices.displaying && desk.devices.bufferMode && desk.sdTransfer == nil &&
                 desk.sdOpening == nil && desk.sdStartReport == nil {
                 DeskBufferBar(desk:desk)
@@ -628,6 +623,7 @@ struct DeskWorkspace: View {
 }
 
 private struct MeasurementsTable: View {
+    @AppStorage(TriggerScale.Unit.key) private var preference = TriggerScale.Unit.millivolts
     @ObservedObject var desk: DeskModel
     var body: some View {
         let replay=desk.plot == .time && (desk.replayedSD200 != nil || desk.frame.metadata.format=="live" ||
@@ -658,17 +654,20 @@ private struct MeasurementsTable: View {
                 DeskDivider()
                 ForEach(desk.channels, id: \.self) { name in
                     let m = desk.stats[name]
-                    let unit = desk.page.unit(name)
+                    let scale = desk.adcScale(name)
+                    let selected = scale?.resolved(preference) ?? preference
+                    let unit = scale == nil ? desk.page.unit(name) : selected.rawValue
+                    let conversion = scale?.conversion(selected) ?? TriggerScale.Conversion(gain:1,offset:0)
                     let timed = desk.frame.intervalS != nil
                     GridRow {
                         Button { desk.select(name) } label: {
                             Text(desk.channelTitle(name)).help(name).foregroundStyle(DeskColor.trace(name)).font(mono(12, .semibold))
                         }.buttonStyle(.plain).gridColumnAlignment(.leading)
-                        cell(m?.minimum, unit)
-                        cell(m?.maximum, unit)
-                        cell(m?.peakToPeak, unit)
-                        cell(m?.mean, unit)
-                        cell(m?.rms, unit)
+                        cell(m.map { conversion.display($0.minimum) }, unit)
+                        cell(m.map { conversion.display($0.maximum) }, unit)
+                        cell(m.map { conversion.gain * $0.peakToPeak }, unit)
+                        cell(m.map { conversion.display($0.mean) }, unit)
+                        cell(m.map { conversion.rms($0.rms,mean:$0.mean) }, unit)
                         if let reason=DeskPeriodNotice.warning(m,timed:timed && replay), let m {
                             let details=reason.reason+"\n"+L("Crossing statistics · {0} · {1}",
                                 compact(m.frequencyHz,"Hz",digits:6),compact(m.dutyCycle.map { $0*100 },"%"))

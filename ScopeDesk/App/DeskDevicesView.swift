@@ -1464,58 +1464,62 @@ struct DeskBufferBar: View {
 #if PXIE_NATIVE_DESK
 struct DeskSquareOutput:View {
     @ObservedObject var desk:DeskModel
-    @State private var confirm=false
-    @State private var pick="A"
-    private var cards:String {
-        if desk.showingLive {return desk.liveCard}
-        return desk.devices.bufferMode ? desk.bufferCard ?? "":desk.devices.selectedCard ?? ""
-    }
-    private var name:String {desk.squareSource ?? (cards=="AB" ? pick:desk.squareCard ?? cards)}
-    private var on:Bool {desk.squareSource != nil}
-    private var routed:Bool {
+    @State private var pending:String?
+
+    private func routed(_ name:String)->Bool {
         if let memory=desk.liveActive ?? desk.bufferCapture {
-            return (cards=="AB" && name=="B" ? memory.companion:memory)?.calibrationActive==true
+            return (memory.companion != nil && name=="B" ? memory.companion:memory)?.calibrationActive==true
         }
         return desk.squareActive
     }
-    private var hint:String {
-        if desk.squareStopping {return L("Stopping…")}
-        if on && !desk.squareCompatible(cards) {return L("Select A+B for cross-card calibration.")}
-        if on {return routed ? L("Continuous until switched off. Output level is not measured."):L("Starting PFI 1…")}
-        if desk.squareCard != nil {return L("Use the same card or select A+B for cross-card calibration.")}
-        return L("Select A or B and prepare both cards at 1 Vpp, 1 MΩ, DC, 20 MHz with driver v308.")
-    }
+
     var body:some View {
-        HStack(spacing:12) {
-            Label(L("PFI 1 square wave · {0}",name.isEmpty ? "—":name),systemImage:"waveform.path")
-                .font(.system(size:13,weight:.semibold)).fixedSize()
-            if cards=="AB" && !on {
-                Picker("PFI 1",selection:$pick) {
-                    Text("A").tag("A")
-                    Text("B").tag("B")
-                }.labelsHidden().pickerStyle(.segmented).frame(width:98)
+        Menu {
+            Menu(L("PFI 1 square wave")) {
+                Text(verbatim:"1 kHz · 50%")
+                ForEach(["A","B"],id:\.self) { name in
+                    let on=desk.squareSources.contains(name)
+                    Button {
+                        if on {desk.stopSquare(name)}
+                        else {pending=name}
+                    } label: {
+                        Label(on ? L("Turn off card {0}",name):L("Enable card {0}…",name),
+                              systemImage:on ? "checkmark.circle.fill":"circle")
+                    }
+                    .disabled(!on && !desk.canStartSquare(name))
+                    .accessibilityIdentifier("desk.pfi1.continuous."+name)
+                }
+                Divider()
+                Text(desk.squareCard == nil && desk.squareSource == nil
+                     ? L("Select A or B and prepare both cards at 1 Vpp, 1 MΩ, DC, 20 MHz with driver v308.")
+                     : L("Use A+B Live to control both outputs independently."))
             }
-            Text(verbatim:"1 kHz · 50%").font(mono(12)).fixedSize()
-            TimelineView(.periodic(from:.now,by:0.25)) {_ in
-                Text(hint).font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+            if !desk.squareSources.isEmpty {
+                Button(L("Turn off all PFI 1 outputs")) {desk.stopSquare()}
             }
-            Spacer()
-            Toggle(L("Continuous output"),isOn:Binding(get:{on},set:{ enabled in
-                if !enabled {desk.stopSquare()}
-                else if desk.squareCard != nil {confirm=true}
-            })).toggleStyle(.switch).fixedSize().tint(DeskColor.accent)
-                .disabled(desk.squareStopping || (!on && (desk.squareCard==nil || desk.bufferCapture != nil)))
-                .accessibilityIdentifier("desk.pfi1.continuous")
+        } label: {
+            if let source=desk.squareSource {
+                TimelineView(.periodic(from:.now,by:0.25)) {_ in
+                    let active=desk.squareSources.allSatisfy(routed)
+                    Label("PFI 1 · "+source,systemImage:active ? "waveform.path":"clock")
+                        .foregroundStyle(active ? DeskColor.amber:DeskColor.muted)
+                }
+            } else {
+                Image(systemName:"ellipsis.circle").accessibilityLabel(L("More hardware options"))
+            }
         }
-        .padding(.vertical,7).padding(.horizontal,18).background(DeskColor.panel)
-        .alert(L("Enable continuous PFI 1 output on {0}?",name),isPresented:$confirm) {
+        .menuStyle(.borderlessButton).fixedSize().padding(.horizontal,5)
+        .help(L("More hardware options"))
+        .alert(L("Enable continuous PFI 1 output on {0}?",pending ?? ""),
+               isPresented:Binding(get:{pending != nil},set:{if !$0 {pending=nil}}),presenting:pending) { name in
             Button(L("Cancel"),role:.cancel) {}
             Button(L("Enable output")) {desk.startSquare(name)}
-        } message:{
+        } message:{ _ in
             Text(L("Use a 10× high-impedance probe on CH0 or CH1. Connect ground first. Disconnect other sources and terminators. Never connect directly to a 50 Ω input."))
         }
-        .onChange(of:desk.hardware?.cards) {_ in confirm=false}
-        .onChange(of:cards) {_ in confirm=false}
+        .onChange(of:desk.hardware?.cards) {_ in pending=nil}
+        .onChange(of:desk.devices.observation.binding) {_ in pending=nil}
+        .onChange(of:desk.liveCard) {_ in pending=nil}
     }
 }
 #endif
