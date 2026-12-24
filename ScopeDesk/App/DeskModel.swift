@@ -280,6 +280,7 @@ final class DeskModel: ObservableObject {
     private var scannedTrigger:TriggerSearch?
     private var scannedChannel:String?
     private var seekTrigger=false
+    private var trackZoomTrigger=false
     private var positionEvent:Int?
     func setTriggerPosition(_ fraction:Double) {
         guard fraction.isFinite,!locked else {return}
@@ -291,6 +292,7 @@ final class DeskModel: ObservableObject {
             if historyView==nil {historyView=horizontalView}
             historyRevision+=1
             seekTrigger=true
+            trackZoomTrigger=true
         }
         trigger.position=fraction
         armed=true
@@ -304,9 +306,24 @@ final class DeskModel: ObservableObject {
     var historyEvents:[TriggerSearch.Match] { armed ? historyTrace?.events?.matches ?? []:[] }
     var rawHistoryHit:TriggerSearch.Match? {
         guard let window=historyTrace,let match,armed else {return nil}
+        let visible=window.visibleEvents
+        guard visible.indices.contains(matchIndex) else {return nil}
+        let hit=visible[matchIndex]
         let first=retainedSamples-window.span-window.behind
-        let width=window.span/frame.count
-        return historyEvents.first {$0.index>=first && ($0.index-first)/width==match.index}
+        return (hit.index-first)/(window.span/frame.count)==match.index ? hit:nil
+    }
+    // A full window has no pan travel. Translate the time plot in raw
+    // sample coordinates; the overview and recording stay chronological.
+    var alignedTriggerSample:Int? {
+        guard let window=historyTrace,window.aligned,
+              let hit=rawHistoryHit else {return nil}
+        return hit.index-(retainedSamples-window.behind-window.span)
+    }
+    var fullTriggerOffset:Double {
+        guard let window=historyTrace,
+              let local=alignedTriggerSample,frame.count>1 else {return 0}
+        let stride=Double(window.span/frame.count)
+        return trigger.position-Double(local)/(stride*Double(frame.count-1))
     }
     var memoryStart:Int {Int(historyEnd)-retainedSamples}
     private var historySource:ObjectIdentifier?
@@ -314,6 +331,7 @@ final class DeskModel: ObservableObject {
 
     func followLatest() {
         guard let view=historyView else {return}
+        trackZoomTrigger=false
         followSpan=view.range.count
         if view.range.count<=262144 {
             historyView=nil
@@ -347,7 +365,12 @@ final class DeskModel: ObservableObject {
     }
 
     func moveHorizontal(_ view:ScopeViewport) {
-        if retainedSamples>0 {historyView=view}
+        if retainedSamples>0 {
+            trackZoomTrigger=false
+            positionEvent=nil
+            seekTrigger=false
+            historyView=view
+        }
         else {viewport=view}
     }
 
@@ -362,6 +385,7 @@ final class DeskModel: ObservableObject {
         historyEnd=0
         scannedTrigger=nil
         scannedChannel=nil
+        trackZoomTrigger=false
         positionEvent=nil
         seekTrigger=false
         historyRevision+=1
@@ -372,12 +396,17 @@ final class DeskModel: ObservableObject {
     func zoomTime(_ factor:Double,anchor:Double=0.5) {
         guard factor.isFinite,factor>0 else {return}
         if retainedSamples==0 || (armed && historyView==nil && Double(viewport.range.count)/factor<=Double(frame.count)) {
-            viewport.magnify(factor,anchor:anchor)
+            let u=armed && retainedSamples>0 && factor<1 ? trigger.position:anchor
+            viewport.magnify(factor,anchor:u)
             return
         }
         var view=horizontalView
-        view.magnify(factor,anchor:anchor)
+        let lock=armed && factor<1
+        let shift=Int((fullTriggerOffset*Double(view.range.count-1)).rounded())
+        view.magnify(factor,anchor:lock ? trigger.position:anchor)
+        if shift != 0 {view.set(first:view.range.lowerBound-shift,count:view.range.count)}
         moveHorizontal(view)
+        trackZoomTrigger=lock
     }
 
     // The record gate follows the ring independently of the time zoom.
@@ -399,7 +428,8 @@ final class DeskModel: ObservableObject {
         let settings=armed ? trigger:nil,channel=triggerChannel,revision=historyRevision
         let triggerChanged=settings != scannedTrigger || channel != scannedChannel
         let changed=triggerChanged || full != loadedFull
-        let seek=seekTrigger || (triggerChanged && loaded != nil)
+        let seekTriggerRequested=seekTrigger
+        let seek=seekTriggerRequested || (triggerChanged && loaded != nil) || (trackZoomTrigger && settings != nil && !full)
         let pinned=positionEvent
         do {
             typealias HistoryUpdate=(UInt64,DeskFeed.History,ScopeViewport?,DeskFeed.Window?,DeskPage?)
@@ -410,7 +440,7 @@ final class DeskModel: ObservableObject {
                     p=common
                 }
                 let available=p.retained/4,end=p.bytes/4
-                guard available>0,available != previousCount || end != last || (!full && request != loaded) || changed || seek else {return nil}
+                guard available>0,available != previousCount || end != last || (!full && request != loaded) || changed || seekTriggerRequested else {return nil}
                 var selection=ScopeViewport(0..<available)
                 if !full,let request,request.travel>0 {
                     selection.set(first:available-request.bounds.count+request.range.lowerBound,count:request.range.count)
@@ -425,17 +455,21 @@ final class DeskModel: ObservableObject {
                     captured=copy
                 }
                 var events:TriggerSearch.Result?
+                var selectedEvent:TriggerSearch.Match?
                 if !full,let settings,let i=template.channels.firstIndex(of:channel),settings.length<=available {
                     let target=selection.index(at:settings.position)
+                    let offset=target-selection.range.lowerBound
+                    let fitting=offset...(offset+selection.travel)
                     let priorEvent=pinned.map {$0-Int(end)+available}
                     let nearest=priorEvent.flatMap {selection.bounds.contains($0) ? $0:nil} ?? target
                     guard let board=i<2 ? memory:memory.companion,
                           let scan=try DeskFeed.scan(board,available:p.groups,input:i,scale:scales?[i],
-                                                     settings:settings,target:nearest,snapshot:captured) else {return nil}
+                                                     settings:settings,target:nearest,snapshot:captured,
+                                                     fitting:seek && pinned==nil ? fitting:nil) else {return nil}
                     var matches=scan.matches
-                    if let hit=scan.nearest {
+                    if let hit=scan.nearestFitting ?? scan.nearest {
+                        selectedEvent=hit
                         if seek {
-                            let offset=target-selection.range.lowerBound
                             selection.set(first:hit.index-offset,count:selection.range.count)
                         }
                         if matches.last.map({$0.index<hit.index})==true {matches[matches.count-1]=hit}
@@ -444,6 +478,10 @@ final class DeskModel: ObservableObject {
                 }
                 guard var window=try captured ?? DeskFeed.window(memory,progress:p,view:selection,template:template,scales:scales) else {return nil}
                 window.events=events
+                window.selectedEvent=selectedEvent
+                window.aligned = !full && (seek || selection.travel==0)
+                let first=available-window.behind-window.span
+                window.visibleEvents=(events?.matches ?? []).filter {(first..<(first+window.span)).contains($0.index)}
                 let next=try DeskPage(window.frame,math:math,bins:window.bins,scales:scales)
                 return (end,overview,selection,window,next)
             }.value
@@ -482,6 +520,10 @@ final class DeskModel: ObservableObject {
             seekTrigger=false
             if let next {
                 install(next,hits:window?.projected(total:overview.span),remember:false,preserve:true,resetRadio:false,scales:feedScales)
+                if let window,let selected=window.selectedEvent,
+                   let index=window.visibleEvents.firstIndex(where:{$0.index==selected.index}) {
+                    show(index)
+                }
                 viewport=ScopeViewport(0..<frame.count)
                 a=nextA
                 b=nextB
@@ -880,6 +922,7 @@ final class DeskModel: ObservableObject {
             if historyView==nil {historyView=horizontalView}
             historyRevision+=1
             seekTrigger=true
+            trackZoomTrigger=true
             return
         }
         let settings = trigger, name = triggerChannel, source = frame, sourceID=page.id

@@ -59,6 +59,10 @@ struct PlotTrackpad: NSViewRepresentable {
             var view = original
             if event.type == .smartMagnify {
                 scrolling = nil
+                if desk.plot == .time,view.travel==0,desk.fullTriggerOffset != 0 {
+                    desk.zoomTime(2,anchor:grid.fraction(point))
+                    return true
+                }
                 if view.travel == 0 { view.magnify(2, anchor: grid.fraction(point)) }
                 else { view = ScopeViewport(view.bounds) }
             } else {

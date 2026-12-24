@@ -532,6 +532,8 @@ enum DeskDevicePanels {
                 guard model.playback != nil else {throw ScopeError(key)}
                 content=AnyView(DeskWorkspace(desk:model,language:language))
             } else if key.hasPrefix("live-rolling-") {
+                model.presentLive()
+                guard model.pointCaptureReady else {throw ScopeError(key+" Live sample count unavailable")}
                 guard model.liveTarget?.liveRound(card:"A")==1,
                       model.liveTarget?.liveRound(card:"B")==1 else {throw ScopeError(key)}
                 let single=RollingRate.choices(paired:false,version:nil)
@@ -573,7 +575,6 @@ enum DeskDevicePanels {
                 }
                 #if PXIE_NATIVE_DESK
                 if key.contains("-active-") {
-                    model.showingLive=true
                     model.liveCapacity=16
                     model.liveRate = .mb200
                     model.liveCard=pair ? "AB":"A"
@@ -1121,7 +1122,7 @@ enum DeskDevicePanels {
             _=try await snapshot("driver-guide-update-en",previous)
             _=try await snapshot("square-output-zh",pair(row),wide:true)
             _=try await snapshot("pfi1-passive-zh",cards)
-            _=try await snapshot("buffer-mode-zh",pair(row),wide:true)
+            _=try await snapshot("live-rolling-zh",cards)
             _=try await snapshot("buffer-mode-edge-zh",pair(row),wide:true)
             language.choose(.english)
             _=try await snapshot("square-output-en",cards)

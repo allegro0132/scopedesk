@@ -1048,7 +1048,9 @@ enum DeskDeviceTests {
         await desk.refreshHistory(memory)
         precondition(desk.historyView?.travel==0 && desk.rawHistoryHit?.width==3)
         precondition(desk.memoryStart+desk.rawHistoryHit!.index==edge && desk.totalMatches==1)
-        desk.zoomTime(16,anchor:Double(edge-desk.memoryStart)/Double(desk.retainedSamples-1))
+        let plotted=Double(edge-desk.memoryStart)/Double(desk.historyTrace!.span-desk.historyTrace!.span/desk.frame.count)
+        precondition(abs(plotted+desk.fullTriggerOffset-desk.trigger.position)<1e-10)
+        desk.zoomTime(16,anchor:desk.trigger.position)
         await desk.refreshHistory(memory)
         for fraction in [0.2,0.8,0.5] {
             desk.setTriggerPosition(fraction)
@@ -1107,7 +1109,49 @@ enum DeskDeviceTests {
         print("Live paired resize, wrapped history, B CH1 raw three-sample trigger and overwrite passed")
     }
 
+    static func checkFullWindowLock() async throws {
+        let memory=try RollingMemory(rate:.mb80,capacityMiB:1)
+        let source=DeskFeed.rolling(memory,"A"),desk=DeskModel()
+        desk.prepareHistory(source)
+        let period=31334
+        for i in 0..<19 {
+            let start=Int(memory.progress.bytes)
+            var block=Data(count:memory.rate.block)
+            block.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+                let words=raw.bindMemory(to:Int16.self)
+                for j in 0..<(words.count/2) {
+                    words[j*2]=(start/4+j)%period<period/2 ? 300<<6:0
+                }
+            }
+            try memory.append(block,tail:Data(),at:UInt64(start),frames:i+1,highWater:1,us:UInt64(i+1)) {true}
+            if i<2 {continue}
+            if i==2 {
+                _=try await desk.updateFeed(source,samples:8192,estimate:false,after:nil)
+                await desk.refreshHistory(memory)
+                desk.trigger.level=150
+                desk.trigger.hysteresis=5
+                desk.trigger.position=0.33
+                desk.armed=true
+                _=try await desk.updateFeed(source,samples:8192,estimate:false,after:nil)
+                precondition(desk.match != nil)
+                await desk.refreshHistory(memory)
+            }
+            if i<=6 {desk.zoomTime(0.5)}
+            if i==10 {desk.trigger.mode = .falling}
+            await desk.refreshHistory(memory)
+            guard let hit=desk.rawHistoryHit else {throw RollingMemory.invalid}
+            precondition(desk.frame.count==min(1<<18,8192<<(i-1)))
+            precondition((desk.memoryStart+hit.index)%period==(i<10 ? 0:period/2))
+            let local=hit.index-desk.horizontalView.range.lowerBound
+            let actual=Double(local)/Double(desk.frame.count-1)
+            precondition(abs(desk.fullTriggerOffset)<=Double(period/2+1)/Double(desk.frame.count-1))
+            precondition(abs(actual+desk.fullTriggerOffset-desk.trigger.position)<1e-12)
+        }
+        print("Live trigger: five zoom-out steps and 17 wrapped DMA phases locked to rising and falling edges")
+    }
+
     static func checkFeed() async throws {
+        try await checkFullWindowLock()
         try await checkRollingResizeAndTriggers()
         try await checkContinuous()
         try await checkAutoSetup()

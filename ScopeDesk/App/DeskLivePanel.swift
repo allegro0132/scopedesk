@@ -214,6 +214,9 @@ struct DeskLivePanel:View {
 
     private var pointMenu:some View {
         Menu(L("Record by sample count")) {
+            Text(active ? L("Save new samples to a .scope file. Live continues."):
+                 L("Start immediately and open a new clip."))
+            Divider()
             ForEach(DeskBufferRequest.lengths,id:\.self) { n in
                 let clock=active ? rate:desk.liveRate
                 Button(L("{0} samples per input · {1}",String(n),compact(Double(n)/clock.samplesPerSecond,"s"))) {
@@ -223,7 +226,7 @@ struct DeskLivePanel:View {
                     #endif
                 }
             }
-        }.disabled(active ? desk.sdStopping || desk.continuous != nil : !ready || !desk.pointCaptureReady)
+        }.disabled(copying || (active ? desk.sdStopping || desk.continuous != nil : !ready || !desk.pointCaptureReady))
     }
 
     private var recordMenu:some View {

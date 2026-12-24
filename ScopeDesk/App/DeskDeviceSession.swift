@@ -1134,7 +1134,7 @@ extension DeskModel {
         return DeskBufferTimeout(target,card:name)
     }
     var pointCaptureReady: Bool {
-        guard showingLive,!locked,!readingTables,!waitingForDevice,continuous==nil,
+        guard showingLive,!locked,!readingTables,!waitingForDevice,continuous==nil,liveRecording?.replay != true,
               !devices.scanning, !devices.rechecking, request.source == .device, devices.observation.trusted == hardware,
               let target=liveTarget else {return false}
         #if PXIE_NATIVE_DESK

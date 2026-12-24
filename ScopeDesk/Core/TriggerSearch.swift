@@ -93,6 +93,8 @@ struct TriggerSearch: Codable, Equatable {
         var next:Int
         var open: Int?
         var nearest:Match?
+        var nearestFitting:Match?
+        var fitting:ClosedRange<Int>?
         let target:Int?
         var result:Result {Result(total:total,matches:matches)}
 
@@ -117,6 +119,10 @@ struct TriggerSearch: Codable, Equatable {
             if total>=offset && matches.count<limit {matches.append(hit)}
             if let target,nearest.map({abs(index-target)<=abs($0.index-target)}) ?? true {
                 nearest=hit
+            }
+            if let target,fitting?.contains(index)==true,
+               nearestFitting.map({abs(index-target)<=abs($0.index-target)}) ?? true {
+                nearestFitting=hit
             }
             total += 1
             next = index + max(settings.length, settings.holdoff)

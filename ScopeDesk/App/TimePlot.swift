@@ -205,7 +205,7 @@ extension DeskModel {
         if let window=historyTrace,frame.metadata.format=="live",let interval=frame.intervalS {
             let width=Double(window.span)/Double(frame.count)
             if armed {
-                let target=(trigger.position*Double(window.span-1)).rounded()
+                let target=alignedTriggerSample.map {Double($0)} ?? (trigger.position*Double(window.span-1)).rounded()
                 return compact((Double(index)-target/width)*interval,"s",digits:7)
             }
             return compact((Double(index-frame.count+1)-(Double(window.behind)+width-1)/width)*interval,"s",digits:7)
@@ -323,7 +323,11 @@ struct TimePlot: View {
     var body: some View {
         let lanes = Lane.make(desk)
         let view = desk.viewport
-        let selected = hover.map { view.index(at: $0) }
+        let shift=desk.fullTriggerOffset
+        let selected = hover.flatMap { point -> Int? in
+            let fraction=point-shift
+            return (0...1).contains(fraction) ? view.index(at:fraction):nil
+        }
         VStack(spacing: 0) {
             GeometryReader { geometry in
                 let grid = PlotGeometry(geometry.size)
@@ -375,10 +379,10 @@ struct TimePlot: View {
                         return
                     case .waveform: break
                     }
-                    let first = view.index(at: grid.fraction(value.startLocation))
+                    let first = view.index(at: grid.fraction(value.startLocation)-shift)
                     if desk.cursors {
                         if cursorA == nil { cursorA = abs(first - desk.a) <= abs(first - desk.b) }
-                        let target = view.index(at: grid.fraction(value.location))
+                        let target = view.index(at: grid.fraction(value.location)-shift)
                         if cursorA == true { desk.a = target } else { desk.b = target }
                     } else {
                         if dragStart == nil {
@@ -435,13 +439,16 @@ struct TimePlot: View {
         let rows = desk.stacked ? (lanes.first?.divisions ?? 2) * lanes.count : 8
         g.grid(&context, rows: max(1, rows))
         let count = max(1, range.count - 1)
-        func x(_ i: Int) -> CGFloat { g.x(Double(i - range.lowerBound) / Double(count)) }
+        let shift=desk.fullTriggerOffset
+        let waveformRect=g.rect.offsetBy(dx:shift*g.width,dy:0)
+        func x(_ i: Int) -> CGFloat { g.x(Double(i - range.lowerBound) / Double(count)+shift) }
         let gridTicks=desk.bufferSpan != nil && count%10==0 && g.width>=625 && !desk.sdTDCOrigin
         let tickLimit = desk.xValue(range.upperBound-1).count > 10 ? max(1,Int(g.width/125)-1):10
         let ticks = min(gridTicks ? 10:5,range.count-1,tickLimit)
         for k in 0...ticks {
-            let i = view.index(at: Double(k) / Double(max(1, ticks)))
-            g.label(desk.xValue(i), x(i), g.y(1) + 14, &context,
+            let fraction=Double(k)/Double(max(1,ticks))
+            let i=range.lowerBound+Int(((fraction-shift)*Double(count)).rounded())
+            g.label(desk.xValue(i), g.x(fraction), g.y(1) + 14, &context,
                     anchor: k == ticks && k > 0 ? .trailing : k == 0 ? .leading : .center)
         }
         if desk.cursors {
@@ -488,7 +495,7 @@ struct TimePlot: View {
                 axis.addLine(to: CGPoint(x: g.x(1), y: baseline))
                 context.stroke(axis, with: .color(lane.color.opacity(0.21)), style: StrokeStyle(lineWidth: 1, dash: [2, 5]))
             }
-            let path = lane.path(range,g.rect)
+            let path = lane.path(range,waveformRect)
             var trace = context
             let clip = CGRect(x: g.left, y: g.y(lane.position - lane.height / 2),
                               width: g.width, height: g.height * lane.height)
@@ -513,7 +520,7 @@ struct TimePlot: View {
                         low=min(low,summary.second ? t.lo1:t.lo0)
                         high=max(high,summary.second ? t.hi1:t.hi0)
                     }
-                    let u=g.x((Double(column)+0.5)/Double(columns))
+                    let u=g.x((Double(column)+0.5)/Double(columns)+shift)
                     peaks.move(to:CGPoint(x:u,y:g.y(lane.y(Double(low)*summary.gain+summary.zero))))
                     peaks.addLine(to:CGPoint(x:u,y:g.y(lane.y(Double(high)*summary.gain+summary.zero))))
                 }
@@ -624,7 +631,7 @@ struct TimePlot: View {
             g.rule(u,color:DeskColor.amber,&context,dashed:true)
             if let window=desk.historyTrace,let hit=desk.rawHistoryHit {
                 let local=hit.index-(desk.retainedSamples-window.behind-window.span)
-                let actual=g.x(Double(local)/Double(max(1,window.span-1)))
+                let actual=window.aligned ? u:g.x(Double(local)/Double(max(1,window.span-1)))
                 context.fill(Path(ellipseIn:CGRect(x:actual-3,y:g.top,width:6,height:6)),with:.color(DeskColor.amber))
             }
             context.fill(Path(roundedRect:CGRect(x:u-15,y:0,width:30,height:16),cornerRadius:4),with:.color(DeskColor.amber))
@@ -637,7 +644,7 @@ struct TimePlot: View {
         }
         if desk.cursors {
             let handles = desk.a == desk.b ? [("A·B", desk.a)] : [("A", desk.a), ("B", desk.b)]
-            for (label, i) in handles where range.contains(i) {
+            for (label, i) in handles where range.contains(i) && x(i)>=g.left && x(i)<=g.x(1) {
                 g.rule(x(i), color: DeskColor.blue, &context)
                 g.label(label, x(i), 8, &context, color: DeskColor.blue, weight: .bold)
             }
@@ -752,7 +759,8 @@ struct Overview: View {
                 context.fill(Path(box), with: .color(DeskColor.accent.opacity(0.09)))
                 context.stroke(Path(box.insetBy(dx: 0.5, dy: 0.5)), with: .color(DeskColor.accent.opacity(0.72)), lineWidth: 1)
                 if !logical,desk.armed,overview != nil {
-                    let x=first+CGFloat(view.range.count-1)*step*desk.trigger.position
+                    let measured=desk.historyTrace?.aligned==true ? desk.rawHistoryHit:nil
+                    let x=measured.map {CGFloat($0.index)*step} ?? (first+CGFloat(view.range.count-1)*step*desk.trigger.position)
                     context.fill(Path(CGRect(x:x-1,y:0,width:2,height:size.height)),with:.color(DeskColor.amber))
                 }
             }

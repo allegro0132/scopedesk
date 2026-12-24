@@ -139,7 +139,7 @@ enum DeskFeed: Sendable {
     // tiles always read the original words, never the displayed averages.
     static func scan(_ memory:RollingMemory,available:Range<UInt64>,input:Int,
                      scale:CenteredLevels.Scale?,settings:TriggerSearch,target:Int,
-                     snapshot:Window?=nil) throws -> TriggerSearch.Scanner? {
+                     snapshot:Window?=nil,fitting:ClosedRange<Int>?=nil) throws -> TriggerSearch.Scanner? {
         let groups=RollingMemory.tile/8
         let first=available.lowerBound/UInt64(groups)
         let end=available.upperBound/UInt64(groups)
@@ -150,6 +150,7 @@ enum DeskFeed: Sendable {
         let lane=input%2
         let gain=scale?.mvPerCode ?? 1,zero=scale?.zeroMV ?? 0
         var detector=TriggerSearch.Scanner(settings,bounds:0..<count,target:target)
+        detector.fitting=fitting
         if let snapshot,snapshot.span==count,snapshot.bins.isEmpty,snapshot.frame.channels.indices.contains(input) {
             if let samples=snapshot.frame.values[snapshot.frame.channels[input]] {
                 for i in samples.indices {detector.push(samples[i],at:i)}
@@ -219,13 +220,17 @@ enum DeskFeed: Sendable {
         let bins:[[PXIeRollingTile]]
         let span,behind:Int
         var events:TriggerSearch.Result?
+        var selectedEvent:TriggerSearch.Match?
+        var aligned=false
+
+        // Keep the raw index even when several events share one display bin.
+        var visibleEvents=[TriggerSearch.Match]()
 
         // The plot may skip samples. Keep raw event coordinates
         // separately so the inspector never reports a rounded pulse width.
         func projected(total:Int) -> TriggerSearch.Result {
             let start=total-behind-span,step=span/frame.count
-            let hits=(events?.matches ?? []).compactMap { hit -> TriggerSearch.Match? in
-                guard (start..<(start+span)).contains(hit.index) else {return nil}
+            let hits=visibleEvents.map { hit -> TriggerSearch.Match in
                 let first=max(0,(hit.first-start)/step)
                 let end=min(frame.count,(hit.first+hit.count-start+step-1)/step)
                 return .init(index:(hit.index-start)/step,width:hit.width,

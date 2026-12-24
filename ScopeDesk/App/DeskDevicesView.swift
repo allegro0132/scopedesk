@@ -358,7 +358,8 @@ struct DeskDeviceWorkspace: View {
                 Text(L("Preview TRIG thresholds or select CH0 or CH1 for capture settings."))
                     .font(.system(size:13)).foregroundStyle(DeskColor.muted)
             } else if state != .cold || (devices.observation.status?.otherTunnelFunctions ?? 0)==0 {
-                Text(state.explanation)
+                Text(devices.bufferMode && state == .ready ?
+                     L("Check the trigger input, edge and segment count before starting capture."):state.explanation)
                     .font(.system(size: 13)).foregroundStyle(DeskColor.muted)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -1304,7 +1305,6 @@ struct DeskBufferBar: View {
     private var target: SD200Target? { desk.hardware.flatMap {try? SD200Target($0)} }
     private var settings:some View {
         HStack(spacing:14) {
-            Text(L("Edge segments")).font(.headline)
             if let target,desk.setupPlan(target)==nil {
                 DeskDeviceMethods(desk:desk,target:target)
             }
