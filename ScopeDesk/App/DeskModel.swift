@@ -1353,7 +1353,6 @@ final class DeskModel: ObservableObject {
               result.trusted?.cards.map(\.registryID) == expected, tablePreview == .loaded,
               liveTarget != nil else { return }
         presentLive()
-        startLive()
     }
 
     func clearResolvedDriverRequest() {
@@ -1790,6 +1789,7 @@ final class DeskModel: ObservableObject {
             // shared start pulse. Use the last requested span of the DMA
             // block so a short record does not contain only setup time.
             let calibration=squareSource
+            let wiring=devices.bufferConnections
             bufferCapture=memory
             busy=true
             status=L("Capturing Buffer…")
@@ -1805,6 +1805,13 @@ final class DeskModel: ObservableObject {
                         var metadata=raw.metadata
                         metadata.format="buffer"
                         metadata.details["PFI1Source"]=calibration
+                        if calibration==nil {
+                            for card in name=="AB" ? ["A","B"]:[name] {
+                                for i in 0...1 {
+                                    metadata.details["probeFactor."+card+String(i)]=wiring[card,i] ? "10":"1"
+                                }
+                            }
+                        }
                         metadata.totalSamples=raw.count
                         metadata.details["retainedGroups"]=String(raw.count/2)
                         let frame=try ScopeFrame(channels:raw.channels,values:raw.values,unit:raw.unit,
@@ -2538,7 +2545,7 @@ final class DeskModel: ObservableObject {
     #if PXIE_NATIVE_DESK
     /// A click may need a fresh read of the signed front-end reports. Never
     /// carry that click across a device, trigger or segment selection change.
-    func prepareBufferEdge(_ target:SD200Target,start:Bool) {
+    func prepareBufferEdge(_ target:SD200Target,start:Bool,confirmedDisconnected:Bool=false) {
         let origin=devices.observation,source=discovery
         guard devices.bufferMode,!bufferFixed,!locked,!waitingForDevice,!devices.scanning,
               !devices.rechecking,origin.trusted==hardware,hardware?.cards==target.cards,
@@ -2549,6 +2556,7 @@ final class DeskModel: ObservableObject {
         let before=devices
         func submit() {
             guard devices.observation==origin,devices.selectedCard==name,devices.input==before.input,
+                  devices.bufferConnections==before.bufferConnections,
                   devices.preferred==before.preferred,devices.edgeA==before.edgeA,devices.edgeB==before.edgeB,
                   devices.sharedEdge==before.sharedEdge,devices.pathB.position==before.pathB.position,
                   devices.segmentsA==before.segmentsA,devices.segmentsB==before.segmentsB,
@@ -2557,8 +2565,14 @@ final class DeskModel: ObservableObject {
                 error=L("Buffer settings changed or are unsupported. Check the trigger level and segment count.")
                 return
             }
-            sdDisconnected=true
-            captureSD200(plan)
+            if plan.highImpedanceBuffer {
+                submitSD200(plan,probe:false)
+            } else if confirmedDisconnected {
+                sdDisconnected=true
+                captureSD200(plan)
+            } else {
+                error=L("This test requires both cards to be disconnected. Review the verified settings before starting.")
+            }
         }
         if start,bufferPlan(target,menu:menu) != nil {submit();return}
         busy=true
@@ -2702,7 +2716,6 @@ final class DeskModel: ObservableObject {
                 if thenLive && passed && !Task.isCancelled && !waitingForDevice &&
                     devices.displaying && devices.observation.binding == start.origin.binding {
                     showingLive=true
-                    startLive()
                 }
                 scheduleInventory()
             }

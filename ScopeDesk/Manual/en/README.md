@@ -2,7 +2,7 @@
 
 Open ScopeDesk in Applications. The signed app includes its DriverKit extension. If prompted, choose Enable driver and approve the extension in System Settings.
 
-With both cards ready and calibration verified, Live starts on card A at 200 MB/s with a 128 MiB rolling window. If setup is needed, disconnect all external cables, confirm in Live and keep them disconnected through capture. A failed or stopped check cancels the start.
+Disconnect all external cables for setup. When both cards are ready, select BNC or a 10× high-impedance probe for each Live input and choose **Start Live**. Defaults are card A, 200 MB/s and a 128 MiB rolling window.
 
 Without cards, the device view waits for a connection. Open a recording or use **Debug** for simulated signals. Connecting later or rescanning does not start capture automatically.
 
@@ -44,7 +44,7 @@ The nominal 1 kHz, 50% source can be switched during Live without stopping acqui
 
 Choose **Buffer → Fixed length**. The Live card selection, active front end and sample rate carry over. You can change the rate and samples per input without changing Live. Check the actual rate shown before starting. Driver v306 offers 16 single-card rates (1–166.67 MS/s) and eight dual-card rates (1–69.44 MS/s).
 
-Disconnect all external signal, probe, trigger and clock cables on both cards. If prompted, prepare the cards first. Choose **Confirm disconnected · Start capture** at the top. Capture requires successful verification.
+Buffer copies the Live connection settings per channel. Adjust them if needed and choose **Start capture**. Live and fixed-length capture use 1 MΩ. The 50 Ω and shared edge tests require disconnected cables. Wiring is user-declared. Check ratings and grounding; external levels and triggering remain unverified. Levels refer to the card input, with a separate tip threshold estimate for 10× probes.
 
 **Edge segments** runs at a fixed nominal 2.5 GS/s per input. Live edge alignment supplies the trigger input and slope when available. A calibrated level within range is rounded to the nearest hardware step. Check the displayed trigger settings. Change the segment count, pre-trigger or level directly, or expand **Advanced options** in the sidebar. Use the same start button after editing.
 

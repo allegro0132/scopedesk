@@ -393,6 +393,14 @@ struct SD200Controls: View {
     @ViewBuilder private func bufferOptions(_ target:SD200Target,_ name:String) -> some View {
         let edge=name=="A" ? $desk.devices.edgeA:$desk.devices.edgeB
         let segments=name=="A" ? $desk.devices.segmentsA:$desk.devices.segmentsB
+        DeskConnectionPicker(wiring:$desk.devices.bufferConnections,card:name,edge:edge,
+                             preset:TomicFrontPreset(snapshot:target.cards[name=="A" ? 0:1].probe))
+        if desk.devices.bufferConnections[name,edge.wrappedValue.input],
+           let plan=desk.bufferPlan(target,menu:SD200Operations.buffer(target.actions(seconds:desk.sdSeconds),preferred:.hardware)),
+           let choice=plan.sense {
+            Text(L("10× probe tip threshold ≈ {0} mV",SenseChoice.millivolts(choice.levelUV*10)))
+                .font(.caption).foregroundStyle(DeskColor.accent)
+        }
         DeskHint(L("Use Start capture above. Changes here apply to the next capture."))
         if let profile=desk.sdProfiles.first(where:{$0.card==name})?
             .qualified(TomicFrontPreset(snapshot:target.cards[name=="A" ? 0:1].probe)) {
@@ -3411,7 +3419,9 @@ private struct SD200SenseControl: View {
                         renewalSelector
                     }
                     if showDeadline {deadlineSelector}
-                    if series {
+                    if check == nil {
+                        DeskHint(L("All {0} edges must arrive within {1} ms for waveform transfer.",requested.rawValue,activeDeadline.us/1000))
+                    } else if series {
                         DeskHint(L("Keep all cables disconnected. Manually capture up to four sets with the same settings. If any edge is missing after 40 ms, the series ends. Tested in simulation only."))
                     } else if requestArm==1 {
                         DeskHint(L("Keep cables disconnected. Each wait lasts up to 40 ms. Only a verified stop with zero records allows another wait. Four waits per card, tested in simulation."))
@@ -3444,10 +3454,12 @@ private struct SD200SenseControl: View {
                 }
                 if canLoad(i) {
                     Text(settings.summary(i,qualifiedMHz:profile.band(i))).font(mono(11))
-                    Picker(L("Termination"),selection:i==0 ? edge.load0:edge.load1) {
-                        Text(verbatim:"1 MΩ").tag(false)
-                        Text(verbatim:"50 Ω").tag(true)
-                    }.pickerStyle(.segmented).disabled(!enabled || (capped && center != 0))
+                    if check != nil {
+                        Picker(L("Termination"),selection:i==0 ? edge.load0:edge.load1) {
+                            Text(verbatim:"1 MΩ").tag(false)
+                            Text(verbatim:"50 Ω").tag(true)
+                        }.pickerStyle(.segmented).disabled(!enabled || (capped && center != 0))
+                    }
                 }
                 Picker(canLoad(i) ? L("Coupling"):L("Input {0} · 1 MΩ",i),selection:i==0 ? edge.ac0:edge.ac1) {
                     Text(verbatim:"DC").tag(false)

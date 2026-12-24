@@ -14,8 +14,8 @@ The current driver expects two dual-input PXIe-5160 modules, even when capturing
 
 | Card status | What to expect |
 | --- | --- |
-| Both cards ready for Live and calibration verified | Capture starts on card A at 200 MB/s. The rolling window keeps the most recent 128 MiB in RAM. |
-| Setup required | **Disconnect all external cables** before clicking **Cables disconnected · Reinitialize**. Keep probes, BNC, PFI, trigger and external clock cables disconnected throughout setup and capture. Capture starts only if all checks pass. |
+| Both cards ready for Live and calibration verified | Select BNC or a 10× high-impedance probe per channel and choose **Start Live**. Defaults: card A, 200 MB/s, 128 MiB. |
+| Setup required | **Disconnect all external cables** before clicking **Cables disconnected · Reinitialize**. Configure inputs after setup passes. |
 | One card or an incompatible configuration | Review the connection details in **Devices**. Acquisition remains unavailable until the required pair passes verification. |
 | No cards | ScopeDesk waits on the device screen. Open a recording or choose **Debug** for simulated signals. |
 
@@ -57,9 +57,9 @@ The nominal 1 kHz, 50% source can be switched during Live without stopping acqui
 
 ### Set up Buffer
 
-Choose **Buffer → Fixed length**. The selected Live input and active front end carry over. Set the sample rate in MS/s and samples per input independently of Live. Choose a hardware clock or enter a target within the supported range. Check the actual rate shown before starting. Driver v306 offers 16 single-card rates (1–166.67 MS/s) and eight dual-card rates (1–69.44 MS/s). The default is 50 MS/s. The cards transfer whole DMA blocks and ScopeDesk keeps the requested samples without resampling.
+Choose **Buffer → Fixed length**. The Live cards, input connections, active front end and sample rate carry over. Adjust the rate and samples per input independently of Live. Driver v306 offers 16 single-card rates (1–166.67 MS/s) and eight dual-card rates (1–69.44 MS/s). The cards transfer whole DMA blocks and ScopeDesk keeps the requested samples without resampling.
 
-Disconnect all external signal, probe, trigger and clock cables on both cards. If prompted, prepare the cards first. Once ready, choose **Confirm disconnected · Start capture** to open the result in the main analysis workspace. For onboard hardware triggering, choose **Edge segments** and configure the trigger and segment count. This path has a fixed nominal rate of 2.5 GS/s per input.
+Choose **Start capture** for high-impedance acquisition. Check ratings and grounding; external signal levels and triggering remain unverified. **Edge segments** runs at a fixed nominal 2.5 GS/s per input. The 50 Ω and shared edge tests require disconnected cables.
 
 ScopeDesk starts in Live by default. With driver v305, switching to hardware-triggered single-card Buffer stops Live and keeps its history in RAM. Finish the Buffer transfer or wait for the trigger timeout, then choose **Live** and **Restart Live**. Both paths reuse the same verified driver connection with the Live front-end preset. Save any history you need before replacing it. Choose **Hardware** to inspect the controller, ports and input settings.
 

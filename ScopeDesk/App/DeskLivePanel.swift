@@ -1,5 +1,45 @@
 import SwiftUI
 
+struct DeskConnectionPicker:View {
+    @Binding var wiring:DeskConnections
+    let card:String
+    var edge:Binding<DeskEdgePick>?=nil
+    var preset:TomicFrontPreset?=nil
+
+    var body:some View {
+        VStack(alignment:.leading,spacing:6) {
+            Text(L("Input connections")).font(.headline)
+            ForEach(card=="AB" ? ["A","B"]:[card],id:\.self) { name in
+                ForEach(0..<2,id:\.self) { i in channel(name,i) }
+            }
+            Text(L("Levels refer to the card input. A 10× probe requires 1 MΩ."))
+                .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+        }
+    }
+
+    private func channel(_ name:String,_ i:Int) -> some View {
+        let load=i==0 ? edge?.load0:edge?.load1
+        let offset=i==0 ? edge?.wrappedValue.offset0:edge?.wrappedValue.offset1
+        let span=preset?.range(i) ?? 0
+        let canLoad=load != nil && span>0 && span<=5000 && (span<5000 || offset==0)
+        let selection=Binding<Int>(get:{
+            load?.wrappedValue==true ? 2:wiring[name,i] ? 1:0
+        },set:{ value in
+            guard value != 2 || canLoad else {return}
+            load?.wrappedValue=value==2
+            wiring[name,i]=value==1
+        })
+        return HStack {
+            Text(verbatim:name+String(i)).font(mono(12,.semibold)).foregroundStyle(DeskColor.trace(name+String(i)))
+            Picker(name+String(i),selection:selection) {
+                Text(verbatim:"BNC · 1 MΩ").tag(0)
+                Text(L("10× probe · 1 MΩ")).tag(1)
+                if canLoad || load?.wrappedValue==true {Text(L("50 Ω · disconnected test")).tag(2)}
+            }.labelsHidden().frame(maxWidth:.infinity)
+        }
+    }
+}
+
 struct DeskNavigation: View {
     @ObservedObject var desk: DeskModel
     var hardware: (() -> Void)? = nil
@@ -714,6 +754,11 @@ struct DeskLivePanel:View {
             }.pickerStyle(.segmented).labelsHidden()
             Text(L("CH 0 + CH 1 · 1 Vpp · DC · 1 MΩ · 20 MHz"))
                 .font(.caption).foregroundStyle(DeskColor.muted)
+            #if PXIE_NATIVE_DESK
+            if desk.squareSource==nil {
+                DeskConnectionPicker(wiring:$desk.devices.liveConnections,card:desk.liveCard)
+            }
+            #endif
             Text(desk.liveCard=="AB" ? L("Rate per card"):L("Sample rate")).font(.headline)
             Picker(L("Sample rate"),selection:$desk.liveRate) {
                 ForEach(choices,id:\.self) {item in
@@ -770,10 +815,10 @@ struct DeskLivePanel:View {
                 if desk.recoverySetup != nil {
                     Text(L("Cards connected. Reinitialize to continue.")).foregroundStyle(DeskColor.muted)
                 } else if let plan=desk.liveSetup {
-                    Text(L("Disconnect all probes, signal, trigger and clock cables. Keep them disconnected during setup and capture."))
+                    Text(L("Disconnect all external cables for setup. Configure inputs after setup passes."))
                         .foregroundStyle(DeskColor.amber).font(.caption).fixedSize(horizontal:false,vertical:true)
                     Button {desk.prepareLive(plan)} label: {
-                        Label(L("Cables disconnected · Start Live"),systemImage:"play.fill").frame(maxWidth:.infinity)
+                        Label(L("Confirm disconnected · Prepare cards"),systemImage:"cpu").frame(maxWidth:.infinity)
                     }.buttonStyle(.borderedProminent).tint(DeskColor.accent)
                         .accessibilityIdentifier("desk.prepareLive")
                 } else if desk.liveTarget == nil && !desk.devices.state.linked {

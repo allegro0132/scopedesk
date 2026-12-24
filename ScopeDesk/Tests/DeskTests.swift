@@ -87,17 +87,29 @@ struct DeskTests {
         model.presentLive()
         model.liveCard="A"
         model.liveRate = .mb80
+        model.devices.liveConnections["A",1]=true
+        model.devices.edgeA.load1=true
+        model.devices.edgeB.ac0=true
         model.bufferReference=DeskBufferReference(card:"A",input:1,rising:false,levelMV:-45.1)
         model.openBuffer()
         precondition(model.bufferRate == .mb80 && model.bufferCard=="A" && !model.bufferPaired)
         precondition(model.devices.edgeA.input==1 && !model.devices.edgeA.rising)
         precondition(model.devices.edgeA.steps(1000) == -90)
+        precondition(model.devices.bufferConnections["A",1] && !model.devices.bufferConnections["A",0])
+        precondition(!model.devices.edgeA.load1 && !model.devices.edgeB.ac0)
+        precondition(model.devices.bufferConnections.accepts("A",loadMask:1))
+        precondition(!model.devices.bufferConnections.accepts("A",loadMask:2))
+        precondition(!model.devices.bufferConnections.accepts("A",loadMask:3))
+        precondition(model.devices.bufferConnections.accepts("B",loadMask:3))
+        model.devices.bufferConnections["A",1]=false
+        precondition(model.devices.liveConnections["A",1])
         model.bufferFixed=false
         model.openBuffer()
         model.devices.segmentsA.depth = .four
         model.devices.edgeA.setSteps(71)
         model.openBuffer()
         precondition(model.devices.segmentsA.depth == .four && model.devices.edgeA.steps(1000)==71)
+        precondition(!model.devices.bufferConnections["A",1])
         precondition(!model.sdDisconnected && !model.armed && model.sdTransfer==nil)
         precondition(DeskBufferReference(card:"A",input:1,rising:true,levelMV:260).steps(spanMV:1000)==nil)
         let target=try SD200Target(model.hardware!)

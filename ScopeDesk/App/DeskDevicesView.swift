@@ -23,7 +23,7 @@ struct DeskRecoveryBar: View {
         } else if let plan=desk.recoverySetup {
             HStack(spacing:12) {
                 Image(systemName:"cpu").foregroundStyle(DeskColor.accent)
-                Text(L("Disconnect all probes, signal, trigger and clock cables. Keep them disconnected during setup and capture."))
+                Text(L("Disconnect all external cables for setup. Configure inputs after setup passes."))
                     .fixedSize(horizontal:false,vertical:true)
                 Spacer()
                 Button {desk.reinitialize(plan)} label:{
@@ -1127,6 +1127,12 @@ struct DeskConnectionControls: View {
                 }
             } else if devices.bufferMode && desk.bufferFixed && desk.liveTarget != nil {
                 DeskSection(L("Fixed length"),"memorychip") {
+                    #if PXIE_NATIVE_DESK
+                    if let name=desk.bufferCard,desk.squareSource==nil {
+                        DeskConnectionPicker(wiring:$desk.devices.bufferConnections,card:name)
+                            .disabled(desk.locked)
+                    }
+                    #endif
                     DeskHint(L("The hardware clock sets the sample rate. Each input retains the requested number of samples. Live history stays in RAM."))
                     if let name=desk.bufferCard,let record=DeskBufferRequest(rate:desk.bufferRate,card:name,samples:desk.bufferSamples) {
                         LabeledContent(L("Duration"),value:compact(record.seconds,"s"))
@@ -1370,10 +1376,12 @@ struct DeskBufferBar: View {
         }.disabled(desk.locked || desk.waitingForDevice || devices.scanning)
     }
 
-    @ViewBuilder private func launch(_ title:String, detail:String, action:@escaping () -> Void) -> some View {
+    @ViewBuilder private func launch(_ title:String, detail:String, disconnected:Bool=false, action:@escaping () -> Void) -> some View {
         VStack(alignment:.leading,spacing:4) {
             Text(detail).font(.system(size:13,weight:.semibold)).foregroundStyle(DeskColor.accent)
-            Text(desk.squareSource != nil ? L("10× high-impedance probe only. Disconnect all other sources."):L("Start only with all signal, probe, trigger and external clock cables disconnected from both cards."))
+            Text(disconnected ? L("Start only with all signal, probe, trigger and external clock cables disconnected from both cards.") :
+                 desk.squareSource != nil ? L("10× high-impedance probe only. Disconnect all other sources.") :
+                 L("Check input ratings and grounding. External signal levels and triggering are unverified."))
                 .font(.caption).foregroundStyle(DeskColor.amber)
         }
         Spacer()
@@ -1403,7 +1411,7 @@ struct DeskBufferBar: View {
             blocked(desk.readingTables ? L("Checking cached calibration…"):desk.status)
         } else if let t=target,devices.observation.trusted==desk.hardware {
             if let start=desk.setupPlan(t) {
-                launch(L("Confirm disconnected · Prepare cards"),detail:L("Prepare both cards first. This step does not start capture.")) {
+                launch(L("Confirm disconnected · Prepare cards"),detail:L("Prepare both cards first. This step does not start capture."),disconnected:true) {
                     guard start.accepts(desk.devices.observation,a:desk.devices.a,b:desk.devices.b) else {return}
                     desk.sdDisconnected=true
                     desk.prepareSD200Analog(start)
@@ -1418,7 +1426,7 @@ struct DeskBufferBar: View {
                 } else if desk.bufferReady {
                     let rate=compact(desk.bufferRate.samplesPerSecond,"S/s",digits:7)
                     let span=compact(Double(desk.bufferSamples)/desk.bufferRate.samplesPerSecond,"s")
-                    launch(desk.squareSource==nil ? L("Confirm disconnected · Start capture"):L("Start capture"),detail:L("Actual hardware rate · {0} per input · {1} · immediate start",rate,span)) {
+                    launch(L("Start capture"),detail:L("Actual hardware rate · {0} per input · {1} · immediate start",rate,span)) {
                         desk.captureBuffer()
                     }
                 } else {
@@ -1430,8 +1438,9 @@ struct DeskBufferBar: View {
                 let menu=SD200Operations.buffer(SD200SingleStreams(t,preferred:desk.sdSeconds).actions,preferred:devices.preferred)
                 if let plan=desk.bufferPlan(t,menu:menu) {
                     let slope=plan.sense.map {$0.rising ? " ↑":" ↓"} ?? ""
-                    launch(L("Confirm disconnected · Start capture"),detail:plan.title+slope+" · "+L("Nominal 2.5 GS/s")) {
-                        desk.prepareBufferEdge(t,start:true)
+                    let test = !plan.highImpedanceBuffer
+                    launch(test ? L("Confirm disconnected · Start test"):L("Start capture"),detail:plan.title+slope+" · "+L("Nominal 2.5 GS/s"),disconnected:test) {
+                        desk.prepareBufferEdge(t,start:true,confirmedDisconnected:test)
                     }
                 } else if let card=menu.onlyCard,card != devices.selectedCard {
                     Text(L("Next operation · card {0}",card))
@@ -1445,8 +1454,9 @@ struct DeskBufferBar: View {
                     let repeatArm=InputReport.repeatable(t.cards.map(\.probe))==name
                     let edge=menu.selected == .sharedInput ? devices.sharedEdge:(name=="A" ? devices.edgeA:devices.edgeB)
                     if !desk.bufferTimingReady || (repeatArm && desk.sdInputs.last?.card != name) {
-                        launch(L("Confirm disconnected · Start capture"),detail:L("Calibration will be checked before capture. No data will be taken if verification fails.")) {
-                            desk.prepareBufferEdge(t,start:true)
+                        let test=menu.selected == .sharedInput || edge.load0 || edge.load1
+                        launch(test ? L("Confirm disconnected · Start test"):L("Start capture"),detail:L("Calibration will be checked before capture. No data will be taken if verification fails."),disconnected:test) {
+                            desk.prepareBufferEdge(t,start:true,confirmedDisconnected:test)
                         }
                     } else if edge.inMillivolts {
                         blocked(L("Apply the trigger level in Advanced options, then start capture."))

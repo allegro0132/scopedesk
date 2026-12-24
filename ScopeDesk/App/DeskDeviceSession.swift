@@ -265,7 +265,25 @@ struct DeskDeviceJump:Equatable {
     let token=UUID()
 }
 
+/// Physical connection declarations. The driver always receives thresholds
+/// and reports voltages at the card input, independent of probe attenuation.
+struct DeskConnections: Equatable, Sendable {
+    private var probes=Set<String>()
+    subscript(_ card:String,_ input:Int) -> Bool {
+        get {probes.contains(card+String(input))}
+        set {
+            let key=card+String(input)
+            if newValue {probes.insert(key)} else {probes.remove(key)}
+        }
+    }
+    func accepts(_ card:String,loadMask:Int) -> Bool {
+        (0...3).contains(loadMask) && (0...1).allSatisfy { loadMask & (1 << $0)==0 || !self[card,$0] }
+    }
+}
+
 struct DeskDevices {
+    var liveConnections=DeskConnections()
+    var bufferConnections=DeskConnections()
     var jump:DeskDeviceJump?
     var saved: [Int: DeskInputPreset] = [:]
     var back: DeskDeviceReturn?
@@ -346,6 +364,8 @@ struct DeskDevices {
     }
 
     mutating func clearSetup() {
+        liveConnections=DeskConnections()
+        bufferConnections=DeskConnections()
         viewedInputs.removeAll()
         resetPositions()
         preferred = nil
@@ -653,10 +673,7 @@ extension DeskModel {
         guard launch, !Task.isCancelled, !locked, !waitingForDevice, canShowStartupLive,
               devices.observation == result else { return }
         presentLive()
-        // Hotplug and manual scans may show Live but never arm the hardware.
-        if previous.state == .idle && !force && !revalidate && tablePreview == .loaded {
-            startLive()
-        }
+        // Leave the input declarations editable until the operator starts Live.
     }
 
     private var canShowStartupLive:Bool {
@@ -779,9 +796,15 @@ extension DeskModel {
 
     func openBuffer() {
         guard !locked else {return}
-        if showingLive && liveRecording?.replay != true {
+        let fromLive=showingLive && liveRecording?.replay != true
+        if fromLive {
             bufferPaired = (liveRecording?.cards ?? liveCard)=="AB"
             bufferRate = liveRecording?.receipt.rate ?? liveRate
+            devices.bufferConnections=devices.liveConnections
+            // Live always uses DC, 1 MΩ and zero offset. Never resurrect a
+            // prior Buffer relay request when returning from Live.
+            devices.edgeA.resetPath()
+            devices.edgeB.resetPath()
         }
         if bufferPaired && bufferRate.pairSelector == nil {bufferRate = .mb200}
         let selected = !devices.trigger && devices.displaying && !showingLive ?
@@ -793,10 +816,6 @@ extension DeskModel {
         devices.bufferMode=true
         selectBufferMethod()
         if let reference { applyBufferReference(reference) }
-        if !bufferFixed,let target=hardware.flatMap({try? SD200Target($0)}) {
-            let menu=SD200Operations.buffer(target.actions(seconds:sdSeconds),preferred:devices.preferred)
-            if let next=menu.onlyCard,next != devices.selectedCard {focusOperation(menu)}
-        }
         devices.jump=DeskDeviceJump(place:.overview)
     }
 
@@ -974,6 +993,13 @@ struct DeskBufferReference {
     }
 }
 
+extension SD200Plan {
+    var highImpedanceBuffer:Bool {
+        guard case .input=action,let sense else {return false}
+        return sense.held.loadMask==0 && !pfi1
+    }
+}
+
 extension DeskModel {
     func applyBufferReference(_ reference: DeskBufferReference) {
         guard !locked, devices.bufferMode, (0...1).contains(reference.input),
@@ -981,7 +1007,6 @@ extension DeskModel {
         else { return }
         if let hardware, let target=try? SD200Target(hardware) {
             if target.actions(seconds:sdSeconds).contains(.input(reference.card)) {devices.preferred = .hardware}
-            else if !bufferFixed {return}
         }
         focusDevice(index,input:reference.input)
         var pick=reference.card=="B" ? devices.edgeB:devices.edgeA
@@ -1016,6 +1041,7 @@ extension DeskModel {
                  TomicFrontPreset(snapshot:target.cards[name=="A" ? 0:1].probe)) else { return nil }
         if !shared, InputReport.repeatable(target.cards.map(\.probe))==name {
             guard let old=sdInputs.last, old.card==name, old.canWait || old.canPair, let c=old.choice,
+                  devices.bufferConnections.accepts(name,loadMask:c.held.loadMask),
                   old.verified(profile:profile,choice:c,row:target.cards[name=="A" ? 0:1].probe) else {return nil}
             return SD200Plan(target:target,action:action,sense:c,inputDepth:old.depth,inputOrigin:old.origin,
                              inputArm:old.arm+1,inputHoldoff:old.holdoff,inputSeries:old.series)
@@ -1024,6 +1050,7 @@ extension DeskModel {
         let draft = shared ? devices.segmentsAB : (name=="A" ? devices.segmentsA : devices.segmentsB)
         let limit = draft.waitLimit(target.version,joint:shared)
         guard let choice=DeskEdgeEstimate(edge,profile:profile)?.choice,
+              shared || devices.bufferConnections.accepts(name,loadMask:choice.held.loadMask),
               DeskSegmentBudget(draft,version:target.version,joint:shared) != nil,
               draft.holdoff.fits(draft.depth,deadline:limit,version:target.version) else { return nil }
         if shared {
