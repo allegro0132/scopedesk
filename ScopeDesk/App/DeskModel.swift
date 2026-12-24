@@ -593,7 +593,7 @@ final class DeskModel: ObservableObject {
                 }
                 var events:TriggerSearch.Result?
                 var selectedEvent:TriggerSearch.Match?
-                if !full,let settings,let i=template.channels.firstIndex(of:channel),settings.length<=available {
+                if !full || analysisLimit != nil,let settings,let i=template.channels.firstIndex(of:channel),settings.length<=available {
                     let target=Int((Double(available-1)*targetFraction).rounded())
                     // Always search at the buffer setpoint. Moving the viewport
                     // changes the delay from that edge, never the search target.
@@ -616,7 +616,7 @@ final class DeskModel: ObservableObject {
                 window.events=events
                 window.selectedEvent=selectedEvent
                 window.plotPosition=plotPosition
-                window.aligned=selectedEvent != nil && !panned
+                window.aligned=selectedEvent != nil && !panned && !full
                 let first=available-window.behind-window.span
                 window.visibleEvents=(events?.matches ?? []).filter {(first..<(first+window.span)).contains($0.index)}
                 let next=try DeskPage(window.frame,math:math,bins:window.bins,scales:scales)

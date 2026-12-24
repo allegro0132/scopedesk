@@ -518,7 +518,7 @@ struct DeskInspector: View {
                 if desk.panTrigger != nil {
                     DeskHint(L("Panning changes the time offset. Live continues updating at the selected trigger position."))
                 } else if desk.historyView != nil {
-                    LabeledContent(L("History in RAM"),value:L("Records found · {0}",desk.totalMatches))
+                    LabeledContent(L("Analysis window"),value:L("Records found · {0}",desk.totalMatches))
                     DeskHint(L("Search the analysis window. Pulse width and holdoff use the original sample rate."))
                 } else {
                     DeskHint(L("Length, width, holdoff and delay are in samples. Search the current page for complete records. Relative time starts at the trigger event."))

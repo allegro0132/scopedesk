@@ -1306,6 +1306,7 @@ enum DeskDeviceTests {
             desk.plot = .spectrum
             await desk.refreshHistory(memory)
             precondition(desk.current?.spectrum?.sampleCount==n && desk.frame.count==n)
+            precondition(desk.totalMatches==(n>=65536 ? 1:0))
             desk.plot = .time
             await desk.refreshHistory(memory)
             precondition(desk.frame.count==n/4)

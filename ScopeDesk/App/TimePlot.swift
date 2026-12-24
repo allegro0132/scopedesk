@@ -752,7 +752,10 @@ struct Overview: View {
                 if let lane = lanes.first(where: { $0.name == (logical ? desk.logic.data : desk.primary) }) ?? lanes.first {
                     let index=overview?.traces[lane.name] ?? lane.index
                     let source=index.samples
-                    let range=overview == nil ? view.bounds:source.indices
+                    // The requested analysis size may already be published
+                    // while the previous preview still supplies the trace.
+                    let range=overview == nil ? view.bounds.clamped(to:source.indices):source.indices
+                    guard !range.isEmpty else {return}
                     let ext = index.extrema(range)
                     let mini = Lane(name: lane.name, index: index, color: lane.color,
                                     center: (source[ext.low] + source[ext.high]) * 0.5,

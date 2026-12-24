@@ -773,11 +773,7 @@ struct DeskLivePanel:View {
                 }
             }
         } label:{
-            HStack(spacing:4) {
-                Text(L("Analysis window"))
-                Text(sampleCountText(selected)).font(mono(11))
-                Image(systemName:"chevron.down").font(.caption2)
-            }
+            Text(verbatim:L("Analysis window")+" · "+sampleCountText(selected)).font(mono(11))
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .help(L("Latest samples per input used for triggering and spectrum analysis."))
             .accessibilityIdentifier("desk.analysisWindow")
