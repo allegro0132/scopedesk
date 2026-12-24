@@ -1205,6 +1205,9 @@ struct DeskConnectionControls: View {
 struct DeskDriverGuide: View {
     @ObservedObject var desk: DeskModel
 
+    @State private var confirmRemoval=false
+    @State private var removalSnapshot=DeskDriverCheck.idle
+
     private func version(_ port: Int) -> String {
         guard let card = desk.devices.list.first(where: { $0.port == port }),
               let version = card.probe["ProbeVersion"] else { return "—" }
@@ -1214,10 +1217,11 @@ struct DeskDriverGuide: View {
     private func instruction(_ step: DeskDriverStep) -> String {
         switch step {
         case .previousUpdate(let old, let active):
-            if desk.devices.state == .empty {
-                return L("Waiting for v{0} to exit. Check again before updating v{1}.", old, active)
-            }
-            return L("macOS enabled v{1}, but v{0} is still exiting. Close other capture apps and check again. If this persists, save your work and restart the Mac. Leave MXI cables connected.", old, active)
+            return L("v{0} is still exiting while v{1} is enabled. Remove ScopeDesk (PXIeProbe) in Driver Extensions, then return to reactivate.",old,active)
+        case .waitingForRemoval: return L("macOS is still removing the driver. Check again when it disappears from Driver Extensions.")
+        case .removingDriver: return L("Waiting for macOS to remove the ScopeDesk driver…")
+        case .confirmRemoval: return L("Approve removal of ScopeDesk (PXIeProbe) in macOS, then return here.")
+        case .reactivate: return L("Reactivate the bundled driver and approve the macOS prompt. ScopeDesk will check both cards.")
         case .attach: return L("The new driver is enabled. ScopeDesk will check both cards when they are detected.")
         case .checking: return L("Checking the driver with macOS…")
         case .install, .update:
@@ -1226,7 +1230,7 @@ struct DeskDriverGuide: View {
             return L("Keep ScopeDesk open. In General → Login Items & Extensions → Drivers, enable ScopeDesk (PXIeProbe) and approve the macOS prompt.")
         case .verifying: return L("Checking the driver on both cards…")
         case .reconnect:
-            return L("Waiting for both cards. Keep MXI cables connected. If the old driver stays attached, save your work and restart the Mac.")
+            return L("Open General → Login Items & Extensions → Drivers. Remove only ScopeDesk (PXIeProbe), then return here to reactivate. If only a switch appears, use Remove driver here.")
         case .restart:
             return L("macOS requires a restart to finish this update. Save your work before restarting.")
         case .newerApp:
@@ -1251,25 +1255,46 @@ struct DeskDriverGuide: View {
                 }
                 Spacer(minLength: 0)
                 switch step {
-                case .checking, .verifying:
+                case .checking, .verifying, .removingDriver:
                     ProgressView().controlSize(.small)
                 case .install, .update:
                     Button(step == .install ? L("Enable driver") : L("Update driver"), action: desk.enableDriver)
                         .buttonStyle(.borderedProminent).accessibilityIdentifier("desk.driver.activate")
-                case .approval:
+                case .reactivate:
+                    Button(L("Reactivate driver"),action:desk.enableDriver)
+                        .buttonStyle(.borderedProminent).accessibilityIdentifier("desk.driver.reactivate")
+                case .approval,.confirmRemoval:
                     Button(L("Open Login Items & Extensions"), action: desk.openDriverSettings)
                         .buttonStyle(.borderedProminent)
-                case .previousUpdate, .attach, .reconnect, .restart, .newerApp: EmptyView()
+                case .previousUpdate, .reconnect:
+                    Button(L("Open Login Items & Extensions"),action:desk.openDriverRepair)
+                        .buttonStyle(.borderedProminent).accessibilityIdentifier("desk.driver.settings")
+                case .attach, .waitingForRemoval:
+                    Button(L("Open Login Items & Extensions"),action:desk.openDriverRepair)
+                case .restart, .newerApp: EmptyView()
                 }
-                if step != .checking && step != .verifying {
-                    Button(L("Check again"), action: desk.rescanDevices)
+                if desk.mayRemoveDriver {
+                    Button(L("Remove driver…")) {
+                        removalSnapshot=desk.driverCheck
+                        confirmRemoval=true
+                    }.accessibilityIdentifier("desk.driver.remove")
+                }
+                if step != .checking && step != .verifying && desk.driverRequest==nil {
+                    Button(L("Check again"), action: desk.retryDriverCheck)
                 }
             }
-            .disabled(desk.locked || desk.waitingForDevice || desk.devices.scanning)
+            .disabled(desk.locked || desk.waitingForDevice || desk.devices.scanning || desk.releasingDrivers)
+            .confirmationDialog(L("Remove the ScopeDesk driver?"),isPresented:$confirmRemoval,titleVisibility:.visible) {
+                Button(L("Remove driver"),role:.destructive) {desk.removeDriver(confirmed:removalSnapshot)}
+                Button(L("Cancel"),role:.cancel) {}
+            } message: {
+                Text(L("Both cards will disconnect. Close other capture apps. Saved recordings stay on disk. Reactivate the driver here after removal."))
+            }
             .padding(16).background(DeskColor.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-                if case .previousUpdate = step { desk.rescanDevices() }
-                else if step == .approval || step == .reconnect || step == .restart { desk.rescanDevices() }
+                if desk.continuingDriverUpdate || step == .approval || step == .reconnect || step == .restart {
+                    desk.rescanDevices()
+                }
             }
         }
     }

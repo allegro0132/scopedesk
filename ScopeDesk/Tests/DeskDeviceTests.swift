@@ -1732,6 +1732,32 @@ enum DeskDeviceTests {
         let data=Data([other,old,good].joined(separator:"\n").utf8)
         let listed=[DeskDriverEntry(build:241,state:.enabled),.init(build:240,state:.removing)]
         precondition(DeskDriverEntry.parse(data)==listed)
+        // Real upgrade topology: v308 enabled, both cards still running v306,
+        // plus a much older registration that is being uninstalled.
+        let active308="*\t*\t"+prefix+"(1.307/308)\tPXIeProbe\t[activated enabled]"
+        let retiring="\t\t"+prefix+"(1.305/306)\tPXIeProbe\t[terminating for upgrade via delegate]"
+        let obsolete="\t\t"+prefix+"(1.291/292)\tPXIeProbe\t[uninstalling]"
+        let installed=DeskDriverEntry.parse(Data([retiring,obsolete,active308].joined(separator:"\n").utf8))!
+        let check=DeskDriverCheck.observed(installed)
+        precondition(DeskDriverStep.resolve(check,target:308,versions:[306,306],incompatible:true) == .reconnect)
+        precondition(DeskDriverEntry.canRemove(check,target:308))
+        precondition(!DeskDriverEntry.canRemove(check,target:307))
+        precondition(!DeskDriverEntry.canRemove(.unavailable,target:308))
+        precondition(!DeskDriverEntry.canRemove(.observed([.init(build:308,state:.approval)]),target:308))
+        precondition(!DeskDriverEntry.canRemove(.observed([.init(build:308,state:.enabled),.init(build:306,state:.enabled)]),target:308))
+        precondition(DeskDriverStep.resolve(check,target:308,versions:[nil,nil],incompatible:false) == .attach)
+        let removed=DeskDriverCheck.observed(Array(installed.dropFirst()))
+        for hasOldCards in [false,true] {
+            let step=DeskDriverStep.resolve(removed,target:308,versions:hasOldCards ? [306,306]:[],incompatible:hasOldCards)
+            precondition(step.recovering(true) == .reactivate && step.recovering(false)==step)
+        }
+        for step:DeskDriverStep in [.approval,.restart,.newerApp,.checking,.reconnect,.previousUpdate(306,307)] {
+            precondition(step.recovering(true)==step)
+        }
+        precondition(DeskDeviceState.empty.awaitingDriverPair && DeskDeviceState.single.awaitingDriverPair &&
+                     DeskDeviceState.controller.awaitingDriverPair && !DeskDeviceState.ready.awaitingDriverPair)
+        print("Driver recovery: blocked update, manual removal, transient detach and explicit reactivation passed")
+
         func step(_ state: DeskDriverEntry.State, _ versions: [Int?] = [304,304]) -> DeskDriverStep {
             DeskDriverStep.resolve(.observed([.init(build:305,state:state),.init(build:304,state:.removing)]),
                                    target:305,versions:versions,incompatible:true)
@@ -1746,6 +1772,7 @@ enum DeskDeviceTests {
         precondition(mayRelease(306,306) && !mayRelease(306,306,active:false))
         precondition(!mayRelease(306,306,protocolVersion:0) && !mayRelease(305,305))
         precondition(!mayRelease(306,307) && !mayRelease(307,307))
+        precondition(step(.removing).recovering(true) == .waitingForRemoval)
         precondition(step(.enabled) == .reconnect && step(.enabled,[305,304]) == .reconnect)
         precondition(step(.approval) == .approval && step(.disabled) == .approval)
         precondition(step(.reboot) == .restart && step(.enabled,[306,nil]) == .newerApp)

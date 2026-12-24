@@ -50,6 +50,13 @@ enum DeskDriverCheck:Equatable,Sendable {
 }
 
 extension DeskDeviceState {
+    var awaitingDriverPair:Bool {
+        switch self {
+        case .empty,.controller,.single,.interrupted: return true
+        default: return false
+        }
+    }
+
     var needsDriverInfo:Bool {
         switch self {
         case .noService,.incompatible,.changed,.hostMissing,.hostInvalid,.accessDenied,.fault:return true
@@ -73,7 +80,7 @@ extension DeskModel {
         var inspect = origin.state.needsDriverInfo && !origin.endpoints.isEmpty
         #if PXIE_NATIVE_DESK
         // Keep the in-progress upgrade visible while the legacy driver unloads.
-        if continuingDriverUpdate && origin.state == .empty { inspect = true }
+        if continuingDriverUpdate && origin.state.awaitingDriverPair { inspect = true }
         #endif
         guard inspect else {
             clearDriverInfo()
@@ -111,8 +118,15 @@ extension DeskModel {
 
 /// Registration and card attachments can change independently during replacement.
 enum DeskDriverStep: Equatable {
-    case previousUpdate(Int, Int), attach
+    case previousUpdate(Int, Int), attach, removingDriver, confirmRemoval, reactivate, waitingForRemoval
     case checking, install, update, approval, verifying, reconnect, restart, newerApp
+
+    // A disabled registration still exists. Only offer a fresh activation
+    // after the system no longer lists an enabled or pending target.
+    func recovering(_ repairing:Bool) -> Self {
+        if repairing && (self == .install || self == .update) {return .reactivate}
+        return self
+    }
 
     static func resolve(_ check: DeskDriverCheck, target: Int, versions: [Int?],
                         incompatible: Bool) -> Self {
@@ -126,8 +140,8 @@ enum DeskDriverStep: Equatable {
             switch entries.first(where: { $0.build == target })?.state {
             case .approval, .disabled: return .approval
             case .reboot: return .restart
-            case .removing: return .reconnect
-            case .enabled: return versions.isEmpty ? .attach : .reconnect
+            case .removing: return .waitingForRemoval
+            case .enabled: return versions.compactMap({$0}).isEmpty ? .attach : .reconnect
             default: break
             }
             if let enabled = entries.first(where: { $0.build < target && $0.state == .enabled }) {
@@ -144,6 +158,12 @@ enum DeskDriverStep: Equatable {
 }
 
 extension DeskDriverEntry {
+    static func canRemove(_ check:DeskDriverCheck,target:Int) -> Bool {
+        guard case .observed(let entries)=check,
+              !entries.contains(where:{$0.build>target || $0.state == .reboot || $0.state == .approval}) else {return false}
+        return entries.filter { $0.state == .enabled || $0.state == .disabled }.count == 1
+    }
+
     static func canRetire(_ entries: [Self], target: Int, cards: [InstrumentStatus.Card]) -> Bool {
         guard cards.map(\.port) == [2,3], let old = cards.first?.probe["ProbeVersion"],
               old >= 306, old < target, entries.filter({ $0.state == .enabled }).map(\.build) == [target],

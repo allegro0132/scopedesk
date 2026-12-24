@@ -983,16 +983,44 @@ final class DeskModel: ObservableObject {
     private var upgradeCards: [UInt64]?
     private var upgradeDeadline: ContinuousClock.Instant?
     private var attemptedServices: [UInt64] = []
+    @Published private(set) var repairingDriver=false
+    @Published private(set) var releasingDrivers=false
+
+    var mayRemoveDriver:Bool {
+        guard driverRequest==nil,!releasingDrivers,!locked,!waitingForDevice,!devices.scanning,
+              squareSource==nil,squareLease==nil,!squareStopping,liveActive==nil,bufferCapture==nil,
+              continuous==nil,!resettingPair,
+              DeskDriverEntry.canRemove(driverCheck,target:SD200Target.versionNumber) else {return false}
+        switch driverStep {
+        case .previousUpdate,.reconnect,.approval: return true
+        case .update,.reactivate: return driverMessage != nil
+        default: return false
+        }
+    }
+
+    func openDriverRepair() {
+        continuingDriverUpdate=true
+        repairingDriver=true
+        driverMessage=nil
+        openDriverSettings()
+    }
+
+    func retryDriverCheck() {
+        guard driverRequest==nil,!releasingDrivers,!locked,!devices.scanning else {return}
+        attemptedServices=[]
+        driverMessage=nil
+        rescanDevices()
+    }
 
     var driverStep: DeskDriverStep? {
         guard devices.state == .noService || devices.state == .incompatible ||
-              (continuingDriverUpdate && devices.state == .empty) else { return nil }
+              (continuingDriverUpdate && devices.state.awaitingDriverPair) else { return nil }
         let versions = devices.observation.status?.cards.map { $0.probe["ProbeVersion"] } ?? []
         let step = DeskDriverStep.resolve(driverCheck, target: SD200Target.versionNumber,
                                           versions: versions, incompatible: devices.state == .incompatible)
-        if step == .newerApp { return step }
+        if step == .newerApp || step == .restart { return step }
         if case .previousUpdate = step, driverRequest == nil, driverProgress != .restart { return step }
-        return driverProgress ?? step
+        return driverProgress ?? step.recovering(repairingDriver)
     }
 
     func openDriverSettings() {
@@ -1002,19 +1030,37 @@ final class DeskModel: ObservableObject {
     }
 
     func enableDriver() {
-        guard !locked, !waitingForDevice, !devices.scanning, driverRequest == nil,
-              driverStep == .install || driverStep == .update else { return }
+        guard driverStep == .install || driverStep == .update || driverStep == .reactivate else {return}
+        requestDriver(activate:true)
+    }
+
+    func removeDriver(confirmed:DeskDriverCheck) {
+        guard mayRemoveDriver,driverCheck==confirmed else {return}
+        requestDriver(activate:false)
+    }
+
+    private func requestDriver(activate:Bool) {
+        guard !locked,!waitingForDevice,!devices.scanning,driverRequest==nil,!releasingDrivers else {return}
         do { try SD200Plan.checkedHost() } catch { driverMessage = error.scopeDescription; return }
         driverMessage = nil
-        if !devices.bufferMode && liveRecording == nil && playback == nil { presentLive() }
-        rememberUpgradeCards()
-        driverProgress = .checking
+        continuingDriverUpdate=true
+        if activate {
+            if !devices.bufferMode && liveRecording == nil && playback == nil { presentLive() }
+            rememberUpgradeCards()
+            attemptedServices=[]
+        } else {
+            repairingDriver=true
+            upgradeCards=nil
+            upgradeDeadline=nil
+        }
+        driverProgress = activate ? .checking : .removingDriver
         driverRequest = ExtensionRequest { [weak self] message, code in
             Task { @MainActor in
                 guard let self, let request = self.driverRequest else { return }
                 guard let code else {
-                    if self.driverProgress != .approval {
-                        self.driverProgress = .approval
+                    let approval:DeskDriverStep = activate ? .approval : .confirmRemoval
+                    if self.driverProgress != approval {
+                        self.driverProgress = approval
                         self.openDriverSettings()
                     }
                     return
@@ -1022,9 +1068,14 @@ final class DeskModel: ObservableObject {
                 self.driverRequest = nil
                 if code != 0 {
                     self.upgradeCards = nil
-                    self.driverMessage = request.extensionNotFound
-                        ? L("macOS could not activate the driver (Code 4). Check again after the previous update finishes. If this persists, reinstall ScopeDesk in Applications.")
-                        : message
+                    if !activate {
+                        self.driverMessage = request.extensionNotFound ? nil :
+                            L("macOS did not finish removal. Check ScopeDesk in Driver Extensions.")
+                    } else {
+                        self.driverMessage = request.extensionNotFound
+                            ? L("Activation failed (Code 4). Check Driver Extensions and use the copy of ScopeDesk in Applications.")
+                            : message
+                    }
                     self.driverProgress = nil
                     self.rescanDevices()
                     return
@@ -1032,13 +1083,16 @@ final class DeskModel: ObservableObject {
                 if request.restartRequired {
                     self.upgradeCards = nil
                     self.driverProgress = .restart
-                } else {
+                } else if activate {
                     self.verifyReplacement()
+                } else {
+                    self.driverProgress=nil
+                    self.clearDriverInfo()
                 }
                 self.rescanDevices()
             }
         }
-        driverRequest?.submit(activate:true)
+        driverRequest?.submit(activate:activate)
     }
 
     private func rememberUpgradeCards() {
@@ -1065,11 +1119,10 @@ final class DeskModel: ObservableObject {
     func resumeDriverUpgrade(_ entries: [DeskDriverEntry]) {
         if case .previousUpdate = driverStep {
             continuingDriverUpdate = true
-            driverMessage = nil
             return
         }
         if driverStep == .attach { driverMessage = nil }
-        guard !locked, !waitingForDevice, driverRequest == nil, driverProgress != .restart,
+        guard !locked, !waitingForDevice, !releasingDrivers, driverRequest == nil, driverProgress != .restart,
               devices.state == .incompatible, let status = devices.observation.status,
               entries.contains(.init(build: SD200Target.versionNumber, state: .enabled)) else { return }
         let services = status.cards.compactMap(\.serviceID)
@@ -1077,13 +1130,19 @@ final class DeskModel: ObservableObject {
         if upgradeCards == nil { rememberUpgradeCards() }
         guard DeskDriverEntry.canRetire(entries, target: SD200Target.versionNumber, cards: status.cards) else { return }
         attemptedServices = services
+        continuingDriverUpdate=true
+        releasingDrivers=true
         verifyReplacement()
         Task {
             do {
                 try await Task.detached(priority: .userInitiated) { try TopazClient.retirePair(status) }.value
             } catch {
-                driverMessage = L("The cards could not be released together. Close other capture apps and check again.")
+                if !devices.state.linked {
+                    driverProgress=nil
+                    driverMessage = L("Both cards could not be released. Close other capture apps and retry, or remove the driver.")
+                }
             }
+            releasingDrivers=false
             rescanDevices()
         }
     }
@@ -1103,6 +1162,7 @@ final class DeskModel: ObservableObject {
     func clearResolvedDriverRequest() {
         guard devices.state.linked, driverRequest == nil else { return }
         if continuingDriverUpdate { continuingDriverUpdate = false }
+        if repairingDriver { repairingDriver=false }
         if driverProgress != nil { driverProgress = nil }
         if driverMessage != nil { driverMessage = nil }
     }
