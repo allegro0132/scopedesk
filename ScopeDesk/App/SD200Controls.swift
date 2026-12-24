@@ -442,7 +442,7 @@ struct SD200Controls: View {
                 if let next {desk.selectMethod(next,for:target)}
             }))
         }
-        if desk.devices.displaying, let name=menu.onlyCard {
+        if desk.devices.displaying,!desk.devices.bufferMode,let name=menu.onlyCard {
             if desk.devices.selectedCard != name || desk.devices.trigger {
                 Label(L("Next operation · card {0}",name),systemImage:"scope")
                     .font(.callout.weight(.medium)).foregroundStyle(DeskColor.amber)

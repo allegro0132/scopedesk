@@ -217,6 +217,11 @@ enum DeskDevicePanels {
                 if key.hasPrefix("buffer-mode-") {
                     model.bufferFixed = !key.contains("-edge-")
                     model.openBuffer()
+                    if key.contains("-timeout-") {
+                        model.focusDevice(1,input:1)
+                        guard let timeout=model.bufferTimeout,timeout.card=="A",timeout.received==0,
+                              timeout.requested==2,!timeout.retry,model.sdRecording==nil else {throw ScopeError(key)}
+                    }
                     guard model.devices.bufferMode,model.devices.displaying,!model.showingLive,
                           model.devices.preferred?.group == .finite,!model.armed,model.sdTransfer==nil else {throw ScopeError(key)}
                 }
@@ -1055,6 +1060,12 @@ enum DeskDevicePanels {
                             InputReport.publication(key,2,13,6500,1378)] {
                 let next=try SD200Target(F.status(pair(row.merging(receipt){_,new in new})))
                 guard next.liveRound(card:"A")==2 else {throw ScopeError("Missing Live after Buffer")}
+                let timeout=DeskBufferTimeout(next,card:"A")
+                guard (timeout != nil)==(receipt["InputRecords"]==0),DeskBufferTimeout(next,card:"B")==nil
+                else {throw ScopeError("Unexpected Buffer timeout")}
+                if timeout != nil {
+                    _=try await snapshot("buffer-mode-edge-timeout-zh",pair(row.merging(receipt){_,new in new}),wide:true)
+                }
             }
             var bad=row
             bad["RollingReturned"]=0

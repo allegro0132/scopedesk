@@ -3066,6 +3066,7 @@ final class DeskModel: ObservableObject {
             devices.pair.resetStart()
         }
         sdTransfer=DeskTransfer(plan)
+        let edgeAnalysis=devices.bufferMode && !bufferFixed && plan.action.readsInput
         if plan.action.seconds>0 { sdStop = stop }
         request.monitorCache = false
         hardware = nil
@@ -3097,7 +3098,14 @@ final class DeskModel: ObservableObject {
                     let source=DeskStreamSession.needsA(plan.action) ? memory?.folder:previous
                     let result = try plan.run(previous: source, stop: stop, monitor:monitor,finite:finite,
                                               memory:memory,previousPair:priorPair)
-                    let page = Result {try result.recording.map { try DeskPage($0.frame(page: $0.focus)) }}
+                    let page = Result {try result.recording.map { item in
+                        if edgeAnalysis,item.supportsPairs,
+                           let view=try? DeskPage(item.frame(page:item.focus,previewPairs:true,
+                               nominalClock:item.supportsNominalClock,estimateMV:item.hasScale)) {
+                            return view
+                        }
+                        return try DeskPage(item.frame(page:item.focus))
+                    }}
                     // A missing preview must never discard a committed record.
                     // Only refresh from the signed cache, never from a draft.
                     var loaded: [TomicProfile]?
@@ -3132,6 +3140,19 @@ final class DeskModel: ObservableObject {
                     if let report=result.report { sdReports=[report] }
                     let groups=DeskJointHistory.captured(item,after:sdJointHistory)
                     showSD200(item, item.focus, next,groups:groups,runs:runs)
+                    if edgeAnalysis {
+                        devices.bufferMode=false
+                        showingLive=false
+                        hidden=[]
+                        stacked=true
+                        if let input=plan.sense?.input {
+                            let lane=sdPreviewPairs ? input:2*input
+                            if next.frame.channels.indices.contains(lane) {
+                                select(next.frame.channels[lane])
+                            }
+                        }
+                        placeCursors()
+                    }
                 } else if let summary=result.duoNoStart,let levels=result.quietLevels,
                           levels.matches(summary.cards[0]) {
                     sdTrims=result.readbacks

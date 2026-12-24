@@ -285,7 +285,7 @@ struct DeskDeviceWorkspace: View {
                         if let match,settingsFirst {
                             DeskJointShelf(desk:desk,match:match).id(DeskDeviceJump.Place.recordings)
                         }
-                        if !(devices.bufferMode && desk.bufferFixed), !devices.trigger, let target = desk.hardware.flatMap({ try? SD200Target($0) }) {
+                        if !(devices.bufferMode && (desk.bufferFixed || desk.bufferTimeout != nil)), !devices.trigger, let target = desk.hardware.flatMap({ try? SD200Target($0) }) {
                             let paths=desk.analogPaths(target)
                             if !paths.isEmpty {DeskAnalogPanel(desk:desk,target:target,paths:paths)}
                         }
@@ -1125,6 +1125,12 @@ struct DeskConnectionControls: View {
                         }.disabled(desk.locked || desk.waitingForDevice || devices.scanning)
                     }
                 }
+            } else if let timeout=desk.bufferTimeout {
+                DeskSection(L("Trigger timeout"),"clock") {
+                    DeskHint(timeout.detail)
+                    DeskHint(timeout.retry ? L("Retry with the same trigger settings.") :
+                        L("Fixed length captures immediately without waiting for an edge."))
+                }.id(DeskDeviceJump.Place.controls)
             } else if devices.bufferMode && desk.bufferFixed && desk.liveTarget != nil {
                 DeskSection(L("Fixed length"),"memorychip") {
                     #if PXIE_NATIVE_DESK
@@ -1434,6 +1440,24 @@ struct DeskBufferBar: View {
                 }
             } else if desk.squareSource != nil {
                 blocked(L("Switch off PFI 1 or use Fixed length."))
+            } else if let timeout=desk.bufferTimeout {
+                VStack(alignment:.leading,spacing:4) {
+                    Label(timeout.summary,systemImage:"clock").font(.headline).foregroundStyle(DeskColor.amber)
+                    Text(timeout.detail).font(.callout)
+                }
+                Spacer()
+                if timeout.retry {
+                    let test=timeout.trigger.held.loadMask != 0
+                    Button(test ? L("Confirm disconnected · Start test"):L("Retry capture")) {
+                        desk.prepareBufferEdge(t,start:true,confirmedDisconnected:test)
+                    }.buttonStyle(.borderedProminent).controlSize(.large)
+                } else if t.liveRound(card:timeout.card) != nil {
+                    Button(L("Switch to Fixed length")) {
+                        desk.bufferPaired=false
+                        desk.focusDevice(devices.selected,input:timeout.trigger.input)
+                        desk.bufferFixed=true
+                    }.buttonStyle(.borderedProminent).controlSize(.large)
+                }
             } else {
                 let menu=SD200Operations.buffer(SD200SingleStreams(t,preferred:desk.sdSeconds).actions,preferred:devices.preferred)
                 if let plan=desk.bufferPlan(t,menu:menu) {
@@ -1443,7 +1467,7 @@ struct DeskBufferBar: View {
                         desk.prepareBufferEdge(t,start:true,confirmedDisconnected:test)
                     }
                 } else if let card=menu.onlyCard,card != devices.selectedCard {
-                    Text(L("Next operation · card {0}",card))
+                    Text(L("Edge capture is currently available on card {0} only.",card))
                     Spacer()
                     Button(L("View card {0}",card)) {desk.focusOperation(menu)}
                 } else if t.hasLiveHistory && !t.canResumeBuffer {

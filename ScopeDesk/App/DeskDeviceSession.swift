@@ -1094,7 +1094,48 @@ struct DeskBufferRequest {
     }
 }
 
+/// An expired edge request returns a verified receipt, but no samples.
+/// Read the actual trigger from the receipt, not the connector being inspected.
+struct DeskBufferTimeout {
+    let card:String
+    let received,requested,elapsedUS:Int
+    let trigger:SenseChoice
+    let retry:Bool
+
+    init?(_ target:SD200Target,card:String) {
+        let rows=target.cards.map(\.probe)
+        guard let n=InputReport.count(rows),n>0,card==(n==1 ? "A":"B") else {return nil}
+        let row=rows[n-1],depth=row["InputTarget"] ?? 2
+        guard let count=row["InputRecords"],count<depth,let elapsed=row["InputObservedUS"],
+              let key=row["InputKey"],let preset=TomicFrontPreset(snapshot:row),
+              let choice=SenseChoice(key:key,preset:preset,version:target.version) else {return nil}
+        self.card=card
+        received=count
+        requested=depth
+        elapsedUS=elapsed
+        trigger=choice
+        retry=InputReport.repeatable(rows)==card
+    }
+
+    var summary:String {
+        L("Trigger timed out on {0} · {1}/{2} segments · no waveform to analyze.",
+          card+String(trigger.input),received,requested)
+    }
+    var detail:String {
+        let slope=trigger.rising ? "↑":"↓"
+        return L("{0} mV {1} · {2} ms. Check the signal and trigger level.",
+                 SenseChoice.millivolts(trigger.levelUV),slope,
+                 (Double(elapsedUS)/1000).formatted(.number.precision(.fractionLength(1))))
+    }
+}
+
 extension DeskModel {
+    var bufferTimeout:DeskBufferTimeout? {
+        guard devices.displaying,devices.bufferMode,!bufferFixed,!devices.trigger,
+              let name=devices.selectedCard,let hardware,devices.observation.trusted==hardware,
+              let target=try? SD200Target(hardware) else {return nil}
+        return DeskBufferTimeout(target,card:name)
+    }
     var bufferCard: String? {
         guard let card=devices.selectedCard,!devices.trigger else {return nil}
         return bufferPaired ? "AB":card
