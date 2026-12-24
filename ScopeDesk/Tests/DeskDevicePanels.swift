@@ -959,8 +959,15 @@ enum DeskDevicePanels {
                 analysis.select(inputs[0])
                 analysis.inspector=2
                 try await Task.sleep(nanoseconds:200_000_000)
-                try await dragAxis(.init(x:170,y:244),.init(x:170,y:311))
-                guard (analysis.vertical[inputs[0]]?.shift ?? 1)<0,analysis.viewport==beforeTrigger,
+                let boxes=Lane.overlayLabels(Lane.make(analysis),in:PlotGeometry(CGSize(width:1094,height:444)))
+                guard let upper=boxes[inputs[1]],let lower=boxes[inputs[0]],upper.maxY<=lower.minY
+                else {throw ScopeError("Overlapping channel labels")}
+                try capture("overlay-labels")
+                try await dragAxis(.init(x:43,y:356),.init(x:43,y:356))
+                guard analysis.primary==inputs[1] else {throw ScopeError("Overlay label selection")}
+                try await dragAxis(.init(x:43,y:394),.init(x:43,y:461))
+                guard analysis.primary==inputs[0],analysis.vertical[inputs[1]]==nil,
+                      (analysis.vertical[inputs[0]]?.shift ?? 1)<0,analysis.viewport==beforeTrigger,
                       analysis.trigger==trigger else {throw ScopeError("Overlay shift")}
                 try capture("analysis-shifted")
                 analysis.stacked=true

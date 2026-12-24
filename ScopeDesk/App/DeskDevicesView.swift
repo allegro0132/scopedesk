@@ -87,7 +87,7 @@ extension DeskDeviceState {
         case .resources: return L("Check both Gen1 ×4 links and the PCI resources assigned by macOS.")
         case .hostMissing: return L("Install the signed ScopeDesk app in Applications to connect the driver.")
         case .hostInvalid: return L("Check the installed host, its signature and the development team.")
-        case .noService: return L("Enable ScopeDesk in System Settings → General → Login Items & Extensions → Driver Extensions.")
+        case .noService: return L("Enable ScopeDesk (PXIeProbe) in System Settings → General → Login Items → Extensions → By Category → Driver Extensions.")
         case .incompatible: return L("The active services must match this version of ScopeDesk. Check the version on each card.")
         case .changed: return L("The driver could not verify the chassis, port or current PCI identity. Refresh after the correct driver attaches.")
         case .interrupted: return L("The device list changed during verification. Scan again once the connection is stable.")
@@ -1002,7 +1002,7 @@ private struct DeskRegisteredDrivers:View {
                     if entries.contains(where:{$0.state == .removing}) {
                         DeskHint(L("A previous extension is still exiting. Check both ports again when it finishes."))
                     } else if entries.contains(where:{$0.state == .approval}) {
-                        DeskHint(L("Approve ScopeDesk under Driver Extensions in System Settings."))
+                        DeskHint(L("Enable ScopeDesk (PXIeProbe) in System Settings → General → Login Items → Extensions → By Category → Driver Extensions."))
                     } else if entries.contains(where:{$0.state == .enabled}) {
                         DeskHint(L("Check the active driver on each port before connecting."))
                     }
@@ -1045,7 +1045,7 @@ struct DeskConnectionControls: View {
                         if api == SD200Target.versionNumber,
                            devices.state == .noService || devices.state == .incompatible,
                            let pane = URL(string:"x-apple.systempreferences:com.apple.LoginItems-Settings.extension") {
-                            Link(L("Open Login Items & Extensions"),destination:pane)
+                            Link(L("Open Login Items"),destination:pane)
                                 .help(L("View Driver Extensions in System Settings."))
                         }
                         #endif
@@ -1233,10 +1233,10 @@ struct DeskDriverGuide: View {
         case .install, .update:
             return L("Use the driver included with ScopeDesk. If macOS asks, approve with Touch ID or an administrator password.")
         case .approval:
-            return L("Keep ScopeDesk open. In General → Login Items & Extensions → Drivers, enable ScopeDesk (PXIeProbe) and approve the macOS prompt.")
+            return L("Keep ScopeDesk open. Go to General → Login Items → Extensions → By Category → Driver Extensions. Enable ScopeDesk (PXIeProbe) and approve the macOS prompt.")
         case .verifying: return L("Checking the driver on both cards…")
         case .reconnect:
-            return L("Open General → Login Items & Extensions → Drivers. Remove only ScopeDesk (PXIeProbe), then return here to reactivate. If only a switch appears, use Remove driver here.")
+            return L("Open General → Login Items → Extensions → By Category → Driver Extensions. Remove only ScopeDesk (PXIeProbe), then return here to reactivate. If only a switch appears, use Remove driver here.")
         case .restart:
             return L("macOS requires a restart to finish this update. Save your work before restarting.")
         case .newerApp:
@@ -1270,13 +1270,13 @@ struct DeskDriverGuide: View {
                     Button(L("Reactivate driver"),action:desk.enableDriver)
                         .buttonStyle(.borderedProminent).accessibilityIdentifier("desk.driver.reactivate")
                 case .approval,.confirmRemoval:
-                    Button(L("Open Login Items & Extensions"), action: desk.openDriverSettings)
+                    Button(L("Open Login Items"), action: desk.openDriverSettings)
                         .buttonStyle(.borderedProminent)
                 case .previousUpdate, .reconnect:
-                    Button(L("Open Login Items & Extensions"),action:desk.openDriverRepair)
+                    Button(L("Open Login Items"),action:desk.openDriverRepair)
                         .buttonStyle(.borderedProminent).accessibilityIdentifier("desk.driver.settings")
                 case .attach, .waitingForRemoval:
-                    Button(L("Open Login Items & Extensions"),action:desk.openDriverRepair)
+                    Button(L("Open Login Items"),action:desk.openDriverRepair)
                 case .restart, .newerApp: EmptyView()
                 }
                 if desk.mayRemoveDriver {

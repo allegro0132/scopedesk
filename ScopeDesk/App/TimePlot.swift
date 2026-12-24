@@ -74,6 +74,35 @@ struct Lane {
         center - ((y-position)/height + shift*0.5) * division * Double(divisions)
     }
 
+    // Use identical geometry for drawing and hit testing. Merge overlapping
+    // labels into groups centered on their traces, keeping the plot untouched.
+    static func overlayLabels(_ lanes:[Lane],in grid:PlotGeometry) -> [String:CGRect] {
+        guard !lanes.isEmpty else {return [:]}
+        let step=min(38,grid.height/CGFloat(lanes.count))
+        let sorted=lanes.sorted {$0.y($0.center)<$1.y($1.center)}
+        var groups=[(start:CGFloat,count:Int)]()
+        for lane in sorted {
+            var start=grid.y(lane.y(lane.center)),count=1
+            while let last=groups.last,last.start+CGFloat(last.count)*step>start {
+                groups.removeLast()
+                start=last.start+(start-last.start-CGFloat(last.count)*step)*CGFloat(count)/CGFloat(count+last.count)
+                count+=last.count
+            }
+            groups.append((start,count))
+        }
+        var boxes=[String:CGRect](),index=0
+        for group in groups {
+            let low=grid.top+(CGFloat(index)+0.5)*step
+            let high=grid.y(1)-(CGFloat(sorted.count-index)-0.5)*step
+            let first=min(high,max(low,group.start))
+            for i in 0..<group.count {
+                boxes[sorted[index].name]=CGRect(x:0,y:first+(CGFloat(i)-0.5)*step,width:grid.left,height:step)
+                index+=1
+            }
+        }
+        return boxes
+    }
+
     @MainActor static func make(_ desk: DeskModel) -> [Lane] {
         let names = desk.visible
         let rows = desk.stacked ? max(1, names.count) : 1
@@ -266,9 +295,11 @@ struct TimePlot: View {
     }
 
     private func dragTarget(_ p:CGPoint,_ grid:PlotGeometry,_ lanes:[Lane],_ view:ScopeViewport) -> AxisDrag {
-        if p.x < grid.left,
-           let lane=lanes.first(where:{desk.stacked ? abs(grid.y($0.position)-p.y) <= grid.height*$0.height/2 : $0.name==desk.primary}) {
-            return .channel(lane)
+        if p.x < grid.left {
+            let boxes=desk.stacked ? [:] : Lane.overlayLabels(lanes,in:grid)
+            if let lane=lanes.first(where:{desk.stacked ? abs(grid.y($0.position)-p.y) <= grid.height*$0.height/2 : boxes[$0.name]?.contains(p)==true}) {
+                return .channel(lane)
+            }
         }
         guard showAxes,let lane=lanes.first(where:{$0.name==desk.triggerChannel}) else {return .waveform}
         let y=grid.y(min(lane.position+lane.height/2,max(lane.position-lane.height/2,lane.y(desk.trigger.level))))
@@ -406,12 +437,25 @@ struct TimePlot: View {
                              with: .color(DeskColor.blue.opacity(0.07)))
             }
         }
+        let boxes=desk.stacked ? [:] : Lane.overlayLabels(lanes,in:g)
         for lane in lanes {
-            if desk.stacked || lane.name == desk.primary {
-                let inset=min(16,g.height*lane.height/2)
-                let middle = min(g.y(lane.position+lane.height/2)-inset,
-                                 max(g.y(lane.position-lane.height/2)+inset,g.y(lane.y(lane.center))))
-                let small = g.height * lane.height < 32
+            let box=boxes[lane.name]
+            let baseline=g.y(lane.y(lane.center))
+            let middle=box?.midY ?? baseline
+            let small=(box?.height ?? g.height*lane.height)<32
+            if let box {
+                let active=lane.name==desk.primary
+                let badge=Path(roundedRect:box.insetBy(dx:2,dy:1.5),cornerRadius:5)
+                context.fill(badge,with:.color(lane.color.opacity(active ? 0.16:0.045)))
+                context.stroke(badge,with:.color(lane.color.opacity(active ? 0.8:0.22)),lineWidth:1)
+                if abs(middle-baseline)>1 {
+                    var connector=Path()
+                    connector.move(to:CGPoint(x:g.left-2,y:middle))
+                    connector.addLine(to:CGPoint(x:g.left+8,y:baseline))
+                    context.stroke(connector,with:.color(lane.color.opacity(0.7)),lineWidth:1)
+                }
+            }
+            do {
                 // Keep rate and bin width in the legend and exported names.
                 // The fixed plot gutter fits only the two lane identifiers.
                 let stream = ScopeFrame.streamPairDivisor(for:[lane.name]) != nil ||
@@ -426,8 +470,8 @@ struct TimePlot: View {
                     g.label(caption, g.left - 8, middle + 8, &context, anchor: .trailing, size: caption.count > 8 ? 8 : 9)
                 }
                 var axis = Path()
-                axis.move(to: CGPoint(x: g.left, y: middle))
-                axis.addLine(to: CGPoint(x: g.x(1), y: middle))
+                axis.move(to: CGPoint(x: g.left, y: baseline))
+                axis.addLine(to: CGPoint(x: g.x(1), y: baseline))
                 context.stroke(axis, with: .color(lane.color.opacity(0.21)), style: StrokeStyle(lineWidth: 1, dash: [2, 5]))
             }
             let path = lane.path(range, g.rect)

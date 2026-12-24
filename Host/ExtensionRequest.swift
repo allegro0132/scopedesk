@@ -30,7 +30,7 @@ final class ExtensionRequest: NSObject, OSSystemExtensionRequestDelegate {
     }
 
     func requestNeedsUserApproval(_ request: OSSystemExtensionRequest) {
-        update("Approve the driver in System Settings → General → Login Items & Extensions.", nil)
+        update("Approve the driver in System Settings → General → Login Items → Extensions → By Category → Driver Extensions.", nil)
     }
 
     func request(_ request: OSSystemExtensionRequest, didFinishWithResult result: OSSystemExtensionRequest.Result) {
