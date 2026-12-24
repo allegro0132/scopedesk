@@ -210,7 +210,7 @@ extension DeskModel {
         if let window=historyTrace,frame.metadata.format=="live",let interval=frame.intervalS {
             let width=Double(window.span)/Double(frame.count)
             if armed {
-                let target=(pannedTriggerLocal ?? alignedTriggerSample).map {Double($0)} ?? (trigger.position*Double(window.span-1)).rounded()
+                let target=(pannedTriggerLocal ?? alignedTriggerSample).map {Double($0)} ?? (window.plotPosition*Double(window.span-1)).rounded()
                 return compact((Double(index)-target/width)*interval,"s",digits:7)
             }
             return compact((Double(index-frame.count+1)-(Double(window.behind)+width-1)/width)*interval,"s",digits:7)
@@ -302,10 +302,7 @@ struct TimePlot: View {
     }
 
     private func positionX(_ view:ScopeViewport, _ grid:PlotGeometry) -> CGFloat {
-        if let local=desk.pannedTriggerLocal,let window=desk.historyTrace {
-            return grid.x(Double(local)/Double(max(1,window.span-1)))
-        }
-        if desk.frame.metadata.format=="live" {return grid.x(desk.trigger.position)}
+        if desk.frame.metadata.format=="live" {return grid.x(desk.plotTriggerPosition)}
         let sample=Double(view.bounds.lowerBound)+desk.trigger.position*Double(view.bounds.count-1)
         return grid.x(min(1,max(0,(sample-Double(view.range.lowerBound))/Double(max(1,view.range.count-1)))))
     }
@@ -384,8 +381,7 @@ struct TimePlot: View {
                         return
                     case .position(let origin):
                         if desk.frame.metadata.format=="live" {
-                            let sample=origin.index(at:grid.fraction(value.location))
-                            desk.setTriggerPosition(Double(sample-origin.bounds.lowerBound)/Double(max(1,origin.bounds.count-1)))
+                            desk.previewTriggerPosition(grid.fraction(value.location),handle:origin)
                             return
                         }
                         let index=origin.index(at:grid.fraction(value.location))
@@ -419,6 +415,9 @@ struct TimePlot: View {
                     }
                 }.onEnded { value in
                     switch axisDrag {
+                    case .position(let origin) where desk.frame.metadata.format=="live":
+                        desk.previewTriggerPosition(grid.fraction(value.location),handle:origin)
+                        desk.finishTriggerPosition()
                     case .level, .position:
                         desk.armed=true
                         desk.search(keepingView:true)
@@ -433,6 +432,9 @@ struct TimePlot: View {
                     }
                     dragStart = nil; cursorA = nil; axisDrag=nil
                 })
+                .onDisappear {
+                    if case .position=axisDrag {desk.finishTriggerPosition(cancel:true)}
+                }
                 .simultaneousGesture(MagnificationGesture().onChanged { scale in
                     desk.zoomTime(scale / magnification, anchor: hover ?? 0.5)
                     magnification = scale
@@ -644,7 +646,7 @@ struct TimePlot: View {
             let u=positionX(view,g)
             if (g.left...g.x(1)).contains(u) {
                 g.rule(u,color:DeskColor.amber,&context,dashed:true)
-                if desk.alignedTriggerSample != nil {
+                if desk.triggerPreview==nil,desk.alignedTriggerSample != nil {
                     context.fill(Path(ellipseIn:CGRect(x:u-3,y:g.top,width:6,height:6)),with:.color(DeskColor.amber))
                 }
                 context.fill(Path(roundedRect:CGRect(x:u-15,y:0,width:30,height:16),cornerRadius:4),with:.color(DeskColor.amber))

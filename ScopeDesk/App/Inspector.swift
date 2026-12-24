@@ -467,16 +467,25 @@ struct DeskInspector: View {
                     number(L("Hysteresis"), $desk.trigger.hysteresis, desk.frame.unit)
                 }
                 HStack {
-                    Text(desk.retainedSamples>0 ? L("Buffer trigger position"):L("Trigger position"))
+                    Text(desk.analysisSamples != nil ? L("Analysis window trigger position"):L("Trigger position"))
                     Spacer()
                     Button(String(format: "%.1f%%", desk.bufferTriggerPosition * 100)) {
                         desk.setTriggerPosition(0.5)
                         desk.search(keepingView:desk.frame.metadata.format=="live")
                     }.help(L("Center the trigger and clear delay"))
                 }
-                Slider(value:Binding(get:{desk.bufferTriggerPosition},set:desk.setTriggerPosition),in:0...1) { editing in
-                    if !editing {desk.search(keepingView:desk.frame.metadata.format=="live")}
+                Slider(value:Binding(get:{desk.bufferTriggerPosition},set:{ value in
+                    if desk.retainedSamples>0 {
+                        desk.previewTriggerPosition(value)
+                        if NSApp.currentEvent?.type == .keyDown {desk.finishTriggerPosition()}
+                    } else {desk.setTriggerPosition(value)}
+                }),in:0...1) { editing in
+                    if !editing {
+                        if desk.retainedSamples>0 {desk.finishTriggerPosition()}
+                        else {desk.search(keepingView:desk.frame.metadata.format=="live")}
+                    }
                 }.accessibilityLabel(L("Trigger position"))
+                .onDisappear {desk.finishTriggerPosition(cancel:true)}
                 if desk.trigger.pulse {
                     integer(L("Min pulse width"), $desk.trigger.minimumWidth)
                     integer(L("Max pulse width"), $desk.trigger.maximumWidth)
@@ -510,7 +519,7 @@ struct DeskInspector: View {
                     DeskHint(L("Panning changes the time offset. Live continues updating at the selected trigger position."))
                 } else if desk.historyView != nil {
                     LabeledContent(L("History in RAM"),value:L("Records found · {0}",desk.totalMatches))
-                    DeskHint(L("Search all retained samples. Pulse width and holdoff use the original sample rate."))
+                    DeskHint(L("Search the analysis window. Pulse width and holdoff use the original sample rate."))
                 } else {
                     DeskHint(L("Length, width, holdoff and delay are in samples. Search the current page for complete records. Relative time starts at the trigger event."))
                 }

@@ -972,21 +972,24 @@ enum DeskDevicePanels {
                 try await dragAxis(.init(x:1098,y:477),.init(x:1098,y:451))
                 guard analysis.armed,analysis.trigger.level>oldLevel,analysis.viewport==beforeTrigger,
                       analysis.match != nil else {throw ScopeError("Live level drag")}
-                let origin=analysis.xValue(0),level=analysis.trigger.level
+                func leftTime()->String {
+                    analysis.xValue(-Int((analysis.fullTriggerOffset*Double(analysis.frame.count-1)).rounded()))
+                }
+                let origin=leftTime(),level=analysis.trigger.level
                 analysis.trigger.level=10000
                 for _ in 0..<40 where analysis.match != nil {try await Task.sleep(nanoseconds:50_000_000)}
-                guard analysis.match==nil,analysis.xValue(0)==origin else {
+                guard analysis.match==nil,leftTime()==origin else {
                     throw ScopeError("Live trigger loss: \(origin) → \(analysis.xValue(0)), match \(String(describing:analysis.match)), pinned \(String(describing:analysis.panTrigger))")
                 }
                 analysis.trigger.level=level
                 for _ in 0..<40 where analysis.match==nil {try await Task.sleep(nanoseconds:50_000_000)}
-                guard analysis.match?.index==Int((analysis.trigger.position*Double(analysis.frame.count-1)).rounded()),
-                      analysis.xValue(0)==origin else {throw ScopeError("Live reacquisition failed")}
+                guard analysis.alignedTriggerSample != nil,leftTime()==origin else {throw ScopeError("Live reacquisition failed")}
                 let marker=73+1018*analysis.trigger.position
                 let originView=analysis.horizontalView
                 let bufferTarget=Double(originView.index(at:(390.0-73)/1018))/Double(originView.bounds.count-1)
                 try await dragAxis(.init(x:marker,y:167),.init(x:390,y:167))
                 guard abs(analysis.trigger.position-bufferTarget)<0.03,model.liveActive===live,!live.stopRequested,
+                      abs(analysis.plotTriggerPosition-(390.0-73)/1018)<0.02,analysis.triggerPreview==nil,
                       analysis.viewport==beforeTrigger,analysis.match != nil
                 else {throw ScopeError("Live position drag")}
                 try capture("trigger-dragged")
@@ -1021,8 +1024,8 @@ enum DeskDevicePanels {
                 guard analysis.visible==[inputs[1],inputs[0]],Lane.make(analysis).allSatisfy({$0.shift==0})
                 else {throw ScopeError("Overlay offset leaked into stacked lanes")}
                 analysis.zoomTime(0.001)
-                for _ in 0..<100 where analysis.historyTrace?.span != live.progress.retained/4 {try await Task.sleep(nanoseconds:100_000_000)}
-                guard analysis.historyTrace?.span==live.progress.retained/4,
+                for _ in 0..<100 where analysis.historyTrace?.span != 65536 {try await Task.sleep(nanoseconds:100_000_000)}
+                guard analysis.historyTrace?.span==65536,analysis.analysisSamples==65536,live.capacity==16<<20,
                       analysis.historyView?.travel==0,analysis.trigger==trigger,
                       analysis.rawHistoryHit != nil,analysis.totalMatches>0
                 else {throw ScopeError("Live memory time axis")}

@@ -333,23 +333,66 @@ final class DeskModel: ObservableObject {
     }
     // The setpoint belongs to the buffer. Measured edges change their
     // relative index at every DMA boundary and must never drive the control.
-    var bufferTriggerPosition:Double {trigger.position}
+    // A zoomed handle can address a much finer interval than the integer
+    // pretrigger field of the capture record. Keep its full precision.
+    private var preciseTarget:(channel:String,setting:Double,fraction:Double)?
+    @Published private(set) var triggerPreview:(buffer:Double,plot:Double)?
+    private var committedTarget:Double {
+        guard let preciseTarget,preciseTarget.channel==triggerChannel,preciseTarget.setting==trigger.position,
+              historyView != nil else {return trigger.position}
+        return preciseTarget.fraction
+    }
+    var bufferTriggerPosition:Double {triggerPreview?.buffer ?? committedTarget}
+    private func plotFraction(_ buffer:Double,in view:ScopeViewport)->Double {
+        (buffer*Double(view.bounds.count-1)-Double(view.range.lowerBound-view.bounds.lowerBound))
+            / Double(max(1,view.range.count-1))
+    }
+    var plotTriggerPosition:Double {
+        if let triggerPreview {return triggerPreview.plot}
+        if let local=pannedTriggerLocal,let window=historyTrace {
+            return Double(local)/Double(max(1,window.span-1))
+        }
+        if let view=historyView,preciseTarget != nil {
+            let local=plotFraction(committedTarget,in:view)
+            if (-1e-8...1.00000001).contains(local) {return min(1,max(0,local))}
+        }
+        return trigger.position
+    }
+    func previewTriggerPosition(_ fraction:Double,handle:ScopeViewport?=nil) {
+        guard fraction.isFinite,!locked else {return}
+        let u=min(1,max(0,fraction))
+        if triggerPreview==nil {historyRevision+=1}
+        if let handle {
+            let sample=Double(handle.range.lowerBound-handle.bounds.lowerBound)+u*Double(handle.range.count-1)
+            triggerPreview=(sample/Double(max(1,handle.bounds.count-1)),u)
+        } else {
+            triggerPreview=(u,retainedSamples>0 ? plotFraction(u,in:horizontalView):u)
+        }
+    }
+    func finishTriggerPosition(cancel:Bool=false) {
+        guard let preview=triggerPreview else {return}
+        triggerPreview=nil
+        guard !cancel,!locked else {return}
+        setTriggerPosition(preview.buffer,keepWindow:(0...1).contains(preview.plot))
+        if retainedSamples==0 {search(keepingView:frame.metadata.format=="live")}
+    }
     var bufferTriggerMarker:Int? {
-        guard armed,retainedSamples>0 else {return nil}
+        guard armed || triggerPreview != nil,retainedSamples>0 else {return nil}
         return Int((bufferTriggerPosition*Double(retainedSamples-1)).rounded())
     }
 
-    func setTriggerPosition(_ fraction:Double) {
+    func setTriggerPosition(_ fraction:Double,keepWindow:Bool=false) {
         guard fraction.isFinite,!locked else {return}
         triggerPanned=false
         if retainedSamples>0 {
             var view=horizontalView
-            view.pan(to:fraction)
+            if !keepWindow {view.pan(to:fraction)}
             historyView=view
             historyRevision+=1
             seekTrigger=true
         }
         trigger.position=fraction
+        preciseTarget=retainedSamples>0 ? (triggerChannel,trigger.position,min(1,max(0,fraction))):nil
         armed=true
     }
     private var historyRevision=0
@@ -373,7 +416,7 @@ final class DeskModel: ObservableObject {
         guard let window=historyTrace,
               let local=alignedTriggerSample,frame.count>1 else {return 0}
         let stride=Double(window.span/frame.count)
-        return trigger.position-Double(local)/(stride*Double(frame.count-1))
+        return window.plotPosition-Double(local)/(stride*Double(frame.count-1))
     }
     var memoryStart:Int {Int(historyEnd)-retainedSamples}
     private var historySource:ObjectIdentifier?
@@ -381,11 +424,15 @@ final class DeskModel: ObservableObject {
 
     func followLatest() {
         guard let view=historyView else {return}
+        preciseTarget=nil
         triggerPanned=false
         historyRevision+=1
         loadedWindow=nil
         followSpan=view.range.count
-        if view.range.count<=262144 {
+        if analysisSamples != nil {
+            historyView?.pan(to:armed ? trigger.position:1)
+            seekTrigger=true
+        } else if view.range.count<=262144 {
             historyView=nil
             historyTrace=nil
             loadedWindow=nil
@@ -400,6 +447,30 @@ final class DeskModel: ObservableObject {
         return max(2,(followSpan+1) & ~1)
     }
 
+    @Published private(set) var analysisSamples:Int?
+    static func analysisChoices(capacityBytes:Int)->[Int] {
+        (12...28).map {1 << $0}.filter {$0<=capacityBytes/4}
+    }
+    func setAnalysisWindow(_ samples:Int,memory:RollingMemory) {
+        guard historySource==ObjectIdentifier(memory),
+              Self.analysisChoices(capacityBytes:memory.capacity).contains(samples),
+              samples != analysisSamples else {return}
+        analysisSamples=samples
+        historyRevision+=1
+        triggerPreview=nil
+        triggerPanned=false
+        historyView=ScopeViewport(0..<samples)
+        loadedWindow=nil
+        seekTrigger=true
+        timeSelection=nil
+        liveLevels.removeAll()
+        if trigger.length>samples {
+            let position=trigger.position
+            trigger.length=samples
+            trigger.position=position
+        }
+    }
+
     func prepareHistory(_ source:DeskFeed) {
         if case .rolling(let memory,_) = source {
             let id=ObjectIdentifier(memory)
@@ -412,7 +483,7 @@ final class DeskModel: ObservableObject {
         guard retainedSamples>=frame.count,retainedSamples>0 else {return viewport}
         var view=ScopeViewport(0..<retainedSamples)
         view.set(first:frame.first-memoryStart+viewport.range.lowerBound,count:viewport.range.count)
-        if armed {view.pan(to:bufferTriggerPosition)}
+        if armed {view.pan(to:committedTarget)}
         return view
     }
 
@@ -428,6 +499,9 @@ final class DeskModel: ObservableObject {
     }
 
     func resetHistory() {
+        triggerPreview=nil
+        preciseTarget=nil
+        analysisSamples=nil
         loadedFull=false
         timeSelection=nil
         retainedSamples=0
@@ -454,25 +528,29 @@ final class DeskModel: ObservableObject {
             return
         }
         var view=horizontalView
-        let centered=bufferTriggerMarker.map {abs(view.index(at:trigger.position)-$0)<=1} ?? false
+        let centered=bufferTriggerMarker.map {abs(view.index(at:plotTriggerPosition)-$0)<=1} ?? false
         let align=armed && !triggerPanned && (factor<1 || centered)
-        view.magnify(factor,anchor:align ? trigger.position:anchor)
-        if align {view.pan(to:trigger.position)}
+        view.magnify(factor,anchor:align ? plotTriggerPosition:anchor)
+        if align && preciseTarget==nil {view.pan(to:trigger.position)}
         moveHorizontal(view,panning:false)
     }
 
     // The record gate follows the ring independently of the time zoom.
     var fullHistoryAnalysis:Bool {
-        !triggerPanned && plot != .time && activeGate == .record && inputs.isEmpty && frame.metadata.format=="live"
+        plot != .time && activeGate == .record && inputs.isEmpty && frame.metadata.format=="live"
     }
     var previewDelay:UInt64 {plot == .time ? 80_000_000 : 250_000_000}
 
     func refreshHistory(_ memory:RollingMemory) async {
-        guard !locked else {return}
+        guard !locked,triggerPreview==nil else {return}
         guard inputs.isEmpty,frame.metadata.format=="live" else {
             if retainedSamples>0 {resetHistory()}
             return
         }
+        if let analysisSamples,analysisSamples>memory.capacity/4 {
+            setAnalysisWindow(memory.capacity/4,memory:memory)
+        }
+        let analysisLimit=analysisSamples
         let request=historyView,template=frame,prior=page.id,math=appliedMath
         let full=fullHistoryAnalysis,displayed=key
         let scales=frame.unit==ScopeFrame.estimatedMV ? feedScales:nil
@@ -482,6 +560,7 @@ final class DeskModel: ObservableObject {
         let changed=triggerChanged || full != loadedFull
         let seekTriggerRequested=seekTrigger
         let panned=triggerPanned && request?.travel != 0
+        let targetFraction=committedTarget,plotPosition=plotTriggerPosition
         let seek=settings != nil && !full
         do {
             typealias HistoryUpdate=(UInt64,DeskFeed.History,ScopeViewport?,DeskFeed.Window?,DeskPage?)
@@ -491,6 +570,7 @@ final class DeskModel: ObservableObject {
                     guard let common=p.intersection(peer.progress) else {return nil}
                     p=common
                 }
+                if let analysisLimit {p=p.latest(samples:analysisLimit)}
                 let available=p.retained/4,end=p.bytes/4
                 guard available>0,available != previousCount || end != last || (!full && request != loaded) || changed || seekTriggerRequested else {return nil}
                 // Keep navigation independent of the per-frame phase correction.
@@ -514,10 +594,10 @@ final class DeskModel: ObservableObject {
                 var events:TriggerSearch.Result?
                 var selectedEvent:TriggerSearch.Match?
                 if !full,let settings,let i=template.channels.firstIndex(of:channel),settings.length<=available {
-                    let target=Int((Double(available-1)*settings.position).rounded())
+                    let target=Int((Double(available-1)*targetFraction).rounded())
                     // Always search at the buffer setpoint. Moving the viewport
                     // changes the delay from that edge, never the search target.
-                    let offset=(panned ? target:selection.index(at:settings.position))-selection.range.lowerBound
+                    let offset=(panned ? target:selection.index(at:plotPosition))-selection.range.lowerBound
                     guard let board=i<2 ? memory:memory.companion,
                           let scan=try DeskFeed.scan(board,available:p.groups,input:i,scale:scales?[i],
                                                      settings:settings,target:target,snapshot:captured) else {return nil}
@@ -535,6 +615,7 @@ final class DeskModel: ObservableObject {
                                                                 scales:scales,event:panned ? nil:selectedEvent?.index) else {return nil}
                 window.events=events
                 window.selectedEvent=selectedEvent
+                window.plotPosition=plotPosition
                 window.aligned=selectedEvent != nil && !panned
                 let first=available-window.behind-window.span
                 window.visibleEvents=(events?.matches ?? []).filter {(first..<(first+window.span)).contains($0.index)}
@@ -563,7 +644,7 @@ final class DeskModel: ObservableObject {
             }
             historyEnd=end
             retainedSamples=overview.span
-            if selection?.travel==0 {triggerPanned=false}
+            if !full,selection?.travel==0 {triggerPanned=false}
             memoryOverview=overview
             updateLiveLevels(overview)
             loadedWindow=selection
@@ -743,7 +824,7 @@ final class DeskModel: ObservableObject {
 
     var key: DeskPage.Key {
         DeskPage.Key(id: page.id, range: gateRange, plot: plot, channel: primary, other: secondary,
-                     window: window, removeDC: removeDC, fftLimit: fftLimit, bins: bins,
+                     window: window, removeDC: removeDC, fftLimit: analysisSamples==nil ? fftLimit:1_048_576, bins: bins,
                      compare: compare && plot != .logic, lag: maxLag,
                      reference: plot == .logic ? nil : activeReference, referenceLag: referenceLag,
                      frequencyRange: plot == .spectrum ? frequencyRange : nil,
@@ -876,6 +957,7 @@ final class DeskModel: ObservableObject {
         guard !locked, capture.mode != .roll else { return nil }
         let input = frame, id = page.id, preferred = triggerChannel
         let live = inputs.isEmpty ? memory : nil
+        let limit=analysisSamples
         let scales = feedScales
         let names = [preferred] + input.channels.filter { $0 != preferred }
         busy = true
@@ -890,7 +972,7 @@ final class DeskModel: ObservableObject {
                     let reduced=input.metadata.details["liveStride"] != nil
                     if !reduced,let plan = ScopeAutoSetup.measure(signal,resolution:resolution) { return (name,plan) }
                     if let live {
-                        guard let copy = try DeskFeed.setupSignal(live,index:i,scale:scale) else {
+                        guard let copy = try DeskFeed.setupSignal(live,index:i,scale:scale,limit:limit) else {
                             throw ScopeError(L("Live history changed during setup. Try again."))
                         }
                         if (reduced || copy.count > signal.count), let plan=ScopeAutoSetup.measure(copy,resolution:resolution) {
@@ -2306,7 +2388,8 @@ final class DeskModel: ObservableObject {
     // Only called on the analysis workspace's model. The owning model keeps
     // the hardware lock and never gets an unverified preview in its history.
     func updateFeed(_ source:DeskFeed,samples:Int,estimate:Bool,after position:UInt64?) async throws -> DeskFeed.Snapshot? {
-        guard !locked,pcmBus==nil else {return nil}
+        guard !locked,pcmBus==nil,triggerPreview==nil else {return nil}
+        let revision=historyRevision
         let prior=page.id
         let math=appliedMath,requested=armed ? trigger:nil,originalChannel=triggerChannel
         let oldUnit=frame.unit
@@ -2377,7 +2460,8 @@ final class DeskModel: ObservableObject {
             prepared=await computeAnalysis(next,pending)
             guard !Task.isCancelled,!locked,key==displayed else {return nil}
         }
-        guard originalChannel==triggerChannel, requested == (armed ? trigger:nil),historyView==nil else {return nil}
+        guard originalChannel==triggerChannel, requested == (armed ? trigger:nil),historyView==nil,
+              revision==historyRevision,triggerPreview==nil else {return nil}
         let previousStyle = vertical[originalChannel]
         if channel != originalChannel { triggerChannel=channel }
         if let search, search != trigger {

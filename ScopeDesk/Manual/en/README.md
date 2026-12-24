@@ -16,19 +16,19 @@ With the pointer over a plot, swipe horizontally with three fingers to switch an
 
 On the Time plot, select a channel and slide two fingers vertically to change volts per division. You can also use the zoom buttons under Acquire → Vertical. Manual zoom holds the scale until you select Reset. The hardware input range and original samples stay unchanged.
 
-Live sets the initial zoom from the configured memory window. In paired Live, the frame covers only samples still available on both cards. Use **History** for the full rolling overview and edge alignment, then **Analyze** to return. After stopping, drag the history slider to analyze another interval. **Save .scope** retains the complete stopped window.
+Choose **Analysis window** beside **5160 Live** to analyze the latest samples per input. The default is 65,536, with choices from 4,096 up to the memory capacity per input. Paired Live uses only samples available on both cards. Use **History** to see the entire buffer. **Save .scope** retains the complete stopped window.
 
 ### Record in Live
 
-During Live, click the sample count beside **Live** in the header to resize both cards together. The minimum per card is 1 MiB at 4, 20, 80 or 125 MB/s and 16 MiB at 200 MB/s or higher. All sizes support timed and continuous recording. Growing preserves existing data. Shrinking asks for confirmation and keeps the newest data. Finish any clip copy or recording before resizing.
+Use **Acquisition** to resize both cards together. The minimum per card is 1 MiB at 4, 20, 80 or 125 MB/s and 16 MiB at 200 MB/s or higher. Growing preserves existing data. Shrinking asks for confirmation and keeps the newest data. Finish any clip copy or recording before resizing.
 
-**Find triggers** searches the retained raw samples common to the active cards. Zooming out or pressing ⌘0 aligns the triggered edge with ↔T. Areas outside the retained interval stay blank. The overview shows the full history in acquisition order, with yellow ticks for events. Drag the selection to inspect another interval.
+**Find triggers** searches raw samples within the analysis window. Spectrum uses that window by default. Above 1,048,576 samples, the spectrum may use regularly spaced samples and show aliasing. Press ⌘0 to see the entire analysis window. Changing this window leaves recording and memory capacity unchanged.
 
-**Buffer trigger position** runs from the oldest retained sample (0%) to the newest (100%). Drag the slider or the top ↔T handle to set the target. The percentage and yellow overview line stay at that target. The plot aligns to a nearby qualifying event.
+The trigger slider covers the analysis window. The top ↔T handle spans the visible plot. Drag to preview the trigger line, then release to search for a new event.
 
 Drag the plot or overview to change the time offset from the trigger. Live continues updating, with the view limited to the retained samples. An arrow points to an offscreen trigger. Click **Follow latest samples** to clear the offset or **Hold display** to pause the display.
 
-Live uses the retained history to set the vertical scale and initial trigger level, even when the preview shows only one plateau. In free run, click **50%** to use the midpoint of the retained levels, or **Auto setup once** to set hysteresis and vertical scale as well. Refreshing the display preserves manual trigger levels.
+Live uses the analysis window to set the vertical scale and initial trigger level. In free run, enlarge the window to include a complete cycle. Click **50%** to use the midpoint of the levels or **Auto setup once** to set hysteresis and vertical scale as well. Refreshing the display preserves manual trigger levels.
 
 Open **Record Live** to choose a recording type. **Stop recording** closes the recording and leaves Live running. **Stop Live** ends acquisition and finishes any active recording.
 
@@ -63,7 +63,7 @@ Buffer copies the Live connection settings per channel. Adjust them if needed an
 
 ScopeDesk starts in Live by default. With driver v305, switching to hardware-triggered single-card Buffer stops Live and keeps its history in RAM. Finish the Buffer transfer or wait for the trigger timeout, then choose **Live** and **Restart Live**. Both paths reuse the same verified driver connection with the Live front-end preset. Save any history you need before replacing it. Choose **Hardware** to inspect the controller, ports and input settings.
 
-Change the memory window from the sample count or the acquisition panel during Live. Confirming a resize releases any pinned view and resumes live display with the same trigger settings. Recording and clip copying temporarily lock the size. To change the card or rate, stop Live, edit **Next Live capture** and choose **Restart Live**. Save any unsaved history you want to keep first. Use **Hardware** to inspect the devices.
+Change the memory window from the acquisition panel during Live. Recording and clip copying temporarily lock the size. To change the card or rate, stop Live, edit **Next Live capture** and choose **Restart Live**. Save any unsaved history you want to keep first. Use **Hardware** to inspect the devices.
 
 ## Start with the device view
 

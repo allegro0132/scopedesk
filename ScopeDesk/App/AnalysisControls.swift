@@ -48,8 +48,12 @@ struct DeskAnalysisControls: View {
                     Picker(L("Window"), selection: $desk.window) {
                         ForEach(FFTWindow.allCases, id: \.self) { Text($0.windowTitle).tag($0) }
                     }
-                    Picker(L("FFT limit"), selection: $desk.fftLimit) {
-                        ForEach([1024, 4096, 16384, 65536, 262144, 1048576], id: \.self) { Text(String($0)).tag($0) }
+                    if desk.analysisSamples==nil {
+                        Picker(L("FFT limit"), selection: $desk.fftLimit) {
+                            ForEach([1024, 4096, 16384, 65536, 262144, 1048576], id: \.self) { Text(String($0)).tag($0) }
+                        }
+                    } else if let spectrum=desk.current?.spectrum {
+                        row("FFT",sampleCountText(spectrum.sampleCount))
                     }
                     Toggle(L("Remove DC"), isOn: $desk.removeDC)
                     Toggle(L("Log amplitude (dB)"), isOn: $desk.logarithmic)

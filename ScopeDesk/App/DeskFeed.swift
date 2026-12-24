@@ -226,6 +226,7 @@ enum DeskFeed: Sendable {
         let span,behind:Int
         var events:TriggerSearch.Result?
         var selectedEvent:TriggerSearch.Match?
+        var plotPosition=0.0
         var aligned=false
 
         // Keep the raw index even when several events share one display bin.
@@ -360,9 +361,14 @@ enum DeskFeed: Sendable {
         return (result, preview)
     }
 
-    static func setupSignal(_ memory: RollingMemory, index: Int, scale: CenteredLevels.Scale?) throws -> [Double]? {
+    static func setupSignal(_ memory: RollingMemory, index: Int, scale: CenteredLevels.Scale?,limit:Int?=nil) throws -> [Double]? {
         guard (0..<4).contains(index), let source = index < 2 ? memory : memory.companion else { return nil }
-        let available = source.progress.groups
+        var p=memory.progress
+        if let peer=memory.companion {
+            guard let common=p.intersection(peer.progress) else {return nil}
+            p=common
+        }
+        let available = (limit.map {p.latest(samples:$0)} ?? p).groups
         // Observe up to 16 ms, bounded to one million samples per input.
         let count = min(available.count, 500_000, Int(ceil(source.rate.samplesPerSecond * 0.008)))
         guard count > 0 else { return nil }

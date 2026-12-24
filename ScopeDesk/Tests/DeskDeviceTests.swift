@@ -1192,6 +1192,34 @@ enum DeskDeviceTests {
             precondition(abs(actual+desk.fullTriggerOffset-desk.trigger.position)<1e-12)
         }
         precondition(markers.count==1 && measured.count>1)
+        desk.zoomTime(64)
+        await desk.refreshHistory(memory)
+        let zoomed=desk.horizontalView,oldPage=desk.page.id,oldTrigger=desk.trigger
+        let shift=desk.fullTriggerOffset
+        for fraction in [0.0,0.23,1.0,0.81] {
+            desk.previewTriggerPosition(fraction,handle:zoomed)
+            await desk.refreshHistory(memory)
+            precondition(desk.plotTriggerPosition==fraction && desk.horizontalView==zoomed)
+            precondition(desk.page.id==oldPage && desk.trigger==oldTrigger && desk.fullTriggerOffset==shift)
+            precondition(desk.bufferTriggerMarker==zoomed.index(at:fraction))
+        }
+        desk.finishTriggerPosition()
+        precondition(abs(desk.plotTriggerPosition-0.81)<1e-9 && desk.fullTriggerOffset==shift)
+        await desk.refreshHistory(memory)
+        precondition(desk.alignedTriggerSample==Int((0.81*4095).rounded()) && desk.horizontalView==zoomed)
+        let afterHandle=desk.page.id,afterSettings=desk.trigger,afterShift=desk.fullTriggerOffset
+        for fraction in [0.05,0.95,0.6] {
+            desk.previewTriggerPosition(fraction)
+            await desk.refreshHistory(memory)
+            precondition(desk.bufferTriggerPosition==fraction && desk.trigger==afterSettings)
+            precondition(desk.page.id==afterHandle && desk.horizontalView==zoomed && desk.fullTriggerOffset==afterShift)
+        }
+        desk.finishTriggerPosition()
+        await desk.refreshHistory(memory)
+        precondition(desk.bufferTriggerPosition==0.6 && desk.page.id != afterHandle && desk.match != nil)
+        desk.zoomTime(1.0/64)
+        await desk.refreshHistory(memory)
+        print("Live: 64× handle and buffer slider preview leave waveform fixed until release")
         desk.setTriggerPosition(0.68)
         await desk.refreshHistory(memory)
         let settings=desk.trigger,anchor=desk.overviewTriggerIndex
@@ -1254,7 +1282,46 @@ enum DeskDeviceTests {
         print("Live trigger: five zoom-out steps, 17 DMA phases, four pans and 32 fresh transfers passed")
     }
 
+    static func checkAnalysisWindow() async throws {
+        let memory=try RollingMemory(rate:.mb4,capacityMiB:1)
+        let source=DeskFeed.rolling(memory,"A"),desk=DeskModel()
+        desk.prepareHistory(source)
+        var data=Data(count:1<<20)
+        data.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+            let words=raw.bindMemory(to:Int16.self)
+            for j in 0..<3 {words[2*(200000+j)]=300<<6}
+        }
+        try memory.append(data,tail:Data(),at:0,frames:1,highWater:1,us:1) {true}
+        _=try await desk.updateFeed(source,samples:8192,estimate:false,after:nil)
+        desk.trigger=TriggerSearch(mode:.positivePulse,level:150,hysteresis:5,minimumWidth:3,maximumWidth:3,
+                                   pretrigger:1000,length:2000)
+        desk.armed=true
+        for n in [8192,131072,262144,4096] {
+            desk.setAnalysisWindow(n,memory:memory)
+            await desk.refreshHistory(memory)
+            precondition(desk.retainedSamples==n && desk.memoryStart==262144-n && memory.progress.retained==1<<20)
+            precondition(desk.totalMatches==(n>=65536 ? 1:0))
+            desk.zoomTime(4)
+            await desk.refreshHistory(memory)
+            desk.plot = .spectrum
+            await desk.refreshHistory(memory)
+            precondition(desk.current?.spectrum?.sampleCount==n && desk.frame.count==n)
+            desk.plot = .time
+            await desk.refreshHistory(memory)
+            precondition(desk.frame.count==n/4)
+        }
+        try memory.resize(capacityMiB:2)
+        desk.setAnalysisWindow(524288,memory:memory)
+        await desk.refreshHistory(memory)
+        precondition(desk.analysisSamples==524288 && desk.retainedSamples==262144)
+        try memory.resize(capacityMiB:1)
+        await desk.refreshHistory(memory)
+        precondition(desk.analysisSamples==262144 && desk.retainedSamples==262144)
+        print("Live analysis: bounded raw pulse search, FFT follows analysis window, resize clamp passed")
+    }
+
     static func checkFeed() async throws {
+        try await checkAnalysisWindow()
         try await checkLivePlateau()
         try await checkFullWindowLock()
         try await checkRollingResizeAndTriggers()

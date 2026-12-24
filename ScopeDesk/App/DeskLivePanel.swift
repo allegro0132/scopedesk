@@ -445,7 +445,7 @@ struct DeskLivePanel:View {
             } else if let feed,!overview {
                 DeskFeedWorkspace(analysis:analysis,language:language,source:feed,name:"Live",hardwareButton:AnyView(navigation),
                     actions:AnyView(actions),controls:AnyView(feedControls),held:$held,estimate:$estimate,liveOwner:desk,
-                    memoryMenu:desk.liveActive.map { memory in { count in AnyView(memoryWindow(memory,count)) } })
+                    analysisMenu:desk.liveActive.map { memory in AnyView(analysisWindow(memory)) })
             } else {
                 historyWorkspace
             }
@@ -756,6 +756,32 @@ struct DeskLivePanel:View {
                 if desk.liveActive===memory {clipError=error.scopeDescription}
             }
         }
+    }
+
+    private func analysisWindow(_ memory:RollingMemory)->some View {
+        let capacity=memory.capacity
+        let selected=min(analysis.analysisSamples ?? 65536,capacity/4)
+        return Menu {
+            Text(L("Analysis window"))
+            ForEach(DeskModel.analysisChoices(capacityBytes:capacity),id:\.self) { n in
+                Button {
+                    guard desk.liveActive===memory else {return}
+                    analysis.setAnalysisWindow(n,memory:memory)
+                } label:{
+                    let label=sampleCountText(n)+" · "+duration(UInt64(n)*4,memory.rate)
+                    if n==selected {Label(label,systemImage:"checkmark")} else {Text(verbatim:label)}
+                }
+            }
+        } label:{
+            HStack(spacing:4) {
+                Text(L("Analysis window"))
+                Text(sampleCountText(selected)).font(mono(11))
+                Image(systemName:"chevron.down").font(.caption2)
+            }
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help(L("Latest samples per input used for triggering and spectrum analysis."))
+            .accessibilityIdentifier("desk.analysisWindow")
+            .disabled(held || resizing || desk.sdStopping || analysis.locked)
     }
 
     private func memoryWindow(_ memory:RollingMemory,_ count:String)->some View {

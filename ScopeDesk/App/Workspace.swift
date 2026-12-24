@@ -343,7 +343,7 @@ struct DeskWorkspace: View {
         }
     }
 
-    @ViewBuilder private func sourceInfo(receiving:Bool,memoryMenu:((String)->AnyView)?) -> some View {
+    @ViewBuilder private func sourceInfo(receiving:Bool,analysisMenu:AnyView?) -> some View {
         let frame = desk.frame
         let origin = frame.metadata.origin
         HStack(spacing: 9) {
@@ -383,7 +383,7 @@ struct DeskWorkspace: View {
             }
             DeskDivider(vertical: true).frame(height: 13)
             let count=sampleCountText(desk.historyTrace?.span ?? frame.count)
-            if let memoryMenu {memoryMenu(count)} else {Text(count).font(mono())}
+            if let analysisMenu {analysisMenu} else {Text(count).font(mono())}
             if frame.nominalClock, let dt=frame.intervalS {
                 Text(L("Nominal · {0}",compact(1/dt,"S/s"))).font(mono()).foregroundStyle(DeskColor.amber)
             } else {
@@ -592,10 +592,10 @@ struct DeskWorkspace: View {
         }.foregroundStyle(DeskColor.muted).font(.system(size: 11.5)).padding(.horizontal, 18).frame(height: 32)
     }
 
-    func signalWorkspace(receiving:Bool=false,hold:Binding<Bool>?=nil,memoryMenu:((String)->AnyView)?=nil) -> some View {
+    func signalWorkspace(receiving:Bool=false,hold:Binding<Bool>?=nil,analysisMenu:AnyView?=nil) -> some View {
         VStack(spacing: 12) {
             HStack(spacing: 10) {
-                sourceInfo(receiving:receiving,memoryMenu:memoryMenu)
+                sourceInfo(receiving:receiving,analysisMenu:analysisMenu)
                 Spacer(minLength: 8)
                 if desk.pcmBus != nil, desk.frame.channels.contains(desk.primary) {
                     wordMenu

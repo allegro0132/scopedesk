@@ -13,7 +13,7 @@ struct DeskFeedWorkspace:View {
     @Binding var held:Bool
     @Binding var estimate:Bool
     var liveOwner: DeskModel? = nil
-    var memoryMenu:((String)->AnyView)?=nil
+    var analysisMenu:AnyView?=nil
     @State private var setupTask: Task<Void,Never>?
     @State private var samples=8192
     @State private var failure:String?
@@ -82,7 +82,7 @@ struct DeskFeedWorkspace:View {
                 }.frame(height:60)
                 DeskDivider()
                 HStack(spacing:0) {
-                    workspace.signalWorkspace(receiving:receiving,hold:receiving ? $held:nil,memoryMenu:memoryMenu)
+                    workspace.signalWorkspace(receiving:receiving,hold:receiving ? $held:nil,analysisMenu:analysisMenu)
                     DeskDivider(vertical:true)
                     DeskInspector(desk:analysis,language:language,feedControls:AnyView(acquisition),setupAction:setupOnce)
                         .frame(width:322).background(DeskColor.panel)
@@ -162,6 +162,9 @@ struct DeskFeedWorkspace:View {
                     if fixed {return}
                 }
                 if case .rolling(let memory,_) = source,!request.held,!Task.isCancelled {
+                    if analysis.analysisSamples==nil,analysis.serial>1 {
+                        analysis.setAnalysisWindow(min(65536,memory.capacity/4),memory:memory)
+                    }
                     await analysis.refreshHistory(memory)
                 }
             } catch {
