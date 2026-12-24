@@ -246,7 +246,8 @@ enum DeskFeed: Sendable {
     }
 
     static func window(_ memory:RollingMemory,progress p:RollingMemory.Progress,
-                       view:ScopeViewport,template:ScopeFrame,scales:[CenteredLevels.Scale]?) throws -> Window? {
+                       view:ScopeViewport,template:ScopeFrame,scales:[CenteredLevels.Scale]?,
+                       event:Int?=nil) throws -> Window? {
         let boards=[memory,memory.companion].compactMap {$0}
         guard template.channels.count==boards.count*2,p.retained>0 else {return nil}
         var width=1
@@ -254,7 +255,9 @@ enum DeskFeed: Sendable {
             while view.range.count>524288*width {width*=2}
         }
         let span=min(p.retained/4,((view.range.count+width-1)/width)*width)
-        let behind=min(p.retained/4-span,(view.bounds.upperBound-view.range.upperBound)/width*width)
+        // Round toward the end unless that would exclude a left-edge trigger.
+        var behind=min(p.retained/4-span,(view.bounds.upperBound-view.range.upperBound)/width*width)
+        if let event,event<p.retained/4-span-behind {behind=min(p.retained/4-span,behind+width)}
         let end=p.bytes/4-UInt64(behind),start=end-UInt64(span)
         var bins=[[PXIeRollingTile]](),values=[String:[Double]]()
         for (k,board) in boards.enumerated() {

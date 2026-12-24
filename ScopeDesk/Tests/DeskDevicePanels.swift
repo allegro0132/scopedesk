@@ -997,10 +997,11 @@ enum DeskDevicePanels {
                 try await dragAxis(.init(x:lineX,y:285),.init(x:lineX+80,y:285))
                 guard analysis.trigger==beforePan else {throw ScopeError("Live pan moved the trigger axis")}
                 try await dragAxis(.init(x:568,y:655),.init(x:1061,y:655))
-                for _ in 0..<50 where (analysis.historyTrace?.behind ?? 1)>0 {
+                for _ in 0..<50 where analysis.horizontalView.position<0.95 || analysis.rawHistoryHit==nil {
                     try await Task.sleep(nanoseconds:100_000_000)
                 }
-                guard analysis.horizontalView.position>0.95,analysis.trigger==beforePan,(analysis.stats[analysis.primary]?.peakToPeak ?? 0)>0
+                guard analysis.horizontalView.position>0.95,analysis.trigger==beforePan,analysis.alignedTriggerSample != nil,
+                      (analysis.stats[analysis.primary]?.peakToPeak ?? 0)>0
                 else {throw ScopeError("Live overview drag")}
                 try capture("live-memory-drag")
                 analysis.followLatest()

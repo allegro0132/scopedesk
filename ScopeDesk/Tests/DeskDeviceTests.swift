@@ -878,10 +878,11 @@ enum DeskDeviceTests {
             desk.zoomTime(4)
             desk.historyView?.pan(to:0)
             await desk.refreshHistory(memory)
-            precondition(desk.historyTrace?.behind==245760 && desk.historyTrace?.span==81920)
+            precondition(desk.horizontalView.range==0..<81920 && desk.historyTrace?.span==81920 && desk.match != nil)
             desk.zoomTime(10)
             await desk.refreshHistory(memory)
-            precondition(desk.frame.first==36864 && desk.viewport.range.count==8192)
+            precondition(desk.horizontalView.range.lowerBound==36864 && desk.viewport.range.count==8192)
+            precondition(desk.alignedTriggerSample==Int((desk.trigger.position*8191).rounded()))
             desk.resetHistory()
         }
         print("One-shot setup: noise rejection, four modes, outliers, source, scale and Live rate transition passed")
@@ -1150,7 +1151,7 @@ enum DeskDeviceTests {
         let source=DeskFeed.rolling(memory,"A"),desk=DeskModel()
         desk.prepareHistory(source)
         let period=31334
-        for i in 0..<19 {
+        func append(_ i:Int) throws {
             let start=Int(memory.progress.bytes)
             var block=Data(count:memory.rate.block)
             block.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
@@ -1160,6 +1161,9 @@ enum DeskDeviceTests {
                 }
             }
             try memory.append(block,tail:Data(),at:UInt64(start),frames:i+1,highWater:1,us:UInt64(i+1)) {true}
+        }
+        for i in 0..<19 {
+            try append(i)
             if i<2 {continue}
             if i==2 {
                 _=try await desk.updateFeed(source,samples:8192,estimate:false,after:nil)
@@ -1178,7 +1182,7 @@ enum DeskDeviceTests {
             guard let hit=desk.rawHistoryHit else {throw RollingMemory.invalid}
             precondition(desk.frame.count==min(1<<18,8192<<(i-1)))
             precondition((desk.memoryStart+hit.index)%period==(i<10 ? 0:period/2))
-            let local=hit.index-desk.horizontalView.range.lowerBound
+            let local=desk.memoryStart+hit.index-desk.frame.first
             let actual=Double(local)/Double(desk.frame.count-1)
             precondition(abs(desk.fullTriggerOffset)<=Double(period/2+1)/Double(desk.frame.count-1))
             precondition(abs(actual+desk.fullTriggerOffset-desk.trigger.position)<1e-12)
@@ -1194,7 +1198,24 @@ enum DeskDeviceTests {
             await desk.refreshHistory(memory)
             precondition(desk.trigger==settings && desk.horizontalView==moved && desk.overviewTriggerIndex==anchor)
         }
-        print("Live trigger: five zoom-out steps, 17 DMA phases, fixed trigger through four horizontal pans")
+        // The selected span is now shorter than a period, so an unaligned
+        // read would frequently contain only a plateau and lose the edge.
+        desk.zoomTime(16,anchor:0.87)
+        var requested=desk.horizontalView
+        for i in 19..<51 {
+            if i%8==0 {
+                requested.pan(to:[0.0,1.0,0.35,0.8][i/8-3])
+                desk.moveHorizontal(requested)
+            }
+            try append(i)
+            await desk.refreshHistory(memory)
+            precondition(desk.horizontalView==requested && desk.trigger==settings)
+            precondition(desk.frame.count==4096 && desk.alignedTriggerSample==Int((settings.position*4095).rounded()))
+            guard let hit=desk.rawHistoryHit else {throw RollingMemory.invalid}
+            precondition((desk.memoryStart+hit.index)%period==period/2)
+            precondition(desk.frame.first+desk.match!.index==desk.memoryStart+hit.index)
+        }
+        print("Live trigger: five zoom-out steps, zoom in below one cycle, 49 DMA phases, four pans without drift or trigger loss")
     }
 
     static func checkFeed() async throws {
