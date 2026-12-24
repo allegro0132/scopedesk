@@ -281,7 +281,7 @@
   "Detected · {0} · {1}": "检测到 {0} · {1}",
   "Next Live start · {0} per input": "下次启动 Live · 每通道 {0}",
   "Highest supported rate selected.": "已选择支持的最高采样率。",
-  "Measure the source once, then set trigger, timebase and vertical scale. Live rate changes apply on the next start.": "分析一次信号，设置触发、时基和显示量程。采样率在下次启动 Live 时生效。",
+  "Set trigger and vertical scale once. Keep the time axis unchanged. Live rate changes apply on the next start.": "一次设置触发和垂直量程，保持时间轴不变。采样率在下次启动 Live 时生效。",
   "Live history changed during setup. Try again.": "整定时 Live 历史窗口已变化，请重试。",
   "No stable repeating signal found. Check the connection or capture more cycles. Settings were kept.": "未检测到稳定的周期信号，已保留原设置。请检查接线或采集更多周期。",
   "Triggered": "已触发",

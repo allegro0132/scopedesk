@@ -418,7 +418,7 @@ struct DeskInspector: View {
                 }
                 .buttonStyle(.borderedProminent).controlSize(.regular)
                 .disabled(desk.capture.mode == .roll)
-                .help(L("Measure the source once, then set trigger, timebase and vertical scale. Live rate changes apply on the next start."))
+                .help(L("Set trigger and vertical scale once. Keep the time axis unchanged. Live rate changes apply on the next start."))
                 if let result = desk.lastSetup, desk.armed, result.channel == desk.triggerChannel {
                     VStack(alignment:.leading,spacing:3) {
                         if let hz = result.frequency {

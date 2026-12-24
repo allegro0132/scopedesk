@@ -803,21 +803,29 @@ enum DeskDeviceTests {
             }
             try memory.append(data,tail:Data(),at:0,frames:1,highWater:1,us:1000) {true}
             let feed = DeskFeed.rolling(memory,"A")
+            _ = try await desk.updateFeed(feed,samples:8192,estimate:false,after:nil)
             if rate == .mb200 {
-                _ = try await desk.updateFeed(feed,samples:8192,estimate:false,after:nil)
                 desk.stacked=false
-                guard let setup = await desk.setupOnce(memory:memory,rates:RollingRate.choices(paired:false,version:308))
-                    else {throw RollingMemory.invalid}
-                precondition(setup.nextRate == .mb4 && setup.samples == 262144 && setup.frequency == 1000)
-                precondition(desk.trigger.level == 128 && desk.trigger.length == 125000)
-                precondition(!desk.stacked && desk.vertical[desk.primary]?.baseDivision == 40)
+                desk.trigger.position=0.37
             }
-            _ = try await desk.updateFeed(feed,samples:262144,estimate:false,after:nil)
-            precondition(desk.match != nil && desk.armed && desk.trigger.length == period * 5 / 2)
-            precondition(!desk.stacked && desk.match?.index==Int((desk.trigger.position*262143).rounded()))
+            // Slow input needs history; the faster relative input fits this
+            // page. Neither may resize the page or undo a pinch and pan.
+            desk.viewport.set(first:1729,count:3072)
+            desk.cursors=true
+            desk.placeCursors()
+            let view=desk.viewport, a=desk.a, b=desk.b, before=desk.trigger
+            guard let setup = await desk.setupOnce(memory:memory,rates:RollingRate.choices(paired:false,version:308))
+                else {throw RollingMemory.invalid}
+            precondition(setup.nextRate == .mb4 && setup.frequency == 1000)
+            precondition(desk.trigger.level == 128 && desk.trigger.length == before.length && desk.trigger.position == before.position)
+            precondition(!desk.stacked && desk.vertical[desk.primary]?.baseDivision == 40)
+            precondition(desk.viewport==view && desk.a==a && desk.b==b && desk.frame.count==8192)
+            _ = try await desk.updateFeed(feed,samples:8192,estimate:false,after:nil)
+            precondition(desk.viewport==view && desk.a==a && desk.b==b && desk.armed)
+            precondition(!desk.stacked && desk.match?.index==Int((desk.trigger.position*8191).rounded()))
             precondition(desk.triggerChannel == desk.frame.channels[1] && desk.primary == desk.triggerChannel)
             desk.trigger.level = 111
-            _ = try await desk.updateFeed(feed,samples:262144,estimate:false,after:nil)
+            _ = try await desk.updateFeed(feed,samples:8192,estimate:false,after:nil)
             precondition(desk.trigger.level == 111)
         }
         print("One-shot setup: noise rejection, four modes, outliers, source, scale and Live rate transition passed")

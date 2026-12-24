@@ -534,7 +534,6 @@ final class DeskModel: ObservableObject {
     struct SetupResult {
         let channel: String
         let frequency: Double?
-        let samples: Int
         let nextRate: RollingRate?
         let limited: Bool
     }
@@ -555,16 +554,18 @@ final class DeskModel: ObservableObject {
         do {
             let candidate = try await Task.detached(priority: .userInitiated) { () throws -> (String,ScopeAutoSetup)? in
                 for name in names {
-                    guard let i = input.channels.firstIndex(of:name), var signal = input.values[name] else { continue }
+                    guard let i = input.channels.firstIndex(of:name), let signal = input.values[name] else { continue }
                     let scale = input.unit == ScopeFrame.estimatedMV && scales?.count == input.channels.count ? scales?[i] : nil
+                    let resolution = input.unit == "code" ? 1 : scale?.mvPerCode ?? 0
+                    if let plan = ScopeAutoSetup.measure(signal,resolution:resolution) { return (name,plan) }
                     if let live {
                         guard let copy = try DeskFeed.setupSignal(live,index:i,scale:scale) else {
                             throw ScopeError(L("Live history changed during setup. Try again."))
                         }
-                        signal = copy
+                        if copy.count > signal.count, let plan=ScopeAutoSetup.measure(copy,resolution:resolution) {
+                            return (name,plan)
+                        }
                     }
-                    let resolution = input.unit == "code" ? 1 : scale?.mvPerCode ?? 0
-                    if let plan = ScopeAutoSetup.measure(signal,resolution:resolution) { return (name,plan) }
                 }
                 return nil
             }.value
@@ -575,21 +576,26 @@ final class DeskModel: ObservableObject {
             let hz = input.intervalS.map { 1 / ($0 * plan.period) }
             var rate: RollingRate?
             var limited = false
-            var count = input.count
             if let live {
                 // Aim for 512 points per period and at least 32 across a short pulse.
                 let target = live.rate.samplesPerSecond * max(512 / plan.period, 32 / plan.narrowWidth)
                 rate = rates.first { $0.samplesPerSecond >= target } ?? rates.last
                 limited = (rate?.samplesPerSecond ?? live.rate.samplesPerSecond) < target
-                count = DeskFeed.pageSizes.first { Double($0) >= 4 * plan.period } ?? 262144
             }
-            let settings = plan.settings(limit: live == nil ? max(1, input.count - Int(ceil(plan.period)) - 1) : count * 3 / 4)
+            // History is measurement input only. Keep the operator's time
+            // window and trigger location independent of the detected period.
+            let settings:TriggerSearch = {
+                var measured=plan.settings(limit:input.count)
+                measured.length=min(input.count,max(1,trigger.length))
+                measured.position=trigger.position
+                return measured
+            }()
             let matches = try await Task.detached {
                 guard settings.length <= input.count else { return TriggerSearch.Result(total:0,matches:[]) }
                 return try settings.find(input.samples(name, 0..<input.count), limit:4096)
             }.value
             guard !Task.isCancelled, page.id == id else { return nil }
-            let result = SetupResult(channel:name,frequency:hz,samples:count,nextRate:rate,limited:limited)
+            let result = SetupResult(channel:name,frequency:hz,nextRate:rate,limited:limited)
             if name != triggerChannel {channelTriggers[triggerChannel]=trigger}
             select(name)
             plot = .time
@@ -597,7 +603,10 @@ final class DeskModel: ObservableObject {
             trigger = settings
             armed = true
             vertical[name] = Vertical(baseDivision:plan.division(rows:stacked ? visible.count:1),center:plan.center)
-            updateMatches(matches,applied:(settings,name))
+            self.matches=matches.matches
+            totalMatches=matches.total
+            matchIndex=preferredHit(matches,settings:settings,in:input)
+            matchedSettings=matches.matches.isEmpty ? nil:(settings,name)
             lastSetup = result
             return result
         } catch {

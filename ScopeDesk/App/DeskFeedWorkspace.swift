@@ -129,7 +129,6 @@ struct DeskFeedWorkspace:View {
                 .filter { target?.liveAvailable(card:owner.liveCard,rate:$0) == true }
             guard let result = await analysis.setupOnce(memory:memory,rates:choices),
                   !Task.isCancelled, owner.liveActive === memory else {return}
-            samples = result.samples
             if let rate = result.nextRate { owner.liveRate = rate }
         }
     }
