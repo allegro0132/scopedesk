@@ -59,6 +59,10 @@ enum RollingRate: Int, CaseIterable, Codable, Sendable {
         }
     }
     var block:Int {Int(PXIeRollingBlock(selector))}
+    // Zero denotes the rate-dependent single-transfer preset in the picker.
+    var windowSizes:[Int] {[0]+RollingMemory.sizes.filter {($0<<20)>block}}
+    func windowBytes(_ size:Int)->Int {size==0 ? block:size<<20}
+    func windowChoice(_ bytes:Int)->Int {bytes==block ? 0:bytes>>20}
     var large:Bool {PXIeRollingMapping(selector)==PXIeSweep8M}
     var mappedBytes:Int {large ? PXIeEightBytes:PXIeRingBytes}
     var label:String {
@@ -122,7 +126,7 @@ struct RollingReceipt: Codable, Equatable, Sendable {
         let floor=resizeFloor ?? 0
         if resizeFloor != nil {
             guard floor>0,floor%UInt64(RollingMemory.tile)==0,floor<acquiredBytes,
-                  acquiredBytes-floor>=16<<20,acquiredBytes-floor<UInt64(max(0,capacityBytes))
+                  acquiredBytes-floor>=UInt64(rate.block),acquiredBytes-floor<UInt64(max(0,capacityBytes))
             else {throw RollingMemory.invalid}
         }
         guard (rate.firstVersion...TomicFrontPreset.current).contains(version),["A","B"].contains(card),
@@ -130,7 +134,7 @@ struct RollingReceipt: Codable, Equatable, Sendable {
               entry>0,registryID=="0x"+String(entry,radix:16),
               (1...65535).contains(round),restored,centers.count==2,
               centers.allSatisfy({(1..<65535).contains($0)}),
-              RollingMemory.sizes.contains(where:{$0<<20==capacityBytes}),
+              rate.windowSizes.contains(where:{rate.windowBytes($0)==capacityBytes}),
               frames>0,frames<=Int(PXIeRollingMaxFrames),
               (1...min(frames,PXIeBulkSlots)).contains(peakOutstanding),
               maximumMasterUS>0,maximumMasterUS<Int(PXIeRollingLeaseUS),
@@ -260,7 +264,7 @@ struct RollingDetail:Equatable,Sendable {
 /// work queue grows with run time. A tail stays outside the visible ring
 /// until both full head copies agree. Absolute group numbers never wrap.
 final class RollingMemory: @unchecked Sendable {
-    static let sizes=[16,32,64,128,256,512,1024]
+    static let sizes=[1,2,4,8,16,32,64,128,256,512,1024]
     static var invalid:ScopeError {ScopeError("Invalid live capture data, read/write order or device state")}
     static let tile=Int(PXIeRollingTileBytes)
     let rate:RollingRate
@@ -372,12 +376,12 @@ final class RollingMemory: @unchecked Sendable {
             guard samples>0,samples<=524288,samples%2==0 else {throw Self.invalid}
             stopAfterBytes=UInt64(samples)*4
         } else {stopAfterBytes=nil}
-        guard Self.sizes.contains(capacityMiB),!paired || rate.pairSelector != nil else {throw Self.invalid}
-        let n=capacityMiB<<20
-        guard n>=2*rate.block,n%Self.tile==0 else {throw Self.invalid}
+        guard rate.windowSizes.contains(capacityMiB),!paired || rate.pairSelector != nil else {throw Self.invalid}
+        let n=rate.windowBytes(capacityMiB)
+        guard n%Self.tile==0 else {throw Self.invalid}
         try StreamMemory.require((paired ? 2:1)*(n+Bank.size+n/Self.tile*MemoryLayout<PXIeRollingTile>.stride+rate.mappedBytes+4*rate.block))
         companion=paired ? try RollingMemory(rate:rate,capacityMiB:capacityMiB,bufferSamples:bufferSamples):nil
-        banks=try (0...capacityMiB).map {_ in try Bank()}
+        banks=try (0...Self.bankCount(n)).map {_ in try Bank()}
         guard let bins=malloc(n/Self.tile*MemoryLayout<PXIeRollingTile>.stride) else {
             throw Self.invalid
         }
@@ -387,12 +391,14 @@ final class RollingMemory: @unchecked Sendable {
     }
     deinit {free(tiles)}
 
+    private static func bankCount(_ n:Int)->Int {(n+Bank.size-1)/Bank.size}
+
     func resize(capacityMiB:Int) throws {
-        let old=capacity,n=capacityMiB<<20
-        guard Self.sizes.contains(capacityMiB),n>=2*rate.block else {throw Self.invalid}
+        guard rate.windowSizes.contains(capacityMiB) else {throw Self.invalid}
+        let old=capacity,n=rate.windowBytes(capacityMiB)
         if old==n {return}
         let boards=[self,companion].compactMap {$0}
-        let extra=max(0,n-old),indexSize=n/Self.tile*MemoryLayout<PXIeRollingTile>.stride
+        let extra=max(0,Self.bankCount(n)-Self.bankCount(old))*Bank.size,indexSize=n/Self.tile*MemoryLayout<PXIeRollingTile>.stride
         if extra>0 {try StreamMemory.require(boards.count*(extra+indexSize))}
         let added=try boards.map {_ in try (0..<(extra/Bank.size)).map {_ in try Bank()}}
         var indexes=[UnsafeMutablePointer<PXIeRollingTile>]()
@@ -414,9 +420,10 @@ final class RollingMemory: @unchecked Sendable {
         let newest=boards.map(\.written).max() ?? 0
         let keep=UInt64(min(old,n))
         let start=max(boards.map(\.floor).max() ?? 0,newest>keep ? newest-keep:0)
-        guard boards.allSatisfy({$0.written>=start}) else {throw Self.invalid}
+        // When A is a whole transfer ahead, B may not have reached the
+        // shared floor yet. It exposes no data until its next append.
         for (i,board) in boards.enumerated() {
-            let count=capacityMiB+1,previous=board.banks
+            let count=Self.bankCount(n)+1,previous=board.banks
             let last=Int((board.written+UInt64(Bank.size-1))/UInt64(Bank.size))
             var remapped=Array(repeating:previous[0],count:count)
             for k in 0..<count {
@@ -465,7 +472,7 @@ final class RollingMemory: @unchecked Sendable {
     var receipt:RollingReceipt? {lock.lock();defer {lock.unlock()};return ended}
 
     private func metrics()->Progress {
-        Progress(bytes:written,retained:Int(min(written-floor,UInt64(limit))),capacity:limit,
+        Progress(bytes:written,retained:Int(min(written-min(written,floor),UInt64(limit))),capacity:limit,
                  frames:frameCount,highWater:high,backlog:backlog,elapsedUS:lastUS,stopping:stopping)
     }
     var progress:Progress {lock.lock();defer {lock.unlock()};return metrics()}
@@ -484,7 +491,7 @@ final class RollingMemory: @unchecked Sendable {
                 let offset=Int(start)+source
                 let bank=banks[(offset/Bank.size)%banks.count]
                 let within=offset%Bank.size
-                let n=min(data.count-source,Bank.size-within)
+                let n=min(data.count-source,Bank.size-within,limit-offset%limit)
                 let address=bank.bytes.advanced(by:within)
                 address.copyMemory(from:src.advanced(by:source),byteCount:n)
                 PXIeRollingEnvelope(address.assumingMemoryBound(to:Int16.self),
@@ -501,12 +508,17 @@ final class RollingMemory: @unchecked Sendable {
         let count=data.count+tail.count
         lock.lock()
         defer {lock.unlock()}
-        guard ended==nil,!failed,start==written,count>0,count<=limit,
+        guard ended==nil,!failed,start==written,count>0,
               data.count%Self.tile==0,tail.count%Self.tile==0,
               UInt64(count)<=UInt64.max-written,frames>frameCount,us>lastUS,
               (1...PXIeBulkSlots).contains(highWater) else {throw Self.invalid}
-        copy(tail,at:start)
-        copy(data,at:start+UInt64(tail.count))
+        // The DMA transfer can exceed a small display window. Acknowledge
+        // the whole transfer, indexing only its newest complete tiles.
+        let keptData=min(limit,data.count)
+        let keptTail=min(limit-keptData,tail.count)
+        let split=start+UInt64(tail.count)
+        if keptTail>0 {copy(tail.suffix(keptTail),at:split-UInt64(keptTail))}
+        copy(data.suffix(keptData),at:split+UInt64(data.count-keptData))
         guard acknowledge() else {failed=true;throw Self.invalid}
         written+=UInt64(count)
         frameCount=frames
@@ -520,7 +532,7 @@ final class RollingMemory: @unchecked Sendable {
     /// return complete tiles and finish the digest check before returning.
     static func restore(_ r:RollingReceipt,scales:[CenteredLevels.Scale]?=nil,load:(_ write:(Data)throws->Void)throws->Void) throws -> RollingMemory {
         try r.validateForReplay()
-        let memory=try RollingMemory(rate:r.rate,capacityMiB:r.capacityBytes>>20)
+        let memory=try RollingMemory(rate:r.rate,capacityMiB:r.rate.windowChoice(r.capacityBytes))
         if let scales {
             try memory.installPreview(.init(card:r.card,registryID:r.registryID,version:r.version,round:r.round,scales:scales))
         }

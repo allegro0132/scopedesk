@@ -5,15 +5,17 @@ extension RollingTests {
     /// files. Keep a formula for the expected data instead of a shadow ring.
     static func capacities() throws {
         var total=0
-        for size in RollingMemory.sizes {
-            try autoreleasepool {total+=try exerciseCapacity(size)}
+        for rate in [RollingRate.mb4,.mb200] {
+            for size in rate.windowSizes where rate == .mb200 || size<8 {
+                try autoreleasepool {total+=try exerciseCapacity(size,rate)}
+            }
         }
-        print("Rolling capacity ·",RollingMemory.sizes.count,"paired sizes,",
+        print("Rolling capacity · paired windows,",
               total,"retained bytes verified on four channels")
     }
 
-    private static func exerciseCapacity(_ size:Int) throws -> Int {
-        let a=try RollingMemory(rate:.mb200,capacityMiB:size,paired:true)
+    private static func exerciseCapacity(_ size:Int,_ rate:RollingRate) throws -> Int {
+        let a=try RollingMemory(rate:rate,capacityMiB:size,paired:true)
         let b=a.companion!,tile=RollingMemory.tile
         let boards=[a,b]
         let count=a.capacity/tile
@@ -49,7 +51,7 @@ extension RollingTests {
                 let split=cursor<count && cursor+width>=count ? tile*3:0
                 try ring.append(Data(bytes.dropFirst(split)),tail:Data(bytes.prefix(split)),
                                 at:UInt64(cursor*tile),frames:frame,highWater:1,us:UInt64(1000*frame)) {true}
-                if j==0 && cursor>0 {
+                if j==0 && cursor>0 && width<count {
                     display.poll(a,hold:false,division:1,detail:.init(samples:256),companion:b)
                     let common=display.trace!
                     precondition(common.endSample==UInt64(cursor*512) && common.other?.count==256)
@@ -81,8 +83,9 @@ extension RollingTests {
                 inspected+=data.count
             }
         }
-        precondition(inspected==2*size*1024*1024)
-        for columns in [1,127,1440,8191] {
+        precondition(inspected==2*rate.windowBytes(size))
+        for requested in [1,127,1440,8191] {
+            let columns=min(requested,count)
             var state=RollingDisplay()
             precondition(state.poll(a,hold:false,division:1,columns:columns,companion:b))
             let view=state.trace!
@@ -103,7 +106,7 @@ extension RollingTests {
                 }
             }
         }
-        print("Full history",size,"MiB per card ·",inspected,"bytes and all four envelope widths")
+        print("Full history",a.capacity,"bytes per card ·",inspected,"bytes and all four envelope widths")
         return inspected
     }
 }

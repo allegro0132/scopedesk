@@ -443,6 +443,7 @@ enum DeskFeed: Sendable {
                 progress=common
             }
             let end=progress.groups.upperBound
+            let samples=min(samples,progress.capacity/4)
             guard end != last,progress.retained>=samples*4 else {return nil}
             let groups=(end-UInt64(samples/2))..<end
             // Read just the scale metadata up front when looking back; copy

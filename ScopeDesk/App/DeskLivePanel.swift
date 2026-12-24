@@ -425,7 +425,8 @@ struct DeskLivePanel:View {
                     .id(ObjectIdentifier(clip))
             } else if let feed,!overview {
                 DeskFeedWorkspace(analysis:analysis,language:language,source:feed,name:"Live",hardwareButton:AnyView(navigation),
-                    actions:AnyView(actions),controls:AnyView(feedControls),held:$held,estimate:$estimate,liveOwner:desk)
+                    actions:AnyView(actions),controls:AnyView(feedControls),held:$held,estimate:$estimate,liveOwner:desk,
+                    memoryMenu:desk.liveActive.map { memory in { count in AnyView(memoryWindow(memory,count)) } })
             } else {
                 historyWorkspace
             }
@@ -465,7 +466,7 @@ struct DeskLivePanel:View {
         .onChange(of:held) { stopped in if !stopped {refresh(buffer)} }
         .confirmationDialog(L("Reduce the memory window?"),isPresented:Binding(
             get:{shrinkTo != nil},set:{if !$0 {shrinkTo=nil}}),presenting:shrinkTo) { size in
-            Button(L("Reduce to {0} MiB per card",size),role:.destructive) {resize(size)}
+            Button(L("Reduce to {0} per card",windowName(size,rate)),role:.destructive) {resize(size)}
             Button(L("Cancel"),role:.cancel) {}
         } message:{ _ in
             Text(L("Live will continue. Older samples outside the smaller window will be discarded."))
@@ -679,7 +680,7 @@ struct DeskLivePanel:View {
     /// The window is per card. Adding a second card doubles the input
     /// traffic and history storage, leaving duration and samples unchanged.
     private var plannedWindow:some View {
-        let perCard=UInt64(desk.liveCapacity)<<20
+        let perCard=UInt64(rate.windowBytes(desk.liveCapacity))
         let boards:UInt64=paired ? 2:1
         let perInput=NumberFormatter.localizedString(from:NSNumber(value:perCard/4),number:.decimal)
         return VStack(spacing:14) {
@@ -698,7 +699,7 @@ struct DeskLivePanel:View {
         let p=display.progress
         let boards:UInt64=paired ? 2:1
         return VStack(spacing:14) {
-            ProgressView(value:Double(p?.retained ?? 0),total:Double(p?.capacity ?? desk.liveCapacity<<20))
+            ProgressView(value:Double(p?.retained ?? 0),total:Double(p?.capacity ?? rate.windowBytes(desk.liveCapacity)))
                 .tint(DeskColor.accent)
             HStack {
                 metric(L("History in RAM"),storage(boards*UInt64(p?.retained ?? 0)))
@@ -733,6 +734,36 @@ struct DeskLivePanel:View {
         }
     }
 
+    private func windowName(_ size:Int,_ rate:RollingRate)->String {
+        if size>0 {return "\(size) MiB"}
+        return L("1 DMA transfer")+" · "+(rate.large ? "7.5 MiB":"480 KiB")
+    }
+
+    private func memoryWindow(_ memory:RollingMemory,_ count:String)->some View {
+        let current=memory.rate.windowChoice(memory.capacity)
+        let title=paired ? L("RAM per card"):L("Memory window")
+        return Menu {
+            Text(title)
+            ForEach(memory.rate.windowSizes,id:\.self) { size in
+                Button {
+                    guard desk.liveActive===memory else {return}
+                    if size<current {shrinkTo=size}
+                    else if size>current {resize(size)}
+                } label:{
+                    let name=windowName(size,memory.rate)+"  ·  "+duration(UInt64(memory.rate.windowBytes(size)),memory.rate)
+                    if size==current {Label(name,systemImage:"checkmark")} else {Text(verbatim:name)}
+                }
+            }
+        } label:{
+            HStack(spacing:4) {
+                Text(count).font(mono())
+                Image(systemName:"chevron.down").font(.caption2)
+            }
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .help(title+" · "+windowName(current,memory.rate)).accessibilityIdentifier("desk.liveMemory")
+            .disabled(resizing || desk.sdStopping || copying || desk.continuous != nil)
+    }
+
     private func fixedSettings(_ memory:RollingMemory)->some View {
         let p=display.progress
         let total=p?.bytes ?? 0,retained=UInt64(p?.retained ?? 0)
@@ -751,19 +782,7 @@ struct DeskLivePanel:View {
                     .help(L("Both cards start on one pulse. Phase and probe delay have not been verified in Live."))
             }
             fact(paired ? L("Rate per card"):L("Nominal rate"),memory.rate.label)
-            if active {
-                Text(paired ? L("RAM per card"):L("Memory window")).font(.headline)
-                Picker(L("Memory window"),selection:Binding(get:{Int(size>>20)},set:{ value in
-                    if value<Int(size>>20) {shrinkTo=value}
-                    else if value>Int(size>>20) {resize(value)}
-                })) {
-                    ForEach(RollingMemory.sizes,id:\.self) { value in
-                        Text(verbatim:"\(value) MiB  ·  "+duration(UInt64(value)<<20,memory.rate)).tag(value)
-                    }
-                }.labelsHidden().disabled(resizing || desk.sdStopping || copying || desk.continuous != nil)
-            } else {
-                fact(paired ? L("RAM per card"):L("Memory window"),"\(size>>20) MiB  ·  "+duration(size,memory.rate))
-            }
+            fact(paired ? L("RAM per card"):L("Memory window"),windowName(memory.rate.windowChoice(Int(size)),memory.rate)+"  ·  "+duration(size,memory.rate))
             HStack {
                 fact(L("Retained time"),duration(retained,memory.rate))
                 Spacer()
@@ -809,8 +828,8 @@ struct DeskLivePanel:View {
             }
             Text(desk.liveCard=="AB" ? L("RAM per card"):L("Memory window")).font(.headline)
             Picker(L("Memory window"),selection:$desk.liveCapacity) {
-                ForEach(RollingMemory.sizes,id:\.self) {size in
-                    Text(verbatim:"\(size) MiB  ·  "+duration(UInt64(size)<<20,desk.liveRate)).tag(size)
+                ForEach(desk.liveRate.windowSizes,id:\.self) {size in
+                    Text(verbatim:windowName(size,desk.liveRate)+"  ·  "+duration(UInt64(desk.liveRate.windowBytes(size)),desk.liveRate)).tag(size)
                 }
             }.labelsHidden().frame(maxWidth:.infinity)
         }.disabled(desk.locked)

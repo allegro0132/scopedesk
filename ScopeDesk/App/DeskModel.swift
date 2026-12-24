@@ -280,6 +280,26 @@ final class DeskModel: ObservableObject {
     private var scannedTrigger:TriggerSearch?
     private var scannedChannel:String?
     private var seekTrigger=false
+    private var positionEvent:Int?
+    func setTriggerPosition(_ fraction:Double) {
+        guard fraction.isFinite,!locked else {return}
+        if retainedSamples>0,historyView != nil || viewport.travel>0 {
+            if positionEvent==nil {
+                if let hit=rawHistoryHit {positionEvent=memoryStart+hit.index}
+                else if historyTrace==nil,let match {positionEvent=frame.first+match.index}
+            }
+            if historyView==nil {historyView=horizontalView}
+            historyRevision+=1
+            seekTrigger=true
+        }
+        trigger.position=fraction
+        armed=true
+        if let positionEvent,var view=historyView {
+            let offset=view.index(at:trigger.position)-view.range.lowerBound
+            view.set(first:positionEvent-memoryStart-offset,count:view.range.count)
+            historyView=view
+        }
+    }
     private var historyRevision=0
     var historyEvents:[TriggerSearch.Match] { armed ? historyTrace?.events?.matches ?? []:[] }
     var rawHistoryHit:TriggerSearch.Match? {
@@ -342,6 +362,7 @@ final class DeskModel: ObservableObject {
         historyEnd=0
         scannedTrigger=nil
         scannedChannel=nil
+        positionEvent=nil
         seekTrigger=false
         historyRevision+=1
         historySource=nil
@@ -379,6 +400,7 @@ final class DeskModel: ObservableObject {
         let triggerChanged=settings != scannedTrigger || channel != scannedChannel
         let changed=triggerChanged || full != loadedFull
         let seek=seekTrigger || (triggerChanged && loaded != nil)
+        let pinned=positionEvent
         do {
             typealias HistoryUpdate=(UInt64,DeskFeed.History,ScopeViewport?,DeskFeed.Window?,DeskPage?)
             let result=try await Task.detached(priority:.userInitiated) { () throws -> HistoryUpdate? in
@@ -405,9 +427,11 @@ final class DeskModel: ObservableObject {
                 var events:TriggerSearch.Result?
                 if !full,let settings,let i=template.channels.firstIndex(of:channel),settings.length<=available {
                     let target=selection.index(at:settings.position)
+                    let priorEvent=pinned.map {$0-Int(end)+available}
+                    let nearest=priorEvent.flatMap {selection.bounds.contains($0) ? $0:nil} ?? target
                     guard let board=i<2 ? memory:memory.companion,
                           let scan=try DeskFeed.scan(board,available:p.groups,input:i,scale:scales?[i],
-                                                     settings:settings,target:target,snapshot:captured) else {return nil}
+                                                     settings:settings,target:nearest,snapshot:captured) else {return nil}
                     var matches=scan.matches
                     if let hit=scan.nearest {
                         if seek {
@@ -454,6 +478,7 @@ final class DeskModel: ObservableObject {
             historyTrace=window
             scannedTrigger=settings
             scannedChannel=channel
+            positionEvent=nil
             seekTrigger=false
             if let next {
                 install(next,hits:window?.projected(total:overview.span),remember:false,preserve:true,resetRadio:false,scales:feedScales)
@@ -1869,7 +1894,9 @@ final class DeskModel: ObservableObject {
     #endif
 
     @Published var showingLive=false
-    @Published var liveRate=RollingRate.mb200
+    @Published var liveRate=RollingRate.mb200 {
+        didSet {if !liveRate.windowSizes.contains(liveCapacity) {liveCapacity=0}}
+    }
     @Published var liveCapacity=128
     var bufferReference: DeskBufferReference?
     @Published var bufferRate = RollingRate.mb200
@@ -1929,7 +1956,7 @@ final class DeskModel: ObservableObject {
                 liveRecording=recording
                 liveCard=recording.cards
                 liveRate=recording.receipt.rate
-                liveCapacity=recording.receipt.capacityBytes>>20
+                liveCapacity=liveRate.windowChoice(recording.receipt.capacityBytes)
                 showingLive=true
                 status=L("Live history · saved recording")
             } catch {
@@ -1967,6 +1994,10 @@ final class DeskModel: ObservableObject {
 
     func recordLive() {
         guard let memory=liveActive,continuous==nil,!sdStopping else {return}
+        guard memory.capacity>=2*memory.rate.block else {
+            recordWarning=L("Before recording, increase the memory window to {0} MiB per card or more.",memory.rate.large ? 16:1)
+            return
+        }
         let panel=NSSavePanel()
         panel.allowedContentTypes=[UTType(filenameExtension:"scope") ?? .data]
         panel.nameFieldStringValue="Live-"+ISO8601DateFormatter().string(from:Date()).replacingOccurrences(of:":",with:"-")+".scope"

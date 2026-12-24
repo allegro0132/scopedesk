@@ -20,9 +20,9 @@ Live sets the initial zoom from the configured memory window. In paired Live, th
 
 ### Record in Live
 
-During Live, use **Acquire → Memory window** to resize both cards together (16–1,024 MiB per card). Growing keeps the existing samples and fills the extra space as new samples arrive. Shrinking asks for confirmation and keeps the newest data. Finish any clip copy, timed recording or continuous recording before resizing. Stop Live before changing the module or sample rate.
+During Live, click the sample count beside **Live** in the header to resize both cards together. The minimum is one DMA transfer: 480 KiB at 4, 20, 80 or 125 MB/s and 7.5 MiB at 200 MB/s or higher. Growing preserves existing data. Shrinking asks for confirmation and keeps the newest data. Timed and continuous recording require at least 1 MiB per card (16 MiB at higher rates). Finish any clip copy or recording before resizing.
 
-**Find triggers** searches the retained raw samples common to the active cards. Yellow ticks mark events in the overview. Press ⌘0 to see the full buffer. The dashed line marks the actual event; drag ↔T to set the target position. Pulse width, holdoff and event indices use raw samples even when Average ×512 is shown.
+**Find triggers** searches the retained raw samples common to the active cards. Yellow ticks mark events in the overview. Press ⌘0 to see the full buffer. Drag ↔T or the trigger position slider to move the dashed line and time origin. A yellow dot marks the actual event when the window reaches a boundary. Pulse width, holdoff and event indices use raw samples even when Average ×512 is shown.
 
 Open **Record Live** to choose a recording type. **Stop recording** closes the recording and leaves Live running. **Stop Live** ends acquisition and finishes any active recording.
 

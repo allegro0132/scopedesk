@@ -469,10 +469,13 @@ struct DeskInspector: View {
                     Text(L("Trigger position"))
                     Spacer()
                     Button(String(format: "%.0f%%", desk.trigger.position * 100)) {
-                        desk.trigger.position = 0.5
-                        desk.search()
+                        desk.setTriggerPosition(0.5)
+                        desk.search(keepingView:desk.frame.metadata.format=="live")
                     }.help(L("Center the trigger and clear delay"))
                 }
+                Slider(value:Binding(get:{desk.trigger.position},set:desk.setTriggerPosition),in:0...1) { editing in
+                    if !editing {desk.search(keepingView:desk.frame.metadata.format=="live")}
+                }.accessibilityLabel(L("Trigger position"))
                 if desk.trigger.pulse {
                     integer(L("Min pulse width"), $desk.trigger.minimumWidth)
                     integer(L("Max pulse width"), $desk.trigger.maximumWidth)

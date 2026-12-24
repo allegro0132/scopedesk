@@ -26,6 +26,15 @@ def example(rate=4, frame=1, *, round_no=1, previous=0):
 
 
 class RollingAudit(unittest.TestCase):
+    def test_dma_window(self):
+        for rate, size in [(4, 491520), (200, 7864320)]:
+            r = example(rate, 3)
+            dropped = r["acquiredBytes"] - size
+            r.update(capacityBytes=size, retainedBytes=size, firstGroup=dropped//8, droppedFromHistory=dropped)
+            receipt(r)
+            with self.assertRaises(ValueError):
+                receipt(dict(r, capacityBytes=size-2048))
+
     def test_grown_history(self):
         r = example(200, 3)
         r.update(capacityBytes=32 << 20, resizeFloor=r["droppedFromHistory"])

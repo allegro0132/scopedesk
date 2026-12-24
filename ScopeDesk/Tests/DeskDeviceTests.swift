@@ -851,7 +851,7 @@ enum DeskDeviceTests {
         }
         print("One-shot setup: noise rejection, four modes, outliers, source, scale and Live rate transition passed")
         precondition(RollingMemory.sizes.map {DeskFeed.initialSpan(capacityBytes:$0<<20)} ==
-                     [8192,16384,32768,65536,131072,262144,262144])
+                     [8192,8192,8192,8192,8192,16384,32768,65536,131072,262144,262144])
         for size in [16,32] {
             let memory=try RollingMemory(rate:.mb200,capacityMiB:size)
             let block=Data(repeating:0,count:1<<20)
@@ -1012,6 +1012,16 @@ enum DeskDeviceTests {
         await desk.refreshHistory(memory)
         precondition(desk.historyView?.travel==0 && desk.rawHistoryHit?.width==3)
         precondition(desk.memoryStart+desk.rawHistoryHit!.index==edge && desk.totalMatches==1)
+        desk.zoomTime(16,anchor:Double(edge-desk.memoryStart)/Double(desk.retainedSamples-1))
+        await desk.refreshHistory(memory)
+        for fraction in [0.2,0.8,0.5] {
+            desk.setTriggerPosition(fraction)
+            await desk.refreshHistory(memory)
+            precondition(desk.horizontalView.index(at:desk.trigger.position)+desk.memoryStart==edge)
+            precondition(desk.rawHistoryHit?.index==edge-desk.memoryStart)
+        }
+        desk.zoomTime(0.001)
+        await desk.refreshHistory(memory)
         precondition(desk.frame.values[desk.triggerChannel]!.max()!<150)
         desk.trigger.minimumWidth=4
         desk.trigger.maximumWidth=4
@@ -1048,6 +1058,14 @@ enum DeskDeviceTests {
         await desk.refreshHistory(memory)
         precondition(desk.match==nil && desk.totalMatches==0 && desk.historyTrace?.span==16<<18)
         precondition(memory.view(columns:100)?.columns.first?.lo0==37)
+        try memory.resize(capacityMiB:0)
+        precondition(memory.capacity==memory.rate.block && peer.capacity==memory.rate.block)
+        try check(peer,54..<69)
+        try memory.resize(capacityMiB:8)
+        try append(69,memory)
+        try append(69,peer)
+        try check(memory,54..<70)
+        try memory.resize(capacityMiB:16)
         memory.requestStop()
         precondition((try? memory.resize(capacityMiB:32))==nil && peer.capacity==16<<20)
         print("Live paired resize, wrapped history, B CH1 raw three-sample trigger and overwrite passed")
