@@ -827,8 +827,35 @@ enum DeskDeviceTests {
             desk.trigger.level = 111
             _ = try await desk.updateFeed(feed,samples:8192,estimate:false,after:nil)
             precondition(desk.trigger.level == 111)
+            await desk.refreshHistory(memory)
+            desk.zoomTime(0.001)
+            await desk.refreshHistory(memory)
+            precondition(desk.historyView?.range.count==327680 && desk.historyTrace?.span==327680)
+            let trace=desk.historyTrace?.traces[desk.triggerChannel]?.samples
+            precondition(trace?.max()==256 && trace?.min()==0)
+            precondition(desk.viewport==view && desk.frame.count==8192)
+            desk.zoomTime(4)
+            desk.historyView?.pan(to:0)
+            await desk.refreshHistory(memory)
+            precondition(desk.historyTrace?.behind==245760 && desk.historyTrace?.span==81920)
+            desk.zoomTime(10)
+            precondition(desk.historyView==nil && desk.viewport.range.count==8192)
         }
         print("One-shot setup: noise rejection, four modes, outliers, source, scale and Live rate transition passed")
+        for size in [16,32] {
+            let memory=try RollingMemory(rate:.mb200,capacityMiB:size)
+            let block=Data(repeating:0,count:1<<20)
+            for i in 0...size {
+                try memory.append(block,tail:Data(),at:UInt64(i*block.count),frames:i+1,highWater:1,us:UInt64(i+1)) {true}
+            }
+            let desk=DeskModel()
+            _=try await desk.updateFeed(.rolling(memory,"A"),samples:8192,estimate:false,after:nil)
+            await desk.refreshHistory(memory)
+            desk.zoomTime(0.00001)
+            await desk.refreshHistory(memory)
+            precondition(desk.historyTrace?.span==memory.capacity/4 && desk.historyView?.travel==0)
+        }
+        print("Live time axis: retained history, pan, peaks and wrapped 16/32 MiB limits passed")
     }
 
     static func checkSquareTrigger() async throws {

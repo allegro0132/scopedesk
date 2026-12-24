@@ -136,6 +136,7 @@ struct DeskFeedWorkspace:View {
     /// Backpressure is limited to the preview. Never queue a second analysis
     /// while the previous one is running or read hardware from this view.
     @MainActor private func follow(_ request:Query) async {
+        analysis.resetHistory()
         var position:UInt64?
         var previousTrigger:TriggerSearch?
         var previousChannel:String?
@@ -153,6 +154,9 @@ struct DeskFeedWorkspace:View {
                     previousTrigger=trigger
                     previousChannel=channel
                     if fixed {return}
+                }
+                if case .rolling(let memory,_) = source,!request.held,!Task.isCancelled {
+                    await analysis.refreshHistory(memory)
                 }
             } catch {
                 guard !Task.isCancelled else {return}

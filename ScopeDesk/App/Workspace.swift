@@ -532,14 +532,15 @@ struct DeskWorkspace: View {
                 DeskDivider(vertical: true).frame(height: 16)
                 Button { desk.toggleCursor() } label: { Label(L("Cursor"), systemImage: "arrow.left.and.right") }
                     .buttonStyle(Chip(color: DeskColor.blue, active: desk.cursors)).keyboardShortcut("k")
-                Button { desk.viewport.magnify(0.5) } label: { Image(systemName: "minus.magnifyingglass") }
-                    .disabled(desk.viewport.travel == 0)
-                let zoom=desk.viewport.zoom
+                Button { desk.zoomTime(0.5) } label: { Image(systemName: "minus.magnifyingglass") }
+                    .disabled(desk.historyView.map {$0.travel==0} ?? (desk.viewport.travel == 0 && desk.retainedSamples<=desk.frame.count))
+                let zoom=Double(max(desk.retainedSamples,desk.viewport.bounds.count))/Double((desk.historyView ?? desk.viewport).range.count)
                 Text((zoom>=1000 ? String(format:"%.0f",zoom):compact(zoom,digits:3))+"×")
                     .font(mono(11)).frame(minWidth:31)
-                Button { desk.viewport.magnify(2) } label: { Image(systemName: "plus.magnifyingglass") }
-                    .disabled(desk.viewport.range.count == 1)
+                Button { desk.zoomTime(2) } label: { Image(systemName: "plus.magnifyingglass") }
+                    .disabled(desk.historyView==nil && desk.viewport.range.count == 1)
                 Button {
+                    desk.historyView=nil
                     desk.viewport = ScopeViewport(desk.timeBounds)
                     desk.placeCursors()
                 } label: { Image(systemName: "arrow.counterclockwise") }.help(L("Reset horizontal view")).keyboardShortcut("0")

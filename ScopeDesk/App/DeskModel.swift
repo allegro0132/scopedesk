@@ -269,6 +269,59 @@ final class DeskModel: ObservableObject {
     @Published var stacked = true
     @Published private(set) var laneOrder=[String]()
     @Published var viewport: ScopeViewport
+    @Published private(set) var retainedSamples=0
+    @Published var historyView:ScopeViewport?
+    @Published private(set) var historyTrace:DeskFeed.History?
+
+    func resetHistory() {
+        retainedSamples=0
+        historyView=nil
+        historyTrace=nil
+    }
+
+    func zoomTime(_ factor:Double,anchor:Double=0.5) {
+        guard factor.isFinite,factor>0 else {return}
+        if var view=historyView {
+            view.magnify(factor,anchor:anchor)
+            if view.range.count<=frame.count {
+                historyView=nil
+                historyTrace=nil
+                viewport=ScopeViewport(timeBounds)
+                viewport.set(first:Int(Double(frame.count-view.range.count)*anchor),count:view.range.count)
+            } else {historyView=view}
+        } else if retainedSamples>frame.count,Double(viewport.range.count)/factor>Double(frame.count) {
+            var view=ScopeViewport(0..<retainedSamples)
+            view.set(first:retainedSamples-viewport.range.count,count:viewport.range.count)
+            view.magnify(factor,anchor:1)
+            historyView=view
+        } else {viewport.magnify(factor,anchor:anchor)}
+    }
+
+    func refreshHistory(_ memory:RollingMemory) async {
+        guard inputs.isEmpty,frame.metadata.format=="live",channels==frame.channels else {
+            if retainedSamples>0 {resetHistory()}
+            return
+        }
+        let request=historyView,names=frame.channels
+        let scales=frame.unit==ScopeFrame.estimatedMV ? feedScales:nil
+        let (available,trace)=await Task.detached(priority:.userInitiated) { () -> (Int,DeskFeed.History?) in
+            let p=memory.progress
+            let bytes=memory.companion.map {p.intersection($0.progress)?.retained ?? 0} ?? p.retained
+            return (bytes/4,request.flatMap {DeskFeed.history(memory,view:$0,names:names,scales:scales)})
+        }.value
+        guard !Task.isCancelled,request==historyView,available>=frame.count else {return}
+        if available != retainedSamples {
+            retainedSamples=available
+            if let request {
+                var updated=ScopeViewport(0..<available)
+                if request.travel>0 {
+                    updated.set(first:available-request.bounds.count+request.range.lowerBound,count:request.range.count)
+                }
+                historyView=updated
+            }
+        }
+        if let trace {historyTrace=trace}
+    }
     @Published var cursors = false
     @Published var a = 0
     @Published var b = 0

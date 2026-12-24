@@ -477,22 +477,25 @@ final class RollingMemory: @unchecked Sendable {
 
     /// A UI poll can miss a refresh. It never delays an ACK waiting for
     /// a render queue or drops samples when the main thread is busy.
-    func view(columns:Int,latestGroups:Int?=nil,shared:Progress?=nil) -> View? {
+    func view(columns:Int,latestGroups:Int?=nil,shared:Progress?=nil,skipTiles:Int=0) -> View? {
         guard columns>0,columns<=8192,lock.try() else {return nil}
         defer {lock.unlock()}
         guard !failed,written>0 else {return nil}
         let p=shared ?? metrics(),maxTiles=p.retained/Self.tile
         guard maxTiles>0,p.bytes<=written,p.retained<=capacity,p.bytes%UInt64(Self.tile)==0 else {return nil}
         let groupsPerTile=Self.tile/8
-        let n=latestGroups.map {max(1,min($0/groupsPerTile,maxTiles))} ?? maxTiles
-        let from=p.bytes-UInt64(n*Self.tile),start=Int(from%UInt64(capacity))/Self.tile
+        guard skipTiles>=0,skipTiles<maxTiles else {return nil}
+        let available=maxTiles-skipTiles
+        let n=latestGroups.map {max(1,min($0/groupsPerTile,available))} ?? available
+        let end=p.bytes-UInt64(skipTiles*Self.tile)
+        let from=end-UInt64(n*Self.tile),start=Int(from%UInt64(capacity))/Self.tile
         guard from>=metrics().groups.lowerBound*8 else {return nil}
         let size=min(n,columns)
         var bins=[PXIeRollingTile](repeating:PXIeRollingTile(),count:size)
         bins.withUnsafeMutableBufferPointer {
             PXIeRollingReduce(tiles,UInt32(capacity/Self.tile),UInt32(start),UInt32(n),$0.baseAddress,UInt32(size))
         }
-        return View(progress:p,firstSample:from/4,endSample:p.bytes/4,columns:bins,detail:nil,crossing:nil,preview:preview)
+        return View(progress:p,firstSample:from/4,endSample:end/4,columns:bins,detail:nil,crossing:nil,preview:preview)
     }
 
     /// Copy at most 512 KiB under the reader lock. Search and rendering

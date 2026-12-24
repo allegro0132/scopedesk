@@ -119,6 +119,8 @@ The app uses a local ad hoc signature and includes `Contents/MacOS/scopedesk-mcp
 
    Choose mV, V, %FS or FS in **Settings → Waveform units** or the globe menu. The saved preference applies to waveforms, cursors, triggers and measurements. Uncalibrated signed 10-bit inputs default to %FS. Changing units preserves recorded samples.
 
+   During Live, pinch or zoom out past the analysis page to view retained history. The maximum duration is the memory window per card divided by its data rate. Only acquired data is shown, with both cards limited to their common history. Set the memory window before starting. Long spans show a peak envelope with time relative to the latest sample. Trigger, measurements and export use the analysis page. Press ⌘0 to return to it.
+
    **Trigger → Auto setup once** checks the trigger source first, then the other inputs if needed. It selects an edge or narrow pulse, threshold, hysteresis, holdoff and vertical scale. Page size, horizontal zoom, pan and trigger position stay unchanged. If the current page lacks a stable period, Live checks up to 16 ms of history in the background, capped at one million samples per input. Hold and playback use the current page. If no stable period is found, settings stay unchanged.
 
    Live keeps the running hardware clock. Setup selects a supported rate for the next start, targeting at least 512 points per cycle and 32 per narrow pulse. You can change it after stopping. The hardware input stays at 1 Vpp. Display zoom cannot recover clipping or aliasing.

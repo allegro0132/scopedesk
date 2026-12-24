@@ -277,6 +277,7 @@
   "Displayed on this input: {0}": "当前输入显示为 {0}",
   "Voltage uses the channel calibration when available. Without calibration, signed ADC samples use percent of full scale. Recorded samples are unchanged.": "电压按通道校准表估算。没有校准表时，有符号 ADC 样点以满量程百分比显示。原始记录保持不变。",
   "Auto setup once": "一键整定",
+  "Measurements use the analysis page.": "测量仍使用分析页数据。",
   "Measuring signal…": "正在分析信号…",
   "Detected · {0} · {1}": "检测到 {0} · {1}",
   "Next Live start · {0} per input": "下次启动 Live · 每通道 {0}",

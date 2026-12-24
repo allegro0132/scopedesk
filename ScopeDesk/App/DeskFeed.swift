@@ -135,6 +135,60 @@ enum DeskFeed: Sendable {
 
     static let pageSizes = [1024,4096,8192,16384,32768,65536,131072,262144]
 
+    // Display data only. Never feed extrema into trigger, FFT or export.
+    struct History:Sendable {
+        let span:Int
+        let behind:Int
+        let traces:[String:PeakIndex]
+    }
+
+    static func history(_ memory:RollingMemory,view:ScopeViewport,names:[String],
+                        scales:[CenteredLevels.Scale]?) -> History? {
+        var p=memory.progress
+        if let peer=memory.companion {
+            guard let common=p.intersection(peer.progress) else {return nil}
+            p=common
+        }
+        guard names.count==(memory.companion == nil ? 2:4),p.retained>0 else {return nil}
+        let tile=RollingMemory.tile/4
+        let raw=view.range.count<=131072
+        let step=raw ? 1:tile
+        let span=min(p.retained/4,((view.range.count+step-1)/step)*step)
+        let behind=min(p.retained/4-span,(view.bounds.upperBound-view.range.upperBound)/step*step)
+        var traces=[String:PeakIndex]()
+        for (board,source) in [memory,memory.companion].compactMap({$0}).enumerated() {
+            var values=[[Double](),[Double]()]
+            if raw {
+                let end=p.bytes/4-UInt64(behind),start=end-UInt64(span)
+                guard let (bytes,_)=copy(source,(start/2)..<((end+1)/2)) else {return nil}
+                bytes.withUnsafeBytes { data in
+                    for j in 0..<span {
+                        let offset=(j+Int(start%2))*4
+                        for i in 0..<2 {
+                            let word=data.loadUnaligned(fromByteOffset:offset+2*i,as:Int16.self)
+                            values[i].append(Double(Int16(littleEndian:word)>>6))
+                        }
+                    }
+                }
+            } else {
+                guard let bins=source.view(columns:2048,latestGroups:span/2,shared:p,skipTiles:behind/tile) else {return nil}
+                for bin in bins.columns {
+                    values[0].append(Double(bin.lo0)); values[0].append(Double(bin.hi0))
+                    values[1].append(Double(bin.lo1)); values[1].append(Double(bin.hi1))
+                }
+            }
+            for i in 0..<2 {
+                let k=2*board+i
+                if let scales,scales.count==names.count {
+                    let s=scales[k]
+                    values[i]=values[i].map {$0*s.mvPerCode+s.zeroMV}
+                }
+                traces[names[k]]=PeakIndex(values[i])
+            }
+        }
+        return History(span:span,behind:behind,traces:traces)
+    }
+
     // Keep every lock acquisition at the existing 16K-group limit. Old
     // absolute indices are rejected if the producer laps us between chunks.
     private static func copy(_ memory: RollingMemory, _ range: Range<UInt64>) -> (Data, RollingMemory.Preview?)? {
