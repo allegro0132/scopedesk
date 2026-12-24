@@ -761,6 +761,29 @@ enum DeskDeviceTests {
         gap.finish()
         let missing=try? gap.run()
         precondition(missing==nil && !FileManager.default.fileExists(atPath:gap.url.path))
+        let small=try RollingMemory(rate:.mb80,capacityMiB:1,paired:true)
+        let recorder=try DeskContinuous(memory:small,card:"A",url:dir.appendingPathComponent("small.scope"))
+        let recording=Task.detached {try recorder.run()}
+        let block=small.rate.block
+        for i in 0..<7 {
+            for ring in [small,small.companion!] {
+                try ring.append(Data(repeating:UInt8(i),count:block),tail:Data(),at:UInt64(i*block),
+                                frames:i+1,highWater:1,us:UInt64(i+1)) {true}
+            }
+            let flushed=UInt64((i+1)*block/(1<<20)*DeskContinuous.chunk)
+            for _ in 0..<2000 where recorder.groups<flushed {
+                try await Task.sleep(nanoseconds:1_000_000)
+            }
+            precondition(recorder.groups==flushed)
+            try await Task.sleep(nanoseconds:10_000_000)
+        }
+        recorder.finish()
+        let index=try await recording.value
+        precondition(index.complete && index.groups==7*block/8)
+        let smallFile=try DeskContinuousFile(recorder.url)
+        let boundary=try smallFile.snapshot(offset:block/8-1,samples:4).frame
+        precondition(boundary.channels.allSatisfy {boundary.values[$0]==[0,0,4,4]})
+        print("Paired 1 MiB recording: seven 480 KiB transfers, wrap and replay passed")
         print("Continuous Live: 21 MiB per 16 MiB ring, all paired boundaries, independent stop, exact timer and overrun rejection passed")
     }
 
@@ -871,7 +894,8 @@ enum DeskDeviceTests {
             let metrics=desk.stats[desk.primary]!
             precondition(metrics.count==memory.capacity/4 && metrics.maximum==256 && metrics.minimum==0)
             precondition(metrics.mean==256/Double(metrics.count) && abs(metrics.rms-256/sqrt(Double(metrics.count)))<1e-10)
-            precondition(desk.frame.values[desk.primary]?.first==0.5)
+            precondition(desk.frame.values[desk.primary]?.first==256)
+            precondition(desk.frame.metadata.details["liveStride"]==String(size/2))
             desk.zoomTime(1024,anchor:0)
             await desk.refreshHistory(memory)
             precondition(desk.frame.first==block.count/4 && desk.frame.values[desk.primary]?.first==256)
@@ -886,7 +910,7 @@ enum DeskDeviceTests {
             precondition(desk.previewDelay==250_000_000)
             await desk.refreshHistory(memory)
             precondition(desk.historyView==timeView && desk.historyTrace?.span==memory.capacity/4)
-            precondition(desk.current?.histogram?.maximum==0.5 && desk.stats[desk.primary]?.maximum==256)
+            precondition(desk.current?.histogram?.maximum==256 && desk.stats[desk.primary]?.maximum==256)
             precondition(desk.frame.values[desk.secondary]?.first==0)
             desk.plot = .spectrum
             try memory.append(block,tail:Data(),at:UInt64((size+1)*block.count),frames:size+2,highWater:1,us:UInt64(size+2)) {true}
@@ -1022,7 +1046,7 @@ enum DeskDeviceTests {
         }
         desk.zoomTime(0.001)
         await desk.refreshHistory(memory)
-        precondition(desk.frame.values[desk.triggerChannel]!.max()!<150)
+        precondition(desk.frame.values[desk.triggerChannel]!.max()==300)
         desk.trigger.minimumWidth=4
         desk.trigger.maximumWidth=4
         await desk.refreshHistory(memory)
@@ -1058,14 +1082,14 @@ enum DeskDeviceTests {
         await desk.refreshHistory(memory)
         precondition(desk.match==nil && desk.totalMatches==0 && desk.historyTrace?.span==16<<18)
         precondition(memory.view(columns:100)?.columns.first?.lo0==37)
-        try memory.resize(capacityMiB:0)
-        precondition(memory.capacity==memory.rate.block && peer.capacity==memory.rate.block)
-        try check(peer,54..<69)
-        try memory.resize(capacityMiB:8)
-        try append(69,memory)
-        try append(69,peer)
-        try check(memory,54..<70)
-        try memory.resize(capacityMiB:16)
+        precondition((try? memory.resize(capacityMiB:8))==nil && peer.capacity==16<<20)
+        desk.liveRate = .mb125
+        desk.liveCapacity=1
+        desk.liveRate = .mb200
+        precondition(desk.liveCapacity==16)
+        let slow=try RollingMemory(rate:.mb125,capacityMiB:16)
+        try slow.resize(capacityMiB:1)
+        precondition(slow.capacity==1<<20)
         memory.requestStop()
         precondition((try? memory.resize(capacityMiB:32))==nil && peer.capacity==16<<20)
         print("Live paired resize, wrapped history, B CH1 raw three-sample trigger and overwrite passed")

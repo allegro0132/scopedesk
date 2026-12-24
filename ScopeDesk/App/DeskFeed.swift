@@ -1,4 +1,3 @@
-import Accelerate
 import Foundation
 
 /// Trigger search stays in sample units. Only absolute levels include the DC offset.
@@ -221,7 +220,7 @@ enum DeskFeed: Sendable {
         let span,behind:Int
         var events:TriggerSearch.Result?
 
-        // The plot may use 512-sample bins. Keep raw event coordinates
+        // The plot may skip samples. Keep raw event coordinates
         // separately so the inspector never reports a rounded pulse width.
         func projected(total:Int) -> TriggerSearch.Result {
             let start=total-behind-span,step=span/frame.count
@@ -240,7 +239,10 @@ enum DeskFeed: Sendable {
                        view:ScopeViewport,template:ScopeFrame,scales:[CenteredLevels.Scale]?) throws -> Window? {
         let boards=[memory,memory.companion].compactMap {$0}
         guard template.channels.count==boards.count*2,p.retained>0 else {return nil}
-        let width=view.range.count>Waveform.maxSamples ? RollingMemory.tile/4:1
+        var width=1
+        if view.range.count>Waveform.maxSamples {
+            while view.range.count>524288*width {width*=2}
+        }
         let span=min(p.retained/4,((view.range.count+width-1)/width)*width)
         let behind=min(p.retained/4-span,(view.bounds.upperBound-view.range.upperBound)/width*width)
         let end=p.bytes/4-UInt64(behind),start=end-UInt64(span)
@@ -262,25 +264,34 @@ enum DeskFeed: Sendable {
                     }
                 }
             } else {
-                guard let tiles=board.historyTiles((start/UInt64(width))..<(end/UInt64(width))) else {return nil}
+                let tiles:[PXIeRollingTile]
+                if width==RollingMemory.tile/4 {
+                    guard let index=board.historyTiles((start/UInt64(width))..<(end/UInt64(width))) else {return nil}
+                    tiles=index
+                } else {
+                    // Keep a real ADC sample at each stride. Compute extrema
+                    // and moments on private chunks, outside the DMA lock.
+                    var index=Array(repeating:PXIeRollingTile(),count:span/width)
+                    var cursor=start/2
+                    while cursor<end/2 {
+                        let next=min(end/2,cursor+16384)
+                        guard let (data,_)=board.analysisCopy(cursor..<next,waitForWriter:true) else {return nil}
+                        let offset=Int(cursor*2-start)/width
+                        index.withUnsafeMutableBufferPointer { out in
+                            data.withUnsafeBytes { raw in
+                                PXIeRollingEnvelopeWidth(raw.baseAddress!.assumingMemoryBound(to:Int16.self),
+                                    out.baseAddress!+offset,UInt32(data.count/4/width),UInt32(width))
+                            }
+                        }
+                        cursor=next
+                    }
+                    tiles=index
+                }
                 bins.append(tiles)
                 for i in 0..<2 {
                     let index=k*2+i,scale=scales?[index]
-                    var gain=(scale?.mvPerCode ?? 1)/Double(width),zero=scale?.zeroMV ?? 0
-                    // Read the strided int32 sums directly from the C history index.
-                    let field = i == 0 ? \PXIeRollingTile.sum0 : \PXIeRollingTile.sum1
-                    let offset=MemoryLayout<PXIeRollingTile>.offset(of:field)!
-                    let stride=MemoryLayout<PXIeRollingTile>.stride/MemoryLayout<Int32>.stride
-                    values[template.channels[index]]=tiles.withUnsafeBytes { raw in
-                        var samples=[Double](repeating:0,count:tiles.count)
-                        let sums=raw.baseAddress!.advanced(by:offset).assumingMemoryBound(to:Int32.self)
-                        samples.withUnsafeMutableBufferPointer { output in
-                            let dst=output.baseAddress!,n=vDSP_Length(output.count)
-                            vDSP_vflt32D(sums,stride,dst,1,n)
-                            vDSP_vsmsaD(dst,1,&gain,&zero,dst,1,n)
-                        }
-                        return samples
-                    }
+                    let gain=scale?.mvPerCode ?? 1,zero=scale?.zeroMV ?? 0
+                    values[template.channels[index]]=tiles.map {Double(i==0 ? $0.first0:$0.first1)*gain+zero}
                 }
             }
         }
@@ -288,10 +299,10 @@ enum DeskFeed: Sendable {
         var info=template.metadata
         info.totalSamples=Int(end)/width
         info.details["firstGroupSinceArm"]=String(start/2)
-        info.details["softwareReduction"]=width==1 ? "none":"liveMean512"
-        info.details["liveBinSamples"]=width==1 ? nil:String(width)
+        info.details["softwareReduction"]=width==1 ? "none":"liveStride"
+        info.details["liveStride"]=width==1 ? nil:String(width)
         let frame=try ScopeFrame(channels:template.channels,values:values,unit:template.unit,
-            startS:(Double(start)+Double(width-1)/2)*dt,intervalS:dt*Double(width),
+            startS:Double(start)*dt,intervalS:dt*Double(width),
             source:template.source,first:Int(start)/width,metadata:info)
         return Window(frame:frame,bins:bins,span:span,behind:behind)
     }

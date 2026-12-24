@@ -76,13 +76,13 @@ def receipt(r, *, paired=False):
             all(type(r[k]) is int and 0 <= r[k] < 1 << 64 for k in ints) and
             all(type(r[k]) in (int, float) and math.isfinite(r[k]) for k in numbers), "receipt types")
     rate, frames, capacity = r["rate"], r["frames"], r["capacityBytes"]
-    block = 491_520 if rate < 200 else 7_864_320
+    minimum = 20 if rate < 200 else 24
     require(r["card"] in ("A", "B") and re.fullmatch("0x[1-9a-f][0-9a-f]{0,15}", r["registryID"]) and
             r["version"] in VERSIONS and (r["version"] >= 296 or rate not in (556, 625)) and
             (r["version"] >= 300 or rate not in (250, 278, 526, 588)) and
             (r["version"] >= 303 or rate not in (263, 270)) and
             1 <= r["round"] <= 65535 and rate in PERIOD and
-            (capacity == block or (capacity > block and capacity in {1 << v for v in range(20, 31)})) and 1 <= frames <= 0x3fffff00 and
+            capacity in {1 << v for v in range(minimum, 31)} and 1 <= frames <= 0x3fffff00 and
             1 <= r["peakOutstanding"] <= min(frames, 4) and 0 < r["maximumMasterUS"] < 250000 and
             r["restored"] is True and type(r["centers"]) is list and len(r["centers"]) == 2 and
             all(type(x) is int and 0 < x < 65535 for x in r["centers"]), "request or restoration")
@@ -90,7 +90,7 @@ def receipt(r, *, paired=False):
     floor = r.get("resizeFloor", 0)
     if "resizeFloor" in r:
         require(type(floor) is int and floor > 0 and floor % 2048 == 0 and
-                block <= total - floor < capacity, "invalid resize boundary")
+                1 << minimum <= total - floor < capacity, "invalid resize boundary")
     retained = min(total - floor, capacity)
     require(r["acquiredBytes"] == total and r["retainedBytes"] == retained and
             r["firstGroup"] * 8 == r["droppedFromHistory"] == total - retained and

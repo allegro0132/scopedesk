@@ -234,6 +234,7 @@ struct DeskRecording {
 struct DeskPage {
     struct Moments {
         let tiles:[PXIeRollingTile]
+        let stride:Int
         let second:Bool
         let gain,zero:Double
 
@@ -246,7 +247,7 @@ struct DeskPage {
                 lo=min(lo,second ? t.lo1:t.lo0)
                 hi=max(hi,second ? t.hi1:t.hi0)
             }
-            let count=range.count*512,n=Double(count),average=Double(sum)/n
+            let count=range.count*stride,n=Double(count),average=Double(sum)/n
             let low=Double(lo)*gain+zero,high=Double(hi)*gain+zero
             let mean=average*gain+zero
             let ac=sqrt(max(0,Double(squares)/n-average*average))*gain
@@ -277,7 +278,8 @@ struct DeskPage {
         if !bins.isEmpty {
             for (i,name) in frame.channels.enumerated() {
                 let scale=scales?[i]
-                let summary=Moments(tiles:bins[i/2],second:i%2==1,gain:scale?.mvPerCode ?? 1,zero:scale?.zeroMV ?? 0)
+                let stride=Int(frame.metadata.details["liveStride"] ?? "") ?? 1
+                let summary=Moments(tiles:bins[i/2],stride:stride,second:i%2==1,gain:scale?.mvPerCode ?? 1,zero:scale?.zeroMV ?? 0)
                 summaries[name]=summary
                 if let timing=stats[name] {
                     stats[name]=summary.measure(0..<frame.count,timing:timing,dt:frame.intervalS ?? 1)

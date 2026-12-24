@@ -1709,7 +1709,7 @@ enum SD200Live {
         let target=try SD200Target(InstrumentStatus.scan())
         guard (7...8).contains(args.count),args[0]==command,Array(args[1...2])==target.cards.map(\.identity),
               let token=Int(args[4]),String(token)==args[4],let rate=RollingRate(rawValue:token),
-              let size=Int(args[5]),String(size)==args[5],RollingMemory.sizes.contains(size),
+              let size=Int(args[5]),String(size)==args[5],rate.windowSizes.contains(size),
               let ms=UInt64(args[6]),String(ms)==args[6],ms<=86_400_000,
               target.liveAvailable(card:args[3],rate:rate) else {throw SD200Plan.changed}
         var url:URL?

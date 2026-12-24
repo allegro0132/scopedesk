@@ -783,7 +783,7 @@ final class DeskModel: ObservableObject {
                     guard let i = input.channels.firstIndex(of:name), let signal = input.values[name] else { continue }
                     let scale = input.unit == ScopeFrame.estimatedMV && scales?.count == input.channels.count ? scales?[i] : nil
                     let resolution = input.unit == "code" ? 1 : scale?.mvPerCode ?? 0
-                    let reduced=input.metadata.details["liveBinSamples"] != nil
+                    let reduced=input.metadata.details["liveStride"] != nil
                     if !reduced,let plan = ScopeAutoSetup.measure(signal,resolution:resolution) { return (name,plan) }
                     if let live {
                         guard let copy = try DeskFeed.setupSignal(live,index:i,scale:scale) else {
@@ -1895,7 +1895,7 @@ final class DeskModel: ObservableObject {
 
     @Published var showingLive=false
     @Published var liveRate=RollingRate.mb200 {
-        didSet {if !liveRate.windowSizes.contains(liveCapacity) {liveCapacity=0}}
+        didSet {if liveCapacity<liveRate.minimumWindowMiB {liveCapacity=liveRate.minimumWindowMiB}}
     }
     @Published var liveCapacity=128
     var bufferReference: DeskBufferReference?
@@ -1956,7 +1956,7 @@ final class DeskModel: ObservableObject {
                 liveRecording=recording
                 liveCard=recording.cards
                 liveRate=recording.receipt.rate
-                liveCapacity=liveRate.windowChoice(recording.receipt.capacityBytes)
+                liveCapacity=recording.receipt.capacityBytes>>20
                 showingLive=true
                 status=L("Live history · saved recording")
             } catch {
@@ -1994,10 +1994,6 @@ final class DeskModel: ObservableObject {
 
     func recordLive() {
         guard let memory=liveActive,continuous==nil,!sdStopping else {return}
-        guard memory.capacity>=2*memory.rate.block else {
-            recordWarning=L("Before recording, increase the memory window to {0} MiB per card or more.",memory.rate.large ? 16:1)
-            return
-        }
         let panel=NSSavePanel()
         panel.allowedContentTypes=[UTType(filenameExtension:"scope") ?? .data]
         panel.nameFieldStringValue="Live-"+ISO8601DateFormatter().string(from:Date()).replacingOccurrences(of:":",with:"-")+".scope"

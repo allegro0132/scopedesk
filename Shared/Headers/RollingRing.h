@@ -158,13 +158,14 @@ typedef struct PXIeRollingTile {
     int16_t lo0, hi0, lo1, hi1;
     // Host-only history index. 512 signed ten-bit values per input.
     int32_t sum0, sum1, squares0, squares1;
+    int16_t first0, first1;
 } PXIeRollingTile;
 
-static inline void PXIeRollingEnvelope(const int16_t *src,PXIeRollingTile *tiles,uint32_t count) {
+static inline void PXIeRollingEnvelopeWidth(const int16_t *src,PXIeRollingTile *tiles,uint32_t count,uint32_t width) {
     for (uint32_t i=0;i<count;++i) {
         int16_t a=INT16_MAX,b=INT16_MIN,c=INT16_MAX,d=INT16_MIN;
         int32_t s=0,t=0,u=0,v=0;
-        for (unsigned j=0;j<PXIeRollingTileBytes/2;j+=2) {
+        for (unsigned j=0;j<width*2;j+=2) {
             const int16_t x=src[j],y=src[j+1];
             const int32_t m=x>>6,n=y>>6;
             s+=m; t+=n; u+=m*m; v+=n*n;
@@ -177,8 +178,12 @@ static inline void PXIeRollingEnvelope(const int16_t *src,PXIeRollingTile *tiles
         tiles[i].lo1=c/64; tiles[i].hi1=d/64;
         tiles[i].sum0=s; tiles[i].sum1=t;
         tiles[i].squares0=u; tiles[i].squares1=v;
-        src+=PXIeRollingTileBytes/2;
+        tiles[i].first0=src[0]>>6; tiles[i].first1=src[1]>>6;
+        src+=width*2;
     }
+}
+static inline void PXIeRollingEnvelope(const int16_t *src,PXIeRollingTile *tiles,uint32_t count) {
+    PXIeRollingEnvelopeWidth(src,tiles,count,PXIeRollingTileBytes/4);
 }
 static inline void PXIeRollingReduce(const PXIeRollingTile *tiles,uint32_t capacity,
                                      uint32_t offset,uint32_t count,PXIeRollingTile *out,uint32_t width) {

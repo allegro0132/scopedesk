@@ -20,9 +20,9 @@ Live sets the initial zoom from the configured memory window. In paired Live, th
 
 ### Record in Live
 
-During Live, click the sample count beside **Live** in the header to resize both cards together. The minimum is one DMA transfer: 480 KiB at 4, 20, 80 or 125 MB/s and 7.5 MiB at 200 MB/s or higher. Growing preserves existing data. Shrinking asks for confirmation and keeps the newest data. Timed and continuous recording require at least 1 MiB per card (16 MiB at higher rates). Finish any clip copy or recording before resizing.
+During Live, click the sample count beside **Live** in the header to resize both cards together. The minimum per card is 1 MiB at 4, 20, 80 or 125 MB/s and 16 MiB at 200 MB/s or higher. All sizes support timed and continuous recording. Growing preserves existing data. Shrinking asks for confirmation and keeps the newest data. Finish any clip copy or recording before resizing.
 
-**Find triggers** searches the retained raw samples common to the active cards. Yellow ticks mark events in the overview. Press ⌘0 to see the full buffer. Drag ↔T or the trigger position slider to move the dashed line and time origin. A yellow dot marks the actual event when the window reaches a boundary. Pulse width, holdoff and event indices use raw samples even when Average ×512 is shown.
+**Find triggers** searches the retained raw samples common to the active cards. Yellow ticks mark events in the overview. Press ⌘0 to see the full buffer. Drag ↔T or the trigger position slider to move the dashed line and time origin. A yellow dot marks the actual event when the window reaches a boundary. Pulse width, holdoff and event indices use raw samples.
 
 Open **Record Live** to choose a recording type. **Stop recording** closes the recording and leaves Live running. **Stop Live** ends acquisition and finishes any active recording.
 
@@ -127,7 +127,7 @@ The app uses a local ad hoc signature and includes `Contents/MacOS/scopedesk-mcp
 
    Outside the time view, Live analysis uses the entire retained interval for the Record gate and refreshes at most four times per second. Choose Time view or Between cursors to analyze raw samples after zooming in. Bus decoding has its own gate.
 
-   Selections up to two million samples use raw data. Longer selections show a peak envelope. Minimum, maximum, mean and RMS include all samples. When Average ×512 appears, timing, spectrum and waveform export use averages of 512 samples. Zoom in to inspect fast edges or high frequencies.
+   Selections up to two million samples use every raw sample. Longer selections show a peak envelope. Minimum, maximum, mean and RMS include all samples. Timing, spectrum and waveform export use raw samples at the stride shown in the header. To avoid aliasing, zoom in to two million samples or fewer.
 
    **Trigger → Auto setup once** checks the trigger source first, then the other inputs if needed. It selects an edge or narrow pulse, threshold, hysteresis, holdoff and vertical scale. Page size, horizontal zoom, pan and trigger position stay unchanged. If the current page lacks a stable period, Live checks up to 16 ms of history in the background, capped at one million samples per input. Hold and playback use the current page. If no stable period is found, settings stay unchanged.
 

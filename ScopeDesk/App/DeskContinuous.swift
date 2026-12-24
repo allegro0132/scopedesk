@@ -89,13 +89,31 @@ final class DeskContinuous: @unchecked Sendable {
             try file.write(contentsOf:Data(count:Self.headerSize))
             var cursor=first,complete=true,output=Data(),checkSpaceAt=first
             let rings=[memory]+(peer.map {[$0]} ?? [])
+            // A 1 MiB ring wraps on the third 480 KiB transfer, before
+            // a complete 1 MiB file block can be read in one operation.
+            let stage=memory.capacity==Self.chunk*8
+            var pending=rings.map {_ in Data()}
             while true {
                 try Task.checkCancellation()
+                let available=Self.upper(memory)
                 let stop=lock.withLock {end}
                 let target=min(limit ?? UInt64.max,stop ?? UInt64.max)
                 if cursor>=target {break}
                 let next=min(target,cursor+UInt64(Self.chunk))
-                if stop==nil && Self.upper(memory)<next {
+                if stage {
+                    let copied=cursor+UInt64(pending[0].count/8)
+                    // Save the rest of this transfer too, before hashing
+                    // and writing the completed block to disk.
+                    let upper=min(available,target)
+                    if upper>copied {
+                        do {
+                            for (i,ring) in rings.enumerated() {
+                                pending[i].append(try ring.read(copied..<upper))
+                            }
+                        } catch {complete=false;break}
+                    }
+                }
+                if available<next {
                     Thread.sleep(forTimeInterval:0.001)
                     continue
                 }
@@ -105,7 +123,12 @@ final class DeskContinuous: @unchecked Sendable {
                     checkSpaceAt=cursor+UInt64((32<<20)/8/cards.count)
                 }
                 do {
-                    let blocks=try rings.map {try $0.read(cursor..<next)}
+                    let blocks:[Data]
+                    if stage {
+                        let bytes=Int(next-cursor)*8
+                        blocks=pending.map {$0.prefix(bytes)}
+                        pending=pending.map {Data($0.dropFirst(bytes))}
+                    } else {blocks=try rings.map {try $0.read(cursor..<next)}}
                     if blocks.count==1 {
                         try SD200StreamArrays.unpack(blocks[0],into:&output)
                     } else {

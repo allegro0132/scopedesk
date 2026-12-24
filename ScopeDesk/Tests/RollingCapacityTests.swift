@@ -6,7 +6,7 @@ extension RollingTests {
     static func capacities() throws {
         var total=0
         for rate in [RollingRate.mb4,.mb200] {
-            for size in rate.windowSizes where rate == .mb200 || size<8 {
+            for size in rate.windowSizes where rate == .mb200 || size<16 {
                 try autoreleasepool {total+=try exerciseCapacity(size,rate)}
             }
         }
@@ -83,7 +83,7 @@ extension RollingTests {
                 inspected+=data.count
             }
         }
-        precondition(inspected==2*rate.windowBytes(size))
+        precondition(inspected==2*size*1024*1024)
         for requested in [1,127,1440,8191] {
             let columns=min(requested,count)
             var state=RollingDisplay()

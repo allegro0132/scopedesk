@@ -389,9 +389,9 @@ struct DeskWorkspace: View {
             } else {
                 Text(frame.intervalS.map { compact(1 / $0, "S/s") } ?? L("Unknown clock")).font(mono())
             }
-            if let width=frame.metadata.details["liveBinSamples"] {
-                Text(L("Average ×{0}",width)).foregroundStyle(DeskColor.accent)
-                    .help(L("Levels use all samples. Timing, spectrum and export use averages of 512 samples."))
+            if let width=frame.metadata.details["liveStride"] {
+                Text(L("1 in {0} samples",width)).foregroundStyle(DeskColor.accent)
+                    .help(L("Levels use all samples. Timing, spectrum and waveform export use regularly spaced raw samples. Zoom in to avoid aliasing."))
             } else if let width = frame.peakWidth {
                 Text(L("Peaks · {0} samples", width)).foregroundStyle(DeskColor.accent)
             } else if frame.metadata.details["acquisition"] == "average", let n = frame.metadata.details["averages"] {
@@ -642,7 +642,7 @@ private struct MeasurementsTable: View {
             HStack(spacing: 10) {
                 Image(systemName: "ruler").foregroundStyle(DeskColor.muted)
                 Text(L("Measurements")).font(.headline)
-                Text(sampleCountText(desk.gateRange.count*(desk.page.moments.isEmpty ? 1:512))).font(mono(11)).foregroundStyle(DeskColor.muted)
+                Text(sampleCountText(desk.gateRange.count*(desk.page.moments.values.first?.stride ?? 1))).font(mono(11)).foregroundStyle(DeskColor.muted)
                 if desk.plot == .time,DeskCycleMean.accepts(desk.frame) {
                     DeskCycleButton(frame:desk.frame,hz:desk.corrected?.report.nominalHz ?? desk.phaseReplay?.archive.nominalHz ?? 100e6)
                         .disabled(desk.locked)

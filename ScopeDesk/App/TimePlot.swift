@@ -206,9 +206,9 @@ extension DeskModel {
             let width=Double(window.span)/Double(frame.count)
             if armed {
                 let target=(trigger.position*Double(window.span-1)).rounded()
-                return compact((Double(index)-(target-(width-1)/2)/width)*interval,"s",digits:7)
+                return compact((Double(index)-target/width)*interval,"s",digits:7)
             }
-            return compact((Double(index-frame.count+1)-(Double(window.behind)+(width-1)/2)/width)*interval,"s",digits:7)
+            return compact((Double(index-frame.count+1)-(Double(window.behind)+width-1)/width)*interval,"s",digits:7)
         }
         if armed,frame.metadata.format=="live",frame.metadata.details["preview"]=="true",
            let interval=frame.intervalS {
