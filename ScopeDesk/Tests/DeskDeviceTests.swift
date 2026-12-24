@@ -846,6 +846,8 @@ enum DeskDeviceTests {
             precondition(desk.trigger.level==155 && desk.frame.count==8192)
             precondition(event.index+desk.frame.first == (mode == .rising ? 50000:25000))
             precondition(event.index-event.first==desk.trigger.pretrigger)
+            precondition(desk.viewport.range==0..<8192 && desk.recordRange.count==desk.trigger.length)
+            precondition(abs(Double(event.index)-8191*desk.trigger.position)<=1.5)
             precondition(snapshot?.position==UInt64(count/2))
         }
         desk.viewport.magnify(4,anchor:0.72)
@@ -860,12 +862,13 @@ enum DeskDeviceTests {
                 desk.trigger.level=level
                 _=try await desk.updateFeed(live,samples:8192,estimate:false,after:nil)
                 precondition((desk.match != nil) == (level==155))
-                precondition(desk.viewport.bounds==desk.recordRange && desk.viewport.range.count==zoom.range.count)
+                precondition(desk.viewport==zoom && desk.viewport.bounds==desk.timeBounds)
+                if gate == .record {precondition(desk.gateRange==desk.recordRange)}
                 precondition(desk.a-desk.viewport.range.lowerBound==offset && desk.current?.key.range==desk.gateRange)
                 if level==155 {precondition(desk.viewport==zoom)}
             }
         }
-        desk.viewport=ScopeViewport(desk.recordRange)
+        desk.viewport=ScopeViewport(desk.timeBounds)
         desk.placeCursors()
         print("Live horizontal zoom, pan, cursors and gates survived trigger loss and reacquisition")
         desk.trigger.level=400

@@ -209,7 +209,14 @@ struct TimePlot: View {
     private var showAxes:Bool { (desk.inspector == 1 || desk.armed) && desk.capture.mode != .roll }
 
     private func positionX(_ view:ScopeViewport, _ grid:PlotGeometry) -> CGFloat {
-        let sample=Double(view.bounds.lowerBound)+desk.trigger.position*Double(view.bounds.count-1)
+        let sample:Double
+        if case .position = axisDrag {
+            sample=Double(view.bounds.lowerBound)+desk.trigger.position*Double(view.bounds.count-1)
+        } else if let event=desk.match {
+            sample=Double(event.index)
+        } else {
+            sample=Double(view.bounds.lowerBound)+desk.trigger.position*Double(view.bounds.count-1)
+        }
         return grid.x(min(1,max(0,(sample-Double(view.range.lowerBound))/Double(max(1,view.range.count-1)))))
     }
 

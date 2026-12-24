@@ -540,7 +540,7 @@ struct DeskWorkspace: View {
                 Button { desk.viewport.magnify(2) } label: { Image(systemName: "plus.magnifyingglass") }
                     .disabled(desk.viewport.range.count == 1)
                 Button {
-                    desk.viewport = ScopeViewport(desk.recordRange)
+                    desk.viewport = ScopeViewport(desk.timeBounds)
                     desk.placeCursors()
                 } label: { Image(systemName: "arrow.counterclockwise") }.help(L("Reset horizontal view")).keyboardShortcut("0")
             } else {

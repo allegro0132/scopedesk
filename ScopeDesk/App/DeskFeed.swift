@@ -122,12 +122,14 @@ enum DeskFeed: Sendable {
         let position:UInt64
         var scales:[CenteredLevels.Scale]?
         var alignedTrigger: TriggerSearch?
+        var alignedHits: TriggerSearch.Result?
     }
 
     struct LiveTrigger {
         let channel: String
         var settings: TriggerSearch
         let unit: String
+        var hits: TriggerSearch.Result?
     }
 
     static let pageSizes = [1024,4096,8192,16384,32768,65536,131072,262144]
@@ -198,8 +200,24 @@ enum DeskFeed: Sendable {
             settings.hysteresis = (hi - lo) * 0.02
             trigger.settings = settings
         }
-        guard let hit = try settings.find(values[...], limit: 4096).matches.last else { return end }
-        let first = max(0, min(values.count - samples, hit.first - (samples - hit.count) / 2))
+        let hits = try settings.find(values[...], limit:4096).matches
+        guard let last=hits.last else {return end}
+        // Place the event at the requested fraction of the full time axis.
+        // Prefer an older complete page over clipping the newest event.
+        let target=Int((settings.position * Double(samples-1)).rounded())
+        let hit=hits.last(where:{$0.index>=target && $0.index-target<=values.count-samples}) ?? last
+        let lower=max(0,hit.first+hit.count-samples)
+        let upper=min(values.count-samples,hit.first)
+        // DMA groups contain two samples. Keep the complete trigger record.
+        let first=max((lower+1) & ~1,min(upper & ~1,(hit.index-target) & ~1))
+        guard first<=upper else {return end}
+        // Re-running a non-overlapping search from the new page boundary
+        // could select a different cycle from the one used for alignment.
+        let local=hits.compactMap { event -> TriggerSearch.Match? in
+            guard event.first>=first,event.first+event.count<=first+samples else {return nil}
+            return .init(index:event.index-first,width:event.width,first:event.first-first,count:event.count)
+        }
+        trigger.hits = .init(total:local.count,matches:local)
         return start + UInt64((first + samples) / 2)
     }
 
@@ -242,6 +260,7 @@ enum DeskFeed: Sendable {
             }
             var first=groups.lowerBound
             var aligned:TriggerSearch?
+            var alignedHits:TriggerSearch.Result?
             if var trigger, lookup {
                 let names = blocks.count == 2 ? ScopeFrame.jointStreamLabels(memory.rate.divisor)
                     : ScopeFrame.streamPairLabels(memory.rate.divisor)
@@ -251,6 +270,7 @@ enum DeskFeed: Sendable {
                     guard let stop = try Self.alignedEnd(source, available: progress.groups, samples: samples,
                                                          input: i % 2, scale: scale, trigger: &trigger) else { return nil }
                     aligned = trigger.settings
+                    alignedHits = trigger.hits
                     first = stop - UInt64(samples / 2)
                 }
                 let selection = first..<(first + UInt64(samples / 2))
@@ -265,6 +285,7 @@ enum DeskFeed: Sendable {
                                    divisor:memory.rate.divisor,paired:true,scales:scales,
                                    estimate:estimate,position:end,live:true)
             snapshot.alignedTrigger = aligned
+            snapshot.alignedHits = alignedHits
             return snapshot
         case let .stream(monitor,card):
             // Independent card clocks must never be merged into one time axis.

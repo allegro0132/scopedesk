@@ -191,7 +191,7 @@ final class DeskModel: ObservableObject {
             return
         }
         if next.signal || next.meter || next.radio,plot == .time,let previous=signalReturn,
-           previous.plot==next,previous.id==page.id,previous.channel==primary,previous.viewport.bounds==recordRange {
+           previous.plot==next,previous.id==page.id,previous.channel==primary,previous.viewport.bounds==timeBounds {
             restoreSignalView()
             return
         }
@@ -374,6 +374,15 @@ final class DeskModel: ObservableObject {
     var locked: Bool { busy || running || detecting }
     var match: TriggerSearch.Match? { matches.indices.contains(matchIndex) ? matches[matchIndex] : nil }
     var recordRange: Range<Int> { match?.range ?? (0..<frame.count) }
+    // Live trigger length controls the record gate, not the display timebase.
+    var timeBounds:Range<Int> { frame.metadata.format=="live" ? 0..<frame.count : recordRange }
+    private func preferredHit(_ hits:TriggerSearch.Result,settings:TriggerSearch?,in input:ScopeFrame) -> Int {
+        guard input.metadata.format=="live",let settings else {return 0}
+        let target=Int((settings.position * Double(input.count-1)).rounded())
+        return hits.matches.indices.min {
+            abs(hits.matches[$0].index-target) < abs(hits.matches[$1].index-target)
+        } ?? 0
+    }
     var activeGate:DeskGate {plot == .logic ? decodeGate:gate}
     var gateRange: Range<Int> {
         switch activeGate {
@@ -597,11 +606,16 @@ final class DeskModel: ObservableObject {
     func show(_ index: Int) {
         guard matches.indices.contains(index) else { return }
         matchIndex = index
+        if frame.metadata.format=="live" { return }
         viewport = ScopeViewport(matches[index].range)
         placeCursors()
     }
 
     private func updateMatches(_ hits: TriggerSearch.Result?, applied: (TriggerSearch, String)?) {
+        if frame.metadata.format=="live",let hits {
+            applyFeedMatches(hits,applied:applied)
+            return
+        }
         matches = hits?.matches ?? []
         totalMatches = hits?.total ?? 0
         if matches.isEmpty { clearTrigger() }
@@ -649,10 +663,12 @@ final class DeskModel: ObservableObject {
     }
 
     private func applyFeedMatches(_ hits:TriggerSearch.Result,applied:(TriggerSearch,String)?) {
-        let selection=feedView(in:hits.matches.first?.range ?? 0..<frame.count)
+        let index=preferredHit(hits,settings:applied?.0,in:frame)
+        let bounds=frame.metadata.format=="live" ? 0..<frame.count : hits.matches.first?.range ?? 0..<frame.count
+        let selection=feedView(in:bounds)
         matches=hits.matches
         totalMatches=hits.total
-        matchIndex=0
+        matchIndex=index
         matchedSettings=matches.isEmpty ? nil:applied
         viewport=selection.view
         a=selection.a
@@ -723,6 +739,10 @@ final class DeskModel: ObservableObject {
             }
         }
         if frame.intervalS == nil && plot.needsClock || names.count < 2 && plot.needsPair { plot = .time }
+        if !keep && frame.metadata.format=="live" {
+            viewport=ScopeViewport(0..<frame.count)
+            placeCursors()
+        }
         if keep && preserveFeedView, let hits {
             applyFeedMatches(hits,applied:applied)
         } else if !keep || hits != nil || !matches.isEmpty { updateMatches(hits, applied: applied) }
@@ -856,7 +876,7 @@ final class DeskModel: ObservableObject {
         vertical = [:]
         stacked = true
         plot = .time
-        viewport = ScopeViewport(recordRange)
+        viewport = ScopeViewport(timeBounds)
         viewport.set(first: scale.range.lowerBound, count: scale.range.count)
         placeCursors()
         if !locked && frame.channels.contains(primary) {
@@ -1947,7 +1967,7 @@ final class DeskModel: ObservableObject {
                 }
                 search=settings
             }
-            let hits=try search?.find(frame.samples(channel,0..<frame.count),limit:4096)
+            let hits=try snapshot.alignedHits ?? search?.find(frame.samples(channel,0..<frame.count),limit:4096)
             return (snapshot,page,parents,search,hits)
         }.value
         guard !Task.isCancelled,!locked,page.id==prior,let (snapshot,next,updates,search,hits)=result else {return nil}
@@ -1962,8 +1982,9 @@ final class DeskModel: ObservableObject {
             next.frame.unit==frame.unit && next.frame.intervalS==frame.intervalS
         if sameGrid {
             if hits != nil || !matches.isEmpty {
-                let span=hits?.matches.first?.range ?? 0..<next.frame.count
-                let selection=feedView(in:span)
+                let index=hits.map {preferredHit($0,settings:search,in:next.frame)} ?? 0
+                let span=hits.flatMap {$0.matches.indices.contains(index) ? $0.matches[index].range:nil} ?? 0..<next.frame.count
+                let selection=feedView(in:next.frame.metadata.format=="live" ? 0..<next.frame.count : span)
                 switch activeGate {
                 case .record: pending.range=span
                 case .visible: pending.range=selection.view.range
@@ -3237,13 +3258,14 @@ extension DeskModel {
         var detection: DeskDetection?
 
         var converter: DeskCapture.DDCStep {
+            let record=matches.indices.contains(matchIndex) ? matches[matchIndex].range:nil
             let selected: Range<Int>?
             switch gate {
-            case .record: selected = matches.isEmpty ? nil : viewport.bounds
+            case .record: selected = record
             case .visible: selected = viewport.range == 0..<page.frame.count ? nil : viewport.range
             case .cursors: selected = min(a, b)..<(max(a, b) + 1)
             }
-            let trigger = matchedSettings.map { ($0.0, $0.1, matchIndex, viewport.bounds.lowerBound) }
+            let trigger = matchedSettings.map { ($0.0, $0.1, matchIndex, record?.lowerBound ?? 0) }
             return .init(dt: page.frame.intervalS, unit: page.frame.unit, channel: primary,
                          quadrature: radio.complex || plot.needsPair ? secondary : nil,
                          settings: radio.ddc, selection: selected, trigger: trigger,

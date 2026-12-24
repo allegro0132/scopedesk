@@ -18,7 +18,7 @@ struct DeskAnalysisControls: View {
                 DeskSignalControls(desk: desk)
                 DeskDivider()
             } else if desk.plot == .time, let previous = desk.signalReturn, previous.id == desk.page.id,
-                      previous.channel == desk.primary, previous.viewport.bounds == desk.recordRange {
+                       previous.channel == desk.primary, previous.viewport.bounds == desk.timeBounds {
                 Button { desk.restoreSignalView() } label: {
                     Label(L("Back to {0}", previous.plot.label), systemImage: "arrow.uturn.backward")
                 }.controlSize(.regular)

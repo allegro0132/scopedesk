@@ -443,17 +443,14 @@ struct DeskInspector: View {
                     Text(L("Positive pulse")).tag(TriggerSearch.Mode.positivePulse)
                     Text(L("Negative pulse")).tag(TriggerSearch.Mode.negativePulse)
                 }
-                if let scale = desk.triggerScale {
-                    let unit = scale.resolved(triggerUnit)
-                    number(L("Level"), converted($desk.trigger.level, scale.conversion(unit)), unit.rawValue)
-                } else {
-                    number(L("Level"), $desk.trigger.level, desk.frame.unit)
-                }
-                if let range = desk.triggerLevelRange, let stats = desk.page.metrics[desk.triggerChannel] {
-                    HStack {
-                        Slider(value: $desk.trigger.level, in: range, onEditingChanged: { editing in
-                            if !editing && desk.armed { desk.search() }
-                        }).accessibilityLabel(L("Trigger level"))
+                HStack(spacing:4) {
+                    if let scale = desk.triggerScale {
+                        let unit = scale.resolved(triggerUnit)
+                        number(L("Level"), converted($desk.trigger.level, scale.conversion(unit)), unit.rawValue)
+                    } else {
+                        number(L("Level"), $desk.trigger.level, desk.frame.unit)
+                    }
+                    if let stats = desk.page.metrics[desk.triggerChannel] {
                         Button("50%") {
                             desk.trigger.level = stats.midLevel
                             if desk.armed { desk.search() }
@@ -468,14 +465,12 @@ struct DeskInspector: View {
                 }
                 HStack {
                     Text(L("Trigger position"))
-                    Slider(value: $desk.trigger.position, in: 0...1, onEditingChanged: { editing in
-                        if !editing { desk.search() }
-                    }).disabled(desk.trigger.length < 2).accessibilityLabel(L("Trigger position"))
+                    Spacer()
                     Button(String(format: "%.0f%%", desk.trigger.position * 100)) {
                         desk.trigger.position = 0.5
                         desk.search()
                     }.help(L("Center the trigger and clear delay"))
-                }.help(L("Adjust the event position in the record. Moving the slider clears delay."))
+                }
                 if desk.trigger.pulse {
                     integer(L("Min pulse width"), $desk.trigger.minimumWidth)
                     integer(L("Max pulse width"), $desk.trigger.maximumWidth)
@@ -506,8 +501,8 @@ struct DeskInspector: View {
         DeskSection(L("Dual cursors"), "arrow.left.and.right") {
             Toggle(L("Show cursors A / B"), isOn: Binding(get: { desk.cursors }, set: { _ in desk.toggleCursor() }))
             if desk.cursors {
-                Stepper("A   " + desk.xValue(desk.a), value: $desk.a, in: ClosedRange(desk.recordRange))
-                Stepper("B   " + desk.xValue(desk.b), value: $desk.b, in: ClosedRange(desk.recordRange))
+                Stepper("A   " + desk.xValue(desk.a), value: $desk.a, in: ClosedRange(desk.timeBounds))
+                Stepper("B   " + desk.xValue(desk.b), value: $desk.b, in: ClosedRange(desk.timeBounds))
                 HStack {
                     Button(L("Zoom to selection")) { desk.zoomCursors() }
                     Button(L("Reset cursors")) { desk.placeCursors() }
