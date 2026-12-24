@@ -460,7 +460,7 @@ struct DeskWorkspace: View {
                 }
                 ForEach(Array(desk.logic.names.enumerated()), id: \.offset) { _, name in
                     if !name.isEmpty {
-                        Text(name + " · " + desk.logic.bus.pin(name, desk.logic)).font(mono(11))
+                        Text(desk.inputLabel(name) + " · " + desk.logic.bus.pin(name, desk.logic)).font(mono(11))
                             .foregroundStyle(DeskColor.trace(name))
                     }
                 }
@@ -544,7 +544,7 @@ struct DeskWorkspace: View {
                     desk.placeCursors()
                 } label: { Image(systemName: "arrow.counterclockwise") }.help(L("Reset horizontal view")).keyboardShortcut("0")
             } else {
-                Text(desk.plot.label + "  /  " + desk.primary).foregroundStyle(DeskColor.trace(desk.primary))
+                Text(desk.plot.label + "  /  " + desk.inputLabel(desk.primary)).foregroundStyle(DeskColor.trace(desk.primary))
                 Text("·  " + sampleCountText(desk.gateRange.count)).foregroundStyle(DeskColor.muted)
             }
         }.buttonStyle(.plain).font(.system(size: 12)).padding(.horizontal, 14).frame(height: 46)

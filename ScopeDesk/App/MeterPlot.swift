@@ -33,7 +33,7 @@ struct MeterPlot: View {
     var body: some View {
         VStack(spacing: 7) {
             HStack(spacing: 10) {
-                Text(data.key.channel).font(mono(13, .bold)).foregroundStyle(DeskColor.trace(data.key.channel))
+                Text(desk.inputLabel(data.key.channel)).font(mono(13, .bold)).foregroundStyle(DeskColor.trace(data.key.channel))
                 Text(dmm?.settings.mode.label ?? counter?.settings.mode.label ?? "").font(.headline)
                 if let interval = plan?.durationS {
                     Text(compact(interval, "s") + L(" / window")).font(mono(11)).foregroundStyle(DeskColor.muted)

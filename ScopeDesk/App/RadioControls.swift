@@ -64,13 +64,13 @@ struct RadioBar: View {
                         else { desk.secondary = name }
                     } else { desk.select(name) }
                 } label: {
-                    if selected == name { Label(name, systemImage: "checkmark") }
-                    else { Text(name) }
+                    if selected == name { Label(desk.inputLabel(name,detailed:true), systemImage: "checkmark") }
+                    else { Text(desk.inputLabel(name,detailed:true)) }
                 }
             }
         } label: {
             let pin = q ? "Q" : desk.usesQuadrature ? "I" : "IN"
-            Text(selected == pin ? pin : "\(pin) · \(selected)").font(mono(12, .semibold)).foregroundStyle(color)
+            Text(selected == pin ? pin : "\(pin) · \(desk.inputLabel(selected))").font(mono(12, .semibold)).foregroundStyle(color)
         }
         .menuStyle(.borderlessButton).tint(color).fixedSize()
         .padding(.horizontal, 8).frame(height: 25)

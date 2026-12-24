@@ -129,7 +129,7 @@ struct AudioControls: View {
         }
         if let report {
             DeskDivider()
-            DeskSection(L("Level and noise · ") + desk.primary, "slider.horizontal.3") {
+            DeskSection(L("Level and noise · ") + desk.inputLabel(desk.primary), "slider.horizontal.3") {
                 levels(report)
                 DeskHint(L("THD references the fundamental. THD+N references total in-band RMS. Noise is the in-band residual after removing the fundamental and selected harmonics."))
             }

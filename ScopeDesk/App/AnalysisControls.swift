@@ -26,11 +26,11 @@ struct DeskAnalysisControls: View {
             }
             DeskSection(L("Analysis range"), "scope") {
                 Picker(L("Primary"), selection: Binding(get: { desk.primary }, set: desk.select)) {
-                    ForEach(desk.channels, id: \.self) { Text($0).tag($0) }
+                    ForEach(desk.channels, id: \.self) { Text(desk.inputLabel($0,detailed:true)).tag($0) }
                 }
                 if desk.channels.count > 1 {
                     Picker(L("Secondary"), selection: $desk.secondary) {
-                        ForEach(desk.channels.filter { $0 != desk.primary }, id: \.self) { Text($0).tag($0) }
+                        ForEach(desk.channels.filter { $0 != desk.primary }, id: \.self) { Text(desk.inputLabel($0,detailed:true)).tag($0) }
                     }
                 }
                 if desk.plot == .xy {
@@ -94,7 +94,7 @@ struct DeskAnalysisControls: View {
                 DeskDivider()
             }
             if !desk.plot.signal && !desk.plot.meter && !desk.plot.radio && desk.plot != .audio, let m = desk.stats[desk.primary] {
-                DeskSection(L("Details · ") + desk.primary, "ruler") {
+                DeskSection(L("Details · ") + desk.inputLabel(desk.primary), "ruler") {
                     row(L("AC RMS"), compact(m.acRMS, desk.page.unit(desk.primary)))
                     row(L("Crest factor"), compact(m.crestFactor))
                     row(L("Rising / falling edges"), "\(m.risingEdges) / \(m.fallingEdges)")
@@ -126,13 +126,13 @@ struct DeskAnalysisControls: View {
     private var reference: some View {
         DeskSection(L("Reference waveform"), "pin") {
             HStack {
-                Button(L("Pin full page of {0}", desk.primary)) { desk.pinReference() }.disabled(desk.locked)
+                Button(L("Pin full page of {0}", desk.inputLabel(desk.primary))) { desk.pinReference() }.disabled(desk.locked)
                 if desk.reference != nil {
                     Button(L("Clear")) { desk.clearReference() }.disabled(desk.busy)
                 }
             }.controlSize(.regular)
             if let ref = desk.reference {
-                Text("REF  " + ref.name + "  ·  " + ref.frame.displaySource).lineLimit(2)
+                Text("REF  " + desk.inputLabel(ref.name,source:ref.frame) + "  ·  " + ref.frame.displaySource).lineLimit(2)
                     .font(mono(11)).truncationMode(.middle)
                 Toggle(L("Overlay and compare in Time"), isOn: $desk.showReference)
                 if desk.activeReference != nil {
@@ -146,7 +146,7 @@ struct DeskAnalysisControls: View {
                         }
                     }
                     if !desk.frame.channels.contains("M") && desk.primary != "M" {
-                        Button(L("Page difference M = {0} − REF", desk.primary)) { desk.subtractReference() }.disabled(desk.locked)
+                        Button(L("Page difference M = {0} − REF", desk.inputLabel(desk.primary))) { desk.subtractReference() }.disabled(desk.locked)
                     }
                     DeskHint(L("The dashed trace aligns with the primary by page index. Comparison uses the measurement range. The difference channel covers the full page."))
                 } else if desk.showReference {
@@ -166,11 +166,11 @@ struct DeskAnalysisControls: View {
                 }
             }
             Picker(L("Input X"), selection: $desk.formula.primary) {
-                ForEach(desk.frame.channels, id: \.self) { Text($0).tag($0) }
+                ForEach(desk.frame.channels, id: \.self) { Text(desk.inputLabel($0,detailed:true)).tag($0) }
             }
             if desk.formula.operation.needsSecond {
                 Picker(L("Input Y"), selection: $desk.formula.secondary) {
-                    ForEach(desk.frame.channels, id: \.self) { Text($0).tag($0) }
+                    ForEach(desk.frame.channels, id: \.self) { Text(desk.inputLabel($0,detailed:true)).tag($0) }
                 }
             }
             if desk.formula.operation == .movingAverage { integer(L("Window width"), $desk.formula.width) }

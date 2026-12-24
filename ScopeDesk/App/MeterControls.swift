@@ -214,11 +214,11 @@ struct MeterControls: View {
                 Text(L("Direct count")).tag(CounterMethod.direct)
             }.pickerStyle(.segmented)
         }
-        edge("A · " + desk.primary, $desk.counter.falling)
+        edge("A · " + desk.inputLabel(desk.primary), $desk.counter.falling)
         threshold($desk.counter.threshold, $desk.counter.hysteresis, report?.level, sampleUnit)
         if mode.paired {
             Picker(L("Channel B"), selection: optional($desk.counter.other, desk.secondary)) {
-                ForEach(desk.channels.filter { $0 != desk.primary }, id: \.self) { Text($0).tag($0) }
+                ForEach(desk.channels.filter { $0 != desk.primary }, id: \.self) { Text(desk.inputLabel($0,detailed:true)).tag($0) }
             }
             edge(L("B edge"), $desk.counter.otherFalling)
             threshold($desk.counter.otherThreshold, $desk.counter.otherHysteresis, report?.otherLevel,

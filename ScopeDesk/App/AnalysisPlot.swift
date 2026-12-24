@@ -241,8 +241,8 @@ struct AnalysisPlot: View {
             }
             HStack(spacing: 24) {
                 Text(density ? L("XY density") : L("Lissajous")).foregroundStyle(DeskColor.muted)
-                Text("X  " + key.channel + " · " + displayUnit(desk.page.unit(key.channel)).label).foregroundStyle(DeskColor.trace(key.channel))
-                Text("Y  " + key.other + " · " + displayUnit(desk.page.unit(key.other)).label).foregroundStyle(DeskColor.trace(key.other))
+                Text("X  " + desk.inputLabel(key.channel) + " · " + displayUnit(desk.page.unit(key.channel)).label).foregroundStyle(DeskColor.trace(key.channel))
+                Text("Y  " + desk.inputLabel(key.other) + " · " + displayUnit(desk.page.unit(key.other)).label).foregroundStyle(DeskColor.trace(key.other))
                 if let phase = data.phase?.phaseDegrees {
                     Text(String(format: "Δφ  %+.2f°", phase)).foregroundStyle(DeskColor.accent)
                 }

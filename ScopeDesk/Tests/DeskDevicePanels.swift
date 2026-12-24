@@ -928,11 +928,24 @@ enum DeskDevicePanels {
                 try await dragAxis(.init(x:1098,y:477),.init(x:1098,y:451))
                 guard analysis.armed,analysis.trigger.level>oldLevel,analysis.viewport==beforeTrigger,
                       analysis.match != nil else {throw ScopeError("Live level drag")}
-                try await dragAxis(.init(x:582,y:167),.init(x:390,y:167))
+                let marker=73+1018*Double(analysis.match!.index)/Double(analysis.frame.count-1)
+                try await dragAxis(.init(x:marker,y:167),.init(x:390,y:167))
                 guard (0.27...0.36).contains(analysis.trigger.position),model.liveActive===live,!live.stopRequested,
                       analysis.viewport==beforeTrigger,analysis.match != nil
                 else {throw ScopeError("Live position drag")}
                 try capture("trigger-dragged")
+                let inputs=analysis.frame.channels,trigger=analysis.trigger
+                try await dragAxis(.init(x:43,y:275),.init(x:43,y:245))
+                guard (analysis.vertical[inputs[0]]?.shift ?? 0)>0,analysis.vertical[inputs[1]]?.shift ?? 0 == 0,
+                      analysis.viewport==beforeTrigger,analysis.trigger==trigger,analysis.triggerChannel==inputs[1]
+                else {throw ScopeError("Independent channel shift")}
+                analysis.stacked=false
+                analysis.inspector=2
+                try await Task.sleep(nanoseconds:200_000_000)
+                try await dragAxis(.init(x:170,y:244),.init(x:170,y:311))
+                guard (analysis.vertical[inputs[0]]?.shift ?? 1)<0,analysis.viewport==beforeTrigger,
+                      analysis.trigger==trigger else {throw ScopeError("Overlay shift")}
+                try capture("analysis-shifted")
             }
             guard let rep = host.bitmapImageRepForCachingDisplay(in:bounds) else { throw ScopeError(key) }
             host.cacheDisplay(in:bounds,to:rep)

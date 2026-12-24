@@ -149,7 +149,7 @@ struct DeskLogicControls: View {
                 number(L("Hysteresis ±"), $desk.logic.hysteresis, desk.frame.unit)
                 if let report = desk.logicReport, desk.logic.threshold == nil {
                     let levels = desk.logic.names.compactMap { pin in
-                        report.levels[pin].map { pin + " " + compact($0, desk.frame.unit) }
+                        report.levels[pin].map { desk.inputLabel(pin) + " " + compact($0, desk.frame.unit) }
                     }
                     Text(levels.joined(separator: "  ")).font(mono(10.5)).foregroundStyle(DeskColor.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -171,7 +171,7 @@ struct DeskLogicControls: View {
     private func pin(_ title: String, _ name: Binding<String>) -> some View {
         Picker(title, selection: name) {
             if !names.contains(name.wrappedValue) { Text(L("Select")).tag(name.wrappedValue) }
-            ForEach(names, id: \.self) { Text($0).tag($0) }
+            ForEach(names, id: \.self) { Text(desk.inputLabel($0,detailed:true)).tag($0) }
         }
     }
 
@@ -179,7 +179,7 @@ struct DeskLogicControls: View {
         Picker(title, selection: name) {
             Text(bus.bipolar ? L("One 3-level input") :
                  bus.audio || bus == .jtag || (bus == .spiflash && title == "CS") ? L("Select") : L("Unconnected")).tag(String?.none)
-            ForEach(names, id: \.self) { Text($0).tag(String?.some($0)) }
+            ForEach(names, id: \.self) { Text(desk.inputLabel($0,detailed:true)).tag(String?.some($0)) }
         }
     }
 

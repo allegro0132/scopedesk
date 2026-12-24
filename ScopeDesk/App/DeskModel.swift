@@ -278,11 +278,11 @@ final class DeskModel: ObservableObject {
 
     // Lane pairs and rate divisors are archive identifiers. Use the same
     // card/input numbering as the front panel for selection and triggering.
-    func inputLabel(_ name:String, detailed:Bool=false) -> String {
+    func inputLabel(_ name:String, detailed:Bool=false, source:ScopeFrame?=nil) -> String {
         guard ScopeFrame.streamPairDivisor(for:[name]) != nil else {return name}
         let input=name.contains("Pair02") ? "CH0":"CH1"
         let card=ScopeFrame.jointStreamDivisor(for:[name]) != nil
-            ? String(name.prefix(1)) : frame.metadata.details["card"]
+            ? String(name.prefix(1)) : (source ?? frame).metadata.details["card"]
         guard let card,card=="A" || card=="B" else {return input}
         return detailed ? L("Card {0} · {1}",card,input) : card+"·"+input
     }

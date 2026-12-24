@@ -113,7 +113,7 @@ The app uses a local ad hoc signature and includes `Contents/MacOS/scopedesk-mcp
 3. In Trigger, select a rising edge, falling edge, positive pulse width, or negative pulse width. Set threshold, hysteresis, pretrigger, delay, and holdoff. Search for triggers and step through the matches. Software triggering operates on samples already acquired.
    After setup each frame uses the selected level. Live keeps the displayed duration unchanged when a trigger is found, lost or reacquired. Capture length sets the number of samples in each trigger record. Dragging ↔T clears delay. Click the percentage to center the event. The 50% button beside Level only adjusts the threshold.
 
-   Select a channel by its label or click its stacked trace. Open Trigger and drag ↕ on the right to change the level or ↔T at the top to change the trigger position. Each input keeps its settings. One source aligns all traces at a time. Pinch to zoom the time axis. Live retains zoom and pan across frames. Press ⌘0 to restore the full record.
+   Select a channel by its label or click its stacked trace. Drag the left channel label vertically to move the trace. In overlay mode only the selected channel moves. Open Trigger and drag ↕ on the right to change the level or ↔T at the top to change the trigger position. Each input keeps its settings. One source aligns all traces at a time. Pinch to zoom the time axis. Live retains zoom and pan across frames. Press ⌘0 to restore the full page.
 
    Choose mV, V, %FS or FS in **Settings → Waveform units** or the globe menu. The saved preference applies to waveforms, cursors, triggers and measurements. Uncalibrated signed 10-bit inputs default to %FS. Changing units preserves recorded samples.
 

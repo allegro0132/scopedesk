@@ -203,10 +203,17 @@ struct TimePlot: View {
     @State private var cursorA: Bool?
     @State private var magnification = 1.0
     private enum AxisDrag {
-        case level(Lane), position(ScopeViewport), channel, waveform
+        case level(Lane), position(ScopeViewport), channel(Lane), waveform
     }
     @State private var axisDrag:AxisDrag?
     private var showAxes:Bool { (desk.inspector == 1 || desk.armed) && desk.capture.mode != .roll }
+
+    private func move(_ lane:Lane,by dy:CGFloat,in grid:PlotGeometry) {
+        if desk.primary != lane.name {desk.select(lane.name)}
+        var style=desk.vertical[lane.name] ?? .init()
+        style.shift=min(1,max(-1,lane.shift-2*dy/(grid.height*lane.height)))
+        desk.vertical[lane.name]=style
+    }
 
     private func positionX(_ view:ScopeViewport, _ grid:PlotGeometry) -> CGFloat {
         let sample:Double
@@ -221,10 +228,9 @@ struct TimePlot: View {
     }
 
     private func dragTarget(_ p:CGPoint,_ grid:PlotGeometry,_ lanes:[Lane],_ view:ScopeViewport) -> AxisDrag {
-        if p.x < grid.left,desk.stacked,
-           let lane=lanes.first(where:{abs(grid.y($0.position)-p.y) <= grid.height*$0.height/2}) {
-            desk.selectInput(lane.name)
-            return .channel
+        if p.x < grid.left,
+           let lane=lanes.first(where:{desk.stacked ? abs(grid.y($0.position)-p.y) <= grid.height*$0.height/2 : $0.name==desk.primary}) {
+            return .channel(lane)
         }
         guard showAxes,let lane=lanes.first(where:{$0.name==desk.triggerChannel}) else {return .waveform}
         let y=grid.y(min(lane.position+lane.height/2,max(lane.position-lane.height/2,lane.y(desk.trigger.level))))
@@ -256,7 +262,10 @@ struct TimePlot: View {
                     let target=axisDrag ?? dragTarget(value.startLocation,grid,lanes,view)
                     if axisDrag == nil {axisDrag=target}
                     switch target {
-                    case .channel: return
+                    case .channel(let lane):
+                        guard abs(value.translation.height)>2 || desk.vertical[lane.name]?.shift != nil else {return}
+                        move(lane,by:value.translation.height,in:grid)
+                        return
                     case .level(let lane):
                         guard lane.name==desk.triggerChannel else {return}
                         let level=lane.level(at:(value.location.y-grid.top)/grid.height)
@@ -276,6 +285,17 @@ struct TimePlot: View {
                         let target = view.index(at: grid.fraction(value.location))
                         if cursorA == true { desk.a = target } else { desk.b = target }
                     } else {
+                        if dragStart == nil {
+                            let dx=abs(value.translation.width),dy=abs(value.translation.height)
+                            guard max(dx,dy)>3 else {return}
+                            if dy>dx, let lane=lanes.first(where:{desk.stacked
+                                ? abs(grid.y($0.position)-value.startLocation.y)<=grid.height*$0.height/2
+                                : $0.name==desk.primary}) {
+                                axisDrag = .channel(lane)
+                                move(lane,by:value.translation.height,in:grid)
+                                return
+                            }
+                        }
                         let origin = dragStart ?? view
                         dragStart = origin
                         let delta = Int((value.translation.width / grid.width * Double(origin.range.count)).rounded())
@@ -291,6 +311,8 @@ struct TimePlot: View {
                            let lane=lanes.first(where:{abs(grid.y($0.position)-value.location.y) <= grid.height*$0.height/2}) {
                             desk.selectInput(lane.name)
                         }
+                    case .channel(let lane):
+                        if abs(value.translation.height)<3 {desk.selectInput(lane.name)}
                     default:break
                     }
                     dragStart = nil; cursorA = nil; axisDrag=nil
@@ -333,7 +355,9 @@ struct TimePlot: View {
         }
         for lane in lanes {
             if desk.stacked || lane.name == desk.primary {
-                let middle = g.y(lane.position)
+                let inset=min(16,g.height*lane.height/2)
+                let middle = min(g.y(lane.position+lane.height/2)-inset,
+                                 max(g.y(lane.position-lane.height/2)+inset,g.y(lane.y(lane.center))))
                 let small = g.height * lane.height < 32
                 // Keep rate and bin width in the legend and exported names.
                 // The fixed plot gutter fits only the two lane identifiers.
@@ -344,7 +368,7 @@ struct TimePlot: View {
                 g.label(axisName, g.left - 8, small ? middle : middle - 8, &context, anchor: .trailing,
                         color: lane.color, size: lane.name.count >= 7 ? 10 : 11, weight: .bold)
                 if !small {
-                    let offset = lane.center - lane.shift * 0.5 * lane.division * Double(lane.divisions)
+                    let offset = lane.level(at:(middle-g.top)/g.height)
                     let caption = desk.adcScale(lane.name)?.text(offset,preference,digits:3) ?? compact(offset,desk.page.unit(lane.name),digits:3)
                     g.label(caption, g.left - 8, middle + 8, &context, anchor: .trailing, size: caption.count > 8 ? 8 : 9)
                 }
@@ -370,7 +394,7 @@ struct TimePlot: View {
             if lane.name == desk.primary, let ref = desk.activeReference, ref.frame.count >= range.upperBound {
                 trace.stroke(lane.path(range, g.rect, using: ref.index), with: .color(DeskColor.ink.opacity(0.78)),
                              style: StrokeStyle(lineWidth: 1.35, dash: [6, 4]))
-                g.label("REF " + ref.name, g.x(1), 8, &context, anchor: .trailing, color: DeskColor.ink, size: 10)
+                g.label("REF " + desk.inputLabel(ref.name,source:ref.frame), g.x(1), 8, &context, anchor: .trailing, color: DeskColor.ink, size: 10)
             }
             if let band=guide?.band,band.channels.contains(lane.name) {
                 // Render only the selected analog input. Both levels follow
@@ -508,7 +532,7 @@ struct TimePlot: View {
                     let first = i / width * width
                     let pair = index.extrema(first..<min(first + width, index.samples.count))
                     Group {
-                        Text(desk.primary + "  " + desk.amplitude(index.samples[i],desk.primary))
+                        Text(desk.inputLabel(desk.primary) + "  " + desk.amplitude(index.samples[i],desk.primary))
                         Text("↓ " + desk.amplitude(index.samples[pair.low],desk.primary) + " @ " + desk.xValue(pair.low))
                         Text("↑ " + desk.amplitude(index.samples[pair.high],desk.primary) + " @ " + desk.xValue(pair.high))
                     }.foregroundStyle(DeskColor.trace(desk.primary))
@@ -530,7 +554,7 @@ struct TimePlot: View {
                     Text("1/|Δ| " + compact(1 / (dt * Double(abs(delta))), "Hz"))
                 }
                 if let column = desk.page.index(desk.primary)?.samples {
-                    Text("Δ" + desk.primary + " " + desk.amplitude(column[desk.b] - column[desk.a],desk.primary,width:true))
+                    Text("Δ" + desk.inputLabel(desk.primary) + " " + desk.amplitude(column[desk.b] - column[desk.a],desk.primary,width:true))
                         .foregroundStyle(DeskColor.trace(desk.primary))
                 }
             } else {
