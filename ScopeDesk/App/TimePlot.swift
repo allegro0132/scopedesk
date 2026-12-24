@@ -333,7 +333,7 @@ struct TimePlot: View {
     var body: some View {
         let lanes = Lane.make(desk)
         let view = desk.viewport
-        let shift=desk.fullTriggerOffset
+        let shift=desk.displayOffset
         let selected = hover.flatMap { point -> Int? in
             let fraction=point-shift
             return (0...1).contains(fraction) ? view.index(at:fraction):nil
@@ -455,7 +455,7 @@ struct TimePlot: View {
         let rows = desk.stacked ? (lanes.first?.divisions ?? 2) * lanes.count : 8
         g.grid(&context, rows: max(1, rows))
         let count = max(1, range.count - 1)
-        let shift=desk.fullTriggerOffset
+        let shift=desk.displayOffset
         let waveformRect=g.rect.offsetBy(dx:shift*g.width,dy:0)
         func x(_ i: Int) -> CGFloat { g.x(Double(i - range.lowerBound) / Double(count)+shift) }
         let gridTicks=desk.bufferSpan != nil && count%10==0 && g.width>=625 && !desk.sdTDCOrigin
@@ -520,6 +520,22 @@ struct TimePlot: View {
                 trace.fill(Path(CGRect(x:g.left-3,y:clip.minY,width:3,height:clip.height)),with:.color(lane.color))
             }
             trace.clip(to: Path(clip))
+            // Fill only the newly exposed strip from the existing extrema
+            // while the exact samples for this pan are being prepared.
+            if desk.pendingPanOffset != 0,let view=desk.historyView,
+               let mini=desk.memoryOverview?.traces[lane.name] {
+                let left=shift>0 ? g.left:max(g.left,waveformRect.maxX)
+                let right=shift>0 ? min(g.x(1),waveformRect.minX):g.x(1)
+                if right>left {
+                    var preview=trace
+                    preview.clip(to:Path(CGRect(x:left,y:clip.minY,width:right-left,height:clip.height)))
+                    let scale=g.width/Double(view.range.count)
+                    let start=g.left+Double(desk.overviewShiftSamples-view.range.lowerBound)*scale
+                    let bounds=CGRect(x:start,y:g.top,width:Double(view.bounds.count)*scale,height:g.height)
+                    preview.stroke(lane.path(mini.samples.indices,bounds,using:mini),
+                                   with:.color(lane.color.opacity(0.65)),lineWidth:1)
+                }
+            }
             if let width = desk.frame.peakWidth, lane.name != "M" {
                 let (band, limits) = lane.peaks(range, width: width, rect: g.rect)
                 trace.fill(band, with: .color(lane.color.opacity(0.23)))
@@ -746,9 +762,12 @@ struct Overview: View {
         let logical = desk.plot == .logic
         let view = logical ? desk.busView : desk.horizontalView
         let overview = logical ? nil:desk.memoryOverview
+        let shift=overview == nil ? 0:desk.overviewShiftSamples
         GeometryReader { geo in
             Canvas { context, size in
+                let step=size.width/CGFloat(view.bounds.count)
                 let rect = CGRect(origin: .zero, size: size).insetBy(dx: 0, dy: 2)
+                    .offsetBy(dx:CGFloat(shift)*step,dy:0)
                 if let lane = lanes.first(where: { $0.name == (logical ? desk.logic.data : desk.primary) }) ?? lanes.first {
                     let index=overview?.traces[lane.name] ?? lane.index
                     let source=index.samples
@@ -763,12 +782,12 @@ struct Overview: View {
                                     position: 0.5, height: 1, divisions: 1, shift: 0)
                     context.stroke(mini.path(range, rect), with: .color(lane.color.opacity(0.52)), lineWidth: 1)
                 }
-                let step = size.width / CGFloat(view.bounds.count)
                 if !logical,overview != nil {
                     var ticks=Path()
                     var last:CGFloat = -2
                     for hit in desk.historyEvents {
-                        let x=CGFloat(hit.index)*step
+                        let x=CGFloat(hit.index+shift)*step
+                        if x<0 || x>size.width {continue}
                         if x-last<2 {continue}
                         ticks.move(to:CGPoint(x:x,y:0))
                         ticks.addLine(to:CGPoint(x:x,y:5))

@@ -226,6 +226,7 @@ enum DeskFeed: Sendable {
         let span,behind:Int
         var events:TriggerSearch.Result?
         var selectedEvent:TriggerSearch.Match?
+        var triggerTarget:Int?
         var plotPosition=0.0
         var aligned=false
 
@@ -327,8 +328,25 @@ enum DeskFeed: Sendable {
         var traces=[String:PeakIndex]()
         for (board,source) in [memory,memory.companion].compactMap({$0}).enumerated() {
             var values=[[Double](),[Double]()]
-            guard let bins=source.view(columns:2048,shared:p) else {return nil}
-            for bin in bins.columns {
+            let columns:[PXIeRollingTile]
+            // A 512-sample tile is several display pixels at short spans.
+            // Use finer extrema so sub-tile phase changes don't move edges
+            // back and forth after applying the raw trigger displacement.
+            let count=p.retained/4
+            if count<=1<<18,let (bytes,_)=copy(source,p.groups) {
+                var width=1
+                while count>4096*width {width*=2}
+                var bins=Array(repeating:PXIeRollingTile(),count:count/width)
+                bytes.withUnsafeBytes { raw in
+                    PXIeRollingEnvelopeWidth(raw.baseAddress!.assumingMemoryBound(to:Int16.self),
+                                            &bins,UInt32(count/width),UInt32(width))
+                }
+                columns=bins
+            } else {
+                guard let bins=source.view(columns:2048,shared:p) else {return nil}
+                columns=bins.columns
+            }
+            for bin in columns {
                 values[0].append(Double(bin.lo0)); values[0].append(Double(bin.hi0))
                 values[1].append(Double(bin.lo1)); values[1].append(Double(bin.hi1))
             }

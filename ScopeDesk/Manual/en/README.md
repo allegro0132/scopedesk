@@ -24,7 +24,7 @@ Use **Acquisition** to resize both cards together. The minimum per card is 1 MiB
 
 **Find triggers** searches raw samples within the analysis window. Spectrum uses that window by default. Above 1,048,576 samples, the spectrum may use regularly spaced samples and show aliasing. Press ⌘0 to see the entire analysis window. Changing this window leaves recording and memory capacity unchanged.
 
-The trigger slider covers the analysis window. The top ↔T handle spans the visible plot. Drag to preview the trigger line, then release to search for a new event.
+The trigger slider covers the analysis window. The top ↔T handle spans the visible plot. Drag to preview the trigger line, then release to search for a new event. The overview and plot align to the same event. Areas outside the analysis window stay blank. In free run, the overview follows acquisition order.
 
 Drag the plot or overview to change the time offset from the trigger. Live continues updating, with the view limited to the retained samples. An arrow points to an offscreen trigger. Click **Follow latest samples** to clear the offset or **Hold display** to pause the display.
 

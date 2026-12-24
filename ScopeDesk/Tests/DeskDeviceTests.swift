@@ -1184,6 +1184,15 @@ enum DeskDeviceTests {
             guard let hit=desk.rawHistoryHit else {throw RollingMemory.invalid}
             markers.insert(desk.bufferTriggerMarker!)
             measured.insert(hit.index)
+            precondition(hit.index+desk.overviewShiftSamples==desk.bufferTriggerMarker)
+            let trace=desk.memoryOverview!.traces[desk.triggerChannel]!.samples
+            let width=desk.retainedSamples/(trace.count/2)
+            let bin=hit.index/width
+            // The displayed edge itself, including the extrema on either
+            // side, stays within one overview column of the fixed line.
+            precondition(width<=64 && trace[2*(bin-1)]==(i<10 ? 0:300))
+            precondition(trace[2*(bin+1)]==(i<10 ? 300:0))
+            precondition(abs(bin*width+desk.overviewShiftSamples-desk.bufferTriggerMarker!)<width)
             precondition(desk.frame.count==min(1<<18,8192<<(i-1)))
             precondition((desk.memoryStart+hit.index)%period==(i<10 ? 0:period/2))
             let local=desk.memoryStart+hit.index-desk.frame.first
@@ -1195,11 +1204,12 @@ enum DeskDeviceTests {
         desk.zoomTime(64)
         await desk.refreshHistory(memory)
         let zoomed=desk.horizontalView,oldPage=desk.page.id,oldTrigger=desk.trigger
-        let shift=desk.fullTriggerOffset
+        let shift=desk.fullTriggerOffset,overviewShift=desk.overviewShiftSamples
         for fraction in [0.0,0.23,1.0,0.81] {
             desk.previewTriggerPosition(fraction,handle:zoomed)
             await desk.refreshHistory(memory)
             precondition(desk.plotTriggerPosition==fraction && desk.horizontalView==zoomed)
+            precondition(desk.overviewShiftSamples==overviewShift)
             precondition(desk.page.id==oldPage && desk.trigger==oldTrigger && desk.fullTriggerOffset==shift)
             precondition(desk.bufferTriggerMarker==zoomed.index(at:fraction))
         }
@@ -1250,6 +1260,7 @@ enum DeskDeviceTests {
             await desk.refreshHistory(memory)
             precondition(desk.horizontalView==requested && desk.trigger==settings)
             guard let edge=desk.panTrigger?.index else {throw RollingMemory.invalid}
+            precondition(edge-desk.memoryStart+desk.overviewShiftSamples==desk.bufferTriggerMarker)
             precondition(edge>previous && edge%period==period/2)
             previous=edge
             let delay=requested.range.lowerBound-desk.bufferTriggerMarker!
@@ -1279,7 +1290,7 @@ enum DeskDeviceTests {
         _=try await desk.updateFeed(source,samples:4096,estimate:false,after:nil)
         await desk.refreshHistory(memory)
         precondition(desk.panTrigger==nil && desk.frame.first>absolute && desk.match != nil)
-        print("Live trigger: five zoom-out steps, 17 DMA phases, four pans and 32 fresh transfers passed")
+        print("Live trigger: overview aligned across 17 DMA phases, four pans and 32 fresh transfers")
     }
 
     static func checkAnalysisWindow() async throws {
@@ -1301,6 +1312,7 @@ enum DeskDeviceTests {
             await desk.refreshHistory(memory)
             precondition(desk.retainedSamples==n && desk.memoryStart==262144-n && memory.progress.retained==1<<20)
             precondition(desk.totalMatches==(n>=65536 ? 1:0))
+            if n<65536 {precondition(desk.overviewShiftSamples==0)}
             desk.zoomTime(4)
             await desk.refreshHistory(memory)
             desk.plot = .spectrum
@@ -1315,6 +1327,29 @@ enum DeskDeviceTests {
         desk.setAnalysisWindow(524288,memory:memory)
         await desk.refreshHistory(memory)
         precondition(desk.analysisSamples==524288 && desk.retainedSamples==262144)
+        try memory.append(Data(count:1<<20),tail:Data(),at:1<<20,frames:2,highWater:1,us:2) {true}
+        desk.trigger.level=10000
+        desk.setTriggerPosition(0.527)
+        await desk.refreshHistory(memory)
+        var moved=desk.horizontalView
+        moved.set(first:98000,count:117756)
+        desk.moveHorizontal(moved)
+        await desk.refreshHistory(memory)
+        precondition(desk.match==nil && desk.plotTriggerPosition>1 && desk.pannedTriggerLocal!>117756)
+        for first in [100000,140000,300000,350000] {
+            moved.set(first:first,count:117756)
+            desk.moveHorizontal(moved)
+            precondition(desk.previewDelay<20_000_000 && desk.pendingPanOffset != 0)
+            let expected=Double(desk.bufferTriggerMarker!-first)/117755
+            precondition(abs(desk.plotTriggerPosition-expected)<0.00001)
+        }
+        await desk.refreshHistory(memory)
+        precondition(desk.match==nil && desk.plotTriggerPosition<0 && desk.pannedTriggerLocal!<0)
+        precondition(desk.pendingPanOffset==0 && desk.horizontalView==moved)
+        desk.trigger.level=150
+        await desk.refreshHistory(memory)
+        precondition(desk.panTrigger != nil && desk.plotTriggerPosition<0)
+        print("Live 524288 / 117756: immediate pan, offscreen T on both sides through loss and reacquisition passed")
         try memory.resize(capacityMiB:1)
         await desk.refreshHistory(memory)
         precondition(desk.analysisSamples==262144 && desk.retainedSamples==262144)

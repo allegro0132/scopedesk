@@ -320,8 +320,13 @@ final class DeskModel: ObservableObject {
         return .init(index:memoryStart+hit.index,width:hit.width,first:memoryStart+hit.first,count:hit.count)
     }
     var pannedTriggerLocal:Int? {
-        guard let hit=panTrigger,let window=historyTrace else {return nil}
-        return hit.index-memoryStart-(retainedSamples-window.behind-window.span)
+        guard armed,let window=historyTrace else {return nil}
+        let first=retainedSamples-window.behind-window.span
+        if let hit=panTrigger {return hit.index-memoryStart-first}
+        // On a miss there is no measured edge. Keep the time origin at the
+        // requested analysis sample, even when it lies outside the plot.
+        guard window.selectedEvent==nil,historyView != nil else {return nil}
+        return Int((committedTarget*Double(retainedSamples-1)).rounded())-first
     }
     var overviewTriggerIndex:Int? {
         guard armed,retainedSamples>0 else {return nil}
@@ -330,6 +335,12 @@ final class DeskModel: ObservableObject {
         guard let match else {return nil}
         let index=frame.first+match.index-memoryStart
         return (0..<retainedSamples).contains(index) ? index:nil
+    }
+    // Use the target of the displayed scan, not a pending slider edit.
+    // This is an analysis-window displacement, independent of plot zoom.
+    var overviewShiftSamples:Int {
+        guard armed,let target=historyTrace?.triggerTarget,let event=overviewTriggerIndex else {return 0}
+        return target-event
     }
     // The setpoint belongs to the buffer. Measured edges change their
     // relative index at every DMA boundary and must never drive the control.
@@ -349,8 +360,11 @@ final class DeskModel: ObservableObject {
     }
     var plotTriggerPosition:Double {
         if let triggerPreview {return triggerPreview.plot}
+        if let view=historyView,armed,historyTrace?.selectedEvent==nil {
+            return plotFraction(committedTarget,in:view)
+        }
         if let local=pannedTriggerLocal,let window=historyTrace {
-            return Double(local)/Double(max(1,window.span-1))
+            return Double(local)/Double(max(1,window.span-1))+pendingPanOffset
         }
         if let view=historyView,preciseTarget != nil {
             let local=plotFraction(committedTarget,in:view)
@@ -406,7 +420,7 @@ final class DeskModel: ObservableObject {
         return (hit.index-first)/(window.span/frame.count)==match.index ? hit:nil
     }
     // A full window has no pan travel. Translate the time plot in raw
-    // sample coordinates; the overview and recording stay chronological.
+    // sample coordinates. Recording stays chronological.
     var alignedTriggerSample:Int? {
         guard let window=historyTrace,window.aligned,
               let hit=rawHistoryHit else {return nil}
@@ -418,6 +432,15 @@ final class DeskModel: ObservableObject {
         let stride=Double(window.span/frame.count)
         return window.plotPosition-Double(local)/(stride*Double(frame.count-1))
     }
+    // Translate the last verified trace immediately while a new window is
+    // being decoded. The navigation delta vanishes as the read catches up.
+    var pendingPanOffset:Double {
+        guard plot == .time,!seekTrigger,let view=historyView,let loaded=loadedWindow,
+              view.bounds==loaded.bounds,view.range.count==loaded.range.count,
+              view.range.count>1,historyTrace != nil else {return 0}
+        return Double(loaded.range.lowerBound-view.range.lowerBound)/Double(view.range.count-1)
+    }
+    var displayOffset:Double {fullTriggerOffset+pendingPanOffset}
     var memoryStart:Int {Int(historyEnd)-retainedSamples}
     private var historySource:ObjectIdentifier?
     private var followSpan:Int?
@@ -487,11 +510,17 @@ final class DeskModel: ObservableObject {
         return view
     }
 
+    private var fastPanUntil:UInt64=0
     func moveHorizontal(_ view:ScopeViewport,panning:Bool=true) {
         if retainedSamples>0 {
-            if panning {triggerPanned=armed && view.travel>0}
+            let sameScale=historyView?.bounds==view.bounds && historyView?.range.count==view.range.count
+            if panning {
+                if triggerPanned != (armed && view.travel>0) {historyRevision+=1}
+                triggerPanned=armed && view.travel>0
+                fastPanUntil=DispatchTime.now().uptimeNanoseconds+180_000_000
+            }
             if view.travel==0 {triggerPanned=false}
-            historyRevision+=1
+            if !panning || !sameScale {historyRevision+=1}
             seekTrigger=false
             historyView=view
         }
@@ -539,7 +568,10 @@ final class DeskModel: ObservableObject {
     var fullHistoryAnalysis:Bool {
         plot != .time && activeGate == .record && inputs.isEmpty && frame.metadata.format=="live"
     }
-    var previewDelay:UInt64 {plot == .time ? 80_000_000 : 250_000_000}
+    var previewDelay:UInt64 {
+        if plot != .time {return 250_000_000}
+        return DispatchTime.now().uptimeNanoseconds<fastPanUntil ? 8_000_000:80_000_000
+    }
 
     func refreshHistory(_ memory:RollingMemory) async {
         guard !locked,triggerPreview==nil else {return}
@@ -615,6 +647,7 @@ final class DeskModel: ObservableObject {
                                                                 scales:scales,event:panned ? nil:selectedEvent?.index) else {return nil}
                 window.events=events
                 window.selectedEvent=selectedEvent
+                if selectedEvent != nil {window.triggerTarget=Int((Double(available-1)*targetFraction).rounded())}
                 window.plotPosition=plotPosition
                 window.aligned=selectedEvent != nil && !panned && !full
                 let first=available-window.behind-window.span
@@ -623,7 +656,9 @@ final class DeskModel: ObservableObject {
                 return (end,overview,navigation,window,next)
             }.value
             func valid() -> Bool {
-                !Task.isCancelled && !locked && prior==page.id && request==historyView && revision==historyRevision &&
+                let compatible=request==historyView || (plot == .time && request?.bounds==historyView?.bounds &&
+                    request?.range.count==historyView?.range.count && request != nil)
+                return !Task.isCancelled && !locked && prior==page.id && compatible && revision==historyRevision &&
                     settings==(armed ? trigger:nil) && channel==triggerChannel && full==fullHistoryAnalysis && displayed==key
             }
             guard valid(),let (end,overview,selection,window,next)=result else {return}
@@ -651,7 +686,7 @@ final class DeskModel: ObservableObject {
             if full && !loadedFull {timeSelection=(viewport,a,b)}
             if !full && next != nil {timeSelection=nil}
             loadedFull=full
-            if !full {historyView=selection}
+            if !full,historyView==request {historyView=selection}
             historyTrace=window
             scannedTrigger=settings
             scannedChannel=channel
@@ -1062,7 +1097,7 @@ final class DeskModel: ObservableObject {
 
     func search(keepingView:Bool=false) {
         guard !locked else { return }
-        triggerPanned=false
+        if !keepingView {triggerPanned=false}
         if historySource != nil,retainedSamples>0,armed,historyView != nil || !keepingView {
             if historyView==nil {historyView=horizontalView}
             historyRevision+=1
