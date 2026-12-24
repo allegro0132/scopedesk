@@ -929,6 +929,14 @@ enum DeskDevicePanels {
                 try await dragAxis(.init(x:1098,y:477),.init(x:1098,y:451))
                 guard analysis.armed,analysis.trigger.level>oldLevel,analysis.viewport==beforeTrigger,
                       analysis.match != nil else {throw ScopeError("Live level drag")}
+                let origin=analysis.xValue(0),level=analysis.trigger.level
+                analysis.trigger.level=10000
+                try await Task.sleep(nanoseconds:300_000_000)
+                guard analysis.match==nil,analysis.xValue(0)==origin else {throw ScopeError("Live time origin moved on trigger loss")}
+                analysis.trigger.level=level
+                try await Task.sleep(nanoseconds:300_000_000)
+                guard analysis.match?.index==Int((analysis.trigger.position*Double(analysis.frame.count-1)).rounded()),
+                      analysis.xValue(0)==origin else {throw ScopeError("Live reacquisition failed")}
                 let marker=73+1018*analysis.trigger.position
                 try await dragAxis(.init(x:marker,y:167),.init(x:390,y:167))
                 guard (0.27...0.36).contains(analysis.trigger.position),model.liveActive===live,!live.stopRequested,

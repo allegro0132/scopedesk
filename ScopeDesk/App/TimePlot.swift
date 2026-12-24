@@ -174,6 +174,13 @@ extension DeskModel {
     }
 
     func xValue(_ index: Int) -> String {
+        if armed,frame.metadata.format=="live",frame.metadata.details["preview"]=="true",
+           let interval=frame.intervalS {
+            // A missed frame has no measured event, but its display origin
+            // must not jump to the absolute acquisition clock.
+            let anchor=Int((trigger.position*Double(frame.count-1)).rounded())
+            return compact(Double(index-anchor)*interval,"s",digits:5)
+        }
         if let interval = frame.intervalS, let event = match {
             return compact(Double(index - event.index) * interval, "s", digits: 5)
         }
