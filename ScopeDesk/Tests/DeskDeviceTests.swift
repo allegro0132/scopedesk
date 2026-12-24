@@ -848,6 +848,26 @@ enum DeskDeviceTests {
             precondition(event.index-event.first==desk.trigger.pretrigger)
             precondition(snapshot?.position==UInt64(count/2))
         }
+        desk.viewport.magnify(4,anchor:0.72)
+        desk.viewport.pan(to:0.63)
+        let zoom=desk.viewport
+        desk.cursors=true
+        desk.placeCursors()
+        let offset=desk.a-zoom.range.lowerBound
+        for gate in [DeskGate.visible,.cursors,.record] {
+            desk.setGate(gate)
+            for level in [155.0,400,400,155] {
+                desk.trigger.level=level
+                _=try await desk.updateFeed(live,samples:8192,estimate:false,after:nil)
+                precondition((desk.match != nil) == (level==155))
+                precondition(desk.viewport.bounds==desk.recordRange && desk.viewport.range.count==zoom.range.count)
+                precondition(desk.a-desk.viewport.range.lowerBound==offset && desk.current?.key.range==desk.gateRange)
+                if level==155 {precondition(desk.viewport==zoom)}
+            }
+        }
+        desk.viewport=ScopeViewport(desk.recordRange)
+        desk.placeCursors()
+        print("Live horizontal zoom, pan, cursors and gates survived trigger loss and reacquisition")
         desk.trigger.level=400
         _=try await desk.updateFeed(live,samples:8192,estimate:false,after:nil)
         precondition(desk.match==nil && desk.trigger.level==400 && desk.frame.first==count-8192)
@@ -889,6 +909,20 @@ enum DeskDeviceTests {
         precondition(f.values[f.channels[0]]?.prefix(2)==[1,3] && f.values[f.channels[3]]?.prefix(2)==[2,-4])
         precondition(desk.triggerLevelRange == -512...511)
         precondition(desk.triggerScale?.units == [.percent,.fullScale])
+        precondition(f.channels.map {desk.inputLabel($0)} == ["A·CH0","A·CH1","B·CH0","B·CH1"])
+        desk.selectTriggerInput(f.channels[0])
+        desk.trigger.level=26
+        desk.trigger.position=0.3
+        let original=desk.trigger
+        desk.selectTriggerInput(f.channels[3])
+        desk.trigger.level=7
+        desk.trigger.position=0.8
+        let alternate=desk.trigger
+        desk.selectTriggerInput(f.channels[0])
+        precondition(desk.trigger==original && desk.primary==f.channels[0])
+        desk.selectTriggerInput(f.channels[3])
+        precondition(desk.trigger==alternate && desk.primary==f.channels[3])
+        desk.selectTriggerInput(f.channels[0])
         desk.trigger.level=2
         let band=desk.trigger.hysteresis
         let same=try live.snapshot(samples:8192,estimate:false,after:first.position)

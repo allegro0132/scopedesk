@@ -274,6 +274,38 @@ final class DeskModel: ObservableObject {
 
     @Published var trigger = TriggerSearch(hysteresis: 0.02, pretrigger: 500, length: 2_000)
     @Published var triggerChannel = "A0"
+    private var channelTriggers=[String:TriggerSearch]()
+
+    // Lane pairs and rate divisors are archive identifiers. Use the same
+    // card/input numbering as the front panel for selection and triggering.
+    func inputLabel(_ name:String, detailed:Bool=false) -> String {
+        guard ScopeFrame.streamPairDivisor(for:[name]) != nil else {return name}
+        let input=name.contains("Pair02") ? "CH0":"CH1"
+        let card=ScopeFrame.jointStreamDivisor(for:[name]) != nil
+            ? String(name.prefix(1)) : frame.metadata.details["card"]
+        guard let card,card=="A" || card=="B" else {return input}
+        return detailed ? L("Card {0} · {1}",card,input) : card+"·"+input
+    }
+
+    func selectInput(_ name:String) {
+        if plot == .time {selectTriggerInput(name)} else {select(name)}
+    }
+
+    func selectTriggerInput(_ name:String) {
+        select(name)
+        guard frame.channels.contains(name),triggerChannel != name else {return}
+        channelTriggers[triggerChannel]=trigger
+        var settings=trigger
+        if let saved=channelTriggers[name] {settings=saved}
+        else if let m=page.metrics[name] {
+            settings.level=m.midLevel
+            settings.hysteresis=m.peakToPeak*0.02
+            settings.position=0.5
+        }
+        triggerChannel=name
+        trigger=settings
+        if armed {search(keepingView:true)}
+    }
     private var feedScales: [CenteredLevels.Scale]?
     var triggerScale: TriggerScale? { adcScale(triggerChannel) }
     func adcScale(_ channel: String) -> TriggerScale? {
@@ -471,7 +503,9 @@ final class DeskModel: ObservableObject {
         if hidden.contains(name) { select(name); return }
         guard visible.count > 1 else { return }
         hidden.insert(name)
-        if primary == name, let next = visible.first { select(next) }
+        if primary == name, let next = visible.first {
+            if armed || inspector == 1 {selectInput(next)} else {select(next)}
+        }
     }
 
     struct SetupResult {
@@ -533,6 +567,7 @@ final class DeskModel: ObservableObject {
             }.value
             guard !Task.isCancelled, page.id == id else { return nil }
             let result = SetupResult(channel:name,frequency:hz,samples:count,nextRate:rate,limited:limited)
+            if name != triggerChannel {channelTriggers[triggerChannel]=trigger}
             select(name)
             stacked = true
             plot = .time
@@ -576,9 +611,9 @@ final class DeskModel: ObservableObject {
         }
     }
 
-    func search() {
+    func search(keepingView:Bool=false) {
         guard !locked else { return }
-        let settings = trigger, name = triggerChannel, source = frame
+        let settings = trigger, name = triggerChannel, source = frame, sourceID=page.id
         busy = true
         Task {
             defer { busy = false }
@@ -586,15 +621,48 @@ final class DeskModel: ObservableObject {
                 let hits = try await Task.detached {
                     try settings.find(source.samples(name, 0..<source.count), limit: 4096)
                 }.value
-                updateMatches(hits, applied: (settings, name))
+                guard settings==trigger,name==triggerChannel,sourceID==page.id else {return}
+                if keepingView {
+                    applyFeedMatches(hits,applied:(settings,name))
+                } else {updateMatches(hits, applied: (settings, name))}
                 status = hits.total == 0 ? L("No complete trigger records found") : L("Records found · {0}", hits.total)
             } catch { self.error = error.scopeDescription }
         }
     }
 
+    // A new trigger can move the record within the page. Keep the selected
+    // sample span and pan position, including across free-run frames.
+    private func feedView(in bounds:Range<Int>) -> (view:ScopeViewport,a:Int,b:Int) {
+        var view=ScopeViewport(bounds)
+        if viewport.travel > 0 {
+            view.set(first:bounds.lowerBound,count:viewport.range.count)
+            view.pan(to:viewport.position)
+        }
+        func cursor(_ index:Int) -> Int {
+            let shifted=index-viewport.range.lowerBound+view.range.lowerBound
+            return min(bounds.upperBound-1,max(bounds.lowerBound,shifted))
+        }
+        if viewport.travel == 0 && bounds.count != viewport.bounds.count && !cursors {
+            return (view,view.index(at:1.0/3),view.index(at:2.0/3))
+        }
+        return (view,cursor(a),cursor(b))
+    }
+
+    private func applyFeedMatches(_ hits:TriggerSearch.Result,applied:(TriggerSearch,String)?) {
+        let selection=feedView(in:hits.matches.first?.range ?? 0..<frame.count)
+        matches=hits.matches
+        totalMatches=hits.total
+        matchIndex=0
+        matchedSettings=matches.isEmpty ? nil:applied
+        viewport=selection.view
+        a=selection.a
+        b=selection.b
+    }
+
     private func install(_ next: DeskPage, hits: TriggerSearch.Result? = nil, applied: (TriggerSearch, String)? = nil,
                          remember: Bool = true,
                          preserve: Bool = false, resetRadio: Bool = true,
+                         preserveFeedView: Bool = false,
                          scales: [CenteredLevels.Scale]? = nil) {
         devices.displaying = false
         devices.back = nil
@@ -606,6 +674,10 @@ final class DeskModel: ObservableObject {
         }
         let previous = page
         let keep = preserve && previous.frame.count == next.frame.count && previous.frame.channels == next.frame.channels
+        if !keep || previous.frame.unit != next.frame.unit || previous.frame.intervalS != next.frame.intervalS ||
+            previous.frame.metadata.details["card"] != next.frame.metadata.details["card"] {
+            channelTriggers.removeAll()
+        }
         inputs = []
         feedScales = scales
         page = next
@@ -651,7 +723,9 @@ final class DeskModel: ObservableObject {
             }
         }
         if frame.intervalS == nil && plot.needsClock || names.count < 2 && plot.needsPair { plot = .time }
-        if !keep || hits != nil || !matches.isEmpty { updateMatches(hits, applied: applied) }
+        if keep && preserveFeedView, let hits {
+            applyFeedMatches(hits,applied:applied)
+        } else if !keep || hits != nil || !matches.isEmpty { updateMatches(hits, applied: applied) }
         if trigger.length > frame.count && hits == nil && !preserve && frame.metadata.details["acquisition"] != "roll" {
             trigger.length = max(1, frame.count / 4)
             trigger.pretrigger = trigger.length / 4
@@ -1884,13 +1958,17 @@ final class DeskModel: ObservableObject {
         var pending=displayed
         pending.id=next.id
         var prepared:Result<DeskPage.Analysis,Error>?
-        if !initial,next.frame.count==frame.count,next.channels==channels,
-           next.frame.unit==frame.unit,next.frame.intervalS==frame.intervalS {
+        let sameGrid = !initial && next.frame.count==frame.count && next.channels==channels &&
+            next.frame.unit==frame.unit && next.frame.intervalS==frame.intervalS
+        if sameGrid {
             if hits != nil || !matches.isEmpty {
                 let span=hits?.matches.first?.range ?? 0..<next.frame.count
-                let view=ScopeViewport(span)
-                pending.range=activeGate == .cursors
-                    ? view.index(at:1.0/3)..<(view.index(at:2.0/3)+1) : span
+                let selection=feedView(in:span)
+                switch activeGate {
+                case .record: pending.range=span
+                case .visible: pending.range=selection.view.range
+                case .cursors: pending.range=min(selection.a,selection.b)..<(max(selection.a,selection.b)+1)
+                }
             }
             prepared=await computeAnalysis(next,pending)
             guard !Task.isCancelled,!locked,key==displayed else {return nil}
@@ -1911,7 +1989,7 @@ final class DeskModel: ObservableObject {
             parents[i].replaceInput(update,request:i==0 ? request:nil)
         }
         install(next,hits:hits,applied:search.map{($0,channel)},remember:false,preserve:!initial,resetRadio:initial,
-                scales:chain.isEmpty ? snapshot.scales : nil)
+                preserveFeedView:sameGrid,scales:chain.isEmpty ? snapshot.scales : nil)
         if channel != originalChannel, oldUnit == frame.unit, frame.channels.contains(channel) {
             vertical[channel]=previousStyle
             select(channel)

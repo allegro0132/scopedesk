@@ -369,7 +369,7 @@ struct DeskInspector: View {
         let name = desk.primary
         let style = Binding(get: { desk.vertical[name] ?? DeskModel.Vertical() },
                             set: { desk.vertical[name] = $0 })
-        return DeskSection(L("Vertical · ") + name, "arrow.up.and.down") {
+        return DeskSection(L("Vertical · ") + desk.inputLabel(name), "arrow.up.and.down") {
             if let lane = Lane.make(desk).first(where: { $0.name == name }) {
                 HStack {
                     Text(desk.divisionLabel(lane)).font(mono(12)).foregroundStyle(lane.color)
@@ -420,7 +420,7 @@ struct DeskInspector: View {
                 if let result = desk.lastSetup, desk.armed, result.channel == desk.triggerChannel {
                     VStack(alignment:.leading,spacing:3) {
                         if let hz = result.frequency {
-                            Text(L("Detected · {0} · {1}", result.channel, compact(hz,"Hz")))
+                            Text(L("Detected · {0} · {1}", desk.inputLabel(result.channel), compact(hz,"Hz")))
                         }
                         if let rate = result.nextRate {
                             Text(L("Next Live start · {0} per input",compact(rate.samplesPerSecond,"S/s")))
@@ -432,8 +432,10 @@ struct DeskInspector: View {
                     Text(desk.match == nil ? L("Free run") : L("Triggered"))
                         .font(.caption).foregroundStyle(desk.match == nil ? DeskColor.muted : DeskColor.accent)
                 }
-                Picker(L("Source"), selection: $desk.triggerChannel) {
-                    ForEach(desk.frame.channels, id: \.self) { Text($0).tag($0) }
+                Picker(L("Trigger source"), selection: Binding(get:{desk.triggerChannel},set:desk.selectTriggerInput)) {
+                    ForEach(desk.frame.channels, id: \.self) { name in
+                        Text(desk.inputLabel(name,detailed:true)).tag(name)
+                    }
                 }
                 Picker(L("Mode"), selection: $desk.trigger.mode) {
                     Text(L("Rising edge")).tag(TriggerSearch.Mode.rising)

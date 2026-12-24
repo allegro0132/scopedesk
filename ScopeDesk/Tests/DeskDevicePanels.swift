@@ -904,6 +904,32 @@ enum DeskDevicePanels {
                           model.liveActive === live, !live.stopRequested else { throw ScopeError("Wrong Live tab: " + name) }
                     try capture("tabs-"+String(event)+"-"+name)
                 }
+                analysis.inspector=1
+                analysis.selectTriggerInput(analysis.frame.channels[1])
+                guard let lane=Lane.make(analysis).first(where:{$0.name==analysis.triggerChannel}),
+                      abs(lane.level(at:lane.y(7.5))-7.5)<1e-8,
+                      analysis.inputLabel(lane.name)=="A·CH1" else {throw ScopeError("Live input axes")}
+                try await Task.sleep(nanoseconds:250_000_000)
+                try capture("trigger-axes")
+                func dragAxis(_ start:NSPoint,_ end:NSPoint) async throws {
+                    for (kind,p) in [(NSEvent.EventType.leftMouseDown,start),(.leftMouseDragged,end),(.leftMouseUp,end)] {
+                        event+=1
+                        guard let mouse=NSEvent.mouseEvent(with:kind,location:NSPoint(x:p.x,y:bounds.height-p.y),
+                            modifierFlags:[],timestamp:ProcessInfo.processInfo.systemUptime,windowNumber:window.windowNumber,
+                            context:nil,eventNumber:event,clickCount:1,pressure:kind == .leftMouseUp ? 0:1)
+                        else {throw ScopeError(key)}
+                        NSApp.sendEvent(mouse)
+                        try await Task.sleep(nanoseconds:40_000_000)
+                    }
+                    try await Task.sleep(nanoseconds:200_000_000)
+                }
+                let oldLevel=analysis.trigger.level
+                try await dragAxis(.init(x:1098,y:477),.init(x:1098,y:451))
+                guard analysis.armed,analysis.trigger.level>oldLevel else {throw ScopeError("Live level drag")}
+                try await dragAxis(.init(x:582,y:167),.init(x:390,y:167))
+                guard (0.27...0.36).contains(analysis.trigger.position),model.liveActive===live,!live.stopRequested
+                else {throw ScopeError("Live position drag")}
+                try capture("trigger-dragged")
             }
             guard let rep = host.bitmapImageRepForCachingDisplay(in:bounds) else { throw ScopeError(key) }
             host.cacheDisplay(in:bounds,to:rep)

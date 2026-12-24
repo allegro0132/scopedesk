@@ -487,13 +487,14 @@ struct DeskWorkspace: View {
                     Button { desk.toggle(name) } label: {
                         Image(systemName: visible ? "eye" : "eye.slash").font(.system(size: 11))
                     }
-                    .help(L("Show or hide {0}", name))
-                    Button { desk.select(name) } label: { Text(desk.channelTitle(name)).help(name).font(mono(12, .semibold)) }
-                        .help(L("Use {0} as the primary measurement channel", name))
+                    .help(L("Show or hide {0}", desk.channelTitle(name)))
+                    Button { desk.selectInput(name) } label: { Text(desk.channelTitle(name)).font(mono(12, .bold)) }
+                        .help(desk.inputLabel(name,detailed:true))
+                        .accessibilityAddTraits(desk.primary == name ? .isSelected : [])
                 }
-                .buttonStyle(.plain).foregroundStyle(color).opacity(visible ? 1 : 0.46)
+                .buttonStyle(.plain).foregroundStyle(desk.primary == name ? DeskColor.background:color).opacity(visible ? 1 : 0.46)
                 .padding(.horizontal, 9).frame(height: 26)
-                .background(color.opacity(desk.primary == name ? 0.13 : 0.04), in: RoundedRectangle(cornerRadius: 5))
+                .background(color.opacity(desk.primary == name ? 1 : 0.06), in: RoundedRectangle(cornerRadius: 5))
                 .overlay(RoundedRectangle(cornerRadius: 5).stroke(color.opacity(desk.primary == name ? 0.41 : 0.10)))
             }
         }.fixedSize()
@@ -502,15 +503,15 @@ struct DeskWorkspace: View {
     private var analogBar: some View {
         HStack(spacing: 10) {
             ViewThatFits(in: .horizontal) {
-                channelButtons
+                channelButtons.id(desk.primary)
                 HStack {
-                    Picker(L("Primary"), selection: Binding(get: { desk.primary }, set: desk.select)) {
-                        ForEach(desk.channels, id: \.self) { name in Text(desk.channelTitle(name)).help(name).tag(name) }
+                    Picker(L("Primary"), selection: Binding(get: { desk.primary }, set: desk.selectInput)) {
+                        ForEach(desk.channels, id: \.self) { name in Text(desk.channelTitle(name)).tag(name) }
                     }.fixedSize()
                     Menu(L("Showing {0} / {1}", desk.visible.count, desk.channels.count)) {
                         ForEach(desk.channels, id: \.self) { name in
                             Button { desk.toggle(name) } label: {
-                                Label(name, systemImage: desk.hidden.contains(name) ? "eye.slash" : "eye")
+                                Label(desk.channelTitle(name), systemImage: desk.hidden.contains(name) ? "eye.slash" : "eye")
                             }
                         }
                     }.fixedSize()
@@ -660,8 +661,8 @@ private struct MeasurementsTable: View {
                     let conversion = scale?.conversion(selected) ?? TriggerScale.Conversion(gain:1,offset:0)
                     let timed = desk.frame.intervalS != nil
                     GridRow {
-                        Button { desk.select(name) } label: {
-                            Text(desk.channelTitle(name)).help(name).foregroundStyle(DeskColor.trace(name)).font(mono(12, .semibold))
+                        Button { desk.selectInput(name) } label: {
+                            Text(desk.channelTitle(name)).foregroundStyle(DeskColor.trace(name)).font(mono(12, .semibold))
                         }.buttonStyle(.plain).gridColumnAlignment(.leading)
                         cell(m.map { conversion.display($0.minimum) }, unit)
                         cell(m.map { conversion.display($0.maximum) }, unit)

@@ -286,6 +286,7 @@
   "No stable repeating signal found. Check the connection or capture more cycles. Settings were kept.": "未检测到稳定的周期信号，已保留原设置。请检查接线或采集更多周期。",
   "Triggered": "已触发",
   "Trigger position": "触发位置",
+  "Card {0} · {1}": "{0} 卡 · {1}",
   "Center the trigger and clear delay": "触发点居中并清除延迟",
   "Adjust the event position in the record. Moving the slider clears delay.": "调整触发点在记录中的位置。拖动滑块会清除延迟。",
   "Scroll vertically with two fingers on the waveform to zoom the selected channel. The input range and samples stay unchanged.": "在波形区双指上下滑动，缩放选中通道。硬件输入量程和采样数据保持不变。",
