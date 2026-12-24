@@ -5,6 +5,7 @@ struct DeskInspector: View {
     @ObservedObject var desk: DeskModel
     @ObservedObject var language: DeskLanguage
     var feedControls:AnyView?=nil
+    @AppStorage("ScopeDesk.triggerUnit") private var triggerUnit = TriggerScale.Unit.millivolts
 
     var body: some View {
         VStack(spacing: 0) {
@@ -382,6 +383,13 @@ struct DeskInspector: View {
         }
     }
 
+    private func converted(_ value: Binding<Double>, _ conversion: TriggerScale.Conversion) -> Binding<Double> {
+        Binding(get: { conversion.display(value.wrappedValue) }, set: {
+            let native = conversion.native($0)
+            if native.isFinite { value.wrappedValue = native }
+        })
+    }
+
     @ViewBuilder private var triggers: some View {
         Group {
             DeskSection(L("Software trigger"), "bolt") {
@@ -394,11 +402,20 @@ struct DeskInspector: View {
                     Text(L("Positive pulse")).tag(TriggerSearch.Mode.positivePulse)
                     Text(L("Negative pulse")).tag(TriggerSearch.Mode.negativePulse)
                 }
-                number(L("Level"), $desk.trigger.level, desk.frame.unit)
-                number(L("Hysteresis"), $desk.trigger.hysteresis, desk.frame.unit)
-                if let stats = desk.page.metrics[desk.triggerChannel], stats.minimum < stats.maximum {
+                if let scale = desk.triggerScale {
+                    let unit = scale.units.contains(triggerUnit) ? triggerUnit : scale.units[0]
+                    Picker(L("Display unit"), selection: Binding(get: { unit }, set: { triggerUnit = $0 })) {
+                        ForEach(scale.units, id: \.self) { Text(verbatim: $0.rawValue).tag($0) }
+                    }.pickerStyle(.segmented)
+                    number(L("Level"), converted($desk.trigger.level, scale.conversion(unit)), unit.rawValue)
+                    number(L("Hysteresis"), converted($desk.trigger.hysteresis, scale.conversion(unit, width: true)), unit.rawValue)
+                } else {
+                    number(L("Level"), $desk.trigger.level, desk.frame.unit)
+                    number(L("Hysteresis"), $desk.trigger.hysteresis, desk.frame.unit)
+                }
+                if let range = desk.triggerLevelRange, let stats = desk.page.metrics[desk.triggerChannel] {
                     HStack {
-                        Slider(value: $desk.trigger.level, in: stats.minimum...stats.maximum)
+                        Slider(value: $desk.trigger.level, in: range)
                         Button("50%") { desk.trigger.level = stats.midLevel }
                     }
                 }

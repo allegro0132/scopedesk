@@ -766,6 +766,15 @@ enum DeskDeviceTests {
 
     static func checkFeed() async throws {
         try await checkContinuous()
+        let calibration=CenteredLevels.Scale(input:0,columns:[0,2],offsetDAC:0,mvPerCode:2,zeroMV:10)
+        let raw=TriggerScale(calibration:calibration,estimated:false)
+        let mv=TriggerScale(calibration:calibration,estimated:true)
+        precondition(raw.conversion(.millivolts).display(155)==320)
+        precondition(raw.conversion(.volts).native(0.32)==155)
+        precondition(raw.conversion(.millivolts,width:true).display(6.28)==12.56)
+        precondition(mv.conversion(.percent).native(50)==522)
+        precondition(mv.conversion(.fullScale,width:true).display(512)==0.5)
+        precondition(mv.range == -1014...1032)
         let data=Data((0..<8192).flatMap { _ -> [UInt8] in [64,0,128,0,192,0,0,255] })
         let memory=try RollingMemory(rate:.mb200,capacityMiB:16,paired:true)
         let live=DeskFeed.rolling(memory,"A")
@@ -780,14 +789,21 @@ enum DeskDeviceTests {
         precondition(f.channels.count==4 && f.metadata.details["relativeDelayVerified"]=="false")
         precondition(desk.history.count==1 && desk.history.first?.frame.metadata.origin=="SD200")
         precondition(f.values[f.channels[0]]?.prefix(2)==[1,3] && f.values[f.channels[3]]?.prefix(2)==[2,-4])
+        precondition(desk.triggerLevelRange == -512...511)
+        precondition(desk.triggerScale?.units == [.percent,.fullScale])
+        desk.trigger.level=2
+        let band=desk.trigger.hysteresis
         let same=try live.snapshot(samples:8192,estimate:false,after:first.position)
         precondition(same==nil)
         desk.plot = .spectrum
         desk.viewport.set(first:120,count:4096)
         desk.a=131;desk.b=300
-        try memory.append(data,tail:Data(),at:65536,frames:2,highWater:1,us:200) {true}
+        let wider=Data((0..<8192).flatMap { _ -> [UInt8] in [64,0,128,0,192,1,0,255] })
+        try memory.append(wider,tail:Data(),at:65536,frames:2,highWater:1,us:200) {true}
         try memory.companion!.append(data,tail:Data(),at:65536,frames:2,highWater:1,us:200) {true}
         _=try await desk.updateFeed(live,samples:8192,estimate:false,after:first.position)
+        precondition(desk.page.metrics[desk.triggerChannel]?.maximum==7)
+        precondition(desk.triggerLevelRange == -512...511 && desk.trigger.level==2 && desk.trigger.hysteresis==band)
         precondition(desk.current?.spectrum != nil && desk.viewport.range.lowerBound==120 && desk.a==131 && desk.b==300)
         desk.selectPlot(.spectrum)
         desk.setGate(.visible)

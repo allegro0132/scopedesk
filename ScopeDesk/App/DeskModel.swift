@@ -265,6 +265,19 @@ final class DeskModel: ObservableObject {
 
     @Published var trigger = TriggerSearch(hysteresis: 0.02, pretrigger: 500, length: 2_000)
     @Published var triggerChannel = "A0"
+    private var feedScales: [CenteredLevels.Scale]?
+    var triggerScale: TriggerScale? {
+        guard frame.metadata.details["encoding"] == "signed10",
+              let index = frame.channels.firstIndex(of: triggerChannel),
+              frame.unit == "code" || frame.unit == ScopeFrame.estimatedMV else { return nil }
+        let scale = feedScales?.count == frame.channels.count ? feedScales?[index] : nil
+        return TriggerScale(calibration: scale, estimated: frame.unit == ScopeFrame.estimatedMV)
+    }
+    var triggerLevelRange: ClosedRange<Double>? {
+        if let range = triggerScale?.range { return range }
+        guard let stats = page.metrics[triggerChannel], stats.minimum < stats.maximum else { return nil }
+        return stats.minimum...stats.maximum
+    }
     @Published private(set) var matches = [TriggerSearch.Match]()
     @Published private(set) var totalMatches = 0
     @Published private(set) var matchIndex = 0
@@ -494,7 +507,8 @@ final class DeskModel: ObservableObject {
 
     private func install(_ next: DeskPage, hits: TriggerSearch.Result? = nil, applied: (TriggerSearch, String)? = nil,
                          remember: Bool = true,
-                         preserve: Bool = false, resetRadio: Bool = true) {
+                         preserve: Bool = false, resetRadio: Bool = true,
+                         scales: [CenteredLevels.Scale]? = nil) {
         devices.displaying = false
         devices.back = nil
         devices.followStartup = false
@@ -506,6 +520,7 @@ final class DeskModel: ObservableObject {
         let previous = page
         let keep = preserve && previous.frame.count == next.frame.count && previous.frame.channels == next.frame.channels
         inputs = []
+        feedScales = scales
         page = next
         if signalPage != nil { signalPage = nil }
         if signalReturn != nil { signalReturn = nil }
@@ -1734,7 +1749,8 @@ final class DeskModel: ObservableObject {
         for (i,update) in updates.enumerated() {
             parents[i].replaceInput(update,request:i==0 ? request:nil)
         }
-        install(next,hits:hits,applied:search.map{($0,channel)},remember:false,preserve:!initial,resetRadio:initial)
+        install(next,hits:hits,applied:search.map{($0,channel)},remember:false,preserve:!initial,resetRadio:initial,
+                scales:chain.isEmpty ? snapshot.scales : nil)
         inputs=parents
         lastRequest=parents.isEmpty ? request:nil
         rememberInput(snapshot.frame)

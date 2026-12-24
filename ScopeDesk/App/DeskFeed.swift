@@ -1,5 +1,45 @@
 import Foundation
 
+/// Trigger search stays in sample units. Only absolute levels include the DC offset.
+struct TriggerScale {
+    enum Unit: String, CaseIterable {
+        case millivolts = "≈ mV", volts = "≈ V", percent = "%FS", fullScale = "FS"
+    }
+    let calibration: CenteredLevels.Scale?
+    let estimated: Bool
+
+    var units: [Unit] {
+        if calibration != nil { return Unit.allCases }
+        return estimated ? [.millivolts, .volts] : [.percent, .fullScale]
+    }
+
+    var range: ClosedRange<Double>? {
+        guard estimated else { return -512...511 }
+        guard let low = calibration?.mv(-512), let high = calibration?.mv(511),
+              low.isFinite, high.isFinite, low < high else { return nil }
+        return low...high
+    }
+
+    struct Conversion {
+        let gain, offset: Double
+        func display(_ value: Double) -> Double { value * gain + offset }
+        func native(_ value: Double) -> Double { (value - offset) / gain }
+    }
+
+    func conversion(_ unit: Unit, width: Bool = false) -> Conversion {
+        let gain = calibration?.mvPerCode ?? 1
+        let zero = width ? 0 : calibration?.zeroMV ?? 0
+        switch unit {
+        case .millivolts, .volts:
+            let divisor = unit == .volts ? 1000.0 : 1
+            return Conversion(gain: (estimated ? 1 : gain) / divisor, offset: (estimated ? 0 : zero) / divisor)
+        case .percent, .fullScale:
+            let factor = (unit == .percent ? 100.0 : 1) / 512
+            return Conversion(gain: factor / (estimated ? gain : 1), offset: estimated ? -zero * factor / gain : 0)
+        }
+    }
+}
+
 /// A bounded, read-only source for the normal DeskPage analysis pipeline.
 /// The transport owns capture and validation. No preview is a saved record.
 enum DeskFeed: Sendable {
@@ -64,6 +104,7 @@ enum DeskFeed: Sendable {
         let frame:ScopeFrame
         let canEstimate:Bool
         let position:UInt64
+        var scales:[CenteredLevels.Scale]?
     }
 
     func snapshot(samples:Int,estimate:Bool,after last:UInt64?) throws -> Snapshot? {
@@ -78,7 +119,9 @@ enum DeskFeed: Sendable {
         case let .saved(recording,offset):
             guard last==nil else {return nil}
             let frame=try recording.frame(start:max(0,min(recording.groups-samples/2,offset-samples/4)),count:samples/2,estimate:estimate && recording.allowsEstimate)
-            return Snapshot(frame:frame,canEstimate:recording.allowsEstimate,position:UInt64(offset))
+            let scales=(recording.scale?.scales ?? []) + (recording.companion?.scale?.scales ?? [])
+            return Snapshot(frame:frame,canEstimate:recording.allowsEstimate,position:UInt64(offset),
+                            scales:recording.allowsEstimate ? scales:nil)
         case let .rolling(memory,card):
             var progress=memory.progress
             if let peer=memory.companion {
@@ -154,6 +197,6 @@ enum DeskFeed: Sendable {
         let frame=try ScopeFrame(channels:labels,values:values,unit:scaled ? ScopeFrame.estimatedMV:"code",
             startS:Double(start)*dt,intervalS:dt,source:"PXIe-5160 · "+card+(live ? " · Live":" · Stream"),
             first:start,metadata:.init(format:live ? "live":"stream",origin:archive ? "archive":"SD200",totalSamples:start+count,details:details))
-        return Snapshot(frame:frame,canEstimate:canEstimate,position:position)
+        return Snapshot(frame:frame,canEstimate:canEstimate,position:position,scales:canEstimate ? scales:nil)
     }
 }
