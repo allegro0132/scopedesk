@@ -978,6 +978,13 @@ enum DeskDevicePanels {
                 analysis.stacked=true
                 guard analysis.visible==[inputs[1],inputs[0]],Lane.make(analysis).allSatisfy({$0.shift==0})
                 else {throw ScopeError("Overlay offset leaked into stacked lanes")}
+                analysis.zoomTime(0.001)
+                try await Task.sleep(nanoseconds:350_000_000)
+                guard analysis.historyTrace?.span==live.progress.retained/4,
+                      analysis.historyView?.travel==0,analysis.trigger==trigger
+                else {throw ScopeError("Live memory time axis")}
+                try capture("live-memory-axis")
+                analysis.historyView=nil
             }
             guard let rep = host.bitmapImageRepForCachingDisplay(in:bounds) else { throw ScopeError(key) }
             host.cacheDisplay(in:bounds,to:rep)

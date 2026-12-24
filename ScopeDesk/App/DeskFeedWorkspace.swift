@@ -32,9 +32,9 @@ struct DeskFeedWorkspace:View {
         case let .clip(clip):
             return Query(identity:ObjectIdentifier(clip),card:"",offset:0,samples:samples,estimate:false,held:false)
         case let .rolling(memory,card):
-            return Query(identity:ObjectIdentifier(memory),card:card,offset:0,samples:samples,estimate:estimate,held:held)
+            return Query(identity:ObjectIdentifier(memory),card:card,offset:0,samples:source.livePageSize ?? samples,estimate:estimate,held:held)
         case let .saved(recording,offset):
-            return Query(identity:ObjectIdentifier(recording),card:recording.cards,offset:offset,samples:samples,estimate:estimate,held:false)
+            return Query(identity:ObjectIdentifier(recording),card:recording.cards,offset:offset,samples:source.livePageSize ?? samples,estimate:estimate,held:false)
         case let .stream(monitor,card):
             return Query(identity:ObjectIdentifier(monitor),card:card,offset:0,samples:samples,estimate:estimate,held:held)
         }
@@ -59,7 +59,7 @@ struct DeskFeedWorkspace:View {
     private var acquisition:some View {
         VStack(alignment:.leading,spacing:14) {
             controls
-            if !isStream {
+            if !isStream && source.livePageSize == nil {
                 Picker(L("Samples per input"),selection:$samples) {
                     ForEach(DeskFeed.pageSizes,id:\.self) {Text(String($0)).tag($0)}
                 }.disabled(held)

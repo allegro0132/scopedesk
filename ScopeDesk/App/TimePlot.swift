@@ -107,7 +107,7 @@ struct Lane {
         let names = desk.visible
         let rows = desk.stacked ? max(1, names.count) : 1
         let divisions = rows == 1 ? 8 : rows == 2 ? 4 : 2
-        let history=desk.historyView == nil ? nil:desk.historyTrace
+        let history=desk.plot == .time && desk.historyView != nil ? desk.historyTrace:nil
         let reference = history == nil ? desk.activeReference:nil
         func limits(_ name:String) -> (Double,Double)? {
             if let index=history?.traces[name] {

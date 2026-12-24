@@ -135,6 +135,21 @@ enum DeskFeed: Sendable {
 
     static let pageSizes = [1024,4096,8192,16384,32768,65536,131072,262144]
 
+    // One of 512 pages per card; four bytes carry one sample per input.
+    // Bound work per refresh independently of the available history.
+    static func analysisSamples(capacityBytes:Int) -> Int {
+        min(262144,max(8192,capacityBytes/4/512))
+    }
+
+    var livePageSize:Int? {
+        switch self {
+        case .rolling(let memory,_): return Self.analysisSamples(capacityBytes:memory.capacity)
+        case .saved(let recording,_):
+            return min(recording.groups*2,Self.analysisSamples(capacityBytes:recording.receipt.capacityBytes))
+        default:return nil
+        }
+    }
+
     // Display data only. Never feed extrema into trigger, FFT or export.
     struct History:Sendable {
         let span:Int
