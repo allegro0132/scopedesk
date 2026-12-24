@@ -431,7 +431,7 @@ struct DeskInspector: View {
                     }.font(.caption).foregroundStyle(DeskColor.muted)
                 }
                 if desk.panTrigger != nil {
-                    Text(L("Trigger pinned · acquisition continues")).font(.caption).foregroundStyle(DeskColor.amber)
+                    Text(L("Triggered")).font(.caption).foregroundStyle(DeskColor.accent)
                 } else if desk.armed {
                     Text(desk.match == nil ? L("Free run") : L("Triggered"))
                         .font(.caption).foregroundStyle(desk.match == nil ? DeskColor.muted : DeskColor.accent)
@@ -507,7 +507,7 @@ struct DeskInspector: View {
                     if desk.historyTrace==nil,desk.totalMatches > desk.matches.count { DeskHint(L("{0} total. Showing the first 4,096.", desk.totalMatches)) }
                 }
                 if desk.panTrigger != nil {
-                    DeskHint(L("Pan to inspect the same capture. Time zero stays at the pinned event."))
+                    DeskHint(L("Panning changes the time offset. Live continues updating at the selected trigger position."))
                 } else if desk.historyView != nil {
                     LabeledContent(L("History in RAM"),value:L("Records found · {0}",desk.totalMatches))
                     DeskHint(L("Search all retained samples. Pulse width and holdoff use the original sample rate."))

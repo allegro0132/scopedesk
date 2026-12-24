@@ -983,7 +983,8 @@ enum DeskDevicePanels {
                 guard analysis.match?.index==Int((analysis.trigger.position*Double(analysis.frame.count-1)).rounded()),
                       analysis.xValue(0)==origin else {throw ScopeError("Live reacquisition failed")}
                 let marker=73+1018*analysis.trigger.position
-                let bufferTarget=analysis.bufferFraction(at:(390.0-73)/1018)
+                let originView=analysis.horizontalView
+                let bufferTarget=Double(originView.index(at:(390.0-73)/1018))/Double(originView.bounds.count-1)
                 try await dragAxis(.init(x:marker,y:167),.init(x:390,y:167))
                 guard abs(analysis.trigger.position-bufferTarget)<0.03,model.liveActive===live,!live.stopRequested,
                       analysis.viewport==beforeTrigger,analysis.match != nil
@@ -1038,7 +1039,7 @@ enum DeskDevicePanels {
                 try await dragAxis(.init(x:lineX,y:285),.init(x:lineX+80,y:285))
                 guard analysis.trigger==beforePan else {throw ScopeError("Live pan moved the trigger axis")}
                 try await dragAxis(.init(x:568,y:655),.init(x:1061,y:655))
-                for _ in 0..<50 where analysis.horizontalView.position<0.95 || analysis.historyTrace?.behind != 0 {
+                for _ in 0..<50 where analysis.horizontalView.position<0.95 || analysis.panTrigger==nil {
                     try await Task.sleep(nanoseconds:100_000_000)
                 }
                 guard analysis.horizontalView.position>0.95,analysis.trigger==beforePan,analysis.panTrigger != nil,
@@ -1200,13 +1201,17 @@ enum DeskDevicePanels {
         let ready=F.prepared(front:true)
         #if PXIE_NATIVE_DESK
         do {
-            func state(_ method:Int,_ round:Int,_ service:UInt64?=nil,_ held:Int=0)->Chassis {
+            func state(_ method:Int,_ round:Int,_ service:UInt64?=nil,_ held:Int=0,link:Bool=false)->Chassis {
                 var rows=[F.bridge()]
                 for port in [2,3] {
-                    let p=["RollingRound":round,"RollingMethod":method,"RollingReady":0,
+                    var p=["RollingRound":round,"RollingMethod":method,"RollingReady":0,
                            "RollingRetained":held,"RollingStage":1,"RollingFailure":5,"RollingIssue":0,
                            "RollingErrorAt":0x20a50,"RollingErrorValue":0x3c076,"RollingRestored":1,
                            "RollingFrames":0]
+                    if link {
+                        p.merge(["RollingStage":12,"RollingFailure":1,"RollingIssue":3,"RollingFrames":72,
+                                 "RollingErrorAt":0x201f8,"RollingErrorValue":0xc03]) {_,new in new}
+                    }
                     rows.append(F.card(port,service:port==3 ? service:nil,fields:p))
                 }
                 return Chassis(rows)
@@ -1216,6 +1221,8 @@ enum DeskDevicePanels {
                 SD200Live.failureDetails(prior,end,card:"AB",rate:.mb4)
             }
             let stopped=details(state(PXIeRollingPair4,2))
+            let link=SD200Live.failureDetails(prior,state(PXIeRolling4,2,link:true),card:"A",rate:.mb4)
+            precondition(link.count==1 && link[0].contains("12/1/3") && link[0].contains(L("DMA link verification failed. Capture stopped.")))
             precondition(stopped.count==2 && stopped[0].hasPrefix("A ·") && stopped[1].hasPrefix("B ·"))
             precondition(stopped.allSatisfy {$0.contains("BAR0+0x20a50 = 0x3c076") && $0.contains("1/5/0")})
             precondition(details(state(PXIeRollingPair4,1)).isEmpty)

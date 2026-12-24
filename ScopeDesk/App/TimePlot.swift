@@ -210,7 +210,7 @@ extension DeskModel {
         if let window=historyTrace,frame.metadata.format=="live",let interval=frame.intervalS {
             let width=Double(window.span)/Double(frame.count)
             if armed {
-                let target=(pinnedTriggerLocal ?? alignedTriggerSample).map {Double($0)} ?? (trigger.position*Double(window.span-1)).rounded()
+                let target=(pannedTriggerLocal ?? alignedTriggerSample).map {Double($0)} ?? (trigger.position*Double(window.span-1)).rounded()
                 return compact((Double(index)-target/width)*interval,"s",digits:7)
             }
             return compact((Double(index-frame.count+1)-(Double(window.behind)+width-1)/width)*interval,"s",digits:7)
@@ -302,7 +302,7 @@ struct TimePlot: View {
     }
 
     private func positionX(_ view:ScopeViewport, _ grid:PlotGeometry) -> CGFloat {
-        if let local=desk.pinnedTriggerLocal,let window=desk.historyTrace {
+        if let local=desk.pannedTriggerLocal,let window=desk.historyTrace {
             return grid.x(Double(local)/Double(max(1,window.span-1)))
         }
         if desk.frame.metadata.format=="live" {return grid.x(desk.trigger.position)}
@@ -312,7 +312,7 @@ struct TimePlot: View {
 
     private func dragTarget(_ p:CGPoint,_ grid:PlotGeometry,_ lanes:[Lane],_ view:ScopeViewport) -> AxisDrag {
         if showAxes,desk.frame.metadata.format=="live",p.y<=grid.top,
-           abs(p.x-positionX(view,grid))<=15 {return .position(view)}
+           abs(p.x-positionX(view,grid))<=15 {return .position(desk.horizontalView)}
         if p.x < grid.left {
             let boxes=desk.stacked ? [:] : Lane.overlayLabels(lanes,in:grid)
             if let lane=lanes.first(where:{desk.stacked ? abs(grid.y($0.position)-p.y) <= grid.height*$0.height/2 : boxes[$0.name]?.contains(p)==true}) {
@@ -384,7 +384,8 @@ struct TimePlot: View {
                         return
                     case .position(let origin):
                         if desk.frame.metadata.format=="live" {
-                            desk.setTriggerPosition(desk.bufferFraction(at:grid.fraction(value.location)))
+                            let sample=origin.index(at:grid.fraction(value.location))
+                            desk.setTriggerPosition(Double(sample-origin.bounds.lowerBound)/Double(max(1,origin.bounds.count-1)))
                             return
                         }
                         let index=origin.index(at:grid.fraction(value.location))
@@ -409,7 +410,7 @@ struct TimePlot: View {
                                 return
                             }
                         }
-                        let origin = dragStart ?? desk.panOrigin
+                        let origin = dragStart ?? desk.horizontalView
                         dragStart = origin
                         let delta = Int((value.translation.width / grid.width * Double(origin.range.count)).rounded())
                         var moved=origin
@@ -774,7 +775,7 @@ struct Overview: View {
                 let box = CGRect(x: first, y: 0, width: max(3, step * CGFloat(view.range.count)), height: size.height)
                 context.fill(Path(box), with: .color(DeskColor.accent.opacity(0.09)))
                 context.stroke(Path(box.insetBy(dx: 0.5, dy: 0.5)), with: .color(DeskColor.accent.opacity(0.72)), lineWidth: 1)
-                if !logical,overview != nil,let index=desk.overviewTriggerIndex {
+                if !logical,overview != nil,let index=desk.bufferTriggerMarker {
                     let x=CGFloat(index)*step
                     context.fill(Path(CGRect(x:x-1,y:0,width:2,height:size.height)),with:.color(DeskColor.amber))
                 }

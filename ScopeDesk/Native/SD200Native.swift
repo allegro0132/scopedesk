@@ -1656,13 +1656,16 @@ enum SD200Live {
                   let stage=p["RollingStage"],let failure=p["RollingFailure"],let issue=p["RollingIssue"],
                   let address=p["RollingErrorAt"],let value=p["RollingErrorValue"],
                   let frames=p["RollingFrames"] else {continue}
-            let phase=stage==1 && frames==0 ? L("Live stopped during setup"):L("Live driver report")
+            let linkFailure=stage==12 && failure==1 && issue==3
+            let phase=linkFailure ? L("DMA link verification failed. Capture stopped.") :
+                (stage==1 && frames==0 ? L("Live stopped during setup"):L("Live driver report"))
             var report="\(name) · "+phase+" · "+L("Stage / failure / issue")+" \(stage)/\(failure)/\(issue)"
             if address>0 && address<0x40000 && value>=0 && value<=0xffffffff {
                 report+=String(format:" · BAR0+0x%x = 0x%x",address,value)
             }
             let released=p["PCICommand"]==0 && p["RollingRetained"]==0 && p["RollingRestored"]==1
-            reports.append(report+" · "+(released ? L("Rebind before another capture."):L("Check PCI and DMA status before continuing.")))
+            let recovery=linkFailure ? L("Reset both cards, then reinitialize before capturing again."):L("Rebind before another capture.")
+            reports.append(report+" · "+(released ? recovery:L("Check PCI and DMA status before continuing.")))
         }
         return reports
     }

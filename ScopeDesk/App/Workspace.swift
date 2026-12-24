@@ -400,7 +400,7 @@ struct DeskWorkspace: View {
                 Text(L("Roll")).font(mono(12, .medium)).foregroundStyle(DeskColor.accent)
             }
             if desk.panTrigger != nil {
-                Text(L("Trigger pinned · acquisition continues")).foregroundStyle(DeskColor.amber)
+                Text(L("Triggered")).foregroundStyle(DeskColor.amber)
             } else if desk.match != nil {
                 Text(L("Trigger {0}/{1}", desk.matchIndex + 1, desk.matches.count)).foregroundStyle(DeskColor.amber)
             }

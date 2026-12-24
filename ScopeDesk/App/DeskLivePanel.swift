@@ -123,7 +123,7 @@ struct DeskLivePanel:View {
     @State private var showClip=false
     @State private var copying=false
     @State private var resizing=false
-    @State private var shrinkTo:Int?
+    @State private var pendingCapacity:Int?
     @State private var historyPosition=1.0
     @State private var recordMode=0
     @State private var timedSeconds=5.0
@@ -486,12 +486,13 @@ struct DeskLivePanel:View {
         .onChange(of:fraction) { _ in if !held {refresh(buffer)} }
         .onChange(of:edgeOnB) { _ in if !held {refresh(buffer)} }
         .onChange(of:held) { stopped in if !stopped {refresh(buffer)} }
-        .confirmationDialog(L("Reduce the memory window?"),isPresented:Binding(
-            get:{shrinkTo != nil},set:{if !$0 {shrinkTo=nil}}),presenting:shrinkTo) { size in
-            Button(L("Reduce to {0} MiB per card",size),role:.destructive) {resize(size)}
+        .confirmationDialog(L("Change the memory window?"),isPresented:Binding(
+            get:{pendingCapacity != nil},set:{if !$0 {pendingCapacity=nil}}),presenting:pendingCapacity) { size in
+            Button(L("Switch to {0} MiB per card",size),role:.destructive) {resize(size)}
             Button(L("Cancel"),role:.cancel) {}
-        } message:{ _ in
-            Text(L("Live will continue. Older samples outside the smaller window will be discarded."))
+        } message:{ size in
+            Text((size<desk.liveCapacity ? L("Live will continue. Older samples outside the smaller window will be discarded.")+" ":"") +
+                 (held ? L("The held view will be released. Live triggering will resume with the same settings."):""))
         }
         .confirmationDialog(L("Stop Live and keep this recording in RAM?"),isPresented:$confirmSettings) {
             Button(switchingBuffer ? L("Stop and open Buffer"):L("Stop and open settings")) {
@@ -740,7 +741,7 @@ struct DeskLivePanel:View {
         }
     }
     private func resize(_ size:Int) {
-        guard let memory=desk.liveActive,!resizing,!desk.sdStopping,desk.continuous==nil else {return}
+        guard let memory=desk.liveActive,!resizing,!copying,!desk.sdStopping,desk.continuous==nil else {return}
         resizing=true
         Task { @MainActor in
             defer {resizing=false}
@@ -748,6 +749,7 @@ struct DeskLivePanel:View {
                 try await Task.detached(priority:.userInitiated) {try memory.resize(capacityMiB:size)}.value
                 guard desk.liveActive===memory else {return}
                 desk.liveCapacity=size
+                held=false
                 clipError=nil
                 refresh(memory)
             } catch {
@@ -763,8 +765,8 @@ struct DeskLivePanel:View {
             Text(title)
             ForEach(memory.rate.windowSizes,id:\.self) { size in
                 Button {
-                    guard desk.liveActive===memory else {return}
-                    if size<current {shrinkTo=size}
+                    guard desk.liveActive===memory,size != current else {return}
+                    if size<current || held {pendingCapacity=size}
                     else if size>current {resize(size)}
                 } label:{
                     let name="\(size) MiB  ·  "+duration(UInt64(size)<<20,memory.rate)
@@ -773,7 +775,7 @@ struct DeskLivePanel:View {
             }
         } label:{
             HStack(spacing:4) {
-                Text(count).font(mono())
+                Text(verbatim:count+" · \(current) MiB").font(mono(11))
                 Image(systemName:"chevron.down").font(.caption2)
             }
         }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -799,7 +801,14 @@ struct DeskLivePanel:View {
                     .help(L("Both cards start on one pulse. Phase and probe delay have not been verified in Live."))
             }
             fact(paired ? L("Rate per card"):L("Nominal rate"),memory.rate.label)
-            fact(paired ? L("RAM per card"):L("Memory window"),"\(size>>20) MiB  ·  "+duration(size,memory.rate))
+            if active {
+                VStack(alignment:.leading,spacing:3) {
+                    Text(paired ? L("RAM per card"):L("Memory window")).font(.caption).foregroundStyle(DeskColor.muted)
+                    memoryWindow(memory,duration(size,memory.rate))
+                }
+            } else {
+                fact(paired ? L("RAM per card"):L("Memory window"),"\(size>>20) MiB  ·  "+duration(size,memory.rate))
+            }
             HStack {
                 fact(L("Retained time"),duration(retained,memory.rate))
                 Spacer()

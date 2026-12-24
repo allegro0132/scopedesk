@@ -155,6 +155,11 @@
   "Only the display threshold changes.": "仅调整画面对齐门限。",
   "Check PCI and DMA status before continuing.": "请先检查 PCI 和 DMA 状态。",
   "Live driver report": "Live 驱动回执",
+  "DMA link verification failed. Capture stopped.": "DMA 链路校验失败，采集已停止。",
+  "Reset both cards, then reinitialize before capturing again.": "请点「复位」重连双卡，重新初始化后再采集。",
+  "Change the memory window?": "切换内存窗口？",
+  "Switch to {0} MiB per card": "每卡切换到 {0} MiB",
+  "The held view will be released. Live triggering will resume with the same settings.": "将释放固定画面并恢复实时显示，触发设置保持不变。",
   "Live stopped during setup": "Live 在配置阶段停止",
   "Rebind before another capture.": "请重新绑定后再采集。",
   "Stage / failure / issue": "阶段 / 故障 / 传输异常"

@@ -275,7 +275,7 @@ final class RollingMemory: @unchecked Sendable {
     let stopAfterBytes:UInt64?
     // One spare MiB lets the first and last partial banks coexist. Resizing
     // remaps references by absolute bank number without copying the payload.
-    fileprivate final class Bank {
+    private final class Bank {
         static let size=1<<20
         let bytes:UnsafeMutableRawPointer
         init() throws {
@@ -285,35 +285,6 @@ final class RollingMemory: @unchecked Sendable {
         deinit {free(bytes)}
     }
     private var banks:[Bank]
-    // An immutable view owns references to the banks at the displayed DMA
-    // boundary. No payload is copied while taking a snapshot.
-    struct Frozen: @unchecked Sendable {
-        let progress:Progress
-        fileprivate let storage:[[Bank]]
-
-        func read(_ range:Range<UInt64>,board:Int)->Data? {
-            guard storage.indices.contains(board),!range.isEmpty,
-                  range.lowerBound>=progress.groups.lowerBound,range.upperBound<=progress.groups.upperBound else {return nil}
-            return RollingMemory.copyBanks(storage[board],startByte:range.lowerBound*8,count:range.count*8)
-        }
-    }
-
-    func freeze(_ progress:Progress)->Frozen? {
-        let boards=[self,companion].compactMap {$0}
-        var storage=[[Bank]]()
-        for board in boards {
-            let snapshot:[Bank]?=board.lock.withLock {
-                let current=board.metrics()
-                guard !board.failed,current.capacity==progress.capacity,
-                      current.groups.lowerBound<=progress.groups.lowerBound,
-                      current.groups.upperBound>=progress.groups.upperBound else {return nil}
-                return board.banks
-            }
-            guard let snapshot else {return nil}
-            storage.append(snapshot)
-        }
-        return Frozen(progress:progress,storage:storage)
-    }
     private var tiles:UnsafeMutablePointer<PXIeRollingTile>
     private let lock=NSLock()
     private var written:UInt64=0
@@ -508,22 +479,14 @@ final class RollingMemory: @unchecked Sendable {
         return failed ? .invalid:.current(metrics())
     }
 
-    private func copy(_ data:Data,at start:UInt64) throws {
-        try data.withUnsafeBytes { (input:UnsafeRawBufferPointer) in
+    private func copy(_ data:Data,at start:UInt64) {
+        data.withUnsafeBytes { (input:UnsafeRawBufferPointer) in
             guard let src=input.baseAddress else {return}
             var source=0
             while source<data.count {
                 let offset=Int(start)+source
-                let slot=(offset/Bank.size)%banks.count
+                let bank=banks[(offset/Bank.size)%banks.count]
                 let within=offset%Bank.size
-                if !isKnownUniquelyReferenced(&banks[slot]) {
-                    // The spare bank guarantees that only the prefix of this
-                    // absolute bank can still be live. Never copy a full ring.
-                    let fresh=try Bank()
-                    if within>0 {fresh.bytes.copyMemory(from:banks[slot].bytes,byteCount:within)}
-                    banks[slot]=fresh
-                }
-                let bank=banks[slot]
                 let n=min(data.count-source,Bank.size-within)
                 let address=bank.bytes.advanced(by:within)
                 address.copyMemory(from:src.advanced(by:source),byteCount:n)
@@ -545,8 +508,8 @@ final class RollingMemory: @unchecked Sendable {
               data.count%Self.tile==0,tail.count%Self.tile==0,
               UInt64(count)<=UInt64.max-written,frames>frameCount,us>lastUS,
               (1...PXIeBulkSlots).contains(highWater) else {throw Self.invalid}
-        try copy(tail,at:start)
-        try copy(data,at:start+UInt64(tail.count))
+        copy(tail,at:start)
+        copy(data,at:start+UInt64(tail.count))
         guard acknowledge() else {failed=true;throw Self.invalid}
         written+=UInt64(count)
         frameCount=frames
@@ -568,7 +531,7 @@ final class RollingMemory: @unchecked Sendable {
         try load { block in
             guard !block.isEmpty,block.count%Self.tile==0,UInt64(block.count)<=r.acquiredBytes-cursor
             else {throw invalid}
-            try memory.copy(block,at:cursor)
+            memory.copy(block,at:cursor)
             cursor+=UInt64(block.count)
         }
         guard cursor==r.acquiredBytes else {throw invalid}
@@ -646,10 +609,6 @@ final class RollingMemory: @unchecked Sendable {
     }
 
     private func copyOut(startByte:UInt64,count n:Int) -> Data {
-        Self.copyBanks(banks,startByte:startByte,count:n)
-    }
-
-    private static func copyBanks(_ banks:[Bank],startByte:UInt64,count n:Int) -> Data {
         var data=Data(count:n)
         data.withUnsafeMutableBytes { (dst:UnsafeMutableRawBufferPointer) in
             var done=0
