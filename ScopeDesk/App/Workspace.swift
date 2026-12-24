@@ -533,6 +533,10 @@ struct DeskWorkspace: View {
                     Label(desk.stacked ? L("Stack") : L("Overlay"), systemImage: desk.stacked ? "square.stack.3d.up" : "square.on.square")
                 }.buttonStyle(.plain).help(L("Switch between stacked and overlaid traces"))
                 DeskDivider(vertical: true).frame(height: 16)
+                if desk.historyView != nil {
+                    Button {desk.followLatest()} label:{Image(systemName:"forward.end.fill")}
+                        .help(L("Follow latest samples"))
+                }
                 Button { desk.toggleCursor() } label: { Label(L("Cursor"), systemImage: "arrow.left.and.right") }
                     .buttonStyle(Chip(color: DeskColor.blue, active: desk.cursors)).keyboardShortcut("k")
                 Button { desk.zoomTime(0.5) } label: { Image(systemName: "minus.magnifyingglass") }

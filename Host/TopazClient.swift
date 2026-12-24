@@ -1493,6 +1493,17 @@ enum TopazClient: String, CaseIterable {
         return r
     }
 
+    // The driver retires an input receipt when this card seals a new
+    // rolling round. The other card's progress cannot renew this attempt.
+    static func inputAttemptSuffix(_ row:[String:Int]) throws -> String {
+        guard row.keys.contains(where:{$0.hasPrefix("Rolling")}) else {return ""}
+        guard let n=row["RollingRound"],(1...65535).contains(n),
+              row["RollingReady"]==1,row["RollingRestored"]==1,row["RollingReturned"]==1,
+              row["RollingFailure"]==0,row["RollingRetained"]==0,row["RollingIssue"]==0
+        else {throw InputReport.invalid}
+        return "-L\(n)"
+    }
+
     // DMA transport is common. Each source validates a distinct command,
     // success tag, archive type, sealed receipt and registry publication.
     private enum CenteredResult {
@@ -1597,7 +1608,8 @@ enum TopazClient: String, CaseIterable {
               latest.cards.map(Self.id)==ids,latest.cards.map(\.probe)==pair else {throw invalid}
         let support=try manager.url(for:.applicationSupportDirectory,in:.userDomainMask,
                                     appropriateFor:nil,create:true)
-        let suffix=series ? "-S"+String(arm):arm>1 ? "-W"+String(arm):round==1 ? "":"-R"+String(round)
+        let epoch=manual ? "" : try Self.inputAttemptSuffix(pair[index])
+        let suffix=epoch+(series ? "-S"+String(arm):arm>1 ? "-W"+String(arm):round==1 ? "":"-R"+String(round))
         try Self.reserveBinding(directory:support.appendingPathComponent("PXIeHost/Input"+suffix),cardID:ids[index])
         let command:UInt64
         if let steps {

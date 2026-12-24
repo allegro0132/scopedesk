@@ -991,7 +991,14 @@ enum DeskDevicePanels {
                 guard analysis.horizontalView.travel>0,analysis.stats[analysis.primary]?.count==analysis.horizontalView.range.count
                 else {throw ScopeError("Live selection measurements")}
                 try capture("live-memory-zoom")
-                analysis.historyView=nil
+                try await dragAxis(.init(x:568,y:655),.init(x:1061,y:655))
+                for _ in 0..<50 where (analysis.historyTrace?.behind ?? 1)>0 {
+                    try await Task.sleep(nanoseconds:100_000_000)
+                }
+                guard analysis.horizontalView.position>0.95,(analysis.stats[analysis.primary]?.peakToPeak ?? 0)>0
+                else {throw ScopeError("Live overview drag")}
+                try capture("live-memory-drag")
+                analysis.followLatest()
             }
             guard let rep = host.bitmapImageRepForCachingDisplay(in:bounds) else { throw ScopeError(key) }
             host.cacheDisplay(in:bounds,to:rep)
@@ -1065,6 +1072,27 @@ enum DeskDevicePanels {
                 "RollingRatio":0x02000000|rate.divisor,"RollingFront":Int(PXIeRollingFront),
                 "RollingHighWater":1,"RollingBytes":Int(path.end)]
             row.merge(closed){_,new in new}
+            let attempts=folder.appendingPathComponent("input-attempts")
+            defer {try? FileManager.default.removeItem(at:attempts)}
+            func reserve(_ fields:[String:Int]) throws {
+                let suffix=try TopazClient.inputAttemptSuffix(fields)
+                try TopazClient.reserve(directory:attempts.appendingPathComponent("Input"+suffix),
+                                        cardID:"0x123-binding-456")
+            }
+            try reserve([:])
+            try reserve(row)
+            var later=row
+            later["RollingRound"]=14
+            try reserve(later)
+            for prior in [[:],row,later] {
+                guard (try? reserve(prior))==nil else {throw ScopeError("Duplicate input reservation")}
+            }
+            for field in ["RollingReady","RollingRestored","RollingReturned","RollingFailure",
+                          "RollingIssue","RollingRetained","RollingRound"] {
+                var invalid=later
+                invalid[field]=nil
+                guard (try? TopazClient.inputAttemptSuffix(invalid))==nil else {throw ScopeError(field)}
+            }
             func pair(_ fields:[String:Int])->[Endpoint] {[cards[0],F.card(2,fields:fields),cards[2]]}
             let target=try SD200Target(F.status(pair(row)))
             guard target.actions(seconds:4).contains(.input("A")),let preset=TomicFrontPreset(snapshot:row),

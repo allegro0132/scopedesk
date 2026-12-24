@@ -407,7 +407,7 @@ struct ScopeFrame: Sendable {
     func csv() -> Data {
         let columns = channels.compactMap { values[$0] }
         let streamMean = Self.streamMeanWidth(for: channels) != nil
-        let averaged = (metadata.details["averages"] != nil || streamMean) && ["code", "word"].contains(unit)
+        let averaged = (metadata.details["averages"] != nil || metadata.details["liveBinSamples"] != nil || streamMean) && ["code", "word"].contains(unit)
         let signedDMA = unit == "code" && (metadata.details["encoding"] == "signed10" || streamMean) &&
             (channels == ["DMA"] || streamMean || Self.streamPairDivisor(for:channels) != nil ||
              Set(channels).isSubset(of: Self.laneNames) ||

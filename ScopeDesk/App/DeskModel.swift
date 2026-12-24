@@ -275,6 +275,33 @@ final class DeskModel: ObservableObject {
     @Published private(set) var memoryOverview:DeskFeed.History?
     private var historyEnd:UInt64=0
     private var loadedWindow:ScopeViewport?
+    private var historySource:ObjectIdentifier?
+    private var followSpan:Int?
+
+    func followLatest() {
+        guard let view=historyView else {return}
+        followSpan=view.range.count
+        if view.range.count<=262144 {
+            historyView=nil
+            historyTrace=nil
+            loadedWindow=nil
+            historyEnd=0
+        } else {
+            historyView?.pan(to:1)
+        }
+    }
+
+    func followingSamples(_ initial:Int) -> Int {
+        guard let followSpan,followSpan<=262144 else {return initial}
+        return max(2,(followSpan+1) & ~1)
+    }
+
+    func prepareHistory(_ source:DeskFeed) {
+        if case .rolling(let memory,_) = source {
+            let id=ObjectIdentifier(memory)
+            if historySource != id {resetHistory();historySource=id}
+        } else {resetHistory()}
+    }
 
     var horizontalView:ScopeViewport {
         if let historyView {return historyView}
@@ -297,11 +324,13 @@ final class DeskModel: ObservableObject {
         memoryOverview=nil
         loadedWindow=nil
         historyEnd=0
+        historySource=nil
+        followSpan=nil
     }
 
     func zoomTime(_ factor:Double,anchor:Double=0.5) {
         guard factor.isFinite,factor>0 else {return}
-        if historyView==nil,Double(viewport.range.count)/factor<=Double(frame.count) {
+        if retainedSamples==0 || (armed && historyView==nil && Double(viewport.range.count)/factor<=Double(frame.count)) {
             viewport.magnify(factor,anchor:anchor)
             return
         }
@@ -353,7 +382,9 @@ final class DeskModel: ObservableObject {
                 viewport=ScopeViewport(0..<frame.count)
                 a=min(frame.count-1,oldA*(frame.count-1)/oldCount)
                 b=min(frame.count-1,oldB*(frame.count-1)/oldCount)
+                liveQuery=key
                 await refreshAnalysis()
+                liveQuery=nil
             }
         } catch {if !Task.isCancelled {analysisError=error.scopeDescription}}
     }
@@ -475,7 +506,7 @@ final class DeskModel: ObservableObject {
     }
     var locked: Bool { busy || running || detecting }
     var match: TriggerSearch.Match? { matches.indices.contains(matchIndex) ? matches[matchIndex] : nil }
-    var recordRange: Range<Int> { match?.range ?? (0..<frame.count) }
+    var recordRange: Range<Int> { historyTrace == nil ? match?.range ?? (0..<frame.count) : 0..<frame.count }
     // Live trigger length controls the record gate, not the display timebase.
     var timeBounds:Range<Int> { frame.metadata.format=="live" ? 0..<frame.count : recordRange }
     private func preferredHit(_ hits:TriggerSearch.Result,settings:TriggerSearch?,in input:ScopeFrame) -> Int {
@@ -645,12 +676,13 @@ final class DeskModel: ObservableObject {
                     guard let i = input.channels.firstIndex(of:name), let signal = input.values[name] else { continue }
                     let scale = input.unit == ScopeFrame.estimatedMV && scales?.count == input.channels.count ? scales?[i] : nil
                     let resolution = input.unit == "code" ? 1 : scale?.mvPerCode ?? 0
-                    if let plan = ScopeAutoSetup.measure(signal,resolution:resolution) { return (name,plan) }
+                    let reduced=input.metadata.details["liveBinSamples"] != nil
+                    if !reduced,let plan = ScopeAutoSetup.measure(signal,resolution:resolution) { return (name,plan) }
                     if let live {
                         guard let copy = try DeskFeed.setupSignal(live,index:i,scale:scale) else {
                             throw ScopeError(L("Live history changed during setup. Try again."))
                         }
-                        if copy.count > signal.count, let plan=ScopeAutoSetup.measure(copy,resolution:resolution) {
+                        if (reduced || copy.count > signal.count), let plan=ScopeAutoSetup.measure(copy,resolution:resolution) {
                             return (name,plan)
                         }
                     }
@@ -661,7 +693,7 @@ final class DeskModel: ObservableObject {
             guard let (name,plan) = candidate else {
                 throw ScopeError(L("No stable repeating signal found. Check the connection or capture more cycles. Settings were kept."))
             }
-            let hz = input.intervalS.map { 1 / ($0 * plan.period) }
+            let hz = live.map {$0.rate.samplesPerSecond/plan.period} ?? input.intervalS.map { 1 / ($0 * plan.period) }
             var rate: RollingRate?
             var limited = false
             if let live {

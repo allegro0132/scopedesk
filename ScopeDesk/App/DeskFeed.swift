@@ -135,17 +135,16 @@ enum DeskFeed: Sendable {
 
     static let pageSizes = [1024,4096,8192,16384,32768,65536,131072,262144]
 
-    // One of 512 pages per card; four bytes carry one sample per input.
-    // Bound work per refresh independently of the available history.
-    static func analysisSamples(capacityBytes:Int) -> Int {
+    // Initial zoom only. Navigation and analysis can use the entire ring.
+    static func initialSpan(capacityBytes:Int) -> Int {
         min(262144,max(8192,capacityBytes/4/512))
     }
 
-    var livePageSize:Int? {
+    var liveInitialSpan:Int? {
         switch self {
-        case .rolling(let memory,_): return Self.analysisSamples(capacityBytes:memory.capacity)
+        case .rolling(let memory,_): return Self.initialSpan(capacityBytes:memory.capacity)
         case .saved(let recording,_):
-            return min(recording.groups*2,Self.analysisSamples(capacityBytes:recording.receipt.capacityBytes))
+            return min(recording.groups*2,Self.initialSpan(capacityBytes:recording.receipt.capacityBytes))
         default:return nil
         }
     }
@@ -153,7 +152,6 @@ enum DeskFeed: Sendable {
     // Display data only. Never feed extrema into trigger, FFT or export.
     struct History:Sendable {
         let span:Int
-        let behind:Int
         let traces:[String:PeakIndex]
     }
 
@@ -230,7 +228,7 @@ enum DeskFeed: Sendable {
                 traces[names[k]]=PeakIndex(values[i])
             }
         }
-        return History(span:p.retained/4,behind:0,traces:traces)
+        return History(span:p.retained/4,traces:traces)
     }
 
     // Keep every lock acquisition at the existing 16K-group limit. Old

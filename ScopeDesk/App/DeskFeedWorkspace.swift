@@ -32,9 +32,9 @@ struct DeskFeedWorkspace:View {
         case let .clip(clip):
             return Query(identity:ObjectIdentifier(clip),card:"",offset:0,samples:samples,estimate:false,held:false)
         case let .rolling(memory,card):
-            return Query(identity:ObjectIdentifier(memory),card:card,offset:0,samples:source.livePageSize ?? samples,estimate:estimate,held:held)
+            return Query(identity:ObjectIdentifier(memory),card:card,offset:0,samples:source.liveInitialSpan ?? samples,estimate:estimate,held:held)
         case let .saved(recording,offset):
-            return Query(identity:ObjectIdentifier(recording),card:recording.cards,offset:offset,samples:source.livePageSize ?? samples,estimate:estimate,held:false)
+            return Query(identity:ObjectIdentifier(recording),card:recording.cards,offset:offset,samples:source.liveInitialSpan ?? samples,estimate:estimate,held:false)
         case let .stream(monitor,card):
             return Query(identity:ObjectIdentifier(monitor),card:card,offset:0,samples:samples,estimate:estimate,held:held)
         }
@@ -59,7 +59,7 @@ struct DeskFeedWorkspace:View {
     private var acquisition:some View {
         VStack(alignment:.leading,spacing:14) {
             controls
-            if !isStream && source.livePageSize == nil {
+            if !isStream && source.liveInitialSpan == nil {
                 Picker(L("Samples per input"),selection:$samples) {
                     ForEach(DeskFeed.pageSizes,id:\.self) {Text(String($0)).tag($0)}
                 }.disabled(held)
@@ -137,7 +137,7 @@ struct DeskFeedWorkspace:View {
     /// while the previous one is running or read hardware from this view.
     @MainActor private func follow(_ request:Query) async {
         if request.held && analysis.serial>1 {return}
-        analysis.resetHistory()
+        analysis.prepareHistory(source)
         var position:UInt64?
         var previousTrigger:TriggerSearch?
         var previousChannel:String?
@@ -148,7 +148,7 @@ struct DeskFeedWorkspace:View {
                 let channel=analysis.triggerChannel
                 let changed=trigger != previousTrigger || channel != previousChannel
                 if analysis.historyView != nil {position=nil}
-                else if let next=try await analysis.updateFeed(source,samples:request.samples,
+                else if let next=try await analysis.updateFeed(source,samples:analysis.followingSamples(request.samples),
                                                          estimate:request.estimate,after:changed ? nil:position) {
                     guard !Task.isCancelled else {return}
                     failure=nil

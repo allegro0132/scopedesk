@@ -844,7 +844,7 @@ enum DeskDeviceTests {
             desk.resetHistory()
         }
         print("One-shot setup: noise rejection, four modes, outliers, source, scale and Live rate transition passed")
-        precondition(RollingMemory.sizes.map {DeskFeed.analysisSamples(capacityBytes:$0<<20)} ==
+        precondition(RollingMemory.sizes.map {DeskFeed.initialSpan(capacityBytes:$0<<20)} ==
                      [8192,16384,32768,65536,131072,262144,262144])
         for size in [16,32] {
             let memory=try RollingMemory(rate:.mb200,capacityMiB:size)
@@ -856,7 +856,7 @@ enum DeskDeviceTests {
             }
             let desk=DeskModel()
             let source=DeskFeed.rolling(memory,"A")
-            _=try await desk.updateFeed(source,samples:source.livePageSize!,estimate:false,after:nil)
+            _=try await desk.updateFeed(source,samples:source.liveInitialSpan!,estimate:false,after:nil)
             precondition(desk.frame.count==size*512)
             await desk.refreshHistory(memory)
             desk.zoomTime(0.00001)
