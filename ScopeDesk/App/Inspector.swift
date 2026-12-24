@@ -389,8 +389,10 @@ struct DeskInspector: View {
                 Text(compact(style.wrappedValue.gain, digits: 3) + "×").font(mono(11)).frame(width: 50)
             }
             HStack {
-                Text(L("Shift"))
-                Slider(value: style.shift, in: -1...1)
+                if !desk.stacked {
+                    Text(L("Shift"))
+                    Slider(value: style.shift, in: -1...1)
+                }
                 Button(L("Reset")) { desk.vertical[name] = nil }
             }
             DeskHint(L("Scroll vertically with two fingers on the waveform to zoom the selected channel. The input range and samples stay unchanged."))

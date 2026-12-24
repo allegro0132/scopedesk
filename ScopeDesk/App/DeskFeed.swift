@@ -130,6 +130,7 @@ enum DeskFeed: Sendable {
         var settings: TriggerSearch
         let unit: String
         var hits: TriggerSearch.Result?
+        var skipSample = false
     }
 
     static let pageSizes = [1024,4096,8192,16384,32768,65536,131072,262144]
@@ -189,7 +190,8 @@ enum DeskFeed: Sendable {
                                    samples: Int, input: Int, scale: CenteredLevels.Scale?,
                                    trigger: inout LiveTrigger) throws -> UInt64? {
         let end = available.upperBound
-        let extra = max(Int(ceil(memory.rate.samplesPerSecond * 0.00125 / 2)), min(500_000, trigger.settings.holdoff))
+        let extra = min(500_000,max(Int(ceil(memory.rate.samplesPerSecond * 0.00125 / 2)),
+                                   trigger.settings.holdoff,trigger.settings.length))
         let count = min(available.count, samples / 2 + extra)
         let start = end - UInt64(count)
         guard let values = try signal(memory, groups:start..<end, input:input, scale:scale) else { return nil }
@@ -200,25 +202,31 @@ enum DeskFeed: Sendable {
             settings.hysteresis = (hi - lo) * 0.02
             trigger.settings = settings
         }
-        let hits = try settings.find(values[...], limit:4096).matches
-        guard let last=hits.last else {return end}
-        // Place the event at the requested fraction of the full time axis.
-        // Prefer an older complete page over clipping the newest event.
-        let target=Int((settings.position * Double(samples-1)).rounded())
-        let hit=hits.last(where:{$0.index>=target && $0.index-target<=values.count-samples}) ?? last
-        let lower=max(0,hit.first+hit.count-samples)
-        let upper=min(values.count-samples,hit.first)
-        // DMA groups contain two samples. Keep the complete trigger record.
-        let first=max((lower+1) & ~1,min(upper & ~1,(hit.index-target) & ~1))
-        guard first<=upper else {return end}
-        // Re-running a non-overlapping search from the new page boundary
-        // could select a different cycle from the one used for alignment.
-        let local=hits.compactMap { event -> TriggerSearch.Match? in
-            guard event.first>=first,event.first+event.count<=first+samples else {return nil}
-            return .init(index:event.index-first,width:event.width,first:event.first-first,count:event.count)
+        // Test the full display window *before* suppressing overlapping records.
+        // An edge too early to align must not suppress the next eligible edge.
+        if settings.length>samples {
+            let position=settings.position
+            settings.length=max(1,samples/2)
+            settings.position=position
+            trigger.settings=settings
         }
-        trigger.hits = .init(total:local.count,matches:local)
-        return start + UInt64((first + samples) / 2)
+        try settings.validate(count:samples)
+        let target=Int((settings.position * Double(samples-1)).rounded())
+        let recordStart=target+settings.delay-settings.pretrigger
+        var window=settings
+        window.length=samples
+        window.pretrigger=target
+        window.delay=0
+        trigger.hits = .init(total:0,matches:[])
+        guard recordStart>=0,recordStart+settings.length<=samples,
+              let hit=try window.find(values[...],limit:4096).matches.last else {return end}
+        // Each DMA group spans two samples. Include one extra group when
+        // the aligned page starts on the second sample, on both boards.
+        trigger.skipSample = !hit.first.isMultiple(of:2)
+        trigger.hits = .init(total:1,matches:[
+            .init(index:target,width:hit.width,first:recordStart,count:settings.length)
+        ])
+        return start + UInt64((hit.first + samples) / 2)
     }
 
     func snapshot(samples:Int,estimate:Bool,after last:UInt64?,trigger:LiveTrigger? = nil) throws -> Snapshot? {
@@ -247,7 +255,7 @@ enum DeskFeed: Sendable {
             let groups=(end-UInt64(samples/2))..<end
             // Read just the scale metadata up front when looking back; copy
             // the full display window only once after choosing its position.
-            let lookup = trigger != nil && (trigger?.settings.length ?? samples) < samples
+            let lookup = trigger != nil
             let probe = lookup ? (end-1)..<end : groups
             guard let (raw,preview)=Self.copy(memory,probe) else {return nil}
             var blocks=[raw]
@@ -261,6 +269,7 @@ enum DeskFeed: Sendable {
             var first=groups.lowerBound
             var aligned:TriggerSearch?
             var alignedHits:TriggerSearch.Result?
+            var skipSample=false
             if var trigger, lookup {
                 let names = blocks.count == 2 ? ScopeFrame.jointStreamLabels(memory.rate.divisor)
                     : ScopeFrame.streamPairLabels(memory.rate.divisor)
@@ -271,9 +280,10 @@ enum DeskFeed: Sendable {
                                                          input: i % 2, scale: scale, trigger: &trigger) else { return nil }
                     aligned = trigger.settings
                     alignedHits = trigger.hits
+                    skipSample = trigger.skipSample
                     first = stop - UInt64(samples / 2)
                 }
-                let selection = first..<(first + UInt64(samples / 2))
+                let selection = first..<(first + UInt64(samples / 2) + (skipSample ? 1:0))
                 guard let (a, _) = Self.copy(memory,selection) else { return nil }
                 blocks[0] = a
                 if let peer = memory.companion {
@@ -283,7 +293,7 @@ enum DeskFeed: Sendable {
             }
             var snapshot = try Self.decode(blocks,card:blocks.count==2 ? "AB":card,first:first,
                                    divisor:memory.rate.divisor,paired:true,scales:scales,
-                                   estimate:estimate,position:end,live:true)
+                                   estimate:estimate,position:end,live:true,skipSample:skipSample)
             snapshot.alignedTrigger = aligned
             snapshot.alignedHits = alignedHits
             return snapshot
@@ -301,12 +311,14 @@ enum DeskFeed: Sendable {
     }
 
     static func decode(_ blocks:[Data],card:String,first:UInt64,divisor:Int,paired:Bool,
-                               scales:[CenteredLevels.Scale]?,estimate:Bool,position:UInt64,live:Bool,archive:Bool=false) throws -> Snapshot {
+                               scales:[CenteredLevels.Scale]?,estimate:Bool,position:UInt64,live:Bool,archive:Bool=false,
+                               skipSample:Bool=false) throws -> Snapshot {
         let joint=blocks.count==2
         let labels=joint ? ScopeFrame.jointStreamLabels(divisor) :
             paired ? ScopeFrame.streamPairLabels(divisor):ScopeFrame.laneNames
         let stride=paired ? 4:8
-        let count=blocks[0].count/stride
+        let offset=skipSample ? 1:0
+        let count=blocks[0].count/stride-2*offset
         let dt=Double(divisor)/(paired ? 2.5e9:1.25e9)
         let canEstimate=scales?.count==labels.count
         let scaled=estimate && canEstimate
@@ -318,7 +330,7 @@ enum DeskFeed: Sendable {
             values[name]=try blocks[joint ? i/2:0].withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
                 var row=[Double](repeating:0,count:count)
                 for j in row.indices {
-                    let word=raw.loadUnaligned(fromByteOffset:j*stride+lane*2,as:Int16.self)
+                    let word=raw.loadUnaligned(fromByteOffset:(j+offset)*stride+lane*2,as:Int16.self)
                     let code=Int16(littleEndian:word) >> (archive ? 0:6)
                     if archive && !(-512...511).contains(code) {throw RollingMemory.invalid}
                     row[j]=Double(code)*gain+zero
@@ -337,7 +349,7 @@ enum DeskFeed: Sendable {
             if scaled {details["perCardScale"]="true"}
         }
         if scaled {details["levelEstimate"]="fixedOffsetTable"}
-        let start=Int(first)*(paired ? 2:1)
+        let start=Int(first)*(paired ? 2:1)+offset
         let frame=try ScopeFrame(channels:labels,values:values,unit:scaled ? ScopeFrame.estimatedMV:"code",
             startS:Double(start)*dt,intervalS:dt,source:"PXIe-5160 · "+card+(live ? " · Live":" · Stream"),
             first:start,metadata:.init(format:live ? "live":"stream",origin:archive ? "archive":"SD200",totalSamples:start+count,details:details))

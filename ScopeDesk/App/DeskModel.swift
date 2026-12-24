@@ -267,6 +267,7 @@ final class DeskModel: ObservableObject {
     @Published var hidden = Set<String>()
     @Published var vertical = [String: Vertical]()
     @Published var stacked = true
+    @Published private(set) var laneOrder=[String]()
     @Published var viewport: ScopeViewport
     @Published var cursors = false
     @Published var a = 0
@@ -370,7 +371,20 @@ final class DeskModel: ObservableObject {
 
     var frame: ScopeFrame { page.frame }
     var channels: [String] { page.channels }
-    var visible: [String] { channels.filter { !hidden.contains($0) } }
+    var visible: [String] {
+        let ordered=laneOrder.filter {channels.contains($0)} + channels.filter {!laneOrder.contains($0)}
+        return ordered.filter {!hidden.contains($0)}
+    }
+
+    func moveLane(_ name:String,to index:Int) {
+        var order=visible
+        guard stacked,let old=order.firstIndex(of:name),order.indices.contains(index),old != index else {return}
+        order.remove(at:old)
+        order.insert(name,at:index)
+        var remaining=order.makeIterator()
+        let all=laneOrder.filter {channels.contains($0)} + channels.filter {!laneOrder.contains($0)}
+        laneOrder=all.map {hidden.contains($0) ? $0 : remaining.next() ?? $0}
+    }
     var locked: Bool { busy || running || detecting }
     var match: TriggerSearch.Match? { matches.indices.contains(matchIndex) ? matches[matchIndex] : nil }
     var recordRange: Range<Int> { match?.range ?? (0..<frame.count) }
@@ -578,12 +592,11 @@ final class DeskModel: ObservableObject {
             let result = SetupResult(channel:name,frequency:hz,samples:count,nextRate:rate,limited:limited)
             if name != triggerChannel {channelTriggers[triggerChannel]=trigger}
             select(name)
-            stacked = true
             plot = .time
             triggerChannel = name
             trigger = settings
             armed = true
-            vertical[name] = Vertical(baseDivision:plan.division(rows:visible.count),center:plan.center)
+            vertical[name] = Vertical(baseDivision:plan.division(rows:stacked ? visible.count:1),center:plan.center)
             updateMatches(matches,applied:(settings,name))
             lastSetup = result
             return result
@@ -874,7 +887,6 @@ final class DeskModel: ObservableObject {
         guard let index = page.index(primary), let metrics = page.metrics[primary] else { return }
         let scale = ScopeAutoScale(index: index, metrics: metrics, intervalS: frame.intervalS, bounds: recordRange)
         vertical = [:]
-        stacked = true
         plot = .time
         viewport = ScopeViewport(timeBounds)
         viewport.set(first: scale.range.lowerBound, count: scale.range.count)
@@ -1829,7 +1841,6 @@ final class DeskModel: ObservableObject {
                     hidden=[]
                     primary=page.frame.channels[min(selectedInput,page.frame.channels.count-1)]
                     secondary=page.frame.channels[selectedInput ^ 1]
-                    stacked=true
                     placeCursors()
                     status=L("Buffer · {0} samples per input",page.frame.count)
                 } catch {
@@ -2010,7 +2021,6 @@ final class DeskModel: ObservableObject {
         if initial {
             history.removeAll()
             request.source = .device
-            stacked=true
         }
         var parents=inputs
         for (i,update) in updates.enumerated() {
@@ -2055,7 +2065,6 @@ final class DeskModel: ObservableObject {
                 hidden=[]
                 primary=value.frame.channels[0]
                 secondary=value.frame.channels[1]
-                stacked=true
                 placeCursors()
                 showingLive=false
                 status=L("Live history · nominal timing · original codes held in RAM")
@@ -2157,7 +2166,6 @@ final class DeskModel: ObservableObject {
         }
         primary=output.frame.channels[0]
         hidden=[]
-        stacked=output.frame.channels.count==1
         let center=output.frame.startS.map{Int((-$0/4e-10).rounded())} ?? output.frame.count/2
         let focus=output.frame.values[primary]!.indices.contains(center) ? center:output.frame.count/2
         let n=min(output.frame.count,max(96,Int(10*2.5e9/hz)))
@@ -3310,7 +3318,7 @@ extension DeskModel {
         let primary, secondary: String
         let hidden: Set<String>
         let vertical: [String: Vertical]
-        let stacked, compare, showReference: Bool
+        let compare, showReference: Bool
         let formula: DeskMath
         var appliedMath: DeskMath?
         let exportMath: Bool
@@ -3378,7 +3386,7 @@ extension DeskModel {
             pcm: pcm, plot: plot, inspector: inspector, radio: radio, audio: audio, audioZoom: audioZoom,
             audioHarmonic: audioHarmonic, audioLogarithmic: audioLogarithmic,
             page: page, lastRequest: lastRequest, primary: primary, secondary: secondary,
-            hidden: hidden, vertical: vertical, stacked: stacked, compare: compare, showReference: showReference,
+            hidden: hidden, vertical: vertical, compare: compare, showReference: showReference,
             formula: formula, appliedMath: appliedMath, exportMath: exportMath, frequencyRange: frequencyRange,
             trigger: trigger, triggerChannel: triggerChannel, armed: armed, matches: matches,
             matchedSettings: matchedSettings, totalMatches: totalMatches, matchIndex: matchIndex,
@@ -3392,7 +3400,6 @@ extension DeskModel {
         compare = false
         showReference = false
         cursors = false
-        stacked = true
         vertical = [:]
         hidden = []
         setGate(.record)
@@ -3502,7 +3509,6 @@ extension DeskModel {
         secondary = state.secondary
         hidden = state.hidden
         vertical = state.vertical
-        stacked = state.stacked
         compare = state.compare
         showReference = state.showReference
         formula = state.formula

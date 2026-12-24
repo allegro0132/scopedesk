@@ -219,7 +219,7 @@ struct DeskTests {
         desk.trigger.level = 8
         desk.plot = .xy
         desk.autoScale()
-        precondition(desk.stacked && desk.vertical.isEmpty && desk.plot == .time)
+        precondition(!desk.stacked && desk.vertical.isEmpty && desk.plot == .time)
         precondition((2999...3001).contains(desk.viewport.range.count) && abs(desk.trigger.level) < 1e-6)
         precondition(desk.viewport.bounds == desk.recordRange && desk.viewport.range.contains(desk.a))
         desk.request.simulation.samples = 1024

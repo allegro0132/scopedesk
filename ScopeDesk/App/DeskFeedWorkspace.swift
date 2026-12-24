@@ -138,14 +138,21 @@ struct DeskFeedWorkspace:View {
     /// while the previous one is running or read hardware from this view.
     @MainActor private func follow(_ request:Query) async {
         var position:UInt64?
+        var previousTrigger:TriggerSearch?
+        var previousChannel:String?
         while !Task.isCancelled {
             if request.held && analysis.serial>1 {return}
             do {
+                let trigger=analysis.armed ? analysis.trigger:nil
+                let channel=analysis.triggerChannel
+                let changed=trigger != previousTrigger || channel != previousChannel
                 if let next=try await analysis.updateFeed(source,samples:request.samples,
-                                                         estimate:request.estimate,after:position) {
+                                                         estimate:request.estimate,after:changed ? nil:position) {
                     guard !Task.isCancelled else {return}
                     failure=nil
                     position=next.position
+                    previousTrigger=trigger
+                    previousChannel=channel
                     if fixed {return}
                 }
             } catch {

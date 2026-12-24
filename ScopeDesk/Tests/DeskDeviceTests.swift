@@ -805,14 +805,16 @@ enum DeskDeviceTests {
             let feed = DeskFeed.rolling(memory,"A")
             if rate == .mb200 {
                 _ = try await desk.updateFeed(feed,samples:8192,estimate:false,after:nil)
+                desk.stacked=false
                 guard let setup = await desk.setupOnce(memory:memory,rates:RollingRate.choices(paired:false,version:308))
                     else {throw RollingMemory.invalid}
                 precondition(setup.nextRate == .mb4 && setup.samples == 262144 && setup.frequency == 1000)
                 precondition(desk.trigger.level == 128 && desk.trigger.length == 125000)
-                precondition(desk.vertical[desk.primary]?.baseDivision == 80)
+                precondition(!desk.stacked && desk.vertical[desk.primary]?.baseDivision == 40)
             }
             _ = try await desk.updateFeed(feed,samples:262144,estimate:false,after:nil)
             precondition(desk.match != nil && desk.armed && desk.trigger.length == period * 5 / 2)
+            precondition(!desk.stacked && desk.match?.index==Int((desk.trigger.position*262143).rounded()))
             precondition(desk.triggerChannel == desk.frame.channels[1] && desk.primary == desk.triggerChannel)
             desk.trigger.level = 111
             _ = try await desk.updateFeed(feed,samples:262144,estimate:false,after:nil)
@@ -875,6 +877,28 @@ enum DeskDeviceTests {
         _=try await desk.updateFeed(live,samples:8192,estimate:false,after:nil)
         precondition(desk.match==nil && desk.trigger.level==400 && desk.frame.first==count-8192)
         print("Live 1 kHz: plateau-only preview, rising/falling alignment and manual threshold passed")
+        // Each append changes the phase at the end of the ring. The requested
+        // edge must stay on exactly the same sample, including odd DMA starts.
+        let rolling=try RollingMemory(rate:.mb200,capacityMiB:16)
+        let source=DeskFeed.rolling(rolling,"A")
+        let period=10001
+        desk.trigger=TriggerSearch(level:155,hysteresis:6,pretrigger:12500,length:25000)
+        for k in 0..<8 {
+            var block=Data(count:65536*4)
+            block.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+                let words=raw.bindMemory(to:Int16.self)
+                for j in 0..<65536 {words[2*j]=(65536*k+j)%period<5000 ? 310<<6 : 0}
+            }
+            try rolling.append(block,tail:Data(),at:UInt64(k*block.count),frames:k+1,highWater:1,us:UInt64(k+1)) {true}
+            for position in [0.0,0.27,0.5,1.0] {
+                desk.trigger.position=position
+                _=try await desk.updateFeed(source,samples:32768,estimate:false,after:nil)
+                let target=Int((desk.trigger.position*32767).rounded())
+                precondition(desk.match?.index==target && (desk.frame.first+target)%period==0)
+                precondition(desk.frame.values[desk.triggerChannel]?[target]==310)
+            }
+        }
+        print("Live trigger: 32 phase/position checks locked to the exact sample")
     }
 
     static func checkFeed() async throws {
@@ -952,6 +976,8 @@ enum DeskDeviceTests {
             auto.trigger.position=fraction
             _=try await auto.updateFeed(live,samples:8192,estimate:false,after:nil)
             guard let event=auto.match else {throw RollingMemory.invalid}
+            precondition(event.index==Int((8191*auto.trigger.position).rounded()))
+            precondition(auto.frame.values[auto.triggerChannel]?[event.index]==7)
             precondition(auto.trigger.delay==0 && event.index-event.first==Int((fraction*Double(event.count-1)).rounded()))
         }
         auto.trigger.level=400

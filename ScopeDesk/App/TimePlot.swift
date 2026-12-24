@@ -105,7 +105,7 @@ struct Lane {
             return Lane(name: name, index: index, color: DeskColor.trace(name), center: desk.stacked ? style.center ?? center : center,
                         division: (style.baseDivision ?? base * step) / style.gain,
                         position: (Double(desk.stacked ? k : 0) + 0.5) / Double(rows),
-                        height: 1 / Double(rows), divisions: divisions, shift: style.shift)
+                        height: 1 / Double(rows), divisions: divisions, shift: desk.stacked ? 0:style.shift)
         }
     }
 
@@ -209,6 +209,11 @@ struct TimePlot: View {
     private var showAxes:Bool { (desk.inspector == 1 || desk.armed) && desk.capture.mode != .roll }
 
     private func move(_ lane:Lane,by dy:CGFloat,in grid:PlotGeometry) {
+        if desk.stacked {
+            let row=Int(floor((lane.position+dy/grid.height)/lane.height))
+            desk.moveLane(lane.name,to:min(desk.visible.count-1,max(0,row)))
+            return
+        }
         if desk.primary != lane.name {desk.select(lane.name)}
         var style=desk.vertical[lane.name] ?? .init()
         style.shift=min(1,max(-1,lane.shift-2*dy/(grid.height*lane.height)))
@@ -216,14 +221,7 @@ struct TimePlot: View {
     }
 
     private func positionX(_ view:ScopeViewport, _ grid:PlotGeometry) -> CGFloat {
-        let sample:Double
-        if case .position = axisDrag {
-            sample=Double(view.bounds.lowerBound)+desk.trigger.position*Double(view.bounds.count-1)
-        } else if let event=desk.match {
-            sample=Double(event.index)
-        } else {
-            sample=Double(view.bounds.lowerBound)+desk.trigger.position*Double(view.bounds.count-1)
-        }
+        let sample=Double(view.bounds.lowerBound)+desk.trigger.position*Double(view.bounds.count-1)
         return grid.x(min(1,max(0,(sample-Double(view.range.lowerBound))/Double(max(1,view.range.count-1)))))
     }
 
@@ -368,7 +366,7 @@ struct TimePlot: View {
                 g.label(axisName, g.left - 8, small ? middle : middle - 8, &context, anchor: .trailing,
                         color: lane.color, size: lane.name.count >= 7 ? 10 : 11, weight: .bold)
                 if !small {
-                    let offset = lane.level(at:(middle-g.top)/g.height)
+                    let offset = lane.center
                     let caption = desk.adcScale(lane.name)?.text(offset,preference,digits:3) ?? compact(offset,desk.page.unit(lane.name),digits:3)
                     g.label(caption, g.left - 8, middle + 8, &context, anchor: .trailing, size: caption.count > 8 ? 8 : 9)
                 }
