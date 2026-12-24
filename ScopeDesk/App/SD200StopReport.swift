@@ -3,7 +3,7 @@ import Foundation
 /// Read-only interpretation of published failure counters. This is deliberately
 /// not a Decodable receipt and cannot be used to admit another capture.
 struct SD200StopReport: Encodable, Equatable {
-    enum Kind: String, Encodable { case stream, comparator, analogStart }
+    enum Kind: String, Encodable { case stream, comparator, analogStart, buffer }
     let card: String
     let identity: String
     let version: Int
@@ -31,6 +31,13 @@ struct SD200StopReport: Encodable, Equatable {
         InputPhaseLead InputPhaseLag InputWaitUS InputElapsedUS InputBusUS InputReads InputReadyPolls
         InputCheckpoints InputOutputChecks InputTags InputWords InputCredit InputClockReturned
         """
+    private static let bufferKeys="""
+        InputEpoch RollingRound InputBeforeRX InputActiveRX InputAfterRX InputActiveTX InputActiveMux
+        InputPulses InputStates InputFinal InputEventAt InputControlAt InputObserved InputFlags
+        InputExpectedStatus InputHeldStatus InputReleasedStatus InputRaw InputAfterRaw InputEndCount
+        InputDraining InputLastPhase InputLastFault InputLastAttempt InputArm InputOrigin InputDeadlineUS
+        """
+    private static let bufferFields=burstFields.union(bufferKeys.split(whereSeparator:\.isWhitespace).map(String.init))
     private static let startKeys="""
         ComparatorReady ComparatorFailure ComparatorStage ComparatorKey ComparatorAt ComparatorObserved
         ComparatorBefore ComparatorSelected ComparatorReleased ComparatorSamples ComparatorClock
@@ -75,16 +82,22 @@ struct SD200StopReport: Encodable, Equatable {
         let streaming=(p["StreamFailure"] ?? 0)>0 && p["StreamReady"]==0
         let comparator=(p["InputFailure"] ?? 0)>0 && p["InputReady"]==0 && p["InputStimulus"]==1
         let start=(p["ComparatorFailure"] ?? 0)>0 && p["ComparatorReady"]==0
-        guard [streaming,comparator,start].filter({$0}).count==1 else {return nil}
+        let buffer=v>=305 && p["InputPhase"]==6 && p["InputReady"]==0 &&
+            (p["InputFailure"] ?? 0)>0 && p["InputStimulus"]==nil && p["ManualSource"]==nil &&
+            p["InputIssue"]==nil && p["InputEpoch"]==(p["RollingRound"] ?? 0)
+        guard [streaming,comparator,start,buffer].filter({$0}).count==1 else {return nil}
         card=port==2 ? "A":"B"
         identity=source.identity
         version=v
-        kind=start ? .analogStart:streaming ? .stream:.comparator
-        let keys=start ? Self.startFields:streaming ? Self.streamFields:Self.burstFields.union(Self.orderKeys)
+        kind=buffer ? .buffer:start ? .analogStart:streaming ? .stream:.comparator
+        let keys=buffer ? Self.bufferFields:start ? Self.startFields:streaming ? Self.streamFields:Self.burstFields.union(Self.orderKeys)
         counters=p.filter { keys.contains($0.key) }
         guard counters.values.allSatisfy({ UInt32(exactly:$0) != nil }),
               let pci=p["PCICommand"], pci<=Int(UInt16.max) else { return nil }
-        if start {
+        if buffer {
+            guard p["InputStage"] != nil,p["InputControl"] != nil,p["InputReadFailure"] != nil,
+                  p["InputControlAt"] != nil,p["InputObserved"] != nil else {return nil}
+        } else if start {
             guard v>=205,counters.count==Self.startFields.count,
                   let key=p["ComparatorKey"],FullTriggerChoice(key:key) != nil,
                   let stage=p["ComparatorStage"],stage<=10,
@@ -124,6 +137,9 @@ struct SD200StopReport: Encodable, Equatable {
 
     var headline: String {
         let p=counters
+        if kind == .buffer {
+            return L("Buffer stopped on {0} · stage {1} · failure {2}",card,p["InputStage"] ?? 0,p["InputFailure"] ?? 0)
+        }
         if kind == .analogStart {
             return L("Analog start on {0} stopped at step {1} · code {2}",card,
                      p["ComparatorStage"] ?? 0,p["ComparatorFailure"] ?? 0)
@@ -158,6 +174,14 @@ struct SD200StopReport: Encodable, Equatable {
                 lines.append(L("Stopped before arming. No trigger result."))
             }
             return lines
+        }
+        if kind == .buffer {
+            func hex(_ key:String) -> String {
+                guard let value=p[key],value != Int(UInt32.max) else {return "—"}
+                return "0x"+String(value,radix:16)
+            }
+            return [L("Control {0} · register {1} · observed {2} · read error {3}",
+                      p["InputControl"] ?? 0,hex("InputControlAt"),hex("InputObserved"),p["InputReadFailure"] ?? 0)]
         }
         let family=kind == .stream ? "Stream":"Input"
         var notes=[String]()

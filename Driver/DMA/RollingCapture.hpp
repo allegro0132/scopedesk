@@ -218,6 +218,51 @@ struct RollingRun {
     Producer &q;
     Front<PCI,Timer> &front;
     uint64_t latched=0, post=0;
+    // Pin I/O has its own fixed command set and never changes the ADC
+    // controller's transaction counts. No pin access during bus mastering.
+    ProbePulse square{};
+    struct PinIO {
+        PCI *pci;
+        Timer &timer;
+        Capture &c;
+        bool cleaning=false;
+        uint64_t cleanupStart=0;
+        bool available() const {return !c.lost && __atomic_load_n(c.online,__ATOMIC_ACQUIRE);}
+        bool get(uint32_t offset,uint32_t &v) {
+            if (!available()) return false;
+            v=UINT32_MAX;
+            pci->MemoryRead32(c.bar,offset,&v);
+            return v!=UINT32_MAX && available();
+        }
+        bool put(uint32_t offset,uint32_t value) {
+            if (!ProbePulse::decoded(*this)) return false;
+            pci->MemoryWrite32(c.bar,offset,value);
+            return available();
+        }
+    };
+    bool squareUpdate(bool closing=false) {
+        const auto req=__atomic_load_n(&q.control->calibrationRequest,__ATOMIC_ACQUIRE);
+        if (!closing && req && req!=0x50464931u) return false;
+        if (!square.routed && (closing || !req)) return true;
+        PinIO io{capture.pci,capture.timer,capture};
+        if (closing || !req) {
+            const bool ok=square.release(io,s.started);
+            if (ok) {
+                square=ProbePulse{};
+                __atomic_store_n(&q.control->calibrationActive,0u,__ATOMIC_RELEASE);
+            }
+            return ok;
+        }
+        if (square.routed) return square.started && square.pins(io,true);
+        if (!front.prepared || front.profile.loadMask || front.profile.acMask ||
+            front.key()!=PXIeRollingFront || !square.pins(io,false)) return false;
+        square.routed=true;
+        if (!io.put(ProbePulse::pin,ProbePulse::drive) || !square.pins(io,true)) return false;
+        square.started=true;
+        if (!io.put(ProbePulse::counter,2) || !square.pins(io,true)) return false;
+        __atomic_store_n(&q.control->calibrationActive,1u,__ATOMIC_RELEASE);
+        return true;
+    }
     RollingRun(PCI *pci,uint8_t bar,Timer &timer,uint32_t *online,RollingState &state,Front<PCI,Timer> &f):
         capture{pci,bar,timer,state.result,online},
         tx(capture,state.launch,nullptr),rx(capture,state.launch,nullptr),
@@ -344,14 +389,23 @@ struct RollingRun {
                 s.started=s.launch.arm;
             } else return r.fail(Error::context);
         } else {
+            if (!squareUpdate()) return r.fail(Error::unsafe);
             s.started=capture.timer.nowUS();
             if (!capture.arm(0,0,s.previous)) return false;
         }
+        // On a pair the backplane pulse must be fully released first.
+        if (s.paired() && !squareUpdate()) return r.fail(Error::unsafe);
         s.step=Step::first;
         uint64_t before=0;
         if (!latch(before,true) || s.raw>=Pair::Wave::limit+64+PXIeStreamGuard ||
             (s.paired() && s.raw<s.launch.moving[2].raw) ||
-            (s.previous && s.raw>=s.previous)) return r.fail(Error::count);
+            // After a short, slow Buffer the faster paired clock may
+            // already have passed the old stop during the launch barriers.
+            // Require the arm receipt with three zero latches followed by
+            // three increasing latches. A single arm has no such proof.
+            (s.previous && s.raw>=s.previous &&
+             !(s.paired() && q.launched && s.launch.liveRearm && s.launch.ok(true))))
+            return r.fail(Error::count);
         s.first=s.raw;
         const auto &bias=front.profile.bias;
         const uint32_t centerWord=bias[0][analog::center]|(uint32_t(bias[1][analog::center])<<16);
@@ -361,6 +415,7 @@ struct RollingRun {
             s.step=Step::pace;
             if (!PXIeRollingAt(s.method,i,&p) || !wait(p)) return r.fail(Error::count);
             if (s.stopHere()) break;
+            if (!squareUpdate()) return r.fail(Error::unsafe);
             s.step=Step::cursor;
             if (!latch(before,false) || !PXIeRollingWithin(&p,s.raw) ||
                 (i && !PXIeRollingWithin(&s.last,s.raw))) return r.fail(Error::count);
@@ -450,6 +505,7 @@ struct RollingRun {
             const bool success=decoded && acquire(pair,fetch,decoded);
             if (!success) r.fail(Error::context);
             if constexpr (canPair) if (s.source()) tx.abortDrive();
+            if (square.routed && (!decoded || !squareUpdate(true))) r.fail(Error::restore);
             if (decoded && !capture.lost && command(2)) {
                 if (front.serial.uncertain) capture.serialTouched=false;
                 capture.cleanup();

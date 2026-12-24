@@ -6,9 +6,11 @@ With both cards ready and calibration verified, Live starts on card A at 200 MB/
 
 Without cards, the device view waits for a connection. Open a recording or use **Debug** for simulated signals. Connecting later or rescanning does not start capture automatically.
 
+If a device check fails, choose **Reset** to release both idle driver sessions. After a reset or reconnection, wait for both cards, disconnect all external cables and choose **Cables disconnected · Reinitialize**. A reset is unavailable while DMA resources are held.
+
 ## Analyze a running capture
 
-Choose **Live** for a rolling waveform or **Buffer** for a fixed sample count or triggered segments. Both use the main ScopeDesk workspace. Choose a plot in the toolbar to open its analysis controls. **Time** returns to acquisition controls. Select **Bus** in the top toolbar for digital traces, protocol settings and decoded events. Select **Bus** again to return to the previous plot. The decode range and analog measurement range are independent. **Hold display** freezes the analysis frame. **Stop** ends acquisition. Export uses the selected frame and measurement range.
+Choose **Live** for a rolling waveform or **Buffer** for a fixed sample count or triggered segments. Both use the main ScopeDesk workspace. Choose a plot in the toolbar to open its analysis controls. **Time** returns to acquisition controls. Select **Bus** next to **Counter** for digital traces, protocol settings and decoded events. Select another analysis tab to switch views. The decode range and analog measurement range are independent. **Hold display** freezes the analysis frame. **Stop** ends acquisition. Export uses the selected frame and measurement range.
 
 With the pointer over a plot, swipe horizontally with three fingers to switch analysis views without interrupting acquisition or recording. Option–Left and Option–Right also work. On Time and Bus plots, pinch to zoom and slide two fingers horizontally to pan the enlarged trace. Double-tap with two fingers to zoom at the pointer or restore the full span. Swipe and Smart Zoom depend on macOS trackpad settings.
 
@@ -29,6 +31,12 @@ Choose a new `.scope` filename. ScopeDesk writes one recording for all inputs an
 **Export recording** writes the full recording as NPY or CSV. The NPY array has one row per sample time, with two signed 16-bit ADC codes per card, A before B. CSV includes a nominal time column. **Export** in the analysis toolbar saves just the selected range. Selection NPY uses double precision to preserve scaled values. Older single-frame `.scope` snapshots remain readable.
 
 Choose a disk that can sustain the combined input rate. At 200 MB/s per card, two cards need about 24 GB per minute. If the writer falls behind the ring, recording ends at the last common contiguous group. Check for an interruption warning before using the result. The app can still open legacy Stream recordings.
+
+### Continuous PFI 1 output
+
+Use **PFI 1 square wave → Continuous output** in Hardware, Live or Buffer. Prepare both cards at 1 Vpp, 1 MΩ, DC, 20 MHz with v308. For same-card compensation select A or B. For cross-card compensation select A+B, choose the PFI 1 source, then display the receiving channel on the other card. Use a 10× high-impedance probe and connect ground first. Disconnect other sources and terminators. Never drive a 50 Ω input directly.
+
+The nominal 1 kHz, 50% source can be switched during Live without stopping acquisition. In Buffer choose **Fixed length** and enable output before capture. Allow several cycles in the record. At 50 MS/s, 262144 points span about 5.24 ms. The driver releases and re-arms the route across acquisition transitions, so phase continuity is not guaranteed. The switch reports driver state, not measured voltage. Edge segments require output off. The original 64 ms test remains available on the PFI 1 jack.
 
 ### Set up Buffer
 

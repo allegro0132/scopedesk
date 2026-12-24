@@ -63,6 +63,8 @@ struct RollingBus:PresetBus {
     Producer *duo=nullptr;
     uint64_t registry=0,base=0,pulsed=0,due=0;
     bool sender=false;
+    bool calibration=false,squareOn=false;
+    unsigned pinWrites=0,pinValue=0;
     unsigned method=0,stop=0,routeWrites=0,lineWrites=0,selectorReads=0,signalReads=0;
     void driveHost() {
         using namespace topaz::launch;
@@ -128,6 +130,8 @@ struct RollingBus:PresetBus {
     }
     void MemoryRead32(unsigned b,unsigned a,uint32_t *v) {
         namespace path=topaz::launch;
+        if (calibration && a==path::pfi1) {*v=pinValue;return;}
+        if (calibration && observations>=2 && a==path::pfi0) {*v=0;return;}
         if (duo && observations>=2 && a==path::pfi0) Controller::MemoryRead32(b,a,v);
         else PresetBus::MemoryRead32(b,a,v);
         if (!duo || *v==UINT32_MAX) return;
@@ -151,6 +155,13 @@ struct RollingBus:PresetBus {
     }
     void MemoryWrite32(unsigned b,unsigned a,uint32_t v) {
         namespace path=topaz::launch;
+        if (calibration && (a==path::pfi1 || a==ProbePulse::counter)) {
+            assert(cmd==2);
+            if (a==path::pfi1) pinValue=v;
+            else {assert(pinValue==ProbePulse::drive);squareOn=v==2;}
+            ++pinWrites;
+            return;
+        }
         if (duo) {
             assert(cmd==2 && a!=path::pfi0 && a!=path::pfi1);
             if (a==path::line) {
@@ -190,7 +201,7 @@ using ObjectPool=WindowObjects<MapBackend>;
 
 
 template<unsigned divider>
-static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=LiveFault::none,FILE *file=nullptr,bool compact=false,uint32_t tag=0,topaz::record::Handoff handoff={}) {
+static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=LiveFault::none,FILE *file=nullptr,bool compact=false,uint32_t tag=0,topaz::record::Handoff handoff={},bool calibration=false) {
     const uint64_t rid=tag==PXIeLaunchListener ? 0xcaff:0xcafe;
     using Pair=RollingPair<divider>;
     using Wave=typename Pair::Wave;
@@ -221,6 +232,8 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
     auto ctrl=std::make_unique<uint64_t[]>(PXIeRingPage/8);
     auto &control=*reinterpret_cast<PXIeRingControl*>(ctrl.get());
     Producer out{h,&control};
+    c.calibration=calibration;
+    if (calibration) PXIeCalibrationRequest(&control,1);
     if (tag) {
         c.duo=&out;
         c.registry=rid;
@@ -292,6 +305,10 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
     std::unique_ptr<ObjectPool> pool;
     auto fetch=[&](Wave &w) {
         const unsigned i=c.reads++;
+        if (calibration) {
+            assert(c.squareOn==(i!=1) && PXIeCalibrationActive(&control)==(i!=1));
+            if (stop>=3 && i<2) PXIeCalibrationRequest(&control,i==1);
+        }
         if (i) {
             c.consume();
             bus->~Window();
@@ -340,6 +357,7 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
         if (fault==LiveFault::falseAck && i==1) c.consume=[] {};
     };
     run.run(true,*pair,fetch);
+    if (calibration) assert(!c.squareOn && !c.pinValue && c.pinWrites==(stop>=3 ? 10u:5u) && !PXIeCalibrationActive(&control));
     uint64_t report[16]{};
     s.finish(book,report,!held);
     const bool pass=fault==LiveFault::none;
@@ -399,6 +417,16 @@ static void exportTransport(const char *dir,unsigned rate,unsigned selector,unsi
 int main(int argc,char **argv) {
     geometry();
     if (argc==1) {
+        for (unsigned role:{0u,unsigned(PXIeLaunchSource),unsigned(PXIeLaunchListener)}) {
+            Journal probe;
+            // Shortest fixed Buffer and both clock extremes, then a
+            // running capture with an off/on request across DMA blocks.
+            trial<2500>(role?PXIeRollingPair4:PXIeRolling4,probe,1,LiveFault::none,nullptr,false,role,{},true);
+            if (role) trial<36>(PXIeRollingPair278,probe,3,LiveFault::none,nullptr,false,role,{},true);
+            else trial<15>(PXIeRolling667,probe,3,LiveFault::none,nullptr,false,role,{},true);
+            trial<50>(role?PXIeRollingPair200:PXIeRolling200,probe,3,LiveFault::none,nullptr,false,role,{},true);
+        }
+        puts("PFI 1: single and paired Buffer, both output roles, Live toggles and cleanup passed");
         Journal alternating;
         trial<50>(PXIeRolling200,alternating,3);
         trial<50>(PXIeRolling200,alternating,3,LiveFault::none,nullptr,false,0,{0,16,true});

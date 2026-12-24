@@ -46,7 +46,7 @@ class RollingAudit(unittest.TestCase):
                                       (263, 38, 0x3ee0e), (270, 37, 0x3ee0f)):
             sample = example(rate)
             self.assertEqual(sample["sampleIntervalNS"], divider*2/5)
-            for version in range(293, 306):
+            for version in range(293, 308):
                 r = dict(sample, version=version)
                 if version >= 296:
                     r['backlog'] = dict(latestBytes=64,peakBytes=64)

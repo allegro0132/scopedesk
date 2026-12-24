@@ -107,7 +107,7 @@ enum TopazClient: String, CaseIterable {
     #if PXIE_DMA_MAP
     #if PXIE_DMA_LINK
     #if PXIE_DMA_STAMP
-    static let version = 306
+    static let version = 308
     static let api = UInt64(PXIeStampAPI)
     var streamCommand: String { "stream-blocks-\(name.lowercased())-once" }
     var repeatCommand: String { "live-repeat-\(name.lowercased())-once" }
@@ -216,9 +216,61 @@ enum TopazClient: String, CaseIterable {
     }
 
     #if PXIE_NATIVE_DESK
-    /// Called only after macOS has enabled our replacement. Open both exact
-    /// service instances and reserve both before asking either one to exit.
-    static func retirePair(_ previous: InstrumentStatus) throws {
+    /// The main actor renews this lease. Detach the page under the same
+    /// lock before unmapping, including on a failed scalar method.
+    final class SquareLease: @unchecked Sendable {
+        let card:String
+        private let lock=NSLock()
+        private var page:UnsafeMutablePointer<PXIeRingControl>?
+        private var stopped=false
+        init(_ card:String) {self.card=card}
+        func stop() {
+            lock.lock();defer {lock.unlock()}
+            stopped=true
+            if let page {PXIeRingStop(page)}
+        }
+        func renew() -> Bool {
+            lock.lock();defer {lock.unlock()}
+            guard let page,!stopped else {return false}
+            PXIePFI1Heartbeat(page)
+            return PXIePFI1Active(page)==1
+        }
+        fileprivate func attach(_ mapping:RingMapping) throws {
+            lock.lock();defer {lock.unlock()}
+            guard !stopped,page==nil,let ptr=UnsafeMutablePointer<PXIeRingControl>(bitPattern:UInt(mapping.address)),
+                  PXIeRingCopied(ptr)==0,PXIePFI1Active(ptr)==0,PXIeRingStopping(ptr)==0 else {throw SD200Plan.changed}
+            page=ptr
+            PXIePFI1Heartbeat(ptr)
+        }
+        fileprivate func detach() {
+            lock.lock();page=nil;lock.unlock()
+        }
+    }
+
+    static func square(_ lease:SquareLease,expected:InstrumentStatus) throws {
+        try SD200Plan.checkedHost()
+        try SD200Native.serialized {
+            let chassis=try Chassis.scan()
+            let status=try DeskDiscovery.decode(chassis)
+            let target=try SD200Target(status)
+            guard status.cards==expected.cards,target.canDrivePFI(lease.card) else {throw SD200Plan.changed}
+            try chassis.verifyTunnelMembers()
+            let role:TopazClient=lease.card=="A" ? .a:.b
+            let card=try role.target(chassis,cold:false)
+            let conn=try role.connection(card)
+            defer {IOServiceClose(conn)}
+            let control=try RingMapping(conn,payload:false)
+            defer {lease.detach();control.close()}
+            guard try Chassis.scan()==chassis else {throw SD200Plan.changed}
+            try lease.attach(control)
+            let response=try role.call(conn,card,PXIePFI1Continuous,count:1)
+            guard response==[card.registryID] else {throw SD200Plan.changed}
+        }
+    }
+
+    /// Reserve both exact instances before asking either one to exit.
+    /// Reset is same-version only and never grants acquisition privileges.
+    static func retirePair(_ previous: InstrumentStatus, reset:Bool=false) throws {
         try SD200Plan.checkedHost()
         try SD200Native.serialized {
             let scan = try Chassis.scanForDesk()
@@ -226,10 +278,14 @@ enum TopazClient: String, CaseIterable {
             guard scan.other == 0, cards.count == 2, cards.map(\.port) == [2,3],
                   cards.map(\.serviceID) == previous.cards.map(\.serviceID),
                   cards.map(\.registryID) == previous.cards.map(\.registryID),
-                  let old = cards.first?.probe["ProbeVersion"], old >= 306, old < version,
+                  let old = cards.first?.probe["ProbeVersion"], old >= 306, (reset ? old == version : old < version),
                   cards.allSatisfy({ $0.probe["ProbeVersion"] == old && $0.probe["UpgradeProtocol"] == 1 &&
                       $0.probe["IDStatus"] == 1 && $0.probe["ChassisPort"] == $0.port &&
                       $0.serviceID != nil && $0.probe["PCICommand"] == 0 }) else { throw SD200Plan.changed }
+            if reset {
+                let fresh=try DeskDiscovery.decode(scan.chassis)
+                guard fresh==previous, DeskDiscovery.eligible(fresh) == .fault else {throw SD200Plan.changed}
+            }
             try scan.chassis.verifyTunnelMembers()
             let a = try TopazClient.a.connection(cards[0])
             defer { IOServiceClose(a) }
@@ -242,11 +298,11 @@ enum TopazClient: String, CaseIterable {
                 guard IOConnectCallScalarMethod(client, UInt32(selector), input, 2, &receipt, &count) == KERN_SUCCESS,
                       count == 1, receipt == card.registryID else { throw SD200Plan.changed }
             }
-            try send(PXIeReserveUpgrade, a, cards[0])
-            try send(PXIeReserveUpgrade, b, cards[1])
+            try send(reset ? PXIeReserveReset : PXIeReserveUpgrade, a, cards[0])
+            try send(reset ? PXIeReserveReset : PXIeReserveUpgrade, b, cards[1])
             guard try Chassis.scan() == scan.chassis else { throw SD200Plan.changed }
-            try send(PXIeReleaseUpgrade, a, cards[0])
-            try send(PXIeReleaseUpgrade, b, cards[1])
+            try send(reset ? PXIeReleaseReset : PXIeReleaseUpgrade, a, cards[0])
+            try send(reset ? PXIeReleaseReset : PXIeReleaseUpgrade, b, cards[1])
         }
     }
     #endif

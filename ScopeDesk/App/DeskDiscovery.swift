@@ -66,6 +66,23 @@ struct DeskObservation: Equatable, Sendable {
         self.status = status; self.binding = binding; self.state = state; self.proof = proof
     }
 
+    // A fault is never an acquisition credential. The signed host checks
+    // this exact snapshot again before reserving both idle services.
+    var resetPair: InstrumentStatus? {
+        guard state == .fault, let status, let binding, !binding.host.isEmpty,
+              binding == DeskBinding(status,host:binding.host),binding.otherTunnelFunctions==0,
+              DeskDiscovery.eligible(status) == .fault, status.cards.allSatisfy({ card in
+                  card.serviceID != 0 && card.probe["PCICommand"]==0 &&
+                  !card.probe.contains { $0.key.hasSuffix("Retained") && $0.value != 0 }
+              }) else { return nil }
+        return status
+    }
+
+    var bufferStop: SD200StopReport? {
+        guard state == .fault else { return nil }
+        return status?.cards.compactMap { SD200StopReport($0) }.first { $0.kind == .buffer }
+    }
+
     var hasNativeWorkspace: Bool {
         guard installed?.linkVersion==SD200Target.versionNumber,
               let status=trusted, let binding, !binding.host.isEmpty else {return false}

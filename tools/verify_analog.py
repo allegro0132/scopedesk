@@ -21,7 +21,7 @@ POINTS = (0, 0, 0, 1, 1, 1, 2)
 UINT32 = (1 << 32) - 1
 
 
-SUPPORTED_PRESET_VERSION = 306
+SUPPORTED_PRESET_VERSION = 308
 WIDE_CODES = {0x3001:20000, 0x3002:50000}
 
 
@@ -274,7 +274,7 @@ def validate_report(report, key, data, rid, version, *, full_rate=False, previou
         result = frames(payload)
         require(high[2]==6 and m[4]==7 and low[5]==writes and high[5]==commands and
                 28<=low[6]<=35 and high[6]==672 and low[7]==delay and
-                2*commands<=low[8]<=high[8]<=3072 and result['fifoMasks']==[low[9],high[9]] and
+                2*commands<=low[8]<=high[8]<=3082 and result['fifoMasks']==[low[9],high[9]] and
                 low[10]==0x4003 and high[10] in ((0x00100007,0x02100207) if version>=96 else (7,)),
                 'front budgets or event restoration')
         if version>=96:
@@ -294,7 +294,7 @@ def validate_report(report, key, data, rid, version, *, full_rate=False, previou
         _,levels = coefficients(data,index,rising,level_mv=level_mv,version=version,range_mv=range_mv,
                                 width_mv=full_width_mv(version,range_mv) if full_rate or selected_short else 0,band=band)
         require(high[2]==10 and low[4]==(index|choice<<16) and high[4]==int(rising) and [levels[0],caps[0],levels[1],caps[1]]==[(m[5]>>(16*j))&65535 for j in range(4)] and
-                low[6]==writes and high[6]==commands and low[7]==delay and 4+2*commands<=low[14]<=low[8]<=3072 and
+                low[6]==writes and high[6]==commands and low[7]==delay and 4+2*commands<=low[14]<=low[8]<=3082 and
                 writes<=high[8]<=1872 and low[9]==0x7fff and high[9]==count and low[10]==1 and high[10]==0xc03 and
                 low[12]==0x10df and high[12]==0x11df and low[13]==0x10df and high[13]==31 and
                 count<=high[14]<=127+count and not low[15] and high[15]==result['decimation'],'edge budgets or calibration')

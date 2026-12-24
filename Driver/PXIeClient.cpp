@@ -19,6 +19,7 @@
 #include "Tomic/TomicJointBurstSession.hpp"
 #include "DMA/DMAWindowObjects.hpp"
 #include "DMA/RollingCapture.hpp"
+#include "Tomic/TomicContinuous.hpp"
 constexpr uint64_t clientAPI = PXIeStampAPI;
 #elif defined(PXIE_DMA_WIDE)
 constexpr uint64_t clientAPI = PXIeWideAPI;
@@ -48,7 +49,7 @@ extern const uint8_t imageEnd[] asm("section$end$__TEXT$__pxiecfg");
 
 struct PXIeClient_IVars {
     PXIeProbe *probe = nullptr;
-    bool reserved = false;
+    uint32_t reserved = 0;
 #ifdef PXIE_DMA_STAMP
     IOBufferMemoryDescriptor *ticketMemory=nullptr;
     IOBufferMemoryDescriptor *launchMemory=nullptr;
@@ -1682,18 +1683,31 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
     auto state = probe->ivars;
     if (!state->attachment.entry || args->scalarInput[1] != state->attachment.entry) return kIOReturnBadArgument;
 #ifdef PXIE_DMA_STAMP
-    if (selector == PXIeReserveUpgrade || selector == PXIeReleaseUpgrade) {
+    const bool reset = selector == PXIeReserveReset || selector == PXIeReleaseReset;
+    if (reset || selector == PXIeReserveUpgrade || selector == PXIeReleaseUpgrade) {
         if (args->scalarOutputCount != 1) return kIOReturnBadArgument;
         topaz::Lock lock(state->busy);
-        if (!lock.flag || state->quarantine || !state->verified ||
+        if (!lock.flag || state->quarantine || (!reset && !state->verified) ||
             !__atomic_load_n(&state->online, __ATOMIC_ACQUIRE)) return kIOReturnBusy;
-        if (selector == PXIeReserveUpgrade) {
+        const bool reserve = selector == PXIeReserveUpgrade || selector == PXIeReserveReset;
+        if (!reserve && ivars->reserved != selector) return kIOReturnNotPermitted;
+        // A failed capture revokes acquisition privileges. Only allow the
+        // existing service to exit, never clear the fault or enable decoding.
+        if (reset) {
+            auto pci=state->pci;
+            if (state->jointSession || !pci || pci->Open(probe)!=kIOReturnSuccess) return kIOReturnBusy;
+            uint8_t bar=0;
+            uint16_t command=0xffff;
+            if (validTarget(pci,bar,state)) pci->ConfigurationRead16(4,&command);
+            pci->Close(probe);
+            if (command!=0) return kIOReturnBusy;
+        }
+        if (reserve) {
             uint32_t sole = 1;
             if (!__atomic_compare_exchange_n(&state->clients, &sole, UINT32_MAX, false,
                                              __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) return kIOReturnBusy;
-            ivars->reserved = true;
+            ivars->reserved = reset ? PXIeReleaseReset : PXIeReleaseUpgrade;
         } else {
-            if (!ivars->reserved) return kIOReturnNotPermitted;
             // Asynchronous DriverKit teardown. Never terminate the PCI provider.
             auto result = probe->Terminate(0);
             if (result != kIOReturnSuccess) return result;
@@ -1712,6 +1726,64 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         return kIOReturnSuccess;
     }
 #ifdef PXIE_DMA_STAMP
+    if (selector==PXIePFI1Continuous) {
+        if (args->scalarOutputCount!=1 || args->structureOutput || args->structureOutputMaximumSize)
+            return kIOReturnBadArgument;
+        MethodLock lock(state,selector);
+        if (!lock.flag || !ivars->controlMemory || ivars->ringMemory || ivars->launchMemory ||
+            !state->inputLease.fresh() || state->stream || state->listen.attempted ||
+            state->active[0].control.attempted || !state->recordings.canMap()) return kIOReturnBusy;
+        auto pci=state->pci;
+        uint32_t prior=0,source=0;
+        if (!pci || !state->verified || !state->loadedHere || !state->compatible || !state->started ||
+            !state->aligned || !state->pattern.matchesPattern() || state->checked!=2 ||
+            state->previews.next!=1 || state->response.attempted || state->quarantine ||
+            !topaz::dma::link::acceptable(state->mapping) || !state->link.wide || !state->stamp.ok() ||
+            !state->link.ok() || !streamOrigin(state,true,prior,source) || prior || source!=PXIeRingAfterFront ||
+            !state->analog || state->analog->profile.key()!=PXIeRollingFront) return kIOReturnNotReady;
+        Port port{pci,0,{}};
+        if (mach_timebase_info(&port.scale)!=KERN_SUCCESS || !port.scale.numer || !port.scale.denom ||
+            pci->Open(probe)!=kIOReturnSuccess) return kIOReturnNotReady;
+        struct PinIO {
+            IOPCIDevice *pci;
+            Port &timer;
+            uint32_t *online;
+            bool cleaning=false;
+            uint64_t cleanupStart=0;
+            bool available() const {return __atomic_load_n(online,__ATOMIC_ACQUIRE)!=0;}
+            bool command(uint16_t expected) const {
+                if (!available()) return false;
+                uint16_t value=0xffff;
+                pci->ConfigurationRead16(4,&value);
+                return available() && value==expected;
+            }
+            bool get(uint32_t address,uint32_t &value) {
+                if (!available()) return false;
+                value=0xffffffff;
+                pci->MemoryRead32(timer.bar,address,&value);
+                return available() && value!=0xffffffff;
+            }
+            bool put(uint32_t address,uint32_t value) {
+                if (!command(2)) return false;
+                pci->MemoryWrite32(timer.bar,address,value);
+                return available();
+            }
+        } io{pci,port,&state->online};
+        bool success=false;
+        if (validTarget(pci,port.bar,state) && io.command(0)) {
+            pci->ConfigurationWrite16(4,2);
+            success=topaz::stream::ContinuousPFI::run(io,ivars->ring.control);
+            if (io.command(2)) pci->ConfigurationWrite16(4,0);
+            if (!io.command(0)) success=false;
+        }
+        pci->Close(probe);
+        if (!success) {
+            state->verified=state->compatible=false;
+            return kIOReturnIOError;
+        }
+        args->scalarOutput[0]=state->attachment.entry;
+        return kIOReturnSuccess;
+    }
     // Shared lifecycle for independent probe transfers. Only the
     // corresponding start selector reaches here with its per-flow lock held.
     auto runInput=[&](auto &s)->kern_return_t {

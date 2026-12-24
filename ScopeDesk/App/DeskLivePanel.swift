@@ -148,7 +148,7 @@ struct DeskLivePanel:View {
     }
     private var ready:Bool {
         #if PXIE_NATIVE_DESK
-        !desk.locked && !desk.readingTables &&
+        !desk.locked && !desk.readingTables && desk.squareCompatible(desk.liveCard) &&
         desk.liveTarget?.liveAvailable(card:desk.liveCard,rate:desk.liveRate)==true
         #else
         false
@@ -158,7 +158,7 @@ struct DeskLivePanel:View {
         if active {return desk.sdStopping ? L("Stopping…"):held ? L("Display held · still recording"):L("Receiving")}
         if recording?.replay==true {return L("Live history · saved recording")}
         if recording != nil {return desk.liveSaved==nil ? L("Stopped · in RAM"):L("Saved")}
-        return ready ? L("Ready") : desk.devices.state.title
+        return ready ? L("Ready") : desk.devices.stateTitle
     }
     private func refresh(_ memory:RollingMemory?) {
         var next=display
@@ -371,6 +371,9 @@ struct DeskLivePanel:View {
 
     var body:some View {
         VStack(spacing:0) {
+            #if PXIE_NATIVE_DESK
+            if recording?.replay != true {DeskRecoveryBar(desk:desk)}
+            #endif
             if let clip=desk.streamClip,showClip {
                 DeskClipWorkspace(desk:desk,language:language,clip:clip,plot:analysis.plot,showClip:$showClip,navigation:AnyView(navigation))
                     .id(ObjectIdentifier(clip))
@@ -380,6 +383,11 @@ struct DeskLivePanel:View {
             } else {
                 historyWorkspace
             }
+            #if PXIE_NATIVE_DESK
+            if desk.squareSource != nil || (desk.liveTarget != nil && recording?.replay != true) {
+                DeskSquareOutput(desk:desk)
+            }
+            #endif
             if let writer=desk.continuous {
                 TimelineView(.periodic(from:.now,by:0.2)) { _ in
                     HStack {
@@ -770,7 +778,9 @@ struct DeskLivePanel:View {
                 }.disabled(desk.locked)
             } else {
                 #if PXIE_NATIVE_DESK
-                if let plan=desk.liveSetup {
+                if desk.recoverySetup != nil {
+                    Text(L("Cards connected. Reinitialize to continue.")).foregroundStyle(DeskColor.muted)
+                } else if let plan=desk.liveSetup {
                     Text(L("Disconnect all probes, signal, trigger and clock cables. Keep them disconnected during setup and capture."))
                         .foregroundStyle(DeskColor.amber).font(.caption).fixedSize(horizontal:false,vertical:true)
                     Button {desk.prepareLive(plan)} label: {

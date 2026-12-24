@@ -130,6 +130,7 @@ final class RollingReader: @unchecked Sendable {
             if state==PXIeRingRejected || state==PXIeRingDone {return}
             guard state==0 || state==PXIeRingRunning else {throw RollingMemory.invalid}
             if state==PXIeRingRunning {
+                memory.updateCalibration(control)
                 if bufferFilled || memory.stopRequested || stop?.requested==true || (durationUS.map {last >= $0} ?? false) {
                     PXIeRingStop(control)
                 }
@@ -151,6 +152,7 @@ final class RollingReader: @unchecked Sendable {
               PXIeRingCopied(control)==0,PXIeRingStopping(control)==0,
               PXIeDuoOffer(header)==0,PXIeDuoCancelled(control)==0,PXIeDuoReleased(control)==0,
               let method=paired ? rate.pairSelector:rate.selector else {throw RollingMemory.invalid}
+        memory.updateCalibration(control)
         selector=method
         used=true
     }
@@ -292,6 +294,7 @@ extension RollingReader {
         }
         func offered(_ n:UInt32) throws {
             try until {boards.allSatisfy({PXIeDuoOffer($0.header)==n+1})}
+            for board in boards {board.memory.updateCalibration(board.control)}
             guard LaunchExchange.stable(pages,offered:gates),boards.allSatisfy({d in
                 d.index==n && PXIeRingState(d.header)==PXIeRingRunning &&
                 PXIeRingCount(d.header)==n && PXIeRingCopied(d.control)==n &&

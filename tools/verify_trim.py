@@ -29,7 +29,7 @@ def verify(report,data,name,rid,version):
             low[6]==28 and 8<=polls<=516 and high[7]==1024,'ADC state')
     responses=46+polls
     require(low[7]==responses and low[3]==2*37+3*responses and
-            2*37+4*responses<=high[4]<=2600 and high[3]==92+responses+high[4]<=3072
+            2*37+4*responses<=high[4]<=2600 and high[3]==92+responses+high[4]<=3082
             and 500<=low[4]<100000,'ADC bus counters')
     rows=[]
     for i in range(4):

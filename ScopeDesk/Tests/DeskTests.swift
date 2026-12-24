@@ -4,6 +4,42 @@ import Foundation
 struct DeskTests {
     static func bufferControls() async throws {
         typealias F = DeskBusFixture
+        let failed=["InputPhase":6,"InputReady":0,"InputFailure":3,"InputReadFailure":0,
+                    "InputControl":2,"InputControlAt":0x20a50,"InputObserved":0x4000,
+                    "InputStage":4,"RollingRound":1,"InputEpoch":1]
+        func snapshot(_ fields:[String:Int]) -> InstrumentStatus {
+            F.status([F.bridge(),F.card(2,fields:fields),F.card(3)])
+        }
+        let before=snapshot([:]),after=snapshot(failed)
+        let report=SD200StopReport.fresh(.buffer,card:"A",before:before,after:after)
+        precondition(report?.details.first?.contains("0x20a50")==true)
+        precondition(DeskObservation(.fault,after).bufferStop==report)
+        precondition(SD200StopReport.fresh(.buffer,card:"A",before:after,after:after)==nil)
+        for extra in [["InputEpoch":0],["ManualSource":1],["InputReady":1],["InputPhase":5]] {
+            precondition(DeskObservation(.fault,snapshot(failed.merging(extra){$1})).bufferStop==nil)
+        }
+        let fault=snapshot(["MapFailure":1])
+        let bound=DeskBinding(fault,host:[1])
+        precondition(DeskObservation(.fault,fault,bound).resetPair==fault)
+        precondition(DeskObservation(.fault,before,bound).resetPair==nil)
+        precondition(DeskObservation(.fault,fault).resetPair==nil)
+        precondition(DeskObservation(.ready,fault,bound).resetPair==nil)
+        for invalid in [["MapFailure":1,"PCICommand":4],["MapFailure":1,"InputRetained":1]] {
+            precondition(DeskObservation(.fault,snapshot(invalid),bound).resetPair==nil)
+        }
+        let replacement=F.status([F.bridge(),F.card(2,service:202),F.card(3,service:203)])
+        let swapped=F.status([F.bridge(),F.card(2,service:202,fields:["MapFailure":1]),F.card(3,service:203)])
+        precondition(DeskObservation(.fault,swapped,bound).resetPair==nil)
+        let reconnect=DeskModel()
+        reconnect.beginDeviceWorkspace(live:true)
+        await reconnect.refreshDevices(using:F.feed(before))
+        let stale=reconnect.liveSetup!
+        await reconnect.refreshDevices(using:F.feed(F.status([])))
+        precondition(reconnect.hardware==nil && reconnect.liveSetup==nil)
+        await reconnect.refreshDevices(using:F.feed(replacement))
+        precondition(reconnect.liveSetup != nil && reconnect.liveActive==nil)
+        precondition(!stale.accepts(reconnect.devices.observation,a:reconnect.devices.a,b:reconnect.devices.b))
+        print("Reset eligibility, retained DMA, removal and new initialization binding passed")
         let single=RollingRate.choices(paired:false,version:306)
         let dual=RollingRate.choices(paired:true,version:306)
         precondition(single.count==16 && dual.count==8)

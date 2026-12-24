@@ -203,6 +203,17 @@ enum DeskDevicePanels {
                         model.focusDevice(index,input:index == 2 ? 1:0,trigger:trigger)
                     }
                 }
+                #if PXIE_NATIVE_DESK
+                if key.hasPrefix("square-output-") {
+                    guard model.squareCard=="A",model.squareLease==nil,!model.squareActive else {throw ScopeError(key+" initial "+String(describing:[model.squareCard,model.devices.selectedCard,model.liveCard]))}
+                    model.focusDevice(2)
+                    guard model.squareCard=="B" else {throw ScopeError(key+" B selected "+String(describing:[model.squareCard,model.devices.selectedCard,model.liveCard]))}
+                    model.openBuffer()
+                    guard model.squareCard=="B" else {throw ScopeError(key+" Buffer "+String(describing:[model.squareCard,model.devices.selectedCard,model.liveCard]))}
+                    model.openHardwareSettings()
+                    model.focusDevice(1)
+                }
+                #endif
                 if key.hasPrefix("buffer-mode-") {
                     model.openBuffer()
                     guard model.devices.bufferMode,model.devices.displaying,!model.showingLive,
@@ -568,6 +579,24 @@ enum DeskDevicePanels {
                     else {throw ScopeError(key)}
                     model.releaseLive()
                     guard model.liveActive===memory else {throw ScopeError(key)}
+                    if key.contains("-tab-test-") || key.contains("-square-") {
+                        for card in pair ? ["B","A"]:["A"] {
+                            model.startSquare(card)
+                            var a=PXIeRingControl(),b=PXIeRingControl()
+                            memory.updateCalibration(&a)
+                            memory.companion?.updateCalibration(&b)
+                            guard model.squareSource==card,model.squareLease==nil,
+                                  (a.calibrationRequest != 0)==(card=="A"),
+                                  (b.calibrationRequest != 0)==(card=="B"),
+                                  model.squareCompatible("AB"),model.squareCompatible(card),
+                                  !model.squareCompatible(card=="A" ? "B":"A") else {throw ScopeError(key+" calibration enable")}
+                            model.stopSquare()
+                            memory.updateCalibration(&a)
+                            memory.companion?.updateCalibration(&b)
+                            guard a.calibrationRequest==0,b.calibrationRequest==0,model.liveActive===memory,
+                                  !memory.stopRequested else {throw ScopeError(key+" calibration stop")}
+                        }
+                    }
                 }
                 #endif
                 if key.contains("-clip-"),let memory=model.liveActive {
@@ -834,7 +863,7 @@ enum DeskDevicePanels {
                 try capture("tabs-before")
                 var event=0
                 // Fixed hit targets in the 1450 x 870 Chinese Live fixture.
-                for (name,x) in [("Spectrum",373),("bus",830),("Spectrum",373),("Time",339)] {
+                for (name,x) in [("Spectrum",391),("bus",816),("bus",816),("Spectrum",391),("Time",357)] {
                     let point=NSPoint(x:CGFloat(x),y:bounds.height-30)
                     guard window.isVisible,window.alphaValue==0,bounds.contains(point),window.contentView===host else {throw ScopeError(key)}
                     for kind:NSEvent.EventType in [.leftMouseDown,.leftMouseUp] {
@@ -944,10 +973,14 @@ enum DeskDevicePanels {
             _=try await snapshot("driver-guide-pending-unplugged-zh",pending)
             _=try await snapshot("driver-guide-reconnect-zh",previous)
             _=try await snapshot("driver-guide-update-en",previous)
+            _=try await snapshot("square-output-zh",pair(row),wide:true)
+            _=try await snapshot("pfi1-passive-zh",cards)
             _=try await snapshot("buffer-mode-zh",pair(row),wide:true)
             language.choose(.english)
+            _=try await snapshot("square-output-en",cards)
             _=try await snapshot("buffer-mode-en",F.prepared(front:true))
             language.choose(.system)
+            _=try await snapshot("live-rolling-paired-active-square-analysis-zh",cards)
             _=try await snapshot("live-rolling-active-tab-test-analysis-zh",F.prepared(front:true))
             return
         }

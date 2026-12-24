@@ -10,11 +10,11 @@ enum DeskPlot: String, CaseIterable, Codable {
     case audio = "Audio"
     case xy = "XY"
     case histogram = "Histogram"
-    case logic = "Logic"
     case pwm = "PWM"
     case integrity = "Integrity"
     case dmm = "DMM"
     case counter = "Counter"
+    case logic = "Logic"
 
     var signal: Bool { self == .pwm || self == .integrity }
     var meter: Bool { self == .dmm || self == .counter }

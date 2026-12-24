@@ -155,7 +155,6 @@ final class DeskModel: ObservableObject {
 
     @Published var busAcquisition=false
     @Published var decodeGate=DeskGate.record
-    private(set) var lastAnalogPlot=DeskPlot.time
 
     func canSelectPlot(_ candidate: DeskPlot) -> Bool {
         if candidate == .logic { return pcmBus == nil || !locked }
@@ -164,8 +163,7 @@ final class DeskModel: ObservableObject {
     }
 
     func stepPlot(forward: Bool) {
-        // Bus has its own toolbar button and is last in the visual order.
-        let order = DeskPlot.allCases.filter { $0 != .logic } + [.logic]
+        let order = DeskPlot.allCases
         guard let index = order.firstIndex(of: plot) else { return }
         for distance in 1..<order.count {
             let next = order[(index + (forward ? distance : -distance) + order.count) % order.count]
@@ -201,7 +199,7 @@ final class DeskModel: ObservableObject {
         didSet {
             if plot != oldValue {
                 heldMeter=nil
-                if plot == .logic {lastAnalogPlot=oldValue;busAcquisition=false}
+                if plot == .logic {busAcquisition=false}
             }
             if plot == .iq || plot == .vsa {
                 radio.setComplex(true, rate: frame.intervalS.map { 1 / $0 })
@@ -634,6 +632,9 @@ final class DeskModel: ObservableObject {
     }
 
     func stop() {
+        #if PXIE_NATIVE_DESK
+        if squareLease != nil && squareMemory==nil {stopSquare();return}
+        #endif
         if let memory=bufferCapture { memory.requestStop(); return }
         if let memory=liveActive {
             sdStopping=true
@@ -906,6 +907,78 @@ final class DeskModel: ObservableObject {
 
     @Published private(set) var driverProgress: DeskDriverStep?
 
+    @Published private(set) var resettingPair=false
+    var recoveryAllowed:Bool {
+        !locked && !waitingForDevice && !devices.scanning && !devices.rechecking &&
+        !devicesSleeping && driverRequest==nil && !continuingDriverUpdate &&
+        squareLease==nil && squareSource==nil && !squareStopping &&
+        continuous==nil && liveActive==nil && bufferCapture==nil &&
+        playback==nil && !liveSaving && request.source == .device
+    }
+
+    func resetPair(_ snapshot:DeskObservation) {
+        guard recoveryAllowed,devices.observation==snapshot,let pair=snapshot.resetPair else {return}
+        let old=Set(pair.cards.compactMap(\.serviceID))
+        busy=true
+        resettingPair=true
+        hardware=nil
+        sdDisconnected=false
+        confirmSingle=false
+        devices.resetInputPaths()
+        devices.heldPlan=nil
+        request.monitorCache=false
+        status=L("Resetting both cards…")
+        Task {
+            var failure=false
+            do {
+                try await Task.detached(priority:.userInitiated) {
+                    try TopazClient.retirePair(pair,reset:true)
+                }.value
+                // Termination is asynchronous. Never reuse a pre-reset proof.
+                retiredDeviceEntries.formUnion(old)
+                applyDeviceRead(.init(.interrupted),explicit:true)
+                for _ in 0..<32 {
+                    try await Task.sleep(nanoseconds:250_000_000)
+                    if devicesSleeping {break}
+                    let renewed=await Task.detached {
+                        guard let cards=try? Chassis.scan().cards,cards.count==2 else {return false}
+                        let services=Set(cards.compactMap(\.serviceID))
+                        return services.count==2 && services.isDisjoint(with:old)
+                    }.value
+                    if renewed {break}
+                }
+            } catch {failure=true}
+            resettingPair=false
+            busy=false
+            await refreshDevices(force:true)
+            if failure {
+                self.error=L("Reset could not finish. Stop other capture apps and check both cards before retrying.")
+            } else if devices.observation.trusted == nil {
+                self.error=L("Waiting for both cards. Reconnect the chassis and scan again.")
+            } else {
+                liveError=nil
+                status=L("Cards connected. Reinitialize to continue.")
+            }
+        }
+    }
+
+    var recoverySetup:DeskSetupPlan? {
+        guard devices.state == .cold || devices.state == .ready,
+              let hardware,let target=try? SD200Target(hardware) else {return nil}
+        return setupPlan(target)
+    }
+
+    func reinitialize(_ plan:DeskSetupPlan) {
+        guard recoveryAllowed,recoverySetup != nil,
+              plan.accepts(devices.observation,a:devices.a,b:devices.b) else {return}
+        let resume = !devices.bufferMode && liveRecording==nil && liveSetup != nil
+        showingLive=false
+        devices.displaying=true
+        liveError=nil
+        sdDisconnected=true
+        prepareSD200Analog(plan,thenLive:resume)
+    }
+
     @Published private(set) var continuingDriverUpdate = false
     private var upgradeCards: [UInt64]?
     private var upgradeDeadline: ContinuousClock.Instant?
@@ -1168,6 +1241,109 @@ final class DeskModel: ObservableObject {
     }
     #endif
 
+    #if PXIE_NATIVE_DESK
+    // The requested output follows the same binding across Hardware, Live
+    // and fixed Buffer. One owner at a time controls the physical pin.
+    @Published private(set) var squareSource:String?
+    @Published private(set) var squareActive=false
+    @Published private(set) var squareStopping=false
+    private(set) var squareLease:TopazClient.SquareLease?
+    private var squareJob:Task<Bool,Never>?
+    private var squareBinding:DeskBinding?
+    private var squareMemory:RollingMemory? {liveActive ?? bufferCapture}
+
+    var squareCard:String? {
+        guard (!locked || liveActive != nil),!readingTables,!waitingForDevice,!verifyAfterWake,
+              !devices.scanning,!devices.rechecking,!sdStopping,request.source == .device,
+              let hardware,devices.observation.trusted==hardware,
+              let target=try? SD200Target(hardware) else {return nil}
+        let name=showingLive && liveCard != "AB" ? liveCard:devices.selectedCard ?? "A"
+        return target.canDrivePFI(name) ? name:nil
+    }
+
+    func squareCompatible(_ cards:String)->Bool {
+        guard let source=squareSource else {return !squareStopping}
+        return !squareStopping && (cards=="AB" || cards==source) && squareBinding==devices.observation.binding
+    }
+
+    private func routeSquare(_ memory:RollingMemory,card:String) {
+        memory.setCalibration(squareSource==(card=="AB" ? "A":card))
+        memory.companion?.setCalibration(squareSource=="B")
+    }
+
+    func stopSquare() {
+        squareSource=nil
+        squareBinding=nil
+        squareActive=false
+        if let memory=squareMemory {routeSquare(memory,card:liveCard)}
+        if let lease=squareLease {squareStopping=true;lease.stop()}
+    }
+
+    func startSquare(_ name:String) {
+        guard squareSource==nil,!squareStopping,let card=squareCard,
+              name==card || (name=="A" || name=="B") && (showingLive ? liveCard=="AB":bufferPaired),
+              liveTarget?.canDrivePFI(name)==true,let binding=devices.observation.binding else {return}
+        sdDisconnected=false
+        squareBinding=binding
+        squareSource=name
+        if let memory=liveActive {routeSquare(memory,card:liveCard)}
+        else {resumeSquare()}
+    }
+
+    func resumeSquare() {
+        guard let name=squareSource,squareLease==nil,!locked,!squareStopping,
+              let expected=hardware,devices.observation.trusted==expected,
+              squareBinding==devices.observation.binding,liveTarget?.canDrivePFI(name)==true else {return}
+        let lease=TopazClient.SquareLease(name)
+        squareLease=lease
+        let pulse=Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds:100_000_000)
+                guard !Task.isCancelled,let self,self.squareLease === lease,!self.squareStopping else {return}
+                if lease.renew(),!self.squareActive {self.squareActive=true}
+            }
+        }
+        squareJob=Task {
+            defer {
+                pulse.cancel()
+                squareLease=nil
+                squareJob=nil
+                squareActive=false
+                squareStopping=false
+            }
+            do {
+                try await Task.detached(priority:.userInitiated) {try TopazClient.square(lease,expected:expected)}.value
+                if !squareStopping || squareSource==nil {
+                    squareSource=nil
+                    squareBinding=nil
+                    status=L("PFI 1 · {0} · output released",name)
+                    scheduleInventory()
+                }
+                return true
+            } catch {
+                squareSource=nil
+                squareBinding=nil
+                status=L("PFI 1 release unconfirmed. Check the card before reconnecting.")
+                self.error=status+" "+error.scopeDescription
+                scheduleInventory()
+                return false
+            }
+        }
+    }
+
+    private func handoffSquare(_ memory:RollingMemory,card:String) async throws {
+        guard let source=squareSource else {return}
+        if let lease=squareLease,let job=squareJob {
+            squareStopping=true
+            lease.stop()
+            guard await job.value else {throw SD200Plan.changed}
+        }
+        guard squareSource==source,squareCompatible(card),liveTarget?.canDrivePFI(source)==true,
+              !memory.stopRequested else {throw SD200Plan.changed}
+        routeSquare(memory,card:card)
+    }
+    #endif
+
     @Published var showingLive=false
     @Published var liveRate=RollingRate.mb200
     @Published var liveCapacity=128
@@ -1326,28 +1502,35 @@ final class DeskModel: ObservableObject {
     /// A bounded DMA acquisition at a hardware-selected clock. It owns its
     /// memory independently so a stopped Live history is never replaced.
     func captureBuffer() {
-        guard let target=liveTarget, let name=bufferCard, bufferReady,
+        guard let target=liveTarget, let name=bufferCard, bufferReady, squareCompatible(name),
               let record=DeskBufferRequest(rate:bufferRate,card:name,samples:bufferSamples) else {return}
         let selectedInput=devices.input + (name=="AB" && devices.selectedCard=="B" ? 2:0)
         do {
             let memory=try RollingMemory(rate:record.rate,capacityMiB:32,paired:name=="AB",bufferSamples:record.samples)
+            // For paired calibration the driver routes the pin after the
+            // shared start pulse. Use the last requested span of the DMA
+            // block so a short record does not contain only setup time.
+            let calibration=squareSource
             bufferCapture=memory
             busy=true
             status=L("Capturing Buffer…")
             Task {
                 defer {bufferCapture=nil; busy=false; scheduleInventory()}
                 do {
+                    try await handoffSquare(memory,card:name)
                     let (page,updated)=try await Task.detached(priority:.userInitiated) {
                         let capture=try SD200Live.capture(target,card:name,memory:memory)
                         guard !memory.stopRequested, capture.receipt.droppedFromHistory==0, capture.groups>=record.samples/2 else {throw SD200Plan.changed}
-                        let raw=try capture.frame(start:0,count:record.samples/2)
+                        let start=calibration==nil ? 0:capture.groups-record.samples/2
+                        let raw=try capture.frame(start:start,count:record.samples/2)
                         var metadata=raw.metadata
                         metadata.format="buffer"
+                        metadata.details["PFI1Source"]=calibration
                         metadata.totalSamples=raw.count
                         metadata.details["retainedGroups"]=String(raw.count/2)
                         let frame=try ScopeFrame(channels:raw.channels,values:raw.values,unit:raw.unit,
-                            startS:raw.startS,intervalS:raw.intervalS,source:"PXIe-5160 · "+name+" · Buffer",
-                            first:raw.first,metadata:metadata)
+                            startS:0,intervalS:raw.intervalS,source:"PXIe-5160 · "+name+" · Buffer",
+                            first:0,metadata:metadata)
                         return (try DeskPage(frame),try? InstrumentStatus.scan())
                     }.value
                     if !waitingForDevice, hardware?.cards==target.cards { hardware=updated }
@@ -1364,6 +1547,7 @@ final class DeskModel: ObservableObject {
                     placeCursors()
                     status=L("Buffer · {0} samples per input",page.frame.count)
                 } catch {
+                    stopSquare()
                     if memory.stopRequested {status=L("Stopped")}
                     else {self.error=error.scopeDescription;status=error.scopeDescription}
                 }
@@ -1383,7 +1567,7 @@ final class DeskModel: ObservableObject {
     #if PXIE_NATIVE_DESK
     func startLive(replacing:Bool=false,acquire:@escaping @Sendable (SD200Target,String,RollingMemory)throws ->
                    (SD200LiveRecording,InstrumentStatus?)) {
-        guard !locked,!readingTables,showingLive,replacing || liveRecording==nil,
+        guard !locked,!readingTables,showingLive,squareCompatible(liveCard),replacing || liveRecording==nil,
               let t=liveTarget,t.liveAvailable(card:liveCard,rate:liveRate) else {return}
         let card=liveCard
         do {
@@ -1399,6 +1583,7 @@ final class DeskModel: ObservableObject {
             Task {
                 defer {self.finishLive()}
                 do {
+                    try await handoffSquare(memory,card:card)
                     let (recording,updated)=try await Task.detached(priority:.userInitiated) {
                         try acquire(t,card,memory)
                     }.value
@@ -1406,6 +1591,7 @@ final class DeskModel: ObservableObject {
                     liveRecording=recording
                     status=L("Live stopped · history held in RAM")
                 } catch {
+                    stopSquare()
                     liveError=error.scopeDescription
                     status=L("Live stopped · check the driver receipt")
                 }
@@ -2422,6 +2608,9 @@ final class DeskModel: ObservableObject {
         submitSD200(plan,probe:false)
     }
     private func submitSD200(_ plan:SD200Plan,probe:Bool) {
+        #if PXIE_NATIVE_DESK
+        guard squareSource==nil,squareLease==nil else {error=L("Switch off PFI 1 or use Fixed length.");return}
+        #endif
         guard !locked,!waitingForDevice,plan.pfi1==probe, request.source == .device,
               let initial=hardware,initial.cards == plan.target.cards else { return }
         let entries=memoryRecords

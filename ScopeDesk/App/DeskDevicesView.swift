@@ -1,5 +1,48 @@
 import SwiftUI
 
+#if PXIE_NATIVE_DESK
+struct DeskRecoveryBar: View {
+    @ObservedObject var desk:DeskModel
+
+    var body:some View {
+        let snapshot=desk.devices.observation
+        if desk.resettingPair {
+            HStack {ProgressView().controlSize(.small);Text(L("Resetting both cards…"));Spacer()}
+                .padding(12)
+        } else if desk.devices.state == .fault {
+            HStack(spacing:12) {
+                Image(systemName:"exclamationmark.triangle").foregroundStyle(DeskColor.amber)
+                Text(desk.devices.stateTitle).bold()
+                Text(snapshot.resetPair == nil ? L("Reset unavailable. Check PCI and DMA status before continuing.") :
+                     L("Release both card sessions and reconnect.")).foregroundStyle(DeskColor.muted)
+                Spacer()
+                Button {desk.resetPair(snapshot)} label:{Label(L("Reset"),systemImage:"arrow.counterclockwise")}
+                    .buttonStyle(.borderedProminent).disabled(!desk.recoveryAllowed || snapshot.resetPair == nil)
+                    .accessibilityIdentifier("desk.resetPair")
+            }.padding(12).background(DeskColor.amber.opacity(0.09))
+        } else if let plan=desk.recoverySetup {
+            HStack(spacing:12) {
+                Image(systemName:"cpu").foregroundStyle(DeskColor.accent)
+                Text(L("Disconnect all probes, signal, trigger and clock cables. Keep them disconnected during setup and capture."))
+                    .fixedSize(horizontal:false,vertical:true)
+                Spacer()
+                Button {desk.reinitialize(plan)} label:{
+                    Label(L("Cables disconnected · Reinitialize"),systemImage:"arrow.triangle.2.circlepath")
+                }.buttonStyle(.borderedProminent).disabled(!desk.recoveryAllowed)
+                    .accessibilityIdentifier("desk.reinitialize")
+            }.padding(12).background(DeskColor.accent.opacity(0.09))
+        }
+    }
+}
+#endif
+
+extension DeskDevices {
+    var stateTitle: String {
+        if state == .fault, let report=observation.bufferStop { return report.headline }
+        return state.title
+    }
+}
+
 extension DeskDeviceState {
     var title: String {
         switch self {
@@ -82,7 +125,7 @@ struct DeskDeviceButton: View {
             .background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 7))
         }
         .buttonStyle(.plain).disabled(desk.locked)
-        .help(desk.devices.state.title + " · " + L("Device settings"))
+        .help(desk.devices.stateTitle + " · " + L("Device settings"))
     }
 }
 
@@ -277,7 +320,7 @@ struct DeskDeviceWorkspace: View {
                     .font(.system(size: 25, weight: .semibold))
                 HStack(spacing: 6) {
                     Circle().fill(state.tint).frame(width: 6, height: 6)
-                    Text(stopped==nil || state != .fault ? state.title:L("Cards found · capture stopped"))
+                    Text(stopped==nil || state != .fault ? devices.stateTitle:L("Cards found · capture stopped"))
                 }
                 .font(.system(size: 12, weight: .medium)).foregroundStyle(state.tint)
                 .padding(.horizontal, 10).padding(.vertical, 5)
@@ -299,7 +342,11 @@ struct DeskDeviceWorkspace: View {
                     .font(.system(size:13)).foregroundStyle(DeskColor.amber)
                     .fixedSize(horizontal:false,vertical:true)
             }
-            if stopped != nil,state == .fault {
+            if let report=devices.observation.bufferStop,state == .fault {
+                Text((report.details+[L("Hardware controls are locked. Saved records can still be opened.")]).joined(separator:"\n"))
+                    .font(.system(size:13)).foregroundStyle(DeskColor.muted)
+                    .fixedSize(horizontal:false,vertical:true)
+            } else if stopped != nil,state == .fault {
                 Text(L("Hardware controls are locked. Saved records can still be opened."))
                     .font(.system(size:13)).foregroundStyle(DeskColor.muted)
                     .fixedSize(horizontal:false,vertical:true)
@@ -985,7 +1032,7 @@ struct DeskConnectionControls: View {
             if !devices.bufferMode || !devices.state.linked || devices.current?.channels != 2 {
             DeskSection(L("Connection"), "cable.connector") {
                 Text(devices.state == .fault && DeskJointHalt(devices.observation) != nil
-                     ? L("Cards found · capture stopped"):devices.state.title).foregroundStyle(devices.state.tint)
+                     ? L("Cards found · capture stopped"):devices.stateTitle).foregroundStyle(devices.state.tint)
                 if let host = devices.observation.installed, !devices.state.linked {
                     HStack {
                         Text(verbatim:"ScopeDesk")
@@ -1301,7 +1348,7 @@ struct DeskBufferBar: View {
     @ViewBuilder private func launch(_ title:String, detail:String, action:@escaping () -> Void) -> some View {
         VStack(alignment:.leading,spacing:4) {
             Text(detail).font(.system(size:13,weight:.semibold)).foregroundStyle(DeskColor.accent)
-            Text(L("Start only with all signal, probe, trigger and external clock cables disconnected from both cards."))
+            Text(desk.squareSource != nil ? L("10× high-impedance probe only. Disconnect all other sources."):L("Start only with all signal, probe, trigger and external clock cables disconnected from both cards."))
                 .font(.caption).foregroundStyle(DeskColor.amber)
         }
         Spacer()
@@ -1338,17 +1385,21 @@ struct DeskBufferBar: View {
             } else if desk.bufferCard == nil {
                 blocked(L("Choose CH0 or CH1 on a card."))
             } else if desk.bufferFixed {
-                if !validRate {
+                if !desk.squareCompatible(desk.bufferCard ?? "") {
+                    blocked(L("Select A+B for cross-card calibration."))
+                } else if !validRate {
                     blocked(L("Choose a supported sample rate."))
                 } else if desk.bufferReady {
                     let rate=compact(desk.bufferRate.samplesPerSecond,"S/s",digits:7)
                     let span=compact(Double(desk.bufferSamples)/desk.bufferRate.samplesPerSecond,"s")
-                    launch(L("Confirm disconnected · Start capture"),detail:L("Actual hardware rate · {0} per input · {1} · immediate start",rate,span)) {
+                    launch(desk.squareSource==nil ? L("Confirm disconnected · Start capture"):L("Start capture"),detail:L("Actual hardware rate · {0} per input · {1} · immediate start",rate,span)) {
                         desk.captureBuffer()
                     }
                 } else {
                     blocked(L("Fixed length unavailable for this card or front end. Try Edge segments or check Hardware."))
                 }
+            } else if desk.squareSource != nil {
+                blocked(L("Switch off PFI 1 or use Fixed length."))
             } else {
                 let menu=SD200Operations.buffer(SD200SingleStreams(t,preferred:desk.sdSeconds).actions,preferred:devices.preferred)
                 if let plan=desk.bufferPlan(t,menu:menu) {
@@ -1381,6 +1432,65 @@ struct DeskBufferBar: View {
             HStack(spacing:12) {command}.frame(minHeight:44)
         }.font(.system(size:12,weight:.medium)).padding(.horizontal,22).padding(.vertical,10)
             .background(DeskColor.panel)
+    }
+}
+#endif
+
+#if PXIE_NATIVE_DESK
+struct DeskSquareOutput:View {
+    @ObservedObject var desk:DeskModel
+    @State private var confirm=false
+    @State private var pick="A"
+    private var cards:String {
+        if desk.showingLive {return desk.liveCard}
+        return desk.devices.bufferMode ? desk.bufferCard ?? "":desk.devices.selectedCard ?? ""
+    }
+    private var name:String {desk.squareSource ?? (cards=="AB" ? pick:desk.squareCard ?? cards)}
+    private var on:Bool {desk.squareSource != nil}
+    private var routed:Bool {
+        if let memory=desk.liveActive ?? desk.bufferCapture {
+            return (cards=="AB" && name=="B" ? memory.companion:memory)?.calibrationActive==true
+        }
+        return desk.squareActive
+    }
+    private var hint:String {
+        if desk.squareStopping {return L("Stopping…")}
+        if on && !desk.squareCompatible(cards) {return L("Select A+B for cross-card calibration.")}
+        if on {return routed ? L("Continuous until switched off. Output level is not measured."):L("Starting PFI 1…")}
+        if desk.squareCard != nil {return L("Use the same card or select A+B for cross-card calibration.")}
+        return L("Select A or B and prepare both cards at 1 Vpp, 1 MΩ, DC, 20 MHz with driver v308.")
+    }
+    var body:some View {
+        HStack(spacing:12) {
+            Label(L("PFI 1 square wave · {0}",name.isEmpty ? "—":name),systemImage:"waveform.path")
+                .font(.system(size:13,weight:.semibold)).fixedSize()
+            if cards=="AB" && !on {
+                Picker("PFI 1",selection:$pick) {
+                    Text("A").tag("A")
+                    Text("B").tag("B")
+                }.labelsHidden().pickerStyle(.segmented).frame(width:98)
+            }
+            Text(verbatim:"1 kHz · 50%").font(mono(12)).fixedSize()
+            TimelineView(.periodic(from:.now,by:0.25)) {_ in
+                Text(hint).font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+            }
+            Spacer()
+            Toggle(L("Continuous output"),isOn:Binding(get:{on},set:{ enabled in
+                if !enabled {desk.stopSquare()}
+                else if desk.squareCard != nil {confirm=true}
+            })).toggleStyle(.switch).fixedSize().tint(DeskColor.accent)
+                .disabled(desk.squareStopping || (!on && (desk.squareCard==nil || desk.bufferCapture != nil)))
+                .accessibilityIdentifier("desk.pfi1.continuous")
+        }
+        .padding(.vertical,7).padding(.horizontal,18).background(DeskColor.panel)
+        .alert(L("Enable continuous PFI 1 output on {0}?",name),isPresented:$confirm) {
+            Button(L("Cancel"),role:.cancel) {}
+            Button(L("Enable output")) {desk.startSquare(name)}
+        } message:{
+            Text(L("Use a 10× high-impedance probe on CH0 or CH1. Connect ground first. Disconnect other sources and terminators. Never connect directly to a 50 Ω input."))
+        }
+        .onChange(of:desk.hardware?.cards) {_ in confirm=false}
+        .onChange(of:cards) {_ in confirm=false}
     }
 }
 #endif

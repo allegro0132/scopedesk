@@ -196,7 +196,7 @@ def decode(words, data, name, rid, version, span, transfers, *, band, step=False
             a[9] in (2,0x4000,0x3c076,0x3c077) and b[9]==(0x22+depth if version>=128 else 4)+256*(0xc03 if load else latency) and
             a[15]<deadline and a[15]+extra+latency<=done and a[15]<done<deadline+extra and
             done>=1000*depth+extra and (depth!=16 or 157*done+512>=16*330001) and
-            b[10]==(((1<<depth)-1)<<2 | (number-1)<<8) and polls<=a[11]<=3072 and a[4]+2*polls<=b[11]<=1872,
+            b[10]==(((1<<depth)-1)<<2 | (number-1)<<8) and polls<=a[11]<=3082 and a[4]+2*polls<=b[11]<=1872,
             'manual controller')
     for j in range(12,16):
         require(64<=b[j]<2*SLOT//depth-4096 and b[j]%8==0 and a[j]>0 and

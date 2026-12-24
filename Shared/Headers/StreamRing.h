@@ -49,6 +49,7 @@ typedef struct PXIeRingHeader {
 } PXIeRingHeader;
 typedef struct PXIeRingControl {
     uint32_t copied, stop, released, cancel;
+    uint32_t calibrationRequest, calibrationActive;
 } PXIeRingControl;
 typedef struct PXIeRingFrame {
     uint64_t progress[8], link[16], details[16];
@@ -504,6 +505,21 @@ static inline int PXIeReadLiveClock(const PXIeRingHeader *h,uint64_t registry,
 }
 static inline uint32_t PXIeRingCopied(const PXIeRingControl *c) {
     return c ? __atomic_load_n(&c->copied,__ATOMIC_ACQUIRE) : 0;
+}
+// Dedicated PFI session. No ring or DMA is mapped alongside this control page.
+static inline void PXIePFI1Heartbeat(PXIeRingControl *c) {
+    __atomic_add_fetch(&c->copied,1u,__ATOMIC_RELEASE);
+}
+static inline uint32_t PXIePFI1Active(const PXIeRingControl *c) {
+    return __atomic_load_n(&c->released,__ATOMIC_ACQUIRE);
+}
+// Dedicated words in the unused prefix before the launch gates. An
+// explicit token, never an ADC value, requests the local calibration pin.
+static inline void PXIeCalibrationRequest(PXIeRingControl *c, int enable) {
+    __atomic_store_n(&c->calibrationRequest,enable ? 0x50464931u:0u,__ATOMIC_RELEASE);
+}
+static inline uint32_t PXIeCalibrationActive(const PXIeRingControl *c) {
+    return __atomic_load_n(&c->calibrationActive,__ATOMIC_ACQUIRE);
 }
 static inline uint32_t PXIeRingStopping(const PXIeRingControl *c) {
     return c ? __atomic_load_n(&c->stop,__ATOMIC_ACQUIRE) : 0;

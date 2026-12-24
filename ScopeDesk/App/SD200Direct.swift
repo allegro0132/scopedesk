@@ -1805,6 +1805,7 @@ struct SD200Plan {
     private func withDriverStop(_ original:Error,in folder:URL,before:InstrumentStatus) -> Error {
         let kind:SD200StopReport.Kind, cards:[String]
         switch action {
+        case .input(let name): kind = .buffer; cards=[name]
         case .startEdge(let name): kind = .analogStart; cards=[name]
         case .burst(let name): kind = .comparator; cards=[name]
         case .stream(let name,_,_,_): kind = .stream; cards=[name]
@@ -2663,6 +2664,11 @@ extension SD200Target {
     var livePairAvailable:Bool {
         version>=RollingRate.pairVersion && ["A","B"].allSatisfy {(liveRound(card:$0) ?? Int.max)<=65535}
     }
+    func canDrivePFI(_ card:String) -> Bool {
+        version>=307 && ["A","B"].contains(card) && liveAvailable(card:card,rate:.mb200) &&
+            cards.allSatisfy { $0.probe["InputReady"]==nil && RingFront.settings($0.probe)==PXIeRollingFront }
+    }
+
     func liveAvailable(card:String,rate:RollingRate)->Bool {
         if card=="AB" {return version>=rate.firstVersion && livePairAvailable && rate.pairSelector != nil}
         if card=="A",cards[1].probe["InputReady"] != nil {return false}

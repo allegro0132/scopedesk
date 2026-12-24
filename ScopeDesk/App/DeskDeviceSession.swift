@@ -490,6 +490,9 @@ extension DeskModel {
             if !affected.isEmpty {
                 liveActive?.requestStop()
                 bufferCapture?.requestStop()
+                #if PXIE_NATIVE_DESK
+                stopSquare()
+                #endif
                 retiredDeviceEntries.formUnion(affected)
                 invalidateDeviceProof()
             }
@@ -500,6 +503,9 @@ extension DeskModel {
     func suspendDevices() {
         liveActive?.requestStop()
         bufferCapture?.requestStop()
+        #if PXIE_NATIVE_DESK
+        stopSquare()
+        #endif
         guard watchToken != nil else { return }
         devicesSleeping = true
         deviceDebounce?.cancel()
@@ -580,6 +586,9 @@ extension DeskModel {
 
     func refreshDevices(force: Bool = false, using override: DeskDiscovery? = nil) async {
         guard !Task.isCancelled, !locked, !devicesSleeping, deviceRead == nil, !readingTables else { return }
+        #if PXIE_NATIVE_DESK
+        guard squareLease==nil else {return}
+        #endif
         let previous = devices.observation
         guard force || devices.automatic || previous.state.linked else { return }
         let token = DeskDeviceRead()
@@ -674,6 +683,9 @@ extension DeskModel {
         if devices.bufferMode && devices.displaying && !showingLive && !same && devices.preferred == nil {
             selectBufferMethod()
         }
+        #if PXIE_NATIVE_DESK
+        if changed || next.trusted==nil {stopSquare()} else {resumeSquare()}
+        #endif
         if request.monitorCache && !canReadCache { request.monitorCache = false }
         if !same || explicit { devices.checkedAt = Date() }
         // Discovery cannot take over an explicit simulator, file or replay.
@@ -755,7 +767,9 @@ extension DeskModel {
         guard !locked else {return}
         if showingLive && liveRecording?.replay != true { bufferPaired = (liveRecording?.cards ?? liveCard)=="AB" }
         if bufferPaired && bufferRate.pairSelector == nil {bufferRate = .mb200}
-        let reference = bufferReference ?? (showingLive && liveRecording?.replay != true ?
+        let selected = bufferFixed && !devices.trigger && devices.displaying && !showingLive ?
+            devices.selectedCard.map { DeskBufferReference(card:$0,input:devices.input,rising:nil) }:nil
+        let reference = bufferReference ?? selected ?? (showingLive && liveRecording?.replay != true ?
             DeskBufferReference(card: liveCard == "B" ? "B":"A", input:0, rising:nil) : nil)
         bufferReference=nil
         openHardwareSettings()

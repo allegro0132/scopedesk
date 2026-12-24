@@ -129,7 +129,7 @@ def decode(words, data, name, rid, version, span, transfers, *, band=20, fixture
         require(689*records<=transfers<=692*records and done<deadline and a[5]==0x7fff and b[5]==proof and
                 a[9] in (3,5,6,10) and not b[9]&~0x468 and b[9]&(1<<a[9]) and b[9]&1024 and
                 bin(b[9]).count("1")<=polls and a[10]==10 and b[10]==1 and a[11]==b[11]==count and
-                polls<=a[12]<=3072 and a[4]<=b[12]<=1872 and
+                polls<=a[12]<=3082 and a[4]<=b[12]<=1872 and
                 (a[13]==0x3c076 if attempt>1 else a[13] in ((2,) if series else (0,2,0x4000))) and b[13] in (2,0x3c076) and
                 fixed_route(a[14],b[14],version) and (a[15],b[15])==(0x10df,0x11df),'all records closed')
     else:

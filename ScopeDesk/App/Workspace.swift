@@ -5,49 +5,32 @@ import SwiftUI
 private struct DeskPlotTabs:View {
     @ObservedObject var desk:DeskModel
 
-    private var analog:DeskPlot {
-        let previous=desk.lastAnalogPlot
-        if !desk.canSelectPlot(previous) {return .time}
-        return previous
-    }
-
     var body:some View {
         let selected=desk.plot
-        HStack(spacing:6) {
-            ViewThatFits(in:.horizontal) {
-                HStack(spacing:3) {choices(selected,10)}.fixedSize()
-                HStack(spacing:3) {choices(selected,8)}.labelStyle(.titleOnly).fixedSize()
-                HStack(spacing:1) {choices(selected,5)}.labelStyle(.titleOnly).fixedSize()
-                HStack(spacing:1) {choices(selected,2)}.labelStyle(.titleOnly).fixedSize()
-                Menu {
-                    choices(selected,4)
-                } label:{
-                    let current=selected == .logic ? analog:selected
-                    Label(current.label,systemImage:current.icon)
-                }.fixedSize()
-            }
-            .padding(3).background(DeskColor.background,in:RoundedRectangle(cornerRadius:8))
-            DeskDivider(vertical:true).frame(height:21)
-            Button {
-                desk.selectPlot(selected == .logic ? analog:.logic)
+        ViewThatFits(in:.horizontal) {
+            HStack(spacing:3) {choices(selected,10)}.fixedSize()
+            HStack(spacing:3) {choices(selected,8)}.labelStyle(.titleOnly).fixedSize()
+            HStack(spacing:1) {choices(selected,5)}.labelStyle(.titleOnly).fixedSize()
+            HStack(spacing:1) {choices(selected,2)}.labelStyle(.titleOnly).fixedSize()
+            Menu {
+                choices(selected,4)
             } label:{
-                Label(L("Bus"),systemImage:DeskPlot.logic.icon)
-            }.buttonStyle(Chip(color:DeskColor.accent,active:selected == .logic,inset:7))
-                .fixedSize().disabled(!desk.canSelectPlot(.logic))
-                .accessibilityIdentifier("desk.plot.bus")
-                .accessibilityAddTraits(selected == .logic ? .isSelected:[])
-        }.id(selected)
+                Label(selected.label,systemImage:selected.icon)
+            }.fixedSize()
+        }
+        .padding(3).background(DeskColor.background,in:RoundedRectangle(cornerRadius:8))
+        .id(selected)
     }
 
     private func choices(_ selected:DeskPlot,_ inset:CGFloat)->some View {
-        ForEach(DeskPlot.allCases.filter {$0 != .logic},id:\.self) {plot in
+        ForEach(DeskPlot.allCases,id:\.self) {plot in
             Button {desk.selectPlot(plot)} label:{
                 Label(plot.label,systemImage:plot.icon)
             }
             .buttonStyle(Chip(color:DeskColor.accent,active:selected==plot,inset:inset))
-            .accessibilityIdentifier("desk.plot."+plot.rawValue)
+            .accessibilityIdentifier("desk.plot."+(plot == .logic ? "bus":plot.rawValue))
             .accessibilityAddTraits(selected==plot ? .isSelected:[])
-            .help(plot == .integrity ? L("Signal integrity · eye, jitter and edge measurements"):L(plot.rawValue))
+            .help(plot == .integrity ? L("Signal integrity · eye, jitter and edge measurements"):plot.label)
             .disabled(!desk.canSelectPlot(plot))
         }
     }
@@ -103,7 +86,12 @@ struct DeskWorkspace: View {
             desk.open(url)
             return true
         }
-        .onDisappear { desk.stop() }
+        .onDisappear {
+            #if PXIE_NATIVE_DESK
+            desk.stopSquare()
+            #endif
+            desk.stop()
+        }
         .alert("ScopeDesk", isPresented: Binding(get: { desk.error != nil }, set: { if !$0 { desk.error = nil } })) {
             Button(L("OK")) { desk.error = nil }
         } message: { Text(desk.error ?? "") }
@@ -140,6 +128,12 @@ struct DeskWorkspace: View {
             }
             DeskDivider()
             #if PXIE_NATIVE_DESK
+            if desk.devices.displaying {DeskRecoveryBar(desk:desk)}
+            if desk.squareSource != nil || (desk.devices.displaying && desk.sdTransfer==nil &&
+                (!desk.devices.bufferMode || desk.bufferFixed) && desk.devices.list.contains(where:{$0.channels==2})) {
+                DeskSquareOutput(desk:desk)
+                DeskDivider()
+            }
             if desk.devices.displaying && desk.devices.bufferMode && desk.sdTransfer == nil &&
                 desk.sdOpening == nil && desk.sdStartReport == nil {
                 DeskBufferBar(desk:desk)
@@ -566,7 +560,7 @@ struct DeskWorkspace: View {
             if desk.busy || desk.detecting { ProgressView().controlSize(.mini) }
             else { Image(systemName: "waveform.path").foregroundStyle(DeskColor.accent) }
             let message=desk.recordingDisplay?.sourceLabel(desk.localizedStatus) ?? desk.localizedStatus
-            Text(desk.devices.displaying && !desk.busy ? desk.devices.state.title : message).lineLimit(1)
+            Text(desk.devices.displaying && !desk.busy ? desk.devices.stateTitle : message).lineLimit(1)
             Spacer()
             if !desk.memoryRecords.isEmpty {
                 Button {desk.showingStreamMemory=true} label:{

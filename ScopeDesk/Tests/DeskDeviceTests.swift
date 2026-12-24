@@ -794,7 +794,8 @@ enum DeskDeviceTests {
         let range=desk.gateRange
         precondition(desk.inspector==2 && desk.plot == .spectrum)
         desk.selectPlot(.logic)
-        precondition(desk.lastAnalogPlot == .spectrum && desk.activeGate == .record)
+        desk.selectPlot(.logic)
+        precondition(desk.plot == .logic && desk.activeGate == .record)
         desk.changeBus(.spi)
         desk.setDecodeGate(.cursors)
         let pins=desk.logic

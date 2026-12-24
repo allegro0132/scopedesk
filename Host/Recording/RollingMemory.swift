@@ -367,6 +367,22 @@ final class RollingMemory: @unchecked Sendable {
     }
     deinit {free(bytes);free(tiles)}
 
+    private var requestedPFI=false
+    private var routedPFI=false
+    func setCalibration(_ on:Bool) {
+        lock.lock();defer {lock.unlock()}
+        requestedPFI=on
+    }
+    var calibrationActive:Bool {
+        lock.lock();defer {lock.unlock()}
+        return routedPFI
+    }
+    // Only the reader thread touches the control mapping.
+    func updateCalibration(_ page:UnsafeMutablePointer<PXIeRingControl>) {
+        lock.lock();defer {lock.unlock()}
+        PXIeCalibrationRequest(page,requestedPFI ? 1:0)
+        routedPFI=PXIeCalibrationActive(page)==1
+    }
     func requestStop() {lock.lock();stopping=true;lock.unlock()}
     var stopRequested:Bool {lock.lock();defer {lock.unlock()};return stopping}
     func discard() {lock.lock();failed=true;ended=nil;lock.unlock()}

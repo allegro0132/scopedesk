@@ -254,7 +254,7 @@ struct DeskSignalPanel:View {
     private var footer:some View {
         HStack(spacing:16) {
             VStack(alignment:.leading,spacing:5) {
-                Text(desk.devices.state.title).font(.callout.weight(.semibold))
+                Text(desk.devices.stateTitle).font(.callout.weight(.semibold))
                     .foregroundStyle(desk.devices.state.tint)
                 if changingSource,menu != nil {
                     Text(L("Changing source clears cable confirmation and pending path settings."))

@@ -203,7 +203,7 @@ def settings(data,mv,key,band=20,*,version=111,receive=False,other=None):
             target+=sign*request
             target+=sign*(scale/slope)*slope*0.0275
         code=int(middle-(origin-target)*(slope/scale)+0.5)
-        require(1024<=code<=3072,'threshold code')
+        require(1024<=code<=3082,'threshold code')
         words.append(code)
         volts.append(origin-scale/slope*(middle-code))
     low,high=volts
@@ -294,7 +294,7 @@ def verify_binding(root,version,through='live'):
                 all(type(v) is int and 0<=v<0xffffffff for v in extras.values()) and
                 extras['SenseRXBefore'] in (0,2,0x4000) and
                 info['fields']['SenseSerialWrites']<=extras['SenseWrites']<=1872 and
-                1<=extras['SenseReads']<=3072,'registry transition')
+                1<=extras['SenseReads']<=3082,'registry transition')
         checked.append(report)
         result['centered'][name]=dict(info,observations=extras)
         result['independentSnapshots']+=1

@@ -1,6 +1,6 @@
 # Logic analyzer
 
-Select **Bus** in the top toolbar. Its workspace contains digital traces, an event list, protocol controls and a separate decode range. Select **Bus** again to return to your previous plot. Protocol examples are available in Debug. In **Acquire**, choose **Back to signal generator** to return to analog waveforms. You can analyze an existing waveform directly and change protocols without modifying the input. Choose **Run** for continuous demo decoding, file playback or following a file as it is replaced. Each decode is bounded by the current selection in one frame. To inspect messages that span frames, use a sufficiently long continuous record or Roll window.
+Select **Bus** next to **Counter**. Its workspace contains digital traces, an event list, protocol controls and a separate decode range. Select another analysis tab to switch views. Protocol examples are available in Debug. In **Acquire**, choose **Back to signal generator** to return to analog waveforms. You can analyze an existing waveform directly and change protocols without modifying the input. Choose **Run** for continuous demo decoding, file playback or following a file as it is replaced. Each decode is bounded by the current selection in one frame. To inspect messages that span frames, use a sufficiently long continuous record or Roll window.
 
 ## Waveforms, readings and events
 
