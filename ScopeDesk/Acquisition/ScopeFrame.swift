@@ -182,20 +182,22 @@ struct ScopeFrame: Sendable {
         if let divisor=interleaved {
             let info=metadata.details
             let joint=Self.jointStreamDivisor(for:channels) != nil
+            let reduced=metadata.format=="live" && info["softwareReduction"]=="liveMean512"
+                && info["preview"]=="true" && info["liveBinSamples"]=="512"
             guard independent==(joint && unit==Self.estimatedMV),
                   !joint || info["relativeDelayVerified"]=="false", info["layout"]=="candidate02_13", info["streamInputLayout"]=="02_13",
                   info["divisor"]==String(divisor), info["samplesPerGroup"]=="2",
                   info["sampleOrderVerified"]=="false", info["orderVerified"]=="false",
                   info["timebaseVerified"]=="false", info["physicalChannelsVerified"]=="false",
                   info["calibrated"]=="false", info["voltageVerified"]=="false",
-                  info["softwareReduction"]=="none", info["streamMeanGroups"]==nil,
+                  (info["softwareReduction"]=="none" || reduced), info["streamMeanGroups"]==nil,
                   info["averages"]==nil, info["acquisition"] != "average",
                   unit==Self.estimatedMV || (unit=="code" && info["encoding"]=="signed10"),
                   (intervalS != nil)==(info["timingMode"]=="nominal") else {
                 throw ScopeError(L("Invalid CSV header, unit, or selection."))
             }
             if let dt=intervalS {
-                let expected=Double(divisor)/2.5e9
+                let expected=Double(divisor)/2.5e9*(reduced ? 512:1)
                 guard abs(dt-expected)<=expected*1e-5 else {
                     throw ScopeError(L("The CSV file has uneven time intervals or missing samples."))
                 }

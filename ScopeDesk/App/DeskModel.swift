@@ -271,56 +271,91 @@ final class DeskModel: ObservableObject {
     @Published var viewport: ScopeViewport
     @Published private(set) var retainedSamples=0
     @Published var historyView:ScopeViewport?
-    @Published private(set) var historyTrace:DeskFeed.History?
+    @Published private(set) var historyTrace:DeskFeed.Window?
+    @Published private(set) var memoryOverview:DeskFeed.History?
+    private var historyEnd:UInt64=0
+    private var loadedWindow:ScopeViewport?
+
+    var horizontalView:ScopeViewport {
+        if let historyView {return historyView}
+        guard retainedSamples>=frame.count,retainedSamples>0 else {return viewport}
+        var view=ScopeViewport(0..<retainedSamples)
+        let start=frame.first+retainedSamples-Int(historyEnd)
+        view.set(first:start+viewport.range.lowerBound,count:viewport.range.count)
+        return view
+    }
+
+    func moveHorizontal(_ view:ScopeViewport) {
+        if retainedSamples>0 {historyView=view}
+        else {viewport=view}
+    }
 
     func resetHistory() {
         retainedSamples=0
         historyView=nil
         historyTrace=nil
+        memoryOverview=nil
+        loadedWindow=nil
+        historyEnd=0
     }
 
     func zoomTime(_ factor:Double,anchor:Double=0.5) {
         guard factor.isFinite,factor>0 else {return}
-        if var view=historyView {
-            view.magnify(factor,anchor:anchor)
-            if view.range.count<=frame.count {
-                historyView=nil
-                historyTrace=nil
-                viewport=ScopeViewport(timeBounds)
-                viewport.set(first:Int(Double(frame.count-view.range.count)*anchor),count:view.range.count)
-            } else {historyView=view}
-        } else if retainedSamples>frame.count,Double(viewport.range.count)/factor>Double(frame.count) {
-            var view=ScopeViewport(0..<retainedSamples)
-            view.set(first:retainedSamples-viewport.range.count,count:viewport.range.count)
-            view.magnify(factor,anchor:1)
-            historyView=view
-        } else {viewport.magnify(factor,anchor:anchor)}
+        if historyView==nil,Double(viewport.range.count)/factor<=Double(frame.count) {
+            viewport.magnify(factor,anchor:anchor)
+            return
+        }
+        var view=horizontalView
+        view.magnify(factor,anchor:anchor)
+        moveHorizontal(view)
     }
 
     func refreshHistory(_ memory:RollingMemory) async {
-        guard inputs.isEmpty,frame.metadata.format=="live",channels==frame.channels else {
+        guard !locked else {return}
+        guard inputs.isEmpty,frame.metadata.format=="live" else {
             if retainedSamples>0 {resetHistory()}
             return
         }
-        let request=historyView,names=frame.channels
+        let request=historyView,template=frame,prior=page.id,math=appliedMath
         let scales=frame.unit==ScopeFrame.estimatedMV ? feedScales:nil
-        let (available,trace)=await Task.detached(priority:.userInitiated) { () -> (Int,DeskFeed.History?) in
-            let p=memory.progress
-            let bytes=memory.companion.map {p.intersection($0.progress)?.retained ?? 0} ?? p.retained
-            return (bytes/4,request.flatMap {DeskFeed.history(memory,view:$0,names:names,scales:scales)})
-        }.value
-        guard !Task.isCancelled,request==historyView,available>=frame.count else {return}
-        if available != retainedSamples {
-            retainedSamples=available
-            if let request {
-                var updated=ScopeViewport(0..<available)
-                if request.travel>0 {
-                    updated.set(first:available-request.bounds.count+request.range.lowerBound,count:request.range.count)
+        let last=historyEnd,loaded=loadedWindow
+        do {
+            typealias Result=(UInt64,DeskFeed.History,ScopeViewport?,DeskFeed.Window?,DeskPage?)
+            let result=try await Task.detached(priority:.userInitiated) { () throws -> Result? in
+                var p=memory.progress
+                if let peer=memory.companion {
+                    guard let common=p.intersection(peer.progress) else {return nil}
+                    p=common
                 }
-                historyView=updated
+                let available=p.retained/4,end=p.bytes/4
+                guard available>0,end != last || request != loaded else {return nil}
+                var selection=ScopeViewport(0..<available)
+                if let request,request.travel>0 {
+                    selection.set(first:available-request.bounds.count+request.range.lowerBound,count:request.range.count)
+                }
+                guard let overview=DeskFeed.overview(memory,progress:p,names:template.channels,scales:scales) else {return nil}
+                guard request != nil else {return (end,overview,nil,nil,nil)}
+                guard let window=try DeskFeed.window(memory,progress:p,view:selection,template:template,scales:scales) else {return nil}
+                let next=try DeskPage(window.frame,math:math,bins:window.bins,scales:scales)
+                return (end,overview,selection,window,next)
+            }.value
+            guard !Task.isCancelled,!locked,prior==page.id,request==historyView,
+                  let (end,overview,selection,window,next)=result else {return}
+            historyEnd=end
+            retainedSamples=overview.span
+            memoryOverview=overview
+            loadedWindow=selection
+            historyView=selection
+            historyTrace=window
+            if let next {
+                let oldA=a,oldB=b,oldCount=max(1,frame.count-1)
+                install(next,remember:false,preserve:true,resetRadio:false,scales:feedScales)
+                viewport=ScopeViewport(0..<frame.count)
+                a=min(frame.count-1,oldA*(frame.count-1)/oldCount)
+                b=min(frame.count-1,oldB*(frame.count-1)/oldCount)
+                await refreshAnalysis()
             }
-        }
-        if let trace {historyTrace=trace}
+        } catch {if !Task.isCancelled {analysisError=error.scopeDescription}}
     }
     @Published var cursors = false
     @Published var a = 0

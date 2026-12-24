@@ -107,19 +107,10 @@ struct Lane {
         let names = desk.visible
         let rows = desk.stacked ? max(1, names.count) : 1
         let divisions = rows == 1 ? 8 : rows == 2 ? 4 : 2
-        let history=desk.plot == .time && desk.historyView != nil ? desk.historyTrace:nil
-        let reference = history == nil ? desk.activeReference:nil
-        func limits(_ name:String) -> (Double,Double)? {
-            if let index=history?.traces[name] {
-                let pair=index.extrema(index.samples.indices)
-                return (index.samples[pair.low],index.samples[pair.high])
-            }
-            return desk.page.metrics[name].map {($0.minimum,$0.maximum)}
-        }
+        let reference = desk.activeReference
         var metrics = names.compactMap { desk.page.metrics[$0] }
         if let reference { metrics.append(reference.metrics) }
-        let overlayPeak = history == nil ? metrics.map {max(abs($0.minimum),abs($0.maximum))}.max() ?? 1 :
-            names.compactMap(limits).map {max(abs($0.0),abs($0.1))}.max() ?? 1
+        let overlayPeak = metrics.map {max(abs($0.minimum),abs($0.maximum))}.max() ?? 1
         // Preserve the difference between channels. A common DC offset
         // need not consume most of the height of a corrected overlay.
         let lower=metrics.map(\.minimum).min() ?? 0
@@ -128,10 +119,10 @@ struct Lane {
         let sharedCenter=centered ? (upper+lower)*0.5:0
         let sharedSpan=centered ? upper-lower:2*overlayPeak
         return names.enumerated().compactMap { k, name in
-            guard let index = history?.traces[name] ?? desk.page.index(name), let m = limits(name) else { return nil }
+            guard let index=desk.page.index(name),let m=desk.page.metrics[name] else {return nil}
             let fixed = name == desk.primary ? reference?.metrics : nil
-            let low = min(m.0, fixed?.minimum ?? m.0)
-            let high = max(m.1, fixed?.maximum ?? m.1)
+            let low = min(m.minimum, fixed?.minimum ?? m.minimum)
+            let high = max(m.maximum, fixed?.maximum ?? m.maximum)
             let center = desk.stacked ? (high + low) * 0.5 : sharedCenter
             let span = desk.stacked ? high - low : sharedSpan
             let fallback = desk.frame.unit == "V" ? 0.02 : 2.0
@@ -211,6 +202,10 @@ extension DeskModel {
     }
 
     func xValue(_ index: Int) -> String {
+        if let window=historyTrace,frame.metadata.format=="live",let interval=frame.intervalS {
+            let width=Double(window.span)/Double(frame.count)
+            return compact((Double(index-frame.count+1)-(Double(window.behind)+(width-1)/2)/width)*interval,"s",digits:7)
+        }
         if armed,frame.metadata.format=="live",frame.metadata.details["preview"]=="true",
            let interval=frame.intervalS {
             // A missed frame has no measured event, but its display origin
@@ -322,8 +317,8 @@ struct TimePlot: View {
 
     var body: some View {
         let lanes = Lane.make(desk)
-        let view = desk.historyView ?? desk.viewport
-        let selected = desk.historyView == nil ? hover.map { view.index(at: $0) }:nil
+        let view = desk.viewport
+        let selected = hover.map { view.index(at: $0) }
         VStack(spacing: 0) {
             GeometryReader { geometry in
                 let grid = PlotGeometry(geometry.size)
@@ -337,9 +332,7 @@ struct TimePlot: View {
                                 displayed[i].position=motion.position(lane.name,to:lane.position,at:now)
                             }
                         }
-                        if desk.historyView==nil || desk.historyTrace != nil {
-                            draw(&context, grid, view, displayed, selected)
-                        }
+                        draw(&context, grid, view, displayed, selected)
                     }
                 }
                 .task(id:motion?.start) {
@@ -374,7 +367,7 @@ struct TimePlot: View {
                     case .waveform: break
                     }
                     let first = view.index(at: grid.fraction(value.startLocation))
-                    if desk.cursors && desk.historyView==nil {
+                    if desk.cursors {
                         if cursorA == nil { cursorA = abs(first - desk.a) <= abs(first - desk.b) }
                         let target = view.index(at: grid.fraction(value.location))
                         if cursorA == true { desk.a = target } else { desk.b = target }
@@ -390,12 +383,12 @@ struct TimePlot: View {
                                 return
                             }
                         }
-                        let origin = dragStart ?? view
+                        let origin = dragStart ?? desk.horizontalView
                         dragStart = origin
                         let delta = Int((value.translation.width / grid.width * Double(origin.range.count)).rounded())
-                        let start=view.bounds.lowerBound + (origin.range.lowerBound-origin.bounds.lowerBound) - delta
-                        if desk.historyView != nil {desk.historyView?.set(first:start,count:origin.range.count)}
-                        else {desk.viewport.set(first:start,count:origin.range.count)}
+                        var moved=origin
+                        moved.set(first:origin.range.lowerBound-delta,count:origin.range.count)
+                        if moved != desk.horizontalView {desk.moveHorizontal(moved)}
                     }
                 }.onEnded { value in
                     switch axisDrag {
@@ -419,23 +412,13 @@ struct TimePlot: View {
                 }.onEnded { _ in magnification = 1 })
                 .accessibilityLabel(L("Time waveform, {0} samples", view.range.count))
             }
-            if let history=desk.historyView {
-                HStack {
-                    Text(L("History in RAM")+" · "+desk.duration(desk.historyTrace?.span ?? history.range.count))
-                    Text(L("Measurements use the analysis page.")).foregroundStyle(DeskColor.muted)
-                    Spacer()
-                    Button(L("Reset horizontal view")) {desk.historyView=nil}
-                }.font(.caption).padding()
-            } else {
-                readout(selected, lanes)
-                Overview(desk: desk, lanes: lanes).frame(height: 38).padding(.horizontal, 15).padding(.bottom, 12)
-            }
+            readout(selected, lanes)
+            Overview(desk: desk, lanes: lanes).frame(height: 38).padding(.horizontal, 15).padding(.bottom, 12)
         }
     }
 
     private func draw(_ context: inout GraphicsContext, _ g: PlotGeometry,
                       _ view: ScopeViewport, _ lanes: [Lane], _ selected: Int?) {
-        let history=desk.historyView == nil ? nil:desk.historyTrace
         let range = view.range
         let reference=desk.bufferReferenceIndex
         let guide=desk.sdShowHardwareTrigger ? desk.sdHardwareGuide:nil
@@ -445,19 +428,14 @@ struct TimePlot: View {
         let count = max(1, range.count - 1)
         func x(_ i: Int) -> CGFloat { g.x(Double(i - range.lowerBound) / Double(count)) }
         let gridTicks=desk.bufferSpan != nil && count%10==0 && g.width>=625 && !desk.sdTDCOrigin
-        func time(_ i:Int) -> String {
-            guard let history else {return desk.xValue(i)}
-            let age=history.behind+Int((Double(range.upperBound-1-i)*Double(history.span-1)/Double(count)).rounded())
-            return desk.duration(-age)
-        }
-        let tickLimit = time(range.upperBound-1).count > 10 ? max(1,Int(g.width/125)-1):10
+        let tickLimit = desk.xValue(range.upperBound-1).count > 10 ? max(1,Int(g.width/125)-1):10
         let ticks = min(gridTicks ? 10:5,range.count-1,tickLimit)
         for k in 0...ticks {
             let i = view.index(at: Double(k) / Double(max(1, ticks)))
-            g.label(time(i), x(i), g.y(1) + 14, &context,
+            g.label(desk.xValue(i), x(i), g.y(1) + 14, &context,
                     anchor: k == ticks && k > 0 ? .trailing : k == 0 ? .leading : .center)
         }
-        if desk.cursors && history==nil {
+        if desk.cursors {
             let left = max(g.left, x(min(desk.a, desk.b))), right = min(g.x(1), x(max(desk.a, desk.b)))
             if right > left {
                 context.fill(Path(CGRect(x: left, y: g.top, width: right - left, height: g.height)),
@@ -501,7 +479,7 @@ struct TimePlot: View {
                 axis.addLine(to: CGPoint(x: g.x(1), y: baseline))
                 context.stroke(axis, with: .color(lane.color.opacity(0.21)), style: StrokeStyle(lineWidth: 1, dash: [2, 5]))
             }
-            let path = lane.path(history == nil ? range:lane.index.samples.indices, g.rect)
+            let path = lane.path(range,g.rect)
             var trace = context
             let clip = CGRect(x: g.left, y: g.y(lane.position - lane.height / 2),
                               width: g.width, height: g.height * lane.height)
@@ -515,7 +493,24 @@ struct TimePlot: View {
                 trace.fill(band, with: .color(lane.color.opacity(0.23)))
                 trace.stroke(limits, with: .color(lane.color.opacity(0.8)), lineWidth: 1.15)
             }
-            if history==nil,lane.name == desk.primary, let ref = desk.activeReference, ref.frame.count >= range.upperBound {
+            if let summary=desk.page.moments[lane.name] {
+                var peaks=Path()
+                let columns=min(range.count,max(1,Int(g.width)))
+                for column in 0..<columns {
+                    let first=range.lowerBound+column*range.count/columns
+                    let last=range.lowerBound+(column+1)*range.count/columns
+                    var low:Int16=511,high:Int16 = -512
+                    for t in summary.tiles[first..<last] {
+                        low=min(low,summary.second ? t.lo1:t.lo0)
+                        high=max(high,summary.second ? t.hi1:t.hi0)
+                    }
+                    let u=g.x((Double(column)+0.5)/Double(columns))
+                    peaks.move(to:CGPoint(x:u,y:g.y(lane.y(Double(low)*summary.gain+summary.zero))))
+                    peaks.addLine(to:CGPoint(x:u,y:g.y(lane.y(Double(high)*summary.gain+summary.zero))))
+                }
+                trace.stroke(peaks,with:.color(lane.color.opacity(0.65)),lineWidth:1.2)
+            }
+            if lane.name == desk.primary, let ref = desk.activeReference, ref.frame.count >= range.upperBound {
                 trace.stroke(lane.path(range, g.rect, using: ref.index), with: .color(DeskColor.ink.opacity(0.78)),
                              style: StrokeStyle(lineWidth: 1.35, dash: [6, 4]))
                 g.label("REF " + desk.inputLabel(ref.name,source:ref.frame), g.x(1), 8, &context, anchor: .trailing, color: DeskColor.ink, size: 10)
@@ -574,14 +569,13 @@ struct TimePlot: View {
                 trace.fill(symbol,with:.color(DeskColor.well))
                 trace.stroke(symbol,with:.color(tint),lineWidth:1.6)
             }
-            if history==nil,range.count<=64 || (reference != nil && range.count<=512 && g.width>=5*CGFloat(count)) {
+            if range.count<=64 || (reference != nil && range.count<=512 && g.width>=5*CGFloat(count)) {
                 for i in range {
                     let y = g.y(lane.y(lane.index.samples[i]))
                     trace.fill(Path(ellipseIn: CGRect(x: x(i) - 2, y: y - 2, width: 4, height: 4)), with: .color(lane.color))
                 }
             }
         }
-        if history != nil {return}
         if let reference,range.contains(reference) {
             let u=x(reference)
             let tdc=guide?.fraction(in:range).map {g.x($0)}
@@ -710,18 +704,21 @@ struct Overview: View {
 
     var body: some View {
         let logical = desk.plot == .logic
-        let view = logical ? desk.busView : desk.viewport
+        let view = logical ? desk.busView : desk.horizontalView
+        let overview = logical ? nil:desk.memoryOverview
         GeometryReader { geo in
             Canvas { context, size in
                 let rect = CGRect(origin: .zero, size: size).insetBy(dx: 0, dy: 2)
                 if let lane = lanes.first(where: { $0.name == (logical ? desk.logic.data : desk.primary) }) ?? lanes.first {
-                    let source = lane.index.samples
-                    let ext = lane.index.extrema(view.bounds)
-                    let mini = Lane(name: lane.name, index: lane.index, color: lane.color,
+                    let index=overview?.traces[lane.name] ?? lane.index
+                    let source=index.samples
+                    let range=overview == nil ? view.bounds:source.indices
+                    let ext = index.extrema(range)
+                    let mini = Lane(name: lane.name, index: index, color: lane.color,
                                     center: (source[ext.low] + source[ext.high]) * 0.5,
                                     division: max(1e-280, source[ext.high] - source[ext.low]) * 1.2,
                                     position: 0.5, height: 1, divisions: 1, shift: 0)
-                    context.stroke(mini.path(view.bounds, rect), with: .color(lane.color.opacity(0.52)), lineWidth: 1)
+                    context.stroke(mini.path(range, rect), with: .color(lane.color.opacity(0.52)), lineWidth: 1)
                 }
                 let step = size.width / CGFloat(view.bounds.count)
                 let first = CGFloat(view.range.lowerBound - view.bounds.lowerBound) * step
@@ -734,7 +731,11 @@ struct Overview: View {
                 let fraction = min(1, max(0, value.location.x / max(1, geo.size.width)))
                 let first = Int((fraction * CGFloat(view.bounds.count)).rounded()) - view.range.count / 2
                 if logical { desk.busView.set(first: view.bounds.lowerBound + first, count: view.range.count) }
-                else { desk.viewport.set(first: view.bounds.lowerBound + first, count: view.range.count) }
+                else {
+                    var moved=view
+                    moved.set(first:view.bounds.lowerBound+first,count:view.range.count)
+                    if moved != view {desk.moveHorizontal(moved)}
+                }
             })
         }
         .background(DeskColor.raised, in: RoundedRectangle(cornerRadius: 3))

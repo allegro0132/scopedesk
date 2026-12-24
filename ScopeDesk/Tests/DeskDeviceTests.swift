@@ -831,15 +831,17 @@ enum DeskDeviceTests {
             desk.zoomTime(0.001)
             await desk.refreshHistory(memory)
             precondition(desk.historyView?.range.count==327680 && desk.historyTrace?.span==327680)
-            let trace=desk.historyTrace?.traces[desk.triggerChannel]?.samples
+            let trace=desk.memoryOverview?.traces[desk.triggerChannel]?.samples
             precondition(trace?.max()==256 && trace?.min()==0)
-            precondition(desk.viewport==view && desk.frame.count==8192)
+            precondition(desk.frame.count==327680 && desk.stats[desk.primary]?.count==327680)
             desk.zoomTime(4)
             desk.historyView?.pan(to:0)
             await desk.refreshHistory(memory)
             precondition(desk.historyTrace?.behind==245760 && desk.historyTrace?.span==81920)
             desk.zoomTime(10)
-            precondition(desk.historyView==nil && desk.viewport.range.count==8192)
+            await desk.refreshHistory(memory)
+            precondition(desk.frame.first==36864 && desk.viewport.range.count==8192)
+            desk.resetHistory()
         }
         print("One-shot setup: noise rejection, four modes, outliers, source, scale and Live rate transition passed")
         precondition(RollingMemory.sizes.map {DeskFeed.analysisSamples(capacityBytes:$0<<20)} ==
@@ -847,8 +849,10 @@ enum DeskDeviceTests {
         for size in [16,32] {
             let memory=try RollingMemory(rate:.mb200,capacityMiB:size)
             let block=Data(repeating:0,count:1<<20)
+            var pulse=block
+            pulse[1]=64
             for i in 0...size {
-                try memory.append(block,tail:Data(),at:UInt64(i*block.count),frames:i+1,highWater:1,us:UInt64(i+1)) {true}
+                try memory.append(i==1 ? pulse:block,tail:Data(),at:UInt64(i*block.count),frames:i+1,highWater:1,us:UInt64(i+1)) {true}
             }
             let desk=DeskModel()
             let source=DeskFeed.rolling(memory,"A")
@@ -858,6 +862,19 @@ enum DeskDeviceTests {
             desk.zoomTime(0.00001)
             await desk.refreshHistory(memory)
             precondition(desk.historyTrace?.span==memory.capacity/4 && desk.historyView?.travel==0)
+            let metrics=desk.stats[desk.primary]!
+            precondition(metrics.count==memory.capacity/4 && metrics.maximum==256 && metrics.minimum==0)
+            precondition(metrics.mean==256/Double(metrics.count) && abs(metrics.rms-256/sqrt(Double(metrics.count)))<1e-10)
+            precondition(desk.frame.values[desk.primary]?.first==0.5)
+            desk.zoomTime(1024,anchor:0)
+            await desk.refreshHistory(memory)
+            precondition(desk.frame.first==block.count/4 && desk.frame.values[desk.primary]?.first==256)
+            precondition(desk.stats[desk.primary]?.count==memory.capacity/4096)
+            var moved=desk.horizontalView
+            moved.pan(to:1)
+            desk.moveHorizontal(moved)
+            await desk.refreshHistory(memory)
+            precondition(desk.stats[desk.primary]?.maximum==0 && desk.horizontalView.position==1)
         }
         print("Live time axis: retained history, pan, peaks and wrapped 16/32 MiB limits passed")
     }

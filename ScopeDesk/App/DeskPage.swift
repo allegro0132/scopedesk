@@ -232,6 +232,35 @@ struct DeskRecording {
 }
 
 struct DeskPage {
+    struct Moments {
+        let tiles:[PXIeRollingTile]
+        let second:Bool
+        let gain,zero:Double
+
+        func measure(_ range:Range<Int>,timing:TraceMetrics,dt:Double) -> TraceMetrics {
+            var sum:Int64=0,squares:Int64=0
+            var lo:Int16=511,hi:Int16 = -512
+            for t in tiles[range] {
+                sum+=Int64(second ? t.sum1:t.sum0)
+                squares+=Int64(second ? t.squares1:t.squares0)
+                lo=min(lo,second ? t.lo1:t.lo0)
+                hi=max(hi,second ? t.hi1:t.hi0)
+            }
+            let count=range.count*512,n=Double(count),average=Double(sum)/n
+            let low=Double(lo)*gain+zero,high=Double(hi)*gain+zero
+            let mean=average*gain+zero
+            let ac=sqrt(max(0,Double(squares)/n-average*average))*gain
+            let rms=hypot(mean,ac)
+            return TraceMetrics(count:count,minimum:low,maximum:high,peakToPeak:high-low,mean:mean,
+                rms:rms,acRMS:ac,midLevel:(low+high)/2,risingEdges:timing.risingEdges,
+                fallingEdges:timing.fallingEdges,periodS:timing.periodS,frequencyHz:timing.frequencyHz,
+                positiveWidthS:timing.positiveWidthS,negativeWidthS:timing.negativeWidthS,
+                dutyCycle:timing.dutyCycle,riseTimeS:timing.riseTimeS,fallTimeS:timing.fallTimeS,
+                jitterRmsS:timing.jitterRmsS,crestFactor:rms>0 ? max(abs(low),abs(high))/rms:nil,
+                area:mean*Double(range.count)*dt)
+        }
+    }
+    let moments:[String:Moments]
     let id = UUID()
     let input: IndexedFrame
     let math: IndexedFrame?
@@ -239,10 +268,23 @@ struct DeskPage {
     var frame: ScopeFrame { input.frame }
     var channels: [String] { frame.channels + (math == nil ? [] : ["M"]) }
 
-    init(_ frame: ScopeFrame, math: DeskMath? = nil) throws {
+    init(_ frame: ScopeFrame, math: DeskMath? = nil,bins:[[PXIeRollingTile]]=[],
+         scales:[CenteredLevels.Scale]?=nil) throws {
         input = IndexedFrame(frame)
         self.math = try math.map { IndexedFrame(try $0.apply(frame)) }
         var stats = try frame.values.mapValues { try ScopeDSP.measure($0[...], intervalS: frame.intervalS ?? 1) }
+        var summaries=[String:Moments]()
+        if !bins.isEmpty {
+            for (i,name) in frame.channels.enumerated() {
+                let scale=scales?[i]
+                let summary=Moments(tiles:bins[i/2],second:i%2==1,gain:scale?.mvPerCode ?? 1,zero:scale?.zeroMV ?? 0)
+                summaries[name]=summary
+                if let timing=stats[name] {
+                    stats[name]=summary.measure(0..<frame.count,timing:timing,dt:frame.intervalS ?? 1)
+                }
+            }
+        }
+        moments=summaries
         if let values = self.math?.frame.values["M"] {
             stats["M"] = try ScopeDSP.measure(values[...], intervalS: frame.intervalS ?? 1)
         }
@@ -330,7 +372,8 @@ struct DeskPage {
         var result = Analysis(key: key, metrics: metrics)
         if range != 0..<frame.count {
             for name in channels {
-                result.metrics[name] = try ScopeDSP.measure(values(name, range), intervalS: dt)
+                let timing=try ScopeDSP.measure(values(name, range), intervalS: dt)
+                result.metrics[name] = moments[name]?.measure(range,timing:timing,dt:dt) ?? timing
             }
         }
         let x = try values(key.channel, range)

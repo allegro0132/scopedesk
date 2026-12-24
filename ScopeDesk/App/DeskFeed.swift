@@ -157,40 +157,69 @@ enum DeskFeed: Sendable {
         let traces:[String:PeakIndex]
     }
 
-    static func history(_ memory:RollingMemory,view:ScopeViewport,names:[String],
-                        scales:[CenteredLevels.Scale]?) -> History? {
-        var p=memory.progress
-        if let peer=memory.companion {
-            guard let common=p.intersection(peer.progress) else {return nil}
-            p=common
-        }
-        guard names.count==(memory.companion == nil ? 2:4),p.retained>0 else {return nil}
-        let tile=RollingMemory.tile/4
-        let raw=view.range.count<=131072
-        let step=raw ? 1:tile
-        let span=min(p.retained/4,((view.range.count+step-1)/step)*step)
-        let behind=min(p.retained/4-span,(view.bounds.upperBound-view.range.upperBound)/step*step)
-        var traces=[String:PeakIndex]()
-        for (board,source) in [memory,memory.companion].compactMap({$0}).enumerated() {
-            var values=[[Double](),[Double]()]
-            if raw {
-                let end=p.bytes/4-UInt64(behind),start=end-UInt64(span)
-                guard let (bytes,_)=copy(source,(start/2)..<((end+1)/2)) else {return nil}
-                bytes.withUnsafeBytes { data in
-                    for j in 0..<span {
-                        let offset=(j+Int(start%2))*4
-                        for i in 0..<2 {
-                            let word=data.loadUnaligned(fromByteOffset:offset+2*i,as:Int16.self)
-                            values[i].append(Double(Int16(littleEndian:word)>>6))
+    struct Window:Sendable {
+        let frame:ScopeFrame
+        let bins:[[PXIeRollingTile]]
+        let span,behind:Int
+    }
+
+    static func window(_ memory:RollingMemory,progress p:RollingMemory.Progress,
+                       view:ScopeViewport,template:ScopeFrame,scales:[CenteredLevels.Scale]?) throws -> Window? {
+        let boards=[memory,memory.companion].compactMap {$0}
+        guard template.channels.count==boards.count*2,p.retained>0 else {return nil}
+        let width=view.range.count>Waveform.maxSamples ? RollingMemory.tile/4:1
+        let span=min(p.retained/4,((view.range.count+width-1)/width)*width)
+        let behind=min(p.retained/4-span,(view.bounds.upperBound-view.range.upperBound)/width*width)
+        let end=p.bytes/4-UInt64(behind),start=end-UInt64(span)
+        var bins=[[PXIeRollingTile]](),values=[String:[Double]]()
+        for (k,board) in boards.enumerated() {
+            if width==1 {
+                guard let (data,_)=copy(board,(start/2)..<((end+1)/2)) else {return nil}
+                for i in 0..<2 {
+                    let index=k*2+i,scale=scales?[index]
+                    let gain=scale?.mvPerCode ?? 1,zero=scale?.zeroMV ?? 0
+                    values[template.channels[index]]=data.withUnsafeBytes { bytes in
+                        var samples=[Double](repeating:0,count:span)
+                        for j in samples.indices {
+                            let offset=(j+Int(start%2))*4+2*i
+                            let word=bytes.loadUnaligned(fromByteOffset:offset,as:Int16.self)
+                            samples[j]=Double(Int16(littleEndian:word)>>6)*gain+zero
                         }
+                        return samples
                     }
                 }
             } else {
-                guard let bins=source.view(columns:2048,latestGroups:span/2,shared:p,skipTiles:behind/tile) else {return nil}
-                for bin in bins.columns {
-                    values[0].append(Double(bin.lo0)); values[0].append(Double(bin.hi0))
-                    values[1].append(Double(bin.lo1)); values[1].append(Double(bin.hi1))
+                guard let tiles=board.historyTiles((start/UInt64(width))..<(end/UInt64(width))) else {return nil}
+                bins.append(tiles)
+                for i in 0..<2 {
+                    let index=k*2+i,scale=scales?[index]
+                    let gain=(scale?.mvPerCode ?? 1)/Double(width),zero=scale?.zeroMV ?? 0
+                    values[template.channels[index]]=tiles.map {Double(i==0 ? $0.sum0:$0.sum1)*gain+zero}
                 }
+            }
+        }
+        let dt=1/memory.rate.samplesPerSecond
+        var info=template.metadata
+        info.totalSamples=Int(end)/width
+        info.details["firstGroupSinceArm"]=String(start/2)
+        info.details["softwareReduction"]=width==1 ? "none":"liveMean512"
+        info.details["liveBinSamples"]=width==1 ? nil:String(width)
+        let frame=try ScopeFrame(channels:template.channels,values:values,unit:template.unit,
+            startS:(Double(start)+Double(width-1)/2)*dt,intervalS:dt*Double(width),
+            source:template.source,first:Int(start)/width,metadata:info)
+        return Window(frame:frame,bins:bins,span:span,behind:behind)
+    }
+
+    static func overview(_ memory:RollingMemory,progress p:RollingMemory.Progress,names:[String],
+                        scales:[CenteredLevels.Scale]?) -> History? {
+        guard names.count==(memory.companion == nil ? 2:4),p.retained>0 else {return nil}
+        var traces=[String:PeakIndex]()
+        for (board,source) in [memory,memory.companion].compactMap({$0}).enumerated() {
+            var values=[[Double](),[Double]()]
+            guard let bins=source.view(columns:2048,shared:p) else {return nil}
+            for bin in bins.columns {
+                values[0].append(Double(bin.lo0)); values[0].append(Double(bin.hi0))
+                values[1].append(Double(bin.lo1)); values[1].append(Double(bin.hi1))
             }
             for i in 0..<2 {
                 let k=2*board+i
@@ -201,7 +230,7 @@ enum DeskFeed: Sendable {
                 traces[names[k]]=PeakIndex(values[i])
             }
         }
-        return History(span:span,behind:behind,traces:traces)
+        return History(span:p.retained/4,behind:0,traces:traces)
     }
 
     // Keep every lock acquisition at the existing 16K-group limit. Old

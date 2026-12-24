@@ -382,13 +382,16 @@ struct DeskWorkspace: View {
                 }
             }
             DeskDivider(vertical: true).frame(height: 13)
-            Text(sampleCountText(frame.count)).font(mono())
+            Text(sampleCountText(desk.historyTrace?.span ?? frame.count)).font(mono())
             if frame.nominalClock, let dt=frame.intervalS {
                 Text(L("Nominal · {0}",compact(1/dt,"S/s"))).font(mono()).foregroundStyle(DeskColor.amber)
             } else {
                 Text(frame.intervalS.map { compact(1 / $0, "S/s") } ?? L("Unknown clock")).font(mono())
             }
-            if let width = frame.peakWidth {
+            if let width=frame.metadata.details["liveBinSamples"] {
+                Text(L("Average ×{0}",width)).foregroundStyle(DeskColor.accent)
+                    .help(L("Levels use all samples. Timing, spectrum and export use averages of 512 samples."))
+            } else if let width = frame.peakWidth {
                 Text(L("Peaks · {0} samples", width)).foregroundStyle(DeskColor.accent)
             } else if frame.metadata.details["acquisition"] == "average", let n = frame.metadata.details["averages"] {
                 Text(L("Average ×{0}", n)).foregroundStyle(DeskColor.accent)
@@ -533,14 +536,14 @@ struct DeskWorkspace: View {
                 Button { desk.toggleCursor() } label: { Label(L("Cursor"), systemImage: "arrow.left.and.right") }
                     .buttonStyle(Chip(color: DeskColor.blue, active: desk.cursors)).keyboardShortcut("k")
                 Button { desk.zoomTime(0.5) } label: { Image(systemName: "minus.magnifyingglass") }
-                    .disabled(desk.historyView.map {$0.travel==0} ?? (desk.viewport.travel == 0 && desk.retainedSamples<=desk.frame.count))
-                let zoom=Double(max(desk.retainedSamples,desk.viewport.bounds.count))/Double((desk.historyView ?? desk.viewport).range.count)
+                    .disabled(desk.horizontalView.travel==0)
+                let zoom=desk.horizontalView.zoom
                 Text((zoom>=1000 ? String(format:"%.0f",zoom):compact(zoom,digits:3))+"×")
                     .font(mono(11)).frame(minWidth:31)
                 Button { desk.zoomTime(2) } label: { Image(systemName: "plus.magnifyingglass") }
-                    .disabled(desk.historyView==nil && desk.viewport.range.count == 1)
+                    .disabled(desk.horizontalView.range.count==1)
                 Button {
-                    desk.historyView=nil
+                    if desk.retainedSamples>0 {desk.historyView=ScopeViewport(0..<desk.retainedSamples)}
                     desk.viewport = ScopeViewport(desk.timeBounds)
                     desk.placeCursors()
                 } label: { Image(systemName: "arrow.counterclockwise") }.help(L("Reset horizontal view")).keyboardShortcut("0")
@@ -634,7 +637,7 @@ private struct MeasurementsTable: View {
             HStack(spacing: 10) {
                 Image(systemName: "ruler").foregroundStyle(DeskColor.muted)
                 Text(L("Measurements")).font(.headline)
-                Text(sampleCountText(desk.gateRange.count)).font(mono(11)).foregroundStyle(DeskColor.muted)
+                Text(sampleCountText(desk.gateRange.count*(desk.page.moments.isEmpty ? 1:512))).font(mono(11)).foregroundStyle(DeskColor.muted)
                 if desk.plot == .time,DeskCycleMean.accepts(desk.frame) {
                     DeskCycleButton(frame:desk.frame,hz:desk.corrected?.report.nominalHz ?? desk.phaseReplay?.archive.nominalHz ?? 100e6)
                         .disabled(desk.locked)

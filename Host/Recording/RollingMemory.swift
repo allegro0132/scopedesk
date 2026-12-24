@@ -239,7 +239,7 @@ struct RollingDetail:Equatable,Sendable {
             out.reserveCapacity(samples)
             for i in at..<(at+samples) {
                 let a=code(i,0),b=code(i,1)
-                out.append(PXIeRollingTile(lo0:a,hi0:a,lo1:b,hi1:b))
+                out.append(PXIeRollingTile(lo0:a,hi0:a,lo1:b,hi1:b,sum0:0,sum1:0,squares0:0,squares1:0))
             }
             let first=begin+UInt64(at)
             return .init(progress:progress,firstSample:first,endSample:first+UInt64(samples),columns:out,
@@ -353,7 +353,7 @@ final class RollingMemory: @unchecked Sendable {
         guard Self.sizes.contains(capacityMiB),!paired || rate.pairSelector != nil else {throw Self.invalid}
         let n=capacityMiB<<20
         guard n>=2*rate.block,n%Self.tile==0 else {throw Self.invalid}
-        try StreamMemory.require((paired ? 2:1)*(n+n/256+rate.mappedBytes+4*rate.block))
+        try StreamMemory.require((paired ? 2:1)*(n+n/Self.tile*MemoryLayout<PXIeRollingTile>.stride+rate.mappedBytes+4*rate.block))
         companion=paired ? try RollingMemory(rate:rate,capacityMiB:capacityMiB,bufferSamples:bufferSamples):nil
         guard let storage=malloc(n) else {throw Self.invalid}
         guard let bins=malloc(n/Self.tile*MemoryLayout<PXIeRollingTile>.stride) else {
@@ -546,6 +546,28 @@ final class RollingMemory: @unchecked Sendable {
         let kept=metrics().groups
         guard !failed,range.lowerBound>=kept.lowerBound,range.upperBound<=kept.upperBound else {return nil}
         return (copyOut(startByte:range.lowerBound*8,count:Int(range.upperBound-range.lowerBound)*8),preview)
+    }
+
+    // Absolute tile indices. Copy short runs, oldest first, so a wrap can
+    // invalidate a request but can never mix generations in one result.
+    func historyTiles(_ range:Range<UInt64>) -> [PXIeRollingTile]? {
+        let size=UInt64(Self.tile),limit=capacity/Self.tile
+        guard !range.isEmpty,range.count<=limit else {return nil}
+        var result=[PXIeRollingTile]()
+        result.reserveCapacity(range.count)
+        var cursor=range.lowerBound
+        while cursor<range.upperBound {
+            let start=Int(cursor%UInt64(limit))
+            let n=min(4096,limit-start,Int(range.upperBound-cursor))
+            guard lock.try() else {return nil}
+            let valid = !failed && range.upperBound<=written/size &&
+                cursor >= (written-UInt64(metrics().retained))/size
+            if valid {result.append(contentsOf:UnsafeBufferPointer(start:tiles+start,count:n))}
+            lock.unlock()
+            guard valid else {return nil}
+            cursor+=UInt64(n)
+        }
+        return result
     }
 
     /// Stale selections are rejected. Group numbers are absolute from ARM,

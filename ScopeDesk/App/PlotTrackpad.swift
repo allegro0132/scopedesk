@@ -55,7 +55,7 @@ struct PlotTrackpad: NSViewRepresentable {
             }
             guard desk.plot == .time || desk.plot == .logic else { return false }
             let grid = PlotGeometry(bounds.size)
-            let original = desk.plot == .logic ? desk.busView : (desk.historyView ?? desk.viewport)
+            let original = desk.plot == .logic ? desk.busView : desk.horizontalView
             var view = original
             if event.type == .smartMagnify {
                 scrolling = nil
@@ -90,8 +90,7 @@ struct PlotTrackpad: NSViewRepresentable {
             }
             if view != original {
                 if desk.plot == .logic { desk.busView = view }
-                else if desk.historyView != nil {desk.historyView=view}
-                else { desk.viewport = view }
+                else {desk.moveHorizontal(view)}
             }
             return true
         }

@@ -156,13 +156,18 @@ static inline int PXIeRollingAck(PXIeRingControl *c,uint32_t index) {
 enum { PXIeRollingTileBytes=2048 };
 typedef struct PXIeRollingTile {
     int16_t lo0, hi0, lo1, hi1;
+    // Host-only history index. 512 signed ten-bit values per input.
+    int32_t sum0, sum1, squares0, squares1;
 } PXIeRollingTile;
 
 static inline void PXIeRollingEnvelope(const int16_t *src,PXIeRollingTile *tiles,uint32_t count) {
     for (uint32_t i=0;i<count;++i) {
         int16_t a=INT16_MAX,b=INT16_MIN,c=INT16_MAX,d=INT16_MIN;
+        int32_t s=0,t=0,u=0,v=0;
         for (unsigned j=0;j<PXIeRollingTileBytes/2;j+=2) {
             const int16_t x=src[j],y=src[j+1];
+            const int32_t m=x>>6,n=y>>6;
+            s+=m; t+=n; u+=m*m; v+=n*n;
             if (x<a) a=x;
             if (x>b) b=x;
             if (y<c) c=y;
@@ -170,6 +175,8 @@ static inline void PXIeRollingEnvelope(const int16_t *src,PXIeRollingTile *tiles
         }
         tiles[i].lo0=a/64; tiles[i].hi0=b/64;
         tiles[i].lo1=c/64; tiles[i].hi1=d/64;
+        tiles[i].sum0=s; tiles[i].sum1=t;
+        tiles[i].squares0=u; tiles[i].squares1=v;
         src+=PXIeRollingTileBytes/2;
     }
 }
@@ -180,6 +187,8 @@ static inline void PXIeRollingReduce(const PXIeRollingTile *tiles,uint32_t capac
     for (uint32_t i=0;i<width;++i) {
         const uint32_t to=(uint32_t)((uint64_t)(i+1)*count/width);
         PXIeRollingTile x=tiles[p];
+        // Reduced display columns carry extrema only.
+        x.sum0=x.sum1=x.squares0=x.squares1=0;
         while (used<to) {
             const PXIeRollingTile y=tiles[p];
             if (y.lo0<x.lo0) x.lo0=y.lo0;
