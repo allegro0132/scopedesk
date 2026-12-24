@@ -393,7 +393,7 @@ struct DeskInspector: View {
                     Text(L("Shift"))
                     Slider(value: style.shift, in: -1...1)
                 }
-                Button(L("Reset")) { desk.vertical[name] = nil }
+                Button(L("Reset")) { desk.resetVertical(name) }
             }
             DeskHint(L("Scroll vertically with two fingers on the waveform to zoom the selected channel. The input range and samples stay unchanged."))
         }
@@ -452,10 +452,9 @@ struct DeskInspector: View {
                     } else {
                         number(L("Level"), $desk.trigger.level, desk.frame.unit)
                     }
-                    if let stats = desk.page.metrics[desk.triggerChannel] {
+                    if desk.page.metrics[desk.triggerChannel] != nil {
                         Button("50%") {
-                            desk.trigger.level = stats.midLevel
-                            if desk.armed { desk.search() }
+                            desk.centerTriggerLevel()
                         }
                     }
                 }

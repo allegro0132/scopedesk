@@ -22,7 +22,11 @@ Live sets the initial zoom from the configured memory window. In paired Live, th
 
 During Live, click the sample count beside **Live** in the header to resize both cards together. The minimum per card is 1 MiB at 4, 20, 80 or 125 MB/s and 16 MiB at 200 MB/s or higher. All sizes support timed and continuous recording. Growing preserves existing data. Shrinking asks for confirmation and keeps the newest data. Finish any clip copy or recording before resizing.
 
-**Find triggers** searches the retained raw samples common to the active cards. Yellow ticks mark events in the overview. Press ⌘0 to see the full buffer. Drag ↔T or the trigger position slider to move the dashed line and time origin. A yellow dot marks the actual event when the window reaches a boundary. Pulse width, holdoff and event indices use raw samples.
+**Find triggers** searches the retained raw samples common to the active cards. Zooming out or pressing ⌘0 aligns the triggered edge with ↔T. Areas outside the retained interval stay blank. The overview shows the full history in acquisition order, with yellow ticks for events. Drag the selection to inspect another interval.
+
+Panning the plot or the overview keeps the trigger line and percentage fixed. Use the top ↔T handle or the position slider to change trigger position. Drag the ↕ handle on the right edge to adjust the level.
+
+Live uses the retained history to set the vertical scale and initial trigger level, even when the preview shows only one plateau. In free run, click **50%** to use the midpoint of the retained levels, or **Auto setup once** to set hysteresis and vertical scale as well. Refreshing the display preserves manual trigger levels.
 
 Open **Record Live** to choose a recording type. **Stop recording** closes the recording and leaves Live running. **Stop Live** ends acquisition and finishes any active recording.
 

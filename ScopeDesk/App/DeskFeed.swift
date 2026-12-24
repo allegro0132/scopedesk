@@ -213,6 +213,11 @@ enum DeskFeed: Sendable {
     struct History:Sendable {
         let span:Int
         let traces:[String:PeakIndex]
+        func levels(_ name:String)->ClosedRange<Double>? {
+            guard let trace=traces[name],!trace.samples.isEmpty else {return nil}
+            let pair=trace.extrema(trace.samples.indices)
+            return trace.samples[pair.low]...trace.samples[pair.high]
+        }
     }
 
     struct Window:Sendable {

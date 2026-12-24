@@ -273,6 +273,40 @@ final class DeskModel: ObservableObject {
     @Published var historyView:ScopeViewport?
     @Published private(set) var historyTrace:DeskFeed.Window?
     @Published private(set) var memoryOverview:DeskFeed.History?
+    private(set) var liveLevels=[String:ClosedRange<Double>]()
+    private var initialTrigger:(channel:String,level:Double,band:Double)?
+
+    // A preview may contain only one plateau. Use both rails from common
+    // history and ignore small changes in the noise extrema between frames.
+    private func updateLiveLevels(_ overview:DeskFeed.History) {
+        for name in frame.channels {
+            guard let levels=overview.levels(name) else {continue}
+            if let prior=liveLevels[name] {
+                let margin=(prior.upperBound-prior.lowerBound)*0.15
+                if levels.lowerBound>=prior.lowerBound-margin && levels.upperBound<=prior.upperBound+margin {continue}
+                if let style=vertical[name],style.baseDivision != nil || style.gain != 1 {continue}
+            }
+            liveLevels[name]=levels
+        }
+        guard let seed=initialTrigger else {return}
+        initialTrigger=nil
+        guard !armed,triggerChannel==seed.channel,trigger.level==seed.level,trigger.hysteresis==seed.band,
+              let levels=overview.levels(triggerChannel),levels.upperBound>levels.lowerBound else {return}
+        trigger.level=(levels.lowerBound+levels.upperBound)/2
+        trigger.hysteresis=(levels.upperBound-levels.lowerBound)*0.05
+    }
+
+    func resetVertical(_ name:String) {
+        vertical[name]=nil
+        liveLevels[name]=memoryOverview?.levels(name)
+    }
+
+    func centerTriggerLevel() {
+        if let levels=memoryOverview?.levels(triggerChannel),levels.upperBound>levels.lowerBound {
+            trigger.level=(levels.lowerBound+levels.upperBound)/2
+        } else if let stats=page.metrics[triggerChannel] {trigger.level=stats.midLevel}
+        if armed {search(keepingView:frame.metadata.format=="live")}
+    }
     private var historyEnd:UInt64=0
     private var loadedWindow:ScopeViewport?
     private var loadedFull=false
@@ -282,8 +316,21 @@ final class DeskModel: ObservableObject {
     private var seekTrigger=false
     private var trackZoomTrigger=false
     private var positionEvent:Int?
+    private var panTriggerSample:Int?
+    var overviewTriggerIndex:Int? {
+        guard armed,retainedSamples>0 else {return nil}
+        if let panTriggerSample {
+            let index=panTriggerSample-memoryStart
+            return (0..<retainedSamples).contains(index) ? index:nil
+        }
+        if historyTrace != nil {return rawHistoryHit?.index}
+        guard let match else {return nil}
+        let index=frame.first+match.index-memoryStart
+        return (0..<retainedSamples).contains(index) ? index:nil
+    }
     func setTriggerPosition(_ fraction:Double) {
         guard fraction.isFinite,!locked else {return}
+        panTriggerSample=nil
         if retainedSamples>0,historyView != nil || viewport.travel>0 {
             if positionEvent==nil {
                 if let hit=rawHistoryHit {positionEvent=memoryStart+hit.index}
@@ -331,6 +378,7 @@ final class DeskModel: ObservableObject {
 
     func followLatest() {
         guard let view=historyView else {return}
+        panTriggerSample=nil
         trackZoomTrigger=false
         followSpan=view.range.count
         if view.range.count<=262144 {
@@ -366,6 +414,13 @@ final class DeskModel: ObservableObject {
 
     func moveHorizontal(_ view:ScopeViewport) {
         if retainedSamples>0 {
+            // Moving the view must not select another edge at the same
+            // fraction of the new view. Keep the acquired trigger sample.
+            if view.travel==0 || !armed {panTriggerSample=nil}
+            else if panTriggerSample==nil,let index=overviewTriggerIndex {
+                panTriggerSample=memoryStart+index
+            }
+            historyRevision+=1
             trackZoomTrigger=false
             positionEvent=nil
             seekTrigger=false
@@ -381,10 +436,13 @@ final class DeskModel: ObservableObject {
         historyView=nil
         historyTrace=nil
         memoryOverview=nil
+        liveLevels.removeAll()
+        initialTrigger=nil
         loadedWindow=nil
         historyEnd=0
         scannedTrigger=nil
         scannedChannel=nil
+        panTriggerSample=nil
         trackZoomTrigger=false
         positionEvent=nil
         seekTrigger=false
@@ -406,6 +464,7 @@ final class DeskModel: ObservableObject {
         view.magnify(factor,anchor:lock ? trigger.position:anchor)
         if shift != 0 {view.set(first:view.range.lowerBound-shift,count:view.range.count)}
         moveHorizontal(view)
+        if lock {panTriggerSample=nil}
         trackZoomTrigger=lock
     }
 
@@ -430,7 +489,7 @@ final class DeskModel: ObservableObject {
         let changed=triggerChanged || full != loadedFull
         let seekTriggerRequested=seekTrigger
         let seek=seekTriggerRequested || (triggerChanged && loaded != nil) || (trackZoomTrigger && settings != nil && !full)
-        let pinned=positionEvent
+        let pinned=positionEvent ?? (triggerChanged ? nil:panTriggerSample)
         do {
             typealias HistoryUpdate=(UInt64,DeskFeed.History,ScopeViewport?,DeskFeed.Window?,DeskPage?)
             let result=try await Task.detached(priority:.userInitiated) { () throws -> HistoryUpdate? in
@@ -507,7 +566,11 @@ final class DeskModel: ObservableObject {
             }
             historyEnd=end
             retainedSamples=overview.span
+            if triggerChanged || selection?.travel==0 || (panTriggerSample ?? Int.max)<memoryStart {
+                panTriggerSample=nil
+            }
             memoryOverview=overview
+            updateLiveLevels(overview)
             loadedWindow=selection
             if full && !loadedFull {timeSelection=(viewport,a,b)}
             if !full && next != nil {timeSelection=nil}
@@ -566,6 +629,11 @@ final class DeskModel: ObservableObject {
         channelTriggers[triggerChannel]=trigger
         var settings=trigger
         if let saved=channelTriggers[name] {settings=saved}
+        else if let levels=memoryOverview?.levels(name) {
+            settings.level=(levels.lowerBound+levels.upperBound)/2
+            settings.hysteresis=(levels.upperBound-levels.lowerBound)*0.05
+            settings.position=0.5
+        }
         else if let m=page.metrics[name] {
             settings.level=m.midLevel
             settings.hysteresis=m.peakToPeak*0.02
@@ -918,6 +986,7 @@ final class DeskModel: ObservableObject {
 
     func search(keepingView:Bool=false) {
         guard !locked else { return }
+        panTriggerSample=nil
         if historySource != nil,retainedSamples>0,armed,historyView != nil || !keepingView {
             if historyView==nil {historyView=horizontalView}
             historyRevision+=1
@@ -1031,9 +1100,13 @@ final class DeskModel: ObservableObject {
             lastSetup = nil
             vertical = [:]
             hidden = []
+            liveLevels.removeAll()
+            memoryOverview=nil
+            initialTrigger=nil
             if hits == nil, let m = page.metrics[triggerChannel] {
                 trigger.level = m.midLevel
                 trigger.hysteresis = m.peakToPeak * 0.01
+                if frame.metadata.format=="live" {initialTrigger=(triggerChannel,trigger.level,trigger.hysteresis)}
             }
         }
         if frame.intervalS == nil && plot.needsClock || names.count < 2 && plot.needsPair { plot = .time }

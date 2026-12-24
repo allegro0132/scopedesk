@@ -108,21 +108,26 @@ struct Lane {
         let rows = desk.stacked ? max(1, names.count) : 1
         let divisions = rows == 1 ? 8 : rows == 2 ? 4 : 2
         let reference = desk.activeReference
-        var metrics = names.compactMap { desk.page.metrics[$0] }
-        if let reference { metrics.append(reference.metrics) }
-        let overlayPeak = metrics.map {max(abs($0.minimum),abs($0.maximum))}.max() ?? 1
+        var levels = names.compactMap { name -> ClosedRange<Double>? in
+            if let live=desk.liveLevels[name] {return live}
+            guard let m=desk.page.metrics[name] else {return nil}
+            return m.minimum...m.maximum
+        }
+        if let reference {levels.append(reference.metrics.minimum...reference.metrics.maximum)}
+        let overlayPeak = levels.map {max(abs($0.lowerBound),abs($0.upperBound))}.max() ?? 1
         // Preserve the difference between channels. A common DC offset
         // need not consume most of the height of a corrected overlay.
-        let lower=metrics.map(\.minimum).min() ?? 0
-        let upper=metrics.map(\.maximum).max() ?? 0
+        let lower=levels.map(\.lowerBound).min() ?? 0
+        let upper=levels.map(\.upperBound).max() ?? 0
         let centered=desk.frame.metadata.details["firDisplay"] != nil && upper>lower
         let sharedCenter=centered ? (upper+lower)*0.5:0
         let sharedSpan=centered ? upper-lower:2*overlayPeak
         return names.enumerated().compactMap { k, name in
             guard let index=desk.page.index(name),let m=desk.page.metrics[name] else {return nil}
             let fixed = name == desk.primary ? reference?.metrics : nil
-            let low = min(m.minimum, fixed?.minimum ?? m.minimum)
-            let high = max(m.maximum, fixed?.maximum ?? m.maximum)
+            let bounds=desk.liveLevels[name] ?? (m.minimum...m.maximum)
+            let low = min(bounds.lowerBound, fixed?.minimum ?? bounds.lowerBound)
+            let high = max(bounds.upperBound, fixed?.maximum ?? bounds.upperBound)
             let center = desk.stacked ? (high + low) * 0.5 : sharedCenter
             let span = desk.stacked ? high - low : sharedSpan
             let fallback = desk.frame.unit == "V" ? 0.02 : 2.0
@@ -303,6 +308,8 @@ struct TimePlot: View {
     }
 
     private func dragTarget(_ p:CGPoint,_ grid:PlotGeometry,_ lanes:[Lane],_ view:ScopeViewport) -> AxisDrag {
+        if showAxes,desk.frame.metadata.format=="live",p.y<=grid.top,
+           abs(p.x-positionX(view,grid))<=15 {return .position(view)}
         if p.x < grid.left {
             let boxes=desk.stacked ? [:] : Lane.overlayLabels(lanes,in:grid)
             if let lane=lanes.first(where:{desk.stacked ? abs(grid.y($0.position)-p.y) <= grid.height*$0.height/2 : boxes[$0.name]?.contains(p)==true}) {
@@ -311,6 +318,9 @@ struct TimePlot: View {
         }
         guard showAxes,let lane=lanes.first(where:{$0.name==desk.triggerChannel}) else {return .waveform}
         let y=grid.y(min(lane.position+lane.height/2,max(lane.position-lane.height/2,lane.y(desk.trigger.level))))
+        if desk.frame.metadata.format=="live" {
+            return p.x>=grid.x(1)-4 && abs(p.y-y)<=12 ? .level(lane):.waveform
+        }
         if abs(p.y-y) <= (p.x >= grid.x(1)-14 ? 12:5), !desk.cursors || p.x >= grid.x(1)-14 {
             return .level(lane)
         }
@@ -629,10 +639,8 @@ struct TimePlot: View {
         if showAxes {
             let u=positionX(view,g)
             g.rule(u,color:DeskColor.amber,&context,dashed:true)
-            if let window=desk.historyTrace,let hit=desk.rawHistoryHit {
-                let local=hit.index-(desk.retainedSamples-window.behind-window.span)
-                let actual=window.aligned ? u:g.x(Double(local)/Double(max(1,window.span-1)))
-                context.fill(Path(ellipseIn:CGRect(x:actual-3,y:g.top,width:6,height:6)),with:.color(DeskColor.amber))
+            if desk.alignedTriggerSample != nil {
+                context.fill(Path(ellipseIn:CGRect(x:u-3,y:g.top,width:6,height:6)),with:.color(DeskColor.amber))
             }
             context.fill(Path(roundedRect:CGRect(x:u-15,y:0,width:30,height:16),cornerRadius:4),with:.color(DeskColor.amber))
             g.label("↔T",u,8,&context,color:DeskColor.background,size:11,weight:.bold)
@@ -758,9 +766,8 @@ struct Overview: View {
                 let box = CGRect(x: first, y: 0, width: max(3, step * CGFloat(view.range.count)), height: size.height)
                 context.fill(Path(box), with: .color(DeskColor.accent.opacity(0.09)))
                 context.stroke(Path(box.insetBy(dx: 0.5, dy: 0.5)), with: .color(DeskColor.accent.opacity(0.72)), lineWidth: 1)
-                if !logical,desk.armed,overview != nil {
-                    let measured=desk.historyTrace?.aligned==true ? desk.rawHistoryHit:nil
-                    let x=measured.map {CGFloat($0.index)*step} ?? (first+CGFloat(view.range.count-1)*step*desk.trigger.position)
+                if !logical,overview != nil,let index=desk.overviewTriggerIndex {
+                    let x=CGFloat(index)*step
                     context.fill(Path(CGRect(x:x-1,y:0,width:2,height:size.height)),with:.color(DeskColor.amber))
                 }
             }
