@@ -1264,7 +1264,7 @@ enum DeskDeviceTests {
             precondition(edge>previous && edge%period==period/2)
             previous=edge
             let delay=requested.range.lowerBound-desk.bufferTriggerMarker!
-            let start=max(desk.memoryStart,min(desk.memoryStart+desk.retainedSamples-4096,edge+delay))
+            let start=edge+delay
             precondition(desk.frame.count==4096 && desk.frame.first==start)
             precondition(desk.pannedTriggerLocal==edge-start)
             precondition(desk.memoryStart==Int(memory.progress.groups.lowerBound)*2)
@@ -1291,6 +1291,52 @@ enum DeskDeviceTests {
         await desk.refreshHistory(memory)
         precondition(desk.panTrigger==nil && desk.frame.first>absolute && desk.match != nil)
         print("Live trigger: overview aligned across 17 DMA phases, four pans and 32 fresh transfers")
+    }
+
+    static func checkLiveBoundaryAlignment() async throws {
+        let memory=try RollingMemory(rate:.mb200,capacityMiB:16)
+        let source=DeskFeed.rolling(memory,"A"),desk=DeskModel()
+        desk.prepareHistory(source)
+        let period=50000,span=117756
+        var baseline=[Int:[Double]]()
+        for i in 0..<26 {
+            let start=Int(memory.progress.bytes)
+            var block=Data(count:1<<20)
+            block.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+                let words=raw.bindMemory(to:Int16.self)
+                for j in 0..<(words.count/2) {
+                    words[2*j]=(start/4+j)%period<period/2 ? 300<<6:0
+                    words[2*j+1]=Int16(i)<<6
+                }
+            }
+            try memory.append(block,tail:Data(),at:UInt64(start),frames:i+1,highWater:1,us:UInt64(i+1)) {true}
+            if i==0 {continue}
+            if i==1 {
+                _=try await desk.updateFeed(source,samples:8192,estimate:false,after:nil)
+                desk.setAnalysisWindow(524288,memory:memory)
+                desk.trigger.level=150
+                desk.trigger.hysteresis=5
+                desk.setTriggerPosition(0.527)
+                await desk.refreshHistory(memory)
+                continue
+            }
+            let side=i<14 ? 0:1
+            if i==2 || i==14 {
+                var view=desk.horizontalView
+                view.set(first:side*(524288-span),count:span)
+                desk.moveHorizontal(view)
+            }
+            await desk.refreshHistory(memory)
+            guard let event=desk.panTrigger else {throw RollingMemory.invalid}
+            let first=desk.horizontalView.range.lowerBound
+            precondition(first==side*(524288-span) && desk.frame.count==span)
+            precondition(desk.frame.first-event.index==first-desk.bufferTriggerMarker!)
+            precondition(desk.memoryStart==Int(memory.progress.bytes)/4-524288)
+            let signal=desk.frame.values[desk.triggerChannel]!
+            if let prior=baseline[side] {precondition(signal==prior)}
+            else {baseline[side]=signal}
+        }
+        print("Live 50 MS/s: both analysis boundaries, 24 DMA phases, all 117756 samples aligned")
     }
 
     static func checkAnalysisWindow() async throws {
@@ -1357,6 +1403,7 @@ enum DeskDeviceTests {
     }
 
     static func checkFeed() async throws {
+        try await checkLiveBoundaryAlignment()
         try await checkAnalysisWindow()
         try await checkLivePlateau()
         try await checkFullWindowLock()

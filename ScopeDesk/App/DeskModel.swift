@@ -596,6 +596,7 @@ final class DeskModel: ObservableObject {
         let panned=triggerPanned && request?.travel != 0
         let targetFraction=committedTarget,plotPosition=plotTriggerPosition
         let seek=settings != nil && !full
+        let priorEvent=changed || seekTriggerRequested ? nil:historyTrace?.selectedEvent
         do {
             typealias HistoryUpdate=(UInt64,DeskFeed.History,ScopeViewport?,DeskFeed.Window?,DeskPage?)
             let result=try await Task.detached(priority:.userInitiated) { () throws -> HistoryUpdate? in
@@ -629,14 +630,19 @@ final class DeskModel: ObservableObject {
                 var selectedEvent:TriggerSearch.Match?
                 if !full || analysisLimit != nil,let settings,let i=template.channels.firstIndex(of:channel),settings.length<=available {
                     let target=Int((Double(available-1)*targetFraction).rounded())
-                    // Always search at the buffer setpoint. Moving the viewport
-                    // changes the delay from that edge, never the search target.
+                    // Preserve the requested delay even at either end. A read
+                    // starting at hit-offset fits iff 0 <= hit-offset <= travel.
                     let offset=(panned ? target:selection.index(at:plotPosition))-selection.range.lowerBound
+                    let fitting=seek && selection.travel>0 ? offset...(offset+selection.travel):nil
+                    // Moving within one acquisition must not choose a different
+                    // cycle. On new data prefer the closest complete window.
+                    let sameFrame=end==last && available==previousCount && panned
                     guard let board=i<2 ? memory:memory.companion,
                           let scan=try DeskFeed.scan(board,available:p.groups,input:i,scale:scales?[i],
-                                                     settings:settings,target:target,snapshot:captured) else {return nil}
+                                                     settings:settings,target:target,snapshot:captured,
+                                                     fitting:fitting) else {return nil}
                     var matches=scan.matches
-                    if let hit=scan.nearestFitting ?? scan.nearest {
+                    if let hit=(sameFrame ? priorEvent:nil) ?? scan.nearestFitting ?? scan.nearest {
                         selectedEvent=hit
                         if seek {
                             selection.set(first:hit.index-offset,count:selection.range.count)
