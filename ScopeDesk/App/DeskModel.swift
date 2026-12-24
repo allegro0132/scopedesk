@@ -454,7 +454,10 @@ final class DeskModel: ObservableObject {
             return
         }
         var view=horizontalView
-        view.magnify(factor,anchor:armed && !triggerPanned ? trigger.position:anchor)
+        let centered=bufferTriggerMarker.map {abs(view.index(at:trigger.position)-$0)<=1} ?? false
+        let align=armed && !triggerPanned && (factor<1 || centered)
+        view.magnify(factor,anchor:align ? trigger.position:anchor)
+        if align {view.pan(to:trigger.position)}
         moveHorizontal(view,panning:false)
     }
 
