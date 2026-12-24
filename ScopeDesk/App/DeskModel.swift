@@ -1774,8 +1774,7 @@ final class DeskModel: ObservableObject {
     #endif
 
     #if PXIE_NATIVE_DESK
-    // The requested output follows the same binding across Hardware, Live
-    // and fixed Buffer. One owner at a time controls the physical pin.
+    // Hardware and Live share a binding. One owner at a time controls the pin.
     @Published private(set) var squareSources=Set<String>()
     var squareSource:String? { squareSources.isEmpty ? nil : squareSources.sorted().joined() }
     @Published private(set) var squareActive=false
@@ -1827,7 +1826,7 @@ final class DeskModel: ObservableObject {
             return liveCard=="AB" ? memory.companion != nil : name==liveCard
         }
         guard squareSources.isEmpty,squareLease==nil else {return false}
-        return name==selected || (showingLive ? liveCard=="AB":bufferPaired || !devices.bufferMode)
+        return name==selected || (showingLive ? liveCard=="AB":!devices.bufferMode)
     }
 
     func startSquare(_ name:String) {
@@ -1899,10 +1898,6 @@ final class DeskModel: ObservableObject {
     }
     @Published var liveCapacity=128
     var bufferReference: DeskBufferReference?
-    @Published var bufferRate = RollingRate.mb200
-    @Published var bufferSamples = 65536
-    @Published var bufferPaired = false
-    @Published var bufferFixed = true
     @Published private(set) var bufferCapture: RollingMemory?
     @Published var liveCard="A" {
         didSet {if liveCard=="AB" && liveRate.pairSelector==nil {liveRate = .mb200}}
@@ -1975,6 +1970,7 @@ final class DeskModel: ObservableObject {
 
     func presentLive() {
         guard !locked else {return}
+        devices.bufferMode=false
         if liveRecording==nil {
             if liveCard != "AB" || liveTarget?.livePairAvailable != true {
                 liveCard=devices.selectedCard ?? request.card
@@ -1992,7 +1988,7 @@ final class DeskModel: ObservableObject {
     @Published private(set) var lastContinuous:URL?
     @Published private(set) var recordWarning:String?
 
-    func recordLive() {
+    func recordLive(samples:Int?=nil) {
         guard let memory=liveActive,continuous==nil,!sdStopping else {return}
         let panel=NSSavePanel()
         panel.allowedContentTypes=[UTType(filenameExtension:"scope") ?? .data]
@@ -2002,7 +1998,8 @@ final class DeskModel: ObservableObject {
         guard panel.runModal()==NSApplication.ModalResponse.OK,let url=panel.url,
               memory===liveActive,continuous==nil,!sdStopping else {return}
         do {
-            let writer=try DeskContinuous(memory:memory,card:liveCard=="AB" ? "A":liveCard,url:url,seconds:recordSeconds)
+            let writer=try DeskContinuous(memory:memory,card:liveCard=="AB" ? "A":liveCard,url:url,
+                                          seconds:samples==nil ? recordSeconds:0,samples:samples)
             continuous=writer
             recordWarning=nil
             Task {
@@ -2057,25 +2054,26 @@ final class DeskModel: ObservableObject {
     #if PXIE_NATIVE_DESK
     /// A bounded DMA acquisition at a hardware-selected clock. It owns its
     /// memory independently so a stopped Live history is never replaced.
-    func captureBuffer() {
-        guard let target=liveTarget, let name=bufferCard, bufferReady, squareCompatible(name),
-              let record=DeskBufferRequest(rate:bufferRate,card:name,samples:bufferSamples) else {return}
-        let selectedInput=devices.input + (name=="AB" && devices.selectedCard=="B" ? 2:0)
+    func captureLivePoints(_ samples:Int) {
+        let name=liveCard
+        guard pointCaptureReady,let target=liveTarget,
+              let record=DeskBufferRequest(rate:liveRate,card:name,samples:samples) else {return}
         do {
             let memory=try RollingMemory(rate:record.rate,capacityMiB:32,paired:name=="AB",bufferSamples:record.samples)
             // For paired calibration the driver routes the pin after the
             // shared start pulse. Use the last requested span of the DMA
             // block so a short record does not contain only setup time.
             let calibration=squareSource
-            let wiring=devices.bufferConnections
+            let wiring=devices.liveConnections
+            liveError=nil
             bufferCapture=memory
             busy=true
-            status=L("Capturing Buffer…")
+            status=L("Capturing samples…")
             Task {
                 defer {bufferCapture=nil; busy=false; scheduleInventory()}
                 do {
                     try await handoffSquare(memory,card:name)
-                    let (page,updated)=try await Task.detached(priority:.userInitiated) {
+                    let (clip,updated)=try await Task.detached(priority:.userInitiated) {
                         let capture=try SD200Live.capture(target,card:name,memory:memory)
                         guard !memory.stopRequested, capture.receipt.droppedFromHistory==0, capture.groups>=record.samples/2 else {throw SD200Plan.changed}
                         let start=calibration==nil ? 0:capture.groups-record.samples/2
@@ -2093,29 +2091,21 @@ final class DeskModel: ObservableObject {
                         metadata.totalSamples=raw.count
                         metadata.details["retainedGroups"]=String(raw.count/2)
                         let frame=try ScopeFrame(channels:raw.channels,values:raw.values,unit:raw.unit,
-                            startS:0,intervalS:raw.intervalS,source:"PXIe-5160 · "+name+" · Buffer",
+                            startS:0,intervalS:raw.intervalS,source:"PXIe-5160 · "+name+" · Live",
                             first:0,metadata:metadata)
-                        return (try DeskPage(frame),try? InstrumentStatus.scan())
+                        return (DeskFeed.Clip(frame),try? InstrumentStatus.scan())
                     }.value
                     if !waitingForDevice, hardware?.cards==target.cards { hardware=updated }
                     guard !memory.stopRequested else {status=L("Stopped");return}
-                    appliedMath=nil
-                    lastRequest=nil
-                    armed=false
-                    install(page)
-                    plot = .time
-                    hidden=[]
-                    primary=page.frame.channels[min(selectedInput,page.frame.channels.count-1)]
-                    secondary=page.frame.channels[selectedInput ^ 1]
-                    placeCursors()
-                    status=L("Buffer · {0} samples per input",page.frame.count)
+                    streamClip=clip
+                    status=L("Live · {0} samples per input",clip.frame.count)
                 } catch {
                     stopSquare()
                     if memory.stopRequested {status=L("Stopped")}
-                    else {self.error=error.scopeDescription;status=error.scopeDescription}
+                    else {liveError=error.scopeDescription;status=error.scopeDescription}
                 }
             }
-        } catch {self.error=error.scopeDescription}
+        } catch {liveError=error.scopeDescription}
     }
     #endif
 
@@ -2834,7 +2824,7 @@ final class DeskModel: ObservableObject {
     /// carry that click across a device, trigger or segment selection change.
     func prepareBufferEdge(_ target:SD200Target,start:Bool,confirmedDisconnected:Bool=false) {
         let origin=devices.observation,source=discovery
-        guard devices.bufferMode,!bufferFixed,!locked,!waitingForDevice,!devices.scanning,
+        guard devices.bufferMode,!locked,!waitingForDevice,!devices.scanning,
               !devices.rechecking,origin.trusted==hardware,hardware?.cards==target.cards,
               let name=devices.selectedCard,!devices.trigger,squareSource==nil else {return}
         let menu=SD200Operations.buffer(SD200SingleStreams(target,preferred:sdSeconds).actions,preferred:devices.preferred)
@@ -2847,7 +2837,7 @@ final class DeskModel: ObservableObject {
                   devices.preferred==before.preferred,devices.edgeA==before.edgeA,devices.edgeB==before.edgeB,
                   devices.sharedEdge==before.sharedEdge,devices.pathB.position==before.pathB.position,
                   devices.segmentsA==before.segmentsA,devices.segmentsB==before.segmentsB,
-                  devices.segmentsAB==before.segmentsAB,!bufferFixed,squareSource==nil,
+                  devices.segmentsAB==before.segmentsAB,squareSource==nil,
                   let plan=bufferPlan(target,menu:menu) else {
                 error=L("Buffer settings changed or are unsupported. Check the trigger level and segment count.")
                 return
@@ -3311,7 +3301,7 @@ final class DeskModel: ObservableObject {
     }
     private func submitSD200(_ plan:SD200Plan,probe:Bool) {
         #if PXIE_NATIVE_DESK
-        guard squareSource==nil,squareLease==nil else {error=L("Switch off PFI 1 or use Fixed length.");return}
+        guard squareSource==nil,squareLease==nil else {error=L("Switch off PFI 1 or use Live.");return}
         #endif
         guard !locked,!waitingForDevice,plan.pfi1==probe, request.source == .device,
               let initial=hardware,initial.cards == plan.target.cards else { return }
@@ -3345,7 +3335,7 @@ final class DeskModel: ObservableObject {
             devices.pair.resetStart()
         }
         sdTransfer=DeskTransfer(plan)
-        let edgeAnalysis=devices.bufferMode && !bufferFixed && plan.action.readsInput
+        let edgeAnalysis=devices.bufferMode && plan.action.readsInput
         if plan.action.seconds>0 { sdStop = stop }
         request.monitorCache = false
         hardware = nil

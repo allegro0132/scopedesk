@@ -266,7 +266,7 @@ struct SD200Controls: View {
                             DeskHint(L("Use Clock sync to continue this reference session or capture the two test points."))
                         } else if !target.hasLiveHistory || target.canResumeBuffer {
                             #if PXIE_NATIVE_DESK
-                            if desk.devices.bufferMode,!desk.bufferFixed,let name=desk.devices.selectedCard,
+                            if desk.devices.bufferMode,let name=desk.devices.selectedCard,
                                desk.devices.preferred == .hardware,desk.canConfigureEdge(name,target:target) {
                                 bufferOptions(target,name)
                             } else {actions(target)}
@@ -427,7 +427,7 @@ struct SD200Controls: View {
         let states=target.cards.map(\.probe)
         let single=SD200SingleStreams(target,preferred:desk.sdSeconds)
         let seconds=single.seconds
-        let menu=SD200Operations.buffer(single.actions,preferred:desk.devices.preferred)
+        let menu=SD200Operations.buffer(single.actions,preferred:desk.devices.preferred,edgesOnly:desk.devices.bufferMode)
         let rates=SD200SingleStreams.RateChoices(menu.actions,preferred:desk.sdRate)
         let choices=menu.actions.filter {$0.bulkRate==rates.selected}
         let continuing = !choices.isEmpty && choices.allSatisfy(DeskStreamSession.needsA)

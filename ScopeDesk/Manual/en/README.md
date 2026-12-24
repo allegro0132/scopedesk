@@ -10,7 +10,7 @@ If a device check fails, choose **Reset** to release both idle driver sessions. 
 
 ## Analyze a running capture
 
-Choose **Live** for a rolling waveform or **Buffer** for a fixed sample count or triggered segments. Both use the main ScopeDesk workspace. Choose a plot in the toolbar to open its analysis controls. **Time** returns to acquisition controls. Select **Bus** next to **Counter** for digital traces, protocol settings and decoded events. Select another analysis tab to switch views. The decode range and analog measurement range are independent. **Hold display** freezes the analysis frame. **Stop** ends acquisition. Export uses the selected frame and measurement range.
+Choose **Live** for a rolling waveform or a fixed sample count, and **Buffer** for hardware-triggered segments. Both use the main ScopeDesk workspace. Choose a plot in the toolbar to open its analysis controls. **Time** returns to acquisition controls. Select **Bus** next to **Counter** for digital traces, protocol settings and decoded events. Select another analysis tab to switch views. The decode range and analog measurement range are independent. **Hold display** freezes the analysis frame. **Stop** ends acquisition. Export uses the selected frame and measurement range.
 
 With the pointer over a plot, swipe horizontally with three fingers to switch analysis views without interrupting acquisition or recording. Option–Left and Option–Right also work. On Time and Bus plots, pinch to zoom and slide two fingers horizontally to pan the enlarged trace. Double-tap with two fingers to zoom at the pointer or restore the full span. Swipe and Smart Zoom depend on macOS trackpad settings.
 
@@ -30,6 +30,7 @@ Open **Record Live** to choose a recording type. **Stop recording** closes the r
 | --- | --- |
 | Capture history | The measurement range, including the visible window or cursor interval if selected. In **Acquire**, choose a point count and position for raw ADC codes. Save the clip as a `.scope` file before taking another. |
 | Timed recording | New samples from the next acknowledged block for the chosen duration. The final block is trimmed to the nearest two-sample group. |
+| Record by sample count | Records new data to a `.scope` file until each input reaches the chosen count. Live continues running. |
 | Continuous recording | New samples until you stop recording. The file can span many turns of the rolling window. |
 
 Choose a new `.scope` filename. ScopeDesk writes one recording for all inputs and publishes it when recording stops. Double-click it in Finder, choose **Open**, or select **Open last recording**. Use the slider to seek or **Play** to advance through analysis pages. Playback checks each block as it is read. It does not load the entire recording into memory.
@@ -40,15 +41,17 @@ Choose a disk that can sustain the combined input rate. At 200 MB/s per card, tw
 
 ### Continuous PFI 1 output
 
-Use **… → PFI 1 square wave** in Hardware, Live or fixed-length Buffer. A+B Live supports independent switches and simultaneous output. If both are on, stopping Live releases both. Prepare both cards at 1 Vpp, 1 MΩ, DC, 20 MHz with v308. Use a 10× high-impedance probe and connect ground first. Disconnect other sources and terminators. Never join outputs or drive a 50 Ω input directly.
+Use **… → PFI 1 square wave** in Hardware or Live. A+B Live supports independent switches and simultaneous output. If both are on, stopping Live releases both. Prepare both cards at 1 Vpp, 1 MΩ, DC, 20 MHz with v308. Use a 10× high-impedance probe and connect ground first. Disconnect other sources and terminators. Never join outputs or drive a 50 Ω input directly.
 
-The nominal 1 kHz, 50% source can be switched during Live without stopping acquisition. In Buffer choose **Fixed length** and enable output before capture. Allow several cycles in the record. At 50 MS/s, 262144 points span about 5.24 ms. The driver releases and re-arms the route across acquisition transitions, so phase continuity is not guaranteed. The switch reports driver state, not measured voltage. Edge segments require output off. The original 64 ms test remains available on the PFI 1 jack.
+The nominal 1 kHz, 50% source can be switched during Live without stopping acquisition. For a single capture, enable output before choosing **Record by sample count**. At 50 MS/s, 262144 points span about 5.24 ms. The driver releases and re-arms the route across acquisition transitions, so phase continuity is not guaranteed. The switch reports driver state, not measured voltage. Edge segments require output off. The original 64 ms test remains available on the PFI 1 jack.
+
+### Single capture in Live
+
+With Live stopped, choose **Live → Record by sample count**. Select 8192, 32768, 65536, 131072, 262144 or 524288 samples per input to start immediately at the selected Live rate. The result opens as a clip and preserves Live history. Save the clip before replacing it. Driver v306 offers 16 single-card rates (1–166.67 MS/s) and eight dual-card rates (1–69.44 MS/s).
 
 ### Set up Buffer
 
-Choose **Buffer → Fixed length**. The Live card selection, active front end and sample rate carry over. You can change the rate and samples per input without changing Live. Check the actual rate shown before starting. Driver v306 offers 16 single-card rates (1–166.67 MS/s) and eight dual-card rates (1–69.44 MS/s).
-
-Buffer copies the Live connection settings per channel. Adjust them if needed and choose **Start capture**. Live and fixed-length capture use 1 MΩ. The 50 Ω and shared edge tests require disconnected cables. Wiring is user-declared. Check ratings and grounding; external levels and triggering remain unverified. Levels refer to the card input, with a separate tip threshold estimate for 10× probes.
+Buffer copies the Live connection settings per channel. Adjust them if needed and choose **Start capture**. Live uses 1 MΩ. The 50 Ω and shared edge tests require disconnected cables. Wiring is user-declared. Check ratings and grounding; external levels and triggering remain unverified. Levels refer to the card input, with a separate tip threshold estimate for 10× probes.
 
 **Edge segments** runs at a fixed nominal 2.5 GS/s per input. Live edge alignment supplies the trigger input and slope when available. A calibrated level within range is rounded to the nearest hardware step. Check the displayed trigger settings. Change the segment count, pre-trigger or level directly, or expand **Advanced options** in the sidebar. Use the same start button after editing.
 

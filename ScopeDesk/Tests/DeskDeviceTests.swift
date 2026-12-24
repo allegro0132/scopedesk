@@ -737,7 +737,19 @@ enum DeskDeviceTests {
             }
         }
         let timed=try writer("timer",0.001)
+        func points(_ n:Int)throws -> DeskContinuous {
+            try DeskContinuous(memory:memory,card:"A",url:dir.appendingPathComponent("points-\(n).scope"),samples:n)
+        }
+        precondition((try? points(8193))==nil)
+        let exact=try points(65536),interrupted=try points(524288)
         try append(23)
+        interrupted.finish()
+        let partial=try interrupted.run()
+        precondition(!partial.complete && partial.groups==groups)
+        let batch=try exact.run()
+        precondition(batch.complete && batch.groups==32768 && batch.cards==["A","B"])
+        let clip=try DeskContinuousFile(exact.url).snapshot(offset:0,samples:65536).frame
+        precondition(clip.count==65536 && clip.channels.count==4)
         let t=try timed.run()
         precondition(t.groups==25000 && t.complete && !memory.stopRequested && !peer.stopRequested)
         let player=DeskModel()

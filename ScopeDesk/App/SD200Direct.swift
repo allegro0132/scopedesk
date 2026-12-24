@@ -260,10 +260,12 @@ struct SD200AnalogPaths: Encodable, Equatable {
 struct SD200Operations {
     // Stream transport remains available to legacy readers and driver tests.
     // Live owns all recording. Only setup and Buffer are offered here.
-    static func buffer(_ actions:[SD200Action],preferred:SD200Operation?) -> Self {
+    static func buffer(_ actions:[SD200Action],preferred:SD200Operation?,edgesOnly:Bool=true) -> Self {
         let available=actions.filter {
-            let group=SD200Operation($0).group
-            return group == .setup || group == .finite
+            let operation=SD200Operation($0)
+            if operation.group == .setup {return true}
+            if edgesOnly {return operation == .hardware || operation == .sharedInput}
+            return operation.group == .finite
         }
         return Self(available,preferred:preferred)
     }

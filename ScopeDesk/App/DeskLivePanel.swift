@@ -77,7 +77,7 @@ struct DeskNavigation: View {
             }.disabled(buffer == nil && desk.locked)
             #if PXIE_NATIVE_DESK
             if desk.squareSource != nil || ((inLive || device) && desk.liveRecording?.replay != true &&
-                (inLive || !desk.devices.bufferMode || desk.bufferFixed)) {
+                (inLive || !desk.devices.bufferMode)) {
                 DeskSquareOutput(desk:desk)
             }
             #endif
@@ -212,10 +212,25 @@ struct DeskLivePanel:View {
         }
     }
 
+    private var pointMenu:some View {
+        Menu(L("Record by sample count")) {
+            ForEach(DeskBufferRequest.lengths,id:\.self) { n in
+                let clock=active ? rate:desk.liveRate
+                Button(L("{0} samples per input · {1}",String(n),compact(Double(n)/clock.samplesPerSecond,"s"))) {
+                    if active {desk.recordLive(samples:n);return}
+                    #if PXIE_NATIVE_DESK
+                    desk.captureLivePoints(n)
+                    #endif
+                }
+            }
+        }.disabled(active ? desk.sdStopping || desk.continuous != nil : !ready || !desk.pointCaptureReady)
+    }
+
     private var recordMenu:some View {
         Menu {
             Button(L("Capture history"),action:captureClip)
                 .disabled(copying || analysis.serial==1)
+            if desk.continuous==nil {pointMenu}
             if active && desk.continuous==nil {
                 Menu(L("Timed recording")) {
                     ForEach([0.1,0.5,1.0,2.0,5.0,10.0,30.0,60.0,300.0],id:\.self) {seconds in
@@ -244,6 +259,7 @@ struct DeskLivePanel:View {
     private var clipSettings:some View {
         VStack(alignment:.leading,spacing:8) {
             Text(L("Record Live")).font(.headline)
+            if desk.continuous==nil {pointMenu}
             if active && desk.continuous==nil {
                 Picker(L("Record Live"),selection:$recordMode) {
                     Text(L("Capture history")).tag(0)
@@ -460,6 +476,9 @@ struct DeskLivePanel:View {
             }
         }
         .onChange(of:active) { _ in held=false;fraction=1;selected=1;refresh(buffer) }
+        .onChange(of:desk.streamClip.map(ObjectIdentifier.init)) { clip in
+            if clip != nil {showClip=true}
+        }
         .onChange(of:detail) { _ in if !held {refresh(buffer)} }
         .onChange(of:fraction) { _ in if !held {refresh(buffer)} }
         .onChange(of:edgeOnB) { _ in if !held {refresh(buffer)} }
@@ -890,6 +909,11 @@ struct DeskLivePanel:View {
     }
 
     @ViewBuilder private var startControls:some View {
+        if desk.bufferCapture != nil {
+            Button(L("Stop"),action:desk.stop)
+        } else {
+            pointMenu
+        }
         Button {desk.startLive()} label: {
             Label(L("Start Live"),systemImage:"play.fill").frame(maxWidth:.infinity)
         }.buttonStyle(.borderedProminent).tint(DeskColor.accent)

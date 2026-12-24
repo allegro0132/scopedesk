@@ -71,20 +71,27 @@ struct DeskTests {
         precondition(ring.stopAfterBytes==262144 && ring.companion?.stopAfterBytes==262144)
         let live=try RollingMemory(rate:.mb200,capacityMiB:16)
         precondition(live.stopAfterBytes==nil)
+        let actions:[SD200Action]=[.manual("A"),.input("A"),.jointInput,.fullEdge("B")]
+        let edges=SD200Operations.buffer(actions,preferred:.local)
+        precondition(edges.offered == [.hardware,.sharedInput] && edges.selected == .hardware)
+        precondition(SD200Operations.buffer(actions,preferred:.local,edgesOnly:false).selected == .local)
         let model=DeskModel()
         await model.refreshDevices(using:F.feed(F.status(F.prepared(front:true))))
         model.liveRate = .mb80
-        model.bufferRate = .mb400
         model.bufferReference=DeskBufferReference(card:"B",input:1,rising:false)
         model.openBuffer()
-        precondition(model.bufferFixed && model.bufferCard=="B" && model.devices.input==1)
-        precondition(model.liveRate == .mb80 && model.bufferRate == .mb400 && !model.devices.edgeB.rising)
-        precondition(model.bufferReady && !model.armed && model.bufferCapture==nil)
-        model.bufferPaired=true
-        precondition(!model.bufferReady)
+        precondition(model.devices.bufferMode && model.devices.selectedCard=="B" && model.devices.input==1)
+        precondition(model.liveRate == .mb80 && !model.devices.edgeB.rising)
+        precondition(!model.pointCaptureReady && !model.armed && model.bufferCapture==nil)
         model.openHardwareSettings()
-        precondition(!model.bufferReady && !model.devices.bufferMode)
+        precondition(!model.pointCaptureReady && !model.devices.bufferMode)
         model.presentLive()
+        model.liveCard="B"
+        model.liveRate = .mb400
+        precondition(model.pointCaptureReady)
+        model.liveCard="AB"
+        model.liveRate = .mb400
+        precondition(!model.pointCaptureReady)
         model.liveCard="A"
         model.liveRate = .mb80
         model.devices.liveConnections["A",1]=true
@@ -92,7 +99,7 @@ struct DeskTests {
         model.devices.edgeB.ac0=true
         model.bufferReference=DeskBufferReference(card:"A",input:1,rising:false,levelMV:-45.1)
         model.openBuffer()
-        precondition(model.bufferRate == .mb80 && model.bufferCard=="A" && !model.bufferPaired)
+        precondition(model.liveRate == .mb80 && model.devices.selectedCard=="A" && !model.pointCaptureReady)
         precondition(model.devices.edgeA.input==1 && !model.devices.edgeA.rising)
         precondition(model.devices.edgeA.steps(1000) == -90)
         precondition(model.devices.bufferConnections["A",1] && !model.devices.bufferConnections["A",0])
@@ -103,7 +110,6 @@ struct DeskTests {
         precondition(model.devices.bufferConnections.accepts("B",loadMask:3))
         model.devices.bufferConnections["A",1]=false
         precondition(model.devices.liveConnections["A",1])
-        model.bufferFixed=false
         model.openBuffer()
         model.devices.segmentsA.depth = .four
         model.devices.edgeA.setSteps(71)

@@ -798,15 +798,12 @@ extension DeskModel {
         guard !locked else {return}
         let fromLive=showingLive && liveRecording?.replay != true
         if fromLive {
-            bufferPaired = (liveRecording?.cards ?? liveCard)=="AB"
-            bufferRate = liveRecording?.receipt.rate ?? liveRate
             devices.bufferConnections=devices.liveConnections
             // Live always uses DC, 1 MΩ and zero offset. Never resurrect a
             // prior Buffer relay request when returning from Live.
             devices.edgeA.resetPath()
             devices.edgeB.resetPath()
         }
-        if bufferPaired && bufferRate.pairSelector == nil {bufferRate = .mb200}
         let selected = !devices.trigger && devices.displaying && !showingLive ?
             devices.selectedCard.map { DeskBufferReference(card:$0,input:devices.input,rising:nil) }:nil
         let reference = bufferReference ?? selected ?? (showingLive && liveRecording?.replay != true ?
@@ -822,7 +819,7 @@ extension DeskModel {
     private func selectBufferMethod() {
         if let target=hardware.flatMap({try? SD200Target($0)}) {
             let menu=SD200Operations.buffer(SD200SingleStreams(target,preferred:sdSeconds).actions,preferred:devices.preferred)
-            if let method=menu.options(.finite).first,menu.selected?.group != .finite || devices.preferred==nil {
+            if let method=menu.options(.finite).first,menu.selected?.group != .finite || devices.preferred != menu.selected {
                 selectMethod(method,for:target)
             }
         }
@@ -1131,19 +1128,18 @@ struct DeskBufferTimeout {
 
 extension DeskModel {
     var bufferTimeout:DeskBufferTimeout? {
-        guard devices.displaying,devices.bufferMode,!bufferFixed,!devices.trigger,
+        guard devices.displaying,devices.bufferMode,!devices.trigger,
               let name=devices.selectedCard,let hardware,devices.observation.trusted==hardware,
               let target=try? SD200Target(hardware) else {return nil}
         return DeskBufferTimeout(target,card:name)
     }
-    var bufferCard: String? {
-        guard let card=devices.selectedCard,!devices.trigger else {return nil}
-        return bufferPaired ? "AB":card
-    }
-    var bufferReady: Bool {
-        guard bufferFixed, devices.displaying, devices.bufferMode, !showingLive, !locked, !waitingForDevice,
+    var pointCaptureReady: Bool {
+        guard showingLive,!locked,!readingTables,!waitingForDevice,continuous==nil,
               !devices.scanning, !devices.rechecking, request.source == .device, devices.observation.trusted == hardware,
-              let name=bufferCard,let target=liveTarget else {return false}
-        return target.liveAvailable(card:name,rate:bufferRate)
+              let target=liveTarget else {return false}
+        #if PXIE_NATIVE_DESK
+        guard squareCompatible(liveCard) else {return false}
+        #endif
+        return target.liveAvailable(card:liveCard,rate:liveRate)
     }
 }

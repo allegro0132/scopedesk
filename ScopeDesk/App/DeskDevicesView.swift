@@ -241,7 +241,7 @@ struct DeskDeviceWorkspace: View {
                     #if PXIE_NATIVE_DESK
                     DeskDriverGuide(desk:desk)
                     #endif
-                    if devices.bufferMode && !desk.bufferFixed,let target=desk.hardware.flatMap({try? SD200Target($0)}) {
+                    if devices.bufferMode,let target=desk.hardware.flatMap({try? SD200Target($0)}) {
                         if target.hasLiveHistory && !target.canResumeBuffer {
                             Label(L("Buffer unavailable. Check the last transfer and driver status."),systemImage:"exclamationmark.triangle")
                                 .foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
@@ -285,7 +285,7 @@ struct DeskDeviceWorkspace: View {
                         if let match,settingsFirst {
                             DeskJointShelf(desk:desk,match:match).id(DeskDeviceJump.Place.recordings)
                         }
-                        if !(devices.bufferMode && (desk.bufferFixed || desk.bufferTimeout != nil)), !devices.trigger, let target = desk.hardware.flatMap({ try? SD200Target($0) }) {
+                        if desk.bufferTimeout == nil, !devices.trigger, let target = desk.hardware.flatMap({ try? SD200Target($0) }) {
                             let paths=desk.analogPaths(target)
                             if !paths.isEmpty {DeskAnalogPanel(desk:desk,target:target,paths:paths)}
                         }
@@ -443,9 +443,7 @@ struct DeskDeviceWorkspace: View {
         } else if let name = devices.selectedCard, let status = desk.hardware,
                   let target = try? SD200Target(status), status.card(name) == item {
             let edge = name == "A" ? $desk.devices.edgeA : $desk.devices.edgeB
-            if devices.bufferMode && desk.bufferFixed {
-                DeskModuleDetails(endpoint:item)
-            } else if let draft=desk.groupEditor(target),desk.sdProfiles.count==2,
+            if let draft=desk.groupEditor(target),desk.sdProfiles.count==2,
                let first=desk.sdProfiles.first,first.card=="A",
                first.registryID==target.cards[0].identity,
                let p=first.qualified(TomicFrontPreset(snapshot:target.cards[0].probe)) {
@@ -886,7 +884,7 @@ private struct DeskDeviceMethods: View {
     let target: SD200Target
     var body: some View {
         let streams = SD200SingleStreams(target, preferred:desk.sdSeconds)
-        let menu = SD200Operations.buffer(streams.actions,preferred:desk.devices.preferred)
+        let menu = SD200Operations.buffer(streams.actions,preferred:desk.devices.preferred,edgesOnly:desk.devices.bufferMode)
         if menu.groups == [.setup] {
             DeskSetupSteps(target:target)
         } else if let current = menu.selected {
@@ -1129,22 +1127,7 @@ struct DeskConnectionControls: View {
                 DeskSection(L("Trigger timeout"),"clock") {
                     DeskHint(timeout.detail)
                     DeskHint(timeout.retry ? L("Retry with the same trigger settings.") :
-                        L("Fixed length captures immediately without waiting for an edge."))
-                }.id(DeskDeviceJump.Place.controls)
-            } else if devices.bufferMode && desk.bufferFixed && desk.liveTarget != nil {
-                DeskSection(L("Fixed length"),"memorychip") {
-                    #if PXIE_NATIVE_DESK
-                    if let name=desk.bufferCard,desk.squareSource==nil {
-                        DeskConnectionPicker(wiring:$desk.devices.bufferConnections,card:name)
-                            .disabled(desk.locked)
-                    }
-                    #endif
-                    DeskHint(L("The hardware clock sets the sample rate. Each input retains the requested number of samples. Live history stays in RAM."))
-                    if let name=desk.bufferCard,let record=DeskBufferRequest(rate:desk.bufferRate,card:name,samples:desk.bufferSamples) {
-                        LabeledContent(L("Duration"),value:compact(record.seconds,"s"))
-                        LabeledContent(L("Samples per input"),value:String(record.samples))
-                        Text("÷"+String(record.rate.divisor)+" · "+compact(record.rate.samplesPerSecond,"S/s",digits:7)).font(mono(12))
-                    }
+                        L("Use Live to record by sample count without an edge."))
                 }.id(DeskDeviceJump.Place.controls)
             } else if !devices.list.isEmpty || desk.sdRecording != nil {
                 DeskDivider()
@@ -1317,66 +1300,13 @@ struct DeskDriverGuide: View {
 /// Keep the start command outside both scrolling panes.
 struct DeskBufferBar: View {
     @ObservedObject var desk: DeskModel
-    @State private var typedRate = ""
     private var devices: DeskDevices { desk.devices }
     private var target: SD200Target? { desk.hardware.flatMap {try? SD200Target($0)} }
-    private var rates: [RollingRate] {
-        RollingRate.choices(paired:desk.bufferPaired,version:target?.version)
-    }
-    private var validRate: Bool {
-        if typedRate.isEmpty {return rates.contains(desk.bufferRate)}
-        guard let n=Double(typedRate), n.isFinite, n>0 else {return false}
-        return DeskBufferRequest.nearest(n*1e6,among:rates)==desk.bufferRate
-    }
     private var settings:some View {
         HStack(spacing:14) {
-            Picker("Buffer",selection:$desk.bufferFixed) {
-                Text(L("Fixed length")).tag(true)
-                Text(L("Edge segments")).tag(false)
-            }.labelsHidden().pickerStyle(.segmented).frame(width:220)
-                .onChange(of:desk.bufferFixed) { fixed in
-                    if !fixed {desk.openBuffer()}
-                }
-            if desk.bufferFixed {
-                Picker(L("Card"),selection:Binding(get:{desk.bufferCard ?? ""},set:{ name in
-                    desk.bufferPaired=name=="AB"
-                    if let i=devices.list.firstIndex(where:{$0.port==(name=="B" ? 3:2)}) {
-                        desk.focusDevice(i,input:min(1,devices.input))
-                    }
-                    if !rates.contains(desk.bufferRate) {desk.bufferRate = .mb200}
-                    typedRate=""
-                })) {
-                    if desk.bufferCard==nil {Text("—").tag("")}
-                    Text("A").tag("A")
-                    Text("B").tag("B")
-                    Text("A+B").tag("AB")
-                }.labelsHidden().pickerStyle(.segmented).frame(width:145)
-                HStack(spacing:5) {
-                    Text(L("Sample rate"))
-                    TextField(String(format:"%.5g",desk.bufferRate.samplesPerSecond/1e6),text:$typedRate)
-                        .frame(width:75).multilineTextAlignment(.trailing)
-                        .onChange(of:typedRate) { value in
-                            if let n=Double(value),let rate=DeskBufferRequest.nearest(n*1e6,among:rates) {
-                                desk.bufferRate=rate
-                            }
-                        }
-                    Text("MS/s")
-                    Menu {
-                        ForEach(rates,id:\.rawValue) { rate in
-                            Button(compact(rate.samplesPerSecond,"S/s",digits:7)) {
-                                desk.bufferRate=rate
-                                typedRate=""
-                            }
-                        }
-                    } label:{Image(systemName:"chevron.down")}.menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width:24)
-                }
-                Picker(L("Samples per input"),selection:$desk.bufferSamples) {
-                    ForEach(DeskBufferRequest.lengths,id:\.self) { n in Text(verbatim:String(n)).tag(n) }
-                }.fixedSize()
-            } else {
-                if let target,desk.setupPlan(target)==nil {
-                    DeskDeviceMethods(desk:desk,target:target)
-                }
+            Text(L("Edge segments")).font(.headline)
+            if let target,desk.setupPlan(target)==nil {
+                DeskDeviceMethods(desk:desk,target:target)
             }
             Spacer(minLength:0)
         }.disabled(desk.locked || desk.waitingForDevice || devices.scanning)
@@ -1408,12 +1338,7 @@ struct DeskBufferBar: View {
     }
 
     @ViewBuilder private var command:some View {
-        if desk.bufferCapture != nil {
-            ProgressView().controlSize(.small)
-            Text(L("Capturing Buffer…"))
-            Spacer()
-            Button(L("Stop"),action:desk.stop)
-        } else if desk.locked || devices.scanning || desk.waitingForDevice || devices.rechecking {
+        if desk.locked || devices.scanning || desk.waitingForDevice || devices.rechecking {
             blocked(desk.readingTables ? L("Checking cached calibration…"):desk.status)
         } else if let t=target,devices.observation.trusted==desk.hardware {
             if let start=desk.setupPlan(t) {
@@ -1422,24 +1347,10 @@ struct DeskBufferBar: View {
                     desk.sdDisconnected=true
                     desk.prepareSD200Analog(start)
                 }
-            } else if desk.bufferCard == nil {
+            } else if devices.selectedCard == nil || devices.trigger {
                 blocked(L("Choose CH0 or CH1 on a card."))
-            } else if desk.bufferFixed {
-                if !desk.squareCompatible(desk.bufferCard ?? "") {
-                    blocked(L("Select A+B for cross-card calibration."))
-                } else if !validRate {
-                    blocked(L("Choose a supported sample rate."))
-                } else if desk.bufferReady {
-                    let rate=compact(desk.bufferRate.samplesPerSecond,"S/s",digits:7)
-                    let span=compact(Double(desk.bufferSamples)/desk.bufferRate.samplesPerSecond,"s")
-                    launch(L("Start capture"),detail:L("Actual hardware rate · {0} per input · {1} · immediate start",rate,span)) {
-                        desk.captureBuffer()
-                    }
-                } else {
-                    blocked(L("Fixed length unavailable for this card or front end. Try Edge segments or check Hardware."))
-                }
             } else if desk.squareSource != nil {
-                blocked(L("Switch off PFI 1 or use Fixed length."))
+                blocked(L("Switch off PFI 1 or use Live."))
             } else if let timeout=desk.bufferTimeout {
                 VStack(alignment:.leading,spacing:4) {
                     Label(timeout.summary,systemImage:"clock").font(.headline).foregroundStyle(DeskColor.amber)
@@ -1452,11 +1363,7 @@ struct DeskBufferBar: View {
                         desk.prepareBufferEdge(t,start:true,confirmedDisconnected:test)
                     }.buttonStyle(.borderedProminent).controlSize(.large)
                 } else if t.liveRound(card:timeout.card) != nil {
-                    Button(L("Switch to Fixed length")) {
-                        desk.bufferPaired=false
-                        desk.focusDevice(devices.selected,input:timeout.trigger.input)
-                        desk.bufferFixed=true
-                    }.buttonStyle(.borderedProminent).controlSize(.large)
+                    Button("Live",action:desk.presentLive).buttonStyle(.borderedProminent).controlSize(.large)
                 }
             } else {
                 let menu=SD200Operations.buffer(SD200SingleStreams(t,preferred:desk.sdSeconds).actions,preferred:devices.preferred)

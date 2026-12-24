@@ -215,7 +215,6 @@ enum DeskDevicePanels {
                 }
                 #endif
                 if key.hasPrefix("buffer-mode-") {
-                    model.bufferFixed = !key.contains("-edge-")
                     model.openBuffer()
                     if key.contains("-timeout-") {
                         model.focusDevice(1,input:1)

@@ -34,7 +34,7 @@ final class DeskContinuous: @unchecked Sendable {
         return min(a,b.progress.groups.upperBound)
     }
 
-    init(memory:RollingMemory,card:String,url:URL,seconds:Double=0) throws {
+    init(memory:RollingMemory,card:String,url:URL,seconds:Double=0,samples:Int?=nil) throws {
         guard ["A","B"].contains(card),memory.companion==nil || card=="A",
               seconds.isFinite,(0...86400).contains(seconds),url.isFileURL,
               url.pathExtension.lowercased()=="scope" else {throw RollingMemory.invalid}
@@ -44,7 +44,13 @@ final class DeskContinuous: @unchecked Sendable {
         self.url=url
         let start=Self.upper(memory)
         first=start
-        limit=seconds==0 ? nil:start+UInt64(max(1,(seconds*memory.rate.samplesPerSecond/2).rounded()))
+        if let samples {
+            // Each group contains two samples per input. Never round a point request.
+            guard seconds==0,DeskBufferRequest.lengths.contains(samples) else {throw RollingMemory.invalid}
+            limit=start+UInt64(samples/2)
+        } else {
+            limit=seconds==0 ? nil:start+UInt64(max(1,(seconds*memory.rate.samplesPerSecond/2).rounded()))
+        }
     }
 
     func finish() {
@@ -154,6 +160,7 @@ final class DeskContinuous: @unchecked Sendable {
                 lock.withLock {written=cursor-first}
             }
             let count=cursor-first
+            if let limit,cursor<limit {complete=false}
             guard count>0 else {throw ScopeError(L("No complete samples were recorded. Check available disk space and the Live window."))}
             let index=Index(format:"SDSCOPE2",cards:cards,firstGroup:first,groups:count,
                 rate:memory.rate,nominalSamplesPerSecond:memory.rate.samplesPerSecond,complete:complete,
