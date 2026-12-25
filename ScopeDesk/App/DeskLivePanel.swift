@@ -418,7 +418,6 @@ struct DeskLivePanel:View {
                 ProgressView(value:Double(p.retained),total:Double(p.capacity))
                 LabeledContent(paired ? L("Combined rate"):L("Payload rate"),
                     value:String(format:"%.1f MB/s",(paired ? 2:1)*p.throughput))
-                LabeledContent(L("Received"),value:storage((paired ? 2:1)*p.bytes))
             }
             if recording != nil {
                 Text(L("History")).font(.headline)
@@ -726,7 +725,6 @@ struct DeskLivePanel:View {
                 .tint(DeskColor.accent)
             HStack {
                 metric(L("History in RAM"),storage(boards*UInt64(p?.retained ?? 0)))
-                metric(L("Received"),storage(boards*(p?.bytes ?? 0)))
                 metric(paired ? L("Combined rate"):L("Payload rate"),String(format:"%.1f MB/s",Double(boards)*(p?.throughput ?? 0)))
                 metric(L("Device laps"),String(p?.laps ?? 0))
             }
@@ -806,8 +804,7 @@ struct DeskLivePanel:View {
     }
 
     private func fixedSettings(_ memory:RollingMemory)->some View {
-        let p=display.progress
-        let total=p?.bytes ?? 0,retained=UInt64(p?.retained ?? 0)
+        let retained=UInt64(display.progress?.retained ?? 0)
         let card=paired ? "A + B":recording?.receipt.card ?? desk.liveCard
         let size=UInt64(memory.capacity)
         return VStack(alignment:.leading,spacing:10) {
@@ -831,11 +828,7 @@ struct DeskLivePanel:View {
             } else {
                 fact(paired ? L("RAM per card"):L("Memory window"),"\(size>>20) MiB  ·  "+duration(size,memory.rate))
             }
-            HStack {
-                fact(L("Retained time"),duration(retained,memory.rate))
-                Spacer()
-                fact(L("Overwritten"),storage((paired ? 2:1)*(total-retained)))
-            }
+            fact(L("Retained time"),duration(retained,memory.rate))
             if let lag {
                 HStack {
                     fact(paired ? L("Larger backlog"):L("Onboard backlog"),storage(lag.latestBytes))

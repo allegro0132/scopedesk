@@ -336,9 +336,10 @@ final class RollingMemory: @unchecked Sendable {
         var groups:Range<UInt64> {(bytes-UInt64(retained))/8..<bytes/8}
         // Restrict readers to the newest complete tiles without changing
         // the ring, its recording cursor or the physical retention floor.
-        func latest(samples:Int)->Self {
+        func latest(samples:Int,skipping:Int=0)->Self {
             precondition(samples>0 && samples%(RollingMemory.tile/4)==0)
-            return Self(bytes:bytes,retained:min(retained,samples*4),capacity:capacity,frames:frames,
+            precondition(skipping>=0 && skipping%(RollingMemory.tile/4)==0 && skipping*4<=retained)
+            return Self(bytes:bytes-UInt64(skipping*4),retained:min(retained-skipping*4,samples*4),capacity:capacity,frames:frames,
                         highWater:highWater,backlog:backlog,elapsedUS:elapsedUS,stopping:stopping)
         }
         var laps:UInt64 {bytes/UInt64(PXIeRingStride)}

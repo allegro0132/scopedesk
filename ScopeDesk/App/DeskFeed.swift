@@ -11,6 +11,7 @@ struct TriggerScale {
     }
     let calibration: CenteredLevels.Scale?
     let estimated: Bool
+    var probeFactor=1.0
 
     var units: [Unit] {
         if calibration != nil { return Unit.allCases }
@@ -43,7 +44,8 @@ struct TriggerScale {
         switch unit {
         case .millivolts, .volts:
             let divisor = unit == .volts ? 1000.0 : 1
-            return Conversion(gain: (estimated ? 1 : gain) / divisor, offset: (estimated ? 0 : zero) / divisor)
+            return Conversion(gain: (estimated ? 1 : gain) * probeFactor / divisor,
+                              offset: (estimated ? 0 : zero) * probeFactor / divisor)
         case .percent, .fullScale:
             let factor = (unit == .percent ? 100.0 : 1) / 512
             return Conversion(gain: factor / (estimated ? gain : 1), offset: estimated ? -zero * factor / gain : 0)
@@ -226,12 +228,33 @@ enum DeskFeed: Sendable {
         let span,behind:Int
         var events:TriggerSearch.Result?
         var selectedEvent:TriggerSearch.Match?
+        var lookback=0
         var triggerTarget:Int?
         var plotPosition=0.0
         var aligned=false
 
         // Keep the raw index even when several events share one display bin.
         var visibleEvents=[TriggerSearch.Match]()
+
+        // A full ring can overwrite the pre-trigger prefix between refreshes.
+        // Only recover it from a contiguous, full-resolution previous page.
+        func extendingBack(_ delay:Int,from previous:ScopeFrame) throws -> Window? {
+            let start=frame.first-delay,offset=start-previous.first
+            guard bins.isEmpty,span==frame.count,delay>0,delay<span,offset>=0,
+                  offset+delay<=previous.count,previous.channels==frame.channels,
+                  previous.unit==frame.unit,let dt=frame.intervalS,previous.intervalS==dt else {return nil}
+            var values=[String:[Double]]()
+            for name in frame.channels {
+                guard let old=previous.values[name],let current=frame.values[name] else {return nil}
+                values[name]=Array(old[offset..<(offset+delay)])+current.prefix(span-delay)
+            }
+            var info=frame.metadata
+            info.totalSamples=start+span
+            info.details["firstGroupSinceArm"]=String(start/2)
+            let aligned=try ScopeFrame(channels:frame.channels,values:values,unit:frame.unit,
+                startS:Double(start)*dt,intervalS:dt,source:frame.source,first:start,metadata:info)
+            return Window(frame:aligned,bins:[],span:span,behind:0)
+        }
 
         // The plot may skip samples. Keep raw event coordinates
         // separately so the inspector never reports a rounded pulse width.
@@ -249,7 +272,7 @@ enum DeskFeed: Sendable {
 
     static func window(_ memory:RollingMemory,progress p:RollingMemory.Progress,
                        view:ScopeViewport,template:ScopeFrame,scales:[CenteredLevels.Scale]?,
-                       event:Int?=nil) throws -> Window? {
+                       event:Int?=nil,subtileDelay:Int=0) throws -> Window? {
         let boards=[memory,memory.companion].compactMap {$0}
         guard template.channels.count==boards.count*2,p.retained>0 else {return nil}
         var width=1
@@ -260,7 +283,9 @@ enum DeskFeed: Sendable {
         // Round toward the end unless that would exclude a left-edge trigger.
         var behind=min(p.retained/4-span,(view.bounds.upperBound-view.range.upperBound)/width*width)
         if let event,event<p.retained/4-span-behind {behind=min(p.retained/4-span,behind+width)}
-        let end=p.bytes/4-UInt64(behind),start=end-UInt64(span)
+        guard subtileDelay>=0,subtileDelay<RollingMemory.tile/4,width==1 || subtileDelay==0,
+              UInt64(behind+subtileDelay+span)<=p.bytes/4 else {return nil}
+        let end=p.bytes/4-UInt64(behind+subtileDelay),start=end-UInt64(span)
         var bins=[[PXIeRollingTile]](),values=[String:[Double]]()
         for (k,board) in boards.enumerated() {
             if width==1 {

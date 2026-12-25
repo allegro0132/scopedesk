@@ -60,6 +60,19 @@ func mono(_ size: CGFloat = 12, _ weight: Font.Weight = .regular) -> Font {
 }
 
 extension TriggerScale {
+    func axisText(_ value:Double,_ preference:Unit)->String {
+        let unit=resolved(preference)
+        let number=conversion(unit).display(value)
+        guard number.isFinite else {return "—"}
+        let magnitude=abs(number)
+        let text=String(format:magnitude>=999.5 && magnitude<100000 ? "%.0f":"%.3g",number==0 ? 0:number)
+        switch unit {
+        case .millivolts:return "≈"+text+"mV"
+        case .volts:return "≈"+text+"V"
+        case .percent,.fullScale:return text+unit.rawValue
+        }
+    }
+
     func text(_ value: Double, _ preference: Unit, width: Bool = false, digits: Int = 4) -> String {
         let unit = resolved(preference)
         return compact(conversion(unit,width:width).display(value),unit.rawValue,digits:digits)

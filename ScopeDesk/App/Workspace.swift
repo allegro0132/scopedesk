@@ -1,5 +1,30 @@
 import SwiftUI
 
+private struct LiveProbeButton:View {
+    @ObservedObject var desk:DeskModel
+    let name:String
+
+    var body:some View {
+        if let i=desk.liveProbeIndex(name) {
+            let current=desk.liveProbeFactors[i]
+            let next=current==1 ? 10:1
+            Button {
+                desk.setLiveProbe(next,channel:name)
+            } label: {
+                Text(verbatim:"\(current)×")
+                    .font(mono(11,.bold))
+                    .frame(width:30,height:24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(desk.channelTitle(name)+" · \(current)× → \(next)×")
+            .accessibilityLabel(desk.channelTitle(name)+" · "+L("Input connections"))
+            .accessibilityValue(Text(verbatim:"\(current)×"))
+            .accessibilityIdentifier("desk.live.probe.\(i)")
+        }
+    }
+}
+
 /// Observe the displayed analysis directly. A GeometryReader can retain its
 /// toolbar closure across plot changes even as the Live page advances.
 private struct DeskPlotTabs:View {
@@ -497,6 +522,7 @@ struct DeskWorkspace: View {
                     Button { desk.selectInput(name) } label: { Text(desk.channelTitle(name)).font(mono(12, .bold)) }
                         .help(desk.inputLabel(name,detailed:true))
                         .accessibilityAddTraits(desk.primary == name ? .isSelected : [])
+                    LiveProbeButton(desk:desk,name:name)
                 }
                 .buttonStyle(.plain).foregroundStyle(desk.primary == name ? DeskColor.background:color).opacity(visible ? 1 : 0.46)
                 .padding(.horizontal, 9).frame(height: 26)
@@ -514,6 +540,7 @@ struct DeskWorkspace: View {
                     Picker(L("Primary"), selection: Binding(get: { desk.primary }, set: desk.selectInput)) {
                         ForEach(desk.channels, id: \.self) { name in Text(desk.channelTitle(name)).tag(name) }
                     }.fixedSize()
+                    LiveProbeButton(desk:desk,name:desk.primary)
                     Menu(L("Showing {0} / {1}", desk.visible.count, desk.channels.count)) {
                         ForEach(desk.channels, id: \.self) { name in
                             Button { desk.toggle(name) } label: {

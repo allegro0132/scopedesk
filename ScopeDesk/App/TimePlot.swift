@@ -503,8 +503,14 @@ struct TimePlot: View {
                         color: lane.color, size: lane.name.count >= 7 ? 10 : 11, weight: .bold)
                 if !small {
                     let offset = lane.center
-                    let caption = desk.adcScale(lane.name)?.text(offset,preference,digits:3) ?? compact(offset,desk.page.unit(lane.name),digits:3)
-                    g.label(caption, g.left - 8, middle + 8, &context, anchor: .trailing, size: caption.count > 8 ? 8 : 9)
+                    let caption = desk.adcScale(lane.name)?.axisText(offset,preference) ?? compact(offset,desk.page.unit(lane.name),digits:3)
+                    let label=context.resolve(Text(verbatim:caption).font(mono(9)).foregroundColor(DeskColor.muted))
+                    let width=label.measure(in:CGSize(width:CGFloat.greatestFiniteMagnitude,height:20)).width
+                    var axisContext=context
+                    axisContext.translateBy(x:g.left-8,y:middle+8)
+                    let scale=min(1,(g.left-12)/max(1,width))
+                    axisContext.scaleBy(x:scale,y:scale)
+                    axisContext.draw(label,at:.zero,anchor:.trailing)
                 }
                 var axis = Path()
                 axis.move(to: CGPoint(x: g.left, y: baseline))

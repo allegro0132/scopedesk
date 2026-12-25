@@ -443,7 +443,7 @@ final class DeskModel: ObservableObject {
         return Double(loaded.range.lowerBound-view.range.lowerBound)/Double(view.range.count-1)
     }
     var displayOffset:Double {fullTriggerOffset+pendingPanOffset}
-    var memoryStart:Int {Int(historyEnd)-retainedSamples}
+    var memoryStart:Int {Int(historyEnd)-retainedSamples-(historyTrace?.lookback ?? 0)}
     private var historySource:ObjectIdentifier?
     private var followSpan:Int?
 
@@ -496,10 +496,14 @@ final class DeskModel: ObservableObject {
         }
     }
 
-    func prepareHistory(_ source:DeskFeed) {
-        if case .rolling(let memory,_) = source {
+    func prepareHistory(_ source:DeskFeed,wiring:DeskConnections?=nil) {
+        if case .rolling(let memory,let card) = source {
             let id=ObjectIdentifier(memory)
-            if historySource != id {resetHistory();historySource=id}
+            if historySource != id {
+                resetHistory()
+                historySource=id
+                if let wiring {configureLiveProbes(card:card,paired:memory.companion != nil,wiring:wiring)}
+            }
         } else {resetHistory()}
     }
 
@@ -530,6 +534,7 @@ final class DeskModel: ObservableObject {
     }
 
     func resetHistory() {
+        liveProbeFactors=[]
         triggerPreview=nil
         preciseTarget=nil
         analysisSamples=nil
@@ -596,7 +601,7 @@ final class DeskModel: ObservableObject {
         let panned=triggerPanned && request?.travel != 0
         let targetFraction=committedTarget,plotPosition=plotTriggerPosition
         let seek=settings != nil && !full
-        let priorEvent=changed || seekTriggerRequested ? nil:historyTrace?.selectedEvent
+        let priorEvent=changed || seekTriggerRequested || historyTrace?.lookback != 0 ? nil:historyTrace?.selectedEvent
         do {
             typealias HistoryUpdate=(UInt64,DeskFeed.History,ScopeViewport?,DeskFeed.Window?,DeskPage?)
             let result=try await Task.detached(priority:.userInitiated) { () throws -> HistoryUpdate? in
@@ -605,6 +610,7 @@ final class DeskModel: ObservableObject {
                     guard let common=p.intersection(peer.progress) else {return nil}
                     p=common
                 }
+                let retained=p
                 if let analysisLimit {p=p.latest(samples:analysisLimit)}
                 let available=p.retained/4,end=p.bytes/4
                 guard available>0,available != previousCount || end != last || (!full && request != loaded) || changed || seekTriggerRequested else {return nil}
@@ -617,13 +623,38 @@ final class DeskModel: ObservableObject {
                     if available != request.bounds.count {navigation.pan(to:request.position)}
                 }
                 var selection=navigation
-                guard let overview=DeskFeed.overview(memory,progress:p,names:template.channels,scales:scales) else {return nil}
-                guard full || request != nil else {return (end,overview,nil,nil,nil)}
+                guard full || request != nil else {
+                    guard let overview=DeskFeed.overview(memory,progress:p,names:template.channels,scales:scales) else {return nil}
+                    return (end,overview,nil,nil,nil)
+                }
+                // At 1× the display cannot pan within the analysis window.
+                // End the window at a completed post-trigger interval instead
+                // of translating the latest frame and clipping its ends.
+                let spare=retained.retained/4-available
+                var lookback=0,subtile=0
+                if selection.travel==0,spare>0,let analysisLimit,let settings,settings.length<=available,
+                   let i=template.channels.firstIndex(of:channel) {
+                    let target=Int((Double(available-1)*targetFraction).rounded())
+                    guard let board=i<2 ? memory:memory.companion,
+                          let scan=try DeskFeed.scan(board,available:p.groups,input:i,scale:scales?[i],
+                                                     settings:settings,target:target,fitting:max(0,target-spare)...target)
+                    else {return nil}
+                    if let hit=scan.nearestFitting {
+                        let delay=target-hit.index,tile=RollingMemory.tile/4
+                        let whole=delay/tile*tile
+                        subtile=available<=Waveform.maxSamples ? delay-whole:0
+                        lookback=whole+subtile
+                        p=retained.latest(samples:analysisLimit,skipping:whole)
+                    }
+                }
+                var summary=subtile==0 ? DeskFeed.overview(memory,progress:p,names:template.channels,scales:scales):nil
+                guard subtile != 0 || summary != nil else {return nil}
                 // Pin the visible range before the scan. On a filled ring
                 // the next DMA write may already replace its oldest bytes.
                 var captured:DeskFeed.Window?
                 if !seek || selection.travel==0 {
-                    guard let copy=try DeskFeed.window(memory,progress:p,view:selection,template:template,scales:scales) else {return nil}
+                    guard let copy=try DeskFeed.window(memory,progress:p,view:selection,template:template,scales:scales,
+                                                       subtileDelay:subtile) else {return nil}
                     captured=copy
                 }
                 var events:TriggerSearch.Result?
@@ -633,16 +664,28 @@ final class DeskModel: ObservableObject {
                     // Preserve the requested delay even at either end. A read
                     // starting at hit-offset fits iff 0 <= hit-offset <= travel.
                     let offset=(panned ? target:selection.index(at:plotPosition))-selection.range.lowerBound
-                    let fitting=seek && selection.travel>0 ? offset...(offset+selection.travel):nil
+                    let recover=selection.travel==0 && spare==0 && analysisLimit==available &&
+                        available<=Waveform.maxSamples && previousCount==available && template.count==available &&
+                        template.first+available>=Int(end)-available
+                    let fitting=seek && selection.travel>0 ? offset...(offset+selection.travel):(recover ? 0...target:nil)
                     // Moving within one acquisition must not choose a different
                     // cycle. On new data prefer the closest complete window.
                     let sameFrame=end==last && available==previousCount && panned
                     guard let board=i<2 ? memory:memory.companion,
-                          let scan=try DeskFeed.scan(board,available:p.groups,input:i,scale:scales?[i],
+                          var scan=try DeskFeed.scan(board,available:p.groups,input:i,scale:scales?[i],
                                                      settings:settings,target:target,snapshot:captured,
                                                      fitting:fitting) else {return nil}
+                    if recover,let edge=scan.nearestFitting,
+                       let copy=try captured?.extendingBack(target-edge.index,from:template) {
+                        guard let aligned=try DeskFeed.scan(board,available:p.groups,input:i,scale:scales?[i],
+                            settings:settings,target:target,snapshot:copy) else {return nil}
+                        scan=aligned
+                        captured=copy
+                        lookback=target-edge.index
+                        summary=nil
+                    }
                     var matches=scan.matches
-                    if let hit=(sameFrame ? priorEvent:nil) ?? scan.nearestFitting ?? scan.nearest {
+                    if let hit=(sameFrame ? priorEvent:nil) ?? (recover ? nil:scan.nearestFitting) ?? scan.nearest {
                         selectedEvent=hit
                         if seek {
                             selection.set(first:hit.index-offset,count:selection.range.count)
@@ -654,6 +697,7 @@ final class DeskModel: ObservableObject {
                 guard var window=try captured ?? DeskFeed.window(memory,progress:p,view:selection,template:template,
                                                                 scales:scales,event:panned ? nil:selectedEvent?.index) else {return nil}
                 window.events=events
+                window.lookback=lookback
                 window.selectedEvent=selectedEvent
                 if selectedEvent != nil {window.triggerTarget=Int((Double(available-1)*targetFraction).rounded())}
                 window.plotPosition=plotPosition
@@ -661,6 +705,8 @@ final class DeskModel: ObservableObject {
                 let first=available-window.behind-window.span
                 window.visibleEvents=(events?.matches ?? []).filter {(first..<(first+window.span)).contains($0.index)}
                 let next=try DeskPage(window.frame,math:math,bins:window.bins,scales:scales)
+                // A sub-tile start cannot use the hardware tile summary.
+                let overview=summary ?? DeskFeed.History(span:available,traces:next.input.indices)
                 return (end,overview,navigation,window,next)
             }.value
             func valid() -> Bool {
@@ -762,13 +808,31 @@ final class DeskModel: ObservableObject {
         if armed {search(keepingView:true)}
     }
     private var feedScales: [CenteredLevels.Scale]?
+    // Live readout only. Keep ADC samples, detector settings and recording
+    // metadata in their original card-input reference.
+    @Published private(set) var liveProbeFactors=[Int]()
+    private func configureLiveProbes(card:String,paired:Bool,wiring:DeskConnections) {
+        liveProbeFactors=(paired ? ["A","B"]:[card]).flatMap { board in
+            (0..<2).map { wiring[board,$0] ? 10:1 }
+        }
+    }
+    func liveProbeIndex(_ name:String)->Int? {
+        guard frame.metadata.format=="live",frame.metadata.details["encoding"]=="signed10",
+              frame.channels.count==liveProbeFactors.count else {return nil}
+        return frame.channels.firstIndex(of:name)
+    }
+    func setLiveProbe(_ factor:Int,channel:String) {
+        guard let i=liveProbeIndex(channel),factor==1 || factor==10 else {return}
+        liveProbeFactors[i]=factor
+    }
     var triggerScale: TriggerScale? { adcScale(triggerChannel) }
     func adcScale(_ channel: String) -> TriggerScale? {
         guard frame.metadata.details["encoding"] == "signed10",
               let index = frame.channels.firstIndex(of: channel),
               frame.unit == "code" || frame.unit == ScopeFrame.estimatedMV else { return nil }
         let scale = feedScales?.count == frame.channels.count ? feedScales?[index] : nil
-        return TriggerScale(calibration: scale, estimated: frame.unit == ScopeFrame.estimatedMV)
+        let factor=liveProbeIndex(channel).map { liveProbeFactors[$0] } ?? 1
+        return TriggerScale(calibration: scale, estimated: frame.unit == ScopeFrame.estimatedMV,probeFactor:Double(factor))
     }
     var triggerLevelRange: ClosedRange<Double>? {
         if let range = triggerScale?.range { return range }

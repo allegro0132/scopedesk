@@ -967,6 +967,18 @@ enum DeskDevicePanels {
                     }
                     try await Task.sleep(nanoseconds:200_000_000)
                 }
+                let probePoint=NSPoint(x:120,y:135)
+                let probeScale=TriggerScale(calibration:nil,estimated:true,probeFactor:10)
+                guard probeScale.axisText(-125.4,.millivolts)=="≈-1254mV",
+                      probeScale.axisText(125.4,.volts)=="≈1.25V" else {throw ScopeError("Live axis units")}
+                let originalInput=analysis.primary
+                for factor in [10,1] {
+                    try await dragAxis(probePoint,probePoint)
+                    guard analysis.liveProbeFactors==[factor,1],analysis.primary==originalInput,
+                          analysis.adcScale(analysis.frame.channels[0])?.probeFactor==Double(factor)
+                    else {throw ScopeError("Live probe button: \(analysis.liveProbeFactors)")}
+                    try capture("live-probe-\(factor)x")
+                }
                 let oldLevel=analysis.trigger.level
                 let beforeTrigger=analysis.viewport
                 try await dragAxis(.init(x:1098,y:477),.init(x:1098,y:451))

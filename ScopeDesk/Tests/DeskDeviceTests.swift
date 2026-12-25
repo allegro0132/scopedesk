@@ -1337,6 +1337,68 @@ enum DeskDeviceTests {
             else {baseline[side]=signal}
         }
         print("Live 50 MS/s: both analysis boundaries, 24 DMA phases, all 117756 samples aligned")
+        let count=1<<20
+        desk.setAnalysisWindow(count,memory:memory)
+        desk.trigger.holdoff=37500
+        desk.setTriggerPosition(0.25)
+        var previous=0
+        for i in 26..<38 {
+            let start=Int(memory.progress.bytes)
+            var block=Data(count:1<<20)
+            block.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+                let words=raw.bindMemory(to:Int16.self)
+                for j in 0..<(words.count/2) {
+                    words[2*j]=(start/4+j)%period<period/2 ? 300<<6:0
+                    words[2*j+1]=Int16(i)<<6
+                }
+            }
+            try memory.append(block,tail:Data(),at:UInt64(start),frames:i+1,highWater:1,us:UInt64(i+1)) {true}
+            await desk.refreshHistory(memory)
+            guard let marker=desk.bufferTriggerMarker,let hit=desk.rawHistoryHit else {throw RollingMemory.invalid}
+            precondition(desk.frame.count==count && desk.horizontalView.travel==0)
+            precondition(hit.index==marker && desk.overviewShiftSamples==0 && abs(desk.displayOffset)<1/Double(count))
+            precondition(desk.frame.first==desk.memoryStart && desk.frame.first>previous)
+            previous=desk.frame.first
+            precondition((desk.frame.first+marker)%period==0)
+            for j in [0,1,marker-1,marker,count-2,count-1] {
+                let sample=desk.frame.first+j
+                precondition(desk.frame.values[desk.triggerChannel]![j]==(sample%period<period/2 ? 300:0))
+                precondition(desk.frame.values[desk.frame.channels[1]]![j]==Double(sample/(1<<18)))
+            }
+        }
+        print("Live 1×: 1048576 contiguous samples at 25%, 37500 holdoff, both ends verified over 12 wraps/updates")
+        let ring=try RollingMemory(rate:.mb80,capacityMiB:1)
+        let stream=DeskFeed.rolling(ring,"B"),full=DeskModel()
+        full.prepareHistory(stream)
+        for i in 0..<10 {
+            let start=Int(ring.progress.bytes)
+            var data=Data(count:ring.rate.block)
+            data.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+                let words=raw.bindMemory(to:Int16.self)
+                for j in 0..<(words.count/2) {
+                    words[j*2]=(start/4+j)%period<period/2 ? 300<<6:0
+                    words[j*2+1]=Int16(i)<<6
+                }
+            }
+            try ring.append(data,tail:Data(),at:UInt64(start),frames:i+1,highWater:1,us:UInt64(i+1)) {true}
+            if i<2 {continue}
+            if i==2 {
+                _=try await full.updateFeed(stream,samples:8192,estimate:false,after:nil)
+                full.setAnalysisWindow(262144,memory:ring)
+                full.trigger.level=150
+                full.trigger.hysteresis=5
+                full.setTriggerPosition(0.25)
+            }
+            await full.refreshHistory(ring)
+            if i==2 {continue}
+            precondition(full.overviewShiftSamples==0 && full.rawHistoryHit != nil && full.rawHistoryHit?.index==full.bufferTriggerMarker,
+                         "DMA \(i), first \(full.frame.first), count \(full.frame.count), marker \(String(describing:full.bufferTriggerMarker)), hit \(String(describing:full.rawHistoryHit)), shift \(full.overviewShiftSamples)")
+            let ids=full.frame.values[full.frame.channels[1]]!
+            for j in ids.indices {
+                precondition(ids[j]==Double((full.frame.first+j)*4/data.count))
+            }
+        }
+        print("Live 1×: analysis equals 1 MiB ring, consecutive ADC data verified across seven overwrites")
     }
 
     static func checkAnalysisWindow() async throws {
@@ -1414,6 +1476,15 @@ enum DeskDeviceTests {
         let calibration=CenteredLevels.Scale(input:0,columns:[0,2],offsetDAC:0,mvPerCode:2,zeroMV:10)
         let raw=TriggerScale(calibration:calibration,estimated:false)
         let mv=TriggerScale(calibration:calibration,estimated:true)
+        for var scale in [raw,mv] {
+            let sample=scale.estimated ? 320.0:155.0
+            let percent=scale.conversion(.percent).display(sample)
+            scale.probeFactor=10
+            precondition(scale.conversion(.millivolts).display(sample)==3200)
+            precondition(scale.conversion(.volts).native(3.2)==sample)
+            precondition(scale.conversion(.millivolts,width:true).display(scale.estimated ? 10:5)==100)
+            precondition(scale.conversion(.percent).display(sample)==percent)
+        }
         precondition(raw.conversion(.millivolts).display(155)==320)
         precondition(raw.conversion(.volts).native(0.32)==155)
         precondition(raw.conversion(.millivolts,width:true).display(6.28)==12.56)
@@ -1447,6 +1518,17 @@ enum DeskDeviceTests {
         desk.trigger.level=26
         desk.trigger.position=0.3
         let original=desk.trigger
+        var probes=DeskConnections()
+        probes["B",1]=true
+        desk.prepareHistory(live,wiring:probes)
+        precondition(desk.liveProbeFactors==[1,1,1,10])
+        desk.setLiveProbe(10,channel:f.channels[0])
+        desk.setLiveProbe(1,channel:f.channels[3])
+        desk.prepareHistory(live,wiring:probes)
+        precondition(desk.liveProbeFactors==[10,1,1,1] && desk.triggerScale?.probeFactor==10)
+        precondition(desk.trigger==original && desk.frame.values==f.values)
+        desk.setLiveProbe(1,channel:f.channels[0])
+        print("Live probes: independent A/B inputs, 1×/10× voltage conversion, unchanged ADC and trigger")
         desk.selectTriggerInput(f.channels[3])
         desk.trigger.level=7
         desk.trigger.position=0.8

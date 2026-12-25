@@ -502,13 +502,11 @@ struct DeskInspector: View {
                     Button(L("Full waveform")) { desk.armed = false; desk.clearTrigger() }
                         .disabled(!desk.armed && desk.matches.isEmpty)
                 }
-                if let hit=desk.panTrigger {
-                    LabeledContent(L("Event sample"), value:String(hit.index))
+                if desk.panTrigger != nil {
                     Button(L("Follow latest samples")) {desk.followLatest()}
                 } else if let hit = desk.match {
                     Stepper(L("Record {0} / {1}", desk.matchIndex + 1, desk.matches.count),
                             value: Binding(get: { desk.matchIndex }, set: desk.show), in: 0...max(0, desk.matches.count - 1))
-                    LabeledContent(L("Event sample"), value: String(desk.rawHistoryHit.map {desk.memoryStart+$0.index} ?? (hit.index + desk.frame.first)))
                     if let width = hit.width {
                         let step=desk.historyTrace.map {$0.span/desk.frame.count} ?? 1
                         LabeledContent(L("Pulse width"), value: desk.duration(width,per:step))

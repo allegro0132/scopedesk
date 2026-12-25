@@ -94,7 +94,6 @@
   "Enable read-only monitoring in the acquisition panel first.": "请先在采集面板启用只读缓存监看",
   "Enabled": "启用",
   "End frequency": "终止频率",
-  "Event sample": "事件点号",
   "Examples": "示例",
   "Export": "导出",
   "Export All Flagged Cycles as CSV…": "导出全部异常周期 CSV…",

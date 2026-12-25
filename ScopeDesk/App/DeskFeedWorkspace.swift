@@ -138,7 +138,7 @@ struct DeskFeedWorkspace:View {
     /// while the previous one is running or read hardware from this view.
     @MainActor private func follow(_ request:Query) async {
         if request.held && analysis.serial>1 {return}
-        analysis.prepareHistory(source)
+        analysis.prepareHistory(source,wiring:liveOwner?.devices.liveConnections)
         let initialSpan=source.liveInitialSpan ?? request.samples
         var position:UInt64?
         var liveReady=false
