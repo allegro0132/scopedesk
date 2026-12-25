@@ -89,6 +89,22 @@ struct DeskTests {
         model.liveCard="B"
         model.liveRate = .mb400
         precondition(model.pointCaptureReady)
+        precondition(model.liveModules.map(\.state)==[.ready,.ready])
+        model.openHardwareSettings()
+        model.focusDevice(model.devices.list.firstIndex {$0.port==2}!)
+        model.presentLive()
+        precondition(model.liveGroup.ports==[3] && model.pointCaptureReady)
+        model.selectLiveGroup(.init(ports:[]))
+        precondition(!model.pointCaptureReady && model.liveGroup.command==nil)
+        model.selectLiveGroup(.init(ports:[2,5]))
+        precondition(model.liveGroup.command==nil)
+        let partial=DeskLiveModule.inventory(F.status([F.bridge(),F.card(3),F.card(5)]).cards,target:nil)
+        precondition(partial.map(\.state)==[.missing,.detected,.unsupported])
+        model.selectLiveGroup(.init(ports:[3,2]))
+        precondition(model.liveCard=="AB" && model.liveRate == .mb200 && model.pointCaptureReady)
+        model.selectLiveGroup(.init(ports:[3]))
+        precondition(model.liveCard=="B" && model.liveRate == .mb400)
+        print("Live modules: B retained across Hardware, empty and unsupported groups blocked, paired rate restored")
         model.liveCard="AB"
         model.liveRate = .mb400
         precondition(!model.pointCaptureReady)

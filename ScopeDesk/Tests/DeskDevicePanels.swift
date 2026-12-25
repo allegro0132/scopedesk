@@ -57,7 +57,7 @@ enum DeskDevicePanels {
             peer.discard()
             throw RollingMemory.invalid
         }
-        let r=RollingReceipt(card:card,registryID:target.cards[0].identity,version:target.version,round:1,rate:rate,
+        let r=RollingReceipt(card:card,registryID:target.cards[card=="B" ? 1:0].identity,version:target.version,round:1,rate:rate,
             capacityBytes:memory.capacity,retainedBytes:n,acquiredBytes:UInt64(n),firstGroup:0,droppedFromHistory:0,
             frames:1,laps:0,peakOutstanding:1,maximumMasterUS:350,startCursor:128,previousStop:0,
             finalCursor:UInt64(n+8192),stopCursor:UInt64(n+16384),elapsedUS:40000,elapsedHostUS:40200,
@@ -577,7 +577,7 @@ enum DeskDevicePanels {
                 if key.contains("-active-") {
                     model.liveCapacity=16
                     model.liveRate = .mb200
-                    model.liveCard=pair ? "AB":"A"
+                    model.liveCard=pair ? "AB":key.contains("-only-b-") ? "B":"A"
                     if key.contains("-square-") {
                         // Directly entering Live after front-end setup leaves
                         // discovery on the earlier snapshot until revalidated.
@@ -588,6 +588,10 @@ enum DeskDevicePanels {
                     }
                     model.startLive {try simulateLive($0,$1,$2)}
                     guard let memory=model.liveActive,model.locked,model.liveRecording==nil else {throw ScopeError(key)}
+                    if key.contains("-only-b-") {
+                        model.selectLiveGroup(.init(ports:[2]))
+                        guard model.liveCard=="B",memory.companion==nil else {throw ScopeError(key+" B lock")}
+                    }
                     while (memory.progress.bytes==0 || memory.companion?.progress.bytes==0) && model.busy {await Task.yield()}
                     guard model.liveError==nil,memory.detailView(.init(samples:256,edge:.up0))?.crossing != nil
                     else {throw ScopeError(key)}
@@ -1103,6 +1107,10 @@ enum DeskDevicePanels {
                 while model.busy {await Task.yield()}
                 guard model.liveActive==nil,model.liveUnsaved,model.liveRecording != nil,
                       !model.sdStopping,model.liveError==nil else {throw ScopeError(key+" step 2")}
+                if key.contains("-only-b-") {
+                    guard model.liveRecording?.receipt.card=="B",model.liveRecording?.companion==nil
+                    else {throw ScopeError(key+" B receipt")}
+                }
                 guard model.devices.bufferMode,!model.showingLive,model.liveUnsaved else {throw ScopeError(key+" Buffer transition "+String(describing:[model.devices.bufferMode,model.showingLive,model.locked,model.devices.displaying]))}
                 model.openHardwareSettings()
                 guard !model.devices.bufferMode,!model.showingLive,model.devices.displaying,model.devices.jump?.place == .overview,model.liveUnsaved else {throw ScopeError(key+" step 4")}
@@ -1185,6 +1193,7 @@ enum DeskDevicePanels {
             _=try await snapshot("square-output-zh",pair(row),wide:true)
             _=try await snapshot("pfi1-passive-zh",cards)
             _=try await snapshot("live-rolling-zh",cards)
+            _=try await snapshot("live-rolling-active-only-b-analysis-zh",cards)
             _=try await snapshot("buffer-mode-edge-zh",pair(row),wide:true)
             language.choose(.english)
             _=try await snapshot("square-output-en",cards)

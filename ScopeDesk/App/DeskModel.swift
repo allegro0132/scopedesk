@@ -2258,8 +2258,32 @@ final class DeskModel: ObservableObject {
     @Published var liveCapacity=128
     var bufferReference: DeskBufferReference?
     @Published private(set) var bufferCapture: RollingMemory?
-    @Published var liveCard="A" {
-        didSet {if liveCard=="AB" && liveRate.pairSelector==nil {liveRate = .mb200}}
+    @Published private(set) var liveGroup=DeskLiveGroup(command:"A")
+    private var preferredLiveGroup:DeskLiveGroup?
+    private var singleLiveRate:RollingRate?
+    var liveCard:String {
+        get {liveGroup.command ?? ""}
+        set {selectLiveGroup(DeskLiveGroup(command:newValue))}
+    }
+    var liveModules:[DeskLiveModule] {
+        DeskLiveModule.inventory(hardware?.cards ?? devices.observation.status?.cards ?? [],target:liveTarget)
+    }
+    func selectLiveGroup(_ group:DeskLiveGroup) {
+        guard !locked,!readingTables,liveActive==nil,bufferCapture==nil,
+              group.ports.isEmpty || group.command != nil else {return}
+        preferredLiveGroup=group
+        applyLiveGroup(group)
+    }
+    private func applyLiveGroup(_ group:DeskLiveGroup) {
+        let previous=liveGroup
+        liveGroup=group
+        if group.ports.count>1 && liveRate.pairSelector==nil {
+            singleLiveRate=liveRate
+            liveRate = .mb200
+        } else if previous.ports.count>1 && group.ports.count<2 {
+            if let saved=singleLiveRate,liveRate == .mb200 {liveRate=saved}
+            singleLiveRate=nil
+        }
     }
     @Published private(set) var liveActive:RollingMemory?
     @Published private(set) var liveRecording:SD200LiveRecording?
@@ -2308,7 +2332,7 @@ final class DeskModel: ObservableObject {
                 armed=false
                 liveSaved=url
                 liveRecording=recording
-                liveCard=recording.cards
+                applyLiveGroup(DeskLiveGroup(command:recording.cards))
                 liveRate=recording.receipt.rate
                 liveCapacity=recording.receipt.capacityBytes>>20
                 showingLive=true
@@ -2331,11 +2355,14 @@ final class DeskModel: ObservableObject {
         guard !locked else {return}
         devices.bufferMode=false
         if liveRecording==nil {
-            if liveCard != "AB" || liveTarget?.livePairAvailable != true {
-                liveCard=devices.selectedCard ?? request.card
-            }
-            if liveTarget != nil && liveCard != "AB" && liveTarget?.liveAvailable(card:liveCard,rate:liveRate) != true {
-                liveCard=liveTarget?.liveAvailable(card:"A",rate:liveRate)==true ? "A":"B"
+            if let preferredLiveGroup {
+                applyLiveGroup(preferredLiveGroup)
+            } else {
+                let initial=devices.selectedCard ?? request.card
+                let target=liveTarget
+                let fallback=["A","B"].first {target?.liveAvailable(card:$0,rate:liveRate)==true}
+                let choice=target?.liveAvailable(card:initial,rate:liveRate)==false ? fallback ?? initial:initial
+                applyLiveGroup(DeskLiveGroup(command:choice))
             }
         }
         liveError=nil
@@ -2527,6 +2554,7 @@ final class DeskModel: ObservableObject {
     #endif
     func releaseLive() {
         guard !locked else {return}
+        if liveRecording?.replay==true,let preferredLiveGroup {applyLiveGroup(preferredLiveGroup)}
         liveRecording=nil
         liveSaved=nil
         liveError=nil

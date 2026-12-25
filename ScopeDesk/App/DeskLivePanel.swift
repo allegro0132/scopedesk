@@ -409,10 +409,6 @@ struct DeskLivePanel:View {
             } else {
                 Text(L("Next Live capture")).font(.headline)
                 liveParameters
-                if !ready {
-                    Text(L("Check the module and driver connection under Hardware."))
-                        .font(.caption).foregroundStyle(DeskColor.amber)
-                }
             }
             if active,let p=display.progress {
                 ProgressView(value:Double(p.retained),total:Double(p.capacity))
@@ -703,7 +699,7 @@ struct DeskLivePanel:View {
     /// traffic and history storage, leaving duration and samples unchanged.
     private var plannedWindow:some View {
         let perCard=UInt64(desk.liveCapacity)<<20
-        let boards:UInt64=paired ? 2:1
+        let boards=UInt64(desk.liveGroup.ports.count)
         let perInput=NumberFormatter.localizedString(from:NSNumber(value:perCard/4),number:.decimal)
         return VStack(spacing:14) {
             DeskDivider()
@@ -841,19 +837,77 @@ struct DeskLivePanel:View {
         }
     }
 
+    private func moduleStatus(_ state:DeskLiveModule.State)->String {
+        switch state {
+        case .ready:return L("Ready")
+        case .detected:return L("Detected")
+        case .missing:return L("Not detected")
+        case .unsupported:return L("Inventory only")
+        case .fault:return L("Device check failed")
+        case .unavailable:return L("Unavailable")
+        }
+    }
+
+    private var modulePicker:some View {
+        let modules=desk.liveModules
+        let all=Set(modules.filter(\.selectable).map(\.port))
+        return VStack(alignment:.leading,spacing:7) {
+            HStack {
+                Text(L("Input module")).font(.headline)
+                Spacer()
+                Button(L("Select all")) {desk.selectLiveGroup(.init(ports:all))}
+                    .buttonStyle(.link).disabled(all.isEmpty || all==desk.liveGroup.ports)
+            }
+            ForEach(modules) { module in
+                HStack {
+                    Toggle(isOn:Binding(get:{desk.liveGroup.ports.contains(module.port)},set:{ enabled in
+                        var ports=desk.liveGroup.ports
+                        if enabled {ports.insert(module.port)} else {ports.remove(module.port)}
+                        desk.selectLiveGroup(.init(ports:ports))
+                    })) {
+                        Text((module.role.map {$0+" · "} ?? "")+L("Port {0}",module.port))
+                    }.toggleStyle(.checkbox)
+                    .disabled(!module.selectable && !desk.liveGroup.ports.contains(module.port))
+                    .accessibilityIdentifier("desk.live.port.\(module.port)")
+                    Spacer()
+                    Text(moduleStatus(module.state)).font(.caption)
+                        .foregroundStyle(module.state == .ready ? DeskColor.accent:DeskColor.muted)
+                }
+            }
+            if let reason=liveBlockReason {
+                Text(reason).font(.caption).foregroundStyle(DeskColor.amber).fixedSize(horizontal:false,vertical:true)
+            }
+        }
+    }
+
+    private var liveBlockReason:String? {
+        guard desk.liveGroup.command != nil else {return L("Select at least one input module.")}
+        #if PXIE_NATIVE_DESK
+        guard desk.squareCompatible(desk.liveCard) else {return L("Turn off PFI 1 or include its output card.")}
+        #endif
+        if !desk.devices.state.linked && desk.liveTarget==nil {
+            return buffer==nil ? nil:desk.devices.state.explanation
+        }
+        guard let target=desk.liveTarget else {
+            return desk.liveSetup==nil ? L("Prepare both cards at 1 Vpp, 20 MHz, DC, 1 MΩ on a fresh binding."):nil
+        }
+        if desk.liveCard=="AB" && target.version<RollingRate.pairVersion {
+            return L("A + B requires driver v298 or later.")
+        }
+        if !target.liveAvailable(card:desk.liveCard,rate:desk.liveRate) {
+            return L("Live is unavailable for this selection. Check the cards and sample rate under Hardware.")
+        }
+        return nil
+    }
+
     private var liveParameters:some View {
         let choices=RollingRate.choices(paired:desk.liveCard=="AB",version:desk.liveTarget?.version)
         return Group {
-            Text(L("Input module")).font(.headline)
-            Picker(L("Module"),selection:$desk.liveCard) {
-                Text(verbatim:"A").tag("A")
-                Text(verbatim:"B").tag("B")
-                Text(verbatim:"A + B").tag("AB")
-            }.pickerStyle(.segmented).labelsHidden()
+            modulePicker
             Text(L("CH 0 + CH 1 · 1 Vpp · DC · 1 MΩ · 20 MHz"))
                 .font(.caption).foregroundStyle(DeskColor.muted)
             #if PXIE_NATIVE_DESK
-            if desk.squareSource==nil {
+            if desk.squareSource==nil,desk.liveGroup.command != nil {
                 DeskConnectionPicker(wiring:$desk.devices.liveConnections,card:desk.liveCard)
             }
             #endif
@@ -948,14 +1002,9 @@ struct DeskLivePanel:View {
             .accessibilityIdentifier("desk.startLive")
         Button(L("Open Live recording…")) {desk.chooseLive()}
             .disabled(desk.locked || desk.readingTables)
-        if paired,let target=desk.liveTarget,target.version<RollingRate.pairVersion {
-            Text(L("A + B requires driver v298 or later.")).foregroundStyle(DeskColor.amber).font(.caption)
-        } else if !ready {
-            Text(L("Prepare both cards at 1 Vpp, 20 MHz, DC, 1 MΩ on a fresh binding."))
-                .foregroundStyle(DeskColor.amber).font(.caption)
-        } else {
+        if ready {
             Text(paired ? L("Both cards start on one pulse. Phase and probe delay have not been verified in Live."):
-                 L("One card per run. Live keeps this binding until the next driver restart."))
+                 L("Only the selected card captures data. Both cards must be prepared."))
                 .font(.caption).foregroundStyle(DeskColor.muted)
         }
     }

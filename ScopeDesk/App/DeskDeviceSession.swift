@@ -265,6 +265,57 @@ struct DeskDeviceJump:Equatable {
     let token=UUID()
 }
 
+/// Selection is a set of chassis ports, independent of the sidebar focus
+/// and of any transient PCI registry IDs. Only the v309 adapter translates
+/// an exact supported set to a capture command.
+struct DeskLiveGroup:Equatable,Sendable {
+    static let roles=[2:"A",3:"B"]
+    var ports:Set<Int>
+    init(ports:Set<Int>) {self.ports=ports}
+    init(command:String) {
+        switch command {
+        case "A":ports=[2]
+        case "B":ports=[3]
+        case "AB":ports=[2,3]
+        default:ports=[]
+        }
+    }
+    var command:String? {
+        switch ports.sorted() {
+        case [2]:return "A"
+        case [3]:return "B"
+        case [2,3]:return "AB"
+        default:return nil
+        }
+    }
+}
+
+struct DeskLiveModule:Identifiable,Equatable {
+    enum State {case ready,detected,missing,unsupported,fault,unavailable}
+    let port:Int
+    let state:State
+    var id:Int {port}
+    var role:String? {DeskLiveGroup.roles[port]}
+    var selectable:Bool {role != nil && state != .unsupported && state != .missing && state != .fault}
+
+    static func inventory(_ cards:[InstrumentStatus.Card],target:SD200Target?)->[Self] {
+        let ports=Set(cards.compactMap(\.port)).union(DeskLiveGroup.roles.keys)
+        return ports.sorted().map {port in
+            let devices=cards.filter {$0.port==port}
+            let state:State
+            if devices.isEmpty {state = .missing}
+            else if devices.count != 1 || DeskLiveGroup.roles[port]==nil ||
+                        devices[0].channels != 2 || devices[0].revision != 0 {state = .unsupported}
+            else if devices[0].probe.contains(where:{ ($0.key.hasSuffix("Failure") || $0.key.hasSuffix("Retained")) && $0.value != 0 }) {
+                state = .fault
+            } else if let target,let role=DeskLiveGroup.roles[port] {
+                state=target.liveAvailable(card:role,rate:.mb200) ? .ready:.unavailable
+            } else {state = .detected}
+            return Self(port:port,state:state)
+        }
+    }
+}
+
 /// Physical connection declarations. The driver always receives thresholds
 /// and reports voltages at the card input, independent of probe attenuation.
 struct DeskConnections: Equatable, Sendable {
