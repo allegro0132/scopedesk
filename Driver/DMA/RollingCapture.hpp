@@ -201,8 +201,12 @@ struct RollingPair {
     }
 };
 
-template<class PCI,class Timer,unsigned divisor>
+// Production callers have no selector for experimental start routes.
+struct FreeStart { static constexpr bool gated=false; };
+
+template<class PCI,class Timer,unsigned divisor,class Start=FreeStart>
 struct RollingRun {
+    Start startGate{};
     static constexpr auto layout=divisor<=125 ? record::Layout::bulkTurns:record::Layout::ring;
     static constexpr bool fractional=divisor%5!=0;
     using Capture=record::Capture<PCI,Timer,true,true,layout,fractional ? 0:divisor*4/5,
@@ -242,6 +246,7 @@ struct RollingRun {
     };
     bool squareUpdate(bool closing=false) {
         const auto req=__atomic_load_n(&q.control->calibrationRequest,__ATOMIC_ACQUIRE);
+        if constexpr (Start::gated) return !req;
         if (!closing && req && req!=0x50464931u) return false;
         if (!square.routed && (closing || !req)) return true;
         PinIO io{capture.pci,capture.timer,capture};
@@ -366,7 +371,12 @@ struct RollingRun {
     bool acquire(Pair &pair,Fetch &fetch,bool &decoded) {
         using namespace record;
         s.step=Step::prepare;
-        if constexpr (canPair) {
+        if constexpr (Start::gated) {
+            if (!capture.preflight() || !startGate.inspect(capture) || !capture.setup()) return false;
+            r.stage=Stage::arm;
+            uint32_t state;
+            if (!capture.stop(state,true)) return false;
+        } else if constexpr (canPair) {
             if (s.paired()) {
                 if (!launch::preparePulse(capture,s.launch,r,s.previous!=0)) return false;
             } else if (!capture.prepare()) return false;
@@ -391,7 +401,9 @@ struct RollingRun {
         } else {
             if (!squareUpdate()) return r.fail(Error::unsafe);
             s.started=capture.timer.nowUS();
-            if (!capture.arm(0,0,s.previous)) return false;
+            if constexpr (Start::gated) {
+                if (!startGate.start(capture,q.control)) return false;
+            } else if (!capture.arm(0,0,s.previous)) return false;
         }
         // On a pair the backplane pulse must be fully released first.
         if (s.paired() && !squareUpdate()) return r.fail(Error::unsafe);
@@ -406,6 +418,9 @@ struct RollingRun {
             (s.previous && s.raw>=s.previous &&
              !(s.paired() && q.launched && s.launch.liveRearm && s.launch.ok(true))))
             return r.fail(Error::count);
+        if constexpr (Start::gated) {
+            if (s.raw<=startGate.cursor || PXIeRingStopping(q.control)) return r.fail(Error::count);
+        }
         s.first=s.raw;
         const auto &bias=front.profile.bias;
         const uint32_t centerWord=bias[0][analog::center]|(uint32_t(bias[1][analog::center])<<16);
@@ -482,8 +497,13 @@ struct RollingRun {
             (s.startup>1 && r.history[1]!=((s.startup<<8)|5))) return false;
         // One post-DMA cursor per window in addition to the usual
         // startup, pacing, final and two stopped latches.
-        const auto extraW=s.paired() ? (s.source()?25u:16u)+2*s.launch.activePolls:0;
-        const auto extraR=s.paired() ? (s.source()?66u:59u)+s.launch.activePolls:0;
+        auto extraW=s.paired() ? (s.source()?25u:16u)+2*s.launch.activePolls:0;
+        auto extraR=s.paired() ? (s.source()?66u:59u)+s.launch.activePolls:0;
+        if constexpr (Start::gated) {
+            if (!startGate.valid()) return false;
+            extraW=startGate.writes();
+            extraR=startGate.reads();
+        }
         return (!s.paired() || (q.launchClosed && q.highWater==1 && q.granted==n &&
                     q.acknowledged==n && PXIeDuoOffer(q.header)==n+1)) &&
             s.writeCount+r.writes==50+2*n+1+PXIeStreamBiasWrites+2ull*(r.polls+r.idlePolls)+extraW &&
@@ -496,9 +516,12 @@ struct RollingRun {
         r.rearmed=s.previous!=0;
         capture.start=capture.timer.nowUS();
         capture.clockPair=true;
-        if (!target || (s.paired() && !canPair) || PXIeRollingDivisor(s.method)!=divisor || !capture.available() || !command(0) ||
+        bool allowed=!front.paired;
+        if constexpr (Start::gated)
+            allowed=!s.paired() && !s.previous && !r.handoff.fromBuffer && startGate.accepts(front);
+        if (!target || !allowed || (s.paired() && !canPair) || PXIeRollingDivisor(s.method)!=divisor || !capture.available() || !command(0) ||
             q.next || q.stopping || !s.observe() || !front.ready() || front.key()!=PXIeRollingFront ||
-            front.probeRequested || front.paired || front.gate.tag || front.profile.loadMask ||
+            front.probeRequested || front.gate.tag || front.profile.loadMask ||
             front.profile.acMask) r.fail(Error::context);
         else {
             bool decoded=set(2);
@@ -509,6 +532,9 @@ struct RollingRun {
             if (decoded && !capture.lost && command(2)) {
                 if (front.serial.uncertain) capture.serialTouched=false;
                 capture.cleanup();
+                if constexpr (Start::gated) {
+                    if (!startGate.restore(capture)) r.fail(Error::restore);
+                }
                 if constexpr (canPair) if (s.paired()) {
                     auto leave=[&](auto &path) {
                         if (path.changed && !path.restore(q.next)) return false;

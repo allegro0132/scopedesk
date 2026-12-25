@@ -545,6 +545,7 @@ for mode in ${extra[@]+"${extra[@]}"}; do
         cmp docs/long-hold-ni.json "$spaced/ni.json"
         build/scope-venv/bin/python -B tools/trace_interval_windows.py build/ni-linux "$out/segmented" "$spaced/events.txt" > "$spaced/positions.json"
         cmp docs/long-hold-reads-ni.json "$spaced/positions.json"
+        build/scope-venv/bin/python -B tools/trace_live_trigger.py build/ni-linux > "$out/live-trigger-ni.json"
         build/scope-venv/bin/python -B tools/trace_compare_start.py build/ni-linux > "$start_case-ni.json"
         cmp docs/comparator-start-ni.json "$start_case-ni.json"
         build/scope-venv/bin/python -B tools/trace_joint_gate.py build/ni-linux > "$gate_case-ni.json"

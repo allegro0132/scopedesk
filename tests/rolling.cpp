@@ -6,6 +6,8 @@
 #define PXIE_TEST_LARGE 1
 #define PXIE_TEST_EIGHT 1
 #include "stream_preset_bus.hpp"
+#include "edge_bus.hpp"
+#include "../Driver/Trigger/RollingEdgeStart.hpp"
 #include "../Driver/DMA/RollingCapture.hpp"
 #include "../Driver/DMA/DMAWindowObjects.hpp"
 #define PXIE_FAKE_DMA_OBJECTS 1
@@ -14,7 +16,9 @@
 enum class LiveFault { none, stall, falseAck, drop, shortRead, seam, tail, head, behind,
                    control, stale, retained, staleHigh, clock, wrongWidth, late, noAck, badGate, badPin, noPulse, badSelect,
                    stalledPair, earlyStop, forgedGrant, cancelled, rewriteGate, changedTag, noRelease,
-                   wrongIdle, busyIdle, changedIdle, wrongWarmSelection };
+                    wrongIdle, busyIdle, changedIdle, wrongWarmSelection,
+                    noEdge, premature, badRecord, lostStart, badRestore, cancelStart, badStartClock,
+                    badSelector, backwardStart, terminalStart };
 
 static void geometry() {
     // Independent group counter. The modulo addresses are derived only
@@ -58,6 +62,10 @@ static void geometry() {
 }
 
 struct RollingBus:PresetBus {
+    std::unique_ptr<InputBus> edge;
+    unsigned startWrites=0;
+    uint64_t edgeTime=0;
+    PXIeRingControl *edgeControl=nullptr;
     std::function<void()> consume;
     uint64_t running=0, previous=0;
     Producer *duo=nullptr;
@@ -121,6 +129,7 @@ struct RollingBus:PresetBus {
     }
     LiveFault fault=LiveFault::none;
     void delayUS(unsigned us) {
+        if (edge && arm && fault==LiveFault::cancelStart) PXIeRingStop(edgeControl);
         if (consume) consume();
         if (!cmd && !arm) {time+=us;return;}
         PresetBus::delayUS(us);
@@ -134,6 +143,12 @@ struct RollingBus:PresetBus {
         if (calibration && observations>=2 && a==path::pfi0) {*v=0;return;}
         if (duo && observations>=2 && a==path::pfi0) Controller::MemoryRead32(b,a,v);
         else PresetBus::MemoryRead32(b,a,v);
+        if (edge && arm && a==0x201a0)
+            *v=fault==LiveFault::lostStart ? 6:fault==LiveFault::terminalStart ? 10:
+                time<edgeTime ? 2:time-edgeTime<2048 ? 3:5;
+        if (edge && startWrites==2 && a==0x20e00 && fault==LiveFault::badStartClock) *v=0;
+        if (edge && startWrites==2 && a==path::input && fault==LiveFault::badSelector) *v=0x1234;
+        if (edge && a==path::input && startWrites==4 && fault==LiveFault::badRestore) *v=0x1234;
         if (!duo || *v==UINT32_MAX) return;
         if (a==path::input) {
             if (!routeWrites) {
@@ -155,6 +170,35 @@ struct RollingBus:PresetBus {
     }
     void MemoryWrite32(unsigned b,unsigned a,uint32_t v) {
         namespace path=topaz::launch;
+        if (edge) {
+            assert(a!=path::line && a!=path::pfi0 && a!=path::pfi1);
+            if (a==path::input && select==4) {
+                constexpr unsigned words[]={0x20000,0x20148,0x20048,0x4000};
+                assert(cmd==2 && !arm && startWrites<4 && v==words[startWrites]);
+                ++startWrites;
+                reg(a)=v;
+                return;
+            }
+            if (a==0x20e00 || (a==0x20e0c && edge->sourceCommands==4 && !edge->sourceSet) ||
+                ((a==0x20e54 || a==0x20e60 || a==0x20e5c) && adc>=1 &&
+                 v!=0x02021710 && v!=(0x810180|PXIeADCMode) && v!=(0x811180|PXIeADCMode))) {
+                assert(!arm && cmd==2);
+                edge->cmd=2;
+                edge->reg(0x2024c)=16;
+                edge->MemoryWrite32(b,a,v);
+                if (a==0x20e00) reg(a)=v;
+                if (a!=0x20e00 && a!=0x20e0c) ++activity;
+                return;
+            }
+            if (a==0x20184 && v==1) {
+                assert(edge->sourceSet && edge->thresholdCount==2 && startWrites==2 && reg(0x20e00)==0x11df);
+                edgeTime=fault==LiveFault::noEdge ? UINT64_MAX:time+3000;
+                assert(observations==2 && activity && !armed);
+                RecordBus::MemoryWrite32(b,a,v);
+                epoch=time;
+                return;
+            }
+        }
         if (calibration && (a==path::pfi1 || a==ProbePulse::counter)) {
             assert(cmd==2);
             if (a==path::pfi1) pinValue=v;
@@ -189,6 +233,12 @@ struct RollingBus:PresetBus {
             if (arm) {
                 const auto start=duo ? pulsed:epoch;
                 running=start ? 64+(((time-start)*10000/sampleDivisor())&~63ull):0;
+                if (edge) {
+                    running=time<edgeTime ? 0:64+(((time-edgeTime)*10000/sampleDivisor())&~63ull);
+                    if (fault==LiveFault::premature) running=64;
+                    if (fault==LiveFault::backwardStart && time>=edgeTime+1000) running=0;
+                    if (fault==LiveFault::badRecord) reg(0x210a4)=1;
+                }
                 if (reads==1 && fault==LiveFault::behind) running+=PXIeRingStride;
             }
             const auto cursor=armed ? running:previous;
@@ -200,8 +250,8 @@ struct RollingBus:PresetBus {
 using ObjectPool=WindowObjects<MapBackend>;
 
 
-template<unsigned divider>
-static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=LiveFault::none,FILE *file=nullptr,bool compact=false,uint32_t tag=0,topaz::record::Handoff handoff={},bool calibration=false) {
+template<unsigned divider,class Start=FreeStart>
+static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=LiveFault::none,FILE *file=nullptr,bool compact=false,uint32_t tag=0,topaz::record::Handoff handoff={},bool calibration=false,unsigned key=33) {
     const uint64_t rid=tag==PXIeLaunchListener ? 0xcaff:0xcafe;
     using Pair=RollingPair<divider>;
     using Wave=typename Pair::Wave;
@@ -245,6 +295,14 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
     auto pair=std::make_unique<Pair>();
     Front<RollingBus,RollingBus> front(&c,7,c,&c.available);
     assert(front.resolve(&cal,&sweep,0));
+    if constexpr (Start::gated) {
+        assert(front.resolveGate(&cal,PXIeDuoGateTag(true,1000,key,PXIeStampAPI)));
+        c.edge=std::make_unique<InputBus>(false);
+        c.edge->channel=front.channel;
+        c.edge->rising=front.rising;
+        c.edgeControl=&control;
+        c.reg(0x20e00)=PXIeClockControl;
+    }
     RollingState s(out,rid,method,book,tag);
     s.result.handoff=handoff;
     assert(book.canMap() && s.previous==book.rollingStop && !s.begin(book,0));
@@ -267,7 +325,7 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
         assert(!s.begin(book,PXIeRollingPairRequest(s.round)));
         assert(s.begin(book,PXIeRollingRequest(s.round)) && !book.canMap());
     }
-    RollingRun<RollingBus,RollingBus,divider> run(&c,7,c,&c.available,s,front);
+    RollingRun<RollingBus,RollingBus,divider,Start> run(&c,7,c,&c.available,s,front);
     unsigned copied=0;
     c.consume=[&]{
         if (fault==LiveFault::noAck) return;
@@ -314,7 +372,8 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
             bus->~Window();
             new(bus.get()) Window{};
         }
-        assert(!c.cmd && c.arm && c.activity==front.atArm);
+        assert(!c.cmd && c.arm && c.activity==front.atArm+(c.edge?15:0));
+        if (c.edge) assert(c.time>=c.edgeTime && !c.pulses);
         assert(w.streamBlock==i%n && w.activeWindow && w.circular && w.validSeek());
         if (!w.streamBlock) {
             assert(!i || pool->closed()==n);
@@ -357,11 +416,22 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
         if (fault==LiveFault::falseAck && i==1) c.consume=[] {};
     };
     run.run(true,*pair,fetch);
+    if constexpr (Start::gated) {
+        assert(!c.pulses && c.startWrites==4 && c.reg(0x20e00)==PXIeClockControl);
+        assert(c.edge->thresholdCount==4 && c.edge->sourceCommands==5);
+        if (fault!=LiveFault::none && fault!=LiveFault::badRestore) assert(!c.reads && !out.next);
+        if (fault==LiveFault::badStartClock || fault==LiveFault::badSelector) assert(!c.armed);
+        if (fault==LiveFault::noEdge) assert(s.result.error==topaz::record::Error::timeout);
+        if (fault==LiveFault::badRestore) assert(c.reads && !s.accepted);
+    }
     if (calibration) assert(!c.squareOn && !c.pinValue && c.pinWrites==(stop>=3 ? 10u:5u) && !PXIeCalibrationActive(&control));
     uint64_t report[16]{};
     s.finish(book,report,!held);
     const bool pass=fault==LiveFault::none;
     if (pass!=s.accepted) {
+        if constexpr (Start::gated) fprintf(stderr,"gate valid %d polls %u front %d ready %u config %u idle %u history %x %x\n",
+            run.startGate.valid(),run.startGate.polls,front.ok(),s.result.readyPolls,s.result.configPolls,
+            s.result.idlePolls,s.result.history[0],s.result.history[1]);
         fprintf(stderr,"divider %u fault %u step %u issue %u err %u reads %llu writes %llu polls %u stop %llu frames %u status %x raw %llu\n",
                 divider,unsigned(fault),unsigned(s.step),unsigned(s.issue),unsigned(s.result.error),
                 report[11],report[12],s.result.polls,s.stop,out.next,s.result.status,s.raw);
@@ -417,6 +487,18 @@ static void exportTransport(const char *dir,unsigned rate,unsigned selector,unsi
 int main(int argc,char **argv) {
     geometry();
     if (argc==1) {
+        for (unsigned key:{1u,33u,34u,35u,36u,68u}) {
+            Journal book;
+            trial<2500,RollingEdgeStart>(PXIeRolling4,book,3,LiveFault::none,nullptr,false,0,{},false,key);
+        }
+        for (auto fault:{LiveFault::noEdge,LiveFault::premature,LiveFault::badRecord,
+                         LiveFault::lostStart,LiveFault::badRestore,LiveFault::cancelStart,
+                         LiveFault::badStartClock,LiveFault::badSelector,LiveFault::backwardStart,
+                         LiveFault::terminalStart}) {
+            Journal book;
+            trial<2500,RollingEdgeStart>(PXIeRolling4,book,3,fault);
+        }
+        puts("Model: local comparator START, 6 edge settings, 10 fault injections passed");
         for (unsigned role:{0u,unsigned(PXIeLaunchSource),unsigned(PXIeLaunchListener)}) {
             Journal probe;
             // Shortest fixed Buffer and both clock extremes, then a

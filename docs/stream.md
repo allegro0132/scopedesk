@@ -2,6 +2,19 @@
 
 当前 ScopeDesk 的连续流默认采到 Mac 内存。如何选档、回放和单独保存，见[连续流与 Mac 内存](stream-memory.md)。下文按版本保留既有实测和存档操作，文中的写盘方式对应当时的程序与测试命令。
 
+## Live 的比较器启动原型（仅离线）
+
+[路由检查](../tools/trace_live_trigger.py)读取固定版本 NI-SCOPE 26.8 的内核包，核对包和目标文件摘要，再解析 27 个选择器、433 条有向边。`AnalogFEMTrigger → TDCInput` 为 41 → 43。另从 `TDCOutputEnabled`（37）出发，能到达 Start（37 → 68 → 39）、Reference（37 → 69 → 40）、Arm 和 Record Advance。图中没有 43 到 37 的传播模型。到 `TDCArm` 的最短跳数路径经过 `PXI_Star`（37 → 62 → 52），52 没有出边。没有找到向独立时间戳队列重复投递比较器事件的路由。此表不描述 FPGA 内部全部功能。
+
+[启动原型](../Driver/Trigger/RollingEdgeStart.hpp)仅在 [PCI 模型](../tests/rolling.cpp)实例化。固定单卡、首次武装、分频 2500（标称每通道 1 MS/s）、1 Vpp、20 MHz、直流、高阻、零偏移。复用前端的校准门限计算和单卡 Start 路由，不输出背板或 PFI 信号。武装后最多等待 40 ms，先观察状态 2 和零写指针，再等状态 5、写指针前进且完成段数为零，随后执行普通 Live 的窗口、覆盖和接缝检查。过早到达而无法证明静止基线的边沿会被拒绝。退出时核对时钟、选择器、前端复原和读写次数。
+
+模型注入启动时刻，覆盖两路、两个方向、门限端点以及十种故障。没有预触发历史，也没有测量边沿时刻。实卡仍需先验证[单卡模拟启动](analog.md#v234-的模拟启动读回)能稳定从静止进入写入状态。现有 DriverKit 请求和 ScopeDesk 保持原行为，运行中仍用软件搜索边沿。要替代它，还需在同一次武装中观察到多个独立事件，证明其时间戳与样点的映射，并核对没有完成记录、漏报或波形断点。
+
+```sh
+build/scope-venv/bin/python -B tools/trace_live_trigger.py build/ni-linux
+bash ScopeDesk/Tests/rolling.sh
+```
+
 ## 验证对象
 
 双输入降速回放优先选用有两路偏置响应证据的分频 1,250 或 6,250。可核对[56 份原始记录的 NI 读取结果](clock.md#降采样后用-ni-读取器复算两路输入)，也可在 ScopeDesk [比较同卡四轮偏置](front-stream.md#用四份存档识别机内输入)。
