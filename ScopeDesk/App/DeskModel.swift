@@ -2,6 +2,45 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 
+// Each scale is absolute relative to the first pinch event. Rounding a
+// sample index at every trackpad event would gradually move the anchor.
+struct TimeZoomMotion {
+    let origin:ScopeViewport
+    let anchor:Double
+    let triggerAnchor:Double?
+    let centered:Bool
+    let pan:Double?
+    private var from=0.0,to=0.0,start=0.0
+    static let duration=0.09
+
+    init(origin:ScopeViewport,anchor:Double,triggerAnchor:Double?,centered:Bool,pan:Double?) {
+        self.origin=origin
+        self.anchor=anchor
+        self.triggerAnchor=triggerAnchor
+        self.centered=centered
+        self.pan=pan
+    }
+    func view(_ scale:Double)->ScopeViewport {
+        var view=origin
+        let align=triggerAnchor != nil && (centered || scale<1)
+        view.magnify(scale,anchor:align ? (triggerAnchor ?? anchor):anchor)
+        if align,let pan {view.pan(to:pan)}
+        return view
+    }
+    private func logarithm(at time:Double)->Double {
+        let remaining=min(1,max(0,1-(time-start)/Self.duration))
+        return to+(from-to)*remaining*remaining*remaining
+    }
+    mutating func target(_ scale:Double,at time:Double) {
+        guard scale.isFinite,scale>0 else {return}
+        from=logarithm(at:time)
+        to=log(max(1/origin.zoom,min(Double(origin.range.count),scale)))
+        start=time
+    }
+    func settled(at time:Double)->Bool {time>=start+Self.duration}
+    func presentation(at time:Double)->ScopeViewport {view(exp(logarithm(at:time)))}
+}
+
 @MainActor
 final class DeskModel: ObservableObject {
     struct Saved: Identifiable {
@@ -357,6 +396,9 @@ final class DeskModel: ObservableObject {
     }
     var plotTriggerPosition:Double {
         if let triggerPreview {return triggerPreview.plot}
+        if triggerPanned,let view=historyView,pendingTimeScale != 1 {
+            return plotFraction(committedTarget,in:view)
+        }
         if let view=historyView,armed,let window=historyTrace,window.selectedEvent==nil {
             let projected=plotFraction(committedTarget,in:view)
             if triggerPanned || !(0...1).contains(projected) || preciseTarget != nil {return projected}
@@ -439,7 +481,21 @@ final class DeskModel: ObservableObject {
               view.range.count>1,historyTrace != nil else {return 0}
         return Double(loaded.range.lowerBound-view.range.lowerBound)/Double(view.range.count-1)
     }
-    var displayOffset:Double {fullTriggerOffset+pendingPanOffset}
+    // Project the last decoded samples into the requested time window
+    // until the matching Live read arrives. Never scale the plot furniture.
+    var pendingTimeScale:Double {
+        guard plot == .time,!seekTrigger,let view=historyView,let loaded=loadedWindow,
+              view.bounds==loaded.bounds,historyTrace != nil else {return 1}
+        return Double(max(1,loaded.range.count-1))/Double(max(1,view.range.count-1))
+    }
+    var displayOffset:Double {
+        let scale=pendingTimeScale
+        guard scale != 1,let view=historyView,let loaded=loadedWindow else {return fullTriggerOffset+pendingPanOffset}
+        if let window=historyTrace,window.aligned,armed,!triggerPanned {
+            return plotTriggerPosition+(fullTriggerOffset-window.plotPosition)*scale
+        }
+        return fullTriggerOffset*scale+Double(loaded.range.lowerBound-view.range.lowerBound)/Double(max(1,view.range.count-1))
+    }
     var memoryStart:Int {Int(historyEnd)-retainedSamples-(historyTrace?.lookback ?? 0)}
     private var historySource:ObjectIdentifier?
     private var followSpan:Int?
@@ -554,18 +610,16 @@ final class DeskModel: ObservableObject {
         followSpan=nil
     }
 
+    func timeZoomMotion(anchor:Double)->TimeZoomMotion {
+        let view=horizontalView
+        let centered=bufferTriggerMarker.map {abs(view.index(at:plotTriggerPosition)-$0)<=1} ?? false
+        let triggerAnchor=retainedSamples>0 && armed && !triggerPanned ? plotTriggerPosition:nil
+        return TimeZoomMotion(origin:view,anchor:anchor,triggerAnchor:triggerAnchor,centered:centered,
+                              pan:preciseTarget==nil ? trigger.position:nil)
+    }
     func zoomTime(_ factor:Double,anchor:Double=0.5) {
         guard factor.isFinite,factor>0 else {return}
-        if retainedSamples==0 {
-            viewport.magnify(factor,anchor:anchor)
-            return
-        }
-        var view=horizontalView
-        let centered=bufferTriggerMarker.map {abs(view.index(at:plotTriggerPosition)-$0)<=1} ?? false
-        let align=armed && !triggerPanned && (factor<1 || centered)
-        view.magnify(factor,anchor:align ? plotTriggerPosition:anchor)
-        if align && preciseTarget==nil {view.pan(to:trigger.position)}
-        moveHorizontal(view,panning:false)
+        moveHorizontal(timeZoomMotion(anchor:anchor).view(factor),panning:false)
     }
 
     // The record gate follows the ring independently of the time zoom.
@@ -598,6 +652,7 @@ final class DeskModel: ObservableObject {
         let panned=triggerPanned && request?.travel != 0
         let targetFraction=committedTarget,plotPosition=plotTriggerPosition
         let seek=settings != nil && !full
+        let previousOverview=historyTrace?.overviewFrame ?? template
         let priorEvent=changed || seekTriggerRequested || historyTrace?.lookback != 0 ? nil:historyTrace?.selectedEvent
         do {
             typealias HistoryUpdate=(UInt64,DeskFeed.History,ScopeViewport?,DeskFeed.Window?,DeskPage?)
@@ -624,12 +679,11 @@ final class DeskModel: ObservableObject {
                     guard let overview=DeskFeed.overview(memory,progress:p,names:template.channels,scales:scales) else {return nil}
                     return (end,overview,nil,nil,nil)
                 }
-                // At 1× the display cannot pan within the analysis window.
-                // End the window at a completed post-trigger interval instead
-                // of translating the latest frame and clipping its ends.
+                // A zoomed plot still shows the entire analysis window in
+                // the overview. Align that window before selecting the plot.
                 let spare=retained.retained/4-available
                 var lookback=0,subtile=0
-                if selection.travel==0,spare>0,let analysisLimit,let settings,settings.length<=available,
+                if spare>0,let analysisLimit,let settings,settings.length<=available,
                    let i=template.channels.firstIndex(of:channel) {
                     let target=Int((Double(available-1)*targetFraction).rounded())
                     guard let board=i<2 ? memory:memory.companion,
@@ -644,13 +698,19 @@ final class DeskModel: ObservableObject {
                         p=retained.latest(samples:analysisLimit,skipping:whole)
                     }
                 }
-                var summary=subtile==0 ? DeskFeed.overview(memory,progress:p,names:template.channels,scales:scales):nil
-                guard subtile != 0 || summary != nil else {return nil}
+                let fullRing=spare==0 && analysisLimit==available && available<=Waveform.maxSamples &&
+                    (settings?.length ?? Int.max)<=available
+                let captureOverview=fullRing && selection.travel>0
+                let usePage=(subtile != 0 && selection.travel==0) || captureOverview
+                var summary=usePage ? nil:DeskFeed.overview(memory,progress:p,names:template.channels,scales:scales,
+                                                            subtileDelay:subtile)
+                guard usePage || summary != nil else {return nil}
                 // Pin the visible range before the scan. On a filled ring
                 // the next DMA write may already replace its oldest bytes.
                 var captured:DeskFeed.Window?
-                if !seek || selection.travel==0 {
-                    guard let copy=try DeskFeed.window(memory,progress:p,view:selection,template:template,scales:scales,
+                if !seek || selection.travel==0 || captureOverview {
+                    let read=captureOverview ? ScopeViewport(0..<available):selection
+                    guard let copy=try DeskFeed.window(memory,progress:p,view:read,template:template,scales:scales,
                                                        subtileDelay:subtile) else {return nil}
                     captured=copy
                 }
@@ -661,19 +721,18 @@ final class DeskModel: ObservableObject {
                     // Preserve the requested delay even at either end. A read
                     // starting at hit-offset fits iff 0 <= hit-offset <= travel.
                     let offset=(panned ? target:selection.index(at:plotPosition))-selection.range.lowerBound
-                    let recover=selection.travel==0 && spare==0 && analysisLimit==available &&
-                        available<=Waveform.maxSamples && previousCount==available && template.count==available &&
-                        template.first+available>=Int(end)-available
-                    let fitting=seek && selection.travel>0 ? offset...(offset+selection.travel):(recover ? 0...target:nil)
+                    let recover=fullRing && previousCount==available && previousOverview.count==available &&
+                        previousOverview.first+available>=Int(end)-available
+                    let fitting=recover ? 0...target:(seek && selection.travel>0 ? offset...(offset+selection.travel):nil)
                     // Moving within one acquisition must not choose a different
                     // cycle. On new data prefer the closest complete window.
                     let sameFrame=end==last && available==previousCount && panned
                     guard let board=i<2 ? memory:memory.companion,
                           var scan=try DeskFeed.scan(board,available:p.groups,input:i,scale:scales?[i],
                                                      settings:settings,target:target,snapshot:captured,
-                                                     fitting:fitting) else {return nil}
+                                                     fitting:fitting,subtileDelay:subtile) else {return nil}
                     if recover,let edge=scan.nearestFitting,
-                       let copy=try captured?.extendingBack(target-edge.index,from:template) {
+                       let copy=try captured?.extendingBack(target-edge.index,from:previousOverview) {
                         guard let aligned=try DeskFeed.scan(board,available:p.groups,input:i,scale:scales?[i],
                             settings:settings,target:target,snapshot:copy) else {return nil}
                         scan=aligned
@@ -682,7 +741,7 @@ final class DeskModel: ObservableObject {
                         summary=nil
                     }
                     var matches=scan.matches
-                    if let hit=(sameFrame ? priorEvent:nil) ?? (recover ? nil:scan.nearestFitting) ?? scan.nearest {
+                    if let hit=(sameFrame && !recover ? priorEvent:nil) ?? (recover ? nil:scan.nearestFitting) ?? scan.nearest {
                         selectedEvent=hit
                         if seek {
                             selection.set(first:hit.index-offset,count:selection.range.count)
@@ -691,8 +750,13 @@ final class DeskModel: ObservableObject {
                     }
                     events = .init(total:scan.total,matches:matches)
                 }
+                if captureOverview,let copy=captured {
+                    summary=DeskFeed.History(span:available,traces:copy.frame.values.mapValues(PeakIndex.init))
+                    captured=try copy.selecting(selection.range)
+                }
                 guard var window=try captured ?? DeskFeed.window(memory,progress:p,view:selection,template:template,
-                                                                scales:scales,event:panned ? nil:selectedEvent?.index) else {return nil}
+                                                                scales:scales,event:panned ? nil:selectedEvent?.index,
+                                                                subtileDelay:subtile) else {return nil}
                 window.events=events
                 window.lookback=lookback
                 window.selectedEvent=selectedEvent

@@ -141,7 +141,7 @@ enum DeskFeed: Sendable {
     // tiles always read the original words, never the displayed averages.
     static func scan(_ memory:RollingMemory,available:Range<UInt64>,input:Int,
                      scale:CenteredLevels.Scale?,settings:TriggerSearch,target:Int,
-                     snapshot:Window?=nil,fitting:ClosedRange<Int>?=nil) throws -> TriggerSearch.Scanner? {
+                     snapshot:Window?=nil,fitting:ClosedRange<Int>?=nil,subtileDelay:Int=0) throws -> TriggerSearch.Scanner? {
         let groups=RollingMemory.tile/8
         let first=available.lowerBound/UInt64(groups)
         let end=available.upperBound/UInt64(groups)
@@ -159,19 +159,23 @@ enum DeskFeed: Sendable {
                 return detector
             }
         }
-        var cursor=first
+        // An aligned overview can start between two hardware tiles. Read
+        // its two partial tiles exactly; no edge outside the window counts.
+        guard subtileDelay>=0,subtileDelay<groups*2,subtileDelay==0 || first>0 else {return nil}
+        var cursor=subtileDelay==0 ? first:first-1
         while cursor<end {
             try Task.checkCancellation()
             let stop=min(end,cursor+4096)
             guard let tiles=memory.historyTiles(cursor..<stop) else {return nil}
             var raw=Data(),base = -1
             for (i,t) in tiles.enumerated() {
-                let index=(Int(cursor-first)+i)*groups*2
+                let index=(Int(cursor)-Int(first)+i)*groups*2+subtileDelay
                 let low=Double(lane==0 ? t.lo0:t.lo1)*gain+zero
                 let high=Double(lane==0 ? t.hi0:t.hi1)*gain+zero
-                if high<settings.level || low==high {
+                let whole=index>=0 && index+groups*2<=count
+                if whole && (high<settings.level || low==high) {
                     detector.push(low,at:index)
-                } else if low>settings.level {
+                } else if whole && low>settings.level {
                     detector.push(high,at:index)
                 } else {
                     if base<0 || (i-base)*RollingMemory.tile>=raw.count {
@@ -183,7 +187,7 @@ enum DeskFeed: Sendable {
                     }
                     raw.withUnsafeBytes { bytes in
                         let offset=(i-base)*RollingMemory.tile+2*lane
-                        for j in 0..<(groups*2) {
+                        for j in max(0,-index)..<min(groups*2,count-index) {
                             let word=bytes.loadUnaligned(fromByteOffset:offset+4*j,as:Int16.self)
                             detector.push(Double(Int16(littleEndian:word)>>6)*gain+zero,at:index+j)
                         }
@@ -228,6 +232,9 @@ enum DeskFeed: Sendable {
         let span,behind:Int
         var events:TriggerSearch.Result?
         var selectedEvent:TriggerSearch.Match?
+        // Only needed for a zoomed full-capacity ring, where the DMA
+        // writer can overwrite the next overview's leading samples.
+        var overviewFrame:ScopeFrame?
         var lookback=0
         var triggerTarget:Int?
         var plotPosition=0.0
@@ -235,6 +242,20 @@ enum DeskFeed: Sendable {
 
         // Keep the raw index even when several events share one display bin.
         var visibleEvents=[TriggerSearch.Match]()
+
+        func selecting(_ range:Range<Int>) throws -> Window {
+            guard bins.isEmpty,frame.count==span,!range.isEmpty,range.lowerBound>=0,
+                  range.upperBound<=span,let dt=frame.intervalS else {throw RollingMemory.invalid}
+            let first=frame.first+range.lowerBound
+            var info=frame.metadata
+            info.totalSamples=first+range.count
+            info.details["firstGroupSinceArm"]=String(first/2)
+            let part=try ScopeFrame(channels:frame.channels,values:frame.values.mapValues {Array($0[range])},
+                unit:frame.unit,startS:Double(first)*dt,intervalS:dt,source:frame.source,first:first,metadata:info)
+            var window=Window(frame:part,bins:[],span:range.count,behind:span-range.upperBound)
+            window.overviewFrame=frame
+            return window
+        }
 
         // A full ring can overwrite the pre-trigger prefix between refreshes.
         // Only recover it from a contiguous, full-resolution previous page.
@@ -348,7 +369,7 @@ enum DeskFeed: Sendable {
     }
 
     static func overview(_ memory:RollingMemory,progress p:RollingMemory.Progress,names:[String],
-                        scales:[CenteredLevels.Scale]?) -> History? {
+                        scales:[CenteredLevels.Scale]?,subtileDelay:Int=0) -> History? {
         guard names.count==(memory.companion == nil ? 2:4),p.retained>0 else {return nil}
         var traces=[String:PeakIndex]()
         for (board,source) in [memory,memory.companion].compactMap({$0}).enumerated() {
@@ -358,17 +379,20 @@ enum DeskFeed: Sendable {
             // Use finer extrema so sub-tile phase changes don't move edges
             // back and forth after applying the raw trigger displacement.
             let count=p.retained/4
-            if count<=1<<18,let (bytes,_)=copy(source,p.groups) {
+            let delay=UInt64(subtileDelay)
+            guard p.groups.lowerBound*2>=delay else {return nil}
+            let groups=(p.groups.lowerBound-(delay+1)/2)..<(p.groups.upperBound-delay/2)
+            if count<=Waveform.maxSamples,let (bytes,_)=copy(source,groups) {
                 var width=1
                 while count>4096*width {width*=2}
                 var bins=Array(repeating:PXIeRollingTile(),count:count/width)
                 bytes.withUnsafeBytes { raw in
-                    PXIeRollingEnvelopeWidth(raw.baseAddress!.assumingMemoryBound(to:Int16.self),
+                    PXIeRollingEnvelopeWidth((raw.baseAddress!+4*(subtileDelay%2)).assumingMemoryBound(to:Int16.self),
                                             &bins,UInt32(count/width),UInt32(width))
                 }
                 columns=bins
             } else {
-                guard let bins=source.view(columns:2048,shared:p) else {return nil}
+                guard subtileDelay==0,let bins=source.view(columns:2048,shared:p) else {return nil}
                 columns=bins.columns
             }
             for bin in columns {

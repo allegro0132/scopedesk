@@ -1051,8 +1051,31 @@ enum DeskDeviceTests {
         precondition(desk.memoryStart+desk.rawHistoryHit!.index==edge && desk.totalMatches==1)
         let plotted=Double(edge-desk.memoryStart)/Double(desk.historyTrace!.span-desk.historyTrace!.span/desk.frame.count)
         precondition(abs(plotted+desk.fullTriggerOffset-desk.trigger.position)<1e-10)
+        var pinch=desk.timeZoomMotion(anchor:0.9)
+        pinch.target(4,at:1)
+        let middle=pinch.presentation(at:1.03)
+        precondition(middle.zoom>1 && middle.zoom<4)
+        pinch.target(16,at:1.03)
+        precondition(pinch.presentation(at:1.03)==middle)
+        var lastZoom=1.0
+        for tick in 0...6 {
+            let view=pinch.presentation(at:1.03+Double(tick)/60)
+            precondition(view.zoom>=lastZoom)
+            lastZoom=view.zoom
+            desk.moveHorizontal(view,panning:false)
+            precondition(abs(plotted*desk.pendingTimeScale+desk.displayOffset-desk.plotTriggerPosition)<1e-8)
+        }
+        precondition(lastZoom==16 && desk.pendingTimeScale>16)
+        desk.moveHorizontal(pinch.origin,panning:false)
         desk.zoomTime(16,anchor:desk.trigger.position)
         await desk.refreshHistory(memory)
+        precondition(desk.pendingTimeScale==1)
+        var reverse=desk.timeZoomMotion(anchor:0.1)
+        reverse.target(0.0625,at:2)
+        desk.moveHorizontal(reverse.presentation(at:2.05),panning:false)
+        precondition(desk.pendingTimeScale<1 && desk.displayOffset>0 && desk.displayOffset+desk.pendingTimeScale<1)
+        desk.moveHorizontal(reverse.origin,panning:false)
+        print("Time pinch: continuous retarget, 16× trigger lock, both zoom-out edges and exact frame handoff")
         for fraction in [0.2,0.8,0.5] {
             desk.setTriggerPosition(fraction)
             await desk.refreshHistory(memory)
@@ -1299,6 +1322,7 @@ enum DeskDeviceTests {
         desk.prepareHistory(source)
         let period=50000,span=117756
         var baseline=[Int:[Double]]()
+        var overviewBaseline:[Double]?
         for i in 0..<26 {
             let start=Int(memory.progress.bytes)
             var block=Data(count:1<<20)
@@ -1331,12 +1355,19 @@ enum DeskDeviceTests {
             let first=desk.horizontalView.range.lowerBound
             precondition(first==side*(524288-span) && desk.frame.count==span)
             precondition(desk.frame.first-event.index==first-desk.bufferTriggerMarker!)
-            precondition(desk.memoryStart==Int(memory.progress.bytes)/4-524288)
+            let lag=Int(memory.progress.bytes)/4-524288-desk.memoryStart
+            precondition((0..<period).contains(lag) && desk.overviewShiftSamples==0)
+            guard let overview=desk.memoryOverview?.traces[desk.triggerChannel]?.samples else {throw RollingMemory.invalid}
+            if let overviewBaseline {precondition(overview==overviewBaseline)}
+            else {overviewBaseline=overview}
+            precondition(overview.first==((desk.memoryStart%period)<period/2 ? 300:0))
+            precondition(overview.last==(((desk.memoryStart+524287)%period)<period/2 ? 300:0))
+            precondition(desk.frame.first==desk.memoryStart+first && desk.historyEvents.contains {$0.index==desk.bufferTriggerMarker})
             let signal=desk.frame.values[desk.triggerChannel]!
             if let prior=baseline[side] {precondition(signal==prior)}
             else {baseline[side]=signal}
         }
-        print("Live 50 MS/s: both analysis boundaries, 24 DMA phases, all 117756 samples aligned")
+        print("Live 50 MS/s: 24 DMA phases, both exposed overview edges stable, all 117756 visible samples aligned")
         let count=1<<20
         desk.setAnalysisWindow(count,memory:memory)
         desk.trigger.holdoff=37500
@@ -1389,16 +1420,21 @@ enum DeskDeviceTests {
                 full.trigger.hysteresis=5
                 full.setTriggerPosition(0.25)
             }
+            if i==6 {full.zoomTime(2)}
             await full.refreshHistory(ring)
             if i==2 {continue}
             precondition(full.overviewShiftSamples==0 && full.rawHistoryHit != nil && full.rawHistoryHit?.index==full.bufferTriggerMarker,
                          "DMA \(i), first \(full.frame.first), count \(full.frame.count), marker \(String(describing:full.bufferTriggerMarker)), hit \(String(describing:full.rawHistoryHit)), shift \(full.overviewShiftSamples)")
             let ids=full.frame.values[full.frame.channels[1]]!
+            let overview=full.memoryOverview!.traces[full.frame.channels[1]]!.samples
+            precondition(overview.first==Double(full.memoryStart*4/data.count))
+            precondition(overview.last==Double((full.memoryStart+262143)*4/data.count))
+            if i>=6 {precondition(ids.count==131072 && overview.count==262144)}
             for j in ids.indices {
                 precondition(ids[j]==Double((full.frame.first+j)*4/data.count))
             }
         }
-        print("Live 1×: analysis equals 1 MiB ring, consecutive ADC data verified across seven overwrites")
+        print("Live 1×/2×: analysis equals 1 MiB ring, contiguous overview across seven overwrites")
     }
 
     static func checkAnalysisWindow() async throws {

@@ -142,26 +142,34 @@ struct Lane {
         }
     }
 
-    func path(_ range: Range<Int>, _ rect: CGRect, using reference: PeakIndex? = nil) -> Path {
+    func path(_ range: Range<Int>, _ rect: CGRect, using reference: PeakIndex? = nil,
+              visible: CGRect? = nil) -> Path {
         let index = reference ?? self.index
         var p = Path()
         let n = CGFloat(max(1, range.count - 1))
-        let pixels = max(1, Int(rect.width))
+        let pixels = max(1, Int(min(rect.width,visible?.width ?? rect.width)))
+        var shown=range
+        if let visible,rect.width>visible.width,range.count>1 {
+            guard rect.intersects(visible) else {return p}
+            let left=Int(floor((visible.minX-rect.minX)*n/rect.width))
+            let right=Int(ceil((visible.maxX-rect.minX)*n/rect.width))
+            shown=(range.lowerBound+max(0,left))..<min(range.upperBound,range.lowerBound+right+1)
+        }
         func point(_ i: Int) -> CGPoint {
             CGPoint(x: rect.minX + CGFloat(i - range.lowerBound) * rect.width / n,
                     y: rect.minY + rect.height * y(index.samples[i]))
         }
-        p.move(to: point(range.lowerBound))
+        p.move(to: point(shown.lowerBound))
         if range.count == 1 {
             p.addLine(to: CGPoint(x: rect.maxX, y: point(range.lowerBound).y))
-        } else if range.count <= pixels * 2 {
-            for i in range.dropFirst() { p.addLine(to: point(i)) }
+        } else if shown.count <= pixels * 2 {
+            for i in shown.dropFirst() { p.addLine(to: point(i)) }
         } else {
-            for pair in index.envelope(range, bins: pixels) {
+            for pair in index.envelope(shown, bins: pixels) {
                 p.addLine(to: point(pair.first))
                 if pair.first != pair.last { p.addLine(to: point(pair.last)) }
             }
-            p.addLine(to: point(range.upperBound - 1))
+            p.addLine(to: point(shown.upperBound - 1))
         }
         return p
     }
@@ -266,7 +274,39 @@ struct TimePlot: View {
     @State private var hover: Double?
     @State private var dragStart: ScopeViewport?
     @State private var cursorA: Bool?
-    @State private var magnification = 1.0
+    @State private var pinch:TimeZoomMotion?
+    @State private var pinchEnded=false
+    @State private var pinchView:ScopeViewport?
+
+    private func magnify(_ scale:Double,ended:Bool) {
+        guard scale.isFinite,scale>0 else {return}
+        var zoom=pinchEnded ? nil:pinch
+        if zoom==nil {
+            zoom=desk.timeZoomMotion(anchor:hover ?? 0.5)
+            pinchView=desk.horizontalView
+        }
+        zoom?.target(scale,at:ProcessInfo.processInfo.systemUptime)
+        pinchEnded=ended
+        if reduceMotion,let zoom {
+            desk.moveHorizontal(zoom.view(scale),panning:false)
+            pinchView=desk.horizontalView
+            pinch=ended ? nil:zoom
+        } else {pinch=zoom}
+    }
+
+    @MainActor private func animatePinch() async {
+        while !Task.isCancelled,let zoom=pinch,!reduceMotion {
+            guard desk.plot == .time,desk.horizontalView==pinchView else {pinch=nil;return}
+            let now=ProcessInfo.processInfo.systemUptime
+            let next=zoom.presentation(at:now)
+            if next != pinchView {
+                pinchView=next
+                desk.moveHorizontal(next,panning:false)
+            }
+            if pinchEnded && zoom.settled(at:now) {pinch=nil;return}
+            do {try await Task.sleep(nanoseconds:16_000_000)} catch {return}
+        }
+    }
     private enum AxisDrag {
         case level(Lane), position(ScopeViewport), channel(Lane), waveform
     }
@@ -333,9 +373,9 @@ struct TimePlot: View {
     var body: some View {
         let lanes = Lane.make(desk)
         let view = desk.viewport
-        let shift=desk.displayOffset
+        let shift=desk.displayOffset,scale=desk.pendingTimeScale
         let selected = hover.flatMap { point -> Int? in
-            let fraction=point-shift
+            let fraction=(point-shift)/scale
             return (0...1).contains(fraction) ? view.index(at:fraction):nil
         }
         VStack(spacing: 0) {
@@ -365,6 +405,7 @@ struct TimePlot: View {
                     else { hover = nil }
                 }
                 .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                    pinch=nil
                     let target=axisDrag ?? dragTarget(value.startLocation,grid,lanes,view)
                     if axisDrag == nil {axisDrag=target}
                     switch target {
@@ -389,10 +430,10 @@ struct TimePlot: View {
                         return
                     case .waveform: break
                     }
-                    let first = view.index(at: grid.fraction(value.startLocation)-shift)
+                    let first = view.index(at: (grid.fraction(value.startLocation)-shift)/scale)
                     if desk.cursors {
                         if cursorA == nil { cursorA = abs(first - desk.a) <= abs(first - desk.b) }
-                        let target = view.index(at: grid.fraction(value.location)-shift)
+                        let target = view.index(at: (grid.fraction(value.location)-shift)/scale)
                         if cursorA == true { desk.a = target } else { desk.b = target }
                     } else {
                         if dragStart == nil {
@@ -433,12 +474,13 @@ struct TimePlot: View {
                     dragStart = nil; cursorA = nil; axisDrag=nil
                 })
                 .onDisappear {
+                    pinch=nil
                     if case .position=axisDrag {desk.finishTriggerPosition(cancel:true)}
                 }
-                .simultaneousGesture(MagnificationGesture().onChanged { scale in
-                    desk.zoomTime(scale / magnification, anchor: hover ?? 0.5)
-                    magnification = scale
-                }.onEnded { _ in magnification = 1 })
+                .task(id:pinch != nil) {await animatePinch()}
+                .simultaneousGesture(MagnificationGesture()
+                    .onChanged {magnify($0,ended:false)}
+                    .onEnded {magnify($0,ended:true)})
                 .accessibilityLabel(L("Time waveform, {0} samples", view.range.count))
             }
             readout(selected, lanes)
@@ -455,15 +497,15 @@ struct TimePlot: View {
         let rows = desk.stacked ? (lanes.first?.divisions ?? 2) * lanes.count : 8
         g.grid(&context, rows: max(1, rows))
         let count = max(1, range.count - 1)
-        let shift=desk.displayOffset
-        let waveformRect=g.rect.offsetBy(dx:shift*g.width,dy:0)
-        func x(_ i: Int) -> CGFloat { g.x(Double(i - range.lowerBound) / Double(count)+shift) }
+        let shift=desk.displayOffset,scale=desk.pendingTimeScale
+        let waveformRect=CGRect(x:g.x(shift),y:g.top,width:g.width*scale,height:g.height)
+        func x(_ i: Int) -> CGFloat { g.x(Double(i - range.lowerBound) / Double(count)*scale+shift) }
         let gridTicks=desk.bufferSpan != nil && count%10==0 && g.width>=625 && !desk.sdTDCOrigin
         let tickLimit = desk.xValue(range.upperBound-1).count > 10 ? max(1,Int(g.width/125)-1):10
         let ticks = min(gridTicks ? 10:5,range.count-1,tickLimit)
         for k in 0...ticks {
             let fraction=Double(k)/Double(max(1,ticks))
-            let i=range.lowerBound+Int(((fraction-shift)*Double(count)).rounded())
+            let i=range.lowerBound+Int(((fraction-shift)*Double(count)/scale).rounded())
             g.label(desk.xValue(i), g.x(fraction), g.y(1) + 14, &context,
                     anchor: k == ticks && k > 0 ? .trailing : k == 0 ? .leading : .center)
         }
@@ -517,7 +559,7 @@ struct TimePlot: View {
                 axis.addLine(to: CGPoint(x: g.x(1), y: baseline))
                 context.stroke(axis, with: .color(lane.color.opacity(0.21)), style: StrokeStyle(lineWidth: 1, dash: [2, 5]))
             }
-            let path = lane.path(range,waveformRect)
+            let path = lane.path(range,waveformRect,visible:g.rect)
             var trace = context
             let clip = CGRect(x: g.left, y: g.y(lane.position - lane.height / 2),
                               width: g.width, height: g.height * lane.height)
@@ -526,19 +568,17 @@ struct TimePlot: View {
                 trace.fill(Path(CGRect(x:g.left-3,y:clip.minY,width:3,height:clip.height)),with:.color(lane.color))
             }
             trace.clip(to: Path(clip))
-            // Fill only the newly exposed strip from the existing extrema
-            // while the exact samples for this pan are being prepared.
-            if desk.pendingPanOffset != 0,let view=desk.historyView,
+            // Zooming out can expose both edges at once.
+            if (desk.pendingPanOffset != 0 || scale<1),let view=desk.historyView,
                let mini=desk.memoryOverview?.traces[lane.name] {
-                let left=shift>0 ? g.left:max(g.left,waveformRect.maxX)
-                let right=shift>0 ? min(g.x(1),waveformRect.minX):g.x(1)
-                if right>left {
+                let strips=[(g.left,min(g.x(1),waveformRect.minX)),(max(g.left,waveformRect.maxX),g.x(1))]
+                for (left,right) in strips where right>left {
                     var preview=trace
                     preview.clip(to:Path(CGRect(x:left,y:clip.minY,width:right-left,height:clip.height)))
                     let scale=g.width/Double(view.range.count)
                     let start=g.left+Double(desk.overviewShiftSamples-view.range.lowerBound)*scale
                     let bounds=CGRect(x:start,y:g.top,width:Double(view.bounds.count)*scale,height:g.height)
-                    preview.stroke(lane.path(mini.samples.indices,bounds,using:mini),
+                    preview.stroke(lane.path(mini.samples.indices,bounds,using:mini,visible:g.rect),
                                    with:.color(lane.color.opacity(0.65)),lineWidth:1)
                 }
             }
@@ -558,14 +598,14 @@ struct TimePlot: View {
                         low=min(low,summary.second ? t.lo1:t.lo0)
                         high=max(high,summary.second ? t.hi1:t.hi0)
                     }
-                    let u=g.x((Double(column)+0.5)/Double(columns)+shift)
+                    let u=g.x((Double(column)+0.5)/Double(columns)*scale+shift)
                     peaks.move(to:CGPoint(x:u,y:g.y(lane.y(Double(low)*summary.gain+summary.zero))))
                     peaks.addLine(to:CGPoint(x:u,y:g.y(lane.y(Double(high)*summary.gain+summary.zero))))
                 }
                 trace.stroke(peaks,with:.color(lane.color.opacity(0.65)),lineWidth:1.2)
             }
             if lane.name == desk.primary, let ref = desk.activeReference, ref.frame.count >= range.upperBound {
-                trace.stroke(lane.path(range, g.rect, using: ref.index), with: .color(DeskColor.ink.opacity(0.78)),
+                trace.stroke(lane.path(range, waveformRect, using: ref.index,visible:g.rect), with: .color(DeskColor.ink.opacity(0.78)),
                              style: StrokeStyle(lineWidth: 1.35, dash: [6, 4]))
                 g.label("REF " + desk.inputLabel(ref.name,source:ref.frame), g.x(1), 8, &context, anchor: .trailing, color: DeskColor.ink, size: 10)
             }
@@ -739,7 +779,8 @@ struct TimePlot: View {
                         .foregroundStyle(DeskColor.trace(desk.primary))
                 }
             } else {
-                Text(desk.viewport.range.count == 1 ? L("Single point") : desk.duration(desk.viewport.range.count - 1, per: 10) + "/div")
+                let steps=Int((Double(desk.viewport.range.count-1)/desk.pendingTimeScale).rounded())
+                Text(steps==0 ? L("Single point") : desk.duration(steps, per: 10) + "/div")
                 if desk.bufferSpan != nil {
                     ViewThatFits(in:.horizontal) {
                         Text(L("Nominal 400 ps · {0} points",desk.viewport.range.count)).fixedSize()
