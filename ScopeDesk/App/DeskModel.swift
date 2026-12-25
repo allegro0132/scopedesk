@@ -210,9 +210,6 @@ final class DeskModel: ObservableObject {
                 heldMeter=nil
                 if plot == .logic {busAcquisition=false}
             }
-            if plot == .iq || plot == .vsa {
-                radio.setComplex(true, rate: frame.intervalS.map { 1 / $0 })
-            }
         }
     }
     @Published var radio = DeskRadio() {

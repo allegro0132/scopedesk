@@ -885,6 +885,21 @@ struct DeskTests {
             precondition(marks.count >= 3 && marks.contains { $0.value == 0 })
             precondition(zip(marks, marks.dropFirst()).allSatisfy { $0.fraction < $1.fraction })
         }
+        for useIQ in [false,true] {
+            desk.radio.setComplex(useIQ,rate:1e6)
+            desk.radio.zoom=100_000...200_000
+            desk.radio.markerA=125_000
+            let mixer=desk.radio.ddc
+            for tab in [DeskPlot.iq,.vsa] {
+                desk.selectPlot(tab)
+                precondition(desk.usesQuadrature && desk.radioPair)
+                desk.selectPlot(.rf)
+                let result=try await ready()
+                precondition(desk.radio.complex==useIQ && result.rf?.isComplex==useIQ)
+                precondition(desk.radio.zoom==100_000...200_000 && desk.radio.markerA==125_000 && desk.radio.ddc==mixer)
+            }
+        }
+        print("RF: real and I/Q selections, zoom, marker and DDC preserved across IQ and VSA tabs")
         desk.showRadioDemo(.qamIF)
         _ = try await ready()
         desk.setGate(.cursors)
