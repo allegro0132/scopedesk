@@ -78,14 +78,14 @@ extension RollingTests {
                 mockRollingState(h,UInt32(PXIeRingRunning))
                 try records.withUnsafeBytes { (input:UnsafeRawBufferPointer) in
                     try payload.withUnsafeBytes { (wave:UnsafeRawBufferPointer) in
-                        for i in 0..<frames {
+                        func publish(_ i:Int,previewEnabled:Bool=true) throws {
                             let src=input.baseAddress!+offset+stride*i
                             let meta=src.assumingMemoryBound(to:UInt64.self)
                             let n=Int(UInt32(truncatingIfNeeded:meta[6]))
                             precondition(n<=i && i-n<PXIeBulkSlots)
                             while PXIeRingCopied(c)<n {
                                 if PXIeRingStopping(c) != 0 || now()>deadline {throw RollingMemory.invalid}
-                                preview()
+                                if previewEnabled {preview()}
                                 usleep(20)
                             }
                             if paced {
@@ -97,7 +97,7 @@ extension RollingTests {
                                 while true {
                                     let instant=now()
                                     if instant>=due {break}
-                                    preview()
+                                    if previewEnabled {preview()}
                                     usleep(UInt32(min(2000,max(1,(due-instant)/1000))))
                                 }
                             }
@@ -125,8 +125,38 @@ extension RollingTests {
                                 target.storeBytes(of:path.ready+lastLag,toByteOffset:24,as:UInt64.self)
                             }
                             mockRollingFrame(h,UInt32(i+1))
-                            preview()
+                            if previewEnabled {preview()}
                         }
+                        var first=0
+                        if paced && rate == .mb200 {
+                            // Hold history across more than one 250 ms driver
+                            // lease. All eight slots must still be copied and
+                            // acknowledged, even as DMA reuses its four pages.
+                            try memory.withHistoryLocked {
+                                for i in 0..<8 {
+                                    try publish(i,previewEnabled:false)
+                                    let limit=now()+UInt64(PXIeRollingLeaseUS)*1000
+                                    while PXIeRingCopied(c)<i+1 {
+                                        guard now()<limit,PXIeRingStopping(c)==0 else {throw RollingMemory.invalid}
+                                        usleep(50)
+                                    }
+                                }
+                                precondition(memory.previewBacklogged && !memory.stopRequested)
+                            }
+                            first=8
+                            print("200 MB/s: eight ACKs during history lock, \(Int((now()-startTime)/1000000)) ms")
+                            while memory.progress.frames<first {
+                                guard now()<deadline,PXIeRingStopping(c)==0 else {throw RollingMemory.invalid}
+                                usleep(100)
+                            }
+                            for i in 0..<first {
+                                let group=UInt64(i*rate.block/8)
+                                let sample=try memory.read(group..<(group+1))
+                                let word=sample.withUnsafeBytes {$0.loadUnaligned(as:Int16.self)}
+                                precondition(word==Int16((group*4)%73)<<6)
+                            }
+                        }
+                        for i in first..<frames {try publish(i)}
                     }
                 }
                 while PXIeRingCopied(c)<frames {
@@ -176,7 +206,7 @@ extension RollingTests {
         guard defect == .none,let r=receipt else {fatalError("Accepted damaged transport")}
         try memory.seal(r)
         try r.validateForReplay()
-        precondition(r.backlog==memory.progress.backlog && r.backlog?.tripped==pressure)
+        precondition(!memory.previewBacklogged && r.backlog==memory.progress.backlog && r.backlog?.tripped==pressure)
         if let lastLag {
             precondition(r.backlog?.latestBytes==lastLag && r.backlog?.peakBytes==lastLag)
         } else if !paced {
@@ -217,7 +247,7 @@ extension RollingTests {
     static func transportMatrix(_ path:String) throws {
         let dir=URL(fileURLWithPath:path)
         for rate in RollingRate.allCases {try transportSchedule(dir,rate:rate)}
-        for rate:RollingRate in [.mb250,.mb263,.mb270,.mb278,.mb526,.mb556,.mb588,.mb625,.mb667] {
+        for rate:RollingRate in [.mb200,.mb250,.mb263,.mb270,.mb278,.mb526,.mb556,.mb588,.mb625,.mb667] {
             try transportSchedule(dir,rate:rate,paced:true)
         }
         for lag in [RollingBacklog.limit-64,RollingBacklog.limit] {

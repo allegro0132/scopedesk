@@ -146,6 +146,12 @@ struct DeskFeedWorkspace:View {
         var previousChannel:String?
         while !Task.isCancelled {
             if request.held && analysis.serial>1 {return}
+            if case .rolling(let memory,_)=source,memory.previewBacklogged {
+                // Yield preview work to acquisition. Resume on the newest
+                // complete history window, without queueing missed refreshes.
+                do {try await Task.sleep(nanoseconds:20_000_000)} catch {return}
+                continue
+            }
             do {
                 let trigger=analysis.armed ? analysis.trigger:nil
                 let channel=analysis.triggerChannel

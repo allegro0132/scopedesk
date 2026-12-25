@@ -1216,7 +1216,7 @@ enum DeskDevicePanels {
         let ready=F.prepared(front:true)
         #if PXIE_NATIVE_DESK
         do {
-            func state(_ method:Int,_ round:Int,_ service:UInt64?=nil,_ held:Int=0,link:Bool=false)->Chassis {
+            func state(_ method:Int,_ round:Int,_ service:UInt64?=nil,_ held:Int=0,link:Bool=false,timeout:Bool=false)->Chassis {
                 var rows=[F.bridge()]
                 for port in [2,3] {
                     var p=["RollingRound":round,"RollingMethod":method,"RollingReady":0,
@@ -1226,6 +1226,10 @@ enum DeskDevicePanels {
                     if link {
                         p.merge(["RollingStage":12,"RollingFailure":1,"RollingIssue":3,"RollingFrames":72,
                                  "RollingErrorAt":0x201f8,"RollingErrorValue":0xc03]) {_,new in new}
+                    }
+                    if timeout {
+                        p.merge(["RollingStage":5,"RollingFailure":7,"RollingFrames":24321,"RollingHighWater":4,
+                                 "RollingErrorAt":0x210a8,"RollingErrorValue":0]) {_,new in new}
                     }
                     rows.append(F.card(port,service:port==3 ? service:nil,fields:p))
                 }
@@ -1238,6 +1242,9 @@ enum DeskDevicePanels {
             let stopped=details(state(PXIeRollingPair4,2))
             let link=SD200Live.failureDetails(prior,state(PXIeRolling4,2,link:true),card:"A",rate:.mb4)
             precondition(link.count==1 && link[0].contains("12/1/3") && link[0].contains(L("DMA link verification failed. Capture stopped.")))
+            let timeout=SD200Live.failureDetails(prior,state(PXIeRolling200,2,timeout:true),card:"A",rate:.mb200)
+            precondition(timeout.count==1 && timeout[0].contains("5/7/0") && timeout[0].contains("4/4") &&
+                         timeout[0].contains(L("Live DMA timed out waiting for the next transfer.")) && !timeout[0].contains("BAR0"))
             precondition(stopped.count==2 && stopped[0].hasPrefix("A ·") && stopped[1].hasPrefix("B ·"))
             precondition(stopped.allSatisfy {$0.contains("BAR0+0x20a50 = 0x3c076") && $0.contains("1/5/0")})
             precondition(details(state(PXIeRollingPair4,1)).isEmpty)

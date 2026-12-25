@@ -154,6 +154,8 @@
   "Check PCI and DMA status before continuing.": "请先检查 PCI 和 DMA 状态。",
   "Live driver report": "Live 驱动回执",
   "DMA link verification failed. Capture stopped.": "DMA 链路校验失败，采集已停止。",
+  "Live DMA timed out waiting for the next transfer.": "Live DMA 等待下一次传输超时。",
+  "Peak occupied DMA slots: {0}/{1}": "DMA 缓冲槽占用峰值：{0}/{1}",
   "Reset both cards, then reinitialize before capturing again.": "请点「复位」重连双卡，重新初始化后再采集。",
   "Change the memory window?": "切换内存窗口？",
   "Switch to {0} MiB per card": "每卡切换到 {0} MiB",

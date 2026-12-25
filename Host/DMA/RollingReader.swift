@@ -2,6 +2,64 @@
 import Foundation
 import IOKit
 
+// Single-card Live: only the receiver touches the driver mapping. The
+// serial writer returns private slots in the same order as they arrived.
+private final class RollingHistoryWriter: @unchecked Sendable {
+    private final class Slot: @unchecked Sendable {
+        let bytes:UnsafeMutableRawPointer
+        init(_ size:Int) throws {
+            guard let p=malloc(size) else {throw RollingMemory.invalid}
+            bytes=p
+            // Fault in the private pages before the driver is armed.
+            p.initializeMemory(as:UInt8.self,repeating:0,count:size)
+        }
+        deinit {free(bytes)}
+    }
+    private let queue=DispatchQueue(label:"ScopeDesk.Live.history",qos:.userInitiated)
+    private let slots:[Slot]
+    private let space:DispatchSemaphore
+    private let memory:RollingMemory
+    private var next=0
+    private var failure:Error? // serial queue only
+
+    init(_ memory:RollingMemory) throws {
+        let count=8,size=memory.rate.block
+        try StreamMemory.require(count*size)
+        self.memory=memory
+        slots=try (0..<count).map {_ in try Slot(size)}
+        space=DispatchSemaphore(value:count)
+    }
+
+    func stage(_ data:Data,tail:Data,at start:UInt64,frames:Int,highWater:Int,us:UInt64,
+               backlog:RollingBacklog,acknowledge:()->Bool) throws {
+        let count=data.count
+        guard count==memory.rate.block else {throw RollingMemory.invalid}
+        space.wait()
+        let slot=slots[next]
+        data.withUnsafeBytes {src in slot.bytes.copyMemory(from:src.baseAddress!,byteCount:count)}
+        // The wrap tail and overlap already have private storage.
+        guard acknowledge() else {space.signal();throw RollingMemory.invalid}
+        next=(next+1)%slots.count
+        memory.beginHistoryWrite()
+        queue.async { [self] in
+            defer {memory.endHistoryWrite();space.signal()}
+            guard failure==nil else {return}
+            do {
+                let copy=Data(bytesNoCopy:slot.bytes,count:count,deallocator:.none)
+                try memory.append(copy,tail:tail,at:start,frames:frames,highWater:highWater,
+                                  us:us,backlog:backlog) {true} // already acknowledged
+            } catch {
+                failure=error
+                memory.requestStop()
+            }
+        }
+    }
+
+    func finish() throws {
+        try queue.sync {if let failure {throw failure}}
+    }
+}
+
 /// Runs on the consuming thread. A bounded suffix is the only state retained
 /// from an old CPU slot. No Data object referencing that slot can escape ACK.
 final class RollingReader: @unchecked Sendable {
@@ -22,6 +80,7 @@ final class RollingReader: @unchecked Sendable {
     private var started:UInt64=0,selector:UInt64=0
     private var paired:Bool {PXIeRollingPaired(selector) != 0}
     private var backlog:RollingBacklog?
+    private var writer:RollingHistoryWriter?
 
     init(_ conn:io_connect_t,id:UInt64,card:String,round:Int,previous:UInt64,centers:UInt32,memory:RollingMemory) throws {
         let rate=memory.rate
@@ -109,9 +168,17 @@ final class RollingReader: @unchecked Sendable {
             memory.requestStop()
         }
         if path.part==PXIeTurnOrdinary {
-            try memory.append(samples.prefix(count),tail:tail,at:consumed,frames:index+1,
-                              highWater:high,us:last,backlog:distance) {
-                PXIeRollingAck(control,ordinal)==1
+            if let writer {
+                try writer.stage(samples.prefix(count),tail:tail,at:consumed,frames:index+1,
+                                 highWater:high,us:last,backlog:distance) {
+                    PXIeRollingAck(control,ordinal)==1
+                }
+            } else {
+                // Paired operation retains its synchronous interlocked permits.
+                try memory.append(samples.prefix(count),tail:tail,at:consumed,frames:index+1,
+                                  highWater:high,us:last,backlog:distance) {
+                    PXIeRollingAck(control,ordinal)==1
+                }
             }
             tail=Data()
             consumed=path.end
@@ -165,9 +232,13 @@ final class RollingReader: @unchecked Sendable {
             _=dataPage?.close()
             _=controlPage?.close()
         }
+        writer=try RollingHistoryWriter(memory)
+        let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled,.latencyCritical],
+                                                          reason:"ScopeDesk Live DMA receive")
+        defer {ProcessInfo.processInfo.endActivity(activity);writer=nil}
         let entered=DispatchSemaphore(value:0),group=DispatchGroup()
         group.enter()
-        DispatchQueue.global(qos:.userInteractive).async {
+        let receiver=Thread {
             defer {group.leave()}
             entered.signal()
             do {try self.drain(durationUS:durationUS,stop:stop)}
@@ -176,12 +247,16 @@ final class RollingReader: @unchecked Sendable {
                 PXIeRingStop(self.control)
             }
         }
+        receiver.name="ScopeDesk.Live.receive"
+        receiver.qualityOfService = .userInteractive
+        receiver.start()
         entered.wait()
         started=DispatchTime.now().uptimeNanoseconds
         let result=Result {try perform()}
         returned.signal()
         group.wait()
         let elapsed=(DispatchTime.now().uptimeNanoseconds-started)/1000
+        try writer?.finish()
         if let failure {throw failure}
         let receipt=try finish(result.get(),elapsed:elapsed,launch:nil)
         try unmap()

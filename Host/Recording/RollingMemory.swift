@@ -294,7 +294,18 @@ final class RollingMemory: @unchecked Sendable {
     private var lastUS:UInt64=0
     private var ended:RollingReceipt?
     private var failed=false
+    // The receiver must be able to service control and return DMA slots
+    // while the history writer, renderer or a resize owns the bank lock.
+    // When both are needed, take the bank lock first.
+    private let controlLock=NSLock()
     private var stopping=false
+    private var pendingWrites=0
+    var previewBacklogged:Bool {controlLock.withLock {pendingWrites>=2}}
+    func beginHistoryWrite() {controlLock.withLock {pendingWrites+=1}}
+    func endHistoryWrite() {controlLock.withLock {pendingWrites-=1}}
+    #if PXIE_TEST_ROLLING
+    func withHistoryLocked(_ body:() throws -> Void) rethrows {try lock.withLock(body)}
+    #endif
 
     /// Per-input affine conversion for an immutable view. Install it from
     /// the checked front-end plan before the first frame. Neither the ring
@@ -420,7 +431,7 @@ final class RollingMemory: @unchecked Sendable {
         // must observe identical geometry even between paired DMA offers.
         for board in boards {board.lock.lock()}
         defer {for board in boards.reversed() {board.lock.unlock()}}
-        guard boards.allSatisfy({$0.limit==old && !$0.failed && !$0.stopping && !$0.closing &&
+        guard boards.allSatisfy({$0.limit==old && !$0.failed && !$0.stopRequested && !$0.closing &&
                                    $0.ended==nil && $0.stopAfterBytes==nil}) else {throw Self.invalid}
         let newest=boards.map(\.written).max() ?? 0
         let keep=UInt64(min(old,n))
@@ -457,27 +468,27 @@ final class RollingMemory: @unchecked Sendable {
     private var requestedPFI=false
     private var routedPFI=false
     func setCalibration(_ on:Bool) {
-        lock.lock();defer {lock.unlock()}
+        controlLock.lock();defer {controlLock.unlock()}
         requestedPFI=on
     }
     var calibrationActive:Bool {
-        lock.lock();defer {lock.unlock()}
+        controlLock.lock();defer {controlLock.unlock()}
         return routedPFI
     }
     // Only the reader thread touches the control mapping.
     func updateCalibration(_ page:UnsafeMutablePointer<PXIeRingControl>) {
-        lock.lock();defer {lock.unlock()}
+        controlLock.lock();defer {controlLock.unlock()}
         PXIeCalibrationRequest(page,requestedPFI ? 1:0)
         routedPFI=PXIeCalibrationActive(page)==1
     }
-    func requestStop() {lock.lock();stopping=true;lock.unlock()}
-    var stopRequested:Bool {lock.lock();defer {lock.unlock()};return stopping}
+    func requestStop() {controlLock.withLock {stopping=true}}
+    var stopRequested:Bool {controlLock.withLock {stopping}}
     func discard() {lock.lock();failed=true;ended=nil;lock.unlock()}
     var receipt:RollingReceipt? {lock.lock();defer {lock.unlock()};return ended}
 
     private func metrics()->Progress {
         Progress(bytes:written,retained:Int(min(written-floor,UInt64(limit))),capacity:limit,
-                 frames:frameCount,highWater:high,backlog:backlog,elapsedUS:lastUS,stopping:stopping)
+                 frames:frameCount,highWater:high,backlog:backlog,elapsedUS:lastUS,stopping:stopRequested)
     }
     var progress:Progress {lock.lock();defer {lock.unlock()};return metrics()}
     fileprivate enum Poll {case busy,invalid,current(Progress)}
@@ -549,7 +560,7 @@ final class RollingMemory: @unchecked Sendable {
         memory.high=r.peakOutstanding
         memory.backlog=r.backlog
         memory.lastUS=r.elapsedUS
-        memory.stopping=true
+        memory.requestStop()
         try memory.seal(r)
         return memory
     }
@@ -567,7 +578,7 @@ final class RollingMemory: @unchecked Sendable {
     /// A UI poll can miss a refresh. It never delays an ACK waiting for
     /// a render queue or drops samples when the main thread is busy.
     func view(columns:Int,latestGroups:Int?=nil,shared:Progress?=nil,skipTiles:Int=0) -> View? {
-        guard columns>0,columns<=8192,lock.try() else {return nil}
+        guard columns>0,columns<=8192,!previewBacklogged,lock.try() else {return nil}
         defer {lock.unlock()}
         guard !failed,written>0 else {return nil}
         let p=shared ?? metrics(),maxTiles=p.retained/Self.tile
@@ -590,7 +601,7 @@ final class RollingMemory: @unchecked Sendable {
     /// Copy at most 512 KiB under the reader lock. Search and rendering
     /// happen on the private copy after the DMA reader can make progress.
     func detailView(_ request:RollingDetail,shared:Progress?=nil,at sample:UInt64?=nil) -> View? {
-        guard request.valid,sample==nil || (request.edge == .free && request.startGroup==nil),
+        guard !previewBacklogged,request.valid,sample==nil || (request.edge == .free && request.startGroup==nil),
               lock.try() else {return nil}
         let p:Progress, start:UInt64, snapshot:Data, scale:Preview?
         do {

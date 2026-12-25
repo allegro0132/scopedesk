@@ -1657,14 +1657,27 @@ enum SD200Live {
                   let address=p["RollingErrorAt"],let value=p["RollingErrorValue"],
                   let frames=p["RollingFrames"] else {continue}
             let linkFailure=stage==12 && failure==1 && issue==3
-            let phase=linkFailure ? L("DMA link verification failed. Capture stopped.") :
-                (stage==1 && frames==0 ? L("Live stopped during setup"):L("Live driver report"))
+            let paceTimeout=stage==5 && failure==7 && issue==0
+            let phase:String
+            if paceTimeout {
+                phase=L("Live DMA timed out waiting for the next transfer.")
+            } else if linkFailure {
+                phase=L("DMA link verification failed. Capture stopped.")
+            } else {
+                phase=stage==1 && frames==0 ? L("Live stopped during setup"):L("Live driver report")
+            }
             var report="\(name) · "+phase+" · "+L("Stage / failure / issue")+" \(stage)/\(failure)/\(issue)"
-            if address>0 && address<0x40000 && value>=0 && value<=0xffffffff {
+            if paceTimeout {
+                // During pacing the last BAR access may be from the previous
+                // successful cursor latch. It does not identify the timeout.
+                if let peak=p["RollingHighWater"],(0...PXIeBulkSlots).contains(peak) {
+                    report+=" · "+L("Peak occupied DMA slots: {0}/{1}",peak,PXIeBulkSlots)
+                }
+            } else if address>0 && address<0x40000 && value>=0 && value<=0xffffffff {
                 report+=String(format:" · BAR0+0x%x = 0x%x",address,value)
             }
             let released=p["PCICommand"]==0 && p["RollingRetained"]==0 && p["RollingRestored"]==1
-            let recovery=linkFailure ? L("Reset both cards, then reinitialize before capturing again."):L("Rebind before another capture.")
+            let recovery=linkFailure || paceTimeout ? L("Reset both cards, then reinitialize before capturing again."):L("Rebind before another capture.")
             reports.append(report+" · "+(released ? recovery:L("Check PCI and DMA status before continuing.")))
         }
         return reports
