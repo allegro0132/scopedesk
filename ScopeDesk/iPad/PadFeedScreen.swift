@@ -42,14 +42,14 @@ struct PadFeedScreen: View {
                         if pending {
                             VStack(spacing:12) {
                                 if failure==nil {ProgressView(L("Waiting for samples…"))}
-                                Button(L("Back to devices"),action:back)
+                                Button(PadNavigation.back,action:back)
                             }
                         }
                     }
             } else {
                 VStack(spacing:18) {
                     if failure == nil {ProgressView(L("Waiting for samples…"))}
-                    if reader.fixed {Button(L("Back to devices"),action:back)}
+                    if reader.fixed {Button(PadNavigation.back,action:back)}
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
             if let message = failure ?? owner.recordWarning ?? owner.liveError {
@@ -57,7 +57,9 @@ struct PadFeedScreen: View {
                     .lineLimit(3).padding(8).textSelection(.enabled)
             }
             switch source {
+            #if !PXIE_PAD_MINI
             case .rolling(let memory,_): live(memory)
+            #endif
             case .saved(let rec,_): stored(rec)
             case .playback(let file,_): playback(file)
             default:EmptyView()
@@ -72,6 +74,7 @@ struct PadFeedScreen: View {
         .sheet(item:$share) {PadShareView(item:$0)}
     }
 
+    #if !PXIE_PAD_MINI
     private func live(_ memory:RollingMemory) -> some View {
         VStack(spacing:0) {
             DeskDivider()
@@ -133,6 +136,8 @@ struct PadFeedScreen: View {
                 .accessibilityIdentifier("pad.stop")
         }.fixedSize()
     }
+
+    #endif
 
     private func stored(_ recording:SD200LiveRecording) -> some View {
         VStack(spacing:4) {

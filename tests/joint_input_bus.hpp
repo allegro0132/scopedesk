@@ -195,6 +195,7 @@ struct NaturalA : PassiveEvents {
 // origins differ by design, and both test machines can reject bad peers.
 struct NaturalB : ListenerBus {
     unsigned window=0;
+    unsigned entry=457, waitGrants=0;
     uint64_t lineRemoved=0;
     PXIeBarrier gates[ji::tickets+1]{};
     unsigned problem=0,grantsIssued=0,statusReads=0,badRead=0,xorBits=1;
@@ -227,7 +228,7 @@ struct NaturalB : ListenerBus {
                 assert(seen && activity==seen && !installed && !board.arm && preview);
                 uint64_t header[144]{};
                 std::memcpy(header,preview,sizeof header);
-                assert(header[1]==457 && header[11]==board.received && header[80]==0 && header[64]);
+                assert(header[1]==entry && header[11]==board.received && header[80]==0 && header[64]);
             } else assert(!board.armed && !grants && !installed);
             time=std::max(time+us,tail ? canRestore:canEnter);
             if (problem==(tail ? 17u:16u)) PXIeCancel(p);
@@ -245,6 +246,9 @@ struct NaturalB : ListenerBus {
                 time=std::max(time,lineRemoved);
             }
             time+=us;
+            // In a group the host answers this barrier only when the
+            // preceding receiver has released the event DMA engine.
+            if (waitGrants) {--waitGrants;return;}
             if (problem==1) return;
             if (problem==2) return PXIeCancel(gates+1);
             if (problem==3) {gates[4].waiting^=1;return;}

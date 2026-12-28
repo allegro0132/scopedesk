@@ -110,14 +110,8 @@ struct DeskProbeChain {
     static func origin(_ file:PairedAnalogFile,_ slot:Int) throws -> InterleaveDSP.Origin {
         let c=file.checks
         guard c.recordsA.indices.contains(slot),c.recordsB.indices.contains(slot) else {throw Self.invalid}
-        let a=c.recordsA[slot],b=c.recordsB[slot]
-        func group(_ r:FullAnalogRecord)->Int {r.first+r.origin.before-8*Int(r.reference-r.start)}
-        let fine=group(a)
-        guard group(b)==0,let t=a.timing,t.divisor==1,
-              t.referenceGroup==a.first+a.origin.before,
-              fine==Int(floor((Double(t.phase)-Double(t.clampedCode-t.minCode)/Double(t.maxCode-t.minCode))/2))
-        else {throw Self.invalid}
-        return .init(senderGroup:fine,receiverGroup:0,tickDelta:Int64(b.reference)-Int64(a.reference))
+        guard let edge=c.recordsA[slot].phaseOrigin(to:c.recordsB[slot]) else {throw Self.invalid}
+        return .init(senderGroup:edge.sender,receiverGroup:edge.listener,tickDelta:edge.ticks)
     }
 }
 

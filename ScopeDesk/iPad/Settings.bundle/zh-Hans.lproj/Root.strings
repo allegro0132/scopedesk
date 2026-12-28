@@ -1,0 +1,11 @@
+"Display" = "显示";
+"RecordingUnitsNote" = "这些偏好与 ScopeDesk 内的设置同步。可用的波形单位取决于录波数据。";
+"InterfaceLanguage" = "界面语言";
+"SystemDefault" = "跟随系统";
+"English" = "English";
+"SimplifiedChinese" = "简体中文";
+"WaveformUnits" = "波形单位";
+"Millivolts" = "毫伏（≈ mV）";
+"Volts" = "伏（≈ V）";
+"PercentFullScale" = "满量程百分比（%FS）";
+"FullScale" = "满量程（FS）";

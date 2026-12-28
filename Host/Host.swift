@@ -170,6 +170,10 @@ enum PXIeHost {
         #endif
         #if PXIE_NATIVE_DESK
         help += "\nPXIeHost desk                         Open the bundled ScopeDesk with direct local driver access"
+        help += "\nPXIeHost module-status                Inspect the published module inventory without opening a driver connection"
+        help += "\nPXIeHost group-check <settings.json>  Resolve a ScopeDesk group and report requested rates, RAM and published readiness without arming"
+        help += "\nPXIeHost group-info <file.pxgroup>    Verify a saved Live or Buffer group offline and list its physical tracks"
+        help += "\nPXIeHost group-phase <file.pxgroup> <live|segment> <broadband|Hz> [--all] P9.01 [P0.23 ...]    Check delay or phase offline. One Buffer input measures ADC interleaving. Segment numbers start at 1."
         help += "\nPXIeHost desk-ram-stream-disconnected <A-ID> <B-ID> \(BulkRate.allCases.map(\.token).joined(separator:"|"))|1s-wide|seconds [--save]   Disconnect all cables and prepare both boards for 1 Vpp, 20 MHz, high-impedance DC. Stream to memory and measure speed, A then B. Only --save writes a recording after stop."
         help += "\nPXIeHost desk-ram-stream-disconnected <A-ID> <B-ID> duo-<seconds> [--save]   Same preparation, with simultaneous streaming. duo-20-pxi0, duo-150-pxi0 and duo-900-pxi0 explicitly request a shared start."
         help += "\nPXIeHost desk-pfi1-burst <A-ID> <B-ID> A|B|AB open|coax-ch0|coax-ch1|p6139b-open|p6139b-ch0|p6139b-ch1 [--save]   Use matching high-impedance DC settings on all four inputs. Direct connection uses 10 Vpp and 20 MHz. P6139B uses 1 Vpp and 20 or 300 MHz, with a 10× probe when connected. Do not use 50 Ω termination or external sources. Capture A then B to memory. Selected boards output for about 64 ms."
@@ -246,7 +250,7 @@ enum PXIeHost {
             return
         }
         if args == ["panel"] {
-            ScopeApp.main()
+            FleetNative.legacy.scope {ScopeApp.main()}
             return
         }
         ScopeStrings.shared.language = .english
@@ -257,7 +261,11 @@ enum PXIeHost {
         }
         #endif
         do {
+            #if PXIE_NATIVE_DESK
+            exit(try FleetNative.legacy.scope {try run(args)})
+            #else
             exit(try run(args))
+            #endif
         } catch {
             let description = (error as? ScopeError)?.message ?? String(describing: error)
             FileHandle.standardError.write(Data(("PXIeHost: " + description + "\n").utf8))
@@ -285,6 +293,15 @@ enum PXIeHost {
         let urls = args.dropFirst().map { URL(fileURLWithPath: $0) }
         switch (args[0], args.count) {
         #if PXIE_NATIVE_DESK
+        case ("module-status",1):
+            let scan=try Chassis.scanForDesk()
+            try emit(FleetInspection.Status(scan.chassis,other:scan.other))
+        case ("group-check",2):
+            try emit(FleetInspection.check(FleetProfile.load(urls[0]),on:Chassis.scanForDesk().chassis))
+        case ("group-info",2):
+            try emit(FleetInspection.Recording(FleetArchive.open(urls[0])))
+        case ("group-phase",5...260):
+            try emit(FleetInspection.Phase(FleetArchive.open(urls[0]),arguments:Array(args.dropFirst(2))))
         case (StreamMemory.pipeCommand,7...22),(SD200PreviewPipe.command,7...22),
              (SD200PreviewPipe.forwardCommand,7...22):
             try interruptibleStream {try SD200MemoryHost.run(args,stop:$0)}

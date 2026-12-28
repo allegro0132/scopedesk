@@ -35,19 +35,21 @@ enum LaunchExchange {
         return Completed(offered:offered,replies:replies)
     }
 
-    // Keep both stream RPCs alive after the last gate. The caller
+    // Keep the stream RPCs alive after the last gate. The caller
     // still owns cancellation, joining and unmapping on every path.
     static func drive(_ pages:[Page],jobs:[JointExchange.Worker],
                       analog:Bool=false,now:()->UInt64) throws -> [[UInt64]] {
         let failure=StartProof.invalid
-        guard pages.count==2,jobs.count==2 else {throw failure}
-        var offered=Array(repeating:Array(repeating:UInt64(0),count:PXIeLaunchSteps),count:2)
-        var next=[0,0]
-        let count=[Int(PXIeLaunchSteps),Int(analog ? PXIeGateListenSteps:PXIeLaunchListenSteps)]
+        guard (2...256).contains(pages.count),jobs.count==pages.count else {throw failure}
+        let listeners=pages.indices.dropFirst()
+        var offered=Array(repeating:Array(repeating:UInt64(0),count:PXIeLaunchSteps),count:pages.count)
+        var next=Array(repeating:0,count:pages.count)
+        let count=[Int(PXIeLaunchSteps)]+Array(repeating:Int(analog ? PXIeGateListenSteps:PXIeLaunchListenSteps),
+                                                count:listeners.count)
         let setup=analog ? PXIeGateSetupUS:PXIeLaunchSetupUS
         let active=analog ? PXIeGateDeadlineUS:PXIeLaunchDeadlineUS
         func inspect() throws {
-            for i in 0...1 {
+            for i in pages.indices {
                 if jobs[i].ended && next[i]<count[i] {
                     _=try jobs[i].value()
                     throw failure
@@ -76,32 +78,31 @@ enum LaunchExchange {
                 if offered[i][j]>0 {return}
                 Thread.sleep(forTimeInterval:0.00006)
             }
-            throw ScopeError("Dual-board start trigger timed out")
+            throw ScopeError("Group start trigger timed out")
         }
         func release(_ i:Int,_ j:Int) throws {
             try inspect()
             guard next[i]==j,offered[i][j]>0,PXIeAnswer(pages[i]+j,offered[i][j])==1 else {throw failure}
             next[i]+=1
         }
-        try wait(0,0)
-        try wait(1,0)
-        try release(0,0)  // A alone can drive
+        // Each barrier covers the entire fan-out. No pulse is allowed
+        // until *every* listener has armed and observed the idle line.
+        for i in pages.indices {try wait(i,0)}
+        try release(0,0)
         try wait(0,1)
-        try release(1,0)  // B arms with A already stationary
-        try wait(1,1)
+        for i in listeners {try release(i,0)}
+        for i in listeners {try wait(i,1)}
         try release(0,1)
         try wait(0,2)
-        try release(1,1)
-        // Comparator mode checks B again after moving the unselected
-        // input. Only then may A move the selected input. B samples last.
-        if analog {try wait(1,2)}
+        for i in listeners {try release(i,1)}
+        if analog {for i in listeners {try wait(i,2)}}
         try release(0,2)
         try wait(0,3)
-        if analog {try release(1,2)}
-        try wait(1,count[1]-1)
-        try release(0,3)  // A drops the line after both observations
+        if analog {for i in listeners {try release(i,2)}}
+        for i in listeners {try wait(i,count[i]-1)}
+        try release(0,3)
         try wait(0,4)
-        try release(1,count[1]-1)
+        for i in listeners {try release(i,count[i]-1)}
         try release(0,4)
         try inspect()
         guard next==count,stable(pages,offered:offered,analog:analog) else {throw failure}
@@ -109,8 +110,8 @@ enum LaunchExchange {
     }
 
     static func stable(_ pages:[Page],offered:[[UInt64]],analog:Bool=false) -> Bool {
-        guard pages.count==2,offered.count==2 else {return false}
-        for i in 0...1 {
+        guard (2...256).contains(pages.count),offered.count==pages.count else {return false}
+        for i in pages.indices {
             guard offered[i].count==PXIeLaunchSteps else {return false}
             for j in 0...PXIeLaunchSteps {
                 let value=j==PXIeLaunchSteps ? 0:offered[i][j]

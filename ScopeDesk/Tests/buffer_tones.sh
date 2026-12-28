@@ -4,7 +4,7 @@ source "$(dirname "$0")/../swift.sh"
 xcrun --sdk macosx clang++ -std=c++17 -O2 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \
     -Itests/driverkit_dma -DPXIE_TEST_PAGES=1 tests/manual_wire.cpp -o "$out/pages-tones"
 "${compiler[@]}" "${base[@]}" -O -whole-module-optimization "${sd200[@]}" \
-    ScopeDesk/Acquisition/*.swift ScopeDesk/Analysis/{Measurements,Spectrum}.swift \
+    ScopeDesk/Acquisition/*.swift \
     ScopeDesk/App/DeskBufferTones.swift ScopeDesk/Tests/{BufferToneTests,BufferResponseTests}.swift -o "$out/test-BufferTone"
 xcrun --sdk macosx clang++ -std=c++17 -O2 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \
     tests/buffer_replay.cpp -o "$out/buffer-replay"

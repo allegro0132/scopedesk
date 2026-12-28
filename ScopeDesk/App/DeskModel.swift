@@ -65,6 +65,66 @@ final class DeskModel: ObservableObject {
     }
 
     @Published var devices = DeskDevices()
+    #if os(macOS)
+    let fleet=DeskFleetConsole()
+    @Published var showingFleet=false
+    var fleetPreferred:Bool {
+        guard let status=devices.observation.status,!status.cards.isEmpty else {return false}
+        return status.cards.contains {$0.probe["FleetProtocol"]==1}
+    }
+    func presentFleet() {
+        guard !locked,!readingTables else {return}
+        #if PXIE_NATIVE_DESK
+        guard squareSource==nil,squareLease==nil else {return}
+        #endif
+        devices.followStartup=false
+        playback=nil
+        showingLive=false
+        showingFleet=true
+    }
+    func groupFolder(_ url:URL) -> URL? {
+        if url.pathExtension.lowercased()=="pxgroup" {return url}
+        let folder=url.deletingLastPathComponent()
+        return url.lastPathComponent=="index.json" && folder.pathExtension.lowercased()=="pxgroup" ? folder:nil
+    }
+    func openGroup(_ folder:URL) {
+        presentFleet()
+        if showingFleet {fleet.open(folder)}
+    }
+    func inspectGroup(_ recording:FleetRecording,member:FleetBinding,start:Int,estimate:Bool) {
+        inspectModule(recording.plan,member:member) {
+            try recording.frame(member,start:start,estimate:estimate)
+        }
+    }
+    func inspectModule(_ plan:FleetPlan,member:FleetBinding,frame:@escaping @Sendable ()throws->ScopeFrame) {
+        guard !locked else {return}
+        busy=true
+        Task {
+            defer {busy=false}
+            do {
+                let value=try await Task.detached(priority:.userInitiated) {
+                    try DeskPage(frame())
+                }.value
+                appliedMath=nil
+                lastRequest=nil
+                armed=false
+                corrected=nil
+                install(value)
+                plot = .time
+                hidden=[]
+                primary=value.frame.channels[0]
+                secondary=value.frame.channels.dropFirst().first ?? primary
+                placeCursors()
+                showingLive=false
+                showingFleet=false
+                let view=value.frame.metadata.details["moduleGroupView"].flatMap(ScopeFrame.GroupView.init(rawValue:))
+                let label=view.map {$0 == .original ? L("Before correction"):
+                    ($0 == .tone ? L("Phase within one cycle"):($0 == .interleave ? L("ADC interleaving"):L("After correction")))} ?? member.label
+                status=plan.name+" · "+label+" · "+L("Nominal timing")
+            } catch {fleet.message=error.scopeDescription}
+        }
+    }
+    #endif
     let discovery: DeskDiscovery
     let streamLibrary:URL?
     @Published var showingPairLibrary=false
@@ -1737,13 +1797,14 @@ final class DeskModel: ObservableObject {
     func chooseSD200() {
         guard !locked else { return }
         let dialog = NSOpenPanel()
-        dialog.allowedContentTypes = ["pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn", "pxlive", "pxphase", "json"].compactMap { UTType(filenameExtension: $0) }
+        dialog.allowedContentTypes = ["pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn", "pxlive", "pxgroup", "pxphase", "json"].compactMap { UTType(filenameExtension: $0) }
         if let folder = sdFolder { dialog.directoryURL = folder }
         else { dialog.directoryURL = try? SD200Plan.root() }
         dialog.allowsMultipleSelection=true
         dialog.message=L("Open a recording, AB-series.json, consecutive .pxjoint groups or matching .pxfast pairs.")
         if dialog.runModal() == .OK, let url=dialog.urls.first {
             if dialog.urls.count==1,let folder=DeskPhaseArchive.folder(for:url) {openPhase(folder)}
+            else if dialog.urls.count==1,let folder=groupFolder(url) {openGroup(folder)}
             else if dialog.urls.count==1,let folder=liveFolder(url) {openLive(folder)}
             else if dialog.urls.count==1 { openSD200(url) }
             else { openSD200(series:dialog.urls) }
@@ -1843,11 +1904,27 @@ final class DeskModel: ObservableObject {
     @Published private(set) var repairingDriver=false
     @Published private(set) var releasingDrivers=false
 
+    // Registration uses the package build. The user-client API stays at
+    // v309 for both packages. Continue to check that API on every binding.
+    var driverTargetBuild:Int {
+        guard let installed=devices.observation.installed,installed.fleetDriver else {
+            return SD200Target.versionNumber
+        }
+        return installed.number
+    }
+    var pendingFleetUpgrade:Bool {
+        guard showingFleet,devices.observation.installed?.fleetDriver==true,
+              let cards=devices.observation.status?.cards,!cards.isEmpty else {return false}
+        return cards.allSatisfy {$0.probe["ProbeVersion"]==SD200Target.versionNumber && $0.probe["FleetProtocol"]==nil}
+    }
+    var replacingDriver:Bool {
+        driverRequest != nil || releasingDrivers || driverProgress != nil || resettingPair
+    }
     var mayRemoveDriver:Bool {
-        guard driverRequest==nil,!releasingDrivers,!locked,!waitingForDevice,!devices.scanning,
+        guard !fleet.usingHardware,driverRequest==nil,!releasingDrivers,!locked,!waitingForDevice,!devices.scanning,
               squareSource==nil,squareLease==nil,!squareStopping,liveActive==nil,bufferCapture==nil,
               continuous==nil,!resettingPair,
-              DeskDriverEntry.canRemove(driverCheck,target:SD200Target.versionNumber) else {return false}
+              DeskDriverEntry.canRemove(driverCheck,target:driverTargetBuild) else {return false}
         switch driverStep {
         case .previousUpdate,.reconnect,.approval: return true
         case .update,.reactivate: return driverMessage != nil
@@ -1870,11 +1947,12 @@ final class DeskModel: ObservableObject {
     }
 
     var driverStep: DeskDriverStep? {
-        guard devices.state == .noService || devices.state == .incompatible ||
+        guard devices.state == .noService || devices.state == .incompatible || pendingFleetUpgrade ||
               (continuingDriverUpdate && devices.state.awaitingDriverPair) else { return nil }
         let versions = devices.observation.status?.cards.map { $0.probe["ProbeVersion"] } ?? []
-        let step = DeskDriverStep.resolve(driverCheck, target: SD200Target.versionNumber,
-                                          versions: versions, incompatible: devices.state == .incompatible)
+        if versions.compactMap({$0}).contains(where:{$0>SD200Target.versionNumber}) {return .newerApp}
+        let step = DeskDriverStep.resolve(driverCheck, target: driverTargetBuild,
+                                          versions: versions, incompatible: devices.state == .incompatible || pendingFleetUpgrade)
         if step == .newerApp || step == .restart { return step }
         if case .previousUpdate = step, driverRequest == nil, driverProgress != .restart { return step }
         return driverProgress ?? step.recovering(repairingDriver)
@@ -1897,12 +1975,12 @@ final class DeskModel: ObservableObject {
     }
 
     private func requestDriver(activate:Bool) {
-        guard !locked,!waitingForDevice,!devices.scanning,driverRequest==nil,!releasingDrivers else {return}
+        guard !fleet.usingHardware,!locked,!waitingForDevice,!devices.scanning,driverRequest==nil,!releasingDrivers else {return}
         do { try SD200Plan.checkedHost() } catch { driverMessage = error.scopeDescription; return }
         driverMessage = nil
         continuingDriverUpdate=true
         if activate {
-            if !devices.bufferMode && liveRecording == nil && playback == nil { presentLive() }
+            if !showingFleet && !devices.bufferMode && liveRecording == nil && playback == nil { presentLive() }
             rememberUpgradeCards()
             attemptedServices=[]
         } else {
@@ -1979,13 +2057,14 @@ final class DeskModel: ObservableObject {
             return
         }
         if driverStep == .attach { driverMessage = nil }
-        guard !locked, !waitingForDevice, !releasingDrivers, driverRequest == nil, driverProgress != .restart,
+        guard !fleet.usingHardware, !locked, !waitingForDevice, !releasingDrivers, driverRequest == nil, driverProgress != .restart,
               devices.state == .incompatible, let status = devices.observation.status,
-              entries.contains(.init(build: SD200Target.versionNumber, state: .enabled)) else { return }
+              let old=status.cards.first?.probe["ProbeVersion"],old<SD200Target.versionNumber,
+              entries.contains(.init(build: driverTargetBuild, state: .enabled)) else { return }
         let services = status.cards.compactMap(\.serviceID)
         guard services.count == 2, services != attemptedServices else { return }
         if upgradeCards == nil { rememberUpgradeCards() }
-        guard DeskDriverEntry.canRetire(entries, target: SD200Target.versionNumber, cards: status.cards) else { return }
+        guard DeskDriverEntry.canRetire(entries, target: driverTargetBuild, cards: status.cards) else { return }
         attemptedServices = services
         continuingDriverUpdate=true
         releasingDrivers=true
@@ -2016,7 +2095,7 @@ final class DeskModel: ObservableObject {
     }
 
     func clearResolvedDriverRequest() {
-        guard devices.state.linked, driverRequest == nil else { return }
+        guard (devices.state.linked && !pendingFleetUpgrade) || devices.state == .modules, driverRequest == nil else { return }
         if continuingDriverUpdate { continuingDriverUpdate = false }
         if repairingDriver { repairingDriver=false }
         if driverProgress != nil { driverProgress = nil }
@@ -2387,6 +2466,13 @@ final class DeskModel: ObservableObject {
 
     func presentLive() {
         guard !locked else {return}
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if fleetPreferred && devices.observation.status?.cards.map(\.port) != [2,3] {
+            presentFleet()
+            if showingFleet {fleet.showMode(buffer:false)}
+            return
+        }
+        #endif
         devices.bufferMode=false
         if liveRecording==nil {
             if let preferredLiveGroup {
@@ -3689,7 +3775,7 @@ final class DeskModel: ObservableObject {
         error=nil
     }
 
-    #if !PXIE_NATIVE_DESK
+    #if !PXIE_NATIVE_DESK && os(macOS)
     /// Activate the trusted local app. Only an application URL crosses this
     /// boundary. The native workspace owns its connection and its own draft.
     func openNativeWorkspace(using feed:DeskDiscovery = .live,
@@ -3926,6 +4012,10 @@ final class DeskModel: ObservableObject {
     }
 
     func open(_ url: URL) {
+        #if os(macOS)
+        if let folder=groupFolder(url) {openGroup(folder);return}
+        if !locked {showingFleet=false}
+        #endif
         devices.followStartup = false
         if DeskContinuousFile.accepts(url) {
             reviewContinuous(url)
@@ -3961,7 +4051,7 @@ final class DeskModel: ObservableObject {
     func choose() {
         guard !locked else { return }
         let dialog = NSOpenPanel()
-        dialog.allowedContentTypes = (ScopeFrame.supported + ["pxlive", "pxphase", "pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn"]).compactMap { UTType(filenameExtension: $0) }
+        dialog.allowedContentTypes = (ScopeFrame.supported + ["pxlive", "pxgroup", "pxphase", "pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn"]).compactMap { UTType(filenameExtension: $0) }
         if dialog.runModal() == .OK, let url = dialog.url { open(url) }
     }
     #else

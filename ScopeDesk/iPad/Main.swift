@@ -4,7 +4,7 @@ import SwiftUI
 #if targetEnvironment(simulator) && PXIE_PAD_DEVICE
 #error("Use the simulator project to run ScopeDesk without DriverKit.")
 #elseif !targetEnvironment(simulator) && PXIE_PAD_SIMULATOR
-#error("Use the device project to install ScopeDesk with the read-only PCI driver.")
+#error("Use a device project to install ScopeDesk on an iPad.")
 #endif
 
 @main @MainActor
@@ -14,7 +14,9 @@ struct ScopeDeskPadApp: App {
 
     init() {
         let owner = DeskModel()
+        #if !PXIE_PAD_MINI
         owner.beginDeviceWorkspace(live:true)
+        #endif
         _hardware = StateObject(wrappedValue:owner)
     }
 

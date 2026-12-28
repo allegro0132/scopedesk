@@ -6,14 +6,21 @@ final class DeskTermination:NSObject,NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
         guard let model else {return .terminateNow}
-        if model.liveActive != nil || model.continuous != nil || model.liveSaving || model.sdStop != nil || model.memoryRecords.contains(where:{$0.saving}) {
+        #if os(macOS)
+        let groupsBusy=model.fleet.busy
+        let groupCount=model.fleet.unsaved
+        #else
+        let groupsBusy=false
+        let groupCount=0
+        #endif
+        if groupsBusy || model.liveActive != nil || model.continuous != nil || model.liveSaving || model.sdStop != nil || model.memoryRecords.contains(where:{$0.saving}) {
             let alert=NSAlert()
             alert.messageText=L("Wait for capture or saving to finish before quitting.")
             alert.addButton(withTitle:L("OK"))
             alert.runModal()
             return .terminateCancel
         }
-        let unsaved=model.memoryRecords.filter {$0.saved==nil}.count+(model.liveUnsaved ? 1:0)
+        let unsaved=groupCount+model.memoryRecords.filter {$0.saved==nil}.count+(model.liveUnsaved ? 1:0)
         guard unsaved>0 else {return .terminateNow}
         let alert=NSAlert()
         alert.alertStyle = .warning

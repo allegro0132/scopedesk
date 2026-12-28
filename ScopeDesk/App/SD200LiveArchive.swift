@@ -40,10 +40,26 @@ extension SD200LiveRecording {
         return packed
     }
 
+    private enum Payload {
+        case live(SD200LiveRecording)
+        case group(FleetRecording)
+    }
+    private struct GroupIndex:Decodable {
+        let plan:FleetPlan
+        let boards:[Stored]
+    }
     static func open(_ folder:URL) throws -> SD200LiveRecording {
+        guard case .live(let value)=try loadArchive(folder,group:false) else {throw RollingMemory.invalid}
+        return value
+    }
+    static func openGroup(_ folder:URL) throws -> FleetRecording {
+        guard case .group(let value)=try loadArchive(folder,group:true) else {throw RollingMemory.invalid}
+        return value
+    }
+    private static func loadArchive(_ folder:URL,group:Bool) throws -> Payload {
         let fm=FileManager.default
         let path=folder.standardizedFileURL
-        guard folder.isFileURL,path.pathExtension.lowercased()=="pxlive",path.path==folder.path,
+        guard folder.isFileURL,path.pathExtension.lowercased()==(group ? "pxgroup":"pxlive"),path.path==folder.path,
               path.resolvingSymlinksInPath().path==path.path else {throw RollingMemory.invalid}
         let dir=Darwin.open(path.path,O_DIRECTORY|O_RDONLY|O_NOFOLLOW|O_CLOEXEC)
         guard dir>=0 else {throw RollingMemory.invalid}
@@ -62,17 +78,13 @@ extension SD200LiveRecording {
             guard let bytes=try file.read(upToCount:n),bytes.count==n else {throw RollingMemory.invalid}
             return bytes
         }
-        let (index,size)=try member("index.json",1...(64*1024))
+        let (index,size)=try member("index.json",1...(group ? 4<<20:64*1024))
         defer {try? index.close()}
         let json=try take(index,size)
-        let stored=try JSONDecoder().decode(Stored.self,from:json)
-        guard stored.paired==nil || (stored.paired?.count==1 && stored.paired?.first?.paired==nil) else {
-            throw RollingMemory.invalid
-        }
-        func check(_ stored:Stored) throws -> (Manifest,Levels?) {
+        func check(_ stored:Stored,port:FleetBinding?=nil) throws -> (Manifest,Levels?) {
             let r=stored.receipt
             try r.validateForReplay()
-            let name=r.card+".npy"
+            let name=(port?.label ?? r.card)+".npy"
             guard Self.hashString(stored.arraySHA256),
                   (stored.estimatedScale==nil)==(stored.tableSHA256==nil)
             else {throw RollingMemory.invalid}
@@ -93,15 +105,6 @@ extension SD200LiveRecording {
                                   arraySHA256:stored.arraySHA256)
             return (manifest,level)
         }
-        let (a,scaleA)=try check(stored)
-        let b=try stored.paired?.first.map(check)
-        let manifest=try a.withPeer(b?.0)
-        let entries=try fm.contentsOfDirectory(atPath:path.path)
-        let expected=Set(["index.json",a.file]+(b.map {[$0.0.file]} ?? []))
-        guard Set(entries)==expected else {throw RollingMemory.invalid}
-        let encoder=JSONEncoder()
-        encoder.outputFormatting=[.prettyPrinted,.sortedKeys,.withoutEscapingSlashes]
-        guard try encoder.encode(manifest)==json else {throw RollingMemory.invalid}
         func restore(_ manifest:Manifest,_ level:Levels?,_ companion:SD200LiveRecording?) throws -> SD200LiveRecording {
             let r=manifest.receipt,name=manifest.file
             let length=128+r.retainedBytes
@@ -124,7 +127,37 @@ extension SD200LiveRecording {
             }
             return SD200LiveRecording(replay:history,receipt:r,scale:level,companion:companion)
         }
+        let entries=try fm.contentsOfDirectory(atPath:path.path)
+        let encoder=JSONEncoder()
+        encoder.outputFormatting=[.prettyPrinted,.sortedKeys,.withoutEscapingSlashes]
+        if group {
+            let saved=try JSONDecoder().decode(GroupIndex.self,from:json)
+            let plan=saved.plan
+            guard saved.boards.allSatisfy({$0.paired==nil}) else {throw RollingMemory.invalid}
+            let events=try FleetRecording.validate(plan,saved.boards.map(\.receipt))
+            let ids=Set(saved.boards.map(\.receipt.registryID))
+            let pins=plan.ordered.map(\.id).filter {ids.contains("0x"+String($0.registryID,radix:16))}
+            let decoded=try zip(saved.boards,pins).map {try check($0,port:$1)}
+            let manifest=FleetRecording.Index(plan:plan,boards:decoded.map {$0.0},starts:events)
+            guard Set(entries)==Set(["index.json"]+manifest.boards.map(\.file)),
+                  try encoder.encode(manifest)==json else {throw RollingMemory.invalid}
+            try StreamMemory.require(manifest.boards.reduce(0) {$0+$1.receipt.capacityBytes})
+            let tracks=try zip(decoded,pins).map { pair,id in
+                FleetRecording.Track(id:id,recording:try restore(pair.0,pair.1,nil))
+            }
+            return .group(try FleetRecording(plan:plan,tracks:tracks))
+        }
+        let stored=try JSONDecoder().decode(Stored.self,from:json)
+        guard stored.paired==nil || (stored.paired?.count==1 && stored.paired?.first?.paired==nil) else {
+            throw RollingMemory.invalid
+        }
+        let (a,scaleA)=try check(stored)
+        let b=try stored.paired?.first.map {try check($0)}
+        let manifest=try a.withPeer(b?.0)
+        let expected=Set(["index.json",a.file]+(b.map {[$0.0.file]} ?? []))
+        guard Set(entries)==expected else {throw RollingMemory.invalid}
+        guard try encoder.encode(manifest)==json else {throw RollingMemory.invalid}
         let other=try b.map {try restore($0.0,$0.1,nil)}
-        return try restore(a,scaleA,other)
+        return .live(try restore(a,scaleA,other))
     }
 }

@@ -22,13 +22,18 @@ sd200[1]=tests/rolling_feed.h
 "${compiler[@]}" -O -whole-module-optimization -D PXIE_TEST_ROLLING "${base[@]}" "${sd200[@]}" \
     ScopeDesk/Acquisition/*.swift Host/ReadOnlyFeed.swift Host/DMA/{RingReader,RollingReader}.swift \
     Host/Trigger/{JointBarrier,LaunchExchange}.swift \
-    ScopeDesk/Tests/{RollingTests,RollingTransport,RollingPairTests,RollingCapacityTests}.swift -o "$product/memory"
+    ScopeDesk/Tests/{RollingTests,RollingTransport,RollingPairTests,RollingCapacityTests,FleetPhaseTests}.swift -o "$product/memory"
 if ((capacity)); then "$product/memory" --capacity; fi
 "$product/memory" "$product/live.bin" "$product/offline.pxlive"
 python3 -B tools/verify_rolling.py "$product/offline.pxlive"
 "$product/driver" --paired "$product"
 "$product/memory" --paired "$product"
+python3 -B tests/verify_fleet_alignment.py "$product"
 python3 -B tools/verify_rolling.py "$product/dual.pxlive"
+mkdir "$product/independent"
+"$product/driver" --independent "$product/independent"
+"$product/memory" --independent "$product/independent"
+echo "Simulated three-module Live recording: $product/analytic.pxgroup"
 if ((long)); then
     for rate in 250 263 270 278; do
         dir="$product/pair$rate"

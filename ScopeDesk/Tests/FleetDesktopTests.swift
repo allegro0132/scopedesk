@@ -1,0 +1,542 @@
+import AppKit
+import SwiftUI
+
+/// No hardware or driver. Each receiver blocks until its own stop. Failed
+/// runs deliberately produce no archive so the editor must isolate errors.
+private final class TestGroupRunner:FleetPreview,@unchecked Sendable {
+    let plan:FleetPlan
+    let memories=[FleetBinding:RollingMemory]()
+    let fractions=[FleetBinding:Double]()
+    let failures=[FleetBinding:String]()
+    private let gate=NSCondition()
+    private var done=Set<FleetBinding>()
+    private var began=false
+    init(_ plan:FleetPlan) {self.plan=plan}
+    var entered:Bool {gate.withLock {began}}
+    var finished:Set<FleetBinding> {gate.withLock {done}}
+    func acquire() throws -> FleetArchive {
+        gate.lock()
+        defer {gate.unlock()}
+        began=true
+        let limit=Date().addingTimeInterval(15)
+        while done.count<plan.members.count {
+            precondition(gate.wait(until:limit),"Missing stop at \(plan.name)")
+        }
+        throw ScopeError("Controlled stop \(plan.name)")
+    }
+    func stop(_ member:FleetBinding?) {
+        gate.withLock {
+            if let member,plan.timing == .independent {done.insert(member)}
+            else {done=Set(plan.members.map(\.id))}
+            gate.broadcast()
+        }
+    }
+}
+
+/// A virtual registry and dependency-injected scanner. Never start the
+/// application watcher, the real scanner or a hardware operation here.
+@main @MainActor
+enum FleetDesktopTests {
+    typealias F=DeskBusFixture
+    static func device(_ port:Int,cold:Bool=false,service:UInt64?=nil,
+                       fields:[String:Int]=[:]) -> Endpoint {
+        var p=cold ? [:]:F.prepared(front:true)[1].probe
+        if !cold {
+            let ready:[String:Int]=[
+                "FPGAProbe":2,"FPGASignature":0x4f68696f,"TopazStage":8,"TopazFailure":0,
+                "TopazRestored":1,"TopazWords":1481666,"TopazDrains":185209,"TopazDoneStatus":32,
+                "TopazSignature":0x4f68696f,"Info14":0,"Info18":0,"SurveyFailure":0,"TableFailure":0,
+                "SurveyRestored":1,"TableNodes":2,"TableReads":148,"TableRevision":1,"TableCRC":0x625f,
+                "HardwareWord":1,"OldestHW":0,"BankTypes":0x1212,"Bank0MiB":1024,"Bank1MiB":1024,
+                "ADCStatus":0x10805,"ClockStatus":0x800004c0,"PLLStatus":13,"FPGAOptions":0x728,
+                "StartStage":14,"StartFailure":0,"StartRestored":1,"StartWrites":76,"StartFrames":27,
+                "StartFirst":4,"StartSecond":0,"StartControl":0x10df,"StartRouting":0x10211,
+                "StartMemory":0xd3,"StartADC":0x8e0,"StartClock":0x80000440,"StartPLL":0,
+                "AlignStage":22,"AlignFailure":0,"AlignRestored":1,"AlignFrames":9,"AlignCycles":100,
+                "AlignWrites":227,"AlignFirst":0,"AlignSecond":0,"AlignClock":0x80000440,"AlignPLL":0,
+                "AlignMemory":0xd3
+            ]
+            p.merge(ready) {_,v in v}
+        }
+        let bus=port+30
+        p["ChassisPort"]=port
+        p["BDF"]=bus<<8
+        p["FleetProtocol"]=1
+        p["FleetSlots"]=8
+        p["UpgradeProtocol"]=1
+        p.merge(fields) {_,v in v}
+        return F.card(port,entry:UInt64(300+port),service:service,bus:bus,fields:p)
+    }
+    static func requireFailure<T>(_ action:()throws->T) {
+        do {_=try action();fatalError("Unexpected device eligibility")} catch {}
+    }
+
+    static func awaitState(_ predicate:()->Bool) async throws {
+        for _ in 0..<500 {
+            if predicate() {return}
+            try await Task.sleep(nanoseconds:10_000_000)
+        }
+        fatalError("Group editor did not settle")
+    }
+
+    static func concurrent(_ rows:[FleetDevice]) async throws {
+        let ids=rows.prefix(3).map(\.id)
+        let manager=FleetCoordinator()
+        let replacement=Chassis([F.bridge(),device(ids[0].port,service:9900)]).fleetDevices()[0]
+        let refreshed=[replacement]+Array(rows.dropFirst())
+        let editor=DeskFleetConsole(inventory:{_ in
+            let last=manager.reconcile(rows)
+            return last[0].state == .unavailable ? manager.reconcile(refreshed):last
+        },prepare:{TestGroupRunner($0)})
+        await editor.refresh()
+        editor.edit {plan in
+            plan.members=ids.prefix(2).map {FleetPlan.Member(id:$0)}
+            plan.name="North"
+        }
+        editor.change(ids[0],rate:.mb4)
+        editor.change(ids[1],rate:.mb200)
+        let north=editor.selected
+        editor.start()
+        editor.remove()
+        editor.toggle(ids[2])
+        precondition(editor.selected==north && editor.reserved==Set(ids.prefix(2)))
+        editor.create()
+        editor.toggle(ids[0])
+        precondition(editor.reason(editor.selected) != nil)
+        editor.start()
+        precondition(!editor.inUse(editor.selected.id))
+        editor.selectAvailable()
+        editor.toggle(rows[4].id)
+        editor.edit {$0.name="South";$0.buffer = .init(segments:4,analog:false)}
+        let south=editor.selected
+        precondition(south.members.map(\.id)==[ids[2]] && editor.reason(south)==nil)
+        editor.start()
+        try await awaitState {editor.running.count==2 && editor.running.values.allSatisfy {
+            ($0 as? TestGroupRunner)?.entered==true
+        }}
+        precondition(editor.reserved==Set(ids) && editor.usingHardware && editor.busy)
+        let load=editor.usage(measure:true)
+        precondition(load.owners[ids[0]]==north && load.owners[ids[2]]==south && load.trigger==nil)
+        precondition(load.ramBytes==north.reservedBytes+south.reservedBytes && load.measuredMBps==nil)
+        precondition(abs(load.nominalMBps-204)<0.0001)
+        editor.disconnected([987654321],coordinator:manager)
+        precondition(editor.reserved==Set(ids))
+        editor.disconnected([ids[0].serviceID],coordinator:manager)
+        precondition(editor.rows[0].state == .unavailable && editor.rows[1].state == .ready)
+        precondition(editor.reserved==Set(ids.dropFirst()))
+        let remaining=editor.usage()
+        precondition(remaining.owners[ids[0]]==nil && remaining.nominalMBps==200 && remaining.ramBytes==load.ramBytes)
+        editor.stop(north.id)
+        try await awaitState {!editor.inUse(north.id)}
+        precondition(editor.inUse(south.id) && editor.reserved==[ids[2]])
+        precondition(editor.selected==south && editor.groupIssues[north.id] != nil && editor.notice==nil)
+        editor.select(north.id)
+        precondition(editor.notice?.contains("North")==true)
+        editor.dismissNotice()
+        precondition(editor.notice==nil)
+        try await awaitState {editor.rows[0].id==replacement.id}
+        precondition(editor.reason(editor.selected) != nil)
+        editor.toggle(replacement.id)
+        precondition(editor.selected.members.map(\.id)==[replacement.id,ids[1]])
+        precondition(editor.selected.members.map(\.rate)==[.mb4,.mb200])
+        // A new run on slots 0 and 7 must not block, steal or stop slot 9.
+        editor.edit {$0.timing = .sharedStart;$0.source=ids[1]}
+        editor.start()
+        try await awaitState {(editor.running[north.id] as? TestGroupRunner)?.entered==true}
+        editor.disconnected([ids[0].serviceID],coordinator:manager)
+        precondition(editor.reserved.contains(replacement.id))
+        precondition(editor.usage().trigger==ids[1])
+        editor.disconnected([replacement.id.registryID],coordinator:manager)
+        try await awaitState {!editor.inUse(north.id)}
+        precondition(editor.reserved==[ids[2]] && editor.inUse(south.id))
+        editor.stopAll()
+        try await awaitState {!editor.busy}
+        precondition(editor.records.isEmpty && editor.reserved.isEmpty)
+
+        // Cancellation during allocation must never enter the acquisition.
+        let plan=FleetPlan(id:UUID(),name:"Early stop",members:[.init(id:ids[0])])
+        let runner=TestGroupRunner(plan)
+        let waiting=DeskFleetConsole(inventory:{_ in rows},prepare:{_ in runner})
+        await waiting.refresh()
+        waiting.edit {$0=plan}
+        waiting.start()
+        precondition(waiting.inUse(plan.id))
+        waiting.stopAll()
+        try await awaitState {!waiting.busy}
+        precondition(!runner.entered && waiting.groupIssues.isEmpty && waiting.reserved.isEmpty)
+        print("Desktop concurrency: two groups, mixed rates, finite capture, per-card stop, fault notice and early cancellation passed")
+    }
+
+    static func lockChecks(_ ids:[FleetBinding],competitor:URL?=nil) throws {
+        let fm=FileManager.default
+        let folder=competitor ?? fm.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("group-"+UUID().uuidString,isDirectory:true)
+        defer {if competitor==nil {try? fm.removeItem(at:folder)}}
+        func hold(_ indexes:[Int],_ shared:Bool=false)throws->FleetReservation {
+            try FleetReservation(indexes.map {ids[$0]},shared:shared,directory:folder)
+        }
+        let paired=FleetLegacyAccess {try FleetReservation([],shared:false,directory:folder,legacy:true)}
+        if competitor != nil {
+            requireFailure {try hold([1])}
+            requireFailure {try hold([0,4],true)}
+            paired.scope {requireFailure {try paired.reserve()}}
+            _=try hold([0])
+            return
+        }
+        requireFailure {try paired.reserve()}
+        requireFailure {try hold([1,1])}
+        requireFailure {try hold([0],true)}
+        try withExtendedLifetime(hold([1,2],true)) {
+            requireFailure {try hold([1])}
+            // Failure after taking slot zero must release it immediately.
+            requireFailure {try hold([0,1])}
+            requireFailure {try hold([0,4],true)}
+            _=try hold([0])
+            paired.scope {requireFailure {try paired.reserve()}}
+            let child=Process()
+            child.executableURL=Bundle.main.executableURL
+            child.arguments=["--competing-lock",folder.path]
+            try child.run()
+            child.waitUntilExit()
+            precondition(child.terminationStatus==0)
+        }
+        try paired.scope {
+            // Inspection does not take the interprocess gate.
+            _=try hold([1])
+            try paired.reserve()
+            try paired.scope {try paired.reserve()}
+            requireFailure {try hold([0])}
+        }
+        _=try hold([0,1,2],true)
+        let lockFile=folder.appendingPathComponent("slot-\(ids[0].switchID)-\(ids[0].port)")
+        try fm.removeItem(at:lockFile)
+        try fm.createSymbolicLink(at:lockFile,withDestinationURL:folder.appendingPathComponent("paired-access"))
+        requireFailure {try hold([0])}
+        _=try hold([1])
+        print("Group locks: peer process, stale requests, partial acquisition, legacy and symlink checks passed")
+    }
+
+    static func render(_ console:DeskFleetConsole,name:String,size:NSSize,folder:URL) async throws {
+        let desk=DeskModel()
+        let content:AnyView
+        if name=="interleave",case .buffer(let group)=console.recording?.capture {
+            let module=group.tracks[2].id
+            let source=FleetDeskew.Source.buffer(group,1,module:module)
+            let fit=try FleetDeskew(source,inputs:[module:1],toneHz:100e6)
+            let page=try fit.aligned([module],page:0)
+            desk.inspectModule(group.plan,member:module) {page}
+            try await awaitState {!desk.busy}
+            precondition(desk.channels==["P7Pair23"] && desk.primary==desk.secondary)
+            content=AnyView(DeskFleetPhase(desk:desk,console:console,capture:source,remembered:.constant(fit)))
+        } else if ["tone","series"].contains(name),case .buffer(let group)=console.recording?.capture {
+            let source=FleetDeskew.Source.buffer(group,1)
+            let inputs=Dictionary(uniqueKeysWithValues:source.ids.map {($0,$0==source.plan.source ? 0:1)})
+            let profile=try FleetDeskew(source,inputs:inputs,toneHz:100e6)
+            precondition(profile.matchesBuffer(source) && !profile.matchesBuffer(.buffer(group,0)))
+            let cross=["2","100000000","--all","P7.23","P9.01","P0.23"]
+            if name=="series",let series=try FleetInspection.Phase(.buffer(group),arguments:cross).segmentCheck {
+                precondition(series.map(\.port)==[9,0,7] && series.allSatisfy(\.consistent))
+                content=AnyView(DeskFleetPhaseReport(series:series))
+            } else {
+                for bad in [["0","1e8","P9.01"],["1","nan","P0.23"],["2","1e8","P0.23","P7.23"],
+                            ["2","1e8","P9.01","P9.23"],["2","1e8","P09.01"],["2","1e8","P9.02"],
+                            ["2","broadband","P9.01"],["2","1e8","--all"]] {
+                    requireFailure {_=try FleetInspection.Phase(.buffer(group),arguments:bad)}
+                }
+                content=AnyView(DeskFleetPhase(desk:desk,console:console,capture:source,remembered:.constant(profile)))
+            }
+        } else if name=="buffer-timing",case .buffer(let group)=console.recording?.capture,let clock=group.clock {
+            content=AnyView(DeskFleetTimingReport(clock:clock))
+        } else if name=="timing",case .live(let group)=console.recording?.capture,let clock=group.clock {
+            content=AnyView(DeskFleetTimingReport(clock:clock))
+        } else if name=="comparison",case .live(let group)=console.recording?.capture {
+            content=AnyView(DeskFleetPhase(desk:desk,console:console,capture:.live(group)))
+        } else {
+            content=AnyView(DeskFleetPanel(desk:desk,console:console))
+        }
+        let view=content.frame(width:size.width,height:size.height)
+            .environment(\.colorScheme,.dark).foregroundStyle(DeskColor.ink).tint(DeskColor.accent)
+        let bounds=NSRect(origin:.zero,size:size)
+        let window=NSWindow(contentRect:bounds,styleMask:[.borderless],backing:.buffered,defer:false)
+        window.isReleasedWhenClosed=false
+        window.appearance=NSAppearance(named:.darkAqua)
+        let host=NSHostingView(rootView:view)
+        host.frame=bounds
+        window.contentView=host
+        host.layoutSubtreeIfNeeded()
+        try await Task.sleep(nanoseconds:300_000_000)
+        host.layoutSubtreeIfNeeded()
+        guard let rep=host.bitmapImageRepForCachingDisplay(in:bounds) else {throw SD200Plan.changed}
+        host.cacheDisplay(in:bounds,to:rep)
+        guard let png=rep.representation(using:.png,properties:[:]),png.count>13000 else {throw SD200Plan.changed}
+        try png.write(to:folder.appendingPathComponent(name+".png"),options:.withoutOverwriting)
+        window.contentView=nil
+        window.close()
+    }
+    static func main() async throws {
+        let solo=Chassis([F.bridge(),device(9)])
+        let descriptor:[String:Any]=["CFBundleIdentifier":DeskHostIdentity.identifier,
+            "CFBundleExecutable":"PXIeHost","CFBundleVersion":"310","SD200NativeDesk":true,
+            "SD200DeskLinkVersion":309,"PXIeFleetProtocol":1]
+        let package=DeskHostBuild(descriptor)!
+        precondition(package.fleetDriver && package.linkVersion==309 && package.number==310)
+        let detached=try DeskDiscovery.decode(Chassis([F.bridge(),F.card(9,bus:30,active:false)]))
+        precondition(DeskDiscovery.eligible(detached) == .single)
+        precondition(DeskDiscovery.eligible(detached,fleetDriver:true) == .noService)
+        let triple=try DeskDiscovery.decode(Chassis([F.bridge()]+[2,8,12].map {F.card($0,bus:20+$0,active:false)}))
+        precondition(DeskDiscovery.eligible(triple,fleetDriver:true) == .noService)
+        let mixed=try DeskDiscovery.decode(Chassis([F.bridge(),F.card(7,bus:21,active:false),device(9)]))
+        precondition(DeskDiscovery.eligible(mixed,fleetDriver:true) == .modules)
+        let install=DeskModel()
+        install.devices.observation = .init(.noService,triple,installed:package)
+        install.driverCheck = .observed([.init(build:309,state:.enabled)])
+        precondition(install.driverStep == .update && !install.replacingDriver)
+        install.driverCheck = .observed([.init(build:310,state:.enabled)])
+        precondition(install.driverStep == .attach)
+        install.driverCheck = .observed([.init(build:310,state:.approval)])
+        precondition(install.driverStep == .approval)
+        install.driverCheck = .observed([.init(build:311,state:.enabled)])
+        precondition(install.driverStep == .newerApp)
+        install.devices.observation = .init(.modules,mixed,installed:package)
+        precondition(install.fleetPreferred && install.driverStep==nil)
+        let other=Chassis([F.bridge(),device(9,service:10001)])
+        let first=solo.fleetID(solo.cards[0])
+        precondition(solo.errors.isEmpty && solo.capabilitiesOK && solo.adcAlignmentOK)
+        precondition(solo.channelPorts==["P9.CH0":9,"P9.CH1":9] && solo.fleetDevices().first?.state == .ready)
+        let role=TopazClient(module:first)
+        let selected=try role.target(solo,cold:false)
+        precondition(selected.port==9 && role.port==9 && role != .a)
+        precondition(role != TopazClient(module:other.fleetID(other.cards[0])))
+        precondition(Set([role,.a,.b,TopazClient(module:first,listener:true),
+                          TopazClient(module:other.fleetID(other.cards[0]))]).count == 5)
+        requireFailure {try role.target(other,cold:false)}
+        requireFailure {try TopazClient.a.target(solo,cold:false)}
+        requireFailure {try role.target(Chassis([F.bridge(),device(9),device(9,service:56)]),cold:false)}
+        requireFailure {try role.target(Chassis([F.bridge(),device(9,fields:["FleetProtocol":3])]),cold:false)}
+        let cold=Chassis([F.bridge(),device(9,cold:true)])
+        let coldCard=try role.target(cold)
+        precondition(coldCard.port==9 && cold.fleetDevices()[0].state == .cold)
+        let cards=[device(7),device(0),device(9),device(13,fields:["StampFailure":4]),device(15,cold:true)]
+        let bus=Chassis([F.bridge()]+cards)
+        let rows=bus.fleetDevices()
+        if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--competing-lock" {
+            try lockChecks(rows.map(\.id),competitor:URL(fileURLWithPath:CommandLine.arguments[2]))
+            return
+        }
+        try lockChecks(rows.map(\.id))
+        try await concurrent(rows)
+        let published=FleetInspection.Status(bus,other:0)
+        precondition(published.controllerCount==1 && published.modules.map(\.port)==[0,7,9,13,15])
+        precondition(published.modules[3].state=="fault" && published.modules[4].state=="cold")
+        precondition(rows.map(\.state)==[.ready,.ready,.ready,.fault,.cold])
+        precondition(!FleetNative.needsConnection(rows[0],skipping:[],previous:rows))
+        precondition(!FleetNative.needsConnection(rows[0],skipping:[rows[0].id],previous:[]))
+        precondition(FleetNative.needsConnection(rows[0],skipping:[],previous:[]))
+        precondition(FleetNative.needsConnection(other.fleetDevices()[0],skipping:[],previous:rows))
+        precondition(FleetNative.needsConnection(cold.fleetDevices()[0],skipping:[],previous:rows))
+        precondition(rows[3].canReset)
+        let valid=try role.target(bus,cold:false)
+        precondition(valid.registryID==first.registryID)
+        let bad=Chassis([F.bridge(),device(9,fields:["AlignPLL":8])])
+        precondition(!bad.fleetDevices()[0].referenceLocked && bad.fleetDevices()[0].state != .ready)
+        let unsafe=Chassis([F.bridge(),device(9,fields:["RollingRetained":1])])
+        precondition(unsafe.fleetDevices()[0].state == .fault && !unsafe.fleetDevices()[0].canReset)
+        let committed=["FleetJoint":1,"JointPhase":4,"JointRetained":0,"JointRestored":1,"JointExpired":1]
+        let released=Chassis([F.bridge(),device(9,fields:committed)]).fleetDevices()[0]
+        precondition(released.state == .partial && released.canReset)
+        for change in [["JointPhase":2],["JointPhase":5],["JointRestored":0],["JointRetained":1],
+                       ["FleetJoint":0],["PCICommand":4]] {
+            let fields=committed.merging(change) {_,v in v}
+            let current=Chassis([F.bridge(),device(9,fields:fields)]).fleetDevices()[0]
+            precondition(!current.canReset)
+        }
+        let controller=DeskFleetConsole(inventory:{_ in rows})
+        await controller.refresh()
+        precondition(controller.selected.members.count==4)
+        controller.toggle(rows[4].id)
+        controller.change(rows[1].id,rate:.mb667)
+        precondition(controller.selected.members.map(\.rate)==[.mb80,.mb667,.mb80])
+        let dry=try FleetInspection.check(controller.profile(),on:bus)
+        precondition(dry.publishedStateEligible && !dry.resourcesReserved && dry.blockedBy==nil)
+        precondition(dry.request.line==nil && dry.request.modules[1].samplesPerSecondPerInput==2.5e9/15)
+        precondition(abs(dry.request.nominalPayloadBytesPerSecond!-(16e7+1e10/15))<0.001)
+        controller.edit {$0.timing = .sharedStart;$0.source=first}
+        let group=controller.selected
+        try group.validate()
+        precondition(group.ordered.map(\.id.port)==[9,0,7] && group.members.allSatisfy {$0.rate == .mb80})
+        let buffer=DeskFleetConsole(inventory:{_ in rows})
+        await buffer.refresh()
+        buffer.toggle(rows[4].id)
+        buffer.edit {$0.buffer = .init(segments:4,analog:true)}
+        buffer.editEdge(rows[1].id) {$0.input=1;$0.rising=false;$0.steps=27}
+        buffer.editEdge(first) {$0.steps = -36}
+        buffer.configure(rows[4].id,mv:10000,mhz:300)
+        let slot=buffer.preset(rows[4].id)
+        precondition(slot.rangeMV==10000 && slot.bandMHz==300)
+        let previous=buffer.selected.id
+        buffer.toggle(rows[4].id)
+        precondition(buffer.preset(rows[4].id)==slot)
+        buffer.create()
+        buffer.toggle(rows[4].id)
+        buffer.configure(rows[4].id,mv:500,mhz:175)
+        precondition(buffer.preset(rows[4].id).field==PXIeRollingFront)
+        buffer.edit {$0.buffer = .init()}
+        buffer.configure(rows[4].id,mv:500,mhz:175)
+        buffer.selectAvailable()
+        precondition(buffer.preset(rows[4].id).rangeMV==500 && buffer.selected.members.count==4)
+        precondition(!buffer.selected.members.contains(where:{$0.id==rows[3].id}))
+        buffer.select(previous)
+        precondition(buffer.preset(rows[4].id)==slot)
+        buffer.toggle(rows[4].id)
+        precondition(buffer.reason(buffer.selected)==nil && buffer.selected.members[1].edge?.input==1)
+        precondition(buffer.selected.members[0].edge==nil && buffer.selected.members[2].edge?.steps == -36)
+        let joint=DeskFleetConsole(inventory:{_ in rows})
+        await joint.refresh()
+        joint.toggle(rows[4].id)
+        joint.edit {$0.buffer = .init(segments:8,analog:true)}
+        joint.editEdge(rows[1].id) {$0.input=1;$0.steps=23}
+        joint.edit {$0.timing = .sharedStart;$0.source=rows[1].id}
+        precondition(joint.reason(joint.selected)==nil && joint.selected.ordered[0].edge?.steps==23)
+        joint.editEdge(first) {$0.rising=false}
+        precondition(joint.selected.ordered.dropFirst().allSatisfy {$0.edge==nil})
+        joint.edit {$0.buffer?.segments=1}
+        precondition(joint.selected.timing == .independent && joint.selected.source==nil)
+        joint.edit {$0.buffer?.segments=4;$0.timing = .sharedStart;$0.source=rows[1].id}
+        let recipe=try joint.profile()
+        let old=joint.selected
+        let details=FleetInspection.Request(old)
+        precondition(details.modules.map(\.port)==[7,0,9] && details.line=="PXI_Trig0")
+        precondition(details.modules[0].edge?.steps==23 && details.modules[1].edge==nil)
+        precondition(details.nominalPayloadBytesPerSecond==nil && details.modules.allSatisfy {$0.windowMiB==nil})
+        try joint.add(recipe)
+        precondition(joint.groups.count==2 && joint.selected.id != old.id && joint.selected.source==old.source)
+        precondition(joint.selected.ordered[0].edge==old.ordered[0].edge && joint.reason(joint.selected)==nil)
+        precondition(!joint.busy && joint.reserved.isEmpty && joint.operations.isEmpty)
+        joint.remove()
+        controller.create()
+        controller.toggle(rows[4].id)
+        precondition(controller.reason(controller.selected) != nil)
+        let blocked=try FleetInspection.check(controller.profile(),on:bus)
+        precondition(!blocked.publishedStateEligible && blocked.blockedBy != nil)
+        controller.select(group.id)
+        precondition(controller.reason(controller.selected)==nil)
+        print("Fleet client: solo readiness, cold start, identity, fault, clock, trigger settings, Buffer and group editor passed")
+        if let path=CommandLine.arguments.dropFirst().first {
+            _=NSApplication.shared
+            let folder=URL(fileURLWithPath:path)
+            let single=DeskFleetConsole(inventory:{_ in solo.fleetDevices()})
+            await single.refresh()
+            try await render(single,name:"solo",size:NSSize(width:1130,height:735),folder:folder)
+            if let path=ProcessInfo.processInfo.environment["SCOPEDESK_FLEET_TEST_PRESETS"] {
+                // Match the two port names from the example recipes without
+                // querying a registry, opening a client or starting a group.
+                let entries=Chassis([F.bridge(),device(3),device(2)]).fleetDevices()
+                let drafts=DeskFleetConsole(inventory:{_ in entries},prepare:{_ in
+                    fatalError("Reading a preset must not allocate a receiver")
+                })
+                await drafts.refresh()
+                let base=URL(fileURLWithPath:path)
+                let examples=try FileManager.default.contentsOfDirectory(at:base,includingPropertiesForKeys:nil)
+                    .filter {$0.pathExtension=="json"}.sorted {$0.path<$1.path}
+                precondition(examples.count==10)
+                for example in examples {
+                    let recipe=try FleetProfile.load(example)
+                    try drafts.add(recipe)
+                    let selected=drafts.selected
+                    try selected.validate()
+                    let roundtrip=try drafts.profile()
+                    precondition(recipe==roundtrip && !drafts.busy && drafts.reserved.isEmpty)
+                    if recipe.name=="Live-independent" {
+                        precondition(drafts.reason(selected)==nil && selected.liveBytesPerSecond==220e6)
+                        try await render(drafts,name:"rates",size:NSSize(width:1130,height:735),folder:folder)
+                    }
+                }
+                print("Profiles: ten offline drafts round-tripped without acquiring any modules")
+            }
+            try await render(controller,name:"fleet",size:NSSize(width:1280,height:820),folder:folder)
+            try await render(buffer,name:"buffer",size:NSSize(width:1110,height:732),folder:folder)
+            try await render(joint,name:"joint",size:NSSize(width:1110,height:732),folder:folder)
+            let active=DeskFleetConsole(inventory:{_ in rows},prepare:{TestGroupRunner($0)})
+            await active.refresh()
+            active.edit {p in
+                p.name="Live"
+                p.members=Array(p.members.prefix(2))
+            }
+            active.change(rows[0].id,rate:.mb20)
+            active.change(rows[1].id,rate:.mb200)
+            active.start()
+            active.create()
+            active.toggle(rows[2].id)
+            active.edit {$0.name="Buffer";$0.buffer = .init()}
+            active.start()
+            try await awaitState {active.running.count==2}
+            active.create()
+            try await render(active,name:"concurrent",size:NSSize(width:1150,height:825),folder:folder)
+            active.stopAll()
+            try await awaitState {!active.busy}
+            if let path=ProcessInfo.processInfo.environment["SCOPEDESK_FLEET_TEST_REPLAY"] {
+                let archive=URL(fileURLWithPath:path)
+                controller.open(archive)
+                while controller.opening {try await Task.sleep(nanoseconds:10_000_000)}
+                precondition(controller.recording?.saved==archive)
+                try await render(controller,name:"history",size:NSSize(width:1160,height:765),folder:folder)
+                try await render(controller,name:"comparison",size:NSSize(width:820,height:470),folder:folder)
+                try await render(controller,name:"timing",size:NSSize(width:530,height:395),folder:folder)
+                guard case .live(let recording)=controller.recording?.capture else {throw SD200Plan.changed}
+                let ids=recording.tracks.map(\.id)
+                let inputs=Dictionary(uniqueKeysWithValues:zip(ids,[0,1,0]))
+                let analysis=try FleetDeskew(recording,inputs:inputs)
+                let report=FleetInspection.Recording(.live(recording))
+                let delay=try FleetInspection.Phase(.live(recording),arguments:["live","broadband","P7.02","P9.02"])
+                precondition(delay.method=="broadband" && delay.sourcePort==9 && delay.lanes.map(\.id)==[ids[0],ids[2]])
+                requireFailure {_=try FleetInspection.Phase(.live(recording),arguments:["live","1e8","P9.02"])}
+                requireFailure {_=try FleetInspection.Phase(.live(recording),arguments:["live","broadband","P0.13","P7.02"])}
+                precondition(report.tracks.count==3 && report.request.sourcePort==9 && report.missingPorts.isEmpty)
+                precondition(report.timingEvidence?.members.count==3 && report.timingEvidence?.pulseWritesUS != nil)
+                let selected=try analysis.aligned(Set(ids),page:1)
+                let host=DeskModel()
+                host.showingFleet=true
+                host.inspectModule(recording.plan,member:ids[0]) {selected}
+                while host.busy {try await Task.sleep(nanoseconds:10_000_000)}
+                precondition(!host.showingFleet && host.channels==selected.channels)
+                precondition(host.primary==selected.channels[0] && host.secondary==selected.channels[1])
+            }
+            if let path=ProcessInfo.processInfo.environment["SCOPEDESK_FLEET_TEST_BUFFER"] {
+                let archive=URL(fileURLWithPath:path)
+                controller.open(archive)
+                while controller.opening {try await Task.sleep(nanoseconds:10_000_000)}
+                precondition(controller.recording?.saved==archive)
+                guard case .buffer(let run)=controller.recording?.capture else {throw SD200Plan.changed}
+                let report=FleetInspection.Recording(.buffer(run))
+                precondition(report.tracks.count==2 && report.request.sourcePort==9 && report.missingPorts.isEmpty)
+                precondition(report.timingEvidence?.nominalTickPS==6400 && report.timingEvidence?.intervalCount==1)
+                try await render(controller,name:"buffer-replay",size:NSSize(width:1160,height:765),folder:folder)
+                try await render(controller,name:"buffer-timing",size:NSSize(width:530,height:350),folder:folder)
+            }
+            if let path=ProcessInfo.processInfo.environment["SCOPEDESK_FLEET_TEST_TONE"] {
+                let archive=URL(fileURLWithPath:path)
+                controller.open(archive)
+                while controller.opening {try await Task.sleep(nanoseconds:10_000_000)}
+                precondition(controller.recording?.saved==archive)
+                try await render(controller,name:"tone",size:NSSize(width:820,height:680),folder:folder)
+                try await render(controller,name:"series",size:NSSize(width:540,height:430),folder:folder)
+                try await render(controller,name:"interleave",size:NSSize(width:820,height:566),folder:folder)
+            }
+            if let path=ProcessInfo.processInfo.environment["SCOPEDESK_FLEET_TEST_PARTIAL"] {
+                let archive=URL(fileURLWithPath:path)
+                controller.open(archive)
+                try await awaitState {!controller.opening}
+                guard case .live(let recording)=controller.recording?.capture,
+                      controller.recording?.saved==archive else {throw SD200Plan.changed}
+                let report=FleetInspection.Recording(.live(recording))
+                precondition(report.missingPorts==[9] && report.timingEvidence==nil)
+                precondition(report.tracks.map(\.port)==[0,7,15])
+                requireFailure {
+                    try FleetInspection.Phase(.live(recording),arguments:["live","broadband","P0.02","P7.02"])
+                }
+                try await render(controller,name:"partial",size:NSSize(width:1160,height:795),folder:folder)
+                print("Partial replay: P9 fault, three independent time bases, phase comparison refused")
+            }
+        }
+    }
+}

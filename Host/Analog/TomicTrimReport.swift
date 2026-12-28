@@ -57,17 +57,22 @@ struct TomicTrimReport: Codable, Equatable {
         }
         return !(0..<4).allSatisfy { lo(12+$0)==0 } && !(0..<4).allSatisfy { lo(12+$0)==0x3fffffff }
     }
+    static func published(_ p:[String:Int]) -> Bool {
+        guard p["ProbeVersion",default:0]>=92,
+                  p["TrimFailure"]==0, p["TrimStage"]==6, p["TrimReady"]==1,
+                  p["TrimFlags"]==0x6003, p["TrimRestored"]==1, p["TrimBefore"]==15,
+                  p["TrimAfter"]==15, p["TrimApplied"]==15, let n=p["TrimStatus"],
+                  (8...516).contains(n), p["TrimWrites"]==212+3*n else { return false }
+        return true
+    }
+
     /// Supports the optional baseline path only before the first trim.
     /// Never allow a partial pair or a failed attempt to silently fall back.
     static func count(_ pair:[[String:Int]]) -> Int? {
         guard pair.count==2 else { return nil }
         var accepted=0
         for (i,p) in pair.enumerated() where p.keys.contains(where: { $0.hasPrefix("Trim") }) {
-            guard accepted==i, p["ProbeVersion",default:0]>=92,
-                  p["TrimFailure"]==0, p["TrimStage"]==6, p["TrimReady"]==1,
-                  p["TrimFlags"]==0x6003, p["TrimRestored"]==1, p["TrimBefore"]==15,
-                  p["TrimAfter"]==15, p["TrimApplied"]==15, let n=p["TrimStatus"],
-                  (8...516).contains(n), p["TrimWrites"]==212+3*n else { return nil }
+            guard accepted==i, published(p) else {return nil}
             accepted+=1
         }
         if accepted>0 {

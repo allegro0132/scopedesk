@@ -4,7 +4,9 @@ import AppKit
 import UIKit
 #endif
 import Foundation
+#if !PXIE_PAD_MINI
 import IOKit
+#endif
 
 extension DeskDuoSession {
     @discardableResult
@@ -100,6 +102,7 @@ extension DeskObservation {
     }
 }
 
+#if !PXIE_PAD_MINI
 /// Only ScopeDeskApp starts observation. No initializer, CLI, MCP request,
 /// document load or test constructs an IOKit notification port implicitly.
 final class DeskHotplug {
@@ -158,6 +161,7 @@ final class DeskHotplug {
         IONotificationPortDestroy(port)
     }
 }
+#endif
 
 /// Immutable presentation state for the one operation that actually started.
 /// No command, calibration page, waveform or driver handle is stored here.
@@ -507,6 +511,7 @@ extension DeskModel {
         }
     }
 
+    #if !PXIE_PAD_MINI
     func watchDevices() async {
         readInputPresets()
         let token = UUID()
@@ -568,11 +573,16 @@ extension DeskModel {
             #else
             let isActive = UIApplication.shared.applicationState == .active
             #endif
+            #if PXIE_NATIVE_DESK && os(macOS)
+            if !showingFleet && fleet.usingHardware && !devicesSleeping {await fleet.refresh()}
+            #endif
             if isActive && (devices.automatic || devices.observation.state.linked) {
                 await refreshDevices()
             }
         }
     }
+
+    #endif
 
     /// Retain only the previous binding for comparison during renewal.
     /// Do not leave an actionable status in the debounce interval.
@@ -591,6 +601,9 @@ extension DeskModel {
     /// scans, not permission to operate a disappearing PCI function.
     func inventoryChanged(removed:Set<UInt64>,watch:UUID) {
         guard watchToken == watch else { return }
+        #if PXIE_NATIVE_DESK && os(macOS)
+        fleet.disconnected(removed)
+        #endif
         deviceReadToken?.retire(removed)
         if let binding=devices.observation.binding {
             let affected=binding.removedMembers(removed)
@@ -608,8 +621,13 @@ extension DeskModel {
     }
 
     func suspendDevices() {
-        #if os(iOS)
+        #if os(iOS) && !PXIE_PAD_MINI
         PadDriverAccess.shared.setForeground(false)
+        #endif
+        #if PXIE_NATIVE_DESK && os(macOS)
+        FleetNative.coordinator.suspend()
+        fleet.forgetIdle()
+        fleet.stopAll()
         #endif
         liveActive?.requestStop()
         bufferCapture?.requestStop()
@@ -696,6 +714,9 @@ extension DeskModel {
 
     func refreshDevices(force: Bool = false, using override: DeskDiscovery? = nil) async {
         guard !Task.isCancelled, !locked, !devicesSleeping, deviceRead == nil, !readingTables else { return }
+        #if PXIE_NATIVE_DESK && os(macOS)
+        guard !fleet.usingHardware else {return}
+        #endif
         #if PXIE_NATIVE_DESK
         guard squareLease==nil else {return}
         #endif
@@ -748,6 +769,9 @@ extension DeskModel {
         #endif
         guard launch, !Task.isCancelled, !locked, !waitingForDevice, canShowStartupLive,
               devices.observation == result else { return }
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if fleetPreferred {presentFleet();return}
+        #endif
         presentLive()
         // Leave the input declarations editable until the operator starts Live.
     }
@@ -799,6 +823,9 @@ extension DeskModel {
         if devices.followStartup, devices.automatic, !next.endpoints.isEmpty,
            serial == 1, request == DeskRequest(), inspector == 0, plot == .time {
             selectSource(.device)
+            #if PXIE_NATIVE_DESK && os(macOS)
+            if fleetPreferred {presentFleet();return}
+            #endif
             // Only on initial discovery. A later passive poll must respect
             // the input the user selected, even if the other card is next.
             if let status=next.trusted, let target=try? SD200Target(status) {
@@ -872,6 +899,13 @@ extension DeskModel {
 
     func openBuffer() {
         guard !locked else {return}
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if fleetPreferred && devices.observation.status?.cards.map(\.port) != [2,3] {
+            presentFleet()
+            if showingFleet {fleet.showMode(buffer:true)}
+            return
+        }
+        #endif
         let fromLive=showingLive && liveRecording?.replay != true
         if fromLive {
             devices.bufferConnections=devices.liveConnections
@@ -903,6 +937,12 @@ extension DeskModel {
 
     func openHardwareSettings() {
         guard !locked else {return}
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if fleetPreferred && devices.observation.status?.cards.map(\.port) != [2,3] {
+            presentFleet()
+            return
+        }
+        #endif
         devices.followStartup=false
         devices.bufferMode=false
         showingLive=false

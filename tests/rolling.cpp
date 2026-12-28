@@ -104,7 +104,7 @@ struct RollingBus:PresetBus {
         if (offer==2 && fault==LiveFault::changedTag) h->duo++;
         if (offer>stop && PXIeRollingBoundary(method,q.next)) {
             // A remains idle while B completes the last transfer.
-            if (time>=due+2650) PXIeRingStop(c);
+            if (time>=due+3650) PXIeRingStop(c);
             return;
         }
         if (h->duo!=method) {assert(!PXIeRollingPermit(h,c,method,registry,q.next));return;}
@@ -113,8 +113,8 @@ struct RollingBus:PresetBus {
         PXIeRollingPath p{};
         assert(PXIeRollingAt(method,q.next,&p));
         const auto deadline=base+4000+(p.ready+5120)*sampleDivisor()/10000+400;
-        auto target=deadline>due+3000 ? deadline:due+3000;
-        if (time<target+(sender?0:1500)) return;
+        auto target=deadline>due+3800 ? deadline:due+3800;
+        if (time<target+(sender?0:registry==0xcb00?2500:1250)) return;
         due=target;
         assert(PXIeRollingPermit(h,c,method,registry,q.next));
         assert(!PXIeRollingPermit(h,c,method,registry,q.next));
@@ -201,8 +201,8 @@ using ObjectPool=WindowObjects<MapBackend>;
 
 
 template<unsigned divider>
-static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=LiveFault::none,FILE *file=nullptr,bool compact=false,uint32_t tag=0,topaz::record::Handoff handoff={},bool calibration=false) {
-    const uint64_t rid=tag==PXIeLaunchListener ? 0xcaff:0xcafe;
+static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=LiveFault::none,FILE *file=nullptr,bool compact=false,uint32_t tag=0,topaz::record::Handoff handoff={},bool calibration=false,unsigned follower=1,uint64_t localID=0xcafe) {
+    const uint64_t rid=tag==PXIeLaunchListener ? 0xcafe + follower:localID;
     using Pair=RollingPair<divider>;
     using Wave=typename Pair::Wave;
     constexpr bool large=divider<=50;
@@ -402,14 +402,14 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
     }
 }
 template<unsigned divider>
-static void exportTransport(const char *dir,unsigned rate,unsigned selector,unsigned laps=1) {
+static void exportTransport(const char *dir,unsigned rate,unsigned selector,unsigned laps=1,uint64_t localID=0xcafe) {
     char path[4096]{};
     const auto n=snprintf(path,sizeof path,"%s/%u.transport",dir,rate);
     assert(n>0 && unsigned(n)<sizeof path);
     auto file=fopen(path,"wx");
     assert(file);
     Journal book;
-    trial<divider>(selector,book,laps*PXIeRollingLapSize(selector)+3,LiveFault::none,file,true);
+    trial<divider>(selector,book,laps*PXIeRollingLapSize(selector)+3,LiveFault::none,file,true,0,{},false,1,localID);
     assert(!fclose(file));
     assert((book.rollingStop>UINT32_MAX)==(laps>=16));
 }
@@ -438,7 +438,7 @@ int main(int argc,char **argv) {
     Journal book;
     if (argc==3 && (!strcmp(argv[1],"--paired") || !strcmp(argv[1],"--paired250") ||
                     !strcmp(argv[1],"--paired263") || !strcmp(argv[1],"--paired270") || !strcmp(argv[1],"--paired278"))) {
-        for (unsigned i=0;i<2;++i) {
+        for (unsigned i=0;i<(!strcmp(argv[1],"--paired")?3u:2u);++i) {
             Journal paired;
             char path[4096]{};
             assert(snprintf(path,sizeof path,"%s/live-%c.pair",argv[2],'A'+i)>0);
@@ -456,9 +456,17 @@ int main(int argc,char **argv) {
             else if (!strcmp(argv[1],"--paired263")) trial<38>(PXIeRollingPair263,paired,stop,LiveFault::none,f,true,role);
             else if (!strcmp(argv[1],"--paired270")) trial<37>(PXIeRollingPair270,paired,stop,LiveFault::none,f,true,role);
             else if (!strcmp(argv[1],"--paired278")) trial<36>(PXIeRollingPair278,paired,stop,LiveFault::none,f,true,role);
-            else trial<50>(PXIeRollingPair200,paired,stop,LiveFault::none,f,true,role);
+            else trial<50>(PXIeRollingPair200,paired,stop,LiveFault::none,f,true,role,{},false,i);
             assert(!fclose(f));
         }
+        return 0;
+    }
+    if (argc==3 && !strcmp(argv[1],"--independent")) {
+        // One real transport journal per simulated endpoint. None has a launch role.
+        exportTransport<50>(argv[2],200,PXIeRolling200,1,0xc100);
+        exportTransport<2500>(argv[2],4,PXIeRolling4,1,0xc101);
+        exportTransport<500>(argv[2],20,PXIeRolling20,1,0xc102);
+        exportTransport<125>(argv[2],80,PXIeRolling80,1,0xc103);
         return 0;
     }
     if (argc==3 && !strcmp(argv[1],"--transport")) {

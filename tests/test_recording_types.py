@@ -16,7 +16,7 @@ DESK = ROOT / "ScopeDesk"
 FORMATS = set("pxdepth pxstream pxedge pxfast pxjoint pxduo pxpassive pxinput pxmanual pxburst pxreturn".split())
 
 
-PACKAGES = {"pxlive", "pxphase"}
+PACKAGES = {"pxlive", "pxphase", "pxgroup"}
 
 
 class RecordingTypes(unittest.TestCase):
@@ -37,6 +37,7 @@ class RecordingTypes(unittest.TestCase):
 
         self.assertEqual(types("func open(_ url: URL)"), formats)
         self.assertIn("liveFolder(url)", method("func open(_ url: URL)"))
+        self.assertEqual(types("func groupFolder("), {"pxgroup"})
         self.assertEqual(types("func liveFolder("), {"pxlive"})
         self.assertEqual(types("func chooseLive()"), {"pxlive"})
         phase = (DESK / "App/DeskPhaseArchive.swift").read_text()
@@ -44,6 +45,8 @@ class RecordingTypes(unittest.TestCase):
         for marker in ("func open(_ url: URL)", "func chooseSD200()"):
             self.assertIn("DeskPhaseArchive.folder(for:url)", method(marker))
             self.assertIn("openPhase(folder)", method(marker))
+            self.assertIn("groupFolder(url)", method(marker))
+            self.assertIn("openGroup(folder)", method(marker))
         for marker in ("func choose()", "func chooseSD200()"):
             self.assertEqual(types(marker), formats | PACKAGES)
         ui = (DESK / "App/Workspace.swift").read_text()

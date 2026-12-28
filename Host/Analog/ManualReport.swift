@@ -287,12 +287,22 @@ struct ManualSource:FullCaptureSource {
     func audit(replay:Bool) throws -> FullAnalogAudit {
         try audit(replay:replay,change:false)
     }
+    // A module recording has its own container and exactly one binding.
+    // The legacy file decoder above always requires the original pair.
+    func auditModule(_ binding:UInt64,replay:Bool) throws -> FullAnalogAudit {
+        guard binding>0, bindings==["0x"+String(binding,radix:16)] else {throw ManualReport.invalid}
+        return try auditBound(replay:replay,change:false)
+    }
     fileprivate func audit(replay:Bool,change:Bool) throws -> FullAnalogAudit {
-        guard source=="directDMA",table.version>=116,bindings.count==2,Set(bindings).count==2,
+        guard bindings.count==2,Set(bindings).count==2,
               bindings.allSatisfy({ x in
                   guard let id=UInt64(x.dropFirst(2),radix:16),id>0 else {return false}
                   return x=="0x"+String(id,radix:16)
-              }),let p=TomicProfile(table,card:card,registryID:table.registryID,
+              }) else {throw ManualReport.invalid}
+        return try auditBound(replay:replay,change:change)
+    }
+    private func auditBound(replay:Bool,change:Bool) throws -> FullAnalogAudit {
+        guard source=="directDMA",table.version>=116,let p=TomicProfile(table,card:card,registryID:table.registryID,
                       use:replay ? .fastArchive(fixture:false):.live)?.qualified(front.preset),
               trim.verified(against:p),front.test == .front,front.verified(against:p),
               let first=receipt.first,let depth=InputDepth(local:first),receipt.count==depth.localWords,

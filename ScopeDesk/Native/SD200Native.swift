@@ -43,7 +43,7 @@ enum SD200Native {
         guard gate.try() else { throw SD200Plan.changed }
         defer { gate.unlock() }
         #if os(macOS)
-        return try work()
+        return try FleetNative.coordinator.withLegacy {try FleetNative.legacy.scope(work)}
         #else
         return try PadDriverAccess.shared.perform(work)
         #endif

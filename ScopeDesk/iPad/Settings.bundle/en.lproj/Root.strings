@@ -1,0 +1,11 @@
+"Display" = "Display";
+"RecordingUnitsNote" = "These preferences are shared with ScopeDesk. Available units depend on the recording.";
+"InterfaceLanguage" = "Interface language";
+"SystemDefault" = "System Default";
+"English" = "English";
+"SimplifiedChinese" = "简体中文";
+"WaveformUnits" = "Waveform units";
+"Millivolts" = "Millivolts (≈ mV)";
+"Volts" = "Volts (≈ V)";
+"PercentFullScale" = "Percent of full scale (%FS)";
+"FullScale" = "Full scale (FS)";

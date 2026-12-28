@@ -5,7 +5,17 @@ export DEVELOPER_DIR="${DEVELOPER_DIR:-/Applications/Xcode.app/Contents/Develope
 if [[ "$#" == 1 && "$1" == --host-only ]]; then
     exec bash build_host.sh --refresh
 fi
-if [[ "$#" != 0 ]]; then echo "Usage: bash build.sh [--host-only]" >&2; exit 2; fi
+if [[ "$#" == 1 && "$1" == --fleet ]]; then
+    # AB enables both legacy wire roles. The actual module set comes
+    # exclusively from two matching scans of the local 8379 tunnel.
+    export TOPAZ_FLEET=1 TOPAZ_RECONNECT=1 CHECK_FPGA=1 IDENTIFY_ATTACHED=1
+    export TOPAZ_CLIENT=1 TOPAZ_CARD=AB TOPAZ_SURVEY=1 TOPAZ_TOMIC=1 TOPAZ_FIFO=1
+    export TOPAZ_RESPONSE=1 TOPAZ_DMA_MAP=1 TOPAZ_DMA_LINK=1 TOPAZ_DMA_WIDE=1
+    export TOPAZ_DMA_STAMP=1 TOPAZ_DESK=1 HOST_ID=com.allegro.pxiehost
+    : "${TEAM_ID:?Specify the signing team}" "${TOPAZ_IMAGE:?A verified NI image is required}"
+    shift
+fi
+if [[ "$#" != 0 ]]; then echo "Usage: bash build.sh [--host-only|--fleet]" >&2; exit 2; fi
 sdk=$(xcrun --sdk driverkit --show-sdk-path)
 mkdir -p build
 flags=(-target arm64-apple-driverkit22.0 -isysroot "$sdk" -std=c++17 -fno-exceptions -fno-rtti -Ibuild)
@@ -44,16 +54,25 @@ if [[ "${TOPAZ_SURVEY:-0}" == 1 ]]; then
     [[ "${TOPAZ_CLIENT:-0}" == 1 ]] || { echo "Reading capability tables requires a dedicated client" >&2; exit 1; }
     flags+=(-DPXIE_SURVEY=1)
 fi
+if [[ "${TOPAZ_FLEET:-0}" == 1 ]]; then
+    [[ "${TOPAZ_RECONNECT:-0}" == 1 && "${TOPAZ_DMA_STAMP:-0}" == 1 && "${TOPAZ_DESK:-0}" == 1 ]] || {
+        echo "Module groups require verified chassis binding and the complete native ScopeDesk build" >&2; exit 1; }
+    flags+=(-DPXIE_FLEET=1)
+fi
 if [[ "${TOPAZ_RECONNECT:-0}" == 1 ]]; then
     [[ "${CHECK_FPGA:-0}" == 1 && "${IDENTIFY_ATTACHED:-0}" == 1 &&
        ( "${TOPAZ_CLIENT:-0}" == 0 || "${TOPAZ_CARD:-}" == AB ) ]] || {
         echo "Chassis binding requires restricted identification on both boards and the AB client target" >&2; exit 1; }
     chassis=$(mktemp -d build/binding.XXXXXX)
-    ids=$(python3 -c 'import pxie; print(*pxie.identification_ids(pxie.check(pxie.scan())))')
-    read -r entry_a entry_b <<< "$ids"
     xcrun --sdk macosx swiftc -target arm64-apple-macosx13.0 -module-cache-path "$chassis/modules" \
         tools/identify_chassis.swift -o "$chassis/verify"
-    "$chassis/verify" "$entry_a" "$entry_b" "$chassis/TopazChassis.h"
+    if [[ "${TOPAZ_FLEET:-0}" == 1 ]]; then
+        "$chassis/verify" --fleet "$chassis/TopazChassis.h"
+    else
+        ids=$(python3 -c 'import pxie; print(*pxie.identification_ids(pxie.check(pxie.scan())))')
+        read -r entry_a entry_b <<< "$ids"
+        "$chassis/verify" "$entry_a" "$entry_b" "$chassis/TopazChassis.h"
+    fi
     flags+=(-DPXIE_PIN_CHASSIS=1 "-I$chassis")
 fi
 if [[ "${TOPAZ_CLIENT:-0}" == 1 ]]; then

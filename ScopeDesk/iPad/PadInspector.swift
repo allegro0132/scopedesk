@@ -46,13 +46,17 @@ struct PadInspector: View {
                 Text(desk.duration(desk.horizontalView.range.count,per:10)+"/div").font(mono(13))
                     .accessibilityIdentifier("pad.timebase")
             }
-            HStack {
-                Button {desk.zoomTime(0.5)} label:{Image(systemName:"minus.magnifyingglass").frame(minWidth:36,minHeight:34)}
-                    .accessibilityLabel(L("Zoom out"))
-                Button(L("Fit")) {desk.moveHorizontal(ScopeViewport(desk.horizontalView.bounds),panning:false)}
-                    .frame(maxWidth:.infinity)
-                Button {desk.zoomTime(2)} label:{Image(systemName:"plus.magnifyingglass").frame(minWidth:36,minHeight:34)}
-                    .accessibilityLabel(L("Zoom in")).accessibilityIdentifier("pad.zoomIn")
+            HStack(spacing:8) {
+                Button {desk.zoomTime(0.5)} label:{
+                    Image(systemName:"minus.magnifyingglass").frame(minWidth:36,maxWidth:.infinity,minHeight:34)
+                }.accessibilityLabel(L("Zoom out")).accessibilityIdentifier("pad.zoomOut")
+                Button {desk.moveHorizontal(ScopeViewport(desk.horizontalView.bounds),panning:false)} label:{
+                    Text(L("Fit")).lineLimit(1).minimumScaleFactor(0.8)
+                        .frame(minWidth:36,maxWidth:.infinity,minHeight:34)
+                }.accessibilityIdentifier("pad.fit")
+                Button {desk.zoomTime(2)} label:{
+                    Image(systemName:"plus.magnifyingglass").frame(minWidth:36,maxWidth:.infinity,minHeight:34)
+                }.accessibilityLabel(L("Zoom in")).accessibilityIdentifier("pad.zoomIn")
             }.buttonStyle(.bordered)
             Button {
                 setupTask?.cancel()

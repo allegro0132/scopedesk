@@ -11,6 +11,9 @@ extension DeskDeviceState {
         case .controller: return L("Controller detected")
         case .missingController: return L("Controller missing")
         case .single: return L("One digitizer detected")
+        #if PXIE_NATIVE_DESK && os(macOS)
+        case .modules: return L("Chassis modules")
+        #endif
         case .unsupported: return L("Inventory only")
         case .ambiguous: return L("Check chassis layout")
         case .resources: return L("PCIe link unavailable")
@@ -46,7 +49,11 @@ extension DeskDeviceState {
         case .empty: return L("Check chassis power and the Thunderbolt cable. ScopeDesk will detect the chassis when it appears.")
         case .controller: return L("The PXIe-8379 is online. No compatible digitizers have appeared on its backplane.")
         case .missingController: return L("A digitizer is visible, but the PCI route to the PXIe-8379 could not be confirmed.")
+        #if PXIE_NATIVE_DESK && os(macOS)
+        case .single,.modules: return L("Open Groups to check individual modules or use one digitizer on its own.")
+        #else
         case .single: return L("The current driver needs two dual-input PXIe-5160 modules on ports 2 and 3.")
+        #endif
         case .unsupported: return L("This model or revision is outside the two-channel 5160 acquisition profile.")
         case .ambiguous: return L("The controller and both digitizers must have distinct addresses and share one PCIe switch.")
         #if os(iOS)

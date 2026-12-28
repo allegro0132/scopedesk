@@ -1,5 +1,6 @@
 #pragma once
 #include "StreamRing.h"
+#include "ModuleRoute.h"
 
 // One ARM, one selected pair, no file. The local sequence is
 // [0...edge-1, last, last, head] on every lap. The first window
@@ -65,6 +66,14 @@ static inline uint64_t PXIeRollingRequest(uint32_t round) {
 }
 static inline uint64_t PXIeRollingPairRequest(uint32_t round) {
     return round && round<=UINT16_MAX ? ((uint64_t)PXIeRollingPairTag<<32)|round:0;
+}
+// Protocol 1: one explicit source port, one addressed member, and a
+// bounded fan-out. DriverKit reconstructs the original round request only
+// after checking these fields against its private chassis table.
+static inline uint64_t PXIeFleetRollingRequest(uint32_t round,uint32_t port,uint32_t source,uint32_t count) {
+    if (!round || round>UINT16_MAX || port>255 || source>255 || port==4 || source==4 ||
+        count<2 || count>255) return 0;
+    return (UINT64_C(0x464c)<<48)|((uint64_t)port<<40)|((uint64_t)source<<32)|((uint64_t)count<<16)|round;
 }
 // An offer follows the start evidence and the previous CPU acknowledgement.
 // Ticket n+1 can admit exactly one DMA at logical index n. At an ordinary

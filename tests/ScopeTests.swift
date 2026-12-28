@@ -274,7 +274,17 @@ private func chassisChecks() throws {
     try check(buffer?.segmentsIfOnePerPage == 32 && buffer?.linksIfOnePerPage == 2)
     try check(buffer?.linkStorageBytes == 1024)
     try check(HostBufferEstimate(nil, bytes: 4096) == nil)
-    for invalid in [[], [a, b], [a, controller], [controller, a, a], [controller, a, board(2, bus: 6)],
+    for cards in [[a],[board(9,bus:8)],[a,b,board(9,bus:8)]] {
+        let modules=Chassis([controller]+cards)
+        try check(modules.errors.isEmpty && modules.probeOK && modules.capabilitiesOK)
+        try check(modules.channelPorts.count==2*cards.count && modules.transportByCard.count==cards.count)
+        for port in cards.compactMap(\.port) {
+            try check(modules.channelPorts["P\(port).CH0"]==port && modules.channelPorts["P\(port).CH1"]==port)
+        }
+        let legacy=try Preflight(modules,ScopeSettings().plan())
+        try check(legacy.boards.isEmpty && !legacy.blockers.isEmpty)
+    }
+    for invalid in [[], [a, b], [a, board(7,bus:5,controller:true)], [controller, a, a], [controller, a, board(2, bus: 6)],
                     [controller, a, board(3, bus: 6, parent: 2)], [controller, a, board(3, bus: 6, parent: nil)]] {
         let bad = Chassis(invalid)
         try check(!bad.errors.isEmpty && !bad.probeOK && bad.channelPorts.isEmpty && !bad.capabilitiesOK)

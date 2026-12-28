@@ -269,6 +269,12 @@ struct DeskDeviceWorkspace: View {
                         .help(L("Last change or manual scan"))
                 }
             }
+            #if PXIE_NATIVE_DESK && os(macOS)
+            if desk.fleetPreferred {
+                Button {desk.presentFleet()} label:{Label(L("Acquisition groups"),systemImage:"square.stack.3d.up")}
+                    .disabled(desk.locked)
+            }
+            #endif
             if let extra=devices.observation.status?.otherTunnelFunctions,extra>0 {
                 Label(L("The 8379 inventory includes {0} additional PCI functions. Pair setup and dual-card capture are unavailable.",extra),
                       systemImage:"exclamationmark.triangle")
@@ -1144,6 +1150,16 @@ struct DeskDriverGuide: View {
     }
 
     private func instruction(_ step: DeskDriverStep) -> String {
+        #if os(macOS)
+        if desk.devices.observation.installed?.fleetDriver==true {
+            switch step {
+            case .reactivate: return L("Reactivate the bundled driver and approve the macOS prompt. ScopeDesk will check each module.")
+            case .attach: return L("The driver is enabled. If a module does not attach, verify that its switch port and PCI address are in this chassis build.")
+            case .verifying: return L("Checking the driver on each module…")
+            default: break
+            }
+        }
+        #endif
         switch step {
         case .previousUpdate(let old, let active):
             return L("v{0} is still exiting while v{1} is enabled. Remove ScopeDesk (PXIeProbe) in Driver Extensions, then return to reactivate.",old,active)
@@ -1174,8 +1190,19 @@ struct DeskDriverGuide: View {
                 VStack(alignment: .leading, spacing: 5) {
                     HStack(spacing: 14) {
                         Text(L("Driver setup")).font(.headline)
+                        #if os(macOS)
+                        if desk.devices.observation.installed?.fleetDriver==true {
+                            Text(L("Driver build {0} · API v{1} · {2} modules",desk.driverTargetBuild,SD200Target.versionNumber,
+                                   desk.devices.observation.status?.cards.count ?? 0))
+                                .font(mono(12)).foregroundStyle(DeskColor.amber)
+                        } else {
+                            Text(L("Required v{0}   ·   A {1}   ·   B {2}", SD200Target.versionNumber, version(2), version(3)))
+                                .font(mono(12)).foregroundStyle(DeskColor.amber)
+                        }
+                        #else
                         Text(L("Required v{0}   ·   A {1}   ·   B {2}", SD200Target.versionNumber, version(2), version(3)))
                             .font(mono(12)).foregroundStyle(DeskColor.amber)
+                        #endif
                     }
                     Text(instruction(step)).fixedSize(horizontal: false, vertical: true)
                     if let message = desk.driverMessage {

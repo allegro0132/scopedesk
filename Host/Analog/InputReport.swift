@@ -212,12 +212,20 @@ struct InputSource:FullCaptureSource {
         return SenseChoice(key:Int(receipt[2]&0xffff_ffff),preset:preset,version:table.version)
     }
     func edgePreview(_ retained:Data) -> FullEdgeReadout? {nil}
+    func auditModule(_ binding:UInt64,replay:Bool) throws -> FullAnalogAudit {
+        guard binding>0,bindings==["0x"+String(binding,radix:16)] else {throw InputReport.invalid}
+        return try auditBound(replay:replay)
+    }
     func audit(replay:Bool) throws -> FullAnalogAudit {
-        guard source=="directDMA",table.version>=113,let choice,bindings.count==2,
+        guard bindings.count==2,
               Set(bindings).count==2,bindings.allSatisfy({ x in
                   guard let id=UInt64(x.dropFirst(2),radix:16),id>0 else {return false}
                   return x=="0x"+String(id,radix:16)
-              }),let p=TomicProfile(table,card:card,registryID:table.registryID,
+              }) else {throw InputReport.invalid}
+        return try auditBound(replay:replay)
+    }
+    private func auditBound(replay:Bool) throws -> FullAnalogAudit {
+        guard source=="directDMA",table.version>=113,let choice,let p=TomicProfile(table,card:card,registryID:table.registryID,
                       use:replay ? .fastArchive(fixture:false):.live)?.qualified(front.preset),
               trim.verified(against:p),let depth=InputDepth(marker:receipt[0]),let origin=InputOrigin(marker:receipt[0]),
               let wait=InputWait(marker:receipt[0]),!wait.canWait,

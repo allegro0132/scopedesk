@@ -1,10 +1,60 @@
-# ScopeDesk · iPad Pro 雷雳直连开发版
+# ScopeDesk · iPad mini 录波与分析
+
+iPad mini 版要求 iPadOS 17 或更高版本。启动后进入录波库，可打开「文件」中的录波，或选择四通道模拟信号、CAN FD、音频测试信号和 16-QAM 示例。此版本不嵌入驱动、不链接 IOKit，也不扫描 PCIe 设备。
+
+- 第一次使用时，点「四通道模拟信号」即可查看 A0、A1、B0 和 B1。点底部的通道名，再点顶部的 FFT，可查看选中通道的频谱。录波库右上角的齿轮可切换语言和波形单位。
+- 横屏可以同时查看波形与参数。竖屏点右上角的参数按钮。双击或捏合缩放，横向拖动平移。点时基下方的「适应窗口」（Fit）恢复完整时间范围。
+- 在分析页点分享按钮导出当前分析范围。选「波形 (.scope)」可保存至「文件 → 我的 iPad → ScopeDesk」，下次打开应用可直接从录波库选择。外部打开的文件保留在原位置。
+- 长录波按页读取。使用播放键或位置滑块浏览。示例中的播放键运行模拟信号。
+
+### 在 iPad 系统设置中修改偏好
+
+在录波库点齿轮，选「打开 iPad 设置」即可进入 ScopeDesk 的系统设置页。也可以在系统「设置」中搜索 ScopeDesk。
+
+- 「界面语言」可选跟随系统、English 或简体中文。
+- 「波形单位」可选毫伏、伏、满量程百分比或满量程。录波缺少对应的校准数据时，应用会用该录波支持的单位显示。
+
+两处共用同一份偏好。返回 ScopeDesk 即可看到更改，无需重开录波。
+
+### 从源码构建
+
+从仓库根目录运行。模拟器和真机的 Xcode 工程分别生成在 `build/ScopeDesk-iPad/mini-simulator/` 和 `build/ScopeDesk-iPad/mini/`。加 `--project` 只生成工程。
+
+```sh
+bash ScopeDesk/iPad/build.sh --mini-simulator
+bash ScopeDesk/iPad/Tests/ui.sh --mini
+bash ScopeDesk/iPad/build.sh --mini --release
+```
+
+最后一条用于未签名的编译检查。要安装到真机，在 [Apple Developer](https://developer.apple.com/help/account/provisioning-profiles/create-a-development-provisioning-profile/) 选择 **iOS App Development**、主应用标识 `com.allegro.pxiehost`、本机可用的 Apple Development 证书和目标 iPad。使用 Xcode 安装描述文件。设备需已配对并启用开发者模式。
+
+```sh
+bash ScopeDesk/iPad/build.sh --mini --release --sign
+```
+
+脚本默认使用 `ScopeDesk iPad mini Development`，其他描述文件名可通过 `IPAD_PROFILE_NAME` 指定。它会核对签名、实际权限、描述文件有效期及签名证书。开发描述文件、证书和设备信息不随源码分发。
+
+### 安装到已配对的 iPad mini
+
+在 Xcode 中打开 `build/ScopeDesk-iPad/mini/ScopeDesk.xcodeproj`，选择已配对的 iPad 并运行。若要安装刚才在命令行签名的版本，先解锁 iPad 并保持连接。用 `xcrun devicectl list devices` 查找目标 iPad 的标识符，将它填入下方的 `DEVICE`。
+
+```sh
+export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+DEVICE='<iPad identifier>'
+APP=build/ScopeDesk-iPad/mini/DerivedData/Build/Products/Release-iphoneos/ScopeDesk.app
+xcrun devicectl device install app --device "$DEVICE" "$APP" &&
+    xcrun devicectl device process launch --device "$DEVICE" com.allegro.pxiehost
+```
+
+## 可选的 iPad Pro 雷雳直连开发版
+
+以下步骤仅用于之后的 iPad Pro 硬件验证。mini 的录波和分析无需这些步骤。两个目标使用同一应用标识，在同一台设备上安装其中一个会更新已有的 ScopeDesk。换设备前请在「文件」里备份需要保留的录波。
 
 目标是让 iPad Pro 在本机运行 DriverKit、采集和分析。Mac 用于构建、签名和首次核对机箱。采集时由 iPad 直接连接机箱，数据不经过 Mac 或网络。
 
 **先确认转接链路。** [PXIe-8379 使用雷雳 2](https://www.cyth.com/products/pxie-8379-782991-01)。[Apple 雷雳 3 转雷雳 2 适配器的兼容列表](https://www.apple.com/shop/product/myh93am/a/thunderbolt-3-usb%E2%80%91c-to-thunderbolt-2-adapter)列出的是 Mac。Apple 为 M 系列 iPad 提供 [PCIDriverKit](https://developer.apple.com/documentation/pcidriverkit)，本项目要求 iPadOS 17 或更高版本。这套特定的转接器、机箱和采集卡在 iPadOS 上能否枚举、建立 PCIe 隧道和连续 DMA，仍须真机验证。
 
-## 第一次接入
+### 第一次接入
 
 建议先断开所有信号、探头、外部触发和时钟线。给机箱独立供电，检查两张双通道 PXIe-5160 的位置。下表中的端口号指机箱内 PCIe 交换芯片的下游端口。
 

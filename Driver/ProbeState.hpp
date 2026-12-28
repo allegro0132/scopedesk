@@ -42,10 +42,26 @@
 #endif
 #endif
 
+#ifdef PXIE_FLEET
+#if !defined(PXIE_PIN_CHASSIS) || !defined(PXIE_DMA_STAMP)
+#error Fleet builds require chassis pins and the complete DMA checks
+#endif
+#include "Topaz/TopazFleet.hpp"
+#include "TopazChassis.h"
+constexpr topaz::Fleet devices(pxieFleetPins);
+static_assert(devices.valid());
+constexpr bool moduleAllowed(topaz::Attachment item) {
+    return item.entry && devices.contains(item.port);
+}
+#else
 static_assert(PXIE_ENTRY_A != PXIE_ENTRY_B && PXIE_BDF_A != PXIE_BDF_B);
 static_assert(PXIE_ALLOW_A || PXIE_ALLOW_B);
 constexpr topaz::Pair devices{{PXIE_ENTRY_A, PXIE_BDF_A, PXIE_ALLOW_A},
                                {PXIE_ENTRY_B, PXIE_BDF_B, PXIE_ALLOW_B}};
+constexpr bool moduleAllowed(topaz::Attachment item) {
+    return devices.a.enabled && devices.b.enabled && (item.isA() || item.isB());
+}
+#endif
 
 struct PXIeProbe_IVars {
     IOPCIDevice *pci = nullptr; // retained for the service lifetime
@@ -76,6 +92,8 @@ struct PXIeProbe_IVars {
     topaz::analog::jointgate::Report *jointGate = nullptr;
     topaz::analog::EdgeRecords *edgeRecords = nullptr;
     bool jointSession = false;
+    bool moduleJoint = false;
+    bool moduleSender = false;
     unsigned jointFixed = 0;
     unsigned jointSteps = 0;
     topaz::analog::jointBurst::Series jointSeries{};

@@ -117,11 +117,73 @@ struct NativePrepare:Equatable {
             }
         }
     }
+    /// The same signed, one-shot steps apply to the legacy pair and to
+    /// independently enrolled modules. The caller owns the binding lease.
+    static func perform(_ action:Action,id:String,before:Chassis,program:URL?,
+                        save:(any Encodable,String)throws->Void) throws -> Bool {
+        let role=action.role,key=action.key
+        var accepted=false
+        switch action.step {
+        case .access:
+            let access=try role.queryTarget()
+            try save(access,key)
+            guard access.registryID==id,access.authorized,!access.consumed else {
+                throw ScopeError("Host identity or binding usage state mismatch")
+            }
+            #if os(macOS)
+            guard let program else {throw ScopeError("Missing denial helper")}
+            try save(Self.denial(program,id),key+"-denied")
+            #else
+            // iPadOS cannot spawn the Mac's unentitled helper. Require
+            // the iPad-specific access policy on this exact DEXT instance.
+            let endpoint=try role.target(before)
+            guard endpoint.probe["iPadClientPolicy"] == 1 else {
+                throw ScopeError("Missing iPadOS driver authorization policy")
+            }
+            try save("iPadOS same-team client and pinned app verified",key+"-policy")
+            #endif
+            accepted=true
+        case .load:
+            let r=try role.configureOnce(id)
+            try save(r,key)
+            accepted=r.verified && r.pciRestored && r.doneBeforeRestore && r.words==1481666 && r.drains==185209
+        case .checkImage,.checkPattern:
+            let r=try role.recheck()
+            try save(r,key)
+            accepted=r.verified && r.pciRestored && r.sequence==(action.step == .checkImage ? 1 : 2)
+        case .inventory:
+            let r=try role.surveyOnce(id)
+            try save(r,key)
+            accepted=r.verified && r.spiRestored && r.pciRestored && r.bank0MiB==1024 && r.bank1MiB==1024
+        case .startup,.align:
+            let align=action.step == .align
+            let r=try role.prepareOnce(id,align:align)
+            try save(r,key)
+            accepted=r.verified && r.pciRestored && (align ?
+                (r.frames==9 && r.writes==227 && r.cycles==100 && r.pattern?.verified==true) :
+                (r.frames==27 && r.writes==76))
+        case .map:
+            let r=try role.mapping(confirmation:id)
+            try save(r,key)
+            accepted=r.verified
+        case .link:
+            let r=try role.link(confirmation:id)
+            try save(r,key)
+            accepted=r.verified
+        case .stamp:
+            let r=try role.stamp(confirmation:id)
+            try save(r,key)
+            accepted=r.verified
+        }
+        return accepted
+    }
+
     func run(directory:URL,progress:(String)->Void={_ in}) throws -> URL {
         guard try Self.selected(Chassis.scan())==self else {throw ScopeError("Board identities changed")}
         #if os(macOS)
         let program=try Self.checkProgram()
         #else
+        let program:URL?=nil
         try SD200Native.checkIdentity()
         #endif
         let fm=FileManager.default
@@ -143,57 +205,8 @@ struct NativePrepare:Equatable {
                 progress("Board \(role.name) · \(action.step.title)")
                 let before=try Chassis.scan()
                 try confirm(before)
-                var accepted=false
-                switch action.step {
-                case .access:
-                    let access=try role.queryTarget()
-                    try save(access,key)
-                    guard access.registryID==id,access.authorized,!access.consumed else {
-                        throw ScopeError("Host identity or binding usage state mismatch")
-                    }
-                    #if os(macOS)
-                    try save(Self.denial(program,id),key+"-denied")
-                    #else
-                    // iPadOS cannot spawn the Mac's unentitled helper. Require
-                    // the iPad-specific access policy on this exact DEXT instance.
-                    let endpoint=try role.target(before)
-                    guard endpoint.probe["iPadClientPolicy"] == 1 else {
-                        throw ScopeError("Missing iPadOS driver authorization policy")
-                    }
-                    try save("iPadOS same-team client and pinned app verified",key+"-policy")
-                    #endif
-                    accepted=true
-                case .load:
-                    let r=try role.configureOnce(id)
-                    try save(r,key)
-                    accepted=r.verified && r.pciRestored && r.doneBeforeRestore && r.words==1481666 && r.drains==185209
-                case .checkImage,.checkPattern:
-                    let r=try role.recheck()
-                    try save(r,key)
-                    accepted=r.verified && r.pciRestored && r.sequence==(action.step == .checkImage ? 1 : 2)
-                case .inventory:
-                    let r=try role.surveyOnce(id)
-                    try save(r,key)
-                    accepted=r.verified && r.spiRestored && r.pciRestored && r.bank0MiB==1024 && r.bank1MiB==1024
-                case .startup,.align:
-                    let align=action.step == .align
-                    let r=try role.prepareOnce(id,align:align)
-                    try save(r,key)
-                    accepted=r.verified && r.pciRestored && (align ?
-                        (r.frames==9 && r.writes==227 && r.cycles==100 && r.pattern?.verified==true) :
-                        (r.frames==27 && r.writes==76))
-                case .map:
-                    let r=try role.mapping(confirmation:id)
-                    try save(r,key)
-                    accepted=r.verified
-                case .link:
-                    let r=try role.link(confirmation:id)
-                    try save(r,key)
-                    accepted=r.verified
-                case .stamp:
-                    let r=try role.stamp(confirmation:id)
-                    try save(r,key)
-                    accepted=r.verified
+                let accepted=try Self.perform(action,id:id,before:before,program:program) { value,name in
+                    try save(value,name)
                 }
                 let current=try Chassis.scan()
                 try save(current,key+"-status")

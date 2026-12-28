@@ -18,8 +18,8 @@ extension RollingTests {
         static let offset=MemoryLayout<PXIeRollingInfo>.stride
         static let stride=(PXIeRingWords+2)*8
 
-        init(_ directory:URL,_ name:String,_ history:RollingMemory) throws {
-            let input=try Data(contentsOf:directory.appendingPathComponent("live-"+name+".pair"))
+        init(_ directory:URL,_ name:String,_ history:RollingMemory,file:String?=nil) throws {
+            let input=try Data(contentsOf:directory.appendingPathComponent("live-"+(file ?? name)+".pair"))
             let n=(input.count-Self.offset-640)/Self.stride
             let config=input.withUnsafeBytes {$0.loadUnaligned(as:PXIeRollingInfo.self)}
             precondition(UInt64(config.method)==history.rate.pairSelector && n==PXIeRollingLapSize(UInt64(config.method))+1)
@@ -265,7 +265,149 @@ extension RollingTests {
         print("Four traces: odd B1 edge, overlapping histories, held display, larger backlog and peer loss")
     }
 
+    static func fanout(_ folder:URL, fault:PairFault) throws {
+        let nodes=try ["A","B","C"].map { name in
+            try Endpoint(folder,name=="A" ? "A":"B",RollingMemory(rate:.mb200,capacityMiB:16),file:name)
+        }
+        let jobs:[JointExchange.Call]=nodes.enumerated().map {i,node in
+            {try node.play(i==2 ? fault:.none)}
+        }
+        let receipts=try RollingReader.runGroup(nodes.map(\.reader),durationUS:nil,
+                                               now:{nodes[0].initial[11]},perform:jobs)
+        precondition(fault == .none && Set(receipts.map(\.registryID)).count==3)
+        for (node,r) in zip(nodes,receipts) {
+            try node.memory.seal(r)
+            precondition(r.frames==38 && r.laps==1 && r.retainedBytes==16<<20)
+        }
+        for peer in receipts.dropFirst() {try receipts[0].validatePair(peer)}
+        let pins=nodes.enumerated().map { i,node in
+            FleetBinding(switchID:1,controller:2,port:[9,0,7][i],registryID:node.info.registry,
+                         serviceID:1024+UInt64(i),bdf:"\(10+i):0:0")
+        }
+        let plan=FleetPlan(id:UUID(),name:"Simulation - Live",
+                           members:[pins[1],pins[2],pins[0]].map {.init(id:$0,rate:.mb200,windowMiB:16)},
+                           timing:.sharedStart,source:pins[0])
+        let tracks=try zip(nodes,pins).map { node,id in
+            FleetRecording.Track(id:id,recording:try SD200LiveRecording(fleet:node.memory,scale:nil,
+                                                                        peers:receipts,plan:plan))
+        }
+        let result=try FleetRecording(plan:plan,tracks:tracks)
+        precondition(result.starts.count==2 && result.missing.isEmpty)
+        expectFailure {try FleetRecording(plan:plan,tracks:Array(tracks.dropLast()))}
+        expectFailure {try FleetRecording(plan:plan,tracks:tracks.reversed())}
+        let path=folder.appendingPathComponent("fanout.pxgroup")
+        let index=try result.export(path)
+        precondition(index.boards.map(\.file)==["P9.npy","P0.npy","P7.npy"])
+        let restored=try SD200LiveRecording.openGroup(path)
+        precondition(restored.plan==plan && restored.starts==result.starts)
+        for id in pins {
+            let display=try restored.frame(id,start:7,count:64)
+            let original=try result.frame(id,start:7,count:64)
+            precondition(display.values==original.values && display.metadata.details["card"]==id.label &&
+                         display.metadata.details["triggerSource"]=="P9" && display.count==128)
+        }
+        let indexURL=path.appendingPathComponent("index.json")
+        let json=try Data(contentsOf:indexURL)
+        let bad=String(decoding:json,as:UTF8.self).replacingOccurrences(of:"P9.npy",with:"P0.npy")
+        try Data(bad.utf8).write(to:indexURL)
+        expectFailure {try SD200LiveRecording.openGroup(path)}
+        try json.write(to:indexURL)
+        let last=path.appendingPathComponent("P7.npy")
+        let file=try FileHandle(forUpdating:last)
+        try file.seek(toOffset:4096)
+        let original=try file.read(upToCount:2)!
+        try file.seek(toOffset:4096)
+        try file.write(contentsOf:Data([0xff,0x7f]))
+        expectFailure {try SD200LiveRecording.openGroup(path)}
+        try file.seek(toOffset:4096)
+        try file.write(contentsOf:original)
+        try file.close()
+        _=try SD200LiveRecording.openGroup(path)
+        try deskewGroup(plan,pins,receipts,folder)
+        print("Shared start: 3 physical IDs, 1 source, 2 listeners, 114 DMA windows and 3 receipts")
+    }
+
+    // Substitute analytic input data in the simulated ring, using the
+    // same full transport and launch receipts as the three workers above.
+    static func deskewGroup(_ plan:FleetPlan,_ ids:[FleetBinding],_ receipts:[RollingReceipt],_ root:URL) throws {
+        let selected=[0,1,0],delays=[0.0,-1.712,4.421]
+        let inputs=Dictionary(uniqueKeysWithValues:zip(ids,selected))
+        var tracks=[FleetRecording.Track]()
+        for i in ids.indices {
+            let r=receipts[i]
+            let size=Int(r.retainedBytes)/4
+            var bytes=Data(count:size*4)
+            bytes.withUnsafeMutableBytes { (raw:UnsafeMutableRawBufferPointer) in
+                let words=raw.bindMemory(to:Int16.self)
+                for center in [1,3,5,7].map({$0*size/8})+[65536+FleetPhase.guardSamples] {
+                    for j in (center-3200)..<(center+3200) {
+                        let x=FleetPhaseTests.tone(Double(j)-delays[i])
+                        words[j*2+selected[i]]=(Int16(x.rounded())<<6).littleEndian
+                    }
+                }
+            }
+            let values=try RollingMemory.restore(r) {write in try write(bytes)}
+            let saved=try SD200LiveRecording(fleet:values,scale:nil,peers:receipts,plan:plan)
+            tracks.append(.init(id:ids[i],recording:saved))
+        }
+        let capture=try FleetRecording(plan:plan,tracks:tracks)
+        let path=root.appendingPathComponent("analytic.pxgroup")
+        let checksum=try capture.export(path)
+        let restored=try SD200LiveRecording.openGroup(path)
+        var wrong=inputs
+        wrong[ids[1]]=0
+        expectFailure {try FleetDeskew(restored,inputs:wrong)}
+        wrong[ids[1]]=nil
+        expectFailure {try FleetDeskew(restored,inputs:wrong)}
+        let fit=try FleetDeskew(restored,inputs:inputs)
+        precondition(zip(fit.lanes,delays).allSatisfy {abs($0.delay-$1)<0.002})
+        let source=FleetDeskew.Source.live(restored)
+        expectFailure {try FleetDeskew(source,inputs:inputs,toneHz:100e6)}
+        expectFailure {try source.original(inputs,page:0,periodic:true)}
+        precondition(restored.clock?.members.map(\.port)==ids.map(\.port))
+        precondition(restored.clock?.members.dropFirst().allSatisfy {$0.armedBeforePulseUS != nil}==true)
+        let first=try source.original(inputs,page:0)
+        let together=try fit.aligned(Set(ids),page:0)
+        let last=try fit.aligned([ids[0],ids[2]],page:source.pages-1)
+        let subset:Set<FleetBinding>=[ids[0],ids[2]]
+        let fewer=try FleetDeskew(source,inputs:inputs.filter {subset.contains($0.key)},including:subset)
+        let cut=try fewer.aligned(subset,page:source.pages-1)
+        precondition(fewer.lanes.map(\.id)==[ids[0],ids[2]] && cut.values==last.values)
+        let smaller=try fewer.export(root.appendingPathComponent("selection.pxalign"))
+        precondition(smaller.starts==[restored.starts[1]] && smaller.lanes.count==2 && smaller.files.count==2)
+        expectFailure {try fewer.aligned(Set(ids),page:0)}
+        expectFailure {try FleetDeskew(source,inputs:inputs,including:subset)}
+        expectFailure {try FleetDeskew(source,inputs:inputs,including:[ids[1],ids[2]])}
+        precondition(first.channels==together.channels && first.channels.count==3)
+        precondition(first.first==48 && first.startS==together.startS && together.nominalClock)
+        precondition(last.channels==[first.channels[0],first.channels[2]])
+        precondition(last.first+last.count==last.metadata.totalSamples-48)
+        precondition(last.metadata.details["hardwarePhaseVerified"]=="false")
+        let exported=root.appendingPathComponent("group-live.csv")
+        let clipped=try together.slice(51..<251,channels:[first.channels[1]])
+        try clipped.csv().write(to:exported,options:.withoutOverwriting)
+        let header=try ScopeFrame.csvHeader(exported)
+        let loaded=try ScopeFrame.exportedCSV(exported,header:header,first:0,limit:200,raw:false)
+        precondition(loaded.values==clipped.values && loaded.nominalClock && loaded.intervalS==first.intervalS)
+        expectFailure {try fit.aligned([ids[1],ids[2]],page:0)}
+        expectFailure {try source.original(inputs,page:-1)}
+        expectFailure {try fit.page(0,start:1,count:1024)}
+        expectFailure {try fit.page(0,start:fit.count-2,count:4)}
+        let url=root.appendingPathComponent("corrected.pxalign")
+        let emitted=try fit.export(url)
+        precondition(emitted.files.count==3 && emitted.samples==Int(receipts[0].retainedBytes)/4-96)
+        expectFailure {try fit.export(url)}
+        let repeated=try restored.export(root.appendingPathComponent("unchanged.pxgroup"))
+        precondition(checksum.boards==repeated.boards)
+    }
+
     static func pairedMatrix(_ folder:URL,rate:RollingRate) throws {
+        if rate == .mb200 {
+            try fanout(folder,fault:.none)
+            for fault:PairFault in [.missingPeer,.lostFrame,.wrongBoard,.otherLaunch,.stopMismatch] {
+                expectFailure {try fanout(folder,fault:fault)}
+            }
+        }
         try pairedPreview()
         expectFailure {try RollingMemory(rate:.mb667,capacityMiB:16,paired:true)}
         let saved=try pairedSchedule(folder,.none,rate:rate)

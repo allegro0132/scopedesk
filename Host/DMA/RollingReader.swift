@@ -308,7 +308,7 @@ final class RollingReader: @unchecked Sendable {
     }
 }
 
-// The caller owns both reader mappings until both synchronous driver calls
+// The caller owns all reader mappings until all synchronous driver calls
 // have returned. The shared event defines sample index zero. Only one card
 // receives a DMA permit at a time, including both copies at every wrap.
 extension RollingReader {
@@ -324,13 +324,24 @@ extension RollingReader {
     static func runPair(_ boards:[RollingReader],durationUS:UInt64?,stop:StreamStop?=nil,
                         now:()->UInt64=JointExchange.now,
                         perform:[JointExchange.Call]) throws -> [RollingReceipt] {
+        guard boards.count==2 else {throw RollingMemory.invalid}
+        return try runGroup(boards,durationUS:durationUS,stop:stop,now:now,perform:perform)
+    }
+
+    /// A and B are wire roles (source / listener). Each reader has its own
+    /// registry ID, mappings, ring cursor, rearm history and final receipt.
+    static func runGroup(_ boards:[RollingReader],durationUS:UInt64?,stop:StreamStop?=nil,
+                         now:()->UInt64=JointExchange.now,
+                         perform:[JointExchange.Call]) throws -> [RollingReceipt] {
         let regions=boards.flatMap(\.regions)
         let pages=boards.compactMap {PXIeDuoStartGates($0.control)}
         let ids=boards.map(\.id)
-        guard boards.map(\.card)==["A","B"],perform.count==2,pages.count==2,
-              ids[0] != ids[1],boards[0].rate==boards[1].rate,boards[0].rate.pairSelector != nil,
-              boards[0].memory !== boards[1].memory,
-              boards[0].memory.progress.capacity==boards[1].memory.progress.capacity,
+        guard (2...256).contains(boards.count),perform.count==boards.count,pages.count==boards.count,
+              Set(ids).count==boards.count,boards[0].card=="A",boards[0].rate.pairSelector != nil,
+              Set(boards.map {ObjectIdentifier($0.memory)}).count==boards.count,
+              boards.dropFirst().allSatisfy({$0.card=="B" && $0.rate==boards[0].rate &&
+                  $0.memory.capacity==boards[0].memory.capacity &&
+                  $0.memory.stopAfterBytes==boards[0].memory.stopAfterBytes}),
               regions.indices.allSatisfy({ i in regions.dropFirst(i+1).allSatisfy { !$0.overlaps(regions[i]) } }),
               pages.allSatisfy({JointExchange.fresh($0,fixed:true)}),stop?.requested != true
         else {throw RollingMemory.invalid}
@@ -384,15 +395,20 @@ extension RollingReader {
         }
         try offered(0)
         let running=try boards.map {try $0.proof(false)}
-        let start=try DuoStart.check(running,ids:ids,running:true,liveRearm:boards.map {$0.previous != 0})
-        guard start.pulses==1,start.source=="A",start.route=="PXI_Trig0" else {throw StartProof.invalid}
-        for i in 0...1 {
+        let listeners=boards.indices.dropFirst()
+        let starts=try listeners.map {i -> DuoStart in
+            let start=try DuoStart.check([running[0],running[i]],ids:[ids[0],ids[i]],running:true,
+                                         liveRearm:[boards[0].previous != 0,boards[i].previous != 0])
+            guard start.pulses==1,start.source=="A",start.route=="PXI_Trig0" else {throw StartProof.invalid}
+            return start
+        }
+        for i in boards.indices {
             for j in 0..<PXIeLaunchSteps {
                 guard running[i].words[2+2*j]==gates[i][j] else {throw StartProof.invalid}
             }
         }
         var index:UInt32=0
-        var transferred=max(running[0].words[11],running[1].words[7])
+        var transferred=listeners.reduce(running[0].words[11]) {max($0,running[$1].words[7])}
         func permit(_ d:RollingReader) throws {
             guard !jobs.contains(where:{$0.ended}),LaunchExchange.stable(pages,offered:gates),
                   PXIeRollingPermit(d.header,d.control,d.selector,d.id,index)==1 else {throw RollingMemory.invalid}
@@ -406,19 +422,19 @@ extension RollingReader {
                         let arm=running[i].words[12]
                         guard last<=UInt64.max-arm,arm+first>=transferred else {throw StartProof.invalid}
                         transferred=arm+last
-                        // Only the CPU work for A overlaps DMA for B. Both
-                        // ACKs are still required before the next index.
-                        if i==0 {
+                        // Only CPU work overlaps the next member's DMA.
+                        // All ACKs are required before the next index.
+                        if i+1<boards.count {
                             guard PXIeRingState(d.header)==PXIeRingRunning,PXIeDuoCancelled(d.control)==0,
                                   PXIeRingCopied(d.control)==index,PXIeRingStopping(d.control)==0 else {throw RollingMemory.invalid}
-                            try permit(boards[1])
+                            try permit(boards[i+1])
                         }
                     }
                 }
             }
             index+=1
             try offered(index)
-            let finished=durationUS.map {max(boards[0].last,boards[1].last)>=$0} ?? false
+            let finished=durationUS.map {limit in boards.contains {$0.last>=limit}} ?? false
             if PXIeRollingBoundary(boards[0].selector,index)==1 &&
                 (finished || boards.allSatisfy({$0.bufferFilled}) || stop?.requested==true || boards.contains(where:{$0.memory.stopRequested})) {
                 for d in boards {PXIeRingStop(d.control)}
@@ -436,7 +452,9 @@ extension RollingReader {
                   PXIeDuoOffer(d.header)==index+1,final.words[31]>=transferred else {throw StartProof.invalid}
             return try d.finish(jobs[i].value(),elapsed:elapsed,launch:final)
         }
-        guard try reports[0].validatePair(reports[1])==start else {throw StartProof.invalid}
+        for i in listeners {
+            guard try reports[0].validatePair(reports[i])==starts[i-1] else {throw StartProof.invalid}
+        }
         for d in boards {try d.unmap()}
         valid=true
         return reports

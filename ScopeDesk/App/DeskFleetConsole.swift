@@ -1,0 +1,466 @@
+#if os(macOS)
+import Foundation
+import Combine
+
+protocol FleetPreview: AnyObject, Sendable {
+    var plan:FleetPlan {get}
+    var memories:[FleetBinding:RollingMemory] {get}
+    var finished:Set<FleetBinding> {get}
+    var failures:[FleetBinding:String] {get}
+    var fractions:[FleetBinding:Double] {get}
+    func acquire() throws -> FleetArchive
+    func stop(_ member:FleetBinding?)
+}
+#if PXIE_NATIVE_DESK
+extension FleetRun:FleetPreview {
+    var fractions:[FleetBinding:Double] {[:]}
+    func acquire() throws -> FleetArchive {.live(try run())}
+}
+extension FleetBufferRun:FleetPreview {
+    func acquire() throws -> FleetArchive {.buffer(try run())}
+}
+#endif
+
+/// The device editor outlives the view, so navigating from one group to
+/// another cannot cancel a capture, replace a binding or discard history.
+@MainActor
+final class DeskFleetConsole: ObservableObject {
+    struct Item: Identifiable {
+        let id=UUID()
+        let capture:FleetArchive
+        var saved:URL?
+        var saving=false
+    }
+    enum Maintenance:String,Identifiable {
+        case initialize,reset
+        var id:Self {self}
+    }
+
+    @Published private(set) var rows=[FleetDevice]()
+    @Published private(set) var groups=[FleetPlan(id:UUID(),name:L("Acquisition group {0}",1),members:[])]
+    @Published private(set) var selection:UUID?
+    @Published private(set) var running=[UUID:any FleetPreview]()
+    @Published private(set) var starting=[UUID:FleetPlan]()
+    @Published private(set) var operations=[FleetBinding:String]()
+    @Published private(set) var groupIssues=[UUID:String]()
+    @Published private(set) var records=[Item]()
+    @Published var shown:UUID?
+    @Published private(set) var scanning=false
+    @Published private(set) var opening=false
+    @Published var processing=false
+    @Published private(set) var presets=[FleetBinding:TomicFrontPreset]()
+    @Published var message:String?
+    private var stopPending=Set<UUID>()
+    private var discovered=false
+    private var request=0
+    private var serial=1
+
+    var usingHardware:Bool {!operations.isEmpty || !running.isEmpty || !starting.isEmpty}
+    var busy:Bool {processing || usingHardware || opening || records.contains {$0.saving}}
+    var unsaved:Int {records.filter {$0.saved==nil}.count}
+    var selected:FleetPlan {groups.first {$0.id==selection} ?? groups[0]}
+    var recording:Item? {records.first {$0.id==shown}}
+    var notice:String? {message ?? (recording==nil ? groupIssues[selected.id]:nil)}
+    func dismissNotice() {
+        if message != nil {message=nil}
+        else if recording==nil {groupIssues[selected.id]=nil}
+    }
+    var plans:[FleetPlan] {Array(starting.values)+running.values.map(\.plan)}
+    struct Usage {
+        var owners=[FleetBinding:FleetPlan]()
+        var ramBytes=0
+        var nominalMBps=0.0
+        var measuredMBps:Double?
+        var trigger:FleetBinding?
+    }
+    // Independent members release their slot on completion. The complete
+    // reservation still counts against the RAM budget until the run ends.
+    func usage(measure:Bool=false) -> Usage {
+        var load=Usage()
+        var observed=0.0,complete=true
+        for plan in plans {
+            let run=running[plan.id]
+            let finished=plan.timing == .independent ? run?.finished ?? []:[]
+            load.ramBytes+=plan.reservedBytes
+            if let source=plan.source {load.trigger=source}
+            for m in plan.members where !finished.contains(m.id) {
+                load.owners[m.id]=plan
+                guard plan.buffer==nil else {continue}
+                load.nominalMBps+=m.rate.bytesPerSecond/1e6
+                if measure {
+                    guard let progress=run?.memories[m.id]?.progress,progress.elapsedUS>0 else {
+                        complete=false
+                        continue
+                    }
+                    observed+=progress.throughput
+                }
+            }
+        }
+        if measure,complete,load.nominalMBps>0 {load.measuredMBps=observed}
+        return load
+    }
+    var reserved:Set<FleetBinding> {
+        Set(operations.keys).union(usage().owners.keys)
+    }
+    func inUse(_ id:UUID) -> Bool {starting[id] != nil || running[id] != nil}
+
+    #if PXIE_NATIVE_DESK
+    private let inventory:@Sendable (Set<FleetBinding>,[FleetDevice]) throws -> [FleetDevice]
+    private var lastIdle=[FleetDevice]()
+    private var scanTask:Task<[FleetDevice],Error>?
+    private let prepare:@Sendable (FleetPlan) throws -> any FleetPreview
+    init(inventory:(@Sendable (Set<FleetBinding>) throws -> [FleetDevice])?=nil,
+         prepare:@escaping @Sendable (FleetPlan) throws -> any FleetPreview = {plan in
+        if plan.buffer != nil {return try FleetBufferRun(plan)}
+        return try FleetRun(plan)
+    }) {
+        if let inventory {self.inventory={busy,_ in try inventory(busy)}}
+        else {self.inventory={try FleetNative.connected(skipping:$0,previous:$1)}}
+        self.prepare=prepare
+    }
+
+    func forgetIdle() {
+        lastIdle=[]
+        request+=1
+    }
+
+    func refresh(force:Bool=false) async {
+        guard !scanning else {return}
+        scanning=true
+        defer {scanning=false;scanTask=nil}
+        let generation=request,occupied=reserved,scan=inventory
+        let previous=force ? []:lastIdle
+        do {
+            let task=Task.detached(priority:.utility) {try scan(occupied,previous)}
+            scanTask=task
+            let devices=try await task.value
+            guard generation==request else {return}
+            lastIdle=devices.filter {$0.state != .unavailable && !occupied.contains($0.id)}
+            if devices != rows {rows=devices}
+            let cold=Set(devices.filter {$0.state == .cold}.map(\.id))
+            if !presets.keys.allSatisfy(cold.contains) {presets=presets.filter {cold.contains($0.key)}}
+            let found=devices.filter {$0.state == .ready || $0.state == .cold}
+            if !discovered,!found.isEmpty,groups.count==1,groups[0].members.isEmpty {
+                groups[0].members=found.map {FleetPlan.Member(id:$0.id)}
+                discovered=true
+            }
+        } catch {
+            if generation==request {lastIdle=[];rows=[];message=error.scopeDescription}
+        }
+    }
+
+    func disconnected(_ entries:Set<UInt64>,coordinator:FleetCoordinator=FleetNative.coordinator) {
+        guard !entries.isEmpty else {return}
+        let known=Set(rows.map(\.id)).union(reserved)
+        coordinator.retire(entries,known:Array(known))
+        guard known.contains(where:{$0.affected(by:entries)}) else {return}
+        request+=1
+        lastIdle.removeAll {$0.id.affected(by:entries)}
+        rows=rows.map {row in
+            row.id.affected(by:entries) ? row.blocked(L("Driver service disconnected.")):row
+        }
+        for run in running.values {
+            for member in run.plan.members where member.id.affected(by:entries) && !run.finished.contains(member.id) {
+                run.stop(member.id)
+            }
+        }
+        // No receiver has entered the acquisition yet. A fresh draft is
+        // required if the requested membership changed during allocation.
+        for plan in starting.values where plan.members.contains(where:{$0.id.affected(by:entries)}) {
+            stopPending.insert(plan.id)
+            groupIssues[plan.id]=L("Driver service disconnected.")
+        }
+    }
+
+    #endif
+    func select(_ id:UUID) {
+        guard groups.contains(where:{$0.id==id}) else {return}
+        selection=id
+        shown=nil
+    }
+    func showMode(buffer:Bool) {
+        if let group=groups.first(where:{($0.buffer != nil)==buffer}) {
+            select(group.id)
+            return
+        }
+        let members=selected.members
+        create()
+        edit {$0.members=members;$0.buffer=buffer ? .init():nil}
+    }
+    func create() {
+        serial+=1
+        let group=FleetPlan(id:UUID(),name:L("Acquisition group {0}",serial),members:[])
+        groups.append(group)
+        discovered=true
+        select(group.id)
+    }
+    func profile() throws -> FleetProfile {
+        try FleetProfile(selected) {id in
+            rows.first(where:{$0.id==id})?.front ?? preset(id)
+        }
+    }
+    func add(_ profile:FleetProfile) throws {
+        let draft=try profile.draft(rows)
+        groups.append(draft)
+        discovered=true
+        select(draft.id)
+        message=nil
+    }
+    func remove() {
+        guard groups.count>1,!inUse(selected.id) else {return}
+        let id=selected.id
+        groups.removeAll {$0.id==id}
+        groupIssues[id]=nil
+        select(groups[0].id)
+    }
+    func edit(_ body:(inout FleetPlan)->Void) {
+        let id=selected.id
+        guard !inUse(id),let i=groups.firstIndex(where:{$0.id==id}) else {return}
+        var draft=groups[i]
+        body(&draft)
+        if draft.buffer?.analog != true {
+            for i in draft.members.indices {draft.members[i].edge=nil}
+        }
+        if draft.buffer==nil {
+            for i in draft.members.indices where draft.members[i].setup != nil {
+                draft.members[i].setup=FleetPlan.Setup(TomicFrontPreset(rangeMV:1000,bandMHz:20)!)
+            }
+        } else {
+            // Freeze per-draft front ends. Editing a second group that
+            // references the same slot must not modify the first one.
+            for i in draft.members.indices where draft.members[i].setup==nil {
+                let id=draft.members[i].id
+                let actual=rows.first(where:{$0.id==id})?.front
+                let preset=actual ?? presets[id] ?? TomicFrontPreset(rangeMV:1000,bandMHz:20)!
+                draft.members[i].setup = .init(preset)
+            }
+        }
+        if draft.members.count<2 || draft.buffer.map({!$0.analog || $0.segments==1})==true {
+            draft.timing = .independent
+        }
+        if draft.timing == .independent {draft.source=nil}
+        else {
+            if !draft.members.contains(where:{$0.id==draft.source}) {draft.source=draft.members.first?.id}
+            if draft.buffer != nil {
+                for i in draft.members.indices where draft.members[i].id != draft.source {
+                    draft.members[i].edge=nil
+                }
+            } else {
+                let rate=draft.members[0].rate.pairSelector==nil ? RollingRate.mb80:draft.members[0].rate
+                let size=max(draft.members[0].windowMiB,rate.minimumWindowMiB)
+                for i in draft.members.indices {draft.members[i].rate=rate;draft.members[i].windowMiB=size}
+            }
+        }
+        groups[i]=draft
+        discovered=true
+    }
+    func toggle(_ id:FleetBinding) {
+        edit { plan in
+            if plan.members.contains(where:{$0.id==id}) {plan.members.removeAll {$0.id==id}}
+            else if let i=plan.members.firstIndex(where:{$0.id.port==id.port && $0.id.switchID==id.switchID}) {
+                // Rebinding requires an explicit selection of the new row.
+                let old=plan.members[i]
+                plan.members[i] = .init(id:id,rate:old.rate,windowMiB:old.windowMiB,edge:old.edge,setup:old.setup)
+                if plan.source==old.id {plan.source=id}
+            }
+            else {
+                plan.members.append(.init(id:id))
+            }
+        }
+    }
+    var selectable:[FleetDevice] {
+        let busy=reserved
+        return rows.filter {($0.state == .ready || $0.state == .cold) && !busy.contains($0.id)}
+    }
+    func selectAvailable() {
+        let items=selectable
+        guard !items.isEmpty else {return}
+        edit {plan in
+            let current=Dictionary(uniqueKeysWithValues:plan.members.map {($0.id,$0)})
+            plan.members=items.map {current[$0.id] ?? FleetPlan.Member(id:$0.id)}
+        }
+    }
+    func change(_ id:FleetBinding,rate:RollingRate?=nil,window:Int?=nil) {
+        edit {plan in
+            for i in plan.members.indices where plan.timing == .sharedStart || plan.members[i].id==id {
+                if let rate {plan.members[i].rate=rate}
+                let r=plan.members[i].rate
+                plan.members[i].windowMiB=max(window ?? plan.members[i].windowMiB,r.minimumWindowMiB)
+            }
+        }
+    }
+    func preset(_ id:FleetBinding) -> TomicFrontPreset {
+        if selected.buffer==nil,selected.members.contains(where:{$0.id==id}) {
+            return TomicFrontPreset(rangeMV:1000,bandMHz:20)!
+        }
+        return selected.members.first(where:{$0.id==id})?.setup?.preset ?? presets[id] ??
+            TomicFrontPreset(rangeMV:1000,bandMHz:20)!
+    }
+    func configure(_ id:FleetBinding,mv:Int?=nil,mhz:Int?=nil) {
+        let old=preset(id)
+        if selected.buffer==nil,selected.members.contains(where:{$0.id==id}) {return}
+        guard !reserved.contains(id),let row=rows.first(where:{$0.id==id}),row.state == .cold,
+              row.routeCapacity>0,let next=TomicFrontPreset(rangeMV:mv ?? old.rangeMV,bandMHz:mhz ?? old.bandMHz)
+        else {return}
+        presets[id]=next
+        if selected.members.contains(where:{$0.id==id}) {
+            edit {plan in
+                if let i=plan.members.firstIndex(where:{$0.id==id}) {plan.members[i].setup = .init(next)}
+            }
+        }
+    }
+    func editEdge(_ id:FleetBinding,_ body:(inout FleetPlan.Edge)->Void) {
+        edit {plan in
+            guard let i=plan.members.firstIndex(where:{$0.id==id}) else {return}
+            var edge=plan.members[i].edge ?? .zero
+            body(&edge)
+            if edge.valid {plan.members[i].edge=edge}
+        }
+    }
+    func reason(_ plan:FleetPlan) -> String? {
+        if inUse(plan.id) {return nil}
+        if plan.members.isEmpty {return L("Select one or more modules.")}
+        do {try plan.validate()} catch {return error.scopeDescription}
+        let load=usage()
+        if plan.timing == .sharedStart,load.trigger != nil {
+            return L("PXI_Trig0 is in use.")
+        }
+        if plan.reservedBytes>FleetCoordinator.capacity-load.ramBytes {
+            return L("Reduce the total RAM window for the active groups")
+        }
+        for m in plan.members {
+            if let group=load.owners[m.id] {return L("{0} is in use by {1}.",m.id.label,group.name)}
+            if operations[m.id] != nil {return L("{0} is busy.",m.id.label)}
+            guard let row=rows.first(where:{$0.id==m.id}) else {return L("Reselect {0} after reconnection.",m.id.label)}
+            if row.state != .ready || !row.referenceLocked {return L("Prepare {0} before starting.",m.id.label)}
+            if let setup=m.setup,setup.preset != row.front {
+                return L("Profile for {0} requires {1} mVpp, {2} MHz. Reset and initialize to apply.",m.id.label,setup.rangeMV,setup.bandMHz)
+            }
+            if !row.supports(plan,m) {
+                if plan.buffer==nil {return L("{0} needs a fresh 1 Vpp, 20 MHz setup for Live.",m.id.label)}
+                if row.routeCapacity==0 {return L("Full-speed groups need the module-group driver.")}
+                return L("Reset and prepare {0} for this trigger and segment count.",m.id.label)
+            }
+        }
+        if !plan.routeAvailable(in:rows) {return L("This trigger route needs the module-group driver.")}
+        return nil
+    }
+
+    #if PXIE_NATIVE_DESK
+    func maintain(_ action:Maintenance,_ id:FleetBinding) {
+        guard !reserved.contains(id),let row=rows.first(where:{$0.id==id}),
+              action == .reset ? row.canReset : row.state == .cold else {return}
+        request+=1
+        let setup=preset(id)
+        let check=scanTask
+        let generation=FleetNative.coordinator.generation
+        lastIdle.removeAll {$0.id==id}
+        operations[id]=action == .reset ? L("Resetting…"):L("Initializing…")
+        message=nil
+        Task {
+            _=await check?.result
+            guard FleetNative.coordinator.generation==generation else {
+                operations[id]=nil
+                return
+            }
+            do {
+                let report:@Sendable (String)->Void = { [weak self = self] stage in
+                    Task { @MainActor in
+                        guard let self,self.operations[id] != nil else {return}
+                        self.operations[id]=stage
+                    }
+                }
+                let renewed=try await Task.detached(priority:.userInitiated) { () -> FleetBinding? in
+                    if action == .initialize {
+                        try FleetNative.initialize(id,preset:setup,generation:generation,progress:report)
+                        return nil
+                    }
+                    return try FleetNative.reset(id,generation:generation)
+                }.value
+                if renewed != nil {message=L("Reselect {0} after reconnection.",id.label)}
+            } catch {message=id.label+" · "+error.scopeDescription}
+            operations[id]=nil
+            request+=1
+            await refresh()
+        }
+    }
+
+    func start() {
+        let plan=selected
+        guard !inUse(plan.id),reason(plan)==nil else {return}
+        message=nil
+        groupIssues[plan.id]=nil
+        shown=nil
+        starting[plan.id]=plan
+        request+=1
+        let selectedIDs=Set(plan.members.map(\.id))
+        lastIdle.removeAll {selectedIDs.contains($0.id)}
+        Task { [prepare,check=scanTask] in
+            defer {
+                starting[plan.id]=nil
+                running[plan.id]=nil
+                stopPending.remove(plan.id)
+                request+=1
+                Task {await refresh()}
+            }
+            do {
+                _=await check?.result
+                guard !stopPending.contains(plan.id) else {return}
+                let run=try await Task.detached(priority:.userInitiated) {try prepare(plan)}.value
+                guard run.plan==plan else {throw SD200Plan.changed}
+                guard !stopPending.contains(plan.id) else {return}
+                running[plan.id]=run
+                starting[plan.id]=nil
+                let result=try await Task.detached(priority:.userInitiated) {try run.acquire()}.value
+                guard result.plan==plan else {throw SD200Plan.changed}
+                let item=Item(capture:result)
+                records.append(item)
+                if selected.id==plan.id && shown==nil {shown=item.id}
+                if !run.failures.isEmpty {
+                    groupIssues[plan.id]=run.failures.map {$0.key.label+" · "+$0.value}.sorted().joined(separator:"\n")
+                }
+            } catch {groupIssues[plan.id]=plan.name+" · "+error.scopeDescription}
+        }
+    }
+    #endif
+    func stop(_ id:UUID) {
+        if starting[id] != nil {stopPending.insert(id)}
+        running[id]?.stop(nil)
+    }
+    func stopAll() {
+        for id in starting.keys {stopPending.insert(id)}
+        for run in running.values {run.stop(nil)}
+    }
+    func save(_ item:Item,to url:URL) {
+        guard let i=records.firstIndex(where:{$0.id==item.id}),!records[i].saving else {return}
+        let capture=item.capture
+        records[i].saving=true
+        Task {
+            defer {if let i=records.firstIndex(where:{$0.id==item.id}) {records[i].saving=false}}
+            do {
+                try await Task.detached(priority:.utility) {_=try capture.export(url)}.value
+                if let i=records.firstIndex(where:{$0.id==item.id}) {records[i].saved=url}
+            } catch {message=error.scopeDescription}
+        }
+    }
+    func open(_ url:URL) {
+        guard !opening else {return}
+        opening=true
+        Task {
+            defer {opening=false}
+            do {
+                let value=try await Task.detached(priority:.userInitiated) {
+                    try FleetArchive.open(url)
+                }.value
+                let item=Item(capture:value,saved:url)
+                records.append(item)
+                shown=item.id
+            } catch {message=error.scopeDescription}
+        }
+    }
+    func release(_ item:Item) {
+        records.removeAll {$0.id==item.id && !$0.saving}
+        if recording==nil {shown=nil}
+    }
+}
+#endif

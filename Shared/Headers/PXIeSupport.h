@@ -1,4 +1,5 @@
 #pragma once
+#include "ModuleRoute.h"
 
 #include "CHInChLinks.h"
 #include "TopazFormat.h"

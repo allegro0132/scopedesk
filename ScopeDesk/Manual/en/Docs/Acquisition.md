@@ -47,6 +47,18 @@ Open a single-stream FIFO or DMA file, enable splitting at stride 4, and read th
 
 ## Native SD200 capture and playback
 
+### One module or an acquisition group
+
+The native Mac app supports **Groups** starting with build 310. Both the host and the bundled driver must support groups. This page lists dual-input PXIe-5160 modules under one PXIe-8379. A P number identifies a switch port and may differ from the chassis slot number. Adding a port requires rebuilding and signing on this Mac. The A/B procedures below still apply to the original two-card panel.
+
+1. Choose **New group** and select just one module to work with a single card. **Load group settings** creates a draft by matching switch ports. Loading settings leaves hardware untouched.
+2. Choose Live or Buffer and check each front end. Disconnect the module’s inputs, probes, external clocks and trigger cables before choosing **Initialize** on that module. Reset requests a new driver service for the selected module only. Reselect the module after reconnection. Initialization and reset leave acquisition idle.
+3. **Independent** allows each card to start on its own. In Live you can set rates and stop modules individually. Each has its own time axis. Buffer captures finite segments at a nominal 2.5 GS/s per input using high-impedance DC settings. Groups can run concurrently. Only one running group can use a given module at a time.
+4. For **Shared trigger**, select at least two modules and choose one source. The chassis distributes the PXI_Clk10 reference. Once all listeners are armed, Live starts on one pulse with a common rate and window. Buffer uses the analog edge on one source input for 2, 4, 8 or 16 segments. Only one group per chassis can use PXI_Trig0 at a time.
+5. Choose **Start group**. Live keeps the most recent data in a rolling RAM window that defaults to 32 MiB per card. After **Stop group**, select a waveform in **Recordings**. **Save group** writes it to disk. Keep the complete .pxgroup folder. Releasing an unsaved capture loses its data.
+
+Use **Trigger timing** on a shared recording to check start order or event intervals. **Compare modules and correct delay** estimates delay from a common nonrepeating broadband signal. A common tone in a full-rate capture also permits interleave and phase correction within one cycle. A single tone cannot resolve whole cycles of delay. Results include input paths, probes and cables. Software correction preserves original codes and applies to this selection only. A shared reference and trigger cannot establish ADC sampling phase alignment.
+
 For `.pxmanual`, `.pxinput` and simulated `.pxpassive` files, enable **Estimate mV from this record’s table**. The four-column view and the interleave preview use the same per-input coefficients. The choice follows the page and record. Opening another file restores raw codes. The vertical axis, cursors, software trigger and selection export use `mV-est`. Simulated CSV columns end in `mV-est-sim`. Estimates refer to internal input paths. External voltage and BNC mapping remain unverified. A full-record export always keeps raw codes.
 
 **Capture fixed offset** records the ADC baseline with two local reference commands per card. Set each input from −4 to +4 steps of 1/32 of the selected span. The panel shows the target, estimated voltage at code zero and DAC code. Both records use the same offsets. Playback uses values derived from the file. Keep both cards disconnected, load both tables, apply ADC trims and verify both front ends first. Capture A before B. Open each `.pxmanual` file to inspect its two full-rate records and per-column level estimates. The comparator stays unused. The two cards run independently.

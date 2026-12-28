@@ -16,6 +16,7 @@ DRIVER = HOST + '.probe'
 TEAM = 'XMK4M33WP7'
 CLIENT_RIGHT = 'com.apple.developer.driverkit.communicates-with-drivers'
 PCI_RIGHT = 'com.apple.developer.driverkit.transport.pci'
+MODES = ('device', 'simulator', 'capture', 'mini', 'mini-simulator')
 
 
 def write(path, data):
@@ -30,6 +31,7 @@ def plist(path, value):
 
 def resources(out, mode):
     capture = mode == 'capture'
+    mini = mode.startswith('mini')
     mac = plistlib.loads((ROOT / 'ScopeDesk/Info.plist').read_bytes())
     version = int(mac['CFBundleVersion'])
     build = str(int(os.getenv('IPAD_BUILD_NUMBER', version * 10 + int(capture))))
@@ -54,8 +56,16 @@ def resources(out, mode):
           UIApplicationSceneManifest=dict(UIApplicationSupportsMultipleScenes=False),
           CFBundleDocumentTypes=[dict(CFBundleTypeName='ScopeDesk', CFBundleTypeRole='Viewer',
                                       LSHandlerRank='Alternate', LSItemContentTypes=kinds)],
-          UTExportedTypeDeclarations=declarations, SD200NativeDesk=True, SD200AcquisitionDriver=capture,
+          UTExportedTypeDeclarations=declarations, SD200NativeDesk=not mini, SD200AcquisitionDriver=capture,
+          SD200PlaybackOnly=mini,
           SD200DeskLinkVersion=version))
+    assets = out/'Assets.xcassets'
+    info = dict(version=1, author='xcode')
+    write(assets/'Contents.json', json.dumps(dict(info=info)).encode())
+    write(assets/'AppIcon.appiconset/Contents.json', json.dumps(dict(info=info,
+          images=[dict(idiom='universal', platform='ios', size='1024x1024', filename='ScopeDesk.png')])).encode())
+    if mini:
+        return
     plist(out/'App.entitlements', {CLIENT_RIGHT: True})
     plist(out/'Probe.entitlements', {'com.apple.developer.driverkit': True, PCI_RIGHT: [CLIENT_MATCH]})
     personality = dict(CFBundleIdentifier=DRIVER, IOClass='IOUserService', IOProviderClass='IOPCIDevice',
@@ -71,11 +81,6 @@ def resources(out, mode):
             ('initialization and waveform acquisition.' if capture else 'read-only PCI identification.'),
           IOKitPersonalities=dict(PXIeProbe=personality), PXIeChassisBound=capture,
           **({'PXIeTargets': 'AB'} if capture else {})))
-    assets = out/'Assets.xcassets'
-    info = dict(version=1, author='xcode')
-    write(assets/'Contents.json', json.dumps(dict(info=info)).encode())
-    write(assets/'AppIcon.appiconset/Contents.json', json.dumps(dict(info=info,
-          images=[dict(idiom='universal', platform='ios', size='1024x1024', filename='ScopeDesk.png')])).encode())
 
 
 def capture_inputs(out):
@@ -112,6 +117,12 @@ def input_manifest(path, names):
 
 
 def project(out, mode, files, flags):
+    simulator = mode.endswith('simulator')
+    mini = mode.startswith('mini')
+    embed_driver = not simulator and not mini
+    if mini and (flags or any(Path(p).name in ('TopazClient.swift','SD200Native.swift',
+                     'PadHardware.swift', 'PadAcquisition.swift', 'PadDriverAccess.swift') for p in files)):
+        raise ValueError('The iPad mini target cannot include a hardware client')
     # The project is disposable. Stable IDs keep Xcode breakpoints and user
     # choices intact when regenerating after adding a file to swift.sh.
     objects = {}
@@ -150,9 +161,11 @@ def project(out, mode, files, flags):
                    path=name, sourceTree='BUILT_PRODUCTS_DIR')
 
     targets, dependencies, products = [], [], []
+    settings_bundle = file(ROOT/'ScopeDesk/iPad/Settings.bundle', 'wrapper.plug-in')
     phases = [obj('PBXSourcesBuildPhase', 'App', files=[file(path, 'sourcecode.swift') for path in files]),
-              obj('PBXResourcesBuildPhase', 'App', files=[file(out/'Assets.xcassets', 'folder.assetcatalog')])]
-    if mode != 'simulator':
+              obj('PBXResourcesBuildPhase', 'App', files=[
+                  file(out/'Assets.xcassets', 'folder.assetcatalog'), settings_bundle])]
+    if embed_driver:
         capture = mode == 'capture'
         driver = product('PXIeProbe.dext', 'wrapper.driver-extension')
         products.append(driver)
@@ -192,33 +205,42 @@ def project(out, mode, files, flags):
                                      settings=dict(ATTRIBUTES=['RemoveHeadersOnCopy']))]))
     app = product('ScopeDesk.app', 'wrapper.application')
     products.append(app)
-    platform = 'iphonesimulator' if mode == 'simulator' else 'iphoneos'
-    app_flags = [*flags, 'PXIE_PAD_SIMULATOR' if mode == 'simulator' else 'PXIE_PAD_DEVICE']
+    platform = 'iphonesimulator' if simulator else 'iphoneos'
+    app_flags = [*flags, 'PXIE_PAD_SIMULATOR' if simulator else 'PXIE_PAD_DEVICE']
+    if mini:
+        app_flags.append('PXIE_PAD_MINI')
     settings = dict(SDKROOT=platform, SUPPORTED_PLATFORMS=platform,
                     IPHONEOS_DEPLOYMENT_TARGET='17.0', TARGETED_DEVICE_FAMILY='2', SUPPORTS_MACCATALYST='NO',
                     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD='NO', PRODUCT_NAME='ScopeDesk', EXECUTABLE_NAME='PXIeHost',
                     PRODUCT_BUNDLE_IDENTIFIER=HOST, INFOPLIST_FILE='Info.plist',
                     ASSETCATALOG_COMPILER_APPICON_NAME='AppIcon', SWIFT_VERSION='5.0',
                     SWIFT_ACTIVE_COMPILATION_CONDITIONS=' '.join(app_flags), SWIFT_COMPILATION_MODE='wholemodule',
-                    SWIFT_OBJC_BRIDGING_HEADER='$(SRCROOT)/../../../ScopeDesk/iPad/Bridge.h',
-                    SWIFT_INCLUDE_PATHS=['$(SRCROOT)/../../../ScopeDesk/iPad/IOKit'],
-                    OTHER_LDFLAGS=['-framework', 'IOKit'])
-    if mode != 'simulator':
+                    SWIFT_OBJC_BRIDGING_HEADER='$(SRCROOT)/../../../ScopeDesk/iPad/Bridge.h')
+    if not mini:
+        settings.update(SWIFT_INCLUDE_PATHS=['$(SRCROOT)/../../../ScopeDesk/iPad/IOKit'],
+                        OTHER_LDFLAGS=['-framework', 'IOKit'])
+    if embed_driver:
         settings['CODE_SIGN_ENTITLEMENTS'] = 'App.entitlements'
     targets.insert(0, obj('PBXNativeTarget', 'App', name='ScopeDesk', productName='ScopeDesk',
                           productType='com.apple.product-type.application', productReference=app,
                           buildPhases=phases, dependencies=dependencies, buildConfigurationList=configs('ScopeDesk', settings)))
-    if mode == 'simulator':
+    if simulator:
         ui = product('PadUITests.xctest', 'wrapper.cfbundle')
         products.append(ui)
         test_file = file(ROOT / 'ScopeDesk/iPad/Tests/PadUITests.swift', 'sourcecode.swift')
+        test_phases = [obj('PBXSourcesBuildPhase', 'UITests', files=[test_file])]
+        if mini:
+            # Let UI tests find the same localized labels as the system Settings app.
+            labels = obj('PBXBuildFile', 'SettingsLabels', fileRef=objects[settings_bundle]['fileRef'])
+            test_phases.append(obj('PBXResourcesBuildPhase', 'UITests', files=[labels]))
         tests = obj('PBXNativeTarget', 'UITests', name='PadUITests', productName='PadUITests',
                     productType='com.apple.product-type.bundle.ui-testing', productReference=ui,
                     dependencies=[obj('PBXTargetDependency', 'App', target=targets[0])],
-                    buildPhases=[obj('PBXSourcesBuildPhase', 'UITests', files=[test_file])],
+                    buildPhases=test_phases,
                     buildConfigurationList=configs('UITests', dict(
                         SDKROOT='iphonesimulator', SUPPORTED_PLATFORMS='iphonesimulator',
                         IPHONEOS_DEPLOYMENT_TARGET='17.0', TARGETED_DEVICE_FAMILY='2',
+                        SWIFT_ACTIVE_COMPILATION_CONDITIONS='PXIE_PAD_MINI' if mini else '',
                         GENERATE_INFOPLIST_FILE='YES', SWIFT_VERSION='5.0', PRODUCT_NAME='PadUITests',
                         PRODUCT_BUNDLE_IDENTIFIER=HOST + '.uitests', TEST_TARGET_NAME='ScopeDesk')))
         targets.append(tests)
@@ -269,7 +291,7 @@ def test_scheme(out, app, tests):
 
 if __name__ == '__main__':
     args = argparse.ArgumentParser()
-    args.add_argument('mode', choices=('device', 'simulator', 'capture'))
+    args.add_argument('mode', choices=MODES)
     args.add_argument('files', nargs='+')
     options = args.parse_args()
     out = ROOT/'build'/'ScopeDesk-iPad'/options.mode

@@ -26,6 +26,10 @@ struct Attachment {
 
     constexpr bool isA() const { return entry && port == 2; }
     constexpr bool isB() const { return entry && port == 3; }
+    template <class Table>
+    constexpr bool matches(const Table &table, uint64_t current, uint32_t address) const {
+        return table.matches(*this,current,address);
+    }
     constexpr bool matches(const Pair &pair, uint64_t current, uint32_t address) const {
         return current == entry && ((isA() && pair.a.enabled && address == pair.a.address) ||
                                     (isB() && pair.b.enabled && address == pair.b.address));

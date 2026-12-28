@@ -78,15 +78,18 @@ extension DeskModel {
     /// connection. Idle inventory ticks must not launch any processes.
     func updateDriverInfo(_ origin:DeskObservation,using source:DeskDiscovery,refresh:Bool) {
         var inspect = origin.state.needsDriverInfo && !origin.endpoints.isEmpty
+        var visible=devices.displaying || showingLive
         #if PXIE_NATIVE_DESK && os(macOS)
+        visible = visible || showingFleet
         // Keep the in-progress upgrade visible while the legacy driver unloads.
         if continuingDriverUpdate && origin.state.awaitingDriverPair { inspect = true }
+        if pendingFleetUpgrade {inspect=true}
         #endif
         guard inspect else {
             clearDriverInfo()
             return
         }
-        guard !devicesSleeping,(devices.displaying || showingLive),!locked,let query=source.driverListing,
+        guard !devicesSleeping,visible,!locked,let query=source.driverListing,
               driverLookup==nil,driverCheck == .idle || refresh else {return}
         let token=UUID()
         driverLookupToken=token

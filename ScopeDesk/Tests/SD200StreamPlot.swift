@@ -27,7 +27,13 @@ extension SD200HardwarePlot {
         }
         func draw(_ monitor:Monitor,_ name:String,mv:Bool,fit:Bool=false,inputs:Bool=false) throws -> [SHA256.Digest] {
             let displays=monitor.display()
-            let canvas=SD200WindowSnapshot(displays:displays,waiting:false,unitsMV:.constant(mv),fit:.constant(fit),showInputs:.constant(inputs))
+            // Exercise the same @AppStorage preference as the real preview,
+            // with a registration default scoped to this test rendering.
+            let store=UserDefaults(suiteName:"ScopeDesk.PlotTest."+UUID().uuidString)!
+            let unit:TriggerScale.Unit=mv ? .millivolts:.fullScale
+            store.register(defaults:[TriggerScale.Unit.key:unit.rawValue])
+            let canvas=SD200WindowSnapshot(displays:displays,waiting:false,fit:.constant(fit),showInputs:.constant(inputs))
+                .defaultAppStorage(store)
                 .frame(width:272).padding(14).background(DeskColor.panel)
                 .environment(\.colorScheme,.dark)
             let renderer=ImageRenderer(content:canvas)
@@ -35,8 +41,9 @@ extension SD200HardwarePlot {
             guard let cg=renderer.cgImage,cg.width==600,cg.height>320,
                   let png=NSBitmapImageRep(cgImage:cg).representation(using:.png,properties:[:]),
                   png.count>7000 else {throw ScopeError("Empty stream window")}
-            let wide=SD200WindowSnapshot(displays:displays,waiting:false,unitsMV:.constant(mv),
+            let wide=SD200WindowSnapshot(displays:displays,waiting:false,
                                          fit:.constant(fit),showInputs:.constant(inputs),expanded:true)
+                .defaultAppStorage(store)
                 .frame(width:1020).padding(20).background(DeskColor.panel)
                 .environment(\.colorScheme,.dark)
             let image=ImageRenderer(content:wide)

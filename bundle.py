@@ -15,6 +15,7 @@ CLIENT_PROPERTIES = dict(IOClass='IOUserUserClient', IOUserClass='PXIeClient',
                                                     'com.apple.developer.team-identifier',
                                                     'com.apple.developer.system-extension.install']])
 CLIENT = os.getenv('TOPAZ_CLIENT') == '1'
+FLEET = os.getenv('TOPAZ_FLEET') == '1'
 RECONNECT = os.getenv('TOPAZ_RECONNECT') == '1'
 SURVEY = os.getenv('TOPAZ_SURVEY') == '1'
 TARGET = os.getenv('TOPAZ_CARD')
@@ -35,7 +36,7 @@ def bundle(path, name, identifier, kind, **extra):
     shutil.copy2(BUILD / name, contents / 'MacOS' / name)
     info = dict(CFBundleIdentifier=identifier, CFBundleName=extra.get("CFBundleDisplayName", name),
                 CFBundleExecutable=name, CFBundlePackageType=kind,
-                CFBundleVersion=os.environ.get('BUILD_NUMBER', VERSION[0]),
+                CFBundleVersion=os.environ.get('BUILD_NUMBER', '310' if FLEET else VERSION[0]),
                 CFBundleShortVersionString=VERSION[1], **extra)
     (contents / 'Info.plist').write_bytes(plistlib.dumps(info))
 
@@ -59,6 +60,7 @@ def desk_document_types():
     # The installer build number may differ from the supported driver ABI.
     return dict(CFBundleDisplayName="ScopeDesk", CFBundleIconFile="ScopeDesk.icns",
                 SD200NativeDesk=True, SD200DeskLinkVersion=int(VERSION[0]),
+                **(dict(PXIeFleetProtocol=1) if FLEET else {}),
                 SD200RAMPreview="windows-1", SD200RAMForward="frames-1", CFBundleDocumentTypes=viewers,
                 UTExportedTypeDeclarations=types)
 
@@ -100,6 +102,10 @@ if __name__ == '__main__':
         raise SystemExit('Explicitly set TOPAZ_CARD')
     description = (f'Identify NI PXIe-5160 digitizers. Allow one explicit volatile FPGA load per selected card ({TARGET}).'
                    if CLIENT else 'Identify connected NI PXIe-5160 digitizers.')
+    if FLEET:
+        if not (RECONNECT and CLIENT and DMA_STAMP and TARGET == 'AB'):
+            raise SystemExit('Acquisition groups require the complete chassis-bound driver')
+        description = 'Identify selected PXIe-5160 modules and initialize them individually on request.'
     if SURVEY:
         if not CLIENT:
             raise SystemExit('The capability-table build requires a signed host binding')
@@ -157,7 +163,8 @@ if __name__ == '__main__':
     bundle(app / 'Contents/Library/SystemExtensions' / (driver + '.dext'),
            'PXIeProbe', driver, 'DEXT', IOKitPersonalities=dict(PXIeProbe=personality),
            OSBundleUsageDescription=description, **(dict(PXIeTargets=TARGET) if CLIENT else {}),
-           **(dict(PXIeChassisBound=True) if RECONNECT else {}))
+           **(dict(PXIeChassisBound=True) if RECONNECT else {}),
+           **(dict(PXIeFleetProtocol=1) if FLEET else {}))
     for name, values in [
         ('Host', {'com.apple.developer.system-extension.install': True}),
         ('Probe', probe)

@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>StringsTable</key>
+    <string>Root</string>
+    <key>PreferenceSpecifiers</key>
+    <array>
+        <dict>
+            <key>Type</key>
+            <string>PSGroupSpecifier</string>
+            <key>Title</key>
+            <string>Display</string>
+            <key>FooterText</key>
+            <string>RecordingUnitsNote</string>
+        </dict>
+        <dict>
+            <key>Type</key>
+            <string>PSMultiValueSpecifier</string>
+            <key>Title</key>
+            <string>InterfaceLanguage</string>
+            <key>Key</key>
+            <string>ScopeDesk.interfaceLanguage</string>
+            <key>DefaultValue</key>
+            <string>system</string>
+            <key>Titles</key>
+            <array>
+                <string>SystemDefault</string>
+                <string>English</string>
+                <string>SimplifiedChinese</string>
+            </array>
+            <key>Values</key>
+            <array>
+                <string>system</string>
+                <string>en</string>
+                <string>zh-Hans</string>
+            </array>
+        </dict>
+        <dict>
+            <key>Type</key>
+            <string>PSMultiValueSpecifier</string>
+            <key>Title</key>
+            <string>WaveformUnits</string>
+            <key>Key</key>
+            <string>ScopeDesk.triggerUnit</string>
+            <key>DefaultValue</key>
+            <string>≈ mV</string>
+            <key>Titles</key>
+            <array>
+                <string>Millivolts</string>
+                <string>Volts</string>
+                <string>PercentFullScale</string>
+                <string>FullScale</string>
+            </array>
+            <key>Values</key>
+            <array>
+                <string>≈ mV</string>
+                <string>≈ V</string>
+                <string>%FS</string>
+                <string>FS</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

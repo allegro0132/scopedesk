@@ -51,6 +51,14 @@ struct ManualWave:WaveBus {
                         if (slot && lane%2 && group==ref+900) x-=sign*60;
                     }
                 } else if (group%65537==lane) x=slot ? -512:511;
+#ifdef PXIE_TEST_MODULE_TRACE
+                // A single module, 16 samples per cycle. The second pair
+                // retains the original clipping and bad-input checks.
+                if (lane<2) {
+                    const double t=double(2*(group%8)+lane)+(lane ? 0.05:0);
+                    x=int(std::lround((lane ? 270:250)*std::sin(t*std::acos(-1.)/8)))+(lane ? 3:-3);
+                }
+#endif
                 out|=uint64_t(uint16_t(unsigned(x)<<6))<<(16*lane);
             }
             pxie::putLE64(data[0]+8*j,out);

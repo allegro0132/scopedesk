@@ -1,5 +1,4 @@
 import Foundation
-import IOKit
 
 /// Short-lived handshake. DriverKit owns the actual user client. The native
 /// app opens, queries, and closes each client; the desktop retains no handle.
@@ -18,6 +17,9 @@ struct DeskLink: Codable, Equatable, Sendable {
 }
 
 enum DeskDeviceState: Equatable, Sendable {
+    #if PXIE_NATIVE_DESK && os(macOS)
+    case modules
+    #endif
     case idle, searching, verifying, paused, empty, controller, missingController, single, unsupported
     case ambiguous, resources, hostMissing, hostInvalid, noService, incompatible, changed
     case interrupted, accessDenied, fault, cold, ready, hostContinuation, finished
@@ -130,10 +132,29 @@ struct DeskDiscovery: Sendable {
         try JSONDecoder().decode(InstrumentStatus.self, from: JSONEncoder().encode(chassis))
     }
 
-    static func eligible(_ status: InstrumentStatus) -> DeskDeviceState? {
+    static func eligible(_ status: InstrumentStatus,fleetDriver:Bool=false) -> DeskDeviceState? {
         let bridges = status.controllers ?? [], cards = status.cards
         if cards.isEmpty && bridges.isEmpty { return .empty }
         if bridges.isEmpty { return .missingController }
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if bridges.count==1,bridges[0].port==4,!cards.isEmpty,cards.map(\.port) != [2,3] {
+            // Individual service proofs are owned by DeskFleetConsole.
+            // Never treat a mixed inventory as an authorized legacy pair.
+            if cards.contains(where:{$0.probe["FleetProtocol"]==1}) {return .modules}
+            if fleetDriver {
+                let nodes=bridges+cards
+                guard cards.allSatisfy({$0.channels==2 && $0.revision==0}) else {return .unsupported}
+                guard let root=bridges[0].switchID,root != 0,
+                      nodes.allSatisfy({$0.registryID != 0 && !$0.bdf.isEmpty && $0.switchID==root}),
+                      Set(nodes.map(\.registryID)).count==nodes.count,Set(nodes.map(\.bdf)).count==nodes.count,
+                      Set(nodes.compactMap(\.port)).count==nodes.count else {return .ambiguous}
+                guard nodes.allSatisfy({$0.resourced==true}),
+                      cards.allSatisfy({$0.generation==1 && $0.lanes==4 && $0.barBytes==262144})
+                else {return .resources}
+                return cards.contains(where:{$0.probe["ProbeVersion"] != nil}) ? .incompatible:.noService
+            }
+        }
+        #endif
         if bridges.count != 1 || cards.count > 2 { return .ambiguous }
         if cards.isEmpty { return .controller }
         if cards.contains(where: { $0.channels != 2 || $0.revision != 0 }) { return .unsupported }
@@ -174,6 +195,11 @@ struct DeskDiscovery: Sendable {
     var driverListing: (@Sendable () throws -> Data)? = nil
 
     static var live: Self {
+        #if PXIE_PAD_MINI
+        // File playback never discovers a chassis or establishes a driver session.
+        return Self(inventory:{throw SD200Plan.changed},stamp:{[]},
+                    check:{throw SD200Plan.changed},connect:{throw SD200Plan.changed})
+        #else
         var result = Self(inventory: {
             let scan=try Chassis.scanForDesk()
             var status=try decode(scan.chassis)
@@ -224,6 +250,7 @@ struct DeskDiscovery: Sendable {
         }
         #endif
         return result
+        #endif
     }
 
     /// Use the same duration as the controls. After A, a wrapped recording,
@@ -266,7 +293,7 @@ struct DeskDiscovery: Sendable {
         if !automatic && !force && previous?.binding != binding {
             return .init(.paused)
         }
-        if let reason = Self.eligible(status) {
+        if let reason = Self.eligible(status,fleetDriver:build?.fleetDriver==true) {
             if fingerprint.isEmpty && (reason == .noService || reason == .incompatible) { return result(.hostMissing) }
             return result(reason)
         }

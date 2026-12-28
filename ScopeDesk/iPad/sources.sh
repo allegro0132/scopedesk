@@ -12,6 +12,7 @@ for sourceFile in "${modelSources[@]}"; do
     esac
     ipadModels+=("$sourceFile")
 done
+miniModels=("${ipadModels[@]}")
 ipadModels+=("${clientSources[@]}")
 ipadViews=(ScopeDesk/Assets/Pulse.swift ScopeDesk/App/{DeskDevicePresentation,DeskFeedReader,Theme,TimePlot,AnalysisPlot,AudioPlot,LogicPlot,SignalPlot,TimingPlot,MeterPlot,RFPlot,RFTimePlot,VectorPlot}.swift)
 ipadViews+=(ScopeDesk/App/{AnalysisControls,AudioControls,LogicControls,SignalControls,MeterControls,RadioControls,LogicEvents,SignalReadouts,MeterTable,AudioTable,RadioTable}.swift)

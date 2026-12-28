@@ -6,9 +6,15 @@
 #include <fstream>
 #include <cstring>
 #include <cstdlib>
+#ifdef PXIE_TEST_MODULE_TRACE
+#include <cmath>
+#endif
 
 struct TraceBus : WaveBus {
     bool source=false,move=false,rising=true;
+#ifdef PXIE_TEST_MODULE_TRACE
+    double skew=0;
+#endif
     unsigned channel=0;
     uint32_t center=0;
     void MemoryWrite32(unsigned bar,unsigned address,uint32_t value) {
@@ -20,7 +26,29 @@ struct TraceBus : WaveBus {
             const bool after=((n-center)&(span-1))<span/2;
             for (unsigned k=0;k<4;++k) {
                 const int delta=(source && k/2==channel) || move ? (after==rising ? 120:-120):0;
-                const int x=delta+int((n+5*k)%13)-6;
+                int x=delta+int((n+5*k)%13)-6;
+#ifdef PXIE_TEST_MODULE_TRACE
+                // Known common broadband component outside the local edge.
+                // Align coordinates to the captured reference, independent
+                // of each instrument's circular buffer start address.
+                const int offset=int((n-center+span/2)&(span-1))-int(span/2);
+                if ((source ? k/2==channel:k/2==0) && std::abs(offset)>32768) {
+                    const double t=2*offset+int(k&1)-skew;
+                    x=delta+int(std::lround(52*std::sin(t*0.1129)+43*std::cos(t*0.2513)
+                          +29*std::cos(t*0.7037)+39*std::sin(t*0.8323)));
+                } else if (std::abs(offset)>32768) {
+                    // A different input carries one shared tone. Each board
+                    // has its own ADC pair gain, skew and offset. Calculate
+                    // the analog values analytically before quantization.
+                    const double sign=(k&1)?1:-1;
+                    const double pairPS=source ? 16:(skew>0 ? -26:38);
+                    const double gain=std::sqrt(source ? 1.08:(skew>0 ? 0.94:1.03));
+                    const double dc=sign*(source ? 3:(skew>0 ? -2:5));
+                    const double t=2*offset+int(k&1)-skew+sign*pairPS/800.0;
+                    x=int(std::lround(dc+146*(sign>0 ? gain:1/gain)*
+                        std::sin(6.283185307179586*99.997e6*t/2.5e9)));
+                }
+#endif
                 const uint16_t word=uint16_t(unsigned(x)<<6);
                 data[0][j*8+k*2]=uint8_t(word);
                 data[0][j*8+k*2+1]=uint8_t(word>>8);
@@ -41,7 +69,7 @@ static void readSlots(Controller &session,fast::Phase &phase,const Locations &lo
     auto page=std::make_unique<fast::Page>();
     assert(session.bootstrap(phase,*page,receipt));
     assert(receipt[0]==topaz::dma::pair(PXIeStampAPI,session.endpoint.natural?topaz::record::timedMarker(session.endpoint.holdoff.tag(session.endpoint.origin.marker(topaz::analog::jointInput::success(slots))),session.endpoint.window):co::marker) && receipt[1]==id &&
-           receipt[2]==id-454 && receipt[3]==words);
+           receipt[2]==(session.endpoint.sender ? 2u:3u) && receipt[3]==words);
     const auto origin=session.endpoint.origin;
     assert(receipt[5]==origin.lead() && receipt[6]==origin.trail() && receipt[7]==origin.before());
     assert(receipt[7]+receipt[8]==topaz::record::Origin::groups);
@@ -56,6 +84,9 @@ static void readSlots(Controller &session,fast::Phase &phase,const Locations &lo
         if (calls==failAt) return false;
         TraceBus d;
         d.source=session.endpoint.sender;
+#ifdef PXIE_TEST_MODULE_TRACE
+        d.skew=d.source ? 0:(id==458 ? -3.625:2.375);
+#endif
         d.channel=session.endpoint.edge.channel;
         d.rising=session.endpoint.edge.rising;
         d.move=signal || (session.endpoint.natural && !d.source);

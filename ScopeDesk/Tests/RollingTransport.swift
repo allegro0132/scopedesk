@@ -8,8 +8,9 @@ extension RollingTests {
         case none, tailCopy, headCopy, staleCursor, missingTail, wrongLength
     }
 
+    @discardableResult
     static func transportSchedule(_ directory:URL,rate:RollingRate,defect:Defect = .none,paced:Bool=false,
-                                  lastLag:UInt64?=nil) throws {
+                                  lastLag:UInt64?=nil,member:FleetPlan.Member?=nil) throws -> RollingMemory? {
         let pressure=(lastLag ?? 0)>=RollingBacklog.limit
         let source=directory.appendingPathComponent("\(rate.rawValue).transport")
         let records=try Data(contentsOf:source)
@@ -21,7 +22,7 @@ extension RollingTests {
         let laps=rate == .mb667 ? 17:1
         precondition(records.count==offset+frames*stride+128 && frames==lap*laps+3)
         let info=records.withUnsafeBytes {$0.loadUnaligned(as:PXIeRollingInfo.self)}
-        let memory=try RollingMemory(rate:rate,capacityMiB:rate.large ? 128:16)
+        let memory=try RollingMemory(rate:rate,capacityMiB:member?.windowMiB ?? (rate.large ? 128:16))
         let raw=UnsafeMutableRawPointer.allocate(byteCount:rate.mappedBytes,alignment:16)
         raw.initializeMemory(as:UInt8.self,repeating:0,count:rate.mappedBytes)
         defer {raw.deallocate()}
@@ -29,7 +30,7 @@ extension RollingTests {
         let c=UnsafeMutablePointer<PXIeRingControl>.allocate(capacity:1)
         c.initialize(to:PXIeRingControl())
         defer {c.deinitialize(count:1);c.deallocate()}
-        let reader=RollingReader(test:h,control:c,memory:memory,centers:info.centers)
+        let reader=RollingReader(test:h,control:c,memory:memory,centers:info.centers,id:member?.id.registryID ?? 0xcafe)
         let payload=(0..<(rate.block/2+PXIeStreamOverlap/2+73)).map {Int16($0%73)<<6}
         let bytes=UInt64(PXIeRingStride)*UInt64(laps)+UInt64(rate.block*3)
         let slot=Int(PXIeRollingSlotSize(rate.selector))
@@ -201,7 +202,7 @@ extension RollingTests {
             }
             precondition(PXIeRingCopied(c)==copied)
             precondition(memory.receipt==nil && memory.view(columns:20)==nil && PXIeRingStopping(c)==1)
-            return
+            return nil
         }
         guard defect == .none,let r=receipt else {fatalError("Accepted damaged transport")}
         try memory.seal(r)
@@ -242,6 +243,82 @@ extension RollingTests {
             print("Paced model · \(refreshed-2) updates / \(polls) polls · \(ratio) of nominal")
         }
         print("Transport model · \(rate.rawValue) MB/s · \(frames) frames · \(laps) lap(s) · \(r.acquiredBytes) bytes · \(r.elapsedHostUS) us · \(Int(r.acquiredBytes/r.elapsedHostUS)) MB/s host · \(refreshed) view checks")
+        return memory
+    }
+
+    // Independent hardware uses the same local ABI role on each port. Keep
+    // the real reader, lifecycle and replay checks, replacing only PCI I/O.
+    private final class Results:@unchecked Sendable {
+        private let lock=NSLock()
+        private var tracks=[FleetBinding:FleetRecording.Track]()
+        func add(_ track:FleetRecording.Track) {
+            lock.withLock {precondition(tracks.updateValue(track,forKey:track.id)==nil)}
+        }
+        func ordered(_ plan:FleetPlan) -> [FleetRecording.Track] {
+            lock.withLock {plan.members.compactMap {tracks[$0.id]}}
+        }
+    }
+    static func independentReceivers(_ dir:URL) throws {
+        let rates:[RollingRate]=[.mb200,.mb4,.mb20,.mb80]
+        let members=rates.indices.map {i in
+            FleetPlan.Member(id:.init(switchID:8,controller:11,port:[0,7,9,15][i],
+                registryID:0xc100+UInt64(i),serviceID:0x1000+UInt64(i),bdf:"\(10+i):0:0"),
+                rate:rates[i],windowMiB:[16,4,8,16][i])
+        }
+        let inventory=members.reversed().map {
+            FleetDevice(id:$0.id,state:.ready,referenceLocked:true,canReset:true,detail:"",
+                        version:309,routeCapacity:4)
+        }
+        let group=FleetPlan(id:UUID(),name:"Simulation - Independent rates",members:members)
+        let manager=FleetCoordinator(limit:2<<30)
+        let lease=try manager.begin(.capture(group),inventory:inventory)
+        let results=Results()
+        let jobs=DispatchGroup()
+        let broken=members[2].id
+        for m in members {
+            jobs.enter()
+            Thread.detachNewThread {
+                defer {jobs.leave()}
+                do {
+                    try lease.beginTransfer(m.id)
+                    let defect:Defect=m.id==broken ? .staleCursor:.none
+                    if let memory=try transportSchedule(dir,rate:m.rate,defect:defect,member:m) {
+                        guard let receipt=memory.receipt else {throw RollingMemory.invalid}
+                        let board=try SD200LiveRecording(fleet:memory,scale:nil,peers:[receipt],plan:group)
+                        results.add(.init(id:m.id,recording:board))
+                        manager.releaseMember(m.id,of:lease)
+                    } else {
+                        precondition(m.id==broken)
+                        manager.releaseMember(m.id,of:lease,failure:"Injected stale cursor")
+                    }
+                } catch {fatalError("\(m.id.label) failed: \(error)")}
+            }
+        }
+        precondition(jobs.wait(timeout:.now()+90) == .success)
+        manager.finish(lease)
+        let states=manager.reconcile(inventory)
+        precondition(states.filter {$0.state == .fault}.map(\.id)==[broken])
+        let recording=try FleetRecording(plan:group,tracks:results.ordered(group))
+        precondition(recording.missing==[broken] && recording.clock==nil && recording.starts.isEmpty)
+        let folder=dir.appendingPathComponent("partial.pxgroup")
+        let index=try recording.export(folder)
+        precondition(index.boards.map(\.file)==["P0.npy","P7.npy","P15.npy"])
+        let restored=try SD200LiveRecording.openGroup(folder)
+        precondition(restored.plan==group && restored.missing==[broken] && restored.clock==nil)
+        expectFailure {try restored.frame(broken,start:0,count:64)}
+        for member in members where member.id != broken {
+            let frame=try restored.frame(member.id,start:127,count:100)
+            let before=try recording.frame(member.id,start:127,count:100)
+            guard let dt=frame.intervalS else {throw RollingMemory.invalid}
+            precondition(frame.values==before.values && abs(dt*member.rate.samplesPerSecond-1)<1e-12 &&
+                         frame.metadata.details["physicalPort"]==String(member.id.port) &&
+                         frame.metadata.details["commonStart"]=="none")
+        }
+        var altered=group
+        altered.members[1].rate = .mb20
+        expectFailure {try FleetRecording(plan:altered,tracks:restored.tracks)}
+        expectFailure {try FleetRecording(plan:group,tracks:restored.tracks.reversed())}
+        print("Independent Live: four rates, one stale cursor, three saved histories and three separate time axes passed")
     }
 
     static func transportMatrix(_ path:String) throws {

@@ -449,6 +449,18 @@ def prepare(source, dest, host, team, snapshot, target, *, survey=False, tomic=F
     print(f'Topaz {target}  2={a}/{first:#x}  3={b}/{second:#x}  {FILE_SHA256}')
 
 
+def prepare_fleet(source, dest, host, team):
+    """The separate live Swift verifier generates the only allowed pin table."""
+    if host != "com.allegro.pxiehost" or not re.fullmatch(r"[A-Z0-9]{10}", team):
+        raise ValueError("Invalid fleet host or signing team")
+    with source.open("rb") as stream:
+        image = verified(stream.read(5926701))
+    with (dest / "topaz.cfg").open("xb") as out:
+        out.write(image)
+    with (dest / "TopazTarget.h").open("x") as out:
+        out.write(f'#define PXIE_HOST_APP "{team}.{host}"\n#define PXIE_TEAM "{team}"\n')
+
+
 if __name__ == '__main__':
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument('image', type=Path)
@@ -458,7 +470,12 @@ if __name__ == '__main__':
     args.add_argument('card', choices=('A', 'B', 'AB'))
     options = args.parse_args()
     try:
-        prepare(options.image, options.output, options.host, options.team, pxie.check(pxie.scan()), options.card,
-                survey=os.getenv('TOPAZ_SURVEY') == '1', tomic=os.getenv('TOPAZ_TOMIC') == '1')
+        if os.getenv('TOPAZ_FLEET') == '1':
+            if options.card != 'AB' or os.getenv('TOPAZ_RECONNECT') != '1':
+                raise ValueError("The fleet driver requires the verified chassis pin table")
+            prepare_fleet(options.image, options.output, options.host, options.team)
+        else:
+            prepare(options.image, options.output, options.host, options.team, pxie.check(pxie.scan()), options.card,
+                    survey=os.getenv('TOPAZ_SURVEY') == '1', tomic=os.getenv('TOPAZ_TOMIC') == '1')
     except (OSError, ValueError) as error:
         args.error(str(error))

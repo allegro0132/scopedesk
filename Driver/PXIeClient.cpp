@@ -503,8 +503,24 @@ kern_return_t rollingRequest(PXIeProbe *probe,PXIeClient_IVars *client,Port &por
         method<PXIeRolling4 || PXIeRollingDivisor(method)!=divider) return kIOReturnNotReady;
     uint32_t role=0;
     if (PXIeRollingPaired(method)) {
-        const bool first=state->attachment.isA();
-        if (first==state->attachment.isB() || !state->trim || !state->trim->ok() ||
+        bool first=state->attachment.isA();
+#ifdef PXIE_FLEET
+        if ((request>>48)==0x464c) {
+            const auto source=uint8_t(request>>32);
+            const auto members=uint16_t(request>>16);
+            const auto round=uint16_t(request);
+            if (members>devices.count || !devices.contains(source) ||
+                request!=PXIeFleetRollingRequest(round,state->attachment.port,source,members))
+                return kIOReturnBadArgument;
+            first=state->attachment.port==source;
+            request=PXIeRollingPairRequest(round);
+        } else if (!devices.a.enabled || !devices.b.enabled || first==state->attachment.isB()) {
+            return kIOReturnNotPermitted;
+        }
+#else
+        if (first==state->attachment.isB()) return kIOReturnNotPermitted;
+#endif
+        if (!state->trim || !state->trim->ok() ||
             state->edge || state->edgeRecords || state->jointSession || state->cross.attempted ||
             state->sense || state->tick) return kIOReturnNotPermitted;
         role=first ? PXIeLaunchSource:PXIeLaunchListener;
@@ -634,8 +650,7 @@ static bool freshCalibrated(PXIeProbe_IVars *state) {
     auto pci=state->pci;
     uint32_t prior=0;
     if (state->trim || state->sense || state->tick || state->launch || state->comparator || state->jointGate || state->analog || state->edge || state->edgeRecords ||
-        !state->calibration || !state->calibration->ok() || !devices.a.enabled || !devices.b.enabled ||
-        (!state->attachment.isA() && !state->attachment.isB()) ||
+        !state->calibration || !state->calibration->ok() || !moduleAllowed(state->attachment) ||
         !pci || !state->verified || !state->loadedHere || !state->compatible ||
         !state->started || !state->aligned || !state->pattern.matchesPattern() ||
         state->checked!=2 || state->previews.next!=1 || state->response.attempted ||
@@ -656,7 +671,8 @@ static bool fullPrerequisites(PXIeProbe_IVars *s,bool local,bool receiverPath,bo
         s->analog && s->analog->ok() &&
         (local || receiverPath || !s->analog->profile.split()) &&
         !s->edge && !s->edgeRecords && s->calibration && s->calibration->ok() &&
-        devices.a.enabled && devices.b.enabled && (s->attachment.isA() || s->attachment.isB()) &&
+        ((local || (allowRenew && receiverPath)) ? moduleAllowed(s->attachment) :
+            (devices.a.enabled && devices.b.enabled && (s->attachment.isA() || s->attachment.isB()))) &&
         s->pci && s->verified && s->loadedHere && s->compatible && s->started && s->aligned &&
         s->pattern.matchesPattern() && s->checked==2 && s->previews.next==1 && !s->response.attempted &&
         !s->quarantine && topaz::dma::link::acceptable(s->mapping) && s->link.wide && s->link.ok() &&
@@ -890,10 +906,14 @@ static kern_return_t inputLocked(PXIeClient_IVars *client,PXIeProbe *probe,uint6
                 !topaz::analog::burst::matches(s->analog->profile,uint32_t(request)))
                 return kIOReturnBadArgument;
         } else if constexpr (local) {
+            // Only the historical offset-return experiment depends on the
+            // physical A/B identity. Local references never export a line.
+            const bool physical=topaz::analog::manual::returnKey(uint32_t(request));
+            const bool a=physical ? devices.a.enabled && s->attachment.isA():moduleAllowed(s->attachment);
+            const bool b=physical && devices.b.enabled && s->attachment.isB();
             if (!topaz::analog::manual::SlotReport<Controller::target>::accepts(request,lease.history) ||
-                !topaz::analog::manual::matches(uint32_t(request),s->analog->profile.key(),
-                    devices.a.enabled && s->attachment.isA(),
-                    devices.b.enabled && s->attachment.isB())) return kIOReturnBadArgument;
+                !topaz::analog::manual::matches(uint32_t(request),s->analog->profile.key(),a,b))
+                return kIOReturnBadArgument;
         } else {
             PXIeTomicPlan plan{};
             if (!lease.accepts(s->attachment.entry,request) || receiver::requestedSlots(request)!=Controller::target ||
@@ -1199,9 +1219,10 @@ static kern_return_t alignClock(PXIeProbe *probe,PXIeProbe_IVars *s,IOUserClient
     return kIOReturnSuccess;
 }
 
-static bool canArmJoint(PXIeProbe_IVars *s) {
+static bool canArmJoint(PXIeProbe_IVars *s,bool grouped=false) {
+    if (grouped && (!s->inputLease.fresh() || s->fullPhase!=fast::Phase::fresh)) return false;
     if (s->fullPhase!=fast::Phase::fresh) return canContinueJoint(s);
-    return canArmFull(s,false,true) && s->analog->profile.word(0) && s->analog->profile.word(1) &&
+    return canArmFull(s,grouped,true) && s->analog->profile.word(0) && s->analog->profile.word(1) &&
            s->trim && s->trim->ok();
 }
 
@@ -1216,7 +1237,7 @@ static bool publishJoint(PXIeProbe *probe,const Controller &run) {
     const auto &b=e.sink;
     const auto &events=e.timing;
     const auto &last=run.last;
-    const bool source=s->attachment.isA();
+    const bool source=s->moduleJoint ? s->moduleSender:s->attachment.isA();
     const auto &control=source ? e.edge.control:b.control;
     const bool failed=s->fullPhase==fast::Phase::fault;
     auto d=OSDictionary::withCapacity(failed ? 125:26);
@@ -1265,7 +1286,9 @@ static bool publishJoint(PXIeProbe *probe,const Controller &run) {
         (!e.holdoff.code || put(d,"PXIeJointHoldoffTicks",e.holdoff.ticks())) &&
         (!e.window || put(d,"PXIeJointDeadlineUS",e.window==1 ? PXIeInputMediumUS:PXIeInputLongUS)) &&
         (!e.origin.code || put(d,"PXIeJointPretrigger",e.origin.before())));
-    const bool ok=observed && measured && extra && put(d,"PXIeJointPhase",uint32_t(s->fullPhase)) &&
+    const bool ok=observed && measured && extra &&
+        (!s->moduleJoint || put(d,"PXIeFleetJoint",1u)) &&
+        put(d,"PXIeJointPhase",uint32_t(s->fullPhase)) &&
         put(d,"PXIeJointChoice",source ? e.edge.selection:0u) &&
         put(d,"PXIeJointPreset",e.preset()) &&
         put(d,"PXIeJointSource",source) && put(d,"PXIeJointStage",source ? e.edge.stage:b.stage) &&
@@ -1372,11 +1395,21 @@ static kern_return_t jointCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint
         (fixed!=8 && client->jointInputEight) || (fixed!=16 && client->jointInputSixteen) ||
         ((fixed || burst) && client->joint)) return kIOReturnNotReady;
     auto out=args->scalarOutput;
-    const bool source=s->attachment.isA();
+    bool source=s->moduleJoint ? s->moduleSender:s->attachment.isA();
     const auto sequence=args->scalarInput[2];
     bool ok=false;
     if (selector==begin) {
-        if (run || !canArmJoint(s)) return kIOReturnNotReady;
+        const bool grouped=args->scalarInputCount==4;
+        if (run || !canArmJoint(s,grouped)) return kIOReturnNotReady;
+        if (grouped) {
+#ifdef PXIE_FLEET
+            const coupled::Request route{sequence,slots};
+            if (burst || !devices.joint(args->scalarInput[3],slots,s->attachment.port,source) ||
+                !route.accepts(source) || !route.fixed(source)) return kIOReturnBadArgument;
+#else
+            return kIOReturnNotPermitted;
+#endif
+        }
         const jointBurst::PassRequest pass{sequence};
         const bool series=steps==4 && pass.valid(s->jointSeries.phaseQualified);
         if (!s->jointSeries.fresh() && !series) return kIOReturnNotReady;
@@ -1388,8 +1421,8 @@ static kern_return_t jointCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint
             return kIOReturnNotReady;
         const auto base=series ? pass.base():sequence;
         if (!s->oscillator.mayAcquire(s->jointSeries,series,base,source)) return kIOReturnNotReady;
-        // Only the physical A entry can drive the reference. Check both
-        // the port tag and the requested mode before opening either card.
+        // Legacy acquisitions use the physical A entry. A group route
+        // explicitly binds each wire role to its pinned switch port.
         auto first=client->jointControl;
         auto last=first+1;
         const coupled::Request request{sequence,slots};
@@ -1435,6 +1468,8 @@ static kern_return_t jointCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint
             run->endpoint.passTicket=next.ticket();
             run->endpoint.pulse=series && pass.pulse();
         }
+        s->moduleJoint=grouped;
+        s->moduleSender=source;
         s->jointSession=true;
         s->jointSteps=steps;
         s->jointFixed=fixed;
@@ -1548,7 +1583,8 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
     if (!lock.flag || state->sense || state->tick || state->comparator) return kIOReturnBusy;
     const bool a=devices.a.enabled && state->attachment.isA();
     const bool b=devices.b.enabled && state->attachment.isB();
-    if (!(b || ((preview || rolling || depth || joint || startGate) && a))) return kIOReturnNotPermitted;
+    const bool localMemory=(rolling || full || joint) && moduleAllowed(state->attachment);
+    if (!localMemory && !(b || ((preview || rolling || depth || joint || startGate) && a))) return kIOReturnNotPermitted;
     // Return only the same CPU descriptor when the owner unmaps it after STOP.
     if (startGate && ivars->launchMemory) {
         if (ivars->gateMapping!=comparatorGate) return kIOReturnBusy;
@@ -1577,7 +1613,8 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
         }
         // The authenticated caller must map the immutable payload first.
         // A joint control page permanently excludes the stand-alone path.
-        if (!ivars->fullMemory || !ivars->fullPage || ivars->full || !canArmJoint(state))
+        if (!ivars->fullMemory || !ivars->fullPage || ivars->full ||
+            (!canArmJoint(state) && !canArmJoint(state,true)))
             return kIOReturnNotReady;
     } else if (full) {
         if (ivars->depthMemory || ivars->ringMemory || ivars->controlMemory ||
@@ -1686,9 +1723,14 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
 #ifdef PXIE_RESPONSE
     sequenced |= selector >= PXIeResponseMeta && selector <= PXIeResponseLast;
 #endif
+    unsigned expected=sequenced ? 3u:2u;
+#ifdef PXIE_FLEET
+    if (args && args->scalarInputCount==4 && (selector==PXIeJointBegin || selector==PXIeJointFourBegin ||
+        selector==PXIeJointInputEightBegin || selector==PXIeJointInputSixteenBegin)) expected=4;
+#endif
     if (!args || args->completion || args->structureInput || args->structureInputDescriptor ||
         args->structureOutputDescriptor || !args->scalarOutput || !args->scalarInput ||
-        args->scalarInputCount != (sequenced ? 3u : 2u) || args->scalarInput[0] != clientAPI) return kIOReturnBadArgument;
+        args->scalarInputCount != expected || args->scalarInput[0] != clientAPI) return kIOReturnBadArgument;
     auto probe = ivars->probe;
     if (!probe || !__atomic_load_n(&probe->ivars->online, __ATOMIC_ACQUIRE))
         return kIOReturnNotReady;
@@ -1707,7 +1749,8 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         // existing service to exit, never clear the fault or enable decoding.
         if (reset) {
             auto pci=state->pci;
-            if (state->jointSession || !pci || pci->Open(probe)!=kIOReturnSuccess) return kIOReturnBusy;
+            const bool sealedGroup=state->moduleJoint && state->fullPhase==fast::Phase::committed;
+            if ((state->jointSession && !sealedGroup) || !pci || pci->Open(probe)!=kIOReturnSuccess) return kIOReturnBusy;
             uint8_t bar=0;
             uint16_t command=0xffff;
             if (validTarget(pci,bar,state)) pci->ConfigurationRead16(4,&command);
@@ -2408,8 +2451,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
             auto pci=state->pci;
             uint32_t prior=0;
             if ((edge ? (!s || !s->ok() || s->profile.split()) : s!=nullptr) || e || !state->calibration ||
-                !state->calibration->ok() || !devices.a.enabled || !devices.b.enabled ||
-                (!state->attachment.isA() && !state->attachment.isB()) ||
+                !state->calibration->ok() || !moduleAllowed(state->attachment) ||
                 !pci || !state->verified || !state->loadedHere || !state->compatible ||
                 !state->started || !state->aligned || !state->pattern.matchesPattern() ||
                 state->checked!=2 || state->previews.next!=1 || state->response.attempted ||

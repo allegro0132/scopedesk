@@ -35,6 +35,7 @@ struct DeskHostBuild: Equatable, Sendable {
     let linkVersion: Int?
     let streamPreview: Bool
     let streamForward: Bool
+    let fleetDriver:Bool
 
     init?(_ info:[String:Any]) {
         guard info["CFBundleIdentifier"] as? String == DeskHostIdentity.identifier,
@@ -47,10 +48,12 @@ struct DeskHostBuild: Equatable, Sendable {
             linkVersion = api
             streamPreview = info["SD200RAMPreview"] as? String == "windows-1"
             streamForward = streamPreview && info["SD200RAMForward"] as? String == "frames-1"
+            fleetDriver = api==309 && build>=310 && info["PXIeFleetProtocol"] as? Int==1
         } else {
             linkVersion = nil
             streamPreview = false
             streamForward = false
+            fleetDriver = false
         }
     }
 

@@ -5,7 +5,8 @@
 // must have shut down before the source can start its own event transfer.
 template<unsigned slots=2> static void exercisePair(unsigned n,unsigned key,std::ofstream *file,unsigned issue=0,
                          unsigned failA=0,unsigned failB=0,unsigned requestB=0,bool mixed=false,unsigned option=0,
-                         unsigned badRead=0,unsigned xorBits=0,unsigned interval=0,unsigned window=0,bool receiptsOnly=false) {
+                         unsigned badRead=0,unsigned xorBits=0,unsigned interval=0,unsigned window=0,bool receiptsOnly=false,
+                         unsigned receiver=457) {
     topaz::record::Holdoff holdoff{interval};
     topaz::record::Origin origin{option};
     constexpr unsigned alternate=slots==4 ? 2:4;
@@ -36,7 +37,7 @@ template<unsigned slots=2> static void exercisePair(unsigned n,unsigned key,std:
             trim.encode(meta,id);
             file->write(reinterpret_cast<const char *>(meta),sizeof meta);
         };
-        save(cal,s,456); save(table,t,457);
+        save(cal,s,456); save(table,t,receiver);
     }
     unsigned released=0;
     auto cleanup=[&](auto *pool,const auto &bus) {
@@ -65,6 +66,8 @@ template<unsigned slots=2> static void exercisePair(unsigned n,unsigned key,std:
     assert(released==1 && e.natural && e.expired==(n<slots) && e.records()==n);
     const auto &h=e.exporter;
     NaturalB b(n,slots);
+    b.entry=receiver;
+    b.waitGrants=receiver==458 ? 20:0;
     b.window=window;
     b.time=b.board.time=1270000;
     b.board.expectedPre=a.board.expectedPre;
@@ -82,10 +85,10 @@ template<unsigned slots=2> static void exercisePair(unsigned n,unsigned key,std:
     b.stopAt=(n==slots ? h.finishTicket:h.observed)+200;
     b.lineRemoved=h.finishTicket+200;
     for (unsigned i=0;i<slots;++i) b.board.incoming[i]=i<n ? a.inputEdge[i]:UINT64_MAX;
-    assert(right->begin(other,457));
+    assert(right->begin(other,receiver));
     auto &z=right->endpoint;
     bool ok=z.acquire(&b,7,b,&b.board.available,false,&table,&t,b.gates,b.gates+1,b,cleanup,
-                       {tag|3|(requestB ? (uint64_t(requestB|0x80000000u)<<8):0),slots},b.gates+2,b.gates+3,preview.get(),457);
+                       {tag|3|(requestB ? (uint64_t(requestB|0x80000000u)<<8):0),slots},b.gates+2,b.gates+3,preview.get(),receiver);
     assert(!b.cmd && released==2 && !b.board.txWrites && !b.board.arm);
     if (badRead) {
         assert(!ok && !z.ready() && b.statusReads>=badRead);
@@ -338,6 +341,21 @@ template<unsigned slots> static void extended(unsigned window,std::ofstream *fil
                 window*100,slots,runs,rejected);
 }
 int main(int argc,char **argv) {
+    if ((argc==3 || argc==4) && !std::strcmp(argv[1],"--modules")) {
+        std::ofstream stream(argv[2],std::ios::binary);
+        assert(stream.good());
+        for (unsigned n:{0,1,2}) exercisePair(n,515,&stream);
+        assert(stream.good());
+        if (argc==4) {
+            // A second device sees the exact same transmitter events and
+            // waits for the first receiver before returning its own journal.
+            std::ofstream second(argv[3],std::ios::binary);
+            assert(second.good());
+            for (unsigned n:{0,1,2}) exercisePair(n,515,&second,0,0,0,0,false,0,0,0,0,0,false,458);
+            assert(second.good());
+        }
+        return 0;
+    }
     if (argc==3 && !std::strcmp(argv[1],"--plans")) {
         std::ofstream stream(argv[2],std::ios::binary);
         assert(stream.good());

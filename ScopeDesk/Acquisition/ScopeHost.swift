@@ -22,7 +22,7 @@ enum ScopeHost {
         guard accepts(arguments) else { throw ScopeError(L("Unsupported host command or target.")) }
         #if PXIE_NATIVE_DESK
         return try SD200Native.read(arguments)
-        #else
+        #elseif os(macOS)
         guard FileManager.default.isExecutableFile(atPath: executable.path) else {
             throw ScopeError(L("Could not find /Applications/PXIeHost.app. Check the host installation."))
         }
@@ -30,6 +30,8 @@ enum ScopeHost {
         task.executableURL = executable
         task.arguments = arguments
         return try collect(task)
+        #else
+        throw ScopeError(L("This build opens recordings and examples only."))
         #endif
     }
 

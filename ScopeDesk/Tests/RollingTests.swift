@@ -329,6 +329,10 @@ import Foundation
             try pairedMatrix(URL(fileURLWithPath:CommandLine.arguments[2]),rate:rate)
             return
         }
+        if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--independent" {
+            try independentReceivers(URL(fileURLWithPath:CommandLine.arguments[2]))
+            return
+        }
         if CommandLine.arguments.count==3,CommandLine.arguments[1]=="--transport" {
             try transportMatrix(CommandLine.arguments[2])
             return

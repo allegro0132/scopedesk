@@ -343,14 +343,6 @@ struct PadHardware: View {
 
 }
 
-struct PadLabelStyle: LabelStyle {
-    let iconOnly: Bool
-    func makeBody(configuration:Configuration) -> some View {
-        if iconOnly {Label(configuration).labelStyle(.iconOnly)}
-        else {Label(configuration).labelStyle(.titleAndIcon).lineLimit(1)}
-    }
-}
-
 private struct PadGuide: View {
     @Environment(\.dismiss) private var dismiss
     var body: some View {

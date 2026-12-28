@@ -63,6 +63,11 @@ struct DeskNavigation: View {
         let inLive = desk.showingLive && desk.playback == nil
         let device = desk.devices.displaying && !inLive && desk.playback == nil
         HStack(spacing: 2) {
+            #if PXIE_NATIVE_DESK && os(macOS)
+            tab(L("Groups"),"square.stack.3d.up","openGroups",false) {
+                desk.presentFleet()
+            }.disabled(desk.locked || desk.readingTables || desk.squareSource != nil || desk.squareLease != nil)
+            #endif
             tab(L("Hardware"), "cpu", "hardwareSettings", device && !desk.devices.bufferMode) {
                 if let hardware { hardware() } else { leaveResult(); desk.openHardwareSettings() }
             }.disabled(hardware == nil && desk.locked)

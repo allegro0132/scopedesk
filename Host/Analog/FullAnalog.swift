@@ -104,6 +104,21 @@ struct FullAnalogRecord {
     var base: Int { first*8/128*128 }
     var anchor: Int { base + 8*(origin.before-PXIeRecordPoints/2) }
 
+    /// Coarse counters have unrelated epochs. A shared analog edge also
+    /// carries a sender fine position which may borrow one 800 ps group.
+    /// Preserve its sign. A passive listener must use its coarse boundary.
+    func phaseOrigin(to listener:Self) -> (sender:Int,listener:Int,ticks:Int64)? {
+        func group(_ record:Self) -> Int {
+            record.first+record.origin.before-8*Int(record.reference-record.start)
+        }
+        let fine=group(self)
+        guard group(listener)==0,listener.timing==nil,let t=timing,t.divisor==1,
+              t.referenceGroup==first+origin.before,t.maxCode>t.minCode,
+              fine==Int(floor((Double(t.phase)-Double(t.clampedCode-t.minCode)/Double(t.maxCode-t.minCode))/2))
+        else {return nil}
+        return (fine,0,Int64(listener.reference)-Int64(reference))
+    }
+
     struct Read {
         let seek,skip,keep: Int
     }

@@ -71,6 +71,7 @@ constexpr unsigned version = 4;
 #include <DriverKit/OSData.h>
 #include "Topaz/TopazDevice.hpp"
 #include "TopazChassis.h"
+#ifndef PXIE_FLEET
 static_assert(PXIE_PIN_A == PXIE_ENTRY_A && PXIE_PIN_B == PXIE_ENTRY_B);
 #ifdef PXIE_TOPAZ_CLIENT
 static_assert(PXIE_PIN_BDF_A == PXIE_BDF_A && PXIE_PIN_BDF_B == PXIE_BDF_B);
@@ -80,6 +81,7 @@ constexpr topaz::Pair devices{{PXIE_ENTRY_A, PXIE_PIN_BDF_A, true},
                                {PXIE_ENTRY_B, PXIE_PIN_BDF_B, true}};
 #endif
 
+#endif
 // No tunnel identifier is published. Never fall back to a PCI entry ID
 // alone in a chassis-bound build, even on the boot that built the driver.
 static bool sameChassis(IOPCIDevice *pci)
@@ -146,7 +148,7 @@ kern_return_t IMPL(PXIeProbe, Start)
                     !(link & 0xf) || !(link & 0x3f0))
                     status = kIOReturnNotReady;
             }
-#ifdef PXIE_ENTRY_A
+#if defined(PXIE_ENTRY_A) || defined(PXIE_FLEET)
             identity.status = pxie::IDStatus::ineligible;
             uint64_t entry = 0;
             if (status == kIOReturnSuccess && subsystem == pxie::twoChannel &&
@@ -219,6 +221,10 @@ kern_return_t IMPL(PXIeProbe, Start)
             !put(props, "PXIeFPGASignature", identity.fpgaSignature) ||
 #if defined(PXIE_IPAD) && !defined(PXIE_TOPAZ_CLIENT)
             !put(props, "PXIeiPadSurvey", 1) ||
+#endif
+#ifdef PXIE_FLEET
+            !put(props, "PXIeFleetProtocol", attachment.entry ? 1 : 0) ||
+            !put(props, "PXIeFleetSlots", devices.count) ||
 #endif
 #ifdef PXIE_PIN_CHASSIS
             !put(props, "PXIeChassisPort", attachment.port) ||

@@ -18,6 +18,24 @@ struct PadShare: Identifiable {
     let url: URL
 }
 
+struct PadLabelStyle: LabelStyle {
+    let iconOnly: Bool
+    func makeBody(configuration:Configuration) -> some View {
+        if iconOnly {Label(configuration).labelStyle(.iconOnly)}
+        else {Label(configuration).labelStyle(.titleAndIcon).lineLimit(1)}
+    }
+}
+
+enum PadNavigation {
+    #if PXIE_PAD_MINI
+    static var home: String {L("Library")}
+    static var back: String {L("Back to library")}
+    #else
+    static var home: String {L("Devices")}
+    static var back: String {L("Back to devices")}
+    #endif
+}
+
 struct PadShareView: UIViewControllerRepresentable {
     let item: PadShare
     func makeUIViewController(context: Context) -> UIActivityViewController {
@@ -61,12 +79,16 @@ struct PadWorkspace: View {
     @Environment(\.scenePhase) private var phase
     @State private var section = Section.devices
     @State private var sharing: PadShare?
-    @State private var drain: UIBackgroundTaskIdentifier = .invalid
     private enum Section {
-        case devices, live, clip, example(PadExample), document(PadDocument)
+        case devices, example(PadExample), document(PadDocument)
+        #if !PXIE_PAD_MINI
+        case live, clip
+        #endif
     }
 
     private var working: Bool {owner.busy || owner.continuous != nil}
+    #if !PXIE_PAD_MINI
+    @State private var drain: UIBackgroundTaskIdentifier = .invalid
     private func finishBackgroundWork() {
         if drain != .invalid {
             UIApplication.shared.endBackgroundTask(drain)
@@ -85,6 +107,7 @@ struct PadWorkspace: View {
         owner.stop()
         owner.suspendDevices()
     }
+    #endif
 
     var body: some View {
         content
@@ -92,6 +115,7 @@ struct PadWorkspace: View {
             .background(DeskColor.background.ignoresSafeArea())
             .foregroundStyle(DeskColor.ink)
             .tint(DeskColor.accent)
+            #if !PXIE_PAD_MINI
             .task {
                 owner.presentLive()
                 #if !targetEnvironment(simulator)
@@ -125,6 +149,7 @@ struct PadWorkspace: View {
             .onChange(of:owner.liveSaved) { _, url in
                 if let url, phase == .active {sharing = PadShare(url:url)}
             }
+            #endif
             .fileImporter(isPresented:$owner.choosingFile,allowedContentTypes:[.data,.folder]) { result in
                 do {open(try result.get())}
                 catch {owner.error = error.localizedDescription}
@@ -148,6 +173,10 @@ struct PadWorkspace: View {
 
     @ViewBuilder private var content: some View {
         switch section {
+        #if PXIE_PAD_MINI
+        case .devices:
+            PadLibrary(language:language,choose:owner.choose,open:open,example:{section = .example($0)})
+        #else
         case .devices:
             PadHardware(owner:owner,language:language,share:$sharing,
                         example:{section = .example($0)},history:{section = .live},
@@ -163,6 +192,7 @@ struct PadWorkspace: View {
             if let clip=owner.streamClip {
                 PadFeedScreen(owner:owner,source:.clip(clip),title:L("Single capture"),back:devices)
             } else {ProgressView().onAppear {devices()}}
+        #endif
         case .example(let kind):
             PadOffline(owner:owner,example:kind,back:devices).id(kind)
         case .document(let document):
@@ -196,7 +226,7 @@ private struct PadOffline: View {
                     } else if started && !desk.locked {
                         Text(desk.status).foregroundStyle(DeskColor.muted)
                     } else {ProgressView(L("Waiting for samples…"))}
-                    Button(L("Back to devices"),action:back).buttonStyle(.bordered)
+                    Button(PadNavigation.back,action:back).buttonStyle(.bordered)
                 }.padding()
             }
         }

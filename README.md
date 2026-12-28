@@ -2,11 +2,17 @@
 
 [English user guide](ScopeDesk/Manual/en/README.md) · [Acquisition and playback](ScopeDesk/Manual/en/Docs/Acquisition.md) · [Chinese README and full test history](README.zh-CN.md)
 
-The [iPad Pro development target](ScopeDesk/iPad/README.md) includes a read-only DriverKit survey for the PXIe-8379 and a separate chassis-bound acquisition build. The Thunderbolt 2 adapter path and DMA on a physical iPad still need verification.
+The [iPad mini app](ScopeDesk/iPad/README.md) opens recordings and examples for touch analysis without a hardware driver. The separate iPad Pro target contains a read-only PXIe-8379 survey. The Thunderbolt 2 adapter path and DMA on a physical iPad Pro still need verification.
 
-ScopeDesk turns a Mac connected to a PXIe-8379 and two PXIe-5160 digitizers into a four-channel oscilloscope. The signed macOS app includes the DriverKit extension. The Mac handles device setup, acquisition, DMA transfers, analysis and playback locally.
+ScopeDesk connects an Apple Silicon Mac directly to PXIe-5160 digitizers through a PXIe-8379. The signed macOS app includes the DriverKit extension. Device setup, acquisition, DMA transfers, analysis and playback all run on the Mac.
 
-The current driver expects two dual-input PXIe-5160 modules, even when capturing from just one. Card A sits on downstream port 2 and card B on port 3. Each card reports two 1,024 MiB memory banks in its [hardware inventory](docs/inventory.md).
+## Acquisition groups on macOS
+
+The [group build](docs/fleet.md) supports one or more dual-input PXIe-5160 modules under one 8379. Open [Groups](ScopeDesk/Manual/en/Docs/Acquisition.md#one-module-or-an-acquisition-group) to initialize or reset a single module and create groups by switch port. Disjoint groups can run concurrently. Live supports independent rates and rolling RAM windows. Buffer captures full-rate segments. For a shared start or analog trigger, choose one source and one or more listeners. The chassis supplies PXI_Clk10 and one group at a time can use PXI_Trig0.
+
+Run `bash test.sh --fleet` to exercise the models and produce sample `.pxgroup` recordings for offline playback. A new chassis layout requires a matching local build and signature. Timing with three or more modules has only been checked in simulation. Phase correction operates on recorded samples and preserves the original codes.
+
+The instructions below cover the hardware-tested A/B package. It expects two dual-input PXIe-5160 modules even when capturing from just one. Card A sits on downstream port 2 and card B on port 3. Each card reports two 1,024 MiB memory banks in its [hardware inventory](docs/inventory.md).
 
 ## Getting started
 

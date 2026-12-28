@@ -36,7 +36,7 @@ struct PadScope: View {
                     }.frame(maxWidth:.infinity,maxHeight:.infinity).background(DeskColor.well)
                     if wide && showPanel {
                         DeskDivider(vertical:true)
-                        PadInspector(desk:desk).frame(width:336).background(DeskColor.panel)
+                        PadInspector(desk:desk).frame(width:width<1160 ? 302:336).background(DeskColor.panel)
                     }
                 }
             }
@@ -76,7 +76,7 @@ struct PadScope: View {
         HStack(spacing:narrow ? 2:12) {
             if let back {
                 Button {desk.stop();back()} label:{
-                    Label(L("Devices"),systemImage:"chevron.backward").frame(minWidth:42,minHeight:44)
+                    Label(PadNavigation.home,systemImage:"chevron.backward").frame(minWidth:44,minHeight:44)
                 }.labelStyle(PadLabelStyle(iconOnly:narrow)).disabled(desk.busy && !desk.running)
                     .accessibilityIdentifier("pad.back")
             } else {PulseMark().frame(width:30,height:26)}

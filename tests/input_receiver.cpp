@@ -174,7 +174,8 @@ static void run(const AnalogCal &cal,const analog::Sweep &s,unsigned key,unsigne
 
 int main(int argc,char **argv) {
     const bool mixed=argc==3 && !std::strcmp(argv[2],"--mixed");
-    assert(argc==1 || argc==2 || mixed);
+    const bool module=argc==3 && !std::strcmp(argv[2],"--module");
+    assert(argc==1 || argc==2 || mixed || module);
     std::ofstream output;
     if (argc>=2) output.open(argv[1],std::ios::binary);
     for (unsigned p=0;p<=unsigned(RPhase::fault);++p) for (bool local:{true,false}) checkGate(RPhase(p),local);
@@ -190,6 +191,16 @@ int main(int argc,char **argv) {
     save(meta);save(cal.image);
     trim.encode(meta,entry);
     save(meta);
+    if (module) {
+        auto s=frontCheck(cal,1000,20);
+        s.encode(meta,entry);
+        save(meta);
+        for (const auto &f:s.frame) save(f.raw);
+        const auto key=pxieInputSetpoint(1000,0,1,0,PXIeStampAPI);
+        assert(key);
+        run(cal,s,key,2,0,output);
+        return 0;
+    }
     if (mixed) {
         // Both source orders, different ranges and bandwidths, with the
         // loaded path on one input only. Leave the other at 1 MΩ.

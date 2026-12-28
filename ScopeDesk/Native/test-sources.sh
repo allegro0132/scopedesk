@@ -1,3 +1,3 @@
 source ScopeDesk/Native/client-sources.sh
 testNativeFlags=("${clientFlags[@]}")
-testNativeSources=(Host/ExtensionRequest.swift "${clientSources[@]}")
+testNativeSources=(Host/FleetNative.swift Host/FleetInspection.swift Host/Trigger/JointGroup.swift Host/ExtensionRequest.swift "${clientSources[@]}")

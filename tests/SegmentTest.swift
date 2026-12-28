@@ -543,7 +543,16 @@ import Foundation
             reject {_=try source(tooLong).audit(replay:true)}
         }
         var wrongRX=header
-        wrongRX[13]=FullAnalogAudit.packed(attempt>1 ? 2:0x3c076,0x3c076)
+        // From v305 a standalone receiver may start from the idle state
+        // left by Live. Only a continuation requires that exact state.
+        if attempt<=1 {
+            precondition(!InputWait.once.acceptsInitialRX(0x3c076,version:304))
+            precondition(InputWait.once.acceptsInitialRX(0x3c076,version:305))
+            var afterLive=header
+            afterLive[13]=FullAnalogAudit.packed(0x3c076,0x3c076)
+            _=try InputReport.decode(afterLive,profile:profile,choice:choice,transfers:summary.physicalReads)
+        }
+        wrongRX[13]=FullAnalogAudit.packed(attempt>1 ? 2:0x3c077,0x3c076)
         reject {_=try InputReport.decode(wrongRX,profile:profile,choice:choice,transfers:summary.physicalReads)}
         precondition(r.fields["InputEventBytes"]==count*40 && r.fields["InputMaster"]==1)
         let row=view.merging(r.fields){_,b in b}

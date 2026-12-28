@@ -38,7 +38,9 @@ extension ScopeFrame {
         let independent = suffix == estimatedABMV || suffix == modelABMV
         let estimate = !math && (suffix == estimatedMV || suffix == modelMV || independent)
         let corrected = fir != nil
-        let unit = fir?.unit ?? (estimate ? estimatedMV : signedDMA ? "code" : averaged ? String(suffix.dropFirst(5)) : suffix)
+        let group=GroupView(rawValue:suffix)
+        let groupRate=group==nil ? nil:groupDivisor(names)
+        let unit = fir?.unit ?? (estimate ? estimatedMV : signedDMA || group != nil ? "code" : averaged ? String(suffix.dropFirst(5)) : suffix)
         guard !averaged || !raw else { throw ScopeError(L("Individual raw codes cannot be recovered from averaged samples.")) }
         let mean = streamMeanSpec(for: names)
         let streamMean = mean != nil
@@ -59,10 +61,16 @@ extension ScopeFrame {
         let twoCards = jointStream || Set(names).isSubset(of: jointLanes) || Set(names).isSubset(of: jointPairs)
         let paired = Set(names).isSubset(of: pairNames) || Set(names).isSubset(of: jointPairs)
         let lanes = Set(names).isSubset(of: laneNames) || Set(names).isSubset(of: jointLanes)
-        guard !nominal || corrected || ((signedDMA || estimate) && (lanes || paired || streamMean || streamPair != nil)) else {
+        guard !nominal || corrected || groupRate != nil || ((signedDMA || estimate) && (lanes || paired || streamMean || streamPair != nil)) else {
             throw ScopeError(L("Invalid CSV header, unit, or selection."))
         }
-        if corrected {
+        if let group {
+            guard nominal,let groupRate,group.accepts(divisor:groupRate,count:names.count),
+                  group == .original || !raw else {
+                throw ScopeError(L("Invalid CSV header, unit, or selection."))
+            }
+            valid=group == .original ? -512...511:nil
+        } else if corrected {
             guard nominal,!raw,fir?.accepts(names,simulated:simulatedCode)==true else {
                 throw ScopeError(L("Invalid CSV header, unit, or selection."))
             }
@@ -122,6 +130,7 @@ extension ScopeFrame {
                 // The code bound is independent of the input voltage range.
                 // Preserve estimates on wide ranges and 10× probe views.
                 if let fir,abs(x)>(fir == .codes ? 4096:1e6) {return fail()}
+                if let group,group != .original,abs(x)>4096 {return fail()}
                 if let valid {
                     guard x >= Double(valid.lowerBound), x <= Double(valid.upperBound),
                           averaged || Int(exactly: x) != nil else { return fail() }
@@ -139,6 +148,14 @@ extension ScopeFrame {
             }
             var step = (t1 - t0) / Double(rows - 1)
             let tolerance = max(step * 1e-5, 4 * max(t0.ulp, t1.ulp))
+            if let d=groupRate {
+                let period=Double(d)/2.5e9
+                guard abs(step-period)<=period*1e-5,max(t0.ulp,t1.ulp)*8<period,
+                      d==1 || t0>=0,abs(t0-(t0/period).rounded()*period)<=tolerance else {
+                    throw ScopeError(L("The CSV file has uneven time intervals or missing samples."))
+                }
+                step=period
+            }
             if corrected {
                 guard abs(step-4e-10)<=4e-15 else {
                     throw ScopeError(L("The CSV file has uneven time intervals or missing samples."))
@@ -172,6 +189,7 @@ extension ScopeFrame {
             dt = step
         }
         var details = ["firstSample": String(base), "availableSamples": String(rows)]
+        if let group,let d=groupRate {group.describe(&details,divisor:d)}
         if simulatedCode { details["simulated"]="true" }
         if signedDMA { details["encoding"] = streamMean ? "mean-signed10" : "signed10" }
         if let divisor=streamPair {

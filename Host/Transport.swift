@@ -105,6 +105,9 @@ struct Preflight: Encodable {
         self.plan = plan
         var boards = [String: CardBudget]()
         var blockers = chassis.errors
+        if chassis.cards.map(\.port) != [2,3] {
+            blockers.append("The A/B preflight requires P2 and P3. Use ScopeDesk acquisition groups for this layout.")
+        }
         if blockers.isEmpty {
             for (name, card) in zip(["A", "B"], chassis.cards) {
                 boards[name] = CardBudget(card, board: name, plan: plan)

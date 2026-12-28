@@ -1258,7 +1258,9 @@ struct SD200Plan {
     static var changed: ScopeError { ScopeError(L("The selected card, acquisition order or driver binding changed.")) }
 
     static func checkedHost() throws {
-        #if os(iOS)
+        #if PXIE_PAD_MINI
+        throw changed
+        #elseif os(iOS)
         try SD200Native.checkIdentity()
         #else
         guard let rule = DeskHostIdentity.verifiedRule() else {
@@ -1283,11 +1285,13 @@ struct SD200Plan {
         try checkedHost()
         #if PXIE_NATIVE_DESK
         return try SD200Native.cached(args)
-        #else
+        #elseif os(macOS)
         let process=Process()
         process.executableURL=ScopeHost.executable
         process.arguments=args
         return try ScopeHost.collect(process)
+        #else
+        throw changed
         #endif
     }
 
@@ -1859,6 +1863,9 @@ struct SD200Plan {
 
     func run(previous: URL?, stop: SD200Stop, monitor:SD200StreamMonitor?=nil,
              finite:FullReadMonitor?=nil,memory:StreamMemory?=nil,previousPair:StreamMemory?=nil) throws -> SD200Result {
+        #if PXIE_PAD_MINI
+        throw Self.changed
+        #else
         try Self.checkedHost()
         if pfi1 {
             #if PXIE_NATIVE_DESK
@@ -2437,6 +2444,7 @@ struct SD200Plan {
         }
         try memory?.seal()
         return SD200Result(status:after, folder:folder, recording:output, duoNoStart:duoNoStart, noStart:noStart, quietLevels:quietLevels, report:diagnostic, readbacks:readbacks,tickChecks:tickChecks,startCheck:startCheck,gateCheck:gateCheck,comparatorChecks:comparatorChecks,centerChecks:centerChecks,manuals:manuals,bursts:bursts,inputs:inputs)
+        #endif
     }
 }
 
@@ -2504,7 +2512,7 @@ extension FullTriggerChoice {
 }
 
 
-#if !PXIE_NATIVE_DESK
+#if !PXIE_NATIVE_DESK && os(macOS)
 /// Keep samples off the filesystem even in the standalone app. Transfer a
 /// validated image using two unidirectional pipes. When supported, stage
 /// frames as they arrive and wait for the closed image before publication.
@@ -2688,38 +2696,41 @@ extension SD200Target {
         let names=["A","B"]
         var next:Int?
         for (i,c) in cards.enumerated() {
-            let p=c.probe
-            guard p["PCICommand"]==0,p["Recheck"]==2,
-                  RingFront.settings(p)==PXIeRollingFront,
-                  p["PatternMatched"]==1,p["PatternRestored"]==1,p["RecheckRestored"]==1,
-                  !p.keys.contains(where:{ key in
-                      ["Record","Ring","Stream","PFI1","Cross","Depth","Joint","Manual","Fast",
-                       "Edge","Sense","Tick","Launch","Comparator","Gate","Listen"].contains(where:key.hasPrefix)
-                  }) else {return nil}
-            if !p.keys.contains(where:{$0.hasPrefix("Rolling")}) {
-                if names[i]==card {next=1}
-                continue
-            }
-            guard let n=p["RollingRound"],(1...65535).contains(n),
-                  let selector=p["RollingMethod"],selector>0,
-                  let rate=RollingRate.allCases.first(where:{Int($0.method)==selector ||
-                      (version>=RollingRate.pairVersion && $0.pairSelector==UInt64(selector) && p["RollingHighWater"]==1)}),
-                  version>=rate.firstVersion,
-                  let frames=p["RollingFrames"],(1...Int(PXIeRollingMaxFrames)).contains(frames),
-                  let stop=p["RollingStop"],let raw=p["RollingRaw"],stop>=raw,raw>0,
-                  let old=p["RollingPrevious"],old>=0,old%64==0,(n==1)==(old==0),
-                  p["RollingReady"]==1,p["RollingRestored"]==1,p["RollingReturned"]==1,
-                  p["RollingFailure"]==0,p["RollingRetained"]==0,p["RollingIssue"]==0,
-                  p["RollingClock"]==31,p["RollingRatio"]==0x02000000|rate.divisor,
-                  p["RollingFront"]==PXIeRollingFront,
-                  (1...PXIeBulkSlots).contains(p["RollingHighWater"] ?? 0),
-                  PXIeRollingBoundary(rate.selector,UInt32(frames))==1 else {return nil}
-            var last=PXIeRollingPath()
-            guard PXIeRollingAt(rate.selector,UInt32(frames-1),&last)==1,
-                  p["RollingBytes"]==Int(last.end),PXIeRollingWithin(&last,UInt64(raw))==1,
-                  PXIeRollingWithin(&last,UInt64(stop))==1 else {return nil}
-            if names[i]==card {next=n+1}
+            guard let n=Self.nextRollingRound(c.probe,version:version) else {return nil}
+            if names[i]==card {next=n}
         }
         return next
+    }
+
+    static func nextRollingRound(_ p:[String:Int],version:Int) -> Int? {
+        guard p["PCICommand"]==0,p["Recheck"]==2,
+              RingFront.settings(p)==PXIeRollingFront,
+              p["PatternMatched"]==1,p["PatternRestored"]==1,p["RecheckRestored"]==1,
+              !p.keys.contains(where:{ key in
+                  ["Record","Ring","Stream","PFI1","Cross","Depth","Joint","Manual","Fast",
+                   "Edge","Sense","Tick","Launch","Comparator","Gate","Listen"].contains(where:key.hasPrefix)
+              }) else {return nil}
+        if !p.keys.contains(where:{$0.hasPrefix("Rolling")}) {
+            return 1
+        }
+        guard let n=p["RollingRound"],(1...65535).contains(n),
+              let selector=p["RollingMethod"],selector>0,
+              let rate=RollingRate.allCases.first(where:{Int($0.method)==selector ||
+                  (version>=RollingRate.pairVersion && $0.pairSelector==UInt64(selector) && p["RollingHighWater"]==1)}),
+              version>=rate.firstVersion,
+              let frames=p["RollingFrames"],(1...Int(PXIeRollingMaxFrames)).contains(frames),
+              let stop=p["RollingStop"],let raw=p["RollingRaw"],stop>=raw,raw>0,
+              let old=p["RollingPrevious"],old>=0,old%64==0,(n==1)==(old==0),
+              p["RollingReady"]==1,p["RollingRestored"]==1,p["RollingReturned"]==1,
+              p["RollingFailure"]==0,p["RollingRetained"]==0,p["RollingIssue"]==0,
+              p["RollingClock"]==31,p["RollingRatio"]==0x02000000|rate.divisor,
+              p["RollingFront"]==PXIeRollingFront,
+              (1...PXIeBulkSlots).contains(p["RollingHighWater"] ?? 0),
+              PXIeRollingBoundary(rate.selector,UInt32(frames))==1 else {return nil}
+        var last=PXIeRollingPath()
+        guard PXIeRollingAt(rate.selector,UInt32(frames-1),&last)==1,
+              p["RollingBytes"]==Int(last.end),PXIeRollingWithin(&last,UInt64(raw))==1,
+              PXIeRollingWithin(&last,UInt64(stop))==1 else {return nil}
+        return n+1
     }
 }

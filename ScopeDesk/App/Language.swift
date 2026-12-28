@@ -33,7 +33,17 @@ import Combine
         observer = center.publisher(for: NSLocale.currentLocaleDidChangeNotification)
             .merge(with: center.publisher(for: activated))
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.refreshSystem() }
+            .sink { [weak self] _ in self?.refreshPreferences() }
+    }
+
+    private func refreshPreferences() {
+        #if os(iOS)
+        // Settings.bundle writes to this app's defaults while it is inactive.
+        // Read the selection without writing it back or rebuilding the workspace.
+        let saved = defaults.string(forKey: Self.preferenceKey).flatMap(ScopeLanguage.init) ?? .system
+        if choice != saved { choice = saved }
+        #endif
+        refreshSystem()
     }
 
     func choose(_ language: ScopeLanguage) {

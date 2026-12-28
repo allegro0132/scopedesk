@@ -75,10 +75,57 @@ struct ScopeFrame: Sendable {
     static func jointStreamLabels(_ divisor:Int) -> [String] {
         ["A","B"].flatMap {card in streamPairLabels(divisor).map {card+$0}}
     }
+    static let sharedDivisors=[2500,500,125,50,40,38,37,36]
     static func jointStreamDivisor(for names:[String]) -> Int? {
         guard (1...4).contains(names.count),Set(names).count==names.count else {return nil}
         let subset=Set(names)
-        return [2500,500,125,50,40,38,37,36].first {subset.isSubset(of:jointStreamLabels($0))}
+        return sharedDivisors.first {subset.isSubset(of:jointStreamLabels($0))}
+    }
+    // Preserve port, ADC pair and decimation when selecting only one trace.
+    // A CSV can carry these labels but cannot prove an actual trigger event.
+    static func groupDivisor(_ names:[String]) -> Int? {
+        guard (1...8).contains(names.count) else {return nil}
+        var seen=Set<Int>()
+        var divisor:Int?
+        for name in names {
+            guard name.hasPrefix("P"),let port=Int(name.dropFirst().prefix(while:{$0.isNumber})),
+                  (0...255).contains(port),port != 4,seen.insert(port).inserted,
+                  name.hasPrefix("P\(port)Pair") else {return nil}
+            let label=String(name.dropFirst(1+String(port).count))
+            let d=pairNames.contains(label) ? 1:sharedDivisors.first {streamPairLabels($0).contains(label)}
+            guard let d,divisor==nil || d==divisor else {return nil}
+            divisor=d
+        }
+        return divisor
+    }
+    enum GroupView:String {
+        case original="group-signed10", aligned="group-deskew", tone="group-tone"
+        case interleave="module-interleave"
+        func accepts(divisor:Int,count:Int) -> Bool {
+            switch self {
+            case .interleave:return divisor==1 && count==1
+            case .tone:return divisor==1
+            case .original,.aligned:return true
+            }
+        }
+        func describe(_ info:inout [String:String],divisor:Int) {
+            info["moduleGroupView"]=rawValue
+            info["divisor"]=String(divisor)
+            info["timingMode"]="nominal"
+            info["layout"]=divisor==1 ? "group01_23":"group02_13"
+            info["encoding"]=self == .original ? "signed10":"fractionalCode"
+            switch self {
+            case .original:info["softwareCorrection"]="none"
+            case .aligned:info["softwareCorrection"]="groupDelay"
+            case .tone:info["softwareCorrection"]="groupTone"
+            case .interleave:info["softwareCorrection"]="moduleInterleave"
+            }
+            if self == .tone {info["wholeCyclesResolved"]="false"}
+            for key in ["orderVerified","timebaseVerified","voltageVerified","calibrated",
+                        "relativeDelayVerified","hardwarePhaseVerified","physicalChannelsVerified"] {
+                info[key]="false"
+            }
+        }
     }
     static func streamPairDivisor(for names:[String]) -> Int? {
         if let paired=jointStreamDivisor(for:names) {return paired}
@@ -176,6 +223,18 @@ struct ScopeFrame: Sendable {
             throw ScopeError(L("Invalid waveform record number, starting sample, or sample count."))
         }
         let set=Set(channels)
+        if let key=metadata.details["moduleGroupView"],metadata.format != "math" {
+            guard let mode=GroupView(rawValue:key),let d=Self.groupDivisor(channels),
+                  mode.accepts(divisor:d,count:channels.count),unit=="code",
+                  let dt=intervalS,abs(dt-Double(d)/2.5e9)<=Double(d)*4e-15 else {
+                throw ScopeError(L("Invalid CSV header, unit, or selection."))
+            }
+            var expected=[String:String]()
+            mode.describe(&expected,divisor:d)
+            guard expected.allSatisfy({metadata.details[$0.key]==$0.value}) else {
+                throw ScopeError(L("Invalid CSV header, unit, or selection."))
+            }
+        }
         let independent = metadata.details["perCardScale"]=="true"
         let mean = Self.streamMeanSpec(for: channels)
         let interleaved = Self.streamPairDivisor(for: channels)
@@ -424,10 +483,11 @@ struct ScopeFrame: Sendable {
         let corrected = unit==display.unit && metadata.details["encoding"]=="fractionalCode" &&
             band != nil && nominalClock &&
             display.accepts(channels,simulated:metadata.details["simulated"]=="true")
-        let suffix = corrected ? display.suffix(band:band ?? .fundamental,simulated:metadata.details["simulated"]=="true") :
-            (averaged ? "mean-" : "") + (signedDMA ? rawUnit : displayUnit)
+        let group = metadata.format=="math" ? nil:metadata.details["moduleGroupView"]
+        let suffix = group ?? (corrected ? display.suffix(band:band ?? .fundamental,simulated:metadata.details["simulated"]=="true") :
+            (averaged ? "mean-" : "") + (signedDMA ? rawUnit : displayUnit))
         let names = channels.map { unit == "V" ? $0 : "\($0)_\(suffix)" }
-        let clockColumn = nominalClock && (signedDMA || estimate || corrected) ? "nominal_time_s" : "time_s"
+        let clockColumn = nominalClock && (signedDMA || estimate || corrected || group != nil) ? "nominal_time_s" : "time_s"
         let header = [intervalS == nil ? "sample" : clockColumn] + names
         var out = Data((header.joined(separator: ",") + "\n").utf8)
         for i in 0..<count {

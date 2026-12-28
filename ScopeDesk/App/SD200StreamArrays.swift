@@ -14,7 +14,15 @@ enum SD200ArrayIO {
         }
         let dimensions=shape.map(String.init).joined(separator:", ")
         let dict="{'descr': '<i2', 'fortran_order': False, 'shape': (\(dimensions)), }"
-        guard (2...3).contains(shape.count),shape.last==2,dict.utf8.count<118 else {throw SD200Recording.invalid}
+        guard (2...3).contains(shape.count),shape.last==2 else {throw SD200Recording.invalid}
+        return try numpyHeader(dict)
+    }
+    static func floatVector(_ count:Int) throws -> Data {
+        guard count>0,count<=(Int.max-128)/4 else {throw SD200Recording.invalid}
+        return try numpyHeader("{'descr': '<f4', 'fortran_order': False, 'shape': (\(count),), }")
+    }
+    private static func numpyHeader(_ dict:String) throws -> Data {
+        guard dict.utf8.count<118 else {throw SD200Recording.invalid}
         var bytes=Data([0x93,78,85,77,80,89,1,0,118,0])
         bytes.append(contentsOf:dict.utf8)
         bytes.append(Data(repeating:32,count:127-bytes.count))
@@ -288,6 +296,21 @@ final class SD200LiveRecording:Sendable {
         self.memory=memory;self.receipt=r;self.replay=false
         self.scale=scale.map {Levels(scales:$0.scales,tableSHA256:$0.tableSHA256)}
     }
+    // A shared-start source may have more than one listener. The enclosing
+    // FleetRecording validates the complete set before exposing any track.
+    init(fleet memory:RollingMemory,scale:StreamPreviewScale?,peers:[RollingReceipt],plan:FleetPlan) throws {
+        _=try FleetRecording.validate(plan,peers)
+        guard let r=memory.receipt,peers.contains(r),memory.companion==nil,
+              scale.map({$0.card==r.card && $0.registryID==r.registryID && $0.frontKey==PXIeRollingFront &&
+                  $0.version==r.version && $0.scales.count==2 && $0.scales.map(\.offsetDAC)==r.centers}) ?? true else {
+            throw RollingMemory.invalid
+        }
+        self.memory=memory
+        self.receipt=r
+        self.scale=scale.map {Levels(scales:$0.scales,tableSHA256:$0.tableSHA256)}
+        companion=nil
+        replay=false
+    }
     var groups:Int {receipt.retainedBytes/8}
     var allowsEstimate:Bool {scale != nil && (companion==nil || companion?.scale != nil)}
     var cards:String {companion==nil ? receipt.card:"AB"}
@@ -359,8 +382,13 @@ final class SD200LiveRecording:Sendable {
         }
     }
 
-    private func writeBoard(_ folder:URL) throws -> Manifest {
-        let name=receipt.card+".npy"
+    func writeBoard(_ folder:URL,member:FleetBinding?=nil) throws -> Manifest {
+        if let member {
+            guard member.valid,receipt.registryID=="0x"+String(member.registryID,radix:16) else {
+                throw RollingMemory.invalid
+            }
+        }
+        let name=(member?.label ?? receipt.card)+".npy"
         var hash=SHA256()
         let file=folder.appendingPathComponent(name)
         try SD200ArrayIO.write(file) {handle in

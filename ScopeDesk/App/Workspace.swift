@@ -65,7 +65,7 @@ struct DeskWorkspace: View {
     @ObservedObject var desk: DeskModel
     @ObservedObject var language: DeskLanguage
 
-    var body: some View {
+    private var instrument:some View {
         Group {
             if let file=desk.playback {
                 DeskContinuousWorkspace(desk:desk,language:language,file:file).id(ObjectIdentifier(file))
@@ -78,6 +78,18 @@ struct DeskWorkspace: View {
             } else {
                 standardWorkspace
             }
+        }
+    }
+
+    var body:some View {
+        Group {
+            #if os(macOS)
+            if desk.showingFleet {
+                DeskFleetPanel(desk:desk,console:desk.fleet)
+            } else {instrument}
+            #else
+            instrument
+            #endif
         }
         // Redraw even cached Canvas labels, without recreating DeskModel or
         // detaching the acquisition lifetime handlers below.
@@ -112,6 +124,9 @@ struct DeskWorkspace: View {
             return true
         }
         .onDisappear {
+            #if PXIE_NATIVE_DESK && os(macOS)
+            desk.fleet.stopAll()
+            #endif
             #if PXIE_NATIVE_DESK
             desk.stopSquare()
             #endif

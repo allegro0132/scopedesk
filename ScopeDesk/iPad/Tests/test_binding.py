@@ -1,4 +1,5 @@
 """Offline. No scan, firmware, signed application, running driver or Xcode installation."""
+import datetime
 import hashlib
 import json
 import plistlib
@@ -107,6 +108,68 @@ class BindingChecks(unittest.TestCase):
     def test_no_capture_project_without_private_inputs(self):
         with tempfile.TemporaryDirectory() as temp, self.assertRaisesRegex(ValueError, 'binding.py prepare'):
             project.project(Path(temp), 'capture', ['ScopeDesk/iPad/Main.swift'], [])
+
+    def test_mini_project_is_playback_only(self):
+        for mode in ('mini', 'mini-simulator'):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as temp:
+                out = Path(temp)
+                project.resources(out, mode)
+                info = plistlib.loads((out/'Info.plist').read_bytes())
+                self.assertTrue(info['SD200PlaybackOnly'])
+                self.assertFalse(info['SD200NativeDesk'] or info['SD200AcquisitionDriver'])
+                self.assertFalse(any(out.glob('*.entitlements')))
+                self.assertFalse((out/'Probe.plist').exists())
+                project.project(out,mode,['ScopeDesk/iPad/Main.swift'],[])
+                contents = plistlib.loads((out/'ScopeDesk.xcodeproj/project.pbxproj').read_bytes())
+                objects = contents['objects']
+                targets = {o['name']:o for o in objects.values() if o['isa']=='PBXNativeTarget'}
+                self.assertEqual(set(targets), {'ScopeDesk'} if mode=='mini' else {'ScopeDesk','PadUITests'})
+                for name in ('IOKit', 'PXIeProbe', 'CODE_SIGN_ENTITLEMENTS', 'PXIE_NATIVE_DESK', 'topaz.cfg'):
+                    self.assertNotIn(name,str(contents))
+                for value in objects.values():
+                    settings=value.get('buildSettings',{})
+                    if settings.get('PRODUCT_BUNDLE_IDENTIFIER')==project.HOST:
+                        self.assertIn('PXIE_PAD_MINI',settings['SWIFT_ACTIVE_COMPILATION_CONDITIONS'].split())
+                        self.assertEqual(settings['SDKROOT'],'iphoneos' if mode=='mini' else 'iphonesimulator')
+                with self.assertRaises(ValueError):
+                    project.project(out,mode,['Host/TopazClient.swift'],[])
+                with self.assertRaises(ValueError):
+                    project.project(out,mode,['ScopeDesk/iPad/Main.swift'],['PXIE_NATIVE_DESK'])
+
+    def test_editable_ipad_settings(self):
+        settings = project.ROOT/'ScopeDesk/iPad/Settings.bundle'
+        root = plistlib.loads((settings/'Root.plist').read_bytes())
+        preferences = {item['Key']:item for item in root['PreferenceSpecifiers'] if 'Key' in item}
+        expected = {'ScopeDesk.interfaceLanguage':['system', 'en', 'zh-Hans'],
+                    'ScopeDesk.triggerUnit':['≈ mV', '≈ V', '%FS', 'FS']}
+        self.assertEqual(set(preferences), set(expected))
+        for key, values in expected.items():
+            item = preferences[key]
+            self.assertEqual(item['Type'], 'PSMultiValueSpecifier')
+            self.assertEqual(item['Values'], values)
+            self.assertEqual(item['DefaultValue'], values[0])
+            self.assertEqual(len(item['Titles']), len(values))
+        for lang in ('en', 'zh-Hans'):
+            strings = (settings/(lang+'.lproj')/(root['StringsTable']+'.strings')).read_text()
+            for item in root['PreferenceSpecifiers']:
+                for title in [item['Title'], *item.get('Titles', [])]:
+                    self.assertIn(f'"{title}" = ', strings)
+
+    def test_mini_development_signing(self):
+        rights={'application-identifier':project.TEAM+'.'+project.HOST,
+                'com.apple.developer.team-identifier':project.TEAM,'get-task-allow':True}
+        profile=dict(TeamIdentifier=[project.TEAM],Entitlements=rights,Platform=['iOS'],
+                     ProvisionedDevices=['test'],DeveloperCertificates=[b'test'],
+                     ExpirationDate=datetime.datetime(2100,1,1))
+        verify.mini_signing(rights,profile,b'test')
+        for key in (project.CLIENT_RIGHT,project.PCI_RIGHT,'com.apple.developer.driverkit',
+                    'com.apple.developer.system-extension.install'):
+            with self.assertRaises(ValueError):
+                verify.mini_signing({**rights,key:True},profile,b'test')
+        for change in (dict(TeamIdentifier=['OTHER']),dict(ProvisionedDevices=[]),dict(Platform=['macOS']),
+                       dict(ExpirationDate=datetime.datetime(2001,1,1)),dict(DeveloperCertificates=[b'other'])):
+            with self.assertRaises(ValueError):
+                verify.mini_signing(rights,{**profile,**change},b'test')
 
     @unittest.skipUnless(sys.platform == 'darwin', 'The Xcode build phase uses BSD stat')
     def test_xcode_input_manifest(self):

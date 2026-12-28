@@ -1,5 +1,7 @@
 import Foundation
+#if !PXIE_PAD_MINI
 import IOKit
+#endif
 
 /// A snapshot of one PCI function. Registry IDs and BDFs expire on disconnect.
 struct Endpoint: Encodable, Equatable {
@@ -29,7 +31,9 @@ struct Endpoint: Encodable, Equatable {
 
     var probeOK: Bool {
         guard let address, channels == 2, revision >= 0, resourced, barBytes == 0x40000,
-              probe["ChassisPort"] == nil || ((port == 2 || port == 3) && probe["ChassisPort"] == port),
+              probe["ChassisPort"] == nil || (probe["ChassisPort"] == port &&
+                  (port == 2 || port == 3 || (probe["FleetProtocol"] == 1 &&
+                       port != 4 && (0...255).contains(port ?? -1)))),
               (2...309).contains(probe["ProbeVersion", default: 0]),
               [0, 4, 8, 12].contains(probe["BAR0Type", default: -1]),
               (0..<0xffff).contains(probe["PCICommand", default: -1]),
@@ -263,13 +267,12 @@ struct Chassis: Encodable, Equatable {
         let controllers = devices.filter { $0.channels == 0 }
         let cards = devices.filter { $0.channels != 0 }.sorted { ($0.port ?? 256) < ($1.port ?? 256) }
         var errors = [String]()
-        if controllers.count != 1 { errors.append("A directly connected Thunderbolt PXIe-8379 is required") }
-        if cards.count != 2 || cards.contains(where: { $0.channels != 2 }) {
-            errors.append("Two dual-channel PXIe-5160 boards are required")
-        }
+        if controllers.map(\.port) != [4] { errors.append("A directly connected Thunderbolt PXIe-8379 on P4 is required") }
+        if cards.isEmpty {errors.append("No PXIe-5160 modules found")}
+        if cards.contains(where: { $0.channels != 2 }) {errors.append("Unsupported PXIe-5160 channel count")}
         if Set(devices.compactMap(\.port)).count != devices.count ||
             devices.contains(where: { $0.switchID == nil }) || Set(devices.map(\.switchID)).count != 1 {
-            errors.append("Could not verify three separate ports on the same switch")
+            errors.append("Could not verify distinct ports on the same switch")
         }
         if devices.contains(where: { $0.registryID == 0 }) ||
             Set(devices.map(\.registryID)).count != devices.count ||
@@ -290,26 +293,32 @@ struct Chassis: Encodable, Equatable {
         var firmware = [String: FPGAStatus]()
         var inventory = [String: BoardInventory]()
         var startup = [String: BoardStartup]()
-        if errors.isEmpty {
-            for (name, card) in zip(["A", "B"], cards) {
-                for channel in 0..<card.channels { ports[name + String(channel)] = card.port }
-                transports[name] = Transport(card)
-                firmware[name] = FPGAStatus(card)
-                inventory[name] = BoardInventory(card)
-                startup[name] = BoardStartup(card)
+        let legacy=cards.map(\.port)==[2,3]
+        // Never publish an aggregate channel map for an ambiguous chassis.
+        // Individual group operations validate only their own bindings.
+        for card in cards where errors.isEmpty && card.channels == 2 {
+            guard let port=card.port else {continue}
+            let name=legacy ? (port==2 ? "A":"B") : "P"+String(port)
+            for channel in 0..<card.channels {
+                ports[name + (legacy ? "":".CH") + String(channel)] = port
             }
+            transports[name] = Transport(card)
+            firmware[name] = FPGAStatus(card)
+            inventory[name] = BoardInventory(card)
+            startup[name] = BoardStartup(card)
         }
         channelPorts = ports
         transportByCard = transports
         fpgaByCard = firmware
         inventoryByCard = inventory
-        capabilitiesOK = identityOK && transports.count == 2
+        capabilitiesOK = identityOK && transports.count == cards.count
         fpgaSignaturesOK = capabilitiesOK && cards.allSatisfy(\.fpgaSignatureOK)
-        inventoryOK = fpgaSignaturesOK && inventory.count == 2
+        inventoryOK = fpgaSignaturesOK && inventory.count == cards.count
         startupByCard = startup
-        adcAlignmentOK = inventoryOK && startup.count == 2 && startup.values.allSatisfy(\.adcAligned)
+        adcAlignmentOK = inventoryOK && startup.count == cards.count && startup.values.allSatisfy(\.adcAligned)
     }
 
+    #if !PXIE_PAD_MINI
     static func scan() throws -> Chassis {
         try inventory(includeOtherFunctions:false).chassis
     }
@@ -336,8 +345,10 @@ struct Chassis: Encodable, Equatable {
         guard IOIteratorIsValid(iterator) != 0 else { throw ScopeError("Chassis connection changed. Retry") }
         return (Chassis(devices),other)
     }
+    #endif
 }
 
+#if !PXIE_PAD_MINI
 private enum Registry {
     static func value(_ entry: io_registry_entry_t, _ key: String) -> Any? {
         IORegistryEntryCreateCFProperty(entry, key as CFString, kCFAllocatorDefault, 0)?.takeRetainedValue()
@@ -463,6 +474,8 @@ private enum Registry {
     }
 }
 
+#endif
+
 #if PXIE_DMA_STAMP
 extension Chassis {
     /// Unlike ordinary inventory, reject even unrecognized functions under
@@ -483,6 +496,15 @@ extension Chassis {
               Set((cards+controllers).map(\.registryID)).count==3 else {
             throw ScopeError("Could not verify the ports for the 8379 and both 5160 boards")
         }
+        try verifyBackplaneInventory()
+    }
+
+    func verifyBackplaneInventory() throws {
+        let nodes=cards+controllers
+        guard controllers.map(\.port)==[4], !cards.isEmpty,
+              Set(nodes.compactMap(\.port)).count==nodes.count, Set(nodes.map(\.registryID)).count==nodes.count,
+              !nodes.contains(where:{$0.switchID == nil || $0.registryID==0}),
+              Set(nodes.map(\.switchID)).count==1 else {throw ScopeError("Invalid backplane membership")}
         var iterator:io_iterator_t=0
         guard IOServiceGetMatchingServices(kIOMainPortDefault,IOServiceMatching("IOPCIDevice"),&iterator)==KERN_SUCCESS
         else { throw ScopeError("Could not verify the PXI bus inventory") }
@@ -492,7 +514,7 @@ extension Chassis {
             defer { IOObjectRelease(service) }
             guard Registry.inTunnel(service) else {continue}
             guard let id=Registry.id(service),remaining.remove(id) != nil else {
-                throw ScopeError("Other PCI functions or duplicate devices found under the 8379. Dual-board operation stopped")
+                throw ScopeError("Other PCI functions or duplicate devices found under the 8379. Shared trigger disabled")
             }
         }
         guard remaining.isEmpty,IOIteratorIsValid(iterator) != 0 else {throw ScopeError("Trigger bus inventory changed")}

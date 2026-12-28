@@ -90,15 +90,68 @@ struct TopazCheck: Encodable {
     }
 }
 
-enum TopazClient: String, CaseIterable {
+/// A/B are retained as *wire roles* for the original ABI and archives.
+/// Native module commands always carry the complete physical binding as well.
+struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
+    let rawValue: String
+    #if PXIE_NATIVE_DESK && os(macOS)
+    let module: FleetBinding?
+    var moduleBound: Bool {module != nil}
+    // RawRepresentable's default equality would collapse all exporters into
+    // the legacy A endpoint and every listener into the legacy B endpoint.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.rawValue == rhs.rawValue && lhs.module == rhs.module
+    }
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(rawValue)
+        hasher.combine(module)
+    }
+    init(module: FleetBinding, listener: Bool = false) {
+        self.module=module
+        rawValue=listener ? "B":"A"
+    }
+    #else
+    var moduleBound: Bool {false}
+    #endif
+    private init(legacy: String) {
+        rawValue=legacy
+        #if PXIE_NATIVE_DESK && os(macOS)
+        module=nil
+        #endif
+    }
     #if PXIE_TOPAZ_A
-    case a = "A"
+    static let a=Self(legacy:"A")
     #endif
     #if PXIE_TOPAZ_B
-    case b = "B"
+    static let b=Self(legacy:"B")
     #endif
-    var name: String { rawValue }
-    var port: Int { name == "A" ? 2 : 3 }
+    static var allCases:[Self] {
+        var roles=[Self]()
+        #if PXIE_TOPAZ_A
+        roles.append(.a)
+        #endif
+        #if PXIE_TOPAZ_B
+        roles.append(.b)
+        #endif
+        return roles
+    }
+    init?(rawValue: String) {
+        guard let role=Self.allCases.first(where:{$0.rawValue==rawValue}) else {return nil}
+        self=role
+    }
+    var name: String {rawValue}
+    var port: Int {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let module {return module.port}
+        #endif
+        return name == "A" ? 2 : 3
+    }
+    private func qualified(_ chassis:Chassis,_ card:Endpoint) -> Bool {
+        moduleBound ? BoardStartup(card)?.adcAligned == true : chassis.adcAlignmentOK
+    }
+    private func operationScope(_ chassis:Chassis,_ card:Endpoint) -> [Endpoint] {
+        moduleBound ? [card]:chassis.cards
+    }
     var command: String { "configure-\(name.lowercased())-once" }
     #if PXIE_SURVEY
     #if PXIE_TOMIC
@@ -167,11 +220,13 @@ enum TopazClient: String, CaseIterable {
     static func id(_ card: Endpoint) -> String { "0x" + String(card.registryID, radix: 16) }
 
     func target(_ chassis: Chassis, cold: Bool = true) throws -> Endpoint {
-        guard chassis.capabilitiesOK, chassis.cards.map(\.port) == [2, 3],
-              chassis.cards.allSatisfy({ $0.probe["ProbeVersion"] == Self.version && $0.probe["PCICommand"] == 0 }),
-              let candidate = chassis.cards.first(where: { $0.port == port }) else {
-            throw ScopeError("Require both identified boards on one chassis and the dedicated v\(Self.version) extension")
-        }
+        let candidate:Endpoint
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let module {candidate=try chassis.fleetEndpoint(module)}
+        else {candidate=try legacyTarget(chassis)}
+        #else
+        candidate=try legacyTarget(chassis)
+        #endif
         let p = candidate.probe
         guard p["CoreDescriptor"] == 0x50489030, p["IOPortDescriptor"] == 0x02090004,
               p["DMABase"] == 0x2000 else { throw ScopeError("Board \(name) interface capability mismatch") }
@@ -184,7 +239,19 @@ enum TopazClient: String, CaseIterable {
         return candidate
     }
 
+    private func legacyTarget(_ chassis:Chassis) throws -> Endpoint {
+        guard !moduleBound,chassis.capabilitiesOK,chassis.cards.map(\.port)==[2,3],
+              chassis.cards.allSatisfy({$0.probe["ProbeVersion"]==Self.version && $0.probe["PCICommand"]==0}),
+              let card=chassis.cards.first(where:{$0.port==port}) else {
+            throw ScopeError("The legacy A/B command requires both identified boards on one chassis")
+        }
+        return card
+    }
+
     private func connection(_ card: Endpoint) throws -> io_connect_t {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if !moduleBound {try FleetNative.legacy.reserve()}
+        #endif
         #if os(iOS)
         try SD200Native.checkIdentity()
         try PadDriverAccess.shared.requireNewClient()
@@ -323,9 +390,14 @@ enum TopazClient: String, CaseIterable {
     }
 
     private func call(_ connection: io_connect_t, _ card: Endpoint,
-                      _ selector: Int, count: Int, sequence: UInt64? = nil) throws -> [UInt64] {
+                      _ selector: Int, count: Int, sequence: UInt64? = nil,
+                      route: UInt64? = nil) throws -> [UInt64] {
         var input = [Self.api, card.registryID]
         if let sequence { input.append(sequence) }
+        if let route {
+            guard sequence != nil,route != 0 else {throw ScopeError("Missing trigger group request")}
+            input.append(route)
+        }
         var output = [UInt64](repeating: 0, count: count)
         var n = UInt32(count)
         let code = IOConnectCallScalarMethod(connection, UInt32(selector), input, UInt32(input.count),
@@ -442,7 +514,7 @@ enum TopazClient: String, CaseIterable {
               p["ClockStatus"] == 0x800004c0, p["PLLStatus"] == 13,
               p["AlignStage"] == nil, align ? BoardStartup(card) != nil : p["StartStage"] == nil
         else { throw ScopeError("Require a matching physical board, current registry ID, firmware recheck and verified previous stage") }
-        guard name != "B" || chassis.startupByCard["A"]?.adcAligned == true
+        guard moduleBound || name != "B" || chassis.startupByCard["A"]?.adcAligned == true
         else { throw ScopeError("Board A must complete ADC alignment before board B can start") }
         let conn = try connection(card)
         defer { IOServiceClose(conn) }
@@ -683,21 +755,56 @@ enum TopazClient: String, CaseIterable {
         return result
     }
 
-    /// A pair has two distinct user clients and per-board journals.
-    /// Verify every immutable field of both bindings again after both calls.
+    /// Use one client per binding. A legacy operation must observe the whole
+    /// original pair. A fleet operation pins its participating slots only.
     static func rolling(_ snapshot:Chassis,roles:[Self],plans:[StreamFrontPlan],memories:[RollingMemory],
-                        durationUS:UInt64?,stop:StreamStop?) throws -> [RollingReceipt] {
-        let paired=roles.count==2
-        guard (roles.count==1 || (roles==[.a,.b] && Self.api>=PXIeRollingPairAPI)),
-              memories.count==roles.count,plans.count==roles.count,
-              try Chassis.scan()==snapshot else {throw RollingMemory.invalid}
-        let target=try SD200Target(DeskDiscovery.decode(snapshot))
+                        durationUS:UInt64?,stop:StreamStop?,lease:FleetCoordinator.Lease?=nil) throws -> [RollingReceipt] {
+        let paired=roles.count>1,scoped=lease != nil
+        guard !roles.isEmpty,roles.allSatisfy({$0.moduleBound==scoped}),
+              memories.count==roles.count,plans.count==roles.count else {throw RollingMemory.invalid}
+        if let lease {
+            #if os(macOS)
+            let ids=roles.compactMap(\.module)
+            guard ids.count==roles.count,case .capture(let group)=lease.operation,group.buffer==nil,
+                  roles[0].name=="A",roles.dropFirst().allSatisfy({$0.name=="B"}),
+                  paired ? group.timing == .sharedStart && ids==lease.devices :
+                    group.timing == .independent && lease.devices.contains(ids[0]),
+                  ids.indices.allSatisfy({i in
+                      let m=memories[i]
+                      return !lease.cancelled(ids[i]) && group.members.contains(where:{
+                          $0.id==ids[i] && $0.rate==m.rate && $0.windowMiB<<20==m.capacity
+                      })
+                  }) else {throw RollingMemory.invalid}
+            if paired {try snapshot.verifyGroup(ids)}
+            #else
+            throw RollingMemory.invalid
+            #endif
+        } else {
+            guard roles.count==1 || (roles==[.a,.b] && Self.api>=PXIeRollingPairAPI) else {
+                throw RollingMemory.invalid
+            }
+        }
+        func unchanged() throws -> Bool {
+            let current=try Chassis.scan()
+            if !scoped {return current==snapshot}
+            return try roles.allSatisfy {role in
+                try role.target(current,cold:false)==role.target(snapshot,cold:false)
+            }
+        }
+        func nextRound(_ role:Self,_ chassis:Chassis) throws -> Int? {
+            if scoped {
+                let card=try role.target(chassis,cold:false)
+                return SD200Target.nextRollingRound(card.probe,version:Self.version)
+            }
+            return try SD200Target(DeskDiscovery.decode(chassis)).liveRound(card:role.name)
+        }
+        guard try unchanged() else {throw RollingMemory.invalid}
         var connections=[io_connect_t](),readers=[RollingReader]()
         var calls=[JointExchange.Call](),methods=[UInt64](),offsetsByCard=[[Int]]()
         defer {for c in connections {IOServiceClose(c)}}
         for (i,role) in roles.enumerated() {
             let memory=memories[i],preset=plans[i],name=role.name
-            guard let round=target.liveRound(card:name),
+            guard let round=try nextRound(role,snapshot),
                   let method=paired ? memory.rate.pairSelector:memory.rate.selector else {throw RollingMemory.invalid}
             let card=try role.target(snapshot,cold:false)
             let previous=UInt64(card.probe["RollingStop"] ?? 0)
@@ -709,7 +816,7 @@ enum TopazClient: String, CaseIterable {
                   try preset.checkedKey(.zero)==PXIeRollingFront,
                   let expected=StreamPreviewScale(preset,.zero,card:name,registryID:id,binding:preset.binding),
                   expected.scales.count==2,expected.scales.map(\.input)==[0,1],
-                  try Chassis.scan()==snapshot else {throw StreamFrontPlan.invalid}
+                  try unchanged() else {throw StreamFrontPlan.invalid}
             let centers=expected.scales.map(\.offsetDAC)
             guard centers.allSatisfy({(0...65535).contains($0)}) else {throw StreamFrontPlan.invalid}
             let offsets=UInt32(centers[0])|(UInt32(centers[1])<<16)
@@ -722,25 +829,39 @@ enum TopazClient: String, CaseIterable {
                                              previous:previous,centers:offsets,memory:memory))
             methods.append(method)
             offsetsByCard.append(centers)
-            let ticket=paired ? PXIeRollingPairRequest(UInt32(round)):PXIeRollingRequest(UInt32(round))
-            calls.append {try role.call(conn,card,Int(method),count:PXIeWaveScalars,sequence:ticket)}
+            let ticket:UInt64
+            if scoped && paired && card.probe["FleetProtocol"]==1 {
+                ticket=PXIeFleetRollingRequest(UInt32(round),UInt32(role.port),UInt32(roles[0].port),UInt32(roles.count))
+            } else {
+                ticket=paired ? PXIeRollingPairRequest(UInt32(round)):PXIeRollingRequest(UInt32(round))
+            }
+            guard ticket != 0 else {throw RollingMemory.invalid}
+            calls.append {
+                #if os(macOS)
+                if let lease,let id=role.module {try lease.beginTransfer(id)}
+                #endif
+                return try role.call(conn,card,Int(method),count:PXIeWaveScalars,sequence:ticket)
+            }
         }
-        guard try Chassis.scan()==snapshot else {throw RollingMemory.invalid}
+        guard try unchanged(),stop?.requested != true else {throw RollingMemory.invalid}
+        #if os(macOS)
+        if let lease,paired {try Chassis.scan().verifyGroup(lease.devices)}
+        #endif
         let receipts:[RollingReceipt]
         if paired {
-            receipts=try RollingReader.runPair(readers,durationUS:durationUS,stop:stop,perform:calls)
+            receipts=try RollingReader.runGroup(readers,durationUS:durationUS,stop:stop,perform:calls)
         } else {
             receipts=[try readers[0].run(durationUS:durationUS,stop:stop,perform:calls[0])]
         }
         let after=try Chassis.scan()
         for (i,role) in roles.enumerated() {
             let card=try role.target(snapshot,cold:false)
-            let preset=plans[i],receipt=receipts[i],centers=offsetsByCard[i],name=role.name
+            let preset=plans[i],receipt=receipts[i],centers=offsetsByCard[i]
             let check=try role.target(after,cold:false)
             let row=check.probe
             guard try Chassis.driverBinding(card.registryID)==preset.binding,check.serviceID==card.serviceID,
-                  check.registryID==card.registryID,snapshot.cards.count==after.cards.count,
-                  (paired || snapshot.cards.filter({$0.port != role.port})==after.cards.filter({$0.port != role.port})),
+                  check.registryID==card.registryID,scoped || snapshot.cards.count==after.cards.count,
+                  (scoped || paired || snapshot.cards.filter({$0.port != role.port})==after.cards.filter({$0.port != role.port})),
                   row.filter({!$0.key.hasPrefix("Rolling")})==card.probe.filter({
                       !$0.key.hasPrefix("Rolling") && !$0.key.hasPrefix("Input")
                   }),
@@ -749,7 +870,7 @@ enum TopazClient: String, CaseIterable {
                   row["RollingHighWater"]==receipt.peakOutstanding,row["RollingMethod"]==Int(methods[i]),
                   row["RollingRaw"]==Int(receipt.finalCursor),row["RollingStop"]==Int(receipt.stopCursor),
                   row["RollingStage"]==PXIeRollingComplete,row["RollingBytes"]==Int(receipt.acquiredBytes),
-                  try SD200Target(DeskDiscovery.decode(after)).liveRound(card:name)==receipt.round+1
+                  try nextRound(role,after)==receipt.round+1
             else {throw RollingMemory.invalid}
         }
         return receipts
@@ -1054,23 +1175,29 @@ enum TopazClient: String, CaseIterable {
         let plans=try roles.enumerated().map { i,role -> StreamFrontPlan in
             let card=try role.target(initial,cold:false)
             guard card.serviceID==bindings[i],card.registryID==initial.cards[i].registryID else {throw invalid}
-            let conn=try role.connection(card)
-            defer {IOServiceClose(conn)}
-            guard try role.query(conn,card).consumed else {throw invalid}
-            let table=try role.calibrationReport(conn,card,start:false)
-            guard let profile=TomicProfile(table,card:role.name,registryID:id(card)) else {throw invalid}
-            let trim=try TomicTrimReport(profile:profile,meta:role.call(conn,card,PXIeTrimQuery,count:16))
-            let test=AnalogTest.front
-            let reply=try role.call(conn,card,test.selector(start:false),count:16)
-            let words=try role.readPage(conn,card,test.page,test.byteCount)
-            let front=try AnalogReport(test:test,profile:profile,meta:reply,words:words)
-            let plan=StreamFrontPlan(binding:bindings[i],table:table,trim:trim,front:front)
-            _=try plan.captureProfile(role.name,id(card),binding:bindings[i],row:card.probe)
-            return plan
+            return try role.captureFront(card,binding:bindings[i])
         }
         guard try Chassis.scan()==initial,
               try initial.cards.map({try Chassis.driverBinding($0.registryID)})==bindings else {throw invalid}
         return plans
+    }
+
+    func captureFront(_ card:Endpoint,binding:UInt64) throws -> StreamFrontPlan {
+        let invalid=StreamFrontPlan.invalid
+        guard card.port==port,card.serviceID==binding,binding>0 else {throw invalid}
+        let conn=try self.connection(card)
+        defer {IOServiceClose(conn)}
+        guard try self.query(conn,card).consumed else {throw invalid}
+        let table=try self.calibrationReport(conn,card,start:false)
+        guard let profile=TomicProfile(table,card:self.name,registryID:Self.id(card)) else {throw invalid}
+        let trim=try TomicTrimReport(profile:profile,meta:self.call(conn,card,PXIeTrimQuery,count:16))
+        let test=AnalogTest.front
+        let reply=try self.call(conn,card,test.selector(start:false),count:16)
+        let words=try self.readPage(conn,card,test.page,test.byteCount)
+        let front=try AnalogReport(test:test,profile:profile,meta:reply,words:words)
+        let plan=StreamFrontPlan(binding:binding,table:table,trim:trim,front:front)
+        _=try plan.captureProfile(self.name,Self.id(card),binding:binding,row:card.probe)
+        return plan
     }
 
     static func validateTrims(_ chassis:Chassis) throws {
@@ -1954,8 +2081,8 @@ enum TopazClient: String, CaseIterable {
         let chassis = try Chassis.scan()
         let card = try target(chassis, cold:false)
         if let confirmation {
-            guard confirmation == Self.id(card), chassis.adcAlignmentOK,
-                  chassis.cards.allSatisfy({ c in
+            guard confirmation == Self.id(card), qualified(chassis,card),
+                  operationScope(chassis,card).allSatisfy({ c in
                       let p = c.probe
                       return DMAMapping.published(p) && DMALink.published(p,wide:true) &&
                           DMAStamp.published(p) && p["PatternMatched"] == 1 && p["PatternRestored"] == 1 &&
@@ -1963,11 +2090,11 @@ enum TopazClient: String, CaseIterable {
                           p["RecheckRestored"] == 1 && p["PreviewFailure"] == nil &&
                           p["ResponseFailure"] == nil && p["RecordFailure"] == nil &&
                           p["CrossFailure"] == nil && p["StreamFailure"] == nil
-                  }), chassis.cards[1].probe["CalFailure"] == nil,
-                  name == "A" ? chassis.cards[0].probe["CalFailure"] == nil :
-                      chassis.cards[0].probe["CalReady"] == 1
+                  }), card.probe["CalFailure"] == nil,
+                  moduleBound || (chassis.cards[1].probe["CalFailure"] == nil &&
+                    (name == "A" || chassis.cards[0].probe["CalReady"] == 1))
             else { throw ScopeError("Calibration read requires both boards prepared and inputs disconnected. Read each board once, A then B") }
-            if name == "B" {
+            if !moduleBound && name == "B" {
                 guard let peer = Self(rawValue:"A"), try peer.calibration().verified else { throw ScopeError("Board A calibration cache verification failed") }
             }
         }
@@ -1995,9 +2122,9 @@ enum TopazClient: String, CaseIterable {
         let conn = try connection(card)
         defer { IOServiceClose(conn) }
         if let confirmation {
-            guard confirmation == Self.id(card), chassis.adcAlignmentOK,
+            guard confirmation == Self.id(card), qualified(chassis,card),
                   card.probe["StampFailure"] == nil,
-                  chassis.cards.allSatisfy({ c in
+                  operationScope(chassis,card).allSatisfy({ c in
                       let p = c.probe
                       return DMAMapping.published(p) && DMALink.published(p,wide:true) &&
                           p["PatternMatched"] == 1 && p["PatternRestored"] == 1 &&
@@ -2006,7 +2133,7 @@ enum TopazClient: String, CaseIterable {
                           p["AlignADC"] == 0x8e0 && p["Recheck",default:0] >= 2 &&
                           p["RecheckRestored"] == 1 && p["PreviewFailure"] == nil &&
                           p["ResponseFailure"] == nil && (p["StampFailure"] == nil || DMAStamp.published(p))
-                  }), name == "A" || DMAStamp.published(chassis.cards[0].probe)
+                  }), moduleBound || name == "A" || DMAStamp.published(chassis.cards[0].probe)
             else { throw ScopeError("Complete both descriptor chain checks on both boards before testing timestamps. Keep inputs disconnected and test each board once, A then B") }
             let fetched = try DMALink(card:name,id:Self.id(card),
                 values:call(conn,card,PXIeLinkQuery,count:PXIeLinkScalars),wide:true)
@@ -2028,8 +2155,8 @@ enum TopazClient: String, CaseIterable {
         let conn = try connection(card)
         defer { IOServiceClose(conn) }
         if let confirmation {
-            guard confirmation == Self.id(card), chassis.adcAlignmentOK, card.probe["LinkFailure"] == nil,
-                  chassis.cards.allSatisfy({ c in
+            guard confirmation == Self.id(card), qualified(chassis,card), card.probe["LinkFailure"] == nil,
+                  operationScope(chassis,card).allSatisfy({ c in
                       let p = c.probe
                       return DMAMapping.published(p) && p["PatternMatched"] == 1 && p["PatternRestored"] == 1 &&
                           p["PatternFailure"] == 0 && p["PatternCount"] == 96 &&
@@ -2037,7 +2164,7 @@ enum TopazClient: String, CaseIterable {
                           p["AlignADC"] == 0x8e0 && p["Recheck", default: 0] >= 2 &&
                           p["RecheckRestored"] == 1 && p["PreviewFailure"] == nil &&
                           p["ResponseFailure"] == nil && (p["LinkFailure"] == nil || DMALink.published(p, wide: Self.version >= 17))
-                  }), name == "A" || DMALink.published(chassis.cards[0].probe, wide: Self.version >= 17)
+                  }), moduleBound || name == "A" || DMALink.published(chassis.cards[0].probe, wide: Self.version >= 17)
             else { throw ScopeError("Verify the pattern, recheck and DMA mapping on both boards first. Keep inputs disconnected and test each board once, A then B") }
             let map = try DMAMapping(card: name, id: Self.id(card),
                                      values: call(conn, card, PXIeMapQuery, count: PXIeMapScalars))
@@ -2060,8 +2187,8 @@ enum TopazClient: String, CaseIterable {
         let conn = try connection(card)
         defer { IOServiceClose(conn) }
         if let confirmation {
-            guard confirmation == Self.id(card), chassis.adcAlignmentOK, card.probe["MapFailure"] == nil,
-                  chassis.cards.allSatisfy({ c in
+            guard confirmation == Self.id(card), qualified(chassis,card), card.probe["MapFailure"] == nil,
+                  operationScope(chassis,card).allSatisfy({ c in
                       let p = c.probe
                       return p["PatternMatched"] == 1 && p["PatternRestored"] == 1 &&
                           p["PatternFailure"] == 0 && p["PatternCount"] == 96 &&
@@ -2070,7 +2197,7 @@ enum TopazClient: String, CaseIterable {
                           p["RecheckRestored"] == 1 && p["PreviewFailure"] == nil &&
                           (p["ResponseFailure"] == nil || OffsetResponse.published(p)) &&
                           (p["MapFailure"] == nil || DMAMapping.published(p))
-                  }), name == "A" || DMAMapping.published(chassis.cards[0].probe)
+                  }), moduleBound || name == "A" || DMAMapping.published(chassis.cards[0].probe)
             else { throw ScopeError("Verify both internal patterns and rechecks before testing mapping. Keep inputs disconnected and test each board once, A then B") }
             let pattern = try fifo(conn, card, normal: false, capture: false)
             guard pattern.verified, Set(pattern.codes) == [341, 1023] else { throw ScopeError("Invalid ADC pattern") }
@@ -2147,7 +2274,7 @@ enum TopazClient: String, CaseIterable {
         let chassis = try Chassis.scan()
         let card = try target(chassis)
         #if PXIE_FIFO
-        if name == "B" {
+        if !moduleBound && name == "B" {
             guard chassis.startupByCard["A"]?.adcAligned == true,
                   chassis.cards.first?.probe["PatternMatched"] == 1,
                   chassis.cards.first?.probe["PatternRestored"] == 1 else {
@@ -2981,6 +3108,241 @@ extension TopazClient {
         }
         if ticket?.close()==false {notes.append("Dual-board handoff page was not released cleanly")}
         return ReferenceTrial(a,b,wait,notes,data,dataA,joint:joint)
+    }
+}
+#endif
+
+#if PXIE_NATIVE_DESK && os(macOS)
+extension TopazClient {
+    /// No legacy role lookup in this path. The signed service validates
+    /// ownership again on each method and reserves only this PCI function.
+    func retireModule(_ lease:FleetCoordinator.Lease) throws {
+        guard let module,lease.operation == .reset,lease.devices==[module],!lease.cancelled(module) else {
+            throw SD200Plan.changed
+        }
+        let card=try target(Chassis.scan(),cold:false)
+        guard FleetNative.resetPermitted(card.probe),
+              try Chassis.driverBinding(card.registryID)==module.serviceID else {throw SD200Plan.changed}
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        guard try call(conn,card,PXIeReserveReset,count:1)==[module.registryID],
+              try target(Chassis.scan(),cold:false)==card,!lease.cancelled(module),
+              try call(conn,card,PXIeReleaseReset,count:1)==[module.registryID] else {throw SD200Plan.changed}
+    }
+
+    /// A one-time apply and readback of the board's own EEPROM coefficients
+    /// and Live preset. Never reuse the table or DAC words of a peer.
+    func initializeModuleFront(_ lease:FleetCoordinator.Lease,preset:TomicFrontPreset,progress:(String)->Void) throws {
+        guard let module,lease.operation == .initialize,lease.devices==[module],
+              !lease.cancelled(module) else {throw SD200Plan.changed}
+        let card=try target(Chassis.scan(),cold:false)
+        let p=card.probe
+        guard FleetNative.prepared(card),p["CalReady"]==1,p["CalMatched"]==63,p["CalRestored"]==1,
+              !p.keys.contains(where:{key in
+                  ["Trim","Analog","Edge","Record","Ring","Rolling","Cross","Stream","Input","Launch",
+                   "Tick","Sense","Manual","Joint","Depth","Listen","Gate","Comparator"].contains(where:key.hasPrefix)
+              }),try Chassis.driverBinding(card.registryID)==module.serviceID,
+              !preset.split,TomicFrontPreset(rangeMV:preset.rangeMV,bandMHz:preset.bandMHz,version:Self.version)==preset else {
+            throw StreamFrontPlan.invalid
+        }
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        guard try query(conn,card).consumed else {throw SD200Plan.changed}
+        let table=try calibrationReport(conn,card,start:false)
+        guard let profile=TomicProfile(table,card:name,registryID:Self.id(card)),
+              table.published.allSatisfy({p[$0.key]==$0.value}),TomicTrimReport.usable(profile),
+              try target(Chassis.scan(),cold:false)==card,!lease.cancelled(module) else {
+            throw StreamFrontPlan.invalid
+        }
+        let trim=try TomicTrimReport(profile:profile,meta:call(conn,card,PXIeTrimStart,count:16))
+        let adjusted=try target(Chassis.scan(),cold:false)
+        guard trim.verified(against:profile),TomicTrimReport.published(adjusted.probe),
+              adjusted.probe==p.merging(trim.published,uniquingKeysWith:{_,new in new}),
+              try TomicTrimReport(profile:profile,meta:call(conn,card,PXIeTrimQuery,count:16))==trim,
+              !lease.cancelled(module) else {throw TomicTrimReport.invalid}
+        progress("\(preset.rangeMV) mVpp · \(preset.bandMHz) MHz · DC · 1 MΩ")
+        let test=AnalogTest.front
+        let reply=try call(conn,card,test.selector(start:true),count:16,sequence:UInt64(preset.field))
+        let words=try readPage(conn,card,test.page,test.byteCount)
+        let front=try AnalogReport(test:test,profile:profile,meta:reply,words:words)
+        let after=try target(Chassis.scan(),cold:false)
+        let plan=StreamFrontPlan(binding:module.serviceID,table:table,trim:trim,front:front)
+        _=try plan.captureProfile(name,Self.id(card),binding:after.serviceID,row:after.probe)
+        guard front.preset==preset,try plan.checkedKey(.zero)==preset.field,
+              try Chassis.driverBinding(card.registryID)==module.serviceID else {throw StreamFrontPlan.invalid}
+    }
+}
+#endif
+
+#if PXIE_NATIVE_DESK && os(macOS)
+extension TopazClient {
+    /// One local instrument. Avoid all global A-first / B-next preflights.
+    /// Once the begin method has accepted an arm it must be drained and
+    /// closed, including when the UI requests stop in the meantime.
+    func moduleBuffer(_ lease:FleetCoordinator.Lease,progress:(Int,Int)->Void,
+                      began:()->Void) throws -> FleetBuffer.Track? {
+        guard let module,name=="A",case .capture(let plan)=lease.operation,
+              plan.timing == .independent,let spec=plan.buffer,
+              let member=plan.members.first(where:{$0.id==module}),lease.devices.contains(module),
+              !lease.cancelled(module) else {throw SD200Plan.changed}
+        let scan=try Chassis.scan()
+        let card=try target(scan,cold:false)
+        guard let row=scan.fleetDevices().first(where:{$0.id==module}),row.state == .ready,
+              row.supports(plan,member),let ordinal=spec.analog ? 1:row.manualRound,
+              try Chassis.driverBinding(card.registryID)==module.serviceID else {throw SD200Plan.changed}
+        let front=try captureFront(card,binding:module.serviceID)
+        let session=try ModuleCapture(plan,id:module,config:front,round:ordinal)
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        guard try query(conn,card).consumed else {throw SD200Plan.changed}
+        if ordinal>1 {
+            let profile=try front.qualified()
+            let cache=try call(conn,card,PXIeManualQuery,count:16)
+            guard let n=card.probe["InputTransfers"] else {throw ManualReport.invalid}
+            let prior=try ManualReport.decode(cache,profile:profile,transfers:n)
+            guard prior.round==ordinal-1,prior.depth == .two,prior.change==nil,
+                  prior.verified(profile:profile,row:card.probe) else {throw ManualReport.invalid}
+        }
+        func mapped() throws -> RingMapping {
+            try RingMapping(conn,payload:true,depth:true,full:true,pairBuffer:session.layout == .pair)
+        }
+        let trial=try mapped()
+        try trial.finishDepth("Before module readout")
+        let map=try mapped()
+        defer {map.close()}
+        func checkBinding() throws {
+            guard try Chassis.driverBinding(card.registryID)==module.serviceID else {throw SD200Plan.changed}
+        }
+        try checkBinding()
+        guard try target(Chassis.scan(),cold:false)==card,!lease.cancelled(module),
+              let address=UnsafeRawPointer(bitPattern:UInt(map.address)) else {throw SD200Plan.changed}
+        let folder=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+                                               appropriateFor:nil,create:true)
+        let suffix=try Self.inputAttemptSuffix(card.probe)+(ordinal>1 ? "-R\(ordinal)":"")
+        try Self.reserveBinding(directory:folder.appendingPathComponent("PXIeHost/Input"+suffix),cardID:Self.id(card))
+        var closed=false
+        let outcome=try session.receive(transfer:{method,key,n in
+            if method==PXIeManualBegin || method==PXIeInputBegin {
+                try checkBinding()
+                guard !lease.cancelled(module) else {throw SD200Plan.changed}
+                began()
+            }
+            guard n>=0,(n==0)==closed,n<=(session.layout == .pair ? PXIeEightBufferBytes:PXIeDepthMemoryBytes) else {throw FleetBuffer.Witness.invalid}
+            let values=try call(conn,card,method,count:16,sequence:key)
+            return (values,n==0 ? Data():Data(bytes:address,count:n))
+        },unmap:{
+            try map.finishDepth("After module readout")
+            closed=true
+            try checkBinding()
+        },progress:progress)
+        try checkBinding()
+        let after=try target(Chassis.scan(),cold:false)
+        guard closed,after.probe==card.probe.merging(outcome.fields,uniquingKeysWith:{_,new in new}),
+              after.probe.filter({$0.key.hasPrefix("Manual") || $0.key.hasPrefix("Input")})==outcome.fields
+        else {throw FleetBuffer.Witness.invalid}
+        return outcome.track
+    }
+}
+#endif
+
+#if PXIE_NATIVE_DESK && os(macOS)
+extension TopazClient {
+    /// Own one signed connection, waveform mapping and control page per
+    /// participant. The coordinator never scans the registry during the
+    /// bounded hardware handoff. All calls join before any mapping closes.
+    static func moduleJointBuffer(_ lease:FleetCoordinator.Lease,
+                                  progress:(FleetBinding,Int,Int)->Void,
+                                  began:()->Void) throws -> FleetBuffer? {
+        let ids=lease.devices
+        let invalid=PairedAnalogSource.invalid
+        guard case .capture(let plan)=lease.operation,plan.timing == .sharedStart,
+              plan.ordered.map(\.id)==ids,plan.buffer?.analog==true,ids.count>1 else {throw invalid}
+        let initial=try Chassis.scan()
+        try initial.verifyGroup(ids)
+        let rows=initial.fleetDevices(),members=plan.ordered
+        let roles=ids.indices.map {Self(module:ids[$0],listener:$0 != 0)}
+        let cards=try ids.indices.map {i -> Endpoint in
+            guard let row=rows.first(where:{$0.id==ids[i]}),row.state == .ready,row.referenceLocked,
+                  row.supports(plan,members[i]),!lease.cancelled(ids[i]),
+                  try Chassis.driverBinding(ids[i].registryID)==ids[i].serviceID else {throw SD200Plan.changed}
+            return try roles[i].target(initial,cold:false)
+        }
+        let fronts=try ids.indices.map {i in try roles[i].captureFront(cards[i],binding:ids[i].serviceID)}
+        let request=try FleetJoint(plan,fronts)
+        var connections=[io_connect_t]()
+        defer {for c in connections {IOServiceClose(c)}}
+        for i in ids.indices {
+            let c=try roles[i].connection(cards[i])
+            guard !connections.contains(c) else {IOServiceClose(c);throw invalid}
+            connections.append(c)
+            guard try roles[i].query(c,cards[i]).consumed else {throw invalid}
+        }
+        let channels=connections
+        func open(_ i:Int) throws -> (RingMapping,JointBarrier) {
+            let map=try RingMapping(channels[i],payload:true,depth:true,full:true)
+            return (map,try JointBarrier(channels[i]))
+        }
+        for i in ids.indices {
+            let (map,control)=try open(i)
+            guard control.close() else {throw invalid}
+            try map.finishDepth("Before group input")
+        }
+        let maps=try ids.indices.map(open)
+        defer {for (map,control) in maps {control.close();map.close()}}
+        var ranges=[Range<UInt64>]()
+        let addresses=try maps.map {map,control -> UnsafeRawPointer in
+            ranges.append(map.address..<(map.address+UInt64(PXIeDepthMemoryBytes)))
+            ranges.append(control.address..<(control.address+UInt64(PXIeBarrierBytes)))
+            guard let p=UnsafeRawPointer(bitPattern:UInt(map.address)) else {throw invalid}
+            return p
+        }
+        let sorted=ranges.sorted {$0.lowerBound<$1.lowerBound}
+        guard !zip(sorted,sorted.dropFirst()).contains(where:{$0.overlaps($1)}) else {throw invalid}
+        func verify(_ fields:[[String:Int]]) throws {
+            let current=try Chassis.scan()
+            try current.verifyGroup(ids)
+            guard fields.count==ids.count else {throw invalid}
+            for i in ids.indices {
+                let fresh=try roles[i].target(current,cold:false)
+                var expected=cards[i].probe.merging(fields[i],uniquingKeysWith:{_,v in v})
+                if !fields[i].isEmpty {expected["FleetJoint"]=1}
+                guard fresh.probe==expected,
+                      fresh.probe.filter({$0.key.hasPrefix("Joint")})==fields[i],
+                      try Chassis.driverBinding(ids[i].registryID)==ids[i].serviceID else {throw invalid}
+            }
+        }
+        let before=ids.map {_ in [String:Int]()}
+        try verify(before)
+        let directory=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,
+            appropriateFor:nil,create:true).appendingPathComponent("PXIeHost/GroupEdge")
+        for card in cards {try reserveBinding(directory:directory,cardID:Self.id(card))}
+        try verify(before)
+        func journal(_ i:Int) -> [UInt64] {
+            FullAnalogAudit.words(Data(bytes:addresses[i],count:request.words*8),0,request.words)
+        }
+        let calls:[JointExchange.Call]=ids.indices.map {i in
+            return {
+                let arm=request.requests[i]
+                let ack=try roles[i].call(channels[i],cards[i],request.begin,count:16,
+                                          sequence:arm.key,route:arm.route)
+                let row=journal(i)
+                try request.header(i,ack,row)
+                return row
+            }
+        }
+        guard !lease.cancelled(ids[0]) else {throw SD200Plan.changed}
+        began()
+        let journals=try JointExchange.runFixedGroup(maps.map {$0.1.page},slots:request.depth.rawValue,
+            calls:calls,preview:journal,validateReceiver:request.preview,cancelled:{lease.cancelled(ids[0])})
+        for (_,control) in maps {guard control.close() else {throw invalid}}
+        return try request.receive(journals,verify:verify,transfer:{i,method,sequence,n in
+            guard n==0 || n==PXIeFullBytes else {throw invalid}
+            let reply=try roles[i].call(channels[i],cards[i],method,count:16,sequence:sequence)
+            return (reply,n==0 ? Data():Data(bytes:addresses[i],count:n))
+        },unmap:{i in
+            try maps[i].0.finishDepth("After group input")
+            guard try Chassis.driverBinding(ids[i].registryID)==ids[i].serviceID else {throw invalid}
+        },progress:{i,page,total in progress(ids[i],page,total)})
     }
 }
 #endif
