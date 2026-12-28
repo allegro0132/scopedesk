@@ -44,7 +44,12 @@ struct LogicPlot: View {
     @ObservedObject var desk: DeskModel
     @State private var hover: Double?
     @State private var origin: ScopeViewport?
+    #if os(iOS)
+    @GestureState private var pinching=false
+    @State private var originalZoom:ScopeViewport?
+    #else
     @State private var magnification = 1.0
+    #endif
 
     var body: some View {
         VStack(spacing: 0) {
@@ -77,12 +82,18 @@ struct LogicPlot: View {
                 if case .active(let p) = phase, g.rect.contains(p) { hover = g.fraction(p) } else { hover = nil }
             }
             .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                #if os(iOS)
+                guard !pinching else {return}
+                #endif
                 let original = origin ?? view
                 origin = original
                 let delta = Int((value.translation.width / g.width * Double(original.range.count)).rounded())
                 desk.busView.set(first: original.range.lowerBound - delta, count: original.range.count)
             }.onEnded { value in
                 defer { origin = nil }
+                #if os(iOS)
+                guard origin != nil,!pinching else {return}
+                #endif
                 guard abs(value.translation.width) < 4 else { return }
                 let i = view.index(at: g.fraction(value.location))
                 let pixels = g.width / Double(view.range.count)
@@ -92,10 +103,25 @@ struct LogicPlot: View {
                 }
                 if let match { desk.focusLogicEvent(data.report.offset + match.offset) }
             })
+            #if os(iOS)
+            .simultaneousGesture(MagnifyGesture()
+                .updating($pinching) { _, active, _ in active=true }
+                .onChanged { gesture in
+                    origin=nil
+                    var next=originalZoom ?? view
+                    if originalZoom==nil {originalZoom=next}
+                    next.magnify(gesture.magnification,anchor:g.fraction(gesture.startLocation))
+                    desk.busView=next
+                }.onEnded { _ in originalZoom=nil })
+            .simultaneousGesture(SpatialTapGesture(count:2).onEnded { tap in
+                desk.busView.magnify(2,anchor:g.fraction(tap.location))
+            })
+            #else
             .simultaneousGesture(MagnificationGesture().onChanged { scale in
                 desk.busView.magnify(scale / magnification, anchor: hover ?? 0.5)
                 magnification = scale
             }.onEnded { _ in magnification = 1 })
+            #endif
             .accessibilityLabel(L("Digital waveform, {0}, {1} visible samples", desk.logic.bus.title, view.range.count))
         }
     }

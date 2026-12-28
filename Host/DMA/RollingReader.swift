@@ -233,9 +233,12 @@ final class RollingReader: @unchecked Sendable {
             _=controlPage?.close()
         }
         writer=try RollingHistoryWriter(memory)
+        #if os(macOS)
         let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled,.latencyCritical],
                                                           reason:"ScopeDesk Live DMA receive")
-        defer {ProcessInfo.processInfo.endActivity(activity);writer=nil}
+        defer {ProcessInfo.processInfo.endActivity(activity)}
+        #endif
+        defer {writer=nil}
         let entered=DispatchSemaphore(value:0),group=DispatchGroup()
         group.enter()
         let receiver=Thread {

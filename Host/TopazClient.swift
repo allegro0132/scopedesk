@@ -185,6 +185,14 @@ enum TopazClient: String, CaseIterable {
     }
 
     private func connection(_ card: Endpoint) throws -> io_connect_t {
+        #if os(iOS)
+        try SD200Native.checkIdentity()
+        try PadDriverAccess.shared.requireNewClient()
+        guard card.serviceID != nil, card.probe["iPadClientPolicy"] == 1,
+              card.probe["ChassisPort"] == card.port, card.port == port else {
+            throw SD200Plan.changed
+        }
+        #endif
         let parent = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(card.registryID))
         guard parent != 0 else { throw ScopeError("Board \(name) disconnected") }
         defer { IOObjectRelease(parent) }
@@ -208,6 +216,9 @@ enum TopazClient: String, CaseIterable {
                       live == expected else { throw ScopeError("Device driver instance changed") }
             }
             var client: io_connect_t = 0
+            #if os(iOS)
+            try PadDriverAccess.shared.requireNewClient()
+            #endif
             let code = IOServiceOpen(service, mach_task_self_, 0, &client)
             guard code == KERN_SUCCESS else { throw error("Connection refused", code) }
             return client
@@ -2352,9 +2363,11 @@ extension TopazClient {
                              pass:Int=1,previous:DuoRecording?=nil,memory:StreamMemory?=nil,
                              previewScale:(([StreamPreviewScale])->Void)?=nil,
                              preview:@escaping @Sendable (ScopeUpdate)->Void={_ in}) throws -> DuoOutcome {
+        #if os(macOS)
         let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
                                                           reason:"PXIe-5160 dual-board continuous capture and alternating readout")
         defer {ProcessInfo.processInfo.endActivity(activity)}
+        #endif
         let roles:[Self]=[.a,.b],initial=try Chassis.scan()
         let cards=try roles.map {try $0.target(initial,cold:false)}
         let invalid=DuoRecording.invalid

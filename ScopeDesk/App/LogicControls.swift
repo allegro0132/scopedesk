@@ -89,7 +89,10 @@ struct DeskLogicControls: View {
                                 Button(item.exampleTitle) { desk.showLogicDemo(item) }
                             }
                         } label: { Label(L("Load example"), systemImage: "waveform") }
-                            .menuStyle(.borderlessButton).fixedSize().disabled(desk.locked)
+                            #if os(macOS)
+                            .menuStyle(.borderlessButton)
+                            #endif
+                            .fixedSize().disabled(desk.locked)
                     }
                 }
                 if desk.frame.intervalS == nil {
@@ -397,8 +400,7 @@ struct DeskLogicControls: View {
                 if !event.bytes.isEmpty {
                     Button(L("Copy bytes")) {
                         let hex = event.bytes.map { String(format: "%02X", $0) }.joined(separator: " ")
-                        NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(hex, forType: .string)
+                        copyDeskText(hex)
                         desk.status = L("Bytes copied · {0}", event.bytes.count)
                     }
                 }

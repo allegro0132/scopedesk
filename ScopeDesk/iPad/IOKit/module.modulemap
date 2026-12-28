@@ -1,0 +1,6 @@
+// The iOS SDK ships the public IOKit headers without a Swift module map.
+module IOKit [system] {
+    header "IOKit.h"
+    link framework "IOKit"
+    export *
+}

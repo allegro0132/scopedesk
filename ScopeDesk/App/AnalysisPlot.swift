@@ -146,6 +146,9 @@ struct AnalysisPlot: View {
                     Text(compact(values[selected], unit, digits: 6)).foregroundStyle(color)
                 } else {
                     Text(L("{0} samples · FFT {1}", spec.sampleCount, spec.fftSize))
+                        #if os(iOS)
+                        .accessibilityIdentifier("pad.fft")
+                        #endif
                     Text("Δf " + compact(spec.binHz, "Hz"))
                     Text(logarithmic ? "dB re " + amplitudeReference(unit) : L("Linear peak ") + format.label)
                 }

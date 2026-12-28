@@ -1,4 +1,6 @@
+#if os(macOS)
 import AppKit
+#endif
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -557,7 +559,20 @@ final class DeskModel: ObservableObject {
                 historySource=id
                 if let wiring {configureLiveProbes(card:card,paired:memory.companion != nil,wiring:wiring)}
             }
-        } else {resetHistory()}
+        } else {
+            resetHistory()
+            if case .saved(let recording,_)=source,!recording.replay,let wiring {
+                configureLiveProbes(card:recording.receipt.card,paired:recording.companion != nil,wiring:wiring)
+            } else if case .clip(let clip)=source,clip.frame.metadata.format=="buffer",
+                      let card=clip.frame.metadata.details["card"],["A","B","AB"].contains(card) {
+                let details=clip.frame.metadata.details
+                let inputs=card=="AB" ? ["A0","A1","B0","B1"]:[card+"0",card+"1"]
+                let factors=inputs.compactMap {details["probeFactor."+$0].flatMap(Int.init)}
+                if factors.count==inputs.count,factors.allSatisfy({$0==1 || $0==10}) {
+                    liveProbeFactors=factors
+                }
+            }
+        }
     }
 
     var horizontalView:ScopeViewport {
@@ -878,7 +893,7 @@ final class DeskModel: ObservableObject {
         }
     }
     func liveProbeIndex(_ name:String)->Int? {
-        guard frame.metadata.format=="live",frame.metadata.details["encoding"]=="signed10",
+        guard ["live","buffer"].contains(frame.metadata.format),frame.metadata.details["encoding"]=="signed10",
               frame.channels.count==liveProbeFactors.count else {return nil}
         return frame.channels.firstIndex(of:name)
     }
@@ -1471,6 +1486,7 @@ final class DeskModel: ObservableObject {
         status = L("Stopping…")
     }
 
+    #if os(macOS)
     func record() {
         guard !locked, request.source != .device else { return }
         let panel = NSOpenPanel()
@@ -1483,6 +1499,7 @@ final class DeskModel: ObservableObject {
         do { acquire(loop: true, recording: try DeskRecording(parent: parent, limit: recordLimit)) }
         catch { self.error = error.scopeDescription }
     }
+    #endif
 
     func autoScale() {
         guard let index = page.index(primary), let metrics = page.metrics[primary] else { return }
@@ -1670,6 +1687,7 @@ final class DeskModel: ObservableObject {
         }
     }
 
+    #if os(macOS)
     func exportSD200Arrays() {
         guard !locked, let item=sdRecording else {return}
         let segmented:Bool, fixture:Bool, name:String
@@ -1731,18 +1749,24 @@ final class DeskModel: ObservableObject {
             else { openSD200(series:dialog.urls) }
         }
     }
+    #endif
 
     @Published var showingClock=false
     #if PXIE_NATIVE_DESK
+    #if os(macOS)
     @Published private(set) var driverRequest:ExtensionRequest?
     @Published private(set) var driverMessage:String?
 
     @Published private(set) var driverProgress: DeskDriverStep?
+    private var changingDriver: Bool { driverRequest != nil || continuingDriverUpdate }
+    #else
+    private var changingDriver: Bool { false }
+    #endif
 
     @Published private(set) var resettingPair=false
     var recoveryAllowed:Bool {
         !locked && !waitingForDevice && !devices.scanning && !devices.rechecking &&
-        !devicesSleeping && driverRequest==nil && !continuingDriverUpdate &&
+        !devicesSleeping && !changingDriver &&
         squareLease==nil && squareSource==nil && !squareStopping &&
         continuous==nil && liveActive==nil && bufferCapture==nil &&
         playback==nil && !liveSaving && request.source == .device
@@ -1811,6 +1835,7 @@ final class DeskModel: ObservableObject {
         prepareSD200Analog(plan,thenLive:resume)
     }
 
+    #if os(macOS)
     @Published private(set) var continuingDriverUpdate = false
     private var upgradeCards: [UInt64]?
     private var upgradeDeadline: ContinuousClock.Instant?
@@ -1997,6 +2022,7 @@ final class DeskModel: ObservableObject {
         if driverProgress != nil { driverProgress = nil }
         if driverMessage != nil { driverMessage = nil }
     }
+    #endif
 
     @Published private var lastClockNote:DeskProbeChain.Note?
     @Published private(set) var clockLoading=false
@@ -2286,6 +2312,11 @@ final class DeskModel: ObservableObject {
         }
     }
     @Published private(set) var liveActive:RollingMemory?
+    #if os(iOS)
+    // Freeze the physical wiring for the lifetime of this in-memory ring.
+    // Later edits on the device page apply only to the next capture.
+    private(set) var liveWiring:DeskConnections?
+    #endif
     @Published private(set) var liveRecording:SD200LiveRecording?
     @Published private(set) var liveSaved:URL?
     @Published private(set) var liveError:String?
@@ -2296,6 +2327,7 @@ final class DeskModel: ObservableObject {
               ["A","B"].contains(where:{(t.liveRound(card:$0) ?? Int.max)<=65535}) else {return nil}
         return t
     }
+    #if os(macOS)
     func chooseLive() {
         guard !locked else {return}
         let panel=NSOpenPanel()
@@ -2308,6 +2340,8 @@ final class DeskModel: ObservableObject {
         panel.message=L("Choose a saved .pxlive folder, including its index and NumPy array.")
         if panel.runModal() == .OK,let url=panel.url {openLive(liveFolder(url) ?? url)}
     }
+    #endif
+
     private func liveFolder(_ url:URL)->URL? {
         if url.pathExtension.lowercased()=="pxlive" {return url}
         let parent=url.deletingLastPathComponent()
@@ -2376,6 +2410,7 @@ final class DeskModel: ObservableObject {
 
     func recordLive(samples:Int?=nil) {
         guard let memory=liveActive,continuous==nil,!sdStopping else {return}
+        #if os(macOS)
         let panel=NSSavePanel()
         panel.allowedContentTypes=[UTType(filenameExtension:"scope") ?? .data]
         panel.nameFieldStringValue="Live-"+ISO8601DateFormatter().string(from:Date()).replacingOccurrences(of:":",with:"-")+".scope"
@@ -2383,6 +2418,9 @@ final class DeskModel: ObservableObject {
         panel.prompt=L("Start recording")
         guard panel.runModal()==NSApplication.ModalResponse.OK,let url=panel.url,
               memory===liveActive,continuous==nil,!sdStopping else {return}
+        #else
+        let url=Self.recordingURL(liveCard)
+        #endif
         do {
             let writer=try DeskContinuous(memory:memory,card:liveCard=="AB" ? "A":liveCard,url:url,
                                           seconds:samples==nil ? recordSeconds:0,samples:samples)
@@ -2479,7 +2517,12 @@ final class DeskModel: ObservableObject {
                         let frame=try ScopeFrame(channels:raw.channels,values:raw.values,unit:raw.unit,
                             startS:0,intervalS:raw.intervalS,source:"PXIe-5160 · "+name+" · Live",
                             first:0,metadata:metadata)
+                        #if os(iOS)
+                        let scales=(capture.scale?.scales ?? []) + (capture.companion?.scale?.scales ?? [])
+                        return (DeskFeed.Clip(frame,scales:capture.allowsEstimate ? scales:nil),try? InstrumentStatus.scan())
+                        #else
                         return (DeskFeed.Clip(frame),try? InstrumentStatus.scan())
+                        #endif
                     }.value
                     if !waitingForDevice, hardware?.cards==target.cards { hardware=updated }
                     guard !memory.stopRequested else {status=L("Stopped");return}
@@ -2511,6 +2554,9 @@ final class DeskModel: ObservableObject {
         let card=liveCard
         do {
             let memory=try RollingMemory(rate:liveRate,capacityMiB:liveCapacity,paired:card=="AB")
+            #if os(iOS)
+            liveWiring=devices.liveConnections
+            #endif
             liveActive=memory
             armed=false
             liveRecording=nil
@@ -2554,19 +2600,33 @@ final class DeskModel: ObservableObject {
     #endif
     func releaseLive() {
         guard !locked else {return}
+        #if os(iOS)
+        liveWiring=nil
+        #endif
         if liveRecording?.replay==true,let preferredLiveGroup {applyLiveGroup(preferredLiveGroup)}
         liveRecording=nil
         liveSaved=nil
         liveError=nil
     }
+    #if os(iOS)
+    // Keep the complete recording in Files even if the share sheet is cancelled.
+    private static func recordingURL(_ cards:String) -> URL {
+        let stamp=ISO8601DateFormatter().string(from:Date()).replacingOccurrences(of:":",with:"-")
+        return URL.documentsDirectory.appendingPathComponent("Live-\(cards)-\(stamp)-\(UUID().uuidString.prefix(8)).scope")
+    }
+    #endif
     func exportLive() {
         guard !locked,let recording=liveRecording else {return}
+        #if os(macOS)
         let panel=NSSavePanel()
         panel.allowedContentTypes=[UTType(filenameExtension:"scope") ?? .data]
         panel.nameFieldStringValue="Live-"+recording.cards+"-"+String(recording.receipt.round)+".scope"
         panel.canCreateDirectories=true
         guard panel.runModal() == .OK,let chosen=panel.url else {return}
         let url=chosen.pathExtension.isEmpty ? chosen.appendingPathExtension("scope"):chosen
+        #else
+        let url=Self.recordingURL(recording.cards)
+        #endif
         busy=true
         liveSaving=true
         liveError=nil
@@ -3477,6 +3537,7 @@ final class DeskModel: ObservableObject {
         }
     }
 
+    #if os(macOS)
     func chooseMemoryFolder(_ entry:DeskRAMRecord) {
         let picker=NSOpenPanel()
         picker.canChooseFiles=false
@@ -3502,6 +3563,7 @@ final class DeskModel: ObservableObject {
         guard panel.runModal() == .OK,let folder=panel.url,folder.isFileURL else {return}
         exportMemoryArrays(entry,card:card,to:folder.appendingPathComponent(name))
     }
+    #endif
 
     /// The capture queue has no file dependency. Pin the chosen session
     /// during export, even if the user starts B or opens another recording.
@@ -3895,12 +3957,17 @@ final class DeskModel: ObservableObject {
         acquire(reuseDDC: false)
     }
 
+    #if os(macOS)
     func choose() {
         guard !locked else { return }
         let dialog = NSOpenPanel()
         dialog.allowedContentTypes = (ScopeFrame.supported + ["pxlive", "pxphase", "pxdepth", "pxstream", "pxedge", "pxfast", "pxjoint", "pxduo", "pxpassive", "pxinput", "pxmanual", "pxburst", "pxreturn"]).compactMap { UTType(filenameExtension: $0) }
         if dialog.runModal() == .OK, let url = dialog.url { open(url) }
     }
+    #else
+    @Published var choosingFile = false
+    func choose() { if !locked { choosingFile = true } }
+    #endif
 
     func scan(single: Bool = false) {
         guard !locked else { return }
@@ -3942,6 +4009,7 @@ final class DeskModel: ObservableObject {
                              radioView: radio.view(for: plot), mixer: plot.radio ? radio.ddc : nil)
     }
 
+    #if os(macOS)
     func export(_ type: DeskOutput, publish: Bool = false, clip:DeskFeed.Clip?=nil) {
         guard !locked else { return }
         let target = heldMeter?.selection ?? selection, analysis = heldMeter?.analysis ?? current
@@ -3968,6 +4036,27 @@ final class DeskModel: ObservableObject {
             } catch { self.error = error.scopeDescription }
         }
     }
+    #else
+    @Published var exportURL: URL?
+
+    func export(_ type: DeskOutput) {
+        guard !locked, exportURL == nil else {return}
+        let target=heldMeter?.selection ?? selection, data=heldMeter?.analysis ?? current
+        let name="ScopeDesk-\(serial)-\(target.key.range.lowerBound)-\(UUID().uuidString.prefix(8)).\(type.ext)"
+        let url=URL.documentsDirectory.appendingPathComponent(name)
+        busy=true
+        Task {
+            defer {busy=false}
+            do {
+                try await Task.detached(priority:.userInitiated) {
+                    try target.write(type,to:url,analysis:data)
+                }.value
+                status=L("Saved ") + name
+                exportURL=url
+            } catch {self.error=error.scopeDescription}
+        }
+    }
+    #endif
 
     func revoke() {
         guard !locked else { return }

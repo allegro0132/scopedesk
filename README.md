@@ -2,6 +2,8 @@
 
 [English user guide](ScopeDesk/Manual/en/README.md) · [Acquisition and playback](ScopeDesk/Manual/en/Docs/Acquisition.md) · [Chinese README and full test history](README.zh-CN.md)
 
+The [iPad Pro development target](ScopeDesk/iPad/README.md) includes a read-only DriverKit survey for the PXIe-8379 and a separate chassis-bound acquisition build. The Thunderbolt 2 adapter path and DMA on a physical iPad still need verification.
+
 ScopeDesk turns a Mac connected to a PXIe-8379 and two PXIe-5160 digitizers into a four-channel oscilloscope. The signed macOS app includes the DriverKit extension. The Mac handles device setup, acquisition, DMA transfers, analysis and playback locally.
 
 The current driver expects two dual-input PXIe-5160 modules, even when capturing from just one. Card A sits on downstream port 2 and card B on port 3. Each card reports two 1,024 MiB memory banks in its [hardware inventory](docs/inventory.md).

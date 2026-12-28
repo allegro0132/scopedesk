@@ -4,12 +4,12 @@ import Security
 /// A single, fixed destination for the CLI client, native workspace and
 /// Finder launcher. This file contains no driver imports or process control.
 enum DeskHostIdentity {
+    static let identifier = "com.allegro.pxiehost"
+    #if os(macOS)
     static let installed = URL(fileURLWithPath: "/Applications/ScopeDesk.app", isDirectory: true)
     static let legacy = URL(fileURLWithPath: "/Applications/PXIeHost.app", isDirectory: true)
     static let bundle = FileManager.default.fileExists(atPath: installed.appendingPathComponent("Contents/MacOS/PXIeHost").path) ? installed : legacy
     static let executable = bundle.appendingPathComponent("Contents/MacOS/PXIeHost")
-    static let identifier = "com.allegro.pxiehost"
-
     static func verifiedRule() -> SecRequirement? {
         let requirement = "anchor apple generic and identifier \"\(identifier)\" and certificate leaf[subject.OU] = \"XMK4M33WP7\""
         var signed: SecStaticCode?, rule: SecRequirement?
@@ -21,6 +21,10 @@ enum DeskHostIdentity {
         else { return nil }
         return rule
     }
+    #else
+    static let bundle = Bundle.main.bundleURL
+    static let executable = Bundle.main.executableURL ?? bundle.appendingPathComponent("PXIeHost")
+    #endif
 }
 
 /// Package information for troubleshooting only. The build number and
@@ -51,7 +55,11 @@ struct DeskHostBuild: Equatable, Sendable {
     }
 
     static var plist: URL {
+        #if os(macOS)
         DeskHostIdentity.bundle.appendingPathComponent("Contents/Info.plist")
+        #else
+        DeskHostIdentity.bundle.appendingPathComponent("Info.plist")
+        #endif
     }
 
     static func read() -> DeskHostBuild? {

@@ -9,6 +9,10 @@ enum ScopeIcon {
     static func main() throws {
         let dest = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        if CommandLine.arguments.dropFirst(2).first == "--ipad" {
+            try render(1024, to: dest.appendingPathComponent("ScopeDesk.png"), fullBleed: true)
+            return
+        }
         for points in [16, 32, 128, 256, 512] {
             for scale in [1, 2] {
                 let name = "icon_\(points)x\(points)" + (scale == 2 ? "@2x" : "") + ".png"
@@ -17,18 +21,20 @@ enum ScopeIcon {
         }
     }
 
-    private static func render(_ size: Int, to url: URL) throws {
+    private static func render(_ size: Int, to url: URL, fullBleed: Bool = false) throws {
         let rgb = CGColorSpace(name: CGColorSpace.sRGB)!
+        let alpha: CGImageAlphaInfo = fullBleed ? .noneSkipLast : .premultipliedLast
         let c = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0,
-                          space: rgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+                          space: rgb, bitmapInfo: alpha.rawValue)!
         func color(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat, _ a: CGFloat = 1) -> CGColor {
             CGColor(colorSpace: rgb, components: [r, g, b, a])!
         }
         let scale = CGFloat(size) / 1024
         c.translateBy(x: 0, y: CGFloat(size))
         c.scaleBy(x: scale, y: -scale)
-        let face = CGPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824),
-                          cornerWidth: 187, cornerHeight: 187, transform: nil)
+        let face = fullBleed ? CGPath(rect: CGRect(x: 0, y: 0, width: 1024, height: 1024), transform: nil) :
+            CGPath(roundedRect: CGRect(x: 100, y: 100, width: 824, height: 824),
+                   cornerWidth: 187, cornerHeight: 187, transform: nil)
         c.saveGState()
         c.setShadow(offset: CGSize(width: 0, height: -12 * scale), blur: 25 * scale, color: color(0, 0, 0, 0.38))
         c.addPath(face)
@@ -43,12 +49,14 @@ enum ScopeIcon {
         gradient(color(0.13, 0.32, 0.69), color(0.018, 0.035, 0.17), from: CGPoint(x: 330, y: 100),
                  to: CGPoint(x: 620, y: 924))
         if size >= 64 {
-            for k in -4...4 {
+            let edge: CGFloat = fullBleed ? 0 : 100
+            let steps = fullBleed ? 5 : 4
+            for k in -steps...steps {
                 let x = CGFloat(512 + 90 * k)
                 c.setLineWidth(k == 0 ? 3 : 2)
                 c.setStrokeColor(color(0.50, 0.81, 0.90, k == 0 ? 0.25 : 0.13))
-                c.strokeLineSegments(between: [CGPoint(x: x, y: 100), CGPoint(x: x, y: 924),
-                                                CGPoint(x: 100, y: x), CGPoint(x: 924, y: x)])
+                c.strokeLineSegments(between: [CGPoint(x: x, y: edge), CGPoint(x: x, y: 1024-edge),
+                                                CGPoint(x: edge, y: x), CGPoint(x: 1024-edge, y: x)])
             }
         }
         c.addPath(face)

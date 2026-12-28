@@ -33,6 +33,7 @@ enum ScopeHost {
         #endif
     }
 
+    #if os(macOS)
     /// Drain both pipes concurrently, with bounded output and wall time. The
     /// process is prepared by run() or by a self-contained pipe test.
     static func collect(_ task: Process, timeout: Double = 10, interrupt: () -> Bool = { false }) throws -> Data {
@@ -81,4 +82,5 @@ enum ScopeHost {
         }
         return streams[0]
     }
+    #endif
 }

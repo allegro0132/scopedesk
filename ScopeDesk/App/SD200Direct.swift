@@ -1258,6 +1258,9 @@ struct SD200Plan {
     static var changed: ScopeError { ScopeError(L("The selected card, acquisition order or driver binding changed.")) }
 
     static func checkedHost() throws {
+        #if os(iOS)
+        try SD200Native.checkIdentity()
+        #else
         guard let rule = DeskHostIdentity.verifiedRule() else {
             throw ScopeError(L("The installed PXIeHost did not pass the app and team signature checks."))
         }
@@ -1265,6 +1268,7 @@ struct SD200Plan {
         try SD200Native.checkIdentity(rule)
         #else
         _ = rule
+        #endif
         #endif
     }
 

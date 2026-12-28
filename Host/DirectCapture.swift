@@ -235,9 +235,11 @@ struct RingRequest {
     func capture(directory:URL,stop:StreamStop,position:TomicPosition = .zero,memory:StreamMemory?=nil,
                  pfi1:Bool=false,lastPreviewOnly:Bool=false,previewScale:(([StreamPreviewScale])->Void)?=nil,
                  preview:@escaping @Sendable (ScopeUpdate)->Void={_ in}) throws -> RingOutcome {
+        #if os(macOS)
         let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
                                                            reason:"PXIe-5160 streaming receive and stop verification")
         defer {ProcessInfo.processInfo.endActivity(activity)}
+        #endif
         let before=try Chassis.scan(), name=role.name, manager=FileManager.default
         if pfi1 {
             guard memory != nil,seconds==1,layout == .ordinary,position == .zero,

@@ -277,12 +277,46 @@ struct TimePlot: View {
     @State private var pinch:TimeZoomMotion?
     @State private var pinchEnded=false
     @State private var pinchView:ScopeViewport?
+    #if os(iOS)
+    @GestureState private var pinching=false
+    private let dragThreshold:CGFloat=4
 
-    private func magnify(_ scale:Double,ended:Bool) {
+    // Resolve single and double taps together. A first tap must not switch
+    // the trigger input or move a cursor when the user is zooming.
+    private func taps(in grid:PlotGeometry,lanes:[Lane],view:ScopeViewport) -> some Gesture {
+        SpatialTapGesture(count:2).exclusively(before:SpatialTapGesture()).onEnded { result in
+            guard !pinching else {return}
+            switch result {
+            case .first(let tap):
+                if grid.rect.contains(tap.location) {
+                    pinch=nil
+                    desk.zoomTime(2,anchor:grid.fraction(tap.location))
+                }
+            case .second(let tap):
+                let point=tap.location
+                switch dragTarget(point,grid,lanes,view) {
+                case .channel(let lane): desk.selectInput(lane.name)
+                case .waveform where grid.rect.contains(point):
+                    if desk.cursors {
+                        let sample=view.index(at:(grid.fraction(point)-desk.displayOffset)/desk.pendingTimeScale)
+                        if abs(sample-desk.a)<=abs(sample-desk.b) {desk.a=sample} else {desk.b=sample}
+                    } else if desk.stacked,let lane=lanes.first(where:{
+                        abs(grid.y($0.position)-point.y) <= grid.height*$0.height/2
+                    }) {desk.selectInput(lane.name)}
+                default:break
+                }
+            }
+        }
+    }
+    #else
+    private let dragThreshold:CGFloat=0
+    #endif
+
+    private func magnify(_ scale:Double,ended:Bool,anchor:Double?=nil) {
         guard scale.isFinite,scale>0 else {return}
         var zoom=pinchEnded ? nil:pinch
         if zoom==nil {
-            zoom=desk.timeZoomMotion(anchor:hover ?? 0.5)
+            zoom=desk.timeZoomMotion(anchor:anchor ?? hover ?? 0.5)
             pinchView=desk.horizontalView
         }
         zoom?.target(scale,at:ProcessInfo.processInfo.systemUptime)
@@ -404,7 +438,10 @@ struct TimePlot: View {
                     if case .active(let point) = phase, grid.rect.contains(point) { hover = grid.fraction(point) }
                     else { hover = nil }
                 }
-                .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                .gesture(DragGesture(minimumDistance: dragThreshold).onChanged { value in
+                    #if os(iOS)
+                    guard !pinching else {return}
+                    #endif
                     pinch=nil
                     let target=axisDrag ?? dragTarget(value.startLocation,grid,lanes,view)
                     if axisDrag == nil {axisDrag=target}
@@ -478,12 +515,33 @@ struct TimePlot: View {
                     if case .position=axisDrag {desk.finishTriggerPosition(cancel:true)}
                 }
                 .task(id:pinch != nil) {await animatePinch()}
+                #if os(iOS)
+                .simultaneousGesture(MagnifyGesture()
+                    .updating($pinching) { _, active, _ in active=true }
+                    .onChanged { value in
+                        if case .position=axisDrag {desk.finishTriggerPosition(cancel:true)}
+                        axisDrag=nil;dragStart=nil;cursorA=nil
+                        magnify(value.magnification,ended:false,anchor:grid.fraction(value.startLocation))
+                    }
+                    .onEnded { value in
+                        magnify(value.magnification,ended:true,anchor:grid.fraction(value.startLocation))
+                    })
+                .simultaneousGesture(taps(in:grid,lanes:lanes,view:view))
+                .accessibilityElement()
+                .accessibilityIdentifier("pad.waveform")
+                #else
                 .simultaneousGesture(MagnificationGesture()
                     .onChanged {magnify($0,ended:false)}
                     .onEnded {magnify($0,ended:true)})
+                #endif
                 .accessibilityLabel(L("Time waveform, {0} samples", view.range.count))
             }
+            #if os(iOS)
+            ScrollView(.horizontal,showsIndicators:false) {readout(selected,lanes).fixedSize()}
+                .frame(height:34).scrollBounceBehavior(.basedOnSize,axes:.horizontal)
+            #else
             readout(selected, lanes)
+            #endif
             Overview(desk: desk, lanes: lanes).frame(height: 38).padding(.horizontal, 15).padding(.bottom, 12)
         }
     }

@@ -191,9 +191,17 @@ static bool entitled(PXIeClient *client)
         return false;
     }
     auto team = OSDynamicCast(OSString, rights->getObject("com.apple.developer.team-identifier"));
+#ifdef PXIE_IPAD
+    // iPadOS uses a different App ID key and grants the host permission to
+    // talk to drivers, never permission to install macOS system extensions.
+    auto app = OSDynamicCast(OSString, rights->getObject("application-identifier"));
+    const bool allowed = team && app && team->isEqualTo(PXIE_TEAM) && app->isEqualTo(PXIE_HOST_APP)
+        && rights->getObject("com.apple.developer.driverkit.communicates-with-drivers") == kOSBooleanTrue;
+#else
     auto app = OSDynamicCast(OSString, rights->getObject("com.apple.application-identifier"));
     const bool allowed = team && app && team->isEqualTo(PXIE_TEAM) && app->isEqualTo(PXIE_HOST_APP)
         && rights->getObject("com.apple.developer.system-extension.install") == kOSBooleanTrue;
+#endif
     rights->release();
     return allowed;
 }

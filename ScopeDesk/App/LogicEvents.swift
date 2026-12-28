@@ -18,9 +18,9 @@ struct LogicEvents: View {
                                 row(event, index: report.offset + k).id(report.offset + k)
                             }
                         }
-                    }.onChange(of: desk.selectedLogicIndex) { index in
+                    }.deskOnChange(of: desk.selectedLogicIndex) { index in
                         if let index { reader.scrollTo(index, anchor: .center) }
-                    }.onChange(of: report.offset) { index in
+                    }.deskOnChange(of: report.offset) { index in
                         reader.scrollTo(desk.selectedLogicIndex ?? index, anchor: .center)
                     }.onAppear {
                         let index = desk.selectedLogicIndex ?? report.offset
@@ -117,8 +117,7 @@ struct LogicEvents: View {
         .contextMenu {
             Button(L("Locate in time")) { desk.focusLogicEvent(index); desk.showLogicInTime() }
             Button(L("Copy decoded data")) {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(event.displayValue, forType: .string)
+                copyDeskText(event.displayValue)
             }
         }
     }

@@ -72,7 +72,10 @@ struct RadioBar: View {
             let pin = q ? "Q" : desk.usesQuadrature ? "I" : "IN"
             Text(selected == pin ? pin : "\(pin) · \(desk.inputLabel(selected))").font(mono(12, .semibold)).foregroundStyle(color)
         }
-        .menuStyle(.borderlessButton).tint(color).fixedSize()
+        #if os(macOS)
+        .menuStyle(.borderlessButton)
+        #endif
+        .tint(color).fixedSize()
         .padding(.horizontal, 8).frame(height: 25)
         .background(color.opacity(0.10), in: RoundedRectangle(cornerRadius: 5))
         .help(q ? L("Choose quadrature channel Q") : L("Choose the input or in-phase channel I"))

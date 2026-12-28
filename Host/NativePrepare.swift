@@ -63,6 +63,7 @@ struct NativePrepare:Equatable {
         return Self(ids:ids,bindings:bindings)
     }
 
+    #if os(macOS)
     /// Verify the signed host, including its nested, unentitled test program.
     /// The helper has no register selectors. It only tries to open and query.
     static func checkProgram() throws -> URL {
@@ -96,6 +97,7 @@ struct NativePrepare:Equatable {
               }) else {throw ScopeError("Unauthorized-client rejection test failed. Preparation stopped")}
         return last
     }
+    #endif
 
     struct Manifest:Encodable {
         let probeVersion:Int
@@ -117,7 +119,11 @@ struct NativePrepare:Equatable {
     }
     func run(directory:URL,progress:(String)->Void={_ in}) throws -> URL {
         guard try Self.selected(Chassis.scan())==self else {throw ScopeError("Board identities changed")}
+        #if os(macOS)
         let program=try Self.checkProgram()
+        #else
+        try SD200Native.checkIdentity()
+        #endif
         let fm=FileManager.default
         guard directory.isFileURL,!fm.fileExists(atPath:directory.path) else {throw ScopeError("The preparation directory already exists")}
         try fm.createDirectory(at:directory,withIntermediateDirectories:false)
@@ -145,7 +151,17 @@ struct NativePrepare:Equatable {
                     guard access.registryID==id,access.authorized,!access.consumed else {
                         throw ScopeError("Host identity or binding usage state mismatch")
                     }
+                    #if os(macOS)
                     try save(Self.denial(program,id),key+"-denied")
+                    #else
+                    // iPadOS cannot spawn the Mac's unentitled helper. Require
+                    // the iPad-specific access policy on this exact DEXT instance.
+                    let endpoint=try role.target(before)
+                    guard endpoint.probe["iPadClientPolicy"] == 1 else {
+                        throw ScopeError("Missing iPadOS driver authorization policy")
+                    }
+                    try save("iPadOS same-team client and pinned app verified",key+"-policy")
+                    #endif
                     accepted=true
                 case .load:
                     let r=try role.configureOnce(id)

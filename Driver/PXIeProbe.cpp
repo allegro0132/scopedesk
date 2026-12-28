@@ -217,11 +217,17 @@ kern_return_t IMPL(PXIeProbe, Start)
             !put(props, "PXIeFPGAProbe", uint32_t(identity.fpga)) ||
             !put(props, "PXIeConfigStatus", identity.configStatus) ||
             !put(props, "PXIeFPGASignature", identity.fpgaSignature) ||
+#if defined(PXIE_IPAD) && !defined(PXIE_TOPAZ_CLIENT)
+            !put(props, "PXIeiPadSurvey", 1) ||
+#endif
 #ifdef PXIE_PIN_CHASSIS
             !put(props, "PXIeChassisPort", attachment.port) ||
 #endif
 #ifdef PXIE_DMA_STAMP
             !put(props, "PXIeUpgradeProtocol", 1) ||
+#ifdef PXIE_IPAD
+            !put(props, "PXIeiPadClientPolicy", 1) ||
+#endif
 #endif
             !put(props, "PXIeProbeVersion", version) ||
             !put(props, "PXIeChannels", subsystem == 0x76d01093u ? 2 : 4) ||

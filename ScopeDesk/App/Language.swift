@@ -24,10 +24,14 @@ import Combine
         system = detected
         active = initial
         ScopeStrings.shared.language = initial
-        // App activation also covers changes made while the Mac was asleep.
+        #if os(macOS)
+        let activated = NSApplication.didBecomeActiveNotification
+        #else
+        let activated = UIApplication.didBecomeActiveNotification
+        #endif
         let center = NotificationCenter.default
         observer = center.publisher(for: NSLocale.currentLocaleDidChangeNotification)
-            .merge(with: center.publisher(for: NSApplication.didBecomeActiveNotification))
+            .merge(with: center.publisher(for: activated))
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.refreshSystem() }
     }
@@ -80,6 +84,7 @@ struct WaveformUnitPicker: View {
     }
 }
 
+#if os(macOS)
 struct LanguageMenu: View {
     @ObservedObject var language: DeskLanguage
     var body: some View {
@@ -116,3 +121,4 @@ struct DeskSettings: View {
         .navigationTitle(L("Settings"))
     }
 }
+#endif

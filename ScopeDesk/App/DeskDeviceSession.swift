@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 import IOKit
 
@@ -515,17 +519,30 @@ extension DeskModel {
             Task { @MainActor in self?.inventoryChanged(removed:removed,watch:token) }
         }
         let app = NotificationCenter.default
+        #if os(macOS)
         let workspace = NSWorkspace.shared.notificationCenter
-        let active = app.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+        let activated = NSApplication.didBecomeActiveNotification
+        let sleeping = NSWorkspace.willSleepNotification
+        let waking = NSWorkspace.didWakeNotification
+        #else
+        let workspace = app
+        let activated = UIApplication.didBecomeActiveNotification
+        let sleeping = UIApplication.didEnterBackgroundNotification
+        let waking = UIApplication.willEnterForegroundNotification
+        #endif
+        let active = app.addObserver(forName: activated, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.readInputPresets()
                 self?.scheduleInventory()
             }
         }
-        let sleep = workspace.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+        let sleep = workspace.addObserver(forName: sleeping, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.suspendDevices() }
         }
-        let wake = workspace.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+        let wake = workspace.addObserver(forName: waking, object: nil, queue: .main) { [weak self] _ in
+            #if os(iOS)
+            PadDriverAccess.shared.setForeground(true)
+            #endif
             Task { @MainActor in self?.scheduleInventory(woke: true) }
         }
         defer {
@@ -546,7 +563,12 @@ extension DeskModel {
             // Also observe registry-property changes with no attach event.
             // Each idle poll is local and never opens a user client.
             do { try await Task.sleep(nanoseconds: 4_000_000_000) } catch { return }
-            if NSApp.isActive && (devices.automatic || devices.observation.state.linked) {
+            #if os(macOS)
+            let isActive = NSApp.isActive
+            #else
+            let isActive = UIApplication.shared.applicationState == .active
+            #endif
+            if isActive && (devices.automatic || devices.observation.state.linked) {
                 await refreshDevices()
             }
         }
@@ -586,6 +608,9 @@ extension DeskModel {
     }
 
     func suspendDevices() {
+        #if os(iOS)
+        PadDriverAccess.shared.setForeground(false)
+        #endif
         liveActive?.requestStop()
         bufferCapture?.requestStop()
         #if PXIE_NATIVE_DESK
@@ -713,12 +738,12 @@ extension DeskModel {
         let launch = devices.followStartup && canShowStartupLive && result.status?.cards.isEmpty == false
         if devices.displaying && result.status?.cards.isEmpty == false { devices.followStartup = false }
         applyDeviceRead(result, explicit: force || revalidate)
-        #if PXIE_NATIVE_DESK
+        #if PXIE_NATIVE_DESK && os(macOS)
         clearResolvedDriverRequest()
         #endif
         updateDriverInfo(result,using:source,refresh:force || revalidate)
         await previewSD200Tables(using:source)
-        #if PXIE_NATIVE_DESK
+        #if PXIE_NATIVE_DESK && os(macOS)
         if !Task.isCancelled { finishDriverUpgrade(result) }
         #endif
         guard launch, !Task.isCancelled, !locked, !waitingForDevice, canShowStartupLive,

@@ -239,7 +239,7 @@ struct RFPlot: View {
             DeskDivider()
             markers
         }
-        .onChange(of: report.fftSize) { _ in cursor = nil; row = nil; drag = nil }
+        .deskOnChange(of: report.fftSize) { _ in cursor = nil; row = nil; drag = nil }
     }
 
     private var readouts: some View {

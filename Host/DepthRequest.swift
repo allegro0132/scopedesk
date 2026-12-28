@@ -39,9 +39,11 @@ struct DepthRequest {
         return Self(role:role,label:label,ids:ids)
     }
     func run(manifest:URL,directory:URL) throws -> DepthFile {
+        #if os(macOS)
         let task=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
                                                        reason:"PXIe-5160 read completed full-rate recording")
         defer {ProcessInfo.processInfo.endActivity(task)}
+        #endif
         let manager=FileManager.default
         let before=try Chassis.scan()
         let request=try Self.selected(before)
@@ -141,9 +143,11 @@ struct DepthRequest {
 
     func runRemaining(manifest:URL,directory:URL,stop:StreamStop,
                       progress:@escaping @Sendable (String)->Void={_ in}) throws -> [DepthFile] {
+        #if os(macOS)
         let marker=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
                                                          reason:"PXIe-5160 sequential deep record transfer")
         defer {ProcessInfo.processInfo.endActivity(marker)}
+        #endif
         return try remaining(stop:stop,select:{try Self.selected(Chassis.scan())}) { next in
             progress(next.label)
             return try next.run(manifest:manifest,directory:directory)

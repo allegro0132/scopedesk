@@ -70,7 +70,11 @@ enum DeskFeed: Sendable {
     /// Retain the selected data independently of ring wrap and further captures.
     final class Clip:Sendable {
         let frame:ScopeFrame
-        init(_ frame:ScopeFrame) {self.frame=frame}
+        let scales:[CenteredLevels.Scale]?
+        init(_ frame:ScopeFrame,scales:[CenteredLevels.Scale]?=nil) {
+            self.frame=frame
+            self.scales=scales?.count==frame.channels.count ? scales:nil
+        }
     }
 
     /// A Stream clip uses the existing acquisition. Read small, individually
@@ -526,7 +530,8 @@ enum DeskFeed: Sendable {
             return try file.snapshot(offset:offset,samples:samples)
         case let .clip(clip):
             guard last==nil else {return nil}
-            return Snapshot(frame:clip.frame,canEstimate:false,position:UInt64(clip.frame.first))
+            return Snapshot(frame:clip.frame,canEstimate:clip.scales != nil,position:UInt64(clip.frame.first),
+                            scales:clip.scales)
         case let .saved(recording,offset):
             guard last==nil else {return nil}
             let frame=try recording.frame(start:max(0,min(recording.groups-samples/2,offset-samples/4)),count:samples/2,estimate:estimate && recording.allowsEstimate)

@@ -36,7 +36,10 @@ struct SignalReadouts: View {
                     Text(L("Total {0}", pwm.total)).font(mono(11.5)).foregroundStyle(DeskColor.muted)
                     Toggle(L("Flagged only · {0}", pwm.issueCount), isOn: $desk.pwm.issuesOnly)
                         .foregroundStyle(pwm.issueCount > 0 ? DeskColor.amber : DeskColor.muted)
-                        .toggleStyle(.checkbox).controlSize(.small)
+                        #if os(macOS)
+                        .toggleStyle(.checkbox)
+                        #endif
+                        .controlSize(.small)
                 }
             } else {
                 Text(L("Signal integrity")).font(.headline)

@@ -1,4 +1,3 @@
-import AppKit
 import Foundation
 import IOKit
 
@@ -175,7 +174,7 @@ struct DeskDiscovery: Sendable {
     var driverListing: (@Sendable () throws -> Data)? = nil
 
     static var live: Self {
-        Self(inventory: {
+        var result = Self(inventory: {
             let scan=try Chassis.scanForDesk()
             var status=try decode(scan.chassis)
             // Preserve equality with the signed host's ordinary status when
@@ -214,13 +213,17 @@ struct DeskDiscovery: Sendable {
             #endif
         },cachedLaunch:{ target in
             try SD200Plan.launch(in:target)
-        },driverListing:{
+        })
+        #if os(macOS)
+        result.driverListing = {
             let task=Process()
             task.executableURL=URL(fileURLWithPath:"/usr/bin/systemextensionsctl")
             task.arguments=["list","com.apple.system_extension.driver_extension"]
             task.environment=["LC_ALL":"C","LANG":"C","PATH":"/usr/bin:/bin"]
             return try ScopeHost.collect(task,timeout:12)
-        })
+        }
+        #endif
+        return result
     }
 
     /// Use the same duration as the controls. After A, a wrapped recording,

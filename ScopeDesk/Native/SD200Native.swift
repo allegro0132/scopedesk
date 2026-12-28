@@ -12,6 +12,7 @@ import Security
 enum SD200Native {
     static let gate=NSLock()
 
+    #if os(macOS)
     static func checkIdentity(_ requirement: SecRequirement) throws {
         var me: SecCode?
         guard Bundle.main.bundleIdentifier == "com.allegro.pxiehost",
@@ -21,17 +22,40 @@ enum SD200Native {
               SecCodeCheckValidity(me, [], requirement)==errSecSuccess
         else { throw SD200Plan.changed }
     }
+    #else
+    // iPadOS authenticates the app at launch and restricts the user client
+    // to the signing team. The DEXT checks the caller's actual entitlements
+    // and pinned application identifier on every method and memory mapping.
+    static func checkIdentity() throws {
+        #if targetEnvironment(simulator)
+        throw SD200Plan.changed
+        #else
+        guard Bundle.main.bundleIdentifier == DeskHostIdentity.identifier,
+              Bundle.main.object(forInfoDictionaryKey:"SD200NativeDesk") as? Bool == true,
+              Bundle.main.object(forInfoDictionaryKey:"SD200AcquisitionDriver") as? Bool == true,
+              Bundle.main.object(forInfoDictionaryKey:"SD200DeskLinkVersion") as? Int == TopazClient.version
+        else { throw SD200Plan.changed }
+        #endif
+    }
+    #endif
 
     static func serialized<T>(_ work: () throws -> T) throws -> T {
         guard gate.try() else { throw SD200Plan.changed }
         defer { gate.unlock() }
+        #if os(macOS)
         return try work()
+        #else
+        return try PadDriverAccess.shared.perform(work)
+        #endif
     }
 
     static func link() throws -> DeskLink {
         try SD200Plan.checkedHost()
         return try serialized {
             let chassis = try Chassis.scan()
+            #if os(iOS)
+            try chassis.verifyTunnelMembers()
+            #endif
             let status = try DeskDiscovery.decode(chassis)
             guard DeskDiscovery.eligible(status) == nil else { throw SD200Plan.changed }
             let a = try TopazClient.a.linkState(chassis)
@@ -216,6 +240,9 @@ extension SD200Plan {
                      memory:StreamMemory?=nil,previousPair:StreamMemory?=nil) throws -> Data {
         try SD200Native.serialized {
             let chassis=try Chassis.scan()
+            #if os(iOS)
+            try chassis.verifyTunnelMembers()
+            #endif
             let encoder=JSONEncoder()
             let current=try InstrumentStatus.scan(run:{ args in
                 guard args == ["status"] else { throw Self.changed }
@@ -1688,6 +1715,11 @@ enum SD200Live {
         try SD200Plan.checkedHost()
         return try SD200Native.serialized {
             let chassis=try Chassis.scan()
+            #if os(iOS)
+            // Repeat the strict tunnel inventory even for a single-card
+            // request. The UI's connection check may predate a hot-plug.
+            try chassis.verifyTunnelMembers()
+            #endif
             let now=try SD200Target(DeskDiscovery.decode(chassis))
             guard target.cards==now.cards,now.liveAvailable(card:card,rate:memory.rate),
                   (card=="AB")==((memory.companion) != nil),!memory.stopRequested else {throw SD200Plan.changed}

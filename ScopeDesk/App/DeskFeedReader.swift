@@ -1,0 +1,86 @@
+import Foundation
+
+/// Shared by the Mac and iPad workspaces. A page change cancels the previous
+/// read. A display hold does not stop the hardware writer.
+struct DeskFeedReader {
+    let source:DeskFeed
+    let samples:Int
+    let estimate,held:Bool
+
+    struct Query:Equatable {
+        let identity:ObjectIdentifier
+        let card:String
+        let offset:Int
+        let samples:Int
+        let estimate,held:Bool
+    }
+    var query:Query {
+        switch source {
+        case let .playback(file,offset):
+            return Query(identity:ObjectIdentifier(file),card:"",offset:offset,samples:samples,estimate:false,held:false)
+        case let .clip(clip):
+            return Query(identity:ObjectIdentifier(clip),card:"",offset:0,samples:samples,estimate:false,held:false)
+        case let .rolling(memory,card):
+            return Query(identity:ObjectIdentifier(memory),card:card,offset:0,samples:samples,estimate:estimate,held:held)
+        case let .saved(recording,offset):
+            return Query(identity:ObjectIdentifier(recording),card:recording.cards,offset:offset,samples:source.liveInitialSpan ?? samples,estimate:estimate,held:false)
+        case let .stream(monitor,card):
+            return Query(identity:ObjectIdentifier(monitor),card:card,offset:0,samples:samples,estimate:estimate,held:held)
+        }
+    }
+    var fixed:Bool {
+        switch source {
+        case .clip,.saved,.playback:return true
+        default:return false
+        }
+    }
+
+    /// Backpressure is limited to the preview. Never queue a second analysis
+    /// while the previous one is running or read hardware from this view.
+    @MainActor func follow(_ analysis:DeskModel,wiring:DeskConnections?,failure:(String?)->Void) async {
+        let request=query
+        if request.held && analysis.serial>1 {return}
+        analysis.prepareHistory(source,wiring:wiring)
+        let initialSpan=source.liveInitialSpan ?? request.samples
+        var position:UInt64?
+        var liveReady=false
+        var previousTrigger:TriggerSearch?
+        var previousChannel:String?
+        while !Task.isCancelled {
+            if request.held && analysis.serial>1 {return}
+            if case .rolling(let memory,_)=source,memory.previewBacklogged {
+                // Yield preview work to acquisition. Resume on the newest
+                // complete history window, without queueing missed refreshes.
+                do {try await Task.sleep(nanoseconds:20_000_000)} catch {return}
+                continue
+            }
+            do {
+                let trigger=analysis.armed ? analysis.trigger:nil
+                let channel=analysis.triggerChannel
+                let changed=trigger != previousTrigger || channel != previousChannel
+                if analysis.historyView != nil || (liveReady && analysis.fullHistoryAnalysis) {position=nil}
+                else if let next=try await analysis.updateFeed(source,samples:analysis.followingSamples(initialSpan),
+                                                         estimate:request.estimate,after:changed ? nil:position) {
+                    guard !Task.isCancelled else {return}
+                    failure(nil)
+                    position=next.position
+                    if case .rolling = source {liveReady=true}
+                    previousTrigger=trigger
+                    previousChannel=channel
+                    if fixed {return}
+                }
+                if case .rolling(let memory,_) = source,!request.held,!Task.isCancelled {
+                    if analysis.analysisSamples==nil,analysis.serial>1 {
+                        analysis.setAnalysisWindow(min(65536,memory.capacity/4),memory:memory)
+                    }
+                    await analysis.refreshHistory(memory)
+                }
+            } catch {
+                guard !Task.isCancelled else {return}
+                failure(error.scopeDescription)
+                if fixed {return}
+            }
+            do {try await Task.sleep(nanoseconds:analysis.previewDelay)} catch {return}
+        }
+    }
+}

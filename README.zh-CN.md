@@ -2,6 +2,8 @@
 
 [ScopeDesk 实卡入门](docs/scopedesk-devices.md)　Mac 直连、设备自动发现、图形化接口设置、分段采集和历史回放。
 
+[iPad Pro 雷雳直连开发版](ScopeDesk/iPad/README.md)　适配 PXIe-8379 雷雳 2 转接和双卡 PXIe-5160。先用只读驱动检查机箱和端口。iPad 真机上的转接兼容性和 DMA 采集均待实测。
+
 在 Apple Silicon Mac 上，签名的 ScopeDesk 内置 DriverKit 扩展，直接调用 DriverKit 驱动。两张 PXIe-5160 分别位于 PXIe-8379 下游端口 2 和 3，记为 A、B。每卡有两个模拟输入，[能力表](docs/inventory.md#如何解读)报告两组 1,024 MiB 存储器。初始化、采集、DMA 和回放都在本机完成。运行时无需另一台主机。
 
 ## 从设备页选择采集方式

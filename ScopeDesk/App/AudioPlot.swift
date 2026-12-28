@@ -35,8 +35,8 @@ struct AudioPlot: View {
                 }.labelsHidden().pickerStyle(.segmented).controlSize(.small).frame(width: 92)
             }.font(mono(11)).foregroundStyle(DeskColor.muted).lineLimit(1).minimumScaleFactor(0.8)
                 .padding(.horizontal, 14).frame(height: 34)
-        }.onChange(of: desk.audioLogarithmic) { _ in hover = nil }
-            .onChange(of: desk.audioZoom) { _ in hover = nil }
+        }.deskOnChange(of: desk.audioLogarithmic) { _ in hover = nil }
+            .deskOnChange(of: desk.audioZoom) { _ in hover = nil }
     }
 
     private var readouts: some View {

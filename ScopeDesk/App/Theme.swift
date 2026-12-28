@@ -226,3 +226,46 @@ struct DeskHint: View {
             .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
     }
 }
+
+func number(_ label: String, _ value: Binding<Double>, _ suffix: String) -> some View {
+    let format=displayUnit(suffix)
+    let shown=Binding<Double>(get:{value.wrappedValue * format.gain},set:{value.wrappedValue=$0 / format.gain})
+    return HStack(spacing: 7) {
+        Text(label)
+        Spacer(minLength: 5)
+        TextField(label, value: shown, format: .number.grouping(.never).precision(.significantDigits(1...12)))
+            .labelsHidden().multilineTextAlignment(.trailing).font(mono(12)).frame(width: 108)
+        Text(format.label).font(mono(11)).foregroundStyle(DeskColor.muted).lineLimit(1).minimumScaleFactor(0.82)
+            .frame(width: 51, alignment: .leading)
+    }
+}
+
+func integer(_ label: String, _ value: Binding<Int>, _ suffix: String = L("samples")) -> some View {
+    HStack(spacing: 7) {
+        Text(label)
+        Spacer(minLength: 5)
+        TextField(label, value: value, format: .number.grouping(.never))
+            .labelsHidden().multilineTextAlignment(.trailing).font(mono(12)).frame(width: 108)
+        Text(suffix).font(.caption).foregroundStyle(DeskColor.muted).lineLimit(1).minimumScaleFactor(0.82)
+            .frame(width: 51, alignment: .leading)
+    }
+}
+
+@MainActor func copyDeskText(_ text:String) {
+    #if os(macOS)
+    NSPasteboard.general.clearContents()
+    NSPasteboard.general.setString(text, forType:.string)
+    #else
+    UIPasteboard.general.string=text
+    #endif
+}
+
+extension View {
+    @ViewBuilder func deskOnChange<Value:Equatable>(of value:Value, _ change:@escaping (Value)->Void) -> some View {
+        if #available(macOS 14, iOS 17, *) {
+            onChange(of:value) { _,new in change(new) }
+        } else {
+            onChange(of:value,perform:change)
+        }
+    }
+}
