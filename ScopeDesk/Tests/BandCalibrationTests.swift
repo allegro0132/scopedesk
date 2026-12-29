@@ -75,6 +75,17 @@ extension FleetDesktopTests {
                 precondition(proof.bandwidthMHz==width && proof.adc.bandwidthMHz==width)
                 precondition(proof.comparators.allSatisfy{$0.bandMHz==band})
                 precondition(proof.through==(full ? 264:48) && proof.temperature==nil)
+                if CommandLine.arguments.dropFirst().first != "--competing-lock",
+                   let root=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_CAL_REPLAY"] {
+                    let kind=full ? "full":"dc"
+                    let file=URL(fileURLWithPath:root,isDirectory:true).appendingPathComponent("\(width)-\(kind)")
+                    // Keep the synthetic entry portable. No session UUID leaves the test process.
+                    precondition(!boot.isEmpty)
+                    let portable=String(decoding:saved,as:UTF8.self)
+                        .replacingOccurrences(of:boot,with:"fixture-session")
+                    try Data(portable.utf8).write(to:file.appendingPathExtension("json"),options:.withoutOverwriting)
+                    try JSONEncoder().encode(proof).write(to:file.appendingPathExtension("report"),options:.withoutOverwriting)
+                }
                 for different in bands where different != band {
                     requireFailure {try read.verify(id,hash:hash,full:full,bandMHz:different)}
                 }
