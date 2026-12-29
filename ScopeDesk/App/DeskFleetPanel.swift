@@ -398,6 +398,11 @@ struct DeskFleetPanel:View {
                 Text(row.detail).font(.caption).foregroundStyle(DeskColor.muted)
                     .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
             }
+            if let check=row.adcCheckNotice {
+                Label(check.text,systemImage:"exclamationmark.triangle.fill")
+                    .font(.caption.bold()).foregroundStyle(DeskColor.amber)
+                    .fixedSize(horizontal:false,vertical:true)
+            }
             if let notice=row.outputNotice {
                 Label(notice.state == .inUse ?
                       L("{0} in use. Keep wiring in place.",notice.names):

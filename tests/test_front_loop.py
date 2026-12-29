@@ -3,6 +3,8 @@ from copy import deepcopy
 
 from tests.test_live_reference import external_hit
 from tools.verify_front_loop import compare, grid, panel
+from tools.verify_trig_filter import bracket
+from tools.verify_live_reference import _key
 
 
 def device(sender=False):
@@ -65,7 +67,99 @@ def trial(src, *, control=False, sender=False, event=0, pin=0):
     return d
 
 
+def contrast(mode, observed=None, rising=True, offset=10):
+    """Six complete synthetic two-segment trials, including cursor handoff."""
+    docs, prior, saved = [], 0, None
+    level = 1000 if mode == 1 else -750
+    observed = observed or ([True, False, True] if mode == 1 else [False, True, False])
+    for i in range(6):
+        driven = i % 2 == 1
+        hit = driven and observed[i//2]
+        opt = mode if i in (2, 3) else 0
+        d = trial(1, control=not hit)
+        d.update(levelMV=level, programmedMV=level, rising=rising)
+        d["frontIO"].update(reject=opt, clockOut=driven)
+        r = d["receipts"][0]
+        w = [int(h, 16) for h in r["proof"]]
+        sign = 1 if rising else -1
+        r.update(ordinal=i+1, activeMV=level, rearmMV=level-sign*(-50 if opt == 1 else 550))
+        c = r["cycle"]
+        c["firstOrdinal"] = c["ordinal"] = c["leaseFirst"] = i+1
+        shift = i*5_000_000 - (5_000_000 if hit else 0)
+        for key in ("beganUS", "armedUS", "observedUS", "capturedUS", "readUS", "publishedUS", "leaseBeganUS"):
+            c[key] += shift
+        w[2] = (w[2] >> 48 << 48) | ((i+1) << 16) | _key(0, rising, level/10)
+        w[14] = prior
+        w[26] = ((0x11db if driven else 0x11df) << 32) | 0x10df
+        w[28] |= (opt << 34) | (int(driven) << 40)
+        if saved:
+            w[24] = saved[13]
+            w[25] = 2 << 32 | saved[30]
+        if hit:
+            dt = i*50_000_000
+            for k in (16, 17, 18, 32):
+                w[k] += dt
+            w[19] += dt << 12
+            w[33] += (dt+offset) << 12
+            for k in (15, 34, 35):
+                w[k] += dt+offset
+            w[36] += offset
+            r["firstReference"] += dt
+            r["reference"] += dt+offset
+            r["spacingNS"] += offset*6.4
+            prior = r["reference"]
+        r["proof"] = list(map(hex, w))
+        docs.append(d)
+        saved = w
+    return docs
+
+
 class FrontLoop(unittest.TestCase):
+    def test_both_filter_directions(self):
+        for mode in (1, 2):
+            for rising in (True, False):
+                for bits in range(8):
+                    seen = [bool(bits & 1 << i) for i in range(3)]
+                    result = bracket(contrast(mode, seen, rising=rising))
+                    self.assertEqual(result["rising"], rising)
+                    self.assertEqual(result["contrastObserved"], bits == (5 if mode == 1 else 2))
+                    self.assertFalse(result["cutoffMeasured"])
+                # Valid hardware tags but wrong phase relative to 10 MHz.
+                far = bracket(contrast(mode, rising=rising, offset=0))
+                self.assertGreater(far["timing"]["maximumAbsResidualNS"], 5)
+                self.assertFalse(far["contrastObserved"])
+
+    def test_filter_controls(self):
+        for mode in (1, 2):
+            series = contrast(mode)
+            for size in range(6):
+                self.assertRaises(ValueError, bracket, series[:size])
+            for i in range(6):
+                for change in ("identity", "route", "time", "replaced", "level", "threshold"):
+                    d = deepcopy(series)
+                    row = d[i]["receipts"][0]
+                    if change == "identity":
+                        d[i]["module"]["serviceID"] += 1
+                    if change == "route":
+                        d[i]["frontIO"]["clockOut"] = not d[i]["frontIO"]["clockOut"]
+                    if change == "time":
+                        row["cycle"]["publishedUS"] += 6_000_000
+                    if change == "replaced":
+                        d[i] = d[(i+2) % 6]
+                    if change == "level":
+                        d[i]["levelMV"] += 25
+                    if change == "threshold":
+                        row["rearmMV"] += 1
+                    with self.assertRaises(ValueError, msg=(mode, i, change)):
+                        bracket(d)
+            for i in range(1, 6):
+                for j in (14, 24, 25):
+                    d = deepcopy(series)
+                    w = d[i]["receipts"][0]["proof"]
+                    w[j] = hex(int(w[j], 16)^1)
+                    with self.assertRaises(ValueError, msg=(mode, i, j)):
+                        bracket(d)
+
     def test_panel(self):
         for source in (False, True):
             for end, armed in [(1, True), (2, False), (2, True), (3, True)]:

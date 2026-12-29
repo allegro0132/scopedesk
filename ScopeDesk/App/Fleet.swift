@@ -48,6 +48,45 @@ struct CableSenseEvidence:Equatable,Sendable,Encodable {
     }
 }
 
+/// The configured preset is not the instantaneous impedance while the
+/// internal source is routed. Do not present a previous ready state after
+/// a partial publication, a stopped client or an unconfirmed restoration.
+enum ADCCheckNotice:String,Equatable,Sendable,Encodable {
+    case tone, mapping, unconfirmed
+    var text:String {
+        switch self {
+        case .tone:return L("Internal sine test · 50 Ω may be selected. Keep all cables disconnected.")
+        case .mapping:return L("Identifying ADC cores. Keep all cables disconnected.")
+        case .unconfirmed:return L("ADC settings not confirmed restored. Keep cables disconnected and check this module.")
+        }
+    }
+    init?(_ p:[String:Int]) {
+        let tone=p["ToneInFlight"] ?? 0,map=p["ADCMapInFlight"] ?? 0
+        if tone != 0 || map != 0 {
+            if (1...Int(UInt32.max)).contains(tone),map==0,p["ToneRestored"]==0 {self = .tone}
+            else if (1...PXIeADCMapSteps).contains(map),tone==0,
+                    (p["LiveRefInFlight"] ?? 0)>0,p["ADCMapRestored"]==0 {self = .mapping}
+            else {self = .unconfirmed}
+            return
+        }
+        if ["ToneInFlight","ToneRound","ToneStage","ToneFrames","ToneRestored","ToneOK"].contains(where:{p[$0] != nil}) {
+            guard p["ToneInFlight"]==0,p["ToneRestored"]==1,p["ToneOK"]==1,
+                  p["ToneStage"]==6,(p["ToneRound"] ?? 0)>0,p["ToneFailure"]==0,
+                  p["ToneFIFOFailure"]==0,let n=p["ToneFrames"],
+                  (n==PXIeToneFrames || n==PXIeToneFrames*(PXIeACBurstPages+1))
+            else {self = .unconfirmed;return}
+        }
+        if ["ADCMapInFlight","ADCMapOrdinal","ADCMapStage","ADCMapStep","ADCMapRestored","ADCMapOK"].contains(where:{p[$0] != nil}) {
+            guard p["ADCMapInFlight"]==0,p["ADCMapRestored"]==1,p["ADCMapOK"]==1,
+                  p["ADCMapStage"]==5,(1...PXIeADCMapSteps).contains(p["ADCMapStep"] ?? 0),
+                  (p["ADCMapOrdinal"] ?? 0)>0,p["ADCMapFrames"]==PXIeADCMapFrames,
+                  p["ADCMapFIFOFailure"]==0,p["ADCMapTrimFailure"]==0,p["ADCMapFailedAt"]==0
+            else {self = .unconfirmed;return}
+        }
+        return nil
+    }
+}
+
 /// A warning about requested outputs. Never infer an electrical level or
 /// report a pin off from the absence of a property or a previous round.
 struct PanelOutputNotice:Equatable,Sendable,Encodable {
@@ -106,6 +145,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var supportsADCBalance=false
     var supportsPanelOutput=false
     var outputNotice:PanelOutputNotice?
+    var adcCheckNotice:ADCCheckNotice?
     var supportsLiveIO2=false
     var supportsClockCheck=false
     var supportsLiveClock=false
@@ -127,7 +167,8 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     }
     func blocked(_ message: String, reset: Bool = false) -> Self {
         Self(id:id, state:reset ? .fault : .unavailable, referenceLocked:false,
-             canReset:reset && canReset, detail:message, version:version,routeCapacity:routeCapacity)
+             canReset:reset && canReset, detail:message, version:version,routeCapacity:routeCapacity,
+             liveAvailable:false,cableSense:cableSense,outputNotice:outputNotice,adcCheckNotice:adcCheckNotice)
     }
 
     /// Reject collisions locally. In particular two entries for one slot do

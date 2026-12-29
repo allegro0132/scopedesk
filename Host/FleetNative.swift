@@ -37,17 +37,22 @@ extension Chassis {
         cards.map { card in
             let id=fleetID(card),p=card.probe
             let locked=BoardStartup(card).map {$0.adcAligned && $0.referenceSource=="PXI_Clk10"} ?? false
-            let reset=FleetNative.resetPermitted(p),notice=PanelOutputNotice(p)
+            let reset=FleetNative.resetPermitted(p),notice=PanelOutputNotice(p),check=ADCCheckNotice(p)
             func row(_ state:FleetDevice.State,_ detail:String) -> FleetDevice {
                 FleetDevice(id:id,state:state,referenceLocked:locked,
                             canReset:state != .unavailable && reset,
                             detail:detail,version:p["ProbeVersion"] ?? 0,
-                            routeCapacity:p["FleetProtocol"]==1 ? p["FleetSlots"] ?? 0:0,outputNotice:notice)
+                            routeCapacity:p["FleetProtocol"]==1 ? p["FleetSlots"] ?? 0:0,
+                            liveAvailable:check==nil && notice==nil,outputNotice:notice,adcCheckNotice:check)
             }
             do {_=try fleetEndpoint(id)}
             catch {return row(.unavailable,card.diagnostic ?? error.scopeDescription)}
             if notice?.state == .inUse {return row(.unavailable,"Panel output in use")}
             if notice?.state == .unconfirmed {return row(.fault,FleetNative.failure(p) ?? "Output release unconfirmed")}
+            if let check {
+                if check == .unconfirmed {return row(.fault,FleetNative.failure(p) ?? "ADC restore unconfirmed")}
+                return row(.unavailable,"ADC check in progress")
+            }
             if let fault=FleetNative.failure(p) {return row(.fault,fault)}
             if p["ConfigStatus"]==1,p["FPGAProbe"]==1,p["FPGASignature"]==0,p["TopazStage"]==nil,
                !["Recheck","StartStage","AlignStage","SurveyFailure","CalReady","AnalogReady","RollingRound"]
@@ -127,6 +132,7 @@ enum FleetNative {
     /// checks exclusive ownership, no retained mapping and PCI command 0.
     static func resetPermitted(_ p:[String:Int]) -> Bool {
         guard p["UpgradeProtocol"]==1,p["PCICommand"]==0,(p["PanelOutputInFlight"] ?? 0)==0,(p["LiveRefInFlight"] ?? 0)==0,
+              (p["ToneInFlight"] ?? 0)==0,(p["ADCMapInFlight"] ?? 0)==0,
               !p.contains(where:{$0.key.hasSuffix("Retained") && $0.value != 0}) else {return false}
         guard p["FleetJoint"] != nil || p.keys.contains(where:{$0.hasPrefix("Joint")}) else {return true}
         guard p["FleetProtocol"]==1,p["FleetJoint"]==1,p["JointRetained"]==0 else {return false}

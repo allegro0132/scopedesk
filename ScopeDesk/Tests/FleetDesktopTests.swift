@@ -340,8 +340,36 @@ enum FleetDesktopTests {
             let outputDevice=test.fleetDevices()[0]
             let row=FleetInspection.Status(test,other:0).modules[0]
             precondition(row.outputNotice==outputDevice.outputNotice && row.supportsPanelOutput==outputDevice.supportsPanelOutput)
+            precondition(row.adcCheckNotice==outputDevice.adcCheckNotice)
+            precondition(row.supportsADCBalance==(outputDevice.supportsADCBalance && outputDevice.liveRefAvailable))
             return outputDevice
         }
+        let adcProtocols=["VolatileCalProtocol":1,"ToneProtocol":1,"ADCMapProtocol":1,"ACBurstProtocol":1]
+        let toneIdle=["ToneRound":1,"ToneInFlight":0,"ToneRestored":1,"ToneOK":1,"ToneStage":6,
+                      "ToneFailure":0,"ToneFIFOFailure":0,"ToneFrames":8]
+        let mapIdle=["ADCMapInFlight":0,"ADCMapOrdinal":1,"ADCMapStage":5,"ADCMapStep":1,
+                     "ADCMapRestored":1,"ADCMapOK":1,"ADCMapFrames":PXIeADCMapFrames,
+                     "ADCMapFIFOFailure":0,"ADCMapTrimFailure":0,"ADCMapFailedAt":0]
+        let ok=adcProtocols.merging(toneIdle) {_,v in v}.merging(mapIdle) {_,v in v}
+        precondition(sampleOutput(adcProtocols).supportsADCBalance && sampleOutput(ok).adcCheckNotice==nil)
+        for (state,delta) in [(ADCCheckNotice.tone,["ToneInFlight":2,"ToneRestored":0]),
+                              (.mapping,["ADCMapInFlight":3,"ADCMapRestored":0,"LiveRefInFlight":4]),
+                              (.unconfirmed,["ToneInFlight":3]),
+                              (.unconfirmed,["ADCMapInFlight":1,"ToneInFlight":1])] {
+            let row=sampleOutput(ok.merging(delta) {_,v in v})
+            precondition(row.adcCheckNotice==state && !row.canReset && !row.liveAvailable)
+            precondition(!row.liveRefAvailable && !row.supportsADCBalance && !row.supportsPanelOutput)
+            precondition(row.blocked("busy",reset:true).adcCheckNotice==state)
+        }
+        for key in Array(toneIdle.keys)+Array(mapIdle.keys) {
+            var p=ok;p[key]=nil
+            let row=sampleOutput(p)
+            precondition(row.state == .fault && row.adcCheckNotice == .unconfirmed && !row.liveRefAvailable)
+        }
+        var recovered=ok
+        recovered["ToneFrames"]=PXIeToneFrames*(PXIeACBurstPages+1)
+        precondition(sampleOutput(recovered).supportsADCBalance)
+        print("ADC restoration: 4 activity states, 18 missing terminal fields and both FIFO sizes passed")
         precondition(!armRows[0].supportsPanelOutput && sampleOutput([:]).supportsPanelOutput)
         precondition(!sampleOutput(["PanelOutputRound":Int(UInt32.max)]).supportsPanelOutput)
         for i in [1,2] {

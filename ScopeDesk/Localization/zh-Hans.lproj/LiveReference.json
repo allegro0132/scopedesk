@@ -1,4 +1,8 @@
 {
+  "Internal sine test · 50 Ω may be selected. Keep all cables disconnected.": "机内正弦检查中 · 可能已切换至 50 Ω。请保持外线全部断开。",
+  "Identifying ADC cores. Keep all cables disconnected.": "正在识别 ADC 核。请保持外线全部断开。",
+  "ADC settings not confirmed restored. Keep cables disconnected and check this module.": "未能确认 ADC 设置已恢复。请保持断线并检查本卡。",
+  "Input settings unconfirmed": "输入设置未确认",
   "Checking internal sine · 50 Ω": "检查机内正弦信号 · 50 Ω",
   "Identifying ADC cores · {0} / {1}": "识别 ADC 核 · {0} / {1}",
   "Internal ADC check · do not connect inputs": "机内 ADC 检查中 · 请勿接线",

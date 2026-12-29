@@ -86,6 +86,7 @@ struct DeskLiveReferenceButton:View {
     @Published private(set) var checkingTemperature=false
     @Published private(set) var balanceReport:ADCBalance?
     @Published private(set) var balanceStep:Int?
+    @Published private(set) var balanceUnconfirmed=false
     @Published var outputSource:PanelOutput.Source = .square
     @Published private(set) var testingOutput:PanelOutput.Source?
     @Published private(set) var outputReport:PanelOutput?
@@ -309,9 +310,11 @@ struct DeskLiveReferenceButton:View {
         clockReport=nil
         message=nil
         Task {
+            var submitted=false
             do {
-                try await console.ownReference(module,stop:cancel)
+                try await console.ownReference(module,stop:cancel,label:L("Internal ADC check · do not connect inputs"))
                 if !cancel.requested {
+                    submitted=true
                     let worker=Task.detached(priority:.userInitiated) { [self] in
                         try LiveRefRun.adcBalance(module,stop:cancel,generation:generation) { count in
                             Task { @MainActor in
@@ -320,9 +323,13 @@ struct DeskLiveReferenceButton:View {
                         }
                     }
                     let report=try await worker.value
+                    balanceUnconfirmed=false
                     if !cancel.requested,report?.id==module {balanceReport=report}
                 }
-            } catch {message=error.scopeDescription}
+            } catch {
+                if submitted {balanceUnconfirmed=true}
+                message=error.scopeDescription
+            }
             await console.endReference(module,stop:cancel)
             balanceStep=nil
             stopping=false
@@ -465,7 +472,7 @@ struct DeskLiveReference:View {
 
     private var available:[FleetBinding] {
         let connected=console.rows.map(\.id)
-        let held=receivers.values.filter {$0.running || $0.outputUncertain || !$0.history.frames.isEmpty}.map(\.id)
+        let held=receivers.values.filter {$0.running || $0.outputUncertain || $0.balanceUnconfirmed || !$0.history.frames.isEmpty}.map(\.id)
         return Set(connected+held).sorted {($0.port,$0.serviceID)<($1.port,$1.serviceID)}
     }
     private func reconcile() {
@@ -536,7 +543,7 @@ private struct LiveRefTab:View {
                 if !connected {Text(L("Offline"))}
                 else if rx.testingOutput != nil || (rx.running && rx.io.drives) {
                     Image(systemName:"bolt.fill").foregroundStyle(DeskColor.amber)
-                } else if rx.outputUncertain {
+                } else if rx.outputUncertain || rx.balanceUnconfirmed {
                     Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(DeskColor.amber)
                 } else if rx.running {Text(verbatim:"\(rx.history.hits)").monospacedDigit()}
             }.padding(.horizontal,11).frame(height:30)
@@ -584,12 +591,21 @@ private struct DeskLiveRefDetails:View {
                     let source=rx.runningClock.map {q in
                         String(format:"CLK IN  ·  %.6g GS/s",Double(q.rate)/1e9)
                     } ?? "PXI_Clk10  ·  2.5 GS/s"
-                    Text(verbatim:rx.balanceStep != nil ? L("Internal ADC check · do not connect inputs") :
-                        source+"\n1 Vpp  ·  \(rx.io.bandwidth) MHz  ·  DC  ·  1 MΩ").font(mono(12))
-                        .foregroundStyle(DeskColor.muted).lineSpacing(3)
+                    if let check=row?.adcCheckNotice {
+                        outputWarning(check.text)
+                    } else if rx.balanceStep != nil {
+                        outputWarning(L("Internal ADC check · do not connect inputs"))
+                    } else if rx.balanceUnconfirmed {
+                        outputWarning(ADCCheckNotice.unconfirmed.text)
+                    } else if row?.state == .fault || row == nil {
+                        outputWarning(L("Input settings unconfirmed"))
+                    } else {
+                        Text(verbatim:source+"\n1 Vpp  ·  \(rx.io.bandwidth) MHz  ·  DC  ·  1 MΩ")
+                            .font(mono(12)).foregroundStyle(DeskColor.muted).lineSpacing(3)
+                    }
                     Divider()
-                    setup.disabled(rx.running)
-                    frontConnectors.disabled(rx.running)
+                    setup.disabled(rx.running || row?.adcCheckNotice != nil)
+                    frontConnectors.disabled(rx.running || row?.adcCheckNotice != nil)
                     if row?.supportsPanelOutput==true || rx.testingOutput != nil {outputPanel}
                     if row?.supportsClockCheck==true {
                         clockPanel
