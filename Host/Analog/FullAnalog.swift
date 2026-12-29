@@ -127,16 +127,18 @@ struct FullAnalogRecord {
         let reads: [Read]
     }
 
-    init(_ segment: TimedSegment, after previous: UInt64?, tdc: ClosedRange<Int>, depth:InputDepth = .two, origin:InputOrigin = .standard,steps:Bool=false,deadline:InputDeadline = .standard) throws {
+    init(_ segment: TimedSegment, after previous: UInt64?, tdc: ClosedRange<Int>, depth:InputDepth = .two, origin:InputOrigin = .standard,steps:Bool=false,deadline:InputDeadline = .standard,heldReference:Bool=false) throws {
         self.depth=depth
         self.origin=origin
+        let armUS=heldReference ? PXIeLiveRefHoldUS:deadline.us
         guard let a=UInt64(segment.start), let b=UInt64(segment.reference), b>a, a>0,
               b<1<<61, let count=Int(segment.stopCount),
               let code=segment.tdc.flatMap({ UInt64($0) }), code<1<<61,
               pxieTomicReferenceOK(code,b,1) != 0, segment.reference==segment.sync,
               tdc.lowerBound>=60,tdc.upperBound<=200,tdc.lowerBound<tdc.upperBound,
               !steps || (depth.rawValue>=4 && origin == .standard && deadline == .standard),
-              (UInt64(origin.lead)...UInt64(steps ? PXIeBurstMaxTicks:deadline == .standard ? 16*depth.span/64:deadline.us*157+512)).contains(b-a)
+              !heldReference || (!steps && depth == .one && origin == .standard && deadline == .long),
+              (UInt64(origin.lead)...UInt64(steps ? PXIeBurstMaxTicks:deadline == .standard ? 16*depth.span/64:armUS*157+512)).contains(b-a)
         else { throw FullAnalogSource.invalid }
         if let previous {
             guard a>previous, a-previous>=UInt64(origin.trail) else { throw FullAnalogSource.invalid }

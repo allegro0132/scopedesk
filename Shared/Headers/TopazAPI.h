@@ -469,6 +469,15 @@ enum {
     PXIeRollingPairAPI=0x51600125u, PXIeRollingLeaseUS=250000,
     PXIePFI1One = 0x3ef00, PXIePFI1Tag = 0x50464931u,
     PXIePFI1Passive = 0x3ef01, PXIePFI1PassiveTag = 0x50313058u,
+    // A hardware REF sweep is separate from free-running Live and from
+    // analog START. Only a fleet driver advertising LiveRefProtocol may arm.
+    PXIeLiveRef = 0x3ef10, PXIeLiveRefSelfTest = 0x3ef11,
+    PXIeLiveRefVersion = 3, PXIeLiveRefWords = 32,
+    PXIeLiveRefControlMemory = 0x5160f00au,
+    PXIeLiveRefHoldUS = 4000000, PXIeLiveRefPeriodUS = 6250,
+    PXIeLiveRefStrideLimit = 152,
+    PXIeLiveRefTile = 2048, PXIeLiveRefLimit = 16,
+    PXIeLiveRefSignature = 0x52454631u,
     PXIeRingFour = 0x3f000,
     PXIeRingTen,
     PXIeRingThirty,

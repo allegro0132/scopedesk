@@ -30,6 +30,17 @@ template<unsigned slots> struct SlotReader {
     bool attempted=false,active=false,rearmed=false;
     Fault fault=Fault::none;
     unsigned accepted=0, transfers=0, anchors=0, seams=0, retained=0;
+    // Live REF uses the identical split-slot transport, but reads just the
+    // TDC-centred portion of a single completed slot. No physical seek
+    // comes from a client. This path cannot advance a Buffer page reader.
+    template<class Wave,class Get>
+    bool focus(const Record &record,uint64_t absolute,Frame &out,Get &get) {
+        static_assert(slots==1);
+        Request request;
+        if (attempted || active || fault!=Fault::none || out.segment ||
+            !request.template build<span>(absolute,Wave::limit,record.written)) return false;
+        return receive<Wave>(request,out,get);
+    }
     bool complete() const {
         return attempted && !active && fault==Fault::none && accepted==total && anchors==slots &&
                seams==slots*(count-1) && retained==slots*bytes && transfers>=total && transfers<=total+slots*3;

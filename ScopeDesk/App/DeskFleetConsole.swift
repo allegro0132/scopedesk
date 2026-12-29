@@ -105,6 +105,25 @@ final class DeskFleetConsole: ObservableObject {
     func inUse(_ id:UUID) -> Bool {starting[id] != nil || running[id] != nil}
 
     #if PXIE_NATIVE_DESK
+    private var referenceStops=[FleetBinding:StreamStop]()
+    var referenceCount:Int {referenceStops.count}
+    func ownReference(_ id:FleetBinding,stop:StreamStop) async throws {
+        guard !reserved.contains(id),rows.contains(where:{$0.id==id && $0.liveRefAvailable}) else {
+            throw SD200Plan.changed
+        }
+        request+=1
+        referenceStops[id]=stop
+        operations[id]=L("Live hardware trigger")
+        lastIdle.removeAll {$0.id==id}
+        _=await scanTask?.result
+    }
+    func endReference(_ id:FleetBinding,stop:StreamStop) async {
+        guard referenceStops[id]===stop else {return}
+        request+=1
+        referenceStops[id]=nil
+        operations[id]=nil
+        await refresh(force:true)
+    }
     private let inventory:@Sendable (Set<FleetBinding>,[FleetDevice]) throws -> [FleetDevice]
     private var lastIdle=[FleetDevice]()
     private var scanTask:Task<[FleetDevice],Error>?
@@ -338,6 +357,9 @@ final class DeskFleetConsole: ObservableObject {
             }
             if !row.supports(plan,m) {
                 if plan.buffer==nil {return L("{0} needs a fresh 1 Vpp, 20 MHz setup for Live.",m.id.label)}
+                if row.liveRefPending {
+                    return L("Run and stop rolling Live on {0} before switching to a local analog Buffer, or reset and prepare the module.",m.id.label)
+                }
                 if row.routeCapacity==0 {return L("Full-speed groups need the module-group driver.")}
                 return L("Reset and prepare {0} for this trigger and segment count.",m.id.label)
             }
@@ -428,6 +450,9 @@ final class DeskFleetConsole: ObservableObject {
         running[id]?.stop(nil)
     }
     func stopAll() {
+        #if PXIE_NATIVE_DESK
+        for stop in referenceStops.values {stop.request()}
+        #endif
         for id in starting.keys {stopPending.insert(id)}
         for run in running.values {run.stop(nil)}
     }

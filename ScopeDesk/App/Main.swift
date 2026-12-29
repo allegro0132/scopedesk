@@ -4,6 +4,18 @@ import SwiftUI
 final class DeskTermination:NSObject,NSApplicationDelegate {
     weak var model:DeskModel?
 
+    // AppKit can restore an empty session when the last window was closed
+    // before Quit. Use the standard Window scene command on macOS 13+.
+    // Only recover startup once. Closing a window later remains intentional.
+    func applicationDidFinishLaunching(_ notification:Notification) {
+        DispatchQueue.main.asyncAfter(deadline:.now()+0.25) { [weak self] in
+            guard self?.model==nil,!NSApp.windows.contains(where:{$0.isVisible && $0.canBecomeMain}),
+                  let menu=NSApp.windowsMenu,
+                  let item=menu.items.firstIndex(where:{$0.title=="ScopeDesk" && $0.isEnabled}) else {return}
+            menu.performActionForItem(at:item)
+        }
+    }
+
     func applicationShouldTerminate(_ sender:NSApplication)->NSApplication.TerminateReply {
         guard let model else {return .terminateNow}
         #if os(macOS)
@@ -66,6 +78,15 @@ struct ScopeDeskApp: App {
         .defaultSize(width: 1350, height: 842)
         .windowResizability(.contentMinSize)
         .commands { DeskCommands(desk: desk, guide: guide, language: language) }
+        #if PXIE_NATIVE_DESK && os(macOS)
+        Window(L("Live hardware trigger"),id:"live-ref") {
+            DeskLiveReference(desk:desk,console:desk.fleet)
+                .onAppear {termination.model=desk}
+                .environment(\.locale,language.locale)
+        }
+        .defaultSize(width:1140,height:720)
+        .windowResizability(.contentMinSize)
+        #endif
         Window(L("ScopeDesk User Guide"), id: "guide") {
             GuideView(library: guide)
                 .environment(\.locale, language.locale)

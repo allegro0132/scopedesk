@@ -24,7 +24,10 @@ struct WaveState {
     // The controller opts in only for complete, four-slot joint steps.
     // Bit 15 in their long-window and active ring receipts records a wait.
     // Bits 9...14 remain reserved. The two ready states remain unmodified.
-    bool deferred53=false, jointWindow=false;
+    bool deferred53=false, jointWindow=false, rollingWindow=false;
+    // Nonzero only when a 0x53 confirmation invalidated a ready first read.
+    // Keep this separate from the two accepted samples in the wire receipt.
+    uint32_t discardedSeek=0;
 };
 
 // One bounded read per completed slot. NI k730 includes a
@@ -74,7 +77,8 @@ struct WaveTransfer : WaveState {
     static constexpr uint32_t success=(copied<<1)-1;
     bool afterReadout() const { return slot>0 || resuming; }
     bool validSeek() const {
-        if (slot>=slots || (multiTurn && !circular)) return false;
+        if (slot>=slots || (multiTurn && !circular) ||
+            (rollingWindow && !(bulk && ring && activeWindow && circular && !multiTurn))) return false;
         if constexpr (bulk && ring) {
             if (!activeWindow || slot || multiTurn || (streamBlock && !resuming) ||
                 seek>slotSpan-limit || seek%128) return false;
@@ -125,8 +129,13 @@ struct WaveTransfer : WaveState {
         return jointWindow && blocks && routed && !ring && slots==4 && !activeWindow &&
                resuming && !circular && !multiTurn && limit==PXIeStreamWindowBytes;
     }
+    bool canDeferConfirmation() const {
+        return jointSeek() || ((large || (bulk && rollingWindow)) &&
+                               ring && activeWindow && circular && !multiTurn);
+    }
     bool seekProof() const {
         return seekPolls && seekPolls<=256 && (!jointWindow || jointSeek()) &&
+            (!discardedSeek || (deferred53 && canDeferConfirmation() && seekReady(discardedSeek))) &&
             (!deferred53 || (((ring && activeWindow) || jointSeek()) && seekPolls>=2));
     }
     template<class IO>
@@ -137,7 +146,7 @@ struct WaveTransfer : WaveState {
         return true;
     }
     bool begin() {
-        if (slot>=slots || deferred53 || seekPolls || (jointWindow && !jointSeek()) ||
+        if (slot>=slots || deferred53 || discardedSeek || seekPolls || (jointWindow && !jointSeek()) ||
             !validSeek() || !bus.begin()) return false;
         bus.wide=true;
         return true;
@@ -277,9 +286,11 @@ struct WaveTransfer : WaveState {
                 // credit or master. Discard both samples. Share the single
                 // deferral with the first read and keep the original seek,
                 // poll count, deadline and final idle checks.
-                if (controller==0x53 && (jointSeek() ||
-                    (large && ring && activeWindow && circular && !multiTurn))) {
+                // Explicit RollingCapture windows use the same check for
+                // both buffer sizes. Other small bulk readers remain strict.
+                if (controller==0x53 && canDeferConfirmation()) {
                     if (!deferSeek(io)) return false;
+                    discardedSeek=firstSeek;
                     firstSeek=0;
                     continue;
                 }

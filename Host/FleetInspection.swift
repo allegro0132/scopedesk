@@ -7,6 +7,14 @@ enum FleetInspection {
     struct Status:Encodable {
         struct Module:Encodable {
             let port:Int
+            let entryID:String
+            let serviceID:UInt64
+            let liveHardwareTrigger:Bool
+            // Last terminal receipt and in-progress request are distinct.
+            // A nil ordinal means the bound driver did not publish it.
+            let liveReferenceHandoffPending:Bool
+            let liveReferenceInFlight:Int?
+            let lastLiveReferenceOrdinal:Int?
             let pci:String
             let state:String
             let publishedClockLocked:Bool
@@ -14,12 +22,18 @@ enum FleetInspection {
             let driverProtocolVersion:Int
             let pinnedModuleCount:Int
             let detail:String
-            init(_ d:FleetDevice) {
+            init(_ d:FleetDevice,probe:[String:Int]?) {
                 port=d.id.port
+                entryID="0x"+String(d.id.registryID,radix:16)
+                serviceID=d.id.serviceID
+                liveHardwareTrigger=d.liveRefAvailable
+                liveReferenceHandoffPending=d.liveRefPending
+                liveReferenceInFlight=probe?["LiveRefInFlight"]
+                lastLiveReferenceOrdinal=probe?["LiveRefOrdinal"]
                 pci=d.id.bdf
                 state=d.state.rawValue
                 publishedClockLocked=d.referenceLocked
-                publishedResetAvailable=d.canReset
+                publishedResetAvailable=d.canReset && (liveReferenceInFlight ?? 0)==0
                 driverProtocolVersion=d.version
                 pinnedModuleCount=d.routeCapacity
                 detail=d.detail
@@ -32,7 +46,10 @@ enum FleetInspection {
         init(_ chassis:Chassis,other:Int) {
             controllerCount=chassis.controllers.count
             otherTunnelFunctions=other
-            modules=FleetDevice.inventory(chassis.fleetDevices()).map(Module.init)
+            modules=FleetDevice.inventory(chassis.fleetDevices()).map {device in
+                let bound=try? chassis.fleetEndpoint(device.id)
+                return Module(device,probe:bound?.probe)
+            }
         }
     }
     struct Request:Encodable {

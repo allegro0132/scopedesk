@@ -67,6 +67,19 @@ After checking calibration, ADC readback and the front ends on both cards, choos
 
 Files ending in `.pxpassive` are synthetic pulse tests. The workbench labels them **SD200 simulation**.
 
+### Live hardware trigger
+
+In the native Mac app, choose **Hardware trigger** in **Acquisition groups** or **Live**, or press **Shift-Command-T**. Select an initialized PXIe-5160 with both inputs set to 1 Vpp, 20 MHz, DC and 1 MΩ. Each tab identifies a port and a specific driver service. Opening the window leaves the card idle.
+
+1. Choose CH 0 or CH 1, a rising or falling edge and an input level between −250 and +250 mV in 2.5 mV steps. Enter the voltage at the card connector, accounting for probe attenuation. The readout shows the calibrated trip and rearm levels.
+2. Choose 4,096, 16,384 or 65,536 points per input. At a nominal 2.5 GS/s per channel these span 1.6384, 6.5536 or 26.2144 µs. The FPGA waits for an analog comparator reference. The display uses the hardware timestamp and the TDC fine code to locate time zero near the center of each record.
+3. **Normal** rearms after each readout. **Single** waits for the first verified record and stops. A quiet interval increments the wait counter and preserves the last hit. Space starts Normal or stops the selected module. Switch tabs to start or inspect another module independently. Closing the window stops every receiver in the window.
+4. Each module retains the most recent 32 events in RAM. Stop, select one record and export it to CSV. The full record uses nanoseconds and estimated millivolts for both inputs regardless of the display zoom.
+
+Each arm waits up to about four seconds. Stop ends a quiet wait early and allows an event already in progress to finish. The waiting percentage uses completed arms. Trip and rearm levels come from the module calibration table. The REF reading interpolates between adjacent samples at the hardware reference and can differ from the trip setting.
+
+Readout and rearming introduce gaps. The rate in evt/s counts received events over elapsed time. Use rolling Live for continuous history or segmented group Buffer for a shared reference across modules. Each independent receiver has its own time zero.
+
 ### Live and full-rate interleave correction
 
 With a matching host and extension starting at v293, prepare the disconnected pair at 1 Vpp, DC, 1 MΩ and 20 MHz on all four inputs. In Devices, open Live, choose one module, select a rate and memory size, and start. Both channels share the rolling window. The default retains the most recent 128 MiB. Holding the display lets acquisition and eviction continue. Stop to select an interval or save a NumPy array. Only Save writes waveforms to disk. You can restart Live on either card. Switching back to other modes requires a fresh driver binding.

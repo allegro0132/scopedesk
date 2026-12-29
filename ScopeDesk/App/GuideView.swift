@@ -8,6 +8,10 @@ struct DeskCommands: Commands {
 
     var body: some Commands {
         CommandGroup(after: .newItem) {
+            #if PXIE_NATIVE_DESK && os(macOS)
+            Button(L("Live hardware trigger")) {openWindow(id:"live-ref")}
+                .keyboardShortcut("t",modifiers:[.command,.shift])
+            #endif
             Button(L("In-memory recordings")) {desk.showingStreamMemory=true}
                 .keyboardShortcut("m",modifiers:[.command,.shift])
                 .disabled(desk.showingPairLibrary || desk.showingStreamMemory)

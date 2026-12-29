@@ -92,6 +92,9 @@ inline bool permitsTrim(const TrimProof *proof,uint64_t selector) {
         selector==PXIeCalibrationQuery || (selector>=PXIeCalibrationFirst &&
         selector<PXIeCalibrationFirst+PXIeCalibrationPages)) return true;
     if (!proof->ok()) return false;
+#if defined(PXIE_FLEET)
+    if (selector==PXIeLiveRef || selector==PXIeLiveRefSelfTest) return true;
+#endif
     return selector==PXIePFI1Continuous || selector==PXIeClockAlign || selector==PXIeTopazRecheck || selector==PXIeSenseStart || selector==PXIeSenseQuery ||
         (selector>=PXIeComparatorBegin && selector<=PXIeComparatorStop) ||
         (selector>=PXIeGateBegin && selector<=PXIeGateTimes) ||

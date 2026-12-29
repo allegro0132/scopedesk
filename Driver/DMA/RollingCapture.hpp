@@ -27,6 +27,8 @@ struct RollingState {
     uint64_t raw=0, stop=0, first=0, started=0, latest=0, readCount=0, writeCount=0;
     PXIeRollingPath last{};
     uint32_t startup=0;
+    uint32_t seekWaits=0, confirmWaits=0, lastConfirmFrame=0;
+    uint32_t lastDiscarded=0, lastFirst=0, lastSecond=0;
     Step step=Step::entry;
     BlockIssue issue=BlockIssue::none;
     bool accepted=false;
@@ -141,6 +143,17 @@ struct RollingState {
         wave.meta(v+8);
         wave.details(v+24);
         __builtin_memcpy(v+PXIeRingWords,wave.payload,Wave::limit);
+        // Count verified, published windows only. No extra device reads.
+        if (wave.deferred53) {
+            ++seekWaits;
+            if (wave.discardedSeek) {
+                ++confirmWaits;
+                lastConfirmFrame=q.next+1;
+                lastDiscarded=wave.discardedSeek;
+                lastFirst=wave.firstSeek;
+                lastSecond=wave.controller;
+            }
+        }
         latest=end;
         last=p;
         ++q.next;
@@ -425,7 +438,7 @@ struct RollingRun {
             auto &b=pair.items[i&1];
             auto &w=b.wave;
             w.resetStreamWindow();
-            w.activeWindow=w.circular=true;
+            w.rollingWindow=w.activeWindow=w.circular=true;
             w.resuming=i!=0 || r.rearmed;
             w.streamBlock=p.ordinal;
             w.seek=p.seek;

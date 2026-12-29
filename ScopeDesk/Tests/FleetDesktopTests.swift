@@ -219,7 +219,9 @@ enum FleetDesktopTests {
     static func render(_ console:DeskFleetConsole,name:String,size:NSSize,folder:URL) async throws {
         let desk=DeskModel()
         let content:AnyView
-        if name=="interleave",case .buffer(let group)=console.recording?.capture {
+        if name=="live-ref" {
+            content=AnyView(DeskLiveReference(desk:desk,console:console))
+        } else if name=="interleave",case .buffer(let group)=console.recording?.capture {
             let module=group.tracks[2].id
             let source=FleetDeskew.Source.buffer(group,1,module:module)
             let fit=try FleetDeskew(source,inputs:[module:1],toneHz:100e6)
@@ -274,6 +276,20 @@ enum FleetDesktopTests {
         window.close()
     }
     static func main() async throws {
+        for path in 0...2 {
+            var word=PXIeLiveRefControl(stop:0)
+            try withUnsafeMutablePointer(to:&word) {ptr in
+                let stop=StreamStop()
+                if path==0 {stop.request()}
+                try stop.attach(ptr)
+                requireFailure {try stop.attach(ptr)}
+                if path==1 {stop.request()}
+                stop.detach()
+                if path==2 {stop.request()}
+                precondition(stop.requested && (PXIeLiveRefCancelled(ptr) != 0)==(path != 2))
+                if path != 2 {requireFailure {try StreamStop().attach(ptr)}}
+            }
+        }
         let solo=Chassis([F.bridge(),device(9)])
         let descriptor:[String:Any]=["CFBundleIdentifier":DeskHostIdentity.identifier,
             "CFBundleExecutable":"PXIeHost","CFBundleVersion":"310","SD200NativeDesk":true,
@@ -301,6 +317,39 @@ enum FleetDesktopTests {
         precondition(install.fleetPreferred && install.driverStep==nil)
         let other=Chassis([F.bridge(),device(9,service:10001)])
         let first=solo.fleetID(solo.cards[0])
+        let arms=Chassis([F.bridge(),device(9,fields:["LiveRefProtocol":PXIeLiveRefVersion]),
+                                     device(5,fields:["LiveRefProtocol":PXIeLiveRefVersion])])
+        let armRows=arms.fleetDevices()
+        precondition(armRows.count==2 && armRows.allSatisfy {$0.liveRefAvailable && !$0.liveRefPending})
+        precondition(!solo.fleetDevices()[0].liveRefAvailable)
+        let holding=Chassis([F.bridge(),device(9,fields:["LiveRefProtocol":PXIeLiveRefVersion,"LiveRefOrdinal":2,
+                                   "LiveRefEpoch":0,"LiveRefRestored":1,"LiveRefReady":1])]).fleetDevices()[0]
+        precondition(holding.liveRefAvailable && holding.liveRefPending && holding.liveAvailable &&
+                     !holding.edgeAvailable && holding.manualRound==nil)
+        let active=Chassis([F.bridge(),device(9,fields:["LiveRefProtocol":PXIeLiveRefVersion,
+            "LiveRefOrdinal":2,"LiveRefEpoch":0,"LiveRefReady":1,"LiveRefRestored":1,"LiveRefInFlight":3]),
+            device(5,fields:["LiveRefProtocol":PXIeLiveRefVersion,"LiveRefInFlight":0])])
+        let observations=FleetInspection.Status(active,other:0).modules
+        let ongoing=observations.first {$0.port==9}!
+        let fresh=observations.first {$0.port==5}!
+        precondition(ongoing.liveReferenceHandoffPending && ongoing.lastLiveReferenceOrdinal==2 &&
+                     ongoing.liveReferenceInFlight==3 && !ongoing.publishedResetAvailable)
+        precondition(!fresh.liveReferenceHandoffPending && fresh.lastLiveReferenceOrdinal==nil &&
+                     fresh.liveReferenceInFlight==0)
+        precondition(FleetInspection.Status(arms,other:0).modules.allSatisfy {$0.liveReferenceInFlight==nil})
+        let live=DeskFleetConsole(inventory:{_ in armRows},prepare:{_ in fatalError("No hardware operation")})
+        await live.refresh()
+        let s0=StreamStop(),s1=StreamStop()
+        try await live.ownReference(armRows[0].id,stop:s0)
+        try await live.ownReference(armRows[1].id,stop:s1)
+        precondition(live.busy && live.referenceCount==2 && live.selectable.isEmpty)
+        await live.endReference(armRows[0].id,stop:s1)
+        precondition(live.referenceCount==2)
+        live.stopAll()
+        precondition(s0.requested && s1.requested)
+        await live.endReference(armRows[0].id,stop:s0)
+        await live.endReference(armRows[1].id,stop:s1)
+        precondition(!live.busy && live.selectable.count==2)
         precondition(solo.errors.isEmpty && solo.capabilitiesOK && solo.adcAlignmentOK)
         precondition(solo.channelPorts==["P9.CH0":9,"P9.CH1":9] && solo.fleetDevices().first?.state == .ready)
         let role=TopazClient(module:first)
@@ -427,6 +476,7 @@ enum FleetDesktopTests {
             let single=DeskFleetConsole(inventory:{_ in solo.fleetDevices()})
             await single.refresh()
             try await render(single,name:"solo",size:NSSize(width:1130,height:735),folder:folder)
+            try await render(live,name:"live-ref",size:NSSize(width:980,height:654),folder:folder)
             if let path=ProcessInfo.processInfo.environment["SCOPEDESK_FLEET_TEST_PRESETS"] {
                 // Match the two port names from the example recipes without
                 // querying a registry, opening a client or starting a group.

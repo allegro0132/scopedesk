@@ -6,7 +6,9 @@ if [[ $# == 1 && $1 == --fleet ]]; then
     # The group suite is self-contained. All PCI data and workers are fixtures.
     python3 -B ScopeDesk/Tests/catalog_audit.py
     python3 -B -m unittest discover -s tests -p test_recording_types.py
+    python3 -B -m unittest discover -s tests -p test_live_reference.py
     bash tests/fleet_driver.sh
+    bash ScopeDesk/Tests/live_reference.sh
     bash ScopeDesk/Tests/fleet.sh
     bash ScopeDesk/Tests/fleet_desktop.sh
     bash ScopeDesk/Tests/fleet_buffer.sh

@@ -89,7 +89,7 @@ struct Record {
         return true;
     }
     enum class PlanIssue : uint32_t { none,reference,tdc,bounds,origin,lead,turns,trail,center,window };
-    template<unsigned span=slot,bool steps=false>
+    template<unsigned span=slot,bool steps=false,bool heldReference=false>
     PlanIssue checkPlan(const uint64_t (&s)[8],uint64_t previous,PXIeTomicTDC t,record::Origin requested,unsigned inputWindow=0) {
         if (s[2]<=previous || s[3]<=s[2] || s[3]!=s[7]) return PlanIssue::reference;
         if (!s[5] || !pxieTomicReferenceOK(s[5],s[3],1)) return PlanIssue::tdc;
@@ -107,8 +107,11 @@ struct Record {
         // below still use one slot. Only the two fixed waits opt in.
         if (inputWindow && (steps || inputWindow>2 || PXIeStampAPI<PXIeInputWindowAPI))
             return PlanIssue::turns;
-        const uint64_t ticks=inputWindow ?
-            uint64_t(inputWindow==1 ? PXIeInputMediumUS:PXIeInputLongUS)*157+512:limit/64;
+        static_assert(!heldReference || (!steps && span==2*slot));
+        if (heldReference && (inputWindow!=2 || requested.code)) return PlanIssue::origin;
+        const unsigned duration=heldReference ? PXIeLiveRefHoldUS :
+            inputWindow==1 ? PXIeInputMediumUS:PXIeInputLongUS;
+        const uint64_t ticks=inputWindow ? uint64_t(duration)*157+512:limit/64;
         if (dt>ticks) return PlanIssue::turns;
         if (s[4]<dt+requested.trail() || s[4]>dt+requested.trail()+8) return PlanIssue::trail;
         const auto raw=uint32_t(s[5]&255);

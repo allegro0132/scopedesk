@@ -61,7 +61,26 @@ public:
         for (unsigned k=1;k<=3;++k) mask|=1u<<(w[k]>>61);
         return mask==0xa8; // 3, 5 and 7, exactly once
     }
-    template<bool joint=false,bool steps=false,bool internalSteps=false,bool fixedListener=false>
+    // An isolated single slot has no neighbouring record. Accept the
+    // same complete triplet as the v240 step path, even if TDC came
+    // first. Keep wire order in the receipt and recheck every value.
+    bool parseLive(const uint64_t *raw,unsigned size,PXIeTomicTDC bounds,
+                   unsigned window,Failure *why=nullptr,bool heldReference=false) {
+        static_assert(N==1 && analog);
+        if (attempted || !raw || size!=words || !stepTriplet(raw,1,0)) {
+            if (why) {*why={};why->kind=attempted ? Problem::reused:Problem::order;}
+            attempted=true;
+            return false;
+        }
+        uint64_t local[5]={raw[0],0,0,0,raw[4]};
+        for (unsigned i=1;i<=3;++i) {
+            const unsigned tag=raw[i]>>61;
+            local[tag==3 ? 1 : tag==7 ? 2 : 3]=raw[i];
+        }
+        if (heldReference) return parse<false,false,false,false,true>(local,words,bounds,{},why,window);
+        return parse(local,words,bounds,{},why,window);
+    }
+    template<bool joint=false,bool steps=false,bool internalSteps=false,bool fixedListener=false,bool heldReference=false>
     bool parse(const uint64_t *raw,unsigned size,PXIeTomicTDC bounds={},record::Origin origin={},
                Failure *why=nullptr,unsigned inputWindow=0) {
         if (why) *why={};
@@ -71,6 +90,7 @@ public:
         };
         if (attempted) return fail(Problem::reused);
         attempted=true;
+        static_assert(!heldReference || (N==1 && analog && !joint && !steps && !internalSteps && !fixedListener));
         static_assert(!joint || (!analog && ((N==2 && fixedListener) || N==4 || N==8 || N==16)));
         if (inputWindow && (steps || internalSteps || inputWindow>2 ||
                             (fixedListener ? !record::jointWindow(inputWindow) :
@@ -110,7 +130,7 @@ public:
             if (!s[2] || s[2]<=prev || (i && s[2]-prev<origin.trail()) ||
                 s[3]<=s[2] || s[3]!=s[7]) return fail(Problem::reference,i);
             if constexpr (analog) {
-                const auto issue=r.checkPlan<span,steps>(s,prev,bounds,origin,inputWindow);
+                const auto issue=r.checkPlan<span,steps,heldReference>(s,prev,bounds,origin,inputWindow);
                 if (issue!=Record::PlanIssue::none) {
                     if (why) {
                         why->plan=issue;

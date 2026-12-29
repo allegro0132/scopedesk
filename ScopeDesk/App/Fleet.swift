@@ -38,6 +38,8 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var liveAvailable=true
     var manualRound:Int?
     var edgeAvailable=false
+    var liveRefAvailable=false
+    var liveRefPending=false
     func supports(_ plan:FleetPlan,_ member:FleetPlan.Member) -> Bool {
         if let settings=member.setup,settings.preset != front {return false}
         if let spec=plan.buffer {
@@ -197,7 +199,7 @@ struct FleetPlan: Identifiable, Equatable, Codable, Sendable {
 /// A retiring binding holds its slot until the receiver has really exited.
 final class FleetCoordinator: @unchecked Sendable {
     enum Operation: Sendable, Equatable {
-        case initialize, reset, capture(FleetPlan)
+        case initialize, reset, liveReference, capture(FleetPlan)
     }
     final class Lease: @unchecked Sendable, Identifiable {
         let id = UUID()
@@ -340,9 +342,10 @@ final class FleetCoordinator: @unchecked Sendable {
             var bytes = 0
             guard !legacy else {throw ScopeError("The paired driver is busy")}
             switch operation {
-            case .initialize, .reset:
+            case .initialize, .reset, .liveReference:
                 guard let device else {throw ScopeError("Select one module")}
                 requested = [device]
+                if operation == .liveReference {bytes=16*1024*1024}
             case .capture(let plan):
                 try plan.validate()
                 guard plan.routeAvailable(in:scanned) else {
@@ -377,6 +380,10 @@ final class FleetCoordinator: @unchecked Sendable {
                     guard row.state == .cold else {throw ScopeError("\(id.label) is not cold")}
                 case .reset:
                     guard row.canReset else {throw ScopeError("\(id.label) cannot be safely reset")}
+                case .liveReference:
+                    guard row.state == .ready, row.referenceLocked, row.liveRefAvailable else {
+                        throw ScopeError("\(id.label) needs a live reference receiver and a verified 1 Vpp, 20 MHz setup")
+                    }
                 case .capture(let plan):
                     guard row.state == .ready, row.referenceLocked,
                           let member = plan.members.first(where:{$0.id == id}),

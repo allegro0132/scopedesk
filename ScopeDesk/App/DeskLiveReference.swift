@@ -1,0 +1,479 @@
+#if PXIE_NATIVE_DESK && os(macOS)
+import AppKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct DeskLiveReferenceButton:View {
+    @Environment(\.openWindow) private var openWindow
+    var body:some View {
+        Button {openWindow(id:"live-ref")} label:{
+            Label(L("Hardware trigger"),systemImage:"waveform.path.ecg")
+        }
+        .help(L("Live hardware trigger"))
+        .accessibilityIdentifier("desk.liveRef")
+    }
+}
+
+/// One worker for each selected physical service. Switching the visible
+/// traces does not transfer setup, evidence or ownership to another slot.
+@MainActor final class DeskLiveReceiver:ObservableObject,Identifiable {
+    let id:FleetBinding
+    @Published var input=0
+    @Published var rising=true
+    @Published var steps=16
+    @Published var points=16384
+    @Published var zoom=1
+    @Published var span=1000
+    @Published var history=LiveRefHistory()
+    @Published var position:Int?
+    @Published private(set) var stop:StreamStop?
+    @Published private(set) var stopping=false
+    @Published private(set) var single=false
+    @Published var message:String?
+    var running:Bool {stop != nil}
+    var settings:LiveRefSettings {
+        LiveRefSettings(id:id,input:input,rising:rising,steps:steps,points:points,hold:true)
+    }
+    var showing:LiveRefFrame? {
+        if let position,let f=history.frames.first(where:{$0.ordinal==position}) {return f}
+        return history.frames.last
+    }
+    var status:String {
+        if stopping {return L("Stopping…")}
+        if running {
+            if history.latest?.hit==true {return L("Triggered")}
+            return single ? L("Single · waiting for edge"):L("Normal · waiting for edge")
+        }
+        if message != nil {return L("Stopped")}
+        if history.attempts>0 {return history.hits>0 ? L("Hold"):L("Stopped")}
+        return L("Ready")
+    }
+    init(_ id:FleetBinding) {self.id=id}
+    func halt() {
+        guard let stop else {return}
+        stopping=true
+        stop.request()
+    }
+    func start(_ console:DeskFleetConsole,once:Bool) {
+        let request=settings
+        guard !running,request.choice != nil,!console.reserved.contains(id),
+              console.rows.contains(where:{$0.id==id && $0.liveRefAvailable}) else {return}
+        let cancel=StreamStop()
+        let generation=FleetNative.coordinator.generation
+        stop=cancel
+        single=once
+        stopping=false
+        position=nil
+        message=nil
+        Task {
+            do {
+                try await console.ownReference(id,stop:cancel)
+                let (stream,relay)=AsyncStream<LiveRefHistory>.makeStream(bufferingPolicy:.bufferingNewest(1))
+                let worker=Task.detached(priority:.userInitiated) {
+                    defer {relay.finish()}
+                    var fresh=LiveRefHistory()
+                    let began=ProcessInfo.processInfo.systemUptime
+                    try LiveRefRun.run(request,stop:cancel,generation:generation) {frame in
+                        try fresh.append(frame,seconds:ProcessInfo.processInfo.systemUptime-began)
+                        relay.yield(fresh)
+                        return !once || !frame.hit
+                    }
+                }
+                history=LiveRefHistory()
+                for await update in stream {history=update}
+                try await worker.value
+            } catch {message=error.scopeDescription}
+            await console.endReference(id,stop:cancel)
+            stopping=false
+            stop=nil
+        }
+    }
+    func save() {
+        guard let frame=showing,!running else {return}
+        let panel=NSSavePanel()
+        panel.nameFieldStringValue="Live-\(id.label)-\(frame.ordinal).csv"
+        panel.allowedContentTypes=[.commaSeparatedText]
+        guard panel.runModal() == .OK,let url=panel.url else {return}
+        do {
+            let a=frame.millivolts(0),b=frame.millivolts(1)
+            var text="time_ns,CH0_mV,CH1_mV\n"
+            for k in a.indices {text+="\(frame.timeNS(k)),\(a[k]),\(b[k])\n"}
+            try text.write(to:url,atomically:true,encoding:.utf8)
+        } catch {message=error.scopeDescription}
+    }
+}
+
+struct DeskLiveReference:View {
+    @ObservedObject var desk:DeskModel
+    @ObservedObject var console:DeskFleetConsole
+    @State private var receivers=[FleetBinding:DeskLiveReceiver]()
+    @State private var selected:FleetBinding?
+    @Environment(\.openWindow) private var openWindow
+
+    private var available:[FleetBinding] {
+        let connected=console.rows.map(\.id)
+        let held=receivers.values.filter {$0.running || !$0.history.frames.isEmpty}.map(\.id)
+        return Set(connected+held).sorted {($0.port,$0.serviceID)<($1.port,$1.serviceID)}
+    }
+    private func reconcile() {
+        let ids=available
+        for id in ids where receivers[id]==nil {receivers[id]=DeskLiveReceiver(id)}
+        receivers=receivers.filter {ids.contains($0.key)}
+        if selected==nil {selected=console.rows.first(where:\.liveRefAvailable)?.id ?? ids.first}
+        // Never silently move an arm to the same port after a rebind.
+        if let key=selected,!ids.contains(key) {selected=nil}
+    }
+    var body:some View {
+        VStack(spacing:0) {
+            HStack(spacing:12) {
+                Label(L("Live hardware trigger"),systemImage:"waveform.path.ecg").font(.headline)
+                Divider().frame(height:20)
+                ScrollView(.horizontal,showsIndicators:false) {
+                    HStack(spacing:8) {
+                        ForEach(available,id:\.self) {key in
+                            if let rx=receivers[key] {
+                                LiveRefTab(rx:rx,selection:$selected,connected:console.rows.contains {$0.id==key})
+                            }
+                        }
+                    }
+                }.frame(height:30)
+                Spacer()
+                if console.referenceCount>0 {
+                    Button(L("Stop all triggers")) {receivers.values.forEach {$0.halt()}}
+                }
+                if console.scanning {ProgressView().controlSize(.small)}
+                Button {Task {await console.refresh(force:true)}} label:{Image(systemName:"arrow.clockwise")}
+                    .help(L("Rescan")).disabled(console.scanning)
+                Button {desk.showingFleet=true;openWindow(id:"scope")} label:{
+                    Label(L("Acquisition groups"),systemImage:"square.stack.3d.up")
+                }
+            }.padding(.horizontal,18).frame(height:55).background(DeskColor.panel)
+            DeskDivider()
+            if let selected,let rx=receivers[selected] {
+                DeskLiveRefDetails(rx:rx,console:console).id(selected)
+            } else {
+                VStack(spacing:14) {
+                    Image(systemName:"cable.connector").font(.largeTitle)
+                    Text(L("Select a connected PXIe-5160.")).font(.title2)
+                    Text(console.notice ?? L("Prepare a module at 1 Vpp, 20 MHz, DC, 1 MΩ in Acquisition groups."))
+                        .foregroundStyle(DeskColor.muted)
+                }.frame(maxWidth:.infinity,maxHeight:.infinity)
+            }
+        }
+        .frame(minWidth:980,minHeight:654)
+        .foregroundStyle(DeskColor.ink).background(DeskColor.background)
+        .tint(DeskColor.accent).preferredColorScheme(.dark)
+        .onAppear {reconcile()}
+        .task {await console.refresh();reconcile()}
+        .onChange(of:console.rows) {_ in reconcile()}
+        .onDisappear {receivers.values.forEach {$0.halt()}}
+    }
+}
+
+private struct LiveRefTab:View {
+    @ObservedObject var rx:DeskLiveReceiver
+    @Binding var selection:FleetBinding?
+    let connected:Bool
+    var body:some View {
+        Button {selection=rx.id} label:{
+            HStack(spacing:7) {
+                Circle().fill(!connected ? DeskColor.amber:rx.running ? DeskColor.accent:DeskColor.muted).frame(width:7,height:7)
+                Text(verbatim:rx.id.label)
+                if !connected {Text(L("Offline"))}
+                else if rx.running {Text(verbatim:"\(rx.history.hits)").monospacedDigit()}
+            }.padding(.horizontal,11).frame(height:30)
+                .background(selection==rx.id ? DeskColor.accent.opacity(0.15):DeskColor.raised,in:RoundedRectangle(cornerRadius:7))
+        }.buttonStyle(.plain).accessibilityIdentifier("desk.liveRef.\(rx.id.label)")
+    }
+}
+
+private struct DeskLiveRefDetails:View {
+    @ObservedObject var rx:DeskLiveReceiver
+    @ObservedObject var console:DeskFleetConsole
+    private var row:FleetDevice? {console.rows.first {$0.id==rx.id}}
+    private var canStart:Bool {
+        row?.liveRefAvailable==true && !console.reserved.contains(rx.id) && !rx.running
+    }
+    private var blocked:String? {
+        if rx.running {return nil}
+        guard let row else {return L("Driver service disconnected.")}
+        if console.reserved.contains(rx.id) {return L("{0} is busy.",rx.id.label)}
+        if row.liveRefAvailable {return nil}
+        if row.state == .fault || row.state == .unavailable {return row.detail}
+        if row.routeCapacity==0 {return L("This module needs the Live hardware trigger driver.")}
+        if row.state == .ready && row.front?.field==PXIeRollingFront {
+            return L("This binding cannot rearm. Check the driver and module state in Acquisition groups.")
+        }
+        return L("Prepare a module at 1 Vpp, 20 MHz, DC, 1 MΩ in Acquisition groups.")
+    }
+    var body:some View {
+        HStack(spacing:0) {
+            VStack(spacing:13) {
+                heading
+                LiveRefScope(frame:rx.showing,setup:rx.settings,zoom:rx.zoom,span:rx.span,waiting:rx.running)
+                    .frame(maxWidth:.infinity,maxHeight:.infinity)
+                playback
+                readings
+            }.padding(18)
+            Divider()
+            ScrollView {
+                VStack(alignment:.leading,spacing:14) {
+                    Text(verbatim:"\(rx.id.label)    PXIe-5160").font(mono(15,.semibold))
+                    Text(verbatim:"2.5 GS/s  ·  1 Vpp  ·  20 MHz\nDC  ·  1 MΩ").font(mono(12))
+                        .foregroundStyle(DeskColor.muted).lineSpacing(3)
+                    Divider()
+                    setup.disabled(rx.running)
+                    actions
+                    if let issue=rx.message ?? blocked {
+                        Text(verbatim:issue).foregroundStyle(DeskColor.amber).textSelection(.enabled)
+                    }
+                    Divider()
+                    display
+                    Text(L("The FPGA waits for each edge. There is a gap while the card reads out and rearms."))
+                        .foregroundStyle(DeskColor.muted).font(.caption)
+                }.padding(18).frame(maxWidth:.infinity,alignment:.leading)
+            }.frame(width:281).background(DeskColor.panel)
+        }
+    }
+    private var heading:some View {
+        HStack(spacing:10) {
+            Circle().fill(rx.running ? DeskColor.accent:DeskColor.muted).frame(width:8,height:8)
+            Text(!rx.running && blocked != nil ? L("Unavailable"):rx.status)
+                .font(.system(size:15,weight:.semibold))
+            Spacer()
+            Text(L("{0} triggers",rx.history.hits))
+            Text(L("{0} waits",rx.history.waits)).foregroundStyle(DeskColor.muted)
+            if rx.history.seconds>0 {
+                    Text(verbatim:String(format:"%.2f evt/s",Double(rx.history.hits)/rx.history.seconds))
+                    .help(L("Received events per second, including gaps."))
+            }
+        }.monospacedDigit().lineLimit(1)
+    }
+    private var setup:some View {
+        VStack(alignment:.leading,spacing:10) {
+            Text(L("Trigger source")).font(.headline)
+            Picker(L("Trigger source"),selection:$rx.input) {
+                Text(verbatim:"CH 0").tag(0)
+                Text(verbatim:"CH 1").tag(1)
+            }.labelsHidden().pickerStyle(.segmented)
+            Picker(L("Edge"),selection:$rx.rising) {
+                Text(L("Rising")).tag(true)
+                Text(L("Falling")).tag(false)
+            }.labelsHidden().pickerStyle(.segmented)
+            HStack {
+                Text(L("Level"))
+                Spacer()
+                Text(verbatim:SenseChoice.text(mv:rx.settings.levelMV)+" mV").font(mono(14,.semibold))
+                    .foregroundStyle(DeskColor.trace("A\(rx.input)"))
+                Stepper(L("Level"),value:$rx.steps,in:-100...100).labelsHidden()
+            }
+            Slider(value:Binding(get:{Double(rx.steps)},set:{rx.steps=Int($0.rounded())}),
+                   in:-100...100,step:1)
+                .accessibilityLabel(L("Level"))
+            HStack {
+                Text(verbatim:"−250")
+                Spacer()
+                Button("0 mV") {rx.steps=0}.buttonStyle(.plain).foregroundStyle(DeskColor.accent)
+                Spacer()
+                Text(verbatim:"+250")
+            }.font(mono(11)).foregroundStyle(DeskColor.muted)
+            Picker(L("Points per input"),selection:$rx.points) {
+                ForEach(LiveRefSettings.sizes,id:\.self) {n in Text(verbatim:String(n)).tag(n)}
+            }
+            Text(L("50% pretrigger · {0} µs",String(format:"%.4f",Double(rx.points)*0.0004)))
+                .font(.caption).foregroundStyle(DeskColor.muted)
+        }
+    }
+    @ViewBuilder private var actions:some View {
+        if rx.running {
+            Button {rx.halt()} label:{Label(L("Stop"),systemImage:"stop.fill").frame(maxWidth:.infinity)}
+                .buttonStyle(.borderedProminent).tint(.red).disabled(rx.stopping)
+                .keyboardShortcut(.space,modifiers:[]).controlSize(.large)
+                .accessibilityIdentifier("desk.liveRef.stop")
+        } else {
+            HStack {
+                Button {rx.start(console,once:false)} label:{
+                    Label(L("Normal"),systemImage:"play.fill").frame(maxWidth:.infinity)
+                }.keyboardShortcut(.space,modifiers:[])
+                    .buttonStyle(.borderedProminent).accessibilityIdentifier("desk.liveRef.run")
+                    .help(L("Rearm after each edge. Hold the last trace while waiting."))
+                Button(L("Single")) {rx.start(console,once:true)}
+                    .help(L("Wait for one verified edge, then stop."))
+                    .accessibilityIdentifier("desk.liveRef.single")
+            }.controlSize(.large).disabled(!canStart)
+        }
+    }
+    private var display:some View {
+        VStack(alignment:.leading,spacing:8) {
+            Text(L("Display")).font(.headline)
+            Picker(L("Time zoom"),selection:$rx.zoom) {
+                ForEach([1,4,16,64,256],id:\.self) {n in Text(verbatim:"\(n)×").tag(n)}
+            }
+            Picker(L("Vertical span"),selection:$rx.span) {
+                ForEach([1000,500,250,100,50,20],id:\.self) {n in Text(verbatim:"\(n) mV").tag(n)}
+            }
+        }
+    }
+    private var playback:some View {
+        HStack(spacing:12) {
+            Text(L("RAM · {0} of 32",rx.history.frames.count)).foregroundStyle(DeskColor.muted)
+            if let frame=rx.showing {
+                Text(verbatim:"#\(frame.ordinal)").font(mono(12))
+                if let level=frame.measuredAtRef {
+                    Text(verbatim:String(format:"REF %+.1f mV",level)).font(mono(11))
+                        .help(L("Measured at the hardware timestamp. The calibrated trip setting can differ."))
+                }
+                if rx.history.frames.count>1 {
+                    let list=rx.history.frames
+                    Slider(value:Binding(get:{Double(list.firstIndex(where:{$0.id==frame.id}) ?? 0)},
+                                         set:{rx.position=list[min(max(0,Int($0)),list.count-1)].id}),
+                           in:0...Double(list.count-1),step:1)
+                        .disabled(rx.running).accessibilityLabel(L("Trigger history"))
+                }
+            }
+            Spacer(minLength:0)
+            Button {rx.save()} label:{Label(L("Export CSV…"),systemImage:"square.and.arrow.up")}
+                .disabled(rx.running || rx.showing==nil)
+        }.lineLimit(1)
+    }
+    private var readings:some View {
+        HStack(alignment:.top,spacing:14) {
+            if let f=rx.history.latest {
+                Text(verbatim:"\(rx.id.label) · CH \(f.settings.input) \(f.settings.rising ? "↑":"↓")")
+                    .foregroundStyle(DeskColor.trace("A\(f.settings.input)"))
+                Text(L("Trip {0} mV",String(format:"%.2f",f.activeMV)))
+                    .help(L("Comparator setting from the module calibration table."))
+                Text(L("Rearm {0} mV",String(format:"%.2f",f.rearmMV)))
+                Spacer()
+                if let fraction=rx.history.waitingRatio {
+                    Text(L("Waiting {0}%",String(format:"%.1f",100*fraction)))
+                        .help(L("Share of elapsed time in hardware waits, for completed arms only."))
+                }
+                Text(L("Last wait {0} ms",String(format:"%.2f",Double(f.waitUS)*0.001)))
+            } else {
+                Text(L("Only verified events update the plot. No automatic disk recording."))
+                Spacer()
+            }
+        }.font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
+    }
+}
+
+/// Preserve narrow extrema when a display column covers many samples.
+/// Horizontal coordinates use the actual TDC fraction, never a software edge search.
+struct LiveRefScope:View {
+    let frame:LiveRefFrame?
+    let setup:LiveRefSettings
+    let zoom,span:Int
+    let waiting:Bool
+    @State private var cursor:CGFloat?
+    private var source:LiveRefSettings {frame?.settings ?? setup}
+    private var width:Double {Double(source.points)/Double(zoom)}
+    private var zero:Double {frame?.zero ?? Double(source.points/2)}
+    private var center:Double {span==1000 ? 0:source.levelMV}
+
+    var body:some View {
+        VStack(spacing:8) {
+            HStack(spacing:14) {
+                ForEach(0..<2,id:\.self) {input in
+                    Text(verbatim:"CH \(input)").font(mono(12,.semibold)).foregroundStyle(DeskColor.trace("A\(input)"))
+                }
+                if let frame,let cursor {
+                    let i=max(0,min(frame.points-1,Int((zero+(cursor-0.5)*width).rounded())))
+                    Text(verbatim:String(format:"%+.2f ns     %+.2f  /  %+.2f mV",frame.timeNS(i),
+                                        frame.value(i,input:0),frame.value(i,input:1))).font(mono(11))
+                } else if let frame {
+                    Text(verbatim:"REF \(frame.reference)").font(mono(11)).foregroundStyle(DeskColor.muted)
+                }
+                Spacer()
+                Text(verbatim:String(format:"%.2f ns/div   %.1f mV/div",width*0.04,Double(span)/8))
+                    .font(mono(11)).foregroundStyle(DeskColor.muted)
+            }.lineLimit(1)
+            GeometryReader {bounds in
+                Canvas {context,size in draw(&context,size)}
+                    .contentShape(Rectangle())
+                    .onContinuousHover {phase in
+                        if case let .active(p)=phase,bounds.size.width>64 {
+                            cursor=min(1,max(0,(p.x-52)/(bounds.size.width-64)))
+                        } else {cursor=nil}
+                    }
+            }
+            .background(DeskColor.well,in:RoundedRectangle(cornerRadius:9))
+            .overlay(RoundedRectangle(cornerRadius:9).stroke(DeskColor.line))
+        }
+    }
+
+    private func draw(_ context:inout GraphicsContext,_ size:CGSize) {
+        let w=size.width-64,h=size.height-50
+        guard w>40,h>40 else {return}
+        context.translateBy(x:52,y:19)
+        func line(_ a:CGPoint,_ b:CGPoint,_ color:Color,_ dash:[CGFloat]=[]) {
+            var path=Path()
+            path.move(to:a);path.addLine(to:b)
+            context.stroke(path,with:.color(color),style:StrokeStyle(lineWidth:1,dash:dash))
+        }
+        func text(_ label:String,_ point:CGPoint,_ anchor:UnitPoint = .center) {
+            context.draw(Text(verbatim:label).font(mono(10)).foregroundColor(DeskColor.muted),at:point,anchor:anchor)
+        }
+        func y(_ value:Double) -> Double {h*(0.5-(value-center)/Double(span))}
+        for i in 0...8 {
+            let row=h*Double(i)/8
+            line(CGPoint(x:0,y:row),CGPoint(x:w,y:row),DeskColor.line)
+            if i%2==0 {
+                let value=center+Double(4-i)*Double(span)/8
+                text(SenseChoice.text(mv:value),CGPoint(x:-6,y:row),.trailing)
+            }
+        }
+        for i in 0...10 {
+            let column=w*Double(i)/10
+            line(CGPoint(x:column,y:0),CGPoint(x:column,y:h),DeskColor.line)
+            if i%2==0 || i==5 {
+                let ns=Double(i-5)*0.04*width
+                let label=i==5 ? "0 ns":String(format:width>=1000 ? "%+.1f":"%+.2f",ns)
+                text(label,CGPoint(x:column,y:h+15),i==0 ? .leading:i==10 ? .trailing:.center)
+            }
+        }
+        let trip=y(frame?.activeMV ?? source.levelMV)
+        line(CGPoint(x:0,y:trip),CGPoint(x:w,y:trip),DeskColor.trace("A\(source.input)").opacity(0.68),[5,5])
+        line(CGPoint(x:w/2,y:0),CGPoint(x:w/2,y:h),DeskColor.accent.opacity(0.72),[3,4])
+        var marker=Path()
+        marker.move(to:CGPoint(x:w/2-5,y:-8));marker.addLine(to:CGPoint(x:w/2+5,y:-8))
+        marker.addLine(to:CGPoint(x:w/2,y:0));marker.closeSubpath()
+        context.fill(marker,with:.color(DeskColor.accent))
+        guard let frame else {
+            context.draw(Text(waiting ? L("Waiting for a hardware edge"):L("No trigger records yet")).font(.headline).foregroundColor(DeskColor.muted),
+                         at:CGPoint(x:w/2,y:h*0.29))
+            return
+        }
+        context.clip(to:Path(CGRect(x:0,y:0,width:w,height:h)))
+        let left=zero-width/2
+        let pixels=max(2,Int(w))
+        for input in [1-source.input,source.input] {
+            let values=frame.millivolts(input)
+            var path=Path()
+            func point(_ i:Int) {
+                let p=CGPoint(x:(Double(i)-left)*w/width,y:y(values[i]))
+                if path.isEmpty {path.move(to:p)} else {path.addLine(to:p)}
+            }
+            if width<=Double(2*pixels) {
+                let first=max(0,Int(floor(left))),last=min(frame.points-1,Int(ceil(left+width)))
+                for i in first...last {point(i)}
+            } else {
+                for x in 0..<pixels {
+                    let i=max(0,Int(ceil(left+width*Double(x)/Double(pixels))))
+                    let end=min(frame.points,Int(ceil(left+width*Double(x+1)/Double(pixels))))
+                    guard i<end else {continue}
+                    var low=i,high=i
+                    for j in (i+1)..<end {
+                        if values[j]<values[low] {low=j}
+                        if values[j]>values[high] {high=j}
+                    }
+                    point(min(low,high))
+                    if low != high {point(max(low,high))}
+                }
+            }
+            context.stroke(path,with:.color(DeskColor.trace("A\(input)")),lineWidth:1.15)
+        }
+        if let cursor {line(CGPoint(x:cursor*w,y:0),CGPoint(x:cursor*w,y:h),.white.opacity(0.6))}
+    }
+}
+#endif

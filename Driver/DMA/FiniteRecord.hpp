@@ -53,10 +53,17 @@ constexpr bool inputMatches(uint32_t word,unsigned loadMask) {
 struct Handoff {
     uint64_t raw=0, records=0;
     bool fromBuffer=false;
-    bool active() const {return fromBuffer || raw;}
+    // Only the sealed, single-record Live REF controller supplies this
+    // predecessor. A quiet STOP can legitimately clear both counters.
+    bool fromRef=false;
+    bool active() const {return fromBuffer || raw || fromRef;}
     bool matches(uint64_t bytes,uint64_t count) const {
         if (!active() || PXIeStampAPI<PXIeHandoffAPI) return false;
-        if (fromBuffer) {
+        if (fromRef) {
+            if (fromBuffer || records>1 || (records && raw) ||
+                raw>=uint64_t(PXIeLiveRefStrideLimit)*PXIeCrossStride ||
+                raw%8 || (raw && raw<64)) return false;
+        } else if (fromBuffer) {
             if (records>16 || raw%8 || (raw && raw<64)) return false;
         } else if (records || raw<PXIeBulkWindowBytes || raw%64) return false;
         return (!bytes && !count) || (bytes==raw && count==records);
@@ -299,6 +306,9 @@ struct Capture {
     bool clockPair=false;
     uint32_t rateWord() const {return rate|(clockPair ? 0x02000000u:0u);}
     uint64_t transferStart=0;
+    // Credit only the time actually observed during a bounded, master-off
+    // single-slot hardware wait. This never extends cleanup or DMA time.
+    uint32_t liveWaitUS=0;
     // Only D15 credits the measured, synchronous setup, once before ARM.
     // The independent clock in Run::timely still starts at the arm command.
     uint32_t frontSetupUS=0;
@@ -315,6 +325,9 @@ struct Capture {
         if (lost || !__atomic_load_n(online,__ATOMIC_ACQUIRE)) return r.fail(Error::offline);
         if (timed && !cleaning && timer.nowUS()-transferStart>=12000) return r.fail(Error::timeout);
         uint32_t budget=cleaning ? cleanupUS:maxCaptureUS;
+        if constexpr (shared && restoreAnalog && slots==1 && !jointListener) {
+            if (!cleaning && liveWaitUS<=PXIeLiveRefHoldUS+20000u) budget+=liveWaitUS;
+        }
         if constexpr (turns && periodNS==12) {
             if (!cleaning) budget+=frontSetupUS;
         }
@@ -576,7 +589,8 @@ struct Capture {
         // have zero records and either its own byte cursor or zero.
         if (!counts(r.initialRaw,r.initialRecords)) return false;
         if (r.handoff.active()) {
-            if (previous || priorTurn || r.resumedInputDepth || r.resumedJointSteps || r.quietCursor ||
+            if ((r.handoff.fromRef && slots!=1) ||
+                previous || priorTurn || r.resumedInputDepth || r.resumedJointSteps || r.quietCursor ||
                 (r.handoff.fromBuffer ? !(ring && blocks && clockPair) :
                     (!shared || !restoreAnalog || jointListener || extendedSteps || rollingStop)) ||
                 !r.handoff.matches(r.initialRaw,r.initialRecords)) return r.fail(Error::count);

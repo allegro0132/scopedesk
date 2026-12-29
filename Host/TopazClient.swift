@@ -402,7 +402,8 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
         var n = UInt32(count)
         let code = IOConnectCallScalarMethod(connection, UInt32(selector), input, UInt32(input.count),
                                              &output, &n)
-        guard code == KERN_SUCCESS else { throw error("Driver call failed on board \(name), method 0x"+String(selector,radix:16), code) }
+        let label=moduleBound ? "P\(port)":name
+        guard code == KERN_SUCCESS else { throw error("Driver call failed on board \(label), method 0x"+String(selector,radix:16), code) }
         guard Int(n) == count else { throw ScopeError("Driver response length mismatch") }
         return output
     }
@@ -3343,6 +3344,74 @@ extension TopazClient {
             try maps[i].0.finishDepth("After group input")
             guard try Chassis.driverBinding(ids[i].registryID)==ids[i].serviceID else {throw invalid}
         },progress:{i,page,total in progress(ids[i],page,total)})
+    }
+
+    /// Keep ownership across STOP/rearm cycles. The selector is synchronous,
+    /// so cancellation prevents a new arm without tearing down an active map.
+    func liveReference(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,
+                       receive:(LiveRefFrame)throws->Bool) throws {
+        guard let module,module==settings.id,name=="A",lease.operation == .liveReference,
+              lease.devices==[module],settings.choice != nil else {throw SD200Plan.changed}
+        let scan=try Chassis.scan(),card=try target(scan,cold:false)
+        let p=card.probe,epoch=p["RollingRound"] ?? 0
+        guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
+              let priorValue=UInt64(exactly:p["LiveRefReference"] ?? 0),
+              try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+        var prior=priorValue,ordinal=p["LiveRefOrdinal"] ?? 0
+        guard (0..<Int(UInt32.max)).contains(ordinal),
+              ordinal==0 ? prior==0 : (p["LiveRefReady"]==1 && p["LiveRefRestored"]==1 &&
+                p["LiveRefRetained"]==0 && p["LiveRefReference"] != nil) else {throw SD200Plan.changed}
+        let front=try captureFront(card,binding:module.serviceID)
+        let decoder=try LiveRefDecoder(settings,front:front)
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        guard try query(conn,card).consumed else {throw SD200Plan.changed}
+        let trial=try RingMapping(conn,payload:true,depth:true,full:true)
+        try trial.finishDepth("Before Live REF")
+        let map=try RingMapping(conn,payload:true,depth:true,full:true)
+        defer {map.close()}
+        guard let address=UnsafeRawPointer(bitPattern:UInt(map.address)),
+              try target(Chassis.scan(),cold:false)==card else {throw SD200Plan.changed}
+        let selector=settings.diagnostic ? PXIeLiveRefSelfTest:PXIeLiveRef
+        lease.onStop(module) {stop.request()}
+        let control=settings.hold ? try RingMapping(conn,payload:false,refControl:true):nil
+        if let control {
+            guard let ptr=UnsafeMutablePointer<PXIeLiveRefControl>(bitPattern:UInt(control.address)) else {
+                throw LiveRefFrame.invalid
+            }
+            try stop.attach(ptr)
+        }
+        var attached=control != nil
+        func releaseControl() -> Bool {
+            guard let control else {return true}
+            if attached {stop.detach();attached=false}
+            return control.close()
+        }
+        defer {_=releaseControl()}
+        var first=true
+        while !stop.requested && !lease.cancelled(module) {
+            let ticket=try settings.request(ordinal+1)
+            guard try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+            if first {try lease.beginTransfer(module);first=false}
+            let reply=try call(conn,card,selector,count:16,sequence:ticket)
+            let groups=Int(reply[3]&0xffffffff)
+            guard groups==0 || groups==settings.points/2 else {throw LiveRefFrame.invalid}
+            let bytes=(PXIeLiveRefWords+groups)*8
+            guard bytes<=PXIeDepthMemoryBytes else {throw LiveRefFrame.invalid}
+            let frame=try decoder.decode(reply,Data(bytes:address,count:bytes),ordinal:ordinal+1,
+                                         prior:prior,stopRequested:stop.requested)
+            let after=try Chassis.scan()
+            let bound=try after.fleetEndpoint(module)
+            guard frame.verified(bound.probe,epoch:epoch),FleetNative.failure(bound.probe)==nil,
+                  try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+            prior=frame.lastReference
+            ordinal=frame.ordinal
+            // Only one internally generated transition per explicit invocation.
+            if try !receive(frame) || settings.diagnostic {break}
+        }
+        guard releaseControl() else {throw LiveRefFrame.invalid}
+        try map.finishDepth("After Live REF")
+        guard try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
     }
 }
 #endif

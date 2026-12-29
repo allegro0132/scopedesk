@@ -32,12 +32,13 @@ struct ControllerReads : Window {
 };
 
 template<class W> static void run(unsigned index,std::vector<unsigned> script,bool accept,
-        unsigned slow=0,unsigned unplug=0,bool badCommand=false,bool badEnd=false) {
+        unsigned slow=0,unsigned unplug=0,bool badCommand=false,bool badEnd=false,bool rolling=false) {
     auto bus=std::make_unique<ControllerReads>();
     auto wave=std::make_unique<W>();
     auto &d=*bus;
     auto &w=*wave;
     w.activeWindow=w.resuming=w.circular=true;
+    w.rollingWindow=rolling;
     w.streamBlock=index;
     const auto position=PXIeSweepAt(index,W::largeWindow);
     d.seek=w.seek=position.seek;
@@ -62,6 +63,11 @@ template<class W> static void run(unsigned index,std::vector<unsigned> script,bo
         assert(w.qualified() && w.deferred53 && d.checks==1);
         assert(w.seekPolls>=2 && w.seekPolls<=256 && d.responses==script.size());
         assert(w.firstSeek==script[script.size()-2] && w.controller==script.back());
+        assert(w.discardedSeek==(script[0]==0x53 ? 0:script[0]==0xc7 ? script[1]:script[0]));
+        const auto discarded=w.discardedSeek;
+        w.discardedSeek=0x53;
+        assert(!w.ok());
+        w.discardedSeek=discarded;
         assert(d.grants==1 && d.starts==1 && d.issues==1 && w.bus.count==W::limit);
         uint64_t proof[16]{};
         w.details(proof);
@@ -93,14 +99,34 @@ int main() {
         run<LargeWave>(358,{0x13,0x53,a,b},false,0,0,true);
         run<LargeWave>(358,{0x13,0x53,a,b},false,0,0,false,true);
         for (unsigned at:{2,3,4}) run<LargeWave>(358,{0x13,0x53,a,b},false,at);
+        run<BulkWave>(22,{0x13,0x53,a,b},true,0,0,false,false,true);
+        run<BulkWave>(214,{0x53,a,b},true,0,0,false,false,true);
+        run<BulkWave>(22,{0xc7,0xd3,0x53,0xc7,a,b},true,0,0,false,false,true);
+        run<BulkWave>(22,{0x13,0x53,0x53,a,b},false,0,0,false,false,true);
+        run<BulkWave>(22,{0x13,0x53,a,0x53},false,0,0,false,false,true);
+        run<BulkWave>(22,{0x53,a,0x53},false,0,0,false,false,true);
+        run<BulkWave>(22,{0x13,0x53,a,b},false,0,0,true,false,true);
+        run<BulkWave>(22,{0x13,0x53,a,b},false,0,0,false,true,true);
+        for (unsigned at:{2,3,4}) run<BulkWave>(22,{0x13,0x53,a,b},false,at,0,false,false,true);
     }
     for (unsigned x:{0x03u,0x1bu,0x113u,0xffffffffu}) {
         run<LargeWave>(358,{0x13,0x53,x,0x13},false);
         run<LargeWave>(358,{0x13,0x53,0x13,x},false);
+        run<BulkWave>(22,{0x13,0x53,x,0x13},false,0,0,false,false,true);
+        run<BulkWave>(22,{0x13,0x53,0x13,x},false,0,0,false,false,true);
     }
     run<LargeWave>(358,{0x13,0x53,0xc7},false);
     run<LargeWave>(358,{0x13,0x53,0x13,0xd3},false,0,2);
     run<BulkWave>(358,{0x13,0x53},false);
-    std::puts("Confirmed large-window seeks: 27 recoveries, 83 stops including old geometry");
+    run<BulkWave>(22,{0x13,0x53,0xc7},false,0,0,false,false,true);
+    run<BulkWave>(22,{0x13,0x53,0x13,0xd3},false,0,2,false,false,true);
+    auto invalid=std::make_unique<BulkWave>();
+    invalid->activeWindow=invalid->rollingWindow=true;
+    invalid->seek=0;
+    assert(!invalid->validSeek() && !invalid->begin());
+    invalid->discardedSeek=0x13;
+    invalid->resetStreamWindow();
+    assert(!invalid->rollingWindow && !invalid->discardedSeek);
+    std::puts("Confirmed large and rolling seeks: two fresh reads after one deferral, legacy small readers strict");
 #endif
 }

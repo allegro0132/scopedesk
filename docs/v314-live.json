@@ -1,0 +1,383 @@
+{
+  "version": 314,
+  "path": "module-live",
+  "independent": true,
+  "phaseVerified": false,
+  "waveformExported": false,
+  "channelsPerCard": 2,
+  "capacityBytesPerCard": 33554432,
+  "runs": [
+    {
+      "round": 1,
+      "durationMS": 12000,
+      "cards": [
+        {
+          "port": 2,
+          "rate": 80,
+          "frames": 1962,
+          "laps": 3,
+          "elapsedUS": 12004657,
+          "elapsedHostUS": 12214711,
+          "acquiredBytes": 960135168,
+          "retainedBytes": 33554432,
+          "droppedFromHistory": 926580736,
+          "maximumMasterUS": 2039,
+          "backlog": {
+            "latestBytes": 16512,
+            "peakBytes": 930752
+          },
+          "restored": true,
+          "payloadMBs": 79.980225,
+          "hostMBs": 78.604821,
+          "pressureStop": false,
+          "retainedMappings": 0,
+          "seek": {
+            "waits": 0,
+            "confirmationWaits": 0
+          }
+        },
+        {
+          "port": 3,
+          "rate": 80,
+          "frames": 1962,
+          "laps": 3,
+          "elapsedUS": 12004647,
+          "elapsedHostUS": 12214747,
+          "acquiredBytes": 960135168,
+          "retainedBytes": 33554432,
+          "droppedFromHistory": 926580736,
+          "maximumMasterUS": 2038,
+          "backlog": {
+            "latestBytes": 19456,
+            "peakBytes": 944448
+          },
+          "restored": true,
+          "payloadMBs": 79.980292,
+          "hostMBs": 78.604589,
+          "pressureStop": false,
+          "retainedMappings": 0,
+          "seek": {
+            "waits": 2,
+            "confirmationWaits": 1,
+            "lastConfirmationFrame": 1598,
+            "lastDiscardedFirst": "0x13",
+            "lastAccepted": [
+              "0xd3",
+              "0xd3"
+            ]
+          }
+        }
+      ],
+      "sumPayloadMBs": 159.960517,
+      "sumHostMBs": 157.20941
+    },
+    {
+      "round": 2,
+      "durationMS": 18000,
+      "cards": [
+        {
+          "port": 2,
+          "rate": 80,
+          "frames": 2944,
+          "laps": 5,
+          "elapsedUS": 18002211,
+          "elapsedHostUS": 18212041,
+          "acquiredBytes": 1439989760,
+          "retainedBytes": 33554432,
+          "droppedFromHistory": 1406435328,
+          "maximumMasterUS": 1964,
+          "backlog": {
+            "latestBytes": 11712,
+            "peakBytes": 800768
+          },
+          "restored": true,
+          "payloadMBs": 79.989606,
+          "hostMBs": 79.068006,
+          "pressureStop": false,
+          "retainedMappings": 0,
+          "seek": {
+            "waits": 0,
+            "confirmationWaits": 0
+          }
+        },
+        {
+          "port": 3,
+          "rate": 125,
+          "frames": 4601,
+          "laps": 8,
+          "elapsedUS": 18003965,
+          "elapsedHostUS": 18212202,
+          "acquiredBytes": 2250211328,
+          "retainedBytes": 33554432,
+          "droppedFromHistory": 2216656896,
+          "maximumMasterUS": 1974,
+          "backlog": {
+            "latestBytes": 17728,
+            "peakBytes": 1193280
+          },
+          "restored": true,
+          "payloadMBs": 124.984209,
+          "hostMBs": 123.555149,
+          "pressureStop": false,
+          "retainedMappings": 0,
+          "seek": {
+            "waits": 2,
+            "confirmationWaits": 1,
+            "lastConfirmationFrame": 161,
+            "lastDiscardedFirst": "0x13",
+            "lastAccepted": [
+              "0xd3",
+              "0xd3"
+            ]
+          }
+        }
+      ],
+      "sumPayloadMBs": 204.973815,
+      "sumHostMBs": 202.623154
+    },
+    {
+      "round": 3,
+      "durationMS": 22000,
+      "cards": [
+        {
+          "port": 2,
+          "rate": 250,
+          "frames": 757,
+          "laps": 20,
+          "elapsedUS": 22030898,
+          "elapsedHostUS": 22241371,
+          "acquiredBytes": 5502402560,
+          "retainedBytes": 33554432,
+          "droppedFromHistory": 5468848128,
+          "maximumMasterUS": 20166,
+          "backlog": {
+            "latestBytes": 29312,
+            "peakBytes": 17056256
+          },
+          "restored": true,
+          "payloadMBs": 249.758433,
+          "hostMBs": 247.394936,
+          "pressureStop": false,
+          "retainedMappings": 0,
+          "seek": {
+            "waits": 0,
+            "confirmationWaits": 0
+          }
+        },
+        {
+          "port": 3,
+          "rate": 250,
+          "frames": 757,
+          "laps": 20,
+          "elapsedUS": 22031046,
+          "elapsedHostUS": 22241515,
+          "acquiredBytes": 5502402560,
+          "retainedBytes": 33554432,
+          "droppedFromHistory": 5468848128,
+          "maximumMasterUS": 20061,
+          "backlog": {
+            "latestBytes": 38080,
+            "peakBytes": 17030208
+          },
+          "restored": true,
+          "payloadMBs": 249.756755,
+          "hostMBs": 247.393334,
+          "pressureStop": false,
+          "retainedMappings": 0,
+          "seek": {
+            "waits": 0,
+            "confirmationWaits": 0
+          }
+        }
+      ],
+      "sumPayloadMBs": 499.515188,
+      "sumHostMBs": 494.788271
+    },
+    {
+      "round": 4,
+      "durationMS": 18000,
+      "cards": [
+        {
+          "port": 2,
+          "rate": 263,
+          "frames": 651,
+          "laps": 17,
+          "elapsedUS": 18019375,
+          "elapsedHostUS": 18230466,
+          "acquiredBytes": 4736417792,
+          "retainedBytes": 33554432,
+          "droppedFromHistory": 4702863360,
+          "maximumMasterUS": 19637,
+          "backlog": {
+            "latestBytes": 60736,
+            "peakBytes": 17573056
+          },
+          "restored": true,
+          "payloadMBs": 262.851391,
+          "hostMBs": 259.807829,
+          "pressureStop": false,
+          "retainedMappings": 0,
+          "seek": {
+            "waits": 0,
+            "confirmationWaits": 0
+          }
+        },
+        {
+          "port": 3,
+          "rate": 263,
+          "frames": 651,
+          "laps": 17,
+          "elapsedUS": 18019653,
+          "elapsedHostUS": 18230608,
+          "acquiredBytes": 4736417792,
+          "retainedBytes": 33554432,
+          "droppedFromHistory": 4702863360,
+          "maximumMasterUS": 19644,
+          "backlog": {
+            "latestBytes": 64512,
+            "peakBytes": 17713856
+          },
+          "restored": true,
+          "payloadMBs": 262.847336,
+          "hostMBs": 259.805805,
+          "pressureStop": false,
+          "retainedMappings": 0,
+          "seek": {
+            "waits": 0,
+            "confirmationWaits": 0
+          }
+        }
+      ],
+      "sumPayloadMBs": 525.698728,
+      "sumHostMBs": 519.613634
+    },
+    {
+      "round": 5,
+      "durationMS": 22000,
+      "cards": [
+        {
+          "port": 2,
+          "rate": 270,
+          "frames": 818,
+          "laps": 22,
+          "elapsedUS": 22023013,
+          "elapsedHostUS": 22231449,
+          "acquiredBytes": 5937037312,
+          "retainedBytes": 33554432,
+          "droppedFromHistory": 5903482880,
+          "maximumMasterUS": 19878,
+          "backlog": {
+            "latestBytes": 9920000,
+            "peakBytes": 18375488
+          },
+          "restored": true,
+          "payloadMBs": 269.583336,
+          "hostMBs": 267.055796,
+          "pressureStop": false,
+          "retainedMappings": 0,
+          "seek": {
+            "waits": 0,
+            "confirmationWaits": 0
+          }
+        },
+        {
+          "port": 3,
+          "rate": 270,
+          "frames": 818,
+          "laps": 22,
+          "elapsedUS": 22025804,
+          "elapsedHostUS": 22235312,
+          "acquiredBytes": 5937037312,
+          "retainedBytes": 33554432,
+          "droppedFromHistory": 5903482880,
+          "maximumMasterUS": 19955,
+          "backlog": {
+            "latestBytes": 10728640,
+            "peakBytes": 18388928
+          },
+          "restored": true,
+          "payloadMBs": 269.549176,
+          "hostMBs": 267.0094,
+          "pressureStop": false,
+          "retainedMappings": 0,
+          "seek": {
+            "waits": 0,
+            "confirmationWaits": 0
+          }
+        }
+      ],
+      "sumPayloadMBs": 539.132512,
+      "sumHostMBs": 534.065196
+    },
+    {
+      "round": 6,
+      "durationMS": 45000,
+      "cards": [
+        {
+          "port": 2,
+          "rate": 278,
+          "frames": 1721,
+          "laps": 46,
+          "elapsedUS": 45012019,
+          "elapsedHostUS": 45224532,
+          "acquiredBytes": 12497453056,
+          "retainedBytes": 33554432,
+          "droppedFromHistory": 12463898624,
+          "maximumMasterUS": 20721,
+          "backlog": {
+            "latestBytes": 91840,
+            "peakBytes": 20100160
+          },
+          "restored": true,
+          "payloadMBs": 277.647023,
+          "hostMBs": 276.342341,
+          "pressureStop": false,
+          "retainedMappings": 0,
+          "seek": {
+            "waits": 1,
+            "confirmationWaits": 1,
+            "lastConfirmationFrame": 990,
+            "lastDiscardedFirst": "0x13",
+            "lastAccepted": [
+              "0xd3",
+              "0xd3"
+            ]
+          }
+        },
+        {
+          "port": 3,
+          "rate": 278,
+          "frames": 1721,
+          "laps": 46,
+          "elapsedUS": 45011931,
+          "elapsedHostUS": 45223092,
+          "acquiredBytes": 12497453056,
+          "retainedBytes": 33554432,
+          "droppedFromHistory": 12463898624,
+          "maximumMasterUS": 20709,
+          "backlog": {
+            "latestBytes": 76224,
+            "peakBytes": 20123328
+          },
+          "restored": true,
+          "payloadMBs": 277.647565,
+          "hostMBs": 276.351141,
+          "pressureStop": false,
+          "retainedMappings": 0,
+          "seek": {
+            "waits": 2,
+            "confirmationWaits": 1,
+            "lastConfirmationFrame": 190,
+            "lastDiscardedFirst": "0x13",
+            "lastAccepted": [
+              "0xd3",
+              "0xd3"
+            ]
+          }
+        }
+      ],
+      "sumPayloadMBs": 555.294588,
+      "sumHostMBs": 552.693482
+    }
+  ]
+}

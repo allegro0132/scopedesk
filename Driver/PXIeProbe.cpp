@@ -224,6 +224,8 @@ kern_return_t IMPL(PXIeProbe, Start)
 #endif
 #ifdef PXIE_FLEET
             !put(props, "PXIeFleetProtocol", attachment.entry ? 1 : 0) ||
+            !put(props, "PXIeLiveRefProtocol", attachment.entry ? PXIeLiveRefVersion : 0) ||
+            !put(props, "PXIeLiveRefInFlight", 0) ||
             !put(props, "PXIeFleetSlots", devices.count) ||
 #endif
 #ifdef PXIE_PIN_CHASSIS

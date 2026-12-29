@@ -64,6 +64,10 @@ private struct DeskPlotTabs:View {
 struct DeskWorkspace: View {
     @ObservedObject var desk: DeskModel
     @ObservedObject var language: DeskLanguage
+    #if PXIE_NATIVE_DESK && os(macOS)
+    @Environment(\.openWindow) private var openLiveWindow
+    @State private var openTriggerOnLaunch=CommandLine.arguments.dropFirst().elementsEqual(["desk-trigger"])
+    #endif
 
     private var instrument:some View {
         Group {
@@ -99,6 +103,14 @@ struct DeskWorkspace: View {
         .tint(DeskColor.accent)
         .frame(minWidth: 1130, minHeight: 735)
         .preferredColorScheme(.dark)
+        #if PXIE_NATIVE_DESK && os(macOS)
+        .onAppear {
+            if openTriggerOnLaunch {
+                openTriggerOnLaunch=false
+                openLiveWindow(id:"live-ref")
+            }
+        }
+        #endif
         .task(id: desk.key) { await desk.refreshForView() }
         .onChange(of: language.active) { value in
             desk.status = L("Language changed to {0}.", value.nativeName)

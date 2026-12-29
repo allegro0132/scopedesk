@@ -62,20 +62,24 @@ extension Chassis {
                 let rolling=SD200Target.nextRollingRound(p,version:TopazClient.version)
                 let live=readyForInput && (rolling ?? 65536)<=65535
                 var local:Int?
-                if !previousLive {
+                let refPending=p["LiveRefReady"]==1 && p["LiveRefEpoch"]==(p["RollingRound"] ?? 0)
+                if !previousLive && !refPending {
                     if readyForInput {local=1}
                     else if p["ManualSource"]==1,p["ManualReceiver"]==0x3c076,
                             p["InputTarget"]==nil,p["InputReady"]==1,p["InputPhase"]==4,
                             p["InputRestored"]==1,p["InputRetained"]==0,p["InputRecords"]==2,
                             let last=p["ManualRound"],(1..<PXIeFullPasses).contains(last) {local=last+1}
                 }
-                let edge=readyForInput && (!previousLive || live)
+                let edge=readyForInput && !refPending && (!previousLive || live)
                 let details="PXI_Clk10 · \(preset.rangeMV) mVpp · \(preset.bandMHz) MHz"
                 var result=row(.ready,details+" · DC · 1 MΩ")
                 result.front=preset
                 result.liveAvailable=live
                 result.manualRound=local
                 result.edgeAvailable=edge
+                result.liveRefPending=refPending
+                result.liveRefAvailable=live && p["LiveRefProtocol"]==PXIeLiveRefVersion && p["FleetProtocol"]==1 &&
+                    preset.field==PXIeRollingFront && (p["LiveRefOrdinal"] ?? 0)<Int(UInt32.max)-1
                 if live || (result.routeCapacity>0 && (local != nil || edge)) {return result}
             }
             return row(.partial,"Check the current acquisition or reset this module")

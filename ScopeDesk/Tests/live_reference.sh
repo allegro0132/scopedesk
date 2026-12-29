@@ -1,0 +1,10 @@
+#!/bin/bash
+# Runs without DriverKit installation, a physical card or IOKit access.
+source "$(dirname "$0")/../swift.sh"
+mkdir -p "$out/live-ref"
+xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACKPLANE=1 \
+    tests/live_ref.cpp -o "$out/live-ref/source"
+"$out/live-ref/source" "$out/live-ref/frames.bin"
+"${compiler[@]}" -whole-module-optimization "${base[@]}" "${sd200[@]}" ScopeDesk/Acquisition/*.swift \
+    ScopeDesk/Tests/LiveReferenceTests.swift -o "$out/live-ref/decoder"
+"$out/live-ref/decoder" "$out/live-ref/frames.bin"

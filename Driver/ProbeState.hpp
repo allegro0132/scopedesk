@@ -25,6 +25,9 @@
 #include "Tomic/TomicSense.hpp"
 #include "Tomic/TomicFullProtocol.hpp"
 #include "Tomic/TomicInput.hpp"
+#ifdef PXIE_FLEET
+#include "Tomic/TomicLiveRef.hpp"
+#endif
 #include "Tomic/TomicTick.hpp"
 #include "Trigger/PairedStart.hpp"
 #include "Tomic/TomicComparatorStart.hpp"
@@ -104,6 +107,9 @@ struct PXIeProbe_IVars {
     topaz::record::Shot shots[PXIeShotCount];
     topaz::stream::Session *stream = nullptr;
     topaz::stream::Journal recordings{};
+#ifdef PXIE_FLEET
+    topaz::analog::liveRef::Journal liveRef{};
+#endif
     topaz::trigger::Evidence listen;
     topaz::cross::Evidence cross;
     topaz::dma::RecordEvents crossEvents;

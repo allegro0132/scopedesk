@@ -1005,6 +1005,9 @@ struct DeskLivePanel:View {
         }.buttonStyle(.borderedProminent).tint(DeskColor.accent)
             .disabled(!ready).keyboardShortcut(.space,modifiers:[])
             .accessibilityIdentifier("desk.startLive")
+        #if PXIE_NATIVE_DESK && os(macOS)
+        DeskLiveReferenceButton()
+        #endif
         Button(L("Open Live recording…")) {desk.chooseLive()}
             .disabled(desk.locked || desk.readingTables)
         if ready {

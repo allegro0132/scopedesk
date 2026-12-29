@@ -58,7 +58,9 @@ struct Window: WaveBus {
     unsigned lapBase=0;
     void MemoryWrite32(unsigned b,unsigned a,uint32_t v) {
         WaveBus::MemoryWrite32(b,a,v);
-        if (a==0x21088 && v==16 && !fault) {
+        // WaveBus fault 23 injects only the initial 0x53 status. After
+        // recovery the resulting ADC payload must still be well formed.
+        if (a==0x21088 && v==16 && (!fault || fault==23)) {
             for (unsigned i=0;i<initial/2;++i) {
                 unsigned n=i+(lapBase+seek)/2+(shift ? 4 : 0);
                 const uint16_t word=(bool(PXIeStreamNormalADC)!=wrong) ?

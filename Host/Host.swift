@@ -171,6 +171,12 @@ enum PXIeHost {
         #if PXIE_NATIVE_DESK
         help += "\nPXIeHost desk                         Open the bundled ScopeDesk with direct local driver access"
         help += "\nPXIeHost module-status                Inspect the published module inventory without opening a driver connection"
+        help += "\nPXIeHost desk-trigger                 Open the Live hardware trigger window without arming a card"
+        help += "\nPXIeHost module-prepare-disconnected|module-reset <port> <0xentryID> <serviceID>   Commission or release a single idle module"
+        help += "\nPXIeHost module-live <port> <0xentryID> <serviceID> <rate MB/s> <window MiB> <500..60000 ms>    Independent rolling RAM capture, receipt only"
+        help += "\nPXIeHost live-ref <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Hardware reference, ±250 mV in 2.5 mV steps"
+        help += "\nPXIeHost live-ref-hold <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Up to 4 s per arm. Ctrl-C requests STOP."
+        help += "\nPXIeHost live-ref-test-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-40 rising or 40 falling> 4096|16384|65536 1   One internal offset transition with all external lines disconnected"
         help += "\nPXIeHost group-check <settings.json>  Resolve a ScopeDesk group and report requested rates, RAM and published readiness without arming"
         help += "\nPXIeHost group-info <file.pxgroup>    Verify a saved Live or Buffer group offline and list its physical tracks"
         help += "\nPXIeHost group-phase <file.pxgroup> <live|segment> <broadband|Hz> [--all] P9.01 [P0.23 ...]    Check delay or phase offline. One Buffer input measures ADC interleaving. Segment numbers start at 1."
@@ -245,7 +251,7 @@ enum PXIeHost {
     @MainActor static func main() {
         let args = Array(CommandLine.arguments.dropFirst())
         #if PXIE_NATIVE_DESK
-        if args.isEmpty || args == ["desk"] || args.first?.hasPrefix("-psn_") == true {
+        if args.isEmpty || args == ["desk"] || args == ["desk-trigger"] || args.first?.hasPrefix("-psn_") == true {
             ScopeDeskApp.main()
             return
         }
@@ -296,6 +302,12 @@ enum PXIeHost {
         case ("module-status",1):
             let scan=try Chassis.scanForDesk()
             try emit(FleetInspection.Status(scan.chassis,other:scan.other))
+        case ("module-prepare-disconnected",4),("module-reset",4):
+            try emit(LiveRefCLI.prepare(args))
+        case ("module-live",7):
+            try emit(interruptibleStream {try LiveRefCLI.rolling(args,stop:$0)})
+        case ("live-ref",9),("live-ref-hold",9),("live-ref-test-disconnected",9):
+            try emit(interruptibleStream {try LiveRefCLI.run(args,stop:$0)})
         case ("group-check",2):
             try emit(FleetInspection.check(FleetProfile.load(urls[0]),on:Chassis.scanForDesk().chassis))
         case ("group-info",2):

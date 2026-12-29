@@ -303,6 +303,7 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
     mock.bus=bus.get();
     MapBackend *held=nullptr;
     std::unique_ptr<ObjectPool> pool;
+    const bool testSeekWaits=!file && !tag && stop==6 && fault==LiveFault::none;
     auto fetch=[&](Wave &w) {
         const unsigned i=c.reads++;
         if (calibration) {
@@ -315,7 +316,8 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
             new(bus.get()) Window{};
         }
         assert(!c.cmd && c.arm && c.activity==front.atArm);
-        assert(w.streamBlock==i%n && w.activeWindow && w.circular && w.validSeek());
+        assert(w.streamBlock==i%n && w.activeWindow && w.circular && w.rollingWindow && w.validSeek());
+        assert(!w.deferred53 && !w.discardedSeek);
         if (!w.streamBlock) {
             assert(!i || pool->closed()==n);
             pool.reset();
@@ -339,6 +341,8 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
         d.list=0x42000000+(i%512)*0x8000;
         d.head=0x59000000-(i%512)*0x4000;
         mock.turn=i%n;
+        if (testSeekWaits && i==1) d.fault=23;
+        if (testSeekWaits && i==2) d.confirmStatus=0x53;
         if (i==1 && fault==LiveFault::shortRead) d.fault=8;
         if (i==1 && fault==LiveFault::retained) mock.fail=25;
         pool->read(w,held,[](){return new MapBackend(nullptr,&mock.online);},[&](auto &window){
@@ -393,6 +397,12 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
         return;
     }
     assert(out.next>=stop && out.next-stop<=3 && out.next==copied && out.next==c.reads);
+    if (testSeekWaits) {
+        assert(s.seekWaits==2 && s.confirmWaits==1 && s.lastConfirmFrame==3);
+        assert(s.lastDiscarded==0xd3 && s.lastFirst==0xd3 && s.lastSecond==0xd3);
+    } else {
+        assert(!s.seekWaits && !s.confirmWaits && !s.lastConfirmFrame);
+    }
     assert(!held && !mock.active && mock.completes==mock.prepares && mock.completes==3*copied);
     assert(book.canMap() && book.rollingReady() && !book.ready() && book.closed==s.round && s.stop==book.rollingStop);
     assert(PXIeRingState(h)==PXIeRingDone && (report[0]>>32)==1 && !memcmp(h->summary,report,sizeof report));

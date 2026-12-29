@@ -92,14 +92,21 @@ struct DeskFleetPanel:View {
             Text(verbatim:"PXIe-8379  /  \(console.rows.count) × PXIe-5160")
                 .monospacedDigit().foregroundStyle(DeskColor.muted)
             if console.scanning {ProgressView().controlSize(.small)}
+            DeskLiveReferenceButton()
             Button {Task {await console.refresh(force:true)}} label:{Label(L("Rescan"),systemImage:"arrow.clockwise")}
                 .disabled(console.scanning)
             #endif
             Button {open()} label:{Label(L("Open group…"),systemImage:"folder")}
                 .disabled(console.opening)
+            #if PXIE_NATIVE_DESK
+            if !console.plans.isEmpty || console.referenceCount>0 {
+                Button(L("Stop all")) {console.stopAll()}.tint(.red)
+            }
+            #else
             if !console.plans.isEmpty {
                 Button(L("Stop all")) {console.stopAll()}.tint(.red)
             }
+            #endif
         }.padding(.horizontal,18).frame(height:58).background(DeskColor.panel)
     }
     private var sidebar:some View {
@@ -214,6 +221,7 @@ struct DeskFleetPanel:View {
                     if running {
                         Button {console.stop(draft.id)} label:{Label(L("Stop group"),systemImage:"stop.fill")}
                             .tint(.red).buttonStyle(.borderedProminent).controlSize(.large)
+                            .accessibilityIdentifier("fleet.stop")
                     } else {
                         Button {console.start()} label:{Label(L("Start group"),systemImage:"play.fill")}
                             .buttonStyle(.borderedProminent).controlSize(.large)

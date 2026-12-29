@@ -1,12 +1,26 @@
 import Foundation
 import IOKit
 
-/// May be requested by the UI or by the CLI signal source. Only the reader
-/// touches the mapping, so a late request cannot write into an unmapped page.
+/// A held hardware trigger has one CPU-only cancellation word. Attach,
+/// signal and detach under the same lock so a late request cannot touch
+/// the mapping after unmap. Stream and waveform pages are never written here.
 final class StreamStop: @unchecked Sendable {
     private let lock=NSLock()
     private var value=false
-    func request() {lock.lock(); value=true; lock.unlock()}
+    private var hardware:UnsafeMutablePointer<PXIeLiveRefControl>?
+    func request() {
+        lock.lock()
+        value=true
+        if let hardware {PXIeLiveRefCancel(hardware)}
+        lock.unlock()
+    }
+    func attach(_ ptr:UnsafeMutablePointer<PXIeLiveRefControl>) throws {
+        lock.lock(); defer {lock.unlock()}
+        guard hardware==nil,PXIeLiveRefCancelled(ptr)==0 else {throw StreamMemory.invalid}
+        hardware=ptr
+        if value {PXIeLiveRefCancel(ptr)}
+    }
+    func detach() {lock.lock(); hardware=nil; lock.unlock()}
     var requested:Bool {lock.lock(); defer {lock.unlock()}; return value}
 }
 
@@ -16,11 +30,13 @@ final class RingMapping {
     let address:mach_vm_address_t
     private var releaseStatus:kern_return_t?
 
-    init(_ conn:io_connect_t,payload:Bool,depth:Bool=false,full:Bool=false,large:Bool=false,eight:Bool=false,pairBuffer:Bool=false) throws {
+    init(_ conn:io_connect_t,payload:Bool,depth:Bool=false,full:Bool=false,large:Bool=false,eight:Bool=false,pairBuffer:Bool=false,refControl:Bool=false) throws {
+        guard !refControl || (!payload && !depth && !full && !large && !eight && !pairBuffer) else {throw StreamMemory.invalid}
         guard !pairBuffer || full,!eight || large,!large || (payload && !depth && !full) else {throw StreamMemory.invalid}
         guard !full || depth else { throw ScopeError("Full-rate analog mapping requires the read-only deep record region") }
         guard !depth || payload else {throw ScopeError("The deep record data region can only be mapped read-only")}
-        let type=full ? UInt32(pairBuffer ? PXIePairBufferMemory:PXIeFullMemory):depth ? UInt32(PXIeDepthMemory):UInt32(eight ? PXIeEightMemory:large ? PXIeLargeMemory:payload ? PXIeRingMemory : PXIeRingControlMemory)
+        let type=refControl ? UInt32(PXIeLiveRefControlMemory) :
+            full ? UInt32(pairBuffer ? PXIePairBufferMemory:PXIeFullMemory):depth ? UInt32(PXIeDepthMemory):UInt32(eight ? PXIeEightMemory:large ? PXIeLargeMemory:payload ? PXIeRingMemory : PXIeRingControlMemory)
         var address:mach_vm_address_t=0, count:mach_vm_size_t=0
         let flags=IOOptionBits(payload ? kIOMapAnywhere|kIOMapReadOnly : kIOMapAnywhere)
         let r=IOConnectMapMemory64(conn,type,mach_task_self_,&address,&count,flags)
