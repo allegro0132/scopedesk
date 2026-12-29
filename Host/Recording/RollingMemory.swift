@@ -724,7 +724,11 @@ struct RollingDisplay {
     private var source:ObjectIdentifier?
     private var peer:ObjectIdentifier?
     private var division=1
-    private(set) var trace:RollingMemory.View?
+    // Associates asynchronous analysis with exactly one immutable window.
+    // A held trace stays valid while progress and eviction counters advance.
+    private(set) var rate:RollingRate?
+    private(set) var revision:UInt64=0
+    private(set) var trace:RollingMemory.View? { didSet {revision &+= 1} }
     private(set) var progress:RollingMemory.Progress?
 
     var overwritten:UInt64 {
@@ -743,6 +747,7 @@ struct RollingDisplay {
         let changed=source != id || peer != peerID
         if changed {
             source=id
+            rate=memory?.rate
             peer=peerID
             trace=nil
             progress=nil

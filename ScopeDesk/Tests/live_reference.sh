@@ -20,6 +20,6 @@ xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACK
 python3 -B tests/verify_adc_balance.py "$out/live-ref"
 python3 -B tests/verify_adc_burst.py "$out/live-ref"
 "${compiler[@]}" -O -whole-module-optimization "${base[@]}" \
-    ScopeDesk/Analysis/{Measurements,Spectrum,InterleaveDSP,LiveInterleave,BufferInterleave}.swift \
-    ScopeDesk/Tests/{LiveInterleaveTests,BufferInterleaveTests}.swift -o "$out/live-ref/interleave"
+    ScopeDesk/Analysis/{Measurements,Spectrum,InterleaveDSP,LiveInterleave,BufferInterleave,RollingInterleave}.swift \
+    ScopeDesk/Tests/{LiveInterleaveTests,BufferInterleaveTests,RollingInterleaveTests}.swift -o "$out/live-ref/interleave"
 "$out/live-ref/interleave"

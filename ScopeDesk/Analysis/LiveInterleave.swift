@@ -79,9 +79,13 @@ enum LiveInterleave {
         return hz
     }
 
-    private struct Tone {
+    struct Tone {
         let pair:Pair
         let center,level,rms:Double
+        // Complex amplitudes relative to each lane's first sample and
+        // the exact worst-lane residual after DC + I/Q regression.
+        let even,odd:InterleaveDSP.IQ
+        let residualRMS:Double
         init(_ x:[Double],_ y:[Double],_ band:Range<Int>,_ hz:Double)throws {
             let omega=InterleaveDSP.tau*hz/InterleaveDSP.groupHz
             let n=Double(band.count)
@@ -96,7 +100,7 @@ enum LiveInterleave {
                 u+=e;v+=o;uu+=e*e;vv+=o*o;uc+=e*a;us+=e*b;vc+=o*a;vs+=o*b
             }
             cc-=c*c/n;ss-=s*s/n;cs-=c*s/n
-            func lane(_ sum:Double,_ power:Double,_ cosSum:Double,_ sinSum:Double)throws -> (Double,InterleaveDSP.IQ) {
+            func lane(_ sum:Double,_ power:Double,_ cosSum:Double,_ sinSum:Double)throws -> (Double,InterleaveDSP.IQ,Double) {
                 let det=cc*ss-cs*cs
                 let a=cosSum-sum*c/n,b=sinSum-sum*s/n
                 let z=InterleaveDSP.IQ(i:(a*ss-b*cs)/det,q:(b*cc-a*cs)/det)
@@ -107,9 +111,13 @@ enum LiveInterleave {
                 let residual=max(0,variance-z.power*0.5)
                 guard z.power>=0.25,z.power>variance*0.1,z.power*n>1400*residual
                 else {throw Failure.weak}
-                return ((sum-c*z.i-s*z.q)/n,z)
+                let error=max(0,variance-(a*z.i+b*z.q)/n)
+                return ((sum-c*z.i-s*z.q)/n,z,sqrt(error))
             }
-            let (dc0,z0)=try lane(u,uu,uc,us),(dc1,z1)=try lane(v,vv,vc,vs)
+            let (dc0,z0,e0)=try lane(u,uu,uc,us),(dc1,z1,e1)=try lane(v,vv,vc,vs)
+            even=z0
+            odd=z1
+            residualRMS=max(e0,e1)
             let delta=InterleaveDSP.wrap(z0.cross(z1).angle-omega/2)
             pair=Pair(oddMinusEvenCode:dc1-dc0,oddOverEven:sqrt(z1.power/z0.power),
                       skewPS:delta*groupPS/omega)

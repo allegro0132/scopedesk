@@ -135,6 +135,8 @@ struct DeskLivePanel:View {
     @State private var clipError:String?
     @State private var selected=1.0
     @State private var display=RollingDisplay()
+    @State private var sineChannel = -1
+    @State private var sineAnswer:RollingSine.Answer?
     @State private var showPoints:Bool
     @State private var points=256
     @State private var edge=RollingDetail.Edge.free
@@ -215,6 +217,61 @@ struct DeskLivePanel:View {
                      companion:peer,triggerOnB:edgeOnB) {
             display=next
         }
+    }
+
+    private var sineRequest:RollingSine? {
+        guard overview,showPoints,points==RollingInterleave.count,!showClip,
+              buffer != nil,sineChannel>=0 else {return nil}
+        return RollingSine(display,channel:sineChannel)
+    }
+    private var visibleSine:RollingSine.Answer? {
+        guard let sineAnswer,sineAnswer.key==sineRequest?.key else {return nil}
+        return sineAnswer
+    }
+    private func rawReason(_ reason:RollingInterleave.Failure) -> String {
+        switch reason {
+        case .window:return L("Raw · requires 4096 individual samples")
+        case .clipped:return L("Raw · near clipping")
+        case .carrier:return L("Raw · no strong in-band sine")
+        case .unstable:return L("Raw · mixed or changing signal")
+        case .noBenefit:return L("Raw · no verified improvement")
+        }
+    }
+    private var sineControls:some View {
+        VStack(alignment:.leading,spacing:7) {
+            Label(L("Single-tone overlay"),systemImage:"waveform.path").font(.headline)
+            if points==RollingInterleave.count {
+                Picker(L("Single-tone overlay"),selection:$sineChannel) {
+                    Text(L("Off · original samples")).tag(-1)
+                    ForEach(0..<(paired ? 4:2),id:\.self) {i in
+                        Text(verbatim:(i>=2 ? "B":board)+" · CH "+String(i%2)).tag(i)
+                    }
+                }.labelsHidden().accessibilityIdentifier("desk.rolling.sine")
+                Text(L("Known sine only. A real tone at Fs/2 − f can look like an interleave image."))
+                    .foregroundStyle(DeskColor.muted)
+                if sineChannel>=0 {
+                    Group {
+                        if let answer=visibleSine {
+                            switch answer.result {
+                            case .success(let fit):
+                                VStack(alignment:.leading,spacing:3) {
+                                    Text(verbatim:compact(fit.frequencyHz,"Hz")+"    " +
+                                         String(format:"×%.5f    %+.3f°",fit.oddOverEven,fit.phaseDegrees))
+                                    Text(L("Validated image reduction · {0}",String(format:"%.1f dB",fit.reductionDB)))
+                                        .foregroundStyle(DeskColor.accent)
+                                }
+                            case .failure(let error):Text(rawReason(error)).foregroundStyle(DeskColor.muted)
+                            }
+                        } else {Text(L("Checking the visible samples…")).foregroundStyle(DeskColor.muted)}
+                    }.frame(minHeight:38,alignment:.topLeading).monospacedDigit()
+                    Text(L("Amber shows the preview. Cursor, limits and saved data use the original samples."))
+                        .foregroundStyle(DeskColor.amber)
+                }
+            } else {
+                Button(L("Show 4096 samples per input")) {points=RollingInterleave.count}
+                    .disabled(held)
+            }
+        }.font(.caption).fixedSize(horizontal:false,vertical:true)
     }
 
     private var pointMenu:some View {
@@ -478,6 +535,15 @@ struct DeskLivePanel:View {
                 refresh(buffer)
             }
         }
+        .task(id:sineRequest?.key) {
+            guard let request=sineRequest else {sineAnswer=nil;return}
+            guard let answer=try? await request.run(),!Task.isCancelled,
+                  answer.key==sineRequest?.key else {return}
+            sineAnswer=answer
+        }
+        .onChange(of:buffer.map(ObjectIdentifier.init)) { _ in sineChannel = -1;sineAnswer=nil }
+        .onChange(of:points) { _ in sineChannel = -1 }
+        .onChange(of:showPoints) { _ in sineChannel = -1 }
         .onChange(of:active) { _ in held=false;fraction=1;selected=1;refresh(buffer) }
         .onChange(of:desk.streamClip.map(ObjectIdentifier.init)) { clip in
             if clip != nil {showClip=true}
@@ -536,7 +602,7 @@ struct DeskLivePanel:View {
                 VStack(alignment:.leading,spacing:12) {
                     graphHeader
                     if showPoints {alignControls}
-                    DeskLivePlot(view:view,automatic:autoScale,card:board,scales:shownScales,
+                    DeskLivePlot(view:view,automatic:autoScale,card:board,scales:shownScales,sine:visibleSine,
                         marker:showPoints ? nil:recording.map{r in
                             let n=Double(r.groups)
                             return Double(destination)/n...Double(min(r.groups,destination+SD200LiveRecording.pageGroups))/n
@@ -990,6 +1056,7 @@ struct DeskLivePanel:View {
                 startControls
                 #endif
             }
+            if showPoints,buffer != nil {DeskDivider();sineControls}
             Spacer(minLength:0)
         }
     }
@@ -1024,6 +1091,7 @@ private struct DeskLivePlot:View {
     let automatic:Bool
     let card:String
     let scales:[CenteredLevels.Scale]?
+    let sine:RollingSine.Answer?
     let marker:ClosedRange<Double>?
     let choose:(Double)->Void
     @State private var hover:CGFloat?
@@ -1097,6 +1165,16 @@ private struct DeskLivePlot:View {
         if exact {
             canvas.stroke(top,with:.color(color),style:StrokeStyle(lineWidth:1.18,lineJoin:.round))
             canvas.fill(dots,with:.color(color))
+            if let sine,sine.key.channel==i+(peer ? 2:0),let corrected=sine.overlay?.codes,
+               corrected.count==columns.count {
+                var overlay=Path()
+                for (j,v) in corrected.enumerated() {
+                    let pt=CGPoint(x:x(j),y:row-(CGFloat(v)-center)*gain)
+                    if j==0 {overlay.move(to:pt)} else {overlay.addLine(to:pt)}
+                }
+                canvas.stroke(overlay,with:.color(DeskColor.amber.opacity(0.78)),
+                              style:StrokeStyle(lineWidth:0.95,lineJoin:.round))
+            }
         } else {
             canvas.stroke(band,with:.color(color.opacity(0.22)),lineWidth:max(1,dx+0.1))
             canvas.stroke(top,with:.color(color),lineWidth:0.9)

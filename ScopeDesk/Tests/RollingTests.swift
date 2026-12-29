@@ -149,6 +149,58 @@ import Foundation
         print("Live sample view · 4 spans, both slopes and inputs, wrap, held views and free-run checks passed")
     }
 
+    static func sineOverlay()throws {
+        let m=try RollingMemory(rate:.mb270,capacityMiB:16,paired:true)
+        let other=m.companion!
+        var display=RollingDisplay()
+        let n=1<<17
+        func append(_ memory:RollingMemory,_ firstChannel:Int,_ round:Int)throws {
+            var bytes=Data(count:n)
+            bytes.withUnsafeMutableBytes { (buffer:UnsafeMutableRawBufferPointer) in
+                let v=buffer.bindMemory(to:Int16.self)
+                for j in 0..<(n/4) {
+                    for ch in 0...1 {
+                        let input=firstChannel+ch
+                        let f=0.021+0.0321*Double(input)
+                        let gain=j.isMultiple(of:2) ? 1.0:1.03
+                        let x=202*gain*cos(2*Double.pi*f*Double(j)+0.94)
+                        v[2*j+ch]=Int16(x.rounded())<<6
+                    }
+                }
+            }
+            try memory.append(bytes,tail:Data(),at:UInt64(round*n),frames:round+1,
+                              highWater:1,us:UInt64(round+1)) {true}
+        }
+        try append(m,0,0);try append(other,2,0)
+        let detail=RollingDetail(samples:4096,edge:.up1)
+        precondition(display.poll(m,hold:false,division:1,detail:nil))
+        precondition(RollingSine(display,channel:0)==nil)
+        precondition(display.poll(m,hold:false,division:1,detail:.init(samples:1024)))
+        precondition(RollingSine(display,channel:0)==nil)
+        precondition(display.poll(m,hold:false,division:1,detail:detail))
+        precondition(RollingSine(display,channel:2)==nil && RollingSine(display,channel:-1)==nil)
+        let solo=try RollingSine(display,channel:1)!.analyze()
+        precondition(display.poll(m,hold:false,division:1,detail:detail,companion:other,triggerOnB:true))
+        let held=display.revision,raw=display.trace!.columns.map(\.lo0)
+        precondition(display.trace!.triggerOnB && display.trace!.crossing != nil)
+        precondition(solo.key != RollingSine(display,channel:1)?.key && RollingSine(display,channel:4)==nil)
+        for input in 0...3 {
+            let r=try RollingSine(display,channel:input)!.analyze()
+            let fit=try r.result.get()
+            let hz=m.rate.samplesPerSecond*(0.021+0.0321*Double(input))
+            precondition(abs(fit.frequencyHz-hz)<40 && abs(fit.oddOverEven-1.03)<0.001)
+            precondition(fit.reductionDB>20)
+        }
+        try append(m,0,1);try append(other,2,1)
+        precondition(display.poll(m,hold:true,division:1,detail:detail,companion:other,triggerOnB:true))
+        precondition(display.revision==held && raw==display.trace?.columns.map(\.lo0))
+        precondition(display.poll(m,hold:false,division:1,detail:detail,companion:other,triggerOnB:true))
+        precondition(display.revision != held)
+        precondition(display.poll(nil,hold:false,division:1,detail:nil))
+        precondition(display.rate==nil && RollingSine(display,channel:0)==nil)
+        print("Rolling sine overlay: independent 02/13 inputs, peer edge, hold, replacement and retention passed")
+    }
+
     static func rollover() throws {
         let m=try RollingMemory(rate:.mb500,capacityMiB:16)
         var all=Data()
@@ -343,6 +395,7 @@ import Foundation
         }
         try rollover()
         try samples()
+        try sineOverlay()
         for d in [8,24,64,192,320,-1] {expectFailure {try transport(data,damage:d)}}
         let memory=try transport(data,damage:0)
         precondition(memory.receipt?.restored==true)
