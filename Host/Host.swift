@@ -176,6 +176,7 @@ enum PXIeHost {
         help += "\nPXIeHost module-reset <port> <0xentryID> <serviceID>    Release a single idle module"
         help += "\nPXIeHost module-output <port> <0xentryID> <serviceID> pfi1-1k|clk-out    Up to 4 s on one idle 5160. High-impedance loads only. Ctrl-C stops."
         help += "\nPXIeHost module-adc-map-disconnected <port> <0xentryID> <serviceID>    Unplug ALL cables first. Identify ADC cores from reversible offset steps, FIFO and DMA."
+        help += "\nPXIeHost module-adc-burst-disconnected <port> <0xentryID> <serviceID>    Unplug ALL cables first. 50 ohms. Screen the internal source, then read 1024 extra independent FIFO frames if present."
         help += "\nPXIeHost module-adc-tone-disconnected <port> <0xentryID> <serviceID>    Unplug ALL cables first. Both inputs switch to 50 ohms. Read 8 internal FIFO frames, no trims."
         help += "\nPXIeHost module-temperature <port> <0xentryID> <serviceID>    Read the local sensor on an idle, initialized 5160"
         help += "\nPXIeHost module-clock-check <port> <0xentryID> <serviceID> pxi10|clk10|sample <Hz>    Temporary clock selection with automatic PXI_Clk10 restore"
@@ -337,7 +338,10 @@ enum PXIeHost {
             try emit(interruptibleStream {try LiveRefRun.adcMap(id,stop:$0,generation:FleetNative.coordinator.generation)})
         case ("module-adc-tone-disconnected",4):
             let id=try LiveRefCLI.pin(args)
-            try emit(LiveRefRun.adcTone(id,generation:FleetNative.coordinator.generation))
+            try emit(LiveRefRun.adcTone(id,extend:false,generation:FleetNative.coordinator.generation).screen)
+        case ("module-adc-burst-disconnected",4):
+            let id=try LiveRefCLI.pin(args)
+            try emit(LiveRefRun.adcTone(id,extend:true,generation:FleetNative.coordinator.generation))
         case ("module-temperature",4):
             let id=try LiveRefCLI.pin(args)
             try emit(LiveRefRun.temperature(id,generation:FleetNative.coordinator.generation))

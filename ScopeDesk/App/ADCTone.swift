@@ -33,6 +33,22 @@ struct ADCTone:Sendable,Encodable {
     struct Frame:Sendable,Encodable {
         let atUS,armed,done,writes:Int
         let raw:[UInt32]
+        static func decode(_ payload:[UInt32],from:Int,until:Int)throws->([Frame],Int) {
+            guard payload.count==PXIeToneBytes/4 else {throw ADCTone.invalid}
+            var f=[Frame](),writes=0,previous=from
+            for i in 0..<PXIeToneFrames {
+                let j=i*100
+                let row=Frame(atUS:Int(payload[j]),armed:Int(payload[j+1]),done:Int(payload[j+2]),
+                              writes:Int(payload[j+3]),raw:Array(payload[(j+4)..<(j+100)]))
+                guard row.atUS>=previous,row.atUS<=until,row.armed&3 != 0,row.done&2 != 0,
+                      row.armed != 0xffffffff,row.done != 0xffffffff,!row.raw.contains(UInt32.max),
+                      row.writes==4 || (row.writes==5 && row.armed&3==1) else {throw ADCTone.invalid}
+                previous=row.atUS
+                writes+=row.writes
+                f.append(row)
+            }
+            return (f,writes)
+        }
         func samples(slot:Int)->[Double] {
             stride(from:slot,to:96,by:4).map {Double(Int((raw[$0]&1023)^512)-512)}
         }
@@ -109,34 +125,24 @@ struct ADCTone:Sendable,Encodable {
     let slots:[Slot]
     let allSlotsCandidate:Bool
     let trimsApplied=false
-    static func token(_ n:Int)->UInt64? {
+    static func token(_ n:Int,extended:Bool=false)->UInt64? {
         guard n>0,let n=UInt32(exactly:n) else {return nil}
-        return UInt64(PXIeToneTag)<<32 | UInt64(n)
+        if extended && n<2 {return nil}
+        return UInt64(extended ? PXIeACBurstTag:PXIeToneTag)<<32 | UInt64(n)
     }
     static var invalid:ScopeError {ScopeError("Invalid ADC tone table, receipt, FIFO frames or restoration")}
-    init(_ h:[UInt64],payload:[UInt32],setup:Setup,round:Int,afterOrdinal:Int)throws {
+    init(_ h:[UInt64],payload:[UInt32],setup:Setup,round:Int,afterOrdinal:Int,extended:Bool=false)throws {
         func lo(_ i:Int)->Int {Int(h[i]&0xffffffff)}
         func hi(_ i:Int)->Int {Int(h[i]>>32)}
         guard h.count==PXIeToneWords,payload.count==PXIeToneBytes/4,
               h[0]==UInt64(PXIeStampAPI),h[1]==setup.id.registryID,
-              let token=Self.token(round),h[2]==token,lo(3)==PXIeToneVersion,hi(3)==afterOrdinal,
+              let token=Self.token(round,extended:extended),h[2]==token,lo(3)==PXIeToneVersion,hi(3)==afterOrdinal,
               lo(4)==6,hi(4)==PXIeToneFrames,hi(5)==206800,(hi(5)..<1_000_000).contains(lo(5)),
               (336...3072).contains(lo(6)),hi(6)==72,lo(7)==70,hi(7)==31,hi(8)==0x088aaa22,
               [lo(10),hi(10)]==setup.bias,[lo(11),hi(11)]==setup.cap,
               (lo(12)==0 || lo(12)==2),lo(12)==hi(12),lo(13)==65535,hi(13)==65535,
               lo(14)==16,hi(14)==24579,lo(15)==PXIeToneBytes,hi(15)==1 else {throw Self.invalid}
-        var f=[Frame](),writes=0,previous=107800
-        for i in 0..<PXIeToneFrames {
-            let j=i*100
-            let row=Frame(atUS:Int(payload[j]),armed:Int(payload[j+1]),done:Int(payload[j+2]),
-                          writes:Int(payload[j+3]),raw:Array(payload[(j+4)..<(j+100)]))
-            guard row.atUS>=previous,row.atUS<=lo(5),row.armed&3 != 0,row.done&2 != 0,
-                  row.armed != 0xffffffff,row.done != 0xffffffff,!row.raw.contains(UInt32.max),
-                  row.writes==4 || (row.writes==5 && row.armed&3==1) else {throw Self.invalid}
-            previous=row.atUS
-            writes+=row.writes
-            f.append(row)
-        }
+        let (f,writes)=try Frame.decode(payload,from:107800,until:lo(5))
         guard writes==lo(8),lo(9)>=f[1].atUS+600,lo(9)<=f[2].atUS,
               hi(9)>=f[5].atUS+600,hi(9)<=f[6].atUS,lo(5)>=f[7].atUS+97800 else {throw Self.invalid}
         id=setup.id
@@ -155,6 +161,7 @@ struct ADCTone:Sendable,Encodable {
          "Latches":0x088aaa22,"Writes":72+frames.reduce(0){$0+$1.writes},"Restored":1,"OK":1]
     }
     func matches(_ p:[String:Int])->Bool {
+        words[2]>>32==UInt64(PXIeToneTag) && (p["ToneBurstFrames"] ?? 0)==0 && (p["ToneBurstReads"] ?? 0)==0 &&
         p["PCICommand"]==0 && (p["LiveRefInFlight"] ?? 0)==0 && (p["LiveRefOrdinal"] ?? 0)==afterOrdinal &&
         published.allSatisfy {p["Tone"+$0.key]==$0.value}
     }

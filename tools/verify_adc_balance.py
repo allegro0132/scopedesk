@@ -119,12 +119,13 @@ def slot(rows, summary, index):
     return signal, good
 
 
-def tone(d):
+def tone(d, *, extended=False):
     ids, _ = identity(d)
     words = d["words"]
     a, b = split(words, 16)
-    rnd = integer(d["round"], 1)
-    check(words[:3] == [0x51600130, ids[2], (0x544f4e45 << 32) | rnd] and
+    rnd = integer(d["round"], 2 if extended else 1)
+    tag = 0x41435431 if extended else 0x544f4e45
+    check(words[:3] == [0x51600130, ids[2], (tag << 32) | rnd] and
           a[3] == 1 and b[3] == integer(d["afterOrdinal"]) and (a[4], b[4]) == (6, 8)
           and 206800 == b[5] <= a[5] == integer(d["elapsedUS"], 206800, 999999)
           and 336 <= a[6] <= 3072 and (b[6], a[7], b[7], b[8]) == (72, 70, 31, 0x088aaa22),

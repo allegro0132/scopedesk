@@ -1,6 +1,7 @@
 #include "adc_table.hpp"
 #include "../Driver/Tomic/TomicTone.hpp"
 #include <cmath>
+#include <memory>
 #include <utility>
 
 namespace tone=topaz::tone;
@@ -13,6 +14,8 @@ struct Bus:RecordBus {
     unsigned serial=0,inject=0,registerFault=0,miss=0,words=0,phase=0,source=0x80;
     unsigned waitsCount=0,skipped=0,stop=0,drop=0,removed=0,hi=0,lo=0;
     bool natural=false,failed=false,badRelease=false,loseRelease=false;
+    unsigned extra=0,slow=0;
+    std::vector<unsigned> blocks;
     Bus() {
         reg(0x2024c)=2;
         reg(0x2160)=1;reg(0x2260)=2;
@@ -34,9 +37,11 @@ struct Bus:RecordBus {
         assert(available && cmd==2 && !failed);
         LinkBus::MemoryRead32(b,a,v);
         if (a==0x20e58 && ++serial==inject) reg(a)=*v=0;
+        if (a==0 && extra && phase>=6 && phase<extra+6 && !((phase-6)%8) && blocks.size()==(phase-6)/8)
+            blocks.push_back(io);
         if (a==0x20170) {
-            assert(words<96 && phase && phase<=8 && (reg(0x20168)&2));
-            assert(source==((phase>=3 && phase<=6)?0xe0:0xa0));
+            assert(words<96 && phase && phase<=8+extra && (reg(0x20168)&2));
+            assert(source==((phase>=3 && phase<=6+extra)?0xe0:0xa0));
             const auto offset=words%4;
             // Physical cores 0..3 live in columns 2,1,3,0. The first
             // pair visits the reference first. In the second pair it is last.
@@ -50,7 +55,7 @@ struct Bus:RecordBus {
         if (io==removed) available=0;
     }
     void MemoryWrite32(unsigned b,unsigned a,unsigned v) {
-        assert(b==7 && available && cmd==2 && !failed && ++writes<=112);
+        assert(b==7 && available && cmd==2 && !failed && ++writes<=112+5*extra);
         if (a==0x2024c) {
             steps.emplace_back(a,v);
             if (++events!=registerFault) reg(a)=v;
@@ -67,7 +72,7 @@ struct Bus:RecordBus {
         } else {
             assert(a==0x20168 && reg(0x2016c)==0x2000301);
             if (v==2) {
-                assert(reg(a)==0x60202004 && ++phase<=8);
+                assert(reg(a)==0x60202004 && ++phase<=8+extra);
                 reg(a)|=natural ? 3:1;
                 words=0;
             } else if (v==4) {
@@ -76,13 +81,19 @@ struct Bus:RecordBus {
                 assert(v==1);
                 reg(a)=0x60202004;
                 if (loseRelease && phase==miss) drop=io+1;
+                if (phase==slow) time+=700000;
             }
         }
     }
     unsigned events=0;
-    tone::Report test(const AnalogCal &cal,bool expected=false) {
+    tone::Report test(const AnalogCal &cal,bool expected=false,tone::Burst *burst=nullptr) {
         tone::Report r{};
         r.token=token;r.ordinal=5;
+        if (burst) {
+            r.burst=burst;
+            extra=tone::extraFrames;
+            r.token=(uint64_t(PXIeACBurstTag)<<32)|2;
+        }
         tone::Probe<Bus,Bus> p(this,7,*this,r,&available);
         p.run(&cal);
         if (expected && !r.ok()) std::fprintf(stderr,"error %u stage %u addr %x value %x flags %x writes %u delay %u commands %u latch %x\n",
@@ -95,6 +106,71 @@ struct Bus:RecordBus {
         return r;
     }
 };
+
+static void burstTests(const AnalogCal &cal,const Steps &control) {
+    using namespace tone;
+    constexpr uint64_t tag=uint64_t(PXIeACBurstTag)<<32|2;
+    static_assert(extend(tag,1,1) && !extend(tag,2,2) && !extend(tag,1,0) &&
+                  !extend(tag^1,1,1) && !extend(tag^(1ull<<35),1,1) &&
+                  !extend(tag-1,0,0) && !extend(0,UINT32_MAX,UINT32_MAX));
+    auto storage=std::make_unique<Burst>();
+    Bus b;
+    auto r=b.test(cal,true,storage.get());
+    assert(b.phase==8+extraFrames && b.events==2 && b.source==0x80 && b.steps==control &&
+           b.writes==112+extraFrames*5 && b.blocks.size()==pages && !b.cmd);
+    uint64_t reply[PXIeACBurstWords]{};
+    assert(!r.encode(reply,456) && !r.encode(reply,0,PXIeACBurstWords) &&
+           r.encode(reply,456,PXIeACBurstWords) && reply[2]==tag);
+    auto &x=*storage;
+    assert(!x.page(456,tag,1,reply) && !x.seal(0,tag,1,r.normal) && !x.seal(456,tag-1,1,r.normal));
+    assert(x.seal(456,tag,r.data.rows[5].atUS,r.normal) && !x.seal(456,tag,1,r.normal));
+    for (unsigned j=1;j<=pages;++j) {
+        assert(!x.page(456,tag^1,j,reply) && !x.page(457,tag,j,reply) && !x.page(456,tag,j,nullptr) &&
+               !x.page(456,tag,j-1,reply) && !x.page(456,tag,j+1,reply) &&
+               !x.page(456,tag,uint64_t(j)|(1ull<<33),reply));
+        assert(x.page(456,tag,j,reply)==&x.blocks[j-1] && reply[3]==topaz::dma::pair(j,pages));
+        ++x.nextPage;
+        auto &z=x.blocks[j-1].rows[j%count];
+        for (uint32_t *p:{&z.atUS,&z.armed,&z.done,&z.writes}) {
+            const auto saved=*p;
+            *p=UINT32_MAX;assert(!r.ok());*p=saved;
+        }
+        assert(r.ok());
+    }
+    assert(!x.page(456,tag,pages+1,reply));
+    unsigned failures=0;
+    for (auto n:{7u,74u,519u,6+extraFrames}) {
+        Bus fail;fail.miss=n;
+        auto d=std::make_unique<Burst>();
+        auto out=fail.test(cal,false,d.get());
+        assert(!out.ok() && fail.phase==n && fail.source==0x80 && !fail.cmd && !d->attachment);
+        ++failures;
+    }
+    for (unsigned j=0;j<pages;++j) {
+        // Each guard register, the FIFO start and a payload read are all
+        // interrupted on different pages. A missing read is terminal.
+        for (unsigned k=0;k<2;++k) {
+            Bus f;
+            auto d=std::make_unique<Burst>();
+            unsigned at=b.blocks[j]+(j%2 ? (j/2)%16:32+j/2%64);
+            (k ? f.drop:f.removed)=at;
+            const auto out=f.test(cal,false,d.get());
+            assert(!out.ok() && !f.cmd && !d->attachment && f.io==at);
+            ++failures;
+        }
+    }
+    Bus late;
+    late.slow=501;
+    auto d=std::make_unique<Burst>();
+    auto delayed=late.test(cal,false,d.get());
+    assert(!delayed.ok() && late.phase==501 && !late.cmd && late.source==0x80 && !d->attachment);
+    Bus natural;
+    natural.natural=true;
+    d=std::make_unique<Burst>();
+    assert(natural.test(cal,true,d.get()).ok() && d->writes==extraFrames*4 && natural.steps==control);
+    std::printf("Internal FIFO burst: %u shots, %u pages, %u reads, %u writes, %u interrupted, deadline and replay checks passed\n",
+                extraFrames,pages,b.io,b.writes,failures);
+}
 
 int main(int argc,char **argv) {
     static_assert(tone::next(token,0) && !tone::next(token,1) && !tone::next(token^1,0) &&
@@ -120,7 +196,25 @@ int main(int argc,char **argv) {
         for (auto &[a,v]:b.steps) std::printf("%u %llu\n",a,(unsigned long long)v);
         return 0;
     }
-    assert(argc==1);
+    const bool longRun=argc==2 && !std::strcmp(argv[1],"--burst");
+    assert(argc==1 || longRun);
+    if (longRun) {
+        auto data=std::make_unique<tone::Burst>();
+        Bus extended;
+        const auto e=extended.test(good,true,data.get());
+        uint64_t v[PXIeACBurstWords]{};
+        assert(e.encode(v,456,PXIeACBurstWords));
+        auto write=[](const auto &x) {assert(std::fwrite(&x,1,sizeof x,stdout)==sizeof x);};
+        write(v);write(e.data);
+        assert(data->seal(456,e.token,e.data.rows[5].atUS,e.normal));
+        for (unsigned i=1;i<=tone::pages;++i) {
+            uint64_t page[PXIeACPageWords]{};
+            auto d=data->page(456,e.token,i,page);
+            assert(d);write(page);write(*d);++data->nextPage;
+        }
+        return 0;
+    }
+    burstTests(good,b.steps);
     Bus other;other.natural=true;other.reg(0x2024c)=0;
     assert(other.test(good,true).fifoWrites==32);
     std::printf("FIFO tone qualification, %u reads, %u writes, %u serial polls, %u waits\n",

@@ -165,8 +165,8 @@ enum LiveRefRun {
     static func adcMap(_ id:FleetBinding,stop:StreamStop,generation:UUID)throws->ADCMap {
         try inspect(id,generation:generation) {client,lease in try client.adcMap(lease:lease,stop:stop)}
     }
-    static func adcTone(_ id:FleetBinding,generation:UUID)throws->ADCTone {
-        try inspect(id,generation:generation) {client,lease in try client.adcTone(lease:lease)}
+    static func adcTone(_ id:FleetBinding,extend:Bool,generation:UUID)throws->ADCSurvey {
+        try inspect(id,generation:generation) {client,lease in try client.adcTone(lease:lease,extend:extend)}
     }
     static func temperature(_ id:FleetBinding,generation:UUID)throws->BoardTemperature {
         try inspect(id,generation:generation) {client,lease in

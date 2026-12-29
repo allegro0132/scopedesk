@@ -55,7 +55,61 @@ struct Frame {
 };
 struct Data {Frame rows[count];};
 static_assert(sizeof(Data)==PXIeToneBytes && sizeof(Data)<=4096);
+// Private to one signed client. Fill synchronously, release the hardware,
+// then export small immutable pages. No PCI mapping survives capture.
+constexpr unsigned pages=PXIeACBurstPages, extraFrames=pages*count;
+static_assert(extraFrames==1024 && PXIeACBurstWords==20 && PXIeACPageWords==7);
+constexpr bool extend(uint64_t token,uint32_t previous,uint32_t shortRound) {
+    return previous && previous==shortRound && previous<UINT32_MAX &&
+        uint32_t(token>>32)==PXIeACBurstTag && uint32_t(token)==previous+1;
+}
+struct Burst {
+    Data blocks[pages]{};
+    uint32_t frames=0,writes=0,reads=0,nextPage=1;
+    uint64_t attachment=0,token=0;
+    const Frame &at(unsigned k) const {return blocks[k/count].rows[k%count];}
+    bool ok(uint32_t after,uint32_t before) const {
+        if (frames!=extraFrames || reads!=16*extraFrames || !after || before<after+600) return false;
+        uint32_t n=0;
+        for (unsigned j=0;j<extraFrames;++j) {
+            const auto &f=at(j);
+            if (f.atUS<after || f.atUS>before-600 || !(f.armed&3) || !(f.done&2) ||
+                f.armed==UINT32_MAX || f.done==UINT32_MAX ||
+                !(f.writes==4 || (f.writes==5 && (f.armed&3)==1))) return false;
+            after=f.atUS;
+            n+=f.writes;
+        }
+        return n==writes;
+    }
+    bool seal(uint64_t id,uint64_t tag,uint32_t after,uint32_t before) {
+        if (!id || attachment || token || nextPage!=1 || uint32_t(tag>>32)!=PXIeACBurstTag ||
+            uint32_t(tag)<2 || !ok(after,before)) return false;
+        attachment=id;
+        token=tag;
+        return true;
+    }
+    const Data *page(uint64_t id,uint64_t tag,uint64_t n,uint64_t *reply) const {
+        if (!reply || !id || id!=attachment || !tag || tag!=token || !n || n>pages || n!=nextPage) return nullptr;
+        const auto &data=blocks[n-1];
+        reply[0]=PXIeStampAPI;
+        reply[1]=attachment;
+        reply[2]=token;
+        reply[3]=pair(uint32_t(n),pages);
+        reply[4]=pair(data.rows[0].atUS,data.rows[count-1].atUS);
+        reply[5]=pair(PXIeToneBytes,PXIeACBurstVersion);
+        // Two running sums detect a changed payload during copy or replay.
+        uint32_t a=0,b=0;
+        auto add=[&](uint32_t word) {a+=word;b+=a;};
+        for (const auto &f:data.rows) {
+            add(f.atUS);add(f.armed);add(f.done);add(f.writes);
+            for (auto word:f.raw) add(word);
+        }
+        reply[6]=pair(a,b);
+        return &data;
+    }
+};
 struct Report {
+    Burst *burst=nullptr;
     record::Result control;
     Setup setup;
     Data data{};
@@ -82,9 +136,10 @@ struct Report {
             last=f.atUS;
             writes+=f.writes;
         }
-        return fifoWrites==writes;
+        return fifoWrites==writes && (!burst || burst->ok(data.rows[5].atUS,normal));
     }
-    void encode(uint64_t *v,uint64_t entry) const {
+    bool encode(uint64_t *v,uint64_t entry,unsigned n=PXIeToneWords) const {
+        if (!v || !entry || n!=(burst ? PXIeACBurstWords:PXIeToneWords)) return false;
         static_assert(PXIeToneWords==16);
         const auto &r=control;
         v[0]=PXIeStampAPI; v[1]=entry; v[2]=token; v[3]=pair(PXIeToneVersion,ordinal);
@@ -94,6 +149,13 @@ struct Report {
         v[10]=pair(setup.bias[0],setup.bias[1]); v[11]=pair(setup.cap[0],setup.cap[1]);
         v[12]=pair(r.oldEvent,r.finalEvent); v[13]=pair(r.stoppedMask,r.afterMask);
         v[14]=pair(r.event,r.flags); v[15]=pair(PXIeToneBytes,ok());
+        if (burst) {
+            v[16]=pair(PXIeACBurstVersion,pages);
+            v[17]=pair(burst->frames,burst->writes);
+            v[18]=pair(burst->reads,PXIeToneBytes*pages);
+            v[19]=pair(burst->at(0).atUS,burst->at(extraFrames-1).atUS);
+        }
+        return true;
     }
 };
 
@@ -107,22 +169,20 @@ template<class PCI,class Timer> struct Probe {
     Probe(PCI *pci,uint8_t bar,Timer &timer,Report &report,uint32_t *online):
         s(report),r(s.control),c{pci,bar,timer,r,online},wire{c} {}
     unsigned elapsed() {return uint32_t(c.timer.nowUS()-c.start);}
-    bool idle() {
-        return wire.identity() && wire.is(0x21030,0xd3) &&
-            wire.is(fifo::statusReg,fifoIdle) && wire.is(fifo::configReg,0) &&
-            wire.is(0x20a30,0) && wire.is(0x20a34,0);
+    static bool idle(analog::Serial<Capture> &w) {
+        return w.identity() && w.is(0x21030,0xd3) &&
+            w.is(fifo::statusReg,fifoIdle) && w.is(fifo::configReg,0) &&
+            w.is(0x20a30,0) && w.is(0x20a34,0);
     }
-    bool sample() {
-        if (s.filled>=count || toneOn!=(s.filled>=2 && s.filled<6) || !idle() ||
-            !wire.is(0x2024c,16) || wire.applied!=3 || wire.loadLatch!=10) return r.fail(Error::state);
-        auto &row=s.data.rows[s.filled];
+    bool idle() {return idle(wire);}
+    bool read(Frame &row,uint32_t &writes,unsigned sequence) {
         fifo::Record f{};
         f.attempted=f.diagnostic=true;
         f.source=fifo::Source::normal;
-        f.sequence=uint16_t(s.filled+1);
+        f.sequence=uint16_t(sequence);
         fifo::detail::Reader<PCI,Timer> reader(c.pci,c.bar,c.timer,f,c.online);
         reader.run();
-        s.fifoWrites+=f.writes;
+        writes+=f.writes;
         if (reader.disconnected()) c.lost=true;
         if (!f.filled() || f.initial!=fifoIdle || f.final!=fifoIdle ||
             f.previous || f.adc!=0x8e0 || f.pll) {
@@ -133,8 +193,40 @@ template<class PCI,class Timer> struct Probe {
         row.atUS=elapsed();
         row.armed=f.armed; row.done=f.done; row.writes=f.writes;
         __builtin_memcpy(row.raw,f.raw,sizeof row.raw);
-        ++s.filled;
         return c.available();
+    }
+    bool sample() {
+        if (s.filled>=count || toneOn!=(s.filled>=2 && s.filled<6) || !idle() ||
+            !wire.is(0x2024c,16) || wire.applied!=3 || wire.loadLatch!=10) return r.fail(Error::state);
+        if (!read(s.data.rows[s.filled],s.fifoWrites,s.filled+1+(s.burst ? s.burst->frames:0))) return false;
+        ++s.filled;
+        return true;
+    }
+    bool acquireBurst(Burst &b) {
+        if (!toneOn || wire.applied!=3 || wire.loadLatch!=10 || s.filled!=6 ||
+            b.frames || b.reads || b.writes || b.attachment || b.token || b.nextPage!=1)
+            return r.fail(Error::context);
+        for (auto &block:b.blocks) {
+            // Independent read-only identity budget per page. No reset
+            // of the original deadline or of the serial write budget.
+            record::Result audit{};
+            Capture check{c.pci,c.bar,c.timer,audit,c.online};
+            check.start=c.start;
+            analog::Serial<Capture> status{check};
+            for (auto &row:block.rows) {
+                if (!c.available() || elapsed()>=800000u) return r.fail(Error::timeout);
+                if (!idle(status) || !status.is(0x2024c,16)) {
+                    c.lost|=check.lost;
+                    r.lastOffset=audit.lastOffset; r.last=audit.last;
+                    return r.fail(audit.error==Error::none ? Error::identity:audit.error);
+                }
+                if (!read(row,b.writes,s.filled+b.frames+1)) return false;
+                ++b.frames;
+            }
+            if (audit.writes || audit.reads!=16*count) return r.fail(Error::budget);
+            b.reads+=audit.reads;
+        }
+        return true;
     }
     bool switchSource(bool on) {
         if (wire.uncertain || toneOn==on || !wire.identity() || !wire.is(0x2024c,16) ||
@@ -161,6 +253,7 @@ template<class PCI,class Timer> struct Probe {
         if (!sample() || !sample() || !switchSource(true)) return false;
         s.stage=4;
         while (s.filled<6) if (!sample()) return false;
+        if (s.burst && !acquireBurst(*s.burst)) return false;
         s.stage=5;
         if (!switchSource(false) || !sample() || !sample() || !idle()) return false;
         // k7651 confirms the ordinary selector before opening both relays.

@@ -615,6 +615,7 @@ import Foundation
             try ADCTone(m,payload:b,setup:setup,round:1,afterOrdinal:5)
         }
         let a=try read(meta,body)
+        try burstChecks(setup,a)
         precondition(a.allSlotsCandidate && !a.trimsApplied && a.slots.count==4 && a.frames.count==8)
         precondition(a.slots.allSatisfy {abs($0.peakMHz-193.7)<0.15 && $0.controlRMS==0 && $0.clipped==0 &&
             $0.peaks.allSatisfy {abs($0-300)<1} && $0.explained.allSatisfy {$0>0.9999}})
@@ -656,7 +657,7 @@ import Foundation
                 }
             }
             let wrong=try read(meta,b)
-            precondition(!wrong.allSlotsCandidate && !wrong.slots[0].candidate)
+            precondition(!wrong.allSlotsCandidate && !wrong.slots[0].candidate && ADCBurst.request(after:wrong)==nil)
             precondition(wrong.slots.dropFirst().allSatisfy {$0.candidate})
         }
         print("ADC tone receipts passed, 32 metadata fields, 800 payload faults and 6 negative signal controls")

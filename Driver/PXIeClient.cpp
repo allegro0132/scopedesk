@@ -74,6 +74,8 @@ struct PXIeClient_IVars {
     topaz::depth::Cursor depth{};
     IOBufferMemoryDescriptor *fullMemory=nullptr;
 #ifdef PXIE_FLEET
+    topaz::tone::Burst *toneBurst=nullptr;
+    uint32_t shortToneRound=0;
     IOBufferMemoryDescriptor *refMemory=nullptr;
     topaz::analog::liveRef::Page *refPage=nullptr;
     topaz::analog::fullRate::BufferTrace *bufferTrace=nullptr;
@@ -144,6 +146,7 @@ void PXIeClient::free()
         if (ivars->depthMemory) ivars->depthMemory->release();
         if (ivars->fullMemory) ivars->fullMemory->release();
 #ifdef PXIE_FLEET
+        delete ivars->toneBurst;
         if (ivars->refMemory) ivars->refMemory->release();
 #endif
         delete ivars->full;
@@ -866,18 +869,47 @@ static kern_return_t panelOutput(PXIeClient_IVars *client,PXIeProbe *probe,IOUse
     return kIOReturnSuccess;
 }
 
-static kern_return_t checkADCTone(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args) {
+static kern_return_t readTonePage(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args) {
+    auto *s=probe->ivars;
+    MethodLock lock(s,PXIeADCTonePage);
+    if (!lock.flag) return kIOReturnBusy;
+    if (args->structureOutput || args->structureOutputMaximumSize!=PXIeToneBytes ||
+        args->scalarInputCount!=4 || args->scalarOutputCount!=PXIeACPageWords)
+        return kIOReturnBadArgument;
+    auto *b=client->toneBurst;
+    if (!b || !s->verified || !s->compatible || uint32_t(b->token)!=s->toneRound ||
+        !idleCheckAllowed(client,s) || s->liveRef.pending || !s->recordings.canMap())
+        return kIOReturnNotReady;
+    const auto *d=b->page(s->attachment.entry,args->scalarInput[2],args->scalarInput[3],args->scalarOutput);
+    if (!d) return kIOReturnBadArgument;
+    args->structureOutput=OSData::withBytes(d,sizeof *d);
+    if (!args->structureOutput) return kIOReturnNoMemory;
+    if (++b->nextPage>topaz::tone::pages) {
+        client->toneBurst=nullptr;
+        delete b;
+    }
+    return kIOReturnSuccess;
+}
+
+static kern_return_t checkADCTone(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args,bool extended) {
     namespace t=topaz::tone;
     auto *s=probe->ivars;
-    MethodLock lock(s,PXIeADCTone);
+    MethodLock lock(s,extended ? PXIeADCToneBurst:PXIeADCTone);
     if (!lock.flag) return kIOReturnBusy;
     t::Report report{};
     report.token=args->scalarInput[2];
-    if (!t::next(report.token,s->toneRound) || args->structureOutput ||
-        args->structureOutputMaximumSize!=sizeof report.data || args->scalarOutputCount!=PXIeToneWords)
-        return kIOReturnBadArgument;
-    if (!idleCheckAllowed(client,s) || s->liveRef.pending || !s->recordings.canMap())
+    const bool valid=extended ? t::extend(report.token,s->toneRound,client->shortToneRound):
+                                t::next(report.token,s->toneRound);
+    if (!valid || args->structureOutput || args->structureOutputMaximumSize!=sizeof report.data ||
+        args->scalarOutputCount!=(extended ? PXIeACBurstWords:PXIeToneWords)) return kIOReturnBadArgument;
+    if (client->toneBurst || !idleCheckAllowed(client,s) || s->liveRef.pending || !s->recordings.canMap())
         return kIOReturnNotReady;
+    struct Allocation {
+        t::Burst *data;
+        ~Allocation() {delete data;}
+    } store{extended ? new t::Burst{}:nullptr};
+    if (extended && !store.data) return kIOReturnNoMemory;
+    report.burst=store.data;
     auto pci=s->pci;
     Port port{pci,0,{}};
     if (mach_timebase_info(&port.scale)!=KERN_SUCCESS || !port.scale.numer || !port.scale.denom ||
@@ -890,6 +922,7 @@ static kern_return_t checkADCTone(PXIeClient_IVars *client,PXIeProbe *probe,IOUs
         m->release();
     }
     if (!announced) {pci->Close(probe);return kIOReturnNotReady;}
+    client->shortToneRound=0;
     ++s->toneRound;
     report.ordinal=s->liveRef.ordinal;
     auto &r=report.control;
@@ -905,7 +938,10 @@ static kern_return_t checkADCTone(PXIeClient_IVars *client,PXIeProbe *probe,IOUs
             put(m,"PXIeToneOrdinal",report.ordinal) && put(m,"PXIeToneStage",report.stage) &&
             put(m,"PXIeToneFailure",uint32_t(r.error)) && put(m,"PXIeToneFIFOFailure",report.fifoFault) &&
             put(m,"PXIeToneErrorAt",r.errorAt) && put(m,"PXIeToneObserved",r.errorValue) &&
-            put(m,"PXIeToneFrames",report.filled) && put(m,"PXIeToneWrites",r.writes+report.fifoWrites) &&
+            put(m,"PXIeToneBurstFrames",extended ? store.data->frames:0u) &&
+            put(m,"PXIeToneBurstReads",extended ? store.data->reads:0u) &&
+            put(m,"PXIeToneFrames",report.filled+(extended ? store.data->frames:0u)) &&
+            put(m,"PXIeToneWrites",r.writes+report.fifoWrites+(extended ? store.data->writes:0u)) &&
             put(m,"PXIeToneElapsedUS",r.elapsed) && put(m,"PXIeToneLatches",report.latchLog) &&
             put(m,"PXIeToneRestored",report.returned && report.healthy && (r.flags&topaz::record::restored)) &&
             put(m,"PXIeToneOK",report.ok()) && probe->SetProperties(m)==kIOReturnSuccess;
@@ -916,9 +952,17 @@ static kern_return_t checkADCTone(PXIeClient_IVars *client,PXIeProbe *probe,IOUs
         s->fullPhase=fast::Phase::fault;
         return kIOReturnError;
     }
-    report.encode(args->scalarOutput,s->attachment.entry);
+    const auto entry=s->attachment.entry;
+    if (!report.encode(args->scalarOutput,entry,args->scalarOutputCount) ||
+        (extended && !store.data->seal(entry,report.token,report.data.rows[5].atUS,report.normal)))
+        return kIOReturnError;
     args->structureOutput=OSData::withBytes(&report.data,sizeof report.data);
-    return args->structureOutput ? kIOReturnSuccess:kIOReturnNoMemory;
+    if (!args->structureOutput) return kIOReturnNoMemory;
+    if (extended) {
+        client->toneBurst=store.data;
+        store.data=nullptr;
+    } else client->shortToneRound=s->toneRound;
+    return kIOReturnSuccess;
 }
 
 static kern_return_t checkTemperature(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args) {
@@ -2480,7 +2524,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
 #ifdef PXIE_FLEET
     const bool refCall=selector==PXIeLiveRef || selector==PXIeLiveRefSelfTest || selector==PXIeADCMap;
     sequenced|=refCall || selector==PXIeClockInput || selector==PXIeBoardTemperature || selector==PXIePanelOutput ||
-        selector==PXIeADCTone;
+        selector==PXIeADCTone || selector==PXIeADCToneBurst || selector==PXIeADCTonePage;
 #endif
 #endif
 #ifdef PXIE_FIFO
@@ -2491,6 +2535,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
 #endif
     unsigned expected=sequenced ? 3u:2u;
 #ifdef PXIE_FLEET
+    if (selector==PXIeADCTonePage) expected=4;
     if (args && args->scalarInputCount==4 && (refCall || selector==PXIeJointBegin || selector==PXIeJointFourBegin ||
         selector==PXIeJointInputEightBegin || selector==PXIeJointInputSixteenBegin)) expected=4;
 #endif
@@ -2641,7 +2686,9 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
     if (refCall) return receiveLiveRef(ivars,probe,selector,args);
     if (selector==PXIeClockInput) return checkClockInput(ivars,probe,args);
     if (selector==PXIeBoardTemperature) return checkTemperature(ivars,probe,args);
-    if (selector==PXIeADCTone) return checkADCTone(ivars,probe,args);
+    if (selector==PXIeADCTone || selector==PXIeADCToneBurst)
+        return checkADCTone(ivars,probe,args,selector==PXIeADCToneBurst);
+    if (selector==PXIeADCTonePage) return readTonePage(ivars,probe,args);
     if (selector==PXIePanelOutput) return panelOutput(ivars,probe,args);
 #endif
     if (selector==PXIeClockAlign) {
@@ -3092,6 +3139,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeLiveBandProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeTemperatureProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeToneProtocol",r->ok() ? uint32_t(PXIeToneVersion):0u) &&
+                put(fields,"PXIeACBurstProtocol",r->ok() ? uint32_t(PXIeACBurstVersion):0u) &&
                 put(fields,"PXIeADCMapProtocol",r->ok() ? uint32_t(PXIeADCMapVersion):0u) &&
                 put(fields,"PXIePanelOutputProtocol",r->ok() ? uint32_t(PXIePanelVersion):0u) &&
                 put(fields,"PXIeLiveClockProtocol",r->ok() ? 1u:0u) &&

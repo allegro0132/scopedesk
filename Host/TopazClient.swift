@@ -3432,7 +3432,7 @@ extension TopazClient {
         return receipt
     }
 
-    func adcTone(lease:FleetCoordinator.Lease)throws->ADCTone {
+    func adcTone(lease:FleetCoordinator.Lease,extend:Bool)throws->ADCSurvey {
         guard let module,lease.operation == .liveReference,lease.devices==[module],!lease.cancelled(module)
         else {throw SD200Plan.changed}
         let scan=try Chassis.scan(),card=try target(scan,cold:false),p=card.probe
@@ -3440,6 +3440,7 @@ extension TopazClient {
         guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable &&
                   !$0.liveRefPending && $0.supportsInternalCal}),
               p["ToneProtocol"]==PXIeToneVersion,(p["ToneInFlight"] ?? 0)==0,
+              !extend || (p["ACBurstProtocol"]==PXIeACBurstVersion && previous<Int(UInt32.max)-1),
               previous==0 || p["ToneOK"]==1 && p["ToneRestored"]==1,
               (0..<Int(UInt32.max)).contains(previous),let token=ADCTone.token(previous+1),
               p["PCICommand"]==0,(p["LiveRefInFlight"] ?? 0)==0,
@@ -3452,24 +3453,40 @@ extension TopazClient {
         let setup=try ADCTone.Setup(table,id:module)
         guard !lease.cancelled(module),table.card==name else {throw SD200Plan.changed}
         try lease.beginTransfer(module)
-        let input=[Self.api,card.registryID,token]
-        var words=[UInt64](repeating:0,count:PXIeToneWords)
-        var n=UInt32(words.count),bytes=Int(PXIeToneBytes)
-        var data=[UInt32](repeating:0,count:bytes/4)
-        let rc=data.withUnsafeMutableBytes { raw in
-            IOConnectCallMethod(conn,UInt32(PXIeADCTone),input,UInt32(input.count),nil,0,
-                                &words,&n,raw.baseAddress,&bytes)
+        func read(_ selector:Int,_ ticket:UInt64,_ count:Int,_ page:Int?=nil)throws->([UInt64],[UInt32]) {
+            guard !lease.cancelled(module) else {throw SD200Plan.changed}
+            var input=[Self.api,card.registryID,ticket]
+            if let page {input.append(UInt64(page))}
+            var words=[UInt64](repeating:0,count:count)
+            var n=UInt32(count),bytes=Int(PXIeToneBytes)
+            var data=[UInt32](repeating:0,count:bytes/4)
+            let rc=data.withUnsafeMutableBytes { raw in
+                IOConnectCallMethod(conn,UInt32(selector),input,UInt32(input.count),nil,0,
+                                    &words,&n,raw.baseAddress,&bytes)
+            }
+            guard rc==KERN_SUCCESS else {throw error("ADC tone inspection failed. Check module recovery before use",rc)}
+            guard n==count,bytes==PXIeToneBytes else {throw ADCTone.invalid}
+            return (words,data)
         }
-        guard rc==KERN_SUCCESS else {throw error("ADC tone inspection failed. Check module recovery before use",rc)}
-        guard n==PXIeToneWords,bytes==PXIeToneBytes else {throw ADCTone.invalid}
-        let receipt=try ADCTone(words,payload:data,setup:setup,round:previous+1,afterOrdinal:ordinal)
-        let updated=try Chassis.scan(),next=try updated.fleetEndpoint(module).probe
-        guard try Chassis.driverBinding(module.registryID)==module.serviceID,
-              updated.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable && !$0.liveRefPending}),
-              ["RollingRound","LiveRefOrdinal","LiveRefReference","LiveRefVerifiedThrough","LiveRefInFlight",
-               "TemperatureRound","ClockInputRound","PanelOutputRound"].allSatisfy({p[$0]==next[$0]}),
-              receipt.matches(next) else {throw SD200Plan.changed}
-        return receipt
+        func verify(_ matches:([String:Int])->Bool)throws {
+            let updated=try Chassis.scan(),next=try updated.fleetEndpoint(module).probe
+            guard !lease.cancelled(module),try Chassis.driverBinding(module.registryID)==module.serviceID,
+                  updated.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable && !$0.liveRefPending}),
+                  ["RollingRound","LiveRefOrdinal","LiveRefReference","LiveRefVerifiedThrough","LiveRefInFlight",
+                   "TemperatureRound","ClockInputRound","PanelOutputRound","ADCMapOrdinal"].allSatisfy({p[$0]==next[$0]}),
+                  matches(next) else {throw SD200Plan.changed}
+        }
+        let (words,data)=try read(PXIeADCTone,token,PXIeToneWords)
+        let screen=try ADCTone(words,payload:data,setup:setup,round:previous+1,afterOrdinal:ordinal)
+        try verify(screen.matches)
+        guard extend,screen.allSlotsCandidate else {return ADCSurvey(screen:screen,burst:nil)}
+        guard let ticket=ADCBurst.request(after:screen) else {throw ADCBurst.invalid}
+        let (header,body)=try read(PXIeADCToneBurst,ticket,PXIeACBurstWords)
+        let receipt=try ADCBurst(header,payload:body,setup:setup,screen:screen) {page in
+            try read(PXIeADCTonePage,ticket,PXIeACPageWords,page)
+        }
+        try verify(receipt.matches)
+        return ADCSurvey(screen:screen,burst:receipt)
     }
 
     func temperature(lease:FleetCoordinator.Lease,first:inout Bool)throws->BoardTemperature {
