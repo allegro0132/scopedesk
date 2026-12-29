@@ -3350,6 +3350,51 @@ extension TopazClient {
     /// so cancellation prevents a new arm without tearing down an active map.
     func liveReference(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,
                        calibration:LiveRefCalibrationRun?=nil,
+                       board:NativeBoardCalibration?=nil,
+                       receive:(LiveRefFrame)throws->Bool) throws {
+        // One lease, one beginTransfer, disjoint mappings per DC level.
+        // The device must have released each parked front and control
+        // page before the next point or comparator may begin.
+        var first=true
+        guard let board else {
+            try liveRefSession(settings,lease:lease,stop:stop,first:&first,
+                               calibration:calibration,receive:receive)
+            return
+        }
+        guard calibration==nil,settings==board.first,settings.id==module,
+              let bound=try Chassis.scan().fleetDevices().first(where:{$0.id==module}),
+              bound.supportsInternalCal,bound.liveRefAvailable else {throw SD200Plan.changed}
+        let id=settings.id
+        for i in 0..<LiveRefDC.count {
+            guard !stop.requested,!lease.cancelled(id),let request=LiveRefDC.request(id,i)
+            else {throw LiveRefDC.Rejected(measurement:i+1)}
+            var received:LiveRefFrame?
+            try liveRefSession(request,lease:lease,stop:stop,first:&first,calibration:nil) {f in
+                guard received==nil else {throw LiveRefFrame.invalid}
+                received=f
+                return false
+            }
+            guard let frame=received,!stop.requested,!lease.cancelled(id) else {
+                throw LiveRefDC.Rejected(measurement:i+1)
+            }
+            try board.append(frame)
+            guard try receive(frame) else {return}
+        }
+        try board.verifyADC()
+        if board.full {
+            for source in NativeBoardCalibration.sources {
+                guard !stop.requested,!lease.cancelled(id) else {throw LiveRefAlignment.invalid}
+                let test=LiveRefCalibrationRun(id,source:source)
+                try liveRefSession(test.first,lease:lease,stop:stop,first:&first,
+                                   calibration:test,receive:receive)
+                guard let result=test.result,!stop.requested,!lease.cancelled(id) else {throw LiveRefAlignment.invalid}
+                try board.append(result)
+            }
+        }
+    }
+
+    private func liveRefSession(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,
+                       first:inout Bool,calibration:LiveRefCalibrationRun?,
                        receive:(LiveRefFrame)throws->Bool) throws {
         guard let module,module==settings.id,name=="A",lease.operation == .liveReference,
               lease.devices==[module],settings.choice != nil else {throw SD200Plan.changed}
@@ -3399,7 +3444,6 @@ extension TopazClient {
             return control.close()
         }
         defer {_=releaseControl()}
-        var first=true
         let initialOrdinal=ordinal
         var rejected:LiveRefAlignment.Rejected?
         while !stop.requested && !lease.cancelled(module) {

@@ -146,6 +146,8 @@ struct Choice {
             PXIeLiveIOPlan extra{};
             if (!batch || !quarter || !pxieLiveIOSetting(io,key,&extra) ||
                 (test && (extra.source || extra.filter)) || incomplete) return false;
+            if (extra.dcSlot && (!test || dual || tiles!=16 || quarter!=2 || width || hold || traverse))
+                return false;
         }
         if (test && width && (!traverse || (p.rising?-p.levelUV:p.levelUV)+10000*width>70000))
             return false;
@@ -259,7 +261,8 @@ struct DisconnectedStep {
         t.out.testBefore=other;
         if (t.out.parked)
             return !t.out.traverse && !t.out.heldReference &&
-                t.b.serial.offsets[e.channel]==mid && t.observe();
+                t.b.serial.offsets[e.channel]==mid &&
+                e.io.parkDC(t.b.serial,e.profile,e.channel,false) && t.observe();
         const auto before=t.b.c.timer.nowUS();
         if (!t.b.bias(e.channel,!e.rising)) return false;
         const auto elapsed=t.b.c.timer.nowUS()-before;

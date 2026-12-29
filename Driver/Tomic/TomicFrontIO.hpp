@@ -8,9 +8,11 @@ struct FrontIO {
     uint32_t code=0;
     PXIeLiveIOPlan plan{};
     bool touched=false, drive=false, released=false, checked=false;
+    bool dcSet=false,dcReturned=false;
     bool same(const FrontIO &saved) const {
         return code==saved.code && plan.bias==saved.plan.bias && plan.cap==saved.plan.cap &&
-            plan.mux==saved.plan.mux && plan.routeRising==saved.plan.routeRising;
+            plan.mux==saved.plan.mux && plan.routeRising==saved.plan.routeRising &&
+            plan.dcSlot==saved.plan.dcSlot && plan.dcDAC==saved.plan.dcDAC;
     }
     uint32_t clock() const {
         return (PXIeClockControl | (plan.digital ? 0u:0x100u)) & ~(plan.clockOut ? 4u:0u);
@@ -61,7 +63,29 @@ struct FrontIO {
         return released;
     }
     bool proof() const {
-        return !code || (checked && released && drive==bool(plan.event));
+        return !code || (checked && released && drive==bool(plan.event) &&
+            dcSet==bool(plan.dcSlot) && dcReturned==dcSet);
+    }
+    unsigned dcMoves() const {return plan.dcSlot && plan.dcSlot!=3 ? 2u:0u;}
+    template<class S,class P> bool parkDC(S &s,const P &p,unsigned channel,bool restore) {
+        if (!plan.dcSlot) return true;
+        if (channel>1 || !checked || released || drive || dcReturned || restore!=dcSet ||
+            code!=pxieLiveDCKey(plan.dcSlot) || s.touched!=3 || s.activePreset!=1000 ||
+            s.loadMask || s.dcLatch!=latch || s.uncertain || p.key()!=1000 || p.acMask || p.loadMask ||
+            !s.command(2) || !s.identity(clock())) return false;
+        const unsigned peer=1-channel;
+        const auto &v=p.bias[peer];
+        const uint32_t goal=plan.dcDAC;
+        if (goal<v[down] || goal>v[up] || s.offsets[peer]!=(restore ? goal:v[center]) ||
+            (plan.dcSlot==1 && goal!=v[down]) || (plan.dcSlot==5 && goal!=v[up]) ||
+            (plan.dcSlot==2 && !(goal>v[down] && goal<v[center])) ||
+            (plan.dcSlot==4 && !(goal>v[center] && goal<v[up])) ||
+            (plan.dcSlot==3 && goal!=v[center])) return false;
+        const auto value=restore ? v[center]:goal;
+        if (dcMoves() && !s.input(peer,value,latch,1)) return false;
+        if (!s.identity(clock()) || s.offsets[peer]!=value || s.capacitors[peer]!=p.cap[peer]) return false;
+        (restore ? dcReturned:dcSet)=true;
+        return true;
     }
     // Use only the verified DC high-impedance TRIG relay word. The two
     // sample inputs must already have their independent fixed DC latch.

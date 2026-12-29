@@ -7,6 +7,8 @@ mkdir -p build
 out=$(mktemp -d build/fleet-syntax.XXXXXX)
 xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror tests/fleet.cpp -o "$out/table"
 "$out/table"
+xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror tests/calibration.cpp -o "$out/calibration"
+"$out/calibration"
 xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror tests/live_depth.cpp -o "$out/live-depth"
 "$out/live-depth"
 xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \

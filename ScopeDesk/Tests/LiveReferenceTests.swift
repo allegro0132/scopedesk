@@ -1,7 +1,56 @@
 import Foundation
 
 @main enum LiveReferenceTests {
+    static func display(_ frame:LiveRefFrame)throws {
+        guard frame.hit else {reject {_=try LiveRefDisplay(frame,enabled:true)};return}
+        let input=frame.settings.input
+        let peer=1-input
+        var samples=Data()
+        for group in 0..<(frame.points/2) {
+            for ch in 0...1 { for lane in 0...1 {
+                let time=Double(group)+(lane==0 ? -0.01:0.51)
+                let signal=146.0*sin(2*Double.pi*0.0797*time)*(lane==0 ? 1:1.025)
+                let code=ch==input ? Int(signal.rounded())+lane*3:(group==1 ? 510:2)
+                var word=(Int16(code)<<6).littleEndian
+                withUnsafeBytes(of:&word) {samples.append(contentsOf:$0)}
+            }}
+        }
+        let f=LiveRefFrame(settings:frame.settings,ordinal:frame.ordinal,scales:frame.scales,
+                activeMV:frame.activeMV,rearmMV:frame.rearmMV,timing:frame.timing,header:frame.header,bytes:samples)
+        let off=try LiveRefDisplay(f,enabled:false),on=try LiveRefDisplay(f,enabled:true)
+        precondition(off.measuredAtRef==f.measuredAtRef && on.measuredAtRef != nil)
+        precondition(on.tracks[peer].reason == .clipped && on.tracks[peer].fit==nil)
+        let t=on.tracks[input]
+        precondition(t.fit != nil && abs(t.fit!.pair.skewPS-16)<1)
+        precondition(abs(t.fit!.pair.oddOverEven-1.025)<0.001)
+        precondition(t.mv.indices==80..<(f.points-80) && t.value(79)==nil && t.value(f.points-80)==nil)
+        for i in 0...1 {
+            precondition(off.tracks[i].raw==on.tracks[i].raw && on.tracks[i].raw==f.millivolts(i))
+            precondition(off.tracks[i].fit==nil && off.tracks[i].value(0)==f.value(0,input:i))
+        }
+        let lines=on.csv().split(separator:"\n")
+        precondition(lines.count==frame.points+1 && lines[0]=="time_ns,CH0_mV,CH1_mV,CH\(input)_interleave_mV")
+        precondition(lines[1].last=="," && lines.last!.last=="," && lines[81].hasSuffix(",\(t.mv[80])"))
+        precondition(off.csv().hasPrefix("time_ns,CH0_mV,CH1_mV\n") && f.bytes==samples)
+    }
+
     static func alignment(_ id:FleetBinding,front:StreamFrontPlan)throws {
+        var p=["CalReady":1,"CalFailure":0,"CalMatched":63,"CalCount":0x7000,"CalRestored":1,
+               "CalUniform":2,"CableMapRevision":4,"CableVoltageMask":0,"CableSectionUniform":1]
+        precondition(CableSenseEvidence(p)?.status == .uniformSection)
+        for k in p.keys {var bad=p;bad[k]=nil;precondition(CableSenseEvidence(bad)==nil)}
+        p["CableVoltageMask"]=3
+        precondition(CableSenseEvidence(p)==nil)
+        p["CalUniform"]=0;p["CableSectionUniform"]=0
+        precondition(CableSenseEvidence(p)?.status == .calibrationPresent)
+        p["CableVoltageMask"]=2
+        precondition(CableSenseEvidence(p)?.status == .incompleteCalibration)
+        p["CableMapRevision"]=2
+        precondition(CableSenseEvidence(p)==nil)
+        p["CableVoltageMask"]=0
+        precondition(CableSenseEvidence(p)?.status == .legacyMap)
+        p["CalMatched"]=61
+        precondition(CableSenseEvidence(p)==nil)
         typealias Model=LiveRefAlignment
         let hash=String(repeating:"a",count:64)
         let session="session-1"
@@ -328,6 +377,75 @@ import Foundation
         }
         precondition(count==205)
         print("Front I/O: 205 DriverKit frames and 1230 corrupted receipts checked in Swift")
+        try dcCalibration(file,id,profile)
+    }
+
+    static func dcCalibration(_ file:FullRecordInput,_ id:FleetBinding,_ profile:StreamFrontPlan)throws {
+        var checks=0
+        for ch in 0...1 {for rising in [false,true] {for slot:UInt32 in 1...5 {
+            let s=LiveRefSettings(id:id,input:ch,rising:rising,steps:rising ? -16:16,
+                 points:65536,diagnostic:true,batch:true,quarter:2,io:LiveRefIO(dcSlot:slot))
+            for i in 0..<8 {
+                var bad=s
+                switch i {
+                case 0:bad.quarter=3
+                case 1:bad.diagnostic=false;bad.hold=true
+                case 2:bad=LiveRefSettings(id:id,input:ch,rising:rising,steps:s.steps,points:4096,
+                                           diagnostic:true,batch:true,quarter:2,io:s.io)
+                case 3:bad.io.clockOut=true
+                case 4:bad.io.event = .done
+                case 5:bad.dual=true
+                case 6:bad.io.dcSlot=6
+                default:bad.io.dcSlot=0
+                }
+                precondition(bad.choice==nil)
+            }
+            let decoder=try LiveRefDecoder(s,front:profile)
+            let data=try file.read(256+65536*4)
+            let v=FullAnalogAudit.words(data,0,32)
+            var t=PXIeLiveRefTrailer()
+            t.firstOrdinal=1;t.leaseFirst=1;t.ordinal=1
+            t.beganUS=100;t.leaseBeganUS=100;t.diagnosticBiasUS=30000
+            t.armedUS=UInt64(decoder.entryWaitUS+s.io.dcMoves*15000)+1100
+            t.observedUS=t.armedUS+(v[4]&0xffffffff)-(v[28]&0xffffffff)
+            t.capturedUS=max(100+(v[4]>>32),t.observedUS)+2000
+            t.readUS=t.capturedUS+6000;t.publishedUS=t.readUS+100
+            let cycle=try LiveRefCycle(t,first:1,ordinal:1)
+            func decode(_ page:Data)throws->LiveRefFrame {
+                try decoder.decode(FullAnalogAudit.words(page,0,16),page,ordinal:1,prior:0,cycle:cycle)
+            }
+            let f=try decode(data)
+            precondition(f.hit && f.settings.io.dcSlot==slot && f.points==65536 && f.measuredAtRef != nil)
+            precondition(abs(decoder.dcModelMV!-Double(Int(slot)-3)*62.5)<2)
+            for at in [28*8+5,27*8,27*8+4,31*8+4] {
+                var bad=data;bad[at]^=1;reject {_=try decode(bad)}
+            }
+            checks+=1
+        }}}
+        let hash=String(repeating:"e",count:64)
+        func records(_ perturb:Int=0)throws->LiveRefDC.Checked {
+            var points=[LiveRefDC.Reading]()
+            for n in 0..<LiveRefDC.count {
+                let s=LiveRefDC.request(id,n)!
+                let slot=Int(s.io.dcSlot!),v=Double(slot-3)*62.5
+                let gain=n%2==0 ? 1.02:0.985
+                let x=v+0.4*sin(Double(n))
+                let d=n%2==0 ? 0.73 : -0.19
+                let odd=x*gain+d/2+(perturb==1 && n>30 ? 5:0)
+                points.append(.init(ordinal:n+31,input:1-s.input,slot:slot,rising:s.rising,
+                    reference:UInt64(20000+n*1024),modelMV:v,evenMV:x-d/2,oddMV:odd,
+                    noiseMV:1.24,driftMV:perturb==2 && n==45 ? 10:1.5))
+            }
+            if perturb==3 {points.swapAt(4,20)}
+            if perturb==4 {points.removeLast()}
+            return try LiveRefDC(id:id,tableSHA256:hash,boot:"a",readings:points)
+                .checked(for:id,boot:perturb==5 ? "b":"a",hash:perturb==6 ? "bad":hash)
+        }
+        let fit=try records()
+        precondition(fit.fits.allSatisfy{$0.apply && $0.afterMV<0.01})
+        precondition(abs(fit.fits[0].ratio-1.02)<1e-6 && abs(fit.fits[1].ratio-0.985)<1e-6)
+        for bad in 1...6 {reject {_=try records(bad)}}
+        print("Internal self-calibration: \(checks) receipts, 48 ADC levels, bindings and outliers checked")
     }
 
     static func main() throws {
@@ -369,6 +487,7 @@ import Foundation
                     let reply=FullAnalogAudit.words(data,0,16)
                     ordinal+=1
                     let row=try decoder.decode(reply,data,ordinal:ordinal,prior:prior)
+                    if points==4096 && step<=1 {try display(row)}
                     if step==1 {
                         var set=LiveRefHistory()
                         try set.append(row,seconds:0.1)

@@ -208,9 +208,14 @@ template<unsigned slots> struct SlotOutcome {
                     secondTestUS<=testUS+30000+secondBiasUS || secondTestUS>=135000 ||
                     secondTestUS+30000>doneUS || !secondProgress(secondTestUS))) return false;
                 commands+=6*steps(); writes+=14*steps(); us+=60000*steps();
+                if (e.io.plan.dcSlot) {
+                    if (steps()!=1 || !e.io.dcSet || !e.io.dcReturned || slots!=1) return false;
+                    const auto count=e.io.dcMoves();
+                    commands+=3*count; writes+=7*count; us+=30000*count;
+                }
             } else if (testUS || testCursor || biasUS) return false;
             return e.commands==commands && e.serialWrites==writes && e.waitUS==us &&
-                serialAtArm+14*steps()==writes;
+                serialAtArm+14*steps()+7*(e.io.dcMoves()/2)==writes;
         }
         if (reused || (traverse && !tested())) return false;
         if (!tested()) return !testUS && !testCursor &&
@@ -548,6 +553,8 @@ struct Transfer final: dma::EventBatch<slots> {
                 else r.fail(Error::count);
             }
             if (!c.lost && io.command(2)) {
+                if (b.e.io.dcSet && b.e.stage==9 && (r.flags&record::stopped) &&
+                    !b.e.io.parkDC(b.serial,b.e.profile,b.e.channel,true)) r.fail(Error::cleanup);
                 if (out.traverse && out.testUS && b.e.stage==9 && (r.flags&record::stopped) &&
                     !b.serial.input(b.e.channel,b.e.profile.bias[b.e.channel][center],latch,2))
                     r.fail(Error::cleanup);

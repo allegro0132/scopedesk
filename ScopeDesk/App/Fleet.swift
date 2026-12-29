@@ -23,6 +23,31 @@ struct FleetBinding: Hashable, Codable, Sendable, Identifiable {
     }
 }
 
+/// A table check only. An external option is not inferred from the
+/// product number, nor is a populated calibration a license indicator.
+struct CableSenseEvidence:Equatable,Sendable,Encodable {
+    enum Status:String,Encodable,Sendable {
+        case uniformSection,legacyMap,incompleteCalibration,calibrationPresent
+    }
+    let mapRevision,voltageFieldMask:Int
+    let status:Status
+    init?(_ p:[String:Int]) {
+        guard p["CalReady"]==1,p["CalFailure"]==0,p["CalMatched"]==63,
+              p["CalCount"]==0x7000,p["CalRestored"]==1,
+              let uniform=p["CalUniform"],(0...63).contains(uniform),uniform & 0x28==0,
+              let revision=p["CableMapRevision"],(0...255).contains(revision),
+              let mask=p["CableVoltageMask"],(0...3).contains(mask),
+              let blank=p["CableSectionUniform"],blank==(uniform>>1)&1,
+              uniform & 1==0 || revision==0,
+              mask==0 || (blank==0 && (3...254).contains(revision)) else {return nil}
+        mapRevision=revision
+        voltageFieldMask=mask
+        if blank==1 {status = .uniformSection}
+        else if !(3...254).contains(revision) {status = .legacyMap}
+        else {status = mask==3 ? .calibrationPresent:.incompleteCalibration}
+    }
+}
+
 struct FleetDevice: Equatable, Sendable, Identifiable {
     enum State: String, Sendable { case unavailable, cold, partial, ready, fault }
     let id: FleetBinding
@@ -40,6 +65,8 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var edgeAvailable=false
     var liveRefAvailable=false
     var liveRefPending=false
+    var cableSense:CableSenseEvidence?
+    var supportsInternalCal=false
     func supports(_ plan:FleetPlan,_ member:FleetPlan.Member) -> Bool {
         if let settings=member.setup,settings.preset != front {return false}
         if let spec=plan.buffer {

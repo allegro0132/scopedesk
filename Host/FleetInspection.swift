@@ -21,6 +21,8 @@ enum FleetInspection {
             let publishedResetAvailable:Bool
             let driverProtocolVersion:Int
             let pinnedModuleCount:Int
+            let cableSense:CableSenseEvidence?
+            let supportsInternalCal:Bool
             let detail:String
             init(_ d:FleetDevice,probe:[String:Int]?) {
                 port=d.id.port
@@ -36,6 +38,8 @@ enum FleetInspection {
                 publishedResetAvailable=d.canReset && (liveReferenceInFlight ?? 0)==0
                 driverProtocolVersion=d.version
                 pinnedModuleCount=d.routeCapacity
+                cableSense=d.cableSense
+                supportsInternalCal=d.supportsInternalCal
                 detail=d.detail
             }
         }

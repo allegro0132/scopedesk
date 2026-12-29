@@ -1,0 +1,158 @@
+{
+  "build": 328,
+  "source": "PXIe-5160; disconnected; on-board offset DAC; reference from PXI_Clk10",
+  "frontMVpp": 1000,
+  "inputOhms": 1000000,
+  "bandwidthMHz": 20,
+  "sampleHz": 2500000000,
+  "writesToEEPROM": false,
+  "externalAccuracyVerified": false,
+  "records": [
+    {
+      "port": 2,
+      "protocol": "adc",
+      "first": 1,
+      "through": 48,
+      "verifiedUnmap": true,
+      "adc": [
+        {
+          "afterMV": 0.6312573095492987,
+          "beforeMV": 1.4408407640095704,
+          "evenSlope": 1.0008436101946259,
+          "input": 0,
+          "maximumCommonErrorMV": 1.0981566137028647,
+          "oddSlope": 0.9876544939036113,
+          "offsetMV": 1.114169256977831,
+          "ratio": 0.98704520194916,
+          "eligible": true
+        },
+        {
+          "afterMV": 0.5324530251917325,
+          "beforeMV": 0.498346293510617,
+          "evenSlope": 0.9886866987641606,
+          "input": 1,
+          "maximumCommonErrorMV": 2.0982361685240107,
+          "oddSlope": 0.9881291500475685,
+          "offsetMV": 0.21364323120756468,
+          "ratio": 0.9990352449042134,
+          "eligible": false
+        }
+      ],
+      "edges": []
+    },
+    {
+      "port": 2,
+      "protocol": "self",
+      "first": 49,
+      "through": 312,
+      "verifiedUnmap": true,
+      "adc": [
+        {
+          "afterMV": 0.551511148414565,
+          "beforeMV": 1.364762824196019,
+          "evenSlope": 1.0000289537940361,
+          "input": 0,
+          "maximumCommonErrorMV": 1.3185212630636065,
+          "oddSlope": 0.9869968672264988,
+          "offsetMV": 0.9440583084873186,
+          "ratio": 0.9868560099241207,
+          "eligible": true
+        },
+        {
+          "afterMV": 0.6076888891613847,
+          "beforeMV": 0.516212675018649,
+          "evenSlope": 0.987716363337084,
+          "input": 1,
+          "maximumCommonErrorMV": 1.609008470206959,
+          "oddSlope": 0.9862836136305975,
+          "offsetMV": 0.2865962615641915,
+          "ratio": 0.9988008677653752,
+          "eligible": false
+        }
+      ],
+      "edges": [
+        {
+          "input": 0,
+          "rising": true,
+          "initialBiasMV": 1.1219053665713545,
+          "maximumMedianErrorMV": 1.511808219638624
+        },
+        {
+          "input": 0,
+          "rising": false,
+          "initialBiasMV": -3.120749148092699,
+          "maximumMedianErrorMV": 0.2743504296631727
+        },
+        {
+          "input": 1,
+          "rising": true,
+          "initialBiasMV": 3.8833943272743454,
+          "maximumMedianErrorMV": 1.2060167034633196
+        },
+        {
+          "input": 1,
+          "rising": false,
+          "initialBiasMV": -10.255967240111453,
+          "maximumMedianErrorMV": 1.4711979195180902
+        }
+      ]
+    },
+    {
+      "port": 3,
+      "protocol": "self",
+      "first": 1,
+      "through": 264,
+      "verifiedUnmap": true,
+      "adc": [
+        {
+          "afterMV": 0.24203935952111716,
+          "beforeMV": 0.20632419261225865,
+          "evenSlope": 0.9903204524789462,
+          "input": 0,
+          "maximumCommonErrorMV": 6.157517999504648,
+          "oddSlope": 0.9885247238909561,
+          "offsetMV": -0.16142991232551038,
+          "ratio": 0.9984085225213685,
+          "eligible": false
+        },
+        {
+          "afterMV": 0.34006860083303936,
+          "beforeMV": 0.8643425464305016,
+          "evenSlope": 0.9891175397361388,
+          "input": 1,
+          "maximumCommonErrorMV": 2.4912144160359446,
+          "oddSlope": 0.9889068617765443,
+          "offsetMV": 0.8665878256832603,
+          "ratio": 0.9998174036289185,
+          "eligible": true
+        }
+      ],
+      "edges": [
+        {
+          "input": 0,
+          "rising": true,
+          "initialBiasMV": 9.944079881909104,
+          "maximumMedianErrorMV": 0.3237930771047104
+        },
+        {
+          "input": 0,
+          "rising": false,
+          "initialBiasMV": 1.1612118203421957,
+          "maximumMedianErrorMV": 2.2679295659963827
+        },
+        {
+          "input": 1,
+          "rising": true,
+          "initialBiasMV": -6.5329553655396,
+          "maximumMedianErrorMV": 1.0965320506875287
+        },
+        {
+          "input": 1,
+          "rising": false,
+          "initialBiasMV": -20.043260838292554,
+          "maximumMedianErrorMV": 0.5668888402760786
+        }
+      ]
+    }
+  ]
+}

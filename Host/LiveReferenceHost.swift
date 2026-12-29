@@ -15,9 +15,15 @@ enum LiveRefAlignmentCache {
         "LiveRef.v3.\(id.port).CH\(source.input).\(source.rising ? "rise":"fall")"
     }
     static func load(_ id:FleetBinding,source:LiveRefComparator,hash:String?=nil)->LiveRefCorrection? {
-        guard source.valid,let data=UserDefaults.standard.data(forKey:key(id,source)),data.count<=32768,
-              let entry=try? JSONDecoder().decode(LiveRefAlignment.self,from:data),entry.source==source else {return nil}
-        return try? entry.checked(for:id,boot:boot,hash:hash ?? entry.tableSHA256)
+        guard source.valid else {return nil}
+        let board=NativeBoardCalibration.load(id,hash:hash,full:true)
+        if let data=UserDefaults.standard.data(forKey:key(id,source)),data.count<=32768,
+           let entry=try? JSONDecoder().decode(LiveRefAlignment.self,from:data),entry.source==source,
+           (entry.points.last?.ordinal ?? 0)>(board?.through ?? 0),
+           let fit=try? entry.checked(for:id,boot:boot,hash:hash ?? entry.tableSHA256) {
+            return fit
+        }
+        return board?.comparators.first(where:{$0.source==source})
     }
     static func save(_ entry:LiveRefAlignment)throws->LiveRefCorrection {
         let correction=try entry.checked(for:entry.id,boot:boot,hash:entry.tableSHA256)
@@ -150,6 +156,7 @@ enum LiveRefDrain {
 enum LiveRefRun {
     static func run(_ settings:LiveRefSettings,stop:StreamStop,generation:UUID,
                     calibration:LiveRefCalibrationRun?=nil,
+                    board:NativeBoardCalibration?=nil,
                     receive:(LiveRefFrame)throws->Bool) throws {
         try SD200Plan.checkedHost()
         let id=settings.id
@@ -165,10 +172,11 @@ enum LiveRefRun {
         guard !stop.requested,!lease.cancelled(id) else {return}
         do {
             try TopazClient(module:id).liveReference(settings,lease:lease,stop:stop,
-                                                      calibration:calibration,receive:receive)
+                                                      calibration:calibration,board:board,receive:receive)
             try SD200Plan.checkedHost()
         } catch {
-            if !(error is LiveRefAlignment.Rejected),let reason=lease.failure(error,for:id) {failures[id]=reason}
+            if !(error is LiveRefAlignment.Rejected),!(error is LiveRefDC.Rejected),
+               let reason=lease.failure(error,for:id) {failures[id]=reason}
             throw error
         }
         if let calibration {
@@ -176,6 +184,25 @@ enum LiveRefRun {
                   try Chassis.driverBinding(id.registryID)==id.serviceID else {throw LiveRefAlignment.invalid}
             _=try LiveRefAlignmentCache.save(entry)
         }
+        if let board {
+            guard !stop.requested,!lease.cancelled(id),try Chassis.driverBinding(id.registryID)==id.serviceID
+            else {throw LiveRefAlignment.invalid}
+            try board.commit()
+        }
+    }
+    static func selfCalibrate(_ id:FleetBinding,full:Bool,stop:StreamStop,generation:UUID,
+                              progress:(Int)->Void)throws->NativeBoardCalibration.Report {
+        guard !LiveRefAlignmentCache.boot.isEmpty else {throw LiveRefAlignment.invalid}
+        let board=NativeBoardCalibration(id,full:full)
+        var n=0
+        try run(board.first,stop:stop,generation:generation,board:board) {_ in
+            n+=1
+            progress(n)
+            return !stop.requested
+        }
+        guard let report=board.report,n==(full ? NativeBoardCalibration.count:LiveRefDC.count)
+        else {throw LiveRefAlignment.invalid}
+        return report
     }
     static func calibrate(_ id:FleetBinding,source:LiveRefComparator,stop:StreamStop,generation:UUID,
                           receive:(LiveRefFrame)->Void)throws->LiveRefAlignment {

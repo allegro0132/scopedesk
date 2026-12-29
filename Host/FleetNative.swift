@@ -74,6 +74,8 @@ extension Chassis {
                 let details="PXI_Clk10 · \(preset.rangeMV) mVpp · \(preset.bandMHz) MHz"
                 var result=row(.ready,details+" · DC · 1 MΩ")
                 result.front=preset
+                result.cableSense=CableSenseEvidence(p)
+                result.supportsInternalCal=p["VolatileCalProtocol"]==1 && preset.field==PXIeRollingFront
                 result.liveAvailable=live
                 result.manualRound=local
                 result.edgeAvailable=edge

@@ -20,20 +20,30 @@ static inline uint32_t pxieLiveIOKey(uint32_t source, uint32_t filter, uint32_t 
     return flags ? 0x51600000u|flags : 0;
 }
 
+// Disconnected diagnostic only. The opposite channel holds a known
+// internal bias while the selected comparator crosses its normal step.
+// 1..5 select -125, -62.5, 0, +62.5 and +125 mV at the ADC input.
+static inline uint32_t pxieLiveDCKey(uint32_t slot) {
+    return slot>=1 && slot<=5 ? 0x51600000u|(slot<<9):UINT32_MAX;
+}
+
 typedef struct {
     uint32_t source, filter, pin, event, clockOut, digital, bnc;
     uint32_t mux, routeRising, low, high, bias, cap;
+    uint32_t dcSlot, dcDAC;
     int32_t levelUV;
     uint32_t widthUV;
     double tripModel, resetModel;
+    double dcModel;
 } PXIeLiveIOPlan;
 
 static inline int pxieLiveIOSetting(uint64_t code, uint32_t key, PXIeLiveIOPlan *result) {
     const uint32_t source=code&3, filter=(code>>2)&3, pin=(code>>4)&1;
     const uint32_t event=(code>>5)&7, clk=(code>>8)&1;
+    const uint32_t dc=(code>>9)&7;
     PXIeSenseChoice setting;
     const uint32_t width=pxieInputHysteresisPercent(key);
-    if (!result || code!=pxieLiveIOKey(source,filter,pin,event,clk) ||
+    if (!result || code>UINT32_MAX-1 || code!=(dc ? pxieLiveDCKey(dc):pxieLiveIOKey(source,filter,pin,event,clk)) ||
         !pxieInputLevel(key,1000,&setting) || setting.input>1 || setting.rising>1 ||
         (source && setting.input) || (source>=2 && (setting.levelUV || width)) ||
         setting.levelUV%2500 || setting.levelUV < -250000 || setting.levelUV > 250000) return 0;
@@ -43,6 +53,7 @@ static inline int pxieLiveIOSetting(uint64_t code, uint32_t key, PXIeLiveIOPlan 
     result->pin=pin;
     result->event=event;
     result->clockOut=clk;
+    result->dcSlot=dc;
     result->digital=source>=2;
     result->bnc=source==PXIeFrontTRIG;
     result->mux=filter==PXIeTriggerRejectHF ? 1u:filter==PXIeTriggerRejectLF ? 3u:2u;
@@ -61,6 +72,18 @@ static inline int pxieLiveIOPlan(const uint8_t *data, size_t length, uint32_t co
     PXIeLiveIOPlan io;
     if (!data || length!=0x7000 || !result || !pxieLiveIOSetting(code,key,&io) ||
         !pxieInputLevel(key,1000,&s)) return 0;
+    if (io.dcSlot) {
+        const uint32_t peer=1u-s.input;
+        const double v=0.0625*(3.0-io.dcSlot);
+        const PXIeTomicPlan target=pxieTomicFront(data,length,peer,1000000,0,20,1000,v,0,0);
+        const PXIeTomicPlan mid=pxieTomicFront(data,length,peer,1000000,0,20,1000,0,0,0);
+        if (target.status!=PXIeTomicOK || mid.status!=PXIeTomicOK || target.adc!=2*peer ||
+            target.offsetDAC<8192 || target.offsetDAC>57344 || mid.offsetDAC<24576 || mid.offsetDAC>40960 ||
+            !(target.actualRange>=0.75 && target.actualRange<=1.25) ||
+            !(target.actualOffset>=v-0.001 && target.actualOffset<=v+0.001)) return 0;
+        io.dcDAC=target.offsetDAC;
+        io.dcModel=mid.actualOffset-target.actualOffset;
+    }
     if (io.bnc) {
         PXIeTomicBNC trig;
         if (!pxieTomicTrigBNC(data,length,1000000,0,s.rising,io.levelUV/1000,

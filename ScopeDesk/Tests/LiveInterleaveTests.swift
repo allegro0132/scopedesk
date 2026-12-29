@@ -1,0 +1,114 @@
+import Foundation
+
+@main enum LiveInterleaveTests {
+    static func signal(_ i:Double,_ mhz:Double)->Double {
+        let w=2*Double.pi*mhz*0.0008
+        return 201*sin(i*w+0.8)+52*cos(0.427*i*w-0.71)+19*sin(0.8*i*w)+45
+    }
+
+    static func synth(_ n:Int,_ mhz:Double,_ ratio:Double,_ skew:Double,_ zero:Double,
+                      unstable:Bool=false)->([Double],[Double]) {
+        let g=sqrt(ratio)
+        var e=[Double](),o=[Double]()
+        for k in 0..<n {
+            let dt=skew/1600
+            let a=(signal(Double(k)-dt,mhz)-1.75)/g+zero
+            let changed=unstable && (k/min(n/4,2048))%2==1
+            let b=(signal(Double(k)+0.5+dt,mhz)+1.75)*g*(changed ? 1.04:1)+zero
+            e.append(a.rounded());o.append(b.rounded())
+        }
+        return (e,o)
+    }
+
+    static func reject(_ x:[Double],_ y:[Double],_ reason:LiveInterleave.Failure?=nil) {
+        do {
+            _=try LiveInterleave.calibrate(even:x,odd:y,center:0)
+            fatalError("Unexpected correction")
+        } catch let f as LiveInterleave.Failure {
+            precondition(reason==nil || f==reason,"Unexpected reason \(f)")
+        } catch {fatalError("Unexpected failure \(error)")}
+    }
+
+    static func replay(_ path:String)throws {
+        let d=path=="-" ? FileHandle.standardInput.readDataToEndOfFile():try Data(contentsOf:URL(fileURLWithPath:path))
+        guard d.count%4==0 else {throw LiveInterleave.Failure.geometry}
+        let lanes=d.withUnsafeBytes {p in [0,1].map {lane in
+            (0..<(d.count/4)).map {k in Double(Int16(littleEndian:p.loadUnaligned(fromByteOffset:4*k+lane*2,as:Int16.self))>>6)}
+        }}
+        do {
+            let result=try LiveInterleave.calibrate(even:lanes[0],odd:lanes[1],center:0)
+            let line=try JSONEncoder().encode(result.fit)+Data([10])
+            FileHandle.standardOutput.write(line)
+            if path=="-" {result.codes.withUnsafeBytes {FileHandle.standardOutput.write(Data($0))}}
+        } catch {print("raw \(error)")}
+    }
+
+    static func main()throws {
+        if CommandLine.arguments.count>1 {
+            for path in CommandLine.arguments.dropFirst() {try replay(path)}
+            return
+        }
+        var count=0,worstGain=0.0,worstOffset=0.0,worstPhase=0.0,minDB=200.0
+        for n in [2048,8192,32768] {
+            for mhz in [9.72,19.8,100.0,103.2,331.72,489.63,500] {
+                for g in [0.965,1.0,1.047] {
+                    for ps in [-48.5,0.0,26.75] {
+                        let zero=13.25
+                        let (x,y)=synth(n,mhz,g,ps,zero)
+                        let r=try LiveInterleave.calibrate(even:x,odd:y,center:zero)
+                        precondition(r.range==80..<(2*n-80) && r.codes.count==r.range.count)
+                        let p=r.fit.pair
+                        worstGain=max(worstGain,abs(p.oddOverEven-g))
+                        worstOffset=max(worstOffset,abs(p.oddMinusEvenCode-3.5))
+                        worstPhase=max(worstPhase,abs(p.skewPS-ps))
+                        minDB=min(minDB,r.fit.reductionDB)
+                        var err=0.0
+                        for (j,z) in r.codes.enumerated() {
+                            let t=Double(j+r.range.lowerBound)*0.5
+                            let e=z-(signal(t,mhz)+zero)
+                            err+=e*e
+                        }
+                        let rms=sqrt(err/Double(r.codes.count))
+                        precondition(rms<0.8,"\(n) \(mhz) MHz \(g) \(ps) ps \(p) rms \(rms)")
+                        count+=1
+                    }
+                }
+            }
+        }
+        let z=[Double](repeating:2,count:2048)
+        reject(z,z,.weak);reject(z,[],.geometry)
+        for v in [Double.nan,Double.infinity,511,-512] {
+            var c=z;c[17]=v;reject(z,c,.clipped)
+        }
+        let (a,b)=synth(8192,99,1.01,17,0,unstable:true)
+        reject(a,b,.inconsistent)
+        let weak=(0..<65536).map {j -> Double in
+            let odd = !j.isMultiple(of:2)
+            let t=Double(j)*0.4+(odd ? -0.015:0.015)
+            let carrier=sin(2*Double.pi*0.099996*t)*(odd ? 1.32:1.40)
+            return 92+carrier+(odd ? 0.23:0)
+        }
+        let we=stride(from:0,to:weak.count,by:2).map {weak[$0]}
+        let wo=stride(from:1,to:weak.count,by:2).map {weak[$0]}
+        let tone=try LiveInterleave.calibrate(even:we,odd:wo,center:0)
+        precondition(abs((tone.fit.frequencyHz ?? 0)-99_996_000)<1000 && tone.fit.reductionDB>35)
+        precondition(abs(tone.fit.pair.skewPS+30)<0.1 && abs(tone.fit.pair.oddOverEven-1.32/1.40)<0.0003)
+        reject(we,Array(wo.reversed()))
+        reject(we,Array(wo.prefix(16384))+Array(repeating:92.0,count:16384))
+        let noise=(0..<8192).map {sin(Double($0*$0)*1.31)}
+        reject(noise,Array(noise.reversed()))
+        let clean=(0..<4096).map {signal(Double($0)*0.5,100)}
+        reject(stride(from:0,to:4096,by:2).map {clean[$0]},stride(from:1,to:4096,by:2).map {clean[$0]},.noBenefit)
+        print("Live ADC: \(count) fits, worst gain \(worstGain), offset \(worstOffset), phase \(worstPhase) ps, minimum improvement \(minDB) dB")
+        precondition(worstGain<0.002 && worstOffset<0.15 && worstPhase<3 && minDB>12)
+        let (x,y)=synth(32768,98.1,1.012,15,0)
+        var times=[Double]()
+        for _ in 0..<40 {
+            let start=DispatchTime.now().uptimeNanoseconds
+            let c=try LiveInterleave.calibrate(even:x,odd:y,center:0)
+            precondition(c.codes.count==65376)
+            times.append(Double(DispatchTime.now().uptimeNanoseconds-start)/1e6)
+        }
+        print("65536 pts, one channel, ms median / p95",times.sorted()[20],times.sorted()[37])
+    }
+}

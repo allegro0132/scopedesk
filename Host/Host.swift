@@ -181,6 +181,8 @@ enum PXIeHost {
         help += "\nFront I/O requires pre25|pre50|pre75. Use ttl for a digital input. TRIG uses 25 mV steps. Append [reject-hf|reject-lf] [out0:EVENT|out1:EVENT] [clk-out] last. Outputs are active during acquisition only."
         help += "\nEVENT is advance-ready, start-ready, started, done, end-record, arm-ready or reference-ready."
         help += "\nPXIeHost live-ref-span-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-60..60 mV> 4096|16384|65536 1    Full internal offset transition with all cables disconnected."
+        help += "\nPXIeHost module-self-calibrate-disconnected <port> <0xentryID> <serviceID>    All cables removed. Verify four ADC lanes and four comparator directions, with calibration bound to this service only."
+        help += "\nPXIeHost module-adc-calibrate-disconnected <port> <0xentryID> <serviceID>    All cables removed. ADC-only check with five internal levels. No EEPROM writes."
         help += "\nPXIeHost live-ref-calibrate-disconnected <port> <0xentryID> <serviceID> [0|1 rising|falling]    Verify one comparator with 54 disconnected transitions (default CH 1 falling). Passive requests within ±40 mV use the result on this binding."
         help += "\nPXIeHost live-ref-bench-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-40 rising or 40 falling> 4096|16384|65536 <1..64>    Repeated internal steps with all cables disconnected."
         help += "\nAppend pre25, pre50 or pre75 after the arm count to select a short FPGA record and REF position. Omit for the original long hardware depth."
@@ -316,6 +318,17 @@ enum PXIeHost {
             try emit(LiveRefCLI.prepare(args))
         case ("live-ref-calibrate-disconnected",4),("live-ref-calibrate-disconnected",6):
             try emit(interruptibleStream {try LiveRefCLI.calibrate(args,stop:$0)})
+        case ("module-self-calibrate-disconnected",4),("module-adc-calibrate-disconnected",4):
+            let id=try LiveRefCLI.pin(args)
+            let full=args[0]=="module-self-calibrate-disconnected"
+            let count=full ? NativeBoardCalibration.count:LiveRefDC.count
+            try emit(interruptibleStream { stop in
+                try LiveRefRun.selfCalibrate(id,full:full,stop:stop,generation:FleetNative.coordinator.generation) {n in
+                    if n%6==0 || n==count {
+                        FileHandle.standardError.write(Data("\(id.label)  \(n) / \(count)\n".utf8))
+                    }
+                }
+            })
         case ("module-live",7):
             try emit(interruptibleStream {try LiveRefCLI.rolling(args,stop:$0)})
         case ("group-live",10):

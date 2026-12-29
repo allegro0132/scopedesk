@@ -106,7 +106,36 @@ static void testService() {
     assert(!r.encodeHistory(out,0) && !r.encodeHistory(nullptr,456));
 }
 
+static void testCable() {
+    auto run=[](unsigned revision, uint32_t a, uint32_t b, unsigned mask,
+                bool blank=false,bool corrupt=false) {
+        CalPort p;
+        p.bytes[24]=uint8_t(revision);
+        std::fill_n(p.bytes.begin()+128,32,0);
+        for (unsigned i=0;i<4;++i) {
+            p.bytes[128+i]=uint8_t(a>>(8*i));
+            p.bytes[132+i]=uint8_t(b>>(8*i));
+        }
+        p.sums();
+        if (corrupt) p.bytes[135]^=1;
+        cal::Result r{};
+        cal::load(&p,1,p,p.start,r);
+        assert(r.ok()!=corrupt && r.cable.revision==(corrupt ? 0u:revision));
+        assert(r.cable.channels==mask && r.cable.blank==blank);
+        assert(r.image[24]==0 && std::all_of(r.image+128,r.image+160,[](auto v){return !v;}));
+    };
+    for (unsigned revision=0;revision<256;++revision)
+        run(revision,0x3d800000,0xbd800000,(revision>=3 && revision<255) ? 3:0);
+    run(3,0,0,0,true);
+    run(3,0x3d800000,0,1);
+    run(3,0xffffffff,0x3d800000,2);
+    for (uint32_t bits:{1u,0x80000000u,0x7f800000u,0xff800000u,0x7fc00000u,0xffffffffu})
+        run(3,bits,0,0);
+    run(3,0x3d800000,0x3d800000,0,false,true);
+}
+
 int main(int argc,char **argv) {
+    testCable();
     testService();
     unsigned tests=0;
     auto check=[&](CalPort &p,FailureCode error) {

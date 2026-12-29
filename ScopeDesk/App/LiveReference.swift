@@ -14,10 +14,16 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
     var event:Event = .off
     var pin:UInt32=0
     var clockOut=false
+    var dcSlot:UInt32?=nil
     var digital:Bool {source == .pfi0 || source == .pfi1}
     var analogCorrection:Bool {source == .local && reject == .off}
     var drives:Bool {event != .off || clockOut}
-    var key:UInt32 {pxieLiveIOKey(source.rawValue,reject.rawValue,pin,event.rawValue,clockOut ? 1:0)}
+    var key:UInt32 {
+        let io=pxieLiveIOKey(source.rawValue,reject.rawValue,pin,event.rawValue,clockOut ? 1:0)
+        guard let dcSlot else {return io}
+        return io==0 ? pxieLiveDCKey(dcSlot):UInt32.max
+    }
+    var dcMoves:Int {dcSlot==nil || dcSlot==3 ? 0:2}
     var scalar:UInt64? {key==0 ? nil:UInt64(key)}
     var levelScale:Int {source == .trig ? 10:1}
     var clock:Int {(digital ? 0x10df:0x11df) & ~(clockOut ? 4:0)}
@@ -73,6 +79,8 @@ struct LiveRefSettings: Equatable, Sendable {
     var programmedMV:Double {levelMV+Double(correction?.shift(steps) ?? 0)*2.5}
     var choice:SenseChoice? {
         guard io.key != UInt32.max,
+              io.dcSlot==nil || (diagnostic && !dual && quarter==2 && points==65536 && !traverse &&
+                                hysteresis == .automatic && !hold && batch),
               io.key==0 || (batch && quarter>0 && !incompleteTest && (!diagnostic || io.analogCorrection)),
               io.source == .local || input==0,
               !io.digital || (steps==0 && hysteresis == .automatic),
@@ -172,6 +180,8 @@ struct LiveRefDecoder {
     let tdc:ClosedRange<Int>
     let commands,waitUS,lowDAC,highDAC,entryCommands,entryWaitUS:Int
     let activeMV,rearmMV:Double
+    private(set) var dcModelMV:Double?
+    let tableSHA256:String
     init(_ settings:LiveRefSettings,front:StreamFrontPlan) throws {
         let p=try front.qualified()
         guard front.binding==settings.id.serviceID,
@@ -188,6 +198,7 @@ struct LiveRefDecoder {
                   trigger.highV-trigger.lowV != base.highV-base.lowV
             else {throw LiveRefFrame.invalid}
         }
+        tableSHA256=p.sha256
         let budget=try SenseReport.budget(p)
         let centers=UInt64(budget.centers[0])|(UInt64(budget.centers[1])<<16)
         scales=try CenteredLevels.conversion(p,.zero,centers)
@@ -206,6 +217,11 @@ struct LiveRefDecoder {
         entryWaitUS=entry
         if io.key != 0 {
             guard let route=p.liveIO(code:io.key,key:choice.key) else {throw LiveRefFrame.invalid}
+            if let slot=io.dcSlot {
+                guard slot==route.dcSlot,(1...5).contains(slot),route.dcModel.isFinite,
+                      abs(1000*route.dcModel-62.5*(Double(slot)-3))<2 else {throw LiveRefFrame.invalid}
+                dcModelMV=1000*route.dcModel
+            }
             lowDAC=Int(route.low)
             highDAC=Int(route.high)
             activeMV=route.tripModel*1000
@@ -333,7 +349,7 @@ struct LiveRefDecoder {
         let upper=io.digital ? 2:io.source == .trig ? 6:5
         let writesBefore=settings.batch ? (first ? 2*entryCommands+upper:0):2*commands+8
         let waitBefore=settings.batch ? (first ? entryWaitUS:0):waitUS
-        let moves=settings.traverse ? 3:2*settings.diagnosticSteps
+        let moves=(settings.traverse ? 3:2*settings.diagnosticSteps)+io.dcMoves
         guard settings.batch==(cycle != nil) else {throw bad}
         if let cycle {
             let due=ordinal-cycle.leaseFirst+1>=PXIeLiveRefBatchLimit ||
@@ -344,7 +360,7 @@ struct LiveRefDecoder {
                   cycle.capturedUS-cycle.beganUS>=duration,
                   first ? cycle.leaseFirst==ordinal:true,
                   diagnostic ? (30000...40000).contains(cycle.diagnosticBiasUS):cycle.diagnosticBiasUS==0,
-                  cycle.armedUS-cycle.beganUS>=UInt64(waitBefore) else {throw bad}
+                  cycle.armedUS-cycle.beganUS>=UInt64(waitBefore+io.dcMoves*15000) else {throw bad}
         }
         guard v.prefix(16).elementsEqual(reply),
               lo(0)==PXIeLiveRefSignature,hi(0)==PXIeLiveRefVersion,
@@ -362,7 +378,7 @@ struct LiveRefDecoder {
               lo(28)>0,lo(28)<PXIeInputDefaultUS,(1...maxPolls).contains(polls),
               done>=lo(28)+period*(polls-1)-(period-PXIeLiveRefQuickUS)*min(quick,polls-1),
               // A repeated diagnostic settles both DAC moves inside the arm.
-              duration>=hi(31)+done-(diagnostic ? (settings.batch ? moves*30000:30000):0),
+              duration>=hi(31)+done-(diagnostic ? (settings.batch ? (moves-io.dcMoves)*30000:30000):0),
               duration<=PXIeStreamDeadlineUS+200000+(hold ? done:0),hi(30)==0,
               v[24]<UInt64(PXIeLiveRefStrideLimit)*UInt64(PXIeCrossStride),
               [0,2,6].contains(hi(25)),lo(25)<=(hi(25)==0 ? 1:2),
@@ -429,7 +445,8 @@ struct LiveRefDecoder {
         if leading != nil {leading?.bytes=page.subdata(in:offset..<split)}
         let payload=page.subdata(in:split..<page.count)
         return LiveRefFrame(settings:settings,ordinal:ordinal,scales:scales,activeMV:activeMV,rearmMV:rearmMV,
-                            timing:time,header:v,bytes:payload,cycle:cycle,pair:leading,segment:leading==nil ? 0:1)
+                            timing:time,header:v,bytes:payload,cycle:cycle,pair:leading,segment:leading==nil ? 0:1,
+                            tableSHA256:tableSHA256,dcModelMV:dcModelMV)
     }
 }
 
@@ -452,12 +469,14 @@ struct LiveRefFrame: Sendable, Identifiable {
     var cycle:LiveRefCycle?=nil
     var pair:LiveRefPair?=nil
     var segment=0
+    var tableSHA256:String?=nil
+    var dcModelMV:Double?=nil
     var id:Int {settings.dual ? ordinal*2+segment:ordinal}
     var label:String {settings.dual && hit ? "\(ordinal).\(segment+1)":"\(ordinal)"}
     var firstFrame:LiveRefFrame? {
         guard let pair,segment==1 else {return nil}
         return LiveRefFrame(settings:settings,ordinal:ordinal,scales:scales,activeMV:activeMV,rearmMV:rearmMV,
-                            timing:pair.timing,header:header,bytes:pair.bytes,cycle:cycle,pair:pair)
+                            timing:pair.timing,header:header,bytes:pair.bytes,cycle:cycle,pair:pair,tableSHA256:tableSHA256)
     }
     var hit:Bool {timing != nil}
     var partial:Bool {!hit && settings.dual && UInt32(truncatingIfNeeded:header[30])==1}

@@ -3,7 +3,7 @@
 // passive bus still traps any unexpected PFI or third-slot write.
 struct IOBus:RefBus {
     PXIeLiveIOPlan io{};
-    unsigned outputs=0,pinValue=0,clock=0,rx=0,serial=0;
+    unsigned outputs=0,pinValue=0,clock=0,rx=0,serial=0,peerCenter=0,peerChanges=0;
     bool inject=false;
     unsigned observed=0,badRead=0,badWord=0;
     IOBus(const analog::Sweep &s,lr::Choice choice,const AnalogCal &cal):RefBus(s,choice) {
@@ -11,7 +11,8 @@ struct IOBus:RefBus {
         clock=(io.digital?0x10dfu:0x11dfu)&~(io.clockOut?4u:0u);
         rx=io.digital ? (board.rising?0x10000u:0x20000u)|(0x110+io.source-2):0x200148;
         incoming=true;
-        longMode=9;
+        longMode=io.dcSlot ? 0:9;
+        peerCenter=s.profile.bias[1-board.channel][analog::center];
     }
     void ConfigurationWrite16(unsigned where,uint16_t v) {
         if (v==6) {
@@ -63,8 +64,21 @@ struct IOBus:RefBus {
             return;
         }
         if (a==0x20e54 && v!=0x02021710) {
+            if (io.dcSlot && board.arm) return RefBus::MemoryWrite32(b,a,v);
             assert(cmd==2 && !board.arm);
             const auto low=board.low;
+            if (io.dcSlot && v==0x065a1701 && (low>>16)==0x18+1-board.channel) {
+                if ((low&65535)==io.dcDAC && io.dcSlot!=3) {
+                    assert(!peerChanges && !masterStarts);
+                    ++peerChanges;
+                    return;
+                }
+                if (peerChanges==1 && (low&65535)==peerCenter) {
+                    assert(masterStarts==1);
+                    ++peerChanges;
+                    return;
+                }
+            }
             if (io.bnc) {
                 if ((low>>16)==0x1a && (v==0x65a1701 || v==0x60e1701)) {
                     const bool bias=v==0x65a1701;
@@ -116,6 +130,25 @@ static void frontIOCalibration(AnalogCal &cal) {
 
 static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
     auto s=frontCheck(cal,1000);
+    auto readPage=[](auto &run,auto &book) {
+        auto wave=[&](auto &w) {
+            using W=std::remove_reference_t<decltype(w)>;
+            auto data=std::make_unique<SegmentWave>();
+            data->extent=W::extent;data->verifyBulkHead=W::bulkWindow;
+            data->center=run->index.at(0)->referenceGroup();
+            data->initial=data->payloadBytes=W::limit;
+            data->stride=W::slotSpan;data->seek=w.seek;
+            if (w.resuming) data->reg(0x24800)=0x402;
+            assert(w.begin());
+            Test read(data.get(),7,*data,*data,w.bus,&w);
+            read.run(true);
+            return w.qualified();
+        };
+        uint64_t reply[16]{};
+        auto page=std::make_unique<lr::Page>();
+        assert(run->read(wave) && run->finish(book,456,*page,reply));
+        return page;
+    };
     unsigned n=0,bad=0;
     for (unsigned source=0;source<4;++source)
     for (unsigned filter=0;filter<3;++filter)
@@ -170,22 +203,7 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
         }
         assert(run->hit() && d.masterStarts==1 && front.active);
         if (digital) assert(d.observed==2);
-        auto wave=[&](auto &w) {
-            using W=std::remove_reference_t<decltype(w)>;
-            auto data=std::make_unique<SegmentWave>();
-            data->extent=W::extent;data->verifyBulkHead=W::bulkWindow;
-            data->center=run->index.at(0)->referenceGroup();
-            data->initial=data->payloadBytes=W::limit;
-            data->stride=W::slotSpan;data->seek=w.seek;
-            if (w.resuming) data->reg(0x24800)=0x402;
-            assert(w.begin());
-            Test read(data.get(),7,*data,*data,w.bus,&w);
-            read.run(true);
-            return w.qualified();
-        };
-        uint64_t reply[16]{};
-        auto page=std::make_unique<lr::Page>();
-        assert(run->read(wave) && run->finish(book,456,*page,reply));
+        auto page=readPage(run,book);
         assert((run->header[28]>>32)==word && run->header[11]==(digital?32:40));
         assert((run->header[20]==0)==digital);
         if (file.is_open()) {
@@ -198,4 +216,42 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
     }
     assert(n>180 && bad>150);
     printf("Live front I/O: %u captures, %u rejected routes, event output fault cleanup passed\n",n,bad);
+    assert(pxieLiveDCKey(0)==UINT32_MAX && pxieLiveDCKey(6)==UINT32_MAX);
+    for (unsigned ch:{0u,1u}) for (unsigned dir:{0u,1u}) for (unsigned slot=1;slot<=5;++slot) {
+        const auto key=pxieInputSetpoint(1000,dir?-16:16,ch,dir,PXIeStampAPI);
+        const auto token=PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,16,1),2);
+        const auto word=pxieLiveDCKey(slot);
+        lr::Choice choice;
+        lr::Journal book;
+        for (unsigned bit=0;bit<9;++bit) assert(!book.select(token,true,choice,word|(1u<<bit)));
+        assert(!book.select(PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,16,0),2),false,choice,word));
+        assert(!book.select(PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,4,1),2),true,choice,word));
+        assert(!book.select(PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,16,1),1),true,choice,word));
+        assert(book.select(token,true,choice,word));
+        auto bus=std::make_unique<IOBus>(s,choice,cal);
+        auto &d=*bus;
+        auto run=std::make_unique<lr::Sweep>();
+        analog::sense::HeldFront front{};
+        assert(run->start(book,0,choice));
+        run->acquire(&d,7,d,&d.board.available,&cal,&s,d,&d.stop,&front);
+        if (!run->check(book)) {
+            const auto &e=run->result.frontend.edge;
+            fprintf(stderr,"DC test %x stage=%u/%u error=%u at=%x state=%u serial=%d writes=%u/%u wait=%u\n",
+                word,run->stage,e.stage,unsigned(e.control.error),e.control.errorAt,e.control.state,
+                run->result.serialProof(),e.serialWrites,run->result.serialAtArm,e.waitUS);
+            assert(false);
+        }
+        assert(run->hit() && front.active && !d.cmd && d.masterStarts==1 && !d.outputs &&
+            d.peerChanges==(slot==3 ? 0:2) && d.board.reg(0x20e00)==0x10df);
+        const auto &io=run->result.frontend.edge.io;
+        assert(io.dcSet && io.dcReturned && io.proof());
+        auto page=readPage(run,book);
+        assert((run->header[28]>>32)==word && run->header[11]==40);
+        if (file.is_open()) {
+            file.write(reinterpret_cast<const char *>(page.get()),lr::words*8+65536*4);
+            assert(file);
+        }
+        assert(front.release(&d,7,d,&d.board.available) && !front.active && !d.cmd);
+    }
+    printf("Disconnected ADC: 20 internal levels and trigger directions, per-input restore and key isolation passed\n");
 }

@@ -2688,7 +2688,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
             Port port{pci,0,{}};
             if (mach_timebase_info(&port.scale)!=KERN_SUCCESS || !port.scale.numer || !port.scale.denom)
                 return kIOReturnNotReady;
-            auto fields=OSDictionary::withCapacity(8);
+            auto fields=OSDictionary::withCapacity(12);
             if (!fields) return kIOReturnNoMemory;
             r=new cal::Result{};
             if (!r) { fields->release(); return kIOReturnNoMemory; }
@@ -2701,6 +2701,10 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeCalBase",r->offset) && put(fields,"PXIeCalCount",r->count) &&
                 put(fields,"PXIeCalChanges",r->changes) && put(fields,"PXIeCalMatched",r->matched) &&
                 put(fields,"PXIeCalUniform",r->uniform) && put(fields,"PXIeCalReady",r->ok()) &&
+                put(fields,"PXIeCableMapRevision",r->cable.revision) &&
+                put(fields,"PXIeCableVoltageMask",r->cable.channels) &&
+                put(fields,"PXIeCableSectionUniform",r->cable.blank) &&
+                put(fields,"PXIeVolatileCalProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeCalRestored",r->restoredPCI && r->restoredPage) &&
                 probe->SetProperties(fields)==kIOReturnSuccess;
             fields->release();

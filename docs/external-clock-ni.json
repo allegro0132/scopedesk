@@ -1,0 +1,31 @@
+{
+  "hardwareAccess": false,
+  "fixture": "NI 26.8 k3599, k3586, k3593",
+  "referenceHz": 10000000,
+  "lockLossFlag": 8,
+  "referenceAck": 4,
+  "measuredCounts": {
+    "1250000000": 78125,
+    "1400000000": 87500,
+    "1875000000": 117187,
+    "2000000000": 125000,
+    "2499999999": 156249,
+    "2500000000": 156250
+  },
+  "countUnitHz": 16000,
+  "sampleToleranceCounts": 1562,
+  "sampleCountError": "0xfffcf187",
+  "pllLockError": "0xfffcf1cb",
+  "samplePLLWord": "0x5b007a",
+  "restorePLLWords": [
+    "0x5b0012",
+    "0x100004",
+    "0xf29"
+  ],
+  "comparison2Cminus30": {
+    "-1": 1,
+    "0": 1,
+    "1562": 1,
+    "1563": 0
+  }
+}

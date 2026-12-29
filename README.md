@@ -10,6 +10,8 @@ Press **Shift-Command-T** for [Live hardware trigger](ScopeDesk/Manual/en/Docs/A
 
 ## Acquisition groups on macOS
 
+In **Hardware trigger**, **Interleaved ADC correction** checks gain, offset and timing skew on each full-rate input. CSV retains all raw samples. Use **Self-calibrate this module** only after warm-up with all cables disconnected. The [internal checks](docs/native-selfcal.md) apply to the current driver binding at 1 Vpp, DC, 1 MΩ, 20 MHz. Factory data stays unchanged.
+
 On compatible two-card group builds, the two devices DMA into separate rolling RAM buffers concurrently. A [30 s run](docs/v327-parallel.json) delivered 553.7 MB/s combined with overlapping progress in 1,148 of 1,148 windows. That measures payload throughput, with circular replay checks and no waveform files.
 
 The [group build](docs/fleet.md) supports one or more dual-input PXIe-5160 modules under one 8379. Open [Groups](ScopeDesk/Manual/en/Docs/Acquisition.md#one-module-or-an-acquisition-group) to initialize or reset a single module and create groups by switch port. Disjoint groups can run concurrently. Live supports independent rates and rolling RAM windows. Buffer captures full-rate segments. For a shared start or analog trigger, choose one source and one or more listeners. The chassis supplies PXI_Clk10 and one group at a time can use PXI_Trig0.

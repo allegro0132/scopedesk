@@ -51,13 +51,19 @@ struct DeskLiveReferenceButton:View {
     @Published private(set) var widthNotice:String?
     @Published var zoom=1
     @Published var span=1000
-    @Published var history=LiveRefHistory()
-    @Published var position:Int?
+    @Published var history=LiveRefHistory() {didSet {scheduleDisplay()}}
+    @Published var position:Int? {didSet {scheduleDisplay()}}
+    @Published var compensateADC=true {didSet {scheduleDisplay()}}
+    @Published private(set) var preview:LiveRefDisplay?
+    private var preparing=false
+    private var presentationEpoch:UInt64=0
     @Published private(set) var stop:StreamStop?
     @Published private(set) var stopping=false
     @Published private(set) var single=false
     @Published private(set) var correction:LiveRefCorrection?
     @Published private(set) var calibrationStep:Int?
+    @Published private(set) var boardStep:Int?
+    @Published private(set) var adc:LiveRefDC.Checked?
     @Published var useCorrection=true {didSet {preferences[source]=useCorrection}}
     private var preferences=[LiveRefComparator:Bool]()
     @Published var message:String?
@@ -104,8 +110,48 @@ struct DeskLiveReferenceButton:View {
         if let position,let f=history.frames.first(where:{$0.id==position}) {return f}
         return history.frames.last
     }
+    private func matches(_ frame:LiveRefFrame)->Bool {
+        guard let current=preview else {return false}
+        return current.enabled==compensateADC && current.frame.id==frame.id &&
+               current.frame.reference==frame.reference && current.frame.settings==frame.settings
+    }
+    var canExport:Bool {!running && showing.map(matches)==true}
+    // Never delay ACK/rearm on a fit or a redraw. At most one fit is in
+    // progress, and the next item always comes from the current selection.
+    private func scheduleDisplay() {
+        guard let frame=showing else {
+            presentationEpoch &+= 1
+            if preview != nil {preview=nil}
+            return
+        }
+        guard !matches(frame),!preparing else {return}
+        preparing=true
+        let enabled=compensateADC,epoch=presentationEpoch,checked=adc
+        Task {
+            let work=Task.detached(priority:.userInitiated) {
+                try LiveRefDisplay(frame,enabled:enabled,calibration:checked)
+            }
+            do {
+                let ready=try await work.value
+                if epoch==presentationEpoch,enabled==compensateADC,
+                   let target=showing,target.settings.id==frame.settings.id,
+                   (target.id==frame.id && target.reference==frame.reference) ||
+                   (running && position==nil && target.ordinal>=frame.ordinal) {
+                    preview=ready
+                }
+            } catch {
+                if epoch==presentationEpoch {message=error.scopeDescription}
+                preparing=false
+                if epoch != presentationEpoch || enabled != compensateADC || frame.id != showing?.id {scheduleDisplay()}
+                return
+            }
+            preparing=false
+            scheduleDisplay()
+        }
+    }
     var status:String {
         if stopping {return L("Stopping…")}
+        if let n=boardStep {return L("Self-calibration · {0} / {1}",n,NativeBoardCalibration.count)}
         if let n=calibrationStep {return L("Checking {0} · {1} / {2}",source.label,n,LiveRefAlignment.count)}
         if running {
             if history.latest?.hit==true {return L("Triggered")}
@@ -118,7 +164,36 @@ struct DeskLiveReferenceButton:View {
     }
     init(_ id:FleetBinding) {
         self.id=id
+        adc=NativeBoardCalibration.latestADC(id)
         correction=LiveRefAlignmentCache.load(id,source:source)
+    }
+    func selfCalibrate(_ console:DeskFleetConsole) {
+        guard !running,!io.drives,!console.reserved.contains(id),
+              console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && $0.supportsInternalCal})
+        else {return}
+        let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation
+        stop=cancel
+        boardStep=0
+        message=nil
+        Task {
+            do {
+                try await console.ownReference(module,stop:cancel)
+                let worker=Task.detached(priority:.userInitiated) { [self] in
+                    try LiveRefRun.selfCalibrate(module,full:true,stop:cancel,generation:generation) { count in
+                        Task { @MainActor in
+                            if self.stop === cancel,let n=self.boardStep {self.boardStep=max(n,count)}
+                        }
+                    }
+                }
+                let report=try await worker.value
+                adc=report.adc
+                changeSource()
+            } catch {message=error.scopeDescription}
+            await console.endReference(module,stop:cancel)
+            boardStep=nil
+            stopping=false
+            stop=nil
+        }
     }
     func calibrate(_ console:DeskFleetConsole) {
         guard !running,source.valid,io.analogCorrection,!io.drives,!console.reserved.contains(id),
@@ -161,6 +236,7 @@ struct DeskLiveReferenceButton:View {
               console.rows.contains(where:{$0.id==id && $0.liveRefAvailable}) else {return}
         let cancel=StreamStop()
         let generation=FleetNative.coordinator.generation
+        adc=NativeBoardCalibration.latestADC(id)
         stop=cancel
         single=once
         stopping=false
@@ -190,16 +266,14 @@ struct DeskLiveReferenceButton:View {
         }
     }
     func save() {
-        guard let frame=showing,!running else {return}
+        guard canExport,let preview else {return}
+        let frame=preview.frame
         let panel=NSSavePanel()
         panel.nameFieldStringValue="Live-\(id.label)-\(frame.label).csv"
         panel.allowedContentTypes=[.commaSeparatedText]
         guard panel.runModal() == .OK,let url=panel.url else {return}
         do {
-            let a=frame.millivolts(0),b=frame.millivolts(1)
-            var text="time_ns,CH0_mV,CH1_mV\n"
-            for k in a.indices {text+="\(frame.timeNS(k)),\(a[k]),\(b[k])\n"}
-            try text.write(to:url,atomically:true,encoding:.utf8)
+            try preview.csv().write(to:url,atomically:true,encoding:.utf8)
         } catch {message=error.scopeDescription}
     }
 }
@@ -292,6 +366,7 @@ private struct DeskLiveRefDetails:View {
     @ObservedObject var rx:DeskLiveReceiver
     @ObservedObject var console:DeskFleetConsole
     @State private var confirmingAlignment=false
+    @State private var confirmingSelfCal=false
     private var row:FleetDevice? {console.rows.first {$0.id==rx.id}}
     private var canStart:Bool {
         row?.liveRefAvailable==true && !console.reserved.contains(rx.id) && !rx.running && rx.settings.choice != nil
@@ -312,7 +387,7 @@ private struct DeskLiveRefDetails:View {
         HStack(spacing:0) {
             VStack(spacing:13) {
                 heading
-                LiveRefScope(frame:rx.showing,setup:rx.settings,zoom:rx.zoom,span:rx.span,waiting:rx.running)
+                LiveRefScope(display:rx.preview,setup:rx.settings,zoom:rx.zoom,span:rx.span,waiting:rx.running)
                     .frame(maxWidth:.infinity,maxHeight:.infinity)
                 playback
                 readings
@@ -326,6 +401,9 @@ private struct DeskLiveRefDetails:View {
                     Divider()
                     setup.disabled(rx.running)
                     frontConnectors.disabled(rx.running)
+                    if row?.supportsInternalCal==true {
+                        selfCalibration
+                    }
                     if let issue=rx.message ?? blocked {
                         Text(verbatim:issue).foregroundStyle(DeskColor.amber).textSelection(.enabled)
                     }
@@ -506,6 +584,34 @@ private struct DeskLiveRefDetails:View {
             }
         }
     }
+    @ViewBuilder private var selfCalibration:some View {
+        Divider()
+        if let step=rx.boardStep {
+            ProgressView(value:Double(step),total:Double(NativeBoardCalibration.count))
+            Text(step<LiveRefDC.count ? L("Checking ADC pairs") : L("Checking all four trigger directions"))
+                .font(.caption).foregroundStyle(DeskColor.muted)
+        } else {
+            Button(L("Self-calibrate this module…")) {confirmingSelfCal=true}
+                .accessibilityIdentifier("desk.liveRef.selfCal")
+                .disabled(rx.running || rx.io.drives || console.reserved.contains(rx.id) || row?.liveRefAvailable != true)
+                .alert(L("Self-calibrate {0}?",rx.id.label),isPresented:$confirmingSelfCal) {
+                    Button(L("Cancel"),role:.cancel) {}
+                    Button(L("Cables disconnected · calibrate")) {rx.selfCalibrate(console)}
+                } message:{
+                    Text(L("Warm up the module, then disconnect all cables from it. This measures five internal DC levels and all four trigger directions. Verified adjustments apply to new records on this connection only. The factory table and stored waveforms stay unchanged."))
+                }
+            if let cal=rx.adc {
+                Text(L("DC check · 1 Vpp · 20 MHz · this connection"))
+                    .font(.caption.bold()).foregroundStyle(DeskColor.muted)
+                ForEach(cal.fits,id:\.input) {fit in
+                    Text(verbatim:String(format:"CH %d   %.3f → %.3f mV",fit.input,fit.beforeMV,fit.afterMV)
+                         + "  ·  " + (fit.apply ? L("Verified"):L("Raw ADC")))
+                        .font(.caption.monospacedDigit())
+                        .help(L("RMS mismatch of even and odd samples at five independent test levels. This does not certify absolute voltage accuracy."))
+                }
+            }
+        }
+    }
     @ViewBuilder private var alignment:some View {
         if let c=rx.correction {
             Toggle(L("{0} correction · ±40 mV",rx.source.label),isOn:$rx.useCorrection)
@@ -559,19 +665,52 @@ private struct DeskLiveRefDetails:View {
             Picker(L("Vertical span"),selection:$rx.span) {
                 ForEach([1000,500,250,100,50,20],id:\.self) {n in Text(verbatim:"\(n) mV").tag(n)}
             }
+            Toggle(L("Interleaved ADC correction"),isOn:$rx.compensateADC)
+                .accessibilityIdentifier("desk.liveRef.interleave")
+                .help(L("Estimate gain, offset and timing skew on each trace. Apply only if independent samples improve. Raw samples are retained."))
+            if rx.compensateADC,let preview=rx.preview,preview.enabled {
+                ForEach(0...1,id:\.self) {i in
+                    Text(verbatim:"CH \(i)   "+fitSummary(preview.tracks[i]))
+                        .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.trace("A\(i)"))
+                        .fixedSize(horizontal:false,vertical:true)
+                }
+                if preview.tracks.contains(where:{$0.fit != nil}) {
+                    Text(L("Corrected traces omit 80 samples per end. CSV includes all raw samples."))
+                        .font(.caption).foregroundStyle(DeskColor.muted)
+                }
+            }
+        }
+    }
+    private func fitSummary(_ track:LiveRefDisplay.Track)->String {
+        if let dc=track.dc {
+            return L("DC self-cal · {0}% · {1} mV",String(format:"%+.2f",(dc.ratio-1)*100),
+                     String(format:"%+.2f",dc.offsetMV))
+        }
+        if let fit=track.fit {
+            let part=String(format:"%+.2f%%   %+.1f ps   %.1f dB",
+                            (fit.pair.oddOverEven-1)*100,fit.pair.skewPS,fit.reductionDB)
+            if let f=fit.frequencyHz {return part+"\n"+L("Tone at {0} MHz",String(format:"%.3f",f*1e-6))}
+            return part
+        }
+        switch track.reason {
+        case .clipped:return L("Raw · near clipping")
+        case .weak:return L("Raw · insufficient signal")
+        case .inconsistent:return L("Raw · inconsistent fit")
+        default:return L("Raw · no verified improvement")
         }
     }
     private var playback:some View {
         HStack(spacing:12) {
             Text(L("RAM · {0} of 32",rx.history.frames.count)).foregroundStyle(DeskColor.muted)
-            if let frame=rx.showing {
+            if let view=rx.preview {
+                let frame=view.frame
                 Text(verbatim:"#\(frame.label)").font(mono(12))
                 if let pair=frame.pair {
                     Text(verbatim:String(format:"Δ REF %.3f µs",pair.spacingNS/1000)).font(mono(11))
                         .help(L("First REF to second START {0} µs. Pretrigger fill follows.",
                                 String(format:"%.3f",Double(pair.restartTicks)*0.0064)))
                 }
-                if let level=frame.measuredAtRef {
+                if let level=view.measuredAtRef {
                     Text(verbatim:String(format:"REF %+.1f mV",level)).font(mono(11))
                         .help(L("Measured at the hardware timestamp. The calibrated trip setting can differ."))
                 }
@@ -585,7 +724,8 @@ private struct DeskLiveRefDetails:View {
             }
             Spacer(minLength:0)
             Button {rx.save()} label:{Label(L("Export CSV…"),systemImage:"square.and.arrow.up")}
-                .disabled(rx.running || rx.showing==nil)
+                .disabled(!rx.canExport)
+                .help(L("CSV preserves both raw channels and adds verified corrections in separate columns."))
         }.lineLimit(1)
     }
     private var readings:some View {
@@ -632,7 +772,8 @@ private struct DeskLiveRefDetails:View {
 /// Preserve narrow extrema when a display column covers many samples.
 /// Horizontal coordinates use the actual TDC fraction, never a software edge search.
 struct LiveRefScope:View {
-    let frame:LiveRefFrame?
+    let display:LiveRefDisplay?
+    private var frame:LiveRefFrame? {display?.frame}
     let setup:LiveRefSettings
     let zoom,span:Int
     let waiting:Bool
@@ -648,10 +789,11 @@ struct LiveRefScope:View {
                 ForEach(0..<2,id:\.self) {input in
                     Text(verbatim:"CH \(input)").font(mono(12,.semibold)).foregroundStyle(DeskColor.trace("A\(input)"))
                 }
-                if let frame,let cursor {
+                if let frame,let display,let cursor {
                     let i=axis.sample(cursor,count:frame.points)
-                    Text(verbatim:String(format:"%+.2f ns     %+.2f  /  %+.2f mV",frame.timeNS(i),
-                                        frame.value(i,input:0),frame.value(i,input:1))).font(mono(11))
+                    let levels=display.tracks.map {$0.value(i).map {String(format:"%+.2f",$0)} ?? "—"}
+                    Text(verbatim:String(format:"%+.2f ns     ",frame.timeNS(i))+levels.joined(separator:"  /  ")+" mV")
+                        .font(mono(11))
                 } else if let frame {
                     Text(verbatim:"REF \(frame.reference)").font(mono(11)).foregroundStyle(DeskColor.muted)
                 }
@@ -714,7 +856,7 @@ struct LiveRefScope:View {
         marker.move(to:CGPoint(x:reference-5,y:-8));marker.addLine(to:CGPoint(x:reference+5,y:-8))
         marker.addLine(to:CGPoint(x:reference,y:0));marker.closeSubpath()
         context.fill(marker,with:.color(DeskColor.accent))
-        guard let frame else {
+        guard let display else {
             context.draw(Text(waiting ? L("Waiting for a hardware edge"):L("No trigger records yet")).font(.headline).foregroundColor(DeskColor.muted),
                          at:CGPoint(x:w/2,y:h*0.29))
             return
@@ -723,19 +865,20 @@ struct LiveRefScope:View {
         let left=axis.left
         let pixels=max(2,Int(w))
         for input in [1-source.input,source.input] {
-            let values=frame.millivolts(input)
+            let values=display.tracks[input].mv
             var path=Path()
             func point(_ i:Int) {
                 let p=CGPoint(x:(Double(i)-left)*w/width,y:y(values[i]))
                 if path.isEmpty {path.move(to:p)} else {path.addLine(to:p)}
             }
             if width<=Double(2*pixels) {
-                let first=max(0,Int(floor(left))),last=min(frame.points-1,Int(ceil(left+width)))
+                let first=max(values.startIndex,Int(floor(left))),last=min(values.endIndex-1,Int(ceil(left+width)))
+                guard first<=last else {continue}
                 for i in first...last {point(i)}
             } else {
                 for x in 0..<pixels {
-                    let i=max(0,Int(ceil(left+width*Double(x)/Double(pixels))))
-                    let end=min(frame.points,Int(ceil(left+width*Double(x+1)/Double(pixels))))
+                    let i=max(values.startIndex,Int(ceil(left+width*Double(x)/Double(pixels))))
+                    let end=min(values.endIndex,Int(ceil(left+width*Double(x+1)/Double(pixels))))
                     guard i<end else {continue}
                     var low=i,high=i
                     for j in (i+1)..<end {

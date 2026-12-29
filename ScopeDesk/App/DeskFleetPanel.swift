@@ -398,11 +398,23 @@ struct DeskFleetPanel:View {
                 Text(row.detail).font(.caption).foregroundStyle(DeskColor.muted)
                     .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
             }
+            if let evidence=row.cableSense {
+                Text(verbatim:cableStatus(evidence)).font(.caption).foregroundStyle(DeskColor.muted)
+                    .textSelection(.enabled).help(L("The read-only table check cannot establish purchase of the option. No CableSense output is enabled."))
+            }
         }
         .padding(14).background(DeskColor.panel,in:RoundedRectangle(cornerRadius:9))
         .overlay(RoundedRectangle(cornerRadius:9).stroke(member != nil ? DeskColor.accent.opacity(0.34):DeskColor.line))
     }
 
+    private func cableStatus(_ evidence:CableSenseEvidence)->String {
+        switch evidence.status {
+        case .uniformSection:return L("CableSense unavailable · no calibration data · map {0}",evidence.mapRevision)
+        case .legacyMap:return L("CableSense unavailable · unsupported map {0}",evidence.mapRevision)
+        case .incompleteCalibration:return L("CableSense unavailable · missing channel data")
+        case .calibrationPresent:return L("CableSense · both voltage fields present · option unverified")
+        }
+    }
     private func stateTitle(_ row:FleetDevice)->String {
         switch row.state {
         case .unavailable:return L("Unavailable")

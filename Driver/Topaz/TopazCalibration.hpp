@@ -78,6 +78,29 @@ static_assert(PXIeCalibrationFirst + PXIeCalibrationPages <= PXIeTrimStart &&
               PXIeTrimQuery < PXIeCalibrationHistory && PXIeCalibrationHistory < PXIeAnalogStart &&
               PXIeCalibrationHistoryScalars == 16);
 
+// NI 26.8 map fields 42 and 136. Inspect only the two physical input
+// slots before redaction. A pair of populated fields is evidence of data,
+// never sufficient permission to generate a CableSense pulse.
+struct CableEvidence {
+    uint32_t revision = 0, channels = 0;
+    bool blank = false;
+    static CableEvidence read(const uint8_t *image, uint32_t uniform) {
+        CableEvidence result{};
+        static_assert(sections[0].begin <= 24 && 24 < sections[0].end);
+        static_assert(sections[1].begin == 128 && sections[1].end == 160);
+        if (!(uniform & 1u)) result.revision = image[24];
+        result.blank = (uniform & 2u) != 0;
+        if (result.blank || result.revision < 3 || result.revision == 255) return result;
+        for (unsigned ch = 0; ch < 2; ++ch) {
+            const auto p = image + 128 + ch*4;
+            // Exclude zero, subnormal, NaN, infinity and erased words.
+            const unsigned exponent = (unsigned(p[3] & 0x7f) << 1) | (p[2] >> 7);
+            if (exponent && exponent < 255) result.channels |= 1u << ch;
+        }
+        return result;
+    }
+};
+
 struct Result {
     Error error = Error::context;
     uint32_t offset = missing, count = 0, changes = 0;
@@ -86,6 +109,7 @@ struct Result {
     uint64_t elapsed = 0;
     bool restoredPage = false, restoredPCI = false;
     ServiceRecord externalCal{}, selfCal{};
+    CableEvidence cable{};
     uint8_t image[length]{};
 
     bool ok() const {
@@ -146,7 +170,8 @@ struct Result {
             if (matched != all) error = Error::checksum;
             else if (uniform & mask) error = Error::uniform;
         }
-        if (!ok()) { externalCal = {}; selfCal = {}; clear(); return; }
+        if (!ok()) { externalCal = {}; selfCal = {}; cable = {}; clear(); return; }
+        cable = CableEvidence::read(image, uniform);
         externalCal = (uniform & (1u << 2)) ? ServiceRecord{} : ServiceRecord::read(image + sections[2].begin);
         selfCal = (uniform & (1u << 4)) ? ServiceRecord{} : ServiceRecord::read(image + sections[4].begin);
         clear(0, sections[3].begin);
