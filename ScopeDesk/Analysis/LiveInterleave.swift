@@ -21,6 +21,7 @@ enum LiveInterleave {
     }
     struct Correction:Sendable {
         let fit:Fit
+        let center:Double // common code about which the gain was fitted
         let range:Range<Int> // original sample indices, excludes unsupported ends
         let codes:[Double]   // first value is range.lowerBound
     }
@@ -61,8 +62,8 @@ enum LiveInterleave {
     /// A weak coherent clock can be measurable even when wideband slope
     /// regression is noise dominated. Use only the training half to find
     /// the carrier. No user-entered frequency, no assumed clock standard.
-    private static func frequency(_ x:[Double],_ n:Int)throws -> Double {
-        guard n>=1024 else {throw Failure.weak}
+    static func frequency(_ x:[Double],_ n:Int)throws -> Double {
+        guard n>=1024,n<=x.count else {throw Failure.weak}
         var fft=ScopeDSP.FFT(atLeast:2*n)
         let dc=x.prefix(n).reduce(0,+)/Double(n)
         for k in 0..<n {fft.real[k]=(x[k]-dc)*FFTWindow.hann.weight(k,count:n)}
@@ -183,7 +184,7 @@ enum LiveInterleave {
         guard check.rms<test.rms*0.70,check.rms/check.level<0.025,
               abs(check.level/test.level-1)<0.01 else {throw Failure.noBenefit}
         let fit=Fit(pair:measured,beforeRMS:test.rms,afterRMS:check.rms,tested:hold.count,frequencyHz:hz*rate.ratio)
-        return interleave(lanes,range,fit)
+        return interleave(lanes,range,fit,center:train.center)
     }
 
     /// Use alternating blocks for training and validation. Omit both
@@ -277,12 +278,32 @@ enum LiveInterleave {
         else {throw Failure.noBenefit}
         let fit=Fit(pair:measured,beforeRMS:before,afterRMS:after,
                     tested:blocks.validation.reduce(0){$0+$1.count})
-        return interleave(lanes,range,fit)
+        return interleave(lanes,range,fit,center:center)
     }
 
-    private static func interleave(_ lanes:[[Double]],_ range:Range<Int>,_ fit:Fit)->Correction {
+    /// Test a *fixed* full-rate transform on disjoint evidence. The FIR
+    /// and the midpoint interpolator each need support at both ends.
+    static func verify(_ lanes:[[Double]],_ transform:InterleaveDSP.Transform,
+                       center:Double)throws->(before:Double,after:Double,n:Int) {
+        guard lanes.count==2,let n=lanes.first?.count,n==lanes[1].count,
+              (2048...32768).contains(n),transform.filters.count==2 else {throw Failure.geometry}
+        try Task.checkCancellation()
+        guard lanes.allSatisfy({$0.allSatisfy({abs($0)<508})}) else {throw Failure.clipped}
+        try checkBand(lanes[0],lanes[1])
+        let valid=transform.valid(n)
+        guard valid==radius..<(n-radius) else {throw Failure.geometry}
+        let corrected=try transform.apply(lanes,range:valid,centers:[center])
+        let tested=(2*radius)..<(n-2*radius)
+        let before=Midpoint(lanes[0],lanes[1]).rms([tested])
+        let after=Midpoint(corrected[0],corrected[1]).rms([tested],removed:radius)
+        guard after.isFinite,before.isFinite,after<5,after<=before+0.10
+        else {throw Failure.noBenefit}
+        return (before,after,tested.count)
+    }
+
+    private static func interleave(_ lanes:[[Double]],_ range:Range<Int>,_ fit:Fit,center:Double)->Correction {
         var codes=[Double]();codes.reserveCapacity(2*range.count)
         for j in lanes[0].indices {codes.append(lanes[0][j]);codes.append(lanes[1][j])}
-        return Correction(fit:fit,range:2*range.lowerBound..<2*range.upperBound,codes:codes)
+        return Correction(fit:fit,center:center,range:2*range.lowerBound..<2*range.upperBound,codes:codes)
     }
 }

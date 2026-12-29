@@ -104,10 +104,15 @@ import Foundation
         precondition(worst<4 && worstGain<0.003 && smallest>12)
     }
     static func main()throws {
+        if CommandLine.arguments.count==3,["--buffer","--buffer-pages"].contains(CommandLine.arguments[1]) {
+            try BufferInterleaveTests.replay(CommandLine.arguments[2],pages:CommandLine.arguments[1]=="--buffer-pages")
+            return
+        }
         if CommandLine.arguments.count>1 {
             for path in CommandLine.arguments.dropFirst() {try replay(path)}
             return
         }
+        try BufferInterleaveTests.check()
         var count=0,worstGain=0.0,worstOffset=0.0,worstPhase=0.0,minDB=200.0
         for n in [2048,8192,32768] {
             for mhz in [9.72,19.8,100.0,103.2,331.72,489.63,500] {

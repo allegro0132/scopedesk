@@ -98,6 +98,41 @@ struct ScopeFrame: Sendable {
         }
         return divisor
     }
+    // A Buffer view can correct either pair independently. Keeping the
+    // mask on a sliced CSV prevents a raw fallback from looking filtered.
+    enum BufferView:String,CaseIterable {
+        case first="buffer-fir01",second="buffer-fir23",both="buffer-fir-both"
+        init?(corrected:[Int]) {
+            switch corrected {
+            case [0]:self = .first
+            case [1]:self = .second
+            case [0,1]:self = .both
+            default:return nil
+            }
+        }
+        func applied(_ name:String)->Bool {
+            switch self {
+            case .first:return name==ScopeFrame.pairNames[0]
+            case .second:return name==ScopeFrame.pairNames[1]
+            case .both:return ScopeFrame.pairNames.contains(name)
+            }
+        }
+        func accepts(_ names:[String])->Bool {
+            !names.isEmpty && names.count<=2 && Set(names).isSubset(of:ScopeFrame.pairNames)
+        }
+        func describe(_ info:inout [String:String]) {
+            info["bufferInterleaveView"]=rawValue
+            info["layout"]="candidate01_23"
+            info["encoding"]="fractionalCode"
+            info["timingMode"]="nominal"
+            info["softwareCorrection"]="segmentInterleave"
+            info["samplesPerGroup"]="2"
+            for key in ["orderVerified","timebaseVerified","voltageVerified","calibrated",
+                        "relativeDelayVerified","hardwarePhaseVerified","physicalChannelsVerified"] {
+                info[key]="false"
+            }
+        }
+    }
     enum GroupView:String {
         case original="group-signed10", aligned="group-deskew", tone="group-tone"
         case interleave="module-interleave"
@@ -234,6 +269,20 @@ struct ScopeFrame: Sendable {
             guard expected.allSatisfy({metadata.details[$0.key]==$0.value}) else {
                 throw ScopeError(L("Invalid CSV header, unit, or selection."))
             }
+        }
+        if let key=metadata.details["bufferInterleaveView"],metadata.format != "math" {
+            guard let view=BufferView(rawValue:key),view.accepts(channels),unit=="code",
+                  let dt=intervalS,abs(dt-4e-10)<=4e-15,
+                  metadata.details["moduleGroupView"]==nil else {
+                throw ScopeError(L("Invalid CSV header, unit, or selection."))
+            }
+            var proof=[String:String]()
+            view.describe(&proof)
+            guard proof.allSatisfy({metadata.details[$0.key]==$0.value}),
+                  values.allSatisfy({name,points in
+                      if view.applied(name) {return points.allSatisfy {abs($0)<=4096}}
+                      return points.allSatisfy {(-512...511).contains($0) && Int(exactly:$0) != nil}
+                  }) else {throw ScopeError(L("Invalid CSV header, unit, or selection."))}
         }
         let independent = metadata.details["perCardScale"]=="true"
         let mean = Self.streamMeanSpec(for: channels)
@@ -483,7 +532,7 @@ struct ScopeFrame: Sendable {
         let corrected = unit==display.unit && metadata.details["encoding"]=="fractionalCode" &&
             band != nil && nominalClock &&
             display.accepts(channels,simulated:metadata.details["simulated"]=="true")
-        let group = metadata.format=="math" ? nil:metadata.details["moduleGroupView"]
+        let group = metadata.format=="math" ? nil:(metadata.details["moduleGroupView"] ?? metadata.details["bufferInterleaveView"])
         let suffix = group ?? (corrected ? display.suffix(band:band ?? .fundamental,simulated:metadata.details["simulated"]=="true") :
             (averaged ? "mean-" : "") + (signedDMA ? rawUnit : displayUnit))
         let names = channels.map { unit == "V" ? $0 : "\($0)_\(suffix)" }

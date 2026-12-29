@@ -44,7 +44,9 @@ struct DeskFleetFrontControls:View {
                 ForEach(TomicFrontPreset.bands,id:\.self) {v in Text(verbatim:"\(v) MHz").tag(v)}
             }.frame(width:155)
             Text(verbatim:"CH 0 + CH 1 · DC · 1 MΩ").foregroundStyle(DeskColor.muted)
-            if preset.field != PXIeRollingFront {Text(L("Buffer only")).foregroundStyle(DeskColor.amber)}
+            if preset.field != PXIeRollingFront {
+                Text(preset.rangeMV==1000 ? L("Buffer and hardware trigger"):L("Buffer only")).foregroundStyle(DeskColor.amber)
+            }
         }
     }
 }
@@ -117,11 +119,34 @@ struct DeskFleetBufferHistory:View {
     @State private var editingADC=false
     @State private var interleave:FleetDeskew?
     @State private var page=FullAnalogFile.referencePage
+    @State private var compensate=true
+    @State private var checked:FleetBuffer.Compensation?
+    @State private var rejected:FleetBuffer.SignalKey?
+    private func explanation(_ result:Result<BufferInterleave.Channel,LiveInterleave.Failure>)->String {
+        switch result {
+        case .success(let channel):
+            let f=channel.fit
+            let metrics=String(format:"%+.2f%%  %+.1f ps  %.1f dB",
+                               (f.pair.oddOverEven-1)*100,f.pair.skewPS,f.reductionDB)
+            if let hz=f.frequencyHz {
+                return metrics+" · "+L("Tone at {0} MHz",String(format:"%.3f",hz*1e-6))
+            }
+            return metrics
+        case .failure(.weak):return L("Raw · insufficient signal")
+        case .failure(.clipped):return L("Raw · near clipping")
+        case .failure(.inconsistent):return L("Raw · inconsistent fit")
+        default:return L("Raw · no verified improvement")
+        }
+    }
     private var current:FleetBuffer.Track {capture.tracks.first {$0.id==selected} ?? capture.tracks[0]}
 
     var body:some View {
         let t=current
         let spec=capture.plan.buffer!
+        let key=compensate ? FleetBuffer.SignalKey(t,segment):nil
+        let fit=key==checked?.key ? checked:nil
+        let active=fit?.mode != nil ? fit:nil
+        let pending=key != nil && fit==nil && rejected != key
         return VStack(alignment:.leading,spacing:14) {
             HStack {
                 Label((spec.analog ? L("Analog edge"):L("Internal reference"))+" · 2.5 GS/s/ch",
@@ -169,11 +194,29 @@ struct DeskFleetBufferHistory:View {
                 Button(L("Inspect waveform")) {
                     let plan=capture.plan,member=t.id
                     desk.inspectModule(plan,member:member) { [capture,segment,page] in
-                        try capture.frame(member,segment:segment,page:page)
+                        try capture.frame(member,segment:segment,page:page,compensation:active)
                     }
-                }.disabled(desk.locked).buttonStyle(.borderedProminent)
+                }.disabled(desk.locked || pending).buttonStyle(.borderedProminent)
             }
-            DeskFleetBufferPreview(track:t,segment:segment,page:page)
+            HStack(spacing:14) {
+                Toggle(L("Interleaved ADC correction"),isOn:$compensate)
+                    .toggleStyle(.switch).controlSize(.small)
+                    .help(L("Per segment and input. Shows gain mismatch, ADC skew and validation improvement. The DMA recording stays raw."))
+                if pending {
+                    ProgressView().controlSize(.small)
+                    Text(L("Checking this segment…")).foregroundStyle(DeskColor.muted)
+                } else if let fit {
+                    ForEach(0..<2,id:\.self) {i in
+                        Text(verbatim:ScopeFrame.pairNames[i]+"  "+explanation(fit.view.channels[i]))
+                            .foregroundStyle(i==0 ? DeskColor.accent:DeskColor.amber)
+                            .fixedSize(horizontal:false,vertical:true)
+                    }
+                } else if compensate {
+                    Text(L("Raw · no verified improvement")).foregroundStyle(DeskColor.muted)
+                }
+                Spacer(minLength:0)
+            }.font(.caption.monospacedDigit())
+            DeskFleetBufferPreview(track:t,segment:segment,page:page,compensation:active)
             HStack(spacing:18) {
                 Text(verbatim:"Pair 01").foregroundStyle(DeskColor.accent)
                 Text(verbatim:"Pair 23").foregroundStyle(DeskColor.amber)
@@ -188,6 +231,22 @@ struct DeskFleetBufferHistory:View {
                     .font(.system(.caption,design:.monospaced))
             }
         }
+        .task(id:key) {
+            guard let key,checked?.key != key else {return}
+            checked=nil
+            rejected=nil
+            let worker=Task.detached(priority:.userInitiated) {
+                try FleetBuffer.Compensation(t,segment:key.segment)
+            }
+            do {
+                let value=try await withTaskCancellationHandler(operation:{try await worker.value},
+                                                                onCancel:{worker.cancel()})
+                guard !Task.isCancelled,value.key==key else {return}
+                checked=value
+            } catch {
+                if !Task.isCancelled {rejected=key}
+            }
+        }
     }
 }
 
@@ -195,9 +254,15 @@ private struct DeskFleetBufferPreview:View {
     let track:FleetBuffer.Track
     let segment:Int
     let page:Int
-    struct Bin {
-        var low=Int16(511)
-        var high=Int16(-512)
+    let compensation:FleetBuffer.Compensation?
+    struct Key:Equatable {
+        let source:FleetBuffer.SignalKey?
+        let page:Int
+        let mode:ScopeFrame.BufferView?
+    }
+    struct Bin:Sendable {
+        var low=Double.infinity
+        var high = -Double.infinity
     }
     @State private var rows=[[Bin]]()
     @State private var marker:Double?
@@ -222,29 +287,37 @@ private struct DeskFleetBufferPreview:View {
                 context.stroke(p,with:.color(DeskColor.muted),style:StrokeStyle(lineWidth:1,dash:[4,4]))
             }
         }.background(DeskColor.well,in:RoundedRectangle(cornerRadius:9))
-        .task(id:[track.id.port,segment,page]) {
+        .task(id:Key(source:FleetBuffer.SignalKey(track,segment),page:page,mode:compensation?.mode)) {
             rows=[];marker=nil
             let start=(page-1)*FullAnalogFile.pageSize
-            let n=min(FullAnalogFile.pageSize,FullAnalogRecord.groups-start)
-            let at=track.events[segment].origin.before-start
-            let data=track.retained[segment]
-            let result=await Task.detached(priority:.userInitiated) {
-                let count=min(1200,n)
-                return data.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
-                    var bins=Array(repeating:Array(repeating:Bin(),count:count),count:2)
-                    for j in 0..<(n*4) {
-                        let index=(j/4)*count/n,ch=j%4/2
-                        let word=raw.loadUnaligned(fromByteOffset:start*8+2*j,as:Int16.self)
-                        let y=Int16(littleEndian:word)>>6
-                        if y<bins[ch][index].low {bins[ch][index].low=y}
-                        if y>bins[ch][index].high {bins[ch][index].high=y}
-                    }
-                    return bins
+            let length=min(FullAnalogFile.pageSize,FullAnalogRecord.groups-start)
+            let at=track.events[segment].origin.before
+            let work=Task.detached(priority:.userInitiated) {
+                let data:[[Double]],first:Int
+                if let compensation {
+                    guard compensation.key==FleetBuffer.SignalKey(track,segment) else {throw FleetBuffer.Witness.invalid}
+                    let part=try compensation.view.page(start..<(start+length))
+                    data=part.codes;first=part.groups.lowerBound
+                } else {
+                    data=try track.codes(segment:segment,start:start,count:length)
+                    first=start
                 }
-            }.value
-            guard !Task.isCancelled else {return}
-            rows=result
-            if (0..<n).contains(at) {marker=Double(at)/Double(n)}
+                let n=data[0].count/2,count=min(1200,n)
+                var bins=Array(repeating:Array(repeating:Bin(),count:count),count:2)
+                for i in 0..<2 {
+                    try Task.checkCancellation()
+                    for (k,y) in data[i].enumerated() {
+                        let j=k/2*count/n
+                        if y<bins[i][j].low {bins[i][j].low=y}
+                        if y>bins[i][j].high {bins[i][j].high=y}
+                    }
+                }
+                return (bins,first,n)
+            }
+            let result=await withTaskCancellationHandler(operation:{try? await work.value},onCancel:{work.cancel()})
+            guard !Task.isCancelled,let (bins,first,n)=result else {return}
+            rows=bins
+            if (0..<n).contains(at-first) {marker=Double(at-first)/Double(n)}
         }
     }
 }

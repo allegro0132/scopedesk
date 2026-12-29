@@ -68,7 +68,23 @@ import Foundation
             assertRejected {try SD200LiveRecording.openGroup(url)}
             guard case .buffer(let replay)=try FleetArchive.open(url) else {fatalError("Wrong archive type")}
             precondition(replay.tracks[0].report==track.report && replay.plan==plan && replay.missing.isEmpty)
+            let auto=try FleetBuffer.Compensation(replay.tracks[0],segment:1)
+            assertRejected {try FleetBuffer.Compensation(track,segment:2)}
+            assertRejected {try replay.frame(id,segment:0,page:1,compensation:auto)}
+            let first=try replay.frame(id,segment:1,page:1,compensation:auto)
+            let end=try replay.frame(id,segment:1,page:FullAnalogFile.pages,compensation:auto)
+            let margin=auto.mode==nil ? 0:2*InterleaveDSP.radius
+            precondition(first.first==margin && end.first+end.count==2*FullAnalogRecord.groups-margin)
+            precondition(first.metadata.details["bufferInterleaveView"]==auto.mode?.rawValue)
+            let export=root.appendingPathComponent(tag+"-compensated.csv")
+            try first.csv().write(to:export,options:.withoutOverwriting)
+            let roundTrip=try ScopeFrame.exportedCSV(export,header:ScopeFrame.csvHeader(export),
+                                                     first:0,limit:first.count,raw:false)
+            precondition(first.values==roundTrip.values && roundTrip.nominalClock)
             if !analog {
+                precondition(auto.view.channel(0) != nil)
+                assertRejected {try ScopeFrame.exportedCSV(export,header:ScopeFrame.csvHeader(export),
+                                                          first:0,limit:first.count,raw:true)}
                 let source=FleetDeskew.Source.buffer(replay,1,module:id)
                 let inputs=[id:0],hz=156.25e6
                 assertRejected {try FleetDeskew(.buffer(replay,1),inputs:inputs,toneHz:hz)}

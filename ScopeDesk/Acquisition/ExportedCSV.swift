@@ -39,8 +39,9 @@ extension ScopeFrame {
         let estimate = !math && (suffix == estimatedMV || suffix == modelMV || independent)
         let corrected = fir != nil
         let group=GroupView(rawValue:suffix)
-        let groupRate=group==nil ? nil:groupDivisor(names)
-        let unit = fir?.unit ?? (estimate ? estimatedMV : signedDMA || group != nil ? "code" : averaged ? String(suffix.dropFirst(5)) : suffix)
+        let buffer=BufferView(rawValue:suffix)
+        let groupRate=buffer != nil ? 1:(group==nil ? nil:groupDivisor(names))
+        let unit = fir?.unit ?? (estimate ? estimatedMV : signedDMA || group != nil || buffer != nil ? "code" : averaged ? String(suffix.dropFirst(5)) : suffix)
         guard !averaged || !raw else { throw ScopeError(L("Individual raw codes cannot be recovered from averaged samples.")) }
         let mean = streamMeanSpec(for: names)
         let streamMean = mean != nil
@@ -64,7 +65,12 @@ extension ScopeFrame {
         guard !nominal || corrected || groupRate != nil || ((signedDMA || estimate) && (lanes || paired || streamMean || streamPair != nil)) else {
             throw ScopeError(L("Invalid CSV header, unit, or selection."))
         }
-        if let group {
+        if let buffer {
+            guard nominal,!raw,buffer.accepts(names) else {
+                throw ScopeError(L("Invalid CSV header, unit, or selection."))
+            }
+            valid=nil
+        } else if let group {
             guard nominal,let groupRate,group.accepts(divisor:groupRate,count:names.count),
                   group == .original || !raw else {
                 throw ScopeError(L("Invalid CSV header, unit, or selection."))
@@ -131,6 +137,11 @@ extension ScopeFrame {
                 // Preserve estimates on wide ranges and 10× probe views.
                 if let fir,abs(x)>(fir == .codes ? 4096:1e6) {return fail()}
                 if let group,group != .original,abs(x)>4096 {return fail()}
+                if let buffer {
+                    if buffer.applied(names[i]) {
+                        if abs(x)>4096 {return fail()}
+                    } else if x < -512 || x>511 || Int(exactly:x)==nil {return fail()}
+                }
                 if let valid {
                     guard x >= Double(valid.lowerBound), x <= Double(valid.upperBound),
                           averaged || Int(exactly: x) != nil else { return fail() }
@@ -190,6 +201,7 @@ extension ScopeFrame {
         }
         var details = ["firstSample": String(base), "availableSamples": String(rows)]
         if let group,let d=groupRate {group.describe(&details,divisor:d)}
+        buffer?.describe(&details)
         if simulatedCode { details["simulated"]="true" }
         if signedDMA { details["encoding"] = streamMean ? "mean-signed10" : "signed10" }
         if let divisor=streamPair {

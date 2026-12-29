@@ -67,6 +67,12 @@ After checking calibration, ADC readback and the front ends on both cards, choos
 
 Files ending in `.pxpassive` are synthetic pulse tests. The workbench labels them **SD200 simulation**.
 
+### Automatic interleave correction for full-rate Buffer records
+
+Choose a Buffer recording, module and segment in **Acquisition groups**. **Interleaved ADC correction** is on by default in v339. Each ADC pair reports its gain mismatch, time skew and improvement on independent validation data. A weak periodic signal also shows the carrier frequency. If a check fails, that input keeps its raw codes and displays the reason.
+
+The preview and **Inspect waveform** use the same coefficients across pages. Switching inputs between modules or selecting another segment starts a new check. Both traces omit 80 samples at each end of a corrected segment so the filter always has real samples. Interior pages include neighboring data for filtering. Switch correction off to see the original endpoints. The recording and its DMA files stay raw. Waveform CSV labels `buffer-fir01`, `buffer-fir23` and `buffer-fir-both` identify the corrected inputs. Values are in ADC codes at nominal sample times.
+
 ### Live hardware trigger
 
 In the native Mac app, choose **Hardware trigger** in **Acquisition groups** or **Live**, or press **Shift-Command-T**. Select an initialized PXIe-5160 with both inputs set to 1 Vpp, DC and 1 MΩ at the same bandwidth. Each tab identifies a port and a specific driver service. Opening the window leaves the card idle.

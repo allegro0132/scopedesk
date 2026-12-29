@@ -118,16 +118,52 @@ struct FleetBuffer:Sendable {
         self.plan=plan
         self.tracks=tracks
     }
-    func frame(_ id:FleetBinding,segment:Int,page:Int) throws -> ScopeFrame {
+    struct SignalKey:Equatable,Sendable {
+        let plan:UUID
+        let module:FleetBinding
+        let segment:Int
+        let sourceDigest:String
+        let reference:UInt64
+        init?(_ t:Track,_ index:Int) {
+            guard t.events.indices.contains(index),t.retained.indices.contains(index),
+                  t.report.dataSHA256.indices.contains(index),
+                  t.retained[index].count==8*FullAnalogRecord.groups else {return nil}
+            plan=t.witness.planID
+            module=t.id
+            segment=index
+            sourceDigest=t.report.dataSHA256[index]
+            reference=t.events[index].reference
+        }
+    }
+    struct Compensation:Sendable {
+        let key:SignalKey
+        let view:BufferInterleave
+        init(_ t:Track,segment:Int)throws {
+            guard let key=SignalKey(t,segment) else {throw Witness.invalid}
+            self.key=key
+            view=try BufferInterleave(t.retained[segment])
+        }
+        var mode:ScopeFrame.BufferView? {ScopeFrame.BufferView(corrected:view.corrected)}
+    }
+    func frame(_ id:FleetBinding,segment:Int,page:Int,compensation:Compensation?=nil) throws -> ScopeFrame {
         guard let t=tracks.first(where:{$0.id==id}),(1...FullAnalogFile.pages).contains(page),
               t.events.indices.contains(segment) else {throw Witness.invalid}
         let start=(page-1)*FullAnalogFile.pageSize
         let n=min(FullAnalogFile.pageSize,FullAnalogRecord.groups-start)
-        let data=try t.codes(segment:segment,start:start,count:n)
+        let data:[[Double]],first:Int
+        if let c=compensation {
+            guard c.key==SignalKey(t,segment),c.key.plan==plan.id else {throw Witness.invalid}
+            let slice=try c.view.page(start..<(start+n))
+            data=slice.codes
+            first=slice.groups.lowerBound
+        } else {
+            data=try t.codes(segment:segment,start:start,count:n)
+            first=start
+        }
         let e=t.events[segment]
-        let offset=2*(start-e.origin.before)
+        let offset=2*(first-e.origin.before)
         let names=ScopeFrame.pairNames
-        let details=["card":id.label,"physicalPort":String(id.port),"registryID":t.witness.front.table.registryID,
+        var details=["card":id.label,"physicalPort":String(id.port),"registryID":t.witness.front.table.registryID,
                      "acquisitionGroup":plan.id.uuidString,"commonStart":plan.source.map{"PXI_Trig0 "+$0.label} ?? "none",
                      "layout":"candidate01_23",
                      "encoding":"signed10","samplesPerGroup":"2","orderVerified":"false","timingMode":"nominal",
@@ -136,9 +172,23 @@ struct FleetBuffer:Sendable {
                      "physicalChannelsVerified":"false","calibrated":"false","voltageVerified":"false",
                      "referenceTick":String(e.reference),"tdcWord":String(e.tdcWord),
                      "dataSHA256":t.report.dataSHA256[segment]]
+        if let c=compensation,let mode=c.mode {
+            mode.describe(&details)
+            details["sourceDataSHA256"]=details.removeValue(forKey:"dataSHA256")
+            details["firMarginGroups"]=String(InterleaveDSP.radius)
+            for i in c.view.corrected {
+                guard let fit=c.view.channel(i)?.fit else {throw Witness.invalid}
+                let label=names[i]
+                details[label+"GainRatio"]=String(fit.pair.oddOverEven)
+                details[label+"SkewPS"]=String(fit.pair.skewPS)
+                details[label+"ValidationDB"]=String(fit.reductionDB)
+                details[label+"Check"]=fit.frequencyHz==nil ? "midpoint":"carrier"
+            }
+        }
         return try ScopeFrame(channels:names,values:Dictionary(uniqueKeysWithValues:zip(names,data)),
             unit:"code",startS:Double(offset)*4e-10,intervalS:4e-10,source:"PXIe-5160 · "+id.label+" · "+plan.name,
-            first:start*2,metadata:.init(format:"SD200 module buffer 1",origin:"SD200",record:segment+1,
+            first:first*2,metadata:.init(format:compensation?.mode==nil ? "SD200 module buffer 1":"SD200 module interleave 1",
+                origin:"SD200",record:segment+1,
                 records:t.events.count,totalSamples:2*FullAnalogRecord.groups,details:details))
     }
 }

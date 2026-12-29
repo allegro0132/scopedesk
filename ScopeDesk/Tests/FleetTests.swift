@@ -21,6 +21,22 @@ struct FleetTests {
             try Data((header+"\n"+rows+"\n").utf8).write(to:file)
             return try ScopeFrame.exportedCSV(file,header:ScopeFrame.csvHeader(file),first:0,limit:10,raw:raw)
         }
+        for mode in ScopeFrame.BufferView.allCases {
+            let name=mode.rawValue
+            let header="nominal_time_s,Pair01_\(name),Pair23_\(name)"
+            let a=mode.applied("Pair01") ? "0.375":"-512"
+            let b=mode.applied("Pair23") ? "-1.75":"511"
+            let values="-4e-10,\(a),\(b)\n0,1,2\n4e-10,3,4"
+            let loaded=try read(header,values)
+            precondition(loaded.nominalClock && loaded.metadata.details["bufferInterleaveView"]==name)
+            precondition(String(decoding:loaded.csv(),as:UTF8.self).hasPrefix(header+"\n"))
+            mustFail {try read(header,values,raw:true)}
+            mustFail {try read(header,values.replacingOccurrences(of:"4e-10",with:"8e-10"))}
+            mustFail {try read(header.replacingOccurrences(of:"Pair01",with:"Pair13"),values)}
+            mustFail {try read(header.replacingOccurrences(of:"nominal_",with:""),values)}
+            mustFail {try read(header,values.replacingOccurrences(of:"3,4",with:"5000,5000"))}
+            if mode != .both {mustFail {try read(header,values.replacingOccurrences(of:"3,4",with:"0.3,0.4"))}}
+        }
         let label="nominal_time_s,P0Pair23_group-signed10,P255Pair01_group-signed10"
         let rows="-4e-10,0,-512\n0,1,511\n4e-10,-1,0"
         let replay=try read(label,rows,raw:true)

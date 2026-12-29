@@ -9,6 +9,6 @@ xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACK
     ScopeDesk/Tests/LiveReferenceTests.swift -o "$out/live-ref/decoder"
 "$out/live-ref/decoder" "$out/live-ref/frames.bin"
 "${compiler[@]}" -O -whole-module-optimization "${base[@]}" \
-    ScopeDesk/Analysis/{Measurements,Spectrum,InterleaveDSP,LiveInterleave}.swift \
-    ScopeDesk/Tests/LiveInterleaveTests.swift -o "$out/live-ref/interleave"
+    ScopeDesk/Analysis/{Measurements,Spectrum,InterleaveDSP,LiveInterleave,BufferInterleave}.swift \
+    ScopeDesk/Tests/{LiveInterleaveTests,BufferInterleaveTests}.swift -o "$out/live-ref/interleave"
 "$out/live-ref/interleave"

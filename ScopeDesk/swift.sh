@@ -28,4 +28,4 @@ appSources+=(ScopeDesk/App/{PlotTrackpad,RadioControls,RFPlot,RFTimePlot,VectorP
 appSources+=(ScopeDesk/App/DeskLiveReference.swift)
 # The full model already includes Analysis/*.swift via core. Small offline
 # SD200 binaries also need the shared ADC pair fitter and the FFT it uses.
-sd200+=(ScopeDesk/Analysis/{Measurements,Spectrum,InterleaveDSP,LiveInterleave}.swift)
+sd200+=(ScopeDesk/Analysis/{Measurements,Spectrum,InterleaveDSP,LiveInterleave,BufferInterleave}.swift)
