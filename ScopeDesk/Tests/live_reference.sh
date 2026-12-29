@@ -9,9 +9,13 @@ xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACK
     tests/adc_tone.cpp -o "$out/live-ref/tone"
 "$out/live-ref/tone"
 "$out/live-ref/tone" --fixture > "$out/live-ref/tone.bin"
+xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACKPLANE=1 \
+    tests/adc_map.cpp -o "$out/live-ref/map"
+"$out/live-ref/map"
+"$out/live-ref/map" --fixture > "$out/live-ref/map.bin"
 "${compiler[@]}" -whole-module-optimization "${base[@]}" "${sd200[@]}" ScopeDesk/Acquisition/*.swift \
-    ScopeDesk/Tests/LiveReferenceTests.swift -o "$out/live-ref/decoder"
-"$out/live-ref/decoder" "$out/live-ref/frames.bin" "$out/live-ref/tone.bin"
+    ScopeDesk/Tests/{LiveReferenceTests,ADCMapTests}.swift -o "$out/live-ref/decoder"
+"$out/live-ref/decoder" "$out/live-ref/frames.bin" "$out/live-ref/tone.bin" "$out/live-ref/map.bin"
 "${compiler[@]}" -O -whole-module-optimization "${base[@]}" \
     ScopeDesk/Analysis/{Measurements,Spectrum,InterleaveDSP,LiveInterleave,BufferInterleave}.swift \
     ScopeDesk/Tests/{LiveInterleaveTests,BufferInterleaveTests}.swift -o "$out/live-ref/interleave"

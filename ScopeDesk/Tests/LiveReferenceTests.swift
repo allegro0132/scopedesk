@@ -788,6 +788,7 @@ import Foundation
         try panelOutputChecks(id)
         try temperatureChecks(id)
         try toneChecks(id)
+        try coreMapChecks(id)
         try external(file,id,config)
         try frontIO(file,id,config,band:20)
         for band in [175,300] {
@@ -1068,5 +1069,15 @@ import Foundation
         print("Live REF: 3056 choices, 576 traverse levels, four isolated fits, 36 explicit hysteresis receipts passed")
         try pairs(file,id,config,ordinal:&ordinal,prior:&prior)
         precondition(ordinal==151+9*7+1)
+        for step in 1...16 {
+            let settings=ADCMap.request(id,step)!
+            let deck=try LiveRefDecoder(settings,front:config)
+            let data=try file.read(256+4*settings.points)
+            ordinal+=1
+            let frame=try deck.decode(FullAnalogAudit.words(data,0,16),data,ordinal:ordinal,prior:prior)
+            precondition(frame.hit && frame.firstFrame==nil && frame.tableSHA256==table.sha256)
+            prior=frame.lastReference
+        }
+        print("ADC map DMA: 16 independent trigger, STOP, rearm and readback receipts passed")
     }
 }

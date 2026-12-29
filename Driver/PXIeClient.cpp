@@ -25,6 +25,7 @@
 #include "Tomic/TomicClockInput.hpp"
 #include "Tomic/TomicTemperature.hpp"
 #include "Tomic/TomicTone.hpp"
+#include "Tomic/TomicCoreMap.hpp"
 #include "Tomic/TomicPanelOutput.hpp"
 #include "Tomic/TomicRelock.hpp"
 #include "Tomic/TomicBufferTrace.hpp"
@@ -1001,7 +1002,7 @@ static kern_return_t checkClockInput(PXIeClient_IVars *client,PXIeProbe *probe,I
 static constexpr uint64_t registryCounter(uint64_t);
 template<unsigned N>
 static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args,
-                                topaz::analog::liveRef::Choice request);
+                                topaz::analog::liveRef::Choice request,topaz::tomic::CoreMap *map=nullptr);
 static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,uint64_t selector,
                                     IOUserClientMethodArguments *args) {
     namespace ref=topaz::analog::liveRef;
@@ -1009,10 +1010,14 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
     MethodLock lock(s,selector);
     if (!lock.flag) return kIOReturnBusy;
     ref::Choice request{};
-    if (args->structureOutput || args->structureOutputMaximumSize || args->scalarOutputCount!=16 ||
-        (args->scalarInputCount==4 && !args->scalarInput[3]) ||
-        !s->liveRef.select(args->scalarInput[2],selector==PXIeLiveRefSelfTest,request,
-                          args->scalarInputCount==4 ? args->scalarInput[3]:0) ||
+    const bool diagnostic=selector==PXIeADCMap;
+    const uint64_t extra=args->scalarInputCount==4 ? args->scalarInput[3]:0;
+    const topaz::tomic::CorePoint point{uint32_t(extra)};
+    if (args->structureOutput || args->structureOutputMaximumSize!=(diagnostic?sizeof(topaz::tomic::CoreData):0u) ||
+        args->scalarOutputCount!=16 || (args->scalarInputCount==4 && !extra) ||
+        !s->liveRef.select(args->scalarInput[2],diagnostic || selector==PXIeLiveRefSelfTest,request,
+                          diagnostic ? 0:extra) ||
+        (diagnostic && (point.token()!=extra || !point.accepts(request))) ||
         (request.hold || request.batch)!=(client->refMemory!=nullptr) ||
         (request.hold || request.batch)!=(client->refStop!=nullptr))
         return kIOReturnBadArgument;
@@ -1024,12 +1029,20 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
         client->ringMemory || s->quarantine) return kIOReturnNotReady;
     PXIeTomicPlan plan{};
     if (!request.plan(s->calibration->image,sizeof s->calibration->image,plan)) return kIOReturnBadArgument;
+    if (diagnostic) {
+        auto map=new topaz::tomic::CoreMap{};
+        if (!map) return kIOReturnNoMemory;
+        map->point=point;
+        const auto rc=runLiveRef<1>(client,probe,args,request,map);
+        delete map;
+        return rc;
+    }
     return request.dual ? runLiveRef<2>(client,probe,args,request):runLiveRef<1>(client,probe,args,request);
 }
 
 template<unsigned N>
 static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args,
-                                topaz::analog::liveRef::Choice request) {
+                                topaz::analog::liveRef::Choice request,topaz::tomic::CoreMap *map) {
     namespace ref=topaz::analog::liveRef;
     auto *s=probe->ivars;
     auto &page=*client->refPage;
@@ -1062,8 +1075,9 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
     bool good=false,abandoned=false,returned=!request.batch;
     for (;;) {
         const auto start=port.nowUS();
-        auto progress=OSDictionary::withCapacity(4);
+        auto progress=OSDictionary::withCapacity(map ? 6:4);
         const bool announced=progress && put(progress,"PXIeLiveRefInFlight",request.ordinal) &&
+            (!map || (put(progress,"PXIeADCMapInFlight",map->point.step) && put(progress,"PXIeADCMapRestored",0u))) &&
             (request.clockSource() ||
              (put(progress,"PXIeLiveRefIO",request.io) &&
               put(progress,"PXIeLiveRefVerifiedThrough",journal.ordinal) &&
@@ -1104,10 +1118,20 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
                     good=objects.arms()==request.ordinal-leaseFirst &&
                         objects.arm(bus,s->quarantine,create,acquire,[&](){return sweep->check(journal);});
                 } else if (auto backend=create()) {
-                    acquire(*backend);
+                    bool mapped=true;
+                    if (map) {
+                        using Outcome=topaz::tomic::CoreMap::Outcome;
+                        mapped=map->run(pci,port.bar,port,&s->online,s->calibration,s->trim,
+                                        s->attachment.entry,request,[&]() {
+                            acquire(*backend);
+                            if ((bus.flags&topaz::dma::link::retained) || sweep->stage!=3 ||
+                                !sweep->result.restored()) return Outcome::unsafe;
+                            return sweep->hit() ? Outcome::ok:Outcome::failed;
+                        });
+                    } else acquire(*backend);
                     if (bus.flags&topaz::dma::link::retained) s->quarantine=backend;
                     else delete backend;
-                    good=!s->quarantine && sweep->check(journal);
+                    good=mapped && !s->quarantine && sweep->check(journal);
                 }
             }
             pci->Close(probe);
@@ -1208,6 +1232,17 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             }
         }
         good=put(fields,"PXIeLiveRefInFlight",0) &&
+            (!map || (put(fields,"PXIeADCMapInFlight",0u) &&
+                      put(fields,"PXIeADCMapOrdinal",request.ordinal) &&
+                      put(fields,"PXIeADCMapStep",map->point.step) &&
+                      put(fields,"PXIeADCMapStage",map->stage) &&
+                      put(fields,"PXIeADCMapFIFOFailure",map->fifoFault) &&
+                      put(fields,"PXIeADCMapTrimFailure",map->trimFault) &&
+                      put(fields,"PXIeADCMapFailedAt",map->failedAt) &&
+                      put(fields,"PXIeADCMapFrames",map->frames) &&
+                      put(fields,"PXIeADCMapWrites",map->writes) &&
+                      put(fields,"PXIeADCMapRestored",map->returned) &&
+                      put(fields,"PXIeADCMapOK",good && map->stage==5 && map->returned))) &&
             put(fields,"PXIeLiveClockKey",request.clockSource() ? request.io:0u) &&
             (!request.clockSource() || (
                 put(fields,"PXIeLiveClockFirst",external.first) &&
@@ -1322,6 +1357,10 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
         return kIOReturnError;
     }
     s->liveRef=journal;
+    if (map) {
+        args->structureOutput=OSData::withBytes(&map->data,sizeof map->data);
+        if (!args->structureOutput) return kIOReturnNoMemory;
+    }
     return abandoned ? kIOReturnTimeout:kIOReturnSuccess;
 }
 #endif
@@ -2439,7 +2478,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         selector==PXIeEdgeDMABegin || selector==PXIeGateBegin || selector==PXIeComparatorBegin || selector==PXIeSenseStart || selector==PXIeAnalogStart || selector==PXIeFullBegin || selector==PXIeFullPage || selector==PXIeFullCommit || selector==PXIeCrossExport || selector==PXIeCrossTimedExport ||
         (selector>=PXIeRingFour && selector<=PXIeRingLast);
 #ifdef PXIE_FLEET
-    const bool refCall=selector==PXIeLiveRef || selector==PXIeLiveRefSelfTest;
+    const bool refCall=selector==PXIeLiveRef || selector==PXIeLiveRefSelfTest || selector==PXIeADCMap;
     sequenced|=refCall || selector==PXIeClockInput || selector==PXIeBoardTemperature || selector==PXIePanelOutput ||
         selector==PXIeADCTone;
 #endif
@@ -3053,6 +3092,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeLiveBandProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeTemperatureProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeToneProtocol",r->ok() ? uint32_t(PXIeToneVersion):0u) &&
+                put(fields,"PXIeADCMapProtocol",r->ok() ? uint32_t(PXIeADCMapVersion):0u) &&
                 put(fields,"PXIePanelOutputProtocol",r->ok() ? uint32_t(PXIePanelVersion):0u) &&
                 put(fields,"PXIeLiveClockProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeParallelBuffer",r->ok() ? 1u:0u) &&

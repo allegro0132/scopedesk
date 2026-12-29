@@ -44,7 +44,7 @@ int main(int argc,char **argv) {
             (n>=PXIeCalibrationFirst && n<PXIeCalibrationFirst+PXIeCalibrationPages);
         const bool route=
 #ifdef PXIE_FLEET
-            n==PXIeLiveRef || n==PXIeLiveRefSelfTest || n==PXIeClockInput || n==PXIeBoardTemperature || n==PXIePanelOutput || n==PXIeADCTone ||
+            n==PXIeLiveRef || n==PXIeLiveRefSelfTest || n==PXIeClockInput || n==PXIeBoardTemperature || n==PXIePanelOutput || n==PXIeADCTone || n==PXIeADCMap ||
 #endif
             n==PXIeTopazRecheck || n==PXIeSenseStart || n==PXIeSenseQuery ||
             (n>=PXIeComparatorBegin && n<=PXIeComparatorStop) ||

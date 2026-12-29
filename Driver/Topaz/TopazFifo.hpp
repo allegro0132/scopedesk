@@ -222,6 +222,9 @@ class Reader {
 public:
     Reader(PCI *device, uint8_t barIndex, Timer &clock, Record &rec,const uint32_t *attached=nullptr)
         : pci(device), bar(barIndex), timer(clock), r(rec), start(timer.nowUS()), online(attached) {}
+    // A timeout can precede a missing release read. Preserve the first
+    // diagnostic while telling enclosing operations to cease BAR traffic.
+    bool disconnected() const {return !connected;}
     void run() {
         if (!ready() || !active()) return;
         set(config);

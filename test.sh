@@ -48,7 +48,7 @@ if ((rolling)); then
 fi
 xcrun --sdk macosx clang++ "${cc[@]}" tests/tomic.cpp -o "$out/tomic-internal"
 "$out/tomic-internal"
-for test in interface_id links topaz topaz_device capabilities survey calibration tomic_tables tomic_timing tomic_health tomic_setup tomic_trig_bnc tomic_trigger_filter tomic_adjust tomic_readback adc_tone tomic_caps tomic_trigger analog analog_edge bandwidth short_grid burst_grid sense_choice fine_input record_levels sense passive_window full_analog segmented tomic_pair tomic_coupled tomic adc fifo response dma_map dma_link dma_payload dma_stamp dma_events dma_recovery finite_record timed_record dma_wave live_window stream_blocks stream_ring bulk_turns bulk_seek; do
+for test in interface_id links topaz topaz_device capabilities survey calibration tomic_tables tomic_timing tomic_health tomic_setup tomic_trig_bnc tomic_trigger_filter tomic_adjust tomic_readback adc_tone adc_map tomic_caps tomic_trigger analog analog_edge bandwidth short_grid burst_grid sense_choice fine_input record_levels sense passive_window full_analog segmented tomic_pair tomic_coupled tomic adc fifo response dma_map dma_link dma_payload dma_stamp dma_events dma_recovery finite_record timed_record dma_wave live_window stream_blocks stream_ring bulk_turns bulk_seek; do
     xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 "tests/$test.cpp" -o "$out/$test"
     "$out/$test"
 done

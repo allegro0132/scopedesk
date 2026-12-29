@@ -120,9 +120,10 @@ template<class PCI,class Timer> struct Probe {
         f.attempted=f.diagnostic=true;
         f.source=fifo::Source::normal;
         f.sequence=uint16_t(s.filled+1);
-        fifo::detail::Reader<PCI,Timer>(c.pci,c.bar,c.timer,f,c.online).run();
+        fifo::detail::Reader<PCI,Timer> reader(c.pci,c.bar,c.timer,f,c.online);
+        reader.run();
         s.fifoWrites+=f.writes;
-        if (f.error==fifo::Error::read) c.lost=true;
+        if (reader.disconnected()) c.lost=true;
         if (!f.filled() || f.initial!=fifoIdle || f.final!=fifoIdle ||
             f.previous || f.adc!=0x8e0 || f.pll) {
             s.fifoFault=uint32_t(f.error);

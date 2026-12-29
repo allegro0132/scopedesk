@@ -386,6 +386,9 @@ struct Capture {
         dma::Report s{};
         if (dma::snapshot(pci,bar,timer,start,s,online)!=dma::Error::none) {
             r.lastOffset=s.lastOffset; r.last=s.last; r.reads=s.reads;
+            // Let compound captures suppress subsequent BAR cleanup
+            // even if the missing read occurred inside the DMA snapshot.
+            if (s.error==dma::Error::disconnected) lost=true;
             return r.fail(Error::identity);
         }
         r.reads=s.reads;

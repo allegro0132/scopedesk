@@ -94,7 +94,7 @@ inline bool permitsTrim(const TrimProof *proof,uint64_t selector) {
     if (!proof->ok()) return false;
 #if defined(PXIE_FLEET)
     if (selector==PXIeLiveRef || selector==PXIeLiveRefSelfTest || selector==PXIeClockInput || selector==PXIeBoardTemperature ||
-        selector==PXIePanelOutput || selector==PXIeADCTone) return true;
+        selector==PXIePanelOutput || selector==PXIeADCTone || selector==PXIeADCMap) return true;
 #endif
     return selector==PXIePFI1Continuous || selector==PXIeClockAlign || selector==PXIeTopazRecheck || selector==PXIeSenseStart || selector==PXIeSenseQuery ||
         (selector>=PXIeComparatorBegin && selector<=PXIeComparatorStop) ||
@@ -114,6 +114,8 @@ inline bool permitsTrim(const TrimProof *proof,uint64_t selector) {
 static_assert(PXIeTrimStart>=PXIeCalibrationFirst+PXIeCalibrationPages &&
               PXIeTrimQuery<PXIeAnalogStart && TrimProof::writeLimit<=PXIeStreamMaxWrites);
 template<class PCI,class Timer> class ApplyTrim {
+    // Reuse this exact serial protocol for fixed, reversible core identification.
+    template<class,class> friend class CoreVisit;
     using Capture=record::Capture<PCI,Timer,true,true>;
     TrimProof &p;
     record::Result &r;

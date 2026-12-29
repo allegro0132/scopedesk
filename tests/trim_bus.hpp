@@ -28,7 +28,7 @@ struct Chip: AnalogBus {
     uint32_t id=0x41c,control=0x184,selected=0,sendValue=0,query=0,reply=0,active=0;
     unsigned serialStep=0,queries=0,mutate=0,stuck=0,invalid=0,commands=0,ignored=0;
     unsigned delayed=0,slow=0,stall=0,mismatch=0;
-    bool corruptAfter=false,reading=false,waiting=false;
+    bool incremental=false,corruptAfter=false,reading=false,waiting=false;
     std::vector<std::pair<unsigned,unsigned>> trace;
     void delayUS(unsigned u) {
         assert(cmd==2 && u==500 && !waiting && !reading);
@@ -48,7 +48,8 @@ struct Chip: AnalogBus {
                 if (l.busy) { --l.busy; return 1; }
                 if (l.go) {
                     if (!corruptAfter) {
-                        l.offset=l.og; l.gain=l.gg; l.phase=l.pg;
+                        l.offset=l.og;
+                        if (!incremental) {l.gain=l.gg; l.phase=l.pg;}
                     }
                 }
                 return 0;
@@ -76,16 +77,17 @@ struct Chip: AnalogBus {
         if (r==0x8f) { assert(v<=4); selected=v; return; }
         assert(selected && selected<=4);
         auto &l=chip[selected-1];
+        if (incremental) assert(r==0xa0 || r==0x90);
         switch (r) {
             case 0x93: assert(v==7); l.trimmer=v; break;
             case 0xa0: assert(v<1024); l.og=v; break;
             case 0xa2: assert(v<1024); l.gg=v; break;
             case 0xa4: assert(v<1024); l.pg=v; break;
             case 0x90:
-                assert(!l.go ? v==0xa8 : !v);
+                assert(!l.go ? v==(incremental?0x08u:0xa8u) : !v);
                 if (v) {
                     ++active;
-                    assert(active==selected);
+                    assert(incremental || active==selected);
                     l.busy=stuck==active?200:active-1;
                 } else assert(!l.busy);
                 l.go=v;

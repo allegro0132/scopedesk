@@ -3571,8 +3571,64 @@ extension TopazClient {
         }
     }
 
+    private final class CoreTrial {
+        let setup:ADCMap.Setup
+        let step,ordinal:Int
+        var receipt:ADCMap.Receipt?
+        init(_ setup:ADCMap.Setup,step:Int,ordinal:Int) {
+            self.setup=setup;self.step=step;self.ordinal=ordinal
+        }
+    }
+
+    func adcMap(lease:FleetCoordinator.Lease,stop:StreamStop)throws->ADCMap {
+        guard let module,lease.operation == .liveReference,lease.devices==[module],
+              !lease.cancelled(module),!stop.requested else {throw SD200Plan.changed}
+        let scan=try Chassis.scan(),card=try target(scan,cold:false),p=card.probe
+        let firstOrdinal=p["LiveRefOrdinal"] ?? 0
+        guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable && $0.supportsInternalCal}),
+              (0...(Int(UInt32.max)-PXIeADCMapSteps)).contains(firstOrdinal),
+              p["ADCMapProtocol"]==PXIeADCMapVersion,(p["ADCMapInFlight"] ?? 0)==0,
+              p["PCICommand"]==0,(p["LiveRefInFlight"] ?? 0)==0,
+              (p["LiveRefVerifiedThrough"] ?? 0)==firstOrdinal,
+              try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+        let front=try captureFront(card,binding:module.serviceID)
+        let setup=try ADCMap.Setup(front.table,id:module)
+        var first=true,rows=[ADCMap.Measurement]()
+        for step in 1...PXIeADCMapSteps {
+            guard let q=ADCMap.request(module,step),!stop.requested,!lease.cancelled(module)
+            else {throw ADCMap.invalid}
+            let trial=CoreTrial(setup,step:step,ordinal:firstOrdinal+step)
+            try liveRefSession(q,lease:lease,stop:stop,first:&first,calibration:nil,core:trial) {frame in
+                guard frame.settings==q,frame.hit,frame.ordinal==trial.ordinal,frame.segment==0,
+                      frame.pair==nil,frame.tableSHA256==setup.digest,let r=trial.receipt
+                else {throw ADCMap.invalid}
+                rows.append(try ADCMap.Measurement(r,reference:frame.reference,samples:frame.bytes))
+                return false
+            }
+            guard rows.count==step else {throw ADCMap.invalid}
+        }
+        return try ADCMap(rows,setup:setup)
+    }
+
+    private func coreCapture(_ conn:io_connect_t,_ card:Endpoint,_ trial:CoreTrial,
+                             ticket:UInt64)throws->[UInt64] {
+        guard let tag=ADCMap.token(trial.step),trial.receipt==nil else {throw ADCMap.invalid}
+        let input=[Self.api,card.registryID,ticket,tag]
+        var reply=[UInt64](repeating:0,count:16)
+        var n=UInt32(reply.count),bytes=Int(PXIeADCMapBytes)
+        var output=[UInt64](repeating:0,count:bytes/8)
+        let rc=output.withUnsafeMutableBytes { raw in
+            IOConnectCallMethod(conn,UInt32(PXIeADCMap),input,UInt32(input.count),nil,0,
+                                &reply,&n,raw.baseAddress,&bytes)
+        }
+        guard rc==KERN_SUCCESS else {throw error("ADC mapping stopped at step \(trial.step). Check module recovery before use",rc)}
+        guard n==16,bytes==PXIeADCMapBytes else {throw ADCMap.invalid}
+        trial.receipt=try ADCMap.Receipt(output,setup:trial.setup,step:trial.step,ordinal:trial.ordinal)
+        return reply
+    }
+
     private func liveRefSession(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,
-                       first:inout Bool,calibration:LiveRefCalibrationRun?,
+                       first:inout Bool,calibration:LiveRefCalibrationRun?,core:CoreTrial?=nil,
                        receive:(LiveRefFrame)throws->Bool) throws {
         guard let module,module==settings.id,name=="A",lease.operation == .liveReference,
               lease.devices==[module],settings.choice != nil else {throw SD200Plan.changed}
@@ -3593,6 +3649,16 @@ extension TopazClient {
               ordinal==0 ? prior==0 : (p["LiveRefReady"]==1 && p["LiveRefRestored"]==1 &&
                 p["LiveRefRetained"]==0 && p["LiveRefReference"] != nil) else {throw SD200Plan.changed}
         let front=try captureFront(card,binding:module.serviceID)
+        if let core {
+            guard core.setup.id==module,core.setup.digest==front.table.sha256,core.ordinal==ordinal+1,
+                  settings==ADCMap.request(module,core.step),calibration==nil,
+                  p["ADCMapProtocol"]==PXIeADCMapVersion,(p["ADCMapInFlight"] ?? 0)==0,
+                  p["PCICommand"]==0,(p["LiveRefInFlight"] ?? 0)==0,
+                  (p["LiveRefVerifiedThrough"] ?? 0)==ordinal,
+                  core.step==1 || (p["ADCMapOrdinal"]==ordinal && p["ADCMapStep"]==core.step-1 &&
+                                   p["ADCMapOK"]==1 && p["ADCMapRestored"]==1)
+            else {throw ADCMap.invalid}
+        }
         if let correction=settings.correction {
             guard let hash=front.table.sha256,
                   LiveRefAlignmentCache.load(module,source:settings.source,hash:hash)==correction
@@ -3650,7 +3716,9 @@ extension TopazClient {
                 if !again {break}
                 continue
             }
-            let reply=try call(conn,card,selector,count:16,sequence:ticket,route:settings.io.scalar)
+            let reply:[UInt64]
+            if let core {reply=try coreCapture(conn,card,core,ticket:ticket)}
+            else {reply=try call(conn,card,selector,count:16,sequence:ticket,route:settings.io.scalar)}
             if let q=settings.io.clockInput,reply.count==16,reply[0]==UInt64(PXIeStampAPI),
                reply[2]==q.token,reply[15]==0x434c4b31 {
                 let declined=try ClockCheck(reply,id:module,request:q)
@@ -3673,6 +3741,7 @@ extension TopazClient {
             let bound=try after.fleetEndpoint(module)
             guard frame.verified(bound.probe,epoch:epoch),FleetNative.failure(bound.probe)==nil,
                   try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+            if let core,core.receipt?.matches(bound.probe) != true {throw ADCMap.invalid}
             prior=frame.lastReference
             ordinal=frame.ordinal
             guard try receive(frame) else {break}

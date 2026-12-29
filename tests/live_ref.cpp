@@ -353,7 +353,7 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
     assert(d.observedFill==bool(quarter));
     assert(!run->finish(book,456,*page,reply) && !book.select(request,self,choice));
     assert(!memcmp(reply,page.get(),sizeof reply));
-    assert(book.pending && book.permits(PXIeLiveRef) && !book.permits(PXIeInputBegin));
+    assert(book.pending && book.permits(PXIeLiveRef) && book.permits(PXIeADCMap) && !book.permits(PXIeInputBegin));
     assert(!book.permits(PXIePFI1Continuous) && !book.permits(PXIeJointBegin));
     const unsigned groups=hit?tiles*lr::tile:0;
     if (hit && input && rising && !self) {
@@ -588,4 +588,8 @@ int main(int argc,char **argv) {
     puts("Live REF: 3056 passive setpoints, 576 traverse requests and all four comparators at three explicit widths passed");
     pairTests(cal,s,book,argc==2?&file:nullptr);
     test(cal,s,book,1,1,false,true,false,0,argc==2?&file:nullptr);
+    // The map experiment always uses a fresh, non-batched half-depth
+    // trigger. Exercise the restored journal across all sixteen leases.
+    for (unsigned i=0;i<16;++i)
+        test(cal,s,book,16,1-i/8,true,true,true,0,argc==2?&file:nullptr,false,0,nullptr,false,1000,nullptr,2);
 }

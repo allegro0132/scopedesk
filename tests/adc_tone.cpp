@@ -38,7 +38,7 @@ struct Bus:RecordBus {
     Steps steps;
     unsigned serial=0,inject=0,registerFault=0,miss=0,words=0,phase=0,source=0x80;
     unsigned waitsCount=0,skipped=0,stop=0,drop=0,removed=0,hi=0,lo=0;
-    bool natural=false,failed=false,badRelease=false;
+    bool natural=false,failed=false,badRelease=false,loseRelease=false;
     Bus() {
         reg(0x2024c)=2;
         reg(0x2160)=1;reg(0x2260)=2;
@@ -98,6 +98,7 @@ struct Bus:RecordBus {
             } else {
                 assert(v==1);
                 reg(a)=0x60202004;
+                if (loseRelease && phase==miss) drop=io+1;
             }
         }
     }
@@ -172,6 +173,11 @@ int main(int argc,char **argv) {
         Bus x;x.miss=i;
         auto s=x.test(good);
         assert(s.filled==i-1 && s.healthy && s.returned && x.source==0x80 && x.reg(0x2024c)==2);
+    }
+    {
+        Bus x;x.miss=4;x.loseRelease=true;
+        auto s=x.test(good);
+        assert(!s.returned && !s.healthy && x.failed && x.cmd==0);
     }
     for (unsigned i=1;i<=b.serial;++i) {
         Bus x;x.inject=i;

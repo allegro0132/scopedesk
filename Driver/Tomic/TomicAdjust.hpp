@@ -30,6 +30,9 @@ struct TrimDelta {
 };
 
 class TrimSession {
+    // CoreVisit alone may seed an incremental transaction with four
+    // just-read, verified register triples on a disconnected module.
+    template<class,class> friend class CoreVisit;
 public:
     using Values=PXIeTomicTrim[4];
     enum class Fault { none, invalid, stage, read, disconnected, busy, clock, clear, reentry };
