@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include "../../Shared/Headers/TopazAPI.h"
+#include "TopazClock.hpp"
 
 // The small FIFO used by tTopazFIFOCalibration and tTopazADCPhaseParityCalibration.
 // No timestamps, DRAM, bus master, DMA, user-controlled addresses or scale factors.
@@ -140,7 +141,7 @@ class Reader {
         // The serial bus is separate. No serial access or analog switching here.
         if (!matches(0,0xc0107ad0) || !matches(0x10ac,0x76d01093) ||
             !matches(0x448,32) || !matches(0x20000,0x4f68696f) ||
-            !matches(0x20010,0x728) || !matches(0x20e00,PXIeClockControl) ||
+            !matches(0x20010,0x728) || !matches(0x20e00,dma::expectedClock(timer,0)) ||
             !matches(0x20e04,0x10211) || !matches(0x20e08,0x80000440) ||
             !matches(0x21030,0xd3) || !read(0x20e14,r.pll) || !read(0x20100,r.adc))
             return false;

@@ -106,3 +106,11 @@ static inline uint64_t PXIeFleetJointRequest(uint32_t slots,uint32_t port,uint32
         port==4 || source==4 || count<2 || count>255) return 0;
     return (UINT64_C(0x464a)<<48)|((uint64_t)port<<40)|((uint64_t)source<<32)|((uint64_t)count<<16)|slots;
 }
+
+// Isolated disconnected self-test only. The 0x4244 tag cannot turn
+// a passive group into a step. Both endpoints require this separate
+// request AND the fixed unfiltered CH 0 rising 0 mV (or receive) token.
+static inline uint64_t PXIeBufferTestRequest(uint32_t port,uint32_t source) {
+    const uint64_t key=PXIeFleetJointRequest(2,port,source,2);
+    return key ? key^(UINT64_C(0x040e)<<48):0;
+}

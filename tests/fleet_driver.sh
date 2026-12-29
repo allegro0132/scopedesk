@@ -9,6 +9,18 @@ xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror tests/fleet.cpp -o "
 "$out/table"
 xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror tests/calibration.cpp -o "$out/calibration"
 "$out/calibration"
+xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \
+    tests/clock_input.cpp -o "$out/clock-input"
+"$out/clock-input"
+xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \
+    tests/clock_relock.cpp -o "$out/clock-relock"
+"$out/clock-relock"
+xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \
+    -DPXIE_FLEET=1 tests/tomic_readback.cpp -o "$out/fleet-trim-access"
+"$out/fleet-trim-access"
+xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \
+    tests/buffer_progress.cpp -o "$out/buffer-progress"
+"$out/buffer-progress"
 xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror tests/live_depth.cpp -o "$out/live-depth"
 "$out/live-depth"
 xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \

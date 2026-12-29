@@ -1,5 +1,9 @@
 # NI SD200 · Mac 直连 PXIe-8379 和 PXIe-5160
 
+使用 [CLK IN 检测与单次采集](docs/clock-input.md) 可选择 10 MHz 外部参考或 1.25–2.5 GHz 采样时钟。每次检测和采集后都恢复 PXI_Clk10。请先核对信号源的幅度与负载，不要直接把 CLK OUT 接到 CLK IN。
+
+两张兼容卡支持[同时回传 Buffer 有限记录](docs/live-io.md#clk-in-与有限记录)。面板显示合计速率与两卡的传输计数进度，两卡均通过校验后才发布记录。
+
 **硬件触发** 提供[本卡自校准和实时交织补偿](docs/native-selfcal.md)。仅在本卡全部断线、1 Vpp 直流高阻 20 MHz 档做机内校准。实时显示逐输入检查增益和时差，导出时保留原始数据。
 
 在 **采集组** 或 **Live** 中选择 [硬件触发](docs/live-reference.md)（⇧⌘T），每张卡可独立选择 CH 0、CH 1、TRIG 或 PFI 0/1，使用[模拟触发抑制和事件输出](docs/live-io.md)。每次命中都更新两路全速波形，最近 32 帧保存在内存。孤立事件用默认的 **单段**。三个记录长度都支持 [双段连收](docs/live-reference.md#双段连收)，同一轮约 4 秒内收齐两个沿后一起读回，组间仍有间隙。可选[硬件触发释抑](docs/live-reference.md#硬件触发释抑)来限定组内两沿的最短间隔。需要连续历史时用 [Live 滚动采集](docs/live.md)。

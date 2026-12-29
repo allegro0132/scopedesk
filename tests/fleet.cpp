@@ -52,6 +52,16 @@ int main() {
         assert(!solo.joint(word,slots,0,tx) && !old.joint(word,slots,0,tx));
     }
     for (const auto &source:three) for (const auto &member:three) {
+        bool tx=false;
+        const auto token=source.port==member.port ? 0x2102u:3u;
+        const auto test=PXIeBufferTestRequest(member.port,source.port);
+        assert(group.bufferTest(test,2,member.port,token,tx) && tx==(token==0x2102u));
+        assert(!group.joint(test,2,member.port,tx));
+        assert(!group.bufferTest(test,2,member.port,token+1,tx));
+        assert(!group.bufferTest(test,4,member.port,token,tx));
+        assert(!group.bufferTest(test^(1ull<<24),2,member.port,token,tx));
+        assert(!group.bufferTest(PXIeFleetJointRequest(2,member.port,source.port,2),2,member.port,token,tx));
+        assert(!solo.bufferTest(test,2,member.port,token,tx));
         auto r=PXIeFleetRollingRequest(65535,member.port,source.port,3);
         assert(r>>48==0x464c && uint8_t(r>>40)==member.port && uint8_t(r>>32)==source.port);
         assert(uint16_t(r>>16)==3 && uint16_t(r)==65535 && r!=PXIeRollingPairRequest(65535));

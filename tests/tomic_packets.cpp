@@ -1,10 +1,18 @@
 #include "joint_pages.hpp"
+#ifdef PXIE_TEST_BUFFER_TRACE
+#include "trim_bus.hpp"
+#endif
 
 static void trial(std::ofstream *file,unsigned failA=0,unsigned failB=0,bool moved=false,unsigned key=33,unsigned issue=0,
                   unsigned mA=500,unsigned kA=300,unsigned mB=100,unsigned kB=175,
                   bool previewOnly=false) {
+#ifdef PXIE_TEST_BUFFER_TRACE
+    auto cal=terminatedBands(withBands(fixture()));
+    auto table=terminatedBands(withBands(fixture(500)));
+#else
     auto cal=withBands(tableFixture());
     auto table=withBands(withCaps(tableFixture(),0,0x72a8,0x4193));
+#endif
     auto sweep=frontCheck(cal,mA,kA),otherSweep=frontCheck(table,mB,kB);
     if (file) {
         auto write=[&](const AnalogCal &c,const analog::Sweep &s,unsigned id) {
@@ -15,6 +23,12 @@ static void trial(std::ofstream *file,unsigned failA=0,unsigned failB=0,bool mov
             file->write(reinterpret_cast<const char *>(meta),sizeof meta);
             for (auto &f:s.frame) file->write(reinterpret_cast<const char *>(f.raw),sizeof f.raw);
             file->write(reinterpret_cast<const char *>(c.image),sizeof c.image);
+#ifdef PXIE_TEST_BUFFER_TRACE
+            auto chip=std::make_unique<Chip>();
+            auto trim=exercise(*chip,c,true);
+            trim.encode(meta,id);
+            file->write(reinterpret_cast<const char *>(meta),sizeof meta);
+#endif
         };
         write(cal,sweep,456); write(table,otherSweep,457);
     }
@@ -100,6 +114,12 @@ int main(int argc,char **argv) {
         out.open(argv[1],std::ios::out|std::ios::binary|std::ios::trunc);
         assert(out);
     }
+#ifdef PXIE_TEST_BUFFER_TRACE
+    assert(argc==2 && key==33);
+    trial(&out,0,0,false,key,0,1000,20,1000,20);
+    assert(out.good());
+    return 0;
+#endif
     trial(argc>=2 ? &out:nullptr,0,0,false,key);
     if (argc>=2) {
         assert(uint64_t(out.tellp())==2*(144+PXIeAnalogBytes+sizeof(AnalogCal::image)+8*(co::words+16)+sizeof(fast::Page)*fast::Page::total));

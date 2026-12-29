@@ -276,6 +276,16 @@ enum FleetDesktopTests {
         window.close()
     }
     static func main() async throws {
+        let testID=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
+        let command=["live-ref-clock","9","0x1c8","273","1","falling","40","4096","1","pre75","sample","1500000000"]
+        let (preset,clockArms)=try LiveRefCLI.settings(command,id:testID)
+        precondition(preset.io.clockInput?.hz==1500000000 && preset.hold && !preset.batch &&
+                     preset.quarter==3 && preset.correction==nil && clockArms==1)
+        for (k,arg) in [(4,"trig"),(4,"pfi1"),(8,"2"),(9,"clk-out"),(10,"pxi10"),
+                        (10,"clk10"),(11,"1250000000.0"),(11,"2500000001"),(11,"0")] {
+            var invalid=command;invalid[k]=arg
+            requireFailure {try LiveRefCLI.settings(invalid,id:testID)}
+        }
         for path in 0...2 {
             var word=PXIeLiveRefControl()
             try withUnsafeMutablePointer(to:&word) {ptr in

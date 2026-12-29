@@ -217,7 +217,8 @@ bool prepare(Receiver &b,record::Origin origin={},record::Holdoff holdoff={},boo
         ((r.quietCursor || e.previousReceiver) ? !(idleReceiver(e.before) && e.admissibleRoute()) : !e.before.safe()) ||
         (series && !e.previousReceiver && (e.before.input!=2 || e.before.route)) ||
         !s.identity() || !e.io.preflight(c) ||
-        !c.get(0x20e00,e.clockBefore) || e.clockBefore!=PXIeClockControl) return r.fail(Error::unsafe);
+        !c.get(0x20e00,e.clockBefore) || e.clockBefore!=e.io.baseClock ||
+        e.clockBefore!=dma::expectedClock(c.timer,0)) return r.fail(Error::unsafe);
     e.stage=2;
     if (!c.setup(true,origin,holdoff,window,depth) || !s.command(2)) return false;
     r.stage=record::Stage::arm;

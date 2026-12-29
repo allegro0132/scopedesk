@@ -10,6 +10,10 @@ Press **Shift-Command-T** for [Live hardware trigger](ScopeDesk/Manual/en/Docs/A
 
 ## Acquisition groups on macOS
 
+Use **Clock input check** on a prepared module to test the backplane, an external 10 MHz reference or a 1.25–2.5 GHz sample clock. **Single with CLK IN** requires a successful check and returns the module to PXI_Clk10. Read the [source and load requirements](docs/clock-input.md) before connecting a source. Do not connect CLK OUT directly to CLK IN.
+
+Two compatible modules can read stopped Buffer records concurrently. Readback reports hardware byte-counter overlap and aggregate throughput. Both modules must pass verification before the recording is published.
+
 In **Hardware trigger**, **Interleaved ADC correction** checks gain, offset and timing skew on each full-rate input. CSV retains all raw samples. Use **Self-calibrate this module** only after warm-up with all cables disconnected. The [internal checks](docs/native-selfcal.md) apply to the current driver binding at 1 Vpp, DC, 1 MΩ, 20 MHz. Factory data stays unchanged.
 
 On compatible two-card group builds, the two devices DMA into separate rolling RAM buffers concurrently. A [30 s run](docs/v327-parallel.json) delivered 553.7 MB/s combined with overlapping progress in 1,148 of 1,148 windows. That measures payload throughput, with circular replay checks and no waveform files.

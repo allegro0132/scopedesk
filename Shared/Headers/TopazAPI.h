@@ -242,6 +242,7 @@ enum {
     PXIeFullCommit,
     PXIeFullMemory = 0x5160f005u,
     PXIeFullBytes = 500864,
+    PXIeBufferTraceTag = 0x42544631, PXIeBufferTraceSlots = 16,
     PXIeFullBatches = 106,
     PXIeFullReceived = 1,
     PXIeFullCommitted = 2,
@@ -472,6 +473,7 @@ enum {
     // A hardware REF sweep is separate from free-running Live and from
     // analog START. Only a fleet driver advertising LiveRefProtocol may arm.
     PXIeLiveRef = 0x3ef10, PXIeLiveRefSelfTest = 0x3ef11,
+    PXIeClockInput = 0x3ef12, PXIeClockInputTag = 0x434c4b00u,
     PXIeLiveRefVersion = 15, PXIeLiveRefWords = 32, PXIeLiveRefPairWords = 40,
     // Per sealed slot, two 16-bit inputs and the usual
     // alignment allowance. The fixed 512 KiB descriptor stays unchanged.

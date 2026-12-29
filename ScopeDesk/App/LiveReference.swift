@@ -14,19 +14,23 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
     var event:Event = .off
     var pin:UInt32=0
     var clockOut=false
+    var clockInput:ClockCheck.Request?
     var dcSlot:UInt32?=nil
     var digital:Bool {source == .pfi0 || source == .pfi1}
-    var analogCorrection:Bool {source == .local && reject == .off}
+    var analogCorrection:Bool {source == .local && reject == .off && clockInput==nil}
     var drives:Bool {event != .off || clockOut}
     var key:UInt32 {
         let io=pxieLiveIOKey(source.rawValue,reject.rawValue,pin,event.rawValue,clockOut ? 1:0)
+        if let clockInput {return io==0 && dcSlot==nil ? clockInput.key:UInt32.max}
         guard let dcSlot else {return io}
         return io==0 ? pxieLiveDCKey(dcSlot):UInt32.max
     }
     var dcMoves:Int {dcSlot==nil || dcSlot==3 ? 0:2}
     var scalar:UInt64? {key==0 ? nil:UInt64(key)}
     var levelScale:Int {source == .trig ? 10:1}
-    var clock:Int {(digital ? 0x10df:0x11df) & ~(clockOut ? 4:0)}
+    var baseClock:Int {clockInput?.source.mux ?? 0x10df}
+    var clock:Int {(baseClock | (digital ? 0:0x100)) & ~(clockOut ? 4:0)}
+    var sampleNS:Double {1e9/Double(clockInput?.rate ?? 2_500_000_000)}
     var eventBytes:Int {digital ? 32:40}
     func label(_ input:Int)->String {
         switch source {
@@ -81,7 +85,9 @@ struct LiveRefSettings: Equatable, Sendable {
         guard io.key != UInt32.max,
               io.dcSlot==nil || (diagnostic && !dual && quarter==2 && points==65536 && !traverse &&
                                 hysteresis == .automatic && !hold && batch),
-              io.key==0 || (batch && quarter>0 && !incompleteTest && (!diagnostic || io.analogCorrection)),
+              io.clockInput != nil ?
+                 (hold && !batch && !dual && !incompleteTest && !diagnostic && !traverse && quarter>0):
+                 (io.key==0 || (batch && quarter>0 && !incompleteTest && (!diagnostic || io.analogCorrection))),
               io.source == .local || input==0,
               !io.digital || (steps==0 && hysteresis == .automatic),
               io.analogCorrection || correction==nil else {return nil}
@@ -121,9 +127,11 @@ struct LiveRefSettings: Equatable, Sendable {
 /// fractional TDC offset. A cursor uses the same left edge as the path.
 struct LiveRefAxis {
     let zero,left,width:Double
+    let sampleNS:Double
     var marker:Double {(zero-left)/width}
     init(_ setup:LiveRefSettings,frame:LiveRefFrame?,zoom:Int) {
         let source=frame?.settings ?? setup
+        sampleNS=source.io.sampleNS
         let total=Double(source.points)
         let before=Double(source.visibleBefore)
         zero=frame?.zero ?? before
@@ -133,7 +141,7 @@ struct LiveRefAxis {
     func sample(_ position:Double,count:Int)->Int {
         max(0,min(count-1,Int((left+position*width).rounded())))
     }
-    func timeNS(_ position:Double)->Double {(left+position*width-zero)*0.4}
+    func timeNS(_ position:Double)->Double {(left+position*width-zero)*sampleNS}
 }
 
 /// Driver monotonic microseconds. No clock conversion to wall time or
@@ -215,7 +223,7 @@ struct LiveRefDecoder {
             entry+=Int(pxieTomicHeldWait(1000,0,0,UInt32(input),UInt32(change),0))
         }
         entryWaitUS=entry
-        if io.key != 0 {
+        if io.key != 0 && io.clockInput==nil {
             guard let route=p.liveIO(code:io.key,key:choice.key) else {throw LiveRefFrame.invalid}
             if let slot=io.dcSlot {
                 guard slot==route.dcSlot,(1...5).contains(slot),route.dcModel.isFinite,
@@ -371,8 +379,8 @@ struct LiveRefDecoder {
               half(6,0)==tdc.lowerBound,half(6,1)==tdc.upperBound,
               hi(7)==1,lo(8)==0xc03,[2,0x3c076].contains(lo(9)),
               hi(9)==(io.digital ? 3:0x46),
-              lo(10)==0x3c076,hi(10)==0x10df,hi(11)==0,lo(23)==1,
-              lo(26)==0x10df,hi(26)==io.clock,hi(28)==Int(io.key),
+              lo(10)==0x3c076,hi(10)==io.baseClock,hi(11)==0,lo(23)==1,
+              lo(26)==io.baseClock,hi(26)==io.clock,hi(28)==Int(io.key),
               lo(27)==commandsBefore+moves*3,hi(27)==writesBefore+moves*7,
               hi(31)==waitBefore+moves*30000,
               lo(28)>0,lo(28)<PXIeInputDefaultUS,(1...maxPolls).contains(polls),
@@ -509,7 +517,7 @@ struct LiveRefFrame: Sendable, Identifiable {
         let a=value(i,input:settings.input)
         return a+(value(i+1,input:settings.input)-a)*(zero-Double(i))
     }
-    func timeNS(_ index:Int)->Double {(Double(index)-zero)*0.4}
+    func timeNS(_ index:Int)->Double {(Double(index)-zero)*settings.io.sampleNS}
     func value(_ index:Int,input:Int) -> Double {
         guard input==0 || input==1,(0..<points).contains(index) else {return .nan}
         let offset=8*(index/2)+4*input+2*(index%2)
@@ -555,8 +563,9 @@ struct LiveRefFrame: Sendable, Identifiable {
         if settings.io.key != 0 {
             guard p["LiveRefIO"]==Int(settings.io.key),p["LiveRefPinsReleased"]==1,
                   p["LiveRefInputActive"]==Int(header[9]>>32),p["LiveRefInputAfter"]==0x3c076,
-                  p["LiveRefClockActive"]==settings.io.clock,p["LiveRefClockAfter"]==0x10df else {return false}
+                  p["LiveRefClockActive"]==settings.io.clock,p["LiveRefClockAfter"]==settings.io.baseClock else {return false}
         }
+        if let q=settings.io.clockInput,!q.verifiedCapture(p) {return false}
         let cleared=header[25]>>32==6
         guard p["LiveRefInitialRaw"]==Int(header[24]),
               p["LiveRefInitialRecords"]==Int(header[25]&0xffffffff),

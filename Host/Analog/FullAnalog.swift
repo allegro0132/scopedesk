@@ -265,6 +265,14 @@ struct FullAnalogAudit {
     private(set) var accepted=0,transfers=0,splits=0,seams=0,anchors=0
     private(set) var maxUS=0,totalUS=0
     private var waitedSeeks=0
+    // Only a validated Fleet joint journal can opt into stopped-window
+    // seek waits. Preserve the historical checks on legacy file formats.
+    private var fleetSeek=false
+    func forFleetReadout() -> Self {
+        var copy=self
+        copy.fleetSeek=marker&0xffff_ffff >= 0x51600130
+        return copy
+    }
     private var hasher=SHA256()
     private var failed=false
     private var retained=[Data(),Data()]
@@ -453,7 +461,7 @@ struct FullAnalogAudit {
                     stream:local>0,routedSeek:read.seek,depth:local>0,records:records.count,
                     bulkWindow:buffer && (plan.length==PXIeBulkWindowBytes || plan.length==PXIePairBufferWindow),
                     pairWindow:layout == .pair && local>0,jointWindow:local>0 && marker>>32 == UInt64(PXIeJointBurstMarker) &&
-                        marker&0xffff_ffff >= UInt64(PXIeJointSeekAPI))
+                        marker&0xffff_ffff >= UInt64(PXIeJointSeekAPI),fleetWindow:local>0 && fleetSeek)
                 if wave.deferredSeek == true { waitedSeeks+=1 }
                 guard wave.payloadQualified,wave.slotOffsetBytes==read.seek,
                       wave.slotStartBytes==index*records[index].depth.span,wave.transferLimit==plan.length

@@ -31,9 +31,9 @@ enum FleetJointTests {
                            timing:.sharedStart,source:ids[0],buffer:.init(segments:2,analog:true))
         var cursor=0
         let frontBytes=144+PXIeAnalogBytes+CalibrationReport.bytes+128
-        func front(_ i:Int) throws -> StreamFrontPlan {
+        func front(_ i:Int,_ input:Data?=nil) throws -> StreamFrontPlan {
             let id=ids[i],name=i==0 ? "A":"B"
-            let start=cursor+slot(i)*frontBytes,data=bytes(i)
+            let start=cursor+slot(i)*frontBytes,data=input ?? bytes(i)
             func words(_ offset:Int,_ count:Int)->[UInt64] {FullAnalogAudit.words(data,start+offset,count)}
             let cal=144+PXIeAnalogBytes,end=cal+CalibrationReport.bytes
             let table=data.subdata(in:start+cal..<start+end)
@@ -51,8 +51,50 @@ enum FleetJointTests {
             let trim=try TomicTrimReport(profile:p,meta:words(end,16))
             return StreamFrontPlan(binding:id.serviceID,table:report,trim:trim,front:f)
         }
+        if ids.count==2 {
+            let fixture=try Data(contentsOf:root.appendingPathComponent("dual.bin"),options:.mappedIfSafe)
+            var test=plan
+            test.members[1].edge = .zero
+            let bench=try FleetJoint(test,ids.indices.map {try front($0,fixture)})
+            let step=PXIeFullBytes+BufferTiming.size
+            let stride=8*bench.words+step*bench.pages+128
+            func at(_ i:Int)->Int {2*frontBytes+stride*i}
+            precondition(fixture.count==at(2))
+            let headers=ids.indices.map {FullAnalogAudit.words(fixture,at($0),bench.words)}
+            for i in ids.indices {try bench.stepHeader(i,Array(headers[i].prefix(16)),headers[i])}
+            try bench.stepHeader(1,Array(headers[1].prefix(16)),headers[1],preview:true)
+            var unmaps=[Int](),phases=[[Int]]()
+            let traces=ids.map(BufferTiming.Trace.init)
+            let proof=try bench.measure(headers,traces:traces,verify:{p in
+                phases.append(p.map {$0["JointPhase"]!})
+            },transfer:{i,cmd,seq,n in
+                if n==0 {
+                    precondition(cmd==bench.begin+2 && seq==107 && unmaps==[0,1])
+                    return (FullAnalogAudit.words(fixture,at(i+1)-128,16),Data())
+                }
+                precondition(cmd==bench.begin+1 && n==PXIeFullBytes)
+                let offset=at(i)+8*bench.words+step*Int(seq-1)
+                let page=fixture.subdata(in:offset..<offset+n)
+                let trace=fixture.subdata(in:offset+n..<offset+step)
+                if seq==1 && i==1 {
+                    for k in [0,1,2,3,4,5,6,7,8,9,10,95,99] {
+                        var d=trace
+                        for j in 0..<8 {d[k*8+j]=255}
+                        reject {try BufferTiming.Trace(ids[1]).append(page,trace:d,page:1)}
+                    }
+                    reject {try BufferTiming.Trace(ids[0]).append(page,trace:trace,page:1)}
+                }
+                try traces[i].append(page,trace:trace,page:Int(seq))
+                return (FullAnalogAudit.words(page,0,16),page)
+            },unmap:{i in unmaps.append(i)})
+            precondition(proof.transfers.transfers==[1378,1378] && proof.transfers.overlappingPairs==1378)
+            precondition(proof.transfers.waitedSeeks==[1,1])
+            precondition(proof.intervalDifferenceTicks==0 && proof.transfers.overlapUS>0)
+            precondition(phases==[[2,2],[3,3],[4,3],[4,4]])
+            print("Buffer timing: C++ step, 2756 TTC windows, corrupt timings and Swift commits passed")
+        }
         for count in 0...2 {
-            let setup=try FleetJoint(plan,ids.indices.map(front))
+            let setup=try FleetJoint(plan,ids.indices.map {try front($0)})
             precondition(setup.choice.key==515 && setup.words==144 && setup.pages==106)
             for i in ids.indices {
                 let route=PXIeFleetJointRequest(2,UInt32(ports[i]),9,UInt32(ids.count))
@@ -120,6 +162,71 @@ enum FleetJointTests {
             },unmap:{i in closed.append(i)},progress:{i,p,total in
                 precondition(total==106 && p+106*i==reads)
             })
+            if ids.count==2 {
+                func parallel(_ issue:Int)throws {
+                    let signals=[DispatchSemaphore(value:0),DispatchSemaphore(value:0)]
+                    var progress=[0,0],unmapped=[Int](),commits=[Int](),phases=[[Int]]()
+                    defer {
+                        precondition(unmapped==[0,1])
+                        if issue != 0 {precondition(commits.isEmpty)}
+                    }
+                    let result=try setup.receive(rows,parallel:true,verify:{fields in
+                        let journal=fields.map {$0["JointPhase"]!}
+                        phases.append(journal)
+                        if journal==[3,3] {
+                            precondition(unmapped==[0,1] && commits.isEmpty)
+                            for p in fields {
+                                precondition(p["JointPages"]==106 && p["JointFrames"]==1378 &&
+                                             p["JointReady"]==0 && p["JointRestored"]==1)
+                            }
+                            if issue==3 {throw ScopeError("Peer receipt mismatch")}
+                        }
+                    },transfer:{i,method,seq,n in
+                        precondition(count==2)
+                        if n==0 {
+                            precondition(unmapped==[0,1] && progress==[106,106] && commits.count==i)
+                            precondition(seq==107 && method==setup.begin+2)
+                            commits.append(i)
+                            return (FullAnalogAudit.words(first,cursor+(i+1)*stride-16*8,16),Data())
+                        }
+                        precondition(n==PXIeFullBytes && method==setup.begin+1 && unmapped.isEmpty)
+                        if seq==1 {
+                            // Neither first page can finish until the other has started.
+                            signals[i].signal()
+                            precondition(signals[1-i].wait(timeout:.now()+3) == .success)
+                        }
+                        let offset=cursor+i*stride+setup.words*8+Int(seq-1)*n
+                        let bytes=first.subdata(in:offset..<offset+n)
+                        var header=FullAnalogAudit.words(bytes,0,16)
+                        if issue==1 && i==1 && seq==3 {header[0]^=1}
+                        return (header,bytes)
+                    },unmap:{i in
+                        unmapped.append(i)
+                        if issue==2 && i==0 {throw ScopeError("Unmap failed")}
+                    },progress:{i,page,total in
+                        precondition(page==progress[i]+1 && total==106)
+                        progress[i]=page
+                    })
+                    precondition(issue==0)
+                    if count<2 {
+                        precondition(result==nil && commits.isEmpty && phases==[[4,4]])
+                    } else {
+                        precondition(commits==[0,1] && phases==[[2,2],[3,3],[4,3],[4,4]])
+                        precondition(result?.tracks.map(\.retained)==group?.tracks.map(\.retained))
+                        precondition(result?.clock==group?.clock)
+                    }
+                }
+                try parallel(0)
+                if count==2 {
+                    for issue in 1...3 {reject {try parallel(issue)}}
+                    print("Dual Buffer: first calls overlapped, 212 pages verified and committed. Three failed groups withheld.")
+                }
+            } else {
+                reject {
+                    _=try setup.receive(rows,parallel:true,verify:{_ in fatalError()},
+                         transfer:{_,_,_,_ in fatalError()},unmap:{_ in fatalError()},progress:{_,_,_ in fatalError()})
+                }
+            }
             cursor+=stride*2
             precondition(closed==Array(ids.indices) && checks==committed.count+1)
             if count<2 {

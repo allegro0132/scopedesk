@@ -3,6 +3,9 @@
 #include "band_fixture.hpp"
 #include "passive_bus.hpp"
 #include "../Driver/Tomic/TomicPairedSession.hpp"
+#ifdef PXIE_TEST_BUFFER_TRACE
+#include "../Driver/Tomic/TomicBufferTrace.hpp"
+#endif
 #include <fstream>
 #include <cstring>
 #include <cstdlib>
@@ -11,6 +14,14 @@
 #endif
 
 struct TraceBus : WaveBus {
+#ifdef PXIE_TEST_BUFFER_TRACE
+    // A short burst of interior counts before the full status sweep.
+    void MemoryRead32(unsigned b,unsigned a,uint32_t *v) {
+        WaveBus::MemoryRead32(b,a,v);
+        if (issues && !stoppedOnce && a==0x21a0 && ++readsTTC<=6) *v=readsTTC*2048;
+        if (issues && !stoppedOnce && a==0x24810 && readsTTC<=6) *v=initial-readsTTC*2048;
+    }
+#endif
     bool source=false,move=false,rising=true;
 #ifdef PXIE_TEST_MODULE_TRACE
     double skew=0;
@@ -77,6 +88,9 @@ static void readSlots(Controller &session,fast::Phase &phase,const Locations &lo
     assert(!std::memcmp(receipt,page.get(),sizeof receipt));
     if (file) file->write(reinterpret_cast<const char *>(page.get()),8*words);
     unsigned calls=0;
+#ifdef PXIE_TEST_BUFFER_TRACE
+    fast::BufferTrace trace{};
+#endif
     auto transfer=[&](auto &request) {
         auto *w=&request;
         using W=std::remove_pointer_t<decltype(w)>;
@@ -84,6 +98,11 @@ static void readSlots(Controller &session,fast::Phase &phase,const Locations &lo
         if (calls==failAt) return false;
         TraceBus d;
         d.source=session.endpoint.sender;
+#ifdef PXIE_TEST_BUFFER_TRACE
+        d.time=calls*100000ull+(d.source ? 0:5);
+        w->traceBuffer=true;
+        if (calls==171) d.confirmStatus=0x53;
+#endif
 #ifdef PXIE_TEST_MODULE_TRACE
         d.skew=d.source ? 0:(id==458 ? -3.625:2.375);
 #endif
@@ -101,6 +120,9 @@ static void readSlots(Controller &session,fast::Phase &phase,const Locations &lo
         assert(w->begin());
         Test rx(&d,7,d,d,w->bus,w);
         rx.run(true);
+#ifdef PXIE_TEST_BUFFER_TRACE
+        assert(w->deferred53==(calls==171) && trace.append(*w));
+#endif
         return w->qualified() && !d.cmd && d.stoppedOnce;
     };
     const uint64_t final=Controller::pageCount+1;
@@ -121,6 +143,12 @@ static void readSlots(Controller &session,fast::Phase &phase,const Locations &lo
         }
         assert(receipt[0]==format && !std::memcmp(page->receipt,receipt,sizeof receipt));
         if (file) file->write(reinterpret_cast<const char *>(page.get()),sizeof(*page));
+#ifdef PXIE_TEST_BUFFER_TRACE
+        assert(!trace.publish(*page,id+1,seq) && !trace.publish(*page,id,seq-1));
+        assert(trace.publish(*page,id,seq) && !trace.publish(*page,id,seq));
+        if (file) file->write(reinterpret_cast<const char *>(&trace),sizeof trace);
+        trace.clear();
+#endif
     }
     assert(!failAt && !signal && session.endpoint.complete() && session.pages.delivered()==Controller::pageCount);
     assert(!session.commit(phase,*page,id+1,final,receipt) && !session.commit(phase,*page,id,final-1,receipt));

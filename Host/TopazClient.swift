@@ -3251,7 +3251,7 @@ extension TopazClient {
     /// Own one signed connection, waveform mapping and control page per
     /// participant. The coordinator never scans the registry during the
     /// bounded hardware handoff. All calls join before any mapping closes.
-    static func moduleJointBuffer(_ lease:FleetCoordinator.Lease,
+    static func moduleJointBuffer(_ lease:FleetCoordinator.Lease,diagnostic:((BufferProof)->Void)?=nil,
                                   progress:(FleetBinding,Int,Int)->Void,
                                   began:()->Void) throws -> FleetBuffer? {
         let ids=lease.devices
@@ -3270,6 +3270,13 @@ extension TopazClient {
         }
         let fronts=try ids.indices.map {i in try roles[i].captureFront(cards[i],binding:ids[i].serviceID)}
         let request=try FleetJoint(plan,fronts)
+        let parallel=ids.count==2 && cards.allSatisfy {$0.probe["ParallelBuffer"]==1}
+        let test=diagnostic != nil
+        if test {
+            guard parallel,request.depth == .two,request.begin==PXIeJointBegin,
+                  request.presets==[1000,1000],(members[0].edge ?? .zero) == .zero,
+                  members[1].edge==nil else {throw invalid}
+        }
         var connections=[io_connect_t]()
         defer {for c in connections {IOServiceClose(c)}}
         for i in ids.indices {
@@ -3324,26 +3331,72 @@ extension TopazClient {
         let calls:[JointExchange.Call]=ids.indices.map {i in
             return {
                 let arm=request.requests[i]
+                let route=test ? PXIeBufferTestRequest(UInt32(ids[i].port),UInt32(ids[0].port)):arm.route
+                let key:UInt64=test ? (i==0 ? 0x2102:3):arm.key
                 let ack=try roles[i].call(channels[i],cards[i],request.begin,count:16,
-                                          sequence:arm.key,route:arm.route)
+                                          sequence:key,route:route)
                 let row=journal(i)
-                try request.header(i,ack,row)
+                if test {try request.stepHeader(i,ack,row)}
+                else {try request.header(i,ack,row)}
                 return row
             }
         }
         guard !lease.cancelled(ids[0]) else {throw SD200Plan.changed}
         began()
-        let journals=try JointExchange.runFixedGroup(maps.map {$0.1.page},slots:request.depth.rawValue,
-            calls:calls,preview:journal,validateReceiver:request.preview,cancelled:{lease.cancelled(ids[0])})
+        let journals:[[UInt64]]
+        if test {
+            journals=try JointExchange.run(a:maps[0].1.page,b:maps[1].1.page,
+                send:calls[0],listen:calls[1],preview:{journal(1)}) {v in
+                try request.stepHeader(1,Array(v.prefix(16)),v,preview:true)
+            }
+        } else {
+            journals=try JointExchange.runFixedGroup(maps.map {$0.1.page},slots:request.depth.rawValue,
+                calls:calls,preview:journal,validateReceiver:request.preview,cancelled:{lease.cancelled(ids[0])})
+        }
         for (_,control) in maps {guard control.close() else {throw invalid}}
-        return try request.receive(journals,verify:verify,transfer:{i,method,sequence,n in
+        let traces=parallel ? ids.map(BufferTiming.Trace.init):nil
+        func transfer(_ i:Int,_ method:Int,_ sequence:UInt64,_ n:Int)throws->([UInt64],Data) {
             guard n==0 || n==PXIeFullBytes else {throw invalid}
             let reply=try roles[i].call(channels[i],cards[i],method,count:16,sequence:sequence)
-            return (reply,n==0 ? Data():Data(bytes:addresses[i],count:n))
-        },unmap:{i in
+            if n==0 {return (reply,Data())}
+            let bytes=Data(bytes:addresses[i],count:n)
+            if let traces {
+                guard sequence<=request.pages,BufferTiming.size<=PXIeDepthMemoryBytes-n else {throw invalid}
+                let proof=Data(bytes:addresses[i].advanced(by:n),count:BufferTiming.size)
+                try traces[i].append(bytes,trace:proof,page:Int(sequence))
+            }
+            return (reply,bytes)
+        }
+        func unmap(_ i:Int)throws {
             try maps[i].0.finishDepth("After group input")
             guard try Chassis.driverBinding(ids[i].registryID)==ids[i].serviceID else {throw invalid}
-        },progress:{i,page,total in progress(ids[i],page,total)})
+        }
+        if let diagnostic,let traces {
+            diagnostic(try request.measure(journals,traces:traces,verify:verify,transfer:transfer,unmap:unmap))
+            return nil
+        }
+        return try request.receive(journals,parallel:parallel,traces:traces,verify:verify,
+            transfer:transfer,unmap:unmap,progress:{i,page,total in progress(ids[i],page,total)})
+    }
+
+    func clockInput(_ q:ClockCheck.Request,lease:FleetCoordinator.Lease)throws->ClockCheck {
+        guard let module,lease.operation == .liveReference,lease.devices==[module] else {throw SD200Plan.changed}
+        let scan=try Chassis.scan(),card=try target(scan,cold:false)
+        guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable && $0.supportsClockCheck}),
+              card.probe["PCICommand"]==0,(card.probe["LiveRefInFlight"] ?? 0)==0,
+              try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        guard try query(conn,card).consumed else {throw SD200Plan.changed}
+        try lease.beginTransfer(module)
+        let words=try call(conn,card,PXIeClockInput,count:16,sequence:q.token)
+        let receipt=try ClockCheck(words,id:module,request:q)
+        let updated=try Chassis.scan(),p=try updated.fleetEndpoint(module).probe
+        guard try Chassis.driverBinding(module.registryID)==module.serviceID,
+              updated.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable && $0.supportsClockCheck}),
+              ["RollingRound","LiveRefOrdinal","LiveRefReference","LiveRefInFlight"].allSatisfy({card.probe[$0]==p[$0]}),
+              receipt.matches(p) else {throw SD200Plan.changed}
+        return receipt
     }
 
     /// Keep ownership across STOP/rearm cycles. The selector is synchronous,
@@ -3400,6 +3453,9 @@ extension TopazClient {
               lease.devices==[module],settings.choice != nil else {throw SD200Plan.changed}
         let scan=try Chassis.scan(),card=try target(scan,cold:false)
         let p=card.probe,epoch=p["RollingRound"] ?? 0
+        if let q=settings.io.clockInput {
+            guard q.qualified(p),calibration==nil else {throw ClockCheck.unqualified}
+        }
         guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
               let priorValue=UInt64(exactly:p["LiveRefReference"] ?? 0),
               try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
@@ -3465,7 +3521,19 @@ extension TopazClient {
                 if !again {break}
                 continue
             }
-            let reply=try call(conn,card,selector,count:16,sequence:ticket)
+            let reply=try call(conn,card,selector,count:16,sequence:ticket,route:settings.io.scalar)
+            if let q=settings.io.clockInput,reply.count==16,reply[0]==UInt64(PXIeStampAPI),
+               reply[2]==q.token,reply[15]==0x434c4b31 {
+                let declined=try ClockCheck(reply,id:module,request:q)
+                guard !declined.canArm,releaseControl() else {throw LiveRefFrame.invalid}
+                try map.finishDepth("Before CLK IN arm")
+                let updated=try Chassis.scan(),new=try updated.fleetEndpoint(module).probe
+                guard declined.matches(new),new["LiveRefInFlight"]==0,
+                      ["LiveRefReference","LiveRefOrdinal","RollingRound","LiveRefIO","LiveRefBatch"].allSatisfy({p[$0]==new[$0]}),
+                      updated.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
+                      try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+                throw ClockCheck.unqualified
+            }
             let groups=Int(reply[3]&0xffffffff)
             guard !settings.dual,groups==0 || groups==settings.points/2 else {throw LiveRefFrame.invalid}
             let bytes=(settings.headerWords+groups)*8
@@ -3479,6 +3547,7 @@ extension TopazClient {
             prior=frame.lastReference
             ordinal=frame.ordinal
             guard try receive(frame) else {break}
+            if settings.io.clockInput != nil {break}
             if let calibration,let hash=front.table.sha256 {
                 do {
                     guard let next=try calibration.next(frame,hash:hash) else {break}

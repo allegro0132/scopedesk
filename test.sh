@@ -357,7 +357,7 @@ tail -1 "$spaced/events.txt"
 rm "$spaced/wait200.bin"
 python3 -B tests/verify_segments.py "$spaced" --long-sixteen
 rm "$spaced/segments-wait200.fixture"
-for receiver in return manual manual_wire termination local_slots oscillator burst burst_wire joint_burst_index joint_train_index joint_burst joint_burst_wire; do
+for receiver in return manual manual_wire termination local_slots oscillator clock_input burst burst_wire joint_burst_index joint_train_index joint_burst joint_burst_wire; do
     xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 "tests/$receiver.cpp" -o "$out/$receiver"
 done
 xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 -DPXIE_TEST_PAGES=1 -Itests/driverkit_dma tests/manual_wire.cpp -o "$out/manual-pooled"
@@ -377,6 +377,7 @@ if [[ -f build/verified-v108/v108-A-calibration.json ]]; then
     python3 -B tests/verify_joint_grid.py --archive build/verified-v108 --session 108 --planner "$out/bandwidth" --grid "$out/joint_burst" > "$burst_dir/serial-108.json"
 fi
 "$out/oscillator"
+"$out/clock_input"
 "$out/joint_burst_wire"
 "$out/joint_burst_wire" "$burst_dir/paired4.bin"
 quad="$fast/test-AB-four.pxjoint"

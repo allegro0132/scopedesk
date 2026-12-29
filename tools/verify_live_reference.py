@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit disconnected Live REF self-tests and passive no-event runs.
+"""Audit disconnected Live REF self-tests, live events and no-event runs.
 
 No IOKit or board access. Reads only explicitly supplied CLI JSON. Uses the
 two per-card scales in each receipt. It cannot certify an absolute BNC
@@ -203,6 +203,23 @@ def _front_io(doc, hi):
     if io is None:
         require(hi[28] == 0, "unexpected front IO")
         return 0, 0, 0x11df
+    if "clockInput" in io:
+        q = io["clockInput"]
+        require(type(q) is dict and set(q) == {"source", "hz"} and type(q["hz"]) is int and
+                hi[0] >= 15 and doc.get("hold") is True and doc.get("batch") is False and
+                not doc.get("correction") and doc["diagnostic"] is False and
+                doc.get("shortPretriggerPercent") in (25, 50, 75) and
+                doc["segmentsPerArm"] == len(doc["receipts"]) == 1 and
+                doc["triggerSource"] == f'CH {doc["input"]}' and io["clockOut"] is False and
+                set(io) == {"clockInput", "source", "reject", "pin", "event", "clockOut"} and
+                all(type(io[k]) is int and io[k] == 0 for k in ("source", "reject", "pin", "event")),
+                "exclusive CLK IN route")
+        if q["source"] == "clk10":
+            require(q["hz"] == 10_000_000 and hi[28] == 0xd00a0000, "external reference")
+            return 0, 0, 0x21df
+        require(q["source"] == "sample" and 1_250_000_000 <= q["hz"] <= 2_500_000_000 and
+                hi[28] == 0x80000000 + q["hz"] - 1_250_000_000, "sample clock")
+        return 0, 0, 0x11dd
     require(hi[0] >= 15 and doc.get("batch") is True and doc.get("shortPretriggerPercent") in (25, 50, 75)
             and set(io) == {"source", "reject", "pin", "event", "clockOut"}, "front IO fields")
     src, reject, pin, event, clk = [io[k] for k in ("source", "reject", "pin", "event", "clockOut")]
@@ -261,17 +278,34 @@ def _geometry(doc, row, version, n):
 
 def quiet(document):
     """Check timing, 64-bit cursors and the absence of event/DMA activity."""
+    return _passive(document, False)
+
+
+def events(document):
+    """Check at least one complete live-ref-fast hit, including its hardware tags."""
+    return _passive(document, True)
+
+
+def _passive(document, expect_hits):
     d, rows, m = document, document["receipts"], document["module"]
     hold = d.get("hold", False)
     batch = d.get("batch", False)
     require(type(batch) is bool and (not batch or hold) and not d.get("traverse", False), "batch mode")
     require(d["diagnostic"] is False and type(hold) is bool and d["verifiedUnmap"] is True and
-            d["hits"] == 0 and type(rows) is list and 1 <= len(rows) <= 1000 and
+            type(rows) is list and 1 <= len(rows) <= 1000 and
             m["registryID"] > 0 and m["serviceID"] > 0, "passive operation")
+    hits = sum(r["triggered"] is True for r in rows)
+    require(type(d["hits"]) is int and d["hits"] == hits and bool(hits) == expect_hits and
+            (not hits or batch and _header(rows[0])[2][0] >= 15 and d["shortPretriggerPercent"]),
+            "passive hit totals")
+    prior = _header(rows[0])[0][14]
+    counts = []
     requested = d["levelMV"]
     level = d.get("programmedMV", requested)
     trim = d.get("correction")
     source, reject, clock = _front_io(d, _header(rows[0])[2])
+    external = (d.get("frontIO") or {}).get("clockInput")
+    base_clock = clock & ~0x100 if external else 0x10df
     scale = 10 if source == 1 else 1
     _key(d["input"], d["rising"], requested/scale)
     if trim is not None:
@@ -294,21 +328,24 @@ def quiet(document):
         no_event = (row["triggered"] is False and row["pointsPerInput"] == row["reads"] == 0 and
                     row["signals"] == [] and row["diagnosticStepUS"] == 0 and
                     all(k not in row for k in ("reference", "tdcOffsetPS", "diagnosticSamples", "diagnosticScales")))
-        require(no_event and lo[0] == 0x52454631 and (4 if batch else 3 if hold else 2) <= hi[0] <= VERSION and
+        hit = row["triggered"] is True
+        require((hit or no_event) and lo[0] == 0x52454631 and (4 if batch else 3 if hold else 2) <= hi[0] <= VERSION and
                 p[1] == m["registryID"] and 0 < first+i == row["ordinal"] < 0xffffffff, "identity")
         tiles = (p[2] >> 48) & 31
         marker = (0x5960 if hi[0] >= 6 else 0x5560) if batch else 0x5460 if hold else 0x5260
         quarter, before, lead, trail = _geometry(d, row, hi[0], tiles*4096)
         slots = 2 if len(p) == 40 else 1
         if hi[0] >= 10:
-            _shape(d, slots, 0)
+            _shape(d, slots, hits)
         if slots == 2:
-            require(quarter and batch and (tiles in (1, 4) or (hi[0] >= 14 and tiles == 16)) and not any(p[32:]), "empty pair")
+            require(quarter and batch and (tiles in (1, 4) or (hi[0] >= 14 and tiles == 16)) and
+                    (hit or not any(p[32:])), "pair timing")
             marker = 0x5a60
         ticket = ((marker+_holdoff(d, hi[0], slots)+quarter*32 | tiles) << 48) | ((first+i) << 16) | key | _width(d, row, hi[0], level)
         require(tiles in (1, 4, 16) and p[2] == ticket, "ticket")
         require(_front_io(d, hi) == (source, reject, clock), "route changed")
-        current = (p[0], tiles, p[5], p[6], p[14], row.get("activeMV"), row.get("rearmMV"))
+        require(prior == p[14] < 1 << 61, "last reference")
+        current = (p[0], tiles, p[5], lo[6], row.get("activeMV"), row.get("rearmMV"))
         if batch:
             if row["cycle"]["firstOrdinal"] == row["ordinal"]:
                 origin = row["ordinal"]
@@ -328,18 +365,25 @@ def quiet(document):
             0 < low < 4095 and 0 < high < 4095)
         require(config == current and levels and
                 60 <= (lo[6] & 65535) < (lo[6] >> 16) <= 200, "setup")
-        require(p[3] == p[11] == hi[12] == p[22] == p[30] == lo[31] == 0 and
-                not any(p[15:21]) and p[14] < 1 << 61 and p[23] == 0x300000001, "unexpected transfer")
-        require(hi[6] == 0x7d7f and p[7] == 0x100000005 and lo[8] == 0xc03 and hi[8] in (32, 40) and
+        require(lo[8] == 0xc03 and
                 lo[9] in (2, 0x3c076) and hi[9] == (3 if source >= 2 else 0x46) and
-                p[10] == 0x10df0003c076 and hi[26] == clock and lo[26] == 0x10df, "receiver")
+                p[10] == (base_clock << 32 | 0x3c076) and hi[26] == clock and lo[26] == base_clock, "receiver")
         _baseline(p, rows[i-1] if i else None)
-        require(64 <= p[29] < bound and not p[29] % 8 and
-                (p[13] == 0 or (p[29] <= p[13] < bound and not p[13] % 8)), "cursor")
         cancelled = row.get("cancelled", False)
-        require(type(cancelled) is bool and p[21] == int(cancelled) and
-                (hold and i+1 == len(rows) and lo[4] < limit if cancelled else limit <= lo[4] < limit+grace),
-                "stop or expiry")
+        if hit:
+            require(cancelled is False and p[21] == 0 and lo[4] < limit+grace, "event after timeout")
+            _live_hit(d, row, p, lo, hi, slots, source, tiles*4096, trail)
+            prior = p[15]
+            counts.append(hi[3])
+        else:
+            require(p[3] == p[11] == hi[12] == p[22] == p[30] == lo[31] == 0 and
+                    not any(p[15:21]) and p[23] == 0x300000001 and
+                    hi[6] == 0x7d7f and p[7] == 0x100000005 and hi[8] in (32, 40), "unexpected transfer")
+            require(64 <= p[29] < bound and not p[29] % 8 and
+                    (p[13] == 0 or (p[29] <= p[13] < bound and not p[13] % 8)), "cursor")
+            require(type(cancelled) is bool and p[21] == int(cancelled) and
+                    (hold and i+1 == len(rows) and lo[4] < limit if cancelled else limit <= lo[4] < limit+grace),
+                    "stop or expiry")
         quick = 32 if batch else 0
         if batch and hi[0] >= 5:
             period = 5000
@@ -354,11 +398,16 @@ def quiet(document):
     require(math.isfinite(d["seconds"]) and d["seconds"]*1000000 >= elapsed, "host duration")
     report = dict(port=m["port"], channel=d["input"], rising=d["rising"], hold=hold,
                 points=tiles*4096, firstOrdinal=first, lastOrdinal=first+len(rows)-1,
-                waits=len(rows)-int(cancelled), cancelled=cancelled, hits=0,
+                waits=len(rows)-hits-int(cancelled), cancelled=cancelled, hits=hits,
                 maximumCursorBytes=maximum, waitUS=waited, seconds=d["seconds"],
                 waitingFraction=waited/(d["seconds"]*1000000))
     if batch:
         report.update(cycle_stats(cycles))
+    if hits:
+        report.update(triggerSource=d["triggerSource"], physicalReads=sum(counts),
+                      records=hits*slots, timestampBytes=hits*slots*(32 if source >= 2 else 40))
+    if external:
+        report["requestedCLKIn"] = external
     report.update(segmentsPerArm=slots, holdoffUS=d.get("holdoffUS", 0))
     if quarter:
         report.update(pretriggerPoints=before, preTicks=lead, postTicks=trail)
@@ -445,13 +494,35 @@ def decode(document):
             (proof[38] < 1 << 29 if hi[0] == 10 else proof[38] <= ((lo[39]-lo[22])*157+512)*64) and
             lo[22]+30000+hi[39] < lo[39] < lo[22]+85000 and lo[39]+30000 <= lo[4] and
             lo[37]+hi[37] == hi[3], "second step")
+    return _pair_segments(d, row, proof, lo, hi, lead, trail)
+
+
+def _live_hit(d, row, proof, lo, hi, slots, source, points, trail):
+    require(row["diagnosticStepUS"] == proof[22] == 0 and
+            row["pointsPerInput"] == points == 2*lo[3] and row["reads"] == hi[3] and
+            hi[6] == 0x7fff and proof[7] == 0x10000000a and hi[8] & 0x400 and
+            not hi[8] & ~0x468 and bin(hi[8]).count("1") <= lo[12] and
+            proof[11] == slots*(32 if source >= 2 else 40) and 0 < hi[12] < 50000 and
+            proof[13] == proof[29] == 0 and proof[23] == 0x400000001 and
+            proof[30] == slots and 0 < lo[31] < 50000 and
+            not any(k in row for k in ("diagnosticSamples", "firstDiagnosticSamples", "diagnosticScales")),
+            "live event state or DMA count")
+    if slots == 1:
+        _segment(d, row, proof[16:21], proof[14], proof[15], 0, hi[3], 1)
+    else:
+        require(proof[38] == proof[39] == 0 and lo[37]+hi[37] == hi[3], "pair DMA count")
+        _pair_segments(d, row, proof, lo, hi, row["preTicks"], trail)
+
+
+def _pair_segments(d, row, proof, lo, hi, lead, trail):
+    slots = 2
     raw = proof[16:21]+proof[32:37]
     if raw[4] >> 61 == 2 and raw[5] >> 61 == 4:
         raw[4], raw[5] = raw[5], raw[4]
     a, _ = _segment(d, row, raw[:5], proof[14], row["firstReference"], proof[21], lo[37], slots, first=True)
     b, inputs = _segment(d, row, raw[5:], 0, proof[15], proof[38], hi[37], slots)
     mask = (1 << 61)-1
-    start, stop, second = raw[0] & mask, raw[4] & mask, raw[5] & mask
+    start, stop, second = raw[0] & mask, raw[3 if raw[4] == 0 else 4] & mask, raw[5] & mask
     delta = second-row["firstReference"]
     idle = second-start-stop
     require(delta == row["restartTicks"] >= trail and idle == row["idleTicks"] >= 0 and
@@ -459,6 +530,8 @@ def decode(document):
     require(proof[15]-row["firstReference"] >= d.get("holdoffUS", 0)*625//4, "reference holdoff")
     lower, upper = lo[6] & 65535, lo[6] >> 16
     def phase(words):
+        if words[-1] == 0:
+            return 0
         fine, = [v & mask for v in words if v >> 61 == 5]
         return ((fine >> 8) & 15)-(min(max(fine & 255, lower), upper)-lower)/(upper-lower)
     spacing = (proof[15]-row["firstReference"])*6.4+(phase(raw[5:])-phase(raw[:5]))*0.4
@@ -479,22 +552,32 @@ def _segment(d, row, raw, previous, expected, cursor, expected_reads, slots, fir
     quarter, pre, lead, trail = _geometry(d, row, hi[0], n)
     armed_step = d.get("batch", False) and hi[0] >= 6
     tags = [v >> 61 for v in raw]
-    require(tags[0] == 2 and tags[-1] == 4 and sorted(tags[1:-1]) == [3, 5, 7], "event order")
+    digital = (d.get("frontIO") or {}).get("source", 0) >= 2
+    if digital:
+        require(tags == [2, 3, 7, 4, 0] and raw[-1] == 0 and not d["diagnostic"], "digital event order")
+    else:
+        require(tags[0] == 2 and tags[-1] == 4 and sorted(tags[1:-1]) == [3, 5, 7], "event order")
     words = {v >> 61: v & ((1 << 61)-1) for v in raw}
-    start, ref, fine = words[2], words[3], words[5]
+    start, ref = words[2], words[3]
     dt = ref-start
     require(0 < start < ref == words[7] == row["firstReference" if first else "reference"] == expected and
             (not previous or start-previous >= 170001) and
             lead <= dt and dt+trail <= words[4] <= dt+trail+8 and
             dt+trail <= lo[4]*(157 if armed_step else 200)+512 and cursor <= dt*64, "reference or STOP count")
-    require((fine >> 12)-ref == -19 or 0 <= (fine >> 12)-ref < 128, "TDC coarse counter")
     lower, upper = lo[6] & 65535, lo[6] >> 16
     require(60 <= lower < upper <= 200, "TDC endpoints")
     width = upper-lower
-    time = (dt*16 + ((fine >> 8) & 15))*width - (min(max(fine & 255, lower), upper)-lower)
-    middle, fraction = divmod(time, 2*width)
-    ps = 800*fraction/(2*width)
-    require(near(ps, row["firstTDCOffsetPS" if first else "tdcOffsetPS"]), "fractional time")
+    field = "firstTDCOffsetPS" if first else "tdcOffsetPS"
+    if digital:
+        middle = dt*8
+        require(field not in row, "unexpected digital fine time")
+    else:
+        fine = words[5]
+        require((fine >> 12)-ref == -19 or 0 <= (fine >> 12)-ref < 128, "TDC coarse counter")
+        time = (dt*16 + ((fine >> 8) & 15))*width - (min(max(fine & 255, lower), upper)-lower)
+        middle, fraction = divmod(time, 2*width)
+        ps = 800*fraction/(2*width)
+        require(near(ps, row[field]), "fractional time")
 
     require(middle >= lead*8, "short pretrigger")
     floor = (middle-lead*8)*8
@@ -520,6 +603,18 @@ def _segment(d, row, raw, previous, expected, cursor, expected_reads, slots, fir
     else:
         reads += sum(parts(base+i, 30976) for i in range(0, 4*n, 30720))
     require(reads == expected_reads, "physical reads")
+    if not d["diagnostic"]:
+        # Passive captures deliberately omit samples. Check consistency
+        # of the ranges. Never infer a connector's amplitude from them.
+        signals = row["firstSignals" if first else "signals"]
+        require(len(signals) == 2, "signal count")
+        for i, s in enumerate(signals):
+            v = [s[k] for k in ("minMV", "beforeMV", "afterMV", "maxMV")]
+            require(s["input"] == i and all(type(x) in (float, int) and math.isfinite(x) for x in v)
+                    and all(v[0]-1e-6 <= x <= v[3]+1e-6 for x in v[1:3])
+                    and (not (d.get("frontIO") or {}).get("source") or "nearestCrossingNS" not in s),
+                    "signal summary")
+        return {}, None
     samples = base64.b64decode(row["firstDiagnosticSamples" if first else "diagnosticSamples"], validate=True)
     signals = row["firstSignals" if first else "signals"]
     require(len(samples) == n*4 and len(row["diagnosticScales"]) == len(signals) == 2, "length")
@@ -863,6 +958,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--quiet-run", action="store_true", help="require zero hits in every passive arm")
+    mode.add_argument("--events", action="store_true", help="verify live-ref-fast hardware event receipts")
     mode.add_argument("--bench", action="store_true", help="verify every step of a disconnected batch")
     mode.add_argument("--calibration", action="store_true", help="recompute the selected comparator fit and independent checks")
     mode.add_argument("--session", action="store_true", help="audit consecutive calls for one binding in given order, including intervening module-live JSON")
@@ -881,6 +977,8 @@ def main():
             for path in args.receipts:
                 if args.quiet_run:
                     results.append(quiet(_read(path, "quiet")))
+                elif args.events:
+                    results.append(events(_read(path)))
                 elif args.calibration:
                     results.append(alignment(_read(path, "calibration")))
                 elif args.bench:

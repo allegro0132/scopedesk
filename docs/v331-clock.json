@@ -1,0 +1,164 @@
+{
+  "build": 331,
+  "inputs": "disconnected",
+  "channelsPerCard": 2,
+  "externalSourcePresent": false,
+  "checks": [
+    {
+      "port": 2,
+      "after": 156249,
+      "before": 156249,
+      "clockCountHz": 16000,
+      "elapsedUS": 11256,
+      "first": 156249,
+      "high": 0,
+      "lock": 0,
+      "low": 0,
+      "reads": 227,
+      "request": {
+        "hz": 10000000,
+        "source": "pxi10"
+      },
+      "restoredPXI": true,
+      "result": "verified",
+      "second": 156249,
+      "writes": 4
+    },
+    {
+      "port": 3,
+      "after": 156249,
+      "before": 156249,
+      "clockCountHz": 16000,
+      "elapsedUS": 11233,
+      "first": 156249,
+      "high": 0,
+      "lock": 0,
+      "low": 0,
+      "reads": 225,
+      "request": {
+        "hz": 10000000,
+        "source": "pxi10"
+      },
+      "restoredPXI": true,
+      "result": "verified",
+      "second": 156249,
+      "writes": 4
+    },
+    {
+      "port": 2,
+      "after": 156249,
+      "alignment": {
+        "adcWrites": 227,
+        "code": 507187655,
+        "elapsedUS": 857342,
+        "initial": 67589,
+        "patternWrites": 4,
+        "trimWrites": 236,
+        "verifiedCores": 4
+      },
+      "before": 156249,
+      "clockCountHz": 16000,
+      "elapsedUS": 1165631,
+      "first": 0,
+      "high": 0,
+      "lock": 8,
+      "low": 0,
+      "reads": 242,
+      "request": {
+        "hz": 10000000,
+        "source": "clk10"
+      },
+      "restoredPXI": true,
+      "result": "noLock",
+      "second": 0,
+      "writes": 16
+    },
+    {
+      "port": 3,
+      "after": 156249,
+      "alignment": {
+        "adcWrites": 227,
+        "code": 507187655,
+        "elapsedUS": 857546,
+        "initial": 67589,
+        "patternWrites": 4,
+        "trimWrites": 236,
+        "verifiedCores": 4
+      },
+      "before": 156249,
+      "clockCountHz": 16000,
+      "elapsedUS": 1165673,
+      "first": 0,
+      "high": 0,
+      "lock": 8,
+      "low": 0,
+      "reads": 239,
+      "request": {
+        "hz": 10000000,
+        "source": "clk10"
+      },
+      "restoredPXI": true,
+      "result": "noLock",
+      "second": 0,
+      "writes": 16
+    },
+    {
+      "port": 2,
+      "after": 156249,
+      "alignment": {
+        "adcWrites": 227,
+        "code": 507187655,
+        "elapsedUS": 861821,
+        "initial": 67589,
+        "patternWrites": 4,
+        "trimWrites": 236,
+        "verifiedCores": 4
+      },
+      "before": 156249,
+      "clockCountHz": 16000,
+      "elapsedUS": 595860,
+      "first": 156128,
+      "high": 0,
+      "lock": 0,
+      "low": 0,
+      "reads": 342,
+      "request": {
+        "hz": 2500000000,
+        "source": "sample"
+      },
+      "restoredPXI": true,
+      "result": "wrongRate",
+      "second": 114706,
+      "writes": 23
+    },
+    {
+      "port": 3,
+      "after": 156249,
+      "alignment": {
+        "adcWrites": 227,
+        "code": 507187655,
+        "elapsedUS": 857752,
+        "initial": 67589,
+        "patternWrites": 4,
+        "trimWrites": 236,
+        "verifiedCores": 4
+      },
+      "before": 156249,
+      "clockCountHz": 16000,
+      "elapsedUS": 595665,
+      "first": 156122,
+      "high": 0,
+      "lock": 0,
+      "low": 0,
+      "reads": 344,
+      "request": {
+        "hz": 2500000000,
+        "source": "sample"
+      },
+      "restoredPXI": true,
+      "result": "wrongRate",
+      "second": 154639,
+      "writes": 23
+    }
+  ]
+}

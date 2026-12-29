@@ -102,6 +102,7 @@ struct FleetBuffer:Sendable {
     let plan:FleetPlan
     let tracks:[Track]
     let clock:FleetClock?
+    var parallelDMA:BufferTiming?
     var missing:[FleetBinding] {plan.members.map(\.id).filter {id in !tracks.contains(where:{$0.id==id})}}
     init(plan:FleetPlan,tracks:[Track]) throws {
         try plan.validate()

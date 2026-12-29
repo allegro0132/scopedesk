@@ -173,10 +173,12 @@ enum PXIeHost {
         help += "\nPXIeHost module-status                Inspect the published module inventory without opening a driver connection"
         help += "\nPXIeHost desk-trigger                 Open the Live hardware trigger window without arming a card"
         help += "\nPXIeHost module-prepare-disconnected|module-reset <port> <0xentryID> <serviceID>   Commission or release a single idle module"
+        help += "\nPXIeHost module-clock-check <port> <0xentryID> <serviceID> pxi10|clk10|sample <Hz>    Temporary clock selection with automatic PXI_Clk10 restore"
         help += "\nPXIeHost module-live <port> <0xentryID> <serviceID> <rate MB/s> <window MiB> <500..60000 ms>    Independent rolling RAM capture, receipt only"
         help += "\nPXIeHost group-live <sourcePort> <0xentryID> <serviceID> <listenerPort> <0xentryID> <serviceID> <per-card MB/s> <MiB> <500..60000 ms>    PXI_Trig0, two RAM rings, DMA receipts only"
         help += "\nPXIeHost live-ref <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Hardware reference, ±250 mV in 2.5 mV steps"
         help += "\nPXIeHost live-ref-hold <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Up to 4 s per arm. Ctrl-C requests STOP."
+        help += "\nPXIeHost live-ref-clock <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 1 pre25|pre50|pre75 clk10|sample <Hz>    Check CLK IN, arm once, restore PXI_Clk10."
         help += "\nPXIeHost live-ref-fast <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1 rising|falling <mV|ttl> 4096|16384|65536 <1..1000 arms>    Ctrl-C requests STOP."
         help += "\nFront I/O requires pre25|pre50|pre75. Use ttl for a digital input. TRIG uses 25 mV steps. Append [reject-hf|reject-lf] [out0:EVENT|out1:EVENT] [clk-out] last. Outputs are active during acquisition only."
         help += "\nEVENT is advance-ready, start-ready, started, done, end-record, arm-ready or reference-ready."
@@ -190,6 +192,7 @@ enum PXIeHost {
         help += "\nFor live-ref-fast or live-ref-bench-disconnected append [hold2500us|hold5000us|hold10000us|hold20000us] pair after position and optional width for 2 records of 4096, 16384 or 65536 points. A partial pair is discarded. Use incomplete only for a one-arm disconnected bench STOP test."
         help += "\nPXIeHost live-ref-test-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-40 rising or 40 falling> 4096|16384|65536 1   One internal offset transition with all external lines disconnected"
         help += "\nPXIeHost group-check <settings.json>  Resolve a ScopeDesk group and report requested rates, RAM and published readiness without arming"
+        help += "\nPXIeHost group-buffer-test-disconnected <source port> <0xentryID> <serviceID> <listener port> <0xentryID> <serviceID>    All cables removed. Two internal CH 0 steps and dual Buffer readback into RAM."
         help += "\nPXIeHost group-info <file.pxgroup>    Verify a saved Live or Buffer group offline and list its physical tracks"
         help += "\nPXIeHost group-phase <file.pxgroup> <live|segment> <broadband|Hz> [--all] P9.01 [P0.23 ...]    Check delay or phase offline. One Buffer input measures ADC interleaving. Segment numbers start at 1."
         help += "\nPXIeHost desk-ram-stream-disconnected <A-ID> <B-ID> \(BulkRate.allCases.map(\.token).joined(separator:"|"))|1s-wide|seconds [--save]   Disconnect all cables and prepare both boards for 1 Vpp, 20 MHz, high-impedance DC. Stream to memory and measure speed, A then B. Only --save writes a recording after stop."
@@ -318,6 +321,15 @@ enum PXIeHost {
             try emit(LiveRefCLI.prepare(args))
         case ("live-ref-calibrate-disconnected",4),("live-ref-calibrate-disconnected",6):
             try emit(interruptibleStream {try LiveRefCLI.calibrate(args,stop:$0)})
+        case ("group-buffer-test-disconnected",7):
+            try emit(LiveRefCLI.testBuffer(args))
+        case ("module-clock-check",6):
+            guard let source=ClockCheck.Source(rawValue:args[4]),let hz=Int(args[5]),String(hz)==args[5],
+                  let request=ClockCheck.Request(source,hz) else {
+                throw ScopeError("Use pxi10 or clk10 with 10000000, or sample with 1250000000 to 2500000000 Hz.")
+            }
+            let id=try LiveRefCLI.pin(args)
+            try emit(LiveRefRun.checkClock(id,request,generation:FleetNative.coordinator.generation))
         case ("module-self-calibrate-disconnected",4),("module-adc-calibrate-disconnected",4):
             let id=try LiveRefCLI.pin(args)
             let full=args[0]=="module-self-calibrate-disconnected"
@@ -333,7 +345,7 @@ enum PXIeHost {
             try emit(interruptibleStream {try LiveRefCLI.rolling(args,stop:$0)})
         case ("group-live",10):
             try emit(interruptibleStream {try LiveRefCLI.rollingPair(args,stop:$0)})
-        case ("live-ref",9...11),("live-ref-hold",9...11),("live-ref-fast",9...16),("live-ref-test-disconnected",9...10),
+        case ("live-ref",9...11),("live-ref-hold",9...11),("live-ref-clock",12),("live-ref-fast",9...16),("live-ref-test-disconnected",9...10),
              ("live-ref-span-disconnected",9...11),("live-ref-bench-disconnected",9...14):
             try emit(interruptibleStream {try LiveRefCLI.run(args,stop:$0)})
         case ("group-check",2):

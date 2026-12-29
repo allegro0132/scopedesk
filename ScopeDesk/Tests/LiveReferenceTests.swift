@@ -448,6 +448,101 @@ import Foundation
         print("Internal self-calibration: \(checks) receipts, 48 ADC levels, bindings and outliers checked")
     }
 
+    static var clockAlignment:Int {1 | (227<<1) | (4<<10) | (254<<14) | (15<<25)}
+    static func external(_ file:FullRecordInput,_ id:FleetBinding,_ front:StreamFrontPlan)throws {
+        for hz in [10000000,1250000000,1687499123,2500000000] {
+            let q=ClockCheck.Request(hz==10000000 ? .clk10:.sample,hz)!
+            precondition(pxieLiveClockHz(q.key)==hz && pxieLiveClockSource(q.key)==q.source.code)
+            let f=q.expected
+            let status:[String:Int]=[
+                "PCICommand":0,"LiveClockProtocol":1,"ClockInputProtocol":2,
+                "ClockInputAlignment":clockAlignment,"ClockInputAlignUS":720000,
+                "LiveClockPreAlignment":clockAlignment,"LiveClockPostAlignment":clockAlignment,
+                "LiveClockPreAlignUS":720000,"LiveClockPostAlignUS":720001,
+                "ClockInputReady":1,"ClockInputResult":1,"ClockInputRestored":1,
+                "ClockInputFailure":0,"ClockInputMode":q.source.code,"ClockInputHz":hz,
+                "ClockInputFirst":f,"ClockInputSecond":f+1,
+                "ClockInputLow":q.source == .sample ? f-1:0,"ClockInputHigh":q.source == .sample ? f+1:0,
+                "LiveClockKey":Int(q.key),"LiveClockRestored":1,"LiveClockVerified":1,"LiveClockStatus":0,
+                "LiveClockResult":1,"LiveClockFirst":f,"LiveClockSecond":f,
+                "LiveClockEndFirst":f-1,"LiveClockEndSecond":f+1,
+                "LiveClockBefore":156250,"LiveClockAfter":156249,
+                "LiveClockSwitchUS":1300000,"LiveClockCaptureUS":4200000]
+            precondition(q.verifiedCapture(status))
+            for key in status.keys {
+                var broken=status;broken[key]=Int.min;precondition(!q.verifiedCapture(broken))
+                broken[key]=nil;precondition(!q.verifiedCapture(broken))
+            }
+            for quarter in 1...3 {
+                let points=[4096,16384,65536][quarter-1]
+                let s=LiveRefSettings(id:id,input:1,rising:false,steps:16,points:points,hold:true,
+                                      quarter:quarter,io:LiveRefIO(clockInput:q))
+                let decoder=try LiveRefDecoder(s,front:front)
+                let d=try file.read(256+points*4)
+                func decode(_ bytes:Data)throws->LiveRefFrame {
+                    try decoder.decode(FullAnalogAudit.words(bytes,0,16),bytes,ordinal:1,prior:0)
+                }
+                let row=try decode(d)
+                let view=try LiveRefDisplay(row,enabled:true)
+                let axis=LiveRefAxis(s,frame:row,zoom:4)
+                precondition(row.hit && row.measuredAtRef==nil && view.measuredAtRef==nil)
+                precondition(view.enabled==(q.rate==2500000000))
+                if !view.enabled {precondition(view.tracks.allSatisfy {$0.fit==nil && $0.dc==nil})}
+                precondition(abs(axis.timeNS(axis.marker))<1e-8)
+                precondition(abs(row.timeNS(points-1)-row.timeNS(0)-Double(points-1)*1e9/Double(q.rate))<1e-8)
+                for byte in [8*10+4,8*26,8*26+4,8*28+4] {
+                    var x=d;x[byte]^=1
+                    reject {_=try decode(x)}
+                }
+                var incompatible=s;incompatible.io.event = .done;precondition(incompatible.choice==nil)
+                incompatible=s;incompatible.batch=true;precondition(incompatible.choice==nil)
+                incompatible=s;incompatible.io.source = .pfi0;precondition(incompatible.choice==nil)
+                incompatible=s;incompatible.io.reject = .high;precondition(incompatible.choice==nil)
+                incompatible=s;incompatible.hold=false;precondition(incompatible.choice==nil)
+                incompatible=s;incompatible.quarter=0;precondition(incompatible.choice==nil)
+            }
+        }
+        print("CLK IN: 12 complete trigger and DMA frames, 4 time scales and invalid clock receipts checked")
+    }
+    static func clockChecks(_ id:FleetBinding)throws {
+        for hz in [Int.min,0,9999999,10000001,1249999999,2500000001,Int.max] {
+            for source in ClockCheck.Source.allCases {precondition(ClockCheck.Request(source,hz)==nil)}
+        }
+        func pair(_ a:Int,_ b:Int)->UInt64 {UInt64(a)|(UInt64(b)<<32)}
+        for source in ClockCheck.Source.allCases {
+            let ref=source == .clk10,sample=source == .sample
+            let q=ClockCheck.Request(source,sample ? 1_500_000_000:10_000_000)!
+            let f=q.expected
+            let writes=sample ? 23:ref ? 18:4
+            let align=sample || ref ? pair(1+2*clockAlignment,1+2*720000):pair(1,1)
+            let v:[UInt64]=[UInt64(PXIeStampAPI),id.registryID,q.token,pair(0,1),
+                pair(156249,156250),pair(f,f+1),sample ? pair(f-1,f+2):0,pair(q.source.mux,0x10df),
+                ref || sample ? 13:0,pair(0,1),pair(137,writes),1_294_511,
+                pair(0x20e24,156250),align,pair(1,1),0x434c4b31]
+            let result=try ClockCheck(v,id:id,request:q)
+            precondition(result.adcHz==f*16000+8000 && !result.matches([:]))
+            for n in [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15] {
+                var d=v;d[n]=UInt64.max
+                reject {_=try ClockCheck(d,id:id,request:q)}
+            }
+            reject {_=try ClockCheck(Array(v.prefix(15)),id:id,request:q)}
+            var gap=v
+            gap[3]=pair(0,3);gap[5]=0;gap[6]=0;gap[14]=1
+            if source == .pxi10 {reject {_=try ClockCheck(gap,id:id,request:q)};continue}
+            let empty=try ClockCheck(gap,id:id,request:q)
+            precondition(empty.adcHz==nil && empty.result == .noSignal)
+            gap[3]=pair(0,4);gap[5]=pair(f-1563,f)
+            _=try ClockCheck(gap,id:id,request:q)
+            gap[5]=pair(f-1562,f)
+            reject {_=try ClockCheck(gap,id:id,request:q)}
+            if ref {
+                gap[3]=pair(0,2);gap[9]=pair(8,1);gap[5]=0;gap[10]=pair(211,16)
+                _=try ClockCheck(gap,id:id,request:q)
+                gap[9]=pair(0,1)
+                reject {_=try ClockCheck(gap,id:id,request:q)}
+            }
+        }
+    }
     static func main() throws {
         let file=try FullRecordInput(URL(fileURLWithPath:CommandLine.arguments[1]))
         let head=try file.read(16*8+28672+16*8+16*8+PXIeAnalogBytes)
@@ -463,6 +558,8 @@ import Foundation
         let front=try AnalogReport(test:.front,profile:p.qualified(preset)!,meta:words(16),words:words(PXIeAnalogBytes/8))
         let config=StreamFrontPlan(binding:273,table:table,trim:trim,front:front)
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
+        try clockChecks(id)
+        try external(file,id,config)
         try frontIO(file,id,config)
         try alignment(id,front:config)
         var board=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,detail:"",version:309)

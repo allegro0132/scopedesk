@@ -21,6 +21,11 @@
 #include "DMA/DMAWindowObjects.hpp"
 #include "DMA/RollingCapture.hpp"
 #include "Tomic/TomicContinuous.hpp"
+#ifdef PXIE_FLEET
+#include "Tomic/TomicClockInput.hpp"
+#include "Tomic/TomicRelock.hpp"
+#include "Tomic/TomicBufferTrace.hpp"
+#endif
 constexpr uint64_t clientAPI = PXIeStampAPI;
 #elif defined(PXIE_DMA_WIDE)
 constexpr uint64_t clientAPI = PXIeWideAPI;
@@ -67,6 +72,7 @@ struct PXIeClient_IVars {
 #ifdef PXIE_FLEET
     IOBufferMemoryDescriptor *refMemory=nullptr;
     topaz::analog::liveRef::Page *refPage=nullptr;
+    topaz::analog::fullRate::BufferTrace *bufferTrace=nullptr;
     PXIeLiveRefControl *refStop=nullptr;
 #endif
     topaz::analog::fullRate::Page *fullPage=nullptr;
@@ -220,6 +226,8 @@ struct Port {
     IOPCIDevice *pci;
     uint8_t bar;
     mach_timebase_info_data_t scale;
+    uint32_t source=PXIeClockControl;
+    uint32_t clockControl() const {return source;}
 
     uint64_t nowUS() const {
         const uint64_t t = mach_continuous_time();
@@ -678,9 +686,13 @@ class BufferConnection {
     PXIeProbe_IVars *state;
     Port port;
     bool opened=false;
+    bool borrowed=false;
 public:
     using Backend=topaz::dma::MapBackend;
     explicit BufferConnection(PXIeProbe *p):probe(p),state(p->ivars),port{state->pci,0,{}} {}
+    // All borrowed reads finish synchronously inside a single CLK IN
+    // arm. The enclosing scope owns the existing provider open.
+    BufferConnection(PXIeProbe *p,const Port &base):probe(p),state(p->ivars),port(base),borrowed(true) {}
     ~BufferConnection() {if (opened) port.pci->Close(probe);}
     BufferConnection(const BufferConnection &)=delete;
     BufferConnection &operator=(const BufferConnection &)=delete;
@@ -690,7 +702,7 @@ public:
                port.pci && state->pci==port.pci;
     }
     bool identify(topaz::dma::link::Result &result) {
-        if (!opened) {
+        if (!opened && !borrowed) {
             if (mach_timebase_info(&port.scale)!=KERN_SUCCESS || !port.scale.numer || !port.scale.denom)
                 return false;
             const auto status=port.pci->Open(probe);
@@ -752,6 +764,69 @@ static bool canArmFull(PXIeProbe_IVars *s,bool local=false,bool receiverPath=fal
 }
 
 #ifdef PXIE_FLEET
+static bool publishClockInput(PXIeProbe *probe,const topaz::clockInput::Report &report,bool refused=false) {
+    bool published=false;
+    if (auto m=OSDictionary::withCapacity(28)) {
+        published=put(m,"PXIeClockInputMode",uint32_t(report.q.mode())) &&
+            put(m,"PXIeClockInputAlignment",report.backplaneADC.summary()) &&
+            put(m,"PXIeClockInputAlignUS",report.backplaneADC.elapsed) &&
+            put(m,"PXIeClockInputAlignStage",report.backplaneADC.stage) &&
+            put(m,"PXIeClockInputAlignError",report.backplaneADC.error) &&
+            put(m,"PXIeClockInputADCInitial",report.backplaneADC.initial) &&
+            put(m,"PXIeClockInputADCWrites",report.backplaneADC.writes) &&
+            put(m,"PXIeClockInputPatternWrites",report.backplaneADC.pattern) &&
+            put(m,"PXIeClockInputTrimWrites",report.backplaneADC.trim) &&
+            put(m,"PXIeClockInputHz",report.q.hz()) && put(m,"PXIeClockInputBefore",report.before) &&
+            put(m,"PXIeClockInputAfter",report.after) && put(m,"PXIeClockInputFirst",report.first) &&
+            put(m,"PXIeClockInputSecond",report.second) && put(m,"PXIeClockInputHigh",report.high) &&
+            put(m,"PXIeClockInputLow",report.low) && put(m,"PXIeClockInputStatus",report.lock) &&
+            put(m,"PXIeClockInputResult",uint32_t(report.result)) && put(m,"PXIeClockInputReady",report.good()) &&
+            put(m,"PXIeClockInputRestored",report.clean()) && put(m,"PXIeClockInputWrites",report.writes) &&
+            put(m,"PXIeClockInputElapsed",report.elapsed) && put(m,"PXIeClockInputFailure",uint32_t(report.fault)) &&
+            put(m,"PXIeClockInputAt",report.at) && put(m,"PXIeClockInputLast",report.last) &&
+            (!refused || put(m,"PXIeLiveRefInFlight",0)) &&
+            probe->SetProperties(m)==kIOReturnSuccess;
+        m->release();
+    }
+    return published;
+}
+static kern_return_t checkClockInput(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args) {
+    namespace ck=topaz::clockInput;
+    auto *s=probe->ivars;
+    MethodLock lock(s,PXIeClockInput);
+    if (!lock.flag) return kIOReturnBusy;
+    ck::Report report{};
+    report.q.token=args->scalarInput[2];
+    if (!report.q.valid() || args->structureOutput || args->structureOutputMaximumSize ||
+        args->scalarOutputCount!=16) return kIOReturnBadArgument;
+    if (!s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true) ||
+        s->fullPhase!=fast::Phase::fresh || !s->analog || s->analog->profile.key()!=PXIeRollingFront ||
+        s->analog->profile.acMask || s->analog->profile.loadMask || s->comparator || s->jointGate ||
+        s->tick || s->launch || s->sense || s->quarantine || client->fullMemory || client->refPage ||
+        client->fullPage || client->pairPage || client->full || client->jointMemory ||
+        client->controlMemory || client->ringMemory || client->refMemory || client->refStop ||
+        !s->verified || !s->compatible) return kIOReturnNotReady;
+    auto pci=s->pci;
+    Port port{pci,0,{}};
+    if (mach_timebase_info(&port.scale)!=KERN_SUCCESS || !port.scale.numer || !port.scale.denom ||
+        !__atomic_load_n(&s->online,__ATOMIC_ACQUIRE) || pci->Open(probe)!=kIOReturnSuccess)
+        return kIOReturnNotReady;
+    if (validTarget(pci,port.bar,s)) {
+        ck::Probe<IOPCIDevice,Port,ck::Relock> test{pci,port.bar,port,&s->online,report,{s->calibration,s->trim}};
+        if (!test.run()) report.fail(ck::Fault::unsafe);
+    } else report.fail(ck::Fault::pci);
+    pci->Close(probe);
+    if (!__atomic_load_n(&s->online,__ATOMIC_ACQUIRE)) report.fail(ck::Fault::offline);
+    const bool published=publishClockInput(probe,report);
+    if (!published) report.fail(ck::Fault::unsafe);
+    if (!report.clean()) {
+        s->verified=s->compatible=false;
+        s->fullPhase=fast::Phase::fault;
+    }
+    report.encode(args->scalarOutput,s->attachment.entry);
+    return kIOReturnSuccess;
+}
+
 static constexpr uint64_t registryCounter(uint64_t);
 template<unsigned N>
 static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args,
@@ -809,14 +884,19 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
     auto journal=s->liveRef;
     topaz::analog::sense::HeldFront front{};
     ref::Objects<topaz::dma::MapBackend> objects;
+    topaz::clockInput::Report external{};
+    if (request.clockSource()) {
+        external.q.token=(uint64_t(PXIeClockInputTag|request.clockSource())<<32)|pxieLiveClockHz(request.io);
+    }
     bool good=false,abandoned=false,returned=!request.batch;
     for (;;) {
         const auto start=port.nowUS();
         auto progress=OSDictionary::withCapacity(4);
         const bool announced=progress && put(progress,"PXIeLiveRefInFlight",request.ordinal) &&
-            put(progress,"PXIeLiveRefIO",request.io) &&
-            put(progress,"PXIeLiveRefVerifiedThrough",journal.ordinal) &&
-            put(progress,"PXIeLiveRefBatch",request.batch) &&
+            (request.clockSource() ||
+             (put(progress,"PXIeLiveRefIO",request.io) &&
+              put(progress,"PXIeLiveRefVerifiedThrough",journal.ordinal) &&
+              put(progress,"PXIeLiveRefBatch",request.batch))) &&
             probe->SetProperties(progress)==kIOReturnSuccess;
         if (progress) progress->release();
         good=false;
@@ -829,7 +909,27 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
                                     client->refStop,request.batch ? &front:nullptr);
                 };
                 auto &bus=sweep->result.timing.bus;
-                if (request.batch) {
+                if (request.clockSource()) {
+                    topaz::clockInput::Probe<IOPCIDevice,Port,topaz::clockInput::Relock>
+                        gate{pci,port.bar,port,&s->online,external,{s->calibration,s->trim}};
+                    good=gate.acquire([&](uint32_t clock) {
+                        if (request.batch || N!=1 || clock!=request.baseClock() ||
+                            clock==PXIeClockControl || s->quarantine) return false;
+                        Port active=port;
+                        active.source=clock;
+                        auto *backend=create();
+                        if (!backend) return false;
+                        sweep->acquire(pci,active.bar,active,&s->online,s->calibration,s->analog,*backend,
+                                       client->refStop,nullptr);
+                        if (bus.flags&topaz::dma::link::retained) s->quarantine=backend;
+                        else delete backend;
+                        if (s->quarantine || !sweep->check(journal)) return false;
+                        return sweep->read([&](auto &wave) {
+                            BufferInput input(probe,active);
+                            return input.read(wave);
+                        }) && !s->quarantine;
+                    });
+                } else if (request.batch) {
                     good=objects.arms()==request.ordinal-leaseFirst &&
                         objects.arm(bus,s->quarantine,create,acquire,[&](){return sweep->check(journal);});
                 } else if (auto backend=create()) {
@@ -842,7 +942,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             pci->Close(probe);
         }
         const auto captured=port.nowUS();
-        if (good) {
+        if (good && !request.clockSource()) {
             // Do not carry a 64 KiB witness pool into the 512 KiB reader.
             // Both waveforms validate their own mapping and PCI restore.
             if (request.batch) {
@@ -895,6 +995,17 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
         pci->Close(probe);
     }
     good=good && returned && !front.active && !s->quarantine && __atomic_load_n(&s->online,__ATOMIC_ACQUIRE);
+    // CLK IN can disappear between commissioning and the requested arm.
+    // When the arm never ran and PXI was independently recovered, return
+    // only the clock receipt. Keep the prior journal, ordinal and route.
+    if (!good && request.clockSource() && !external.entered && external.clean() &&
+        returned && !front.active && !s->quarantine && __atomic_load_n(&s->online,__ATOMIC_ACQUIRE) &&
+        publishClockInput(probe,external,true)) {
+        page.clear();
+        external.encode(args->scalarOutput,s->attachment.entry);
+        delete sweep;
+        return kIOReturnSuccess;
+    }
     const auto &capture=sweep->result;
     const auto &edge=capture.frontend.edge;
     const auto &r=edge.control;
@@ -926,6 +1037,24 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             }
         }
         good=put(fields,"PXIeLiveRefInFlight",0) &&
+            put(fields,"PXIeLiveClockKey",request.clockSource() ? request.io:0u) &&
+            (!request.clockSource() || (
+                put(fields,"PXIeLiveClockFirst",external.first) &&
+                put(fields,"PXIeLiveClockSecond",external.second) &&
+                put(fields,"PXIeLiveClockEndFirst",external.endFirst) &&
+                put(fields,"PXIeLiveClockEndSecond",external.endSecond) &&
+                put(fields,"PXIeLiveClockPreAlignment",external.externalADC.summary()) &&
+                put(fields,"PXIeLiveClockPostAlignment",external.backplaneADC.summary()) &&
+                put(fields,"PXIeLiveClockPreAlignUS",external.externalADC.elapsed) &&
+                put(fields,"PXIeLiveClockPostAlignUS",external.backplaneADC.elapsed) &&
+                put(fields,"PXIeLiveClockBefore",external.before) &&
+                put(fields,"PXIeLiveClockAfter",external.after) &&
+                put(fields,"PXIeLiveClockResult",uint32_t(external.result)) &&
+                put(fields,"PXIeLiveClockStatus",uint32_t(external.fault)) &&
+                put(fields,"PXIeLiveClockRestored",external.clean()) &&
+                put(fields,"PXIeLiveClockVerified",external.captured()) &&
+                put(fields,"PXIeLiveClockCaptureUS",external.captureUS) &&
+                put(fields,"PXIeLiveClockSwitchUS",external.elapsed))) &&
             put(fields,"PXIeLiveRefVerifiedThrough",journal.ordinal) &&
             put(fields,"PXIeLiveRefBatch",request.batch) &&
             put(fields,"PXIeLiveRefBatchFirst",first) &&
@@ -1598,7 +1727,11 @@ static bool publishJoint(PXIeProbe *probe,const Controller &run) {
         put(d,"PXIeJointEventAt",events.bus.errorAt) &&
         put(d,"PXIeJointWaveSlot",last.slot) && put(d,"PXIeJointWaveFlags",last.flags) &&
         put(d,"PXIeJointLinkFlags",last.busFlags) && put(d,"PXIeJointLinkStage",last.phase) &&
-        put(d,"PXIeJointLinkAt",last.at) && put(d,"PXIeJointLinkFailure",last.fault));
+        put(d,"PXIeJointLinkAt",last.at) && put(d,"PXIeJointLinkFailure",last.fault) &&
+        put(d,"PXIeJointLinkObserved",last.value) && put(d,"PXIeJointWaveSeek",last.seek) &&
+        put(d,"PXIeJointSeekPolls",last.seekPolls) && put(d,"PXIeJointFirstSeek",last.firstSeek) &&
+        put(d,"PXIeJointSeekState",last.seekStatus) && put(d,"PXIeJointSeekWait",last.seekWait) &&
+        put(d,"PXIeJointLinkMasterUS",last.masterUS));
     // An intentional two-card expiry cancels the deferred link before
     // any credit or bus mastering. Retain the link reason separately.
     // Separate latch, STOP and count evidence even if the exchange aborts.
@@ -1741,8 +1874,13 @@ static kern_return_t jointCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint
         if (grouped) {
 #ifdef PXIE_FLEET
             const coupled::Request route{sequence,slots};
-            if (burst || !devices.joint(args->scalarInput[3],slots,s->attachment.port,source) ||
-                !route.accepts(source) || !route.fixed(source)) return kIOReturnBadArgument;
+            const auto wire=args->scalarInput[3];
+            const bool disconnected=devices.bufferTest(wire,slots,s->attachment.port,sequence,source);
+            if (burst || !client->bufferTrace ||
+                (!disconnected && !devices.joint(wire,slots,s->attachment.port,source)) ||
+                !route.accepts(source) || route.fixed(source)==disconnected ||
+                (disconnected && (s->analog->profile.key()!=PXIeRollingFront ||
+                 s->analog->profile.loadMask || s->analog->profile.acMask))) return kIOReturnBadArgument;
 #else
             return kIOReturnNotPermitted;
 #endif
@@ -1852,8 +1990,20 @@ static kern_return_t jointCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint
         if (selector==fetch) {
             if (!run->pages.mayRead(s->attachment.entry,sequence)) return kIOReturnNotReady;
             BufferInput input(probe);
+#ifdef PXIE_FLEET
+            auto *trace=s->moduleJoint ? client->bufferTrace:nullptr;
+            if (trace) trace->clear();
+            auto read=[&](auto &wave) {
+                wave.traceBuffer=trace!=nullptr;
+                return input.read(wave) && (!trace || trace->append(wave));
+            };
+#else
             auto read=[&](auto &wave) {return input.read(wave);};
+#endif
             ok=run->advance(phase,page,s->attachment.entry,sequence,out,read);
+#ifdef PXIE_FLEET
+            if (ok && trace) ok=trace->publish(page,s->attachment.entry,sequence);
+#endif
         } else {
             if (selector!=finish) return kIOReturnBadArgument;
             if (phase==fast::Phase::committed) {
@@ -2061,7 +2211,12 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
 #ifdef PXIE_FLEET
         else if (refData) ivars->refPage=reinterpret_cast<topaz::analog::liveRef::Page*>(range.address);
 #endif
-        else if (full) ivars->fullPage=reinterpret_cast<fast::Page*>(range.address);
+        else if (full) {
+            ivars->fullPage=reinterpret_cast<fast::Page*>(range.address);
+#ifdef PXIE_FLEET
+            ivars->bufferTrace=reinterpret_cast<fast::BufferTrace*>(range.address+PXIeFullBytes);
+#endif
+        }
         else if (depth) ivars->depth.frames=reinterpret_cast<topaz::depth::Frame*>(range.address);
         else if (payload) {
             ivars->ring.largeMapping=large;
@@ -2103,7 +2258,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         (selector>=PXIeRingFour && selector<=PXIeRingLast);
 #ifdef PXIE_FLEET
     const bool refCall=selector==PXIeLiveRef || selector==PXIeLiveRefSelfTest;
-    sequenced|=refCall;
+    sequenced|=refCall || selector==PXIeClockInput;
 #endif
 #endif
 #ifdef PXIE_FIFO
@@ -2261,6 +2416,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
     };
 #ifdef PXIE_FLEET
     if (refCall) return receiveLiveRef(ivars,probe,selector,args);
+    if (selector==PXIeClockInput) return checkClockInput(ivars,probe,args);
 #endif
     if (selector==PXIeClockAlign) {
         MethodLock lock(state,selector);
@@ -2705,6 +2861,9 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeCableVoltageMask",r->cable.channels) &&
                 put(fields,"PXIeCableSectionUniform",r->cable.blank) &&
                 put(fields,"PXIeVolatileCalProtocol",r->ok() ? 1u:0u) &&
+                put(fields,"PXIeClockInputProtocol",r->ok() ? 2u:0u) &&
+                put(fields,"PXIeLiveClockProtocol",r->ok() ? 1u:0u) &&
+                put(fields,"PXIeParallelBuffer",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeCalRestored",r->restoredPCI && r->restoredPage) &&
                 probe->SetProperties(fields)==kIOReturnSuccess;
             fields->release();

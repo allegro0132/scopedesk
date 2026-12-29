@@ -84,6 +84,26 @@ Stop ends a quiet wait early. The waiting percentage uses completed arms. **Rese
 
 Readout and rearming introduce gaps. The rate in evt/s counts received events over elapsed time. Use rolling Live for continuous history or segmented group Buffer for a shared reference across modules. Each independent receiver has its own time zero.
 
+### TRIG, PFI and trigger filtering
+
+Select TRIG to use the dedicated TRIG BNC. The input uses 10 Vpp, DC and 1 MΩ. Set a trip level within ±2.5 V in 25 mV steps. PFI 0 and PFI 1 accept TTL edges. Select a slope only. Both digital inputs use 6.4 ns reference ticks. Every source records the same two traces, CH 0 and CH 1.
+
+Choose **HF reject** to reduce high-frequency ripple on a slow transition or **LF reject** to trigger on fast transitions in the presence of drift. These options filter the analog trigger path independently of waveform bandwidth. Check the trip level after switching filters. Local trip calibration applies only to unfiltered channel triggers.
+
+Use **PFI event** to send an acquisition state to an unused PFI pin. A trigger input cannot also drive an event. **CLK OUT** exports the reference clock. Outputs default to off and operate only during an arm. Stop both modules and turn off the outputs before changing cables. Never connect two outputs or patch CLK OUT directly into CLK IN.
+
+### External clocks and single acquisition
+
+Use **Clock input check** to choose and test a clock. CLK IN is an AC-coupled 50 Ω input. Use a source meeting the module specifications. Select a 10 MHz external reference or enter the external sample clock frequency in integer Hz from 1.25 to 2.5 GHz. Choose **Check and restore**. If the source is missing or the PLL loses lock, inspect the report and wait for recovery to PXI_Clk10. This checks lock and approximate frequency. Timebase accuracy and inter-module phase require separate measurements.
+
+After a successful check leave the source connected. Choose CH 0 or CH 1 and **One edge**. Disable trigger filtering, PFI events and CLK OUT. Use **Single with CLK IN**. The driver restores the backplane and verifies the ADC after capture. Repeat the check before each use. Normal and the standard Single button use the backplane clock.
+
+### Module self-calibration and waveform correction
+
+After warm-up, stop the module and disconnect all inputs, triggers, clocks and outputs. With both inputs at 1 Vpp, DC, 1 MΩ and 20 MHz, select **Self-calibrate this module** in **Hardware trigger**. Keep the module disconnected for all 264 internal measurements. The app uses only independently checked corrections and preserves the factory table. Repeat after reboot or reset. These measurements cover relative interleaving and local trip errors on this range. Absolute accuracy requires an external standard.
+
+At full rate **Interleaved ADC correction** checks gain, offset and time skew separately for each input. Weak signals and failed checks leave unverified corrections disabled. Turn correction off to compare raw samples. Export retains raw codes and acquisition timing.
+
 ### Live and full-rate interleave correction
 
 With a matching host and extension starting at v293, prepare the disconnected pair at 1 Vpp, DC, 1 MΩ and 20 MHz on all four inputs. In Devices, open Live, choose one module, select a rate and memory size, and start. Both channels share the rolling window. The default retains the most recent 128 MiB. Holding the display lets acquisition and eviction continue. Stop to select an interval or save a NumPy array. Only Save writes waveforms to disk. You can restart Live on either card. Switching back to other modes requires a fresh driver binding.
@@ -1044,7 +1064,7 @@ Click **TRIG** on a two-input 5160 in the chassis diagram. Drag the scale vertic
 
 With a verified calibration table, the dot marks the request and the solid and dashed lines show the estimated trip and rearm levels. When offline, choose **Open saved table…** and select an archive for the same card label. Check the saved table’s version and digest. Closing the archive restores the current table if available. Otherwise the view returns to requested levels.
 
-This connector preview is read only. TRIG does not record waveforms. External triggering remains unavailable. The preview leaves termination and the acquisition trigger source unchanged. Select CH0 or CH1 on the right to return to the corresponding input. Keep external cables disconnected.
+This read-only preview leaves termination and the acquisition trigger source unchanged. Select CH0 or CH1 on the right to return to the corresponding input. To trigger from TRIG on a module supporting front-panel routing, open **Hardware trigger** (Shift-Command-T) and select **TRIG**. The recorded traces are still CH 0 and CH 1.
 
 In the SD200 panel for the two-input PXIe-5160, select “Preview analog settings from cache” or open a recording with a calibration table. Expand “TRIG connector · preview” and check the card letter and digest. A saved table supports estimates only. The preview does not establish which trigger a recording used or modify the recording.
 

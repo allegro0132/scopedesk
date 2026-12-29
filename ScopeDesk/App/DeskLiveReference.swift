@@ -63,6 +63,24 @@ struct DeskLiveReferenceButton:View {
     @Published private(set) var correction:LiveRefCorrection?
     @Published private(set) var calibrationStep:Int?
     @Published private(set) var boardStep:Int?
+    @Published var clockSource:ClockCheck.Source = .pxi10
+    @Published var clockHz="2500000000"
+    @Published private(set) var checkingClock=false
+    @Published private(set) var clockReport:ClockCheck?
+    @Published private(set) var runningClock:ClockCheck.Request?
+    var clockedSettings:LiveRefSettings? {
+        guard let c=clockReport,c.request==clockRequest,c.canArm else {return nil}
+        var s=settings
+        s.batch=false
+        s.io.clockInput=c.request
+        s.correction=nil
+        return s.choice != nil ? s:nil
+    }
+    var clockRequest:ClockCheck.Request? {
+        if clockSource != .sample {return ClockCheck.Request(clockSource,10_000_000)}
+        guard let hz=Int(clockHz),String(hz)==clockHz else {return nil}
+        return ClockCheck.Request(.sample,hz)
+    }
     @Published private(set) var adc:LiveRefDC.Checked?
     @Published var useCorrection=true {didSet {preferences[source]=useCorrection}}
     private var preferences=[LiveRefComparator:Bool]()
@@ -112,7 +130,7 @@ struct DeskLiveReferenceButton:View {
     }
     private func matches(_ frame:LiveRefFrame)->Bool {
         guard let current=preview else {return false}
-        return current.enabled==compensateADC && current.frame.id==frame.id &&
+        return current.enabled==(compensateADC && frame.settings.io.sampleNS==0.4) && current.frame.id==frame.id &&
                current.frame.reference==frame.reference && current.frame.settings==frame.settings
     }
     var canExport:Bool {!running && showing.map(matches)==true}
@@ -150,7 +168,9 @@ struct DeskLiveReferenceButton:View {
         }
     }
     var status:String {
+        if checkingClock {return L("Checking clock and restoring PXI_Clk10…")}
         if stopping {return L("Stopping…")}
+        if runningClock != nil {return L("CLK IN · single acquisition")}
         if let n=boardStep {return L("Self-calibration · {0} / {1}",n,NativeBoardCalibration.count)}
         if let n=calibrationStep {return L("Checking {0} · {1} / {2}",source.label,n,LiveRefAlignment.count)}
         if running {
@@ -166,6 +186,31 @@ struct DeskLiveReferenceButton:View {
         self.id=id
         adc=NativeBoardCalibration.latestADC(id)
         correction=LiveRefAlignmentCache.load(id,source:source)
+    }
+    func checkClock(_ console:DeskFleetConsole) {
+        guard !running,!io.drives,!console.reserved.contains(id),let q=clockRequest,
+              console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && $0.supportsClockCheck})
+        else {return}
+        let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation
+        clockReport=nil
+        checkingClock=true
+        stop=cancel
+        message=nil
+        Task {
+            do {
+                try await console.ownReference(module,stop:cancel)
+                if !cancel.requested {
+                    let worker=Task.detached(priority:.userInitiated) {
+                        try LiveRefRun.checkClock(module,q,generation:generation)
+                    }
+                    clockReport=try await worker.value
+                }
+            } catch {message=error.scopeDescription}
+            await console.endReference(module,stop:cancel)
+            checkingClock=false
+            stopping=false
+            stop=nil
+        }
     }
     func selfCalibrate(_ console:DeskFleetConsole) {
         guard !running,!io.drives,!console.reserved.contains(id),
@@ -230,8 +275,13 @@ struct DeskLiveReferenceButton:View {
         stopping=true
         stop.request()
     }
-    func start(_ console:DeskFleetConsole,once:Bool) {
-        let request=settings
+    func start(_ console:DeskFleetConsole,once:Bool,clock:ClockCheck.Request?=nil) {
+        let request:LiveRefSettings
+        if let clock {
+            guard once,let s=clockedSettings,s.io.clockInput==clock,
+                  console.rows.contains(where:{$0.id==id && $0.supportsLiveClock}) else {return}
+            request=s
+        } else {request=settings}
         guard !running,request.choice != nil,!console.reserved.contains(id),
               console.rows.contains(where:{$0.id==id && $0.liveRefAvailable}) else {return}
         let cancel=StreamStop()
@@ -239,6 +289,8 @@ struct DeskLiveReferenceButton:View {
         adc=NativeBoardCalibration.latestADC(id)
         stop=cancel
         single=once
+        runningClock=clock
+        if clock != nil {clockReport=nil}
         stopping=false
         position=nil
         message=nil
@@ -253,7 +305,7 @@ struct DeskLiveReferenceButton:View {
                     try LiveRefRun.run(request,stop:cancel,generation:generation) {frame in
                         try fresh.append(frame,seconds:ProcessInfo.processInfo.systemUptime-began)
                         relay.yield(fresh)
-                        return !once || !frame.hit
+                        return clock==nil && (!once || !frame.hit)
                     }
                 }
                 history=LiveRefHistory()
@@ -261,6 +313,7 @@ struct DeskLiveReferenceButton:View {
                 try await worker.value
             } catch {message=error.scopeDescription}
             await console.endReference(id,stop:cancel)
+            runningClock=nil
             stopping=false
             stop=nil
         }
@@ -396,11 +449,14 @@ private struct DeskLiveRefDetails:View {
             ScrollView {
                 VStack(alignment:.leading,spacing:14) {
                     Text(verbatim:"\(rx.id.label)    PXIe-5160").font(mono(15,.semibold))
-                    Text(verbatim:"2.5 GS/s  ·  1 Vpp  ·  20 MHz\nDC  ·  1 MΩ").font(mono(12))
+                    Text(verbatim:"PXI_Clk10  ·  2.5 GS/s\n1 Vpp  ·  20 MHz  ·  DC  ·  1 MΩ").font(mono(12))
                         .foregroundStyle(DeskColor.muted).lineSpacing(3)
                     Divider()
                     setup.disabled(rx.running)
                     frontConnectors.disabled(rx.running)
+                    if row?.supportsClockCheck==true {
+                        clockPanel
+                    }
                     if row?.supportsInternalCal==true {
                         selfCalibration
                     }
@@ -566,6 +622,75 @@ private struct DeskLiveRefDetails:View {
                 .foregroundStyle(DeskColor.amber).font(.caption)
         }
     }
+    private func clockVerdict(_ c:ClockCheck)->String {
+        switch c.result {
+        case .verified:
+            return L("ADC clock · {0} MHz",String(format:"%.3f",Double(c.adcHz ?? 0)/1e6))
+        case .noLock:return L("No reference lock")
+        case .noSignal:return L("No sample clock detected")
+        case .unstable:return L("Unstable sample clock")
+        case .wrongRate:return L("Unexpected sample rate")
+        case .resetTimeout:return L("No clock reset acknowledgement")
+        }
+    }
+    @ViewBuilder private var clockPanel:some View {
+        Divider()
+        DisclosureGroup(L("Clock input check")) {
+            VStack(alignment:.leading,spacing:8) {
+                Picker(L("Test source"),selection:$rx.clockSource) {
+                    Text(verbatim:"PXI_Clk10").tag(ClockCheck.Source.pxi10)
+                    Text(L("CLK IN · 10 MHz reference")).tag(ClockCheck.Source.clk10)
+                    Text(L("CLK IN · sample clock")).tag(ClockCheck.Source.sample)
+                }.accessibilityIdentifier("desk.liveRef.clockSource")
+                if rx.clockSource == .sample {
+                    TextField(L("Input frequency (Hz)"),text:$rx.clockHz)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityIdentifier("desk.liveRef.clockHz")
+                    Text(verbatim:"1.25–2.5 GHz · −10…+16 dBm · AC · 50 Ω")
+                        .foregroundStyle(rx.clockRequest==nil ? DeskColor.amber:DeskColor.muted)
+                        .font(.caption)
+                } else if rx.clockSource == .clk10 {
+                    Text(verbatim:"10 MHz ±25 ppm · 0.2–4 Vpp · AC · 50 Ω")
+                        .foregroundStyle(DeskColor.muted).font(.caption)
+                }
+                Text(L("Check and restore returns to PXI_Clk10. Normal and Single use the backplane."))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
+                if rx.clockSource != .pxi10 {
+                    Text(L("Use a compatible external source. Do not connect CLK OUT directly to CLK IN."))
+                        .foregroundStyle(DeskColor.amber).font(.caption)
+                }
+                Button(L("Check and restore")) {rx.checkClock(console)}
+                    .accessibilityIdentifier("desk.liveRef.clockCheck")
+                    .disabled(rx.clockRequest==nil || rx.io.drives || console.reserved.contains(rx.id) ||
+                              row?.liveRefAvailable != true)
+                if let c=rx.clockReport,c.request==rx.clockRequest {
+                    Text(verbatim:clockVerdict(c))
+                        .foregroundStyle(c.result == .verified ? DeskColor.muted:DeskColor.amber)
+                        .font(.caption.bold().monospacedDigit())
+                    Text(L("Last check · PXI_Clk10 restored"))
+                        .font(.caption).foregroundStyle(DeskColor.muted)
+                    if row?.supportsLiveClock==true,c.request.source != .pxi10 {
+                        if c.canArm {
+                            let dt=1e6/Double(c.request.rate)
+                            Text(L("Before {0} µs · After {1} µs",
+                                   String(format:"%.4f",Double(rx.settings.visibleBefore)*dt),
+                                   String(format:"%.4f",Double(rx.points-rx.settings.visibleBefore)*dt)))
+                                .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
+                            Button(L("Single with CLK IN")) {rx.start(console,once:true,clock:c.request)}
+                                .accessibilityIdentifier("desk.liveRef.clockSingle")
+                                .disabled(rx.clockedSettings==nil || console.reserved.contains(rx.id) ||
+                                          row?.liveRefAvailable != true)
+                            Text(L("Use CH 0 or CH 1, one edge, no filters or outputs. Arm once for up to 4 s and restore PXI_Clk10."))
+                                .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+                        } else if c.result == .verified {
+                            Text(L("CLK IN did not pass the frequency and lock checks"))
+                                .font(.caption).foregroundStyle(DeskColor.amber)
+                        }
+                    }
+                }
+            }.padding(.top,6)
+        }.disabled(rx.running)
+    }
     private var width:some View {
         VStack(alignment:.leading,spacing:5) {
             Text(L("Reset hysteresis")).font(.subheadline)
@@ -668,6 +793,14 @@ private struct DeskLiveRefDetails:View {
             Toggle(L("Interleaved ADC correction"),isOn:$rx.compensateADC)
                 .accessibilityIdentifier("desk.liveRef.interleave")
                 .help(L("Estimate gain, offset and timing skew on each trace. Apply only if independent samples improve. Raw samples are retained."))
+            if let view=rx.preview,let q=view.frame.settings.io.clockInput {
+                Text(verbatim:String(format:"CLK IN  ·  %.6g GS/s",Double(q.rate)/1e9))
+                    .font(.caption.monospacedDigit())
+                if q.rate != 2_500_000_000 {
+                    Text(L("Raw samples · interleaving correction requires 2.5 GS/s"))
+                        .foregroundStyle(DeskColor.muted).font(.caption)
+                }
+            }
             if rx.compensateADC,let preview=rx.preview,preview.enabled {
                 ForEach(0...1,id:\.self) {i in
                     Text(verbatim:"CH \(i)   "+fitSummary(preview.tracks[i]))
@@ -798,7 +931,10 @@ struct LiveRefScope:View {
                     Text(verbatim:"REF \(frame.reference)").font(mono(11)).foregroundStyle(DeskColor.muted)
                 }
                 Spacer()
-                Text(verbatim:String(format:"%.2f ns/div   %.1f mV/div",width*0.04,Double(span)/8))
+                if let q=source.io.clockInput {
+                    Text(verbatim:String(format:"CLK IN  %.6g GS/s",Double(q.rate)/1e9)).font(mono(11))
+                }
+                Text(verbatim:String(format:"%.2f ns/div   %.1f mV/div",width*axis.sampleNS/10,Double(span)/8))
                     .font(mono(11)).foregroundStyle(DeskColor.muted)
             }.lineLimit(1)
             GeometryReader {bounds in

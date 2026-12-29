@@ -336,10 +336,11 @@ template<class PCI,class Timer,record::Layout L=record::Layout::standard,unsigne
         c.cleanup();
         if (c.lost || !serial.command(2)) return false;
         const bool pins=e.io.disable(c);
-        if (e.clock && !c.lost && !c.put(0x20e00,PXIeClockControl)) return false;
+        if (e.io.baseClock!=dma::expectedClock(c.timer,0)) return false;
+        if (e.clock && !c.lost && !c.put(0x20e00,e.io.baseClock)) return false;
         if (!serial.selecting || !(r.flags&record::idle) || c.lost) return false;
         if (e.route && !c.put(trigger::mux,e.before.route)) return false;
-        if (!c.get(0x20e00,e.clockAfter) || e.clockAfter!=PXIeClockControl ||
+        if (!c.get(0x20e00,e.clockAfter) || e.clockAfter!=e.io.baseClock ||
             !e.after.read(c) || e.after.output || e.after.route!=e.before.route) return false;
         if (keepInputs && pins) return e.source && e.clock && e.route && serial.identity() && c.health();
         if (!serial.restoreSource() || (e.source && !levels(false))) return false;

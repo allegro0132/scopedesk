@@ -42,7 +42,11 @@ int main(int argc,char **argv) {
     for (uint32_t n=0;n<0x60000;++n) {
         const bool cache=n==PXIeTopazQuery || n==PXIeTrimQuery || n==PXIeCalibrationQuery ||
             (n>=PXIeCalibrationFirst && n<PXIeCalibrationFirst+PXIeCalibrationPages);
-        const bool route=n==PXIeTopazRecheck || n==PXIeSenseStart || n==PXIeSenseQuery ||
+        const bool route=
+#ifdef PXIE_FLEET
+            n==PXIeLiveRef || n==PXIeLiveRefSelfTest || n==PXIeClockInput ||
+#endif
+            n==PXIeTopazRecheck || n==PXIeSenseStart || n==PXIeSenseQuery ||
             (n>=PXIeComparatorBegin && n<=PXIeComparatorStop) ||
             n==PXIeGateBegin || n==PXIeGateQuery || n==PXIeGateSamples || n==PXIeGateStop || n==PXIeGateTimes ||
             (n>=PXIeAnalogStart && n<=PXIeEdgeEventTrace) ||

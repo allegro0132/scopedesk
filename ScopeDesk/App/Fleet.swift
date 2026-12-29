@@ -67,6 +67,8 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var liveRefPending=false
     var cableSense:CableSenseEvidence?
     var supportsInternalCal=false
+    var supportsClockCheck=false
+    var supportsLiveClock=false
     func supports(_ plan:FleetPlan,_ member:FleetPlan.Member) -> Bool {
         if let settings=member.setup,settings.preset != front {return false}
         if let spec=plan.buffer {

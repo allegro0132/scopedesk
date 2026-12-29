@@ -1,6 +1,7 @@
 #pragma once
 #include "../../Shared/Headers/TopazAPI.h"
 #include "../../Shared/Headers/CHInChLinks.h"
+#include "../Topaz/TopazClock.hpp"
 
 // The map self-test never exposes a DMA address and has no BAR write path.
 // No bus master enable. Each preparation is completed even on partial failure.
@@ -160,7 +161,9 @@ Error makeMaps(Backend &backend, Report &r)
     return !clean && error == Error::none ? Error::corrupt : error;
 }
 
-template<class PCI, class Timer>
+// The one cold survey is used *only* to authorize ADC alignment.
+// All DMA callers continue to require the fully synchronized identity.
+template<bool coldADC=false,class PCI, class Timer>
 Error snapshot(PCI *pci, uint8_t bar, Timer &timer, uint64_t start, Report &r)
 {
     auto get = [&](uint32_t address, uint32_t &value) {
@@ -182,8 +185,8 @@ Error snapshot(PCI *pci, uint8_t bar, Timer &timer, uint64_t start, Report &r)
     if (!expect(0,0xc0107ad0) || !expect(0x10ac,0x76d01093) || !expect(0xc,0x50489030) ||
         !expect(0x10,0x02090004) || !expect(0x1c,0x2000) || !expect(0x100,0x20091) ||
         !expect(0x448,0x20) || !expect(0x20000,0x4f68696f) || !expect(0x20010,0x728) ||
-        !expect(0x20e00,PXIeClockControl) || !expect(0x20e04,0x10211) || !expect(0x20e08,0x80000440) ||
-        !expect(0x21030,0xd3) || !expect(0x20e14,0) || !expect(0x20100,0x8e0) ||
+        !expect(0x20e00,expectedClock(timer,0)) || !expect(0x20e04,0x10211) || !expect(0x20e08,0x80000440) ||
+        !expect(0x21030,0xd3) || !expect(0x20e14,0) || !expect(0x20100,coldADC ? 0x10805:0x8e0) ||
         !get(0xa4,r.addressMode)) return r.error;
     for (unsigned i = 0; i < 16; ++i) {
         uint32_t op;

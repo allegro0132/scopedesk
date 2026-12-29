@@ -23,6 +23,8 @@ enum FleetInspection {
             let pinnedModuleCount:Int
             let cableSense:CableSenseEvidence?
             let supportsInternalCal:Bool
+            let supportsClockCheck:Bool
+            let supportsLiveClock:Bool
             let detail:String
             init(_ d:FleetDevice,probe:[String:Int]?) {
                 port=d.id.port
@@ -40,6 +42,8 @@ enum FleetInspection {
                 pinnedModuleCount=d.routeCapacity
                 cableSense=d.cableSense
                 supportsInternalCal=d.supportsInternalCal
+                supportsClockCheck=d.supportsClockCheck
+                supportsLiveClock=d.supportsLiveClock
                 detail=d.detail
             }
         }

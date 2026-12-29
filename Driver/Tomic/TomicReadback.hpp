@@ -2,7 +2,7 @@
 #include "../Topaz/TopazAnalog.hpp"
 #include "TomicAdjust.hpp"
 
-// A fixed, once-per-binding ADC transfer. No external codes, addresses or
+// A fixed ADC transfer on initialization or after a clock reset. No external codes, addresses or
 // timing parameters. It never enables bus mastering or changes an input relay.
 // The EEPROM image is the retained, redacted, checksummed copy from this card.
 namespace topaz::tomic {
@@ -93,7 +93,7 @@ inline bool permitsTrim(const TrimProof *proof,uint64_t selector) {
         selector<PXIeCalibrationFirst+PXIeCalibrationPages)) return true;
     if (!proof->ok()) return false;
 #if defined(PXIE_FLEET)
-    if (selector==PXIeLiveRef || selector==PXIeLiveRefSelfTest) return true;
+    if (selector==PXIeLiveRef || selector==PXIeLiveRefSelfTest || selector==PXIeClockInput) return true;
 #endif
     return selector==PXIePFI1Continuous || selector==PXIeClockAlign || selector==PXIeTopazRecheck || selector==PXIeSenseStart || selector==PXIeSenseQuery ||
         (selector>=PXIeComparatorBegin && selector<=PXIeComparatorStop) ||

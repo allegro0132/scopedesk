@@ -5,17 +5,18 @@
 // free-running pin lease. Driver enable ends before every host ACK.
 namespace topaz::analog {
 struct FrontIO {
+    uint32_t baseClock=PXIeClockControl;
     uint32_t code=0;
     PXIeLiveIOPlan plan{};
     bool touched=false, drive=false, released=false, checked=false;
     bool dcSet=false,dcReturned=false;
     bool same(const FrontIO &saved) const {
-        return code==saved.code && plan.bias==saved.plan.bias && plan.cap==saved.plan.cap &&
+        return baseClock==saved.baseClock && code==saved.code && plan.bias==saved.plan.bias && plan.cap==saved.plan.cap &&
             plan.mux==saved.plan.mux && plan.routeRising==saved.plan.routeRising &&
             plan.dcSlot==saved.plan.dcSlot && plan.dcDAC==saved.plan.dcDAC;
     }
     uint32_t clock() const {
-        return (PXIeClockControl | (plan.digital ? 0u:0x100u)) & ~(plan.clockOut ? 4u:0u);
+        return (baseClock | (plan.digital ? 0u:0x100u)) & ~(plan.clockOut ? 4u:0u);
     }
     uint32_t mode(bool rising) const {
         return plan.digital ? 0x200020:((code ? plan.routeRising:rising) ? 0x20002c:0x20002e);

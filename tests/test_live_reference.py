@@ -6,7 +6,7 @@ from itertools import permutations
 import struct
 import unittest
 
-from tools.verify_live_reference import _baseline, alignment, bench, decode, quiet, session
+from tools.verify_live_reference import _baseline, alignment, bench, decode, events, quiet, session
 
 
 def receipt():
@@ -168,7 +168,64 @@ def mixed_session():
     return partial, roll, after
 
 
+def external_hit(src, slots):
+    d = paired_step()
+    digital = src >= 2
+    d.update(hold=True, seconds=.25, diagnostic=False, holdoffUS=0,
+             segmentsPerArm=slots, records=slots, triggerSource=["", "TRIG", "PFI 0", "PFI 1"][src],
+             frontIO=dict(source=src, pin=0, event=0, reject=0, clockOut=False),
+             programmedMV=0 if digital else -400, levelMV=0 if digital else -400)
+    r = d["receipts"][0]
+    r.update(diagnosticStepUS=0, reads=slots*2, elapsedUS=223000)
+    for key in ("firstDiagnosticSamples", "diagnosticSamples", "diagnosticScales"):
+        del r[key]
+    r["cycle"]["diagnosticBiasUS"] = 0
+    for key in ("armedUS", "observedUS", "capturedUS", "readUS", "publishedUS"):
+        r["cycle"][key] += 50000
+    p = [int(x, 16) for x in r["proof"]]
+    p[0] = 0xf52454631
+    p[2] = (0x5aa1 if slots == 2 else 0x59a1) << 48 | (0x10200 if digital else 0x10244)
+    p[3], p[4] = slots*2 << 32 | 2048, 223000 << 32 | r["waitUS"]
+    p[21], p[22], p[38], p[39] = 0, 0, 0, 0
+    p[28] = (0x51600000 | src) << 32 | 20
+    p[11], p[30] = (32 if digital else 40)*slots, slots
+    if digital:
+        for key in ("tdcOffsetPS", "firstTDCOffsetPS", "activeMV", "rearmMV"):
+            del r[key]
+        p[5], p[9], p[26] = 0x8000800000000000, 3 << 32 | 2, 0x10df000010df
+        p[27], p[31] = 16 << 32 | 7, 33800 << 32 | 1030
+        p[19], p[20], p[32], p[33], p[35], p[36] = p[32], 0, p[20], p[35], p[36], 0
+    else:
+        r.update(activeMV=-400, rearmMV=-950)
+        p[27], p[31] = 40 << 32 | 17, 75450 << 32 | 1030
+        p[20], p[32] = p[32], p[20]
+    if slots == 1:
+        p = p[:32]
+        r["reference"] = p[15] = r.pop("firstReference")
+        for key in ("firstSignals", "idleTicks", "spacingNS", "restartTicks", "firstTDCOffsetPS"):
+            r.pop(key, None)
+    r["proof"] = list(map(hex, p))
+    return d
+
+
 class TestLiveReference(unittest.TestCase):
+    def test_external_live_events(self):
+        for src in (1, 2, 3):
+            for slots in (1, 2):
+                d = external_hit(src, slots)
+                r = events(d)
+                self.assertEqual(r["physicalReads"], 2*slots)
+                self.assertEqual(r["timestampBytes"], (40 if src == 1 else 32)*slots)
+                self.assertRaises(ValueError, quiet, d)
+                for n in [3, 7, 11, 15, 16, 17, 18, 20, 21, 26, 28, 30] + ([37, 38] if slots == 2 else []):
+                    bad = deepcopy(d)
+                    p = bad["receipts"][0]["proof"]
+                    p[n] = hex(int(p[n], 16) ^ (1 << (32 if n == 28 else 62 if n in (16, 17, 18, 20) else 0)))
+                    self.assertRaises(ValueError, events, bad)
+                if src >= 2:
+                    d["receipts"][0]["tdcOffsetPS"] = 0
+                    self.assertRaises(ValueError, events, d)
+
     def test_session_with_intervening_rolling_stop(self):
         before, roll, after = mixed_session()
         result = session(iter([before, roll, after]))
@@ -623,6 +680,29 @@ class TestLiveReference(unittest.TestCase):
             decode(dict(span, levelMV=-62.5))
         with self.assertRaises(ValueError):
             alignment(dict(span, points=[]))
+
+    def test_scoped_clock_input(self):
+        for source, hz, clock, key in (("clk10", 10_000_000, 0x20df, 0xd00a0000),
+                                       ("sample", 1_250_000_001, 0x10dd, 0x80000001)):
+            d = passive()
+            q = dict(source=source, hz=hz)
+            d.update(batch=False, segmentsPerArm=1, holdoffUS=0, partialArms=0, records=0,
+                     incompleteTest=False, shortPretriggerPercent=50, hysteresisPercent=0,
+                     triggerSource="CH 0", frontIO=dict(source=0, pin=0, event=0, reject=0,
+                                                     clockOut=False, clockInput=q))
+            d["receipts"] = d["receipts"][:1]
+            row = d["receipts"][0]
+            row.update(pretriggerPoints=8192, preTicks=1540, postTicks=1553, partial=False)
+            for k, v in [(0, 0xf52454631), (2, 0x54a4000000010240), (10, clock << 32 | 0x3c076),
+                         (26, (clock | 0x100) << 32 | clock), (28, key << 32 | 22)]:
+                row["proof"][k] = hex(v)
+            self.assertEqual(quiet(d)["requestedCLKIn"], q)
+            for name, wrong in [("clockOut", True), ("source", 1), ("event", 3),
+                                ("clockInput", dict(source=source, hz=hz+1))]:
+                bad = deepcopy(d)
+                bad["frontIO"][name] = wrong
+                with self.assertRaises(ValueError):
+                    quiet(bad)
 
     def test_quiet_wrap_cancel_and_reject(self):
         document = passive()

@@ -123,6 +123,11 @@ struct Choice {
     bool dual=false,incomplete=false;
     unsigned holdoff=0;
     uint32_t io=0;
+    unsigned clockSource() const {return pxieLiveClockSource(io);}
+    unsigned baseClock() const {
+        return clockSource()==2 ? 0x20dfu:clockSource()==3 ? 0x10ddu:unsigned(PXIeClockControl);
+    }
+    uint32_t frontCode() const {return clockSource() ? 0:io;}
     record::LiveDepth depth() const {
         return quarter ? record::LiveDepth{tiles,quarter}:record::LiveDepth{};
     }
@@ -142,7 +147,10 @@ struct Choice {
             p.levelUV%2500 || p.levelUV< -250000 || p.levelUV>250000 ||
             (key&~0xc00u)!=pxieInputSetpoint(1000,p.levelUV/2500,p.input,p.rising,PXIeStampAPI)) return false;
         const int32_t width=int32_t(pxieInputHysteresisPercent(key));
-        if (io) {
+        if (clockSource()) {
+            if (test || !hold || batch || dual || !quarter || incomplete || traverse ||
+                pxieLiveClockKey(clockSource(),pxieLiveClockHz(io))!=io) return false;
+        } else if (io) {
             PXIeLiveIOPlan extra{};
             if (!batch || !quarter || !pxieLiveIOSetting(io,key,&extra) ||
                 (test && (extra.source || extra.filter)) || incomplete) return false;
@@ -159,7 +167,7 @@ struct Choice {
     bool plan(const uint8_t *data,unsigned bytes,PXIeTomicPlan &selected) const {
         if (!valid() || !pxieInputPlanForPreset(data,bytes,key,PXIeRollingFront,&selected)) return false;
         PXIeLiveIOPlan extra{};
-        if (io && !pxieLiveIOPlan(data,bytes,io,key,&extra)) return false;
+        if (frontCode() && !pxieLiveIOPlan(data,bytes,io,key,&extra)) return false;
         const auto width=pxieInputHysteresisPercent(key);
         if (!width) return true;
         PXIeSenseChoice p{};
@@ -199,7 +207,7 @@ struct Journal {
         return true;
     }
     bool permits(uint64_t op) const {
-        return !pending || op==PXIeLiveRef || op==PXIeLiveRefSelfTest ||
+        return !pending || op==PXIeLiveRef || op==PXIeLiveRefSelfTest || op==PXIeClockInput ||
             op==PXIeTopazQuery || op==PXIeTopazRecheck || op==PXIeAnalogQuery ||
             op==PXIeAnalogPage || op==PXIeTrimQuery || op==PXIeCalibrationQuery ||
             (op>=PXIeCalibrationFirst && op<PXIeCalibrationFirst+PXIeCalibrationPages) ||
@@ -333,7 +341,8 @@ template<unsigned N> struct Series {
     bool hit() const {return result.status==passive::Status::recorded;}
     bool start(const Journal &book,uint64_t rollingStop,Choice c) {
         if (stage || c.dual!=(N==2) || !c.valid() || !book.select(c.token(),c.test,choice,c.io)) return false;
-        result.frontend.edge.io.code=c.io;
+        result.frontend.edge.io.code=c.frontCode();
+        result.frontend.edge.io.baseClock=c.baseClock();
         auto &h=result.frontend.edge.control.handoff;
         if (book.pending) h=book.stopped;
         else if (rollingStop) h={rollingStop,0,false};
@@ -378,7 +387,8 @@ template<unsigned N> struct Series {
         const auto &d=result.timing;
         if (stage!=3 || book.ordinal+1!=choice.ordinal || e.profile.key()!=1000 ||
             !(result.liveDepth==choice.depth()) || result.wait.holdoff.code!=choice.holdoff ||
-            e.selection!=choice.key || e.io.code!=choice.io || e.profile.acMask || e.profile.loadMask ||
+            e.selection!=choice.key || e.io.code!=choice.frontCode() || e.io.baseClock!=choice.baseClock() ||
+            e.profile.acMask || e.profile.loadMask ||
             !record::inputMatches(r.status,0) || !record::inputMatches(result.latchedStatus,0) ||
             !idleReceiver(e.after) || e.active.output || e.after.output || r.emitted ||
             r.afterRaw>=result.cursorBound() || r.afterRecords>N ||
@@ -503,7 +513,7 @@ template<unsigned N> struct Series {
                         ? 6:r.handoff.fromPair ? 2:0);
         header[26]=pair(e.clockBefore,e.clockActive);
         header[27]=pair(e.commands,e.serialWrites);
-        header[28]=pair(result.armUS,e.io.code);
+        header[28]=pair(result.armUS,choice.io);
         header[29]=r.raw;
         header[30]=pair(uint32_t(r.afterRecords),result.latchProof);
         header[31]=pair(d.bus.masterUS,e.waitUS);

@@ -88,8 +88,9 @@ struct FleetJoint {
         private let replay:Bool
 
         /// Check every receiver against exactly the same exporter. In
-        /// addition to the pairwise receipts check that all transfers
-        /// were serialized and all channels observed one common count.
+        /// addition to the pairwise receipts check that the timestamp
+        /// transfers were serialized and all channels saw one count.
+        /// The subsequent waveform page reads may overlap across cards.
         init(_ plan:FleetPlan,_ witnesses:[Witness],replay:Bool,allowExpiry:Bool=false) throws {
             let setup=try FleetJoint(plan,witnesses.map(\.front),replay:replay)
             guard witnesses.map(\.id)==setup.ids,
@@ -130,23 +131,66 @@ struct FleetJoint {
             guard plan==setup.plan,replay==self.replay,!report.expired,
                   let i=setup.ids.firstIndex(of:witness.id),witnesses[i]==witness else {throw FleetJoint.invalid}
             return try FullAnalogAudit(shared:witness.id.registryID,sender:i==0,api:witness.receipt[0]&0xffffffff,
-                choice:setup.choice,holdoff:.off,deadline:.standard,records:records[i])
+                choice:setup.choice,holdoff:.off,deadline:.standard,records:records[i]).forFleetReadout()
         }
 
-        func published(_ i:Int,done:Bool,transfers:Int=0) -> [String:Int] {
+        func published(_ i:Int,done:Bool,transfers:Int=0,received:Bool=false) -> [String:Int] {
             let polls=i==0 ? report.fields["InputPolls",default:0]:Int(witnesses[i].receipt[39]&0xffffffff)
-            return PairedAnalogTrial.inputFields(i,phase:done ? 4:2,pages:done && !report.expired ? setup.pages:0,
+            return PairedAnalogTrial.inputFields(i,phase:done ? 4:received ? 3:2,
+                pages:(done || received) && !report.expired ? setup.pages:0,
                 transfers:transfers,preset:setup.presets[i],choice:setup.choice,count:report.records,
                 polls:polls,origin:.standard,depth:setup.depth)
         }
     }
 
+    private struct Readback:Sendable {
+        let track:FleetBuffer.Track
+        let commit:[UInt64]
+    }
+    /// One outstanding page per card. Only progress callbacks and result
+    /// publication need a lock. No lock covers a driver call or a page scan.
+    final class Pair<T>:@unchecked Sendable {
+        private let lock=NSLock()
+        private var error:Error?
+        private var data=[T?](repeating:nil,count:2)
+        func check()throws {
+            try lock.withLock {if let error {throw error}}
+        }
+        func progress(_ report:()->Void) {lock.withLock {if error==nil {report()}}}
+        private func read(_ i:Int,_ get:()throws->T) {
+            do {
+                let result=try get()
+                lock.withLock {data[i]=result}
+            } catch let issue {
+                lock.withLock {if error==nil {error=issue}}
+            }
+        }
+        func run(unmap:(Int)throws->Void,read get:(Int)throws->T)throws->[T] {
+            DispatchQueue.concurrentPerform(iterations:2) {i in
+                self.read(i) {try get(i)}
+            }
+            // Join both before unmapping either. Both mappings must close
+            // even if the first failed. No commit precedes checking BOTH
+            // complete page journals, including the received state.
+            var issue:Error?
+            for i in 0...1 {
+                do {try unmap(i)} catch {if issue==nil {issue=error}}
+            }
+            try check()
+            if let issue {throw issue}
+            guard let a=data[0],let b=data[1] else {throw FleetJoint.invalid}
+            return [a,b]
+        }
+    }
+
     /// The simulator supplies the same start journals and physical DMA
     /// pages as the native transport. An expiry cannot enter the page loop.
-    func receive(_ journals:[[UInt64]],verify:([[String:Int]]) throws -> Void,
+    func receive(_ journals:[[UInt64]],parallel:Bool=false,traces:[BufferTiming.Trace]?=nil,
+                 verify:([[String:Int]]) throws -> Void,
                  transfer:(Int,Int,UInt64,Int) throws -> ([UInt64],Data),
                  unmap:(Int)throws->Void,progress:(Int,Int,Int)->Void) throws -> FleetBuffer? {
-        guard journals.count==ids.count else {throw Self.invalid}
+        guard journals.count==ids.count,!parallel || ids.count==2,
+              traces==nil || (parallel && traces?.map(\.id)==ids) else {throw Self.invalid}
         let rows=ids.indices.map {i in Witness(id:ids[i],planID:plan.id,front:fronts[i],receipt:journals[i],round:1)}
         let group=try Evidence(plan,rows,replay:false,allowExpiry:true)
         let expired=group.report.expired
@@ -156,25 +200,51 @@ struct FleetJoint {
             for i in ids.indices {try unmap(i)}
             return nil
         }
-        var tracks=[FleetBuffer.Track]()
-        for i in ids.indices {
+        func read(_ i:Int,_ pair:Pair<Readback>?)throws->Readback {
             var last=[UInt64]()
             let track=try FleetBuffer.Track(plan:plan,witness:rows[i],replay:false,joint:group,read:{page,n in
                 guard n==PXIeFullBytes else {throw Self.invalid}
+                try pair?.check()
                 let (reply,bytes)=try transfer(i,begin+1,UInt64(page),n)
                 guard bytes.count==n,reply==FullAnalogAudit.words(bytes,0,16) else {throw Self.invalid}
                 last=reply
                 return bytes
-            },progress:{progress(i,$0,$1)})
+            },progress:{page,total in
+                if let pair {pair.progress {progress(i,page,total)}}
+                else {progress(i,page,total)}
+            })
             guard track.report.triggerChoice==(i==0 ? choice.key:nil) else {throw Self.invalid}
-            try unmap(i)
             let expected=try PairedAnalogTrial.commitReceipt(last,id:ids[i].registryID,fixed:true,depth:depth)
             guard expected[5]==track.report.physicalReads else {throw Self.invalid}
+            return Readback(track:track,commit:expected)
+        }
+        func commit(_ i:Int,_ readback:Readback)throws {
             let (ack,empty)=try transfer(i,begin+2,UInt64(pages+1),0)
-            guard empty.isEmpty,ack==expected else {throw Self.invalid}
-            published[i]=group.published(i,done:true,transfers:track.report.physicalReads)
+            guard empty.isEmpty,ack==readback.commit else {throw Self.invalid}
+            published[i]=group.published(i,done:true,transfers:readback.track.report.physicalReads)
             try verify(published)
-            tracks.append(track)
+        }
+        if parallel {
+            let pair=Pair<Readback>()
+            let complete=try pair.run(unmap:unmap) {i in try read(i,pair)}
+            for i in ids.indices {
+                published[i]=group.published(i,done:false,
+                    transfers:complete[i].track.report.physicalReads,received:true)
+            }
+            try verify(published)
+            var result=try FleetBuffer(plan:plan,tracks:complete.map(\.track))
+            if let traces {
+                result.parallelDMA=try BufferTiming(traces,pages:pages,counts:result.tracks.map {$0.report.physicalReads})
+            }
+            for i in ids.indices {try commit(i,complete[i])}
+            return result
+        }
+        var tracks=[FleetBuffer.Track]()
+        for i in ids.indices {
+            let result=try read(i,nil)
+            try unmap(i)
+            try commit(i,result)
+            tracks.append(result.track)
         }
         return try FleetBuffer(plan:plan,tracks:tracks)
     }

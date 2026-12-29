@@ -50,6 +50,13 @@ struct Fleet {
         sender=port==tx;
         return true;
     }
+    bool bufferTest(uint64_t word,unsigned slots,uint8_t port,uint64_t edge,bool &sender) const {
+        const auto tx=uint8_t(word>>32);
+        if (slots!=2 || !word || count<2 || !contains(port) || !contains(tx) ||
+            word!=PXIeBufferTestRequest(port,tx) || edge!=(tx==port ? 0x2102u:3u)) return false;
+        sender=port==tx;
+        return true;
+    }
     constexpr bool matches(const Attachment &live, uint64_t current, uint32_t address) const {
         if (!current || live.entry!=current) return false;
         bool found=false;

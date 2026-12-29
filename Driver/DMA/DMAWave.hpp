@@ -26,6 +26,9 @@ struct WaveState {
     // Bit 15 in their long-window and active ring receipts records a wait.
     // Bits 9...14 remain reserved. The two ready states remain unmodified.
     bool deferred53=false, jointWindow=false, rollingWindow=false, liveRefWindow=false;
+    // Fleet readback of an already stopped record. Does not select a
+    // rolling route, change a seek address or alter the credit limit.
+    bool traceBuffer=false;
     PXIeRollingDMA progress{};
     // Nonzero only when a 0x53 confirmation invalidated a ready first read.
     // Keep this separate from the two accepted samples in the wire receipt.
@@ -140,15 +143,24 @@ struct WaveTransfer : WaveState {
             !jointWindow && !rollingWindow && !circular && !multiTurn && !streamBlock &&
             ((blocks && resuming) || (!blocks && wrappedAnchor));
     }
+    bool bufferSeek() const {
+        return traceBuffer && blocks && routed && !ring && !bulk && !doubled && !wrappedAnchor &&
+            (slots==2 || slots==4 || slots==8 || slots==16) && slot<slots && resuming &&
+            !activeWindow && !jointWindow && !rollingWindow && !liveRefWindow &&
+            !circular && !multiTurn && limit==PXIeStreamWindowBytes;
+    }
+    bool canDeferFirst() const {
+        return (ring && activeWindow) || jointSeek() || liveSeek() || bufferSeek();
+    }
     bool canDeferConfirmation() const {
-        return liveSeek() || jointSeek() || ((large || (bulk && rollingWindow)) &&
+        return liveSeek() || jointSeek() || bufferSeek() || ((large || (bulk && rollingWindow)) &&
                                ring && activeWindow && circular && !multiTurn);
     }
     bool seekProof() const {
         return seekPolls && seekPolls<=256 && (!jointWindow || jointSeek()) &&
             (!(liveRefWindow || focused) || liveSeek()) &&
             (!discardedSeek || (deferred53 && canDeferConfirmation() && seekReady(discardedSeek))) &&
-            (!deferred53 || (((ring && activeWindow) || jointSeek() || liveSeek()) && seekPolls>=2));
+            (!deferred53 || (canDeferFirst() && seekPolls>=2));
     }
     template<class IO>
     bool deferSeek(IO &io) {
@@ -284,7 +296,7 @@ struct WaveTransfer : WaveState {
             // One active ring seek reported 0x53 before the first ready
             // sample. Leave the address and credit untouched. Require two
             // fresh, independently valid samples within the original budget.
-            if (controller==0x53 && ((ring && activeWindow) || jointSeek() || liveSeek())) {
+            if (controller==0x53 && canDeferFirst()) {
                 if (!deferSeek(io)) return false;
                 continue;
             }
@@ -346,9 +358,35 @@ struct WaveTransfer : WaveState {
             !io.readAddress(0x21a0,n) || n || !active(io)) return false;
         flags|=streaming;
         streamStart=status;
-        if (rollingWindow) progress.issuedUS=io.timer.nowUS();
+        if (rollingWindow || traceBuffer) progress.issuedUS=io.timer.nowUS();
         io.put(0x21088,0x10); // k1172, only after DMA start
         flags|=issued;
+        return true;
+    }
+    void countProgress(uint32_t count,uint64_t beforeUS,uint64_t afterUS) {
+        if (!progress.firstBytes) {
+            progress.firstBytes=count;
+            progress.firstUS=progress.lastUS=afterUS;
+        } else if (count>progress.lastBytes && beforeUS>progress.firstUS) {
+            progress.lastUS=beforeUS;
+        }
+        progress.lastBytes=count;
+    }
+    // A stopped 16/31 KiB window can complete in the time it takes to
+    // run two full status sweeps. Its initial 64-bit TTC was zero.
+    // Observe only the low half between the two full checks, without
+    // sleeping, issuing more credits or accepting completion here.
+    template<class IO>
+    bool sampleBuffer(IO &io,uint32_t target,uint64_t deadline,uint32_t &floor) {
+        for (unsigned i=0;i<12;++i) {
+            uint32_t n=0;
+            if (!active(io)) return false;
+            const auto start=io.timer.nowUS();
+            if (start>=deadline || !io.get(0x21a0,n) || n<floor || n>target) return false;
+            floor=n;
+            if (n==target) break;
+            if (n) countProgress(n,start,io.timer.nowUS());
+        }
         return true;
     }
     // TTC and the credit counter advance independently. Read TTC first,
@@ -358,22 +396,17 @@ struct WaveTransfer : WaveState {
         const auto target=grantedBytes;
         if (!(flags&issued) || !target || target>limit || observed>=target) return false;
         uint64_t n;
+        uint32_t floor=observed;
+        if (traceBuffer && !sampleBuffer(io,target,deadline,floor)) return false;
         while (polls<1024 && active(io) && io.timer.nowUS()<deadline) {
             ++polls;
             uint32_t remaining;
-            const auto sampled=rollingWindow ? io.timer.nowUS():0;
-            if (!state(io) || !io.readAddress(0x21a0,n) || n>target || n<observed ||
+            const auto sampled=(rollingWindow || traceBuffer) ? io.timer.nowUS():0;
+            if (!state(io) || !io.readAddress(0x21a0,n) || n>target || n<observed || n<floor ||
                 !io.get(credit,remaining) || remaining>left || n+remaining>target) return false;
             observed=uint32_t(n);
-            if (rollingWindow && n && n<target) {
-                if (!progress.firstBytes) {
-                    progress.firstBytes=observed;
-                    progress.firstUS=progress.lastUS=io.timer.nowUS();
-                } else {
-                    progress.lastUS=sampled;
-                }
-                progress.lastBytes=observed;
-            }
+            if ((rollingWindow || traceBuffer) && n && n<target)
+                countProgress(observed,sampled,io.timer.nowUS());
             left=remaining;
             if (polls==1) { firstCount=observed; firstLeft=left; }
             if (n==target && !left) {
@@ -384,7 +417,7 @@ struct WaveTransfer : WaveState {
                 if (io.timer.nowUS()>=deadline) return false;
                 if (target==limit) {
                     flags|=received;
-                    if (rollingWindow) progress.doneUS=io.timer.nowUS();
+                    if (rollingWindow || traceBuffer) progress.doneUS=io.timer.nowUS();
                 }
                 return true;
             }

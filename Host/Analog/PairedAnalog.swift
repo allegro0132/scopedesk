@@ -309,7 +309,7 @@ struct PairedAnalogFile {
     func hasIdentity(_ candidate:FullRecordInput.Identity) -> Bool { opened==candidate }
     var fileSHA256:String { digest.map { String(format:"%02x",$0) }.joined() }
 
-    private static func audit(_ src:PairedAnalogSource,_ result:PairedAnalogSource.Check,
+    static func audit(_ src:PairedAnalogSource,_ result:PairedAnalogSource.Check,
                               _ index:Int) throws -> FullAnalogAudit {
         let endpoint=index==0 ? src.a:src.b
         if let choice=result.choice,let holdoff=result.input?.holdoff {

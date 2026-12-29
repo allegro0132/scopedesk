@@ -148,7 +148,7 @@ struct DMAWave: Encodable {
     /// or fabricated selectors are necessary to verify its payload.
     init(archive bytes:Data, card:String, id:String, link:[UInt64], details:[UInt64],
          record:Int=1, stream:Bool, routedSeek:Int?=nil, ring:Bool=false,
-         depth:Bool=false, records:Int=2, doubleWindow:Bool=false, bulkWindow:Bool=false, pairWindow:Bool=false, jointWindow:Bool=false) throws {
+         depth:Bool=false, records:Int=2, doubleWindow:Bool=false, bulkWindow:Bool=false, pairWindow:Bool=false, jointWindow:Bool=false,fleetWindow:Bool=false) throws {
         let completed = bulkWindow && !ring && stream && depth && [2,4,8,16].contains(records) &&
                         routedSeek != nil && !jointWindow
         guard !pairWindow || (completed && records==2),
@@ -159,7 +159,7 @@ struct DMAWave: Encodable {
         }
         try self.init(card:card,id:id,link:link,details:details,record:record,normal:true,split:false,
                       stream:stream,routedSeek:routedSeek,ring:ring,depth:depth,records:records,doubleWindow:doubleWindow,bulkWindow:bulkWindow,
-                      pairWindow:pairWindow,jointWindow:jointWindow,unpack:{ limit in
+                      pairWindow:pairWindow,jointWindow:jointWindow,fleetWindow:fleetWindow,unpack:{ limit in
             try Self.unpackFrame(bytes,limit:limit)
         })
     }
@@ -211,7 +211,7 @@ struct DMAWave: Encodable {
 
     private static func transfer(card:String,id:String,link:[UInt64],details v:[UInt64],record:Int,
                                  normal:Bool,split:Bool,stream:Bool,routedSeek:Int?,ring:Bool,depth:Bool,
-                                 records:Int,doubleWindow:Bool,bulkWindow:Bool,pairWindow:Bool=false,jointWindow:Bool,largeWindow:Bool=false,eightWindow:Bool=false,turn:UInt32?=nil) throws -> Transfer {
+                                 records:Int,doubleWindow:Bool,bulkWindow:Bool,pairWindow:Bool=false,jointWindow:Bool,fleetWindow:Bool=false,largeWindow:Bool=false,eightWindow:Bool=false,turn:UInt32?=nil) throws -> Transfer {
         guard !pairWindow || (bulkWindow && !largeWindow && !eightWindow && depth && !jointWindow && !ring && records==2 && turn==nil),
               !eightWindow || largeWindow,!largeWindow || (bulkWindow && ring && turn != nil && !jointWindow && !depth),
               !(bulkWindow && doubleWindow),!(bulkWindow || doubleWindow) ||
@@ -235,7 +235,9 @@ struct DMAWave: Encodable {
               routedSeek==nil || (stream==depth && !split && normal && routedSeek==(hi(0)>>seekShift)*128),
               (hi(0)>>8)&slotMask==record-1, (hi(0)>>seekShift)*128<=slotSpan-transferLimit, hi(0)&255<=1, lo(5)<=512,
               !jointWindow || (depth && records==4 && !doubleWindow && !split && normal),
-              lo(6)&0x7fff<=256, lo(6)&0x8000==0 || ((ring || jointWindow) && lo(6)&0x7fff>=2),
+              !fleetWindow || (depth && [2,4,8,16].contains(records) && !jointWindow && !bulkWindow &&
+                               !doubleWindow && !split && normal && transferLimit==PXIeStreamWindowBytes),
+              lo(6)&0x7fff<=256, lo(6)&0x8000==0 || ((ring || jointWindow || fleetWindow) && lo(6)&0x7fff>=2),
               lo(11)<=1024, hi(11)<=transferLimit/8, hi(12)<=512,
               lo(15)==transferLimit, hi(15)==descriptorBytes
         else { throw ScopeError("Waveform DMA report length or count mismatch") }
@@ -310,10 +312,10 @@ struct DMAWave: Encodable {
 
     private init(card:String,id:String,link:[UInt64],details v:[UInt64],record:Int,
                  normal:Bool,split:Bool,stream:Bool,routedSeek:Int?,ring:Bool,depth:Bool,
-                 records:Int,doubleWindow:Bool=false,bulkWindow:Bool=false,pairWindow:Bool=false,jointWindow:Bool=false,unpack:(Int) throws -> [UInt16]) throws {
+                 records:Int,doubleWindow:Bool=false,bulkWindow:Bool=false,pairWindow:Bool=false,jointWindow:Bool=false,fleetWindow:Bool=false,unpack:(Int) throws -> [UInt16]) throws {
         let t=try Self.transfer(card:card,id:id,link:link,details:v,record:record,normal:normal,split:split,
                                 stream:stream,routedSeek:routedSeek,ring:ring,depth:depth,records:records,
-                                doubleWindow:doubleWindow,bulkWindow:bulkWindow,pairWindow:pairWindow,jointWindow:jointWindow)
+                                doubleWindow:doubleWindow,bulkWindow:bulkWindow,pairWindow:pairWindow,jointWindow:jointWindow,fleetWindow:fleetWindow)
         let d=t.dma,ready=t.ready
         descriptorBytes=t.descriptorBytes
         inputBufferBytes=t.descriptorBytes

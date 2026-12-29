@@ -2,13 +2,17 @@
 // Extra wire assertions are local to this fixture. In particular the old
 // passive bus still traps any unexpected PFI or third-slot write.
 struct IOBus:RefBus {
+    uint32_t reference=PXIeClockControl;
+    uint32_t clockControl() const {return reference;}
     PXIeLiveIOPlan io{};
     unsigned outputs=0,pinValue=0,clock=0,rx=0,serial=0,peerCenter=0,peerChanges=0;
     bool inject=false;
     unsigned observed=0,badRead=0,badWord=0;
     IOBus(const analog::Sweep &s,lr::Choice choice,const AnalogCal &cal):RefBus(s,choice) {
-        assert(pxieLiveIOPlan(cal.image,sizeof cal.image,choice.io,choice.key,&io));
-        clock=(io.digital?0x10dfu:0x11dfu)&~(io.clockOut?4u:0u);
+        assert(pxieLiveIOPlan(cal.image,sizeof cal.image,choice.frontCode(),choice.key,&io));
+        reference=choice.baseClock();
+        reg(0x20e00)=board.reg(0x20e00)=reference;
+        clock=(reference|(io.digital?0u:0x100u))&~(io.clockOut?4u:0u);
         rx=io.digital ? (board.rising?0x10000u:0x20000u)|(0x110+io.source-2):0x200148;
         incoming=true;
         longMode=io.dcSlot ? 0:9;
@@ -47,7 +51,7 @@ struct IOBus:RefBus {
             return;
         }
         if (a==0x20e00) {
-            assert(cmd==2 && !board.arm && (v==clock || v==0x10df));
+            assert(cmd==2 && !board.arm && (v==clock || v==reference));
             board.reg(a)=v;
             return;
         }
@@ -133,7 +137,12 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
     auto readPage=[](auto &run,auto &book) {
         auto wave=[&](auto &w) {
             using W=std::remove_reference_t<decltype(w)>;
-            auto data=std::make_unique<SegmentWave>();
+            struct TimedWave:SegmentWave {
+                uint32_t source=PXIeClockControl;
+                uint32_t clockControl() const {return source;}
+            };
+            auto data=std::make_unique<TimedWave>();
+            data->reg(0x20e00)=data->source=run->choice.baseClock();
             data->extent=W::extent;data->verifyBulkHead=W::bulkWindow;
             data->center=run->index.at(0)->referenceGroup();
             data->initial=data->payloadBytes=W::limit;
@@ -149,6 +158,38 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
         assert(run->read(wave) && run->finish(book,456,*page,reply));
         return page;
     };
+    for (uint32_t hz:{10000000u,1250000000u,1687499123u,2500000000u}) {
+        const auto source=hz==10000000u ? 2u:3u;
+        const auto route=pxieLiveClockKey(source,hz);
+        assert(pxieLiveClockSource(route)==source && pxieLiveClockHz(route)==hz);
+        for (unsigned pos:{1u,2u,3u}) {
+            const auto key=pxieInputSetpoint(1000,16,1,0,PXIeStampAPI);
+            const unsigned tiles=pos==1 ? 1:pos==2 ? 4:16;
+            const auto token=PXIeLiveRefPosition(PXIeLiveRefHold(1,key,tiles),pos);
+            lr::Choice choice{};
+            lr::Journal book{};
+            assert(!book.select(PXIeLiveRefHold(1,key,tiles),false,choice,route));
+            assert(!book.select(PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,tiles,0),pos),false,choice,route));
+            assert(!book.select(token,true,choice,route));
+            assert(book.select(token,false,choice,route));
+            auto bus=std::make_unique<IOBus>(s,choice,cal);
+            auto &d=*bus;
+            d.longMode=1; // one held arm uses the non-batch 6250 us probes
+            auto run=std::make_unique<lr::Sweep>();
+            assert(run->start(book,0,choice));
+            run->acquire(&d,7,d,&d.board.available,&cal,&s,d,&d.stop,nullptr);
+            const auto &e=run->result.frontend.edge;
+            const bool valid=run->check(book);
+            if (!valid) fprintf(stderr,"clock %x stage %u/%u ctl %u at %x flags %x\n",
+                route,run->stage,e.stage,unsigned(e.control.error),e.control.errorAt,e.control.flags);
+            assert(valid && run->hit() && !d.cmd && d.masterStarts==1 && !d.outputs);
+            assert(e.clockBefore==choice.baseClock() && e.clockActive==(choice.baseClock()|0x100) &&
+                   e.clockAfter==e.clockBefore && d.board.reg(0x20e00)==e.clockBefore);
+            auto page=readPage(run,book);
+            assert(run->header[28]>>32==route);
+            if (file.is_open()) file.write(reinterpret_cast<const char *>(page.get()),lr::words*8+4096*tiles*4);
+        }
+    }
     unsigned n=0,bad=0;
     for (unsigned source=0;source<4;++source)
     for (unsigned filter=0;filter<3;++filter)

@@ -2,6 +2,23 @@
 #include "TomicSense.h"
 #include "TomicTriggerFilter.h"
 
+// A fourth scalar on a single held acquisition. Disjoint from all
+// front-panel and disconnected-test selectors. Frequencies are whole Hz.
+static inline uint32_t pxieLiveClockKey(uint32_t source,uint32_t hz) {
+    if (source==2 && hz==10000000u) return 0xd00a0000u;
+    if (source==3 && hz>=1250000000u && hz<=2500000000u)
+        return 0x80000000u+(hz-1250000000u);
+    return UINT32_MAX;
+}
+static inline uint32_t pxieLiveClockSource(uint32_t key) {
+    if (key==0xd00a0000u) return 2;
+    return key>=0x80000000u && key<=0x80000000u+1250000000u ? 3:0;
+}
+static inline uint32_t pxieLiveClockHz(uint32_t key) {
+    const uint32_t source=pxieLiveClockSource(key);
+    return source==3 ? 1250000000u+(key-0x80000000u):source==2 ? 10000000u:0;
+}
+
 // Versioned, semantic options. Only the signed host supplies this extra
 // scalar. Zero always means the original local, unfiltered receiver.
 // No pin is driven by a default or by decoding an input name.

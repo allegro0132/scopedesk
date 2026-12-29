@@ -257,7 +257,7 @@ template<unsigned slots> struct SlotOutcome {
             !e.active.output && !e.after.output && e.after.route==e.before.route &&
             (e.active.route==analogMux || e.fixedRoute()) &&
             e.io.proof() && (!e.io.code || (parked && e.fixedRoute())) &&
-            e.clockBefore==PXIeClockControl && e.clockActive==e.io.clock() && e.clockAfter==e.clockBefore &&
+            e.clockBefore==e.io.baseClock && e.clockActive==e.io.clock() && e.clockAfter==e.clockBefore &&
             r.polls>0 && r.polls<=pollsAllowed() && doneUS>0 && doneUS>=armUS && doneUS<=r.elapsed &&
             (!heldReference || (longLive() && !tested())) && (!cancelled || (heldReference && expired &&
              idleStop() && doneUS<deadline())) &&

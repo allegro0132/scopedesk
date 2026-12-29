@@ -6,6 +6,8 @@ cc=(xcrun --sdk macosx clang++ -std=c++17 -O2 -Wall -Wextra -Werror -DPXIE_TEST_
 "${cc[@]}" -DPXIE_TEST_MODULE_TRACE=1 tests/manual_wire.cpp -o "$product/local"
 "${cc[@]}" tests/input_receiver.cpp -o "$product/edge"
 "${cc[@]}" -DPXIE_TEST_MODULE_TRACE=1 tests/joint_input_wire.cpp -o "$product/shared"
+"${cc[@]}" -DPXIE_TEST_BUFFER_TRACE=1 tests/tomic_packets.cpp -o "$product/dual"
+"$product/dual" "$product/dual.bin"
 "$product/shared" --modules "$product/shared.bin" "$product/receiver.bin"
 "$product/local" "$product/local.bin"
 "$product/edge" "$product/edge.bin" --module

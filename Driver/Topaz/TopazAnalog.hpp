@@ -239,7 +239,8 @@ template<class Control,bool steps=false,unsigned records=4> struct Serial {
         uint32_t got=0;
         return c.get(address,got) && (got==expected || c.r.fail(Error::identity));
     }
-    bool identity(uint32_t clock=PXIeClockControl) {
+    bool identity() {return identity(dma::expectedClock(c.timer,0));}
+    bool identity(uint32_t clock) {
         return command(2) && is(0,0xc0107ad0) && is(0x10ac,0x76d01093) &&
                is(0x448,32) && is(0x20000,0x4f68696f) && is(0x20010,0x728) &&
                is(0x20e00,clock) && is(0x20e04,0x10211) && is(0x20e08,0x80000440) &&

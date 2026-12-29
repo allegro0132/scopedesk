@@ -291,7 +291,7 @@ class Boot {
         if (options != 0x728) return fail(Failure::incompatible);
         if (!read(memoryStatus,r.memory) || !read(0x20e00,r.control) ||
             !read(0x20e04,r.routing)) return false;
-        if ((r.memory & 3) != 3 || r.control != PXIeClockControl || r.routing != 0x10211)
+        if ((r.memory & 3) != 3 || r.control != dma::expectedClock(timer,0) || r.routing != 0x10211)
             return fail(Failure::initialState);
         r.stage = Stage::lock;
         if (!read(resetStatus,r.pll)) return false;

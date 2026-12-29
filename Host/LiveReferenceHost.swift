@@ -154,6 +154,27 @@ enum LiveRefDrain {
 /// Shared by the desktop and the signed commissioning CLI. Run on a worker.
 /// A lease and a process lock cover the same device, including final unmap.
 enum LiveRefRun {
+    static func checkClock(_ id:FleetBinding,_ q:ClockCheck.Request,generation:UUID)throws->ClockCheck {
+        try SD200Plan.checkedHost()
+        let owner=FleetNative.coordinator
+        let lease=try owner.begin(.liveReference,on:id,inventory:Chassis.scan().fleetDevices(),generation:generation)
+        var failures=[FleetBinding:String]()
+        defer {owner.finish(lease,failures:failures)}
+        let lock=try FleetReservation([id],shared:false)
+        defer {withExtendedLifetime(lock) {}}
+        let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
+                                                           reason:"ScopeDesk clock input check")
+        defer {ProcessInfo.processInfo.endActivity(activity)}
+        do {
+            let receipt=try TopazClient(module:id).clockInput(q,lease:lease)
+            try SD200Plan.checkedHost()
+            return receipt
+        } catch {
+            if let reason=lease.failure(error,for:id) {failures[id]=reason}
+            throw error
+        }
+    }
+
     static func run(_ settings:LiveRefSettings,stop:StreamStop,generation:UUID,
                     calibration:LiveRefCalibrationRun?=nil,
                     board:NativeBoardCalibration?=nil,
@@ -175,7 +196,7 @@ enum LiveRefRun {
                                                       calibration:calibration,board:board,receive:receive)
             try SD200Plan.checkedHost()
         } catch {
-            if !(error is LiveRefAlignment.Rejected),!(error is LiveRefDC.Rejected),
+            if !(error is LiveRefAlignment.Rejected),!(error is LiveRefDC.Rejected),!(error is ClockCheck.Rejected),
                let reason=lease.failure(error,for:id) {failures[id]=reason}
             throw error
         }
@@ -218,6 +239,32 @@ enum LiveRefRun {
 }
 
 enum LiveRefCLI {
+    static func testBuffer(_ args:[String])throws->BufferProof {
+        try SD200Plan.checkedHost()
+        guard args.count==7,args[0]=="group-buffer-test-disconnected" else {throw SD200Plan.changed}
+        let source=try pin(args),target=try pin([args[0]]+args.suffix(3))
+        let plan=FleetPlan(id:UUID(),name:"Buffer DMA",members:[.init(id:source,edge:.zero),.init(id:target)],
+                           timing:.sharedStart,source:source,buffer:.init(segments:2,analog:true))
+        let owner=FleetNative.coordinator
+        let lease=try owner.begin(.capture(plan),inventory:Chassis.scan().fleetDevices())
+        var errors=[FleetBinding:String](),started=false,result:BufferProof?
+        defer {owner.finish(lease,failures:errors)}
+        let lock=try FleetReservation(lease.devices,shared:true)
+        defer {withExtendedLifetime(lock) {}}
+        let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
+                                                          reason:"ScopeDesk dual Buffer DMA check")
+        defer {ProcessInfo.processInfo.endActivity(activity)}
+        do {
+            _=try TopazClient.moduleJointBuffer(lease,diagnostic:{result=$0},progress:{_,_,_ in},began:{started=true})
+            guard let result else {throw SD200Plan.changed}
+            try SD200Plan.checkedHost()
+            return result
+        } catch {
+            if started {for id in lease.devices {errors[id]=error.scopeDescription}}
+            throw error
+        }
+    }
+
     static func pin(_ args:[String]) throws -> FleetBinding {
         guard args.count>=4,let port=Int(args[1]),args[2].hasPrefix("0x"),
               let entry=UInt64(args[2].dropFirst(2),radix:16),let service=UInt64(args[3]),
@@ -290,7 +337,7 @@ enum LiveRefCLI {
             for j in 1..<x.count {
                 let a=x[j-1],b=x[j]
                 if rising ? (a<trigger && b>=trigger):(a>trigger && b<=trigger) {
-                    let time=frame.timeNS(j-1)+0.4*(trigger-a)/(b-a)
+                    let time=frame.timeNS(j-1)+frame.settings.io.sampleNS*(trigger-a)/(b-a)
                     if abs(time)<abs(best ?? .infinity) {best=time}
                 }
             }
@@ -328,7 +375,7 @@ enum LiveRefCLI {
             postTicks=f.settings.trailTicks
             reads=f.transfers
             reference=f.timing?.referenceTicks
-            tdcOffsetPS=f.settings.io.digital ? nil:f.timing?.nominalOffsetPS
+            tdcOffsetPS=f.settings.io.digital || f.settings.io.clockInput != nil ? nil:f.timing?.nominalOffsetPS
             diagnosticStepUS=Int(f.header[22]&0xffffffff)
             activeMV=f.settings.io.digital ? nil:f.activeMV
             rearmMV=f.settings.io.digital ? nil:f.rearmMV
@@ -390,9 +437,14 @@ enum LiveRefCLI {
     }
     static func parse(_ args:[String]) throws -> (LiveRefSettings,Int) {
         guard (9...16).contains(args.count) else {throw LiveRefFrame.invalid}
-        let id=try pin(args),diagnostic=args[0].hasSuffix("-disconnected")
+        return try settings(args,id:pin(args))
+    }
+    static func settings(_ args:[String],id:FleetBinding)throws->(LiveRefSettings,Int) {
+        guard (9...16).contains(args.count) else {throw LiveRefFrame.invalid}
+        let diagnostic=args[0].hasSuffix("-disconnected")
         let bench=args[0]=="live-ref-bench-disconnected",fast=args[0]=="live-ref-fast"
         let span=args[0]=="live-ref-span-disconnected"
+        let timed=args[0]=="live-ref-clock"
         var io=LiveRefIO()
         let input:Int
         switch args[4] {
@@ -408,9 +460,17 @@ enum LiveRefCLI {
               let points=Int(args[7]),let cycles=Int(args[8]),(1...(bench ? 64:diagnostic ? 1:1000)).contains(cycles)
         else {throw LiveRefFrame.invalid}
         var s=LiveRefSettings(id:id,input:input,rising:args[5]=="rising",steps:uv/step,points:points,
-                              diagnostic:diagnostic,hold:args[0]=="live-ref-hold" || fast,
+                              diagnostic:diagnostic,hold:args[0]=="live-ref-hold" || fast || timed,
                               batch:bench || fast,traverse:span)
         var options=args.dropFirst(9)
+        if timed {
+            guard args.count==12,args[8]=="1",["pre25","pre50","pre75"].contains(args[9]),
+                  let source=ClockCheck.Source(rawValue:args[10]),source != .pxi10,
+                  let hz=Int(args[11]),String(hz)==args[11],let q=ClockCheck.Request(source,hz)
+            else {throw LiveRefFrame.invalid}
+            io.clockInput=q
+            options=options.dropLast(2)
+        }
         if options.last=="clk-out" {
             io.clockOut=true
             options=options.dropLast()
@@ -454,6 +514,13 @@ enum LiveRefCLI {
     }
     static func run(_ args:[String],stop:StreamStop) throws -> Summary {
         let (s,cycles)=try parse(args)
+        if let q=s.io.clockInput {
+            guard !stop.requested,try Chassis.scan().fleetDevices().contains(where:{
+                $0.id==s.id && $0.supportsLiveClock && $0.liveRefAvailable
+            }) else {throw SD200Plan.changed}
+            let check=try LiveRefRun.checkClock(s.id,q,generation:FleetNative.coordinator.generation)
+            guard check.canArm else {throw ClockCheck.unqualified}
+        }
         let bench=s.diagnostic && s.batch,diagnostic=s.diagnostic,id=s.id,input=s.input
         var reports=[Receipt]()
         // Limit retained ADC data to the explicit bench (at most 16 MiB).

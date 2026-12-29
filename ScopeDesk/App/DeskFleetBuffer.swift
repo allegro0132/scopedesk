@@ -142,6 +142,15 @@ struct DeskFleetBufferHistory:View {
                         }
                 }
             }
+            if let dma=capture.parallelDMA {
+                HStack {
+                    Label(L("Parallel Buffer readout"),systemImage:"arrow.down.to.line")
+                    Text(verbatim:String(format:"%.1f MB/s",dma.aggregateMBs))
+                    Spacer()
+                    Text(L("{0} overlapping intervals · {1} µs",dma.overlappingPairs,String(dma.overlapUS)))
+                }.font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
+                 .help(L("Total DMA bytes including alignment and wrap reads divided by the readout time. Overlap requires increasing hardware byte counts on both modules."))
+            }
             if !capture.missing.isEmpty {
                 Text(L("No verified recording for {0}.",capture.missing.map(\.label).joined(separator:", ")))
                     .foregroundStyle(DeskColor.amber)
