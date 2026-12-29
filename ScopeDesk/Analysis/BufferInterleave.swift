@@ -1,5 +1,4 @@
 import Foundation
-import Accelerate
 
 /// One immutable, full-rate 5160 segment. Evaluating a channel never
 /// accesses another segment or imports calibration from a different input.
@@ -80,17 +79,8 @@ struct BufferInterleave:Sendable {
             return values
         }
         func proof(_ x:[[Double]])throws->DSP.Reading {
-            let r=try DSP.measure(x,near:hz)
+            let r=try DSP.measure(x,near:hz,weakTone:true)
             guard r.minCoherence>=0.99,abs(r.hz/hz-1)<0.0005 else {throw Failure.inconsistent}
-            for i in x.indices {
-                var mean=0.0,power=0.0
-                let count=vDSP_Length(x[i].count)
-                vDSP_meanvD(x[i],1,&mean,count)
-                vDSP_measqvD(x[i],1,&power,count)
-                let ac=power-mean*mean
-                let a=r.peaksCode[i]
-                guard ac>0,a<=8,a*a>=0.20*ac else {throw Failure.weak}
-            }
             return r
         }
         let training=try [0,2].map {try proof(region($0))}
@@ -108,7 +98,7 @@ struct BufferInterleave:Sendable {
             let raw=try proof(x)
             let valid=transform.valid(x[0].count)
             let y=try transform.apply(x,range:valid,centers:[center])
-            let checked=try DSP.measure(y,near:hz,raw:false)
+            let checked=try DSP.measure(y,near:hz,raw:false,weakTone:true)
             let residual=checked.pairs[0],a=mismatch(raw),b=mismatch(checked)
             let level=sqrt(checked.peaksCode[0]*checked.peaksCode[1] /
                            (raw.peaksCode[0]*raw.peaksCode[1]))

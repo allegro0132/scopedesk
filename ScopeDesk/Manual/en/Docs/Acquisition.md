@@ -69,7 +69,7 @@ Files ending in `.pxpassive` are synthetic pulse tests. The workbench labels the
 
 ### Automatic interleave correction for full-rate Buffer records
 
-Choose a Buffer recording, module and segment in **Acquisition groups**. **Interleaved ADC correction** is on by default in v339. Each ADC pair reports its gain mismatch, time skew and improvement on independent validation data. A weak periodic signal also shows the carrier frequency. If a check fails, that input keeps its raw codes and displays the reason.
+Choose a Buffer recording, module and segment in **Acquisition groups**. **Interleaved ADC correction** is on by default in v339. Each ADC pair reports its gain mismatch, time skew and improvement on independent validation data. A weak periodic signal also shows the carrier frequency. For these signals, v351 estimates gain and phase with two sets of windows offset by half a window and reserves half of the record for independent checks. If a check fails, that input keeps its raw codes and displays the reason.
 
 The preview and **Inspect waveform** use the same coefficients across pages. Switching inputs between modules or selecting another segment starts a new check. Both traces omit 80 samples at each end of a corrected segment so the filter always has real samples. Interior pages include neighboring data for filtering. Switch correction off to see the original endpoints. The recording and its DMA files stay raw. Waveform CSV labels `buffer-fir01`, `buffer-fir23` and `buffer-fir-both` identify the corrected inputs. Values are in ADC codes at nominal sample times.
 

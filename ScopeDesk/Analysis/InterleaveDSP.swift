@@ -215,8 +215,11 @@ enum InterleaveDSP {
 
     /// Hann-windowed synchronous detection, with a separate unknown carrier
     /// phase for each short block. Never average unrelated absolute phases.
-    static func measure(_ lanes:[[Double]], near nominal:Double, raw:Bool=true) throws -> Reading {
-        guard lanes.count==2 || lanes.count==4,(2e6...500e6).contains(nominal),
+    /// A single weak tone may use a second grid offset by half a block.
+    /// Each grid must independently pass the full-block stability tests.
+    /// Two-input phase traces always use their original disjoint blocks.
+    static func measure(_ lanes:[[Double]], near nominal:Double, raw:Bool=true, weakTone:Bool=false) throws -> Reading {
+        guard lanes.count==2 || (!weakTone && lanes.count==4),(2e6...500e6).contains(nominal),
               let n=lanes.first?.count,(8*block...4_194_304).contains(n),
               lanes.allSatisfy({$0.count==n}) else {throw Failure.geometry}
         var means=[Double]()
@@ -232,8 +235,10 @@ enum InterleaveDSP {
         }
         let hz=try carrier(lanes[0],nominal)
         let omega=tau*hz/groupHz
-        let count=n/block
-        let at=(n-count*block)/2
+        let covered=n/block
+        let grids=weakTone ? 2:1
+        let count=(covered-1)*grids+1,hop=block/grids
+        let at=(n-covered*block)/2
         var re=[Double](),im=[Double]()
         for j in 0..<block {
             let w=FFTWindow.hann.weight(j,count:block)*4/Double(block)
@@ -244,7 +249,7 @@ enum InterleaveDSP {
         let vectors=lanes.map { x in
             x.withUnsafeBufferPointer { p in
                 (0..<count).map { k in
-                    let start=p.baseAddress!+at+k*block
+                    let start=p.baseAddress!+at+k*hop
                     var a=0.0,b=0.0
                     vDSP_dotprD(start,1,re,1,&a,vDSP_Length(block))
                     vDSP_dotprD(start,1,im,1,&b,vDSP_Length(block))
@@ -258,21 +263,53 @@ enum InterleaveDSP {
         guard amplitude.allSatisfy({$0.isFinite && $0>0.25}) else {throw Failure.weak}
         // Reject a large spur or a carrier that appeared in only a few
         // acquisition windows. Also reject a different clock on one lane.
-        for (j,z) in vectors.enumerated() {
-            var progression=IQ.zero,weight=0.0
-            for k in 1..<count {
-                progression=progression+z[k-1].cross(z[k])
-                weight+=sqrt(z[k-1].power*z[k].power)
+        // A high-amplitude or noisy block on one grid must not be
+        // hidden by averaging it with the other grid.
+        var acPower=[Double]()
+        if weakTone && raw {
+            for (j,x) in lanes.enumerated() {
+                var power=0.0
+                vDSP_measqvD(x,1,&power,vDSP_Length(n))
+                acPower.append(power-means[j]*means[j])
             }
-            guard weight>0,progression.power>0.90*weight*weight,
-                  abs(wrap(progression.angle-omega*Double(block)))<0.25,
-                  z.filter({$0.power>0.25*energy[j]/Double(count)}).count*10>=9*count
-            else {throw Failure.unstable}
+        }
+        for g in 0..<grids {
+            let indices=stride(from:g,to:count,by:grids)
+            let points=Double(covered-g)
+            for (j,z) in vectors.enumerated() {
+                var progression=IQ.zero,weight=0.0
+                let mean=(weakTone ? indices.reduce(0.0){$0+z[$1].power}:energy[j])/points
+                guard mean>0.25*0.25 else {throw Failure.weak}
+                if weakTone && raw {
+                    guard acPower[j]>0,mean<=8*8,mean>=0.20*acPower[j] else {throw Failure.weak}
+                }
+                var strong=0
+                for k in indices {
+                    if z[k].power>0.25*mean {strong+=1}
+                    if k==g {continue}
+                    progression=progression+z[k-grids].cross(z[k])
+                    weight+=sqrt(z[k-grids].power*z[k].power)
+                }
+                guard weight>0,progression.power>0.90*weight*weight,
+                      abs(wrap(progression.angle-omega*Double(block)))<0.25,
+                      strong*10>=9*(covered-g) else {throw Failure.unstable}
+            }
         }
         var coherences=[Double]()
         func phase(_ a:Int,_ b:Int) throws -> Double {
             let c=(0..<count).reduce(IQ.zero){$0+vectors[a][$1].cross(vectors[b][$1])}
-            let coherence=sqrt(c.power/(energy[a]*energy[b]))
+            var coherence=sqrt(c.power/(energy[a]*energy[b]))
+            if weakTone {
+                for g in 0..<grids {
+                    var cross=IQ.zero,ea=0.0,eb=0.0
+                    for k in stride(from:g,to:count,by:grids) {
+                        let va=vectors[a][k],vb=vectors[b][k]
+                        cross=cross+va.cross(vb)
+                        ea+=va.power;eb+=vb.power
+                    }
+                    coherence=min(coherence,sqrt(cross.power/(ea*eb)))
+                }
+            }
             guard coherence>0.95 else {throw Failure.unstable}
             coherences.append(min(1,coherence))
             return c.angle
@@ -302,7 +339,8 @@ enum InterleaveDSP {
             drift=shift
             trace=PhaseTrace(vectors,count:count,at:at,hz:hz,even:even,odd:odd)
         }
-        return Reading(hz:hz,groups:n,blocks:count,peaksCode:amplitude,commonCode:centers,pairs:pairs,
+        // Only count the unique time span, including for half-overlapping windows.
+        return Reading(hz:hz,groups:n,blocks:covered,peaksCode:amplitude,commonCode:centers,pairs:pairs,
                        coherence:coherences,relativePhaseRad:relative,phaseDriftRad:drift,phaseTrace:trace)
     }
 

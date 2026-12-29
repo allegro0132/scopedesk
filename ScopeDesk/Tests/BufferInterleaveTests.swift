@@ -24,6 +24,96 @@ enum BufferInterleaveTests {
         return data
     }
 
+    /// Use known, independent gain and time errors on noisy carriers.
+    /// No sample from a second time interval may extend the measurement.
+    static func staggeredWindows()throws {
+        typealias DSP=InterleaveDSP
+        var seed:UInt32=9173454
+        func noise()->Double {
+            seed=seed &* 1664525 &+ 1013904223
+            return Double(seed>>8)/16777216-0.5
+        }
+        var gain=[0.0,0.0],phase=[0.0,0.0],runs=0
+        for hz in [25.531e6,65.789e6,100.02625e6,173.233e6,293.744e6,478.539e6] {
+            let omega=hz*DSP.tau/DSP.groupHz
+            for i in 0..<32 {
+                let groups=(32+i%5)*DSP.block+37*i
+                let a=Double(i%3)*0.7+1.45,p=Double(i)*0.4
+                let ratio=1+noise()*0.12,delay=60*noise()
+                let shift=omega*(0.5+delay/DSP.groupPS)
+                var x=[Double](),y=[Double]()
+                x.reserveCapacity(groups);y.reserveCapacity(groups)
+                for k in 0..<groups {
+                    let t=Double(k)*omega+p
+                    let z=1.7*(noise()+noise())
+                    let w=1.7*(noise()+noise())
+                    x.append((a*cos(t)+z-0.1).rounded())
+                    y.append((ratio*a*cos(t+shift)+w+0.2).rounded())
+                }
+                for g in 0..<2 {
+                    let r=try DSP.measure([x,y],near:hz,weakTone:g==1)
+                    let fit=r.pairs[0]
+                    let dg=log(fit.oddOverEven/ratio)
+                    let dp=(fit.skewPS-delay)*omega/DSP.groupPS
+                    phase[g]+=dp*dp
+                    gain[g]+=dg*dg
+                    precondition(r.groups==groups && r.blocks==groups/DSP.block)
+                    precondition(r.phaseTrace==nil && r.minCoherence>0.99)
+                    precondition(abs(dg)<0.02 && abs(dp)<0.02)
+                }
+                runs+=1
+            }
+        }
+        let a=sqrt(gain[1]/gain[0]),b=sqrt(phase[1]/phase[0])
+        print("Weak carrier: \(runs) comparisons, gain and phase RMS ratios",a,b)
+        precondition(a<0.97 && b<0.97)
+
+        let n=32*DSP.block,hz=100.02625e6
+        let x=(0..<n).map { cos(Double($0)*hz*DSP.tau/DSP.groupHz) }
+        do {
+            _=try DSP.measure([x,x,x,x],near:hz,weakTone:true)
+            preconditionFailure("A two-input phase trace must retain its original time grid")
+        } catch DSP.Failure.geometry {}
+        // Each non-overlapping block here has a quiet seam. The second
+        // grid sees whole missing bursts on the seams and must reject them.
+        let y=(0..<n).map { cos((Double($0)+0.5)*hz*DSP.tau/DSP.groupHz) }
+        let gated=[x,y].map { lane in
+            (0..<n).map { k -> Double in
+                let i=k%DSP.block
+                return (i<DSP.block/4 || i>=3*DSP.block/4) ? 0:lane[k]
+            }
+        }
+        _=try DSP.measure(gated,near:hz)
+        do {
+            _=try DSP.measure(gated,near:hz,weakTone:true)
+            preconditionFailure("Missing signal on the staggered grid")
+        } catch DSP.Failure.weak {}
+        // The first grid sees 8.4 codes at the carrier. Averaging it
+        // with a weaker second grid would put the pooled amplitude below 8.
+        let modulated=[x,y].map { lane in
+            lane.enumerated().map { i, v in v*(7.4-2*cos(Double(i)*DSP.tau/Double(DSP.block))) }
+        }
+        let original=try DSP.measure(modulated,near:hz)
+        precondition(original.peaksCode.min()!>8)
+        do {
+            _=try DSP.measure(modulated,near:hz,weakTone:true)
+            preconditionFailure("Out-of-range weak carrier on one grid")
+        } catch DSP.Failure.weak {}
+        // Start/stop discontinuities, other-lane frequency and clipping.
+        for i in 0..<3 {
+            var failed=y
+            switch i {
+            case 0: for k in (n/4)..<(n/2) {failed[k]=0}
+            case 1: for k in 0..<n {failed[k]=cos(Double(k)*(hz+1e6)*DSP.tau/DSP.groupHz)}
+            default: failed[n-1]=511
+            }
+            do {
+                _=try DSP.measure([x,failed],near:hz,weakTone:true)
+                preconditionFailure("Interrupted or damaged clock")
+            } catch is DSP.Failure {}
+        }
+    }
+
     static func weakClock()throws {
         let n=4*32*8192+3
         var data=Data(count:n*8),state:UInt32=7091
@@ -79,6 +169,7 @@ enum BufferInterleaveTests {
     }
 
     static func check()throws {
+        try staggeredWindows()
         try weakClock()
         typealias I=BufferInterleave
         func reject(_ work:()throws->Void) {

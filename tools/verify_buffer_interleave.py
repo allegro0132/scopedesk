@@ -72,7 +72,7 @@ def check(decoder, raw):
     return reports
 
 
-def replay(decoder, last):
+def replay(decoder, last, require_all=False):
     wiring = ("open", "same-a0-b1-10x", "split-a0-b1-10x", "swap-a0-b1-10x")
     session = last.name
     result = []
@@ -106,8 +106,10 @@ def replay(decoder, last):
                     hashlib.sha256(raw).hexdigest() == note["dataSHA256"][j//4][j%4], "sample digest")
             for ch, data in enumerate(check(decoder, raw)):
                 name = "AB"[j//4] + str(ch)
-                require(type(data) is str or (number > 1 and name in ("A0", "B1")),
-                        "incorrect acceptance on open input")
+                connected = number > 1 and name in ("A0", "B1")
+                require(type(data) is str or connected, "incorrect acceptance on open input")
+                if require_all and connected:
+                    require(type(data) is dict, f"unresolved clock, round {number} {name} segment {j%4+1}")
                 channels.append({"input": name, "segment": j % 4 + 1, "result": data})
         result.insert(0, {"declaredWiring": wiring[number-1], "channels": channels})
         if number > 1:
@@ -121,5 +123,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("last", type=Path, help="Source folder for round four")
     parser.add_argument("--decoder", type=Path, default=Path("build/ScopeDesk/live-ref/interleave"))
+    parser.add_argument("--require-all", action="store_true",
+                        help="also require verified correction on all 24 connected segments")
     args = parser.parse_args()
-    print(json.dumps(replay(local(args.decoder.absolute()), args.last.absolute()), indent=2, allow_nan=False))
+    report = replay(local(args.decoder.absolute()), args.last.absolute(), args.require_all)
+    print(json.dumps(report, indent=2, allow_nan=False))

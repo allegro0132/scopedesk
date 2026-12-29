@@ -1,0 +1,517 @@
+{
+  "captureVersion": 292,
+  "source": "PCIe clock, 10x probes, 1 Vpp DC, 1 MOhm, 20 MHz",
+  "nominalSampleRate": 2500000000,
+  "fft": "65536 Blackman, validation quarters 2 and 4",
+  "hardwareClockAdjusted": false,
+  "runs": [
+    {
+      "declaredWiring": "open",
+      "channels": [
+        {
+          "input": "A0",
+          "segment": 1,
+          "result": "raw weak"
+        },
+        {
+          "input": "A1",
+          "segment": 1,
+          "result": "raw weak"
+        },
+        {
+          "input": "A0",
+          "segment": 2,
+          "result": "raw weak"
+        },
+        {
+          "input": "A1",
+          "segment": 2,
+          "result": "raw weak"
+        },
+        {
+          "input": "A0",
+          "segment": 3,
+          "result": "raw weak"
+        },
+        {
+          "input": "A1",
+          "segment": 3,
+          "result": "raw weak"
+        },
+        {
+          "input": "A0",
+          "segment": 4,
+          "result": "raw weak"
+        },
+        {
+          "input": "A1",
+          "segment": 4,
+          "result": "raw weak"
+        },
+        {
+          "input": "B0",
+          "segment": 1,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 1,
+          "result": "raw weak"
+        },
+        {
+          "input": "B0",
+          "segment": 2,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 2,
+          "result": "raw weak"
+        },
+        {
+          "input": "B0",
+          "segment": 3,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 3,
+          "result": "raw weak"
+        },
+        {
+          "input": "B0",
+          "segment": 4,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 4,
+          "result": "raw weak"
+        }
+      ]
+    },
+    {
+      "declaredWiring": "same-a0-b1-10x",
+      "channels": [
+        {
+          "input": "A0",
+          "segment": 1,
+          "result": {
+            "nominalHz": 99996750.184,
+            "oddEvenGain": 0.9574252,
+            "skewPS": -5.758,
+            "imageBeforeDBc": -33.061,
+            "imageAfterDBc": -60.511,
+            "carrierRatio": 0.99976
+          }
+        },
+        {
+          "input": "A1",
+          "segment": 1,
+          "result": "raw weak"
+        },
+        {
+          "input": "A0",
+          "segment": 2,
+          "result": {
+            "nominalHz": 99996733.23,
+            "oddEvenGain": 0.9569448,
+            "skewPS": -7.468,
+            "imageBeforeDBc": -33.515,
+            "imageAfterDBc": -59.311,
+            "carrierRatio": 0.999782
+          }
+        },
+        {
+          "input": "A1",
+          "segment": 2,
+          "result": "raw weak"
+        },
+        {
+          "input": "A0",
+          "segment": 3,
+          "result": {
+            "nominalHz": 99996729.806,
+            "oddEvenGain": 0.9545524,
+            "skewPS": -5.861,
+            "imageBeforeDBc": -33.012,
+            "imageAfterDBc": -60.171,
+            "carrierRatio": 0.999753
+          }
+        },
+        {
+          "input": "A1",
+          "segment": 3,
+          "result": "raw weak"
+        },
+        {
+          "input": "A0",
+          "segment": 4,
+          "result": {
+            "nominalHz": 99996672.074,
+            "oddEvenGain": 0.9560372,
+            "skewPS": -9.391,
+            "imageBeforeDBc": -32.783,
+            "imageAfterDBc": -59.001,
+            "carrierRatio": 0.99974
+          }
+        },
+        {
+          "input": "A1",
+          "segment": 4,
+          "result": "raw weak"
+        },
+        {
+          "input": "B0",
+          "segment": 1,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 1,
+          "result": {
+            "nominalHz": 99996767.677,
+            "oddEvenGain": 1.0353554,
+            "skewPS": 12.486,
+            "imageBeforeDBc": -33.725,
+            "imageAfterDBc": -48.489,
+            "carrierRatio": 0.999836
+          }
+        },
+        {
+          "input": "B0",
+          "segment": 2,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 2,
+          "result": {
+            "nominalHz": 99996712.035,
+            "oddEvenGain": 1.0355922,
+            "skewPS": 10.729,
+            "imageBeforeDBc": -33.89,
+            "imageAfterDBc": -48.021,
+            "carrierRatio": 0.99984
+          }
+        },
+        {
+          "input": "B0",
+          "segment": 3,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 3,
+          "result": {
+            "nominalHz": 99996767.534,
+            "oddEvenGain": 1.0354318,
+            "skewPS": 14.991,
+            "imageBeforeDBc": -37.132,
+            "imageAfterDBc": -47.231,
+            "carrierRatio": 0.999936
+          }
+        },
+        {
+          "input": "B0",
+          "segment": 4,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 4,
+          "result": {
+            "nominalHz": 99996758.978,
+            "oddEvenGain": 1.0359326,
+            "skewPS": 24.237,
+            "imageBeforeDBc": -34.774,
+            "imageAfterDBc": -54.632,
+            "carrierRatio": 0.999865
+          }
+        }
+      ]
+    },
+    {
+      "declaredWiring": "split-a0-b1-10x",
+      "channels": [
+        {
+          "input": "A0",
+          "segment": 1,
+          "result": {
+            "nominalHz": 99996570.987,
+            "oddEvenGain": 0.9573914,
+            "skewPS": -7.534,
+            "imageBeforeDBc": -32.325,
+            "imageAfterDBc": -52.563,
+            "carrierRatio": 0.999719
+          }
+        },
+        {
+          "input": "A1",
+          "segment": 1,
+          "result": "raw weak"
+        },
+        {
+          "input": "A0",
+          "segment": 2,
+          "result": {
+            "nominalHz": 99996566.79,
+            "oddEvenGain": 0.9515355,
+            "skewPS": -4.791,
+            "imageBeforeDBc": -33.306,
+            "imageAfterDBc": -49.647,
+            "carrierRatio": 0.999775
+          }
+        },
+        {
+          "input": "A1",
+          "segment": 2,
+          "result": "raw weak"
+        },
+        {
+          "input": "A0",
+          "segment": 3,
+          "result": {
+            "nominalHz": 99996536.457,
+            "oddEvenGain": 0.9572131,
+            "skewPS": -6.632,
+            "imageBeforeDBc": -33.2,
+            "imageAfterDBc": -56.568,
+            "carrierRatio": 0.999772
+          }
+        },
+        {
+          "input": "A1",
+          "segment": 3,
+          "result": "raw weak"
+        },
+        {
+          "input": "A0",
+          "segment": 4,
+          "result": {
+            "nominalHz": 99996559.681,
+            "oddEvenGain": 0.9566741,
+            "skewPS": -7.182,
+            "imageBeforeDBc": -33.125,
+            "imageAfterDBc": -61.85,
+            "carrierRatio": 0.999758
+          }
+        },
+        {
+          "input": "A1",
+          "segment": 4,
+          "result": "raw weak"
+        },
+        {
+          "input": "B0",
+          "segment": 1,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 1,
+          "result": {
+            "nominalHz": 99996513.512,
+            "oddEvenGain": 1.0364615,
+            "skewPS": 15.746,
+            "imageBeforeDBc": -35.56,
+            "imageAfterDBc": -51.575,
+            "carrierRatio": 0.999867
+          }
+        },
+        {
+          "input": "B0",
+          "segment": 2,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 2,
+          "result": {
+            "nominalHz": 99996579.422,
+            "oddEvenGain": 1.0345153,
+            "skewPS": 17.121,
+            "imageBeforeDBc": -33.949,
+            "imageAfterDBc": -52.765,
+            "carrierRatio": 0.999833
+          }
+        },
+        {
+          "input": "B0",
+          "segment": 3,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 3,
+          "result": {
+            "nominalHz": 99996556.181,
+            "oddEvenGain": 1.0421375,
+            "skewPS": 16.041,
+            "imageBeforeDBc": -33.923,
+            "imageAfterDBc": -51.846,
+            "carrierRatio": 0.999845
+          }
+        },
+        {
+          "input": "B0",
+          "segment": 4,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 4,
+          "result": {
+            "nominalHz": 99996522.961,
+            "oddEvenGain": 1.0435145,
+            "skewPS": 12.968,
+            "imageBeforeDBc": -34.001,
+            "imageAfterDBc": -50.467,
+            "carrierRatio": 0.999838
+          }
+        }
+      ]
+    },
+    {
+      "declaredWiring": "swap-a0-b1-10x",
+      "channels": [
+        {
+          "input": "A0",
+          "segment": 1,
+          "result": {
+            "nominalHz": 99996384.019,
+            "oddEvenGain": 0.9561185,
+            "skewPS": -7.063,
+            "imageBeforeDBc": -33.853,
+            "imageAfterDBc": -52.896,
+            "carrierRatio": 0.999802
+          }
+        },
+        {
+          "input": "A1",
+          "segment": 1,
+          "result": "raw weak"
+        },
+        {
+          "input": "A0",
+          "segment": 2,
+          "result": {
+            "nominalHz": 99996427.739,
+            "oddEvenGain": 0.9589373,
+            "skewPS": -3.034,
+            "imageBeforeDBc": -33.478,
+            "imageAfterDBc": -52.193,
+            "carrierRatio": 0.999784
+          }
+        },
+        {
+          "input": "A1",
+          "segment": 2,
+          "result": "raw weak"
+        },
+        {
+          "input": "A0",
+          "segment": 3,
+          "result": {
+            "nominalHz": 99996452.141,
+            "oddEvenGain": 0.9568754,
+            "skewPS": -6.062,
+            "imageBeforeDBc": -33.237,
+            "imageAfterDBc": -64.192,
+            "carrierRatio": 0.999768
+          }
+        },
+        {
+          "input": "A1",
+          "segment": 3,
+          "result": "raw weak"
+        },
+        {
+          "input": "A0",
+          "segment": 4,
+          "result": {
+            "nominalHz": 99996462.387,
+            "oddEvenGain": 0.9579601,
+            "skewPS": -9.752,
+            "imageBeforeDBc": -33.225,
+            "imageAfterDBc": -76.076,
+            "carrierRatio": 0.999772
+          }
+        },
+        {
+          "input": "A1",
+          "segment": 4,
+          "result": "raw weak"
+        },
+        {
+          "input": "B0",
+          "segment": 1,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 1,
+          "result": {
+            "nominalHz": 99996469.984,
+            "oddEvenGain": 1.042182,
+            "skewPS": 16.347,
+            "imageBeforeDBc": -34.806,
+            "imageAfterDBc": -44.657,
+            "carrierRatio": 0.999914
+          }
+        },
+        {
+          "input": "B0",
+          "segment": 2,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 2,
+          "result": {
+            "nominalHz": 99996395.778,
+            "oddEvenGain": 1.0356892,
+            "skewPS": 17.784,
+            "imageBeforeDBc": -34.835,
+            "imageAfterDBc": -53.418,
+            "carrierRatio": 0.999846
+          }
+        },
+        {
+          "input": "B0",
+          "segment": 3,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 3,
+          "result": {
+            "nominalHz": 99996418.589,
+            "oddEvenGain": 1.0306128,
+            "skewPS": 15.515,
+            "imageBeforeDBc": -35.602,
+            "imageAfterDBc": -56.051,
+            "carrierRatio": 0.999903
+          }
+        },
+        {
+          "input": "B0",
+          "segment": 4,
+          "result": "raw weak"
+        },
+        {
+          "input": "B1",
+          "segment": 4,
+          "result": {
+            "nominalHz": 99996449.413,
+            "oddEvenGain": 1.0341771,
+            "skewPS": 10.687,
+            "imageBeforeDBc": -35.338,
+            "imageAfterDBc": -55.363,
+            "carrierRatio": 0.999878
+          }
+        }
+      ]
+    }
+  ]
+}
