@@ -99,7 +99,7 @@ struct MapChip:Chip {
 };
 
 int main(int argc,char **argv) {
-    auto cal=fixture();
+    auto cal=adc_fixture::withInternalTone(fixture());
     cal.elapsed=7000;
     Chip first;
     const auto factory=exercise(first,cal,true);

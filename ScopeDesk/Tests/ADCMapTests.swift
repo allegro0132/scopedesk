@@ -56,7 +56,7 @@ extension LiveReferenceTests {
         precondition(evidence.identified && !evidence.trimsApplied)
         precondition(evidence.positions.compactMap {$0.dma?.position}==dma)
         precondition(evidence.positions.compactMap {$0.fifo?.position}==[2,1,3,0])
-        _=try JSONEncoder().encode(evidence)
+        try JSONEncoder().encode(evidence).write(to:URL(fileURLWithPath:CommandLine.arguments[3]+".json"))
         reject {_=try ADCMap(Array(good.dropFirst()),setup:setup)}
         reject {var rows=good;rows.swapAt(2,5);_=try ADCMap(rows,setup:setup)}
         reject {_=try ADCMap.Measurement(receipts[1],reference:2,samples:Data(count:16))}

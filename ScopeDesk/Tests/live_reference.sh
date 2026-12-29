@@ -16,6 +16,7 @@ xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACK
 "${compiler[@]}" -whole-module-optimization "${base[@]}" "${sd200[@]}" ScopeDesk/Acquisition/*.swift \
     ScopeDesk/Tests/{LiveReferenceTests,ADCMapTests}.swift -o "$out/live-ref/decoder"
 "$out/live-ref/decoder" "$out/live-ref/frames.bin" "$out/live-ref/tone.bin" "$out/live-ref/map.bin"
+python3 -B tests/verify_adc_balance.py "$out/live-ref"
 "${compiler[@]}" -O -whole-module-optimization "${base[@]}" \
     ScopeDesk/Analysis/{Measurements,Spectrum,InterleaveDSP,LiveInterleave,BufferInterleave}.swift \
     ScopeDesk/Tests/{LiveInterleaveTests,BufferInterleaveTests}.swift -o "$out/live-ref/interleave"

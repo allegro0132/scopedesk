@@ -1,4 +1,4 @@
-#include "analog_bus.hpp"
+#include "adc_table.hpp"
 #include "../Driver/Tomic/TomicTone.hpp"
 #include <cmath>
 #include <utility>
@@ -7,32 +7,6 @@ namespace tone=topaz::tone;
 using Step=std::pair<uint32_t,uint64_t>;
 using Steps=std::vector<Step>;
 constexpr uint64_t token=uint64_t(PXIeToneTag)<<32|1;
-
-static void sum(AnalogCal &cal) {
-    for (auto section:{3u,5u}) {
-        const auto &a=topaz::calibration::sections[section];
-        uint16_t s=0;
-        for (unsigned j=a.begin;j<a.end;++j) s+=cal.image[j];
-        cal.actual[section]=cal.expected[section]=s;
-    }
-}
-static AnalogCal internalTable() {
-    auto t=tableFixture();
-    auto word=[&](unsigned off,auto x) {
-        static_assert(sizeof(x)==4);
-        std::memcpy(&t.image[off],&x,4);
-    };
-    for (unsigned i=0;i<2;++i) {
-        const unsigned at=4*((26+3*i)*16+4);
-        word(388+4*(38*i+4),48000.f-200*i);
-        word(8256+at,32780u+i*13);
-        word(10176+at,.765625f+.001953125f*i);
-        word(12096+at,.00048828125f);
-        word(700+12*i,2562u+i*8);
-    }
-    sum(t);
-    return t;
-}
 
 struct Bus:RecordBus {
     Steps steps;
@@ -64,7 +38,10 @@ struct Bus:RecordBus {
             assert(words<96 && phase && phase<=8 && (reg(0x20168)&2));
             assert(source==((phase>=3 && phase<=6)?0xe0:0xa0));
             const auto offset=words%4;
-            const double angle=(words/4)*2*3.14159265358979323846*193.7e6/1.25e9+phase*1.02+offset*.46;
+            // Physical cores 0..3 live in columns 2,1,3,0. The first
+            // pair visits the reference first. In the second pair it is last.
+            const double periods[4]={-1.,1.,0.,0.};
+            const double angle=(words/4+periods[offset]*.5)*2*3.14159265358979323846*193.7e6/1.25e9+phase*1.02;
             const int value=source==0xe0 ? int(300*std::sin(angle))-22:-360+int(offset);
             *v=uint32_t(value)&1023;
             ++words;
@@ -126,7 +103,7 @@ int main(int argc,char **argv) {
     PXIeTomicRelay relay{};
     assert(pxieTomicKeys(0,50,0,0,631,1,&k)!=PXIeTomicOK);
     assert(!pxieTomicRelay({50,0,0,631,.275},&relay));
-    const auto good=internalTable();
+    const auto good=adc_fixture::withInternalTone(adc_fixture::fixture());
     Bus b;
     auto r=b.test(good,true);
     assert(b.phase==8 && b.source==0x80 && b.events==2 && r.fifoWrites==40);
@@ -157,7 +134,7 @@ int main(int argc,char **argv) {
             bad.image[key]^=1;
             {Bus x;x.test(bad);assert(!x.io && !x.writes);}
             std::memset(bad.image+key,255,4);
-            sum(bad);
+            adc_fixture::toneSum(bad);
             {Bus x;x.test(bad);assert(!x.io && !x.writes);}
         }
         {Bus x;x.reg(0x20a30+4*i)=0x101;x.test(good);assert(!x.writes);}

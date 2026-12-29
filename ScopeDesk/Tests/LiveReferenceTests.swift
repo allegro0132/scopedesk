@@ -618,7 +618,7 @@ import Foundation
         precondition(a.allSlotsCandidate && !a.trimsApplied && a.slots.count==4 && a.frames.count==8)
         precondition(a.slots.allSatisfy {abs($0.peakMHz-193.7)<0.15 && $0.controlRMS==0 && $0.clipped==0 &&
             $0.peaks.allSatisfy {abs($0-300)<1} && $0.explained.allSatisfy {$0>0.9999}})
-        _=try JSONEncoder().encode(a)
+        try JSONEncoder().encode(a).write(to:URL(fileURLWithPath:CommandLine.arguments[2]+".json"))
         var p=["PCICommand":0,"LiveRefInFlight":0,"LiveRefOrdinal":5]
         for (k,v) in a.published {p["Tone"+k]=v}
         precondition(a.matches(p))

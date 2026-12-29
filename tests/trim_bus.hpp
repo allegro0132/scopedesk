@@ -1,22 +1,11 @@
 #pragma once
-#include "analog_bus.hpp"
+#include "adc_table.hpp"
 #include "../Driver/Tomic/TomicReadback.hpp"
 #include <fstream>
 #include <memory>
 using namespace topaz::tomic;
 namespace {
-AnalogCal fixture(unsigned base=480) {
-    auto cal=tableFixture();
-    for (unsigned k=0;k<3;++k) for (unsigned i=0;i<4;++i) {
-        uint32_t code=base+20*k+i;
-        std::memcpy(&cal.image[18048+96*k+4*i],&code,4);
-    }
-    const auto &s=topaz::calibration::sections[5];
-    uint16_t sum=0;
-    for (unsigned i=s.begin;i<s.end;++i) sum+=cal.image[i];
-    cal.expected[5]=cal.actual[5]=sum;
-    return cal;
-}
+using adc_fixture::fixture;
 
 // Independent model. Writes update an external bank first. Current values
 // change only when the selected core acknowledges the request.
