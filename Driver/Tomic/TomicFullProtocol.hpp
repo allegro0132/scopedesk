@@ -7,6 +7,31 @@
 namespace topaz::analog::fullRate {
 enum class Phase:uint32_t { fresh=0, arming, reading, received, committed, fault };
 enum class Failure:uint32_t { none=0, context, allocation, timing, transfer, offline, publish };
+
+// A terminated reader can leave a stopped group uncommitted. The ticket
+// is only for retiring the entire PCI service, never resuming a read or
+// acknowledging a record. Entry requires a completed trigger/route teardown.
+enum class ReadbackExit:uint32_t { none, stopped, beforeMaster };
+template<class Last>
+constexpr ReadbackExit readbackExit(bool grouped,bool retained,bool ok,Phase phase,Failure reason,
+                                    ReadbackExit prior,const Last &last) {
+    if (!grouped || retained) return ReadbackExit::none;
+    if (ok && reason==Failure::none && (phase==Phase::reading || phase==Phase::received))
+        return ReadbackExit::stopped;
+    if (!ok && prior==ReadbackExit::stopped && phase==Phase::fault && reason==Failure::transfer &&
+        last.at==0x21030 && last.phase==uint32_t(dma::link::Phase::configure) &&
+        last.fault==uint32_t(dma::link::Fault::prerequisite) && !last.masterUS &&
+        last.busFlags==(dma::link::restored|dma::link::intact) &&
+        last.flags==(dma::Wave::prepared|dma::Wave::drained|dma::Wave::restored))
+        return ReadbackExit::beforeMaster;
+    return ReadbackExit::none;
+}
+constexpr bool mayDropReadback(bool grouped,Phase phase,ReadbackExit proof,bool ownsPage) {
+    if (!grouped || ownsPage) return false;
+    return phase==Phase::committed ||
+        ((phase==Phase::reading || phase==Phase::received) && proof==ReadbackExit::stopped) ||
+        (phase==Phase::fault && proof==ReadbackExit::beforeMaster);
+}
 static_assert(Page::total==PXIeFullBatches && sizeof(Page)==PXIeFullBytes &&
               PXIeFullCommit<PXIeJointBegin && PXIeJointBurstBegin==PXIeJointCommit+1 &&
               PXIeJointFourBegin==PXIeJointBurstCommit+1 && PXIeJointEightBegin==PXIeJointFourCommit+1 &&

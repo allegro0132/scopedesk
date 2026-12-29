@@ -1,5 +1,6 @@
 #pragma once
 #include "TomicFullEdge.hpp"
+#include "../../Shared/Headers/SegmentBuffer.h"
 
 // Transport prototype for a completed, full-rate analog session. No
 // UserClient selector. Neither the physical seeks nor the split points
@@ -37,7 +38,7 @@ static_assert(Reader::frames==Page::logical*Page::perSlot && Page::total==106 &&
               sizeof(Page)<=PXIeDepthMemoryBytes && alignof(Page)==8);
 static_assert(longSize<step*2 && step>0 && bytes+longSize*2<slot);
 
-template<class Owner,uint32_t marker,unsigned slots=2>
+template<class Owner,uint32_t marker,unsigned slots=2,bool allowBlocks=false>
 class PacketStream {
     static_assert(slots==2 || (slots==1 && marker==PXIeSingleMarker) || 
                   (slots==4 && (marker==PXIeFourMarker || marker==PXIeLocalFourMarker || marker==PXIeBurstMarker ||
@@ -52,6 +53,7 @@ class PacketStream {
     Frame frame{};
     uint64_t entry=0,masterTotal=0;
     unsigned pages=0,physical=0,retained=0,maxUS=0;
+    unsigned logicalFrames=0;
     bool busy=false,failed=false,closed=false;
     bool reject(Page &page) {
         page.clear();
@@ -87,7 +89,7 @@ public:
     unsigned delivered() const { return pages; }
     bool mayRead(uint64_t registry,uint64_t sequence) const {
         return owner && !busy && !failed && !closed && registry==entry && pages<total &&
-               owner->ready() && owner->framesRead()==pages*Page::logical &&
+               owner->ready() && owner->framesRead()==logicalFrames &&
                owner->transfers()==physical && sequence==pages+1;
     }
 
@@ -95,6 +97,32 @@ public:
     bool next(uint64_t registry,uint64_t sequence,Page &page,Get get) {
         if (!mayRead(registry,sequence)) return false;
         busy=true;
+        if constexpr (allowBlocks) {
+            if (owner->blocked) {
+                if (!owner->nextBlock(pages,page,get)) return reject(page);
+                auto *v=page.receipt;
+                if (v[2]!=sequence || !v[3] || v[3]>Page::capacity ||
+                    v[4]<=logicalFrames || v[4]!=owner->framesRead() ||
+                    v[5]!=physical+v[3] || v[5]!=owner->transfers() ||
+                    v[6]<retained || v[6]>slots*bytes ||
+                    (sequence==total ? (!owner->complete() || v[6]!=slots*bytes) : !owner->ready()))
+                    return reject(page);
+                v[0]=dma::pair(PXIeStampAPI,format); v[1]=entry;
+                for (unsigned i=0;i<v[3];++i) {
+                    page.transfers[i].header[0]=v[0];
+                    page.transfers[i].header[1]=entry;
+                }
+                v[10]=owner->report().channel; v[11]=owner->report().rising;
+                v[12]=owner->report().selection;
+                v[15]=PXIeJointBlocksTag;
+                logicalFrames=unsigned(v[4]);
+                physical=unsigned(v[5]);
+                retained=unsigned(v[6]);
+                ++pages;
+                busy=false;
+                return true;
+            }
+        }
         page.clear();
         const unsigned before=physical;
         for (unsigned i=0;i<Page::logical;++i) {
@@ -135,6 +163,7 @@ public:
             (pages+1==total ? (!owner->complete() || retained!=slots*bytes) : !owner->ready()))
             return reject(page);
         ++pages;
+        logicalFrames=pages*Page::logical;
         auto *v=page.receipt;
         v[0]=dma::pair(PXIeStampAPI,format); v[1]=entry;
         v[2]=pages; v[3]=n; v[4]=owner->framesRead(); v[5]=physical; v[6]=retained;

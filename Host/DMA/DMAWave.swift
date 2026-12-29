@@ -235,8 +235,9 @@ struct DMAWave: Encodable {
               routedSeek==nil || (stream==depth && !split && normal && routedSeek==(hi(0)>>seekShift)*128),
               (hi(0)>>8)&slotMask==record-1, (hi(0)>>seekShift)*128<=slotSpan-transferLimit, hi(0)&255<=1, lo(5)<=512,
               !jointWindow || (depth && records==4 && !doubleWindow && !split && normal),
-              !fleetWindow || (depth && [2,4,8,16].contains(records) && !jointWindow && !bulkWindow &&
-                               !doubleWindow && !split && normal && transferLimit==PXIeStreamWindowBytes),
+              !fleetWindow || (depth && [2,4,8,16].contains(records) && !jointWindow && !pairWindow &&
+                               !doubleWindow && !split && normal &&
+                               transferLimit==(bulkWindow ? PXIeBulkWindowBytes:PXIeStreamWindowBytes)),
               lo(6)&0x7fff<=256, lo(6)&0x8000==0 || ((ring || jointWindow || fleetWindow) && lo(6)&0x7fff>=2),
               lo(11)<=1024, hi(11)<=transferLimit/8, hi(12)<=512,
               lo(15)==transferLimit, hi(15)==descriptorBytes

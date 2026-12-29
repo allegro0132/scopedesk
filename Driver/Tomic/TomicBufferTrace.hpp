@@ -21,7 +21,8 @@ struct BufferTrace {
     }
     bool publish(const Page &p,uint64_t id,uint64_t sequence) {
         if (format || !id || p.receipt[1]!=id || !sequence || p.receipt[2]!=sequence ||
-            count<Page::logical || count>Page::capacity || p.receipt[3]!=count) return false;
+            (p.receipt[15]==PXIeJointBlocksTag ? !count:(p.receipt[15] || count<Page::logical)) ||
+            count>Page::capacity || p.receipt[3]!=count) return false;
         for (unsigned i=0;i<count;++i) {
             const auto &record=p.transfers[i];
             if ((record.header[5]>>32)!=slots[i].bytes ||

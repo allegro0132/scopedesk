@@ -114,3 +114,13 @@ static inline uint64_t PXIeBufferTestRequest(uint32_t port,uint32_t source) {
     const uint64_t key=PXIeFleetJointRequest(2,port,source,2);
     return key ? key^(UINT64_C(0x040e)<<48):0;
 }
+
+// A readout choice only. The base token, sealed timing, step
+// authorization and physical membership still require independent checks.
+enum { PXIeJointBlockFlag=0x1000 };
+static inline uint64_t PXIeJointBlockRequest(uint64_t route) {
+    const uint32_t port=(route>>40)&255u,tx=(route>>32)&255u;
+    if (!route || (route!=PXIeFleetJointRequest(route&65535u,port,tx,(route>>16)&65535u) &&
+                   route!=PXIeBufferTestRequest(port,tx))) return 0;
+    return route|PXIeJointBlockFlag;
+}

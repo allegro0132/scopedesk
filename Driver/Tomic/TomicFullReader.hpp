@@ -89,6 +89,15 @@ template<unsigned slots> struct SlotReader {
         return true;
     }
 
+    // A joint block reader may consume this sealed plan exactly once,
+    // before either transport has issued a seek for the record.
+    bool handoff(Record (&out)[slots]) {
+        if (!active || !attempted || executing || rearmed || fault!=Fault::none || accepted || transfers)
+            return false;
+        for (unsigned i=0;i<slots;++i) out[i]=records[i];
+        active=false;
+        return true;
+    }
     // The wave allocator must return a fresh, single-use WaveTransfer.
     // The supplied buffers are driver storage. Export a frame only on
     // true, and commit a capture only after complete() passes.

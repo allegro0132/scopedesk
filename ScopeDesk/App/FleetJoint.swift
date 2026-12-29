@@ -15,9 +15,10 @@ struct FleetJoint {
     let words:Int
     let presets:[Int]
     let pages:Int
+    let blocks:Bool
     let requests:[(key:UInt64,route:UInt64)]
 
-    init(_ plan:FleetPlan,_ fronts:[StreamFrontPlan],replay:Bool=false) throws {
+    init(_ plan:FleetPlan,_ fronts:[StreamFrontPlan],replay:Bool=false,blocks:Bool=false) throws {
         try plan.validate()
         let members=plan.ordered
         guard plan.timing == .sharedStart,let spec=plan.buffer,spec.analog,let depth=spec.depth,
@@ -52,6 +53,7 @@ struct FleetJoint {
             guard route != 0 else {throw Self.invalid}
             return (tag | (i==0 ? (UInt64(choice.key)<<8)|2 : 3),route)
         }
+        self.blocks=blocks
         self.plan=plan
         self.ids=ids
         self.fronts=fronts
@@ -92,8 +94,10 @@ struct FleetJoint {
         /// transfers were serialized and all channels saw one count.
         /// The subsequent waveform page reads may overlap across cards.
         init(_ plan:FleetPlan,_ witnesses:[Witness],replay:Bool,allowExpiry:Bool=false) throws {
-            let setup=try FleetJoint(plan,witnesses.map(\.front),replay:replay)
-            guard witnesses.map(\.id)==setup.ids,
+            let blocks=witnesses.first?.blockReadout==true
+            let setup=try FleetJoint(plan,witnesses.map(\.front),replay:replay,blocks:blocks)
+            guard witnesses.map(\.id)==setup.ids,witnesses.allSatisfy({$0.blockReadout==(blocks ? true:nil)}),
+                  !blocks || witnesses.allSatisfy({($0.receipt.first ?? 0)&0xffffffff>=0x51600130}),
                   witnesses.allSatisfy({$0.planID==plan.id && $0.round==1 && $0.receipt.count==setup.words})
             else {throw FleetJoint.invalid}
             func card(_ w:Witness)->PairedAnalogSource.Card {
@@ -131,15 +135,19 @@ struct FleetJoint {
             guard plan==setup.plan,replay==self.replay,!report.expired,
                   let i=setup.ids.firstIndex(of:witness.id),witnesses[i]==witness else {throw FleetJoint.invalid}
             return try FullAnalogAudit(shared:witness.id.registryID,sender:i==0,api:witness.receipt[0]&0xffffffff,
-                choice:setup.choice,holdoff:.off,deadline:.standard,records:records[i]).forFleetReadout()
+                choice:setup.choice,holdoff:.off,deadline:.standard,records:records[i]).forFleetReadout(blocks:setup.blocks)
         }
 
         func published(_ i:Int,done:Bool,transfers:Int=0,received:Bool=false) -> [String:Int] {
             let polls=i==0 ? report.fields["InputPolls",default:0]:Int(witnesses[i].receipt[39]&0xffffffff)
-            return PairedAnalogTrial.inputFields(i,phase:done ? 4:received ? 3:2,
+            var fields=PairedAnalogTrial.inputFields(i,phase:done ? 4:received ? 3:2,
                 pages:(done || received) && !report.expired ? setup.pages:0,
                 transfers:transfers,preset:setup.presets[i],choice:setup.choice,count:report.records,
                 polls:polls,origin:.standard,depth:setup.depth)
+            if setup.blocks && !report.expired && (done || received) {
+                fields["JointFrames"]=setup.depth.rawValue*PXIeSegmentBufferFrames
+            }
+            return fields
         }
     }
 
@@ -190,8 +198,9 @@ struct FleetJoint {
                  transfer:(Int,Int,UInt64,Int) throws -> ([UInt64],Data),
                  unmap:(Int)throws->Void,progress:(Int,Int,Int)->Void) throws -> FleetBuffer? {
         guard journals.count==ids.count,!parallel || ids.count==2,
-              traces==nil || (parallel && traces?.map(\.id)==ids) else {throw Self.invalid}
-        let rows=ids.indices.map {i in Witness(id:ids[i],planID:plan.id,front:fronts[i],receipt:journals[i],round:1)}
+              traces==nil || (parallel && traces?.map(\.id)==ids && traces?.allSatisfy({$0.blocks==blocks})==true) else {throw Self.invalid}
+        let rows=ids.indices.map {i in Witness(id:ids[i],planID:plan.id,front:fronts[i],receipt:journals[i],
+                                               round:1,blockReadout:blocks ? true:nil)}
         let group=try Evidence(plan,rows,replay:false,allowExpiry:true)
         let expired=group.report.expired
         var published=ids.indices.map {group.published($0,done:expired)}
@@ -214,7 +223,7 @@ struct FleetJoint {
                 else {progress(i,page,total)}
             })
             guard track.report.triggerChoice==(i==0 ? choice.key:nil) else {throw Self.invalid}
-            let expected=try PairedAnalogTrial.commitReceipt(last,id:ids[i].registryID,fixed:true,depth:depth)
+            let expected=try PairedAnalogTrial.commitReceipt(last,id:ids[i].registryID,fixed:true,depth:depth,blocks:blocks)
             guard expected[5]==track.report.physicalReads else {throw Self.invalid}
             return Readback(track:track,commit:expected)
         }

@@ -266,7 +266,7 @@ struct JointStepLayout {
 /// firmware API select the layout before the first read. File size and
 /// reported page counts alone never advertise a wider DMA transaction.
 enum FullReadLayout: Equatable, Sendable {
-    case regular, legacyPair, segmented, pair
+    case regular, legacyPair, segmented, pair, jointBlocks
 
     init(api:UInt64, depth:InputDepth, key:UInt64) {
         guard pxieTomicBufferLayout(api,UInt64(depth.rawValue),key) != 0 else { self = .regular; return }
@@ -285,13 +285,13 @@ enum FullReadLayout: Equatable, Sendable {
         case .pair: return PXIePairBufferMarker
         case .legacyPair: return PXIeBufferMarker
         case .segmented: return PXIeSegmentBufferMarker
-        case .regular: return nil
+        case .regular, .jointBlocks: return nil
         }
     }
     var readsPerSlot:Int {
         switch self {
         case .regular: return PXIeDepthCount+1
-        case .segmented: return PXIeSegmentBufferFrames
+        case .segmented, .jointBlocks: return PXIeSegmentBufferFrames
         case .legacyPair: return PXIeBufferPerSlot
         case .pair: return PXIePairBufferPerSlot
         }
@@ -299,6 +299,7 @@ enum FullReadLayout: Equatable, Sendable {
     var pagesPerSlot:Int {
         switch self {
         case .regular: return readsPerSlot/13
+        case .jointBlocks: return PXIeJointBlockPages
         case .segmented: return PXIeSegmentBufferPerSlot
         case .legacyPair, .pair: return readsPerSlot
         }
@@ -306,6 +307,7 @@ enum FullReadLayout: Equatable, Sendable {
     func allows(_ depth:InputDepth) -> Bool {
         switch self {
         case .regular: return true
+        case .jointBlocks: return depth.rawValue>=2
         case .legacyPair, .pair: return depth == .two
         case .segmented: return depth.rawValue>=4
         }
@@ -313,7 +315,7 @@ enum FullReadLayout: Equatable, Sendable {
     func pages(_ depth:InputDepth) -> Int { pagesPerSlot*depth.rawValue }
     func transfers(_ depth:InputDepth) -> ClosedRange<Int> {
         let n=readsPerSlot*depth.rawValue
-        return n...(n+((self == .regular || self == .segmented) ? 3*depth.rawValue:0))
+        return n...(n+((self == .regular || self == .segmented || self == .jointBlocks) ? 3*depth.rawValue:0))
     }
     // Indices are zero based. The short reference occupies the first
     // page of each record. Only its header, proof and payload are stored.

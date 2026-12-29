@@ -5,14 +5,27 @@ enum FleetJointTests {
         do {try f();fatalError("Unexpected shared capture acceptance \(line)")} catch {}
     }
     static func run(_ root:URL) throws {
+        try run(root,blocks:false)
+        let bulk=root.appendingPathComponent("blocks")
+        try run(bulk,blocks:true)
+        for name in ["shared.pxgroup","three/shared.pxgroup"] {
+            guard case .buffer(let legacy)=try FleetArchive.open(root.appendingPathComponent(name)),
+                  case .buffer(let blocks)=try FleetArchive.open(bulk.appendingPathComponent(name)) else {
+                fatalError("Missing shared Buffer")
+            }
+            precondition(legacy.tracks.map {$0.report.dataSHA256}==blocks.tracks.map {$0.report.dataSHA256})
+        }
+    }
+    private static func run(_ root:URL,blocks:Bool) throws {
         let data=try Data(contentsOf:root.appendingPathComponent("shared.bin"),options:.mappedIfSafe)
         let next=try Data(contentsOf:root.appendingPathComponent("receiver.bin"),options:.mappedIfSafe)
-        try run(root,first:data,second:nil)
+        try run(root,first:data,second:nil,blocks:blocks)
         let three=root.appendingPathComponent("three")
         try FileManager.default.createDirectory(at:three,withIntermediateDirectories:false)
-        try run(three,first:data,second:next)
+        try run(three,first:data,second:next,blocks:blocks)
     }
-    private static func run(_ root:URL,first:Data,second:Data?) throws {
+    private static func run(_ root:URL,first:Data,second:Data?,blocks:Bool) throws {
+        let frames=blocks ? 120:1378
         let ports=second==nil ? [9,0]:[9,0,7]
         // The transmitter was run twice with the same analog and clock
         // model. Require the two binary source records to match in full.
@@ -55,7 +68,7 @@ enum FleetJointTests {
             let fixture=try Data(contentsOf:root.appendingPathComponent("dual.bin"),options:.mappedIfSafe)
             var test=plan
             test.members[1].edge = .zero
-            let bench=try FleetJoint(test,ids.indices.map {try front($0,fixture)})
+            let bench=try FleetJoint(test,ids.indices.map {try front($0,fixture)},blocks:blocks)
             let step=PXIeFullBytes+BufferTiming.size
             let stride=8*bench.words+step*bench.pages+128
             func at(_ i:Int)->Int {2*frontBytes+stride*i}
@@ -64,7 +77,7 @@ enum FleetJointTests {
             for i in ids.indices {try bench.stepHeader(i,Array(headers[i].prefix(16)),headers[i])}
             try bench.stepHeader(1,Array(headers[1].prefix(16)),headers[1],preview:true)
             var unmaps=[Int](),phases=[[Int]]()
-            let traces=ids.map(BufferTiming.Trace.init)
+            let traces=ids.map {BufferTiming.Trace($0,blocks:blocks,collect:true)}
             let proof=try bench.measure(headers,traces:traces,verify:{p in
                 phases.append(p.map {$0["JointPhase"]!})
             },transfer:{i,cmd,seq,n in
@@ -80,21 +93,25 @@ enum FleetJointTests {
                     for k in [0,1,2,3,4,5,6,7,8,9,10,95,99] {
                         var d=trace
                         for j in 0..<8 {d[k*8+j]=255}
-                        reject {try BufferTiming.Trace(ids[1]).append(page,trace:d,page:1)}
+                        reject {try BufferTiming.Trace(ids[1],blocks:blocks).append(page,trace:d,page:1)}
                     }
-                    reject {try BufferTiming.Trace(ids[0]).append(page,trace:trace,page:1)}
+                    reject {try BufferTiming.Trace(ids[1],blocks:!blocks).append(page,trace:trace,page:1)}
+                    reject {try BufferTiming.Trace(ids[0],blocks:blocks).append(page,trace:trace,page:1)}
                 }
                 try traces[i].append(page,trace:trace,page:Int(seq))
                 return (FullAnalogAudit.words(page,0,16),page)
             },unmap:{i in unmaps.append(i)})
-            precondition(proof.transfers.transfers==[1378,1378] && proof.transfers.overlappingPairs==1378)
+            precondition(proof.transfers.transfers==[frames,frames] && proof.transfers.overlappingPairs==frames)
+            precondition(proof.transfers.blockTransfers==(blocks ? [84,84]:[0,0]))
             precondition(proof.transfers.waitedSeeks==[1,1])
             precondition(proof.intervalDifferenceTicks==0 && proof.transfers.overlapUS>0)
+            precondition(proof.counters.map(\.count)==[frames,frames] && proof.counters[0][0][6]==1)
+            try JSONEncoder().encode(proof).write(to:root.appendingPathComponent("counters.json"))
             precondition(phases==[[2,2],[3,3],[4,3],[4,4]])
-            print("Buffer timing: C++ step, 2756 TTC windows, corrupt timings and Swift commits passed")
+            print("Buffer timing: C++ step, \(frames*2) TTC windows, corrupt timings and Swift commits passed")
         }
         for count in 0...2 {
-            let setup=try FleetJoint(plan,ids.indices.map {try front($0)})
+            let setup=try FleetJoint(plan,ids.indices.map {try front($0)},blocks:blocks)
             precondition(setup.choice.key==515 && setup.words==144 && setup.pages==106)
             for i in ids.indices {
                 let route=PXIeFleetJointRequest(2,UInt32(ports[i]),9,UInt32(ids.count))
@@ -117,9 +134,9 @@ enum FleetJointTests {
                 var reversed=plan
                 reversed.members.swapAt(0,2)
                 let swapped=[setup.fronts[0],setup.fronts[2],setup.fronts[1]]
-                let wrong=try FleetJoint(reversed,swapped)
+                let wrong=try FleetJoint(reversed,swapped,blocks:blocks)
                 let witnesses=wrong.ids.indices.map {i in
-                    FleetBuffer.Witness(id:wrong.ids[i],planID:plan.id,front:swapped[i],receipt:overlap[i],round:1)
+                    FleetBuffer.Witness(id:wrong.ids[i],planID:plan.id,front:swapped[i],receipt:overlap[i],round:1,blockReadout:blocks ? true:nil)
                 }
                 reject {_=try FleetJoint.Evidence(reversed,witnesses,replay:false,allowExpiry:true)}
             }
@@ -176,7 +193,7 @@ enum FleetJointTests {
                         if journal==[3,3] {
                             precondition(unmapped==[0,1] && commits.isEmpty)
                             for p in fields {
-                                precondition(p["JointPages"]==106 && p["JointFrames"]==1378 &&
+                                precondition(p["JointPages"]==106 && p["JointFrames"]==frames &&
                                              p["JointReady"]==0 && p["JointRestored"]==1)
                             }
                             if issue==3 {throw ScopeError("Peer receipt mismatch")}
@@ -243,8 +260,11 @@ enum FleetJointTests {
             reject {_=try FleetJoint.Evidence(changed,records,replay:true)}
             var mismatch=rows[1]
             mismatch[91]=rows[0][22]+1
-            let bad=FleetBuffer.Witness(id:ids[1],planID:plan.id,front:setup.fronts[1],receipt:mismatch,round:1)
+            let bad=FleetBuffer.Witness(id:ids[1],planID:plan.id,front:setup.fronts[1],receipt:mismatch,round:1,blockReadout:blocks ? true:nil)
             var damaged=records
+            damaged[1]=FleetBuffer.Witness(id:ids[1],planID:plan.id,front:setup.fronts[1],
+                receipt:rows[1],round:1,blockReadout:blocks ? nil:true)
+            reject {_=try FleetJoint.Evidence(plan,damaged,replay:true)}
             damaged[1]=bad
             reject {_=try FleetJoint.Evidence(plan,damaged,replay:true)}
             let url=root.appendingPathComponent("shared.pxgroup")

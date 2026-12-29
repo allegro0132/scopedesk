@@ -817,7 +817,7 @@ enum PairedAnalogTrial {
         return source
     }
 
-    static func commitReceipt(_ last:[UInt64],id:UInt64,fixed:Bool=false,burst:Bool=false,stepDepth:InputDepth = .four,origin:InputOrigin = .standard,holdoff:InputHoldoff = .off,depth:InputDepth = .two,deadline:InputDeadline = .standard) throws -> [UInt64] {
+    static func commitReceipt(_ last:[UInt64],id:UInt64,fixed:Bool=false,burst:Bool=false,stepDepth:InputDepth = .four,origin:InputOrigin = .standard,holdoff:InputHoldoff = .off,depth:InputDepth = .two,deadline:InputDeadline = .standard,blocks:Bool=false) throws -> [UInt64] {
         let steps=burst ? JointStepLayout(stepDepth):nil
         guard burst ? steps != nil:stepDepth == .four,
               depth == .two || (fixed && depth.permitsSharedInput(version:TomicFrontPreset.current)),
@@ -829,10 +829,13 @@ enum PairedAnalogTrial {
         let marker=steps?.word(0) ?? (
             fixed ? origin.jointWord(0,closed:true,holdoff:holdoff,depth:depth,deadline:deadline):PairedAnalogSource.marker)
         let factor=UInt64((steps?.count ?? depth.rawValue)/2)
+        let logical=(blocks ? UInt64(2*PXIeSegmentBufferFrames):1378)*factor
         guard last.count==16,last[0]==marker|UInt64(PXIeStampAPI),
-              id>0,last[1]==id,last[2]==UInt64(PXIeFullBatches)*factor,last[4]==1378*factor,
-              (1378*factor...1384*factor).contains(last[5]),last[6]==42_238_976*factor,
-              last[9]==PXIeFullReceived,last[13...].allSatisfy({$0==0}) else {
+              !blocks || (!burst && origin == .standard && holdoff == .off && deadline == .standard),
+              id>0,last[1]==id,last[2]==UInt64(PXIeFullBatches)*factor,last[4]==logical,
+              (logical...logical+6*factor).contains(last[5]),last[6]==42_238_976*factor,
+              last[9]==PXIeFullReceived,last[13]==0,last[14]==0,
+              last[15]==(blocks ? UInt64(PXIeJointBlocksTag):0) else {
             throw PairedAnalogSource.invalid
         }
         var committed=last

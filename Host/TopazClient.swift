@@ -3269,7 +3269,8 @@ extension TopazClient {
             return try roles[i].target(initial,cold:false)
         }
         let fronts=try ids.indices.map {i in try roles[i].captureFront(cards[i],binding:ids[i].serviceID)}
-        let request=try FleetJoint(plan,fronts)
+        let blocks=cards.allSatisfy {$0.probe["BufferBlockProtocol"]==1}
+        let request=try FleetJoint(plan,fronts,blocks:blocks)
         let parallel=ids.count==2 && cards.allSatisfy {$0.probe["ParallelBuffer"]==1}
         let test=diagnostic != nil
         if test {
@@ -3313,7 +3314,12 @@ extension TopazClient {
             for i in ids.indices {
                 let fresh=try roles[i].target(current,cold:false)
                 var expected=cards[i].probe.merging(fields[i],uniquingKeysWith:{_,v in v})
-                if !fields[i].isEmpty {expected["FleetJoint"]=1}
+                if !fields[i].isEmpty {
+                    expected["FleetJoint"]=1
+                    if expected["FleetReadbackExit"] != nil {
+                        expected["FleetReadbackExit"]=fields[i]["JointPhase"]==4 ? 0:1
+                    }
+                }
                 guard fresh.probe==expected,
                       fresh.probe.filter({$0.key.hasPrefix("Joint")})==fields[i],
                       try Chassis.driverBinding(ids[i].registryID)==ids[i].serviceID else {throw invalid}
@@ -3331,7 +3337,9 @@ extension TopazClient {
         let calls:[JointExchange.Call]=ids.indices.map {i in
             return {
                 let arm=request.requests[i]
-                let route=test ? PXIeBufferTestRequest(UInt32(ids[i].port),UInt32(ids[0].port)):arm.route
+                let base=test ? PXIeBufferTestRequest(UInt32(ids[i].port),UInt32(ids[0].port)):arm.route
+                let route=blocks ? PXIeJointBlockRequest(base):base
+                guard route != 0 else {throw invalid}
                 let key:UInt64=test ? (i==0 ? 0x2102:3):arm.key
                 let ack=try roles[i].call(channels[i],cards[i],request.begin,count:16,
                                           sequence:key,route:route)
@@ -3354,7 +3362,7 @@ extension TopazClient {
                 calls:calls,preview:journal,validateReceiver:request.preview,cancelled:{lease.cancelled(ids[0])})
         }
         for (_,control) in maps {guard control.close() else {throw invalid}}
-        let traces=parallel ? ids.map(BufferTiming.Trace.init):nil
+        let traces=parallel ? ids.map {BufferTiming.Trace($0,blocks:blocks,collect:test)}:nil
         func transfer(_ i:Int,_ method:Int,_ sequence:UInt64,_ n:Int)throws->([UInt64],Data) {
             guard n==0 || n==PXIeFullBytes else {throw invalid}
             let reply=try roles[i].call(channels[i],cards[i],method,count:16,sequence:sequence)

@@ -10,10 +10,13 @@ struct FleetBuffer:Sendable {
         let front:StreamFrontPlan
         let receipt:[UInt64]
         let round:Int
+        // Absent in original .pxgroup archives. Each page must also
+        // carry the negotiated tag and its independently derived layout.
+        var blockReadout:Bool?=nil
 
         func audit(_ plan:FleetPlan,replay:Bool) throws -> FullAnalogAudit {
             let table=front.table
-            guard let spec=plan.buffer,plan.timing == .independent,plan.id==planID,
+            guard blockReadout==nil,let spec=plan.buffer,plan.timing == .independent,plan.id==planID,
                   let member=plan.members.first(where:{$0.id==id}),id.valid,
                   front.binding==id.serviceID,table.registryID=="0x"+String(id.registryID,radix:16),
                   table.card=="A",let preset=front.front.preset,

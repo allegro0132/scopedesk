@@ -144,10 +144,10 @@ struct WaveTransfer : WaveState {
             ((blocks && resuming) || (!blocks && wrappedAnchor));
     }
     bool bufferSeek() const {
-        return traceBuffer && blocks && routed && !ring && !bulk && !doubled && !wrappedAnchor &&
+        return traceBuffer && blocks && routed && !ring && !focused && !large && !doubled && !wrappedAnchor &&
             (slots==2 || slots==4 || slots==8 || slots==16) && slot<slots && resuming &&
             !activeWindow && !jointWindow && !rollingWindow && !liveRefWindow &&
-            !circular && !multiTurn && limit==PXIeStreamWindowBytes;
+            !circular && !multiTurn && (limit==PXIeStreamWindowBytes || limit==PXIeBulkWindowBytes);
     }
     bool canDeferFirst() const {
         return (ring && activeWindow) || jointSeek() || liveSeek() || bufferSeek();

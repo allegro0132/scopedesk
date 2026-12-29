@@ -46,9 +46,20 @@ static void shape(unsigned group) {
 int main() {
     assert(!PXIeSegmentAt(43,0).length && !PXIeSegmentPageAt(43,0).count);
     assert(PXIeSegmentGroup(0,0)==43 && PXIeSegmentGroup(1,1u<<27)==43);
-    for (unsigned g=0;g<43;++g) shape(g);
+    assert(!PXIeJointBlockPageAt(43,0).count && !PXIeJointBlockPageAt(0,53).count);
+    for (unsigned g=0;g<43;++g) {
+        shape(g);
+        unsigned n=0;
+        for (unsigned i=0;i<53;++i) {
+            const auto p=PXIeJointBlockPageAt(g,i);
+            assert(n==p.first && p.count>=1 && p.count<=2);
+            for (unsigned j=0;j<p.count;++j,++n)
+                if (p.count>1) assert(PXIeSegmentAt(g,n).length==small);
+        }
+        assert(n==frames);
+    }
     unsigned tests=0;
-    for (unsigned n=4;n<=16;n*=2) {
+    for (unsigned n=2;n<=16;n*=2) {
         const unsigned span=(1u<<29)/n;
         bool seen[43]{};
         for (unsigned edge=128;edge<=extent+128;edge+=128) {

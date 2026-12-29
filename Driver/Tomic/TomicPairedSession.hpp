@@ -4,6 +4,7 @@
 #include "TomicListenerFront.hpp"
 #include "TomicJointInput.hpp"
 #include "TomicJointSeries.hpp"
+#include "TomicBuffer.hpp"
 
 namespace topaz::analog::coupled {
 namespace fast=fullRate;
@@ -43,6 +44,7 @@ template<unsigned slots> class JointEndpoint {
     static_assert(length>=128+dma::EventBatch<slots>::traceWords && length*8<=sizeof(Page));
     using Scan=fast::SlotReader<slots>;
     Scan reader{};
+    fast::BufferSlots<slots,true> blocks{};
     fast::Response response[2]{};
     bool attempted=false,valid=false,bad=false;
     bool shape(unsigned i) const {
@@ -65,11 +67,24 @@ public:
     dma::EventBatch<slots> timing{};
     struct Selection { unsigned channel,rising,selection; };
     Selection report() const { return sender ? Selection{edge.channel,unsigned(edge.rising),edge.selection}:Selection{2,1,0}; }
-    bool ready() const { return valid && !bad && reader.active && reader.fault==fast::Fault::none; }
-    fast::Fault fault() const { return bad ? fast::Fault::response : reader.fault; }
-    unsigned framesRead() const { return reader.accepted; }
-    unsigned transfers() const { return reader.transfers; }
-    bool complete() const { return valid && !bad && !expired && reader.complete() && (natural || (shape(0) && shape(1))); }
+    bool blocked=false;
+    bool useBlocks() {
+        if (blocked || expired || !ready() || origin.code || holdoff.code || window ||
+            !blocks.beginJoint(reader,natural ? nullptr:response)) return false;
+        blocked=true;
+        return true;
+    }
+    template<class Get> bool nextBlock(unsigned number,Page &page,Get get) {
+        if (!blocked || !ready() || !blocks.next(number,page,get)) return false;
+        if (!natural && (number+1)%Page::perSlot==0 && !shape(number/Page::perSlot)) bad=true;
+        return !bad;
+    }
+    bool ready() const { return valid && !bad && (blocked ? blocks.active:reader.active) && fault()==fast::Fault::none; }
+    fast::Fault fault() const { return bad ? fast::Fault::response : blocked ? blocks.fault:reader.fault; }
+    unsigned framesRead() const { return blocked ? blocks.accepted:reader.accepted; }
+    unsigned transfers() const { return blocked ? blocks.transfers:reader.transfers; }
+    bool complete() const { return valid && !bad && !expired && (blocked ? blocks.complete():reader.complete()) &&
+        (natural || (shape(0) && shape(1))); }
 
     template<class PCI,class Timer,class Backend,class Release>
     bool acquire(PCI *pci,uint8_t bar,Timer &timer,uint32_t *online,bool isSource,
@@ -357,7 +372,7 @@ template<class Acquisition,uint32_t format,unsigned depth> struct PairController
     static_assert(stepped || (depth==2 && format==marker) || (depth>2 && format==jointInput::success(depth)));
     static constexpr unsigned pageCount=depth*Page::perSlot;
     Acquisition endpoint{};
-    fast::PacketStream<Acquisition,format,depth> pages{};
+    fast::PacketStream<Acquisition,format,depth,!stepped> pages{};
     fast::Controller::LastRead last{};
     Failure failure=Failure::none;
     uint64_t entry=0;
@@ -376,14 +391,15 @@ template<class Acquisition,uint32_t format,unsigned depth> struct PairController
         if (failure==Failure::none) failure=error;
         return false;
     }
-    bool bootstrap(Phase &phase,Page &page,uint64_t *out) {
+    bool bootstrap(Phase &phase,Page &page,uint64_t *out,bool blocks=false) {
         if (phase!=Phase::arming || !entry) return abort(phase,page,Failure::timing);
         bool expiry=false;
         if constexpr (!stepped) {
             expiry=endpoint.expired;
+            if (blocks && !expiry && !endpoint.useBlocks()) return abort(phase,page,Failure::timing);
             if (!expiry && !pages.bind(endpoint,entry,endpoint.natural,endpoint.origin,endpoint.holdoff,endpoint.window))
                 return abort(phase,page,Failure::timing);
-        } else if (!pages.bind(endpoint,entry)) return abort(phase,page,Failure::timing);
+        } else if (blocks || !pages.bind(endpoint,entry)) return abort(phase,page,Failure::timing);
         if (!endpoint.bootstrap(page,entry,out)) return abort(phase,page,Failure::timing);
         phase=expiry ? Phase::committed:Phase::reading;
         return true;
@@ -391,7 +407,7 @@ template<class Acquisition,uint32_t format,unsigned depth> struct PairController
     template<class Run>
     bool advance(Phase &phase,Page &page,uint64_t id,uint64_t sequence,uint64_t *out,Run run) {
         if (phase!=Phase::reading || !out || entry!=id || !pages.mayRead(id,sequence)) return false;
-        fast::Controller::WaveBuffers<depth> scratch;
+        fast::Controller::WaveBuffers<depth,fast::BufferSlots<depth,true>> scratch;
         auto get=[&](auto tag,unsigned slot,unsigned seek,bool resume) {
             last.requested(slot,seek);
             auto capture=[&](auto &wave) {

@@ -197,11 +197,11 @@ struct FullAnalogRecord {
     func plan(_ window: Int,layout:FullReadLayout = .regular) throws -> Plan {
         let buffer=layout != .regular, count=layout.readsPerSlot-1
         guard layout.allows(depth),(0...count).contains(window),
-              !buffer || (depth != .one && origin == .standard && tdcWord==0 && first%8==0 &&
-                          (depth != .two || written<=depth.span) &&
+              !buffer || (depth != .one && origin == .standard &&
+                          (layout == .jointBlocks || (tdcWord==0 && first%8==0 && (depth != .two || written<=depth.span))) &&
                           base+Self.bytes+128<=written && written-base<=depth.span)
         else {throw FullAnalogSource.invalid}
-        let short=window==0, segmented=buffer && depth != .two
+        let short=window==0, segmented=layout == .segmented || layout == .jointBlocks
         let length,logical,end:Int
         if segmented {
             let group=PXIeSegmentGroup(UInt64(base),UInt32(depth.span))
@@ -268,9 +268,11 @@ struct FullAnalogAudit {
     // Only a validated Fleet joint journal can opt into stopped-window
     // seek waits. Preserve the historical checks on legacy file formats.
     private var fleetSeek=false
-    func forFleetReadout() -> Self {
+    private var fleetBlocks=false
+    func forFleetReadout(blocks:Bool=false) -> Self {
         var copy=self
         copy.fleetSeek=marker&0xffff_ffff >= 0x51600130
+        copy.fleetBlocks=blocks && copy.fleetSeek
         return copy
     }
     private var hasher=SHA256()
@@ -280,8 +282,8 @@ struct FullAnalogAudit {
     private var redundancy=[(Int,Data)]()
     private var steps=[[Int]]()
     private var total: Int { retained.reduce(0) { $0+$1.count } }
-    var layout:FullReadLayout {FullReadLayout(marker:marker)}
-    private var segmented:Bool {layout == .segmented}
+    var layout:FullReadLayout {fleetBlocks ? .jointBlocks:FullReadLayout(marker:marker)}
+    private var segmented:Bool {layout == .segmented || fleetBlocks}
     private var buffer:Bool {layout != .regular}
     private var readsPerSlot:Int {layout.readsPerSlot}
     private var pagesPerSlot:Int {layout.pagesPerSlot}
@@ -403,7 +405,7 @@ struct FullAnalogAudit {
     }
 
     private var centered:Bool {
-        buffer || InputDepth(marker:marker) != nil || InputDepth(local:marker) != nil || InputOrigin(jointWord:marker) != nil
+        (buffer && !fleetBlocks) || InputDepth(marker:marker) != nil || InputDepth(local:marker) != nil || InputOrigin(jointWord:marker) != nil
     }
 
     static func words(_ bytes: Data, _ offset: Int, _ count: Int) -> [UInt64] {
@@ -425,7 +427,8 @@ struct FullAnalogAudit {
         if segmented {
             let r=records[index]
             let group=PXIeSegmentGroup(UInt64(r.base),UInt32(r.depth.span))
-            let range=PXIeSegmentPageAt(group,UInt32(accepted%pagesPerSlot))
+            let pageIndex=UInt32(accepted%pagesPerSlot)
+            let range=fleetBlocks ? PXIeJointBlockPageAt(group,pageIndex):PXIeSegmentPageAt(group,pageIndex)
             first=index*readsPerSlot+Int(range.first)
             logical=Int(range.count)
             guard logical>0,Int(range.first)+logical<=readsPerSlot else {throw Self.invalid}
@@ -433,13 +436,19 @@ struct FullAnalogAudit {
             logical=buffer ? 1:13
             first=accepted*logical
         }
-        let single=buffer && logical==1 && (!segmented || first%readsPerSlot != 0)
+        // A page containing one compact wrap candidate still carries
+        // two physical records when that window crosses a slot boundary.
+        let single:Bool
+        if fleetBlocks {
+            single=try records[index].plan(first%readsPerSlot,layout:layout).length==PXIeBulkWindowBytes
+            guard !single || logical==1 else {throw Self.invalid}
+        } else {single=buffer && logical==1 && (!segmented || first%readsPerSlot != 0)}
         let limit=single ? 1:16
         let frame=single ? data.count-128:Self.frame
         guard v[0]==marker, v[1]==source.entry,v[2]==seq,(UInt64(logical)...UInt64(limit)).contains(v[3]),
               v[4]==first+logical, v[5]==UInt64(transfers)+v[3], v[9]==(seq==totalPages ? 1:0),
               v[10]==source.input,v[11]==(source.rising ? 1:0),
-              v[12]==(source.key ?? 0),Array(v[13...])==source.tail
+              v[12]==(source.key ?? 0),Array(v[13...])==(fleetBlocks ? [0,0,UInt64(PXIeJointBlocksTag)]:source.tail)
         else { throw Self.invalid }
         var n=0
         for j in 0..<logical {

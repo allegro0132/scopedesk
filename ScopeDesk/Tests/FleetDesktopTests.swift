@@ -432,6 +432,20 @@ enum FleetDesktopTests {
         let committed=["FleetJoint":1,"JointPhase":4,"JointRetained":0,"JointRestored":1,"JointExpired":1]
         let released=Chassis([F.bridge(),device(9,fields:committed)]).fleetDevices()[0]
         precondition(released.state == .partial && released.canReset)
+        let idle=["FleetJoint":1,"JointPhase":2,"JointRetained":0,"JointRestored":1,"JointControl":0,
+                  "JointEventFailure":0,"JointFailure":0,"JointReadFailure":0,"FleetReadbackExit":1]
+        let interrupted=idle.merging(["JointPhase":5,"JointRestored":0,"JointFailure":4,"JointReadFailure":2,
+            "FleetReadbackExit":2,"JointLinkAt":0x21030,"JointLinkStage":13,"JointLinkFailure":28,
+            "JointLinkMasterUS":0,"JointLinkFlags":0xc0,"JointWaveFlags":0x481]) {_,v in v}
+        for fields in [idle,idle.merging(["JointPhase":3]) {_,v in v},interrupted] {
+            let card=Chassis([F.bridge(),device(9,fields:fields)]).fleetDevices()[0]
+            precondition(card.state != .ready && card.canReset)
+            for key in fields.keys {
+                var wrong=fields
+                wrong[key]=99
+                precondition(!Chassis([F.bridge(),device(9,fields:wrong)]).fleetDevices()[0].canReset)
+            }
+        }
         for change in [["JointPhase":2],["JointPhase":5],["JointRestored":0],["JointRetained":1],
                        ["FleetJoint":0],["PCICommand":4]] {
             let fields=committed.merging(change) {_,v in v}

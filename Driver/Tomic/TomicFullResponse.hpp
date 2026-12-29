@@ -22,8 +22,14 @@ struct Response {
         if (periodic>2 || failed || f.skip%width || !f.keep || f.keep%width || f.keep>longSize ||
             f.skip>longSize-f.keep || taken>=groups || f.keep/width>groups-taken)
             return fail();
-        for (unsigned j=0;j<f.keep/width;++j) {
-            const uint64_t v=f.data[f.skip/width+j];
+        return addBytes(reinterpret_cast<const uint8_t *>(f.data)+f.skip,f.keep,periodic);
+    }
+    bool addBytes(const uint8_t *data,unsigned length,unsigned periodic=2) {
+        if (!data || periodic>2 || failed || !length || length%width || taken>=groups ||
+            length/width>groups-taken) return fail();
+        for (unsigned j=0;j<length/width;++j) {
+            uint64_t v;
+            __builtin_memcpy(&v,data+j*width,sizeof v);
             if (v&0x003f003f003f003full) return fail();
             for (unsigned i=0;i<4;++i) {
                 const int x=code(v,i);

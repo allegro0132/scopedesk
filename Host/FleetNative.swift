@@ -110,14 +110,23 @@ enum FleetNative {
     static let coordinator=FleetCoordinator()
     static let legacy=FleetLegacyAccess()
 
-    /// The extension never retires a paired session or an unfinished group.
-    /// A clean trigger timeout can be committed even without a waveform.
+    /// Only a stopped group can be discarded. The driver independently
+    /// checks exclusive ownership, no retained mapping and PCI command 0.
     static func resetPermitted(_ p:[String:Int]) -> Bool {
         guard p["UpgradeProtocol"]==1,p["PCICommand"]==0,
               !p.contains(where:{$0.key.hasSuffix("Retained") && $0.value != 0}) else {return false}
         guard p["FleetJoint"] != nil || p.keys.contains(where:{$0.hasPrefix("Joint")}) else {return true}
-        return p["FleetProtocol"]==1 && p["FleetJoint"]==1 && p["JointPhase"]==4 &&
-            p["JointRetained"]==0 && p["JointRestored"]==1
+        guard p["FleetProtocol"]==1,p["FleetJoint"]==1,p["JointRetained"]==0 else {return false}
+        if p["JointPhase"]==4 {return p["JointRestored"]==1 && (p["FleetReadbackExit"] ?? 0)==0}
+        guard p["JointControl"]==0,p["JointEventFailure"]==0 else {return false}
+        switch (p["JointPhase"],p["FleetReadbackExit"]) {
+        case (2,1),(3,1):return p["JointRestored"]==1 && p["JointFailure"]==0 && p["JointReadFailure"]==0
+        case (5,2):
+            return p["JointFailure"]==4 && p["JointReadFailure"]==2 && p["JointRestored"]==0 &&
+                p["JointLinkAt"]==0x21030 && p["JointLinkStage"]==13 && p["JointLinkFailure"]==28 &&
+                p["JointLinkMasterUS"]==0 && p["JointLinkFlags"]==0xc0 && p["JointWaveFlags"]==0x481
+        default:return false
+        }
     }
 
     static func failure(_ p:[String:Int]) -> String? {

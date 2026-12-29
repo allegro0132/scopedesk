@@ -43,6 +43,10 @@ int main() {
         bool tx=false;
         const auto word=PXIeFleetJointRequest(slots,0,0,3);
         assert(group.joint(word,slots,0,tx) && tx);
+        const auto bulk=PXIeJointBlockRequest(word);
+        assert(bulk==(word|0x1000u) && !PXIeJointBlockRequest(bulk));
+        assert(!PXIeJointBlockRequest(word|(1ull<<31)) && !PXIeJointBlockRequest(0));
+        assert(group.joint(bulk&~uint64_t(PXIeJointBlockFlag),slots,0,tx) && tx);
         const auto listen=PXIeFleetJointRequest(slots,7,0,3);
         assert(group.joint(listen,slots,7,tx) && !tx);
         assert(!group.joint(word,slots,7,tx) && !group.joint(word,1,0,tx));
@@ -56,6 +60,9 @@ int main() {
         const auto token=source.port==member.port ? 0x2102u:3u;
         const auto test=PXIeBufferTestRequest(member.port,source.port);
         assert(group.bufferTest(test,2,member.port,token,tx) && tx==(token==0x2102u));
+        const auto optimized=PXIeJointBlockRequest(test);
+        assert(optimized==(test|0x1000u) && !PXIeJointBlockRequest(optimized));
+        assert(!group.joint(optimized&~uint64_t(PXIeJointBlockFlag),2,member.port,tx));
         assert(!group.joint(test,2,member.port,tx));
         assert(!group.bufferTest(test,2,member.port,token+1,tx));
         assert(!group.bufferTest(test,4,member.port,token,tx));

@@ -78,7 +78,12 @@ static void readSlots(Controller &session,fast::Phase &phase,const Locations &lo
     const auto id=session.entry;
     uint64_t receipt[16]{};
     auto page=std::make_unique<fast::Page>();
-    assert(session.bootstrap(phase,*page,receipt));
+#ifdef PXIE_TEST_JOINT_BLOCKS
+    constexpr bool blocks=true;
+#else
+    constexpr bool blocks=false;
+#endif
+    assert(session.bootstrap(phase,*page,receipt,blocks));
     assert(receipt[0]==topaz::dma::pair(PXIeStampAPI,session.endpoint.natural?topaz::record::timedMarker(session.endpoint.holdoff.tag(session.endpoint.origin.marker(topaz::analog::jointInput::success(slots))),session.endpoint.window):co::marker) && receipt[1]==id &&
            receipt[2]==(session.endpoint.sender ? 2u:3u) && receipt[3]==words);
     const auto origin=session.endpoint.origin;
@@ -96,12 +101,16 @@ static void readSlots(Controller &session,fast::Phase &phase,const Locations &lo
         using W=std::remove_pointer_t<decltype(w)>;
         ++calls;
         if (calls==failAt) return false;
-        TraceBus d;
+        auto bus=std::make_unique<TraceBus>();
+        auto &d=*bus;
+        d.extent=W::extent;
+        d.verifyBulkHead=W::bulkWindow;
         d.source=session.endpoint.sender;
+        w->traceBuffer=blocks;
 #ifdef PXIE_TEST_BUFFER_TRACE
         d.time=calls*100000ull+(d.source ? 0:5);
         w->traceBuffer=true;
-        if (calls==171) d.confirmStatus=0x53;
+        if (calls==(blocks ? 2u:171u)) d.confirmStatus=0x53;
 #endif
 #ifdef PXIE_TEST_MODULE_TRACE
         d.skew=d.source ? 0:(id==458 ? -3.625:2.375);
@@ -121,7 +130,7 @@ static void readSlots(Controller &session,fast::Phase &phase,const Locations &lo
         Test rx(&d,7,d,d,w->bus,w);
         rx.run(true);
 #ifdef PXIE_TEST_BUFFER_TRACE
-        assert(w->deferred53==(calls==171) && trace.append(*w));
+        assert(w->deferred53==(calls==(blocks ? 2u:171u)) && trace.append(*w));
 #endif
         return w->qualified() && !d.cmd && d.stoppedOnce;
     };
@@ -142,6 +151,7 @@ static void readSlots(Controller &session,fast::Phase &phase,const Locations &lo
             return;
         }
         assert(receipt[0]==format && !std::memcmp(page->receipt,receipt,sizeof receipt));
+        assert(receipt[15]==(blocks ? uint64_t(PXIeJointBlocksTag):0u));
         if (file) file->write(reinterpret_cast<const char *>(page.get()),sizeof(*page));
 #ifdef PXIE_TEST_BUFFER_TRACE
         assert(!trace.publish(*page,id+1,seq) && !trace.publish(*page,id,seq-1));
@@ -151,6 +161,7 @@ static void readSlots(Controller &session,fast::Phase &phase,const Locations &lo
 #endif
     }
     assert(!failAt && !signal && session.endpoint.complete() && session.pages.delivered()==Controller::pageCount);
+    if (blocks) assert(session.endpoint.framesRead()==slots*60 && calls>=60*slots && calls<=63*slots);
     assert(!session.commit(phase,*page,id+1,final,receipt) && !session.commit(phase,*page,id,final-1,receipt));
     assert(session.commit(phase,*page,id,final,receipt) && phase==fast::Phase::committed);
     assert(!session.commit(phase,*page,id,final,receipt));

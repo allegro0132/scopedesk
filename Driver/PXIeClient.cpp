@@ -1757,7 +1757,8 @@ static bool publishJoint(PXIeProbe *probe,const Controller &run) {
         (!e.window || put(d,"PXIeJointDeadlineUS",e.window==1 ? PXIeInputMediumUS:PXIeInputLongUS)) &&
         (!e.origin.code || put(d,"PXIeJointPretrigger",e.origin.before())));
     const bool ok=observed && measured && extra &&
-        (!s->moduleJoint || put(d,"PXIeFleetJoint",1u)) &&
+        (!s->moduleJoint || (put(d,"PXIeFleetJoint",1u) &&
+                             put(d,"PXIeFleetReadbackExit",uint32_t(s->readbackExit)))) &&
         put(d,"PXIeJointPhase",uint32_t(s->fullPhase)) &&
         put(d,"PXIeJointChoice",source ? e.edge.selection:0u) &&
         put(d,"PXIeJointPreset",e.preset()) &&
@@ -1870,11 +1871,15 @@ static kern_return_t jointCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint
     bool ok=false;
     if (selector==begin) {
         const bool grouped=args->scalarInputCount==4;
+        bool blocks=false;
         if (run || !canArmJoint(s,grouped)) return kIOReturnNotReady;
         if (grouped) {
 #ifdef PXIE_FLEET
             const coupled::Request route{sequence,slots};
-            const auto wire=args->scalarInput[3];
+            const auto raw=args->scalarInput[3];
+            blocks=(raw&PXIeJointBlockFlag)!=0;
+            const uint64_t wire=raw&~uint64_t(PXIeJointBlockFlag);
+            if (blocks && PXIeJointBlockRequest(wire)!=raw) return kIOReturnBadArgument;
             const bool disconnected=devices.bufferTest(wire,slots,s->attachment.port,sequence,source);
             if (burst || !client->bufferTrace ||
                 (!disconnected && !devices.joint(wire,slots,s->attachment.port,source)) ||
@@ -1977,7 +1982,7 @@ static kern_return_t jointCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint
             if (ok && series) ok=e.restoredForSeries() &&
                 s->jointSeries.observed(e.passTicket,e.firstStart,e.firstReference,e.lastReference);
         }
-        if (ok && !s->quarantine) ok=run->bootstrap(phase,page,out);
+        if (ok && !s->quarantine) ok=run->bootstrap(phase,page,out,blocks);
         else ok=run->abort(phase,page,reason);
     } else {
         if (!run || run->entry!=s->attachment.entry || !s->jointSession || s->jointSteps!=steps || s->jointFixed!=fixed || run->endpoint.sender!=source)
@@ -2031,6 +2036,10 @@ static kern_return_t jointCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint
         if (phase!=fast::Phase::fault) run->abort(phase,page,fast::Failure::context);
         s->verified=s->compatible=false;
     }
+    if constexpr (!burst) {
+        s->readbackExit=fast::readbackExit(s->moduleJoint,s->quarantine!=nullptr,ok,phase,
+                                          run->failure,s->readbackExit,run->last);
+    }
     auto publish=[&]() {
         if constexpr (burst) return publishSteps<steps>(probe,*run);
         else return publishJoint(probe,*run);
@@ -2038,6 +2047,7 @@ static kern_return_t jointCommand(PXIeClient_IVars *client,PXIeProbe *probe,uint
     if ((!ok || selector!=fetch || phase==fast::Phase::received ||
          run->pages.delivered()==fast::Page::perSlot) && !publish()) {
         run->abort(phase,page,fast::Failure::publish);
+        s->readbackExit=fast::ReadbackExit::none;
         s->verified=s->compatible=false;
         return kIOReturnError;
     }
@@ -2296,8 +2306,9 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         // existing service to exit, never clear the fault or enable decoding.
         if (reset) {
             auto pci=state->pci;
-            const bool sealedGroup=state->moduleJoint && state->fullPhase==fast::Phase::committed;
-            if ((state->jointSession && !sealedGroup) || !pci || pci->Open(probe)!=kIOReturnSuccess) return kIOReturnBusy;
+            const bool releasable=fast::mayDropReadback(state->moduleJoint,state->fullPhase,
+                                                        state->readbackExit,ivars->fullMemory || ivars->jointMemory);
+            if ((state->jointSession && !releasable) || !pci || pci->Open(probe)!=kIOReturnSuccess) return kIOReturnBusy;
             uint8_t bar=0;
             uint16_t command=0xffff;
             if (validTarget(pci,bar,state)) pci->ConfigurationRead16(4,&command);
@@ -2864,6 +2875,8 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeClockInputProtocol",r->ok() ? 2u:0u) &&
                 put(fields,"PXIeLiveClockProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeParallelBuffer",r->ok() ? 1u:0u) &&
+                put(fields,"PXIeBufferBlockProtocol",r->ok() ? 1u:0u) &&
+                put(fields,"PXIeFleetReadbackExit",0u) &&
                 put(fields,"PXIeCalRestored",r->restoredPCI && r->restoredPage) &&
                 probe->SetProperties(fields)==kIOReturnSuccess;
             fields->release();

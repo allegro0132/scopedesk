@@ -1,12 +1,13 @@
 import Foundation
 
-/// Raw counter samples remain local to this readout. Archives contain
-/// the ordinary validated pages and never synthesize concurrency evidence.
+/// Archives contain the validated waveform pages. Only the explicit
+/// disconnected benchmark exports the independent hardware counter samples.
 struct BufferTiming:Sendable,Equatable,Encodable {
     let transfers:[Int]
     let observed:[Int]
     let intermediate:[Int]
     let waitedSeeks:[Int]
+    let blockTransfers:[Int]
     let bytes:[UInt64]
     let maximumMasterUS:[Int]
     let pageCount:Int
@@ -24,10 +25,18 @@ struct BufferTiming:Sendable,Equatable,Encodable {
     // Exactly one writer per collector until the two page readers join.
     final class Trace {
         let id:FleetBinding
+        let blocks:Bool
+        var blockTransfers=0
         var pages=0,transfers=0,maximum=0,intermediate=0,waitedSeeks=0
         var bytes:UInt64=0,first:UInt64=0,done:UInt64=0,total:UInt64=0
         var windows=[Window]()
-        init(_ id:FleetBinding) {self.id=id}
+        let collect:Bool
+        private(set) var counters=[[UInt64]]()
+        init(_ id:FleetBinding,blocks:Bool=false,collect:Bool=false) {
+            self.id=id
+            self.blocks=blocks
+            self.collect=collect
+        }
         func append(_ data:Data,trace:Data,page:Int)throws {
             guard data.count==PXIeFullBytes,trace.count==size,
                   (1...PXIeFullBatches*8).contains(page),page==pages+1,
@@ -35,7 +44,8 @@ struct BufferTiming:Sendable,Equatable,Encodable {
             let v=FullAnalogAudit.words(data,0,16)
             let h=FullAnalogAudit.words(trace,0,size/8)
             guard h[0]==UInt64(PXIeBufferTraceTag)<<32|UInt64(PXIeStampAPI),h[1]==id.registryID,
-                  h[2]==page,(13...16).contains(h[3]),v[1...3].elementsEqual(h[1...3]),
+                  h[2]==page,(blocks ? (1...4).contains(h[3]):(13...16).contains(h[3])),
+                  v[15]==(blocks ? UInt64(PXIeJointBlocksTag):0),v[1...3].elementsEqual(h[1...3]),
                   v[5]==UInt64(transfers)+h[3],h.dropFirst(4+Int(h[3])*6).allSatisfy({$0==0}) else {throw invalid}
             for i in 0..<Int(h[3]) {
                 let j=4+i*6
@@ -46,13 +56,20 @@ struct BufferTiming:Sendable,Equatable,Encodable {
                 var t=PXIeRollingDMA(issuedUS:h[j],firstUS:h[j+1],lastUS:h[j+2],doneUS:h[j+3],
                     firstBytes:small,lastBytes:large,index:UInt32(truncatingIfNeeded:h[j+5]),bytes:UInt32(h[j+5]>>32))
                 let end=t.doneUS
-                guard width==PXIeWaveBytes || width==PXIeStreamWindowBytes,
+                let bulk=width==PXIeBulkWindowBytes
+                guard width==PXIeWaveBytes || width==PXIeStreamWindowBytes || (bulk && blocks && h[3]==1),
                       (w[7]>>32)==transfers,w[1]==id.registryID,(w[2]&0xffffffff)==page,
                       PXIeRollingDMAValid(&t,UInt32(i),UInt32(width),done,end,master)==1
                 else {throw invalid}
+                if collect {
+                    counters.append([UInt64(page),w[2]>>32,w[3]&0xffffffff,w[3]>>32,
+                        width,master,t.issuedUS,t.firstUS,t.lastUS,t.doneUS,
+                        UInt64(small),UInt64(large),(w[30]>>15)&1])
+                }
                 if first==0 {first=t.issuedUS}
                 done=end
                 transfers+=1
+                if bulk {blockTransfers+=1}
                 maximum=max(maximum,Int(master))
                 total+=master
                 bytes+=width
@@ -73,6 +90,9 @@ struct BufferTiming:Sendable,Equatable,Encodable {
     init(_ traces:[Trace],pages:Int,counts:[Int])throws {
         guard traces.count==2,traces[0].id != traces[1].id,pages>0,
               traces.allSatisfy({$0.pages==pages && $0.done>$0.first && $0.first>0}),
+              traces[0].blocks==traces[1].blocks,
+              !traces[0].blocks || (pages%PXIeJointBlockPages==0 &&
+                traces.allSatisfy({$0.blockTransfers==42*(pages/PXIeJointBlockPages)})),
               traces.map(\.transfers)==counts else {throw Self.invalid}
         let a=traces[0],b=traces[1]
         var i=0,j=0,n=0
@@ -90,6 +110,7 @@ struct BufferTiming:Sendable,Equatable,Encodable {
         observed=traces.map {$0.windows.count}
         intermediate=traces.map(\.intermediate)
         waitedSeeks=traces.map(\.waitedSeeks)
+        blockTransfers=traces.map(\.blockTransfers)
         bytes=traces.map(\.bytes)
         maximumMasterUS=traces.map(\.maximum)
         pageCount=pages
@@ -114,6 +135,9 @@ struct BufferProof:Encodable {
     let transfers:BufferTiming
     let restored=true
     let archivedWaveform=false
+    let counterFields=["page","window","part","parts","bytes","masterUS","issuedUS",
+                       "firstUS","lastUS","doneUS","firstBytes","lastBytes","deferredSeek"]
+    let counters:[[[UInt64]]]
 }
 
 extension FleetJoint {
@@ -132,7 +156,7 @@ extension FleetJoint {
                  transfer:(Int,Int,UInt64,Int)throws->([UInt64],Data),unmap:(Int)throws->Void)throws->BufferProof {
         let bad=PairedAnalogSource.invalid
         guard ids.count==2,journals.count==2,depth == .two,presets==[1000,1000],
-              traces.map(\.id)==ids,pages==PXIeFullBatches else {throw bad}
+              traces.map(\.id)==ids,traces.allSatisfy({$0.blocks==blocks && $0.collect}),pages==PXIeFullBatches else {throw bad}
         func card(_ i:Int)->PairedAnalogSource.Card {
             .init(table:fronts[i].table,front:fronts[i].front,trim:fronts[i].trim,words:journals[i])
         }
@@ -142,12 +166,14 @@ extension FleetJoint {
         guard check.source?.trigger == .standard("A"),check.input==nil,check.recordsA.count==2,check.recordsB.count==2
         else {throw bad}
         func fields(_ i:Int,_ phase:Int,_ transfers:Int=0)->[String:Int] {
-            PairedAnalogTrial.fields(i,phase:phase,pages:phase==2 ? 0:pages,transfers:transfers,preset:presets[i])
+            var v=PairedAnalogTrial.fields(i,phase:phase,pages:phase==2 ? 0:pages,transfers:transfers,preset:presets[i])
+            if blocks && phase != 2 {v["JointFrames"]=2*PXIeSegmentBufferFrames}
+            return v
         }
         var expected=[fields(0,2),fields(1,2)]
         try verify(expected)
         let pair=Pair<(FullAnalogAudit.Summary,[UInt64])>()
-        let checks=try ids.indices.map {try PairedAnalogFile.audit(origin,check,$0).forFleetReadout()}
+        let checks=try ids.indices.map {try PairedAnalogFile.audit(origin,check,$0).forFleetReadout(blocks:blocks)}
         let results=try pair.run(unmap:unmap) {i in
             var audit=checks[i],last=[UInt64]()
             guard audit.totalPages==pages else {throw bad}
@@ -161,12 +187,23 @@ extension FleetJoint {
                 }
             }
             let report=try audit.result().0
-            let ack=try PairedAnalogTrial.commitReceipt(last,id:ids[i].registryID)
+            let ack=try PairedAnalogTrial.commitReceipt(last,id:ids[i].registryID,blocks:blocks)
             guard report.triggerChoice==(i==0 ? 33:nil),ack[5]==report.physicalReads else {throw bad}
             return (report,ack)
         }
         let counts=results.map {$0.0.physicalReads}
         let timing=try BufferTiming(traces,pages:pages,counts:counts)
+        // Preserve counter ordering and the shared epoch, without publishing
+        // absolute boot-relative time. Zero is reserved for missing samples.
+        let base=min(traces[0].first,traces[1].first)-1
+        let counters=traces.map { trace in
+            trace.counters.map { row in
+                var v=row
+                for j in 6...9 where v[j] != 0 {v[j]-=base}
+                return v
+            }
+        }
+        guard counters.map(\.count)==counts else {throw bad}
         expected=ids.indices.map {fields($0,3,counts[$0])}
         try verify(expected)
         for i in ids.indices {
@@ -176,6 +213,7 @@ extension FleetJoint {
             try verify(expected)
         }
         return BufferProof(ports:ids.map(\.port),segments:2,intervalDifferenceTicks:check.deltaTicks,
-            retainedBytes:results.map {$0.0.retainedBytes},splitWindows:results.map {$0.0.splitWindows},transfers:timing)
+            retainedBytes:results.map {$0.0.retainedBytes},splitWindows:results.map {$0.0.splitWindows},
+            transfers:timing,counters:counters)
     }
 }

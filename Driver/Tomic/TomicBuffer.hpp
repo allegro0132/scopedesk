@@ -31,10 +31,10 @@ static_assert(sizeof(PairPage)==PXIePairProofBytes+PXIePairBufferWindow &&
 template<bool pair> struct PageFor {using type=Page;};
 template<> struct PageFor<true> {using type=PairPage;};
 
-template<unsigned slots>
+template<unsigned slots,bool joint=false>
 class BufferSlots {
     static_assert(slots==2 || slots==4 || slots==8 || slots==16);
-    static constexpr bool pairOnly=slots==2;
+    static constexpr bool pairOnly=slots==2 && !joint;
 public:
     using Witness=typename SlotReader<slots>::Witness;
     using Compact=typename SlotReader<slots>::Deep;
@@ -42,7 +42,8 @@ public:
     using Deep=dma::WaveTransfer<true,true,false,false,slots,false,true,pairOnly ? PXIeSweep8M:PXIeSweep512K>;
     static constexpr unsigned windows=pairOnly ? 3u:unsigned(PXIeBufferWindows), span=2*slot/slots;
     static constexpr unsigned frames=pairOnly ? PXIePairBufferPerSlot:PXIeSegmentBufferFrames;
-    static constexpr unsigned perSlot=pairOnly ? PXIePairBufferPerSlot:PXIeSegmentBufferPerSlot;
+    static constexpr unsigned perSlot=joint ? unsigned(PXIeJointBlockPages):
+        pairOnly ? PXIePairBufferPerSlot:PXIeSegmentBufferPerSlot;
     static constexpr unsigned total=slots*perSlot, payload=pairOnly ? PXIePairBufferWindow:PXIeBulkWindowBytes;
     static constexpr unsigned marker=pairOnly ? PXIePairBufferMarker:PXIeSegmentBufferMarker;
     static constexpr unsigned stride=pairOnly ? PXIePairBufferBlock:PXIeBulkBlockBytes, last=bytes+align-payload;
@@ -58,6 +59,14 @@ public:
     bool active=false;
     Fault fault=Fault::none;
     unsigned accepted=0, transfers=0;
+    bool beginJoint(SlotReader<slots> &index,Response *diagnostic) {
+        static_assert(joint && !pairOnly && perSlot==Page::perSlot);
+        if (attempted || (diagnostic && slots!=2)) return false;
+        attempted=true;
+        response=diagnostic;
+        if (!index.handoff(records)) return fail(Fault::plan);
+        return validate();
+    }
     bool complete() const {
         return attempted && !active && !executing && fault==Fault::none && pages==total &&
                accepted==slots*frames && transfers==planned && anchors==slots &&
@@ -125,6 +134,7 @@ private:
         unsigned skip=0,keep=0,overlap=0;
     };
     Record records[slots]{};
+    Response *response=nullptr;
     bool attempted=false,executing=false,resumed=false;
     unsigned pages=0,planned=0,anchors=0,seams=0,retained=0,matched=0,peak=0,priorLength=0;
     uint64_t masterUS=0,witnessAt=0;
@@ -136,6 +146,7 @@ private:
     }
     static PXIeSegmentPage pageAt(const Record &r,unsigned page) {
         if constexpr (pairOnly) return {page,1};
+        if constexpr (joint) return PXIeJointBlockPageAt(PXIeSegmentGroup(r.base(),span),page);
         return PXIeSegmentPageAt(PXIeSegmentGroup(r.base(),span),page);
     }
     static PXIeSegmentWindow at(const Record &r,unsigned local) {
@@ -169,7 +180,8 @@ private:
     }
     bool validate() {
         for (const auto &r:records) {
-            if ((pairOnly && r.written>span) || r.first%8 || r.origin.code || r.tdc ||
+            if ((pairOnly && r.written>span) || (!joint && (r.first%8 || r.tdc)) || r.origin.code ||
+                r.live.enabled() ||
                 r.base()+last+payload>r.written || r.written-r.base()>span) return fail(Fault::plan);
             unsigned physical=0;
             for (unsigned i=0;i<frames;++i) {
@@ -199,6 +211,9 @@ private:
             if (__builtin_memcmp(data+at,reference+matched,compare)) return fail(Fault::anchor);
             matched+=compare;
             if (matched==shortSize) ++anchors;
+        }
+        if constexpr (joint) {
+            if (response && !response[segment].addBytes(data+p.skip,p.keep)) return fail(Fault::response);
         }
         priorLength=p.overlap;
         if (priorLength) __builtin_memcpy(previous,data+p.length-priorLength,priorLength);

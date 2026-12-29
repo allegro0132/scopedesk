@@ -98,6 +98,34 @@ static void trial(std::ofstream *file,unsigned failA=0,unsigned failB=0,bool mov
 }
 
 int main(int argc,char **argv) {
+    {
+        namespace fw=topaz::analog::fullRate;
+        using Exit=fw::ReadbackExit;
+        using P=fw::Phase;
+        using F=fw::Failure;
+        fw::Controller::LastRead failed{};
+        failed.at=0x21030;
+        failed.phase=13;
+        failed.fault=28;
+        failed.busFlags=0xc0;
+        failed.flags=0x481;
+        const auto stopped=fw::readbackExit(true,false,true,P::reading,F::none,Exit::none,failed);
+        assert(stopped==Exit::stopped);
+        assert(fw::mayDropReadback(true,P::received,stopped,false));
+        assert(!fw::mayDropReadback(true,P::reading,stopped,true));
+        assert(!fw::mayDropReadback(false,P::reading,stopped,false));
+        assert(!fw::mayDropReadback(true,P::fault,stopped,false));
+        const auto aborted=fw::readbackExit(true,false,false,P::fault,F::transfer,stopped,failed);
+        assert(aborted==Exit::beforeMaster && fw::mayDropReadback(true,P::fault,aborted,false));
+        assert(!fw::mayDropReadback(true,P::fault,aborted,true));
+        assert(fw::readbackExit(true,false,false,P::fault,F::transfer,Exit::none,failed)==Exit::none);
+        assert(fw::readbackExit(true,true,false,P::fault,F::transfer,stopped,failed)==Exit::none);
+        for (auto *k:{&failed.at,&failed.phase,&failed.fault,&failed.busFlags,&failed.flags,&failed.masterUS}) {
+            ++*k;
+            assert(fw::readbackExit(true,false,false,P::fault,F::transfer,stopped,failed)==Exit::none);
+            --*k;
+        }
+    }
     assert(argc<=3);
     for (unsigned n=0;n<=69;++n) for (unsigned i=0;i<=255;++i) {
         co::Request req{(n<<8)|i};
@@ -117,6 +145,11 @@ int main(int argc,char **argv) {
 #ifdef PXIE_TEST_BUFFER_TRACE
     assert(argc==2 && key==33);
     trial(&out,0,0,false,key,0,1000,20,1000,20);
+#ifdef PXIE_TEST_JOINT_BLOCKS
+    trial(nullptr,1);
+    trial(nullptr,0,63);
+    trial(nullptr,0,0,true);
+#endif
     assert(out.good());
     return 0;
 #endif

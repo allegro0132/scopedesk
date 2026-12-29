@@ -96,6 +96,7 @@ struct PXIeProbe_IVars {
     topaz::analog::EdgeRecords *edgeRecords = nullptr;
     bool jointSession = false;
     bool moduleJoint = false;
+    topaz::analog::fullRate::ReadbackExit readbackExit{};
     bool moduleSender = false;
     unsigned jointFixed = 0;
     unsigned jointSteps = 0;

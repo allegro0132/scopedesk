@@ -6,7 +6,7 @@
 template<unsigned slots=2> static void exercisePair(unsigned n,unsigned key,std::ofstream *file,unsigned issue=0,
                          unsigned failA=0,unsigned failB=0,unsigned requestB=0,bool mixed=false,unsigned option=0,
                          unsigned badRead=0,unsigned xorBits=0,unsigned interval=0,unsigned window=0,bool receiptsOnly=false,
-                         unsigned receiver=457) {
+                         unsigned receiver=457,bool readAll=false) {
     topaz::record::Holdoff holdoff{interval};
     topaz::record::Origin origin{option};
     constexpr unsigned alternate=slots==4 ? 2:4;
@@ -201,7 +201,7 @@ template<unsigned slots=2> static void exercisePair(unsigned n,unsigned key,std:
             }
             return;
         }
-        if (!file && !failA && !failB) return;
+        if (!file && !failA && !failB && !readAll) return;
         if constexpr (slots==2) {
             fast::Pair source{},dest{};
             for (unsigned i=0;i<slots;++i) {
@@ -234,7 +234,7 @@ template<unsigned slots=2> static void exercisePair(unsigned n,unsigned key,std:
             fast::CoupledTrain<slots> wrong{};
             assert(!wrong.template parse<false>(x.events,x.changed,e.edge.bounds,y.events,y.changed,{j}));
         }
-        if (!file && !failA && !failB) return;
+        if (!file && !failA && !failB && !readAll) return;
         readSlots(*left,phase,*index.sender(),file,failA);
         if (!failA) readSlots(*right,other,*index.receiver(),file,failB);
     } else {
@@ -341,6 +341,18 @@ template<unsigned slots> static void extended(unsigned window,std::ofstream *fil
                 window*100,slots,runs,rejected);
 }
 int main(int argc,char **argv) {
+#ifdef PXIE_TEST_JOINT_BLOCKS
+    if (argc==2 && !std::strcmp(argv[1],"--blocks-check")) {
+        // Full native trains, including acquisition cleanup and exact page
+        // counts. Don't write them to disk merely to exercise the driver.
+        exercisePair<4>(4,515,nullptr,0,0,0,0,false,0,0,0,0,0,false,457,true);
+        exercisePair<8>(8,544,nullptr,0,0,0,0,false,0,0,0,0,0,false,457,true);
+        exercisePair<16>(16,515,nullptr,0,0,0,0,false,0,0,0,0,0,false,457,true);
+        for (unsigned failure:{1u,2u,61u,240u}) exercisePair<4>(4,515,nullptr,0,failure);
+        exercisePair<4>(4,515,nullptr,0,0,181);
+        return 0;
+    }
+#endif
     if ((argc==3 || argc==4) && !std::strcmp(argv[1],"--modules")) {
         std::ofstream stream(argv[2],std::ios::binary);
         assert(stream.good());
