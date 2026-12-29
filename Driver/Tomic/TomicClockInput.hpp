@@ -149,7 +149,7 @@ template<class PCI,class Timer,class Aligner> struct Probe {
     bool idle() {
         if (!live() || !pciState(2)) return false;
         dma::Report s{};
-        const auto fault=dma::snapshot(pci,bar,timer,timer.nowUS(),s);
+        const auto fault=dma::snapshot(pci,bar,timer,timer.nowUS(),s,online);
         r.reads+=s.reads;
         if (fault!=dma::Error::none || s.reads!=42 || s.active || s.stopped!=0xffff ||
             !dma::link::idle(s,true)) {
@@ -271,8 +271,8 @@ template<class PCI,class Timer,class Aligner> struct Probe {
         ClockTimer<Timer> active{timer,clock};
         dma::Report pre{};
         const auto t=timer.nowUS();
-        const auto err=record.initial==0x10805 ? dma::snapshot<true>(pci,bar,active,t,pre):
-                                                dma::snapshot(pci,bar,active,t,pre);
+        const auto err=record.initial==0x10805 ? dma::snapshot<true>(pci,bar,active,t,pre,online):
+                                                dma::snapshot(pci,bar,active,t,pre,online);
         r.reads+=pre.reads;
         if (err!=dma::Error::none || !dma::link::idle(pre,true) || !live() || !pciState(2)) {
             r.at=pre.lastOffset;r.last=pre.last;

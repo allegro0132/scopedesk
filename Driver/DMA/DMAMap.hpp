@@ -164,12 +164,17 @@ Error makeMaps(Backend &backend, Report &r)
 // The one cold survey is used *only* to authorize ADC alignment.
 // All DMA callers continue to require the fully synchronized identity.
 template<bool coldADC=false,class PCI, class Timer>
-Error snapshot(PCI *pci, uint8_t bar, Timer &timer, uint64_t start, Report &r)
+Error snapshot(PCI *pci, uint8_t bar, Timer &timer, uint64_t start, Report &r,
+               const uint32_t *online=nullptr)
 {
     auto get = [&](uint32_t address, uint32_t &value) {
         r.lastOffset = address;
         value = missing;
+        if (online && !__atomic_load_n(online,__ATOMIC_ACQUIRE)) {
+            r.last=missing;r.error=Error::disconnected;return false;
+        }
         pci->MemoryRead32(bar,address,&value);
+        if (online && !__atomic_load_n(online,__ATOMIC_ACQUIRE)) value=missing;
         r.last = value;
         ++r.reads;
         if (value == missing) { r.error = Error::disconnected; return false; }

@@ -107,13 +107,13 @@ final class DeskFleetConsole: ObservableObject {
     #if PXIE_NATIVE_DESK
     private var referenceStops=[FleetBinding:StreamStop]()
     var referenceCount:Int {referenceStops.count}
-    func ownReference(_ id:FleetBinding,stop:StreamStop) async throws {
+    func ownReference(_ id:FleetBinding,stop:StreamStop,label:String?=nil) async throws {
         guard !reserved.contains(id),rows.contains(where:{$0.id==id && $0.liveRefAvailable}) else {
             throw SD200Plan.changed
         }
         request+=1
         referenceStops[id]=stop
-        operations[id]=L("Live hardware trigger")
+        operations[id]=label ?? L("Live hardware trigger")
         lastIdle.removeAll {$0.id==id}
         _=await scanTask?.result
     }

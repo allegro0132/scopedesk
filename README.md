@@ -69,6 +69,10 @@ Choose a new `.scope` filename. ScopeDesk writes one recording for all inputs an
 
 Choose a disk that can sustain the combined input rate. At 200 MB/s per card, two cards need about 24 GB per minute. If the writer falls behind the ring, recording ends at the last common contiguous group. Check for an interruption warning before using the result. The app can still open [legacy Stream recordings](docs/stream-memory.md).
 
+### Test one module’s PFI 1 or CLK OUT
+
+With v340, choose [Test an output](ScopeDesk/Manual/en/Docs/Acquisition.md#test-an-output) in Live hardware trigger. An idle module can supply a short 1 kHz PFI 1 square wave or a 10 MHz CLK OUT reference while another module waits. Use only compatible high-impedance loads. Never connect these outputs to a 50 Ω load, CLK IN or another output. The driver releases the pin after four seconds, on Stop or if the heartbeat expires.
+
 ### Continuous PFI 1 output
 
 Use **PFI 1 square wave → Continuous output** in Hardware, Live or Buffer. Prepare both cards at 1 Vpp, 1 MΩ, DC, 20 MHz with v308. For same-card compensation select A or B. For cross-card compensation select A+B, choose the PFI 1 source, then display the receiving channel on the other card. Use a 10× high-impedance probe and connect ground first. Disconnect other sources and terminators. Never drive a 50 Ω input directly.

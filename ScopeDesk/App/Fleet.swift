@@ -68,6 +68,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var cableSense:CableSenseEvidence?
     var supportsInternalCal=false
     var supportsTemperature=false
+    var supportsPanelOutput=false
     var supportsLiveIO2=false
     var supportsClockCheck=false
     var supportsLiveClock=false
@@ -413,7 +414,7 @@ final class FleetCoordinator: @unchecked Sendable {
                     guard row.canReset else {throw ScopeError("\(id.label) cannot be safely reset")}
                 case .liveReference:
                     guard row.state == .ready, row.referenceLocked, row.liveRefAvailable else {
-                        throw ScopeError("\(id.label) needs a live reference receiver and a verified 1 Vpp, 20 MHz setup")
+                        throw ScopeError("\(id.label) needs a live reference receiver and a verified 1 Vpp high-impedance setup")
                     }
                 case .capture(let plan):
                     guard row.state == .ready, row.referenceLocked,

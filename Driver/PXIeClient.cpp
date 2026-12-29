@@ -24,6 +24,7 @@
 #ifdef PXIE_FLEET
 #include "Tomic/TomicClockInput.hpp"
 #include "Tomic/TomicTemperature.hpp"
+#include "Tomic/TomicPanelOutput.hpp"
 #include "Tomic/TomicRelock.hpp"
 #include "Tomic/TomicBufferTrace.hpp"
 #endif
@@ -791,14 +792,73 @@ static bool publishClockInput(PXIeProbe *probe,const topaz::clockInput::Report &
     }
     return published;
 }
-static bool idleCheckAllowed(PXIeClient_IVars *client,PXIeProbe_IVars *s) {
+static bool idleCheckAllowed(PXIeClient_IVars *client,PXIeProbe_IVars *s,bool mailbox=false) {
     return s->inputLease.fresh() && s->trim && s->trim->ok() && canArmFull(s,false,true,true) &&
         s->fullPhase==fast::Phase::fresh && s->analog && s->analog->profile.key()==PXIeRollingFront &&
         !s->analog->profile.acMask && !s->analog->profile.loadMask && !s->comparator && !s->jointGate &&
         !s->tick && !s->launch && !s->sense && !s->quarantine && !client->fullMemory && !client->refPage &&
         !client->fullPage && !client->pairPage && !client->full && !client->jointMemory &&
-        !client->controlMemory && !client->ringMemory && !client->refMemory && !client->refStop &&
-        !client->launchMemory && s->verified && s->compatible;
+        (mailbox ? (client->controlMemory && client->ring.control):!client->controlMemory) &&
+        !client->ringMemory && !client->refMemory && !client->refStop && !client->ticketMemory &&
+        !client->feedMemory && !client->depthMemory && !client->launchMemory && s->verified && s->compatible;
+}
+
+static kern_return_t panelOutput(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args) {
+    namespace o=topaz::panelOutput;
+    auto *s=probe->ivars;
+    MethodLock lock(s,PXIePanelOutput);
+    if (!lock.flag) return kIOReturnBusy;
+    o::Report r{};
+    r.token=args->scalarInput[2];
+    if (!o::next(r.token,s->panelRound) || args->structureOutput ||
+        args->structureOutputMaximumSize || args->scalarOutputCount!=12) return kIOReturnBadArgument;
+    if (!idleCheckAllowed(client,s,true) || !s->recordings.canMap()) return kIOReturnNotReady;
+    auto pci=s->pci;
+    Port port{pci,0,{}};
+    if (mach_timebase_info(&port.scale)!=KERN_SUCCESS || !port.scale.numer || !port.scale.denom ||
+        !__atomic_load_n(&s->online,__ATOMIC_ACQUIRE) || !pci || pci->Open(probe)!=kIOReturnSuccess)
+        return kIOReturnNotReady;
+    bool announced=false;
+    if (auto m=OSDictionary::withCapacity(2)) {
+        announced=put(m,"PXIePanelOutputInFlight",s->panelRound+1) &&
+            put(m,"PXIePanelOutputSource",uint32_t(r.token>>32)&0xffu) &&
+            probe->SetProperties(m)==kIOReturnSuccess;
+        m->release();
+    }
+    if (!announced) {pci->Close(probe);return kIOReturnNoResources;}
+    ++s->panelRound;
+    r.ordinal=s->liveRef.ordinal;
+    if (validTarget(pci,port.bar,s)) {
+        o::Probe<IOPCIDevice,Port> test{pci,port.bar,port,&s->online,r,client->ring.control};
+        test.run();
+    } else r.fail(o::Fault::pci);
+    pci->Close(probe);
+    if (!__atomic_load_n(&s->online,__ATOMIC_ACQUIRE)) r.fail(o::Fault::offline);
+    bool published=false;
+    if (auto m=OSDictionary::withCapacity(16)) {
+        published=put(m,"PXIePanelOutputInFlight",0u) &&
+            put(m,"PXIePanelOutputRound",s->panelRound) &&
+            put(m,"PXIePanelOutputOrdinal",r.ordinal) &&
+            put(m,"PXIePanelOutputFailure",uint32_t(r.fault)) &&
+            put(m,"PXIePanelOutputEnd",uint32_t(r.end)) &&
+            put(m,"PXIePanelOutputReleased",r.released) &&
+            put(m,"PXIePanelOutputRestored",r.clean()) &&
+            put(m,"PXIePanelOutputElapsed",r.elapsed) &&
+            put(m,"PXIePanelOutputPolls",r.polls) &&
+            put(m,"PXIePanelOutputReads",r.reads) &&
+            put(m,"PXIePanelOutputWrites",r.writes) &&
+            put(m,"PXIePanelOutputClock",r.clock) &&
+            put(m,"PXIePanelOutputEcho",r.echo) &&
+            probe->SetProperties(m)==kIOReturnSuccess;
+        m->release();
+    }
+    if (!published) r.fail(o::Fault::publish);
+    if (!r.clean()) {
+        s->verified=s->compatible=false;
+        s->fullPhase=fast::Phase::fault;
+    }
+    r.encode(args->scalarOutput,s->attachment.entry);
+    return kIOReturnSuccess;
 }
 
 static kern_return_t checkTemperature(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args) {
@@ -2321,7 +2381,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         (selector>=PXIeRingFour && selector<=PXIeRingLast);
 #ifdef PXIE_FLEET
     const bool refCall=selector==PXIeLiveRef || selector==PXIeLiveRefSelfTest;
-    sequenced|=refCall || selector==PXIeClockInput || selector==PXIeBoardTemperature;
+    sequenced|=refCall || selector==PXIeClockInput || selector==PXIeBoardTemperature || selector==PXIePanelOutput;
 #endif
 #endif
 #ifdef PXIE_FIFO
@@ -2482,6 +2542,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
     if (refCall) return receiveLiveRef(ivars,probe,selector,args);
     if (selector==PXIeClockInput) return checkClockInput(ivars,probe,args);
     if (selector==PXIeBoardTemperature) return checkTemperature(ivars,probe,args);
+    if (selector==PXIePanelOutput) return panelOutput(ivars,probe,args);
 #endif
     if (selector==PXIeClockAlign) {
         MethodLock lock(state,selector);
@@ -2930,6 +2991,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeLiveIOProtocol",r->ok() ? 2u:0u) &&
                 put(fields,"PXIeLiveBandProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeTemperatureProtocol",r->ok() ? 1u:0u) &&
+                put(fields,"PXIePanelOutputProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeLiveClockProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeParallelBuffer",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeBufferBlockProtocol",r->ok() ? 1u:0u) &&

@@ -84,6 +84,10 @@ struct DeskLiveReferenceButton:View {
     @Published private(set) var calibrationReport:NativeBoardCalibration.Report?
     @Published private(set) var temperatureReport:BoardTemperature?
     @Published private(set) var checkingTemperature=false
+    @Published var outputSource:PanelOutput.Source = .square
+    @Published private(set) var testingOutput:PanelOutput.Source?
+    @Published private(set) var outputReport:PanelOutput?
+    var outputConflict:Bool {outputSource == .square && io.inputPin==1}
     var adc:LiveRefDC.Checked? {calibrationReport?.adc}
     @Published var useCorrection=true {didSet {preferences[source]=useCorrection}}
     private var preferences=[LiveRefComparator:Bool]()
@@ -174,6 +178,7 @@ struct DeskLiveReferenceButton:View {
         if checkingClock {return L("Checking clock and restoring PXI_Clk10…")}
         if checkingTemperature {return L("Reading local sensor…")}
         if stopping {return L("Stopping…")}
+        if let test=testingOutput {return L("Testing {0} · up to 4 s",test.label)}
         if runningClock != nil {return L("CLK IN · single acquisition")}
         if let n=boardStep {return L("Self-calibration · {0} / {1}",n,NativeBoardCalibration.count)}
         if let n=calibrationStep {return L("Checking {0} · {1} / {2}",source.label,n,LiveRefAlignment.count)}
@@ -224,6 +229,32 @@ struct DeskLiveReferenceButton:View {
             } catch {message=error.scopeDescription}
             await console.endReference(module,stop:cancel)
             checkingClock=false
+            stopping=false
+            stop=nil
+        }
+    }
+    func testOutput(_ console:DeskFleetConsole,_ selected:PanelOutput.Source) {
+        guard !running,!io.drives,!outputConflict,selected==outputSource,!console.reserved.contains(id),
+              console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && $0.supportsPanelOutput})
+        else {return}
+        let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation
+        outputReport=nil
+        clockReport=nil
+        testingOutput=selected
+        stop=cancel
+        message=nil
+        Task {
+            do {
+                try await console.ownReference(module,stop:cancel,label:L("Testing {0} · up to 4 s",selected.label))
+                if !cancel.requested {
+                    let worker=Task.detached(priority:.userInitiated) {
+                        try LiveRefRun.output(module,selected,stop:cancel,generation:generation,panel:true)
+                    }
+                    outputReport=try await worker.value
+                }
+            } catch {message=error.scopeDescription}
+            await console.endReference(module,stop:cancel)
+            testingOutput=nil
             stopping=false
             stop=nil
         }
@@ -464,6 +495,7 @@ private struct DeskLiveRefDetails:View {
     @ObservedObject var console:DeskFleetConsole
     @State private var confirmingAlignment=false
     @State private var confirmingSelfCal=false
+    @State private var confirmingOutput=false
     private var row:FleetDevice? {console.rows.first {$0.id==rx.id}}
     private var canStart:Bool {
         row?.liveRefAvailable==true && row?.front==rx.io.frontPreset && !console.reserved.contains(rx.id) && !rx.running && rx.settings.choice != nil
@@ -501,6 +533,7 @@ private struct DeskLiveRefDetails:View {
                     Divider()
                     setup.disabled(rx.running)
                     frontConnectors.disabled(rx.running)
+                    if row?.supportsPanelOutput==true || rx.testingOutput != nil {outputPanel}
                     if row?.supportsClockCheck==true {
                         clockPanel
                     }
@@ -520,7 +553,10 @@ private struct DeskLiveRefDetails:View {
             .safeAreaInset(edge:.bottom,spacing:0) {
                 VStack(spacing:0) {
                     Divider()
-                    if rx.io.drives {
+                    if let test=rx.testingOutput {
+                        Label(test.label,systemImage:"bolt.fill")
+                            .font(.caption.bold()).foregroundStyle(DeskColor.amber).padding(.top,8)
+                    } else if rx.io.drives {
                         Text(verbatim:[rx.io.event == .off ? nil:"PFI \(rx.io.pin) · "+eventName(rx.io.event),
                                        rx.io.clockOut ? "CLK OUT":nil].compactMap{$0}.joined(separator:"  •  "))
                             .font(.caption.bold()).foregroundStyle(DeskColor.amber).padding(.top,8)
@@ -690,6 +726,41 @@ private struct DeskLiveRefDetails:View {
         case .wrongRate:return L("Unexpected sample rate")
         case .resetTimeout:return L("No clock reset acknowledgement")
         }
+    }
+    @ViewBuilder private var outputPanel:some View {
+        Divider()
+        VStack(alignment:.leading,spacing:8) {
+            Text(L("Test an output")).font(.headline)
+            Picker(L("Connector"),selection:$rx.outputSource) {
+                ForEach(PanelOutput.Source.allCases,id:\.self) {source in
+                    Text(verbatim:source.label).tag(source)
+                }
+            }.disabled(rx.running).accessibilityIdentifier("desk.liveRef.outputSource")
+            if rx.outputConflict || rx.io.drives {
+                Text(rx.outputConflict ? L("Deselect PFI 1 as the trigger input first.") :
+                    L("Turn off the PFI event and CLK OUT for acquisition first."))
+                    .font(.caption).foregroundStyle(DeskColor.amber)
+            }
+            Button(L("Test for 4 seconds…")) {confirmingOutput=true}
+                .accessibilityIdentifier("desk.liveRef.testOutput")
+                .disabled(rx.running || rx.io.drives || rx.outputConflict || console.reserved.contains(rx.id) ||
+                    row?.liveRefAvailable != true || row?.supportsPanelOutput != true)
+                .alert(L("Drive {0} on {1}?",rx.outputSource.label,rx.id.label),isPresented:$confirmingOutput) {
+                    Button(L("Cancel"),role:.cancel) {}
+                    Button(L("Start output")) {rx.testOutput(console,rx.outputSource)}
+                } message:{
+                    Text(L("3.3 V logic. Leave this output open or connect only a compatible high-impedance input. Never connect 50 Ω, CLK IN or another output. Wait for release before rewiring."))
+                }
+            if let report=rx.outputReport {
+                let time=String(format:"%.3f s",Double(report.elapsedUS)/1e6)
+                Text(verbatim:report.source.label+"  ·  "+time).font(.caption.monospacedDigit())
+                switch report.end {
+                case .finished:Text(L("Test finished · output off"))
+                case .stop:Text(L("Stopped · output off"))
+                case .heartbeat:Text(L("Heartbeat lost · output off")).foregroundStyle(DeskColor.amber)
+                }
+            }
+        }.font(.caption)
     }
     @ViewBuilder private var clockPanel:some View {
         Divider()

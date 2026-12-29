@@ -294,7 +294,7 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
     }
 
     #if PXIE_NATIVE_DESK
-    /// The main actor renews this lease. Detach the page under the same
+    /// The panel (or the commissioning CLI) renews this lease. Detach under the same
     /// lock before unmapping, including on a failed scalar method.
     final class SquareLease: @unchecked Sendable {
         let card:String
@@ -3385,6 +3385,51 @@ extension TopazClient {
         }
         return try request.receive(journals,parallel:parallel,traces:traces,verify:verify,
             transfer:transfer,unmap:unmap,progress:{i,page,total in progress(ids[i],page,total)})
+    }
+
+    func panelOutput(_ source:PanelOutput.Source,stop:StreamStop,lease:FleetCoordinator.Lease,
+                     panel:Bool)throws->PanelOutput {
+        guard let module,lease.operation == .liveReference,lease.devices==[module],!lease.cancelled(module)
+        else {throw SD200Plan.changed}
+        let scan=try Chassis.scan(),card=try target(scan,cold:false),p=card.probe
+        let previous=p["PanelOutputRound"] ?? 0,ordinal=p["LiveRefOrdinal"] ?? 0
+        guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable && $0.supportsPanelOutput}),
+              (0..<Int(UInt32.max)).contains(previous),let token=PanelOutput.token(source,previous+1),
+              p["PCICommand"]==0,(p["PanelOutputInFlight"] ?? 0)==0,
+              try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        guard try query(conn,card).consumed,!lease.cancelled(module) else {throw SD200Plan.changed}
+        let words:[UInt64]
+        do {
+            let control=try RingMapping(conn,payload:false)
+            let beat=SquareLease(module.label)
+            defer {beat.detach();control.close()}
+            try beat.attach(control)
+            try lease.beginTransfer(module)
+            // A stalled GUI must not leave the pin driven. The CLI blocks its
+            // main queue in the synchronous method, so it has a separate timer.
+            let timer=DispatchSource.makeTimerSource(queue:panel ? .main:.global(qos:.userInitiated))
+            timer.schedule(deadline:.now(),repeating:.milliseconds(40),leeway:.milliseconds(5))
+            timer.setEventHandler {
+                if stop.requested || lease.cancelled(module) {beat.stop()}
+                else {_=beat.renew()}
+            }
+            timer.resume()
+            defer {timer.cancel()}
+            if stop.requested || lease.cancelled(module) {beat.stop()}
+            words=try call(conn,card,PXIePanelOutput,count:12,sequence:token)
+            beat.detach()
+            guard control.close() else {throw PanelOutput.invalid}
+        }
+        let receipt=try PanelOutput(words,id:module,source:source,round:previous+1,afterOrdinal:ordinal)
+        let updated=try Chassis.scan(),next=try updated.fleetEndpoint(module).probe
+        guard try Chassis.driverBinding(module.registryID)==module.serviceID,
+              updated.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
+              ["RollingRound","LiveRefOrdinal","LiveRefReference","LiveRefVerifiedThrough","LiveRefInFlight",
+               "TemperatureRound","ClockInputRound"].allSatisfy({p[$0]==next[$0]}),
+              receipt.matches(next) else {throw PanelOutput.invalid}
+        return receipt
     }
 
     func temperature(lease:FleetCoordinator.Lease,first:inout Bool)throws->BoardTemperature {

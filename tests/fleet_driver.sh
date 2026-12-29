@@ -18,6 +18,9 @@ xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACK
     tests/temperature.cpp -o "$out/temperature"
 "$out/temperature"
 xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \
+    tests/panel_output.cpp -o "$out/panel-output"
+"$out/panel-output"
+xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \
     tests/clock_relock.cpp -o "$out/clock-relock"
 "$out/clock-relock"
 xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \

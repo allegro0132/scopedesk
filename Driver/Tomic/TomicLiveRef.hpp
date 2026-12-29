@@ -209,6 +209,7 @@ struct Journal {
     }
     bool permits(uint64_t op) const {
         return !pending || op==PXIeLiveRef || op==PXIeLiveRefSelfTest || op==PXIeClockInput || op==PXIeBoardTemperature ||
+            op==PXIePanelOutput ||
             op==PXIeTopazQuery || op==PXIeTopazRecheck || op==PXIeAnalogQuery ||
             op==PXIeAnalogPage || op==PXIeTrimQuery || op==PXIeCalibrationQuery ||
             (op>=PXIeCalibrationFirst && op<PXIeCalibrationFirst+PXIeCalibrationPages) ||

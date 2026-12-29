@@ -46,6 +46,7 @@ extension Chassis {
             }
             do {_=try fleetEndpoint(id)}
             catch {return row(.unavailable,card.diagnostic ?? error.scopeDescription)}
+            if (p["PanelOutputInFlight"] ?? 0) != 0 {return row(.unavailable,"Panel output in use")}
             if let fault=FleetNative.failure(p) {return row(.fault,fault)}
             if p["ConfigStatus"]==1,p["FPGAProbe"]==1,p["FPGASignature"]==0,p["TopazStage"]==nil,
                !["Recheck","StartStage","AlignStage","SurveyFailure","CalReady","AnalogReady","RollingRound"]
@@ -83,6 +84,9 @@ extension Chassis {
                 result.supportsInternalCal=p["VolatileCalProtocol"]==1 && preset.field==PXIeRollingFront
                 result.supportsTemperature=result.supportsInternalCal && p["TemperatureProtocol"]==1 &&
                     (0..<Int(UInt32.max)).contains(p["TemperatureRound"] ?? 0)
+                result.supportsPanelOutput=live && preset.field==PXIeRollingFront && p["PanelOutputProtocol"]==1 &&
+                    (0..<Int(UInt32.max)).contains(p["PanelOutputRound"] ?? 0) &&
+                    (p["LiveRefInFlight"] ?? 0)==0 && (p["LiveRefVerifiedThrough"] ?? 0)==(p["LiveRefOrdinal"] ?? 0)
                 result.supportsClockCheck=p["ClockInputProtocol"]==2 && preset.field==PXIeRollingFront
                 result.supportsLiveClock=result.supportsClockCheck && p["LiveClockProtocol"]==1
                 result.liveAvailable=live
@@ -120,7 +124,7 @@ enum FleetNative {
     /// Only a stopped group can be discarded. The driver independently
     /// checks exclusive ownership, no retained mapping and PCI command 0.
     static func resetPermitted(_ p:[String:Int]) -> Bool {
-        guard p["UpgradeProtocol"]==1,p["PCICommand"]==0,
+        guard p["UpgradeProtocol"]==1,p["PCICommand"]==0,(p["PanelOutputInFlight"] ?? 0)==0,
               !p.contains(where:{$0.key.hasSuffix("Retained") && $0.value != 0}) else {return false}
         guard p["FleetJoint"] != nil || p.keys.contains(where:{$0.hasPrefix("Joint")}) else {return true}
         guard p["FleetProtocol"]==1,p["FleetJoint"]==1,p["JointRetained"]==0 else {return false}

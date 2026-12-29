@@ -110,7 +110,7 @@ struct PXIeProbe_IVars {
     topaz::stream::Journal recordings{};
 #ifdef PXIE_FLEET
     topaz::analog::liveRef::Journal liveRef{};
-    uint32_t temperatureRound=0;
+    uint32_t temperatureRound=0,panelRound=0;
 #endif
     topaz::trigger::Evidence listen;
     topaz::cross::Evidence cross;

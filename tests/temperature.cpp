@@ -84,9 +84,11 @@ int main() {
     for (unsigned i=1;i<=87;++i) {
         Board b;b.gone=i;assert(!b.run() && !b.cmd && b.io==i && b.writes==(i>43));
     }
-    for (unsigned i:{43u,44u,45u}) {
+    for (unsigned i=1;i<=87;++i) {
         Board b;b.remove=i;assert(!b.run() && b.io==i && b.writes==(i>43) && b.config.size()==1);
+    }
+    for (unsigned i:{43u,44u,45u}) {
         Board c;c.lag=i;assert(!c.run() && !c.cmd && c.io==i && c.writes==(i>43));
     }
-    puts("5160 local temperature validated with 512 bytes/echo cases, 87 failed reads and all idle gates");
+    puts("5160 local temperature validated with 512 bytes/echo cases, 87 failed reads, 87 disconnects and all idle gates");
 }

@@ -61,7 +61,7 @@ template<class PCI,class Timer> struct Probe {
     bool idle() {
         if (!live() || !pciState(2)) return false;
         dma::Report s{};
-        const auto err=dma::snapshot(pci,bar,timer,timer.nowUS(),s);
+        const auto err=dma::snapshot(pci,bar,timer,timer.nowUS(),s,online);
         r.reads+=s.reads;
         // Includes Ohio, the initialized ADC, PXI_Clk10, 16 DMA engines
         // and the two closed streams on this particular module.

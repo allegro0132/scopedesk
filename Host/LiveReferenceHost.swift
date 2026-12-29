@@ -157,6 +157,11 @@ enum LiveRefRun {
     static func checkClock(_ id:FleetBinding,_ q:ClockCheck.Request,generation:UUID)throws->ClockCheck {
         try inspect(id,generation:generation) {client,lease in try client.clockInput(q,lease:lease)}
     }
+    static func output(_ id:FleetBinding,_ source:PanelOutput.Source,stop:StreamStop,generation:UUID,panel:Bool=false)throws->PanelOutput {
+        try inspect(id,generation:generation) {client,lease in
+            try client.panelOutput(source,stop:stop,lease:lease,panel:panel)
+        }
+    }
     static func temperature(_ id:FleetBinding,generation:UUID)throws->BoardTemperature {
         try inspect(id,generation:generation) {client,lease in
             var first=true

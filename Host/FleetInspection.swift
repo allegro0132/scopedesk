@@ -24,6 +24,8 @@ enum FleetInspection {
             let cableSense:CableSenseEvidence?
             let supportsInternalCal:Bool
             let supportsTemperature:Bool
+            let supportsPanelOutput:Bool
+            let panelOutputInFlight,lastPanelOutputRound,lastPanelOutputEnd,lastPanelOutputReleased:Int?
             let supportsLiveIO2:Bool
             let liveBandwidthMHz:Int?
             let lastTemperatureRound:Int?
@@ -48,6 +50,11 @@ enum FleetInspection {
                 cableSense=d.cableSense
                 supportsInternalCal=d.supportsInternalCal
                 supportsTemperature=d.supportsTemperature
+                supportsPanelOutput=d.supportsPanelOutput
+                panelOutputInFlight=probe?["PanelOutputInFlight"]
+                lastPanelOutputRound=probe?["PanelOutputRound"]
+                lastPanelOutputEnd=probe?["PanelOutputEnd"]
+                lastPanelOutputReleased=probe?["PanelOutputReleased"]
                 supportsLiveIO2=d.supportsLiveIO2
                 liveBandwidthMHz=d.liveRefAvailable ? d.front?.bandMHz:nil
                 lastTemperatureRound=probe?["TemperatureRound"]

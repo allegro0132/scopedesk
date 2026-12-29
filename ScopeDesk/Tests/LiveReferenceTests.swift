@@ -541,6 +541,57 @@ import Foundation
         }
         print("CLK IN: 12 complete trigger and DMA frames, 4 time scales and invalid clock receipts checked")
     }
+    static func panelOutputChecks(_ id:FleetBinding)throws {
+        func pair(_ x:Int,_ y:Int)->UInt64 {UInt64(x)|UInt64(y)<<32}
+        precondition(PanelOutput.Source.allCases.map(\.rawValue)==["pfi1-1k","clk-out"])
+        for source in PanelOutput.Source.allCases {
+            let square=source == .square
+            for n in [Int.min,-1,0,Int(UInt32.max)+1,Int.max] {precondition(PanelOutput.token(source,n)==nil)}
+            let key=PanelOutput.token(source,7)!
+            precondition(key==pair(7,square ? 0x4f555401:0x4f555402))
+            func decoded(_ w:[UInt64])throws->PanelOutput {
+                try PanelOutput(w,id:id,source:source,round:7,afterOrdinal:11)
+            }
+            func make(_ polls:Int,_ end:Int,_ us:Int,_ active:Bool=true)->[UInt64] {
+                let reads=active ? 104+5*(polls+(square ? 1:0)):99
+                let writes=active ? (square ? 5:2):0
+                return [UInt64(PXIeStampAPI),id.registryID,key,pair(0,end),pair(11,polls),pair(reads,writes),
+                        pair(active ? 1:0,1),pair(1,1),UInt64(us),active ? pair(square ? 0x10df:0x10db,0):0,
+                        pair(1,1),0x4f555431]
+            }
+            let done=make(200,1,4_005_000)
+            let r=try decoded(done)
+            precondition(r.end == .finished && r.armed && r.elapsedUS==4_005_000 && r.source==source)
+            var p=["PCICommand":0,"LiveRefOrdinal":11,"LiveRefInFlight":0]
+            for (key,value) in r.published {p["PanelOutput"+key]=value}
+            precondition(r.matches(p))
+            for key in Array(p.keys) {
+                var bad=p
+                bad[key]! += 1
+                precondition(!r.matches(bad))
+                bad[key]=nil
+                if key != "LiveRefInFlight" {precondition(!r.matches(bad))}
+            }
+            for i in done.indices {
+                var bad=done
+                bad[i] ^= 0x8000000080000000
+                reject {_=try decoded(bad)}
+            }
+            for w in [Array(done.dropLast()),done+[0],make(201,1,4_005_000),make(200,1,3_999_999),
+                      make(180,1,4_500_000),make(0,1,4_000_000),make(0,1,0,false),make(0,2,1,false),
+                      make(25,3,499_999),make(1,4,40_000)] {reject {_=try decoded(w)}}
+            var echoed=done
+            echoed[9] |= UInt64(0x130)<<32
+            if square {_=try decoded(echoed)} else {reject {_=try decoded(echoed)}}
+            let stop=try decoded(make(0,2,0,false)),loss=try decoded(make(25,3,500_000))
+            precondition(stop.end == .stop && !stop.armed && loss.armed && loss.end == .heartbeat)
+            for i in 0..<200 {
+                let stopped=try decoded(make(i,2,i*20_000))
+                precondition(stopped.end == .stop && stopped.armed)
+            }
+        }
+        print("Independent PFI 1 and CLK OUT receipts, two timeouts, 400 stops and stale bindings passed")
+    }
     static func temperatureChecks(_ id:FleetBinding)throws {
         func pair(_ a:Int,_ b:Int)->UInt64 {UInt64(a)|(UInt64(b)<<32)}
         func record(_ round:Int,_ ordinal:Int,_ c:Int)->[UInt64] {
@@ -665,6 +716,7 @@ import Foundation
         let config=StreamFrontPlan(binding:273,table:table,trim:trim,front:front)
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
         try clockChecks(id)
+        try panelOutputChecks(id)
         try temperatureChecks(id)
         try external(file,id,config)
         try frontIO(file,id,config,band:20)
