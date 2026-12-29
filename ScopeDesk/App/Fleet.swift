@@ -48,6 +48,41 @@ struct CableSenseEvidence:Equatable,Sendable,Encodable {
     }
 }
 
+/// A warning about requested outputs. Never infer an electrical level or
+/// report a pin off from the absence of a property or a previous round.
+struct PanelOutputNotice:Equatable,Sendable,Encodable {
+    enum State:String,Sendable,Encodable {case inUse,unconfirmed}
+    let state:State
+    let connectors:[String]
+    var names:String {connectors.joined(separator:" · ")}
+    init?(_ p:[String:Int]) {
+        let test=(p["PanelOutputInFlight"] ?? 0) != 0
+        let source=p["PanelOutputSource"] ?? 0
+        let live=(p["LiveRefInFlight"] ?? 0) != 0
+        let route=p["LiveRefIO"] ?? 0
+        let requested=route & 0xffff0000 == 0x51600000 && route & 0x21e0 != 0
+        let staleTest = !test && ((p["PanelOutputRound"] ?? 0)>0 || source != 0) &&
+            (p["PanelOutputInFlight"] != 0 || p["PanelOutputReleased"] != 1 ||
+             p["PanelOutputRestored"] != 1 || p["PanelOutputFailure"] != 0)
+        let staleLive = requested && !live && (p["LiveRefInFlight"] != 0 ||
+            p["LiveRefPinsReleased"] != 1 || p["LiveRefClockAfter"] != 0x10df ||
+            p["LiveRefRestored"] != 1 || p["LiveRefFrontReleased"] != 1 ||
+            p["LiveRefFailure"] != 0 || p["LiveRefReady"] != 1)
+        guard test || staleTest || (live && requested) || staleLive else {return nil}
+        var pins=[String]()
+        if live && requested || staleLive {
+            if route & 0x20e0 != 0 {pins.append(route & 0x10 == 0 ? "PFI 0":"PFI 1")}
+            if route & 0x100 != 0 {pins.append("CLK OUT")}
+        }
+        if test || staleTest {
+            if source != 2 && !pins.contains("PFI 1") {pins.append("PFI 1")}
+            if source != 1 && !pins.contains("CLK OUT") {pins.append("CLK OUT")}
+        }
+        connectors=pins
+        state=staleLive || staleTest ? .unconfirmed:.inUse
+    }
+}
+
 struct FleetDevice: Equatable, Sendable, Identifiable {
     enum State: String, Sendable { case unavailable, cold, partial, ready, fault }
     let id: FleetBinding
@@ -69,6 +104,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var supportsInternalCal=false
     var supportsTemperature=false
     var supportsPanelOutput=false
+    var outputNotice:PanelOutputNotice?
     var supportsLiveIO2=false
     var supportsClockCheck=false
     var supportsLiveClock=false

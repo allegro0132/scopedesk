@@ -7,6 +7,14 @@ struct IOBus:RefBus {
     PXIeLiveIOPlan io{};
     unsigned outputs=0,pinValue=0,clock=0,rx=0,serial=0,peerCenter=0,peerChanges=0;
     unsigned exports=0;
+    // Observe the actual serial command stream and the clock pin separately.
+    // No analog load changes while a loopback source might still be on.
+    uint64_t trigLatchUS=0;
+    unsigned clockFault=0,clockWrites=0,clockAcks=0;
+    bool trigHighZ=false,clockLive=false,clockReadOff=false;
+    void verifyLoopback() const {
+        assert(!trigHighZ && !clockLive && clockReadOff && clockWrites==2 && clockAcks>=1);
+    }
     bool fine() const {return io.source==4;}
     bool coarse() const {return io.source==2 || io.source==3;}
     bool inject=false;
@@ -38,6 +46,15 @@ struct IOBus:RefBus {
             return;
         }
         RefBus::MemoryRead32(b,a,v);
+        if (io.bnc && io.clockOut && a==0x20e00 && clockWrites) {
+            if (clockWrites==1) {
+                assert(trigHighZ && clockLive && *v==clock);
+                if (++clockAcks==1 && clockFault==1) *v=reference;
+            } else {
+                if (clockFault==2) *v=clock;
+                if (*v==reference) clockReadOff=true;
+            }
+        }
         if (a==trig::rx && board.selected) {
             *v=board.reg(trig::mux) ? (coarse()?3:0x46):0x3c076;
             if (io.digital && board.reg(trig::mux) && ++observed==badRead) *v=badWord;
@@ -56,6 +73,13 @@ struct IOBus:RefBus {
         }
         if (a==0x20e00) {
             assert(cmd==2 && !board.arm && (v==clock || v==reference));
+            if (io.bnc && io.clockOut) {
+                assert(trigHighZ && time>=trigLatchUS+40650 && ++clockWrites<=2);
+                assert(v==(clockWrites==1 ? clock:reference));
+                assert(!pinValue && !(reference==clock));
+                if (clockWrites==2 && clockFault==3) return;
+                clockLive=clockWrites==1;
+            }
             board.reg(a)=v;
             return;
         }
@@ -97,6 +121,20 @@ struct IOBus:RefBus {
                 }
             }
             if (io.bnc) {
+                if (io.clockOut) {
+                    assert(!clockLive);
+                    if (clockWrites) assert(clockReadOff && clockWrites==2);
+                    if (v==0x25e0701) {
+                        if (low==0x2a) {
+                            assert(!trigHighZ && serial==3);
+                            trigHighZ=true;
+                            trigLatchUS=time;
+                        } else if (trigHighZ) {
+                            assert(clockReadOff && low==10);
+                            trigHighZ=false;
+                        }
+                    }
+                }
                 if ((low>>16)==0x1a && (v==0x65a1701 || v==0x60e1701)) {
                     const bool bias=v==0x65a1701;
                     assert((low&65535)==(board.selected ? (bias?32768:0):(bias?io.bias:io.cap)));
@@ -258,6 +296,28 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
                     !fault->outputs && !fault->grants && !held.active && !fault->masterStarts);
             }
         }
+        if (source==1 && driveClock && (event==0 || event==10)) {
+            // Corrupt the enable echo, corrupt the release echo, or drop
+            // the release write. Faults never enter a second arm. A clock
+            // whose release could not be verified must retain the high-Z path.
+            for (unsigned issue:{1u,2u,3u}) {
+                auto fault=std::make_unique<IOBus>(s,choice,cal);
+                auto trial=std::make_unique<lr::Sweep>();
+                auto journal=book;
+                analog::sense::HeldFront held{};
+                fault->clockFault=issue;
+                assert(trial->start(journal,0,choice));
+                trial->acquire(fault.get(),7,*fault,&fault->board.available,&cal,&s,*fault,&fault->stop,&held);
+                assert(!trial->check(journal) && !fault->cmd && !held.active && !fault->pinValue &&
+                       fault->clockWrites==2 && fault->clockLive==(issue==3));
+                if (issue==1) {
+                    fault->verifyLoopback();
+                    assert(!fault->outputs && !fault->grants && !fault->masterStarts);
+                } else {
+                    assert(fault->trigHighZ && !fault->clockReadOff);
+                }
+            }
+        }
         if (event==10) {
             auto fault=std::make_unique<IOBus>(s,choice,cal);
             auto trial=std::make_unique<lr::Sweep>();
@@ -297,6 +357,7 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
         }
         assert(front.release(&d,7,d,&d.board.available) && !d.cmd && !front.active);
         if (source==1) assert(d.serial==8);
+        if (source==1 && driveClock) d.verifyLoopback();
         ++n;
     }
     assert(n==(band==20 ? 307u:308u) && bad==346);

@@ -398,6 +398,14 @@ struct DeskFleetPanel:View {
                 Text(row.detail).font(.caption).foregroundStyle(DeskColor.muted)
                     .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
             }
+            if let notice=row.outputNotice {
+                Label(notice.state == .inUse ?
+                      L("{0} in use. Keep wiring in place.",notice.names):
+                      L("Release of {0} unconfirmed. Check hardware before rewiring.",notice.names),
+                      systemImage:"exclamationmark.triangle.fill")
+                    .font(.caption.bold()).foregroundStyle(DeskColor.amber)
+                    .fixedSize(horizontal:false,vertical:true)
+            }
             if let evidence=row.cableSense {
                 Text(verbatim:cableStatus(evidence)).font(.caption).foregroundStyle(DeskColor.muted)
                     .textSelection(.enabled).help(L("The read-only table check cannot establish purchase of the option. No CableSense output is enabled."))

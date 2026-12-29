@@ -555,9 +555,10 @@ import Foundation
             func make(_ polls:Int,_ end:Int,_ us:Int,_ active:Bool=true)->[UInt64] {
                 let reads=active ? 104+5*(polls+(square ? 1:0)):99
                 let writes=active ? (square ? 5:2):0
+                let began=active ? UInt64(50_000_000_000):0
                 return [UInt64(PXIeStampAPI),id.registryID,key,pair(0,end),pair(11,polls),pair(reads,writes),
                         pair(active ? 1:0,1),pair(1,1),UInt64(us),active ? pair(square ? 0x10df:0x10db,0):0,
-                        pair(1,1),0x4f555431]
+                        pair(1,1),0x4f555432,began,began+UInt64(min(30,us)),active ? began+UInt64(us)+15:0]
             }
             let done=make(200,1,4_005_000)
             let r=try decoded(done)
@@ -580,6 +581,12 @@ import Foundation
             for w in [Array(done.dropLast()),done+[0],make(201,1,4_005_000),make(200,1,3_999_999),
                       make(180,1,4_500_000),make(0,1,4_000_000),make(0,1,0,false),make(0,2,1,false),
                       make(25,3,499_999),make(1,4,40_000)] {reject {_=try decoded(w)}}
+            for (index,value) in [(12,0),(13,done[12]-1),(14,done[12]+done[8]-1),
+                                  (13,done[12]+done[8]+1),(14,done[12]+4_500_000),(14,UInt64.max)] {
+                var bad=done
+                bad[index]=value
+                reject {_=try decoded(bad)}
+            }
             var echoed=done
             echoed[9] |= UInt64(0x130)<<32
             if square {_=try decoded(echoed)} else {reject {_=try decoded(echoed)}}

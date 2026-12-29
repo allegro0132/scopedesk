@@ -3418,7 +3418,7 @@ extension TopazClient {
             timer.resume()
             defer {timer.cancel()}
             if stop.requested || lease.cancelled(module) {beat.stop()}
-            words=try call(conn,card,PXIePanelOutput,count:12,sequence:token)
+            words=try call(conn,card,PXIePanelOutput,count:Int(PXIePanelWords),sequence:token)
             beat.detach()
             guard control.close() else {throw PanelOutput.invalid}
         }

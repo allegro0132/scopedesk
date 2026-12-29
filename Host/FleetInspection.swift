@@ -25,6 +25,7 @@ enum FleetInspection {
             let supportsInternalCal:Bool
             let supportsTemperature:Bool
             let supportsPanelOutput:Bool
+            let outputNotice:PanelOutputNotice?
             let panelOutputInFlight,lastPanelOutputRound,lastPanelOutputEnd,lastPanelOutputReleased:Int?
             let supportsLiveIO2:Bool
             let liveBandwidthMHz:Int?
@@ -51,6 +52,7 @@ enum FleetInspection {
                 supportsInternalCal=d.supportsInternalCal
                 supportsTemperature=d.supportsTemperature
                 supportsPanelOutput=d.supportsPanelOutput
+                outputNotice=d.outputNotice
                 panelOutputInFlight=probe?["PanelOutputInFlight"]
                 lastPanelOutputRound=probe?["PanelOutputRound"]
                 lastPanelOutputEnd=probe?["PanelOutputEnd"]

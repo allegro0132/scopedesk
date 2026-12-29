@@ -19,7 +19,7 @@ struct PanelOutput:Sendable,Encodable,Equatable {
     let round,afterOrdinal:Int
     let end:End
     let armed:Bool
-    let elapsedUS:Int
+    let elapsedUS,beganUS,activeUS,offUS:Int
     let words:[UInt64]
     static func token(_ source:Source,_ round:Int)->UInt64? {
         guard round>0,UInt32(exactly:round) != nil else {return nil}
@@ -29,20 +29,22 @@ struct PanelOutput:Sendable,Encodable,Equatable {
     init(_ data:[UInt64],id:FleetBinding,source:Source,round:Int,afterOrdinal:Int)throws {
         func lo(_ i:Int)->Int {Int(data[i]&0xffffffff)}
         func hi(_ i:Int)->Int {Int(data[i]>>32)}
-        guard id.valid,data.count==12,data[0]==UInt64(PXIeStampAPI),data[1]==id.registryID,
+        guard id.valid,data.count==Int(PXIePanelWords),data[0]==UInt64(PXIeStampAPI),data[1]==id.registryID,
               let token=Self.token(source,round),data[2]==token,lo(3)==0,
               let why=[End.finished,.stop,.heartbeat].first(where:{$0.code==hi(3)}),
               lo(4)==afterOrdinal,hi(4)<=200,lo(6)<=1,hi(6)==1,data[7]==0x100000001,
               data[8]<UInt64(PXIePanelOutputUS)+500_000,data[10]==0x100000001,
-              data[11]==0x4f555431 else {throw Self.invalid}
+              data[11]==0x4f555432,data[14]<=UInt64(Int.max) else {throw Self.invalid}
         let emitted=lo(6)==1,square=source == .square
         if emitted {
-            guard (why != .finished || (data[8]>=UInt64(PXIePanelOutputUS) && hi(4)>0)),
+            guard data[12]>0,data[13]>=data[12],data[14]>=data[13],data[13]-data[12]<=data[8],
+                  data[14]-data[12]>=data[8],data[14]-data[12]<4_500_000,
+                  (why != .finished || (data[8]>=UInt64(PXIePanelOutputUS) && hi(4)>0)),
                   (why != .heartbeat || data[8]>=500_000),
                   lo(9)==(square ? 0x10df:0x10db),hi(9)==0 || (square && hi(9)==0x130),
                   hi(5)==(square ? 5:2),lo(5)==104+5*(hi(4)+(square ? 1:0)) else {throw Self.invalid}
         } else {
-            guard why == .stop,data[5]==99,hi(4)==0,data[8]==0,data[9]==0 else {throw Self.invalid}
+            guard why == .stop,data[5]==99,hi(4)==0,data[8]==0,data[9]==0,data[12]==0,data[13]==0,data[14]==0 else {throw Self.invalid}
         }
         self.id=id
         self.source=source
@@ -51,14 +53,17 @@ struct PanelOutput:Sendable,Encodable,Equatable {
         armed=emitted
         end=why
         elapsedUS=Int(data[8])
+        beganUS=Int(data[12])
+        activeUS=Int(data[13])
+        offUS=Int(data[14])
         words=data
     }
     var published:[String:Int] {
         func lo(_ i:Int)->Int {Int(words[i]&0xffffffff)}
         func hi(_ i:Int)->Int {Int(words[i]>>32)}
-        return ["Protocol":1,"Round":round,"Source":source.code,"InFlight":0,"Ordinal":afterOrdinal,
+        return ["Protocol":Int(PXIePanelVersion),"Round":round,"Source":source.code,"InFlight":0,"Ordinal":afterOrdinal,
                 "Failure":0,"Released":1,"Restored":1,"End":end.code,"Elapsed":elapsedUS,"Polls":hi(4),
-                "Reads":lo(5),"Writes":hi(5),"Clock":lo(9),"Echo":hi(9)]
+                "Began":beganUS,"Active":activeUS,"Off":offUS,"Reads":lo(5),"Writes":hi(5),"Clock":lo(9),"Echo":hi(9)]
     }
     func matches(_ p:[String:Int])->Bool {
         p["PCICommand"]==0 && (p["LiveRefInFlight"] ?? 0)==0 && (p["LiveRefOrdinal"] ?? 0)==afterOrdinal &&

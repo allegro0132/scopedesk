@@ -87,6 +87,7 @@ struct DeskLiveReferenceButton:View {
     @Published var outputSource:PanelOutput.Source = .square
     @Published private(set) var testingOutput:PanelOutput.Source?
     @Published private(set) var outputReport:PanelOutput?
+    @Published private(set) var outputUncertain=false
     var outputConflict:Bool {outputSource == .square && io.inputPin==1}
     var adc:LiveRefDC.Checked? {calibrationReport?.adc}
     @Published var useCorrection=true {didSet {preferences[source]=useCorrection}}
@@ -244,15 +245,21 @@ struct DeskLiveReferenceButton:View {
         stop=cancel
         message=nil
         Task {
+            var submitted=false
             do {
                 try await console.ownReference(module,stop:cancel,label:L("Testing {0} · up to 4 s",selected.label))
                 if !cancel.requested {
+                    submitted=true
                     let worker=Task.detached(priority:.userInitiated) {
                         try LiveRefRun.output(module,selected,stop:cancel,generation:generation,panel:true)
                     }
                     outputReport=try await worker.value
+                    outputUncertain=false
                 }
-            } catch {message=error.scopeDescription}
+            } catch {
+                if submitted {outputUncertain=true}
+                message=error.scopeDescription
+            }
             await console.endReference(module,stop:cancel)
             testingOutput=nil
             stopping=false
@@ -363,14 +370,17 @@ struct DeskLiveReferenceButton:View {
         calibrationReport=request.io.bandwidth==20 ? NativeBoardCalibration.latest(id):nil
         stop=cancel
         single=once
+        if request.io.drives {outputReport=nil}
         runningClock=clock
         if clock != nil {clockReport=nil}
         stopping=false
         position=nil
         message=nil
         Task {
+            var submitted=false
             do {
                 try await console.ownReference(id,stop:cancel)
+                submitted=true
                 let (stream,relay)=AsyncStream<LiveRefHistory>.makeStream(bufferingPolicy:.bufferingNewest(1))
                 let worker=Task.detached(priority:.userInitiated) {
                     defer {relay.finish()}
@@ -385,7 +395,11 @@ struct DeskLiveReferenceButton:View {
                 history=LiveRefHistory()
                 for await update in stream {history=update}
                 try await worker.value
-            } catch {message=error.scopeDescription}
+                if request.io.drives && history.attempts>0 {outputUncertain=false}
+            } catch {
+                if submitted && request.io.drives {outputUncertain=true}
+                message=error.scopeDescription
+            }
             await console.endReference(id,stop:cancel)
             runningClock=nil
             stopping=false
@@ -414,7 +428,7 @@ struct DeskLiveReference:View {
 
     private var available:[FleetBinding] {
         let connected=console.rows.map(\.id)
-        let held=receivers.values.filter {$0.running || !$0.history.frames.isEmpty}.map(\.id)
+        let held=receivers.values.filter {$0.running || $0.outputUncertain || !$0.history.frames.isEmpty}.map(\.id)
         return Set(connected+held).sorted {($0.port,$0.serviceID)<($1.port,$1.serviceID)}
     }
     private func reconcile() {
@@ -483,7 +497,11 @@ private struct LiveRefTab:View {
                 Circle().fill(!connected ? DeskColor.amber:rx.running ? DeskColor.accent:DeskColor.muted).frame(width:7,height:7)
                 Text(verbatim:rx.id.label)
                 if !connected {Text(L("Offline"))}
-                else if rx.running {Text(verbatim:"\(rx.history.hits)").monospacedDigit()}
+                else if rx.testingOutput != nil || (rx.running && rx.io.drives) {
+                    Image(systemName:"bolt.fill").foregroundStyle(DeskColor.amber)
+                } else if rx.outputUncertain {
+                    Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(DeskColor.amber)
+                } else if rx.running {Text(verbatim:"\(rx.history.hits)").monospacedDigit()}
             }.padding(.horizontal,11).frame(height:30)
                 .background(selection==rx.id ? DeskColor.accent.opacity(0.15):DeskColor.raised,in:RoundedRectangle(cornerRadius:7))
         }.buttonStyle(.plain).accessibilityIdentifier("desk.liveRef.\(rx.id.label)")
@@ -553,7 +571,13 @@ private struct DeskLiveRefDetails:View {
             .safeAreaInset(edge:.bottom,spacing:0) {
                 VStack(spacing:0) {
                     Divider()
-                    if let test=rx.testingOutput {
+                    if let notice=row?.outputNotice {
+                        outputWarning(notice.state == .inUse ?
+                            L("{0} in use. Keep wiring in place.",notice.names):
+                            L("Release of {0} unconfirmed. Check hardware before rewiring.",notice.names))
+                    } else if rx.outputUncertain {
+                        outputWarning(L("Panel output release could not be verified. Check the module before rewiring."))
+                    } else if let test=rx.testingOutput {
                         Label(test.label,systemImage:"bolt.fill")
                             .font(.caption.bold()).foregroundStyle(DeskColor.amber).padding(.top,8)
                     } else if rx.io.drives {
@@ -567,10 +591,17 @@ private struct DeskLiveRefDetails:View {
             .frame(width:281).background(DeskColor.panel)
         }
     }
+    private func outputWarning(_ text:String)->some View {
+        Label(text,systemImage:"exclamationmark.triangle.fill")
+            .font(.caption.bold()).foregroundStyle(DeskColor.amber)
+            .fixedSize(horizontal:false,vertical:true).padding(.horizontal,12).padding(.top,8)
+            .accessibilityIdentifier("desk.liveRef.outputWarning")
+    }
     private var heading:some View {
         HStack(spacing:10) {
             Circle().fill(rx.running ? DeskColor.accent:DeskColor.muted).frame(width:8,height:8)
-            Text(!rx.running && blocked != nil ? L("Unavailable"):rx.status)
+            Text(rx.outputUncertain ? L("Output release unconfirmed"):
+                 !rx.running && blocked != nil ? L("Unavailable"):rx.status)
                 .font(.system(size:15,weight:.semibold))
             Spacer()
             Text(L("{0} triggers",rx.history.hits))
@@ -751,8 +782,8 @@ private struct DeskLiveRefDetails:View {
                 } message:{
                     Text(L("3.3 V logic. Leave this output open or connect only a compatible high-impedance input. Never connect 50 Ω, CLK IN or another output. Wait for release before rewiring."))
                 }
-            if let report=rx.outputReport {
-                let time=String(format:"%.3f s",Double(report.elapsedUS)/1e6)
+            if let report=rx.outputReport,row?.outputNotice==nil,!rx.outputUncertain,!rx.running {
+                let time=String(format:"%.3f s",Double(report.beganUS+report.elapsedUS-report.activeUS)/1e6)
                 Text(verbatim:report.source.label+"  ·  "+time).font(.caption.monospacedDigit())
                 switch report.end {
                 case .finished:Text(L("Test finished · output off"))

@@ -811,7 +811,7 @@ static kern_return_t panelOutput(PXIeClient_IVars *client,PXIeProbe *probe,IOUse
     o::Report r{};
     r.token=args->scalarInput[2];
     if (!o::next(r.token,s->panelRound) || args->structureOutput ||
-        args->structureOutputMaximumSize || args->scalarOutputCount!=12) return kIOReturnBadArgument;
+        args->structureOutputMaximumSize || args->scalarOutputCount!=PXIePanelWords) return kIOReturnBadArgument;
     if (!idleCheckAllowed(client,s,true) || !s->recordings.canMap()) return kIOReturnNotReady;
     auto pci=s->pci;
     Port port{pci,0,{}};
@@ -835,7 +835,7 @@ static kern_return_t panelOutput(PXIeClient_IVars *client,PXIeProbe *probe,IOUse
     pci->Close(probe);
     if (!__atomic_load_n(&s->online,__ATOMIC_ACQUIRE)) r.fail(o::Fault::offline);
     bool published=false;
-    if (auto m=OSDictionary::withCapacity(16)) {
+    if (auto m=OSDictionary::withCapacity(18)) {
         published=put(m,"PXIePanelOutputInFlight",0u) &&
             put(m,"PXIePanelOutputRound",s->panelRound) &&
             put(m,"PXIePanelOutputOrdinal",r.ordinal) &&
@@ -844,6 +844,9 @@ static kern_return_t panelOutput(PXIeClient_IVars *client,PXIeProbe *probe,IOUse
             put(m,"PXIePanelOutputReleased",r.released) &&
             put(m,"PXIePanelOutputRestored",r.clean()) &&
             put(m,"PXIePanelOutputElapsed",r.elapsed) &&
+            put(m,"PXIePanelOutputBegan",r.began) &&
+            put(m,"PXIePanelOutputActive",r.active) &&
+            put(m,"PXIePanelOutputOff",r.off) &&
             put(m,"PXIePanelOutputPolls",r.polls) &&
             put(m,"PXIePanelOutputReads",r.reads) &&
             put(m,"PXIePanelOutputWrites",r.writes) &&
@@ -2991,7 +2994,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeLiveIOProtocol",r->ok() ? 2u:0u) &&
                 put(fields,"PXIeLiveBandProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeTemperatureProtocol",r->ok() ? 1u:0u) &&
-                put(fields,"PXIePanelOutputProtocol",r->ok() ? 1u:0u) &&
+                put(fields,"PXIePanelOutputProtocol",r->ok() ? uint32_t(PXIePanelVersion):0u) &&
                 put(fields,"PXIeLiveClockProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeParallelBuffer",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeBufferBlockProtocol",r->ok() ? 1u:0u) &&

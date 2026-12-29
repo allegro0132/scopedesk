@@ -1,5 +1,8 @@
 {
   "Testing {0} · up to 4 s": "测试 {0} · 最长 4 秒",
+  "Output release unconfirmed": "未确认输出关断",
+  "{0} in use. Keep wiring in place.": "{0} 正在使用，请保持接线不动。",
+  "Release of {0} unconfirmed. Check hardware before rewiring.": "未确认 {0} 已关断，请先检查硬件，暂勿改线。",
   "Test an output": "单独测试输出",
   "Connector": "端口",
   "Deselect PFI 1 as the trigger input first.": "请先将触发来源从 PFI 1 切到其他输入。",

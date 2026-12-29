@@ -20,6 +20,9 @@ enum class Fault:uint32_t {none,pci,offline,notIdle,read,pin,clock,mailbox,timer
 
 struct Report {
     uint64_t token=0,elapsed=0;
+    // Monotonic microseconds, on the same clock as Live REF receipts.
+    // Only [active, began+elapsed] is the observed drive window.
+    uint64_t began=0,active=0,off=0;
     uint32_t ordinal=0,reads=0,writes=0,polls=0,echo=0,clock=0;
     Fault fault=Fault::none;
     End end=End::none;
@@ -29,7 +32,9 @@ struct Report {
     bool clean() const {
         if (fault!=Fault::none || end==End::none || !before || !after || !released || !restored ||
             polls>maxPolls || elapsed>=PXIePanelOutputUS+500000u) return false;
-        if (!armed) return end==End::stop && !writes && !polls && !elapsed && reads==99;
+        if (!armed) return end==End::stop && !writes && !polls && !elapsed && reads==99 && !began && !active && !off;
+        if (!began || active<began || active-began>elapsed || off<active || off-began<elapsed ||
+            off-began>=PXIePanelOutputUS+500000u) return false;
         if (end==End::finished && elapsed<PXIePanelOutputUS) return false;
         if (end==End::heartbeat && elapsed<leaseUS) return false;
         return clock==(square()?uint32_t(PXIeClockControl):clockOn) && (!echo || (square() && echo==Pin::drive)) &&
@@ -41,7 +46,8 @@ struct Report {
         v[4]=dma::pair(ordinal,polls);v[5]=dma::pair(reads,writes);
         v[6]=dma::pair(armed,released);v[7]=dma::pair(before,after);
         v[8]=elapsed;v[9]=dma::pair(clock,echo);
-        v[10]=dma::pair(restored,clean());v[11]=0x4f555431u;
+        v[10]=dma::pair(restored,clean());v[11]=0x4f555432u;
+        v[12]=began;v[13]=active;v[14]=off;
     }
 };
 
@@ -117,7 +123,9 @@ template<class PCI,class Timer> struct Probe {
         if (!beat || PXIeRingStopping(page)>1 || PXIeDuoCancelled(page) || PXIePFI1Active(page)) {
             r.fail(Fault::mailbox);return;
         }
+        r.began=start;
         if (!drive()) return;
+        r.active=timer.nowUS();
         r.armed=true;
         __atomic_store_n(&page->released,1u,__ATOMIC_RELEASE);
         auto last=start;
@@ -146,6 +154,7 @@ template<class PCI,class Timer> struct Probe {
         if ((r.before=idle() && check(false))) {
             hold();
             r.released=shutdown();
+            if (r.armed) r.off=timer.nowUS();
             __atomic_store_n(&page->released,0u,__ATOMIC_RELEASE);
             r.after=idle();
         }

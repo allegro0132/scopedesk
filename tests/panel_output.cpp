@@ -63,13 +63,22 @@ struct PanelBoard:LinkBus {
                 else expected={{0x20e00,0x10db},{0x20e00,0x10df}};
             }
             assert(seen==expected);
-            uint64_t result[12]{};
+            uint64_t result[PXIePanelWords]{};
             r.encode(result,472);
             assert(result[0]==PXIeStampAPI && result[1]==472 && result[2]==r.token);
             assert(result[3]==pair(0,uint32_t(r.end)) && result[4]==pair(3,turn));
             assert(result[5]==pair(io,writes) && result[6]==pair(r.armed,1) && result[7]==pair(1,1));
             assert(result[8]==r.elapsed && result[9]==pair(r.clock,r.echo) &&
-                   result[10]==pair(1,1) && result[11]==0x4f555431u);
+                   result[10]==pair(1,1) && result[11]==0x4f555432u);
+            assert(result[12]==r.began && result[13]==r.active && result[14]==r.off);
+            if (r.armed) {
+                assert(r.began && r.active>=r.began && r.off>=r.active && r.off-r.began==r.elapsed+30 &&
+                       r.active-r.began==(r.square()?30u:15u));
+                auto stale=r;stale.active=r.began-1;assert(!stale.clean());
+                stale=r;stale.off=r.began-1;assert(!stale.clean());
+                stale=r;stale.active=r.off+1;assert(!stale.clean());
+                stale=r;stale.off=r.began+4500000;assert(!stale.clean());
+            } else assert(!r.began && !r.active && !r.off);
         }
         return ok;
     }

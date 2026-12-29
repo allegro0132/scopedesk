@@ -106,6 +106,8 @@ Choose an idle module prepared at 1 Vpp, 20 MHz, DC and 1 MΩ in Live hardware t
 
 These are 3.3 V logic outputs. Leave the selected output open or connect only a compatible high-impedance input. Never connect 50 Ω, CLK IN or another output. Wait for **output off** before rewiring. The driver stops the test if the app stops renewing its lease. Check the hardware if release is unconfirmed. The receipt verifies register recovery. Use a receiver to measure the actual signal.
 
+Acquisition groups flags outputs requested by another window or command. If you see **Output release unconfirmed**, leave the wiring in place and verify the module state. The displayed duration excludes shutdown and verification time.
+
 ### External clocks and single acquisition
 
 Use **Clock input check** to choose and test a clock. CLK IN is an AC-coupled 50 Ω input. Use a source meeting the module specifications. Select a 10 MHz external reference or enter the external sample clock frequency in integer Hz from 1.25 to 2.5 GHz. Choose **Check and restore**. If the source is missing or the PLL loses lock, inspect the report and wait for recovery to PXI_Clk10. This checks lock and approximate frequency. Timebase accuracy and inter-module phase require separate measurements.

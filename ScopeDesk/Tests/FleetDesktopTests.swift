@@ -334,6 +334,54 @@ enum FleetDesktopTests {
                                      device(5,fields:["LiveRefProtocol":PXIeLiveRefVersion])])
         let armRows=arms.fleetDevices()
         precondition(armRows.count==2 && armRows.allSatisfy {$0.liveRefAvailable && !$0.liveRefPending})
+        func sampleOutput(_ fields:[String:Int]) -> FleetDevice {
+            let core=["LiveRefProtocol":Int(PXIeLiveRefVersion),"PanelOutputProtocol":Int(PXIePanelVersion)]
+            let test=Chassis([F.bridge(),device(9,fields:core.merging(fields){_,n in n})])
+            let outputDevice=test.fleetDevices()[0]
+            let row=FleetInspection.Status(test,other:0).modules[0]
+            precondition(row.outputNotice==outputDevice.outputNotice && row.supportsPanelOutput==outputDevice.supportsPanelOutput)
+            return outputDevice
+        }
+        precondition(!armRows[0].supportsPanelOutput && sampleOutput([:]).supportsPanelOutput)
+        precondition(!sampleOutput(["PanelOutputRound":Int(UInt32.max)]).supportsPanelOutput)
+        for i in [1,2] {
+            var p=["PanelOutputSource":i,"PanelOutputInFlight":2,"PanelOutputRound":1,
+                   "PanelOutputReleased":1,"PanelOutputRestored":1,"PanelOutputFailure":0]
+            let pending=sampleOutput(p)
+            precondition(!pending.canReset && !pending.liveRefAvailable && pending.outputNotice?.state == .inUse)
+            precondition(pending.outputNotice?.connectors==[i==1 ? "PFI 1":"CLK OUT"])
+            p["PanelOutputInFlight"]=0
+            p["PanelOutputRound"]=2
+            let done=sampleOutput(p)
+            precondition(done.liveRefAvailable && done.supportsPanelOutput && done.outputNotice==nil)
+            for k in ["PanelOutputReleased","PanelOutputRestored","PanelOutputFailure","PanelOutputInFlight"] {
+                var bad=p
+                bad[k]=nil
+                let row=sampleOutput(bad)
+                precondition(row.state == .fault && row.outputNotice?.state == .unconfirmed && !row.supportsPanelOutput)
+            }
+        }
+        for e in 0...10 {for pin in 0...1 where e>0 || pin==0 {for clk in 0...1 {
+            let code=Int(pxieLiveIOKey(1,0,UInt32(pin),UInt32(e),UInt32(clk)))
+            var p=["LiveRefIO":code,"LiveRefInFlight":9,"LiveRefPinsReleased":1,
+                   "LiveRefClockAfter":0x10df,"LiveRefRestored":1,"LiveRefFrontReleased":1,
+                   "LiveRefReady":1,"LiveRefFailure":0]
+            let list=(e==0 ? []:["PFI \(pin)"])+(clk==0 ? []:["CLK OUT"])
+            if list.isEmpty {precondition(PanelOutputNotice(p)==nil);continue}
+            let pending=sampleOutput(p)
+            precondition(pending.outputNotice?.connectors==list && pending.outputNotice?.state == .inUse)
+            precondition(!pending.canReset && !pending.supportsPanelOutput)
+            p["LiveRefInFlight"]=0
+            precondition(PanelOutputNotice(p)==nil)
+            for field in ["LiveRefClockAfter","LiveRefRestored","LiveRefPinsReleased","LiveRefFrontReleased",
+                          "LiveRefReady","LiveRefFailure"] {
+                var bad=p
+                bad[field]! ^= 1
+                precondition(PanelOutputNotice(bad)?.state == .unconfirmed)
+            }
+        }}}
+        precondition(PanelOutputNotice(["LiveRefIO":0x8000017f,"LiveRefInFlight":1])==nil)
+        print("Panel output warnings: old receipts, 41 Live routes, stuck clock and failed release passed")
         let primary=DeskLiveReceiver(armRows[0].id),secondary=DeskLiveReceiver(armRows[1].id)
         precondition(!primary.dual && !secondary.dual)
         primary.dual=true

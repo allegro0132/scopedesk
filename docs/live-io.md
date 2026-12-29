@@ -47,6 +47,22 @@ PXIeHost module-output <port> <0xentryID> <serviceID> clk-out
 * `finished`、`stop`、`heartbeat` 分别是期满、主动停止和心跳中断。宿主核对完整回执、只读发布字段、Live 和滚动采集进度，确认关断后再改线。状态回读不能证明线端实际频率、边沿或幅度。
 * [控制器测试](../tests/panel_output.cpp) 覆盖两种输出的 400 个主动停止位置、心跳丢失、寄存器异常和热拔出。Swift 另检验声明与实际回执一致性。
 
+### v341 时序核对与改线提示
+
+硬件触发和采集组都显示正在使用或尚未确认释放的端口，`module-status` 通过 `outputNotice` 给出同样信息。该字段缺失本身不能证明端口已关闭。输出期间如发生时钟或引脚回读错误，先检查硬件，不能沿用上次的成功记录。驱动先发 TRIG 高阻指令，等待至少 40.65 ms 后才开 CLK OUT，回读时钟恢复后才恢复 TRIG。离线故障注入覆盖关断写入丢失和开关回读错误。未确认关断时，驱动保留已选的高阻设置，结束本次操作。
+
+`PanelOutputProtocol=2` 的 OUT2 回执有 15 个 64 位字。`beganUS` 是开输出前的时间，`activeUS` 是设置和读回完成的时间，`beganUS + elapsedUS` 是进入关断前最后一次检查的时间，`offUS` 是关断并两次核对后的时间。均与 Live 使用相同的 `mach_continuous_time` 时基。单卡和两卡数据可用[离线检查脚本](../tools/verify_front_loop.py)复算。脚本不启动硬件，只接收保存的命令行 JSON。
+
+```sh
+python3 -B tools/verify_front_loop.py output.json
+python3 -B tools/verify_front_loop.py trig-on.json --quiet trig-off.json
+python3 -B tools/verify_front_loop.py pfi-on.json --quiet pfi-off.json --sender source.json
+```
+
+* 静默对照须先完成，使用同一接收实例、输入、沿、电平、抑制、段数、释抑和采样深度。两卡场景先武装接收卡再启动发送卡。检查实际时间区间，应用层轮询延迟不能当成信号传播延迟。
+* 同卡 CLK OUT 到 TRIG 只核对 TRIG 已选高阻后随采集开启 CLK OUT 的记录。不能把独立时钟输出接到另一张终端状态未知的卡。PFI 测试支持 PFI 1 方波到 PFI 0，或一张卡的事件到另一张卡上编号相反的 PFI。
+* 只有两段都完成才核对 REF 间隔。时钟按 100 ns、方波按 1 ms 计算最近整数周期及残差。`--max-residual-ns` 可把残差上限变成验收条件。跳过的边沿、衰减、绝对频率及电平无法仅从该间隔推断。双卡时间窗重叠不能替代线端测量和共源相位校准。
+
 ## CLK IN 与有限记录
 
 外部 10 MHz 参考和 1.25–2.5 GHz 采样时钟共用一个端口，见[电气条件、检测与单次采集](clock-input.md)。CLK OUT 默认关闭。不要直接用 SMB 双头线连接 CLK OUT 和 CLK IN。
