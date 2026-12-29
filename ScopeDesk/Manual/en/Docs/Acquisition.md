@@ -102,7 +102,7 @@ After a successful check leave the source connected. Choose CH 0 or CH 1 and **O
 
 After warm-up, stop the module and disconnect all inputs, triggers, clocks and outputs. With both inputs at 1 Vpp, DC, 1 MΩ and 20 MHz, select **Self-calibrate this module** in **Hardware trigger**. Keep the module disconnected for all 264 internal measurements. The app uses only independently checked corrections and preserves the factory table. Repeat after reboot or reset. These measurements cover relative interleaving and local trip errors on this range. Absolute accuracy requires an external standard.
 
-At full rate **Interleaved ADC correction** checks gain, offset and time skew separately for each input. Weak signals and failed checks leave unverified corrections disabled. Turn correction off to compare raw samples. Export retains raw codes and acquisition timing.
+**Interleaved ADC correction** checks gain, offset and time skew separately for each input at the recording’s sample rate. With CLK IN, the app uses the selected clock and skips the internal DC correction. Weak signals and failed checks leave unverified corrections disabled. Turn correction off to compare raw samples. Export retains raw codes and acquisition timing.
 
 ### Live and full-rate interleave correction
 

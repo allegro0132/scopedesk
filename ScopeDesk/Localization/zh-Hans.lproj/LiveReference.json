@@ -13,7 +13,7 @@
   "Single with CLK IN": "使用 CLK IN 单次采集",
   "CLK IN did not pass the frequency and lock checks": "CLK IN 未通过频率和锁定检查",
   "Use CH 0 or CH 1, one edge, no filters or outputs. Arm once for up to 4 s and restore PXI_Clk10.": "选择 CH 0 或 CH 1 单沿，关闭触发抑制和输出。武装一次，最多等待 4 秒，结束后恢复 PXI_Clk10。",
-  "Raw samples · interleaving correction requires 2.5 GS/s": "显示原始样点 · 交织校正要求 2.5 GS/s",
+  "Interleaving correction uses this recording’s sample clock. The internal DC check is disabled.": "交织校正按本条记录的采样时钟计算，不套用机内直流校准值。",
   "Use a compatible external source. Do not connect CLK OUT directly to CLK IN.": "请使用符合规格的外部源。不要将 CLK OUT 直接接到 CLK IN。",
   "Check and restore": "检测并恢复",
   "Last check · PXI_Clk10 restored": "上次检测 · 已恢复 PXI_Clk10",

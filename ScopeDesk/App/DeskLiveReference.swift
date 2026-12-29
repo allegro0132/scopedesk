@@ -130,7 +130,7 @@ struct DeskLiveReferenceButton:View {
     }
     private func matches(_ frame:LiveRefFrame)->Bool {
         guard let current=preview else {return false}
-        return current.enabled==(compensateADC && frame.settings.io.sampleNS==0.4) && current.frame.id==frame.id &&
+        return current.enabled==compensateADC && current.frame.id==frame.id &&
                current.frame.reference==frame.reference && current.frame.settings==frame.settings
     }
     var canExport:Bool {!running && showing.map(matches)==true}
@@ -449,7 +449,10 @@ private struct DeskLiveRefDetails:View {
             ScrollView {
                 VStack(alignment:.leading,spacing:14) {
                     Text(verbatim:"\(rx.id.label)    PXIe-5160").font(mono(15,.semibold))
-                    Text(verbatim:"PXI_Clk10  ·  2.5 GS/s\n1 Vpp  ·  20 MHz  ·  DC  ·  1 MΩ").font(mono(12))
+                    let source=rx.runningClock.map {q in
+                        String(format:"CLK IN  ·  %.6g GS/s",Double(q.rate)/1e9)
+                    } ?? "PXI_Clk10  ·  2.5 GS/s"
+                    Text(verbatim:source+"\n1 Vpp  ·  20 MHz  ·  DC  ·  1 MΩ").font(mono(12))
                         .foregroundStyle(DeskColor.muted).lineSpacing(3)
                     Divider()
                     setup.disabled(rx.running)
@@ -796,8 +799,8 @@ private struct DeskLiveRefDetails:View {
             if let view=rx.preview,let q=view.frame.settings.io.clockInput {
                 Text(verbatim:String(format:"CLK IN  ·  %.6g GS/s",Double(q.rate)/1e9))
                     .font(.caption.monospacedDigit())
-                if q.rate != 2_500_000_000 {
-                    Text(L("Raw samples · interleaving correction requires 2.5 GS/s"))
+                if rx.compensateADC,q.rate != 2_500_000_000 {
+                    Text(L("Interleaving correction uses this recording’s sample clock. The internal DC check is disabled."))
                         .foregroundStyle(DeskColor.muted).font(.caption)
                 }
             }

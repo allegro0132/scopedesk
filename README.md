@@ -14,7 +14,7 @@ Use **Clock input check** on a prepared module to test the backplane, an externa
 
 Two compatible modules can read stopped Buffer records concurrently. With the large-block readout, each segment takes 60 windows plus any ring splits. Readback reports hardware byte-counter overlap and aggregate throughput. The [counter verifier](tools/verify_buffer_timing.py) independently checks the disconnected benchmark receipts. Both modules must pass verification before the recording is published.
 
-In **Hardware trigger**, **Interleaved ADC correction** checks gain, offset and timing skew on each full-rate input. CSV retains all raw samples. Use **Self-calibrate this module** only after warm-up with all cables disconnected. The [internal checks](docs/native-selfcal.md) apply to the current driver binding at 1 Vpp, DC, 1 MΩ, 20 MHz. Factory data stays unchanged.
+In **Hardware trigger**, **Interleaved ADC correction** checks gain, offset and timing skew separately on both inputs at the recording’s sample rate, including CLK IN. CSV retains all raw samples. Use **Self-calibrate this module** only after warm-up with all cables disconnected. The [internal checks](docs/native-selfcal.md) apply to the current driver binding at 1 Vpp, DC, 1 MΩ, 20 MHz. Factory data stays unchanged.
 
 On compatible two-card group builds, the two devices DMA into separate rolling RAM buffers concurrently. A [30 s run](docs/v327-parallel.json) delivered 553.7 MB/s combined with overlapping progress in 1,148 of 1,148 windows. That measures payload throughput, with circular replay checks and no waveform files.
 

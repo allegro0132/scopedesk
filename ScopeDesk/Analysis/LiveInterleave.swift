@@ -1,7 +1,7 @@
 import Accelerate
 import Foundation
 
-/// Local, full-speed even/odd correction. The two 1.25 GS/s lanes see
+/// Local even/odd correction. Two lanes running at half the sample rate see
 /// the same band-limited input. Sample each at a common time, halfway
 /// between their nominal apertures. Never train on two different inputs.
 enum LiveInterleave {
@@ -62,7 +62,7 @@ enum LiveInterleave {
     /// regression is noise dominated. Use only the training half to find
     /// the carrier. No user-entered frequency, no assumed clock standard.
     private static func frequency(_ x:[Double],_ n:Int)throws -> Double {
-        guard n>=4096 else {throw Failure.weak}
+        guard n>=1024 else {throw Failure.weak}
         var fft=ScopeDSP.FFT(atLeast:2*n)
         let dc=x.prefix(n).reduce(0,+)/Double(n)
         for k in 0..<n {fft.real[k]=(x[k]-dc)*FFTWindow.hann.weight(k,count:n)}
@@ -119,16 +119,60 @@ enum LiveInterleave {
         }
     }
 
-    private static func coherent(_ x:[Double],_ y:[Double])throws -> Correction {
+    /// The interpolation operates on sample indices. Internally 800 ps
+    /// means one lane period regardless of clock source. Convert to real
+    /// picoseconds before comparing against the physical skew limits, and
+    /// before reporting the result. Do not rescale the FIR twice.
+    private struct Rate {
+        let ratio:Double
+        init(_ hz:Int) throws {
+            guard (1_250_000_000...2_500_000_000).contains(hz) else {throw Failure.geometry}
+            ratio=Double(hz)/2_500_000_000
+        }
+        func checked(_ p:Pair)throws -> Pair {
+            let value=Pair(oddMinusEvenCode:p.oddMinusEvenCode,oddOverEven:p.oddOverEven,
+                           skewPS:p.skewPS/ratio)
+            guard value.valid else {throw Failure.inconsistent}
+            return value
+        }
+    }
+
+    /// Detect material energy beyond the flat part of the fractional-delay
+    /// filter. Use one complex FFT for both real ADC lanes. Summing opposite
+    /// frequency bins cancels the cross term. Include a small absolute noise
+    /// floor so an otherwise usable low-level clock isn't rejected for noise.
+    private static func checkBand(_ x:[Double],_ y:[Double])throws {
+        let n=x.count
+        var f=ScopeDSP.FFT(atLeast:n)
+        let mx=x.reduce(0,+)/Double(n),my=y.reduce(0,+)/Double(n)
+        for i in 0..<n {
+            let w=FFTWindow.hann.weight(i,count:n)
+            f.real[i]=(x[i]-mx)*w
+            f.imag[i]=(y[i]-my)*w
+        }
+        try f.transform()
+        let size=f.real.count,limit=2*size/5+3
+        var total=0.0,outside=0.0
+        for i in 1..<size {
+            let p=f.real[i]*f.real[i]+f.imag[i]*f.imag[i]
+            total+=p
+            if min(i,size-i)>limit {outside+=p}
+        }
+        guard outside<=0.005*total+Double(n*size) else {throw Failure.inconsistent}
+    }
+
+    private static func coherent(_ x:[Double],_ y:[Double],_ rate:Rate)throws -> Correction {
         let n=x.count,half=n/2
         let hz=try frequency(x,half)
         let train=try Tone(x,y,0..<half,hz)
         let hold=(half+radius)..<(n-radius)
         let test=try Tone(x,y,hold,hz)
+        let measured=try rate.checked(train.pair)
+        _=try rate.checked(test.pair)
         guard abs(train.center-test.center)<0.5,abs(train.level/test.level-1)<0.10,
               abs(train.pair.oddMinusEvenCode-test.pair.oddMinusEvenCode)<0.12,
               abs(log(train.pair.oddOverEven/test.pair.oddOverEven))<0.035,
-              abs(train.pair.skewPS-test.pair.skewPS)<35 else {throw Failure.inconsistent}
+              abs(train.pair.skewPS-test.pair.skewPS)<35*rate.ratio else {throw Failure.inconsistent}
         let transform=try InterleaveDSP.Transform(pairs:[train.pair],delayPS:0)
         let range=transform.valid(n)
         guard range==radius..<(n-radius) else {throw Failure.geometry}
@@ -138,7 +182,7 @@ enum LiveInterleave {
         // original interleave images must shrink and the carrier must survive.
         guard check.rms<test.rms*0.70,check.rms/check.level<0.025,
               abs(check.level/test.level-1)<0.01 else {throw Failure.noBenefit}
-        let fit=Fit(pair:train.pair,beforeRMS:test.rms,afterRMS:check.rms,tested:hold.count,frequencyHz:hz)
+        let fit=Fit(pair:measured,beforeRMS:test.rms,afterRMS:check.rms,tested:hold.count,frequencyHz:hz*rate.ratio)
         return interleave(lanes,range,fit)
     }
 
@@ -205,19 +249,23 @@ enum LiveInterleave {
         }
     }
 
-    static func calibrate(even x:[Double],odd y:[Double],center:Double) throws -> Correction {
+    static func calibrate(even x:[Double],odd y:[Double],center:Double,sampleHz:Int=2_500_000_000) throws -> Correction {
+        let rate=try Rate(sampleHz)
         let n=x.count
         guard n==y.count,(2048...32768).contains(n),n.isMultiple(of:256),center.isFinite,abs(center)<512
         else {throw Failure.geometry}
         guard x.allSatisfy({abs($0)<508}),y.allSatisfy({abs($0)<508}) else {throw Failure.clipped}
         try Task.checkCancellation()
+        try checkBand(x,y)
         let blocks=Blocks(n),mid=Midpoint(x,y)
         let dx=de.sample(x),dy=dl.sample(y)
         let p:Pair
         do {p=try mid.solve(blocks.training,dx,dy,center:center)}
-        catch Failure.weak {return try coherent(x,y)}
+        catch Failure.weak {return try coherent(x,y,rate)}
         let check=try mid.solve(blocks.validation,dx,dy,center:center)
-        guard abs(p.skewPS-check.skewPS)<12,abs(log(p.oddOverEven/check.oddOverEven))<0.012,
+        let measured=try rate.checked(p)
+        _=try rate.checked(check)
+        guard abs(p.skewPS-check.skewPS)<12*rate.ratio,abs(log(p.oddOverEven/check.oddOverEven))<0.012,
               abs(p.oddMinusEvenCode-check.oddMinusEvenCode)<1 else {throw Failure.inconsistent}
         let transform=try InterleaveDSP.Transform(pairs:[p],delayPS:0)
         let range=transform.valid(n)
@@ -227,7 +275,7 @@ enum LiveInterleave {
         let after=Midpoint(lanes[0],lanes[1]).rms(blocks.validation,removed:radius)
         guard after.isFinite,after<5,after<before*0.99,before*before-after*after>0.02
         else {throw Failure.noBenefit}
-        let fit=Fit(pair:p,beforeRMS:before,afterRMS:after,
+        let fit=Fit(pair:measured,beforeRMS:before,afterRMS:after,
                     tested:blocks.validation.reduce(0){$0+$1.count})
         return interleave(lanes,range,fit)
     }

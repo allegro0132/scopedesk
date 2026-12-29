@@ -13,7 +13,7 @@ struct LiveRefDisplay:Sendable {
         init(_ frame:LiveRefFrame,_ input:Int,enabled:Bool,calibration:LiveRefDC.Fit?) throws {
             try Task.checkCancellation()
             raw=frame.millivolts(input)
-            guard enabled,frame.settings.io.sampleNS==0.4 else {mv=raw[...];return}
+            guard enabled else {mv=raw[...];return}
             let scale=frame.scales[input]
             let (x,y)=frame.bytes.withUnsafeBytes { (data:UnsafeRawBufferPointer)->([Double],[Double]) in
                 var a=[Double](),b=[Double]()
@@ -25,7 +25,8 @@ struct LiveRefDisplay:Sendable {
                 return (a,b)
             }
             do {
-                let result=try LiveInterleave.calibrate(even:x,odd:y,center:-scale.zeroMV/scale.mvPerCode)
+                let result=try LiveInterleave.calibrate(even:x,odd:y,center:-scale.zeroMV/scale.mvPerCode,
+                    sampleHz:frame.settings.io.clockInput?.rate ?? 2_500_000_000)
                 let range=result.range
                 var values=raw
                 for (j,k) in range.enumerated() {values[k]=result.codes[j]*scale.mvPerCode+scale.zeroMV}
@@ -53,14 +54,13 @@ struct LiveRefDisplay:Sendable {
         guard frame.hit,frame.bytes.count==4*frame.settings.points,frame.settings.points>0,
               frame.bytes.count%8==0,frame.scales.count==2 else {throw LiveRefFrame.invalid}
         self.frame=frame
-        let correct=enabled && frame.settings.io.sampleNS==0.4
-        self.enabled=correct
+        self.enabled=enabled
         let active=calibration.flatMap { c in
             c.id==frame.settings.id && frame.settings.io.clockInput==nil &&
                 !frame.settings.diagnostic && c.tableSHA256==frame.tableSHA256 &&
                 c.lastOrdinal<frame.ordinal && c.fits.count==2 ? c.fits:nil
         }
-        tracks=try (0...1).map {try Track(frame,$0,enabled:correct,calibration:active?[$0])}
+        tracks=try (0...1).map {try Track(frame,$0,enabled:enabled,calibration:active?[$0])}
     }
     var measuredAtRef:Double? {
         guard frame.settings.io.analogCorrection else {return nil}

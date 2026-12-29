@@ -43,6 +43,66 @@ import Foundation
         } catch {print("raw \(error)")}
     }
 
+    // Generate from seconds and the physical skew, independently of
+    // the solver's choice of nominal lane interval.
+    static func externalClocks()throws {
+        var count=0,worst=0.0,worstGain=0.0,smallest=Double.infinity,tones=0
+        func leavesRaw(_ x:[Double],_ y:[Double],_ hz:Int) {
+            do {
+                _=try LiveInterleave.calibrate(even:x,odd:y,center:0,sampleHz:hz)
+                fatalError("Invalid rate, passband or physical delay accepted")
+            } catch {}
+        }
+        for rate in [1_250_000_000,1_333_333_333,1_600_000_000,2_000_000_000,2_400_000_000,2_500_000_000] {
+            let fs=Double(rate)
+            for n in [2048,8192,32768] {
+                for frequency in [19_650_000,98_907_000,fs*0.2] {
+                    for skew in [-72.0,19,61] {
+                        func source(_ s:Double)->Double {
+                            let a=2*Double.pi*frequency*s
+                            return 193*sin(a+0.08)+41*cos(0.627*a+0.4)+18*sin(0.391*a)-15
+                        }
+                        var x=[Double](),y=[Double]()
+                        for k in 0..<n {
+                            let t=Double(2*k)/fs
+                            x.append((source(t-0.5e-12*skew)*0.985-2).rounded())
+                            y.append((source(t+1/fs+0.5e-12*skew)*1.015+2).rounded())
+                        }
+                        let result=try LiveInterleave.calibrate(even:x,odd:y,center:0,sampleHz:rate)
+                        let fit=result.fit
+                        worst=max(worst,abs(skew-fit.pair.skewPS))
+                        worstGain=max(worstGain,abs(fit.pair.oddOverEven-1.015/0.985))
+                        smallest=min(smallest,fit.reductionDB)
+                        var error=0.0
+                        for (j,k) in result.range.enumerated() {
+                            let delta=result.codes[j]-source(Double(k)/fs)
+                            error+=delta*delta
+                        }
+                        let rms=sqrt(error/Double(result.range.count))
+                        precondition(rms<1.5,"\(rate) \(frequency) \(skew) ps \(rms) codes")
+                        count+=1
+                    }
+                }
+                var x=[Double](),y=[Double]()
+                let tone=fs*0.041345
+                for j in 0..<n {
+                    let t=Double(2*j)/fs
+                    x.append(2.25*cos(2*Double.pi*tone*t))
+                    y.append(2.31*cos(2*Double.pi*tone*(t+1/fs+48e-12))+0.05)
+                }
+                let fit=try LiveInterleave.calibrate(even:x,odd:y,center:0,sampleHz:rate).fit
+                precondition(abs(fit.pair.skewPS-48)<0.4 && abs((fit.frequencyHz ?? 0)-tone)<12_000)
+                tones+=1
+            }
+        }
+        let (x,y)=synth(8192,120,1.03,64,0)
+        leavesRaw(x,y,1_250_000_000) // 128 ps at half speed
+        for rate in [0,1_249_999_999,2_500_000_001,Int.max] {leavesRaw(x,y,rate)}
+        let (a,b)=synth(8192,543,1.03,17,0)
+        leavesRaw(a,b,2_500_000_000)
+        print("External clock timebases: \(count) fits, \(tones) weak tones, worst skew \(worst) ps, gain \(worstGain), least improvement \(smallest) dB")
+        precondition(worst<4 && worstGain<0.003 && smallest>12)
+    }
     static func main()throws {
         if CommandLine.arguments.count>1 {
             for path in CommandLine.arguments.dropFirst() {try replay(path)}
@@ -101,6 +161,7 @@ import Foundation
         reject(stride(from:0,to:4096,by:2).map {clean[$0]},stride(from:1,to:4096,by:2).map {clean[$0]},.noBenefit)
         print("Live ADC: \(count) fits, worst gain \(worstGain), offset \(worstOffset), phase \(worstPhase) ps, minimum improvement \(minDB) dB")
         precondition(worstGain<0.002 && worstOffset<0.15 && worstPhase<3 && minDB>12)
+        try externalClocks()
         let (x,y)=synth(32768,98.1,1.012,15,0)
         var times=[Double]()
         for _ in 0..<40 {

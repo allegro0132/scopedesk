@@ -486,8 +486,36 @@ import Foundation
                 let view=try LiveRefDisplay(row,enabled:true)
                 let axis=LiveRefAxis(s,frame:row,zoom:4)
                 precondition(row.hit && row.measuredAtRef==nil && view.measuredAtRef==nil)
-                precondition(view.enabled==(q.rate==2500000000))
-                if !view.enabled {precondition(view.tracks.allSatisfy {$0.fit==nil && $0.dc==nil})}
+                precondition(view.enabled && view.tracks.allSatisfy {$0.dc==nil})
+                let plain=try LiveRefDisplay(row,enabled:false)
+                precondition(!plain.enabled && plain.tracks.allSatisfy {$0.fit==nil && $0.dc==nil})
+                precondition(plain.tracks.map(\.raw)==view.tracks.map(\.raw))
+                // Keep the decoded metadata and substitute a known clocked
+                // trace for the display only. The other channel is flat.
+                var words=[Int16]()
+                for j in 0..<(points/2) {
+                    let t=Double(2*j)/Double(q.rate)
+                    let u=t+1/Double(q.rate)+61e-12
+                    let a=200*sin(2*Double.pi*71.56e6*t)
+                    let b=202*sin(2*Double.pi*71.56e6*u)
+                    words += [Int16(a.rounded()) << 6,Int16(b.rounded()) << 6,0,0]
+                }
+                let derived=LiveRefFrame(settings:row.settings,ordinal:row.ordinal,scales:row.scales,
+                    activeMV:row.activeMV,rearmMV:row.rearmMV,timing:row.timing,header:row.header,
+                    bytes:words.withUnsafeBytes {Data($0)})
+                let adjusted=try LiveRefDisplay(derived,enabled:true)
+                let track=adjusted.tracks[0]
+                precondition(abs((track.fit?.pair.skewPS ?? 0)-61)<2.5)
+                precondition(track.mv.startIndex==80 && track.mv.endIndex==points-80)
+                precondition(adjusted.tracks[1].fit==nil && adjusted.tracks[1].dc==nil)
+                precondition(track.raw==derived.millivolts(0))
+                if quarter==1 {
+                    let lines=adjusted.csv().split(separator:"\n")
+                    precondition(lines.count==points+1 && lines[0]=="time_ns,CH0_mV,CH1_mV,CH0_interleave_mV")
+                    precondition(lines[1].hasSuffix(",") && lines[points].hasSuffix(",") && !lines[81].hasSuffix(","))
+                    let delta=Double(lines[2].split(separator:",")[0])!-Double(lines[1].split(separator:",")[0])!
+                    precondition(abs(delta-1e9/Double(q.rate))<1e-8)
+                }
                 precondition(abs(axis.timeNS(axis.marker))<1e-8)
                 precondition(abs(row.timeNS(points-1)-row.timeNS(0)-Double(points-1)*1e9/Double(q.rate))<1e-8)
                 for byte in [8*10+4,8*26,8*26+4,8*28+4] {
