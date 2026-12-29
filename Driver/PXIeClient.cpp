@@ -24,6 +24,7 @@
 #ifdef PXIE_FLEET
 #include "Tomic/TomicClockInput.hpp"
 #include "Tomic/TomicTemperature.hpp"
+#include "Tomic/TomicTone.hpp"
 #include "Tomic/TomicPanelOutput.hpp"
 #include "Tomic/TomicRelock.hpp"
 #include "Tomic/TomicBufferTrace.hpp"
@@ -862,6 +863,61 @@ static kern_return_t panelOutput(PXIeClient_IVars *client,PXIeProbe *probe,IOUse
     }
     r.encode(args->scalarOutput,s->attachment.entry);
     return kIOReturnSuccess;
+}
+
+static kern_return_t checkADCTone(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args) {
+    namespace t=topaz::tone;
+    auto *s=probe->ivars;
+    MethodLock lock(s,PXIeADCTone);
+    if (!lock.flag) return kIOReturnBusy;
+    t::Report report{};
+    report.token=args->scalarInput[2];
+    if (!t::next(report.token,s->toneRound) || args->structureOutput ||
+        args->structureOutputMaximumSize!=sizeof report.data || args->scalarOutputCount!=PXIeToneWords)
+        return kIOReturnBadArgument;
+    if (!idleCheckAllowed(client,s) || s->liveRef.pending || !s->recordings.canMap())
+        return kIOReturnNotReady;
+    auto pci=s->pci;
+    Port port{pci,0,{}};
+    if (mach_timebase_info(&port.scale)!=KERN_SUCCESS || !port.scale.numer || !port.scale.denom ||
+        !__atomic_load_n(&s->online,__ATOMIC_ACQUIRE) || !pci || pci->Open(probe)!=kIOReturnSuccess)
+        return kIOReturnNotReady;
+    bool announced=false;
+    if (auto m=OSDictionary::withCapacity(2)) {
+        announced=put(m,"PXIeToneInFlight",s->toneRound+1) && put(m,"PXIeToneRestored",0u) &&
+            probe->SetProperties(m)==kIOReturnSuccess;
+        m->release();
+    }
+    if (!announced) {pci->Close(probe);return kIOReturnNotReady;}
+    ++s->toneRound;
+    report.ordinal=s->liveRef.ordinal;
+    auto &r=report.control;
+    if (validTarget(pci,port.bar,s)) {
+        t::Probe<IOPCIDevice,Port> test{pci,port.bar,port,report,&s->online};
+        test.run(s->calibration);
+    } else r.fail(topaz::record::Error::identity);
+    pci->Close(probe);
+    if (!__atomic_load_n(&s->online,__ATOMIC_ACQUIRE)) r.fail(topaz::record::Error::offline);
+    bool published=false;
+    if (auto m=OSDictionary::withCapacity(20)) {
+        published=put(m,"PXIeToneInFlight",0u) && put(m,"PXIeToneRound",s->toneRound) &&
+            put(m,"PXIeToneOrdinal",report.ordinal) && put(m,"PXIeToneStage",report.stage) &&
+            put(m,"PXIeToneFailure",uint32_t(r.error)) && put(m,"PXIeToneFIFOFailure",report.fifoFault) &&
+            put(m,"PXIeToneErrorAt",r.errorAt) && put(m,"PXIeToneObserved",r.errorValue) &&
+            put(m,"PXIeToneFrames",report.filled) && put(m,"PXIeToneWrites",r.writes+report.fifoWrites) &&
+            put(m,"PXIeToneElapsedUS",r.elapsed) && put(m,"PXIeToneLatches",report.latchLog) &&
+            put(m,"PXIeToneRestored",report.returned && report.healthy && (r.flags&topaz::record::restored)) &&
+            put(m,"PXIeToneOK",report.ok()) && probe->SetProperties(m)==kIOReturnSuccess;
+        m->release();
+    }
+    if (!published || !report.ok()) {
+        s->verified=s->compatible=false;
+        s->fullPhase=fast::Phase::fault;
+        return kIOReturnError;
+    }
+    report.encode(args->scalarOutput,s->attachment.entry);
+    args->structureOutput=OSData::withBytes(&report.data,sizeof report.data);
+    return args->structureOutput ? kIOReturnSuccess:kIOReturnNoMemory;
 }
 
 static kern_return_t checkTemperature(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args) {
@@ -2384,7 +2440,8 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         (selector>=PXIeRingFour && selector<=PXIeRingLast);
 #ifdef PXIE_FLEET
     const bool refCall=selector==PXIeLiveRef || selector==PXIeLiveRefSelfTest;
-    sequenced|=refCall || selector==PXIeClockInput || selector==PXIeBoardTemperature || selector==PXIePanelOutput;
+    sequenced|=refCall || selector==PXIeClockInput || selector==PXIeBoardTemperature || selector==PXIePanelOutput ||
+        selector==PXIeADCTone;
 #endif
 #endif
 #ifdef PXIE_FIFO
@@ -2545,6 +2602,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
     if (refCall) return receiveLiveRef(ivars,probe,selector,args);
     if (selector==PXIeClockInput) return checkClockInput(ivars,probe,args);
     if (selector==PXIeBoardTemperature) return checkTemperature(ivars,probe,args);
+    if (selector==PXIeADCTone) return checkADCTone(ivars,probe,args);
     if (selector==PXIePanelOutput) return panelOutput(ivars,probe,args);
 #endif
     if (selector==PXIeClockAlign) {
@@ -2994,6 +3052,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeLiveIOProtocol",r->ok() ? 2u:0u) &&
                 put(fields,"PXIeLiveBandProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeTemperatureProtocol",r->ok() ? 1u:0u) &&
+                put(fields,"PXIeToneProtocol",r->ok() ? uint32_t(PXIeToneVersion):0u) &&
                 put(fields,"PXIePanelOutputProtocol",r->ok() ? uint32_t(PXIePanelVersion):0u) &&
                 put(fields,"PXIeLiveClockProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeParallelBuffer",r->ok() ? 1u:0u) &&

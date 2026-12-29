@@ -599,6 +599,68 @@ import Foundation
         }
         print("Independent PFI 1 and CLK OUT receipts, two timeouts, 400 stops and stale bindings passed")
     }
+    static func toneChecks(_ id:FleetBinding)throws {
+        let file=try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2]))
+        precondition(file.count==32128)
+        let header=FullAnalogAudit.words(file,0,16)
+        let table=try CalibrationReport(card:"A",entry:456,meta:header) {key,n in
+            FullAnalogAudit.words(file,128+n*(key-PXIeCalibrationFirst),n/8)
+        }
+        let setup=try ADCTone.Setup(table,id:id)
+        let meta=FullAnalogAudit.words(file,28800,16)
+        let body:[UInt32]=file.withUnsafeBytes { (raw:UnsafeRawBufferPointer) in
+            (0..<800).map {raw.loadUnaligned(fromByteOffset:28928+4*$0,as:UInt32.self)}
+        }
+        func read(_ m:[UInt64],_ b:[UInt32])throws->ADCTone {
+            try ADCTone(m,payload:b,setup:setup,round:1,afterOrdinal:5)
+        }
+        let a=try read(meta,body)
+        precondition(a.allSlotsCandidate && !a.trimsApplied && a.slots.count==4 && a.frames.count==8)
+        precondition(a.slots.allSatisfy {abs($0.peakMHz-193.7)<0.15 && $0.controlRMS==0 && $0.clipped==0 &&
+            $0.peaks.allSatisfy {abs($0-300)<1} && $0.explained.allSatisfy {$0>0.9999}})
+        _=try JSONEncoder().encode(a)
+        var p=["PCICommand":0,"LiveRefInFlight":0,"LiveRefOrdinal":5]
+        for (k,v) in a.published {p["Tone"+k]=v}
+        precondition(a.matches(p))
+        for k in p.keys {var q=p;q[k]!+=1;precondition(!a.matches(q))}
+        reject {_=try read(Array(meta.dropLast()),body)}
+        reject {_=try read(meta,Array(body.dropFirst()))}
+        for bad in [Int.min,-1,0,Int(UInt32.max)+1,Int.max] {precondition(ADCTone.token(bad)==nil)}
+        reject {_=try ADCTone(meta,payload:body,setup:setup,round:2,afterOrdinal:5)}
+        reject {_=try ADCTone(meta,payload:body,setup:setup,round:1,afterOrdinal:6)}
+        for i in 0..<32 {
+            var h=meta
+            h[i/2] |= UInt64(0xffffffff)<<(32*(i%2))
+            reject {_=try read(h,body)}
+        }
+        for i in body.indices {
+            var b=body;b[i]=UInt32.max
+            reject {_=try read(meta,b)}
+        }
+        var direct=body,directHeader=meta
+        for i in stride(from:0,to:800,by:100) {direct[i+1]|=2;direct[i+3]=4}
+        directHeader[8]-=8;directHeader[12]=0
+        let d=try read(directHeader,direct)
+        precondition(d.allSlotsCandidate)
+        for k in 0...5 {
+            var b=body
+            for j in 0..<24 {
+                let i=4+4*j
+                switch k {
+                case 0:b[200+i]=body[i]
+                case 1:b[600+i]=100
+                case 2:b[400+i]=511
+                case 3:b[i]=body[300+i]
+                case 4:for n in 2...5 {b[100*n+i]=UInt32(truncatingIfNeeded:Int(sin(Double(j)*1.1)*280))&1023}
+                default:for n in 0...7 {b[100*n+i]=0}
+                }
+            }
+            let wrong=try read(meta,b)
+            precondition(!wrong.allSlotsCandidate && !wrong.slots[0].candidate)
+            precondition(wrong.slots.dropFirst().allSatisfy {$0.candidate})
+        }
+        print("ADC tone receipts passed, 32 metadata fields, 800 payload faults and 6 negative signal controls")
+    }
     static func temperatureChecks(_ id:FleetBinding)throws {
         func pair(_ a:Int,_ b:Int)->UInt64 {UInt64(a)|(UInt64(b)<<32)}
         func record(_ round:Int,_ ordinal:Int,_ c:Int)->[UInt64] {
@@ -725,6 +787,7 @@ import Foundation
         try clockChecks(id)
         try panelOutputChecks(id)
         try temperatureChecks(id)
+        try toneChecks(id)
         try external(file,id,config)
         try frontIO(file,id,config,band:20)
         for band in [175,300] {

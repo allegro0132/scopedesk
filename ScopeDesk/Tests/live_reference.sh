@@ -5,9 +5,13 @@ mkdir -p "$out/live-ref"
 xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACKPLANE=1 \
     tests/live_ref.cpp -o "$out/live-ref/source"
 "$out/live-ref/source" "$out/live-ref/frames.bin"
+xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACKPLANE=1 \
+    tests/adc_tone.cpp -o "$out/live-ref/tone"
+"$out/live-ref/tone"
+"$out/live-ref/tone" --fixture > "$out/live-ref/tone.bin"
 "${compiler[@]}" -whole-module-optimization "${base[@]}" "${sd200[@]}" ScopeDesk/Acquisition/*.swift \
     ScopeDesk/Tests/LiveReferenceTests.swift -o "$out/live-ref/decoder"
-"$out/live-ref/decoder" "$out/live-ref/frames.bin"
+"$out/live-ref/decoder" "$out/live-ref/frames.bin" "$out/live-ref/tone.bin"
 "${compiler[@]}" -O -whole-module-optimization "${base[@]}" \
     ScopeDesk/Analysis/{Measurements,Spectrum,InterleaveDSP,LiveInterleave,BufferInterleave}.swift \
     ScopeDesk/Tests/{LiveInterleaveTests,BufferInterleaveTests}.swift -o "$out/live-ref/interleave"

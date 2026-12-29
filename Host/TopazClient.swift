@@ -3432,6 +3432,46 @@ extension TopazClient {
         return receipt
     }
 
+    func adcTone(lease:FleetCoordinator.Lease)throws->ADCTone {
+        guard let module,lease.operation == .liveReference,lease.devices==[module],!lease.cancelled(module)
+        else {throw SD200Plan.changed}
+        let scan=try Chassis.scan(),card=try target(scan,cold:false),p=card.probe
+        let previous=p["ToneRound"] ?? 0,ordinal=p["LiveRefOrdinal"] ?? 0
+        guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable &&
+                  !$0.liveRefPending && $0.supportsInternalCal}),
+              p["ToneProtocol"]==PXIeToneVersion,(p["ToneInFlight"] ?? 0)==0,
+              previous==0 || p["ToneOK"]==1 && p["ToneRestored"]==1,
+              (0..<Int(UInt32.max)).contains(previous),let token=ADCTone.token(previous+1),
+              p["PCICommand"]==0,(p["LiveRefInFlight"] ?? 0)==0,
+              (p["LiveRefVerifiedThrough"] ?? 0)==ordinal,
+              try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        guard try query(conn,card).consumed else {throw SD200Plan.changed}
+        let table=try calibrationReport(conn,card,start:false)
+        let setup=try ADCTone.Setup(table,id:module)
+        guard !lease.cancelled(module),table.card==name else {throw SD200Plan.changed}
+        try lease.beginTransfer(module)
+        let input=[Self.api,card.registryID,token]
+        var words=[UInt64](repeating:0,count:PXIeToneWords)
+        var n=UInt32(words.count),bytes=Int(PXIeToneBytes)
+        var data=[UInt32](repeating:0,count:bytes/4)
+        let rc=data.withUnsafeMutableBytes { raw in
+            IOConnectCallMethod(conn,UInt32(PXIeADCTone),input,UInt32(input.count),nil,0,
+                                &words,&n,raw.baseAddress,&bytes)
+        }
+        guard rc==KERN_SUCCESS else {throw error("ADC tone inspection failed. Check module recovery before use",rc)}
+        guard n==PXIeToneWords,bytes==PXIeToneBytes else {throw ADCTone.invalid}
+        let receipt=try ADCTone(words,payload:data,setup:setup,round:previous+1,afterOrdinal:ordinal)
+        let updated=try Chassis.scan(),next=try updated.fleetEndpoint(module).probe
+        guard try Chassis.driverBinding(module.registryID)==module.serviceID,
+              updated.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable && !$0.liveRefPending}),
+              ["RollingRound","LiveRefOrdinal","LiveRefReference","LiveRefVerifiedThrough","LiveRefInFlight",
+               "TemperatureRound","ClockInputRound","PanelOutputRound"].allSatisfy({p[$0]==next[$0]}),
+              receipt.matches(next) else {throw SD200Plan.changed}
+        return receipt
+    }
+
     func temperature(lease:FleetCoordinator.Lease,first:inout Bool)throws->BoardTemperature {
         guard let module,lease.operation == .liveReference,lease.devices==[module],!lease.cancelled(module)
         else {throw SD200Plan.changed}

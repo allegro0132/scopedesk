@@ -477,6 +477,8 @@ enum {
     PXIeBoardTemperature = 0x3ef13, PXIeTemperatureTag = 0x54454d50u,
     PXIePanelOutput = 0x3ef14, PXIePanelOutputTag = 0x4f555400u,
     PXIePanelVersion = 2, PXIePanelWords = 15,
+    PXIeADCTone = 0x3ef15, PXIeToneTag = 0x544f4e45u, PXIeToneVersion = 1,
+    PXIeToneFrames = 8, PXIeToneWords = 16, PXIeToneBytes = 8 * (96 + 4) * 4,
     PXIePanelSquare = 1, PXIePanelReference = 2, PXIePanelOutputUS = 4000000,
     PXIeLiveRefVersion = 15, PXIeLiveRefWords = 32, PXIeLiveRefPairWords = 40,
     // Per sealed slot, two 16-bit inputs and the usual

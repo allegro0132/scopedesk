@@ -105,6 +105,14 @@ class Reader {
     Record &r;
     uint64_t start;
     bool connected = true;
+    const uint32_t *online;
+    bool present() {
+        if (connected && online && !__atomic_load_n(online,__ATOMIC_ACQUIRE)) {
+            connected=false;
+            fail(Error::read);
+        }
+        return connected;
+    }
 
     bool fail(Error e) {
         if (r.error == Error::none) r.error = e;
@@ -114,22 +122,24 @@ class Reader {
         return (connected && timer.nowUS() - start < timeLimit) || fail(Error::timeout);
     }
     bool read(uint32_t reg, uint32_t &v, bool cleanup = false) {
-        if (!connected || (!cleanup && !active())) return false;
+        if (!present() || (!cleanup && !active())) return false;
         v = missing;
         pci->MemoryRead32(bar,reg,&v);
         r.offset = reg;
         r.last = v;
-        if (v == missing) {
+        if (!present() || v == missing) {
             connected = false;
             return fail(Error::read);
         }
         return cleanup || active();
     }
     void pulse(uint32_t value) {
+        if (!present()) return;
         pci->MemoryWrite32(bar,statusReg,value);
         ++r.writes;
     }
     void set(uint32_t value) {
+        if (!present()) return;
         pci->MemoryWrite32(bar,configReg,value);
         ++r.writes;
     }
@@ -210,8 +220,8 @@ class Reader {
         fail(Error::release);
     }
 public:
-    Reader(PCI *device, uint8_t barIndex, Timer &clock, Record &rec)
-        : pci(device), bar(barIndex), timer(clock), r(rec), start(timer.nowUS()) {}
+    Reader(PCI *device, uint8_t barIndex, Timer &clock, Record &rec,const uint32_t *attached=nullptr)
+        : pci(device), bar(barIndex), timer(clock), r(rec), start(timer.nowUS()), online(attached) {}
     void run() {
         if (!ready() || !active()) return;
         set(config);

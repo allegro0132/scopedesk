@@ -48,7 +48,7 @@ if ((rolling)); then
 fi
 xcrun --sdk macosx clang++ "${cc[@]}" tests/tomic.cpp -o "$out/tomic-internal"
 "$out/tomic-internal"
-for test in interface_id links topaz topaz_device capabilities survey calibration tomic_tables tomic_timing tomic_health tomic_setup tomic_trig_bnc tomic_trigger_filter tomic_adjust tomic_readback tomic_caps tomic_trigger analog analog_edge bandwidth short_grid burst_grid sense_choice fine_input record_levels sense passive_window full_analog segmented tomic_pair tomic_coupled tomic adc fifo response dma_map dma_link dma_payload dma_stamp dma_events dma_recovery finite_record timed_record dma_wave live_window stream_blocks stream_ring bulk_turns bulk_seek; do
+for test in interface_id links topaz topaz_device capabilities survey calibration tomic_tables tomic_timing tomic_health tomic_setup tomic_trig_bnc tomic_trigger_filter tomic_adjust tomic_readback adc_tone tomic_caps tomic_trigger analog analog_edge bandwidth short_grid burst_grid sense_choice fine_input record_levels sense passive_window full_analog segmented tomic_pair tomic_coupled tomic adc fifo response dma_map dma_link dma_payload dma_stamp dma_events dma_recovery finite_record timed_record dma_wave live_window stream_blocks stream_ring bulk_turns bulk_seek; do
     xcrun --sdk macosx clang++ "${cc[@]}" -DPXIE_TEST_BACKPLANE=1 "tests/$test.cpp" -o "$out/$test"
     "$out/$test"
 done
@@ -550,6 +550,8 @@ for mode in ${extra[@]+"${extra[@]}"}; do
         cmp docs/trigger-filter-ni.json "$out/filter-ni.json"
         build/scope-venv/bin/python -B tools/trace_temperature.py build/ni-linux > "$out/temperature-ni.json"
         cmp docs/temperature-ni.json "$out/temperature-ni.json"
+        build/scope-venv/bin/python -B tools/trace_adc_balance.py build/ni-linux
+        build/scope-venv/bin/python -B tools/trace_adc_front.py build/ni-linux
         build/scope-venv/bin/python -B tools/trace_external_clock.py build/ni-linux > "$out/external-clock-ni.json"
         cmp docs/external-clock-ni.json "$out/external-clock-ni.json"
         build/scope-venv/bin/python -B tools/trace_cablesense.py build/ni-linux > "$out/cablesense-ni.json"

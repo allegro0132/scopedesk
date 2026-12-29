@@ -162,6 +162,9 @@ enum LiveRefRun {
             try client.panelOutput(source,stop:stop,lease:lease,panel:panel)
         }
     }
+    static func adcTone(_ id:FleetBinding,generation:UUID)throws->ADCTone {
+        try inspect(id,generation:generation) {client,lease in try client.adcTone(lease:lease)}
+    }
     static func temperature(_ id:FleetBinding,generation:UUID)throws->BoardTemperature {
         try inspect(id,generation:generation) {client,lease in
             var first=true

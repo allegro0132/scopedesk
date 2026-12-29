@@ -384,7 +384,7 @@ struct Capture {
     bool preflight() {
         r.stage=Stage::snapshot;
         dma::Report s{};
-        if (dma::snapshot(pci,bar,timer,start,s)!=dma::Error::none) {
+        if (dma::snapshot(pci,bar,timer,start,s,online)!=dma::Error::none) {
             r.lastOffset=s.lastOffset; r.last=s.last; r.reads=s.reads;
             return r.fail(Error::identity);
         }

@@ -382,18 +382,30 @@ template<class Control,bool steps=false,unsigned records=4> struct Serial {
         else heldWords[slot]=preset(member)|(uint64_t(route)<<32);
         return true;
     }
+    template<bool tone=false>
     bool heldInput(unsigned i,uint32_t dac,bool restore) {
         PXIeTomicPreset cfg{};
         if (i>1 || !loadMask || loadMask>3 || loadAC>3 || dac<8192 || dac>57344 ||
-            !pxieTomicPairMember(activePreset,PXIeStampAPI,i,&cfg) ||
-            (!i && cfg.rangeMV!=loadRange) || (((loadMask>>i)&1u) && cfg.rangeMV>5000) ||
             (restore && dac!=mid)) return c.r.fail(Error::context);
         const unsigned bit=1u<<i;
         const bool low=(loadMask&bit)!=0;
         if (restore!=bool(touched&bit)) return c.r.fail(Error::context);
-        const PXIeTomicInput request={low ? 50u:1000000u,(loadAC>>i)&1,cfg.filterMHz,cfg.rangeMV,0};
         PXIeTomicRelay relay{};
-        if (!pxieTomicRelay(request,&relay) || relay.transitions!=(low?2u:1u) ||
+        if constexpr (tone) {
+            // Pinned two-input ADC balance only. This path has no public
+            // range ID and cannot be selected with an acquisition preset.
+            if (activePreset || loadRange!=631 || loadAC || loadMask!=3 || !selecting ||
+                (!restore && (dac<12000 || dac>28000))) return c.r.fail(Error::context);
+            cfg.rangeMV=631;
+            relay={0x04081fd6ddull,19,19,2,2650,42650,2};
+        } else {
+            if (!pxieTomicPairMember(activePreset,PXIeStampAPI,i,&cfg) ||
+                (!i && cfg.rangeMV!=loadRange) || (low && cfg.rangeMV>5000))
+                return c.r.fail(Error::context);
+            const PXIeTomicInput request={low ? 50u:1000000u,(loadAC>>i)&1,cfg.filterMHz,cfg.rangeMV,0};
+            if (!pxieTomicRelay(request,&relay)) return c.r.fail(Error::context);
+        }
+        if (relay.transitions!=(low?2u:1u) ||
             (relay.latch<<(2*i))!=pxieTomicChannelLatch(cfg.rangeMV,loadAC,loadMask,i) ||
             bool(relay.word&(1ull<<24))==low) return c.r.fail(Error::context);
         auto issue=[&](uint64_t word,uint32_t state) {
