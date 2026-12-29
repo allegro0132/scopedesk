@@ -40,7 +40,7 @@ def _key(channel, rising, mv):
     return 256 + 8*(n-20) + side
 
 
-VERSION = 14
+VERSION = 15
 HOLDOFF = (0, 2500, 5000, 10000, 20000)
 
 
@@ -139,7 +139,7 @@ def _successor(previous, current):
             current["leaseBeganUS"] == previous["leaseBeganUS"])
 
 
-def _budget(row, diagnostic, first):
+def _budget(row, diagnostic, first, source=0):
     """Independently recover permitted serial costs, including omitted capacitors."""
     _, lo, hi = _header(row)
     count, writes, delay = lo[27], hi[27], hi[31]
@@ -148,6 +148,10 @@ def _budget(row, diagnostic, first):
         count, writes, delay = count-6*steps, writes-14*steps, delay-60000*steps
     if not first:
         return count == writes == delay == 0
+    if source == 1:
+        count, writes, delay = count-4, writes-9, delay-40650
+    if source >= 2:
+        count, writes, delay = count+6, writes+15, delay+1000
     for caps in range(4):
         commands, us = 13, 21500
         for i in range(2):
@@ -194,17 +198,43 @@ def _source(value, version):
     return source["input"], source["rising"]
 
 
+def _front_io(doc, hi):
+    io = doc.get("frontIO")
+    if io is None:
+        require(hi[28] == 0, "unexpected front IO")
+        return 0, 0, 0x11df
+    require(hi[0] >= 15 and doc.get("batch") is True and doc.get("shortPretriggerPercent") in (25, 50, 75)
+            and set(io) == {"source", "reject", "pin", "event", "clockOut"}, "front IO fields")
+    src, reject, pin, event, clk = [io[k] for k in ("source", "reject", "pin", "event", "clockOut")]
+    require(all(type(v) is int for v in (src, reject, pin, event)) and type(clk) is bool and
+            0 <= src <= 3 and 0 <= reject <= 2 and 0 <= event <= 7 and 0 <= pin <= int(bool(event)) and
+            (src < 2 or (not reject and (not event or pin != src-2))) and
+            (not src or not doc["input"]) and (not (src or reject) or
+            (not doc.get("correction") and not doc["diagnostic"])), "pin conflict")
+    source = (f'CH {doc["input"]}', "TRIG", "PFI 0", "PFI 1")[src]
+    flags = src | (reject << 2) | (pin << 4) | (event << 5) | (clk << 8)
+    require(flags and hi[28] == (0x51600000 | flags) and doc.get("triggerSource") == source, "front IO echo")
+    return src, reject, (0x10df if src >= 2 else 0x11df) & ~(4 if clk else 0)
+
+
 def _width(doc, row, version, level):
     if version < 9:
         require("hysteresisPercent" not in doc, "unexpected hysteresis")
         return 0
     percent = doc.get("hysteresisPercent")
     require(type(percent) is int and percent in (0, 1, 5, 10), "hysteresis")
+    io = doc.get("frontIO") or {}
+    if io.get("source", 0) >= 2:
+        require(not percent and not level and "activeMV" not in row and "rearmMV" not in row, "digital thresholds")
+        return 0
     sign = 1 if doc["rising"] else -1
-    nominal = 10*(percent or 2.5)
+    scale = 10 if io.get("source") == 1 else 1
+    nominal = scale*10*(percent or 2.5)
     margin = (row["activeMV"]-row["rearmMV"])*sign-nominal
-    require(19 <= margin <= 36 and abs(level-sign*nominal) <= 275 and
-            abs(row["activeMV"]-level) <= 0.701 and abs(row["rearmMV"]) <= 311,
+    if io.get("reject") == 1:
+        margin = -margin
+    require(19 <= margin/scale <= (42 if scale > 1 else 36) and abs(level-sign*nominal) <= 275*scale and
+            abs(row["activeMV"]-level) <= 0.701*scale and abs(row["rearmMV"]) <= (3180 if scale > 1 else 311),
             "rearm setting")
     if doc["diagnostic"] and percent:
         require(doc.get("traverse") is True and nominal-sign*level <= 70, "traverse clearance")
@@ -241,7 +271,9 @@ def quiet(document):
     requested = d["levelMV"]
     level = d.get("programmedMV", requested)
     trim = d.get("correction")
-    _key(d["input"], d["rising"], requested)
+    source, reject, clock = _front_io(d, _header(rows[0])[2])
+    scale = 10 if source == 1 else 1
+    _key(d["input"], d["rising"], requested/scale)
     if trim is not None:
         require(_source(trim, _header(rows[0])[2][0]) == (d["input"], d["rising"]) and
                 abs(requested) <= 40, "correction range")
@@ -249,7 +281,7 @@ def quiet(document):
         require(level == requested+2.5*shift, "correction setting")
     else:
         require(requested == level, "unverified level change")
-    key = _key(d["input"], d["rising"], level)
+    key = _key(d["input"], d["rising"], level/scale)
     limit, period, grace, strides = (4000000, 6250, 20000, 152) if hold else (200000, 2500, 10000, 9)
     bound = strides * (1 << 28)
     waited = elapsed = maximum = 0
@@ -275,12 +307,13 @@ def quiet(document):
             marker = 0x5a60
         ticket = ((marker+_holdoff(d, hi[0], slots)+quarter*32 | tiles) << 48) | ((first+i) << 16) | key | _width(d, row, hi[0], level)
         require(tiles in (1, 4, 16) and p[2] == ticket, "ticket")
-        current = (p[0], tiles, p[5], p[6], p[14], row["activeMV"], row["rearmMV"])
+        require(_front_io(d, hi) == (source, reject, clock), "route changed")
+        current = (p[0], tiles, p[5], p[6], p[14], row.get("activeMV"), row.get("rearmMV"))
         if batch:
             if row["cycle"]["firstOrdinal"] == row["ordinal"]:
                 origin = row["ordinal"]
             c = _cycle(row, origin)
-            require(_budget(row, False, origin == row["ordinal"]) and
+            require(_budget(row, False, origin == row["ordinal"], source) and
                     (not cycles or _successor(cycles[-1], c)), "passive handoff")
             cycles.append(c)
         else:
@@ -288,16 +321,18 @@ def quiet(document):
             current += (p[27], p[31])
         if config is None:
             config = current
-        require(config == current and
-                abs(row["activeMV"]-level) < 2 and (trim is None or hi[0] >= 5) and
-                (row["activeMV"]-row["rearmMV"])*(1 if d["rising"] else -1) > 0 and
-                0 < (lo[5] & 65535) < (lo[5] >> 16) < 4096 and
+        low, high = lo[5] & 65535, lo[5] >> 16
+        levels = not lo[5] if source >= 2 else (
+            abs(row["activeMV"]-level) < 2*scale and (trim is None or hi[0] >= 5) and
+            (reject == 1 or ((row["activeMV"]-row["rearmMV"])*(1 if d["rising"] else -1) > 0 and low < high)) and
+            0 < low < 4095 and 0 < high < 4095)
+        require(config == current and levels and
                 60 <= (lo[6] & 65535) < (lo[6] >> 16) <= 200, "setup")
         require(p[3] == p[11] == hi[12] == p[22] == p[30] == lo[31] == 0 and
                 not any(p[15:21]) and p[14] < 1 << 61 and p[23] == 0x300000001, "unexpected transfer")
         require(hi[6] == 0x7d7f and p[7] == 0x100000005 and lo[8] == 0xc03 and hi[8] in (32, 40) and
-                lo[9] in (2, 0x3c076) and hi[9] == 0x46 and p[10] == 0x10df0003c076 and
-                p[26] == 0x11df000010df, "receiver")
+                lo[9] in (2, 0x3c076) and hi[9] == (3 if source >= 2 else 0x46) and
+                p[10] == 0x10df0003c076 and hi[26] == clock and lo[26] == 0x10df, "receiver")
         _baseline(p, rows[i-1] if i else None)
         require(64 <= p[29] < bound and not p[29] % 8 and
                 (p[13] == 0 or (p[29] <= p[13] < bound and not p[13] % 8)), "cursor")
@@ -308,12 +343,12 @@ def quiet(document):
         quick = 32 if batch else 0
         if batch and hi[0] >= 5:
             period = 5000
-        require(lo[4] == row["waitUS"] and hi[4] == row["elapsedUS"] and 0 < p[28] < 40000 and
+        require(lo[4] == row["waitUS"] and hi[4] == row["elapsedUS"] and 0 < lo[28] < 40000 and
                 1 <= lo[12] <= limit//period+2+quick and
-                lo[4] >= p[28]+(lo[12]-1)*period-min(quick,lo[12]-1)*(period-1000) and
+                lo[4] >= lo[28]+(lo[12]-1)*period-min(quick,lo[12]-1)*(period-1000) and
                 lo[4]+hi[31] <= hi[4] <= 1500000+(lo[4] if hold else 0), "timing")
         # Same measure as LiveRefHistory, excluding the initial arm command.
-        waited += lo[4] - p[28]
+        waited += lo[4] - lo[28]
         elapsed += hi[4]
         maximum = max(maximum, p[13], p[29])
     require(math.isfinite(d["seconds"]) and d["seconds"]*1000000 >= elapsed, "host duration")
@@ -370,6 +405,7 @@ def decode(document):
     n, ordinal = row["pointsPerInput"], row["ordinal"]
     require(n in (4096, 16384, 65536) and 0 < ordinal < 0xffffffff, "geometry")
     proof, lo, hi = _header(row)
+    _, _, clock = _front_io(d, hi)
     armed_step = batch and hi[0] >= 6
     slots = 2 if len(proof) == 40 else 1
     prefix = 0x5b60 if slots == 2 else 0x5660 if span else 0x5860 if armed_step else 0x5760 if batch else 0x5360
@@ -390,12 +426,12 @@ def decode(document):
     limit, polls, period = (200000, 82, 2500) if armed_step else (40000, 81, 500)
     require(lo[4] == row["waitUS"] and hi[4] == row["elapsedUS"] and
             1 <= lo[12] <= polls and 0 < hi[12] < 50000 and 0 < lo[31] < 50000 and
-            0 < proof[28] < 40000 and proof[28] + period * (lo[12]-1) <= lo[4] < limit and
+            0 < lo[28] < 40000 and lo[28] + period * (lo[12]-1) <= lo[4] < limit and
             0 < lo[22] == row["diagnosticStepUS"] < (50000 if armed_step else 9000) and lo[22]+30000 <= lo[4] and
             hi[31] + lo[4] - (60000*slots if armed_step else 30000) <= hi[4] <= 1500000, "timing bounds")
     _baseline(proof)
     require(64 <= proof[21] < 1 << 29 and proof[21] % 8 == 0 and proof[23] == 0x400000001 and
-            proof[26] == 0x11df000010df and proof[29] == 0 and proof[30] == slots,
+            hi[26] == clock and lo[26] == 0x10df and proof[29] == 0 and proof[30] == slots,
             "front-end sequence or latch")
     if batch:
         c = _cycle(row, row["cycle"]["firstOrdinal"])

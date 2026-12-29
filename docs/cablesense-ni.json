@@ -1,0 +1,21 @@
+{
+  "mapRevisionOffset": 24,
+  "minimumRevision": 3,
+  "voltageKey": 136,
+  "floatOffsets": [
+    128,
+    132,
+    136,
+    140
+  ],
+  "dualChannelSlots": [
+    0,
+    1
+  ],
+  "checksumArea": [
+    128,
+    160
+  ],
+  "revisionsCompared": 256,
+  "hardwareAccess": false
+}

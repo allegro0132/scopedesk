@@ -64,8 +64,10 @@ public:
     // Keep wire order in the receipt. Only canonicalize the independent
     // triplets and a single adjacent STOP / START exchange in a pair.
     bool parseLive(const uint64_t *raw,unsigned size,PXIeTomicTDC bounds,
-                   unsigned window,Failure *why=nullptr,bool heldReference=false,record::LiveDepth depth={}) {
+                   unsigned window,Failure *why=nullptr,bool heldReference=false,record::LiveDepth depth={},
+                   bool digital=false) {
         static_assert(N<=2 && analog);
+        if (digital) return parsePins(raw,size,window,why,heldReference,depth);
         if (attempted || !raw || size!=words || !depth.supports(N) ||
             (N==2 && (window!=2 || !stepTriplet(raw,6,1))) || !stepTriplet(raw,1,0)) {
             if (why) {*why={};why->kind=attempted ? Problem::reused:Problem::order;}
@@ -171,6 +173,40 @@ public:
         return true;
     }
 private:
+    // A PFI REF is quantized to the 156.25 MHz event counter. It has no
+    // tag 5 or fine phase. Derive both reads directly from the coarse tick.
+    bool parsePins(const uint64_t *raw,unsigned size,unsigned window,Failure *why,
+                   bool held,record::LiveDepth depth) {
+        if (why) *why={};
+        auto fail=[&](Problem p,unsigned i=0) {
+            if (why) {why->kind=p; why->index=i;}
+            return false;
+        };
+        if (attempted) return fail(Problem::reused);
+        attempted=true;
+        if (!raw || size!=4*N || !held || !depth.enabled() || !depth.supports(N) ||
+            window!=2 || !depth.valid()) return fail(Problem::setup);
+        constexpr unsigned tags[]={2,3,7,4};
+        constexpr uint64_t limit=uint64_t(PXIeLiveRefHoldUS)*157+512;
+        for (unsigned j=0;j<N;++j) {
+            uint64_t s[4]{};
+            for (unsigned k=0;k<4;++k) {
+                const auto v=raw[4*j+k];
+                s[k]=v&((1ull<<61)-1);
+                if (!s[k] || v>>61!=tags[k]) return fail(Problem::tag,j);
+            }
+            if (s[0]>=s[1] || s[1]!=s[2] || (j && (s[0]<=records[j-1].reference ||
+                s[0]-records[j-1].reference<depth.trail()))) return fail(Problem::reference,j);
+            const auto dt=s[1]-s[0];
+            if (dt<depth.lead() || dt>limit || s[3]<dt+depth.trail() ||
+                s[3]>dt+depth.trail()+8 || dt*8<depth.before()) return fail(Problem::digital,j);
+            records[j]={s[0],s[1],0,s[3]*64,dt*8-depth.before(),{},depth};
+            Request a,b;
+            if (!records[j].template liveWindows<span>(a,b) || s[1]-records[0].start>limit)
+                return fail(Problem::digital,j);
+        }
+        return ready=true;
+    }
     Record records[N]{};
     bool attempted=false,ready=false;
 };

@@ -282,6 +282,21 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
             PXIeRollingPath p{};
             assert(PXIeRollingAt(method,i,&p) && p.start==v[7] && p.seek==v[0]>>32 &&
                    PXIeRollingWithin(&p,v[3]) && v[1]<=v[2] && v[2]<=v[4] && v[4]<v[5]);
+            PXIeRollingDMA t{};
+            assert(!PXIeRollingProgress(h,i+1,&t));
+            if (tag) {
+                assert(PXIeRollingProgress(h,i,&t));
+                const auto valid=[&] {return PXIeRollingDMAValid(&t,i,p.width,s.started+v[4],
+                    s.started+v[5],v[8+PXIeLinkTiming]>>32);};
+                assert(valid());
+                const auto original=t;
+                t.index++; assert(!valid()); t=original;
+                t.bytes--; assert(!valid()); t=original;
+                t.firstUS=t.doneUS+1; assert(!valid()); t=original;
+                t.lastBytes=t.bytes; assert(!valid()); t=original;
+                t.issuedUS=t.doneUS; assert(!valid()); t=original;
+                t.doneUS=s.started+v[5]+1; assert(!valid());
+            } else assert(!PXIeRollingProgress(h,i,&t));
             if (file) {
                 if (!i) assert(fwrite(PXIeRollingClock(h),sizeof(PXIeRollingInfo),1,file)==1);
                 if (compact) {
@@ -330,6 +345,7 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
             assert(out.launched && !out.launchClosed && out.granted==i+1 && out.acknowledged==i &&
                    PXIeDuoReleased(&control)==i+1 && !c.reg(topaz::launch::line));
             d.secondBoard=!c.sender;
+            d.time=c.time;
         }
         d.verifyBulkHead=true;
         d.initial=d.payloadBytes=Wave::limit;

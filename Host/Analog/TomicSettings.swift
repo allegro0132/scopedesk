@@ -866,6 +866,15 @@ struct FullTriggerChoice: Equatable, Hashable {
 }
 
 extension TomicProfile {
+    func liveIO(code:UInt32,key:Int) -> PXIeLiveIOPlan? {
+        guard api==UInt64(PXIeStampAPI),testPresetField==1000,let k=UInt32(exactly:key) else {return nil}
+        var result=PXIeLiveIOPlan()
+        let valid=data.withUnsafeBytes { (p:UnsafeRawBufferPointer) in
+            pxieLiveIOPlan(p.bindMemory(to:UInt8.self).baseAddress,p.count,code,k,&result)
+        }
+        return valid != 0 ? result:nil
+    }
+
     func sensePlan(key:Int,archive:Bool=false,receiver:Bool=false) -> PXIeTomicPlan? {
         guard (api==UInt64(PXIeStampAPI) || (archive && api>=0x5160006b && api<UInt64(PXIeStampAPI))), let token=UInt64(exactly:key),
               !split || (receiver && version>=152),

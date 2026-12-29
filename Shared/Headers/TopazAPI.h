@@ -472,7 +472,7 @@ enum {
     // A hardware REF sweep is separate from free-running Live and from
     // analog START. Only a fleet driver advertising LiveRefProtocol may arm.
     PXIeLiveRef = 0x3ef10, PXIeLiveRefSelfTest = 0x3ef11,
-    PXIeLiveRefVersion = 14, PXIeLiveRefWords = 32, PXIeLiveRefPairWords = 40,
+    PXIeLiveRefVersion = 15, PXIeLiveRefWords = 32, PXIeLiveRefPairWords = 40,
     // Per sealed slot, two 16-bit inputs and the usual
     // alignment allowance. The fixed 512 KiB descriptor stays unchanged.
     PXIeLiveRefMediumBytes = 16384*4+PXIeStreamOverlap,

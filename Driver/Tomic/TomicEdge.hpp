@@ -1,9 +1,10 @@
 #pragma once
 #include "../Topaz/TopazAnalog.hpp"
 #include "../Trigger/TriggerPath.hpp"
+#include "TomicFrontIO.hpp"
 
-// A hardware reference from the analog front end. Only the start and arm
-// commands are immediate. No reference pulse, PXI output, PFI or DMA here.
+// Only the start and arm commands are immediate. No software REF or PXI
+// output. Optional Live routes must be applied and released on each arm.
 namespace topaz::analog {
 constexpr uint32_t analogClock = PXIeClockControl | 0x100;
 constexpr uint32_t analogRx = 0x200148, analogMux = 0x6000f;
@@ -42,6 +43,7 @@ template<bool fast> struct EdgeState {
     record::Result control;
     Profile profile;
     PXIeTomicTDC bounds{};
+    FrontIO io{};
     trigger::Selection before,active,after;
     uint32_t previousReceiver=0;
     bool admissibleRoute() const {
@@ -58,8 +60,8 @@ template<bool fast> struct EdgeState {
     // the route readback. Neither readback is used to synthesize a write.
     uint32_t issuedRX=0, issuedMux=0;
     bool fixedSelection() const {
-        return route && issuedRX==analogRx && issuedMux==analogMux &&
-               !before.route && !active.output && active.input==0x46 &&
+        return route && issuedRX==io.rx() && issuedMux==analogMux &&
+               !before.route && !active.output && io.active(active.input) &&
                (active.route==issuedMux || active.route==before.route);
     }
     bool fixedRoute() const {return fixedSelection() && !after.route && !after.output;}
@@ -215,10 +217,20 @@ template<class PCI,class Timer,record::Layout L=record::Layout::standard,unsigne
     uint64_t epoch=0;
     Detect(PCI *pci,uint8_t bar,Timer &timer,State &state,uint32_t *online):
         e(state),r(e.control),c{pci,bar,timer,r,online},serial{c} {}
-    bool levels(bool on) {return writeLevels(serial,e.profile,e.channel,on);}
+    bool levels(bool on) {return e.io.plan.digital || writeLevels(serial,e.profile,e.channel,on);}
     bool select() {
         e.source=true;
+        if (e.io.code) {
+            if (!e.io.plan.digital && ((e.io.plan.bnc && !e.io.trig(serial,true)) ||
+                !e.io.route(serial,e.profile,e.channel))) return false;
+            return c.put(0x20e0c,e.io.mode(e.rising)) && levels(true);
+        }
         return selectComparator(serial,e.profile,e.channel,e.rising);
+    }
+    bool releaseInputs() {
+        const bool trig=e.io.touched;
+        if (trig && !e.io.trig(serial,false)) return false;
+        return serial.release() && (!e.source || trig || e.io.plan.digital || serial.condition(2,cold,0));
     }
     bool bias(unsigned index,bool positive) {
         return serial.input(index,e.profile.bias[index][positive?up:down],latch,index==e.channel?2:1);
@@ -226,17 +238,23 @@ template<class PCI,class Timer,record::Layout L=record::Layout::standard,unsigne
     bool mux() {
         // k2286 and the Tomic (41→43, 37→69→40) three-mux subset.
         e.route=true;
-        if (!c.put(trigger::rx,0) || !c.put(trigger::mux,15) || !c.put(trigger::rx,analogRx)) return false;
-        e.issuedRX=analogRx;
+        if (!c.put(trigger::rx,e.io.plan.digital ? e.io.edge():0) ||
+            !c.put(trigger::mux,15) || !c.put(trigger::rx,e.io.rx())) return false;
+        e.issuedRX=e.io.rx();
         if (!c.put(trigger::mux,analogMux)) return false;
         e.issuedMux=analogMux;
         e.clock=true;
-        if (!c.put(0x20e00,analogClock) || !c.get(0x20e00,e.clockActive) ||
-            e.clockActive!=analogClock || !e.active.read(c) || e.active.output ||
+        if (!c.put(0x20e00,e.io.clock()) || !c.get(0x20e00,e.clockActive) ||
+            e.clockActive!=e.io.clock() || !e.active.read(c) || e.active.output ||
             (e.active.route!=analogMux && e.active.route!=e.before.route)) return r.fail(Error::mode);
         // The receiver port reports live status on these cards. Save it,
         // never copy its bits into another write.
-        return serial.identity(analogClock);
+        if (e.io.plan.digital) {
+            trigger::Selection echo;
+            if (!e.fixedSelection() || !echo.read(c) || echo.output || echo.route!=e.active.route ||
+                !e.io.active(echo.input)) return r.fail(Error::mode);
+        }
+        return serial.identity(e.io.clock()) && e.io.enable(c);
     }
     bool observe(unsigned i) {
         if (i!=e.taken || i>=checkpoints) return r.fail(Error::context);
@@ -316,16 +334,16 @@ template<class PCI,class Timer,record::Layout L=record::Layout::standard,unsigne
     // inputs may survive inside one synchronous Live method.
     bool restore(bool keepInputs=false) {
         c.cleanup();
-        if (!serial.selecting) return false;
-        if (c.lost || !(r.flags&record::idle) || !serial.command(2)) return false;
-        if (e.clock && !c.put(0x20e00,PXIeClockControl)) return false;
+        if (c.lost || !serial.command(2)) return false;
+        const bool pins=e.io.disable(c);
+        if (e.clock && !c.lost && !c.put(0x20e00,PXIeClockControl)) return false;
+        if (!serial.selecting || !(r.flags&record::idle) || c.lost) return false;
         if (e.route && !c.put(trigger::mux,e.before.route)) return false;
         if (!c.get(0x20e00,e.clockAfter) || e.clockAfter!=PXIeClockControl ||
             !e.after.read(c) || e.after.output || e.after.route!=e.before.route) return false;
-        if (keepInputs) return e.source && e.clock && e.route && serial.identity() && c.health();
+        if (keepInputs && pins) return e.source && e.clock && e.route && serial.identity() && c.health();
         if (!serial.restoreSource() || (e.source && !levels(false))) return false;
-        if (!serial.release() || (e.source && !serial.condition(2,cold,0))) return false;
-        return serial.identity() && c.health();
+        return releaseInputs() && serial.identity() && c.health() && pins;
     }
     void run(const calibration::Result *cal,const Sweep *sweep,bool second) {
         static_assert(!fast,"Full-rate edges require deferred timestamp DMA");

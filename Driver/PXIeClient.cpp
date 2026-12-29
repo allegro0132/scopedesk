@@ -764,7 +764,9 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
     if (!lock.flag) return kIOReturnBusy;
     ref::Choice request{};
     if (args->structureOutput || args->structureOutputMaximumSize || args->scalarOutputCount!=16 ||
-        !s->liveRef.select(args->scalarInput[2],selector==PXIeLiveRefSelfTest,request) ||
+        (args->scalarInputCount==4 && !args->scalarInput[3]) ||
+        !s->liveRef.select(args->scalarInput[2],selector==PXIeLiveRefSelfTest,request,
+                          args->scalarInputCount==4 ? args->scalarInput[3]:0) ||
         (request.hold || request.batch)!=(client->refMemory!=nullptr) ||
         (request.hold || request.batch)!=(client->refStop!=nullptr))
         return kIOReturnBadArgument;
@@ -810,8 +812,9 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
     bool good=false,abandoned=false,returned=!request.batch;
     for (;;) {
         const auto start=port.nowUS();
-        auto progress=OSDictionary::withCapacity(3);
+        auto progress=OSDictionary::withCapacity(4);
         const bool announced=progress && put(progress,"PXIeLiveRefInFlight",request.ordinal) &&
+            put(progress,"PXIeLiveRefIO",request.io) &&
             put(progress,"PXIeLiveRefVerifiedThrough",journal.ordinal) &&
             put(progress,"PXIeLiveRefBatch",request.batch) &&
             probe->SetProperties(progress)==kIOReturnSuccess;
@@ -905,7 +908,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
         for (unsigned i=0;i<d.changed && i<5*N;++i) order=order*10+uint32_t(d.events[i]>>61);
         fast::Segmented<N,true> check;
         typename fast::Segmented<N,true>::Failure why{};
-        if (d.changed) check.parseLive(d.events,d.changed,edge.bounds,capture.wait.window,&why,request.hold,request.depth());
+        if (d.changed) check.parseLive(d.events,d.changed,edge.bounds,capture.wait.window,&why,request.hold,request.depth(),edge.io.plan.digital);
         uint64_t restart=0,firstTail=0;
         if constexpr (N==2) {
             if (d.changed==10 && check.stepTriplet(d.events,1,0) && check.stepTriplet(d.events,6,1)) {
@@ -935,6 +938,12 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             put(fields,"PXIeLiveRefOrdinal",request.ordinal) &&
             put(fields,"PXIeLiveRefEpoch",s->recordings.closed) &&
             put(fields,"PXIeLiveRefKey",request.key) &&
+            put(fields,"PXIeLiveRefIO",request.io) &&
+            put(fields,"PXIeLiveRefPinsReleased",edge.io.proof()) &&
+            put(fields,"PXIeLiveRefInputActive",edge.active.input) &&
+            put(fields,"PXIeLiveRefInputAfter",edge.after.input) &&
+            put(fields,"PXIeLiveRefClockActive",edge.clockActive) &&
+            put(fields,"PXIeLiveRefClockAfter",edge.clockAfter) &&
             put(fields,"PXIeLiveRefPosition",request.quarter*25) &&
             put(fields,"PXIeLiveRefPreTicks",request.quarter?request.depth().lead():unsigned(PXIeCrossPreTicks)) &&
             put(fields,"PXIeLiveRefPostTicks",request.quarter?request.depth().trail():unsigned(PXIeCrossPostTicks)) &&
@@ -982,7 +991,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             put(fields,"PXIeLiveRefLag",registryCounter(why.phaseLag)) &&
             put(fields,"PXIeLiveRefLead",registryCounter(why.phaseLead)) &&
             put(fields,"PXIeLiveRefTail",registryCounter(why.tail)) &&
-            put(fields,"PXIeLiveRefRecordOK",d.recordReady()) &&
+            put(fields,"PXIeLiveRefRecordOK",edge.io.plan.digital ? d.pinsReady():d.recordReady()) &&
             put(fields,"PXIeLiveRefSlotOK",r.template slotReady<N>(0)) &&
             put(fields,"PXIeLiveRefEventOK",d.ok()) &&
             put(fields,"PXIeLiveRefEventFlags",d.flags) &&
@@ -2105,7 +2114,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
 #endif
     unsigned expected=sequenced ? 3u:2u;
 #ifdef PXIE_FLEET
-    if (args && args->scalarInputCount==4 && (selector==PXIeJointBegin || selector==PXIeJointFourBegin ||
+    if (args && args->scalarInputCount==4 && (refCall || selector==PXIeJointBegin || selector==PXIeJointFourBegin ||
         selector==PXIeJointInputEightBegin || selector==PXIeJointInputSixteenBegin)) expected=4;
 #endif
     if (!args || args->completion || args->structureInput || args->structureInputDescriptor ||

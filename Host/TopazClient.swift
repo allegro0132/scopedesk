@@ -3411,7 +3411,7 @@ extension TopazClient {
                     else {throw LiveRefFrame.invalid}
                 let (frame,again)=try LiveRefDrain.run(decoder:decoder,control:word,address:address,
                     first:ordinal+1,prior:prior,stop:stop,call:{
-                        try self.call(conn,card,selector,count:16,sequence:ticket)
+                        try self.call(conn,card,selector,count:16,sequence:ticket,route:settings.io.scalar)
                     },receive:receive)
                 let bound=try Chassis.scan().fleetEndpoint(module)
                 guard frame.verified(bound.probe,epoch:epoch),FleetNative.failure(bound.probe)==nil,

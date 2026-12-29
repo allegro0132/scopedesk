@@ -40,6 +40,13 @@ struct Report {
         edge.selection=uint32_t(key);
         edge.channel=choice.input;
         edge.rising=choice.rising;
+        if (edge.io.code) {
+            auto &io=edge.io;
+            if (!receive || edge.profile.key()!=1000 || edge.profile.loadMask || edge.profile.acMask ||
+                !pxieLiveIOPlan(cal->image,sizeof cal->image,io.code,edge.selection,&io.plan)) return false;
+            comparatorLow=plan.lowDAC=io.plan.low;
+            comparatorHigh=plan.highDAC=io.plan.high;
+        }
         edge.profile.low[choice.input]=plan.lowDAC;
         edge.profile.high[choice.input]=plan.highDAC;
         return true;
@@ -132,10 +139,11 @@ inline bool permits(const Report *p,uint64_t selector) {
 // warm state across calls, disconnects, Stop or a change of comparator.
 struct HeldFront {
     Profile saved{};
+    FrontIO route{};
     uint32_t key=0,channel=0;
     bool active=false;
     bool matchesView(const FullEdge &e) const {
-        return active && key && key==e.selection && channel<2 && channel==e.channel &&
+        return active && key && key==e.selection && route.same(e.io) && channel<2 && channel==e.channel &&
             saved.key()==1000 && !saved.loadMask && !saved.acMask && saved.sameInputs(e.profile) &&
             saved.low[channel]==e.profile.low[channel] && saved.high[channel]==e.profile.high[channel];
     }
@@ -150,6 +158,7 @@ struct HeldFront {
         }
         s.touched=3;
         s.selecting=true;
+        b.e.io.touched=route.touched;
         b.e.source=true;
         active=false;
         return true;
@@ -164,7 +173,9 @@ struct HeldFront {
         for (unsigned i=0;i<2;++i)
             if (s.offsets[i]!=e.profile.bias[i][center] || s.capacitors[i]!=e.profile.cap[i] ||
                 s.targets[i]!=e.profile.cap[i]) return false;
+        if (!e.io.proof() || e.io.touched!=bool(e.io.plan.bnc)) return false;
         saved=e.profile;
+        route=e.io;
         key=e.selection;
         channel=e.channel;
         active=true;
@@ -177,6 +188,7 @@ struct HeldFront {
         FullEdge e{};
         Detect<PCI,Timer,record::Layout::shared,1> b(pci,bar,timer,e,online);
         e.profile=saved; e.channel=channel; e.selection=key;
+        e.io=route;
         auto &s=b.serial;
         auto &c=b.c;
         auto &r=b.r;
@@ -184,8 +196,8 @@ struct HeldFront {
         c.start=timer.nowUS();
         c.cleaning=true; c.cleanupStart=c.start;
         bool ok=s.set(2) && s.identity() && c.health() && e.after.read(c) && idleReceiver(e.after) &&
-            take(b) && s.restoreSource() && b.levels(false) && s.release() &&
-            s.condition(2,cold,0) && s.identity() && c.health() && s.returned &&
+            take(b) && s.restoreSource() && b.levels(false) && b.releaseInputs() &&
+            (!e.io.code || e.io.pins(c,false)) && s.identity() && c.health() && s.returned &&
             !s.touched && !s.uncertain && !s.latchProof() && r.error==Error::none;
         const bool restored=__atomic_load_n(online,__ATOMIC_ACQUIRE) && s.set(0);
         return ok && restored && !active;
@@ -204,7 +216,7 @@ bool prepare(Receiver &b,record::Origin origin={},record::Holdoff holdoff={},boo
     if (!c.preflight() || !e.before.read(c) ||
         ((r.quietCursor || e.previousReceiver) ? !(idleReceiver(e.before) && e.admissibleRoute()) : !e.before.safe()) ||
         (series && !e.previousReceiver && (e.before.input!=2 || e.before.route)) ||
-        !s.identity() ||
+        !s.identity() || !e.io.preflight(c) ||
         !c.get(0x20e00,e.clockBefore) || e.clockBefore!=PXIeClockControl) return r.fail(Error::unsafe);
     e.stage=2;
     if (!c.setup(true,origin,holdoff,window,depth) || !s.command(2)) return false;
@@ -213,7 +225,7 @@ bool prepare(Receiver &b,record::Origin origin={},record::Holdoff holdoff={},boo
     if (!c.stop(stopped,true)) return false;
     if (held && held->active) {
         if (!r.handoff.fromRef || !idleReceiver(e.before) || !held->take(b) ||
-            !c.put(0x20e0c,e.rising?0x20002c:0x20002e)) return r.fail(Error::context);
+            !c.put(0x20e0c,e.io.mode(e.rising))) return r.fail(Error::context);
     } else if (!s.selectNormal() || !s.enable(e.profile) || !b.select()) return false;
     if (!b.mux()) return false;
     for (unsigned i=0;i<2;++i)

@@ -1,0 +1,194 @@
+{
+  "build": 327,
+  "backend": "DriverKit",
+  "modules": 2,
+  "historyMiBEach": 64,
+  "clock": "PXI_Clk10",
+  "start": "PXI_Trig0",
+  "externalCables": false,
+  "writeWaveforms": false,
+  "runs": [
+    {
+      "sourcePort": 2,
+      "ratePerModule": 80,
+      "windows": 162,
+      "turns": 0,
+      "acquiredBytes": 159252480,
+      "historyBytes": 134217728,
+      "durationUS": 1002781,
+      "hostUS": 1212207,
+      "payloadMBs": 158.8108,
+      "masterPeakUS": [
+        1998,
+        1995
+      ],
+      "backlogPeakBytes": [
+        30656,
+        28416
+      ],
+      "parallelDMA": {
+        "maximumUS": 745,
+        "measured": 162,
+        "overlapUS": 105408,
+        "overlapping": 157
+      },
+      "restored": true
+    },
+    {
+      "sourcePort": 2,
+      "ratePerModule": 200,
+      "windows": 59,
+      "turns": 1,
+      "acquiredBytes": 882900992,
+      "historyBytes": 134217728,
+      "durationUS": 2233938,
+      "hostUS": 2443949,
+      "payloadMBs": 395.2218,
+      "masterPeakUS": [
+        20662,
+        20667
+      ],
+      "backlogPeakBytes": [
+        15029056,
+        15026688
+      ],
+      "parallelDMA": {
+        "maximumUS": 19493,
+        "measured": 59,
+        "overlapUS": 1134433,
+        "overlapping": 59
+      },
+      "restored": true
+    },
+    {
+      "sourcePort": 2,
+      "ratePerModule": 250,
+      "windows": 75,
+      "turns": 2,
+      "acquiredBytes": 1089470464,
+      "historyBytes": 134217728,
+      "durationUS": 2280918,
+      "hostUS": 2493358,
+      "payloadMBs": 477.6456,
+      "masterPeakUS": [
+        20671,
+        20676
+      ],
+      "backlogPeakBytes": [
+        18708416,
+        18709248
+      ],
+      "parallelDMA": {
+        "maximumUS": 19505,
+        "measured": 75,
+        "overlapUS": 1441436,
+        "overlapping": 75
+      },
+      "restored": true
+    },
+    {
+      "sourcePort": 2,
+      "ratePerModule": 263,
+      "windows": 77,
+      "turns": 2,
+      "acquiredBytes": 1120927744,
+      "historyBytes": 134217728,
+      "durationUS": 2221195,
+      "hostUS": 2432019,
+      "payloadMBs": 504.6508,
+      "masterPeakUS": [
+        20670,
+        20670
+      ],
+      "backlogPeakBytes": [
+        19757056,
+        19758016
+      ],
+      "parallelDMA": {
+        "maximumUS": 19496,
+        "measured": 77,
+        "overlapUS": 1483421,
+        "overlapping": 77
+      },
+      "restored": true
+    },
+    {
+      "sourcePort": 2,
+      "ratePerModule": 270,
+      "windows": 79,
+      "turns": 2,
+      "acquiredBytes": 1152385024,
+      "historyBytes": 134217728,
+      "durationUS": 2216495,
+      "hostUS": 2427408,
+      "payloadMBs": 519.9132,
+      "masterPeakUS": [
+        20649,
+        20665
+      ],
+      "backlogPeakBytes": [
+        20223552,
+        20224512
+      ],
+      "parallelDMA": {
+        "maximumUS": 19500,
+        "measured": 79,
+        "overlapUS": 1522471,
+        "overlapping": 79
+      },
+      "restored": true
+    },
+    {
+      "sourcePort": 2,
+      "ratePerModule": 278,
+      "windows": 150,
+      "turns": 4,
+      "acquiredBytes": 2178940928,
+      "historyBytes": 134217728,
+      "durationUS": 4020395,
+      "hostUS": 4233181,
+      "payloadMBs": 541.9719,
+      "masterPeakUS": [
+        20666,
+        20670
+      ],
+      "backlogPeakBytes": [
+        20891456,
+        20890432
+      ],
+      "parallelDMA": {
+        "maximumUS": 19502,
+        "measured": 150,
+        "overlapUS": 2892567,
+        "overlapping": 150
+      },
+      "restored": true
+    },
+    {
+      "sourcePort": 3,
+      "ratePerModule": 278,
+      "windows": 1148,
+      "turns": 31,
+      "acquiredBytes": 16658726912,
+      "historyBytes": 134217728,
+      "durationUS": 30085871,
+      "hostUS": 30298361,
+      "payloadMBs": 553.706,
+      "masterPeakUS": [
+        20708,
+        20718
+      ],
+      "backlogPeakBytes": [
+        20862976,
+        20865216
+      ],
+      "parallelDMA": {
+        "maximumUS": 19509,
+        "measured": 1148,
+        "overlapUS": 22121041,
+        "overlapping": 1148
+      },
+      "restored": true
+    }
+  ]
+}

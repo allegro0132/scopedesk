@@ -280,6 +280,56 @@ import Foundation
         prior=f.lastReference
         print("Live REF paired records: both slots, history, timing, incomplete waits, STOP and single-slot handoff passed")
     }
+    static func frontIO(_ file:FullRecordInput,_ id:FleetBinding,_ profile:StreamFrontPlan) throws {
+        var count=0
+        for source in LiveRefIO.Source.allCases {
+            for filter in LiveRefIO.Reject.allCases {
+                for pin:UInt32 in 0...1 {
+                    for event in LiveRefIO.Event.allCases {
+                        for rising in [false,true] {
+                            let io=LiveRefIO(source:source,reject:filter,event:event,pin:pin,
+                                      clockOut:(event.rawValue+(rising ? 1:0))%2==1)
+                            let input=source == .local ? Int(event.rawValue%2):0
+                            let setup=LiveRefSettings(id:id,input:input,rising:rising,steps:io.digital ? 0:16,
+                                    points:4096,hold:true,batch:true,quarter:2,io:io)
+                            if io.key==UInt32.max {
+                                precondition(setup.choice==nil)
+                                continue
+                            }
+                            if io.key==0 || (source == .trig && event == .done && !rising) {continue}
+                            let decoder=try LiveRefDecoder(setup,front:profile)
+                            let data=try file.read(256+4096*4)
+                            let v=FullAnalogAudit.words(data,0,32)
+                            var t=PXIeLiveRefTrailer()
+                            t.firstOrdinal=1;t.leaseFirst=1;t.ordinal=1
+                            t.beganUS=100;t.leaseBeganUS=100
+                            t.armedUS=UInt64(decoder.entryWaitUS)+1100
+                            t.observedUS=t.armedUS+(v[4]&0xffffffff)-(v[28]&0xffffffff)
+                            t.capturedUS=max(100+(v[4]>>32),t.observedUS)+2000
+                            t.readUS=t.capturedUS+6000;t.publishedUS=t.readUS+100
+                            let cycle=try LiveRefCycle(t,first:1,ordinal:1)
+                            func decode(_ page:Data)throws->LiveRefFrame {
+                                try decoder.decode(FullAnalogAudit.words(page,0,16),page,ordinal:1,prior:0,cycle:cycle)
+                            }
+                            let f=try decode(data)
+                            precondition(f.hit && f.timing?.hasFineTime == !io.digital)
+                            precondition((f.measuredAtRef != nil)==io.analogCorrection)
+                            precondition(f.points==4096 && f.transfers==(input==1 && rising ? 4:2))
+                            for at in [28*8+4,26*8+4,11*8,5*8,20*8,9*8+4] {
+                                var corrupt=data
+                                corrupt[at] ^= at==20*8 ? 128:1
+                                reject {_=try decode(corrupt)}
+                            }
+                            count+=1
+                        }
+                    }
+                }
+            }
+        }
+        precondition(count==205)
+        print("Front I/O: 205 DriverKit frames and 1230 corrupted receipts checked in Swift")
+    }
+
     static func main() throws {
         let file=try FullRecordInput(URL(fileURLWithPath:CommandLine.arguments[1]))
         let head=try file.read(16*8+28672+16*8+16*8+PXIeAnalogBytes)
@@ -295,6 +345,7 @@ import Foundation
         let front=try AnalogReport(test:.front,profile:p.qualified(preset)!,meta:words(16),words:words(PXIeAnalogBytes/8))
         let config=StreamFrontPlan(binding:273,table:table,trim:trim,front:front)
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
+        try frontIO(file,id,config)
         try alignment(id,front:config)
         var board=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,detail:"",version:309)
         let owner=FleetCoordinator()

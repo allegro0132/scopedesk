@@ -70,12 +70,22 @@ def receipt(r, *, paired=False):
     extra = {"backlog"} if type(r.get("version")) is int and r["version"] >= 296 else set()
     if paired:
         extra.add("launch")
+        if "parallelDMA" in r:
+            extra.add("parallelDMA")
     if "resizeFloor" in r:
         extra.add("resizeFloor")
     require(set(r) == {*ints, *numbers, "centers", "card", "registryID", "restored", *extra} and
             all(type(r[k]) is int and 0 <= r[k] < 1 << 64 for k in ints) and
             all(type(r[k]) in (int, float) and math.isfinite(r[k]) for k in numbers), "receipt types")
     rate, frames, capacity = r["rate"], r["frames"], r["capacityBytes"]
+    if "parallelDMA" in r:
+        m = r["parallelDMA"]
+        require(type(m) is dict and set(m) == {"measured", "overlapping", "overlapUS", "maximumUS"} and
+                all(type(x) is int and x >= 0 for x in m.values()), "DMA overlap fields")
+        n, maximum, total = m["overlapping"], m["maximumUS"], m["overlapUS"]
+        require(n <= m["measured"] <= frames and maximum < 30000 and maximum <= r["maximumMasterUS"] and
+                total <= r["elapsedUS"] and ((n == maximum == total == 0) or
+                (n and maximum and maximum+n-1 <= total <= maximum*n)), "DMA overlap bounds")
     minimum = 20 if rate < 200 else 24
     require(r["card"] in ("A", "B") and re.fullmatch("0x[1-9a-f][0-9a-f]{0,15}", r["registryID"]) and
             r["version"] in VERSIONS and (r["version"] >= 296 or rate not in (556, 625)) and
@@ -132,10 +142,13 @@ def receipt(r, *, paired=False):
 
 def joint(first, second):
     a, b = (r["launch"]["words"] for r in (first, second))
+    ends = a[12] + first["elapsedUS"], b[12] + second["elapsedUS"]
     require(first["card"] == "A" and second["card"] == "B" and
             all(first[k] == second[k] for k in ("version", "frames", "rate", "capacityBytes",
                                                 "retainedBytes", "firstGroup", "acquiredBytes", "elapsedHostUS")) and
-            max(a[11], b[7]) < a[12] + first["elapsedUS"] < b[12] + second["elapsedUS"] <= min(a[31], b[31]),
+            first.get("parallelDMA") == second.get("parallelDMA") and
+            ("parallelDMA" in first or ends[0] < ends[1]) and
+            max(a[11], b[7]) < min(ends) <= max(ends) <= min(a[31], b[31]),
             "paired payload interval or order")
     return verify_launch.order(a, b)
 
@@ -336,14 +349,34 @@ def audit(root, cards=None, *, version=293, check_arrays=True, summarize=False):
     return results
 
 
+def from_group(rows):
+    """Two receipt-only RAM rings, without writing or reopening a waveform."""
+    require(type(rows) is list and len(rows) == 2, "two group receipts")
+    for r in rows:
+        receipt(r, paired=True)
+    joint(*rows)
+    a, b = rows
+    require(a["registryID"] != b["registryID"], "duplicate member")
+    return dict(ratePerModule=a["rate"], windows=a["frames"], turns=a["laps"],
+                acquiredBytes=2*a["acquiredBytes"], historyBytes=2*a["retainedBytes"],
+                durationUS=max(r["elapsedUS"] for r in rows), hostUS=a["elapsedHostUS"],
+                payloadMBs=round(2*a["acquiredBytes"]/max(r["elapsedUS"] for r in rows), 4),
+                masterPeakUS=[r["maximumMasterUS"] for r in rows],
+                backlogPeakBytes=[r["backlog"]["peakBytes"] for r in rows if "backlog" in r],
+                parallelDMA=a.get("parallelDMA"), restored=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("path", type=Path)
     parser.add_argument("--series", action="store_true", help="verify a full offline bench archive")
     parser.add_argument("--version", type=int, choices=VERSIONS, default=VERSIONS[-1])
     parser.add_argument("--throughput", action="store_true", help="summarize verified hardware runs in decimal MB/s")
+    parser.add_argument("--group", action="store_true", help="audit group-live JSON without waveform data")
     args = parser.parse_args()
-    if args.throughput:
+    if args.group:
+        result = from_group(read(args.path))
+    elif args.throughput:
         result = dict(version=args.version, runs=audit(args.path, version=args.version, summarize=True))
     else:
         result = audit(args.path, version=args.version) if args.series else window(args.path)

@@ -1,7 +1,7 @@
 #pragma once
 #include "TomicTrigBNC.h"
 
-// Read-only, host-side comparison of NI-SCOPE 26.8 analog edge filters.
+// Shared calculation for the NI-SCOPE 26.8 analog edge filters.
 // The selectors below describe the pinned expert/driver ABI. The returned
 // words are NOT user-client arguments. No route can be applied here.
 enum { PXIeTriggerUnfiltered=0, PXIeTriggerRejectHF=1, PXIeTriggerRejectLF=2 };
@@ -13,6 +13,7 @@ typedef struct {
     PXIeTomicKeys keys;
     double span, offset, requestedCenter, comparatorCenter;
     double lowerRequest, upperRequest;
+    double lowerModel, upperModel;
 } PXIeTomicFilterPlan;
 
 // c.ac belongs to the input relay. The trigger on CH0/CH1 has an independent
@@ -51,7 +52,7 @@ static inline int pxieTomicTriggerFilter(const uint8_t *data, size_t length,
     r.mux=high ? 1u : low ? 3u : 2u;
     r.rising=rising;
     r.routeRising=rising^(r.mode==4);
-    r.invertedScale=high;
+    r.invertedScale=(uint32_t)high;
     r.offsetDAC=base.offsetDAC;
     r.keys=base.keys;
     r.span=base.actualRange;
@@ -80,6 +81,8 @@ static inline int pxieTomicTriggerFilter(const uint8_t *data, size_t length,
         !pxieTomicComparator(data,r.keys.highMid,r.keys.highSlope,r.span,center,
                              b,rising ? 0:1,&r.highDAC,&v)) return 0;
     if (!high && !(u<v)) return 0;
+    r.lowerModel=high ? 2.0*center-u:u;
+    r.upperModel=high ? 2.0*center-v:v;
     *out=r;
     return 1;
 }

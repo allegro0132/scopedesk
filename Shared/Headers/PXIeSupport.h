@@ -10,6 +10,7 @@
 #include "TomicSetup.h"
 #include "TomicTrigBNC.h"
 #include "TomicTriggerFilter.h"
+#include "TomicLiveIO.h"
 #include "TomicTermination.h"
 #include "TomicUpdate.h"
 #include "TriggerBarrier.h"

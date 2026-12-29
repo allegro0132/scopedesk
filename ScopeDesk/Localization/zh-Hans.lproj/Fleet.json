@@ -145,5 +145,6 @@
   "RAM reserved {0} MiB": "已预留 {0} MiB 内存",
   "Retained payload {0} MiB": "已保留 {0} MiB 数据",
   "{0} modules": "{0} 张卡",
+  "Parallel DMA · overlap in {0} of {1} measured windows · {2} µs total · {3} µs peak": "并行 DMA · 可测的 {1} 个窗口中有 {0} 个重叠 · 累计 {2} µs · 最长 {3} µs",
   "{0} → PXI_Trig0 · {1} listener receipts · Phase unverified": "{0} → PXI_Trig0 · {1} 份接收回执 · 相位未验证"
 }

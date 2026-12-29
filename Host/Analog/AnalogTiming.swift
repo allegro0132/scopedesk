@@ -10,6 +10,24 @@ struct AnalogTiming: Equatable, Encodable {
     let referenceGroup, divisor, phase, rawCode, clampedCode, minCode, maxCode: Int
     let groupNumerator, groupDenominator: Int
 
+    // A four-tag PFI packet carries no TDC word. It can share the
+    // waveform coordinates but cannot take part in a fine interval.
+    init?(digitalStart start:UInt64,reference:UInt64) {
+        guard start>0,reference>start,reference<1<<61,
+              reference-start<=UInt64(PXIeLiveRefHoldUS)*157+512 else {return nil}
+        referenceTicks=reference
+        referenceGroup=Int(reference-start)*8
+        divisor=1
+        minCode=0
+        maxCode=0
+        phase=0
+        rawCode=0
+        clampedCode=0
+        groupNumerator=0
+        groupDenominator=1
+    }
+    var hasFineTime:Bool {minCode<maxCode}
+
     init?(start:UInt64, reference:UInt64, fine:UInt64, bounds:ClosedRange<Int>, divisor:Int) {
         guard divisor == 1 || divisor == 1250, start>0, reference>start,
               fine<1<<61, pxieTomicReferenceOK(fine,reference,UInt32(divisor)) != 0,
@@ -47,6 +65,7 @@ struct AnalogTiming: Equatable, Encodable {
               minCode==prior.minCode, maxCode==prior.maxCode else { return nil }
         let width=maxCode-minCode
         let d=16*width
+        if !hasFineTime {return Interval(wholeTicks:referenceTicks-prior.referenceTicks,numerator:0,denominator:1)}
         let delta=(phase-prior.phase)*width+prior.clampedCode-clampedCode
         let ticks=referenceTicks-prior.referenceTicks
         // Opposite endpoints can differ by exactly one whole tick in

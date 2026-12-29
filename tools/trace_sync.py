@@ -30,7 +30,7 @@ def reference(rows):
     return dict(virtual=True,startingControl=255,changes=updates,write=q.ops[0])
 
 
-def routing(rows, output=False, input_mode=0, edge=3):
+def routing(rows, output=False, input_mode=0, edge=3, input_node=2):
     q=Board()
     q.initialize()
     symbols={addr:k for k,addr in q.syms.items()}
@@ -72,7 +72,8 @@ def routing(rows, output=False, input_mode=0, edge=3):
             invoke(handle,0x18,q.status,0)
 
     initial=[q.g(cross(i)+16,4) for i in (2,6,31)]
-    route(20,60 if output else 2)
+    check(input_node in (2, 12, 13) and (not output or input_node == 2), 'receiver node')
+    route(20,60 if output else input_node)
     route(25,69)
     if output:
         route(9,40)

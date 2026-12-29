@@ -4,6 +4,8 @@
 
 namespace topaz::stream {
 static_assert(PXIeRollingInfoOffset+sizeof(PXIeRollingInfo)<PXIeRingPage);
+static_assert(PXIeRollingInfoOffset+sizeof(PXIeRollingInfo)<=PXIeRollingDMAOffset);
+static_assert(PXIeRollingDMAOffset+sizeof(PXIeRollingTransfers)<=PXIeRingPage);
 static_assert(PXIeRingStartOffset+2*PXIeRingStartWords*sizeof(uint64_t)<=PXIeRollingInfoOffset);
 static_assert(PXIeRingGatesOffset+6*sizeof(PXIeBarrier)<PXIeRingPage);
 static_assert(PXIeRingStride%PXIeBulkBlockBytes>PXIeStreamOverlap &&
@@ -87,6 +89,10 @@ struct RollingState {
         h->duo=q.duo ? method:0;
         h->limit=PXIeRollingMaxFrames;
         h->divisor=PXIeRollingDivisor(method);
+        if (q.duo) {
+            auto v=reinterpret_cast<PXIeRollingTransfers*>(reinterpret_cast<uint8_t*>(h)+PXIeRollingDMAOffset);
+            v->format=PXIeRollingFormat(method);
+        }
         __atomic_store_n(&h->state,PXIeRingRunning,__ATOMIC_RELEASE);
         return true;
     }
@@ -126,6 +132,16 @@ struct RollingState {
             result.ratio!=(0x02000000u|q.header->divisor))
             return result.fail(record::Error::context);
         auto page=reinterpret_cast<uint8_t*>(q.header);
+        if (paired()) {
+            auto t=reinterpret_cast<PXIeRollingTransfers*>(page+PXIeRollingDMAOffset);
+            auto interval=wave.progress;
+            interval.index=q.next;
+            interval.bytes=Wave::limit;
+            if (t->format!=PXIeRollingFormat(method) || end>UINT64_MAX-started ||
+                !PXIeRollingDMAValid(&interval,q.next,p.width,started+begin,started+end,wave.bus.masterUS))
+                return result.fail(record::Error::context);
+            t->slot[q.next%PXIeBulkSlots]=interval;
+        }
         if (!q.next) {
             auto v=reinterpret_cast<PXIeRollingInfo*>(page+PXIeRollingInfoOffset);
             *v={PXIeStampAPI,registry,previous,method,round,PXIeRollingFront,centers,result.ratio,result.clockSteps};

@@ -98,6 +98,31 @@ struct RollingBacklog: Codable, Equatable, Sendable {
     }
 }
 
+// Only count intervals bracketed by two increasing, incomplete hardware
+// byte counts on *both* cards. Simultaneous grants alone are insufficient.
+struct RollingParallelDMA: Codable, Equatable, Sendable {
+    var measured=0,overlapping=0
+    var overlapUS:UInt64=0,maximumUS:UInt64=0
+    mutating func include(_ a:PXIeRollingDMA,_ b:PXIeRollingDMA) {
+        guard a.lastBytes>a.firstBytes,b.lastBytes>b.firstBytes,
+              a.lastUS>a.firstUS,b.lastUS>b.firstUS else {return}
+        measured+=1
+        let start=max(a.firstUS,b.firstUS),end=min(a.lastUS,b.lastUS)
+        if end>start {
+            overlapping+=1
+            overlapUS+=end-start
+            maximumUS=max(maximumUS,end-start)
+        }
+    }
+    func valid(_ r:RollingReceipt)->Bool {
+        guard r.launch != nil,(0...r.frames).contains(measured),(0...measured).contains(overlapping),
+              maximumUS<30000,maximumUS<=UInt64(r.maximumMasterUS),overlapUS<=r.elapsedUS else {return false}
+        if overlapping==0 {return maximumUS==0 && overlapUS==0}
+        return maximumUS>0 && overlapUS>=maximumUS+UInt64(overlapping-1) &&
+            overlapUS<=maximumUS*UInt64(overlapping)
+    }
+}
+
 struct RollingReceipt: Codable, Equatable, Sendable {
     let card,registryID:String
     let version,round:Int
@@ -115,6 +140,7 @@ struct RollingReceipt: Codable, Equatable, Sendable {
     var launch:RingStart? = nil
     // A grown ring may still be filling after its old head was overwritten.
     var resizeFloor:UInt64? = nil
+    var parallelDMA:RollingParallelDMA? = nil
 
     /// Validate archive geometry independently of any current service.
     /// The file carries the final retained interval, possibly starting in
@@ -152,6 +178,7 @@ struct RollingReceipt: Codable, Equatable, Sendable {
               (version>=RollingBacklog.firstVersion) == (backlog != nil),
               backlog?.valid(rate:rate,frames:frames,last:path,cursor:finalCursor) != false,
               elapsedUS>0,elapsedHostUS>0,elapsedUS<UInt64(frames)*UInt64(PXIeRollingLeaseUS),
+              parallelDMA?.valid(self) != false,
               sampleIntervalNS==Double(rate.period)*0.5,
               abs(nominalBytesPerSecond/rate.bytesPerSecond-1)<1e-14,
               abs(measuredBytesPerSecond*Double(elapsedUS)/Double(acquiredBytes)*1e-6-1)<1e-14
@@ -181,9 +208,10 @@ struct RollingReceipt: Codable, Equatable, Sendable {
               let a=launch,let b=other.launch,
               let ia=UInt64(registryID.dropFirst(2),radix:16),
               let ib=UInt64(other.registryID.dropFirst(2),radix:16),
-              max(a.words[11],b.words[7])<a.words[12]+elapsedUS,
-              a.words[12]+elapsedUS < b.words[12]+other.elapsedUS,
-              b.words[12]+other.elapsedUS<=min(a.words[31],b.words[31])
+              parallelDMA==other.parallelDMA,
+              max(a.words[11],b.words[7])<min(a.words[12]+elapsedUS,b.words[12]+other.elapsedUS),
+              parallelDMA != nil || a.words[12]+elapsedUS < b.words[12]+other.elapsedUS,
+              max(a.words[12]+elapsedUS,b.words[12]+other.elapsedUS)<=min(a.words[31],b.words[31])
         else {throw RollingMemory.invalid}
         let event=try DuoStart.check([a,b],ids:[ia,ib],liveFrames:frames,liveRearm:[repeatedStart,other.repeatedStart])
         guard event.pulses==1,event.route=="PXI_Trig0",event.source=="A" else {throw RollingMemory.invalid}

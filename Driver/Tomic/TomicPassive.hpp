@@ -125,6 +125,7 @@ template<unsigned slots> struct SlotOutcome {
     uint64_t secondCursor=0,stepCount=0;
     bool incompleteTest=false;
     bool liveReference=false,heldReference=false,cancelled=false,priorPairStamp=false;
+    bool priorPinPairStamp=false;
     record::LiveDepth liveDepth{};
     bool traverse=false,parked=false,reused=false;
     uint64_t armedAt=0;
@@ -194,6 +195,8 @@ template<unsigned slots> struct SlotOutcome {
                     us+=pxieTomicHeldWait(1000,0,0,i,(bias?30000u:0u)+(cap?10000u:0u),0);
                 }
                 writes=2*commands+5;
+                if (e.io.plan.bnc) {commands+=4; writes+=9; us+=40650;}
+                if (e.io.plan.digital) {commands-=6; writes-=15; us-=1000;}
             }
             if (tested()) {
                 if (biasUS<30000 || biasUS>40000 || testUS<=biasUS || testUS>=50000 ||
@@ -248,7 +251,8 @@ template<unsigned slots> struct SlotOutcome {
             r.stoppedMask==link::all && r.afterMask==link::all && r.finalState==1 &&
             !e.active.output && !e.after.output && e.after.route==e.before.route &&
             (e.active.route==analogMux || e.fixedRoute()) &&
-            e.clockBefore==PXIeClockControl && e.clockActive==analogClock && e.clockAfter==e.clockBefore &&
+            e.io.proof() && (!e.io.code || (parked && e.fixedRoute())) &&
+            e.clockBefore==PXIeClockControl && e.clockActive==e.io.clock() && e.clockAfter==e.clockBefore &&
             r.polls>0 && r.polls<=pollsAllowed() && doneUS>0 && doneUS>=armUS && doneUS<=r.elapsed &&
             (!heldReference || (longLive() && !tested())) && (!cancelled || (heldReference && expired &&
              idleStop() && doneUS<deadline())) &&
@@ -259,6 +263,7 @@ template<unsigned slots> struct SlotOutcome {
             d.deferredBaseline(d.preArmCount) &&
             d.deferred && d.baselineChecks==2 && !d.preArmCredit && d.previousReference==wait.previous &&
             d.liveHandoff==r.handoff.active() && d.livePairStamp==priorPairStamp &&
+            d.livePinPairStamp==priorPinPairStamp &&
             d.repeatedAnalog==bool(wait.previous) && !d.repeatedLocal &&
             b.finished && !(b.flags&link::retained) && (b.flags&link::restored)!=0 &&
             b.isolated==link::all && b.prepared==3 && b.completed==3;
@@ -345,11 +350,14 @@ template<unsigned slots> struct SlotOutcome {
         const auto &e=frontend.edge;
         const auto &r=e.control;
         const auto &d=timing;
+        const bool digital=e.io.plan.digital;
         if (expired || !restored() || r.flags!=record::success || !r.template slotReady<slots>(load()) ||
             r.state!=10 || r.raw || r.records!=slots || !record::inputMatches(r.status,load()) || latchedStatus!=r.status ||
-            !d.controllerHeld || d.statusAtCompletion!=latchedStatus || !d.recordReady() ||
-            d.hostEndUS<=d.hostBeginUS || d.zeroCreditChecks!=4 || d.observed!=40*slots ||
-            d.left!=8 || d.tags!=0xbc || doneUS>=deadline()+(longLive()?grace():0u) ||
+            !d.controllerHeld || d.statusAtCompletion!=latchedStatus ||
+            !(digital ? (heldReference && parked && d.pinsReady()):d.recordReady()) ||
+            d.hostEndUS<=d.hostBeginUS || d.zeroCreditChecks!=4 || d.observed!=(digital?32u:40u)*slots ||
+            d.left!=(digital?8u*(slots+1):8u) || d.tags!=(digital?0x9cu:0xbcu) ||
+            doneUS>=deadline()+(longLive()?grace():0u) ||
             !fitsElapsed()) return false;
         if constexpr (slots==2) {
             if (!origin.code && !wait.holdoff.code && !wait.series && !wait.window) {
@@ -367,7 +375,7 @@ template<unsigned slots> struct SlotOutcome {
         const unsigned ticksPerUS=slots==16 || wait.window ? 157:200;
         if (liveReference) {
             if constexpr (slots<=2) {
-                if (origin.code || !index.parseLive(d.events,d.changed,e.bounds,wait.window,nullptr,heldReference,liveDepth)) return false;
+                if (origin.code || !index.parseLive(d.events,d.changed,e.bounds,wait.window,nullptr,heldReference,liveDepth,digital)) return false;
             } else return false;
         } else if (!index.parse(d.events,d.changed,e.bounds,origin,nullptr,wait.window)) return false;
         const unsigned trail=liveDepth.enabled()?liveDepth.trail():origin.trail();
@@ -511,7 +519,7 @@ struct Transfer final: dma::EventBatch<slots> {
         hostBeginUS=io.timer.nowUS();
         if (!reference.acquire(*this)) return false;
         if (!(r.flags&record::complete) || !b.c.pending || !confirmComplete(io) ||
-            !record::inputMatches(statusAtCompletion,out.load()) || !b.serial.identity(analogClock)) return r.fail(Error::count);
+            !record::inputMatches(statusAtCompletion,out.load()) || !b.serial.identity(b.e.io.clock())) return r.fail(Error::count);
         return true;
     }
     template<class IO> bool transfer(IO &io) {
@@ -581,6 +589,7 @@ struct Transfer final: dma::EventBatch<slots> {
                 !r.handoff.matches(r.handoff.raw,r.handoff.records)) return;
             this->liveHandoff=true;
             this->livePairStamp=out.liveReference && out.priorPairStamp;
+            this->livePinPairStamp=out.liveReference && out.priorPinPairStamp;
             r.rearmed=true;
             e.previousReceiver=analogIdleRX;
         } else if (out.wait.previous) {
@@ -594,7 +603,8 @@ struct Transfer final: dma::EventBatch<slots> {
             r.rearmed=true;
             e.previousReceiver=analogIdleRX;
         }
-        const bool valid=c.online && __atomic_load_n(c.online,__ATOMIC_ACQUIRE) &&
+        const bool valid=(!e.io.code || (out.parked && out.longLive() && !Reference::paired)) &&
+            c.online && __atomic_load_n(c.online,__ATOMIC_ACQUIRE) &&
             out.frontend.configure(cal,sweep,key,true) &&
             pxieTomicTDC(cal->image,sizeof cal->image,&e.bounds) &&
             e.bounds.minCode>=60 && e.bounds.maxCode<=200;

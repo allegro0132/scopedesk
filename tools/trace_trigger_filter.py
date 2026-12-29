@@ -23,6 +23,7 @@ from trace_trig_connector import CONTROL, ROWS, positions, synthetic
 from trace_trig_graph import LinkedRange
 from trace_trigger_binding import BoundTiming, kernel
 from verify_calibration import validate
+from inspect_niscope import inspect_packages
 
 
 def grid():
@@ -99,7 +100,7 @@ def calculate(exe, data):
 class Check:
     def __init__(self, directory):
         self.directory = directory
-        blob = (directory / "files/usr/lib/x86_64-linux-gnu/libnihsdeu.so.26.8.0").read_bytes()
+        blob = inspect_packages(directory)["engine"]
         self.graph = LinkedRange(blob)
         self.graph.connect()
         self.inputs = Inputs(blob, 3)

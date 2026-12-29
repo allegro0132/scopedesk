@@ -441,6 +441,7 @@ static int comparatorPlans() {
 }
 
 #include "live_pair.hpp"
+#include "live_io.hpp"
 
 int main(int argc,char **argv) {
     if (argc==2 && !strcmp(argv[1],"--comparator-plans")) return comparatorPlans();
@@ -451,6 +452,7 @@ int main(int argc,char **argv) {
     puts("Live REF: 28 witness and focused DMA seek cases passed");
     mailboxTests();
     auto cal=terminatedBands(withBands(fixture()));
+    frontIOCalibration(cal);
     auto chip=std::make_unique<Chip>();
     auto trim=exercise(*chip,cal,true);
     cal.elapsed=7011;
@@ -469,6 +471,7 @@ int main(int argc,char **argv) {
         s.encode(v,456);write(v);
         for (auto &frame:s.frame) write(frame.raw);
     }
+    frontIOTests(cal,file);
     unsigned count=0,steps=0,continuous=0,bench=0,span=0;
     for (unsigned k=0;k<65536;++k) {
         if (book.select(PXIeLiveRefRequest(1,k,1,0),false,choice)) {

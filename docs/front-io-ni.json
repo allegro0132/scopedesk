@@ -1,0 +1,128 @@
+{
+  "virtual": true,
+  "receivers": [
+    {
+      "pin": 0,
+      "edge": 1,
+      "command": "0x10110"
+    },
+    {
+      "pin": 0,
+      "edge": 2,
+      "command": "0x20110"
+    },
+    {
+      "pin": 1,
+      "edge": 1,
+      "command": "0x10111"
+    },
+    {
+      "pin": 1,
+      "edge": 2,
+      "command": "0x20111"
+    }
+  ],
+  "outputs": [
+    {
+      "pin": 0,
+      "event": 14,
+      "command": "0x150",
+      "release": "0x50"
+    },
+    {
+      "pin": 0,
+      "event": 15,
+      "command": "0x151",
+      "release": "0x51"
+    },
+    {
+      "pin": 0,
+      "event": 16,
+      "command": "0x152",
+      "release": "0x52"
+    },
+    {
+      "pin": 0,
+      "event": 17,
+      "command": "0x153",
+      "release": "0x53"
+    },
+    {
+      "pin": 0,
+      "event": 19,
+      "command": "0x155",
+      "release": "0x55"
+    },
+    {
+      "pin": 0,
+      "event": 20,
+      "command": "0x156",
+      "release": "0x56"
+    },
+    {
+      "pin": 0,
+      "event": 21,
+      "command": "0x157",
+      "release": "0x57"
+    },
+    {
+      "pin": 1,
+      "event": 14,
+      "command": "0x150",
+      "release": "0x50"
+    },
+    {
+      "pin": 1,
+      "event": 15,
+      "command": "0x151",
+      "release": "0x51"
+    },
+    {
+      "pin": 1,
+      "event": 16,
+      "command": "0x152",
+      "release": "0x52"
+    },
+    {
+      "pin": 1,
+      "event": 17,
+      "command": "0x153",
+      "release": "0x53"
+    },
+    {
+      "pin": 1,
+      "event": 19,
+      "command": "0x155",
+      "release": "0x55"
+    },
+    {
+      "pin": 1,
+      "event": 20,
+      "command": "0x156",
+      "release": "0x56"
+    },
+    {
+      "pin": 1,
+      "event": 21,
+      "command": "0x157",
+      "release": "0x57"
+    }
+  ],
+  "clocks": [
+    {
+      "source": 10,
+      "destination": 45,
+      "selected": "0x10dd"
+    },
+    {
+      "source": 10,
+      "destination": 46,
+      "selected": "0x20df"
+    },
+    {
+      "source": 46,
+      "destination": 11,
+      "selected": "0x10db"
+    }
+  ]
+}

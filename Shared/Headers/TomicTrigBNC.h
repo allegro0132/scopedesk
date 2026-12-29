@@ -3,7 +3,7 @@
 
 // Calculation only. On the two-input 5160 the TRIG BNC has an analog
 // front end, but no sample vector. Keep it out of the CH0/CH1 request
-// types and out of the DriverKit user-client interface.
+// types. The fixed Live path only consumes a locally validated plan.
 typedef struct {
     PXIeTomicPlan levels;
     PXIeTomicRelay relay;

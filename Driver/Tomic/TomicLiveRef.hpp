@@ -122,6 +122,7 @@ struct Choice {
     unsigned quarter=0;
     bool dual=false,incomplete=false;
     unsigned holdoff=0;
+    uint32_t io=0;
     record::LiveDepth depth() const {
         return quarter ? record::LiveDepth{tiles,quarter}:record::LiveDepth{};
     }
@@ -141,6 +142,11 @@ struct Choice {
             p.levelUV%2500 || p.levelUV< -250000 || p.levelUV>250000 ||
             (key&~0xc00u)!=pxieInputSetpoint(1000,p.levelUV/2500,p.input,p.rising,PXIeStampAPI)) return false;
         const int32_t width=int32_t(pxieInputHysteresisPercent(key));
+        if (io) {
+            PXIeLiveIOPlan extra{};
+            if (!batch || !quarter || !pxieLiveIOSetting(io,key,&extra) ||
+                (test && (extra.source || extra.filter)) || incomplete) return false;
+        }
         if (test && width && (!traverse || (p.rising?-p.levelUV:p.levelUV)+10000*width>70000))
             return false;
         return !test || (traverse ? (p.levelUV>=-60000 && p.levelUV<=60000) :
@@ -150,6 +156,8 @@ struct Choice {
     // Both plans are local calculations against the attached card's table.
     bool plan(const uint8_t *data,unsigned bytes,PXIeTomicPlan &selected) const {
         if (!valid() || !pxieInputPlanForPreset(data,bytes,key,PXIeRollingFront,&selected)) return false;
+        PXIeLiveIOPlan extra{};
+        if (io && !pxieLiveIOPlan(data,bytes,io,key,&extra)) return false;
         const auto width=pxieInputHysteresisPercent(key);
         if (!width) return true;
         PXIeSenseChoice p{};
@@ -169,7 +177,9 @@ struct Journal {
     bool pending=false,pairStamp=false;
     uint64_t lastReference=0;
     record::Handoff stopped{};
-    bool select(uint64_t value,bool test,Choice &choice) const {
+    bool pinPairStamp=false;
+    bool select(uint64_t value,bool test,Choice &choice,uint64_t io=0) const {
+        if (io>UINT32_MAX) return false;
         const unsigned wire=value>>56;
         const bool spaced=wire>=0x60 && wire<=0x6e && (wire&3u)!=3;
         const unsigned tag=spaced ? 0x5a+(wire&3u):wire;
@@ -179,7 +189,7 @@ struct Journal {
         const bool dual=tag>=0x5a && tag<=0x5c;
         Choice c{uint32_t(value>>16),uint32_t(value&65535u),uint32_t((value>>48)&31u),test,
                  tag==0x54 || tag==0x59 || tag==0x5a, tag==0x59 || tag==0x58 || dual,
-                 tag==0x56,position-3,dual,tag==0x5c,holdoff};
+                 tag==0x56,position-3,dual,tag==0x5c,holdoff,uint32_t(io)};
         if (!value || c.token()!=value || !c.valid() || c.ordinal!=ordinal+1 ||
             (pending && (!ordinal || !stopped.fromRef ||
              !stopped.matches(stopped.raw,stopped.records)))) return false;
@@ -240,7 +250,7 @@ struct DisconnectedStep {
         auto &e=t.b.e;
         if (e.channel>1 || e.profile.key()!=1000 || e.profile.loadMask || e.profile.acMask ||
             (!t.out.traverse && e.selection!=pxieInputSetpoint(1000,e.rising?-16:16,e.channel,e.rising,PXIeStampAPI)) ||
-            !t.b.serial.identity(analogClock)) return false;
+            !t.b.serial.identity(e.io.clock())) return false;
         const unsigned other=e.profile.bias[e.channel][e.rising?down:up];
         const unsigned mid=e.profile.bias[e.channel][center];
         if (other<8192 || other>57344 || (e.rising?other+500>=mid:mid+500>=other)) return false;
@@ -271,7 +281,7 @@ struct DisconnectedStep {
         if (b.r.state==3) return !s.parked || !bias;
         uint32_t status=0;
         const auto prior=cursor;
-        if (b.r.state!=5 || !b.serial.command(2) || !b.serial.identity(analogClock) ||
+        if (b.r.state!=5 || !b.serial.command(2) || !b.serial.identity(e.io.clock()) ||
             !c.counts(cursor,s.stepCount) || s.stepCount!=unsigned(second) ||
             (second ? !s.secondProgress(c.timer.nowUS()-b.epoch) :
              (cursor<64 || cursor%8 || cursor>=passive::counterLimit)) ||
@@ -282,7 +292,7 @@ struct DisconnectedStep {
             if (elapsed<=start || elapsed>=start+(second?15000u:9000u) || prior ||
                 b.serial.offsets[e.channel]!=e.profile.bias[e.channel][center]) return false;
             const auto before=c.timer.nowUS();
-            if (!b.bias(e.channel,!e.rising) || !b.serial.identity(analogClock) ||
+            if (!b.bias(e.channel,!e.rising) || !b.serial.identity(e.io.clock()) ||
                 b.serial.offsets[e.channel]!=s.testBefore) return false;
             const auto spent=c.timer.nowUS()-before;
             if (spent<30000 || spent>40000) return false;
@@ -296,7 +306,7 @@ struct DisconnectedStep {
                         elapsed>=9000)) return false;
         when=uint32_t(elapsed);
         const unsigned target=e.profile.bias[e.channel][s.traverse?(e.rising?up:down):center];
-        return b.serial.input(e.channel,target,latch,2) && b.serial.identity(analogClock) &&
+        return b.serial.input(e.channel,target,latch,2) && b.serial.identity(e.io.clock()) &&
             b.serial.offsets[e.channel]==target;
     }
 };
@@ -319,12 +329,14 @@ template<unsigned N> struct Series {
     fast::Controller::LastRead last{};
     bool hit() const {return result.status==passive::Status::recorded;}
     bool start(const Journal &book,uint64_t rollingStop,Choice c) {
-        if (stage || c.dual!=(N==2) || !c.valid() || !book.select(c.token(),c.test,choice)) return false;
+        if (stage || c.dual!=(N==2) || !c.valid() || !book.select(c.token(),c.test,choice,c.io)) return false;
+        result.frontend.edge.io.code=c.io;
         auto &h=result.frontend.edge.control.handoff;
         if (book.pending) h=book.stopped;
         else if (rollingStop) h={rollingStop,0,false};
         result.liveReference=true;
         result.priorPairStamp=book.pairStamp && h.active();
+        result.priorPinPairStamp=book.pinPairStamp && h.active();
         result.liveDepth=choice.depth();
         result.heldReference=c.hold;
         result.traverse=c.traverse;
@@ -363,14 +375,14 @@ template<unsigned N> struct Series {
         const auto &d=result.timing;
         if (stage!=3 || book.ordinal+1!=choice.ordinal || e.profile.key()!=1000 ||
             !(result.liveDepth==choice.depth()) || result.wait.holdoff.code!=choice.holdoff ||
-            e.selection!=choice.key || e.profile.acMask || e.profile.loadMask ||
+            e.selection!=choice.key || e.io.code!=choice.io || e.profile.acMask || e.profile.loadMask ||
             !record::inputMatches(r.status,0) || !record::inputMatches(result.latchedStatus,0) ||
             !idleReceiver(e.after) || e.active.output || e.after.output || r.emitted ||
             r.afterRaw>=result.cursorBound() || r.afterRecords>N ||
             choice.incomplete!=result.incompleteTest) return false;
         if (hit()) {
             if (choice.incomplete || !result.received() ||
-                !index.parseLive(d.events,d.changed,e.bounds,result.wait.window,nullptr,choice.hold,choice.depth())) return false;
+                !index.parseLive(d.events,d.changed,e.bounds,result.wait.window,nullptr,choice.hold,choice.depth(),e.io.plan.digital)) return false;
             const auto &a=*index.at(0);
             if ((book.lastReference && (a.start<=book.lastReference ||
                  a.start-book.lastReference<PXIeCrossPostTicks)) ||
@@ -478,7 +490,8 @@ template<unsigned N> struct Series {
         header[13]=r.afterRaw;
         header[14]=book.lastReference;
         header[15]=hit()?index.at(N-1)->reference:0;
-        if (hit()) for (unsigned i=0;i<5;++i) header[16+i]=d.events[i];
+        const unsigned events=e.io.plan.digital ? 4u:5u;
+        if (hit()) for (unsigned i=0;i<events;++i) header[16+i]=d.events[i];
         header[21]=choice.hold ? uint64_t(result.cancelled):result.testCursor;
         header[22]=pair(result.testUS,result.testBefore);
         header[23]=pair(r.ratio,d.zeroCreditChecks);
@@ -487,12 +500,12 @@ template<unsigned N> struct Series {
                         ? 6:r.handoff.fromPair ? 2:0);
         header[26]=pair(e.clockBefore,e.clockActive);
         header[27]=pair(e.commands,e.serialWrites);
-        header[28]=pair(result.armUS,r.emitted);
+        header[28]=pair(result.armUS,e.io.code);
         header[29]=r.raw;
         header[30]=pair(uint32_t(r.afterRecords),result.latchProof);
         header[31]=pair(d.bus.masterUS,e.waitUS);
         if constexpr (N==2) {
-            if (hit()) for (unsigned i=0;i<5;++i) header[32+i]=d.events[5+i];
+            if (hit()) for (unsigned i=0;i<events;++i) header[32+i]=d.events[events+i];
             header[37]=pair(counts[0],counts[1]);
             header[38]=result.secondCursor;
             header[39]=pair(result.secondTestUS,result.secondBiasUS);
@@ -505,7 +518,8 @@ template<unsigned N> struct Series {
         __builtin_memcpy(reply,header,sizeof(uint64_t)*16);
         book.ordinal=choice.ordinal;
         book.pending=true;
-        book.pairStamp=hit() ? N==2:d.preArmCount==80;
+        book.pairStamp=hit() ? N==2 && !e.io.plan.digital:d.preArmCount==80;
+        book.pinPairStamp=hit() ? N==2 && e.io.plan.digital:d.preArmCount==64;
         book.stopped={r.afterRaw,r.afterRecords,false,true,N==2};
         if (hit()) book.lastReference=header[15];
         stage=8;

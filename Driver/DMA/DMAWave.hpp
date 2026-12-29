@@ -2,6 +2,7 @@
 #include "DMALink.hpp"
 #include "../../Shared/Headers/StreamFlow.h"
 #include "../../Shared/Headers/BulkFlow.h"
+#include "../../Shared/Headers/RollingRing.h"
 
 namespace topaz::dma {
 // Metadata has a shorter lifetime than the two private streaming buffers.
@@ -25,6 +26,7 @@ struct WaveState {
     // Bit 15 in their long-window and active ring receipts records a wait.
     // Bits 9...14 remain reserved. The two ready states remain unmodified.
     bool deferred53=false, jointWindow=false, rollingWindow=false, liveRefWindow=false;
+    PXIeRollingDMA progress{};
     // Nonzero only when a 0x53 confirmation invalidated a ready first read.
     // Keep this separate from the two accepted samples in the wire receipt.
     uint32_t discardedSeek=0;
@@ -344,6 +346,7 @@ struct WaveTransfer : WaveState {
             !io.readAddress(0x21a0,n) || n || !active(io)) return false;
         flags|=streaming;
         streamStart=status;
+        if (rollingWindow) progress.issuedUS=io.timer.nowUS();
         io.put(0x21088,0x10); // k1172, only after DMA start
         flags|=issued;
         return true;
@@ -358,9 +361,19 @@ struct WaveTransfer : WaveState {
         while (polls<1024 && active(io) && io.timer.nowUS()<deadline) {
             ++polls;
             uint32_t remaining;
+            const auto sampled=rollingWindow ? io.timer.nowUS():0;
             if (!state(io) || !io.readAddress(0x21a0,n) || n>target || n<observed ||
                 !io.get(credit,remaining) || remaining>left || n+remaining>target) return false;
             observed=uint32_t(n);
+            if (rollingWindow && n && n<target) {
+                if (!progress.firstBytes) {
+                    progress.firstBytes=observed;
+                    progress.firstUS=progress.lastUS=io.timer.nowUS();
+                } else {
+                    progress.lastUS=sampled;
+                }
+                progress.lastBytes=observed;
+            }
             left=remaining;
             if (polls==1) { firstCount=observed; firstLeft=left; }
             if (n==target && !left) {
@@ -369,7 +382,10 @@ struct WaveTransfer : WaveState {
                     !io.get(credit,left) || left || !io.get(0xa4,finalGate) ||
                     finalGate!=link::ioMaster || !active(io)) return false;
                 if (io.timer.nowUS()>=deadline) return false;
-                if (target==limit) flags|=received;
+                if (target==limit) {
+                    flags|=received;
+                    if (rollingWindow) progress.doneUS=io.timer.nowUS();
+                }
                 return true;
             }
             io.timer.pause();

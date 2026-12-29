@@ -174,9 +174,12 @@ enum PXIeHost {
         help += "\nPXIeHost desk-trigger                 Open the Live hardware trigger window without arming a card"
         help += "\nPXIeHost module-prepare-disconnected|module-reset <port> <0xentryID> <serviceID>   Commission or release a single idle module"
         help += "\nPXIeHost module-live <port> <0xentryID> <serviceID> <rate MB/s> <window MiB> <500..60000 ms>    Independent rolling RAM capture, receipt only"
+        help += "\nPXIeHost group-live <sourcePort> <0xentryID> <serviceID> <listenerPort> <0xentryID> <serviceID> <per-card MB/s> <MiB> <500..60000 ms>    PXI_Trig0, two RAM rings, DMA receipts only"
         help += "\nPXIeHost live-ref <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Hardware reference, ±250 mV in 2.5 mV steps"
         help += "\nPXIeHost live-ref-hold <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Up to 4 s per arm. Ctrl-C requests STOP."
-        help += "\nPXIeHost live-ref-fast <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Keep fixed analog settings between arms and report timing. Ctrl-C requests STOP."
+        help += "\nPXIeHost live-ref-fast <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1 rising|falling <mV|ttl> 4096|16384|65536 <1..1000 arms>    Ctrl-C requests STOP."
+        help += "\nFront I/O requires pre25|pre50|pre75. Use ttl for a digital input. TRIG uses 25 mV steps. Append [reject-hf|reject-lf] [out0:EVENT|out1:EVENT] [clk-out] last. Outputs are active during acquisition only."
+        help += "\nEVENT is advance-ready, start-ready, started, done, end-record, arm-ready or reference-ready."
         help += "\nPXIeHost live-ref-span-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-60..60 mV> 4096|16384|65536 1    Full internal offset transition with all cables disconnected."
         help += "\nPXIeHost live-ref-calibrate-disconnected <port> <0xentryID> <serviceID> [0|1 rising|falling]    Verify one comparator with 54 disconnected transitions (default CH 1 falling). Passive requests within ±40 mV use the result on this binding."
         help += "\nPXIeHost live-ref-bench-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-40 rising or 40 falling> 4096|16384|65536 <1..64>    Repeated internal steps with all cables disconnected."
@@ -315,8 +318,10 @@ enum PXIeHost {
             try emit(interruptibleStream {try LiveRefCLI.calibrate(args,stop:$0)})
         case ("module-live",7):
             try emit(interruptibleStream {try LiveRefCLI.rolling(args,stop:$0)})
-        case ("live-ref",9...11),("live-ref-hold",9...11),("live-ref-fast",9...13),("live-ref-test-disconnected",9...10),
-             ("live-ref-span-disconnected",9...11),("live-ref-bench-disconnected",9...12):
+        case ("group-live",10):
+            try emit(interruptibleStream {try LiveRefCLI.rollingPair(args,stop:$0)})
+        case ("live-ref",9...11),("live-ref-hold",9...11),("live-ref-fast",9...16),("live-ref-test-disconnected",9...10),
+             ("live-ref-span-disconnected",9...11),("live-ref-bench-disconnected",9...14):
             try emit(interruptibleStream {try LiveRefCLI.run(args,stop:$0)})
         case ("group-check",2):
             try emit(FleetInspection.check(FleetProfile.load(urls[0]),on:Chassis.scanForDesk().chassis))

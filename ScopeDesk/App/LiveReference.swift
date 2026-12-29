@@ -1,5 +1,37 @@
 import Foundation
 
+struct LiveRefIO: Equatable, Sendable, Encodable {
+    enum Source:UInt32,Sendable,Encodable,CaseIterable {case local,trig,pfi0,pfi1}
+    enum Reject:UInt32,Sendable,Encodable,CaseIterable {case off,high,low}
+    enum Event:UInt32,Sendable,Encodable,CaseIterable {
+        case off,advanceReady,startReady,started,done,endRecord,armReady,referenceReady
+        var argument:String {
+            ["off","advance-ready","start-ready","started","done","end-record","arm-ready","reference-ready"][Int(rawValue)]
+        }
+    }
+    var source:Source = .local
+    var reject:Reject = .off
+    var event:Event = .off
+    var pin:UInt32=0
+    var clockOut=false
+    var digital:Bool {source == .pfi0 || source == .pfi1}
+    var analogCorrection:Bool {source == .local && reject == .off}
+    var drives:Bool {event != .off || clockOut}
+    var key:UInt32 {pxieLiveIOKey(source.rawValue,reject.rawValue,pin,event.rawValue,clockOut ? 1:0)}
+    var scalar:UInt64? {key==0 ? nil:UInt64(key)}
+    var levelScale:Int {source == .trig ? 10:1}
+    var clock:Int {(digital ? 0x10df:0x11df) & ~(clockOut ? 4:0)}
+    var eventBytes:Int {digital ? 32:40}
+    func label(_ input:Int)->String {
+        switch source {
+        case .local:return "CH \(input)"
+        case .trig:return "TRIG"
+        case .pfi0:return "PFI 0"
+        case .pfi1:return "PFI 1"
+        }
+    }
+}
+
 /// A single card's comparator, rearmed only after the previous STOP.
 /// Only an explicit disconnected diagnostic may step an offset DAC.
 struct LiveRefSettings: Equatable, Sendable {
@@ -20,6 +52,7 @@ struct LiveRefSettings: Equatable, Sendable {
     var dual=false
     var incompleteTest=false
     var holdoff:InputHoldoff = .off
+    var io=LiveRefIO()
     var segments:Int {dual ? 2:1}
     var headerWords:Int {dual ? PXIeLiveRefPairWords:PXIeLiveRefWords}
     var diagnosticSteps:Int {diagnostic ? (incompleteTest ? 1:segments):0}
@@ -36,9 +69,14 @@ struct LiveRefSettings: Equatable, Sendable {
     var leadTicks:Int {quarter==0 ? PXIeCrossPreTicks:(transferGroups+visibleBefore/2)/8}
     var trailTicks:Int {quarter==0 ? PXIeCrossPostTicks:(2*transferGroups-visibleBefore/2)/8+9}
     var deadline:InputDeadline {diagnostic && !batch ? .standard:.long}
-    var levelMV:Double {Double(steps)*2.5}
+    var levelMV:Double {Double(steps)*2.5*Double(io.levelScale)}
     var programmedMV:Double {levelMV+Double(correction?.shift(steps) ?? 0)*2.5}
     var choice:SenseChoice? {
+        guard io.key != UInt32.max,
+              io.key==0 || (batch && quarter>0 && !incompleteTest && (!diagnostic || io.analogCorrection)),
+              io.source == .local || input==0,
+              !io.digital || (steps==0 && hysteresis == .automatic),
+              io.analogCorrection || correction==nil else {return nil}
         guard id.valid,Self.sizes.contains(points),(0...3).contains(quarter),!batch || (diagnostic != hold && !traverse),
               !dual || (batch && quarter>0),
               holdoff == .off || (dual && holdoff.fits(.two,deadline:.long)),
@@ -157,24 +195,37 @@ struct LiveRefDecoder {
         self.settings=settings
         commands=budget.commands
         waitUS=budget.waitUS
-        entryCommands=13+(budget.commands-21)/2
-        var entry=21500
+        let io=settings.io
+        entryCommands=13+(budget.commands-21)/2+(io.source == .trig ? 4:io.digital ? -6:0)
+        var entry=21500+(io.source == .trig ? 40650:io.digital ? -1000:0)
         for input in 0...1 {
             guard let cap=TomicPosition.zero.compensation(p,input:input) else {throw LiveRefFrame.invalid}
             let change=(budget.centers[input]==32768 ? 0:30000)+(cap.code==0 ? 0:10000)
             entry+=Int(pxieTomicHeldWait(1000,0,0,UInt32(input),UInt32(change),0))
         }
         entryWaitUS=entry
-        lowDAC=Int(trigger.lowDAC)
-        highDAC=Int(trigger.highDAC)
-        activeMV=(choice.rising ? trigger.highV:trigger.lowV)*1000
-        rearmMV=(choice.rising ? trigger.lowV:trigger.highV)*1000
+        if io.key != 0 {
+            guard let route=p.liveIO(code:io.key,key:choice.key) else {throw LiveRefFrame.invalid}
+            lowDAC=Int(route.low)
+            highDAC=Int(route.high)
+            activeMV=route.tripModel*1000
+            rearmMV=route.resetModel*1000
+        } else {
+            lowDAC=Int(trigger.lowDAC)
+            highDAC=Int(trigger.highDAC)
+            activeMV=(choice.rising ? trigger.highV:trigger.lowV)*1000
+            rearmMV=(choice.rising ? trigger.lowV:trigger.highV)*1000
+        }
         tdc=t
     }
 
     /// Exactly one START and one STOP enclose these three independent tags.
     /// Decode by identity without reordering the archived receipt.
-    static func segment(_ words:ArraySlice<UInt64>)->TimedSegment? {
+    static func segment(_ words:ArraySlice<UInt64>,digital:Bool=false)->TimedSegment? {
+        if digital {
+            guard words.count==5,words.last==0,words.prefix(4).map({$0>>61})==[2,3,7,4] else {return nil}
+            return TimedSegment.decode(Array(words.prefix(4)),routed:true,records:1)?.first
+        }
         guard words.count==5,let first=words.first,first>>61==2,let end=words.last,end>>61==4 else {return nil}
         let triplet=words.dropFirst().dropLast()
         guard let ref=triplet.first(where:{$0>>61==3}),let sync=triplet.first(where:{$0>>61==7}),
@@ -202,10 +253,17 @@ struct LiveRefDecoder {
               ref<1<<61,segment.sync==segment.reference,
               prior==0 || (start>prior && start-prior>=UInt64(PXIeCrossPostTicks)),
               ref-start>=UInt64(lead),ref-start<=UInt64(limit)*157+512,
-              let stop=Int(segment.stopCount),let fine=segment.tdc.flatMap({UInt64($0)}),
-              tdc.lowerBound>=60,tdc.upperBound<=200,
-              let timing=AnalogTiming(start:start,reference:ref,fine:fine,bounds:tdc,divisor:1)
+              let stop=Int(segment.stopCount),tdc.lowerBound>=60,tdc.upperBound<=200
         else {throw bad}
+        let timing:AnalogTiming
+        if settings.io.digital {
+            guard segment.tdc==nil,let t=AnalogTiming(digitalStart:start,reference:ref) else {throw bad}
+            timing=t
+        } else {
+            guard let fine=segment.tdc.flatMap({UInt64($0)}),
+                let t=AnalogTiming(start:start,reference:ref,fine:fine,bounds:tdc,divisor:1) else {throw bad}
+            timing=t
+        }
         let required=Int(ref-start)+trail
         let first=timing.referenceGroup-lead*8
         guard first>=0,(required...required+8).contains(stop) else {throw bad}
@@ -234,7 +292,8 @@ struct LiveRefDecoder {
         if stamps[4]>>61==2 && stamps[5]>>61==4 {stamps.swapAt(4,5)}
         let readsA=Int(v[37]&0xffffffff),readsB=Int(v[37]>>32)
         guard readsA+readsB==Int(v[3]>>32),
-              let a=Self.segment(stamps[0...4]),let b=Self.segment(stamps[5...9]),
+              let a=Self.segment(stamps[0...4],digital:settings.io.digital),
+              let b=Self.segment(stamps[5...9],digital:settings.io.digital),
               let start=UInt64(a.start),let stop=UInt64(a.stopCount),let second=UInt64(b.start)
         else {throw bad}
         let t=try compactTiming(a,prior:prior,reads:readsA)
@@ -270,7 +329,9 @@ struct LiveRefDecoder {
         let hit=lo(3)>0,done=lo(4),duration=hi(4),polls=lo(12),seen=hi(8)
         let first=cycle?.firstOrdinal==ordinal
         let commandsBefore=settings.batch ? (first ? entryCommands:0):commands
-        let writesBefore=settings.batch ? (first ? 2*entryCommands+5:0):2*commands+8
+        let io=settings.io
+        let upper=io.digital ? 2:io.source == .trig ? 6:5
+        let writesBefore=settings.batch ? (first ? 2*entryCommands+upper:0):2*commands+8
         let waitBefore=settings.batch ? (first ? entryWaitUS:0):waitUS
         let moves=settings.traverse ? 3:2*settings.diagnosticSteps
         guard settings.batch==(cycle != nil) else {throw bad}
@@ -292,9 +353,10 @@ struct LiveRefDecoder {
               half(5,0)==lowDAC,half(5,1)==highDAC,
               half(5,2)==scales[0].offsetDAC,half(5,3)==scales[1].offsetDAC,
               half(6,0)==tdc.lowerBound,half(6,1)==tdc.upperBound,
-              hi(7)==1,lo(8)==0xc03,[2,0x3c076].contains(lo(9)),hi(9)==0x46,
+              hi(7)==1,lo(8)==0xc03,[2,0x3c076].contains(lo(9)),
+              hi(9)==(io.digital ? 3:0x46),
               lo(10)==0x3c076,hi(10)==0x10df,hi(11)==0,lo(23)==1,
-              lo(26)==0x10df,hi(26)==0x11df,hi(28)==0,
+              lo(26)==0x10df,hi(26)==io.clock,hi(28)==Int(io.key),
               lo(27)==commandsBefore+moves*3,hi(27)==writesBefore+moves*7,
               hi(31)==waitBefore+moves*30000,
               lo(28)>0,lo(28)<PXIeInputDefaultUS,(1...maxPolls).contains(polls),
@@ -329,12 +391,12 @@ struct LiveRefDecoder {
         if hit {
             guard done<armUS+(diagnostic ? 0:grace),
                   hi(6)==0x7fff,lo(7)==10,seen & ~0x468==0,seen&0x400 != 0,seen.nonzeroBitCount<=polls,
-                  lo(11)==40*settings.segments,(1..<50000).contains(hi(12)),v[13]==0,hi(23)==4,v[29]==0,
+                  lo(11)==io.eventBytes*settings.segments,(1..<50000).contains(hi(12)),v[13]==0,hi(23)==4,v[29]==0,
                   lo(30)==settings.segments,(1..<50000).contains(lo(31)) else {throw bad}
             if settings.dual {
                 (leading,time)=try pair(v,prior:prior,done:done)
             } else {
-                guard let segment=Self.segment(v[16...20]) else {throw bad}
+                guard let segment=Self.segment(v[16...20],digital:io.digital) else {throw bad}
                 let point:AnalogTiming
                 if settings.quarter==0 {
                     let record=try FullAnalogRecord(segment,after:prior==0 ? nil:prior,tdc:tdc,depth:.one,deadline:deadline,heldReference:hold)
@@ -422,7 +484,7 @@ struct LiveRefFrame: Sendable, Identifiable {
     // A linear estimate at the hardware timestamp. Never translate the
     // trace to force agreement with the nominal comparator setting.
     var measuredAtRef:Double? {
-        guard hit else {return nil}
+        guard hit,settings.io.analogCorrection else {return nil}
         let i=Int(zero)
         guard i>=0,i+1<points else {return nil}
         let a=value(i,input:settings.input)
@@ -470,7 +532,12 @@ struct LiveRefFrame: Sendable, Identifiable {
                   [0x13,0x93,0xd3].contains(first),[0x13,0x93,0xd3].contains(last) else {return false}
         } else if p["LiveRefSeekPolls"] != 0 || p["LiveRefLastMasterUS"] != 0 {return false}
         let stamps=Array(header[16...20])+(settings.dual ? Array(header[32...36]):[])
-        let order=hit ? stamps.reduce(0) {$0*10+Int($1>>61)} : 0
+        let order=hit ? stamps.filter{$0 != 0}.reduce(0) {$0*10+Int($1>>61)} : 0
+        if settings.io.key != 0 {
+            guard p["LiveRefIO"]==Int(settings.io.key),p["LiveRefPinsReleased"]==1,
+                  p["LiveRefInputActive"]==Int(header[9]>>32),p["LiveRefInputAfter"]==0x3c076,
+                  p["LiveRefClockActive"]==settings.io.clock,p["LiveRefClockAfter"]==0x10df else {return false}
+        }
         let cleared=header[25]>>32==6
         guard p["LiveRefInitialRaw"]==Int(header[24]),
               p["LiveRefInitialRecords"]==Int(header[25]&0xffffffff),
@@ -500,7 +567,7 @@ struct LiveRefFrame: Sendable, Identifiable {
         p["LiveRefHold"]==(settings.hold ? 1:0) && p["LiveRefCancelled"]==(cancelled ? 1:0) &&
         p["LiveRefState"]==(hit ? 10:5) && p["LiveRefReference"]==Int(lastReference) &&
         p["LiveRefElapsed"]==waitUS && p["LiveRefTransfers"]==transfers &&
-        p["LiveRefTimestampBytes"]==(hit ? 40*settings.segments:0) && p["LiveRefStage"]==8 &&
+        p["LiveRefTimestampBytes"]==(hit ? settings.io.eventBytes*settings.segments:0) && p["LiveRefStage"]==8 &&
         p["LiveRefFailure"]==0 && p["LiveRefRetained"]==0 && p["LiveRefRestored"]==1 &&
         p["PCICommand"]==0 && (p["RollingRound"] ?? 0)==epoch
     }

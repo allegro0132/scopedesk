@@ -34,13 +34,14 @@ struct EventBatch : Stamp {
     bool repeatedAnalog=false,repeatedLocal=false,repeatedListener=false;
     // Rolling readout leaves the waveform stream idle but supplies no
     // previous trigger timestamp or completed event batch.
-    bool liveHandoff=false,livePairStamp=false;
+    bool liveHandoff=false,livePairStamp=false,livePinPairStamp=false;
     bool afterReadout() const { return liveHandoff || previousReference!=0; }
     bool deferredBaseline(uint64_t bytes) const {
         if (liveHandoff)
             return deferred && !previousReference && !repeatedAnalog && !repeatedLocal &&
                 !repeatedListener && !(bytes&7) &&
-                (bytes<=Stamp::limit || (livePairStamp && bytes==80));
+                !(livePairStamp && livePinPairStamp) &&
+                (bytes<=Stamp::limit || (livePairStamp && bytes==80) || (livePinPairStamp && bytes==64));
         // B has four digital words per slot, A has five analog words.
         // Do not reuse a local two-slot counter on either endpoint.
         if (repeatedListener)
@@ -75,6 +76,12 @@ struct EventBatch : Stamp {
         if (!ok() || baselineChecks!=2 || !baseline ||
             tags!=PXIeEventTagMask || changed!=completeWords || left!=limit-8*completeWords) return false;
         return completeRecords(events,changed) && eventValue(2)>previousReference;
+    }
+    bool pinsReady() const {
+        return slots<=2 && !repeatedLocal && !repeatedListener && !repeatedAnalog && !previousReference &&
+            deferred && controllerHeld && !(statusAtCompletion&0x100) && zeroCreditChecks==4 &&
+            !preArmCredit && deferredBaseline(preArmCount) && ok() && baselineChecks==2 &&
+            tags==0x9c && changed==4*slots && left==limit-32*slots && eventValue(2);
     }
     // NI k8844 indexes the destination by the occurrence of each tag.
     // Do not assume that five consecutive words refer to one record.

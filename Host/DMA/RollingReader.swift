@@ -103,7 +103,7 @@ final class RollingReader: @unchecked Sendable {
     }
     #endif
 
-    private func consume(validated:(UInt64,UInt64)throws->Void={_,_ in}) throws {
+    private func consume(validated:(UInt64,UInt64,Int)throws->Void={_,_,_ in}) throws {
         let ordinal=UInt32(index)
         var path=PXIeRollingPath()
         guard PXIeRollingAt(rate.selector,ordinal,&path) != 0,
@@ -138,8 +138,7 @@ final class RollingReader: @unchecked Sendable {
         guard overlap<=samples.count else {throw RollingMemory.invalid}
         // A publication follows DMA completion, PCI master disable, guard
         // and seam checks in the driver. Check the publication, payload,
-        // overlap, offsets and absolute transfer order here before B may
-        // start. Retain A's slot until its private history copy is complete.
+        // overlap, offsets and absolute transfer interval before ACK.
         let count=Int(path.keep)
         guard path.skip+path.keep<=path.width else {throw RollingMemory.invalid}
         if path.part==PXIeTurnOrdinary {
@@ -151,7 +150,7 @@ final class RollingReader: @unchecked Sendable {
             guard count==0,(path.part==0 && tail.isEmpty) || (path.part==2 && !tail.isEmpty)
             else {throw RollingMemory.invalid}
         }
-        try validated(v[4],v[5])
+        try validated(v[4],v[5],transfer.masterUS)
         // Force a separate allocation before the driver can reuse this slot.
         prior=Data(bytes:address+samples.count-overlap,count:overlap)
         ack=receipt
@@ -309,8 +308,8 @@ final class RollingReader: @unchecked Sendable {
 }
 
 // The caller owns all reader mappings until all synchronous driver calls
-// have returned. The shared event defines sample index zero. Only one card
-// receives a DMA permit at a time, including both copies at every wrap.
+// have returned. The shared event defines sample index zero. A compatible
+// pair may read the same window concurrently, never different windows.
 extension RollingReader {
     private var regions:[Range<UInt>] {
         let a=UInt(bitPattern:header),b=UInt(bitPattern:control)
@@ -408,23 +407,43 @@ extension RollingReader {
             }
         }
         var index:UInt32=0
+        let formats=try boards.map {d -> UInt64 in
+            guard let t=PXIeRollingTransfersAt(d.header) else {throw RollingMemory.invalid}
+            let format=t.pointee.format
+            guard format==0 || format==PXIeRollingFormat(UInt32(d.selector)) else {throw RollingMemory.invalid}
+            return format
+        }
+        let parallel=boards.count==2 && formats.allSatisfy {$0 != 0}
+        var progress=RollingParallelDMA()
         var transferred=listeners.reduce(running[0].words[11]) {max($0,running[$1].words[7])}
         func permit(_ d:RollingReader) throws {
             guard !jobs.contains(where:{$0.ended}),LaunchExchange.stable(pages,offered:gates),
                   PXIeRollingPermit(d.header,d.control,d.selector,d.id,index)==1 else {throw RollingMemory.invalid}
         }
         while true {
+            let floor=transferred
             try permit(boards[0])
+            if parallel {try permit(boards[1])}
+            var source=PXIeRollingDMA()
             for (i,d) in boards.enumerated() {
                 try until {PXIeRingCount(d.header)==index+1}
                 try autoreleasepool {
-                    try d.consume {first,last in
+                    try d.consume {first,last,master in
                         let arm=running[i].words[12]
-                        guard last<=UInt64.max-arm,arm+first>=transferred else {throw StartProof.invalid}
-                        transferred=arm+last
-                        // Only CPU work overlaps the next member's DMA.
-                        // All ACKs are required before the next index.
-                        if i+1<boards.count {
+                        guard last<=UInt64.max-arm,arm+first >= (parallel ? floor:transferred),
+                              PXIeRollingTransfersAt(d.header)?.pointee.format==formats[i] else {throw StartProof.invalid}
+                        transferred=max(transferred,arm+last)
+                        if formats[i] != 0 {
+                            var slot=PXIeRollingDMA()
+                            guard PXIeRollingProgress(d.header,index,&slot)==1,
+                                  PXIeRollingDMAValid(&slot,index,UInt32(d.rate.block+PXIeStreamOverlap),
+                                      arm+first,arm+last,UInt64(master))==1 else {throw StartProof.invalid}
+                            if parallel {
+                                if i==0 {source=slot} else {progress.include(source,slot)}
+                            }
+                        }
+                        // Older drivers and larger fan-outs retain serial permits.
+                        if !parallel && i+1<boards.count {
                             guard PXIeRingState(d.header)==PXIeRingRunning,PXIeDuoCancelled(d.control)==0,
                                   PXIeRingCopied(d.control)==index,PXIeRingStopping(d.control)==0 else {throw RollingMemory.invalid}
                             try permit(boards[i+1])
@@ -450,7 +469,9 @@ extension RollingReader {
             guard final.finishes(running[i]),try d.proof(false)==running[i],
                   PXIeDuoCancelled(d.control)==0,PXIeDuoReleased(d.control)==index,
                   PXIeDuoOffer(d.header)==index+1,final.words[31]>=transferred else {throw StartProof.invalid}
-            return try d.finish(jobs[i].value(),elapsed:elapsed,launch:final)
+            var report=try d.finish(jobs[i].value(),elapsed:elapsed,launch:final)
+            if parallel {report.parallelDMA=progress}
+            return report
         }
         for i in listeners {
             guard try reports[0].validatePair(reports[i])==starts[i-1] else {throw StartProof.invalid}

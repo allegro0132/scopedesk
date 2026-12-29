@@ -41,7 +41,7 @@ extension RollingTests {
         }
         deinit {control.deallocate();data.deallocate()}
 
-        func play(_ fault:PairFault,watch:Endpoint?=nil) throws -> [UInt64] {
+        func play(_ fault:PairFault,watch:Endpoint?=nil,parallel:Bool=false,corrupt:Bool=false) throws -> [UInt64] {
             let b=card=="B"
             let start=DispatchTime.now().uptimeNanoseconds
             var success=false
@@ -62,6 +62,9 @@ extension RollingTests {
             header.pointee.limit=UInt32(PXIeRollingMaxFrames)
             header.pointee.divisor=UInt32(rate.divisor)
             header.pointee.duo=info.method
+            if parallel {
+                data.storeBytes(of:PXIeRollingFormat(info.method),toByteOffset:PXIeRollingDMAOffset,as:UInt64.self)
+            }
             let gates=PXIeDuoStartGates(request)!
             mockRollingState(header,UInt32(PXIeRingRunning))
             for i in 0..<(b ? PXIeLaunchListenSteps:PXIeLaunchSteps) {
@@ -107,7 +110,20 @@ extension RollingTests {
                         if b && i==count-3 && fault == .wrongTail {payload.storeBytes(of:UInt64.max,toByteOffset:0,as:UInt64.self)}
                         if b && i==count-4 { memory.requestStop() }
                         if let watch,fault == .none {
-                            precondition(PXIeDuoReleased(watch.request)==i)
+                            if parallel {
+                                // A cannot publish before B has its same-index grant.
+                                try wait {PXIeDuoReleased(watch.request)==ticket}
+                            } else {precondition(PXIeDuoReleased(watch.request)==i)}
+                        }
+                        if parallel {
+                            var t=PXIeRollingDMA()
+                            t.index=UInt32(i)
+                            t.bytes=UInt32(width)
+                            t.issuedUS=initial[12]+words[4]
+                            t.doneUS=t.issuedUS+1
+                            if b && corrupt && i==2 {t.index-=1}
+                            data.storeBytes(of:t,toByteOffset:PXIeRollingDMAOffset+8 +
+                                (i%PXIeBulkSlots)*MemoryLayout<PXIeRollingDMA>.stride,as:PXIeRollingDMA.self)
                         }
                         if !b && i==0 && fault == .badATime {
                             words[1]=101;words[2]=102;words[4]=103;words[5]=104
@@ -141,7 +157,8 @@ extension RollingTests {
         }
     }
 
-    static func pairedSchedule(_ directory:URL,_ fault:PairFault,rate:RollingRate) throws -> SD200LiveRecording {
+    static func pairedSchedule(_ directory:URL,_ fault:PairFault,rate:RollingRate,
+                               parallel:Bool=false,corrupt:Bool=false) throws -> SD200LiveRecording {
         let a=try RollingMemory(rate:rate,capacityMiB:16,paired:true)
         let b=a.companion!
         let first=try Endpoint(directory,"A",a)
@@ -155,7 +172,9 @@ extension RollingTests {
             }
         }
         let reports=try RollingReader.runPair([first.reader,second.reader],durationUS:nil,
-                         now:{first.initial[11]},perform:[{try first.play(fault,watch:second)},{try second.play(fault)}])
+                         now:{first.initial[11]},perform:[{try first.play(fault,watch:second,parallel:parallel)},
+                                {try second.play(fault,parallel:parallel,corrupt:corrupt)}])
+        precondition(!corrupt && reports.allSatisfy {$0.parallelDMA==(parallel ? RollingParallelDMA():nil)})
         precondition(fault == .none && reports.count==2 && reports[0].frames==38 && reports[0].laps==1)
         try a.seal(reports[0]);try b.seal(reports[1])
         let peer=try SD200LiveRecording(memory:b,scale:nil)
@@ -403,6 +422,15 @@ extension RollingTests {
 
     static func pairedMatrix(_ folder:URL,rate:RollingRate) throws {
         if rate == .mb200 {
+            var a=PXIeRollingDMA(),b=PXIeRollingDMA(),summary=RollingParallelDMA()
+            a.firstUS=50;a.lastUS=190;a.firstBytes=8;a.lastBytes=96
+            b.firstUS=100;b.lastUS=220;b.firstBytes=64;b.lastBytes=96
+            summary.include(a,b)
+            b.firstUS=190;summary.include(a,b)
+            b.lastBytes=64;summary.include(a,b)
+            precondition(summary.measured==2 && summary.overlapping==1 && summary.maximumUS==90 && summary.overlapUS==90)
+            expectFailure {try pairedSchedule(folder,.none,rate:rate,parallel:true,corrupt:true)}
+            _=try pairedSchedule(folder,.none,rate:rate)
             try fanout(folder,fault:.none)
             for fault:PairFault in [.missingPeer,.lostFrame,.wrongBoard,.otherLaunch,.stopMismatch] {
                 expectFailure {try fanout(folder,fault:fault)}
@@ -410,7 +438,7 @@ extension RollingTests {
         }
         try pairedPreview()
         expectFailure {try RollingMemory(rate:.mb667,capacityMiB:16,paired:true)}
-        let saved=try pairedSchedule(folder,.none,rate:rate)
+        let saved=try pairedSchedule(folder,.none,rate:rate,parallel:true)
         for item in [saved.receipt,saved.companion!.receipt] {
             let warm=rate == .mb270 || rate == .mb278 ||
                 (rate == .mb250 && item.card=="A") || (rate == .mb263 && item.card=="B")
@@ -450,6 +478,6 @@ extension RollingTests {
         for failure in PairFault.allCases where failure != .none {
             autoreleasepool {expectFailure {try pairedSchedule(folder,failure,rate:rate)}}
         }
-        print("Validated paired \(rate.rawValue) start, serialized DMA, 4 channels, \(saved.receipt.frames) windows, stop mid-wrap, replay, CSV and \(PairFault.allCases.count-1) faults")
+        print("Validated paired \(rate.rawValue) start, parallel DMA, 4 channels, \(saved.receipt.frames) windows, stop mid-wrap, replay, CSV and \(PairFault.allCases.count-1) faults")
     }
 }

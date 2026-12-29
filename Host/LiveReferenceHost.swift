@@ -229,6 +229,22 @@ enum LiveRefCLI {
         }
         return result.tracks[0].recording.receipt
     }
+    static func rollingPair(_ args:[String],stop:StreamStop) throws -> [RollingReceipt] {
+        guard args.count==10,args[0]=="group-live",let mb=Int(args[7]),let rate=RollingRate(rawValue:mb),
+              rate.pairSelector != nil,let size=Int(args[8]),(16...512).contains(size),
+              let duration=UInt64(args[9]),(500...60000).contains(duration) else {throw SD200Plan.changed}
+        let ids=try [pin(args),pin([args[0]]+Array(args[4...6]))]
+        let members=ids.map {FleetPlan.Member(id:$0,rate:rate,windowMiB:size)}
+        let plan=FleetPlan(id:UUID(),name:"Live DMA",members:members,timing:.sharedStart,source:ids[0])
+        try plan.validate()
+        let result=try FleetRun(plan).run(durationUS:duration*1000,stop:stop)
+        guard result.missing.isEmpty,result.tracks.map(\.id)==ids,result.starts.count==1 else {
+            throw RollingMemory.invalid
+        }
+        let reports=result.tracks.map {$0.recording.receipt}
+        try reports[0].validatePair(reports[1])
+        return reports
+    }
     struct Signal:Encodable {
         let input:Int
         let minMV,maxMV,beforeMV,afterMV:Double
@@ -241,6 +257,7 @@ enum LiveRefCLI {
             let count=x.count/8
             beforeMV=x.prefix(count).reduce(0,+)/Double(count)
             afterMV=x.suffix(count).reduce(0,+)/Double(count)
+            guard frame.settings.io.analogCorrection else {nearestCrossingNS=nil;return}
             let trigger=frame.activeMV,rising=frame.settings.rising
             var best:Double?
             for j in 1..<x.count {
@@ -257,7 +274,7 @@ enum LiveRefCLI {
         let ordinal:Int,triggered:Bool,cancelled:Bool,waitUS:Int,elapsedUS:Int,pointsPerInput:Int,reads:Int
         let pretriggerPoints:Int,preTicks:Int,postTicks:Int
         let reference:UInt64?,tdcOffsetPS:Double?,diagnosticStepUS:Int
-        let activeMV:Double,rearmMV:Double
+        let activeMV:Double?,rearmMV:Double?
         let cycle:LiveRefCycle?
         let signals:[Signal]
         let proof:[String]
@@ -284,10 +301,10 @@ enum LiveRefCLI {
             postTicks=f.settings.trailTicks
             reads=f.transfers
             reference=f.timing?.referenceTicks
-            tdcOffsetPS=f.timing?.nominalOffsetPS
+            tdcOffsetPS=f.settings.io.digital ? nil:f.timing?.nominalOffsetPS
             diagnosticStepUS=Int(f.header[22]&0xffffffff)
-            activeMV=f.activeMV
-            rearmMV=f.rearmMV
+            activeMV=f.settings.io.digital ? nil:f.activeMV
+            rearmMV=f.settings.io.digital ? nil:f.rearmMV
             cycle=f.cycle
             signals=f.hit ? [Signal(f,0),Signal(f,1)]:[]
             proof=f.header.map {"0x"+String($0,radix:16)}
@@ -295,7 +312,7 @@ enum LiveRefCLI {
             diagnosticScales=f.settings.diagnostic && f.hit ? f.scales:nil
             partial=f.partial
             firstReference=f.pair?.timing.referenceTicks
-            firstTDCOffsetPS=f.pair?.timing.nominalOffsetPS
+            firstTDCOffsetPS=f.settings.io.digital ? nil:f.pair?.timing.nominalOffsetPS
             firstSignals=f.firstFrame.map {[Signal($0,0),Signal($0,1)]}
             firstDiagnosticSamples=f.settings.diagnostic ? f.pair?.bytes:nil
             restartTicks=f.pair?.restartTicks
@@ -317,6 +334,8 @@ enum LiveRefCLI {
         let holdoffUS:Int
         let segmentsPerArm,partialArms,records:Int
         let incompleteTest:Bool
+        let frontIO:LiveRefIO?
+        let triggerSource:String
     }
     struct AlignmentReport:Encodable {
         let module:FleetBinding
@@ -342,18 +361,45 @@ enum LiveRefCLI {
         return AlignmentReport(module:id,correction:correction,points:entry.points,
                                receipts:frames.map(Receipt.init),verifiedUnmap:true)
     }
-    static func run(_ args:[String],stop:StreamStop) throws -> Summary {
+    static func parse(_ args:[String]) throws -> (LiveRefSettings,Int) {
+        guard (9...16).contains(args.count) else {throw LiveRefFrame.invalid}
         let id=try pin(args),diagnostic=args[0].hasSuffix("-disconnected")
         let bench=args[0]=="live-ref-bench-disconnected",fast=args[0]=="live-ref-fast"
         let span=args[0]=="live-ref-span-disconnected"
-        guard (9...13).contains(args.count),["rising","falling"].contains(args[5]),let input=Int(args[4]),
-              let uv=SenseChoice.microvolts(args[6]),uv%2500==0,
+        var io=LiveRefIO()
+        let input:Int
+        switch args[4] {
+        case "0","1":input=args[4]=="1" ? 1:0
+        case "trig" where fast:input=0;io.source = .trig
+        case "pfi0" where fast:input=0;io.source = .pfi0
+        case "pfi1" where fast:input=0;io.source = .pfi1
+        default:throw LiveRefFrame.invalid
+        }
+        let step=2500*io.levelScale
+        let level=io.digital ? (args[6]=="ttl" ? 0:nil):SenseChoice.microvolts(args[6])
+        guard ["rising","falling"].contains(args[5]),let uv=level,uv%step==0,
               let points=Int(args[7]),let cycles=Int(args[8]),(1...(bench ? 64:diagnostic ? 1:1000)).contains(cycles)
         else {throw LiveRefFrame.invalid}
-        var s=LiveRefSettings(id:id,input:input,rising:args[5]=="rising",steps:uv/2500,points:points,
+        var s=LiveRefSettings(id:id,input:input,rising:args[5]=="rising",steps:uv/step,points:points,
                               diagnostic:diagnostic,hold:args[0]=="live-ref-hold" || fast,
                               batch:bench || fast,traverse:span)
         var options=args.dropFirst(9)
+        if options.last=="clk-out" {
+            io.clockOut=true
+            options=options.dropLast()
+        }
+        if let word=options.last,word.hasPrefix("out0:") || word.hasPrefix("out1:") {
+            guard let event=LiveRefIO.Event.allCases.first(where:{$0.argument==word.dropFirst(5)}),
+                  event != .off else {throw LiveRefFrame.invalid}
+            io.event=event
+            io.pin=word.hasPrefix("out1:") ? 1:0
+            options=options.dropLast()
+        }
+        if options.last=="reject-hf" || options.last=="reject-lf" {
+            io.reject=options.last=="reject-hf" ? .high:.low
+            options=options.dropLast()
+        }
+        s.io=io
         if options.last=="pair" || options.last=="incomplete" {
             s.dual=true
             s.incompleteTest=options.last=="incomplete"
@@ -373,10 +419,15 @@ enum LiveRefCLI {
             else {throw LiveRefFrame.invalid}
             s.hysteresis=width
         }
-        if !diagnostic,(-16...16).contains(s.steps) {
+        if !diagnostic,io.analogCorrection,(-16...16).contains(s.steps) {
             s.correction=LiveRefAlignmentCache.load(id,source:s.source)
         }
         guard s.choice != nil else {throw LiveRefFrame.invalid}
+        return (s,cycles)
+    }
+    static func run(_ args:[String],stop:StreamStop) throws -> Summary {
+        let (s,cycles)=try parse(args)
+        let bench=s.diagnostic && s.batch,diagnostic=s.diagnostic,id=s.id,input=s.input
         var reports=[Receipt]()
         // Limit retained ADC data to the explicit bench (at most 16 MiB).
         // Do not scan voltages, interpolate crossings or encode a receipt
@@ -400,7 +451,8 @@ enum LiveRefCLI {
                        shortPretriggerPercent:s.quarter>0 ? s.quarter*25:nil,hysteresisPercent:s.hysteresis.percent,
                        holdoffUS:s.holdoff.us,
                        segmentsPerArm:s.segments,partialArms:reports.filter(\.partial).count,
-                       records:reports.filter(\.triggered).count*s.segments,incompleteTest:s.incompleteTest)
+                       records:reports.filter(\.triggered).count*s.segments,incompleteTest:s.incompleteTest,
+                       frontIO:s.io.key==0 ? nil:s.io,triggerSource:s.io.label(input))
     }
 }
 #endif

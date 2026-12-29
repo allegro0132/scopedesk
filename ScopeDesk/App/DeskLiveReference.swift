@@ -19,6 +19,28 @@ struct DeskLiveReferenceButton:View {
 @MainActor final class DeskLiveReceiver:ObservableObject,Identifiable {
     let id:FleetBinding
     @Published var input=0 {didSet {changeSource()}}
+    @Published var io=LiveRefIO()
+    var connector:Int {io.source == .local ? input:Int(io.source.rawValue)+1}
+    func selectConnector(_ index:Int) {
+        guard !running,(0...4).contains(index),index != connector else {return}
+        let previous=io
+        io.source = index<2 ? .local:index==2 ? .trig:index==3 ? .pfi0:.pfi1
+        if io.digital {
+            io.reject = .off
+            if io.pin==io.source.rawValue-2 {io.event = .off;io.pin=0}
+            hysteresis = .automatic
+            steps=0
+        } else if previous.source != io.source {
+            steps=0
+        }
+        input=index==1 ? 1:0
+    }
+    func setEvent(_ event:LiveRefIO.Event) {
+        guard !running else {return}
+        io.event=event
+        if event == .off {io.pin=0}
+        else if io.digital {io.pin=io.source == .pfi0 ? 1:0}
+    }
     @Published var rising=true {didSet {changeSource()}}
     @Published var steps=16 {didSet {checkLevel()}}
     @Published var points=16384
@@ -69,14 +91,14 @@ struct DeskLiveReferenceButton:View {
         // not silently switch to a different scale while moving the knob.
         if abs(steps)>16 && useCorrection {useCorrection=false}
     }
-    var corrected:Bool {useCorrection && correction?.source==source && abs(steps)<=16}
+    var corrected:Bool {io.analogCorrection && useCorrection && correction?.source==source && abs(steps)<=16}
     var levelRange:ClosedRange<Int> {
         corrected ? -16...16 : LiveRefSettings.stepRange(rising:rising,hysteresis:hysteresis)
     }
     var settings:LiveRefSettings {
         LiveRefSettings(id:id,input:input,rising:rising,steps:steps,points:points,hold:true,batch:true,
                         correction:corrected ? correction:nil,quarter:quarter,hysteresis:hysteresis,dual:dual,
-                        holdoff:dual ? pairHoldoff:.off)
+                        holdoff:dual ? pairHoldoff:.off,io:io)
     }
     var showing:LiveRefFrame? {
         if let position,let f=history.frames.first(where:{$0.id==position}) {return f}
@@ -99,7 +121,7 @@ struct DeskLiveReferenceButton:View {
         correction=LiveRefAlignmentCache.load(id,source:source)
     }
     func calibrate(_ console:DeskFleetConsole) {
-        guard !running,source.valid,!console.reserved.contains(id),
+        guard !running,source.valid,io.analogCorrection,!io.drives,!console.reserved.contains(id),
               console.rows.contains(where:{$0.id==id && $0.liveRefAvailable}) else {return}
         let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation,selected=source
         stop=cancel
@@ -272,7 +294,7 @@ private struct DeskLiveRefDetails:View {
     @State private var confirmingAlignment=false
     private var row:FleetDevice? {console.rows.first {$0.id==rx.id}}
     private var canStart:Bool {
-        row?.liveRefAvailable==true && !console.reserved.contains(rx.id) && !rx.running
+        row?.liveRefAvailable==true && !console.reserved.contains(rx.id) && !rx.running && rx.settings.choice != nil
     }
     private var blocked:String? {
         if rx.running {return nil}
@@ -303,6 +325,7 @@ private struct DeskLiveRefDetails:View {
                         .foregroundStyle(DeskColor.muted).lineSpacing(3)
                     Divider()
                     setup.disabled(rx.running)
+                    frontConnectors.disabled(rx.running)
                     if let issue=rx.message ?? blocked {
                         Text(verbatim:issue).foregroundStyle(DeskColor.amber).textSelection(.enabled)
                     }
@@ -316,6 +339,11 @@ private struct DeskLiveRefDetails:View {
             .safeAreaInset(edge:.bottom,spacing:0) {
                 VStack(spacing:0) {
                     Divider()
+                    if rx.io.drives {
+                        Text(verbatim:[rx.io.event == .off ? nil:"PFI \(rx.io.pin) · "+eventName(rx.io.event),
+                                       rx.io.clockOut ? "CLK OUT":nil].compactMap{$0}.joined(separator:"  •  "))
+                            .font(.caption.bold()).foregroundStyle(DeskColor.amber).padding(.top,8)
+                    }
                     actions.padding(14)
                 }.background(DeskColor.panel)
             }
@@ -343,33 +371,23 @@ private struct DeskLiveRefDetails:View {
     private var setup:some View {
         VStack(alignment:.leading,spacing:10) {
             Text(L("Trigger source")).font(.headline)
-            Picker(L("Trigger source"),selection:$rx.input) {
+            Picker(L("Trigger source"),selection:Binding(get:{rx.connector},set:rx.selectConnector)) {
                 Text(verbatim:"CH 0").tag(0)
                 Text(verbatim:"CH 1").tag(1)
-            }.labelsHidden().pickerStyle(.segmented)
+                Text(verbatim:"TRIG · BNC").tag(2)
+                Text(verbatim:"PFI 0").tag(3)
+                Text(verbatim:"PFI 1").tag(4)
+            }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("desk.liveRef.source")
             Picker(L("Edge"),selection:$rx.rising) {
                 Text(L("Rising")).tag(true)
                 Text(L("Falling")).tag(false)
             }.labelsHidden().pickerStyle(.segmented)
-            HStack {
-                Text(L("Level"))
-                Spacer()
-                Text(verbatim:SenseChoice.text(mv:rx.settings.levelMV)+" mV").font(mono(14,.semibold))
-                    .foregroundStyle(DeskColor.trace("A\(rx.input)"))
-                Stepper(L("Level"),value:$rx.steps,in:rx.levelRange).labelsHidden()
+            if rx.io.digital {
+                Text(L("Digital input · TTL · 6.4 ns timestamp steps. CH 0 and CH 1 are both recorded."))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
+            } else {
+                triggerLevel
             }
-            Slider(value:Binding(get:{Double(rx.steps)},set:{rx.steps=Int($0.rounded())}),
-                   in:Double(rx.levelRange.lowerBound)...Double(rx.levelRange.upperBound),step:1)
-                .accessibilityLabel(L("Level"))
-            HStack {
-                Text(verbatim:"−\(abs(rx.levelRange.lowerBound)*5/2)")
-                Spacer()
-                Button("0 mV") {rx.steps=0}.buttonStyle(.plain).foregroundStyle(DeskColor.accent)
-                Spacer()
-                Text(verbatim:"+\(rx.levelRange.upperBound*5/2)")
-            }.font(mono(11)).foregroundStyle(DeskColor.muted)
-            alignment
-            width
             Picker(L("Points per input"),selection:$rx.points) {
                 ForEach(LiveRefSettings.sizes,id:\.self) {n in
                     Text(verbatim:String(n)).tag(n)
@@ -404,6 +422,72 @@ private struct DeskLiveRefDetails:View {
             }
         }
     }
+    @ViewBuilder private var triggerLevel:some View {
+        let scale=rx.io.levelScale
+        if rx.io.source == .trig {
+            Text(L("TRIG · 10 Vpp · DC · 1 MΩ. The external input has no trace."))
+                .font(.caption).foregroundStyle(DeskColor.muted)
+        }
+        HStack {
+            Text(L("Level"))
+            Spacer()
+            Text(verbatim:SenseChoice.text(mv:rx.settings.levelMV)+" mV").font(mono(14,.semibold))
+                .foregroundStyle(rx.io.source == .local ? DeskColor.trace("A\(rx.input)"):DeskColor.accent)
+            Stepper(L("Level"),value:$rx.steps,in:rx.levelRange).labelsHidden()
+        }
+        Slider(value:Binding(get:{Double(rx.steps)},set:{rx.steps=Int($0.rounded())}),
+               in:Double(rx.levelRange.lowerBound)...Double(rx.levelRange.upperBound),step:1)
+            .accessibilityLabel(L("Level"))
+        HStack {
+            Text(verbatim:"−\(abs(rx.levelRange.lowerBound)*5*scale/2)")
+            Spacer()
+            Button("0 mV") {rx.steps=0}.buttonStyle(.plain).foregroundStyle(DeskColor.accent)
+            Spacer()
+            Text(verbatim:"+\(rx.levelRange.upperBound*5*scale/2)")
+        }.font(mono(11)).foregroundStyle(DeskColor.muted)
+        Picker(L("Trigger filter"),selection:$rx.io.reject) {
+            Text(L("Off")).tag(LiveRefIO.Reject.off)
+            Text(L("HF reject")).tag(LiveRefIO.Reject.high)
+            Text(L("LF reject")).tag(LiveRefIO.Reject.low)
+        }.pickerStyle(.menu).accessibilityIdentifier("desk.liveRef.filter")
+        if rx.io.reject != .off {
+            Text(L("150 kHz nominal. Only the trigger path is filtered."))
+                .font(.caption).foregroundStyle(DeskColor.muted)
+        }
+        if rx.io.analogCorrection {alignment}
+        width
+    }
+    private func eventName(_ event:LiveRefIO.Event)->String {
+        switch event {
+        case .off:return L("Off")
+        case .advanceReady:return L("Ready for advance")
+        case .startReady:return L("Ready for start")
+        case .started:return L("Acquisition started")
+        case .done:return L("Acquisition complete")
+        case .endRecord:return L("End of record")
+        case .armReady:return L("Ready for reference arm")
+        case .referenceReady:return L("Ready for reference")
+        }
+    }
+    @ViewBuilder private var frontConnectors:some View {
+        Divider()
+        Text(L("Front panel outputs")).font(.headline)
+        Picker(L("PFI event"),selection:Binding(get:{rx.io.event},set:rx.setEvent)) {
+            ForEach(LiveRefIO.Event.allCases,id:\.rawValue) {e in Text(verbatim:eventName(e)).tag(e)}
+        }.accessibilityIdentifier("desk.liveRef.event")
+        if rx.io.event != .off {
+            Picker(L("Output pin"),selection:$rx.io.pin) {
+                Text(verbatim:"PFI 0").tag(UInt32(0))
+                Text(verbatim:"PFI 1").tag(UInt32(1))
+            }.pickerStyle(.segmented).disabled(rx.io.digital)
+        }
+        Toggle(L("CLK OUT · reference"),isOn:$rx.io.clockOut)
+            .accessibilityIdentifier("desk.liveRef.clockOut")
+        if rx.io.drives {
+            Text(L("Enabled for each arm. Connect only to a compatible input. Stop before changing cables."))
+                .foregroundStyle(DeskColor.amber).font(.caption)
+        }
+    }
     private var width:some View {
         VStack(alignment:.leading,spacing:5) {
             Text(L("Reset hysteresis")).font(.subheadline)
@@ -415,7 +499,7 @@ private struct DeskLiveRefDetails:View {
             .labelsHidden().pickerStyle(.segmented)
             .accessibilityIdentifier("desk.liveRef.hysteresis")
             Text(L("{0} mV requested plus calibrated margin. Only the reset threshold moves.",
-                   rx.hysteresis == .automatic ? 25:rx.hysteresis.percent*10))
+                   (rx.hysteresis == .automatic ? 25:rx.hysteresis.percent*10)*rx.io.levelScale))
                 .font(.caption).foregroundStyle(DeskColor.muted)
             if let notice=rx.widthNotice {
                 Text(verbatim:notice).font(.caption).foregroundStyle(DeskColor.amber)
@@ -438,7 +522,7 @@ private struct DeskLiveRefDetails:View {
             }
         }
         Button(L("Calibrate {0} with cables disconnected…",rx.source.label)) {confirmingAlignment=true}
-            .font(.caption).disabled(!canStart)
+            .font(.caption).disabled(!canStart || rx.io.drives)
             .accessibilityIdentifier("desk.liveRef.calibrate")
             .alert(L("Calibrate {0} {1}?",rx.id.label,rx.source.label),isPresented:$confirmingAlignment) {
                 Button(L("Cancel"),role:.cancel) {}
@@ -507,9 +591,11 @@ private struct DeskLiveRefDetails:View {
     private var readings:some View {
         HStack(alignment:.top,spacing:14) {
             if let f=rx.history.latest {
-                Text(verbatim:"\(rx.id.label) · CH \(f.settings.input) \(f.settings.rising ? "↑":"↓")")
+                Text(verbatim:"\(rx.id.label) · \(f.settings.io.label(f.settings.input)) \(f.settings.rising ? "↑":"↓")")
                     .foregroundStyle(DeskColor.trace("A\(f.settings.input)"))
-                if f.settings.correction != nil {
+                if f.settings.io.digital {
+                    Text(verbatim:"TTL · 6.4 ns")
+                } else if f.settings.correction != nil {
                     Text(L("Estimated trip {0} mV",String(format:"%.2f",f.estimatedTripMV)))
                         .help(L("Internal step estimate. Table trip {0} mV. Rearm uses the table value.",
                                 String(format:"%.2f",f.activeMV)))
@@ -517,7 +603,9 @@ private struct DeskLiveRefDetails:View {
                     Text(L("Trip {0} mV",String(format:"%.2f",f.activeMV)))
                         .help(L("Comparator setting from the module calibration table."))
                 }
-                Text(L("Rearm {0} mV",String(format:"%.2f",f.rearmMV)))
+                if !f.settings.io.digital && f.settings.io.reject == .off {
+                    Text(L("Rearm {0} mV",String(format:"%.2f",f.rearmMV)))
+                }
                 Spacer()
                 if let gap=rx.history.lastGapUS {
                     Text(L("Rearm gap {0} ms",String(format:"%.2f",Double(gap)*0.001)))
@@ -552,7 +640,7 @@ struct LiveRefScope:View {
     private var source:LiveRefSettings {frame?.settings ?? setup}
     private var axis:LiveRefAxis {LiveRefAxis(setup,frame:frame,zoom:zoom)}
     private var width:Double {axis.width}
-    private var center:Double {span==1000 ? 0:source.levelMV}
+    private var center:Double {span==1000 || source.io.source != .local ? 0:source.levelMV}
 
     var body:some View {
         VStack(spacing:8) {
@@ -617,8 +705,10 @@ struct LiveRefScope:View {
             }
         }
         text("0 ns",CGPoint(x:reference,y:h+15))
-        let trip=y(frame?.estimatedTripMV ?? source.levelMV)
-        line(CGPoint(x:0,y:trip),CGPoint(x:w,y:trip),DeskColor.trace("A\(source.input)").opacity(0.68),[5,5])
+        if source.io.analogCorrection {
+            let trip=y(frame?.estimatedTripMV ?? source.levelMV)
+            line(CGPoint(x:0,y:trip),CGPoint(x:w,y:trip),DeskColor.trace("A\(source.input)").opacity(0.68),[5,5])
+        }
         line(CGPoint(x:reference,y:0),CGPoint(x:reference,y:h),DeskColor.accent.opacity(0.72),[3,4])
         var marker=Path()
         marker.move(to:CGPoint(x:reference-5,y:-8));marker.addLine(to:CGPoint(x:reference+5,y:-8))

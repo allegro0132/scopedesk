@@ -9,7 +9,8 @@
 enum {
     PXIeRollingMaxFrames=0x3fffff00u,
     PXIeRollingInfoOffset=2048, PXIeRollingTag=0x524f4c4cu,
-    PXIeRollingPairTag=0x52414231u,
+    PXIeRollingPairTag=0x52414231u, PXIeRollingDMAOffset=2304,
+    PXIeRollingDMATag=0x54444331u,
     PXIeRollingFront=1000, PXIeRollingComplete=18
 };
 typedef struct PXIeRollingInfo {
@@ -20,6 +21,43 @@ typedef struct PXIeRollingPath {
     uint64_t start, ready, end;
     uint32_t ordinal, lap, part, seek, overlap, skip, keep, width;
 } PXIeRollingPath;
+
+// Read-only header extension. The producer publishes the capability
+// before Running and a complete interval before the corresponding count.
+// All times use the same mach_continuous_time microsecond epoch. The
+// first and last interior observations are rounded *inward*: lastUS is
+// taken before the last incomplete count, firstUS after observing data.
+typedef struct PXIeRollingDMA {
+    uint64_t issuedUS, firstUS, lastUS, doneUS;
+    uint32_t firstBytes, lastBytes, index, bytes;
+} PXIeRollingDMA;
+typedef struct PXIeRollingTransfers {
+    uint64_t format;
+    PXIeRollingDMA slot[PXIeBulkSlots];
+} PXIeRollingTransfers;
+static inline uint64_t PXIeRollingFormat(uint32_t method) {
+    return ((uint64_t)method<<32)|PXIeRollingDMATag;
+}
+static inline const PXIeRollingTransfers *PXIeRollingTransfersAt(const PXIeRingHeader *h) {
+    if (!h || PXIeRingState(h)!=PXIeRingRunning || !h->duo) return NULL;
+    return (const PXIeRollingTransfers*)((const uint8_t*)h+PXIeRollingDMAOffset);
+}
+static inline int PXIeRollingDMAValid(const PXIeRollingDMA *p,uint32_t index,uint32_t width,
+                                     uint64_t begin,uint64_t end,uint64_t masterUS) {
+    if (!p || p->index!=index || !width || p->bytes!=width || !p->issuedUS ||
+        p->issuedUS<begin || p->issuedUS>=p->doneUS || p->doneUS>end ||
+        p->doneUS-p->issuedUS>masterUS || masterUS>=30000) return 0;
+    if (!p->firstBytes) return !(p->firstUS || p->lastUS || p->lastBytes);
+    return p->firstBytes<=p->lastBytes && p->lastBytes<width && p->issuedUS<=p->firstUS &&
+        p->firstUS<=p->lastUS && p->lastUS<=p->doneUS;
+}
+static inline int PXIeRollingProgress(const PXIeRingHeader *h,uint32_t index,PXIeRollingDMA *out) {
+    const PXIeRollingTransfers *p=PXIeRollingTransfersAt(h);
+    if (!p || !out || p->format!=PXIeRollingFormat(h->duo) ||
+        index>=PXIeRollingMaxFrames || PXIeRingCount(h)!=index+1) return 0;
+    *out=p->slot[index%PXIeBulkSlots];
+    return out->index==index;
+}
 
 static inline int PXIeRollingPaired(uint64_t method) {
     return method>=PXIeRollingPair4 && method<=PXIeRollingPair270;

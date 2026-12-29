@@ -456,6 +456,11 @@ struct DeskFleetPanel:View {
                     Button(L("Compare modules and correct delay")) {measuring=true}
                         .sheet(isPresented:$measuring) {DeskFleetPhase(desk:desk,console:console,capture:.live(capture))}
                 }
+                if let dma=current.recording.receipt.parallelDMA {
+                    Label(L("Parallel DMA · overlap in {0} of {1} measured windows · {2} µs total · {3} µs peak",
+                            dma.overlapping,dma.measured,dma.overlapUS,dma.maximumUS),systemImage:"arrow.left.arrow.right")
+                        .font(.callout.monospacedDigit()).foregroundStyle(DeskColor.muted)
+                }
             } else {
                 Text(L("Independent starts. Each module has its own time axis.")).foregroundStyle(DeskColor.muted)
             }

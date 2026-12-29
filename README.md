@@ -6,9 +6,11 @@ The [iPad mini app](ScopeDesk/iPad/README.md) opens recordings and examples for 
 
 ScopeDesk connects an Apple Silicon Mac directly to PXIe-5160 digitizers through a PXIe-8379. The signed macOS app includes the DriverKit extension. Device setup, acquisition, DMA transfers, analysis and playback all run on the Mac.
 
-Press **Shift-Command-T** for [Live hardware trigger](ScopeDesk/Manual/en/Docs/Acquisition.md#live-hardware-trigger). Each armed module waits for its own analog comparator and updates both traces on verified events. **Edge pair** captures two edges before host readout at all three lengths, up to 65,536 points per input per edge. Optional hardware holdoff sets a minimum interval of 2.5, 5, 10 or 20 ms within a pair. Both must arrive within the same four-second arm. Choose the default **One edge** for isolated events. Rolling Live remains available for continuous history.
+Press **Shift-Command-T** for [Live hardware trigger](ScopeDesk/Manual/en/Docs/Acquisition.md#live-hardware-trigger). Select CH 0, CH 1, TRIG or PFI 0/1. Each module updates both traces on verified events. Analog triggers offer HF and LF reject. PFI event and CLK OUT routes default to off. See the [routing and verification notes](docs/live-io.md). **Edge pair** captures two edges before host readout at all three lengths, up to 65,536 points per input per edge. Optional hardware holdoff sets a minimum interval of 2.5, 5, 10 or 20 ms within a pair. Both must arrive within the same four-second arm. Choose the default **One edge** for isolated events. Rolling Live remains available for continuous history.
 
 ## Acquisition groups on macOS
+
+On compatible two-card group builds, the two devices DMA into separate rolling RAM buffers concurrently. A [30 s run](docs/v327-parallel.json) delivered 553.7 MB/s combined with overlapping progress in 1,148 of 1,148 windows. That measures payload throughput, with circular replay checks and no waveform files.
 
 The [group build](docs/fleet.md) supports one or more dual-input PXIe-5160 modules under one 8379. Open [Groups](ScopeDesk/Manual/en/Docs/Acquisition.md#one-module-or-an-acquisition-group) to initialize or reset a single module and create groups by switch port. Disjoint groups can run concurrently. Live supports independent rates and rolling RAM windows. Buffer captures full-rate segments. For a shared start or analog trigger, choose one source and one or more listeners. The chassis supplies PXI_Clk10 and one group at a time can use PXI_Trig0.
 
