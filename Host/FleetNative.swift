@@ -76,6 +76,8 @@ extension Chassis {
                 result.front=preset
                 result.cableSense=CableSenseEvidence(p)
                 result.supportsInternalCal=p["VolatileCalProtocol"]==1 && preset.field==PXIeRollingFront
+                result.supportsTemperature=result.supportsInternalCal && p["TemperatureProtocol"]==1 &&
+                    (0..<Int(UInt32.max)).contains(p["TemperatureRound"] ?? 0)
                 result.supportsClockCheck=p["ClockInputProtocol"]==2 && preset.field==PXIeRollingFront
                 result.supportsLiveClock=result.supportsClockCheck && p["LiveClockProtocol"]==1
                 result.liveAvailable=live

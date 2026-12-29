@@ -1,0 +1,45 @@
+{
+  "hardwareAccess": false,
+  "localRegister": 0,
+  "virtualBytes": 256,
+  "busyAndEchoCases": 24,
+  "exampleCelsius": 38,
+  "driverUnits": 152,
+  "operations": [
+    [
+      "R",
+      135152,
+      1073741824
+    ],
+    [
+      "R",
+      135152,
+      0
+    ],
+    [
+      "W",
+      135152,
+      19529728
+    ],
+    [
+      "R",
+      135152,
+      1073741824
+    ],
+    [
+      "R",
+      135152,
+      1073741824
+    ],
+    [
+      "R",
+      135152,
+      38
+    ],
+    [
+      "R",
+      135152,
+      38
+    ]
+  ]
+}

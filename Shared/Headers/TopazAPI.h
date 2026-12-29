@@ -474,6 +474,7 @@ enum {
     // analog START. Only a fleet driver advertising LiveRefProtocol may arm.
     PXIeLiveRef = 0x3ef10, PXIeLiveRefSelfTest = 0x3ef11,
     PXIeClockInput = 0x3ef12, PXIeClockInputTag = 0x434c4b00u,
+    PXIeBoardTemperature = 0x3ef13, PXIeTemperatureTag = 0x54454d50u,
     PXIeLiveRefVersion = 15, PXIeLiveRefWords = 32, PXIeLiveRefPairWords = 40,
     // Per sealed slot, two 16-bit inputs and the usual
     // alignment allowance. The fixed 512 KiB descriptor stays unchanged.

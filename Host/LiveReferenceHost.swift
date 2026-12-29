@@ -155,6 +155,16 @@ enum LiveRefDrain {
 /// A lease and a process lock cover the same device, including final unmap.
 enum LiveRefRun {
     static func checkClock(_ id:FleetBinding,_ q:ClockCheck.Request,generation:UUID)throws->ClockCheck {
+        try inspect(id,generation:generation) {client,lease in try client.clockInput(q,lease:lease)}
+    }
+    static func temperature(_ id:FleetBinding,generation:UUID)throws->BoardTemperature {
+        try inspect(id,generation:generation) {client,lease in
+            var first=true
+            return try client.temperature(lease:lease,first:&first)
+        }
+    }
+    private static func inspect<T>(_ id:FleetBinding,generation:UUID,
+                                    operation:(TopazClient,FleetCoordinator.Lease)throws->T)throws->T {
         try SD200Plan.checkedHost()
         let owner=FleetNative.coordinator
         let lease=try owner.begin(.liveReference,on:id,inventory:Chassis.scan().fleetDevices(),generation:generation)
@@ -163,10 +173,10 @@ enum LiveRefRun {
         let lock=try FleetReservation([id],shared:false)
         defer {withExtendedLifetime(lock) {}}
         let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
-                                                           reason:"ScopeDesk clock input check")
+                                                           reason:"ScopeDesk module check")
         defer {ProcessInfo.processInfo.endActivity(activity)}
         do {
-            let receipt=try TopazClient(module:id).clockInput(q,lease:lease)
+            let receipt=try operation(TopazClient(module:id),lease)
             try SD200Plan.checkedHost()
             return receipt
         } catch {

@@ -173,6 +173,7 @@ enum PXIeHost {
         help += "\nPXIeHost module-status                Inspect the published module inventory without opening a driver connection"
         help += "\nPXIeHost desk-trigger                 Open the Live hardware trigger window without arming a card"
         help += "\nPXIeHost module-prepare-disconnected|module-reset <port> <0xentryID> <serviceID>   Commission or release a single idle module"
+        help += "\nPXIeHost module-temperature <port> <0xentryID> <serviceID>    Read the local sensor on an idle, initialized 5160"
         help += "\nPXIeHost module-clock-check <port> <0xentryID> <serviceID> pxi10|clk10|sample <Hz>    Temporary clock selection with automatic PXI_Clk10 restore"
         help += "\nPXIeHost module-live <port> <0xentryID> <serviceID> <rate MB/s> <window MiB> <500..60000 ms>    Independent rolling RAM capture, receipt only"
         help += "\nPXIeHost group-live <sourcePort> <0xentryID> <serviceID> <listenerPort> <0xentryID> <serviceID> <per-card MB/s> <MiB> <500..60000 ms>    PXI_Trig0, two RAM rings, DMA receipts only"
@@ -323,6 +324,9 @@ enum PXIeHost {
             try emit(interruptibleStream {try LiveRefCLI.calibrate(args,stop:$0)})
         case ("group-buffer-test-disconnected",7):
             try emit(LiveRefCLI.testBuffer(args))
+        case ("module-temperature",4):
+            let id=try LiveRefCLI.pin(args)
+            try emit(LiveRefRun.temperature(id,generation:FleetNative.coordinator.generation))
         case ("module-clock-check",6):
             guard let source=ClockCheck.Source(rawValue:args[4]),let hz=Int(args[5]),String(hz)==args[5],
                   let request=ClockCheck.Request(source,hz) else {

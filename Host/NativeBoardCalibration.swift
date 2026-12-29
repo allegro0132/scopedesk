@@ -12,6 +12,7 @@ final class NativeBoardCalibration {
     struct Entry:Codable,Equatable {
         let adc:LiveRefDC
         let edges:[LiveRefAlignment]
+        let temperature:BoardTemperature.Window?
 
         func verify(_ id:FleetBinding,hash:String?=nil,full:Bool)throws->Report {
             let boot=LiveRefAlignmentCache.boot
@@ -28,13 +29,15 @@ final class NativeBoardCalibration {
                 ordinal=edge.points.last!.ordinal
                 ref=edge.points.last!.reference
             }
-            return Report(adc:fit,comparators:results,through:ordinal)
+            let thermal=try temperature?.verify(id,first:fit.firstOrdinal,through:ordinal)
+            return Report(adc:fit,comparators:results,through:ordinal,temperature:thermal)
         }
     }
     struct Report:Sendable,Equatable,Encodable {
         let adc:LiveRefDC.Checked
         let comparators:[LiveRefCorrection]
         let through:Int
+        let temperature:BoardTemperature.RangeReport?
         let frontMVpp=1000,bandwidthMHz=20,inputOhms=1_000_000
         let verifiedUnmap=true
         let writesToEEPROM=false
@@ -46,6 +49,7 @@ final class NativeBoardCalibration {
     private var points=[LiveRefDC.Reading]()
     private var edges=[LiveRefAlignment]()
     private var hash:String?
+    private var temperature:BoardTemperature.Window?
     private(set) var report:Report?
     init(_ id:FleetBinding,full:Bool) {self.id=id;self.full=full}
     var first:LiveRefSettings {LiveRefDC.request(id,0)!}
@@ -73,6 +77,14 @@ final class NativeBoardCalibration {
         _=try alignment.checked(for:id,boot:LiveRefAlignmentCache.boot,hash:h)
         edges.append(alignment)
     }
+    func bracket(_ before:BoardTemperature,_ after:BoardTemperature)throws {
+        guard temperature==nil,before.id==id,after.id==id,let first=points.first,
+              let last=edges.last?.points.last?.ordinal ?? points.last?.ordinal else {throw BoardTemperature.invalid}
+        let window=BoardTemperature.Window(start:before.words,end:after.words)
+        let verified=try window.verify(id,first:first.ordinal,through:last)
+        guard verified.start==before,verified.end==after else {throw BoardTemperature.invalid}
+        temperature=window
+    }
     private static func key(_ id:FleetBinding,_ full:Bool)->String {
         "ScopeDesk.SelfCal.v1.\(id.port).\(full ? "full":"dc")"
     }
@@ -81,15 +93,16 @@ final class NativeBoardCalibration {
               let e=try? JSONDecoder().decode(Entry.self,from:data) else {return nil}
         return try? e.verify(id,hash:hash,full:full)
     }
-    static func latestADC(_ id:FleetBinding)->LiveRefDC.Checked? {
-        [false,true].compactMap {load(id,full:$0)?.adc}.max {$0.lastOrdinal<$1.lastOrdinal}
+    static func latest(_ id:FleetBinding)->Report? {
+        [false,true].compactMap {load(id,full:$0)}.max {$0.adc.lastOrdinal<$1.adc.lastOrdinal}
     }
     func commit()throws {
-        let evidence=Entry(adc:adc,edges:edges)
+        let evidence=Entry(adc:adc,edges:edges,temperature:temperature)
         let verified=try evidence.verify(id,full:full)
         let data=try JSONEncoder().encode(evidence)
         let p=try Chassis.scan().fleetEndpoint(id).probe
         guard data.count<=131072,try JSONDecoder().decode(Entry.self,from:data)==evidence,
+              (p["TemperatureProtocol"]==1 ? verified.temperature?.end.matches(p)==true:verified.temperature==nil),
               p["VolatileCalProtocol"]==1,p["LiveRefReady"]==1,p["LiveRefRestored"]==1,
               p["LiveRefRetained"]==0,p["LiveRefInFlight"]==0,p["LiveRefOrdinal"]==verified.through
         else {throw SD200Plan.changed}

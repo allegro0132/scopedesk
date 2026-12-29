@@ -3387,6 +3387,31 @@ extension TopazClient {
             transfer:transfer,unmap:unmap,progress:{i,page,total in progress(ids[i],page,total)})
     }
 
+    func temperature(lease:FleetCoordinator.Lease,first:inout Bool)throws->BoardTemperature {
+        guard let module,lease.operation == .liveReference,lease.devices==[module],!lease.cancelled(module)
+        else {throw SD200Plan.changed}
+        let scan=try Chassis.scan(),card=try target(scan,cold:false),p=card.probe
+        let previous=p["TemperatureRound"] ?? 0,ordinal=p["LiveRefOrdinal"] ?? 0
+        guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable && $0.supportsTemperature}),
+              (0..<Int(UInt32.max)).contains(previous),let token=BoardTemperature.token(previous+1),
+              p["PCICommand"]==0,(p["LiveRefInFlight"] ?? 0)==0,
+              (p["LiveRefVerifiedThrough"] ?? 0)==ordinal,
+              try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        guard try query(conn,card).consumed,!lease.cancelled(module) else {throw SD200Plan.changed}
+        if first {try lease.beginTransfer(module);first=false}
+        let words=try call(conn,card,PXIeBoardTemperature,count:12,sequence:token)
+        let receipt=try BoardTemperature(words,id:module,round:previous+1,afterOrdinal:ordinal)
+        let updated=try Chassis.scan(),next=try updated.fleetEndpoint(module).probe
+        guard try Chassis.driverBinding(module.registryID)==module.serviceID,
+              updated.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
+              ["RollingRound","LiveRefOrdinal","LiveRefReference","LiveRefVerifiedThrough","LiveRefInFlight"]
+                .allSatisfy({p[$0]==next[$0]}),
+              receipt.matches(next) else {throw SD200Plan.changed}
+        return receipt
+    }
+
     func clockInput(_ q:ClockCheck.Request,lease:FleetCoordinator.Lease)throws->ClockCheck {
         guard let module,lease.operation == .liveReference,lease.devices==[module] else {throw SD200Plan.changed}
         let scan=try Chassis.scan(),card=try target(scan,cold:false)
@@ -3426,6 +3451,8 @@ extension TopazClient {
               let bound=try Chassis.scan().fleetDevices().first(where:{$0.id==module}),
               bound.supportsInternalCal,bound.liveRefAvailable else {throw SD200Plan.changed}
         let id=settings.id
+        guard !stop.requested,!lease.cancelled(id) else {throw SD200Plan.changed}
+        let before=bound.supportsTemperature ? try temperature(lease:lease,first:&first):nil
         for i in 0..<LiveRefDC.count {
             guard !stop.requested,!lease.cancelled(id),let request=LiveRefDC.request(id,i)
             else {throw LiveRefDC.Rejected(measurement:i+1)}
@@ -3451,6 +3478,11 @@ extension TopazClient {
                 guard let result=test.result,!stop.requested,!lease.cancelled(id) else {throw LiveRefAlignment.invalid}
                 try board.append(result)
             }
+        }
+        if let before {
+            guard !stop.requested,!lease.cancelled(id) else {throw SD200Plan.changed}
+            let after=try temperature(lease:lease,first:&first)
+            try board.bracket(before,after)
         }
     }
 

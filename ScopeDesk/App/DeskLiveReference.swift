@@ -81,7 +81,10 @@ struct DeskLiveReferenceButton:View {
         guard let hz=Int(clockHz),String(hz)==clockHz else {return nil}
         return ClockCheck.Request(.sample,hz)
     }
-    @Published private(set) var adc:LiveRefDC.Checked?
+    @Published private(set) var calibrationReport:NativeBoardCalibration.Report?
+    @Published private(set) var temperatureReport:BoardTemperature?
+    @Published private(set) var checkingTemperature=false
+    var adc:LiveRefDC.Checked? {calibrationReport?.adc}
     @Published var useCorrection=true {didSet {preferences[source]=useCorrection}}
     private var preferences=[LiveRefComparator:Bool]()
     @Published var message:String?
@@ -169,6 +172,7 @@ struct DeskLiveReferenceButton:View {
     }
     var status:String {
         if checkingClock {return L("Checking clock and restoring PXI_Clk10…")}
+        if checkingTemperature {return L("Reading local sensor…")}
         if stopping {return L("Stopping…")}
         if runningClock != nil {return L("CLK IN · single acquisition")}
         if let n=boardStep {return L("Self-calibration · {0} / {1}",n,NativeBoardCalibration.count)}
@@ -184,7 +188,7 @@ struct DeskLiveReferenceButton:View {
     }
     init(_ id:FleetBinding) {
         self.id=id
-        adc=NativeBoardCalibration.latestADC(id)
+        calibrationReport=NativeBoardCalibration.latest(id)
         correction=LiveRefAlignmentCache.load(id,source:source)
     }
     func checkClock(_ console:DeskFleetConsole) {
@@ -212,6 +216,32 @@ struct DeskLiveReferenceButton:View {
             stop=nil
         }
     }
+    func readTemperature(_ console:DeskFleetConsole) {
+        guard !running,!io.drives,!console.reserved.contains(id),
+              console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && $0.supportsTemperature})
+        else {return}
+        let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation
+        temperatureReport=nil
+        checkingTemperature=true
+        stop=cancel
+        message=nil
+        Task {
+            do {
+                try await console.ownReference(module,stop:cancel)
+                if !cancel.requested {
+                    let worker=Task.detached(priority:.userInitiated) {
+                        try LiveRefRun.temperature(module,generation:generation)
+                    }
+                    temperatureReport=try await worker.value
+                    calibrationReport=NativeBoardCalibration.latest(module)
+                }
+            } catch {message=error.scopeDescription}
+            await console.endReference(module,stop:cancel)
+            checkingTemperature=false
+            stopping=false
+            stop=nil
+        }
+    }
     func selfCalibrate(_ console:DeskFleetConsole) {
         guard !running,!io.drives,!console.reserved.contains(id),
               console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && $0.supportsInternalCal})
@@ -231,7 +261,8 @@ struct DeskLiveReferenceButton:View {
                     }
                 }
                 let report=try await worker.value
-                adc=report.adc
+                calibrationReport=report
+                temperatureReport=nil
                 changeSource()
             } catch {message=error.scopeDescription}
             await console.endReference(module,stop:cancel)
@@ -286,7 +317,7 @@ struct DeskLiveReferenceButton:View {
               console.rows.contains(where:{$0.id==id && $0.liveRefAvailable}) else {return}
         let cancel=StreamStop()
         let generation=FleetNative.coordinator.generation
-        adc=NativeBoardCalibration.latestADC(id)
+        calibrationReport=NativeBoardCalibration.latest(id)
         stop=cancel
         single=once
         runningClock=clock
@@ -712,6 +743,36 @@ private struct DeskLiveRefDetails:View {
             }
         }
     }
+    @ViewBuilder private var thermalPanel:some View {
+        let window=rx.calibrationReport?.temperature
+        VStack(alignment:.leading,spacing:4) {
+            Button(L("Read board temperature")) {rx.readTemperature(console)}
+                .accessibilityIdentifier("desk.liveRef.temperature")
+                .disabled(rx.running || rx.io.drives || console.reserved.contains(rx.id) || row?.liveRefAvailable != true)
+                .help(L("One reading on the idle module. No polling during acquisition."))
+            if let a=window?.start.celsius,let b=window?.end.celsius {
+                Text(L("At calibration · {0} → {1} °C",a,b))
+                if abs(b-a)>3 {
+                    Text(L("Temperature changed during calibration. Allow more warm-up time."))
+                        .foregroundStyle(DeskColor.amber)
+                }
+            } else if window != nil {
+                Text(L("Calibration temperature unavailable")).foregroundStyle(DeskColor.muted)
+            }
+            if let measured=rx.temperatureReport {
+                if let c=measured.celsius {
+                    Text(L("Last manual reading · {0} °C",c))
+                    if let delta=window?.delta(measured),abs(delta)>3 {
+                        Text(L("Changed by {0} °C since calibration. Check the setup and recalibrate.",abs(delta)))
+                            .foregroundStyle(DeskColor.amber)
+                    }
+                } else {
+                    Text(L("No confirmed temperature reading")).foregroundStyle(DeskColor.muted)
+                }
+            }
+        }
+        .font(.caption.monospacedDigit())
+    }
     @ViewBuilder private var selfCalibration:some View {
         Divider()
         if let step=rx.boardStep {
@@ -719,6 +780,7 @@ private struct DeskLiveRefDetails:View {
             Text(step<LiveRefDC.count ? L("Checking ADC pairs") : L("Checking all four trigger directions"))
                 .font(.caption).foregroundStyle(DeskColor.muted)
         } else {
+            if row?.supportsTemperature==true {thermalPanel}
             Button(L("Self-calibrate this module…")) {confirmingSelfCal=true}
                 .accessibilityIdentifier("desk.liveRef.selfCal")
                 .disabled(rx.running || rx.io.drives || console.reserved.contains(rx.id) || row?.liveRefAvailable != true)

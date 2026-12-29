@@ -532,6 +532,75 @@ import Foundation
         }
         print("CLK IN: 12 complete trigger and DMA frames, 4 time scales and invalid clock receipts checked")
     }
+    static func temperatureChecks(_ id:FleetBinding)throws {
+        func pair(_ a:Int,_ b:Int)->UInt64 {UInt64(a)|(UInt64(b)<<32)}
+        func record(_ round:Int,_ ordinal:Int,_ c:Int)->[UInt64] {
+            let reply=0x012a0000|c
+            return [UInt64(PXIeStampAPI),id.registryID,BoardTemperature.token(round)!,
+                    pair(0,1),pair(0,reply),pair(reply,c),pair(1,3),pair(89,1),
+                    302,pair(1,1),pair(1,1),pair(0x544d5031,ordinal)]
+        }
+        for n in [Int.min,-1,0,Int(UInt32.max)+1,Int.max] {precondition(BoardTemperature.token(n)==nil)}
+        let v=record(2,13,37)
+        func parse(_ words:[UInt64])throws->BoardTemperature {
+            try BoardTemperature(words,id:id,round:2,afterOrdinal:13)
+        }
+        let value=try parse(v)
+        precondition(value.celsius==37 && value.result == .reading && value.elapsedUS==302)
+        var fields=["PCICommand":0,"LiveRefOrdinal":13]
+        for (k,v) in value.published {fields["Temperature"+k]=v}
+        precondition(value.matches(fields))
+        for k in fields.keys {
+            var f=fields;f[k] = -1
+            precondition(!value.matches(f))
+        }
+        for n in v.indices {
+            var bad=v;bad[n]=UInt64.max
+            reject {_=try parse(bad)}
+            reject {_=try parse(Array(v.prefix(n)))}
+        }
+        var untouched=v
+        untouched[3]=pair(0,2);untouched[4]=0x100;untouched[5]=0
+        untouched[6]=1;untouched[7]=85;untouched[10]=1
+        let idle=try parse(untouched)
+        precondition(idle.celsius==nil && idle.result == .unknownPort)
+        for code in 0...255 {
+            var w=record(2,13,code)
+            if !(1...125).contains(code) {
+                reject {_=try parse(w)}
+                w[3]=pair(0,5);w[5] &= 0xffffffff;w[10]=1
+            }
+            let parsed=try parse(w)
+            precondition(parsed.celsius==((1...125).contains(code) ? code:nil))
+        }
+        var old=v
+        old[4]=pair(37,37);old[5]=pair(37,37)
+        old[6]=pair(1,1);old[7]=pair(87,1)
+        reject {_=try parse(old)}
+        old[3]=pair(0,4);old[5]=37;old[10]=1
+        let repeated=try parse(old)
+        precondition(repeated.result == .unchanged && repeated.celsius==nil)
+        var dirty=v
+        dirty[5]=pair(0x12a0025,37);dirty[4]=pair(0,0x12a0026)
+        reject {_=try parse(dirty)}
+        dirty[3]=pair(0,3);dirty[5] &= 0xffffffff;dirty[10]=1
+        let changed=try parse(dirty)
+        precondition(changed.result == .unknownData && changed.celsius==nil)
+        let w=BoardTemperature.Window(start:v,end:record(3,277,39))
+        let saved=try JSONEncoder().encode(w)
+        let decoded=try JSONDecoder().decode(BoardTemperature.Window.self,from:saved)
+        let range=try decoded.verify(id,first:14,through:277)
+        precondition(range.start==value && range.drift==2 && range.delta(value)==nil)
+        let next=try BoardTemperature(record(4,277,43),id:id,round:4,afterOrdinal:277)
+        let stale=try BoardTemperature(record(4,276,43),id:id,round:4,afterOrdinal:276)
+        precondition(range.delta(next)==4 && range.delta(stale)==nil)
+        for bad in [record(2,277,34),record(4,277,37),record(3,276,38),[]] {
+            reject {_=try BoardTemperature.Window(start:v,end:bad).verify(id,first:14,through:277)}
+        }
+        reject {_=try w.verify(id,first:15,through:277)}
+        reject {_=try w.verify(id,first:Int.min,through:277)}
+        print("Local thermometer: guarded receipts, 256 raw bytes and calibration boundaries passed")
+    }
     static func clockChecks(_ id:FleetBinding)throws {
         for hz in [Int.min,0,9999999,10000001,1249999999,2500000001,Int.max] {
             for source in ClockCheck.Source.allCases {precondition(ClockCheck.Request(source,hz)==nil)}
@@ -587,6 +656,7 @@ import Foundation
         let config=StreamFrontPlan(binding:273,table:table,trim:trim,front:front)
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
         try clockChecks(id)
+        try temperatureChecks(id)
         try external(file,id,config)
         try frontIO(file,id,config)
         try alignment(id,front:config)
