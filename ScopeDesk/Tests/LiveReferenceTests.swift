@@ -875,6 +875,7 @@ import Foundation
         let front=try AnalogReport(test:.front,profile:p.qualified(preset)!,meta:words(16),words:words(PXIeAnalogBytes/8))
         let config=StreamFrontPlan(binding:273,table:table,trim:trim,front:front)
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
+        try priorDisplay(id)
         try clockChecks(id)
         try panelOutputChecks(id)
         try temperatureChecks(id)

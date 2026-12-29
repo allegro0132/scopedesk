@@ -62,7 +62,7 @@ enum LiveInterleave {
     /// A weak coherent clock can be measurable even when wideband slope
     /// regression is noise dominated. Use only the training half to find
     /// the carrier. No user-entered frequency, no assumed clock standard.
-    static func frequency(_ x:[Double],_ n:Int)throws -> Double {
+    static func frequency(_ x:[Double],_ n:Int,isolated:Bool=false)throws -> Double {
         guard n>=1024,n<=x.count else {throw Failure.weak}
         var fft=ScopeDSP.FFT(atLeast:2*n)
         let dc=x.prefix(n).reduce(0,+)/Double(n)
@@ -72,6 +72,12 @@ enum LiveInterleave {
         func power(_ k:Int)->Double {fft.real[k]*fft.real[k]+fft.imag[k]*fft.imag[k]}
         var k=2
         for j in 3..<(fft.real.count/2-1) where power(j)>power(k) {k=j}
+        if isolated {
+            let limit=0.10*power(k)
+            for j in 1..<(fft.real.count/2) where abs(j-k)>5 {
+                if power(j)>limit {throw Failure.inconsistent}
+            }
+        }
         let a=log(max(1e-90,power(k-1))),b=log(max(1e-90,power(k))),c=log(max(1e-90,power(k+1)))
         guard a+c-2*b < -1e-6 else {throw Failure.weak}
         let hz=(Double(k)+0.5*(a-c)/(a+c-2*b))*step
@@ -170,6 +176,51 @@ enum LiveInterleave {
         guard outside<=0.005*total+Double(n*size) else {throw Failure.inconsistent}
     }
 
+    /// The held-out fit can improve when a weak carrier has a transient
+    /// near the middle of a record. Check the entire visible trace with
+    /// three different weights before accepting the requested correction.
+    private struct Images {
+        typealias IQ=InterleaveDSP.IQ
+        var source=IQ.zero,sourceImage=IQ.zero,output=IQ.zero,outputImage=IQ.zero
+        var weight=0.0
+        mutating func add(_ a:Double,_ b:Double,_ u:IQ,_ sign:Double,_ w:Double) {
+            weight+=w
+            let x=a*w,y=b*w
+            let raw=IQ(i:x*u.i,q:x*u.q),value=IQ(i:y*u.i,q:y*u.q)
+            source=source+raw
+            output=output+value
+            sourceImage=sourceImage+IQ(i:sign*raw.i,q:sign*raw.q)
+            outputImage=outputImage+IQ(i:sign*value.i,q:sign*value.q)
+        }
+        var improved:Bool {
+            // Alternating signs translate the interleaving image into
+            // the same frequency bin. Check the image-to-carrier ratio.
+            let a=source.power,b=output.power
+            return a>weight*weight/64 && abs(sqrt(b/a)-1)<0.01 &&
+                   outputImage.power*a < 0.49*sourceImage.power*b
+        }
+    }
+
+    private static func verifyImage(_ x:[Double],_ y:[Double],_ lanes:[[Double]],
+                                    _ hz:Double,_ center:Double)throws {
+        let count=lanes[0].count*2
+        let omega=InterleaveDSP.tau*hz/(2*InterleaveDSP.groupHz)
+        let step=InterleaveDSP.tau/Double(count-1)
+        var flat=Images(),hann=Images(),blackman=Images()
+        for j in 0..<count {
+            let i=j/2,k=i+radius
+            let a=(j.isMultiple(of:2) ? x[k]:y[k])-center
+            let b=lanes[j%2][i]-center
+            let sign=j.isMultiple(of:2) ? 1.0:-1.0
+            let t=Double(j),c=cos(step*t)
+            let p=InterleaveDSP.IQ.unit(omega*t)
+            flat.add(a,b,p,sign,1)
+            hann.add(a,b,p,sign,0.5*(1-c))
+            blackman.add(a,b,p,sign,0.34-0.5*c+0.16*c*c)
+        }
+        guard flat.improved,hann.improved,blackman.improved else {throw Failure.noBenefit}
+    }
+
     private static func coherent(_ x:[Double],_ y:[Double],_ rate:Rate)throws -> Correction {
         let n=x.count,half=n/2
         let hz=try frequency(x,half)
@@ -192,7 +243,68 @@ enum LiveInterleave {
         guard check.rms<test.rms*0.70,check.rms/check.level<0.025,
               abs(check.level/test.level-1)<0.01 else {throw Failure.noBenefit}
         let fit=Fit(pair:measured,beforeRMS:test.rms,afterRMS:check.rms,tested:hold.count,frequencyHz:hz*rate.ratio)
+        try verifyImage(x,y,lanes,hz,train.center)
         return interleave(lanes,range,fit,center:train.center)
+    }
+
+    /// History is optional and is decoded only for a plausible carrier
+    /// after the current observation failed the independent fit.
+    static func forDisplay(even x:[Double],odd y:[Double],center:Double,sampleHz:Int,
+                           previous:(()->[([Double],[Double])])?)throws->(result:Correction,usedPrevious:Bool) {
+        do {
+            return (try calibrate(even:x,odd:y,center:center,sampleHz:sampleHz),false)
+        } catch let why as Failure {
+            guard let previous,why != .geometry,why != .clipped,sampleHz==2_500_000_000 else {throw why}
+            do {return (try recent(x,y,previous),true)}
+            catch is CancellationError {throw CancellationError()}
+            catch {throw why}
+        }
+    }
+
+    /// Fit the previous two complete frames. The current samples cannot
+    /// change the transform and must independently verify its benefit.
+    private static func recent(_ x:[Double],_ y:[Double],_ previous:()->[([Double],[Double])])throws -> Correction {
+        let n=x.count
+        guard [2048,8192,32768].contains(n) else {throw Failure.geometry}
+        let hold=radius..<(n-radius)
+        func read(_ a:[Double],_ b:[Double],_ range:Range<Int>)throws->(Double,Tone) {
+            try Task.checkCancellation()
+            guard a.count==n,b.count==n else {throw Failure.geometry}
+            guard a.allSatisfy({abs($0)<508}),b.allSatisfy({abs($0)<508}) else {throw Failure.clipped}
+            let hz=try frequency(a,n,isolated:true)
+            let odd=try frequency(b,n,isolated:true)
+            guard abs(odd-hz)<0.15*InterleaveDSP.groupHz/Double(n) else {throw Failure.inconsistent}
+            let r=try Tone(a,b,range,hz)
+            guard r.level<=8, max(r.even.power,r.odd.power)<=64,
+                  a.allSatisfy({abs($0-r.center)<20}),b.allSatisfy({abs($0-r.center)<20})
+            else {throw Failure.inconsistent}
+            try checkBand(a,b)
+            return (hz,r)
+        }
+        let (hz,test)=try read(x,y,hold)
+        let traces=previous()
+        guard traces.count==2 else {throw Failure.geometry}
+        let train=try traces.map {try read($0.0,$0.1,0..<n)}
+        for (f,t) in train {
+            guard abs(hz-f)<0.15*InterleaveDSP.groupHz/Double(n),
+                  abs(t.center-test.center)<0.5,abs(t.level/test.level-1)<0.10,
+                  abs(t.pair.oddMinusEvenCode-test.pair.oddMinusEvenCode)<0.12,
+                  abs(log(t.pair.oddOverEven/test.pair.oddOverEven))<0.035,
+                  abs(t.pair.skewPS-test.pair.skewPS)<35 else {throw Failure.inconsistent}
+        }
+        let center=(train[0].1.center+train[1].1.center)/2
+        let p:Pair
+        do {p=try Pair.average(train.map{$0.1.pair})}
+        catch {throw Failure.inconsistent}
+        let transform=try InterleaveDSP.Transform(pairs:[p],delayPS:0)
+        guard transform.valid(n)==hold else {throw Failure.geometry}
+        let lanes=try transform.apply([x,y],range:hold,centers:[center])
+        let check=try Tone(lanes[0],lanes[1],0..<hold.count,hz)
+        guard check.rms<test.rms*0.70,check.rms/check.level<0.025,
+              abs(check.level/test.level-1)<0.01 else {throw Failure.noBenefit}
+        let fit=Fit(pair:p,beforeRMS:test.rms,afterRMS:check.rms,tested:hold.count,frequencyHz:hz)
+        try verifyImage(x,y,lanes,hz,center)
+        return interleave(lanes,hold,fit,center:center)
     }
 
     /// Use alternating blocks for training and validation. Omit both

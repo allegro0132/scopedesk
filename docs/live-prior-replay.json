@@ -1,0 +1,63 @@
+{
+  "captureVersion": 292,
+  "framesPerSegment": 24,
+  "overlapAcrossLengths": true,
+  "independentPilotPoints": 262144,
+  "weights": [
+    "rectangular",
+    "Hann",
+    "Blackman"
+  ],
+  "minAcrossWeights": true,
+  "hardwareTimingTest": false,
+  "results": [
+    {
+      "points": 4096,
+      "openRaw": 960,
+      "connected": 576,
+      "single": {
+        "accepted": 0
+      },
+      "additional": {
+        "accepted": 2,
+        "minimumDB": 5.162,
+        "medianDB": 7.088,
+        "maxCarrierChangePct": 0.0953
+      }
+    },
+    {
+      "points": 16384,
+      "openRaw": 960,
+      "connected": 576,
+      "single": {
+        "accepted": 87,
+        "minimumDB": 3.269,
+        "medianDB": 10.029,
+        "maxCarrierChangePct": 0.1465
+      },
+      "additional": {
+        "accepted": 13,
+        "minimumDB": 3.623,
+        "medianDB": 10.278,
+        "maxCarrierChangePct": 0.0494
+      }
+    },
+    {
+      "points": 65536,
+      "openRaw": 960,
+      "connected": 576,
+      "single": {
+        "accepted": 220,
+        "minimumDB": 3.55,
+        "medianDB": 11.292,
+        "maxCarrierChangePct": 0.0929
+      },
+      "additional": {
+        "accepted": 58,
+        "minimumDB": 3.356,
+        "medianDB": 7.321,
+        "maxCarrierChangePct": 0.0653
+      }
+    }
+  ]
+}

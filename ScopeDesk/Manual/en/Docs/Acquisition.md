@@ -124,7 +124,9 @@ Select **Read board temperature** on an idle module for a single local sensor re
 
 To check the internal sine path, turn off all outputs and disconnect every cable on the module. Select **Cal → Check ADC gain and phase**. Both inputs briefly switch to **50 Ω**. Only a qualified sine enables the 16 temporary offset measurements that identify the ADC cores. The panel shows odd/even gain and residual delay only if both channels pass repeatability checks. This diagnostic saves no calibration values. Keep the module disconnected if restoration is unconfirmed.
 
-On the **Display** page, **Interleaved ADC correction** checks gain, offset and time skew separately for each input at the recording’s sample rate. With CLK IN, the app uses the selected clock and skips the internal DC correction. Weak signals and failed checks leave unverified corrections disabled. Turn correction off to compare raw samples. Export retains raw codes and acquisition timing.
+On the **Display** page, **Interleaved ADC correction** checks gain, offset and time skew separately for each input at the recording’s sample rate. With CLK IN, the app uses the selected clock and skips the internal DC correction. Weak signals and failed checks leave unverified corrections disabled. Turn correction off to compare raw samples. The CSV retains uncorrected millivolts for both inputs and the acquisition time.
+
+For a stable weak clock, optionally enable **Use two prior frames for weak clocks** on the **Display** page. This is off by default. If a single frame fails, ScopeDesk can estimate the correction from the preceding two arms on the same input and validate it on the current frame. All three arms must be consecutive, share the same settings and fit within one second. Two-segment mode uses the same segment position on each arm. This option is unavailable with CLK IN. When **Fit from two prior frames** appears, the corrected CSV column includes `interleave_prior2`. Waveforms stay separate and the trigger time stays unchanged.
 
 ### Rolling Live sine preview
 

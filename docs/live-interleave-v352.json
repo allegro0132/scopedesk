@@ -1,0 +1,92 @@
+[
+  {
+    "wiring": "open",
+    "points": 4096,
+    "accepted": 0,
+    "rawReasons": [
+      "raw weak"
+    ]
+  },
+  {
+    "wiring": "open",
+    "points": 16384,
+    "accepted": 0,
+    "rawReasons": [
+      "raw weak"
+    ]
+  },
+  {
+    "wiring": "open",
+    "points": 65536,
+    "accepted": 0,
+    "rawReasons": [
+      "raw weak"
+    ]
+  },
+  {
+    "wiring": "same-a0-b1-10x",
+    "points": 4096,
+    "accepted": 0,
+    "rawReasons": [
+      "raw weak"
+    ]
+  },
+  {
+    "wiring": "same-a0-b1-10x",
+    "points": 16384,
+    "accepted": 1,
+    "medianImageReductionDB": 21.51,
+    "worstImageReductionDB": 21.51
+  },
+  {
+    "wiring": "same-a0-b1-10x",
+    "points": 65536,
+    "accepted": 3,
+    "medianImageReductionDB": 12.55,
+    "worstImageReductionDB": 10.1
+  },
+  {
+    "wiring": "split-a0-b1-10x",
+    "points": 4096,
+    "accepted": 0,
+    "rawReasons": [
+      "raw weak"
+    ]
+  },
+  {
+    "wiring": "split-a0-b1-10x",
+    "points": 16384,
+    "accepted": 3,
+    "medianImageReductionDB": 11.7,
+    "worstImageReductionDB": 3.96
+  },
+  {
+    "wiring": "split-a0-b1-10x",
+    "points": 65536,
+    "accepted": 3,
+    "medianImageReductionDB": 9.58,
+    "worstImageReductionDB": 4.67
+  },
+  {
+    "wiring": "swap-a0-b1-10x",
+    "points": 4096,
+    "accepted": 0,
+    "rawReasons": [
+      "raw weak"
+    ]
+  },
+  {
+    "wiring": "swap-a0-b1-10x",
+    "points": 16384,
+    "accepted": 1,
+    "medianImageReductionDB": 14.16,
+    "worstImageReductionDB": 14.16
+  },
+  {
+    "wiring": "swap-a0-b1-10x",
+    "points": 65536,
+    "accepted": 1,
+    "medianImageReductionDB": 14.66,
+    "worstImageReductionDB": 14.66
+  }
+]

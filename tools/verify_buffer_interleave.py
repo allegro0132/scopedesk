@@ -72,10 +72,10 @@ def check(decoder, raw):
     return reports
 
 
-def replay(decoder, last, require_all=False):
+def segments(last):
+    """Verify all four linked captures, yielding only sample arrays matching their digests."""
     wiring = ("open", "same-a0-b1-10x", "split-a0-b1-10x", "swap-a0-b1-10x")
     session = last.name
-    result = []
     bindings = None
     for number in range(4, 0, -1):
         require(str(UUID(session)).upper() == session, "invalid session directory")
@@ -100,20 +100,26 @@ def replay(decoder, last, require_all=False):
                 note["command"] == "desk-p6139b-pair" and note["pfiOutputRequested"] is False and
                 note["dataSHA256"] == [r["dataSHA256"] for r in report["summaries"]] and
                 len(frames) == 8, "source or binding mismatch")
-        channels = []
         for j, raw in enumerate(frames):
             require(len(raw) == 8 * GROUPS and
                     hashlib.sha256(raw).hexdigest() == note["dataSHA256"][j//4][j%4], "sample digest")
-            for ch, data in enumerate(check(decoder, raw)):
-                name = "AB"[j//4] + str(ch)
-                connected = number > 1 and name in ("A0", "B1")
-                require(type(data) is str or connected, "incorrect acceptance on open input")
-                if require_all and connected:
-                    require(type(data) is dict, f"unresolved clock, round {number} {name} segment {j%4+1}")
-                channels.append({"input": name, "segment": j % 4 + 1, "result": data})
-        result.insert(0, {"declaredWiring": wiring[number-1], "channels": channels})
+            yield number, wiring[number-1], j, raw
         if number > 1:
             session = note["previousSession"]
+
+
+def replay(decoder, last, require_all=False):
+    result = []
+    for number, wiring, j, raw in segments(last):
+        if j == 0:
+            result.insert(0, {"declaredWiring": wiring, "channels": []})
+        for ch, data in enumerate(check(decoder, raw)):
+            name = "AB"[j//4] + str(ch)
+            connected = number > 1 and name in ("A0", "B1")
+            require(type(data) is str or connected, "incorrect acceptance on open input")
+            if require_all and connected:
+                require(type(data) is dict, f"unresolved clock, round {number} {name} segment {j%4+1}")
+            result[0]["channels"].append({"input": name, "segment": j % 4 + 1, "result": data})
     return {"captureVersion": 292, "source": "PCIe clock, 10x probes, 1 Vpp DC, 1 MOhm, 20 MHz",
             "nominalSampleRate": 2500000000, "fft": "65536 Blackman, validation quarters 2 and 4",
             "hardwareClockAdjusted": False, "runs": result}

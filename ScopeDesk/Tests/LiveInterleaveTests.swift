@@ -103,7 +103,50 @@ import Foundation
         print("External clock timebases: \(count) fits, \(tones) weak tones, worst skew \(worst) ps, gain \(worstGain), least improvement \(smallest) dB")
         precondition(worst<4 && worstGain<0.003 && smallest>12)
     }
+    /// Replay contiguous slices from one previously verified Buffer
+    /// segment through the same numerical path as the Live display.
+    static func priorPages()throws {
+        let groups=2_639_936
+        let data=try FileHandle.standardInput.readToEnd() ?? Data()
+        guard data.count==groups*8 else {throw LiveInterleave.Failure.geometry}
+        let out=FileHandle.standardOutput
+        for input in 0...1 {
+            for n in [2048,8192,32768] {
+                var preceding=[([Double],[Double])]()
+                for j in 0..<24 {
+                    let start=groups/2+(j-12)*n
+                    var x=[Double](),y=[Double]()
+                    x.reserveCapacity(n);y.reserveCapacity(n)
+                    data.withUnsafeBytes { (p:UnsafeRawBufferPointer) in
+                        for k in start..<(start+n) {
+                            let i=k*8+input*4
+                            x.append(Double(Int16(littleEndian:p.loadUnaligned(fromByteOffset:i,as:Int16.self))>>6))
+                            y.append(Double(Int16(littleEndian:p.loadUnaligned(fromByteOffset:i+2,as:Int16.self))>>6))
+                        }
+                    }
+                    var method="raw",codes=[Double]()
+                    do {
+                        let fit=try LiveInterleave.forDisplay(even:x,odd:y,center:0,sampleHz:2_500_000_000,
+                            previous:preceding.count==2 ? {preceding}:nil)
+                        method=fit.usedPrevious ? "prior":"single"
+                        codes=fit.result.codes
+                        precondition(fit.result.range==80..<(2*n-80) && codes.count==2*n-160)
+                    } catch let reason as LiveInterleave.Failure {
+                        if reason == .geometry {throw reason}
+                    }
+                    try out.write(contentsOf:Data("\(input) \(2*n) \(j) \(method)\n".utf8))
+                    try codes.withUnsafeBytes {try out.write(contentsOf:Data($0))}
+                    preceding.append((x,y))
+                    if preceding.count>2 {preceding.removeFirst()}
+                }
+            }
+        }
+    }
     static func main()throws {
+        if CommandLine.arguments.count==2,CommandLine.arguments[1]=="--live-prior" {
+            try priorPages()
+            return
+        }
         if CommandLine.arguments.count==3,["--buffer","--buffer-pages"].contains(CommandLine.arguments[1]) {
             try BufferInterleaveTests.replay(CommandLine.arguments[2],pages:CommandLine.arguments[1]=="--buffer-pages")
             return
@@ -159,6 +202,17 @@ import Foundation
         let tone=try LiveInterleave.calibrate(even:we,odd:wo,center:0)
         precondition(abs((tone.fit.frequencyHz ?? 0)-99_996_000)<1000 && tone.fit.reductionDB>35)
         precondition(abs(tone.fit.pair.skewPS+30)<0.1 && abs(tone.fit.pair.oddOverEven-1.32/1.40)<0.0003)
+        // Both halves have the same average mismatch. Equalising it
+        // helps with a rectangular window but increases the image
+        // around the middle, where the converters already agree.
+        var modEven=[Double](),modOdd=[Double]()
+        for j in 0..<32768 {
+            let delta=0.025+0.024*cos(2*Double.pi*Double(j)/32768)
+            let phase=Double(j)*2*Double.pi*0.08
+            modEven.append(1.5*(1+delta)*cos(phase))
+            modOdd.append(1.5*(1-delta)*cos(phase+Double.pi*0.08))
+        }
+        reject(modEven,modOdd,.noBenefit)
         reject(we,Array(wo.reversed()))
         reject(we,Array(wo.prefix(16384))+Array(repeating:92.0,count:16384))
         let noise=(0..<8192).map {sin(Double($0*$0)*1.31)}

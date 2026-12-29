@@ -67,6 +67,14 @@ struct DeskLiveReferenceButton:View {
     @Published var history=LiveRefHistory() {didSet {scheduleDisplay()}}
     @Published var position:Int? {didSet {scheduleDisplay()}}
     @Published var compensateADC=true {didSet {scheduleDisplay()}}
+    @Published var usePrevious=false {
+        didSet {
+            guard oldValue != usePrevious else {return}
+            presentationEpoch &+= 1
+            preview=nil
+            scheduleDisplay()
+        }
+    }
     @Published private(set) var preview:LiveRefDisplay?
     private var preparing=false
     private var presentationEpoch:UInt64=0
@@ -169,9 +177,10 @@ struct DeskLiveReferenceButton:View {
         guard !matches(frame),!preparing else {return}
         preparing=true
         let enabled=compensateADC,epoch=presentationEpoch,checked=adc
+        let prior=enabled && usePrevious ? history.training(for:frame):[]
         Task {
             let work=Task.detached(priority:.userInitiated) {
-                try LiveRefDisplay(frame,enabled:enabled,calibration:checked)
+                try LiveRefDisplay(frame,enabled:enabled,calibration:checked,prior:prior)
             }
             do {
                 let ready=try await work.value
@@ -1167,6 +1176,11 @@ struct DeskLiveRefDetails:View {
             Toggle(L("Interleaved ADC correction"),isOn:$rx.compensateADC)
                 .accessibilityIdentifier("desk.liveRef.interleave")
                 .help(L("Estimate gain, offset and timing skew on each trace. Apply only if independent samples improve. Raw samples are retained."))
+            if rx.compensateADC && rx.showing?.settings.io.clockInput==nil {
+                Toggle(L("Use two prior frames for weak clocks"),isOn:$rx.usePrevious)
+                    .accessibilityIdentifier("desk.liveRef.prior2")
+                    .help(L("Only after a single-frame fit fails. Same input, same segment and three consecutive arms within one second. The current frame must verify the correction."))
+            }
             if let view=rx.preview,let q=view.frame.settings.io.clockInput {
                 Text(verbatim:String(format:"CLK IN  ·  %.6g GS/s",Double(q.rate)/1e9))
                     .font(.caption.monospacedDigit())
@@ -1196,7 +1210,10 @@ struct DeskLiveRefDetails:View {
         if let fit=track.fit {
             let part=String(format:"%+.2f%%   %+.1f ps   %.1f dB",
                             (fit.pair.oddOverEven-1)*100,fit.pair.skewPS,fit.reductionDB)
-            if let f=fit.frequencyHz {return part+"\n"+L("Tone at {0} MHz",String(format:"%.3f",f*1e-6))}
+            if let f=fit.frequencyHz {
+                let tone=L("Tone at {0} MHz",String(format:"%.3f",f*1e-6))
+                return part+"\n"+tone+(track.usedPrevious ? " · "+L("Fit from two prior frames"):"")
+            }
             return part
         }
         switch track.reason {
