@@ -355,7 +355,7 @@ template<unsigned slots> struct SlotOutcome {
         const auto &e=frontend.edge;
         const auto &r=e.control;
         const auto &d=timing;
-        const bool digital=e.io.plan.digital;
+        const bool digital=e.io.coarse();
         if (expired || !restored() || r.flags!=record::success || !r.template slotReady<slots>(load()) ||
             r.state!=10 || r.raw || r.records!=slots || !record::inputMatches(r.status,load()) || latchedStatus!=r.status ||
             !d.controllerHeld || d.statusAtCompletion!=latchedStatus ||

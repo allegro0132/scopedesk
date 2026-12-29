@@ -6,14 +6,17 @@ struct IOBus:RefBus {
     uint32_t clockControl() const {return reference;}
     PXIeLiveIOPlan io{};
     unsigned outputs=0,pinValue=0,clock=0,rx=0,serial=0,peerCenter=0,peerChanges=0;
+    unsigned exports=0;
+    bool fine() const {return io.source==4;}
+    bool coarse() const {return io.source==2 || io.source==3;}
     bool inject=false;
     unsigned observed=0,badRead=0,badWord=0;
     IOBus(const analog::Sweep &s,lr::Choice choice,const AnalogCal &cal):RefBus(s,choice) {
         assert(pxieLiveIOPlan(cal.image,sizeof cal.image,choice.frontCode(),choice.key,&io));
         reference=choice.baseClock();
         reg(0x20e00)=board.reg(0x20e00)=reference;
-        clock=(reference|(io.digital?0u:0x100u))&~(io.clockOut?4u:0u);
-        rx=io.digital ? (board.rising?0x10000u:0x20000u)|(0x110+io.source-2):0x200148;
+        clock=(fine()?0x109fu:reference|(io.digital?0u:0x100u))&~(io.clockOut?4u:0u);
+        rx=coarse() ? (board.rising?0x10000u:0x20000u)|(0x110+io.source-2):0x200148;
         incoming=true;
         longMode=io.dcSlot ? 0:9;
         peerCenter=s.profile.bias[1-board.channel][analog::center];
@@ -36,14 +39,15 @@ struct IOBus:RefBus {
         }
         RefBus::MemoryRead32(b,a,v);
         if (a==trig::rx && board.selected) {
-            *v=board.reg(trig::mux) ? (io.digital?3:0x46):0x3c076;
+            *v=board.reg(trig::mux) ? (coarse()?3:0x46):0x3c076;
             if (io.digital && board.reg(trig::mux) && ++observed==badRead) *v=badWord;
         }
     }
     void MemoryWrite32(unsigned b,unsigned a,uint32_t v) {
         if (a==0x20a30 || a==0x20a34) {
             assert(cmd==2 && b==7 && io.event && a==0x20a30+4*io.pin);
-            constexpr uint32_t functions[]={0,0x50,0x51,0x52,0x53,0x55,0x56,0x57};
+            assert(exports==unsigned(io.event==10));
+            constexpr uint32_t functions[]={0,0x50,0x51,0x52,0x53,0x55,0x56,0x57,0x58,0x5a,0x22};
             const uint32_t event=functions[io.event];
             assert(outputs<3 && v==(!outputs ? 0x100|event:outputs==1 ? event:0));
             ++outputs;
@@ -55,7 +59,16 @@ struct IOBus:RefBus {
             board.reg(a)=v;
             return;
         }
-        if (a==trig::rx && io.digital && (v==rx || v==0x20000 || (v==0x10000 && board.select==4))) {
+        if (a==trig::rx && io.event==10 && (v==0x640148 || exports==1)) {
+            assert(!coarse() && b==7 && cmd==2 && !board.arm && !pinValue);
+            assert(!grants || (exports==1 && grants==1 && stoppedOnce));
+            assert(exports==0 ? v==0x640148 && !outputs && board.reg(a)==0x200148:
+                   v==0x200148 && outputs==3 && board.reg(a)==0x640148);
+            ++exports;
+            board.reg(a)=v;
+            return;
+        }
+        if (a==trig::rx && coarse() && (v==rx || v==0x20000 || (v==0x10000 && board.select==4))) {
             assert(!board.arm && cmd==2);
             if (v==rx) ++board.selected;
             board.reg(a)=v;
@@ -63,7 +76,7 @@ struct IOBus:RefBus {
         }
         if (a==0x20e0c && !board.sourceSet && board.sourceCommands==(io.digital?3u:4u) &&
             (io.digital || v!=0x200020)) {
-            assert(!board.arm && cmd==2 && v==(io.digital?0x200020u:io.routeRising?0x20002cu:0x20002eu));
+            assert(!board.arm && cmd==2 && v==(fine() ? (board.rising?0x20002eu:0x20002cu):coarse()?0x200020u:io.routeRising?0x20002cu:0x20002eu));
             board.sourceSet=true;
             return;
         }
@@ -112,7 +125,7 @@ struct IOBus:RefBus {
             }
         }
         RefBus::MemoryWrite32(b,a,v);
-        if (a==0x26810 && v==Flow::limit && io.digital) {
+        if (a==0x26810 && v==Flow::limit && coarse()) {
             std::memcpy(data[0]+24,data[0]+32,8);
             for (unsigned i=32;i<40;++i) data[0][i]=topaz::dma::link::Pages::canary(i);
             reg(a)=v-32;
@@ -191,20 +204,24 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
         }
     }
     unsigned n=0,bad=0;
-    for (unsigned source=0;source<4;++source)
+    for (unsigned source=0;source<5;++source)
     for (unsigned filter=0;filter<3;++filter)
     for (unsigned pin=0;pin<2;++pin)
-    for (unsigned event=0;event<8;++event)
+    for (unsigned event=0;event<11;++event)
     for (unsigned edge=0;edge<2;++edge) {
-        const bool digital=source>=2;
+        const bool digital=source>=2,coarse=digital && source!=4;
         const bool driveClock=bool((edge+event)&1);
         const uint32_t word=pxieLiveIOKey(source,filter,pin,event,driveClock);
-        if ((pin && !event) || (digital && (filter || (event && pin==source-2)))) {
+        if ((pin && !event) || (digital && (filter || (event && pin==(source==3 ? 1:0)))) ||
+            (event==10 && coarse)) {
             assert(word==UINT32_MAX);
             ++bad;
             continue;
         }
         if (!word) continue;
+        const auto wire=0x51600000|(source==4 ? 0x1002:source)|(filter<<2)|(pin<<4)|
+                        ((event&7)<<5)|(driveClock<<8)|((event>7)<<13);
+        assert(word==wire);
         const auto key=pxieInputSetpoint(1000,digital?0:16,source?0:event&1,edge,PXIeStampAPI);
         const auto token=PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,1,0),2);
         lr::Journal book;
@@ -214,7 +231,7 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
         assert(!book.select(PXIeLiveRefHold(1,key,1),false,choice,word));
         assert(book.select(token,false,choice,word));
         if (digital && event==1 && edge) {
-            for (unsigned which:{1u,2u}) for (unsigned v:{0u,2u,0x3c076u,0x3c077u,0x46u,~0u}) {
+            for (unsigned which:{1u,2u}) for (unsigned v:{0u,2u,0x3c076u,0x3c077u,coarse?0x46u:3u,~0u}) {
                 auto fault=std::make_unique<IOBus>(s,choice,cal);
                 auto trial=std::make_unique<lr::Sweep>();
                 auto journal=book;
@@ -226,6 +243,17 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
                     !fault->outputs && !fault->grants && !held.active && !fault->masterStarts);
             }
         }
+        if (event==10) {
+            auto fault=std::make_unique<IOBus>(s,choice,cal);
+            auto trial=std::make_unique<lr::Sweep>();
+            auto journal=book;
+            analog::sense::HeldFront held{};
+            fault->inject=true;
+            assert(trial->start(journal,0,choice));
+            trial->acquire(fault.get(),7,*fault,&fault->board.available,&cal,&s,*fault,&fault->stop,&held);
+            assert(!trial->check(journal) && !fault->cmd && !held.active && !fault->masterStarts &&
+                   fault->outputs==3 && fault->exports==2 && !fault->pinValue && !fault->grants);
+        }
         auto bus=std::make_unique<IOBus>(s,choice,cal);
         auto &d=*bus;
         d.inject=event==4 && source==1 && !edge;
@@ -234,6 +262,7 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
         assert(run->start(book,0,choice));
         run->acquire(&d,7,d,&d.board.available,&cal,&s,d,&d.stop,&front);
         assert(!d.cmd && d.outputs==(event?3u:0u) && !d.pinValue && d.board.reg(0x20e00)==0x10df);
+        assert(d.exports==(event==10 ? 2u:0u));
         if (d.inject) {assert(!run->check(book) && !front.active && !d.grants);continue;}
         if (!run->check(book)) {
             const auto &e=run->result.frontend.edge;
@@ -245,8 +274,8 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
         assert(run->hit() && d.masterStarts==1 && front.active);
         if (digital) assert(d.observed==2);
         auto page=readPage(run,book);
-        assert((run->header[28]>>32)==word && run->header[11]==(digital?32:40));
-        assert((run->header[20]==0)==digital);
+        assert((run->header[28]>>32)==word && run->header[11]==(coarse?32:40));
+        assert((run->header[20]==0)==coarse);
         if (file.is_open()) {
             file.write(reinterpret_cast<const char *>(page.get()),lr::words*8+4096*4);
             assert(file);
@@ -255,7 +284,7 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
         if (source==1) assert(d.serial==8);
         ++n;
     }
-    assert(n>180 && bad>150);
+    assert(n==307 && bad==346);
     printf("Live front I/O: %u captures, %u rejected routes, event output fault cleanup passed\n",n,bad);
     assert(pxieLiveDCKey(0)==UINT32_MAX && pxieLiveDCKey(6)==UINT32_MAX);
     for (unsigned ch:{0u,1u}) for (unsigned dir:{0u,1u}) for (unsigned slot=1;slot<=5;++slot) {

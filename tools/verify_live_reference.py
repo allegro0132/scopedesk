@@ -224,14 +224,16 @@ def _front_io(doc, hi):
             and set(io) == {"source", "reject", "pin", "event", "clockOut"}, "front IO fields")
     src, reject, pin, event, clk = [io[k] for k in ("source", "reject", "pin", "event", "clockOut")]
     require(all(type(v) is int for v in (src, reject, pin, event)) and type(clk) is bool and
-            0 <= src <= 3 and 0 <= reject <= 2 and 0 <= event <= 7 and 0 <= pin <= int(bool(event)) and
-            (src < 2 or (not reject and (not event or pin != src-2))) and
+            0 <= src <= 4 and 0 <= reject <= 2 and 0 <= event <= 10 and 0 <= pin <= int(bool(event)) and
+            (src < 2 or (not reject and (not event or pin != int(src == 3)))) and
+            (event != 10 or src not in (2, 3)) and
             (not src or not doc["input"]) and (not (src or reject) or
             (not doc.get("correction") and not doc["diagnostic"])), "pin conflict")
-    source = (f'CH {doc["input"]}', "TRIG", "PFI 0", "PFI 1")[src]
-    flags = src | (reject << 2) | (pin << 4) | (event << 5) | (clk << 8)
+    source = (f'CH {doc["input"]}', "TRIG", "PFI 0", "PFI 1", "PFI 0")[src]
+    flags = ((0x1002 if src == 4 else src) | (reject << 2) | (pin << 4) |
+             ((event & 7) << 5) | (clk << 8) | ((event >> 3) << 13))
     require(flags and hi[28] == (0x51600000 | flags) and doc.get("triggerSource") == source, "front IO echo")
-    return src, reject, (0x10df if src >= 2 else 0x11df) & ~(4 if clk else 0)
+    return src, reject, (0x109f if src == 4 else 0x10df if src >= 2 else 0x11df) & ~(4 if clk else 0)
 
 
 def _width(doc, row, version, level):
@@ -366,7 +368,7 @@ def _passive(document, expect_hits):
         require(config == current and levels and
                 60 <= (lo[6] & 65535) < (lo[6] >> 16) <= 200, "setup")
         require(lo[8] == 0xc03 and
-                lo[9] in (2, 0x3c076) and hi[9] == (3 if source >= 2 else 0x46) and
+                lo[9] in (2, 0x3c076) and hi[9] == (3 if source in (2, 3) else 0x46) and
                 p[10] == (base_clock << 32 | 0x3c076) and hi[26] == clock and lo[26] == base_clock, "receiver")
         _baseline(p, rows[i-1] if i else None)
         cancelled = row.get("cancelled", False)
@@ -405,7 +407,7 @@ def _passive(document, expect_hits):
         report.update(cycle_stats(cycles))
     if hits:
         report.update(triggerSource=d["triggerSource"], physicalReads=sum(counts),
-                      records=hits*slots, timestampBytes=hits*slots*(32 if source >= 2 else 40))
+                      records=hits*slots, timestampBytes=hits*slots*(32 if source in (2, 3) else 40))
     if external:
         report["requestedCLKIn"] = external
     report.update(segmentsPerArm=slots, holdoffUS=d.get("holdoffUS", 0))
@@ -502,7 +504,7 @@ def _live_hit(d, row, proof, lo, hi, slots, source, points, trail):
             row["pointsPerInput"] == points == 2*lo[3] and row["reads"] == hi[3] and
             hi[6] == 0x7fff and proof[7] == 0x10000000a and hi[8] & 0x400 and
             not hi[8] & ~0x468 and bin(hi[8]).count("1") <= lo[12] and
-            proof[11] == slots*(32 if source >= 2 else 40) and 0 < hi[12] < 50000 and
+            proof[11] == slots*(32 if source in (2, 3) else 40) and 0 < hi[12] < 50000 and
             proof[13] == proof[29] == 0 and proof[23] == 0x400000001 and
             proof[30] == slots and 0 < lo[31] < 50000 and
             not any(k in row for k in ("diagnosticSamples", "firstDiagnosticSamples", "diagnosticScales")),
@@ -552,7 +554,7 @@ def _segment(d, row, raw, previous, expected, cursor, expected_reads, slots, fir
     quarter, pre, lead, trail = _geometry(d, row, hi[0], n)
     armed_step = d.get("batch", False) and hi[0] >= 6
     tags = [v >> 61 for v in raw]
-    digital = (d.get("frontIO") or {}).get("source", 0) >= 2
+    digital = (d.get("frontIO") or {}).get("source", 0) in (2, 3)
     if digital:
         require(tags == [2, 3, 7, 4, 0] and raw[-1] == 0 and not d["diagnostic"], "digital event order")
     else:
@@ -577,7 +579,7 @@ def _segment(d, row, raw, previous, expected, cursor, expected_reads, slots, fir
         time = (dt*16 + ((fine >> 8) & 15))*width - (min(max(fine & 255, lower), upper)-lower)
         middle, fraction = divmod(time, 2*width)
         ps = 800*fraction/(2*width)
-        require(near(ps, row[field]), "fractional time")
+        require(type(row.get(field)) in (float, int) and near(ps, row[field]), "fractional time")
 
     require(middle >= lead*8, "short pretrigger")
     floor = (middle-lead*8)*8

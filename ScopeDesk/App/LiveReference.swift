@@ -1,12 +1,13 @@
 import Foundation
 
 struct LiveRefIO: Equatable, Sendable, Encodable {
-    enum Source:UInt32,Sendable,Encodable,CaseIterable {case local,trig,pfi0,pfi1}
+    enum Source:UInt32,Sendable,Encodable,CaseIterable {case local,trig,pfi0,pfi1,pfi0Fine}
     enum Reject:UInt32,Sendable,Encodable,CaseIterable {case off,high,low}
     enum Event:UInt32,Sendable,Encodable,CaseIterable {
-        case off,advanceReady,startReady,started,done,endRecord,armReady,referenceReady
+        case off,advanceReady,startReady,started,done,endRecord,armReady,referenceReady,running,active,reference
         var argument:String {
-            ["off","advance-ready","start-ready","started","done","end-record","arm-ready","reference-ready"][Int(rawValue)]
+            ["off","advance-ready","start-ready","started","done","end-record","arm-ready","reference-ready",
+             "acquisition-running","acquisition-active","reference-trigger"][Int(rawValue)]
         }
     }
     var source:Source = .local
@@ -16,7 +17,10 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
     var clockOut=false
     var clockInput:ClockCheck.Request?
     var dcSlot:UInt32?=nil
-    var digital:Bool {source == .pfi0 || source == .pfi1}
+    var coarse:Bool {source == .pfi0 || source == .pfi1}
+    var digital:Bool {coarse || source == .pfi0Fine}
+    var inputPin:UInt32? {digital ? (source == .pfi1 ? 1:0):nil}
+    var needsIO2:Bool {source == .pfi0Fine || event.rawValue>7}
     var analogCorrection:Bool {source == .local && reject == .off && clockInput==nil}
     var drives:Bool {event != .off || clockOut}
     var key:UInt32 {
@@ -29,14 +33,17 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
     var scalar:UInt64? {key==0 ? nil:UInt64(key)}
     var levelScale:Int {source == .trig ? 10:1}
     var baseClock:Int {clockInput?.source.mux ?? 0x10df}
-    var clock:Int {(baseClock | (digital ? 0:0x100)) & ~(clockOut ? 4:0)}
+    var clock:Int {
+        let selected=source == .pfi0Fine ? (baseClock & ~0x340):(baseClock | (digital ? 0:0x100))
+        return selected & ~(clockOut ? 4:0)
+    }
     var sampleNS:Double {1e9/Double(clockInput?.rate ?? 2_500_000_000)}
-    var eventBytes:Int {digital ? 32:40}
+    var eventBytes:Int {coarse ? 32:40}
     func label(_ input:Int)->String {
         switch source {
         case .local:return "CH \(input)"
         case .trig:return "TRIG"
-        case .pfi0:return "PFI 0"
+        case .pfi0,.pfi0Fine:return "PFI 0"
         case .pfi1:return "PFI 1"
         }
     }
@@ -280,7 +287,7 @@ struct LiveRefDecoder {
               let stop=Int(segment.stopCount),tdc.lowerBound>=60,tdc.upperBound<=200
         else {throw bad}
         let timing:AnalogTiming
-        if settings.io.digital {
+        if settings.io.coarse {
             guard segment.tdc==nil,let t=AnalogTiming(digitalStart:start,reference:ref) else {throw bad}
             timing=t
         } else {
@@ -316,8 +323,8 @@ struct LiveRefDecoder {
         if stamps[4]>>61==2 && stamps[5]>>61==4 {stamps.swapAt(4,5)}
         let readsA=Int(v[37]&0xffffffff),readsB=Int(v[37]>>32)
         guard readsA+readsB==Int(v[3]>>32),
-              let a=Self.segment(stamps[0...4],digital:settings.io.digital),
-              let b=Self.segment(stamps[5...9],digital:settings.io.digital),
+              let a=Self.segment(stamps[0...4],digital:settings.io.coarse),
+              let b=Self.segment(stamps[5...9],digital:settings.io.coarse),
               let start=UInt64(a.start),let stop=UInt64(a.stopCount),let second=UInt64(b.start)
         else {throw bad}
         let t=try compactTiming(a,prior:prior,reads:readsA)
@@ -378,7 +385,7 @@ struct LiveRefDecoder {
               half(5,2)==scales[0].offsetDAC,half(5,3)==scales[1].offsetDAC,
               half(6,0)==tdc.lowerBound,half(6,1)==tdc.upperBound,
               hi(7)==1,lo(8)==0xc03,[2,0x3c076].contains(lo(9)),
-              hi(9)==(io.digital ? 3:0x46),
+              hi(9)==(io.coarse ? 3:0x46),
               lo(10)==0x3c076,hi(10)==io.baseClock,hi(11)==0,lo(23)==1,
               lo(26)==io.baseClock,hi(26)==io.clock,hi(28)==Int(io.key),
               lo(27)==commandsBefore+moves*3,hi(27)==writesBefore+moves*7,
@@ -420,7 +427,7 @@ struct LiveRefDecoder {
             if settings.dual {
                 (leading,time)=try pair(v,prior:prior,done:done)
             } else {
-                guard let segment=Self.segment(v[16...20],digital:io.digital) else {throw bad}
+                guard let segment=Self.segment(v[16...20],digital:io.coarse) else {throw bad}
                 let point:AnalogTiming
                 if settings.quarter==0 {
                     let record=try FullAnalogRecord(segment,after:prior==0 ? nil:prior,tdc:tdc,depth:.one,deadline:deadline,heldReference:hold)

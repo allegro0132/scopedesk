@@ -699,7 +699,10 @@ struct Capture {
         }
         return true;
     }
-    void cleanup() {
+    void cleanup() {cleanup([](bool){return true;});}
+    // A front-panel reference export must be disabled after STOP and
+    // before the receiver selector is replaced by the idle command.
+    template<class DropExport> void cleanup(DropExport dropExport) {
         cleaning=true;
         cleanupStart=timer.nowUS();
         r.stage=Stage::cleanup;
@@ -708,6 +711,7 @@ struct Capture {
             if ((r.flags&stopped) || stop(r.finalState,!pending)) r.flags|=idle;
             else r.fail(Error::cleanup);
         }
+        if (!lost && !dropExport(bool(r.flags&idle))) r.fail(Error::cleanup);
         if ((r.flags&idle) && r.routeTrace) {
             // Only the driver-owned startup setting and the former immediate
             // selector are reissued. These writes are commands, not readback.

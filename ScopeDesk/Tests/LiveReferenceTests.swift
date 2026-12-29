@@ -361,7 +361,9 @@ import Foundation
                                 try decoder.decode(FullAnalogAudit.words(page,0,16),page,ordinal:1,prior:0,cycle:cycle)
                             }
                             let f=try decode(data)
-                            precondition(f.hit && f.timing?.hasFineTime == !io.digital)
+                            precondition(f.hit && f.timing?.hasFineTime == !io.coarse)
+                            precondition(io.inputPin.map {io.event == .off || $0 != io.pin} ?? true)
+                            precondition(io.eventBytes==Int(v[11]))
                             precondition((f.measuredAtRef != nil)==io.analogCorrection)
                             precondition(f.points==4096 && f.transfers==(input==1 && rising ? 4:2))
                             for at in [28*8+4,26*8+4,11*8,5*8,20*8,9*8+4] {
@@ -375,8 +377,8 @@ import Foundation
                 }
             }
         }
-        precondition(count==205)
-        print("Front I/O: 205 DriverKit frames and 1230 corrupted receipts checked in Swift")
+        precondition(count==307)
+        print("Front I/O: 307 DriverKit frames and 1842 corrupted receipts checked in Swift")
         try dcCalibration(file,id,profile)
     }
 

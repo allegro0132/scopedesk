@@ -75,6 +75,7 @@ extension Chassis {
                 var result=row(.ready,details+" · DC · 1 MΩ")
                 result.front=preset
                 result.cableSense=CableSenseEvidence(p)
+                result.supportsLiveIO2=p["LiveIOProtocol"]==2 && preset.field==PXIeRollingFront
                 result.supportsInternalCal=p["VolatileCalProtocol"]==1 && preset.field==PXIeRollingFront
                 result.supportsTemperature=result.supportsInternalCal && p["TemperatureProtocol"]==1 &&
                     (0..<Int(UInt32.max)).contains(p["TemperatureRound"] ?? 0)

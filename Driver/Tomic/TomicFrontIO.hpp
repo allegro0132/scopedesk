@@ -15,23 +15,34 @@ struct FrontIO {
             plan.mux==saved.plan.mux && plan.routeRising==saved.plan.routeRising &&
             plan.dcSlot==saved.plan.dcSlot && plan.dcDAC==saved.plan.dcDAC;
     }
+    bool finePin() const {return plan.source==PXIeFrontPFI0Fine;}
+    bool coarse() const {return plan.digital && !finePin();}
+    bool reference() const {return plan.event==PXIeFrontReference;}
+    bool routed=false,unrouted=false;
     uint32_t clock() const {
+        // MRU 12 -> 43. No other PFI input is wired to the TDC.
+        if (finePin()) return baseClock & ~(0x340u | (plan.clockOut ? 4u:0u));
         return (baseClock | (plan.digital ? 0u:0x100u)) & ~(plan.clockOut ? 4u:0u);
     }
     uint32_t mode(bool rising) const {
+        // NI digital TDC polarity (0x27a6) is opposite to the analog
+        // front end. The direct PFI route keeps selecting the edge at RX.
+        if (finePin()) return plan.routeRising ? 0x20002e:0x20002c;
         return plan.digital ? 0x200020:((code ? plan.routeRising:rising) ? 0x20002c:0x20002e);
     }
     uint32_t edge() const {return plan.routeRising ? 0x10000u:0x20000u;}
-    uint32_t rx() const {return plan.digital ? edge()|(0x110u+plan.source-2u):0x200148u;}
+    uint32_t rx() const {return coarse() ? edge()|(0x110u+plan.source-2u):0x200148u;}
     bool active(uint32_t status) const {
         // The PFI front-panel receiver returned 3 on the live status
         // port. Neither a PXI_Trig0 listener nor the idle word proves it.
-        return plan.digital ? status==3:status==0x46;
+        return coarse() ? status==3:status==0x46;
     }
     uint32_t address() const {return plan.pin ? 0x20a34:0x20a30;}
     uint32_t event() const {
-        // MRU sources 14..17, 19..21, with no receiver side effects.
-        return (plan.event>4 ? 0x50u:0x4fu)+plan.event;
+        // MRU 14..17, 19..23 and ReferenceTrigger (40). Node 23 is
+        // 0x5a, not adjacent to node 22. Only node 40 modifies RX.
+        constexpr uint32_t events[]={0,0x50,0x51,0x52,0x53,0x55,0x56,0x57,0x58,0x5a,0x22};
+        return plan.event<=PXIeFrontReference ? events[plan.event]:0;
     }
     template<class C> bool pins(C &c,bool on) const {
         for (unsigned i=0;i<2;++i) {
@@ -49,11 +60,18 @@ struct FrontIO {
     }
     template<class C> bool enable(C &c) {
         if (!plan.event) return true;
-        if (!checked || drive || released || !pins(c,false)) return false;
+        if (!checked || drive || released || routed || unrouted || !event() || !pins(c,false)) return false;
+        if (reference()) {
+            // Both routing fields must precede output enable. Only the
+            // verified 37 -> 69 -> 40 receiver can be exported.
+            if (coarse() || rx()!=0x200148) return false;
+            routed=true;
+            if (!c.put(0x20a58,0x640148)) return false;
+        }
         drive=true;
         return c.put(address(),0x100u|event()) && pins(c,true);
     }
-    template<class C> bool disable(C &c) {
+    template<class C> bool disable(C &c,bool idle=true) {
         if (!checked) return !drive;
         bool ok=true;
         if (drive) {
@@ -61,11 +79,17 @@ struct FrontIO {
             if (!c.lost) ok=c.put(address(),0) && ok;
         }
         released=ok && !c.lost && pins(c,false) && pins(c,false);
+        // Do not drop the internal route until both connector outputs
+        // have been cleared. Final controller cleanup checks idle again.
+        if (routed && released) {
+            unrouted=idle && c.put(0x20a58,0x200148);
+            released=unrouted;
+        }
         return released;
     }
     bool proof() const {
         return !code || (checked && released && drive==bool(plan.event) &&
-            dcSet==bool(plan.dcSlot) && dcReturned==dcSet);
+            routed==reference() && unrouted==routed && dcSet==bool(plan.dcSlot) && dcReturned==dcSet);
     }
     unsigned dcMoves() const {return plan.dcSlot && plan.dcSlot!=3 ? 2u:0u;}
     template<class S,class P> bool parkDC(S &s,const P &p,unsigned channel,bool restore) {

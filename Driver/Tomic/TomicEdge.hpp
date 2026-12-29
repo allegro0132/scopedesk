@@ -238,7 +238,7 @@ template<class PCI,class Timer,record::Layout L=record::Layout::standard,unsigne
     bool mux() {
         // k2286 and the Tomic (41→43, 37→69→40) three-mux subset.
         e.route=true;
-        if (!c.put(trigger::rx,e.io.plan.digital ? e.io.edge():0) ||
+        if (!c.put(trigger::rx,e.io.coarse() ? e.io.edge():0) ||
             !c.put(trigger::mux,15) || !c.put(trigger::rx,e.io.rx())) return false;
         e.issuedRX=e.io.rx();
         if (!c.put(trigger::mux,analogMux)) return false;
@@ -333,9 +333,15 @@ template<class PCI,class Timer,record::Layout L=record::Layout::standard,unsigne
     // always return to idle. Only the separately owned, fixed analogue
     // inputs may survive inside one synchronous Live method.
     bool restore(bool keepInputs=false) {
-        c.cleanup();
+        const bool exportFirst=e.io.routed;
+        bool pins=false;
+        c.cleanup([&](bool idle) {
+            if (!exportFirst) return true;
+            pins=e.io.disable(c,idle);
+            return pins;
+        });
         if (c.lost || !serial.command(2)) return false;
-        const bool pins=e.io.disable(c);
+        if (!exportFirst) pins=e.io.disable(c);
         if (e.io.baseClock!=dma::expectedClock(c.timer,0)) return false;
         if (e.clock && !c.lost && !c.put(0x20e00,e.io.baseClock)) return false;
         if (!serial.selecting || !(r.flags&record::idle) || c.lost) return false;

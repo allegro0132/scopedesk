@@ -10,13 +10,23 @@
 | --- | --- | --- |
 | CH 0 / CH 1 | ±250 mV，步进 2.5 mV。关闭滤波时可使用本次绑定的比较器校正 | START、REF、SYNC、TDC、STOP |
 | TRIG | 独立 BNC，10 Vpp、DC、1 MΩ，±2.5 V，步进 25 mV。使用第 3 个模拟前端的校准表 | 同上。TRIG 本身没有波形列 |
-| PFI 0 / PFI 1 | TTL 上升沿或下降沿，不设模拟电平、滤波或回差 | START、REF、SYNC、STOP。当前两个端口均按 6.4 ns 计数，不生成 TDC 细分值 |
+| PFI 0 / PFI 1 | TTL 上升沿或下降沿，不设模拟电平、滤波或回差 | START、REF、SYNC、STOP。默认按 6.4 ns 计数 |
+| PFI 0 · TDC | 同一 PFI 0 数字输入，另选细时间测量路径 | START、REF、SYNC、TDC、STOP。每段必须有独立的 TDC 事件 |
 
 **高频抑制** 与 **低频抑制** 作用于模拟比较器，和波形通道的带宽设置独立。高频抑制路径的极性相反，驱动按同一设置反算 DAC 和判决沿。比较器断线校正只适用于相同前端、通道、斜率、无滤波的原路径。外部 TRIG 信号和滤波后的参考电平不能按 CH 0 波形推算偏差。超时和用户停止仍使用[原有硬件等待及收尾规则](live-reference.md)。
 
-**PFI 事件** 可以选择等待下一段、等待启动、已启动、完成、记录结束、等待武装、等待参考。先选事件再选输出端，接收中的 PFI 不能同时选择为输出。**CLK OUT** 是参考时钟导出。两类输出都默认关闭，仅在一次硬件武装的有效期内占用。每次解除武装都会撤销路由，用户空间读回和重新武装的间隙没有持续输出保证。端口正在驱动时勿接入另一输出。切换接线前须停止相关模块并核对输出已关闭。
+**PFI 事件** 可以选择等待下一段、等待启动、已启动、完成、记录结束、等待武装、等待参考、采集运行中、采集活动和参考触发命中。先选事件再选输出端，接收中的 PFI 不能同时选择为输出。**CLK OUT** 是参考时钟导出。两类输出都默认关闭，仅在一次硬件武装的有效期内占用。每次解除武装都会撤销路由，用户空间读回和重新武装的间隙没有持续输出保证。端口正在驱动时勿接入另一输出。切换接线前须停止相关模块并核对输出已关闭。
 
 前面板连接器、电平、阻抗与采样时钟规格见 [NI PXIe-5160 规格](https://www.ni.com/docs/en-US/bundle/pxie-5160-specs/page/specs.html)。路由命令或状态回读只证明软件选择和恢复。要确认接头上实际的脉冲、电压、频率和滤波响应，必须另作电气测试。
+
+## PFI 0 细时间戳和参考触发输出
+
+v337 的驱动和宿主使用 `LiveIOProtocol=2`。旧模式的硬件回执保持原样。**PFI 0 · TDC** 路由从 PFI 0 到时间数字转换器，再把转换器输出送往参考触发器。每段时间戳占 40 字节。普通 **PFI 0** 和 **PFI 1** 使用 32 字节数字事件。缺少 TDC 标签、计数与参考时刻矛盾或校准边界无效时丢弃该次读回。细分时标保留线缆延迟和接收路径延迟。[NI 的数字触发规格](https://www.ni.com/docs/en-US/bundle/pxie-5160-specs/page/specs.html)将 PFI 1 排除在亚采样间隔定时之外。
+
+* `reference-ready` 表示准备好接收触发。`reference-trigger` 导出实际参考触发，适用于 CH 0、CH 1、TRIG 和 PFI 0 · TDC。接收与输出不能占用同一引脚。
+* `acquisition-running` 和 `acquisition-active` 分别使用原厂 AcquisitionRunningEvent 和 AcquisitionActiveEvent 路由。程序不会据此推断引脚上的脉宽、极性或死区。
+* 启用参考触发输出时，先设置参考路由，再启用引脚。STOP 后先撤销输出、清零并两次核对两个引脚，再恢复接收器并关闭选择。普通输出沿用既有清理流程。
+* [原厂数字触发仿真](pfi-tdc-ni.json)核对了 PFI 0 专用 TDC 条件、数字触发双沿、时钟控制和三类输出在两个引脚上的选通。参考源和提交次序由[测试程序](../tools/trace_pfi_tdc.py)提供。C++ 总线模型接受 307 组采集、拒绝 346 组请求，Swift 对每组各破坏六个字段检查。上述仿真不证明实物引脚时序。
 
 ## CLK IN 与有限记录
 
@@ -59,6 +69,7 @@ python3 -B tools/verify_buffer_timing.py --require-overlap counters.json
 PXIeHost group-live "$portA" "$entryA" "$serviceA" "$portB" "$entryB" "$serviceB" 200 64 2000
 PXIeHost live-ref-fast "$portA" "$entryA" "$serviceA" trig rising 1250 4096 1 pre50
 PXIeHost live-ref-fast "$portB" "$entryB" "$serviceB" pfi1 falling ttl 4096 1 pre50
+PXIeHost live-ref-fast "$portA" "$entryA" "$serviceA" pfi0-tdc rising ttl 4096 1 pre50
 ```
 
 仅当需要审计时，将 `live-ref-fast` 的 JSON 输出重定向到本机文件。此文件没有原始样点。用 `python3 -B tools/verify_live_reference.py --events 文件.json` 检查至少一条完整单段或双段命中。它会复算 START、REF、SYNC、STOP、模拟 TDC、物理读回次数、双段间隔和引脚选择。无沿对照用 `--quiet-run`。两种检查都不会启动驱动。外部触发通道没有采样值，校验不能还原接头电压。

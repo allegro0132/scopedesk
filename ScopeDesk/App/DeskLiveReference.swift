@@ -22,12 +22,12 @@ struct DeskLiveReferenceButton:View {
     @Published var io=LiveRefIO()
     var connector:Int {io.source == .local ? input:Int(io.source.rawValue)+1}
     func selectConnector(_ index:Int) {
-        guard !running,(0...4).contains(index),index != connector else {return}
+        guard !running,(0...5).contains(index),index != connector else {return}
         let previous=io
-        io.source = index<2 ? .local:index==2 ? .trig:index==3 ? .pfi0:.pfi1
+        io.source = index<2 ? .local:index==2 ? .trig:index==3 ? .pfi0:index==4 ? .pfi1:.pfi0Fine
         if io.digital {
             io.reject = .off
-            if io.pin==io.source.rawValue-2 {io.event = .off;io.pin=0}
+            if io.pin==io.inputPin || (io.coarse && io.event == .reference) {io.event = .off;io.pin=0}
             hysteresis = .automatic
             steps=0
         } else if previous.source != io.source {
@@ -36,10 +36,10 @@ struct DeskLiveReferenceButton:View {
         input=index==1 ? 1:0
     }
     func setEvent(_ event:LiveRefIO.Event) {
-        guard !running else {return}
+        guard !running,!(io.coarse && event == .reference) else {return}
         io.event=event
         if event == .off {io.pin=0}
-        else if io.digital {io.pin=io.source == .pfi0 ? 1:0}
+        else if let pin=io.inputPin {io.pin=1-pin}
     }
     @Published var rising=true {didSet {changeSource()}}
     @Published var steps=16 {didSet {checkLevel()}}
@@ -545,12 +545,16 @@ private struct DeskLiveRefDetails:View {
                 Text(verbatim:"TRIG · BNC").tag(2)
                 Text(verbatim:"PFI 0").tag(3)
                 Text(verbatim:"PFI 1").tag(4)
+                if row?.supportsLiveIO2==true {Text(verbatim:"PFI 0 · TDC").tag(5)}
             }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("desk.liveRef.source")
             Picker(L("Edge"),selection:$rx.rising) {
                 Text(L("Rising")).tag(true)
                 Text(L("Falling")).tag(false)
             }.labelsHidden().pickerStyle(.segmented)
-            if rx.io.digital {
+            if rx.io.source == .pfi0Fine {
+                Text(L("TTL · Fine timing on PFI 0. Both inputs are recorded. Cable delay is not subtracted."))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
+            } else if rx.io.digital {
                 Text(L("Digital input · TTL · 6.4 ns timestamp steps. CH 0 and CH 1 are both recorded."))
                     .font(.caption).foregroundStyle(DeskColor.muted)
             } else {
@@ -635,13 +639,20 @@ private struct DeskLiveRefDetails:View {
         case .endRecord:return L("End of record")
         case .armReady:return L("Ready for reference arm")
         case .referenceReady:return L("Ready for reference")
+        case .running:return L("Acquisition running")
+        case .active:return L("Acquisition active")
+        case .reference:return L("Reference trigger detected")
         }
     }
     @ViewBuilder private var frontConnectors:some View {
         Divider()
         Text(L("Front panel outputs")).font(.headline)
         Picker(L("PFI event"),selection:Binding(get:{rx.io.event},set:rx.setEvent)) {
-            ForEach(LiveRefIO.Event.allCases,id:\.rawValue) {e in Text(verbatim:eventName(e)).tag(e)}
+            ForEach(LiveRefIO.Event.allCases,id:\.rawValue) {e in
+                if (e.rawValue<=7 || row?.supportsLiveIO2==true) && !(e == .reference && rx.io.coarse) {
+                    Text(verbatim:eventName(e)).tag(e)
+                }
+            }
         }.accessibilityIdentifier("desk.liveRef.event")
         if rx.io.event != .off {
             Picker(L("Output pin"),selection:$rx.io.pin) {
@@ -931,7 +942,9 @@ private struct DeskLiveRefDetails:View {
             if let f=rx.history.latest {
                 Text(verbatim:"\(rx.id.label) · \(f.settings.io.label(f.settings.input)) \(f.settings.rising ? "↑":"↓")")
                     .foregroundStyle(DeskColor.trace("A\(f.settings.input)"))
-                if f.settings.io.digital {
+                if f.settings.io.source == .pfi0Fine {
+                    Text(verbatim:"TTL · TDC")
+                } else if f.settings.io.digital {
                     Text(verbatim:"TTL · 6.4 ns")
                 } else if f.settings.correction != nil {
                     Text(L("Estimated trip {0} mV",String(format:"%.2f",f.estimatedTripMV)))

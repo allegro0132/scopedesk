@@ -1071,7 +1071,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
         for (unsigned i=0;i<d.changed && i<5*N;++i) order=order*10+uint32_t(d.events[i]>>61);
         fast::Segmented<N,true> check;
         typename fast::Segmented<N,true>::Failure why{};
-        if (d.changed) check.parseLive(d.events,d.changed,edge.bounds,capture.wait.window,&why,request.hold,request.depth(),edge.io.plan.digital);
+        if (d.changed) check.parseLive(d.events,d.changed,edge.bounds,capture.wait.window,&why,request.hold,request.depth(),edge.io.coarse());
         uint64_t restart=0,firstTail=0;
         if constexpr (N==2) {
             if (d.changed==10 && check.stepTriplet(d.events,1,0) && check.stepTriplet(d.events,6,1)) {
@@ -1172,7 +1172,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             put(fields,"PXIeLiveRefLag",registryCounter(why.phaseLag)) &&
             put(fields,"PXIeLiveRefLead",registryCounter(why.phaseLead)) &&
             put(fields,"PXIeLiveRefTail",registryCounter(why.tail)) &&
-            put(fields,"PXIeLiveRefRecordOK",edge.io.plan.digital ? d.pinsReady():d.recordReady()) &&
+            put(fields,"PXIeLiveRefRecordOK",edge.io.coarse() ? d.pinsReady():d.recordReady()) &&
             put(fields,"PXIeLiveRefSlotOK",r.template slotReady<N>(0)) &&
             put(fields,"PXIeLiveRefEventOK",d.ok()) &&
             put(fields,"PXIeLiveRefEventFlags",d.flags) &&
@@ -2926,6 +2926,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeCableSectionUniform",r->cable.blank) &&
                 put(fields,"PXIeVolatileCalProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeClockInputProtocol",r->ok() ? 2u:0u) &&
+                put(fields,"PXIeLiveIOProtocol",r->ok() ? 2u:0u) &&
                 put(fields,"PXIeTemperatureProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeLiveClockProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeParallelBuffer",r->ok() ? 1u:0u) &&

@@ -86,11 +86,11 @@ Readout and rearming introduce gaps. The rate in evt/s counts received events ov
 
 ### TRIG, PFI and trigger filtering
 
-Select TRIG to use the dedicated TRIG BNC. The input uses 10 Vpp, DC and 1 MΩ. Set a trip level within ±2.5 V in 25 mV steps. PFI 0 and PFI 1 accept TTL edges. Select a slope only. Both digital inputs use 6.4 ns reference ticks. Every source records the same two traces, CH 0 and CH 1.
+Select TRIG to use the dedicated TRIG BNC. The input uses 10 Vpp, DC and 1 MΩ. Set a trip level within ±2.5 V in 25 mV steps. PFI 0 and PFI 1 accept TTL edges. Select a slope only. Both digital inputs use 6.4 ns reference ticks by default. On supported modules **PFI 0 · TDC** requires a fine timestamp for each hit. The result includes cable and module delays. PFI 1 offers coarse timing only. Every source records the same two traces, CH 0 and CH 1.
 
 Choose **HF reject** to reduce high-frequency ripple on a slow transition or **LF reject** to trigger on fast transitions in the presence of drift. These options filter the analog trigger path independently of waveform bandwidth. Check the trip level after switching filters. Local trip calibration applies only to unfiltered channel triggers.
 
-Use **PFI event** to send an acquisition state to an unused PFI pin. A trigger input cannot also drive an event. **CLK OUT** exports the reference clock. Outputs default to off and operate only during an arm. Stop both modules and turn off the outputs before changing cables. Never connect two outputs or patch CLK OUT directly into CLK IN.
+Use **PFI event** to send an acquisition state to an unused PFI pin. A trigger input cannot also drive an event. **Ready for reference** indicates readiness. To mark the actual trigger, select **Reference trigger detected** with CH 0, CH 1, TRIG or PFI 0 · TDC. **CLK OUT** exports the reference clock. Outputs default to off and operate only during an arm. Stop both modules and turn off the outputs before changing cables. Never connect two outputs or patch CLK OUT directly into CLK IN.
 
 ### External clocks and single acquisition
 

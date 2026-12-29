@@ -24,6 +24,7 @@ enum FleetInspection {
             let cableSense:CableSenseEvidence?
             let supportsInternalCal:Bool
             let supportsTemperature:Bool
+            let supportsLiveIO2:Bool
             let lastTemperatureRound:Int?
             let lastTemperatureC:Int?
             let supportsClockCheck:Bool
@@ -46,6 +47,7 @@ enum FleetInspection {
                 cableSense=d.cableSense
                 supportsInternalCal=d.supportsInternalCal
                 supportsTemperature=d.supportsTemperature
+                supportsLiveIO2=d.supportsLiveIO2
                 lastTemperatureRound=probe?["TemperatureRound"]
                 if let p=probe,d.supportsTemperature,p["TemperatureFailure"]==0,
                    p["TemperatureAvailable"]==1,p["TemperatureResult"]==1,p["TemperatureRestored"]==1,

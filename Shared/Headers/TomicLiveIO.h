@@ -23,17 +23,24 @@ static inline uint32_t pxieLiveClockHz(uint32_t key) {
 // scalar. Zero always means the original local, unfiltered receiver.
 // No pin is driven by a default or by decoding an input name.
 enum {
-    PXIeFrontLocal=0, PXIeFrontTRIG=1, PXIeFrontPFI0=2, PXIeFrontPFI1=3,
+    PXIeFrontLocal=0, PXIeFrontTRIG=1, PXIeFrontPFI0=2, PXIeFrontPFI1=3, PXIeFrontPFI0Fine=4,
     PXIeFrontOff=0, PXIeFrontAdvanceReady=1, PXIeFrontStartReady=2,
     PXIeFrontStarted=3, PXIeFrontDone=4, PXIeFrontEndRecord=5,
-    PXIeFrontArmReady=6, PXIeFrontReferenceReady=7
+    PXIeFrontArmReady=6, PXIeFrontReferenceReady=7,
+    PXIeFrontRunning=8, PXIeFrontActive=9, PXIeFrontReference=10
 };
 
 static inline uint32_t pxieLiveIOKey(uint32_t source, uint32_t filter, uint32_t pin,
                                     uint32_t event, uint32_t clockOut) {
-    if (source>3 || filter>2 || pin>1 || event>7 || clockOut>1 || (pin && !event) ||
-        (source>=2 && (filter || (event && pin==source-2)))) return UINT32_MAX;
-    const uint32_t flags=source|(filter<<2)|(pin<<4)|(event<<5)|(clockOut<<8);
+    // Keep the v15 wire form intact for existing recordings. Bit 12
+    // selects the PFI 0 TDC route, bit 13 extends the event index.
+    const uint32_t fine=source==PXIeFrontPFI0Fine;
+    const uint32_t port=fine ? (uint32_t)PXIeFrontPFI0:source;
+    if (source>PXIeFrontPFI0Fine || filter>2 || pin>1 || event>PXIeFrontReference ||
+        clockOut>1 || (pin && !event) || (event==PXIeFrontReference && port>=2 && !fine) ||
+        (port>=2 && (filter || (event && pin==port-2)))) return UINT32_MAX;
+    const uint32_t flags=port|(filter<<2)|(pin<<4)|((event&7u)<<5)|(clockOut<<8)|
+                         (fine<<12)|((event>>3)<<13);
     return flags ? 0x51600000u|flags : 0;
 }
 
@@ -55,8 +62,9 @@ typedef struct {
 } PXIeLiveIOPlan;
 
 static inline int pxieLiveIOSetting(uint64_t code, uint32_t key, PXIeLiveIOPlan *result) {
-    const uint32_t source=code&3, filter=(code>>2)&3, pin=(code>>4)&1;
-    const uint32_t event=(code>>5)&7, clk=(code>>8)&1;
+    const uint32_t source=(code&0x1000) ? (uint32_t)PXIeFrontPFI0Fine:(uint32_t)(code&3);
+    const uint32_t filter=(code>>2)&3, pin=(code>>4)&1;
+    const uint32_t event=((code>>5)&7)|((code>>10)&8), clk=(code>>8)&1;
     const uint32_t dc=(code>>9)&7;
     PXIeSenseChoice setting;
     const uint32_t width=pxieInputHysteresisPercent(key);
@@ -82,7 +90,7 @@ static inline int pxieLiveIOSetting(uint64_t code, uint32_t key, PXIeLiveIOPlan 
 }
 
 // Calibrate the comparator against this module. Slot 2 never becomes a
-// sampled vector. PFI inputs are digital and have no analog level or TDC.
+// sampled vector. PFI inputs have no analog level, including PFI 0 via the TDC.
 static inline int pxieLiveIOPlan(const uint8_t *data, size_t length, uint32_t code,
                                  uint32_t key, PXIeLiveIOPlan *result) {
     PXIeSenseChoice s;

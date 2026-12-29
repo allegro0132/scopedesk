@@ -68,6 +68,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var cableSense:CableSenseEvidence?
     var supportsInternalCal=false
     var supportsTemperature=false
+    var supportsLiveIO2=false
     var supportsClockCheck=false
     var supportsLiveClock=false
     func supports(_ plan:FleetPlan,_ member:FleetPlan.Member) -> Bool {

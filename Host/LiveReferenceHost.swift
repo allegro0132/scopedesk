@@ -385,7 +385,7 @@ enum LiveRefCLI {
             postTicks=f.settings.trailTicks
             reads=f.transfers
             reference=f.timing?.referenceTicks
-            tdcOffsetPS=f.settings.io.digital || f.settings.io.clockInput != nil ? nil:f.timing?.nominalOffsetPS
+            tdcOffsetPS=f.settings.io.coarse || f.settings.io.clockInput != nil ? nil:f.timing?.nominalOffsetPS
             diagnosticStepUS=Int(f.header[22]&0xffffffff)
             activeMV=f.settings.io.digital ? nil:f.activeMV
             rearmMV=f.settings.io.digital ? nil:f.rearmMV
@@ -396,7 +396,7 @@ enum LiveRefCLI {
             diagnosticScales=f.settings.diagnostic && f.hit ? f.scales:nil
             partial=f.partial
             firstReference=f.pair?.timing.referenceTicks
-            firstTDCOffsetPS=f.settings.io.digital ? nil:f.pair?.timing.nominalOffsetPS
+            firstTDCOffsetPS=f.settings.io.coarse ? nil:f.pair?.timing.nominalOffsetPS
             firstSignals=f.firstFrame.map {[Signal($0,0),Signal($0,1)]}
             firstDiagnosticSamples=f.settings.diagnostic ? f.pair?.bytes:nil
             restartTicks=f.pair?.restartTicks
@@ -461,6 +461,7 @@ enum LiveRefCLI {
         case "0","1":input=args[4]=="1" ? 1:0
         case "trig" where fast:input=0;io.source = .trig
         case "pfi0" where fast:input=0;io.source = .pfi0
+        case "pfi0-tdc" where fast:input=0;io.source = .pfi0Fine
         case "pfi1" where fast:input=0;io.source = .pfi1
         default:throw LiveRefFrame.invalid
         }

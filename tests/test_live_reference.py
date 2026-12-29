@@ -172,7 +172,7 @@ def external_hit(src, slots):
     d = paired_step()
     digital = src >= 2
     d.update(hold=True, seconds=.25, diagnostic=False, holdoffUS=0,
-             segmentsPerArm=slots, records=slots, triggerSource=["", "TRIG", "PFI 0", "PFI 1"][src],
+             segmentsPerArm=slots, records=slots, triggerSource=["", "TRIG", "PFI 0", "PFI 1", "PFI 0"][src],
              frontIO=dict(source=src, pin=0, event=0, reject=0, clockOut=False),
              programmedMV=0 if digital else -400, levelMV=0 if digital else -400)
     r = d["receipts"][0]
@@ -187,9 +187,14 @@ def external_hit(src, slots):
     p[2] = (0x5aa1 if slots == 2 else 0x59a1) << 48 | (0x10200 if digital else 0x10244)
     p[3], p[4] = slots*2 << 32 | 2048, 223000 << 32 | r["waitUS"]
     p[21], p[22], p[38], p[39] = 0, 0, 0, 0
-    p[28] = (0x51600000 | src) << 32 | 20
-    p[11], p[30] = (32 if digital else 40)*slots, slots
-    if digital:
+    p[28] = (0x51600000 | (0x1002 if src == 4 else src)) << 32 | 20
+    p[11], p[30] = (32 if src in (2, 3) else 40)*slots, slots
+    if src == 4:
+        del r["activeMV"], r["rearmMV"]
+        p[5], p[9], p[26] = 0x8000800000000000, 0x46 << 32 | 2, 0x109f000010df
+        p[27], p[31] = 16 << 32 | 7, 33800 << 32 | 1030
+        p[20], p[32] = p[32], p[20]
+    elif digital:
         for key in ("tdcOffsetPS", "firstTDCOffsetPS", "activeMV", "rearmMV"):
             del r[key]
         p[5], p[9], p[26] = 0x8000800000000000, 3 << 32 | 2, 0x10df000010df
@@ -210,21 +215,43 @@ def external_hit(src, slots):
 
 class TestLiveReference(unittest.TestCase):
     def test_external_live_events(self):
-        for src in (1, 2, 3):
+        for src in (1, 2, 3, 4):
             for slots in (1, 2):
                 d = external_hit(src, slots)
                 r = events(d)
                 self.assertEqual(r["physicalReads"], 2*slots)
-                self.assertEqual(r["timestampBytes"], (40 if src == 1 else 32)*slots)
+                self.assertEqual(r["timestampBytes"], (40 if src in (1, 4) else 32)*slots)
                 self.assertRaises(ValueError, quiet, d)
                 for n in [3, 7, 11, 15, 16, 17, 18, 20, 21, 26, 28, 30] + ([37, 38] if slots == 2 else []):
                     bad = deepcopy(d)
                     p = bad["receipts"][0]["proof"]
                     p[n] = hex(int(p[n], 16) ^ (1 << (32 if n == 28 else 62 if n in (16, 17, 18, 20) else 0)))
                     self.assertRaises(ValueError, events, bad)
-                if src >= 2:
+                if src in (2, 3):
                     d["receipts"][0]["tdcOffsetPS"] = 0
                     self.assertRaises(ValueError, events, d)
+
+    def test_pfi_fine_and_extended_outputs(self):
+        for src in (1, 2, 3, 4):
+            for pin in (0, 1):
+                for event in (8, 9, 10, 11):
+                    d = external_hit(src, 1)
+                    d["frontIO"].update(pin=pin, event=event)
+                    p = d["receipts"][0]["proof"]
+                    p[28] = hex(int(p[28], 16) | ((0x2000 | (pin << 4) | ((event-8) << 5)) << 32))
+                    if (event == 11 or (event == 10 and src in (2, 3)) or
+                            (src in (2, 4) and pin == 0) or (src == 3 and pin == 1)):
+                        self.assertRaises(ValueError, events, d)
+                    else:
+                        self.assertEqual(events(d)["physicalReads"], 2)
+                        d["frontIO"]["event"] -= 8
+                        self.assertRaises(ValueError, events, d)
+        d = external_hit(4, 1)
+        del d["receipts"][0]["tdcOffsetPS"]
+        self.assertRaises(ValueError, events, d)
+        d = external_hit(4, 1)
+        d["frontIO"]["source"] = 2
+        self.assertRaises(ValueError, events, d)
 
     def test_session_with_intervening_rolling_stop(self):
         before, roll, after = mixed_session()

@@ -1,0 +1,137 @@
+{
+  "virtual": true,
+  "digitalMode": "0x27a6",
+  "terminalChecks": 12,
+  "polarity": [
+    {
+      "source": "PFI1",
+      "rising": true,
+      "tdc": false,
+      "control": "0x200022"
+    },
+    {
+      "source": "PFI1",
+      "rising": false,
+      "tdc": false,
+      "control": "0x200020"
+    },
+    {
+      "source": "PFI0",
+      "rising": true,
+      "tdc": true,
+      "control": "0x20002e"
+    },
+    {
+      "source": "PFI0",
+      "rising": false,
+      "tdc": true,
+      "control": "0x20002c"
+    }
+  ],
+  "referenceRoute": [
+    [
+      "0x20a58",
+      "0x200148"
+    ],
+    [
+      "0x20b1c",
+      "0x6000f"
+    ],
+    [
+      "0x20e00",
+      "0x109f"
+    ]
+  ],
+  "outputs": [
+    {
+      "pin": 0,
+      "event": "AcquisitionRunningEvent",
+      "select": [
+        [
+          "0x20a30",
+          "0x158"
+        ]
+      ],
+      "disable": "0x58",
+      "clearReceiver": []
+    },
+    {
+      "pin": 0,
+      "event": "AcquisitionActiveEvent",
+      "select": [
+        [
+          "0x20a30",
+          "0x15a"
+        ]
+      ],
+      "disable": "0x5a",
+      "clearReceiver": []
+    },
+    {
+      "pin": 0,
+      "event": "ReferenceTrigger",
+      "select": [
+        [
+          "0x20a58",
+          "0x640148"
+        ],
+        [
+          "0x20a30",
+          "0x122"
+        ]
+      ],
+      "disable": "0x22",
+      "clearReceiver": [
+        [
+          "0x20a58",
+          "0x200148"
+        ]
+      ]
+    },
+    {
+      "pin": 1,
+      "event": "AcquisitionRunningEvent",
+      "select": [
+        [
+          "0x20a34",
+          "0x158"
+        ]
+      ],
+      "disable": "0x58",
+      "clearReceiver": []
+    },
+    {
+      "pin": 1,
+      "event": "AcquisitionActiveEvent",
+      "select": [
+        [
+          "0x20a34",
+          "0x15a"
+        ]
+      ],
+      "disable": "0x5a",
+      "clearReceiver": []
+    },
+    {
+      "pin": 1,
+      "event": "ReferenceTrigger",
+      "select": [
+        [
+          "0x20a58",
+          "0x640148"
+        ],
+        [
+          "0x20a34",
+          "0x122"
+        ]
+      ],
+      "disable": "0x22",
+      "clearReceiver": [
+        [
+          "0x20a58",
+          "0x200148"
+        ]
+      ]
+    }
+  ]
+}

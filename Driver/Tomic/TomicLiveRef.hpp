@@ -395,7 +395,7 @@ template<unsigned N> struct Series {
             choice.incomplete!=result.incompleteTest) return false;
         if (hit()) {
             if (choice.incomplete || !result.received() ||
-                !index.parseLive(d.events,d.changed,e.bounds,result.wait.window,nullptr,choice.hold,choice.depth(),e.io.plan.digital)) return false;
+                !index.parseLive(d.events,d.changed,e.bounds,result.wait.window,nullptr,choice.hold,choice.depth(),e.io.coarse())) return false;
             const auto &a=*index.at(0);
             if ((book.lastReference && (a.start<=book.lastReference ||
                  a.start-book.lastReference<PXIeCrossPostTicks)) ||
@@ -503,7 +503,7 @@ template<unsigned N> struct Series {
         header[13]=r.afterRaw;
         header[14]=book.lastReference;
         header[15]=hit()?index.at(N-1)->reference:0;
-        const unsigned events=e.io.plan.digital ? 4u:5u;
+        const unsigned events=e.io.coarse() ? 4u:5u;
         if (hit()) for (unsigned i=0;i<events;++i) header[16+i]=d.events[i];
         header[21]=choice.hold ? uint64_t(result.cancelled):result.testCursor;
         header[22]=pair(result.testUS,result.testBefore);
@@ -531,8 +531,8 @@ template<unsigned N> struct Series {
         __builtin_memcpy(reply,header,sizeof(uint64_t)*16);
         book.ordinal=choice.ordinal;
         book.pending=true;
-        book.pairStamp=hit() ? N==2 && !e.io.plan.digital:d.preArmCount==80;
-        book.pinPairStamp=hit() ? N==2 && e.io.plan.digital:d.preArmCount==64;
+        book.pairStamp=hit() ? N==2 && !e.io.coarse():d.preArmCount==80;
+        book.pinPairStamp=hit() ? N==2 && e.io.coarse():d.preArmCount==64;
         book.stopped={r.afterRaw,r.afterRecords,false,true,N==2};
         if (hit()) book.lastReference=header[15];
         stage=8;
