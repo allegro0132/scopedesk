@@ -131,7 +131,9 @@ PXIeHost live-ref-fast "$portA" "$entryA" "$serviceA" pfi0-tdc rising ttl 4096 1
 
 * [前面板路由](../tools/trace_front_io.py) 在 NI 26.8 的虚拟器件上核对 PFI 两路输入、双沿、七类事件和三个时钟选择器。[选择器结果](front-io-ni.json)不涉及真实总线。
 * [滤波器](../tools/trace_trigger_filter.py) 和 [TRIG](../Shared/Headers/TomicTrigBNC.h) 分别核对前端配置及比较器的专用标定。回执绑定来源、方向、滤波、输出事件、引脚和时钟。驱动拒绝冲突设置，不提供任意寄存器访问。
-* [CableSense 校准表](../tools/trace_cablesense.py) 从型号对应的运行库核对映射版本字段 42、四个电压字段 136 和设备专家的版本分支。[离线记录](cablesense-ni.json)仅说明映射。NI 对该型号提供[带或不带 CableSense 的独立选件](https://knowledge.ni.com/KnowledgeArticleDetails?id=kA0VU0000002SwH0AU&l=en-US)。不以型号、FPGA 型号字或一个非零数值代替选件资格。
+* [CableSense 校准表](../tools/trace_cablesense.py)用摘要固定的 NI 26.8 专家库和运行库核对双输入型号。字段 42 给出校准映射版本，字段 136 指向四个电压位置，双输入卡使用前两个。NI 对该型号提供[独立订购的 CableSense 选件](https://knowledge.ni.com/KnowledgeArticleDetails?id=kA0VU0000002SwH0AU&l=en-US)。型号、FPGA 型号字和电压值都无法单独证明是否购买。
+* [离线复核](cablesense-ni.json)执行电压属性 0x1a94 的初始化和版本判断，再用两路不同的模拟系数检查读取顺序和回填。初始值为零。遍历全部 256 个版本字节，0、1、2 未读取电压，3 至 255 共读取 506 次。驱动另将 255 视作无效数据，以防误用未编程的区域。
+* 设置提交路径中的一个分支在请求开启且任务未运行时返回 −200475。该错误在 [NI 的错误码表](https://github.com/ni/nidaqmx-python/blob/master/generated/nidaqmx/error_codes.py#L1140) 中表示任务未运行，不能用来判定板卡选件。虚拟验证止于分支目标，没有驱动输出。
 * v328 在 P2、P3 的校准表均通过六个区域的校验。两卡映射版本均为 2，低于 NI 读取这些电压系数所需的版本 3。偏移 128 至 159 的校准区逐字节相同，均无可用的两路电压系数。设备面板和 `module-status` 报告 `uniformSection`、`voltageFieldMask=0`。两卡禁用 CableSense 发射和测距。板上数据不足以确认历史订购情况或线缆是否接入。
 * [时钟选择及检测](../tools/trace_external_clock.py) 复现 10 MHz 参考切换、采样时钟计数、失锁状态和恢复内部 PLL 的命令。[计数和边界](external-clock-ni.json)来自离线模型。
 * `bash test.sh --fleet` 包含 PFI 误选、事件输出故障清理、损坏回执、并行与顺序许可、旧记录回放、跨环停止及组故障隔离。测试使用合成总线，不连接机箱。

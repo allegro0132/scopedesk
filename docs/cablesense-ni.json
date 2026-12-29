@@ -17,5 +17,10 @@
     160
   ],
   "revisionsCompared": 256,
-  "hardwareAccess": false
+  "hardwareAccess": false,
+  "voltageAttribute": 6804,
+  "defaultVoltage": 0.0,
+  "simulatedVoltageReads": 506,
+  "notRunningError": -200475,
+  "optionProven": false
 }
