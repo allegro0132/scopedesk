@@ -141,6 +141,9 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var liveRefPending=false
     var cableSense:CableSenseEvidence?
     var supportsInternalCal=false
+    // Only the original 20 MHz setup has a verified transition to the AC
+    // source and temporary core DAC mapping. Wide DC checks keep high Z.
+    var supportsInternalACFront:Bool {supportsInternalCal && front?.field==PXIeRollingFront}
     var supportsTemperature=false
     var supportsADCBalance=false
     var supportsPanelOutput=false

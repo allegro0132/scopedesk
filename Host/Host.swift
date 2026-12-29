@@ -190,9 +190,9 @@ enum PXIeHost {
         help += "\nFront I/O requires pre25|pre50|pre75. Use ttl for a digital input. TRIG uses 25 mV steps. Append [reject-hf|reject-lf] [out0:EVENT|out1:EVENT] [clk-out] [band175|band300] last. Match the prepared bandwidth, including for disconnected benchmarks. Outputs are active during acquisition only."
         help += "\nEVENT is advance-ready, start-ready, started, done, end-record, arm-ready, reference-ready, acquisition-running, acquisition-active or reference-trigger. The last requires CH 0/1, TRIG or pfi0-tdc."
         help += "\nPXIeHost live-ref-span-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-60..60 mV> 4096|16384|65536 1    Full internal offset transition with all cables disconnected."
-        help += "\nPXIeHost module-self-calibrate-disconnected <port> <0xentryID> <serviceID>    All cables removed. Verify four ADC lanes and four comparator directions, with calibration bound to this service only."
-        help += "\nPXIeHost module-adc-calibrate-disconnected <port> <0xentryID> <serviceID>    All cables removed. ADC-only check with five internal levels. No EEPROM writes."
-        help += "\nPXIeHost live-ref-calibrate-disconnected <port> <0xentryID> <serviceID> [0|1 rising|falling]    Verify one comparator with 54 disconnected transitions (default CH 1 falling). Passive requests within ±40 mV use the result on this binding."
+        help += "\nPXIeHost module-self-calibrate-disconnected <port> <0xentryID> <serviceID> [band175|band300]    All cables removed. Verify four ADC lanes and four comparator directions, with calibration bound to this service only."
+        help += "\nPXIeHost module-adc-calibrate-disconnected <port> <0xentryID> <serviceID> [band175|band300]    All cables removed. ADC-only check with five internal levels. No EEPROM writes."
+        help += "\nPXIeHost live-ref-calibrate-disconnected <port> <0xentryID> <serviceID> [0|1 rising|falling] [band175|band300]    Verify one comparator with 54 disconnected transitions (default CH 1 falling). Passive requests within ±40 mV use the result on this binding."
         help += "\nPXIeHost live-ref-bench-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-40 rising or 40 falling> 4096|16384|65536 <1..64>    Repeated internal steps with all cables disconnected."
         help += "\nAppend pre25, pre50 or pre75 after the arm count to select a short FPGA record and REF position. Omit for the original long hardware depth."
         help += "\nOn passive or full-span arms append h1, h5 or h10 after the count or position to request 1%, 5% or 10% hysteresis plus calibrated margin. Default 2.5% plus margin."
@@ -326,7 +326,7 @@ enum PXIeHost {
             try emit(FleetInspection.Status(scan.chassis,other:scan.other))
         case ("module-prepare-disconnected",4...5),("module-reset",4):
             try emit(LiveRefCLI.prepare(args))
-        case ("live-ref-calibrate-disconnected",4),("live-ref-calibrate-disconnected",6):
+        case ("live-ref-calibrate-disconnected",4...7):
             try emit(interruptibleStream {try LiveRefCLI.calibrate(args,stop:$0)})
         case ("group-buffer-test-disconnected",7):
             try emit(LiveRefCLI.testBuffer(args))
@@ -359,12 +359,13 @@ enum PXIeHost {
             }
             let id=try LiveRefCLI.pin(args)
             try emit(LiveRefRun.checkClock(id,request,generation:FleetNative.coordinator.generation))
-        case ("module-self-calibrate-disconnected",4),("module-adc-calibrate-disconnected",4):
+        case ("module-self-calibrate-disconnected",4...5),("module-adc-calibrate-disconnected",4...5):
+            let band=try LiveRefCLI.calibrationBand(args)
             let id=try LiveRefCLI.pin(args)
             let full=args[0]=="module-self-calibrate-disconnected"
             let count=full ? NativeBoardCalibration.count:LiveRefDC.count
             try emit(interruptibleStream { stop in
-                try LiveRefRun.selfCalibrate(id,full:full,stop:stop,generation:FleetNative.coordinator.generation) {n in
+                try LiveRefRun.selfCalibrate(id,full:full,stop:stop,generation:FleetNative.coordinator.generation,bandMHz:band) {n in
                     if n%6==0 || n==count {
                         FileHandle.standardError.write(Data("\(id.label)  \(n) / \(count)\n".utf8))
                     }

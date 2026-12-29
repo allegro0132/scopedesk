@@ -82,14 +82,16 @@ extension Chassis {
                 var result=row(.ready,details+" · DC · 1 MΩ")
                 result.front=preset
                 result.cableSense=CableSenseEvidence(p)
-                // Rolling and the internal references keep their fixed 20 MHz preset.
+                // Only the DC and comparator checks can run with either wider input filter.
                 let wide=p["LiveBandProtocol"]==1 && preset.rangeMV==1000 &&
                     [175,300].contains(preset.bandMHz) && !previousLive && readyForInput
                 let refFront=(live && preset.field==PXIeRollingFront) || wide
                 result.supportsLiveIO2=p["LiveIOProtocol"]==2 && refFront
-                result.supportsInternalCal=p["VolatileCalProtocol"]==1 && preset.field==PXIeRollingFront
-                result.supportsADCBalance=result.supportsInternalCal && !refPending && ADCBalance.supported(p)
-                result.supportsTemperature=result.supportsInternalCal && p["TemperatureProtocol"]==1 &&
+                let standard=p["VolatileCalProtocol"]==1 && preset.field==PXIeRollingFront
+                result.supportsInternalCal=standard || (wide && p["VolatileCalProtocol"]==1 &&
+                    p["VolatileBandCalProtocol"]==1)
+                result.supportsADCBalance=standard && !refPending && ADCBalance.supported(p)
+                result.supportsTemperature=standard && p["TemperatureProtocol"]==1 &&
                     (0..<Int(UInt32.max)).contains(p["TemperatureRound"] ?? 0)
                 result.supportsPanelOutput=live && preset.field==PXIeRollingFront && p["PanelOutputProtocol"]==Int(PXIePanelVersion) &&
                     (0..<Int(UInt32.max)).contains(p["PanelOutputRound"] ?? 0) &&

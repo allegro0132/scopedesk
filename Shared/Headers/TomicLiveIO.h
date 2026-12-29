@@ -67,6 +67,12 @@ static inline uint32_t pxieLiveDCKey(uint32_t slot) {
     return slot>=1 && slot<=5 ? 0x51600000u|(slot<<9):UINT32_MAX;
 }
 
+// A DC calibration code can name exactly one prepared high-Z preset.
+// The only other payload is the step on the opposite ADC channel.
+static inline uint32_t pxieLiveDCWithBand(uint32_t slot,uint32_t mhz) {
+    return pxieLiveDCKey(slot)|pxieLiveIOWithBand(0,mhz);
+}
+
 typedef struct {
     uint32_t source, filter, pin, event, clockOut, digital, bnc;
     uint32_t mux, routeRising, low, high, bias, cap;
@@ -84,7 +90,7 @@ static inline int pxieLiveIOSetting(uint64_t code, uint32_t key, PXIeLiveIOPlan 
     const uint32_t dc=(code>>9)&7;
     PXIeSenseChoice setting;
     const uint32_t width=pxieInputHysteresisPercent(key);
-    if (!result || code>UINT32_MAX-1 || code!=(dc ? pxieLiveDCKey(dc):
+    if (!result || code>UINT32_MAX-1 || code!=(dc ? pxieLiveDCWithBand(dc,pxieLiveIOBand((uint32_t)code)):
         pxieLiveIOWithBand(pxieLiveIOKey(source,filter,pin,event,clk),pxieLiveIOBand((uint32_t)code))) ||
         !pxieInputLevel(key,1000,&setting) || setting.input>1 || setting.rising>1 ||
         (source && setting.input) || (source>=2 && (setting.levelUV || width)) ||
@@ -116,9 +122,11 @@ static inline int pxieLiveIOPlan(const uint8_t *data, size_t length, uint32_t co
         !pxieInputLevel(key,1000,&s)) return 0;
     if (io.dcSlot) {
         const uint32_t peer=1u-s.input;
+        const uint32_t band=pxieLiveIOBand(code);
+        const uint32_t filter=band==300 ? 0u:band;
         const double v=0.0625*(3.0-io.dcSlot);
-        const PXIeTomicPlan target=pxieTomicFront(data,length,peer,1000000,0,20,1000,v,0,0);
-        const PXIeTomicPlan mid=pxieTomicFront(data,length,peer,1000000,0,20,1000,0,0,0);
+        const PXIeTomicPlan target=pxieTomicFront(data,length,peer,1000000,0,filter,1000,v,0,0);
+        const PXIeTomicPlan mid=pxieTomicFront(data,length,peer,1000000,0,filter,1000,0,0,0);
         if (target.status!=PXIeTomicOK || mid.status!=PXIeTomicOK || target.adc!=2*peer ||
             target.offsetDAC<8192 || target.offsetDAC>57344 || mid.offsetDAC<24576 || mid.offsetDAC>40960 ||
             !(target.actualRange>=0.75 && target.actualRange<=1.25) ||

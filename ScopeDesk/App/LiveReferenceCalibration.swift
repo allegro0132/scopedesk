@@ -18,8 +18,9 @@ struct LiveRefCorrection:Codable,Equatable,Sendable {
     let nodeSteps:[Int]
     let nodeBiasMV:[Double]
     var source:LiveRefComparator = .ch1Falling
+    var bandMHz:UInt32?=nil
     var valid:Bool {
-        guard source.valid,(-8...8).contains(deltaSteps),abs(biasMV)<=22.5,
+        guard source.valid,LiveRefIO.calibrationBand(bandMHz),(-8...8).contains(deltaSteps),abs(biasMV)<=22.5,
               abs(biasMV+2.5*Double(deltaSteps))<=2.5,(0...3.75).contains(maximumMedianErrorMV),
               nodeSteps.count==5,nodeBiasMV.count==5 else {return false}
         return zip(nodeSteps,nodeBiasMV).allSatisfy {d,z in
@@ -48,11 +49,12 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
         let reference:UInt64
         let tableMV,beforeMV,afterMV,evenMV,oddMV,peerMV:Double
         var source:LiveRefComparator = .ch1Falling
+        var bandMHz:UInt32?=nil
         var meanMV:Double {(evenMV+oddMV)*0.5}
         var residual:Double {meanMV-tableMV}
         var valid:Bool {
             let sign:Double=source.rising ? 1:-1
-            return source.valid && (1..<Int(UInt32.max)).contains(ordinal) && reference>0 && reference<1<<61 &&
+            return source.valid && LiveRefIO.calibrationBand(bandMHz) && (1..<Int(UInt32.max)).contains(ordinal) && reference>0 && reference<1<<61 &&
             (-24...24).contains(steps) && abs(tableMV-Double(steps)*2.5)<1 &&
             abs(residual)<=30 && abs(evenMV-oddMV)<6 && abs(peerMV)<15 &&
             abs(beforeMV)<160 && abs(afterMV)<160 && (meanMV-beforeMV)*sign>4 && (afterMV-meanMV)*sign>4
@@ -60,6 +62,7 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
         static func measure(_ frame:LiveRefFrame)throws->Self {
             let s=frame.settings
             guard frame.hit,s.diagnostic,s.traverse,!s.batch,s.source.valid,s.correction==nil,
+                  s.io.analogCorrection,!s.io.drives,s.io.dcSlot==nil,
                   s.quarter==0,s.hysteresis == .automatic,
                   frame.points==65536,frame.scales.count==2 else {throw invalid}
             let y=frame.millivolts(s.input),m=y.count/2,k=y.count/8
@@ -71,7 +74,7 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
             let result=Self(ordinal:frame.ordinal,steps:s.steps,reference:frame.reference,
                 tableMV:frame.activeMV,beforeMV:y.prefix(k).reduce(0,+)/Double(k),
                 afterMV:y.suffix(k).reduce(0,+)/Double(k),evenMV:even/512,oddMV:odd/512,
-                peerMV:peer/1024,source:s.source)
+                peerMV:peer/1024,source:s.source,bandMHz:s.io.bandMHz)
             guard result.valid else {throw invalid}
             return result
         }
@@ -96,6 +99,7 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
     let id:FleetBinding
     let tableSHA256,boot:String
     let points:[Point]
+    var bandMHz:UInt32? {points.first?.bandMHz}
     var source:LiveRefComparator = .ch1Falling
     static func median(_ a:[Double])->Double {a.sorted()[a.count/2]}
     static func fitOffset(_ rows:[Point])throws->(Int,Double) {
@@ -145,9 +149,10 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
         let shifts=try settings(rows,pass:i/check.count)
         return target+shifts[(target+16)/8]
     }
-    func checked(for module:FleetBinding,boot session:String,hash:String)throws->LiveRefCorrection {
+    func checked(for module:FleetBinding,boot session:String,hash:String,bandMHz expected:UInt32?=nil)throws->LiveRefCorrection {
         guard id==module,id.valid,boot==session,!session.isEmpty,tableSHA256==hash,hash.utf8.count==64,
-              source.valid,points.count==Self.count,points.allSatisfy({$0.valid && $0.source==source}),
+              source.valid,bandMHz==expected,points.count==Self.count,
+              points.allSatisfy({$0.valid && $0.source==source && $0.bandMHz==expected}),
               zip(points,points.dropFirst()).allSatisfy({$1.ordinal==$0.ordinal+1 && $1.reference>$0.reference})
         else {throw Self.invalid}
         let (delta,bias)=try Self.fitOffset(Array(points.prefix(Self.fit.count)))
@@ -160,7 +165,7 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
             Self.median(Self.check.indices.filter{Self.check[$0]==t}.map{verification[$0].residual})
         }
         let correction=LiveRefCorrection(deltaSteps:delta,biasMV:bias,maximumMedianErrorMV:worst,
-                                         nodeSteps:shifts,nodeBiasMV:offsets,source:source)
+                                         nodeSteps:shifts,nodeBiasMV:offsets,source:source,bandMHz:expected)
         guard correction.valid,abs(bias)<5 || worst<abs(bias)*0.75 else {throw Self.invalid}
         return correction
     }

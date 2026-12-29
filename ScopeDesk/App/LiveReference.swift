@@ -27,14 +27,16 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
     var inputPin:UInt32? {digital ? (source == .pfi1 ? 1:0):nil}
     var needsIO2:Bool {source == .pfi0Fine || event.rawValue>7}
     var localComparator:Bool {source == .local && reject == .off && clockInput==nil}
-    var analogCorrection:Bool {localComparator && bandwidth==20}
+    static func calibrationBand(_ band:UInt32?)->Bool {band==nil || band==175 || band==300}
+    var analogCorrection:Bool {localComparator && Self.calibrationBand(bandMHz)}
+    var wideSweep:Bool {bandMHz != nil && analogCorrection && dcSlot==nil && !drives && pin==0}
     var drives:Bool {event != .off || clockOut}
     var key:UInt32 {
         let io=pxieLiveIOKey(source.rawValue,reject.rawValue,pin,event.rawValue,clockOut ? 1:0)
         if let clockInput {return io==0 && dcSlot==nil && bandwidth==20 ? clockInput.key:UInt32.max}
         guard let dcSlot else {return pxieLiveIOWithBand(io,bandMHz ?? 20)}
-        guard bandwidth==20 else {return UInt32.max}
-        return io==0 ? pxieLiveDCKey(dcSlot):UInt32.max
+        guard Self.calibrationBand(bandMHz) else {return UInt32.max}
+        return io==0 ? pxieLiveDCWithBand(dcSlot,bandMHz ?? 20):UInt32.max
     }
     var dcMoves:Int {dcSlot==nil || dcSlot==3 ? 0:2}
     var scalar:UInt64? {key==0 ? nil:UInt64(key)}
@@ -101,7 +103,9 @@ struct LiveRefSettings: Equatable, Sendable {
                                 hysteresis == .automatic && !hold && batch),
               io.clockInput != nil ?
                  (hold && !batch && !dual && !incompleteTest && !diagnostic && !traverse && quarter>0):
-                 (io.key==0 || (batch && quarter>0 && !incompleteTest && (!diagnostic || io.localComparator))),
+                 (io.key==0 || (batch && quarter>0 && !incompleteTest && (!diagnostic || io.localComparator)) ||
+                    (traverse && io.wideSweep && !batch && !hold && !dual && quarter==0 &&
+                     points==65536 && hysteresis == .automatic)),
               io.source == .local || input==0,
               !io.digital || (steps==0 && hysteresis == .automatic),
               io.analogCorrection || correction==nil else {return nil}
@@ -118,7 +122,7 @@ struct LiveRefSettings: Equatable, Sendable {
             guard traverse,(rising ? -steps:steps)+4*hysteresis.percent<=28 else {return nil}
         }
         if let correction {
-            guard correction.valid,source==correction.source,!diagnostic,(-16...16).contains(steps) else {return nil}
+            guard correction.valid,source==correction.source,correction.bandMHz==io.bandMHz,!diagnostic,(-16...16).contains(steps) else {return nil}
         }
         return SenseChoice.request(rangeMV:1000,input:input,rising:rising,
                                    steps:steps+(correction?.shift(steps) ?? 0),hysteresis:hysteresis,preset:preset)

@@ -165,6 +165,12 @@ template<unsigned slots> struct SlotOutcome {
         return heldReference ? uint64_t(PXIeLiveRefStrideLimit)*PXIeCrossStride:wait.cursorBound();
     }
     bool tested() const {return testBefore!=0;}
+    bool bandSweep() const {
+        const auto code=frontend.edge.io.code;
+        return slots==1 && liveReference && traverse && !parked && !heldReference &&
+            !liveDepth.enabled() && !wait.window && !origin.code &&
+            (code==pxieLiveIOWithBand(0,175) || code==pxieLiveIOWithBand(0,300));
+    }
     unsigned steps() const {return tested() ? (incompleteTest ? 1:slots):0;}
     // The second slot starts during the first return-to-centre settle.
     // Its cumulative progress spans TWO 30 ms DAC settles, exceeding the
@@ -220,7 +226,8 @@ template<unsigned slots> struct SlotOutcome {
         if (reused || (traverse && !tested())) return false;
         if (!tested()) return !testUS && !testCursor &&
             serialAtArm==e.commands+10+pxieTomicLoadCount(e.profile.loadMask) && frontend.accounting();
-        if (slots!=1 || e.profile.key()!=1000 || load() || e.profile.acMask || e.channel>1 ||
+        if (slots!=1 || e.profile.key()!=(bandSweep() ? pxieLiveIOPreset(e.io.code):1000u) ||
+            load() || e.profile.acMask || e.channel>1 ||
             testBefore!=e.profile.bias[e.channel][e.rising?down:up] ||
             testBefore==e.profile.bias[e.channel][center] || testCursor<64 || testCursor%8 ||
             testCursor>=counterLimit || !testUS || testUS+30000>doneUS ||
@@ -256,7 +263,7 @@ template<unsigned slots> struct SlotOutcome {
             r.stoppedMask==link::all && r.afterMask==link::all && r.finalState==1 &&
             !e.active.output && !e.after.output && e.after.route==e.before.route &&
             (e.active.route==analogMux || e.fixedRoute()) &&
-            e.io.proof() && (!e.io.code || (parked && e.fixedRoute())) &&
+            e.io.proof() && (!e.io.code || ((parked || bandSweep()) && e.fixedRoute())) &&
             e.clockBefore==e.io.baseClock && e.clockActive==e.io.clock() && e.clockAfter==e.clockBefore &&
             r.polls>0 && r.polls<=pollsAllowed() && doneUS>0 && doneUS>=armUS && doneUS<=r.elapsed &&
             (!heldReference || (longLive() && !tested())) && (!cancelled || (heldReference && expired &&
@@ -610,7 +617,8 @@ struct Transfer final: dma::EventBatch<slots> {
             r.rearmed=true;
             e.previousReceiver=analogIdleRX;
         }
-        const bool valid=(!e.io.code || (out.parked && out.longLive() && !Reference::paired)) &&
+        const bool valid=(!e.io.code || (!Reference::paired &&
+            ((out.parked && out.longLive()) || out.bandSweep()))) &&
             c.online && __atomic_load_n(c.online,__ATOMIC_ACQUIRE) &&
             out.frontend.configure(cal,sweep,key,true) &&
             pxieTomicTDC(cal->image,sizeof cal->image,&e.bounds) &&

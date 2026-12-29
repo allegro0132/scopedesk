@@ -364,19 +364,23 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
     printf("Live front I/O at %u MHz: %u captures, %u rejected routes, event output fault cleanup passed\n",band,n,bad);
     }
     assert(pxieLiveDCKey(0)==UINT32_MAX && pxieLiveDCKey(6)==UINT32_MAX);
+    assert(pxieLiveDCWithBand(1,500)==UINT32_MAX && pxieLiveDCWithBand(1,0)==UINT32_MAX);
+    for (unsigned band:{20u,175u,300u}) {
+    auto s=frontCheck(cal,1000,band);
     for (unsigned ch:{0u,1u}) for (unsigned dir:{0u,1u}) for (unsigned slot=1;slot<=5;++slot) {
         const auto key=pxieInputSetpoint(1000,dir?-16:16,ch,dir,PXIeStampAPI);
         const auto token=PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,16,1),2);
-        const auto word=pxieLiveDCKey(slot);
+        const auto word=pxieLiveDCWithBand(slot,band);
         lr::Choice choice;
         lr::Journal book;
-        assert(!book.select(token,true,choice,word|0x4000));
-        assert(!book.select(token,true,choice,word|0x8000));
+        assert(!book.select(token,true,choice,word|0xc000));
+        for (unsigned bit:{12u,13u}) assert(!book.select(token,true,choice,word|(1u<<bit)));
         for (unsigned bit=0;bit<9;++bit) assert(!book.select(token,true,choice,word|(1u<<bit)));
         assert(!book.select(PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,16,0),2),false,choice,word));
         assert(!book.select(PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,4,1),2),true,choice,word));
         assert(!book.select(PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,16,1),1),true,choice,word));
         assert(book.select(token,true,choice,word));
+        assert(choice.presetKey()==pxieTomicLivePreset(1000,band));
         auto bus=std::make_unique<IOBus>(s,choice,cal);
         auto &d=*bus;
         auto run=std::make_unique<lr::Sweep>();
@@ -402,5 +406,6 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
         }
         assert(front.release(&d,7,d,&d.board.available) && !front.active && !d.cmd);
     }
-    printf("Disconnected ADC: 20 internal levels and trigger directions, per-input restore and key isolation passed\n");
+    printf("Disconnected ADC at %u MHz: 20 internal levels, trigger directions, restore and key isolation passed\n",band);
+    }
 }

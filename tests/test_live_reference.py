@@ -213,7 +213,38 @@ def external_hit(src, slots):
     return d
 
 
+def wide_hit(band, mask):
+    d = external_hit(1, 1)
+    d["frontIO"].update(source=0, bandMHz=band)
+    d.update(triggerSource="CH 0", levelMV=-30, programmedMV=-40,
+             correction=dict(deltaSteps=-4, biasMV=10, maximumMedianErrorMV=0,
+                             source=dict(input=0, rising=True), nodeSteps=[-4]*5,
+                             nodeBiasMV=[10]*5, bandMHz=band))
+    r = d["receipts"][0]
+    r.update(activeMV=-40, rearmMV=-95)
+    p = r["proof"]
+    p[27], p[31] = hex(31 << 32 | 13), hex(34800 << 32 | 1030)
+    p[28] = hex((0x51600000 | mask) << 32 | 20)
+    return d
+
+
 class TestLiveReference(unittest.TestCase):
+    def test_corrected_live_band(self):
+        for band, mask in ((175, 0x4000), (300, 0x8000)):
+            d = wide_hit(band, mask)
+            self.assertEqual(events(d)["estimatedTripMV"], -30)
+            for stale in (20, None, str(band), float(band), 475-band):
+                d["correction"]["bandMHz"] = stale
+                self.assertRaises(ValueError, events, d)
+            del d["correction"]["bandMHz"]
+            self.assertRaises(ValueError, events, d)
+            del d["frontIO"]
+            d["receipts"][0]["proof"][28] = hex(20)
+            self.assertEqual(events(d)["estimatedTripMV"], -30)
+            d["correction"]["bandMHz"] = band
+            self.assertRaises(ValueError, events, d)
+
+
     def test_external_live_events(self):
         for src in (1, 2, 3, 4):
             for slots in (1, 2):
@@ -649,6 +680,38 @@ class TestLiveReference(unittest.TestCase):
             if version >= 9:
                 d["points"][-1].update(source=source)
         return d
+
+    def test_wide_comparator_calibration(self):
+        for band, flags in ((175, 0x51604000), (300, 0x51608000)):
+            for channel in (0, 1):
+                for up in (True, False):
+                    d = self._fit_data(15, channel, up)
+                    d["correction"]["bandMHz"] = band
+                    for r, pt in zip(d["receipts"], d["points"]):
+                        p = r["proof"]
+                        p[28] = hex(int(p[28], 16) | flags << 32)
+                        p[27] = hex(71 << 32 | 30)
+                        p[31] = hex(149100 << 32 | 1030)
+                        pt["bandMHz"] = band
+                    self.assertEqual(alignment(d)["bandwidthMHz"], band)
+                    # The 20 MHz profile cannot substitute its serial budget.
+                    original = d["receipts"][3]["proof"][27]
+                    d["receipts"][3]["proof"][27] = hex(87 << 32 | 38)
+                    self.assertRaises(ValueError, alignment, d)
+                    d["receipts"][3]["proof"][27] = original
+                    for wrong in (None, 20, 475-band, 500, float(band)):
+                        d["points"][0]["bandMHz"] = wrong
+                        self.assertRaises(ValueError, alignment, d)
+                    d["points"][0]["bandMHz"] = band
+                    p = d["receipts"][0]["proof"]
+                    valid = int(p[28], 16)
+                    for bit in range(16):
+                        p[28] = hex(valid ^ (1 << (32+bit)))
+                        self.assertRaises(ValueError, alignment, d)
+                    p[28] = hex(valid)
+                    ordinary = self._fit_data(15, channel, up)
+                    with self.assertRaisesRegex(ValueError, "session input bandwidth"):
+                        session([d, ordinary])
 
     def _fit(self, version, channel=1, rising=False):
         cycles = 3 if version >= 7 else 1

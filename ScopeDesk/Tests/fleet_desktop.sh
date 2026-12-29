@@ -5,7 +5,7 @@ source ScopeDesk/Native/test-sources.sh
 product=$(mktemp -d "$out/fleet-ui.XXXXXX")
 echo "$product"
 "${compiler[@]}" -whole-module-optimization "${testNativeFlags[@]}" "${appSources[@]}" \
-    "${testNativeSources[@]}" ScopeDesk/Tests/{DeskDeviceTests,FleetDesktopTests}.swift -o "$product/test"
+    "${testNativeSources[@]}" ScopeDesk/Tests/{DeskDeviceTests,FleetDesktopTests,BandCalibrationTests}.swift -o "$product/test"
 if [[ "${1:-}" == --render ]]; then
     "$product/test" "$product" -AppleLanguages '(zh-Hans, en)'
 else

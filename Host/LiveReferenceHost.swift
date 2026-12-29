@@ -11,26 +11,26 @@ enum LiveRefAlignmentCache {
               let uuid=UUID(uuidString:String(cString:buffer)) else {return ""}
         return uuid.uuidString
     }()
-    private static func key(_ id:FleetBinding,_ source:LiveRefComparator)->String {
-        "LiveRef.v3.\(id.port).CH\(source.input).\(source.rising ? "rise":"fall")"
+    static func key(_ id:FleetBinding,_ source:LiveRefComparator,_ band:UInt32?)->String {
+        "LiveRef.v3.\(id.port).CH\(source.input).\(source.rising ? "rise":"fall")"+(band.map{".MHz\($0)"} ?? "")
     }
-    static func load(_ id:FleetBinding,source:LiveRefComparator,hash:String?=nil)->LiveRefCorrection? {
-        guard source.valid else {return nil}
-        let board=NativeBoardCalibration.load(id,hash:hash,full:true)
-        if let data=UserDefaults.standard.data(forKey:key(id,source)),data.count<=32768,
+    static func load(_ id:FleetBinding,source:LiveRefComparator,hash:String?=nil,bandMHz:UInt32?=nil)->LiveRefCorrection? {
+        guard source.valid,LiveRefIO.calibrationBand(bandMHz) else {return nil}
+        let board=NativeBoardCalibration.load(id,hash:hash,full:true,bandMHz:bandMHz)
+        if let data=UserDefaults.standard.data(forKey:key(id,source,bandMHz)),data.count<=32768,
            let entry=try? JSONDecoder().decode(LiveRefAlignment.self,from:data),entry.source==source,
            (entry.points.last?.ordinal ?? 0)>(board?.through ?? 0),
-           let fit=try? entry.checked(for:id,boot:boot,hash:hash ?? entry.tableSHA256) {
+           let fit=try? entry.checked(for:id,boot:boot,hash:hash ?? entry.tableSHA256,bandMHz:bandMHz) {
             return fit
         }
         return board?.comparators.first(where:{$0.source==source})
     }
     static func save(_ entry:LiveRefAlignment)throws->LiveRefCorrection {
-        let correction=try entry.checked(for:entry.id,boot:boot,hash:entry.tableSHA256)
+        let correction=try entry.checked(for:entry.id,boot:boot,hash:entry.tableSHA256,bandMHz:entry.bandMHz)
         let data=try JSONEncoder().encode(entry)
         guard data.count<=32768 else {throw LiveRefAlignment.invalid}
-        UserDefaults.standard.set(data,forKey:key(entry.id,entry.source))
-        guard load(entry.id,source:entry.source,hash:entry.tableSHA256)==correction else {throw LiveRefAlignment.invalid}
+        UserDefaults.standard.set(data,forKey:key(entry.id,entry.source,entry.bandMHz))
+        guard load(entry.id,source:entry.source,hash:entry.tableSHA256,bandMHz:entry.bandMHz)==correction else {throw LiveRefAlignment.invalid}
         return correction
     }
 }
@@ -43,10 +43,13 @@ final class LiveRefCalibrationRun {
     private var rows=[LiveRefAlignment.Point]()
     private var hash:String?
     private(set) var result:LiveRefAlignment?
-    init(_ id:FleetBinding,source:LiveRefComparator) {self.id=id;self.source=source}
+    let bandMHz:UInt32?
+    init(_ id:FleetBinding,source:LiveRefComparator,bandMHz:UInt32?=nil) {
+        self.id=id;self.source=source;self.bandMHz=bandMHz
+    }
     func request(_ steps:Int)->LiveRefSettings {
         LiveRefSettings(id:id,input:source.input,rising:source.rising,steps:steps,points:65536,
-                        diagnostic:true,traverse:true)
+                        diagnostic:true,traverse:true,io:LiveRefIO(bandMHz:bandMHz))
     }
     var first:LiveRefSettings {request(LiveRefAlignment.fit[0])}
     func next(_ frame:LiveRefFrame,hash:String)throws->LiveRefSettings? {
@@ -239,9 +242,9 @@ enum LiveRefRun {
         }
     }
     static func selfCalibrate(_ id:FleetBinding,full:Bool,stop:StreamStop,generation:UUID,
-                              progress:(Int)->Void)throws->NativeBoardCalibration.Report {
-        guard !LiveRefAlignmentCache.boot.isEmpty else {throw LiveRefAlignment.invalid}
-        let board=NativeBoardCalibration(id,full:full)
+                              bandMHz:UInt32?=nil,progress:(Int)->Void)throws->NativeBoardCalibration.Report {
+        guard !LiveRefAlignmentCache.boot.isEmpty,LiveRefIO.calibrationBand(bandMHz) else {throw LiveRefAlignment.invalid}
+        let board=NativeBoardCalibration(id,full:full,bandMHz:bandMHz)
         var n=0
         try run(board.first,stop:stop,generation:generation,board:board) {_ in
             n+=1
@@ -253,9 +256,9 @@ enum LiveRefRun {
         return report
     }
     static func calibrate(_ id:FleetBinding,source:LiveRefComparator,stop:StreamStop,generation:UUID,
-                          receive:(LiveRefFrame)->Void)throws->LiveRefAlignment {
-        let run=LiveRefCalibrationRun(id,source:source)
-        guard source.valid,!LiveRefAlignmentCache.boot.isEmpty else {throw LiveRefAlignment.invalid}
+                          bandMHz:UInt32?=nil,receive:(LiveRefFrame)->Void)throws->LiveRefAlignment {
+        let run=LiveRefCalibrationRun(id,source:source,bandMHz:bandMHz)
+        guard source.valid,LiveRefIO.calibrationBand(bandMHz),!LiveRefAlignmentCache.boot.isEmpty else {throw LiveRefAlignment.invalid}
         try self.run(run.first,stop:stop,generation:generation,calibration:run) {frame in
             receive(frame)
             return true
@@ -447,20 +450,28 @@ enum LiveRefCLI {
         let receipts:[Receipt]
         let verifiedUnmap:Bool
     }
+    static func calibrationBand(_ args:[String],comparator:Bool=false)throws->UInt32? {
+        let base=comparator && args.count>=6 ? 6:4
+        if args.count==base {return nil}
+        guard args.count==base+1,let value=["band175":UInt32(175),"band300":UInt32(300)][args[base]]
+        else {throw LiveRefAlignment.invalid}
+        return value
+    }
     static func calibrate(_ args:[String],stop:StreamStop)throws->AlignmentReport {
-        guard (args.count==4 || args.count==6),args[0]=="live-ref-calibrate-disconnected" else {throw LiveRefAlignment.invalid}
+        let band=try calibrationBand(args,comparator:true)
+        guard args[0]=="live-ref-calibrate-disconnected" else {throw LiveRefAlignment.invalid}
         var source=LiveRefComparator.ch1Falling
-        if args.count==6 {
+        if args.count>=6 {
             guard let input=Int(args[4]),(0...1).contains(input),["rising","falling"].contains(args[5])
             else {throw LiveRefAlignment.invalid}
             source=LiveRefComparator(input:input,rising:args[5]=="rising")
         }
         let id=try pin(args)
         var frames=[LiveRefFrame]()
-        let entry=try LiveRefRun.calibrate(id,source:source,stop:stop,generation:FleetNative.coordinator.generation) {
+        let entry=try LiveRefRun.calibrate(id,source:source,stop:stop,generation:FleetNative.coordinator.generation,bandMHz:band) {
             frames.append($0)
         }
-        let correction=try entry.checked(for:id,boot:LiveRefAlignmentCache.boot,hash:entry.tableSHA256)
+        let correction=try entry.checked(for:id,boot:LiveRefAlignmentCache.boot,hash:entry.tableSHA256,bandMHz:band)
         return AlignmentReport(module:id,correction:correction,points:entry.points,
                                receipts:frames.map(Receipt.init),verifiedUnmap:true)
     }
@@ -542,7 +553,7 @@ enum LiveRefCLI {
             s.hysteresis=width
         }
         if !diagnostic,io.analogCorrection,(-16...16).contains(s.steps) {
-            s.correction=LiveRefAlignmentCache.load(id,source:s.source)
+            s.correction=LiveRefAlignmentCache.load(id,source:s.source,bandMHz:io.bandMHz)
         }
         guard s.choice != nil else {throw LiveRefFrame.invalid}
         return (s,cycles)

@@ -476,6 +476,21 @@ int main(int argc,char **argv) {
     frontIOTests(cal,file);
     for (unsigned band:{175u,300u}) {
         auto wide=frontCheck(cal,1000,band);
+        for (unsigned ch:{0u,1u}) for (bool rise:{false,true}) {
+            const auto key=pxieInputSetpoint(1000,rise?-16:16,ch,rise,PXIeStampAPI);
+            const auto ticket=PXIeLiveRefSpan(1,key,16);
+            const auto io=pxieLiveIOWithBand(0,band);
+            lr::Journal steps;
+            lr::Choice candidate;
+            for (unsigned bit=0;bit<14;++bit) assert(!steps.select(ticket,true,candidate,io|(1u<<bit)));
+            assert(!steps.select(ticket,true,candidate,io|0xc000));
+            assert(!steps.select(PXIeLiveRefSpan(1,key,4),true,candidate,io));
+            assert(!steps.select(PXIeLiveRefPosition(ticket,2),true,candidate,io));
+            assert(!steps.select(PXIeLiveRefSpan(1,key|0x400,16),true,candidate,io));
+            for (int level:{-24,-16,0,16,24})
+                test(cal,wide,steps,16,ch,rise,true,true,0,argc==2?&file:nullptr,false,0,
+                     nullptr,false,level,nullptr,0,0,band);
+        }
         for (unsigned input:{0u,1u}) for (bool rising:{false,true}) for (unsigned n:{1u,4u,16u}) {
             for (bool step:{false,true}) {
                 lr::Journal live;

@@ -3438,7 +3438,7 @@ extension TopazClient {
         let scan=try Chassis.scan(),card=try target(scan,cold:false),p=card.probe
         let previous=p["ToneRound"] ?? 0,ordinal=p["LiveRefOrdinal"] ?? 0
         guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable &&
-                  !$0.liveRefPending && $0.supportsInternalCal}),
+                  !$0.liveRefPending && $0.supportsInternalACFront}),
               p["ToneProtocol"]==PXIeToneVersion,(p["ToneInFlight"] ?? 0)==0,
               !extend || (p["ACBurstProtocol"]==PXIeACBurstVersion && previous<Int(UInt32.max)-1),
               previous==0 || p["ToneOK"]==1 && p["ToneRestored"]==1,
@@ -3551,12 +3551,12 @@ extension TopazClient {
         }
         guard calibration==nil,settings==board.first,settings.id==module,
               let bound=try Chassis.scan().fleetDevices().first(where:{$0.id==module}),
-              bound.supportsInternalCal,bound.liveRefAvailable else {throw SD200Plan.changed}
+              bound.supportsInternalCal,bound.front==settings.io.frontPreset,bound.liveRefAvailable else {throw SD200Plan.changed}
         let id=settings.id
         guard !stop.requested,!lease.cancelled(id) else {throw SD200Plan.changed}
         let before=bound.supportsTemperature ? try temperature(lease:lease,first:&first):nil
         for i in 0..<LiveRefDC.count {
-            guard !stop.requested,!lease.cancelled(id),let request=LiveRefDC.request(id,i)
+            guard !stop.requested,!lease.cancelled(id),let request=LiveRefDC.request(id,i,bandMHz:board.bandMHz)
             else {throw LiveRefDC.Rejected(measurement:i+1)}
             var received:LiveRefFrame?
             try liveRefSession(request,lease:lease,stop:stop,first:&first,calibration:nil) {f in
@@ -3574,7 +3574,7 @@ extension TopazClient {
         if board.full {
             for source in NativeBoardCalibration.sources {
                 guard !stop.requested,!lease.cancelled(id) else {throw LiveRefAlignment.invalid}
-                let test=LiveRefCalibrationRun(id,source:source)
+                let test=LiveRefCalibrationRun(id,source:source,bandMHz:board.bandMHz)
                 try liveRefSession(test.first,lease:lease,stop:stop,first:&first,
                                    calibration:test,receive:receive)
                 guard let result=test.result,!stop.requested,!lease.cancelled(id) else {throw LiveRefAlignment.invalid}
@@ -3625,7 +3625,7 @@ extension TopazClient {
               !lease.cancelled(module),!stop.requested else {throw SD200Plan.changed}
         let scan=try Chassis.scan(),card=try target(scan,cold:false),p=card.probe
         let firstOrdinal=p["LiveRefOrdinal"] ?? 0
-        guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable && $0.supportsInternalCal}),
+        guard scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable && $0.supportsInternalACFront}),
               (0...(Int(UInt32.max)-PXIeADCMapSteps)).contains(firstOrdinal),
               p["ADCMapProtocol"]==PXIeADCMapVersion,(p["ADCMapInFlight"] ?? 0)==0,
               p["PCICommand"]==0,(p["LiveRefInFlight"] ?? 0)==0,
@@ -3683,7 +3683,9 @@ extension TopazClient {
         let scan=try Chassis.scan(),card=try target(scan,cold:false)
         let p=card.probe,epoch=p["RollingRound"] ?? 0
         guard let preset=settings.io.frontPreset,TomicFrontPreset(snapshot:p)==preset,
-              settings.io.bandwidth==20 || (p["LiveBandProtocol"]==1 && calibration==nil)
+              settings.io.bandwidth==20 || (p["LiveBandProtocol"]==1 &&
+                ((calibration==nil && settings.io.dcSlot==nil && settings.correction==nil) ||
+                    (p["VolatileBandCalProtocol"]==1 && p["VolatileCalProtocol"]==1)))
         else {throw SD200Plan.changed}
         if settings.io.needsIO2,p["LiveIOProtocol"] != 2 {throw SD200Plan.changed}
         if let q=settings.io.clockInput {
@@ -3709,7 +3711,7 @@ extension TopazClient {
         }
         if let correction=settings.correction {
             guard let hash=front.table.sha256,
-                  LiveRefAlignmentCache.load(module,source:settings.source,hash:hash)==correction
+                  LiveRefAlignmentCache.load(module,source:settings.source,hash:hash,bandMHz:settings.io.bandMHz)==correction
             else {throw LiveRefAlignment.invalid}
         }
         if let calibration {

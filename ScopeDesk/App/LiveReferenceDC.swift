@@ -17,12 +17,12 @@ struct LiveRefDC:Codable,Equatable,Sendable {
 
     // Alternate channels, trigger polarities and the order of the levels.
     // Never use the comparator's moving waveform to calibrate its own gain.
-    static func request(_ id:FleetBinding,_ index:Int)->LiveRefSettings? {
-        guard (0..<count).contains(index) else {return nil}
+    static func request(_ id:FleetBinding,_ index:Int,bandMHz:UInt32?=nil)->LiveRefSettings? {
+        guard LiveRefIO.calibrationBand(bandMHz),(0..<count).contains(index) else {return nil}
         let input=1-index%2,rising=(index/2).isMultiple(of:2)
         let slot=UInt32(sequence[index/2])
         return LiveRefSettings(id:id,input:input,rising:rising,steps:rising ? -16:16,
-                points:65536,diagnostic:true,batch:true,quarter:2,io:LiveRefIO(dcSlot:slot))
+                points:65536,diagnostic:true,batch:true,quarter:2,io:LiveRefIO(dcSlot:slot,bandMHz:bandMHz))
     }
 
     struct Reading:Codable,Equatable,Sendable {
@@ -30,6 +30,7 @@ struct LiveRefDC:Codable,Equatable,Sendable {
         let rising:Bool
         let reference:UInt64
         let modelMV,evenMV,oddMV,noiseMV,driftMV:Double
+        var bandMHz:UInt32?=nil
         var difference:Double {oddMV-evenMV}
         func valid(_ at:Int)->Bool {
             guard (0..<LiveRefDC.count).contains(at),ordinal>0,ordinal<=Int(UInt32.max),
@@ -44,7 +45,7 @@ struct LiveRefDC:Codable,Equatable,Sendable {
 
         static func measure(_ frame:LiveRefFrame,_ index:Int,modelMV:Double)throws->Reading {
             let bad=Rejected(measurement:index+1)
-            guard frame.hit,frame.settings==LiveRefDC.request(frame.settings.id,index),
+            guard frame.hit,frame.settings==LiveRefDC.request(frame.settings.id,index,bandMHz:frame.settings.io.bandMHz),
                   let slot=frame.settings.io.dcSlot,frame.points==65536,frame.scales.count==2,
                   frame.cycle != nil,frame.segment==0,frame.pair==nil else {throw bad}
             let input=1-frame.settings.input
@@ -71,7 +72,7 @@ struct LiveRefDC:Codable,Equatable,Sendable {
             }
             let result=Reading(ordinal:frame.ordinal,input:input,slot:Int(slot),rising:frame.settings.rising,
                     reference:frame.reference,modelMV:modelMV,evenMV:means[0],oddMV:means[1],
-                    noiseMV:noise,driftMV:drift)
+                    noiseMV:noise,driftMV:drift,bandMHz:frame.settings.io.bandMHz)
             guard result.valid(index) else {throw bad}
             return result
         }
@@ -92,16 +93,18 @@ struct LiveRefDC:Codable,Equatable,Sendable {
         let tableSHA256:String
         let fits:[Fit]
         let firstOrdinal,lastOrdinal:Int
+        var bandwidthMHz:Int=20
     }
     let id:FleetBinding
     let tableSHA256,boot:String
     let readings:[Reading]
 
-    func checked(for module:FleetBinding,boot session:String,hash:String)throws->Checked {
+    func checked(for module:FleetBinding,boot session:String,hash:String,bandMHz expected:UInt32?=nil)throws->Checked {
         let bad=Rejected(measurement:Self.count)
         guard id==module,id.valid,boot==session,!session.isEmpty,tableSHA256==hash,hash.utf8.count==64,
               hash.utf8.allSatisfy({(48...57).contains($0) || (97...102).contains($0)}),
-              readings.count==Self.count,readings.enumerated().allSatisfy({$0.element.valid($0.offset)}),
+              LiveRefIO.calibrationBand(expected),readings.count==Self.count,
+              readings.enumerated().allSatisfy({$0.element.bandMHz==expected && $0.element.valid($0.offset)}),
               zip(readings,readings.dropFirst()).allSatisfy({$1.ordinal==$0.ordinal+1 && $1.reference>$0.reference})
         else {throw bad}
         let fits=try (0...1).map { i in
@@ -148,6 +151,6 @@ struct LiveRefDC:Codable,Equatable,Sendable {
                        maximumCommonErrorMV:worst,beforeMV:rms(raw),afterMV:rms(adjusted))
         }
         return Checked(id:id,tableSHA256:hash,fits:fits,firstOrdinal:readings[0].ordinal,
-                       lastOrdinal:readings[Self.count-1].ordinal)
+                       lastOrdinal:readings[Self.count-1].ordinal,bandwidthMHz:Int(expected ?? 20))
     }
 }

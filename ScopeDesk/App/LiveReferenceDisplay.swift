@@ -56,7 +56,7 @@ struct LiveRefDisplay:Sendable {
         self.frame=frame
         self.enabled=enabled
         let active=calibration.flatMap { c in
-            c.id==frame.settings.id && frame.settings.io.clockInput==nil && frame.settings.io.bandwidth==20 &&
+            c.id==frame.settings.id && frame.settings.io.clockInput==nil && frame.settings.io.bandwidth==c.bandwidthMHz &&
                 !frame.settings.diagnostic && c.tableSHA256==frame.tableSHA256 &&
                 c.lastOrdinal<frame.ordinal && c.fits.count==2 ? c.fits:nil
         }

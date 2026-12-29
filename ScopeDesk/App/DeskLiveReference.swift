@@ -113,7 +113,7 @@ struct DeskLiveReferenceButton:View {
     var source:LiveRefComparator {LiveRefComparator(input:input,rising:rising)}
     private func changeSource() {
         let selected=source
-        correction=LiveRefAlignmentCache.load(id,source:selected)
+        correction=LiveRefAlignmentCache.load(id,source:selected,bandMHz:io.bandMHz)
         useCorrection=abs(steps)<=16 && (preferences[selected] ?? true)
         widthNotice=nil
         // Preserve the chosen voltage across changes of polarity.
@@ -139,7 +139,7 @@ struct DeskLiveReferenceButton:View {
         // not silently switch to a different scale while moving the knob.
         if abs(steps)>16 && useCorrection {useCorrection=false}
     }
-    var corrected:Bool {io.analogCorrection && useCorrection && correction?.source==source && abs(steps)<=16}
+    var corrected:Bool {io.analogCorrection && useCorrection && correction?.source==source && correction?.bandMHz==io.bandMHz && abs(steps)<=16}
     var levelRange:ClosedRange<Int> {
         corrected ? -16...16 : LiveRefSettings.stepRange(rising:rising,hysteresis:hysteresis)
     }
@@ -226,7 +226,8 @@ struct DeskLiveReferenceButton:View {
         io.pin=0
         io.clockOut=false
         clockReport=nil
-        calibrationReport=preset.bandMHz==20 ? NativeBoardCalibration.latest(id):nil
+        calibrationReport=NativeBoardCalibration.latest(id,bandMHz:io.bandMHz)
+        changeSource()
         temperatureReport=nil
         balanceReport=nil
     }
@@ -354,6 +355,7 @@ struct DeskLiveReferenceButton:View {
               console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && $0.supportsInternalCal})
         else {return}
         let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation
+        let band=io.bandMHz
         stop=cancel
         boardStep=0
         message=nil
@@ -361,7 +363,7 @@ struct DeskLiveReferenceButton:View {
             do {
                 try await console.ownReference(module,stop:cancel)
                 let worker=Task.detached(priority:.userInitiated) { [self] in
-                    try LiveRefRun.selfCalibrate(module,full:true,stop:cancel,generation:generation) { count in
+                    try LiveRefRun.selfCalibrate(module,full:true,stop:cancel,generation:generation,bandMHz:band) { count in
                         Task { @MainActor in
                             if self.stop === cancel,let n=self.boardStep {self.boardStep=max(n,count)}
                         }
@@ -382,6 +384,7 @@ struct DeskLiveReferenceButton:View {
         guard !running,source.valid,io.analogCorrection,!io.drives,!console.reserved.contains(id),
               console.rows.contains(where:{$0.id==id && $0.liveRefAvailable}) else {return}
         let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation,selected=source
+        let band=io.bandMHz
         stop=cancel
         calibrationStep=0
         message=nil
@@ -389,15 +392,15 @@ struct DeskLiveReferenceButton:View {
             do {
                 try await console.ownReference(module,stop:cancel)
                 let worker=Task.detached(priority:.userInitiated) { [self] in
-                    let entry=try LiveRefRun.calibrate(module,source:selected,stop:cancel,generation:generation) { _ in
+                    let entry=try LiveRefRun.calibrate(module,source:selected,stop:cancel,generation:generation,bandMHz:band) { _ in
                         Task { @MainActor in
                             if self.stop === cancel,let n=self.calibrationStep {self.calibrationStep=n+1}
                         }
                     }
-                    return try entry.checked(for:module,boot:LiveRefAlignmentCache.boot,hash:entry.tableSHA256)
+                    return try entry.checked(for:module,boot:LiveRefAlignmentCache.boot,hash:entry.tableSHA256,bandMHz:band)
                 }
                 let accepted=try await worker.value
-                if selected==source {
+                if selected==source && io.bandMHz==band {
                     correction=accepted
                     useCorrection=abs(steps)<=16
                 }
@@ -424,7 +427,7 @@ struct DeskLiveReferenceButton:View {
               console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && $0.front==request.io.frontPreset}) else {return}
         let cancel=StreamStop()
         let generation=FleetNative.coordinator.generation
-        calibrationReport=request.io.bandwidth==20 ? NativeBoardCalibration.latest(id):nil
+        calibrationReport=NativeBoardCalibration.latest(id,bandMHz:request.io.bandMHz)
         stop=cancel
         single=once
         if request.io.drives {outputReport=nil}
@@ -649,7 +652,7 @@ struct DeskLiveRefDetails:View {
     private var panes:[DeskLiveReceiver.Pane] {
         var items:[DeskLiveReceiver.Pane]=[.trigger,.outputs]
         if row?.supportsClockCheck==true || rx.checkingClock || rx.runningClock != nil {items.append(.clock)}
-        if row?.supportsInternalCal==true || rx.io.analogCorrection || rx.balanceStep != nil ||
+        if row?.supportsInternalCal==true || (rx.io.bandMHz==nil && rx.io.analogCorrection) || rx.balanceStep != nil ||
             rx.boardStep != nil || rx.calibrationStep != nil || rx.checkingTemperature {
             items.append(.calibration)
         }
@@ -700,7 +703,7 @@ struct DeskLiveRefDetails:View {
         case .calibration:
             if row?.supportsInternalCal==true || rx.boardStep != nil || rx.checkingTemperature {selfCalibration}
             if row?.supportsADCBalance==true || rx.balanceStep != nil {balancePanel}
-            if rx.io.analogCorrection {
+            if rx.io.analogCorrection && (rx.io.bandMHz==nil || row?.supportsInternalCal==true) {
                 Divider()
                 Text(L("Trigger calibration")).font(.headline)
                 alignment.disabled(rx.running || row?.adcCheckNotice != nil)
@@ -1087,14 +1090,14 @@ struct DeskLiveRefDetails:View {
             Button(L("Self-calibrate this module…")) {confirmingSelfCal=true}
                 .accessibilityIdentifier("desk.liveRef.selfCal")
                 .disabled(rx.running || rx.io.drives || console.reserved.contains(rx.id) || row?.liveRefAvailable != true)
-                .alert(L("Self-calibrate {0}?",rx.id.label),isPresented:$confirmingSelfCal) {
+                .alert(L("Self-calibrate {0} at {1} MHz?",rx.id.label,rx.io.bandwidth),isPresented:$confirmingSelfCal) {
                     Button(L("Cancel"),role:.cancel) {}
                     Button(L("Cables disconnected · calibrate")) {rx.selfCalibrate(console)}
                 } message:{
                     Text(L("Warm up the module, then disconnect all cables from it. This measures five internal DC levels and all four trigger directions. Verified adjustments apply to new records on this connection only. The factory table and stored waveforms stay unchanged."))
                 }
             if let cal=rx.adc {
-                Text(L("DC check · 1 Vpp · 20 MHz · this connection"))
+                Text(L("DC check · 1 Vpp · {0} MHz · this connection",cal.bandwidthMHz))
                     .font(.caption.bold()).foregroundStyle(DeskColor.muted)
                 ForEach(cal.fits,id:\.input) {fit in
                     Text(verbatim:String(format:"CH %d   %.3f → %.3f mV",fit.input,fit.beforeMV,fit.afterMV)
@@ -1126,7 +1129,7 @@ struct DeskLiveRefDetails:View {
         Button(L("Calibrate {0} with cables disconnected…",rx.source.label)) {confirmingAlignment=true}
             .font(.caption).disabled(!canStart || rx.io.drives)
             .accessibilityIdentifier("desk.liveRef.calibrate")
-            .alert(L("Calibrate {0} {1}?",rx.id.label,rx.source.label),isPresented:$confirmingAlignment) {
+            .alert(L("Calibrate {0} {1} at {2} MHz?",rx.id.label,rx.source.label,rx.io.bandwidth),isPresented:$confirmingAlignment) {
                 Button(L("Cancel"),role:.cancel) {}
                 Button(L("Cables disconnected · calibrate")) {rx.calibrate(console)}
             } message:{

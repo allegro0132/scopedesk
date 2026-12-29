@@ -94,9 +94,10 @@ struct FrontIO {
     unsigned dcMoves() const {return plan.dcSlot && plan.dcSlot!=3 ? 2u:0u;}
     template<class S,class P> bool parkDC(S &s,const P &p,unsigned channel,bool restore) {
         if (!plan.dcSlot) return true;
-        if (channel>1 || !checked || released || drive || dcReturned || restore!=dcSet ||
-            code!=pxieLiveDCKey(plan.dcSlot) || s.touched!=3 || s.activePreset!=1000 ||
-            s.loadMask || s.dcLatch!=latch || s.uncertain || p.key()!=1000 || p.acMask || p.loadMask ||
+        const auto preset=pxieLiveIOPreset(code);
+        if (!preset || channel>1 || !checked || released || drive || dcReturned || restore!=dcSet ||
+            code!=pxieLiveDCWithBand(plan.dcSlot,pxieLiveIOBand(code)) || s.touched!=3 || s.activePreset!=preset ||
+            s.loadMask || s.dcLatch!=latch || s.uncertain || p.key()!=preset || p.acMask || p.loadMask ||
             !s.command(2) || !s.identity(clock())) return false;
         const unsigned peer=1-channel;
         const auto &v=p.bias[peer];

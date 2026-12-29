@@ -3148,6 +3148,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeCableVoltageMask",r->cable.channels) &&
                 put(fields,"PXIeCableSectionUniform",r->cable.blank) &&
                 put(fields,"PXIeVolatileCalProtocol",r->ok() ? 1u:0u) &&
+                put(fields,"PXIeVolatileBandCalProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeClockInputProtocol",r->ok() ? 2u:0u) &&
                 put(fields,"PXIeLiveIOProtocol",r->ok() ? 2u:0u) &&
                 put(fields,"PXIeLiveBandProtocol",r->ok() ? 1u:0u) &&

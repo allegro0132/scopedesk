@@ -85,6 +85,26 @@ import Foundation
                 }
                 let fit=try verify()
                 precondition(fit.source==source && fit.deltaSteps==expected)
+                for band:UInt32 in [175,300] {
+                    var wide=rows
+                    for i in wide.indices {wide[i].bandMHz=band}
+                    func checkWide(_ tag:UInt32?)throws->LiveRefCorrection {
+                        try Model(id:id,tableSHA256:hash,boot:session,points:wide,source:source)
+                           .checked(for:id,boot:session,hash:hash,bandMHz:tag)
+                    }
+                    let c=try checkWide(band)
+                    precondition(c.source==source && c.deltaSteps==expected && c.bandMHz==band)
+                    var use=LiveRefSettings(id:id,input:input,rising:rising,steps:16,points:4096,
+                        hold:true,batch:true,correction:c,quarter:2,io:LiveRefIO(bandMHz:band))
+                    precondition(use.choice != nil)
+                    use.correction=fit
+                    precondition(use.choice==nil)
+                    use.correction=c;use.io.bandMHz=band==175 ? 300:175
+                    precondition(use.choice==nil)
+                    reject {_=try checkWide(nil)}
+                    wide[3].bandMHz=nil
+                    reject {_=try checkWide(band)}
+                }
                 for width in InputHysteresis.allCases {
                     let request=LiveRefSettings(id:id,input:input,rising:rising,steps:16,points:4096,
                                                 correction:fit,hysteresis:width)
@@ -365,7 +385,7 @@ import Foundation
                             precondition(io.inputPin.map {io.event == .off || $0 != io.pin} ?? true)
                             precondition(io.eventBytes==Int(v[11]))
                             precondition((f.measuredAtRef != nil)==io.localComparator)
-                            precondition(io.analogCorrection==(io.localComparator && band==20))
+                            precondition(io.analogCorrection==io.localComparator)
                             if count==0 {
                                 var mismatched=setup
                                 mismatched.io.bandMHz=band==20 ? 175:nil
@@ -389,11 +409,11 @@ import Foundation
         print("Front I/O at \(band) MHz: \(count) DriverKit frames and \(6*count) corrupted receipts checked in Swift")
     }
 
-    static func dcCalibration(_ file:FullRecordInput,_ id:FleetBinding,_ profile:StreamFrontPlan)throws {
+    static func dcCalibration(_ file:FullRecordInput,_ id:FleetBinding,_ profile:StreamFrontPlan,_ band:UInt32?)throws {
         var checks=0
         for ch in 0...1 {for rising in [false,true] {for slot:UInt32 in 1...5 {
             let s=LiveRefSettings(id:id,input:ch,rising:rising,steps:rising ? -16:16,
-                 points:65536,diagnostic:true,batch:true,quarter:2,io:LiveRefIO(dcSlot:slot))
+                 points:65536,diagnostic:true,batch:true,quarter:2,io:LiveRefIO(dcSlot:slot,bandMHz:band))
             for i in 0..<8 {
                 var bad=s
                 switch i {
@@ -409,6 +429,9 @@ import Foundation
                 }
                 precondition(bad.choice==nil)
             }
+            var crossed=s
+            crossed.io.bandMHz=band==nil ? 300:nil
+            reject {_=try LiveRefDecoder(crossed,front:profile)}
             let decoder=try LiveRefDecoder(s,front:profile)
             let data=try file.read(256+65536*4)
             let v=FullAnalogAudit.words(data,0,32)
@@ -435,7 +458,7 @@ import Foundation
         func records(_ perturb:Int=0)throws->LiveRefDC.Checked {
             var points=[LiveRefDC.Reading]()
             for n in 0..<LiveRefDC.count {
-                let s=LiveRefDC.request(id,n)!
+                let s=LiveRefDC.request(id,n,bandMHz:band)!
                 let slot=Int(s.io.dcSlot!),v=Double(slot-3)*62.5
                 let gain=n%2==0 ? 1.02:0.985
                 let x=v+0.4*sin(Double(n))
@@ -443,18 +466,21 @@ import Foundation
                 let odd=x*gain+d/2+(perturb==1 && n>30 ? 5:0)
                 points.append(.init(ordinal:n+31,input:1-s.input,slot:slot,rising:s.rising,
                     reference:UInt64(20000+n*1024),modelMV:v,evenMV:x-d/2,oddMV:odd,
-                    noiseMV:1.24,driftMV:perturb==2 && n==45 ? 10:1.5))
+                    noiseMV:1.24,driftMV:perturb==2 && n==45 ? 10:1.5,bandMHz:band))
             }
             if perturb==3 {points.swapAt(4,20)}
             if perturb==4 {points.removeLast()}
+            if perturb==7 {points[0].bandMHz=band==nil ? 175:nil}
             return try LiveRefDC(id:id,tableSHA256:hash,boot:"a",readings:points)
-                .checked(for:id,boot:perturb==5 ? "b":"a",hash:perturb==6 ? "bad":hash)
+                .checked(for:id,boot:perturb==5 ? "b":"a",hash:perturb==6 ? "bad":hash,
+                         bandMHz:perturb==8 ? (band==nil ? 300:nil):band)
         }
         let fit=try records()
         precondition(fit.fits.allSatisfy{$0.apply && $0.afterMV<0.01})
         precondition(abs(fit.fits[0].ratio-1.02)<1e-6 && abs(fit.fits[1].ratio-0.985)<1e-6)
-        for bad in 1...6 {reject {_=try records(bad)}}
-        print("Internal self-calibration: \(checks) receipts, 48 ADC levels, bindings and outliers checked")
+        precondition(fit.bandwidthMHz==Int(band ?? 20))
+        for bad in 1...8 {reject {_=try records(bad)}}
+        print("Internal self-calibration at \(band ?? 20) MHz: \(checks) receipts, 48 ADC levels, bindings and outliers checked")
     }
 
     static var clockAlignment:Int {1 | (227<<1) | (4<<10) | (254<<14) | (15<<25)}
@@ -857,6 +883,7 @@ import Foundation
         try balanceChecks(survey,coreMap)
         try external(file,id,config)
         try frontIO(file,id,config,band:20)
+        var bands:[(UInt32?,StreamFrontPlan)]=[(nil,config)]
         for band in [175,300] {
             let bytes=try file.read(128+PXIeAnalogBytes)
             let wider=TomicFrontPreset(rangeMV:1000,bandMHz:band)!
@@ -864,8 +891,38 @@ import Foundation
                      meta:FullAnalogAudit.words(bytes,0,16),words:FullAnalogAudit.words(bytes,128,PXIeAnalogBytes/8))
             let fast=StreamFrontPlan(binding:273,table:table,trim:trim,front:capture)
             try frontIO(file,id,fast,band:band)
+            bands.append((UInt32(band),fast))
         }
-        try dcCalibration(file,id,config)
+        for (band,front) in bands {try dcCalibration(file,id,front,band)}
+        for (band,front) in bands.dropFirst() {
+            for input in 0...1 {for rising in [false,true] {
+                var last:UInt64=0
+                for (index,level) in [-24,-16,0,16,24].enumerated() {
+                    let s=LiveRefSettings(id:id,input:input,rising:rising,steps:level,points:65536,
+                        diagnostic:true,traverse:true,io:LiveRefIO(bandMHz:band))
+                    let reader=try LiveRefDecoder(s,front:front)
+                    let data=try file.read(256+4*s.points)
+                    let frame=try reader.decode(FullAnalogAudit.words(data,0,16),data,ordinal:index+1,prior:last)
+                    precondition(frame.hit && frame.settings==s)
+                    last=frame.lastReference
+                    reject {_=try LiveRefDecoder(s,front:config)}
+                    for k in 0...6 {
+                        var bad=s
+                        switch k {
+                        case 0:bad.io.clockOut=true
+                        case 1:bad.io.event = .done
+                        case 2:bad.io.dcSlot=3
+                        case 3:bad.io.reject = .low
+                        case 4:bad.quarter=2
+                        case 5:bad.hysteresis = .wide
+                        default:bad.io.source = .trig
+                        }
+                        precondition(bad.choice==nil)
+                    }
+                }
+            }}
+        }
+        print("Two wide presets: 40 full comparator steps and 280 invalid combinations checked")
         try alignment(id,front:config)
         var board=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,detail:"",version:309)
         let owner=FleetCoordinator()

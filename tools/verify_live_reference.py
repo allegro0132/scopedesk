@@ -164,6 +164,22 @@ def _budget(row, diagnostic, first, source=0):
     return False
 
 
+def _band_sweep_budget(lo, hi):
+    """A full select and release, plus three moves on the active comparator."""
+    centers = [(hi[5] >> shift) & 65535 for shift in (0, 16)]
+    if not all(0 < center < 65535 for center in centers):
+        return False
+    for caps in range(4):
+        commands, wait = 21, 32500
+        for i, center in enumerate(centers):
+            bias, cap = center != 32768, (caps >> i) & 1
+            commands += 2*(bias+cap)
+            wait += 2*(650 + (30000*bias + 10000*cap or 6000))
+        if (lo[27], hi[27], hi[31]) == (commands+9, 2*commands+8+21, wait+90000):
+            return True
+    return False
+
+
 def _rounded(v):
     return int(math.copysign(math.floor(abs(v)+0.5), v))
 
@@ -198,6 +214,14 @@ def _source(value, version):
     return source["input"], source["rising"]
 
 
+def _calibration_band(entry):
+    if "bandMHz" not in entry:
+        return 20
+    mhz = entry["bandMHz"]
+    require(type(mhz) is int and mhz in (175, 300), "calibration bandwidth")
+    return mhz
+
+
 def _front_io(doc, hi):
     io = doc.get("frontIO")
     if io is None:
@@ -221,11 +245,18 @@ def _front_io(doc, hi):
         require(q["source"] == "sample" and 1_250_000_000 <= q["hz"] <= 2_500_000_000 and
                 hi[28] == 0x80000000 + q["hz"] - 1_250_000_000, "sample clock")
         return 0, 0, 0x11dd
-    require(hi[0] >= 15 and doc.get("batch") is True and doc.get("shortPretriggerPercent") in (25, 50, 75)
-            and set(io) - {"bandMHz"} == {"source", "reject", "pin", "event", "clockOut"}, "front IO fields")
+    span = doc.get("traverse") is True
+    require(hi[0] >= 15 and (span or (doc.get("batch") is True and
+            doc.get("shortPretriggerPercent") in (25, 50, 75))) and
+            set(io) - {"bandMHz"} == {"source", "reject", "pin", "event", "clockOut"}, "front IO fields")
     band = io.get("bandMHz", 20)
-    require(type(band) is int and band in (20, 175, 300) and (band == 20 or not doc.get("correction")),
-            "live bandwidth")
+    require(type(band) is int and band in (20, 175, 300), "live bandwidth")
+    if span:
+        require(doc.get("diagnostic") is True and doc.get("batch") is False and
+                doc.get("hold") is False and doc.get("hysteresisPercent") == 0 and
+                "shortPretriggerPercent" not in doc and band != 20 and
+                all(not io[k] for k in ("source", "reject", "pin", "event", "clockOut")),
+                "calibration route")
     src, reject, pin, event, clk = [io[k] for k in ("source", "reject", "pin", "event", "clockOut")]
     require(all(type(v) is int for v in (src, reject, pin, event)) and type(clk) is bool and
             0 <= src <= 4 and 0 <= reject <= 2 and 0 <= event <= 10 and 0 <= pin <= int(bool(event)) and
@@ -317,6 +348,8 @@ def _passive(document, expect_hits):
     if trim is not None:
         require(_source(trim, _header(rows[0])[2][0]) == (d["input"], d["rising"]) and
                 abs(requested) <= 40, "correction range")
+        require(_calibration_band(trim) == (d.get("frontIO") or {}).get("bandMHz", 20),
+                "correction bandwidth")
         shift, predicted_bias = _profile(trim, requested, _header(rows[0])[2][0])
         require(level == requested+2.5*shift, "correction setting")
     else:
@@ -465,6 +498,8 @@ def decode(document):
     slots = 2 if len(proof) == 40 else 1
     prefix = 0x5b60 if slots == 2 else 0x5660 if span else 0x5860 if armed_step else 0x5760 if batch else 0x5360
     quarter, pre, lead, trail = _geometry(d, row, hi[0], n)
+    if span and d.get("frontIO"):
+        require(n == 65536 and not quarter, "wide calibration geometry")
     if hi[0] >= 10:
         _shape(d, slots, 1)
     require(slots == 1 or (quarter and (hi[0] >= 14 or n <= 16384) and armed_step and not span), "pair configuration")
@@ -491,6 +526,8 @@ def decode(document):
     if batch:
         c = _cycle(row, row["cycle"]["firstOrdinal"])
         require(_budget(row, True, ordinal == c["firstOrdinal"]), "step sequence")
+    elif span and d.get("frontIO"):
+        require("cycle" not in row and _band_sweep_budget(lo, hi), "band sweep timing")
     else:
         require("cycle" not in row and (lo[27], hi[27], hi[31]) ==
                 ((38, 87, 285100) if span else (35, 80, 255100)), "step timing")
@@ -754,6 +791,11 @@ def alignment(d):
     require(d["verifiedUnmap"] is True and rows and len(rows) == len(points), "alignment count")
     version = _header(rows[0])[2][0]
     channel, rising = _source(d["correction"], version)
+    band = _calibration_band(d["correction"])
+    front = {}
+    if band != 20:
+        front = dict(triggerSource=f"CH {channel}",
+                     frontIO=dict(source=0, reject=0, pin=0, event=0, clockOut=False, bandMHz=band))
     sign = 1 if rising else -1
     passes = 3 if version >= 7 else 1
     require(len(rows) == len(train)+passes*len(test), "alignment count")
@@ -781,7 +823,12 @@ def alignment(d):
         command = target+selection.get(target, 0)
         level = command*2.5
         require(_source(pt, version) == (channel, rising), "alignment source")
-        t, _ = decode(dict(module=d["module"], diagnostic=True, hold=False, batch=False, traverse=True,
+        require(_calibration_band(pt) == band, "alignment bandwidth")
+        if band != 20:
+            before, _, high0 = _header(rows[0])
+            actual, _, high = _header(row)
+            require((high[5], actual[27], high[31]) == (high0[5], before[27], high0[31]), "band sweep changed")
+        t, _ = decode(dict(**front, module=d["module"], diagnostic=True, hold=False, batch=False, traverse=True,
                            hits=1, verifiedUnmap=True, input=channel, rising=rising, levelMV=level,
                            receipts=[row], segmentsPerArm=1, records=1, partialArms=0, incompleteTest=False,
                            **({"holdoffUS": 0} if version >= 13 else {}),
@@ -821,7 +868,7 @@ def alignment(d):
     require(shift == correction["deltaSteps"] and near(bias, correction["biasMV"]) and
             near(worst, correction["maximumMedianErrorMV"]) and worst <= 3.75 and
             (abs(bias) < 5 or worst < abs(bias)*0.75), "reported correction")
-    return dict(port=d["module"]["port"], channel=channel, rising=rising, biasMV=bias, shiftMV=shift*2.5,
+    return dict(port=d["module"]["port"], channel=channel, rising=rising, bandwidthMHz=band, biasMV=bias, shiftMV=shift*2.5,
                 shiftsMV={int(k*2.5): selection[k]*2.5 for k in targets}, comparisonCount=(passes-1)*len(test),
                 maximumMedianErrorMV=worst, fitCount=len(train), validationCount=len(test),
                 errorsMV={int(k*2.5): v for k, v in validation.items()})
@@ -853,12 +900,15 @@ def _verified_roll(d):
 
 def session(documents):
     """Audit consecutive REF calls from one binding, in caller-supplied order."""
-    previous = module = version = centers = first = reference = stop = None
+    previous = module = version = centers = first = reference = stop = band = None
     calls = rolling = arms = frames = pairs = partial = empty = reads = 0
     aligned = matched = automatic = 0
     fits = {}
     for d in documents:
         kind = _kind(d)
+        current = _calibration_band(d["correction"]) if kind == "calibration" else (d.get("frontIO") or {}).get("bandMHz", 20)
+        require(band is None or current == band, "session input bandwidth changed")
+        band = current
         if kind == "rolling":
             require(previous is not None and stop is None, "unexpected rolling run")
             stop = _verified_roll(d)

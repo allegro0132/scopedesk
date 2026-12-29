@@ -361,6 +361,7 @@ enum FleetDesktopTests {
             precondition(row.supportsADCBalance==(outputDevice.supportsADCBalance && outputDevice.liveRefAvailable))
             return outputDevice
         }
+        try bandCalibration(testID,sampleOutput)
         let adcProtocols=["VolatileCalProtocol":1,"ToneProtocol":1,"ADCMapProtocol":1,"ACBurstProtocol":1]
         let toneIdle=["ToneRound":1,"ToneInFlight":0,"ToneRestored":1,"ToneOK":1,"ToneStage":6,
                       "ToneFailure":0,"ToneFIFOFailure":0,"ToneFrames":8]

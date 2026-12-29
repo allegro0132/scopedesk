@@ -153,8 +153,14 @@ struct Choice {
                 pxieLiveClockKey(clockSource(),pxieLiveClockHz(io))!=io) return false;
         } else if (io) {
             PXIeLiveIOPlan extra{};
-            if (!batch || !quarter || !pxieLiveIOSetting(io,key,&extra) ||
+            if (!pxieLiveIOSetting(io,key,&extra) ||
                 (test && (extra.source || extra.filter)) || incomplete) return false;
+            if (traverse) {
+                // Wide filters use the same single-point comparator sweep.
+                // Reject any route, output, extra step, or alternate depth.
+                if (!test || batch || dual || hold || quarter || width || tiles!=16 ||
+                    io!=pxieLiveIOWithBand(0,pxieLiveIOBand(io))) return false;
+            } else if (!batch || !quarter) return false;
             if (extra.dcSlot && (!test || dual || tiles!=16 || quarter!=2 || width || hold || traverse))
                 return false;
         }

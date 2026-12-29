@@ -10,11 +10,11 @@ v348 把触发源和滤波放在 **触发** 页。**输出** 页配置 PFI 事�
 
 按 [PXIe-5160 规格](https://www.ni.com/docs/en-US/bundle/pxie-5160-specs/page/specs.html)，1 Vpp 高阻不限带档对应 300 MHz。20 和 175 MHz 是模拟限带滤波器。500 MHz 标称带宽适用于 50 Ω。本路径保持高阻。带宽档位无法证明外接探头、转接头、线缆和信号源构成的完整测量通道的频响。
 
-命令行默认使用 20 MHz。选择更高带宽时，在 `module-prepare-disconnected` 末尾加 `band175` 或 `band300`，在 `live-ref-fast` 或 `live-ref-bench-disconnected` 的最后也加同一参数，且显式选择 `pre25`、`pre50` 或 `pre75`。驱动要求 `LiveBandProtocol=1`，前端参数、I/O 字第 14～15 位和最终回执必须匹配。编码 0、1、2 对应 20、175、300 MHz，3 非法。时钟输入和自校准专用字不复用此编码。宽带档继续逐帧估计交织误差，禁用 20 MHz 自校准的比较器和 ADC 结果。
+命令行默认使用 20 MHz。选择更高带宽时，在 `module-prepare-disconnected` 末尾加 `band175` 或 `band300`，在 `live-ref-fast` 或 `live-ref-bench-disconnected` 的最后也加同一参数，且显式选择 `pre25`、`pre50` 或 `pre75`。驱动要求 `LiveBandProtocol=1`，前端参数、I/O 字第 14～15 位和最终回执必须匹配。编码 0、1、2 对应 20、175、300 MHz，3 非法。时钟输入专用字单独解析。v350 在断线自校准中也用这两位核对预先选择的带宽，拒绝跨档使用比较器和 ADC 结果。
 
 | 来源 | 设置 | 读回时间基准 |
 | --- | --- | --- |
-| CH 0 / CH 1 | ±250 mV，步进 2.5 mV。20 MHz 档关闭触发抑制时可使用本次绑定的比较器校正 | START、REF、SYNC、TDC、STOP |
+| CH 0 / CH 1 | ±250 mV，步进 2.5 mV。关闭触发抑制时可使用本次绑定同一带宽的比较器校正，v350 增加 175 和 300 MHz 档 | START、REF、SYNC、TDC、STOP |
 | TRIG | 独立 BNC，10 Vpp、DC、1 MΩ，±2.5 V，步进 25 mV。使用第 3 个模拟前端的校准表 | 同上。TRIG 本身没有波形列 |
 | PFI 0 / PFI 1 | TTL 上升沿或下降沿，不设模拟电平、滤波或回差 | START、REF、SYNC、STOP。默认按 6.4 ns 计数 |
 | PFI 0 · TDC | 同一 PFI 0 数字输入，另选细时间测量路径 | START、REF、SYNC、TDC、STOP。每段必须有独立的 TDC 事件 |
