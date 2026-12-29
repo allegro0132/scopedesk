@@ -1,6 +1,7 @@
 #pragma once
 #include "TomicSense.hpp"
 #include "TomicFullBatch.hpp"
+#include "../../Shared/Headers/ModuleRoute.h"
 
 // A non-injected, bounded hardware-edge acquisition. The passive endpoint
 // shares the fixed front-end setup, not the step-test source. The
@@ -118,33 +119,111 @@ template<unsigned slots> struct SlotOutcome {
     uint32_t armUS=0,doneUS=0,serialAtArm=0,latchedStatus=0,latchProof=0;
     // Nonzero only on the separate, disconnected Live REF diagnostic.
     // No ordinary passive acquisition may change an offset while armed.
-    uint32_t testBefore=0,testUS=0;
+    uint32_t testBefore=0,testUS=0,biasUS=0;
     uint64_t testCursor=0;
-    bool liveReference=false,heldReference=false,cancelled=false;
-    bool longLive() const {return slots==1 && liveReference && wait.window==2;}
+    uint32_t secondTestUS=0,secondBiasUS=0;
+    uint64_t secondCursor=0,stepCount=0;
+    bool incompleteTest=false;
+    bool liveReference=false,heldReference=false,cancelled=false,priorPairStamp=false;
+    record::LiveDepth liveDepth{};
+    bool traverse=false,parked=false,reused=false;
+    uint64_t armedAt=0;
+    uint32_t readyDelay=0;
+    bool longLive() const {return liveDepth.supports(slots) && liveReference && wait.window==2;}
+    bool fitsElapsed() const {
+        if (!liveDepth.enabled()) return wait.fitsElapsed(slots,doneUS);
+        // The old Buffer aperture takes 2.1 ms and is too long for a
+        // short record. Check the programmed lead and trail for each
+        // segment before granting timestamp credit. Check again from
+        // the exact hardware START and REF values after the transfer.
+        const auto aperture=liveDepth.lead()+liveDepth.trail();
+        const auto spacing=wait.holdoff.ticks()>aperture ? wait.holdoff.ticks():aperture;
+        return liveReference && liveDepth.supports(slots) &&
+            uint64_t(doneUS)*157+512>=aperture+uint64_t(slots-1)*spacing;
+    }
+    bool idleStop() const {
+        const auto &r=frontend.edge.control;
+        return r.state==5 && !(r.seen&~((longLive() && slots==2 && r.records==1)?0x68u:0x28u));
+    }
     unsigned deadline() const {return heldReference ? unsigned(PXIeLiveRefHoldUS):wait.deadline();}
     unsigned grace() const {return heldReference ? 20000u:10000u;}
-    unsigned period() const {return heldReference ? unsigned(PXIeLiveRefPeriodUS):wait.period();}
+    unsigned period(unsigned elapsedPolls=PXIeLiveRefQuickPolls) const {
+        if (heldReference && parked)
+            return elapsedPolls<PXIeLiveRefQuickPolls ? PXIeLiveRefQuickUS:PXIeLiveRefSteadyUS;
+        return heldReference ? unsigned(PXIeLiveRefPeriodUS):wait.period();
+    }
+    uint32_t minimumWait(unsigned pauses) const {
+        const unsigned quick=pauses<PXIeLiveRefQuickPolls?pauses:unsigned(PXIeLiveRefQuickPolls);
+        return quick*period(0)+(pauses-quick)*period();
+    }
     unsigned pollsAllowed() const {
-        return heldReference ? PXIeLiveRefHoldUS/PXIeLiveRefPeriodUS+2u:limitPolls+(longLive()?1u:0u);
+        return heldReference ? PXIeLiveRefHoldUS/period()+2u+
+            (parked?unsigned(PXIeLiveRefQuickPolls):0u):limitPolls+(longLive()?1u:0u);
     }
     uint64_t cursorBound() const {
         return heldReference ? uint64_t(PXIeLiveRefStrideLimit)*PXIeCrossStride:wait.cursorBound();
     }
     bool tested() const {return testBefore!=0;}
+    unsigned steps() const {return tested() ? (incompleteTest ? 1:slots):0;}
+    // The second slot starts during the first return-to-centre settle.
+    // Its cumulative progress spans TWO 30 ms DAC settles, exceeding the
+    // single-test 512 MiB guard in 53.69 ms. Bound it by the measured
+    // interval since issuing the first step. No seek uses this counter.
+    bool secondProgress(uint64_t elapsed) const {
+        return slots==2 && parked && steps()==2 && testUS && stepCount==1 &&
+            elapsed>testUS && elapsed-testUS<85000 && secondCursor>=64 && !(secondCursor%8) &&
+            secondCursor<=((elapsed-testUS)*157u+512u)*64u;
+    }
     bool serialProof() const {
         const auto &e=frontend.edge;
+        if (incompleteTest && (slots!=2 || !parked || !tested() || !expired)) return false;
+        if (steps()!=2 && (secondTestUS || secondCursor || secondBiasUS)) return false;
+        if (parked) {
+            if (!longLive() || traverse || (tested()==heldReference) ||
+                e.profile.key()!=1000 || e.profile.acMask || load() || e.channel>1 ||
+                (reused && !e.control.handoff.fromRef)) return false;
+            // Entry has three normal selectors, two conditioners with
+            // latches, one comparator selector, three routes and two DACs.
+            unsigned commands=0,writes=0,us=0;
+            if (!reused) {
+                commands=13;
+                us=21500;
+                for (unsigned i=0;i<2;++i) {
+                    bool bias=e.profile.bias[i][center]!=mid,cap=e.profile.cap[i]!=0;
+                    commands+=bias+cap;
+                    us+=pxieTomicHeldWait(1000,0,0,i,(bias?30000u:0u)+(cap?10000u:0u),0);
+                }
+                writes=2*commands+5;
+            }
+            if (tested()) {
+                if (biasUS<30000 || biasUS>40000 || testUS<=biasUS || testUS>=50000 ||
+                    testUS+30000>doneUS || testCursor<64 || testCursor%8 ||
+                    testCursor>=counterLimit || testBefore!=e.profile.bias[e.channel][e.rising?down:up] ||
+                    e.selection!=pxieInputSetpoint(1000,e.rising?-16:16,e.channel,e.rising,PXIeStampAPI))
+                    return false;
+                if (steps()==2 && (secondBiasUS<30000 || secondBiasUS>40000 ||
+                    secondTestUS<=testUS+30000+secondBiasUS || secondTestUS>=135000 ||
+                    secondTestUS+30000>doneUS || !secondProgress(secondTestUS))) return false;
+                commands+=6*steps(); writes+=14*steps(); us+=60000*steps();
+            } else if (testUS || testCursor || biasUS) return false;
+            return e.commands==commands && e.serialWrites==writes && e.waitUS==us &&
+                serialAtArm+14*steps()==writes;
+        }
+        if (reused || (traverse && !tested())) return false;
         if (!tested()) return !testUS && !testCursor &&
             serialAtArm==e.commands+10+pxieTomicLoadCount(e.profile.loadMask) && frontend.accounting();
         if (slots!=1 || e.profile.key()!=1000 || load() || e.profile.acMask || e.channel>1 ||
             testBefore!=e.profile.bias[e.channel][e.rising?down:up] ||
             testBefore==e.profile.bias[e.channel][center] || testCursor<64 || testCursor%8 ||
             testCursor>=counterLimit || !testUS || testUS+30000>doneUS ||
-            e.selection!=pxieInputSetpoint(1000,e.rising?-16:16,e.channel,e.rising,PXIeStampAPI) ||
-            e.commands<15 || e.serialWrites<36 || e.waitUS<62000 || serialAtArm!=e.commands+11)
+            (!traverse && e.selection!=pxieInputSetpoint(1000,e.rising?-16:16,e.channel,e.rising,PXIeStampAPI)) ||
+            (traverse && (!liveReference || frontend.choice.levelUV< -60000 || frontend.choice.levelUV>60000)) ||
+            e.commands<15+(traverse?3u:0u) || e.serialWrites<36+(traverse?7u:0u) ||
+            e.waitUS<62000+(traverse?30000u:0u) || serialAtArm+(traverse?3u:0u)!=e.commands+11)
             return false;
-        const unsigned count=e.commands-15;
-        return e.profile.fixedAccounting(count+4,e.serialWrites-36,count,e.waitUS-62000);
+        const unsigned count=e.commands-15-(traverse?3u:0u);
+        return e.profile.fixedAccounting(count+4,e.serialWrites-36-(traverse?7u:0u),count,
+                                         e.waitUS-62000-(traverse?30000u:0u));
     }
     Status status=Status::fresh;
     bool expired=false;
@@ -164,7 +243,7 @@ template<unsigned slots> struct SlotOutcome {
             frontend.choice.rising==x.rising && frontend.choice.levelUV==x.levelUV &&
             r.attempted && r.finished && r.error==Error::none && r.state && baseline() && r.ratio==1 &&
             e.stage==10 && e.returned && e.source && e.clock && e.route && !e.taken &&
-            serialAtArm && serialAtArm<65536 && serialAtArm<e.serialWrites &&
+            (parked || (serialAtArm && serialAtArm<65536 && serialAtArm<e.serialWrites)) &&
             r.pulses()==0 && !r.emitted && r.routeTrace==15 && r.sources==4 &&
             r.stoppedMask==link::all && r.afterMask==link::all && r.finalState==1 &&
             !e.active.output && !e.after.output && e.after.route==e.before.route &&
@@ -172,14 +251,15 @@ template<unsigned slots> struct SlotOutcome {
             e.clockBefore==PXIeClockControl && e.clockActive==analogClock && e.clockAfter==e.clockBefore &&
             r.polls>0 && r.polls<=pollsAllowed() && doneUS>0 && doneUS>=armUS && doneUS<=r.elapsed &&
             (!heldReference || (longLive() && !tested())) && (!cancelled || (heldReference && expired &&
-             r.state==5 && !(r.seen&~0x28u) && doneUS<deadline())) &&
-            armUS<deadlineUS && doneUS-armUS>=(r.polls-1)*period() && latchedStatus && !(latchedStatus&0x100) &&
+             idleStop() && doneUS<deadline())) &&
+            armUS<deadlineUS && doneUS-armUS>=minimumWait(r.polls-1) && latchedStatus && !(latchedStatus&0x100) &&
             !d.drainError && !d.primed && d.resetPolls && (d.flags&dma::Stamp::resetOK)!=0 &&
             (d.flags&dma::Stamp::restored)!=0 && link::stampIdle(d.streamEnd) &&
             d.oldMemory==0xd3 && d.finalMemory==d.oldMemory && d.route.verified() &&
             d.deferredBaseline(d.preArmCount) &&
             d.deferred && d.baselineChecks==2 && !d.preArmCredit && d.previousReference==wait.previous &&
-            d.liveHandoff==r.handoff.active() && d.repeatedAnalog==bool(wait.previous) && !d.repeatedLocal &&
+            d.liveHandoff==r.handoff.active() && d.livePairStamp==priorPairStamp &&
+            d.repeatedAnalog==bool(wait.previous) && !d.repeatedLocal &&
             b.finished && !(b.flags&link::retained) && (b.flags&link::restored)!=0 &&
             b.isolated==link::all && b.prepared==3 && b.completed==3;
     }
@@ -270,7 +350,7 @@ template<unsigned slots> struct SlotOutcome {
             !d.controllerHeld || d.statusAtCompletion!=latchedStatus || !d.recordReady() ||
             d.hostEndUS<=d.hostBeginUS || d.zeroCreditChecks!=4 || d.observed!=40*slots ||
             d.left!=8 || d.tags!=0xbc || doneUS>=deadline()+(longLive()?grace():0u) ||
-            !wait.fitsElapsed(slots,doneUS)) return false;
+            !fitsElapsed()) return false;
         if constexpr (slots==2) {
             if (!origin.code && !wait.holdoff.code && !wait.series && !wait.window) {
                 fast::Pair p;
@@ -286,11 +366,12 @@ template<unsigned slots> struct SlotOutcome {
         // tolerance. Older record formats retain their historical bound.
         const unsigned ticksPerUS=slots==16 || wait.window ? 157:200;
         if (liveReference) {
-            if constexpr (slots==1) {
-                if (origin.code || !index.parseLive(d.events,d.changed,e.bounds,wait.window,nullptr,heldReference)) return false;
+            if constexpr (slots<=2) {
+                if (origin.code || !index.parseLive(d.events,d.changed,e.bounds,wait.window,nullptr,heldReference,liveDepth)) return false;
             } else return false;
         } else if (!index.parse(d.events,d.changed,e.bounds,origin,nullptr,wait.window)) return false;
-        if (index.at(slots-1)->reference-index.at(0)->start+origin.trail()>uint64_t(doneUS)*ticksPerUS+512) return false;
+        const unsigned trail=liveDepth.enabled()?liveDepth.trail():origin.trail();
+        if (index.at(slots-1)->reference-index.at(0)->start+trail>uint64_t(doneUS)*ticksPerUS+512) return false;
         if (wait.previous && (index.at(0)->start<=wait.previous ||
             index.at(0)->start-wait.previous<PXIeCrossPostTicks ||
             index.at(0)->start-wait.previous<origin.trail())) return false;
@@ -332,6 +413,7 @@ struct Transfer final: dma::EventBatch<slots> {
     using Base::bus;
     using Base::begin;
     Reference reference{};
+    sense::HeldFront *front=nullptr;
     using Receiver=Detect<PCI,Timer,record::Layout::shared,slots>;
     Receiver b;
     SlotOutcome<slots> &out;
@@ -349,9 +431,19 @@ struct Transfer final: dma::EventBatch<slots> {
         const auto armedAt=timer.nowUS()-b.epoch;
         if (armedAt>=deadlineUS) return r.fail(Error::timeout);
         out.armUS=uint32_t(armedAt);
+        out.armedAt=b.epoch+armedAt;
         out.serialAtArm=b.serial.writes;
-        const auto deadline=out.deadline(),period=out.period();
+        const auto deadline=out.deadline();
         b.e.stage=4;
+        // A snapshot taken while the ring is still filling can miss
+        // readiness by a whole poll. A 6.4 ns tick is 4/625 us. Wait at
+        // most 46 us before the first latch, without assuming a state or
+        // resetting the ARM clock. This is specific to the short REF path.
+        if (out.liveDepth.enabled()) {
+            const unsigned fill=(out.liveDepth.lead()*4u+624u)/625u;
+            if (!out.liveReference || !fill || fill>46) return r.fail(Error::context);
+            timer.delayUS(fill);
+        }
         bool extending=false;
         for (unsigned i=0;i<out.pollsAllowed();++i) {
             if (!b.serial.command(2) || !c.put(0x20184,0x28) || !c.get(0x201a0,r.state) ||
@@ -360,6 +452,8 @@ struct Transfer final: dma::EventBatch<slots> {
             if (!r.polls++) r.first=r.state;
             r.seen|=1u<<r.state;
             r.observe();
+            if (!out.readyDelay && r.state!=3)
+                out.readyDelay=uint32_t(timer.nowUS()-out.armedAt);
             if (!reference.sample(*this)) return r.fail(Error::mode);
             const auto elapsed=timer.nowUS()-b.epoch;
             if (elapsed>=deadline+out.grace()) return r.fail(Error::timeout);
@@ -377,9 +471,9 @@ struct Transfer final: dma::EventBatch<slots> {
                 if (!c.counts(r.raw,r.records) || !c.get(0x201f8,r.status)) return false;
                 out.latchedStatus=r.status;
                 if ((r.status&0x100) || (out.load() && !record::inputMatches(r.status,out.load())) ||
-                    b.serial.writes!=out.serialAtArm+(out.tested()?7u:0u)) return r.fail(Error::status);
+                    b.serial.writes!=out.serialAtArm+out.steps()*(out.parked?14u:7u)) return r.fail(Error::status);
                 if (r.state==10) {
-                    if ((elapsed>=deadline && !out.longLive()) || !out.wait.fitsElapsed(slots,out.doneUS) ||
+                    if (out.incompleteTest || (elapsed>=deadline && !out.longLive()) || !out.fitsElapsed() ||
                         !record::inputMatches(r.status,out.load()) || r.records!=slots || r.raw)
                         return r.fail(Error::count);
                     r.flags|=record::complete;
@@ -391,6 +485,7 @@ struct Transfer final: dma::EventBatch<slots> {
                 return false;
             }
             const auto start=timer.nowUS();
+            const auto period=out.period(i);
             timer.delayUS(period);
             if (timer.nowUS()-start<period) return r.fail(Error::timeout);
         }
@@ -400,8 +495,13 @@ struct Transfer final: dma::EventBatch<slots> {
         auto &r=b.r;
         if (entered || !r.attempted || r.finished || !io.command(2) || !inspect(io)) return false;
         entered=true;
+        if (!out.liveDepth.valid() || (out.liveDepth.enabled() && (!out.liveReference || !out.liveDepth.supports(slots) ||
+            Reference::paired || out.origin.code || out.wait.number || out.wait.series ||
+            (out.wait.holdoff.code && (slots!=2 || !out.parked || !out.longLive())))))
+            return r.fail(Error::context);
         if (!out.origin.valid() || !out.wait.valid(slots) || (Reference::paired && (!out.origin.joint() || !out.wait.shared())) ||
-            !sense::prepare(b,out.origin,out.wait.holdoff,out.wait.series,out.wait.window) || r.oldEvent!=eventOld || r.oldControl!=timingOld) return false;
+            !sense::prepare(b,out.origin,out.wait.holdoff,out.wait.series,out.wait.window,front,out.liveDepth) ||
+            r.oldEvent!=eventOld || r.oldControl!=timingOld) return false;
         // Check the analog receiver before preparing the stream and before
         // a paired source can enable the backplane line.
         if ((Reference::paired || !b.e.active.route) && !b.e.fixedSelection()) return r.fail(Error::mode);
@@ -439,7 +539,15 @@ struct Transfer final: dma::EventBatch<slots> {
                     r.records==r.afterRecords) b.e.stage=9;
                 else r.fail(Error::count);
             }
-            if (!c.lost && io.command(2)) b.e.returned=b.restore();
+            if (!c.lost && io.command(2)) {
+                if (out.traverse && out.testUS && b.e.stage==9 && (r.flags&record::stopped) &&
+                    !b.serial.input(b.e.channel,b.e.profile.bias[b.e.channel][center],latch,2))
+                    r.fail(Error::cleanup);
+                const bool park=front && r.error==Error::none && b.e.stage==9 &&
+                    ((controllerHeld && (r.flags&record::complete)) || out.expired);
+                b.e.returned=b.restore(park);
+                if (b.e.returned && park && !front->keep(b)) b.e.returned=false;
+            }
             if (b.e.returned && out.load())
                 b.e.returned=c.get(0x201f8,out.releasedStatus) && record::inputMatches(out.releasedStatus,0);
             if (!b.e.returned) r.fail(Error::cleanup);
@@ -455,15 +563,24 @@ struct Transfer final: dma::EventBatch<slots> {
         auto &c=b.c;
         if (out.status!=Status::fresh || !r.begin() || !begin()) return;
         out.status=Status::failed;
+        if (front) {
+            if (!out.longLive() || out.traverse || Reference::paired ||
+                (front->active && !r.handoff.fromRef)) return;
+            out.parked=true;
+            out.reused=front->active;
+        }
         if (!out.wait.valid(slots) || (Reference::paired && !out.wait.shared())) return;
-        if (out.liveReference && (slots!=1 || Reference::paired || out.wait.series || out.wait.number ||
-            out.wait.previous || out.wait.cursor || out.wait.holdoff.code || out.origin.code ||
+        if (out.liveReference && (!out.liveDepth.supports(slots) || (slots==2 && !out.parked) ||
+            Reference::paired || out.wait.series || out.wait.number ||
+            out.wait.previous || out.wait.cursor || out.origin.code ||
+            (out.wait.holdoff.code && (slots!=2 || !out.longLive() || !out.liveDepth.enabled())) ||
             (out.wait.window!=0 && out.wait.window!=2))) return;
         if (r.handoff.active()) {
-            if (Reference::paired || r.handoff.fromBuffer || (r.handoff.fromRef && slots!=1) ||
+            if (Reference::paired || r.handoff.fromBuffer || (r.handoff.fromRef && !out.liveReference) ||
                 out.wait.previous || out.wait.cursor ||
                 !r.handoff.matches(r.handoff.raw,r.handoff.records)) return;
             this->liveHandoff=true;
+            this->livePairStamp=out.liveReference && out.priorPairStamp;
             r.rearmed=true;
             e.previousReceiver=analogIdleRX;
         } else if (out.wait.previous) {

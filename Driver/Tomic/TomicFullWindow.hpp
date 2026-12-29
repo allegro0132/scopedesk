@@ -29,10 +29,13 @@ struct Request {
     uint64_t logical=0;
     uint32_t length=0, parts=0;
     Slice read[2]{};
-    template<unsigned span=slot>
+    template<unsigned span=slot,bool focused=false>
     bool build(uint64_t start, unsigned size, uint64_t written) {
         static_assert(span==slot*2 || span==slot || span==slot/2 || span==slot/4 || span==slot/8);
-        if ((size!=shortSize && size!=longSize) || start%align || written%64 ||
+        static_assert(!focused || span==slot*2 || span==slot);
+        const bool validSize=focused ? (size==PXIeLiveRefMediumBytes || size==PXIeLiveRefLongBytes):
+            (size==shortSize || size==longSize);
+        if (!validSize || start%align || written%64 ||
             start>written || size>written-start || written-start>span) return false;
         Request next{};
         next.logical=start;
@@ -60,7 +63,23 @@ struct Request {
 struct Record {
     uint64_t start=0,reference=0,tdc=0,written=0,first=0;
     record::Origin origin{};
+    record::LiveDepth live{};
     uint64_t base() const { return first*width/align*align; }
+    uint64_t referenceGroup() const {return first+(live.enabled()?live.before():origin.before());}
+    // A short Live record is never a full Buffer page source.
+    template<unsigned span=2*slot>
+    bool liveWindows(Request &witness,Request &frame) const {
+        if (!live.enabled() || !live.supports(2*slot/span) || origin.code) return false;
+        const uint64_t begin=base()+uint64_t(live.transfer())*width;
+        // At 4k the witness covers the whole return, including an
+        // off-centre REF. At 16k/64k keep it centred at the TDC position.
+        const auto point=live.tiles==1 ? begin : begin+(live.visibleBefore()-PXIeRecordPoints/2)*width;
+        const unsigned size=live.transfer()*width;
+        if (point<begin || point+shortSize>begin+size ||
+            !witness.build<span>(point,shortSize,written)) return false;
+        return live.tiles==1 ? frame.build<span>(begin,size,written):
+            frame.build<span,true>(begin,size,written);
+    }
     uint64_t seek(unsigned i) const { return base()+(i+1==count ? tail:uint64_t(i)*step); }
     unsigned overlap(unsigned i) const {
         return i && i<count ? unsigned(seek(i-1)+longSize-seek(i)) : 0;
@@ -73,11 +92,11 @@ struct Record {
     }
     template<unsigned span=slot>
     bool anchor(Request &out) const {
-        return origin.valid() && out.build<span>(base()+uint64_t(origin.before()-PXIeRecordPoints/2)*width,shortSize,written);
+        return !live.enabled() && origin.valid() && out.build<span>(base()+uint64_t(origin.before()-PXIeRecordPoints/2)*width,shortSize,written);
     }
     template<unsigned span=slot>
     bool window(unsigned i, Request &out) const {
-        return i<count && out.build<span>(seek(i),longSize,written);
+        return !live.enabled() && i<count && out.build<span>(seek(i),longSize,written);
     }
     template<unsigned span=slot>
     bool contained() const {
@@ -90,13 +109,18 @@ struct Record {
     }
     enum class PlanIssue : uint32_t { none,reference,tdc,bounds,origin,lead,turns,trail,center,window };
     template<unsigned span=slot,bool steps=false,bool heldReference=false>
-    PlanIssue checkPlan(const uint64_t (&s)[8],uint64_t previous,PXIeTomicTDC t,record::Origin requested,unsigned inputWindow=0) {
+    PlanIssue checkPlan(const uint64_t (&s)[8],uint64_t previous,PXIeTomicTDC t,record::Origin requested,unsigned inputWindow=0,
+                        record::LiveDepth depth={}) {
         if (s[2]<=previous || s[3]<=s[2] || s[3]!=s[7]) return PlanIssue::reference;
         if (!s[5] || !pxieTomicReferenceOK(s[5],s[3],1)) return PlanIssue::tdc;
         if (t.minCode<60 || t.maxCode>200 || t.minCode>=t.maxCode) return PlanIssue::bounds;
         const uint64_t dt=s[3]-s[2];
-        if (!requested.valid()) return PlanIssue::origin;
-        if (dt<requested.lead()) return PlanIssue::lead;
+        if (!requested.valid() || !depth.valid() || (depth.enabled() &&
+            (steps || !depth.supports(2*slot/span) || requested.code || inputWindow==1))) return PlanIssue::origin;
+        const auto lead=depth.enabled()?depth.lead():requested.lead();
+        const auto before=depth.enabled()?depth.before():requested.before();
+        const auto trail=depth.enabled()?depth.trail():requested.trail();
+        if (dt<lead) return PlanIssue::lead;
         // A stepped test keeps the original 2 GiB absolute counter
         // limit. Only the final span is retained. Each physical read
         // including both wrap fragments must still fit that one slot.
@@ -107,20 +131,25 @@ struct Record {
         // below still use one slot. Only the two fixed waits opt in.
         if (inputWindow && (steps || inputWindow>2 || PXIeStampAPI<PXIeInputWindowAPI))
             return PlanIssue::turns;
-        static_assert(!heldReference || (!steps && span==2*slot));
-        if (heldReference && (inputWindow!=2 || requested.code)) return PlanIssue::origin;
+        static_assert(!heldReference || (!steps && (span==2*slot || span==slot)));
+        if (heldReference && (inputWindow!=2 || requested.code || !depth.supports(2*slot/span))) return PlanIssue::origin;
         const unsigned duration=heldReference ? PXIeLiveRefHoldUS :
             inputWindow==1 ? PXIeInputMediumUS:PXIeInputLongUS;
         const uint64_t ticks=inputWindow ? uint64_t(duration)*157+512:limit/64;
         if (dt>ticks) return PlanIssue::turns;
-        if (s[4]<dt+requested.trail() || s[4]>dt+requested.trail()+8) return PlanIssue::trail;
+        if (s[4]<dt+trail || s[4]>dt+trail+8) return PlanIssue::trail;
         const auto raw=uint32_t(s[5]&255);
         const auto clipped=(raw<t.minCode?t.minCode:raw>t.maxCode?t.maxCode:raw)-t.minCode;
         const auto scale=t.maxCode-t.minCode;
         const auto center=((dt*16+((s[5]>>8)&15))*scale-clipped)/(2*scale);
-        if (center<requested.before()) return PlanIssue::center;
-        Record next{s[2],s[3],s[5],s[4]*64,center-requested.before(),requested};
-        if (!next.contained<span>()) return PlanIssue::window;
+        if (center<before) return PlanIssue::center;
+        Record next{s[2],s[3],s[5],s[4]*64,center-before,requested,depth};
+        if (depth.enabled()) {
+            Request witness,frame;
+            if constexpr (span==2*slot || span==slot) {
+                if (!next.liveWindows<span>(witness,frame)) return PlanIssue::window;
+            } else return PlanIssue::window;
+        } else if (!next.contained<span>()) return PlanIssue::window;
         *this=next;
         return PlanIssue::none;
     }

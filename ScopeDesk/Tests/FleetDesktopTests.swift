@@ -277,16 +277,19 @@ enum FleetDesktopTests {
     }
     static func main() async throws {
         for path in 0...2 {
-            var word=PXIeLiveRefControl(stop:0)
+            var word=PXIeLiveRefControl()
             try withUnsafeMutablePointer(to:&word) {ptr in
                 let stop=StreamStop()
                 if path==0 {stop.request()}
                 try stop.attach(ptr)
                 requireFailure {try stop.attach(ptr)}
+                PXIeLiveRefRenew(ptr,17)
+                PXIeLiveRefAcknowledge(ptr,17)
                 if path==1 {stop.request()}
                 stop.detach()
                 if path==2 {stop.request()}
                 precondition(stop.requested && (PXIeLiveRefCancelled(ptr) != 0)==(path != 2))
+                precondition(PXIeLiveRefConsumed(ptr)==17 && PXIeLiveRefRenewal(ptr)==17)
                 if path != 2 {requireFailure {try StreamStop().attach(ptr)}}
             }
         }
@@ -321,6 +324,32 @@ enum FleetDesktopTests {
                                      device(5,fields:["LiveRefProtocol":PXIeLiveRefVersion])])
         let armRows=arms.fleetDevices()
         precondition(armRows.count==2 && armRows.allSatisfy {$0.liveRefAvailable && !$0.liveRefPending})
+        let primary=DeskLiveReceiver(armRows[0].id),secondary=DeskLiveReceiver(armRows[1].id)
+        precondition(!primary.dual && !secondary.dual)
+        primary.dual=true
+        precondition(primary.settings.holdoff == .off)
+        primary.pairHoldoff = .us10000
+        precondition(primary.settings.holdoff == .us10000 && secondary.settings.holdoff == .off)
+        precondition(primary.settings.segments==2 && primary.settings.choice != nil && secondary.settings.segments==1)
+        primary.points=65536
+        precondition(primary.settings.segments==2 && primary.settings.choice != nil && primary.settings.holdoff == .us10000)
+        primary.dual=false
+        precondition(primary.settings.holdoff == .off)
+        precondition(primary.settings.choice != nil)
+        primary.steps=100
+        primary.selectWidth(.wide)
+        precondition(primary.hysteresis == .wide && primary.levelRange == -70...100)
+        primary.rising=false
+        precondition(primary.steps==100 && primary.hysteresis == .automatic && primary.widthNotice != nil)
+        primary.selectWidth(.medium)
+        precondition(primary.steps==100 && primary.hysteresis == .automatic && primary.widthNotice != nil)
+        primary.steps=70
+        primary.selectWidth(.wide)
+        precondition(primary.hysteresis == .wide && primary.levelRange == -100...70 && primary.widthNotice==nil)
+        primary.input=1
+        primary.quarter=3
+        precondition(primary.settings.source == .ch1Falling && primary.settings.choice?.hysteresis == .wide)
+        precondition(secondary.hysteresis == .automatic && secondary.rising && secondary.quarter==2)
         precondition(!solo.fleetDevices()[0].liveRefAvailable)
         let holding=Chassis([F.bridge(),device(9,fields:["LiveRefProtocol":PXIeLiveRefVersion,"LiveRefOrdinal":2,
                                    "LiveRefEpoch":0,"LiveRefRestored":1,"LiveRefReady":1])]).fleetDevices()[0]

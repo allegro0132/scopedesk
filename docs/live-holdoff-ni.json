@@ -1,0 +1,622 @@
+{
+  "source": "NI-SCOPE 26.8 virtual board",
+  "records": 2,
+  "nominalRate": 2500000000,
+  "advanceTicks": 257,
+  "configurations": 90,
+  "nonzero": 72,
+  "layouts": [
+    {
+      "lower": 73,
+      "upper": 171,
+      "points": 4096,
+      "percent": 25,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 612500000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1225000000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2450000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 4900000000
+        }
+      ],
+      "baselineSHA256": "bef6bee036064543e305c4d13d7e49c152bf6cd0e40645e7f19091a4470fe65b"
+    },
+    {
+      "lower": 73,
+      "upper": 171,
+      "points": 4096,
+      "percent": 50,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 612500000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1225000000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2450000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 4900000000
+        }
+      ],
+      "baselineSHA256": "30217f971565ae5fc4ea24845fed61141bcfe8fd8eb5102250c22df107f9c46f"
+    },
+    {
+      "lower": 73,
+      "upper": 171,
+      "points": 4096,
+      "percent": 75,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 612500000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1225000000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2450000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 4900000000
+        }
+      ],
+      "baselineSHA256": "ad4fdbd6fb7aadd36ac849a1801f520fe0c998b7990c3c93b057fd1cea9db0c3"
+    },
+    {
+      "lower": 73,
+      "upper": 171,
+      "points": 16384,
+      "percent": 25,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 612500000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1225000000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2450000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 4900000000
+        }
+      ],
+      "baselineSHA256": "5184b2418345bd54837a4e7c73e90cfe5acca0741da9379b34991b1c65defdb5"
+    },
+    {
+      "lower": 73,
+      "upper": 171,
+      "points": 16384,
+      "percent": 50,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 612500000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1225000000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2450000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 4900000000
+        }
+      ],
+      "baselineSHA256": "e1805ff07b6c1ca70bb26b8462293c38ab13fa87c2706651ffffd4ec54f15f8b"
+    },
+    {
+      "lower": 73,
+      "upper": 171,
+      "points": 16384,
+      "percent": 75,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 612500000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1225000000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2450000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 4900000000
+        }
+      ],
+      "baselineSHA256": "5e48f67435258622d07f5e1e249e2798bc052a8d6d6a1afff115dcc2a0436318"
+    },
+    {
+      "lower": 73,
+      "upper": 171,
+      "points": 65536,
+      "percent": 25,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 612500000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1225000000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2450000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 4900000000
+        }
+      ],
+      "baselineSHA256": "ae0e89a40042cb8b26df0252ba41c7c0f1a4cb1d7d31c71190244f1d83809ae9"
+    },
+    {
+      "lower": 73,
+      "upper": 171,
+      "points": 65536,
+      "percent": 50,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 612500000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1225000000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2450000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 4900000000
+        }
+      ],
+      "baselineSHA256": "bfb69220841fdd4ed7ebf78538dc962415398ddb5d5ad11d973ee0fe7edf0840"
+    },
+    {
+      "lower": 73,
+      "upper": 171,
+      "points": 65536,
+      "percent": 75,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 612500000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1225000000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2450000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 4900000000
+        }
+      ],
+      "baselineSHA256": "02dcad17434a4ae22a6e4712be7c5c474651c1ff4d7db780ed54b8056a652a6f"
+    },
+    {
+      "lower": 75,
+      "upper": 178,
+      "points": 4096,
+      "percent": 25,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 643750000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1287500000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2575000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 5150000000
+        }
+      ],
+      "baselineSHA256": "bef6bee036064543e305c4d13d7e49c152bf6cd0e40645e7f19091a4470fe65b"
+    },
+    {
+      "lower": 75,
+      "upper": 178,
+      "points": 4096,
+      "percent": 50,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 643750000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1287500000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2575000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 5150000000
+        }
+      ],
+      "baselineSHA256": "30217f971565ae5fc4ea24845fed61141bcfe8fd8eb5102250c22df107f9c46f"
+    },
+    {
+      "lower": 75,
+      "upper": 178,
+      "points": 4096,
+      "percent": 75,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 643750000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1287500000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2575000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 5150000000
+        }
+      ],
+      "baselineSHA256": "ad4fdbd6fb7aadd36ac849a1801f520fe0c998b7990c3c93b057fd1cea9db0c3"
+    },
+    {
+      "lower": 75,
+      "upper": 178,
+      "points": 16384,
+      "percent": 25,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 643750000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1287500000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2575000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 5150000000
+        }
+      ],
+      "baselineSHA256": "5184b2418345bd54837a4e7c73e90cfe5acca0741da9379b34991b1c65defdb5"
+    },
+    {
+      "lower": 75,
+      "upper": 178,
+      "points": 16384,
+      "percent": 50,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 643750000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1287500000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2575000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 5150000000
+        }
+      ],
+      "baselineSHA256": "e1805ff07b6c1ca70bb26b8462293c38ab13fa87c2706651ffffd4ec54f15f8b"
+    },
+    {
+      "lower": 75,
+      "upper": 178,
+      "points": 16384,
+      "percent": 75,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 643750000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1287500000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2575000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 5150000000
+        }
+      ],
+      "baselineSHA256": "5e48f67435258622d07f5e1e249e2798bc052a8d6d6a1afff115dcc2a0436318"
+    },
+    {
+      "lower": 75,
+      "upper": 178,
+      "points": 65536,
+      "percent": 25,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 643750000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1287500000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2575000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 5150000000
+        }
+      ],
+      "baselineSHA256": "ae0e89a40042cb8b26df0252ba41c7c0f1a4cb1d7d31c71190244f1d83809ae9"
+    },
+    {
+      "lower": 75,
+      "upper": 178,
+      "points": 65536,
+      "percent": 50,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 643750000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1287500000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2575000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 5150000000
+        }
+      ],
+      "baselineSHA256": "bfb69220841fdd4ed7ebf78538dc962415398ddb5d5ad11d973ee0fe7edf0840"
+    },
+    {
+      "lower": 75,
+      "upper": 178,
+      "points": 65536,
+      "percent": 75,
+      "intervals": [
+        {
+          "us": 0,
+          "ticks": 0,
+          "timingUnits": 0
+        },
+        {
+          "us": 2500,
+          "ticks": 390625,
+          "timingUnits": 643750000
+        },
+        {
+          "us": 5000,
+          "ticks": 781250,
+          "timingUnits": 1287500000
+        },
+        {
+          "us": 10000,
+          "ticks": 1562500,
+          "timingUnits": 2575000000
+        },
+        {
+          "us": 20000,
+          "ticks": 3125000,
+          "timingUnits": 5150000000
+        }
+      ],
+      "baselineSHA256": "02dcad17434a4ae22a6e4712be7c5c474651c1ff4d7db780ed54b8056a652a6f"
+    }
+  ]
+}

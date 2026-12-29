@@ -17,6 +17,10 @@ LO, HI = 73, 171
 
 QUARTERS = (PRE, (PRE+POST)//4, (PRE+POST)//2, (PRE+POST)*3//4)
 def layout(index):
+    if isinstance(index, Mode):
+        assert index.divisor == 1 and 0 < index.pre < PRE and 0 < index.post < POST
+        assert index.pre % 16 == index.post % 16 == 0
+        return index
     assert 0<=index<4
     pre = QUARTERS[index]
     post = PRE+POST-pre
@@ -116,7 +120,7 @@ def positions(q, n, analog, words, rows, origin=0, *, tdc=(HI,LO)):
         _, ref, fine, start, _, stop = row
         ready,end,_,first,_,code = timing(q,i,3)
         expected = reference_group(ref-start,fine,tdc[1],tdc[0],mode) if analog else 8*(ref-start)-mode.pre
-        assert (ready,first,end)==(1,expected,expected+PRE+POST), (n,i,analog,expected,first,end,ready)
+        assert (ready,first,end)==(1,expected,expected+mode.pre+mode.post), (n,i,analog,expected,first,end,ready)
         assert not analog or code==fine&255
         assert first>=0 and end<=stop
         starts.append(first)

@@ -9,7 +9,7 @@ namespace topaz::dma { struct Stamp; template<unsigned> struct EventBatch; using
 // policy may use the same isolated engine, stop and unmap sequence.
 // The same state machine runs against PCIDriverKit and the fault-injection bus.
 namespace topaz::dma {
-template<bool blocks,bool routed=false,bool ring=false,bool wrappedAnchor=false,unsigned slots=PXIeRecordSegments,bool doubled=false,bool bulk=false,int large=0> struct WaveTransfer;
+template<bool blocks,bool routed=false,bool ring=false,bool wrappedAnchor=false,unsigned slots=PXIeRecordSegments,bool doubled=false,bool bulk=false,int large=0,unsigned focused=0> struct WaveTransfer;
 using Wave = WaveTransfer<false>;
 using CrossWave = WaveTransfer<false,true>;
 using AnalogAnchorWave = WaveTransfer<false,true,false,true>;
@@ -254,13 +254,15 @@ template<class Flow> inline constexpr uint32_t prepareLimitUS=500000;
 template<class PCI, class Timer, class Backend, class Flow = Quiet>
 class Test {
     friend Flow;
-    template<bool,bool,bool,bool,unsigned,bool,bool,int> friend struct topaz::dma::WaveTransfer; // shared engine-1 transfer
+    template<bool,bool,bool,bool,unsigned,bool,bool,int,unsigned> friend struct topaz::dma::WaveTransfer; // shared engine-1 transfer
     template<unsigned> friend struct topaz::dma::EventBatch;
     friend struct topaz::dma::Stamp; // shared time-stamp priming and reset
     friend struct topaz::dma::StreamRoute<Flow::engine>;
     Flow *flow;
     static_assert(Flow::engine == 1 || Flow::engine == 2);
-    static_assert(Flow::limit<=PXIeWaveBufferBytes || (Flow::engine==1 && (Flow::limit==PXIeBulkWindowBytes || Flow::limit==PXIeLargeWindowBytes || Flow::limit==PXIeEightWindowBytes || Flow::limit==PXIePairBufferWindow)));
+    static constexpr bool bulkPage=Flow::limit==PXIeBulkWindowBytes ||
+        Flow::limit==PXIeLiveRefMediumBytes || Flow::limit==PXIeLiveRefLongBytes;
+    static_assert(Flow::limit<=PXIeWaveBufferBytes || (Flow::engine==1 && (bulkPage || Flow::limit==PXIeLargeWindowBytes || Flow::limit==PXIeEightWindowBytes || Flow::limit==PXIePairBufferWindow)));
     static constexpr uint32_t base = 0x2000 + Flow::engine*256;
     PCI *pci;
     uint8_t bar;
@@ -571,7 +573,7 @@ public:
         r.phase = Phase::buffers;
         if constexpr (Flow::limit) {
             static_assert((Flow::extent<=page || (Flow::engine==1 && (Flow::extent==PXIeWaveBufferBytes ||
-                          (Flow::limit==PXIeBulkWindowBytes && Flow::extent==PXIeBulkBufferBytes) ||
+                          (bulkPage && Flow::extent==PXIeBulkBufferBytes) ||
                           ((Flow::limit==PXIeEightWindowBytes || Flow::limit==PXIePairBufferWindow) && Flow::extent==PXIeEightBufferBytes) ||
                           (Flow::limit==PXIeLargeWindowBytes && Flow::extent==PXIeLargeBufferBytes)))) &&
                           Flow::extent>=Flow::limit && Flow::extent%32==0);
@@ -587,7 +589,7 @@ public:
                 static_assert(Flow::engine==1 && Flow::extent==PXIeLargeBufferBytes);
                 pages.bulkWindow=true;
                 pages.largeWindow=PXIeSweep2M;
-            } else if constexpr (Flow::limit==PXIeBulkWindowBytes) {
+            } else if constexpr (bulkPage) {
                 static_assert(Flow::engine==1 && Flow::extent==PXIeBulkBufferBytes);
                 pages.bulkWindow=true;
             }

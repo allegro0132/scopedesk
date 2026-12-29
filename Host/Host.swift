@@ -176,6 +176,13 @@ enum PXIeHost {
         help += "\nPXIeHost module-live <port> <0xentryID> <serviceID> <rate MB/s> <window MiB> <500..60000 ms>    Independent rolling RAM capture, receipt only"
         help += "\nPXIeHost live-ref <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Hardware reference, ±250 mV in 2.5 mV steps"
         help += "\nPXIeHost live-ref-hold <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Up to 4 s per arm. Ctrl-C requests STOP."
+        help += "\nPXIeHost live-ref-fast <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Keep fixed analog settings between arms and report timing. Ctrl-C requests STOP."
+        help += "\nPXIeHost live-ref-span-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-60..60 mV> 4096|16384|65536 1    Full internal offset transition with all cables disconnected."
+        help += "\nPXIeHost live-ref-calibrate-disconnected <port> <0xentryID> <serviceID> [0|1 rising|falling]    Verify one comparator with 54 disconnected transitions (default CH 1 falling). Passive requests within ±40 mV use the result on this binding."
+        help += "\nPXIeHost live-ref-bench-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-40 rising or 40 falling> 4096|16384|65536 <1..64>    Repeated internal steps with all cables disconnected."
+        help += "\nAppend pre25, pre50 or pre75 after the arm count to select a short FPGA record and REF position. Omit for the original long hardware depth."
+        help += "\nOn passive or full-span arms append h1, h5 or h10 after the count or position to request 1%, 5% or 10% hysteresis plus calibrated margin. Default 2.5% plus margin."
+        help += "\nFor live-ref-fast or live-ref-bench-disconnected append [hold2500us|hold5000us|hold10000us|hold20000us] pair after position and optional width for 2 records of 4096, 16384 or 65536 points. A partial pair is discarded. Use incomplete only for a one-arm disconnected bench STOP test."
         help += "\nPXIeHost live-ref-test-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-40 rising or 40 falling> 4096|16384|65536 1   One internal offset transition with all external lines disconnected"
         help += "\nPXIeHost group-check <settings.json>  Resolve a ScopeDesk group and report requested rates, RAM and published readiness without arming"
         help += "\nPXIeHost group-info <file.pxgroup>    Verify a saved Live or Buffer group offline and list its physical tracks"
@@ -304,9 +311,12 @@ enum PXIeHost {
             try emit(FleetInspection.Status(scan.chassis,other:scan.other))
         case ("module-prepare-disconnected",4),("module-reset",4):
             try emit(LiveRefCLI.prepare(args))
+        case ("live-ref-calibrate-disconnected",4),("live-ref-calibrate-disconnected",6):
+            try emit(interruptibleStream {try LiveRefCLI.calibrate(args,stop:$0)})
         case ("module-live",7):
             try emit(interruptibleStream {try LiveRefCLI.rolling(args,stop:$0)})
-        case ("live-ref",9),("live-ref-hold",9),("live-ref-test-disconnected",9):
+        case ("live-ref",9...11),("live-ref-hold",9...11),("live-ref-fast",9...13),("live-ref-test-disconnected",9...10),
+             ("live-ref-span-disconnected",9...11),("live-ref-bench-disconnected",9...12):
             try emit(interruptibleStream {try LiveRefCLI.run(args,stop:$0)})
         case ("group-check",2):
             try emit(FleetInspection.check(FleetProfile.load(urls[0]),on:Chassis.scanForDesk().chassis))

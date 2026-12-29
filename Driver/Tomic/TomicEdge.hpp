@@ -311,7 +311,10 @@ template<class PCI,class Timer,record::Layout L=record::Layout::standard,unsigne
     bool once() {
         return prepare() && observeReferences() && c.finishCapture();
     }
-    bool restore() {
+    // The record controller, event source, clock, PCI state and DMA
+    // always return to idle. Only the separately owned, fixed analogue
+    // inputs may survive inside one synchronous Live method.
+    bool restore(bool keepInputs=false) {
         c.cleanup();
         if (!serial.selecting) return false;
         if (c.lost || !(r.flags&record::idle) || !serial.command(2)) return false;
@@ -319,6 +322,7 @@ template<class PCI,class Timer,record::Layout L=record::Layout::standard,unsigne
         if (e.route && !c.put(trigger::mux,e.before.route)) return false;
         if (!c.get(0x20e00,e.clockAfter) || e.clockAfter!=PXIeClockControl ||
             !e.after.read(c) || e.after.output || e.after.route!=e.before.route) return false;
+        if (keepInputs) return e.source && e.clock && e.route && serial.identity() && c.health();
         if (!serial.restoreSource() || (e.source && !levels(false))) return false;
         if (!serial.release() || (e.source && !serial.condition(2,cold,0))) return false;
         return serial.identity() && c.health();

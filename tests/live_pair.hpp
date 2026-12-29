@@ -1,0 +1,281 @@
+#pragma once
+
+// Two physical 256 MiB slots, one event grant and no waveform grant before
+// the second stop. The fixture owns every status, counter and tick value.
+struct PairBus : SegmentsBus<2> {
+    using Base=SegmentsBus<2>;
+    enum Mode { early, split, empty, partial, cancel, bench, incomplete };
+    Mode mode;
+    unsigned moves=0, middle=0,offset=0;
+    uint64_t baselineRaw=0, waited=0;
+    PXIeLiveRefControl stop{};
+    bool warm=false;
+    PairBus(const analog::Sweep &s,lr::Choice c,Mode m):Base(s,c.key),mode(m) {
+        window=2;
+        board.expectedHoldoffTicks=topaz::record::Holdoff{c.holdoff}.ticks();
+        const unsigned length=c.tiles==1 ? 3872:c.tiles*2048+32;
+        board.expectedPre=(length+c.tiles*512*c.quarter)/8;
+        board.expectedPost=(2*length-c.tiles*512*c.quarter)/8+9;
+        middle=s.profile.bias[board.channel][analog::center];
+        offset=s.profile.bias[board.channel][board.rising?analog::down:analog::up];
+        incoming=m==empty ? 0:m==early || m==split || m==bench ? 2:1;
+    }
+    void delayUS(unsigned us) {
+        if (board.arm && (us<47 || us==PXIeLiveRefQuickUS || us==PXIeLiveRefSteadyUS)) {
+            assert(cmd==2 && !grants && !masterStarts);
+            if (us<47) assert(us && us*625>=board.expectedPre*4 && (us-1)*625<board.expectedPre*4);
+            else {
+                ++pauses;
+                assert(us==(pauses<=PXIeLiveRefQuickPolls?PXIeLiveRefQuickUS:PXIeLiveRefSteadyUS));
+                waited+=us;
+                if (mode==cancel && pauses==4) PXIeLiveRefCancel(&stop);
+            }
+            time+=us;
+            board.time=time;
+            return;
+        }
+        Base::delayUS(us);
+    }
+    void MemoryRead32(unsigned bar,unsigned a,uint32_t *v) {
+        Base::MemoryRead32(bar,a,v);
+        if (!board.armed && previous && a==0x210a0) *v=uint32_t(baselineRaw>>32);
+        if (board.arm && a==0x201a0) {
+            if (mode==early && !pauses && damage!=16) {
+                // Both writers finish before the latch is read.
+                time+=(board.expectedPre>2000 ? 200:50)+(damage==23 ? 0:board.expectedHoldoffTicks*4/625);
+                board.time=time;
+            }
+            board.records=mode>=bench ? moves/2:mode==early ? 2:mode==split ?
+                (pauses>=40 ? 2u:unsigned(pauses>=27)):unsigned(pauses>=3 && incoming);
+            *v=board.records==2 ? 10:mode<bench && mode!=empty && pauses==2 ? 6:5;
+        }
+        if (board.armed && board.records<2 && (a==0x2109c || a==0x210a0)) {
+            const uint64_t raw=mode>=bench ? (moves==3 ? (damage==17 ? 900000000:640000000):
+                moves==2 && mode==bench ? 310000000:moves%2 ? 320000000:24000000):
+                (waited+1)*10000;
+            *v=a==0x2109c ? uint32_t(raw+(board.arm?0:64)):uint32_t(raw>>32);
+        }
+    }
+    void MemoryWrite32(unsigned bar,unsigned a,uint32_t v) {
+        if (warm && a==0x20e0c && v!=0x200020 && !board.sourceSet) {
+            assert(!board.arm && cmd==2 && v==(board.rising?0x20002cu:0x20002eu));
+            board.sourceSet=true;
+            return;
+        }
+        if (board.arm && (a==0x20e54 || a==0x20e5c || a==0x20e60)) {
+            assert(mode>=bench && cmd==2 && !grants && !masterStarts);
+            if (a==0x20e54 && v==0x065a1701) {
+                assert(moves<2*incoming && board.records==moves/2 && (board.low>>16)==0x18+board.channel);
+                assert((board.low&65535u)==(moves%2 ? middle:offset));
+                board.records=++moves/2;
+                return;
+            }
+            return EdgeBus::MemoryWrite32(bar,a,v);
+        }
+        Base::MemoryWrite32(bar,a,v);
+        if (a!=0x26810 || v!=Flow::limit || (damage && damage!=24)) return;
+        assert(incoming==2 && board.records==2 && (mode!=bench || moves==4));
+        auto start=topaz::dma::readLE64(data[0])&((1ull<<61)-1);
+        // A complete pair on the first latch, two independent wrap
+        // witnesses, or two delayed steps while the master stays off.
+        uint64_t words[10]{};
+        for (unsigned i=0;i<2;++i) {
+            const auto dt=mode==early ? (i && board.expectedHoldoffTicks ?
+                board.expectedHoldoffTicks-board.expectedPost-20-unsigned(damage==24):board.expectedPre+3):
+                mode==split ? span/64:i ? 10400000u:5500000u;
+            const auto ref=start+dt;
+            auto row=words+5*i;
+            row[0]=2ull<<61|start;
+            row[1]=3ull<<61|ref;
+            row[2]=7ull<<61|ref;
+            row[3]=5ull<<61|((ref+3)<<12)|0xab;
+            row[4]=4ull<<61|(dt+board.expectedPost);
+            start=ref+board.expectedPost+20;
+        }
+        if (board.channel) {
+            std::swap(words[4],words[5]);
+            std::swap(words[6],words[8]);
+        }
+        for (unsigned i=0;i<10;++i) pxie::putLE64(data[0]+8*i,words[i]);
+    }
+};
+
+struct PairLease {
+    analog::sense::HeldFront front{};
+    std::unique_ptr<PairBus> control;
+    Sequence seq;
+};
+static void pairRun(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,unsigned tiles,
+                    unsigned quarter,unsigned channel,PairBus::Mode mode,std::ofstream *file=nullptr,
+                    unsigned damage=0,PairLease *group=nullptr,bool release=true,unsigned holdoff=0) {
+    const bool test=mode>=PairBus::bench,half=mode==PairBus::incomplete;
+    const auto key=pxieInputSetpoint(1000,channel?16:-16,channel,!channel,PXIeStampAPI);
+    const auto pos=PXIeLiveRefPosition(PXIeLiveRefBatch(book.ordinal+1,key,tiles,test),quarter);
+    auto request=PXIeLiveRefHoldoff(pos,half,holdoff);
+    assert(!PXIeLiveRefHoldoff(pos,half,5) && !PXIeLiveRefHoldoff(pos,half,UINT32_MAX));
+    if (!holdoff) assert(request==PXIeLiveRefPair(pos,half));
+    lr::Choice choice{};
+    assert(!book.select(request,!test,choice) && book.select(request,test,choice));
+    assert(choice.incomplete==half && choice.dual && choice.quarter==quarter && choice.batch && choice.holdoff==holdoff);
+    auto run=std::make_unique<lr::Series<2>>();
+    assert(!std::make_unique<lr::Sweep>()->start(book,0,choice) && run->start(book,0,choice));
+    PairLease local;
+    auto &session=group?*group:local;
+    auto &seq=session.seq;
+    auto &front=session.front;
+    auto &d=seq.reset(session.control,s,choice,mode);
+    if (front.active) {
+        d.warm=true;
+        d.board.sourceCommands=4;
+        d.board.thresholdCount=2;
+        for (unsigned k=0;k<2;++k) d.board.cap[k]=s.profile.cap[k];
+    }
+    const bool cleared=book.pending && book.stopped.partialPair() && quarter!=3;
+    if (book.pending) {
+        d.previous=true;
+        d.baselineRaw=book.stopped.raw;
+        d.progress=uint32_t(d.baselineRaw);
+        d.resumePair(book.lastReference,2);
+        d.priorRecords=cleared ? 0:unsigned(book.stopped.records);
+        d.priorBytes=book.pairStamp?80:40;
+    }
+    if (damage<30) d.damage=damage;
+    const auto previous=seq.objects.reads();
+    const bool good=seq.objects.arm(run->result.timing.bus,seq.held,[&](){return new Pinned{&d};},
+        [&](auto &backend){run->acquire(&d,7,d,&d.board.available,&cal,&s,backend,&d.stop,&front);},
+        [&](){return run->check(book);});
+    assert(!seq.held && !d.cmd && !d.board.pulses && d.board.armed<=1);
+    if (damage && damage<30) {
+        if (damage==23) assert(!d.grants && !d.masterStarts);
+        if (damage==24) assert(d.grants==1 && d.masterStarts==1);
+        assert(!good && !seq.objects.reads());
+        return;
+    }
+    const auto &q=run->result;
+    const auto &e=q.frontend.edge;
+    const auto &r=e.control;
+    if (!good) {
+        fprintf(stderr,"pair mode %u arm %u error %u reg %x state %u flags %x count %llu moves %u "
+            "ready %u time %u front %u proof %d restore %d event %u writes %u stage %u/%u\n",
+            mode,choice.ordinal,unsigned(r.error),r.errorAt,r.state,r.flags,(unsigned long long)r.records,
+            d.moves,q.readyDelay,q.doneUS,e.waitUS,q.serialProof(),q.restored(),unsigned(q.timing.bus.fault),
+            e.serialWrites,run->stage,e.stage);
+        assert(good);
+    }
+    assert(d.moves==(test?2*d.incoming:0) && q.cancelled==(mode==PairBus::cancel));
+    const bool hit=d.incoming==2;
+    assert(run->hit()==hit && d.masterStarts==unsigned(hit) && d.grants==unsigned(hit));
+    if (mode==PairBus::early) assert(r.polls==1 && !q.wait.fitsElapsed(2,q.doneUS));
+    if (!hit) assert(!q.timing.observed && !r.emitted && q.noTransfer() && r.afterRecords==d.incoming);
+    auto page=std::make_unique<lr::Page>();
+    memset(page->contents,0x5a,sizeof page->contents);
+    memset(&page->trailer,0xa5,sizeof page->trailer);
+    uint64_t reply[16]{};
+    const bool read=run->read([&](auto &w) {
+        using W=std::remove_reference_t<decltype(w)>;
+        assert(hit && w.liveSeek() && w.slot<2);
+        if (damage==30 && w.slot==1 && W::limit!=lr::fast::shortSize) return false;
+        auto &data=seq.reset(W::limit==lr::fast::shortSize?seq.shortWindow:seq.focus);
+        data.slot=w.slot;data.extent=W::extent;data.verifyBulkHead=W::bulkWindow;
+        data.center=run->index.at(w.slot)->referenceGroup();
+        data.second=channel;data.initial=data.payloadBytes=W::limit;
+        data.stride=W::slotSpan;data.seek=w.seek;
+        data.corrupt=(damage==31 && w.slot==1)?177:0;
+        if (w.resuming) data.reg(0x24800)=0x402;
+        Sequence::Access access{data,seq.held};
+        return seq.objects.read(w,access) && !seq.held;
+    });
+    if (damage) {
+        assert(!read && !run->finish(book,456,*page,reply) && !reply[0]);
+        return;
+    }
+    assert(read && run->finish(book,456,*page,reply) && book.stopped.fromPair);
+    assert((run->header[25]>>32==6)==cleared);
+    if (cleared) assert(run->header[24]==d.baselineRaw && !(run->header[25]&0xffffffffu));
+    const unsigned groups=hit?tiles*lr::tile:0;
+    for (unsigned i=PXIeLiveRefPairWords+2*groups;i<PXIeLiveRefTrailerOffset/8;++i)
+        assert(!page->contents[i]);
+    for (unsigned i=0;i<sizeof page->trailer;++i)
+        assert(reinterpret_cast<const unsigned char *>(&page->trailer)[i]==0xa5);
+    const unsigned per=mode==PairBus::split?4:hit?2:0;
+    assert(seq.objects.reads()==previous+2*per && reply[3]==topaz::dma::pair(groups,2*per));
+    assert(run->header[37]==topaz::dma::pair(per,per) && !memcmp(page.get(),run->header,sizeof run->header));
+    auto *data=reinterpret_cast<const uint64_t *>(page.get())+PXIeLiveRefPairWords;
+    for (unsigned j=0;j<2;++j) for (unsigned i=0;i<groups;++i)
+        assert(data[j*groups+i]==PassiveWave::sample(channel,!channel,j,int(i)-int(groups*quarter/4),true));
+    if (file) {
+        file->write(reinterpret_cast<const char *>(page.get()),(PXIeLiveRefPairWords+2*groups)*8);
+        assert(*file);
+    }
+    assert(front.active && q.reused==d.warm);
+    if (d.warm) {
+        assert(e.commands==3*d.moves && e.serialWrites==7*d.moves && e.waitUS==30000*d.moves);
+        assert(seq.objects.reuse()==seq.turn-3);
+    }
+    if (release) {
+        seq.objects.endLease();
+        assert(front.release(&d,7,d,&d.board.available));
+    }
+}
+
+static void pairTests(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,std::ofstream *file) {
+    for (uint64_t raw:{64ull,1654128896ull,40009229376ull}) {
+        topaz::record::Handoff half{raw,1,false,true,true},roll{raw,1,true,false,false,true};
+        for (auto stop:{half,roll}) {
+            assert(stop.partialPair() && stop.matches(raw,0) && stop.matches(raw,1) && stop.matches(0,0));
+            assert(!stop.matches(0,1) && !stop.matches(raw,2) && !stop.matches(raw+8,0) &&
+                   !stop.matches(raw^(1ull<<32),0) && !stop.matches(raw+64,1));
+        }
+        topaz::record::Handoff other{raw,1,true};
+        assert(!other.matches(raw,0));
+        half.fromPair=false;assert(!half.matches(raw,0));
+        roll.records=2;assert(!roll.matches(raw,0) && !roll.matches(0,0));
+    }
+    lr::Choice c{1,pxieInputSetpoint(1000,16,1,0,PXIeStampAPI),4,false,true,true,false,2,true};
+    assert(c.valid() && !PXIeLiveRefPair(c.token(),0) && !PXIeLiveRefPair(c.baseToken(),0));
+    c.incomplete=true;assert(!c.valid());c.incomplete=false;
+    c.quarter=0;assert(!c.valid());c.quarter=2;
+    c.tiles=16;assert(c.valid());c.tiles=8;assert(!c.valid());c.tiles=1;
+    c.batch=false;assert(!c.valid());
+    for (unsigned tiles:{1u,4u,16u}) for (unsigned quarter:{1u,2u,3u}) {
+        for (auto mode:{PairBus::early,PairBus::split,PairBus::empty,PairBus::partial,
+                        PairBus::cancel,PairBus::incomplete,PairBus::bench})
+            pairRun(cal,s,book,tiles,quarter,quarter%2,mode,file,0,nullptr,true,
+                    mode==PairBus::bench || mode==PairBus::incomplete ? quarter:tiles>=4 && quarter==3 ? 4:0);
+    }
+    for (unsigned code=1;code<=4;++code) for (unsigned tiles:{1u,4u,16u}) for (unsigned quarter:{1u,2u,3u}) {
+        lr::Journal test;
+        auto plain=PXIeLiveRefPosition(PXIeLiveRefBatch(1,c.key,tiles,0),quarter);
+        lr::Choice x{};
+        assert(!test.select(PXIeLiveRefHoldoff(plain,0,code)|(3ull<<56),false,x));
+        for (unsigned bad:{23u,24u,0u}) {
+            pairRun(cal,s,test,tiles,quarter,quarter%2,PairBus::early,nullptr,bad,nullptr,true,code);
+            assert(test.ordinal==unsigned(!bad));
+        }
+        pairRun(cal,s,test,tiles,quarter,quarter%2,PairBus::partial,nullptr,0,nullptr,true,code);
+        pairRun(cal,s,test,tiles,quarter,quarter%2,PairBus::bench,nullptr,0,nullptr,true,code);
+    }
+    puts("Live REF holdoff: 36 minimum gaps, 72 early completion and one-tick violations, 36 partial and 36 full re-arms passed");
+    for (unsigned bad:{8u,9u,10u,11u,12u,13u,14u,15u,17u,30u,31u}) {
+        auto copy=book;
+        pairRun(cal,s,copy,4,2,1,PairBus::bench,nullptr,bad);
+        assert(copy.ordinal==book.ordinal);
+    }
+    auto copy=book;
+    pairRun(cal,s,copy,4,2,1,PairBus::early,nullptr,16);
+    assert(copy.ordinal==book.ordinal);
+    for (unsigned tiles:{1u,4u,16u}) {
+        PairLease passive,bench;
+        for (auto mode:{PairBus::split,PairBus::partial,PairBus::empty,PairBus::early,PairBus::cancel})
+            pairRun(cal,s,copy,tiles,2,1,mode,nullptr,0,&passive,mode==PairBus::cancel);
+        for (unsigned j=0;j<4;++j)
+            pairRun(cal,s,copy,tiles,2,1,PairBus::bench,nullptr,0,&bench,j==3);
+        assert(!passive.front.active && !bench.front.active);
+    }
+    topaz::dma::EventBatch<1> after{};
+    after.deferred=after.liveHandoff=true;
+    assert(!after.deferredBaseline(80));
+    after.livePairStamp=true;
+    for (unsigned i=41;i<=96;++i) assert(after.deferredBaseline(i)==(i==80));
+    puts("Live REF pair: 90 arms, 9 layouts, two independent wraps, partial STOP, reuse and 12 faults passed");
+}

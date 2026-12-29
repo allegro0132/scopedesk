@@ -1,0 +1,14 @@
+{
+  "distinctTripSettings": 804,
+  "nominalRangeMV": 1000,
+  "pairsByRequestedPercent": {
+    "0": 804,
+    "1": 804,
+    "5": 764,
+    "10": 684
+  },
+  "plansSHA256": "66c3c2d09be58b005319d6e3a86705c23e6143822e8a67867c5fd57f828bfed6",
+  "source": "NI-SCOPE 26.8 virtual comparator",
+  "syntheticTable": true,
+  "totalPairs": 3056
+}

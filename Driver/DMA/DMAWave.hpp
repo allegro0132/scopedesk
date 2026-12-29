@@ -24,7 +24,7 @@ struct WaveState {
     // The controller opts in only for complete, four-slot joint steps.
     // Bit 15 in their long-window and active ring receipts records a wait.
     // Bits 9...14 remain reserved. The two ready states remain unmodified.
-    bool deferred53=false, jointWindow=false, rollingWindow=false;
+    bool deferred53=false, jointWindow=false, rollingWindow=false, liveRefWindow=false;
     // Nonzero only when a 0x53 confirmation invalidated a ready first read.
     // Keep this separate from the two accepted samples in the wire receipt.
     uint32_t discardedSeek=0;
@@ -32,7 +32,7 @@ struct WaveState {
 
 // One bounded read per completed slot. NI k730 includes a
 // 256-byte allowance for positioning and alignment in this configuration.
-template<bool blocks,bool routed,bool ring,bool wrappedAnchor,unsigned slots,bool doubled,bool bulk,int large>
+template<bool blocks,bool routed,bool ring,bool wrappedAnchor,unsigned slots,bool doubled,bool bulk,int large,unsigned focused>
 struct WaveTransfer : WaveState {
     static_assert(slots==2 || ((slots==1 || slots==4 || slots==8 || slots==16) && routed && !ring && (blocks || wrappedAnchor)));
     static_assert(!ring || (blocks && !routed));
@@ -41,8 +41,10 @@ struct WaveTransfer : WaveState {
     static_assert(!doubled || (blocks && ring && !routed && !wrappedAnchor && slots==2));
     // A 480 KiB DMA window can also read a stopped local record.
     // It has no active producer, stream index, or circular addressing.
+    static_assert(!focused || (bulk && !large && routed && !ring &&
+                    slots<=2 && (focused==PXIeLiveRefMediumBytes || focused==PXIeLiveRefLongBytes)));
     static_assert(!bulk || (blocks && (ring!=routed) && !wrappedAnchor &&
-                           (slots==2 || (routed && (slots==4 || slots==8 || slots==16)))));
+                           (slots==2 || (routed && (focused || slots==4 || slots==8 || slots==16)))));
     // Only the stopped pair may route a large grant by slot. Active
     // stream selectors cannot substitute this shorter transaction.
     static constexpr bool stoppedPair=routed && large==PXIeSweep8M;
@@ -52,7 +54,8 @@ struct WaveTransfer : WaveState {
     static constexpr int largeWindow=large;
     static constexpr unsigned maxTurns=eight ? PXIeEightMaxCount:large ? PXIeLargeMaxCount:PXIeTurnMaxCount;
     static constexpr bool doubleWindow=doubled;
-    static constexpr unsigned blockBytes=stoppedPair ? PXIePairBufferBlock:eight ? PXIeEightBlockBytes:large ? PXIeLargeBlockBytes:bulk ? PXIeBulkBlockBytes:doubled ? PXIeDoubleBlockBytes:PXIeStreamBlockBytes;
+    static constexpr unsigned blockBytes=focused ? focused-PXIeStreamOverlap:
+        stoppedPair ? PXIePairBufferBlock:eight ? PXIeEightBlockBytes:large ? PXIeLargeBlockBytes:bulk ? PXIeBulkBlockBytes:doubled ? PXIeDoubleBlockBytes:PXIeStreamBlockBytes;
     static constexpr unsigned limit=blocks ? blockBytes+PXIeStreamOverlap : unsigned(PXIeWaveBytes), extent=eight ? PXIeEightBufferBytes:large ? PXIeLargeBufferBytes:bulk ? PXIeBulkBufferBytes:PXIeWaveBufferBytes;
     static constexpr unsigned slotSpan=ring ? unsigned(PXIeRingStride) : routed ? 2u*PXIeCrossStride/slots :
                                        blocks ? unsigned(PXIeStreamStride) : unsigned(PXIeRecordStride);
@@ -129,14 +132,21 @@ struct WaveTransfer : WaveState {
         return jointWindow && blocks && routed && !ring && slots==4 && !activeWindow &&
                resuming && !circular && !multiTurn && limit==PXIeStreamWindowBytes;
     }
+    bool liveSeek() const {
+        return liveRefWindow && slots<=2 && slot<slots && (!bulk || focused) &&
+            routed && !ring && !activeWindow &&
+            !jointWindow && !rollingWindow && !circular && !multiTurn && !streamBlock &&
+            ((blocks && resuming) || (!blocks && wrappedAnchor));
+    }
     bool canDeferConfirmation() const {
-        return jointSeek() || ((large || (bulk && rollingWindow)) &&
+        return liveSeek() || jointSeek() || ((large || (bulk && rollingWindow)) &&
                                ring && activeWindow && circular && !multiTurn);
     }
     bool seekProof() const {
         return seekPolls && seekPolls<=256 && (!jointWindow || jointSeek()) &&
+            (!(liveRefWindow || focused) || liveSeek()) &&
             (!discardedSeek || (deferred53 && canDeferConfirmation() && seekReady(discardedSeek))) &&
-            (!deferred53 || (((ring && activeWindow) || jointSeek()) && seekPolls>=2));
+            (!deferred53 || (((ring && activeWindow) || jointSeek() || liveSeek()) && seekPolls>=2));
     }
     template<class IO>
     bool deferSeek(IO &io) {
@@ -147,6 +157,7 @@ struct WaveTransfer : WaveState {
     }
     bool begin() {
         if (slot>=slots || deferred53 || discardedSeek || seekPolls || (jointWindow && !jointSeek()) ||
+            ((liveRefWindow || focused) && !liveSeek()) ||
             !validSeek() || !bus.begin()) return false;
         bus.wide=true;
         return true;
@@ -271,7 +282,7 @@ struct WaveTransfer : WaveState {
             // One active ring seek reported 0x53 before the first ready
             // sample. Leave the address and credit untouched. Require two
             // fresh, independently valid samples within the original budget.
-            if (controller==0x53 && ((ring && activeWindow) || jointSeek())) {
+            if (controller==0x53 && ((ring && activeWindow) || jointSeek() || liveSeek())) {
                 if (!deferSeek(io)) return false;
                 continue;
             }

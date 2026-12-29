@@ -1,14 +1,17 @@
 #pragma once
 #include "DMALink.hpp"
 #include "../../Shared/Headers/BulkFlow.h"
+#include "../../Shared/Headers/ModuleRoute.h"
 
 namespace topaz::dma {
 // Cache only the three empty DriverKit objects of each type. The link
 // engine still owns Mapping, segment addresses, preparation and completion
 // for ONE window. No mapping, PCI or stream state carries to the next.
-template<class Backend, unsigned pageCapacity=0>
+template<class Backend, unsigned pageCapacity=0,unsigned refBytes=0>
 class WindowObjects {
     static_assert(!pageCapacity || pageCapacity==16);
+    static_assert(!refBytes || (!pageCapacity && (refBytes==page || refBytes==PXIeWaveBufferBytes ||
+                                                  refBytes==PXIeBulkBufferBytes)));
     Backend *owner=nullptr;
     uintptr_t cpu[3]{};
     unsigned done=0, width=0, capacity=0;
@@ -20,8 +23,8 @@ class WindowObjects {
     // PacketStream owns the sealed event and checks the exact coordinates.
     // A page cannot span two records. Only an initial reference anchor
     // (possibly split) and the routed, inactive depth reads can share it.
-    template<bool deep,unsigned slots,bool bulk,int large>
-    bool pageGeometry(const WaveTransfer<deep,true,false,!deep,slots,false,bulk,large> &w) {
+    template<bool deep,unsigned slots,bool bulk,int large,unsigned focus>
+    bool pageGeometry(const WaveTransfer<deep,true,false,!deep,slots,false,bulk,large,focus> &w) {
         // A completed large window owns the entire page. Never mix buffer
         // sizes or reuse that mapping for an anchor or another read.
         if (done && (bulk || capacity!=PXIeWaveBufferBytes)) return false;
@@ -86,13 +89,14 @@ public:
     // Active streams use a fresh pool per centered single-card run.
     // Completed Buffer pages have no stream selector or active writer.
     static bool eligible(bool single,uint64_t selector,uint64_t preset) {
-        return !pageCapacity && single && (selector==PXIeRingOne || selector==PXIeRingDoubleOne ||
+        return !pageCapacity && !refBytes && single && (selector==PXIeRingOne || selector==PXIeRingDoubleOne ||
                (selector>=PXIeRingBulk80 && selector<=PXIeRingEight667)) && preset==1000;
     }
     unsigned closed() const {return done;}
 
     template<class Wave,class Create,class Read>
     void read(Wave &w,Backend *&quarantine,Create create,Read transfer) {
+        static_assert(!refBytes);
         auto &r=w.bus;
         bool geometry=false;
         if constexpr (pageCapacity) geometry=!turnLimit && pageGeometry(w);
@@ -115,6 +119,39 @@ public:
                       (!Wave::bulkWindow && Wave::extent==PXIeWaveBufferBytes));
         capacity=Wave::extent;
         width=pageCapacity ? Wave::limit:Wave::blockBytes;
+        run(r,quarantine,create,transfer,[&](){return w.ok();});
+    }
+
+    // One role and one fixed allocation size per Live REF lease. The
+    // caller supplies a new link machine with no addresses on each use.
+    // This path cannot be called on a Buffer page or a rolling stream.
+    template<class Create,class Submit,class Verify>
+    bool reference(link::Result &r,Backend *&quarantine,Create create,Submit submit,Verify verify) {
+        static_assert(refBytes);
+        if (failed || quarantine || resumed || turnLimit || r.finished || bool(owner)!=bool(done) ||
+            (done && capacity!=refBytes) || done>=2u*PXIeLiveRefBatchLimit) {
+            failed=true;
+            r.finished=true;
+            r.fail(link::Fault::context);
+            return false;
+        }
+        capacity=refBytes;
+        run(r,quarantine,create,submit,[&](){
+            return r.finished && r.attempted && r.wide && r.prepared==3 && r.completed==3 &&
+                (r.flags&link::restored) && verify();
+        });
+        return !failed;
+    }
+    void endLease() {
+        static_assert(refBytes);
+        if (owner) delete owner;
+        owner=nullptr;
+        done=0;
+        for (auto &p:cpu) p=0;
+    }
+private:
+    template<class Create,class Submit,class Verify>
+    void run(link::Result &r,Backend *&quarantine,Create &create,Submit &transfer,Verify verify) {
         if (!owner) owner=create();
         if (!owner) {
             failed=true;
@@ -132,7 +169,7 @@ public:
             r.flags|=link::retained;
             r.fail(link::Fault::complete);
             failed=true;
-        } else if (window.invalid || window.acquired!=3 || window.prepared!=3 || !w.ok()) {
+        } else if (window.invalid || window.acquired!=3 || window.prepared!=3 || !verify()) {
             failed=true;
             r.fail(link::Fault::context);
         } else {

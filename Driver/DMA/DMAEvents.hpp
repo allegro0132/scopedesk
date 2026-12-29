@@ -34,12 +34,13 @@ struct EventBatch : Stamp {
     bool repeatedAnalog=false,repeatedLocal=false,repeatedListener=false;
     // Rolling readout leaves the waveform stream idle but supplies no
     // previous trigger timestamp or completed event batch.
-    bool liveHandoff=false;
+    bool liveHandoff=false,livePairStamp=false;
     bool afterReadout() const { return liveHandoff || previousReference!=0; }
     bool deferredBaseline(uint64_t bytes) const {
         if (liveHandoff)
             return deferred && !previousReference && !repeatedAnalog && !repeatedLocal &&
-                !repeatedListener && bytes<=Stamp::limit && !(bytes&7);
+                !repeatedListener && !(bytes&7) &&
+                (bytes<=Stamp::limit || (livePairStamp && bytes==80));
         // B has four digital words per slot, A has five analog words.
         // Do not reuse a local two-slot counter on either endpoint.
         if (repeatedListener)

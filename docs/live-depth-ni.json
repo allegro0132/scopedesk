@@ -1,0 +1,349 @@
+{
+  "source": "NI-SCOPE 26.8 virtual board",
+  "records": 1,
+  "advanceTicks": 257,
+  "layouts": [
+    {
+      "points": 4096,
+      "percent": 25,
+      "cases": [
+        {
+          "dt": 549,
+          "first": 15,
+          "reads": 2,
+          "lead": 548,
+          "trail": 913,
+          "configurationSHA256": "4c165c1b1a82ce410f5e9cbca6e8c5ab0ec34d47cb7c609011a1394a5b80c1aa"
+        },
+        {
+          "dt": 8388608,
+          "first": 67104479,
+          "reads": 4,
+          "lead": 548,
+          "trail": 913,
+          "configurationSHA256": "4c165c1b1a82ce410f5e9cbca6e8c5ab0ec34d47cb7c609011a1394a5b80c1aa"
+        },
+        {
+          "dt": 620757054,
+          "first": 4966052048,
+          "reads": 4,
+          "lead": 548,
+          "trail": 913,
+          "configurationSHA256": "4c165c1b1a82ce410f5e9cbca6e8c5ab0ec34d47cb7c609011a1394a5b80c1aa"
+        },
+        {
+          "dt": 620756574,
+          "first": 4966048208,
+          "reads": 3,
+          "lead": 548,
+          "trail": 913,
+          "configurationSHA256": "4c165c1b1a82ce410f5e9cbca6e8c5ab0ec34d47cb7c609011a1394a5b80c1aa"
+        }
+      ]
+    },
+    {
+      "points": 4096,
+      "percent": 50,
+      "cases": [
+        {
+          "dt": 613,
+          "first": 15,
+          "reads": 2,
+          "lead": 612,
+          "trail": 849,
+          "configurationSHA256": "2586b29739a7391c3a658cbdd3cac7a9564e9042b0c9747ffd3328ac773d75e0"
+        },
+        {
+          "dt": 8388608,
+          "first": 67103967,
+          "reads": 4,
+          "lead": 612,
+          "trail": 849,
+          "configurationSHA256": "2586b29739a7391c3a658cbdd3cac7a9564e9042b0c9747ffd3328ac773d75e0"
+        },
+        {
+          "dt": 620757118,
+          "first": 4966052048,
+          "reads": 4,
+          "lead": 612,
+          "trail": 849,
+          "configurationSHA256": "2586b29739a7391c3a658cbdd3cac7a9564e9042b0c9747ffd3328ac773d75e0"
+        },
+        {
+          "dt": 620756638,
+          "first": 4966048208,
+          "reads": 3,
+          "lead": 612,
+          "trail": 849,
+          "configurationSHA256": "2586b29739a7391c3a658cbdd3cac7a9564e9042b0c9747ffd3328ac773d75e0"
+        }
+      ]
+    },
+    {
+      "points": 4096,
+      "percent": 75,
+      "cases": [
+        {
+          "dt": 677,
+          "first": 15,
+          "reads": 2,
+          "lead": 676,
+          "trail": 785,
+          "configurationSHA256": "073eca2a1cc530b37a9d4d8f8da581f6a7e3e2f15eb02847e9af8393721be162"
+        },
+        {
+          "dt": 8388608,
+          "first": 67103455,
+          "reads": 4,
+          "lead": 676,
+          "trail": 785,
+          "configurationSHA256": "073eca2a1cc530b37a9d4d8f8da581f6a7e3e2f15eb02847e9af8393721be162"
+        },
+        {
+          "dt": 620757182,
+          "first": 4966052048,
+          "reads": 4,
+          "lead": 676,
+          "trail": 785,
+          "configurationSHA256": "073eca2a1cc530b37a9d4d8f8da581f6a7e3e2f15eb02847e9af8393721be162"
+        },
+        {
+          "dt": 620756702,
+          "first": 4966048208,
+          "reads": 3,
+          "lead": 676,
+          "trail": 785,
+          "configurationSHA256": "073eca2a1cc530b37a9d4d8f8da581f6a7e3e2f15eb02847e9af8393721be162"
+        }
+      ]
+    },
+    {
+      "points": 16384,
+      "percent": 25,
+      "cases": [
+        {
+          "dt": 1285,
+          "first": 15,
+          "reads": 2,
+          "lead": 1284,
+          "trail": 1809,
+          "configurationSHA256": "0c865481e987fa091a6ff379878ebbef2549208684a2563ab58bfefb137b2db3"
+        },
+        {
+          "dt": 8388608,
+          "first": 67098591,
+          "reads": 4,
+          "lead": 1284,
+          "trail": 1809,
+          "configurationSHA256": "0c865481e987fa091a6ff379878ebbef2549208684a2563ab58bfefb137b2db3"
+        },
+        {
+          "dt": 620757246,
+          "first": 4966047696,
+          "reads": 3,
+          "lead": 1284,
+          "trail": 1809,
+          "configurationSHA256": "0c865481e987fa091a6ff379878ebbef2549208684a2563ab58bfefb137b2db3"
+        },
+        {
+          "dt": 620756222,
+          "first": 4966039504,
+          "reads": 3,
+          "lead": 1284,
+          "trail": 1809,
+          "configurationSHA256": "0c865481e987fa091a6ff379878ebbef2549208684a2563ab58bfefb137b2db3"
+        }
+      ]
+    },
+    {
+      "points": 16384,
+      "percent": 50,
+      "cases": [
+        {
+          "dt": 1541,
+          "first": 15,
+          "reads": 2,
+          "lead": 1540,
+          "trail": 1553,
+          "configurationSHA256": "c917ee861e231e14c41e4c509d5f5b6f13cb149ee2d291b302536772a03f7ff1"
+        },
+        {
+          "dt": 8388608,
+          "first": 67096543,
+          "reads": 4,
+          "lead": 1540,
+          "trail": 1553,
+          "configurationSHA256": "c917ee861e231e14c41e4c509d5f5b6f13cb149ee2d291b302536772a03f7ff1"
+        },
+        {
+          "dt": 620757502,
+          "first": 4966047696,
+          "reads": 3,
+          "lead": 1540,
+          "trail": 1553,
+          "configurationSHA256": "c917ee861e231e14c41e4c509d5f5b6f13cb149ee2d291b302536772a03f7ff1"
+        },
+        {
+          "dt": 620756478,
+          "first": 4966039504,
+          "reads": 3,
+          "lead": 1540,
+          "trail": 1553,
+          "configurationSHA256": "c917ee861e231e14c41e4c509d5f5b6f13cb149ee2d291b302536772a03f7ff1"
+        }
+      ]
+    },
+    {
+      "points": 16384,
+      "percent": 75,
+      "cases": [
+        {
+          "dt": 1797,
+          "first": 15,
+          "reads": 2,
+          "lead": 1796,
+          "trail": 1297,
+          "configurationSHA256": "a665583abd73f0c016bd1abde8655426d620a56c1301be4b7ab84a6889f24305"
+        },
+        {
+          "dt": 8388608,
+          "first": 67094495,
+          "reads": 4,
+          "lead": 1796,
+          "trail": 1297,
+          "configurationSHA256": "a665583abd73f0c016bd1abde8655426d620a56c1301be4b7ab84a6889f24305"
+        },
+        {
+          "dt": 620757758,
+          "first": 4966047696,
+          "reads": 3,
+          "lead": 1796,
+          "trail": 1297,
+          "configurationSHA256": "a665583abd73f0c016bd1abde8655426d620a56c1301be4b7ab84a6889f24305"
+        },
+        {
+          "dt": 620756734,
+          "first": 4966039504,
+          "reads": 3,
+          "lead": 1796,
+          "trail": 1297,
+          "configurationSHA256": "a665583abd73f0c016bd1abde8655426d620a56c1301be4b7ab84a6889f24305"
+        }
+      ]
+    },
+    {
+      "points": 65536,
+      "percent": 25,
+      "cases": [
+        {
+          "dt": 5125,
+          "first": 15,
+          "reads": 2,
+          "lead": 5124,
+          "trail": 7185,
+          "configurationSHA256": "540924662248bd5c41fef204b239b2fed28c8181f282e96bcf7414e748dbccbe"
+        },
+        {
+          "dt": 8388608,
+          "first": 67067871,
+          "reads": 4,
+          "lead": 5124,
+          "trail": 7185,
+          "configurationSHA256": "540924662248bd5c41fef204b239b2fed28c8181f282e96bcf7414e748dbccbe"
+        },
+        {
+          "dt": 620758014,
+          "first": 4966023120,
+          "reads": 3,
+          "lead": 5124,
+          "trail": 7185,
+          "configurationSHA256": "540924662248bd5c41fef204b239b2fed28c8181f282e96bcf7414e748dbccbe"
+        },
+        {
+          "dt": 620753918,
+          "first": 4965990352,
+          "reads": 3,
+          "lead": 5124,
+          "trail": 7185,
+          "configurationSHA256": "540924662248bd5c41fef204b239b2fed28c8181f282e96bcf7414e748dbccbe"
+        }
+      ]
+    },
+    {
+      "points": 65536,
+      "percent": 50,
+      "cases": [
+        {
+          "dt": 6149,
+          "first": 15,
+          "reads": 2,
+          "lead": 6148,
+          "trail": 6161,
+          "configurationSHA256": "c29ac1b8f8196310f35b92f25f29bf420a4a1947a09ded1d5beaa0cd71646c7b"
+        },
+        {
+          "dt": 8388608,
+          "first": 67059679,
+          "reads": 4,
+          "lead": 6148,
+          "trail": 6161,
+          "configurationSHA256": "c29ac1b8f8196310f35b92f25f29bf420a4a1947a09ded1d5beaa0cd71646c7b"
+        },
+        {
+          "dt": 620759038,
+          "first": 4966023120,
+          "reads": 3,
+          "lead": 6148,
+          "trail": 6161,
+          "configurationSHA256": "c29ac1b8f8196310f35b92f25f29bf420a4a1947a09ded1d5beaa0cd71646c7b"
+        },
+        {
+          "dt": 620754942,
+          "first": 4965990352,
+          "reads": 3,
+          "lead": 6148,
+          "trail": 6161,
+          "configurationSHA256": "c29ac1b8f8196310f35b92f25f29bf420a4a1947a09ded1d5beaa0cd71646c7b"
+        }
+      ]
+    },
+    {
+      "points": 65536,
+      "percent": 75,
+      "cases": [
+        {
+          "dt": 7173,
+          "first": 15,
+          "reads": 2,
+          "lead": 7172,
+          "trail": 5137,
+          "configurationSHA256": "fee90318f416ece5c6ebb662d7284f11690461659b41059a9e0049a7919c0fbb"
+        },
+        {
+          "dt": 8388608,
+          "first": 67051487,
+          "reads": 4,
+          "lead": 7172,
+          "trail": 5137,
+          "configurationSHA256": "fee90318f416ece5c6ebb662d7284f11690461659b41059a9e0049a7919c0fbb"
+        },
+        {
+          "dt": 620760062,
+          "first": 4966023120,
+          "reads": 3,
+          "lead": 7172,
+          "trail": 5137,
+          "configurationSHA256": "fee90318f416ece5c6ebb662d7284f11690461659b41059a9e0049a7919c0fbb"
+        },
+        {
+          "dt": 620755966,
+          "first": 4965990352,
+          "reads": 3,
+          "lead": 7172,
+          "trail": 5137,
+          "configurationSHA256": "fee90318f416ece5c6ebb662d7284f11690461659b41059a9e0049a7919c0fbb"
+        }
+      ]
+    }
+  ]
+}

@@ -127,11 +127,11 @@ class Holdoff(Builder):
         self.seen.add(field)
         return self.ret(p+8)
 
-    def evaluate(self,seconds,start,unit):
+    def evaluate(self,seconds,start,unit,*,pre=1280000,post=1359936):
         self.seen=set()
         self.published={}
         for field,val in ((0x3078,seconds),(0x3390,start),(0x3288,27.5),(0x3180,0.),
-                          (0x2050,0.),(0x16e28,0),(0x16720,0),(0x176e0,1280000),(0x177a8,1359936),
+                          (0x2050,0.),(0x16e28,0),(0x16720,0),(0x176e0,pre),(0x177a8,post),
                           (0x172e8,1.25e9),(0x173b8,2.5e9),(0x17088,unit)):
             self.put(self.main[field]+8,bits(val) if isinstance(val,float) else val)
         self.u.mem_write(self.out,b'\x5a'*0x5b8)

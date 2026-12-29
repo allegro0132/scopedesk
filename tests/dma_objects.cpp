@@ -149,7 +149,65 @@ void check(unsigned count) {
     }
     released();
 }
+// A Live REF stamp transfer maps three 16 KiB objects on every arm.
+// Exercise the real DriverKit adapter with the fake descriptor interfaces.
+static void stampReuse() {
+    for (unsigned damage=0;damage<=14;++damage) {
+        mock={};
+        auto bus=std::make_unique<WaveBus>();
+        mock.bus=bus.get();
+        MapBackend *held=nullptr;
+        {
+            WindowObjects<MapBackend,0,page> pool;
+            for (unsigned i=0;i<2;++i) {
+                *bus=WaveBus{};
+                bus->extent=page;
+                bus->input=0x31000000u+i*0x10000u;
+                bus->list=0x42000000u+i*0x8000u;
+                bus->head=0x59000000u-i*0x4000u;
+                mock.turn=i;
+                if (i) {
+                    if (damage>=1 && damage<=9) mock.fail=mock.attempt+damage;
+                    if (damage==10) mock.segmentFault=1;
+                    if (damage==11) mock.differentAddress=2;
+                    if (damage==12) mock.shortAddress=1;
+                    if (damage==13) mock.shortSegment=1;
+                    if (damage==14) bus->corrupt=2;
+                }
+                Result r{};
+                const bool ok=pool.reference(r,held,[](){return new MapBackend(nullptr,&mock.online);},
+                    [&](auto &window) {
+                        Pages pages;
+                        r.attempted=r.wide=true;
+                        if (pages.prepare(window,r)) assert(pages.iova(0)==bus->input);
+                        pages.release(window,r);
+                        r.flags|=restored;
+                        r.finished=true;
+                    },[&](){return r.fault==Fault::none && (r.flags&intact);});
+                assert(ok==(!i || !damage));
+                assert(bool(held)==bool(mock.active) && !mock.freed);
+                if (!ok) {
+                    Result again{};
+                    assert(!pool.reference(again,held,[]()->MapBackend* {assert(false);return nullptr;},
+                                          [](auto &){assert(false);},[](){return true;}));
+                }
+            }
+            assert(pool.closed()==(damage?1u:2u) && mock.commands==3 && mock.buffers==3);
+            if (!damage) assert(mock.prepares==6 && mock.completes==6);
+            pool.endLease();
+            assert(!pool.closed());
+        }
+        if (held) {
+            assert(damage>=7 && damage<=9 && !mock.freed);
+            mock.detached=true;
+            delete held;
+        }
+        assert(mock.freed==6);
+    }
+    puts("Live REF empty timestamp objects: fresh mappings, 14 faults and quarantine passed");
+}
 int main() {
+    stampReuse();
     check<topaz::stream::RingBlock>(652);
     check<topaz::stream::DoubleBlock>(326);
     for (unsigned i=0;i<326;++i) {

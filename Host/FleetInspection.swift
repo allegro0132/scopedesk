@@ -29,7 +29,7 @@ enum FleetInspection {
                 liveHardwareTrigger=d.liveRefAvailable
                 liveReferenceHandoffPending=d.liveRefPending
                 liveReferenceInFlight=probe?["LiveRefInFlight"]
-                lastLiveReferenceOrdinal=probe?["LiveRefOrdinal"]
+                lastLiveReferenceOrdinal=probe?["LiveRefVerifiedThrough"] ?? probe?["LiveRefOrdinal"]
                 pci=d.id.bdf
                 state=d.state.rawValue
                 publishedClockLocked=d.referenceLocked

@@ -3349,6 +3349,7 @@ extension TopazClient {
     /// Keep ownership across STOP/rearm cycles. The selector is synchronous,
     /// so cancellation prevents a new arm without tearing down an active map.
     func liveReference(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,
+                       calibration:LiveRefCalibrationRun?=nil,
                        receive:(LiveRefFrame)throws->Bool) throws {
         guard let module,module==settings.id,name=="A",lease.operation == .liveReference,
               lease.devices==[module],settings.choice != nil else {throw SD200Plan.changed}
@@ -3362,21 +3363,31 @@ extension TopazClient {
               ordinal==0 ? prior==0 : (p["LiveRefReady"]==1 && p["LiveRefRestored"]==1 &&
                 p["LiveRefRetained"]==0 && p["LiveRefReference"] != nil) else {throw SD200Plan.changed}
         let front=try captureFront(card,binding:module.serviceID)
-        let decoder=try LiveRefDecoder(settings,front:front)
+        if let correction=settings.correction {
+            guard let hash=front.table.sha256,
+                  LiveRefAlignmentCache.load(module,source:settings.source,hash:hash)==correction
+            else {throw LiveRefAlignment.invalid}
+        }
+        if let calibration {
+            guard calibration.first==settings,front.table.sha256 != nil else {throw LiveRefAlignment.invalid}
+        }
+        var decoder=try LiveRefDecoder(settings,front:front)
         let conn=try connection(card)
         defer {IOServiceClose(conn)}
         guard try query(conn,card).consumed else {throw SD200Plan.changed}
-        let trial=try RingMapping(conn,payload:true,depth:true,full:true)
+        let trial=try RingMapping(conn,payload:true,depth:true,full:true,refData:true)
         try trial.finishDepth("Before Live REF")
-        let map=try RingMapping(conn,payload:true,depth:true,full:true)
+        let map=try RingMapping(conn,payload:true,depth:true,full:true,refData:true)
         defer {map.close()}
         guard let address=UnsafeRawPointer(bitPattern:UInt(map.address)),
               try target(Chassis.scan(),cold:false)==card else {throw SD200Plan.changed}
         let selector=settings.diagnostic ? PXIeLiveRefSelfTest:PXIeLiveRef
         lease.onStop(module) {stop.request()}
-        let control=settings.hold ? try RingMapping(conn,payload:false,refControl:true):nil
+        let control=(settings.hold || settings.batch) ? try RingMapping(conn,payload:false,refControl:true):nil
         if let control {
-            guard let ptr=UnsafeMutablePointer<PXIeLiveRefControl>(bitPattern:UInt(control.address)) else {
+            guard control.address+UInt64(PXIeRingPage)<=map.address ||
+                  map.address+UInt64(PXIeLiveRefDataBytes)<=control.address,
+                  let ptr=UnsafeMutablePointer<PXIeLiveRefControl>(bitPattern:UInt(control.address)) else {
                 throw LiveRefFrame.invalid
             }
             try stop.attach(ptr)
@@ -3389,15 +3400,32 @@ extension TopazClient {
         }
         defer {_=releaseControl()}
         var first=true
+        let initialOrdinal=ordinal
+        var rejected:LiveRefAlignment.Rejected?
         while !stop.requested && !lease.cancelled(module) {
-            let ticket=try settings.request(ordinal+1)
+            let ticket=try decoder.settings.request(ordinal+1)
             guard try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
             if first {try lease.beginTransfer(module);first=false}
+            if settings.batch {
+                guard let control,let word=UnsafeMutablePointer<PXIeLiveRefControl>(bitPattern:UInt(control.address))
+                    else {throw LiveRefFrame.invalid}
+                let (frame,again)=try LiveRefDrain.run(decoder:decoder,control:word,address:address,
+                    first:ordinal+1,prior:prior,stop:stop,call:{
+                        try self.call(conn,card,selector,count:16,sequence:ticket)
+                    },receive:receive)
+                let bound=try Chassis.scan().fleetEndpoint(module)
+                guard frame.verified(bound.probe,epoch:epoch),FleetNative.failure(bound.probe)==nil,
+                      try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+                prior=frame.lastReference
+                ordinal=frame.ordinal
+                if !again {break}
+                continue
+            }
             let reply=try call(conn,card,selector,count:16,sequence:ticket)
             let groups=Int(reply[3]&0xffffffff)
-            guard groups==0 || groups==settings.points/2 else {throw LiveRefFrame.invalid}
-            let bytes=(PXIeLiveRefWords+groups)*8
-            guard bytes<=PXIeDepthMemoryBytes else {throw LiveRefFrame.invalid}
+            guard !settings.dual,groups==0 || groups==settings.points/2 else {throw LiveRefFrame.invalid}
+            let bytes=(settings.headerWords+groups)*8
+            guard bytes<=PXIeLiveRefTrailerOffset else {throw LiveRefFrame.invalid}
             let frame=try decoder.decode(reply,Data(bytes:address,count:bytes),ordinal:ordinal+1,
                                          prior:prior,stopRequested:stop.requested)
             let after=try Chassis.scan()
@@ -3406,12 +3434,22 @@ extension TopazClient {
                   try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
             prior=frame.lastReference
             ordinal=frame.ordinal
-            // Only one internally generated transition per explicit invocation.
-            if try !receive(frame) || settings.diagnostic {break}
+            guard try receive(frame) else {break}
+            if let calibration,let hash=front.table.sha256 {
+                do {
+                    guard let next=try calibration.next(frame,hash:hash) else {break}
+                    decoder=try LiveRefDecoder(next,front:front)
+                } catch is LiveRefAlignment.Rejected {
+                    // Still demand a verified unmap and a valid binding.
+                    rejected=LiveRefAlignment.Rejected(sample:ordinal-initialOrdinal)
+                    break
+                }
+            } else if settings.diagnostic {break}
         }
         guard releaseControl() else {throw LiveRefFrame.invalid}
         try map.finishDepth("After Live REF")
         guard try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+        if let rejected {throw rejected}
     }
 }
 #endif

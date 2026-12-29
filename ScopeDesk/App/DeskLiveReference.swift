@@ -18,10 +18,15 @@ struct DeskLiveReferenceButton:View {
 /// traces does not transfer setup, evidence or ownership to another slot.
 @MainActor final class DeskLiveReceiver:ObservableObject,Identifiable {
     let id:FleetBinding
-    @Published var input=0
-    @Published var rising=true
-    @Published var steps=16
+    @Published var input=0 {didSet {changeSource()}}
+    @Published var rising=true {didSet {changeSource()}}
+    @Published var steps=16 {didSet {checkLevel()}}
     @Published var points=16384
+    @Published var quarter=2
+    @Published var dual=false
+    @Published var pairHoldoff:InputHoldoff = .off
+    @Published private(set) var hysteresis:InputHysteresis = .automatic
+    @Published private(set) var widthNotice:String?
     @Published var zoom=1
     @Published var span=1000
     @Published var history=LiveRefHistory()
@@ -29,26 +34,100 @@ struct DeskLiveReferenceButton:View {
     @Published private(set) var stop:StreamStop?
     @Published private(set) var stopping=false
     @Published private(set) var single=false
+    @Published private(set) var correction:LiveRefCorrection?
+    @Published private(set) var calibrationStep:Int?
+    @Published var useCorrection=true {didSet {preferences[source]=useCorrection}}
+    private var preferences=[LiveRefComparator:Bool]()
     @Published var message:String?
     var running:Bool {stop != nil}
+    var source:LiveRefComparator {LiveRefComparator(input:input,rising:rising)}
+    private func changeSource() {
+        let selected=source
+        correction=LiveRefAlignmentCache.load(id,source:selected)
+        useCorrection=abs(steps)<=16 && (preferences[selected] ?? true)
+        widthNotice=nil
+        // Preserve the chosen voltage across changes of polarity.
+        if !levelRange.contains(steps) {
+            hysteresis = .automatic
+            widthNotice=L("Reset would exceed the input range. Restored Auto and kept the level.")
+        }
+    }
+    func selectWidth(_ value:InputHysteresis) {
+        guard !running else {return}
+        let range=LiveRefSettings.stepRange(rising:rising,hysteresis:value)
+        guard range.contains(steps) else {
+            widthNotice=L("For {0}% choose a level between {1} and {2} mV.",
+                          value.percent,range.lowerBound*5/2,range.upperBound*5/2)
+            return
+        }
+        widthNotice=nil
+        hysteresis=value
+    }
+    private func checkLevel() {
+        widthNotice=nil
+        // A wide-range level carried over from another comparator must
+        // not silently switch to a different scale while moving the knob.
+        if abs(steps)>16 && useCorrection {useCorrection=false}
+    }
+    var corrected:Bool {useCorrection && correction?.source==source && abs(steps)<=16}
+    var levelRange:ClosedRange<Int> {
+        corrected ? -16...16 : LiveRefSettings.stepRange(rising:rising,hysteresis:hysteresis)
+    }
     var settings:LiveRefSettings {
-        LiveRefSettings(id:id,input:input,rising:rising,steps:steps,points:points,hold:true)
+        LiveRefSettings(id:id,input:input,rising:rising,steps:steps,points:points,hold:true,batch:true,
+                        correction:corrected ? correction:nil,quarter:quarter,hysteresis:hysteresis,dual:dual,
+                        holdoff:dual ? pairHoldoff:.off)
     }
     var showing:LiveRefFrame? {
-        if let position,let f=history.frames.first(where:{$0.ordinal==position}) {return f}
+        if let position,let f=history.frames.first(where:{$0.id==position}) {return f}
         return history.frames.last
     }
     var status:String {
         if stopping {return L("Stopping…")}
+        if let n=calibrationStep {return L("Checking {0} · {1} / {2}",source.label,n,LiveRefAlignment.count)}
         if running {
             if history.latest?.hit==true {return L("Triggered")}
+            if dual {return single ? L("Single · waiting for two edges"):L("Normal · waiting for two edges")}
             return single ? L("Single · waiting for edge"):L("Normal · waiting for edge")
         }
         if message != nil {return L("Stopped")}
         if history.attempts>0 {return history.hits>0 ? L("Hold"):L("Stopped")}
         return L("Ready")
     }
-    init(_ id:FleetBinding) {self.id=id}
+    init(_ id:FleetBinding) {
+        self.id=id
+        correction=LiveRefAlignmentCache.load(id,source:source)
+    }
+    func calibrate(_ console:DeskFleetConsole) {
+        guard !running,source.valid,!console.reserved.contains(id),
+              console.rows.contains(where:{$0.id==id && $0.liveRefAvailable}) else {return}
+        let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation,selected=source
+        stop=cancel
+        calibrationStep=0
+        message=nil
+        Task {
+            do {
+                try await console.ownReference(module,stop:cancel)
+                let worker=Task.detached(priority:.userInitiated) { [self] in
+                    let entry=try LiveRefRun.calibrate(module,source:selected,stop:cancel,generation:generation) { _ in
+                        Task { @MainActor in
+                            if self.stop === cancel,let n=self.calibrationStep {self.calibrationStep=n+1}
+                        }
+                    }
+                    return try entry.checked(for:module,boot:LiveRefAlignmentCache.boot,hash:entry.tableSHA256)
+                }
+                let accepted=try await worker.value
+                if selected==source {
+                    correction=accepted
+                    useCorrection=abs(steps)<=16
+                }
+            } catch {message=error.scopeDescription}
+            await console.endReference(module,stop:cancel)
+            calibrationStep=nil
+            stopping=false
+            stop=nil
+        }
+    }
     func halt() {
         guard let stop else {return}
         stopping=true
@@ -91,7 +170,7 @@ struct DeskLiveReferenceButton:View {
     func save() {
         guard let frame=showing,!running else {return}
         let panel=NSSavePanel()
-        panel.nameFieldStringValue="Live-\(id.label)-\(frame.ordinal).csv"
+        panel.nameFieldStringValue="Live-\(id.label)-\(frame.label).csv"
         panel.allowedContentTypes=[.commaSeparatedText]
         guard panel.runModal() == .OK,let url=panel.url else {return}
         do {
@@ -190,6 +269,7 @@ private struct LiveRefTab:View {
 private struct DeskLiveRefDetails:View {
     @ObservedObject var rx:DeskLiveReceiver
     @ObservedObject var console:DeskFleetConsole
+    @State private var confirmingAlignment=false
     private var row:FleetDevice? {console.rows.first {$0.id==rx.id}}
     private var canStart:Bool {
         row?.liveRefAvailable==true && !console.reserved.contains(rx.id) && !rx.running
@@ -223,16 +303,23 @@ private struct DeskLiveRefDetails:View {
                         .foregroundStyle(DeskColor.muted).lineSpacing(3)
                     Divider()
                     setup.disabled(rx.running)
-                    actions
                     if let issue=rx.message ?? blocked {
                         Text(verbatim:issue).foregroundStyle(DeskColor.amber).textSelection(.enabled)
                     }
                     Divider()
                     display
-                    Text(L("The FPGA waits for each edge. There is a gap while the card reads out and rearms."))
+                    Text(rx.dual ? L("The FPGA captures two edges before readout. A gap remains between pairs.") :
+                                   L("The FPGA waits for each edge. There is a gap while the card reads out and rearms."))
                         .foregroundStyle(DeskColor.muted).font(.caption)
                 }.padding(18).frame(maxWidth:.infinity,alignment:.leading)
-            }.frame(width:281).background(DeskColor.panel)
+            }
+            .safeAreaInset(edge:.bottom,spacing:0) {
+                VStack(spacing:0) {
+                    Divider()
+                    actions.padding(14)
+                }.background(DeskColor.panel)
+            }
+            .frame(width:281).background(DeskColor.panel)
         }
     }
     private var heading:some View {
@@ -242,6 +329,10 @@ private struct DeskLiveRefDetails:View {
                 .font(.system(size:15,weight:.semibold))
             Spacer()
             Text(L("{0} triggers",rx.history.hits))
+            if rx.history.partials>0 {
+                Text(L("{0} incomplete",rx.history.partials)).foregroundStyle(DeskColor.amber)
+                    .help(L("One edge arrived before timeout or Stop. No data was read for that pair."))
+            }
             Text(L("{0} waits",rx.history.waits)).foregroundStyle(DeskColor.muted)
             if rx.history.seconds>0 {
                     Text(verbatim:String(format:"%.2f evt/s",Double(rx.history.hits)/rx.history.seconds))
@@ -265,24 +356,96 @@ private struct DeskLiveRefDetails:View {
                 Spacer()
                 Text(verbatim:SenseChoice.text(mv:rx.settings.levelMV)+" mV").font(mono(14,.semibold))
                     .foregroundStyle(DeskColor.trace("A\(rx.input)"))
-                Stepper(L("Level"),value:$rx.steps,in:-100...100).labelsHidden()
+                Stepper(L("Level"),value:$rx.steps,in:rx.levelRange).labelsHidden()
             }
             Slider(value:Binding(get:{Double(rx.steps)},set:{rx.steps=Int($0.rounded())}),
-                   in:-100...100,step:1)
+                   in:Double(rx.levelRange.lowerBound)...Double(rx.levelRange.upperBound),step:1)
                 .accessibilityLabel(L("Level"))
             HStack {
-                Text(verbatim:"−250")
+                Text(verbatim:"−\(abs(rx.levelRange.lowerBound)*5/2)")
                 Spacer()
                 Button("0 mV") {rx.steps=0}.buttonStyle(.plain).foregroundStyle(DeskColor.accent)
                 Spacer()
-                Text(verbatim:"+250")
+                Text(verbatim:"+\(rx.levelRange.upperBound*5/2)")
             }.font(mono(11)).foregroundStyle(DeskColor.muted)
+            alignment
+            width
             Picker(L("Points per input"),selection:$rx.points) {
-                ForEach(LiveRefSettings.sizes,id:\.self) {n in Text(verbatim:String(n)).tag(n)}
+                ForEach(LiveRefSettings.sizes,id:\.self) {n in
+                    Text(verbatim:String(n)).tag(n)
+                }
             }
-            Text(L("50% pretrigger · {0} µs",String(format:"%.4f",Double(rx.points)*0.0004)))
+            Picker(L("Pretrigger"),selection:$rx.quarter) {
+                ForEach(1...3,id:\.self) {q in Text(verbatim:"\(q*25)%").tag(q)}
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("desk.liveRef.position")
+            Text(L("Before {0} µs · After {1} µs",
+                   String(format:"%.4f",Double(rx.settings.visibleBefore)*0.0004),
+                   String(format:"%.4f",Double(rx.points-rx.settings.visibleBefore)*0.0004)))
                 .font(.caption).foregroundStyle(DeskColor.muted)
+            Picker(L("Records per arm"),selection:$rx.dual) {
+                Text(L("One edge")).tag(false)
+                Text(L("Edge pair")).tag(true)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("desk.liveRef.pair")
+            if rx.dual {
+                Picker(L("Hardware trigger holdoff"),selection:$rx.pairHoldoff) {
+                    ForEach(InputHoldoff.allCases,id:\.rawValue) {value in
+                        Text(verbatim:value == .off ? L("Off"):String(format:"%g ms",Double(value.us)/1000))
+                            .tag(value)
+                    }
+                }.pickerStyle(.menu)
+                    .accessibilityIdentifier("desk.liveRef.holdoff")
+                    .help(L("Minimum time between the two hardware references in one pair. Does not delay the first edge."))
+                Text(L("Two edges in 4 s. Incomplete pairs are counted and discarded."))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
+            }
         }
+    }
+    private var width:some View {
+        VStack(alignment:.leading,spacing:5) {
+            Text(L("Reset hysteresis")).font(.subheadline)
+            Picker(L("Reset hysteresis"),selection:Binding(get:{rx.hysteresis},set:{rx.selectWidth($0)})) {
+                ForEach(InputHysteresis.allCases,id:\.rawValue) {h in
+                    Text(verbatim:h == .automatic ? L("Auto"):"\(h.percent)%").tag(h)
+                }
+            }
+            .labelsHidden().pickerStyle(.segmented)
+            .accessibilityIdentifier("desk.liveRef.hysteresis")
+            Text(L("{0} mV requested plus calibrated margin. Only the reset threshold moves.",
+                   rx.hysteresis == .automatic ? 25:rx.hysteresis.percent*10))
+                .font(.caption).foregroundStyle(DeskColor.muted)
+            if let notice=rx.widthNotice {
+                Text(verbatim:notice).font(.caption).foregroundStyle(DeskColor.amber)
+            }
+        }
+    }
+    @ViewBuilder private var alignment:some View {
+        if let c=rx.correction {
+            Toggle(L("{0} correction · ±40 mV",rx.source.label),isOn:$rx.useCorrection)
+                .disabled(abs(rx.steps)>16)
+                .accessibilityIdentifier("desk.liveRef.correct")
+            if rx.corrected {
+                Text(L("Set {0} mV · worst median error {1} mV",
+                       String(format:"%+.1f",rx.settings.programmedMV),
+                       String(format:"%.2f",c.maximumMedianErrorMV)))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
+            } else {
+                Text(L("Using the factory table. Return to ±40 mV to enable correction."))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
+            }
+        }
+        Button(L("Calibrate {0} with cables disconnected…",rx.source.label)) {confirmingAlignment=true}
+            .font(.caption).disabled(!canStart)
+            .accessibilityIdentifier("desk.liveRef.calibrate")
+            .alert(L("Calibrate {0} {1}?",rx.id.label,rx.source.label),isPresented:$confirmingAlignment) {
+                Button(L("Cancel"),role:.cancel) {}
+                Button(L("Cables disconnected · calibrate")) {rx.calibrate(console)}
+            } message:{
+                Text(L("Disconnect all cables on this module. This runs {0} internal offset steps. Only verified settings for this connection are saved. PFI stays off. This does not verify external voltage accuracy.",LiveRefAlignment.count))
+            }
     }
     @ViewBuilder private var actions:some View {
         if rx.running {
@@ -296,9 +459,9 @@ private struct DeskLiveRefDetails:View {
                     Label(L("Normal"),systemImage:"play.fill").frame(maxWidth:.infinity)
                 }.keyboardShortcut(.space,modifiers:[])
                     .buttonStyle(.borderedProminent).accessibilityIdentifier("desk.liveRef.run")
-                    .help(L("Rearm after each edge. Hold the last trace while waiting."))
+                    .help(rx.dual ? L("Rearm after each complete pair."):L("Rearm after each edge. Hold the last trace while waiting."))
                 Button(L("Single")) {rx.start(console,once:true)}
-                    .help(L("Wait for one verified edge, then stop."))
+                    .help(rx.dual ? L("Wait for one complete pair, then stop."):L("Wait for one verified edge, then stop."))
                     .accessibilityIdentifier("desk.liveRef.single")
             }.controlSize(.large).disabled(!canStart)
         }
@@ -318,7 +481,12 @@ private struct DeskLiveRefDetails:View {
         HStack(spacing:12) {
             Text(L("RAM · {0} of 32",rx.history.frames.count)).foregroundStyle(DeskColor.muted)
             if let frame=rx.showing {
-                Text(verbatim:"#\(frame.ordinal)").font(mono(12))
+                Text(verbatim:"#\(frame.label)").font(mono(12))
+                if let pair=frame.pair {
+                    Text(verbatim:String(format:"Δ REF %.3f µs",pair.spacingNS/1000)).font(mono(11))
+                        .help(L("First REF to second START {0} µs. Pretrigger fill follows.",
+                                String(format:"%.3f",Double(pair.restartTicks)*0.0064)))
+                }
                 if let level=frame.measuredAtRef {
                     Text(verbatim:String(format:"REF %+.1f mV",level)).font(mono(11))
                         .help(L("Measured at the hardware timestamp. The calibrated trip setting can differ."))
@@ -341,15 +509,30 @@ private struct DeskLiveRefDetails:View {
             if let f=rx.history.latest {
                 Text(verbatim:"\(rx.id.label) · CH \(f.settings.input) \(f.settings.rising ? "↑":"↓")")
                     .foregroundStyle(DeskColor.trace("A\(f.settings.input)"))
-                Text(L("Trip {0} mV",String(format:"%.2f",f.activeMV)))
-                    .help(L("Comparator setting from the module calibration table."))
+                if f.settings.correction != nil {
+                    Text(L("Estimated trip {0} mV",String(format:"%.2f",f.estimatedTripMV)))
+                        .help(L("Internal step estimate. Table trip {0} mV. Rearm uses the table value.",
+                                String(format:"%.2f",f.activeMV)))
+                } else {
+                    Text(L("Trip {0} mV",String(format:"%.2f",f.activeMV)))
+                        .help(L("Comparator setting from the module calibration table."))
+                }
                 Text(L("Rearm {0} mV",String(format:"%.2f",f.rearmMV)))
                 Spacer()
+                if let gap=rx.history.lastGapUS {
+                    Text(L("Rearm gap {0} ms",String(format:"%.2f",Double(gap)*0.001)))
+                        .help(L("From the last completion poll to the next ARM, including readout. Trigger detection and pretrigger fill take additional time."))
+                }
                 if let fraction=rx.history.waitingRatio {
                     Text(L("Waiting {0}%",String(format:"%.1f",100*fraction)))
                         .help(L("Share of elapsed time in hardware waits, for completed arms only."))
                 }
-                Text(L("Last wait {0} ms",String(format:"%.2f",Double(f.waitUS)*0.001)))
+                if let last=rx.history.frames.last?.cycle {
+                    Text(L("Readout {0} ms",String(format:"%.2f",Double(last.readoutUS)*0.001)))
+                        .help(L("Time to read and verify both inputs for the most recent event."))
+                } else {
+                    Text(L("Last wait {0} ms",String(format:"%.2f",Double(f.waitUS)*0.001)))
+                }
             } else {
                 Text(L("Only verified events update the plot. No automatic disk recording."))
                 Spacer()
@@ -367,8 +550,8 @@ struct LiveRefScope:View {
     let waiting:Bool
     @State private var cursor:CGFloat?
     private var source:LiveRefSettings {frame?.settings ?? setup}
-    private var width:Double {Double(source.points)/Double(zoom)}
-    private var zero:Double {frame?.zero ?? Double(source.points/2)}
+    private var axis:LiveRefAxis {LiveRefAxis(setup,frame:frame,zoom:zoom)}
+    private var width:Double {axis.width}
     private var center:Double {span==1000 ? 0:source.levelMV}
 
     var body:some View {
@@ -378,7 +561,7 @@ struct LiveRefScope:View {
                     Text(verbatim:"CH \(input)").font(mono(12,.semibold)).foregroundStyle(DeskColor.trace("A\(input)"))
                 }
                 if let frame,let cursor {
-                    let i=max(0,min(frame.points-1,Int((zero+(cursor-0.5)*width).rounded())))
+                    let i=axis.sample(cursor,count:frame.points)
                     Text(verbatim:String(format:"%+.2f ns     %+.2f  /  %+.2f mV",frame.timeNS(i),
                                         frame.value(i,input:0),frame.value(i,input:1))).font(mono(11))
                 } else if let frame {
@@ -423,21 +606,23 @@ struct LiveRefScope:View {
                 text(SenseChoice.text(mv:value),CGPoint(x:-6,y:row),.trailing)
             }
         }
+        let reference=axis.marker*w
         for i in 0...10 {
             let column=w*Double(i)/10
             line(CGPoint(x:column,y:0),CGPoint(x:column,y:h),DeskColor.line)
-            if i%2==0 || i==5 {
-                let ns=Double(i-5)*0.04*width
-                let label=i==5 ? "0 ns":String(format:width>=1000 ? "%+.1f":"%+.2f",ns)
+            if i%2==0 && abs(column-reference)>max(48,w*0.075) {
+                let ns=axis.timeNS(Double(i)/10)
+                let label=String(format:width>=1000 ? "%+.1f":"%+.2f",ns)
                 text(label,CGPoint(x:column,y:h+15),i==0 ? .leading:i==10 ? .trailing:.center)
             }
         }
-        let trip=y(frame?.activeMV ?? source.levelMV)
+        text("0 ns",CGPoint(x:reference,y:h+15))
+        let trip=y(frame?.estimatedTripMV ?? source.levelMV)
         line(CGPoint(x:0,y:trip),CGPoint(x:w,y:trip),DeskColor.trace("A\(source.input)").opacity(0.68),[5,5])
-        line(CGPoint(x:w/2,y:0),CGPoint(x:w/2,y:h),DeskColor.accent.opacity(0.72),[3,4])
+        line(CGPoint(x:reference,y:0),CGPoint(x:reference,y:h),DeskColor.accent.opacity(0.72),[3,4])
         var marker=Path()
-        marker.move(to:CGPoint(x:w/2-5,y:-8));marker.addLine(to:CGPoint(x:w/2+5,y:-8))
-        marker.addLine(to:CGPoint(x:w/2,y:0));marker.closeSubpath()
+        marker.move(to:CGPoint(x:reference-5,y:-8));marker.addLine(to:CGPoint(x:reference+5,y:-8))
+        marker.addLine(to:CGPoint(x:reference,y:0));marker.closeSubpath()
         context.fill(marker,with:.color(DeskColor.accent))
         guard let frame else {
             context.draw(Text(waiting ? L("Waiting for a hardware edge"):L("No trigger records yet")).font(.headline).foregroundColor(DeskColor.muted),
@@ -445,7 +630,7 @@ struct LiveRefScope:View {
             return
         }
         context.clip(to:Path(CGRect(x:0,y:0,width:w,height:h)))
-        let left=zero-width/2
+        let left=axis.left
         let pixels=max(2,Int(w))
         for input in [1-source.input,source.input] {
             let values=frame.millivolts(input)

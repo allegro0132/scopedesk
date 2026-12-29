@@ -1,0 +1,1035 @@
+{
+  "version": 320,
+  "setup": "2x PXIe-5160, 1 Vpp, 20 MHz, DC, 1 MΩ, nominal 2.5 GS/s per channel. No external cables. PFI disabled.",
+  "calibration": "Each comparator uses 54 full internal traversals. Five additional passive arms per comparator match the held-out DAC codes. Level is mean of 1024 ADC samples near REF. No absolute voltage calibration or external pulse rate inferred.",
+  "widths": "Each of the four reset settings used one passive arm and one equal-code internal traverse at +60 mV rising or -60 mV falling. Requested 0 means automatic. Rearm is a table estimate. All directions matched.",
+  "timing": "µs. Nearest rank p95. Firmware counter tick 6.4 ns. Bench: both 65,536 points, pretrigger 75%, CH1 falling +40 mV uncorrected, 2 internal bias moves per arm. gapUS measures observed completion to next ARM. gapToReadyUS ends at first observed non-filling state. REF to START includes settling.",
+  "modules": [
+    {
+      "port": 2,
+      "comparators": [
+        {
+          "channel": 1,
+          "rising": false,
+          "initialBiasMV": -8.9242,
+          "maximumMedianErrorMV": 0.6865,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -30.0,
+              "beforeMV": -49.1522,
+              "afterMV": -39.748,
+              "medianErrorMV": 0.252,
+              "individualErrorsMV": [
+                -0.0963,
+                1.0678,
+                0.252
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": -10.0,
+              "afterMV": -19.3135,
+              "medianErrorMV": 0.6865,
+              "individualErrorsMV": [
+                0.6865,
+                -0.0928,
+                4.4508
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": 10.0,
+              "beforeMV": -6.1225,
+              "afterMV": 0.1354,
+              "medianErrorMV": 0.1354,
+              "individualErrorsMV": [
+                0.1354,
+                -0.6976,
+                0.1946
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 30.0,
+              "afterMV": 19.5499,
+              "medianErrorMV": -0.4501,
+              "individualErrorsMV": [
+                -1.1971,
+                -0.4501,
+                0.4797
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 50.0,
+              "beforeMV": 29.412,
+              "afterMV": 40.6112,
+              "medianErrorMV": 0.6112,
+              "individualErrorsMV": [
+                0.6112,
+                0.6445,
+                -0.3326
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15,
+          "testOutsideCorrectionRange": [
+            {
+              "requestedPercent": 0,
+              "tripMV": -59.71,
+              "rearmMV": -3.6753,
+              "measuredNearRefMV": -67.193,
+              "tripCode": 1930,
+              "resetCode": 2069
+            },
+            {
+              "requestedPercent": 1,
+              "tripMV": -59.71,
+              "rearmMV": -19.1115,
+              "measuredNearRefMV": -67.7347,
+              "tripCode": 1930,
+              "resetCode": 2048
+            },
+            {
+              "requestedPercent": 5,
+              "tripMV": -59.71,
+              "rearmMV": 21.3166,
+              "measuredNearRefMV": -67.8809,
+              "tripCode": 1930,
+              "resetCode": 2103
+            },
+            {
+              "requestedPercent": 10,
+              "tripMV": -59.71,
+              "rearmMV": 71.3005,
+              "measuredNearRefMV": -64.2156,
+              "tripCode": 1930,
+              "resetCode": 2171
+            }
+          ]
+        },
+        {
+          "channel": 0,
+          "rising": true,
+          "initialBiasMV": 1.3179,
+          "maximumMedianErrorMV": 1.8007,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -42.5,
+              "beforeMV": -38.73,
+              "afterMV": -40.5407,
+              "medianErrorMV": -0.5407,
+              "individualErrorsMV": [
+                -1.1546,
+                -0.4082,
+                -0.5407
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": -22.5,
+              "afterMV": -20.8475,
+              "medianErrorMV": -0.8475,
+              "individualErrorsMV": [
+                -1.3362,
+                -0.8475,
+                -0.8424
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": -2.5,
+              "beforeMV": 1.6761,
+              "afterMV": -0.0839,
+              "medianErrorMV": -0.0839,
+              "individualErrorsMV": [
+                -0.0839,
+                0.3137,
+                -0.2733
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 20.0,
+              "afterMV": 21.6043,
+              "medianErrorMV": 1.6043,
+              "individualErrorsMV": [
+                1.9387,
+                1.6043,
+                1.1467
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 40.0,
+              "beforeMV": 40.6722,
+              "afterMV": 41.8007,
+              "medianErrorMV": 1.8007,
+              "individualErrorsMV": [
+                1.5988,
+                1.8773,
+                1.8007
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15,
+          "testOutsideCorrectionRange": [
+            {
+              "requestedPercent": 0,
+              "tripMV": 60.0149,
+              "rearmMV": 5.0939,
+              "measuredNearRefMV": 61.6305,
+              "tripCode": 2176,
+              "resetCode": 2118
+            },
+            {
+              "requestedPercent": 1,
+              "tripMV": 60.0149,
+              "rearmMV": 20.3754,
+              "measuredNearRefMV": 62.8956,
+              "tripCode": 2176,
+              "resetCode": 2139
+            },
+            {
+              "requestedPercent": 5,
+              "tripMV": 60.0149,
+              "rearmMV": -19.6477,
+              "measuredNearRefMV": 60.8923,
+              "tripCode": 2176,
+              "resetCode": 2084
+            },
+            {
+              "requestedPercent": 10,
+              "tripMV": 60.0149,
+              "rearmMV": -69.8586,
+              "measuredNearRefMV": 60.1159,
+              "tripCode": 2176,
+              "resetCode": 2015
+            }
+          ]
+        },
+        {
+          "channel": 0,
+          "rising": false,
+          "initialBiasMV": -2.4491,
+          "maximumMedianErrorMV": 1.2534,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -37.5,
+              "beforeMV": -41.9725,
+              "afterMV": -38.7466,
+              "medianErrorMV": 1.2534,
+              "individualErrorsMV": [
+                2.0144,
+                -0.5304,
+                1.2534
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": -17.5,
+              "afterMV": -20.2429,
+              "medianErrorMV": -0.2429,
+              "individualErrorsMV": [
+                -0.1435,
+                -0.2429,
+                -0.7212
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": 2.5,
+              "beforeMV": -0.7868,
+              "afterMV": 0.4659,
+              "medianErrorMV": 0.4659,
+              "individualErrorsMV": [
+                0.3572,
+                0.646,
+                0.4659
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 22.5,
+              "afterMV": 19.4333,
+              "medianErrorMV": -0.5667,
+              "individualErrorsMV": [
+                0.6736,
+                -0.5667,
+                -0.6267
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 42.5,
+              "beforeMV": 36.7775,
+              "afterMV": 39.3988,
+              "medianErrorMV": -0.6012,
+              "individualErrorsMV": [
+                -0.6012,
+                0.0997,
+                -0.859
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15,
+          "testOutsideCorrectionRange": [
+            {
+              "requestedPercent": 0,
+              "tripMV": -60.3629,
+              "rearmMV": -5.0849,
+              "measuredNearRefMV": -62.5198,
+              "tripCode": 1986,
+              "resetCode": 2031
+            },
+            {
+              "requestedPercent": 1,
+              "tripMV": -60.3629,
+              "rearmMV": -20.3396,
+              "measuredNearRefMV": -61.8634,
+              "tripCode": 1986,
+              "resetCode": 2010
+            },
+            {
+              "requestedPercent": 5,
+              "tripMV": -60.3629,
+              "rearmMV": 19.6132,
+              "measuredNearRefMV": -59.622,
+              "tripCode": 1986,
+              "resetCode": 2065
+            },
+            {
+              "requestedPercent": 10,
+              "tripMV": -60.3629,
+              "rearmMV": 69.7357,
+              "measuredNearRefMV": -60.2122,
+              "tripCode": 1986,
+              "resetCode": 2134
+            }
+          ]
+        },
+        {
+          "channel": 1,
+          "rising": true,
+          "initialBiasMV": 3.9482,
+          "maximumMedianErrorMV": 1.966,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -45.0,
+              "beforeMV": -36.1579,
+              "afterMV": -41.7419,
+              "medianErrorMV": -1.7419,
+              "individualErrorsMV": [
+                -1.7419,
+                -1.743,
+                -0.9454
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": -25.0,
+              "afterMV": -20.6603,
+              "medianErrorMV": -0.6603,
+              "individualErrorsMV": [
+                -0.6603,
+                -1.1967,
+                -0.6184
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": -2.5,
+              "beforeMV": 3.5933,
+              "afterMV": 1.966,
+              "medianErrorMV": 1.966,
+              "individualErrorsMV": [
+                1.966,
+                2.0939,
+                1.2243
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 17.5,
+              "afterMV": 21.4955,
+              "medianErrorMV": 1.4955,
+              "individualErrorsMV": [
+                0.7506,
+                1.4955,
+                1.5836
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 35.0,
+              "beforeMV": 44.0658,
+              "afterMV": 39.1074,
+              "medianErrorMV": -0.8926,
+              "individualErrorsMV": [
+                -0.8829,
+                -1.0012,
+                -0.8926
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15,
+          "testOutsideCorrectionRange": [
+            {
+              "requestedPercent": 0,
+              "tripMV": 59.7946,
+              "rearmMV": 3.6753,
+              "measuredNearRefMV": 63.8114,
+              "tripCode": 2213,
+              "resetCode": 2070
+            },
+            {
+              "requestedPercent": 1,
+              "tripMV": 59.7946,
+              "rearmMV": 19.1115,
+              "measuredNearRefMV": 65.1829,
+              "tripCode": 2213,
+              "resetCode": 2091
+            },
+            {
+              "requestedPercent": 5,
+              "tripMV": 59.7946,
+              "rearmMV": -21.3166,
+              "measuredNearRefMV": 62.4689,
+              "tripCode": 2213,
+              "resetCode": 2036
+            },
+            {
+              "requestedPercent": 10,
+              "tripMV": 59.7946,
+              "rearmMV": -71.3005,
+              "measuredNearRefMV": 62.5366,
+              "tripCode": 2213,
+              "resetCode": 1968
+            }
+          ]
+        }
+      ],
+      "concurrentBench": {
+        "arms": 64,
+        "pretriggerPercent": 75,
+        "hits": 64,
+        "readyDelayUS": {
+          "median": 108.0,
+          "p95": 122,
+          "max": 131,
+          "n": 64
+        },
+        "gapUS": {
+          "median": 14970,
+          "p95": 15728,
+          "max": 16091,
+          "n": 63
+        },
+        "gapToReadyUS": {
+          "median": 15074,
+          "p95": 15843,
+          "max": 16197,
+          "n": 63
+        },
+        "readoutUS": {
+          "median": 5090.5,
+          "p95": 5477,
+          "max": 6114,
+          "n": 64
+        },
+        "stopAndStampUS": {
+          "median": 4096.0,
+          "p95": 4313,
+          "max": 4459,
+          "n": 64
+        },
+        "armUS": {
+          "median": 5345,
+          "p95": 5650,
+          "max": 5925,
+          "n": 63
+        },
+        "ackUS": {
+          "median": 383,
+          "p95": 567,
+          "max": 600,
+          "n": 63
+        },
+        "refToNextStartUS": {
+          "median": 48945.6896,
+          "p95": 49574.7264,
+          "max": 50071.136,
+          "n": 63
+        },
+        "observedTailTicks": {
+          "median": 5139.0,
+          "p95": 5139,
+          "max": 5139,
+          "n": 64
+        },
+        "physicalDMAs": 128,
+        "postTicks": 5137,
+        "maxClockDifferenceUS": 3.1424
+      },
+      "concurrentWait": {
+        "arms": 34,
+        "pretriggerPercent": 50,
+        "hits": 0,
+        "readyDelayUS": {
+          "median": 76.0,
+          "p95": 95,
+          "max": 98,
+          "n": 34
+        },
+        "gapUS": {
+          "median": 8000,
+          "p95": 12017,
+          "max": 12126,
+          "n": 33
+        },
+        "gapToReadyUS": {
+          "median": 8087,
+          "p95": 12095,
+          "max": 12212,
+          "n": 33
+        },
+        "waitingPercent": 99.56926,
+        "cancelled": false,
+        "renewalUS": [
+          12126,
+          12017
+        ],
+        "restarts": 0,
+        "points": 16384,
+        "requestedPercent": 1,
+        "programmedMV": 50,
+        "rearmMV": 91.147
+      }
+    },
+    {
+      "port": 3,
+      "comparators": [
+        {
+          "channel": 1,
+          "rising": false,
+          "initialBiasMV": -18.8261,
+          "maximumMedianErrorMV": 1.0464,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -22.5,
+              "beforeMV": -56.2381,
+              "afterMV": -41.0464,
+              "medianErrorMV": -1.0464,
+              "individualErrorsMV": [
+                -1.0464,
+                -1.0079,
+                -1.1158
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": 0.0,
+              "afterMV": -19.3375,
+              "medianErrorMV": 0.6625,
+              "individualErrorsMV": [
+                1.413,
+                0.6625,
+                0.4671
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": 20.0,
+              "beforeMV": -18.8261,
+              "afterMV": 0.4516,
+              "medianErrorMV": 0.4516,
+              "individualErrorsMV": [
+                0.4516,
+                0.2808,
+                1.8097
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 40.0,
+              "afterMV": 19.314,
+              "medianErrorMV": -0.686,
+              "individualErrorsMV": [
+                -0.8055,
+                -0.686,
+                0.354
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 60.0,
+              "beforeMV": 20.1148,
+              "afterMV": 40.1196,
+              "medianErrorMV": 0.1196,
+              "individualErrorsMV": [
+                0.4453,
+                0.1196,
+                -0.4324
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15,
+          "testOutsideCorrectionRange": [
+            {
+              "requestedPercent": 0,
+              "tripMV": -60.3416,
+              "rearmMV": -4.4492,
+              "measuredNearRefMV": -76.3647,
+              "tripCode": 1903,
+              "resetCode": 2066
+            },
+            {
+              "requestedPercent": 1,
+              "tripMV": -60.3416,
+              "rearmMV": -19.2798,
+              "measuredNearRefMV": -76.2067,
+              "tripCode": 1903,
+              "resetCode": 2046
+            },
+            {
+              "requestedPercent": 5,
+              "tripMV": -60.3416,
+              "rearmMV": 20.7629,
+              "measuredNearRefMV": -72.5627,
+              "tripCode": 1903,
+              "resetCode": 2100
+            },
+            {
+              "requestedPercent": 10,
+              "tripMV": -60.3416,
+              "rearmMV": 70.4455,
+              "measuredNearRefMV": -77.3021,
+              "tripCode": 1903,
+              "resetCode": 2167
+            }
+          ]
+        },
+        {
+          "channel": 0,
+          "rising": true,
+          "initialBiasMV": 9.4431,
+          "maximumMedianErrorMV": 1.0509,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -50.0,
+              "beforeMV": -30.1786,
+              "afterMV": -40.2052,
+              "medianErrorMV": -0.2052,
+              "individualErrorsMV": [
+                -0.6097,
+                -0.2052,
+                -0.0753
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": -30.0,
+              "afterMV": -20.4534,
+              "medianErrorMV": -0.4534,
+              "individualErrorsMV": [
+                -0.4534,
+                -1.0858,
+                0.1205
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": -10.0,
+              "beforeMV": 9.3878,
+              "afterMV": -0.5696,
+              "medianErrorMV": -0.5696,
+              "individualErrorsMV": [
+                -0.7101,
+                -0.3833,
+                -0.5696
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 10.0,
+              "afterMV": 18.9491,
+              "medianErrorMV": -1.0509,
+              "individualErrorsMV": [
+                -1.0509,
+                -0.3685,
+                -1.4065
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 30.0,
+              "beforeMV": 49.6909,
+              "afterMV": 39.4461,
+              "medianErrorMV": -0.5539,
+              "individualErrorsMV": [
+                -0.062,
+                -0.5539,
+                -3.5519
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15,
+          "testOutsideCorrectionRange": [
+            {
+              "requestedPercent": 0,
+              "tripMV": 59.6555,
+              "rearmMV": 4.3279,
+              "measuredNearRefMV": 69.0307,
+              "tripCode": 2126,
+              "resetCode": 2081
+            },
+            {
+              "requestedPercent": 1,
+              "tripMV": 59.6555,
+              "rearmMV": 19.4756,
+              "measuredNearRefMV": 71.969,
+              "tripCode": 2126,
+              "resetCode": 2102
+            },
+            {
+              "requestedPercent": 5,
+              "tripMV": 59.6555,
+              "rearmMV": -20.9183,
+              "measuredNearRefMV": 66.3191,
+              "tripCode": 2126,
+              "resetCode": 2046
+            },
+            {
+              "requestedPercent": 10,
+              "tripMV": 59.6555,
+              "rearmMV": -70.6893,
+              "measuredNearRefMV": 67.6041,
+              "tripCode": 2126,
+              "resetCode": 1977
+            }
+          ]
+        },
+        {
+          "channel": 0,
+          "rising": false,
+          "initialBiasMV": 1.4327,
+          "maximumMedianErrorMV": 2.3622,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -42.5,
+              "beforeMV": -38.2399,
+              "afterMV": -41.2751,
+              "medianErrorMV": -1.2751,
+              "individualErrorsMV": [
+                -2.0044,
+                0.0429,
+                -1.2751
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": -22.5,
+              "afterMV": -19.5421,
+              "medianErrorMV": 0.4579,
+              "individualErrorsMV": [
+                0.4579,
+                1.4203,
+                -0.2383
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": -2.5,
+              "beforeMV": 1.0178,
+              "afterMV": -0.5408,
+              "medianErrorMV": -0.5408,
+              "individualErrorsMV": [
+                -0.9432,
+                -0.5408,
+                0.8006
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 20.0,
+              "afterMV": 22.3622,
+              "medianErrorMV": 2.3622,
+              "individualErrorsMV": [
+                1.8619,
+                2.3622,
+                2.6571
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 40.0,
+              "beforeMV": 41.1367,
+              "afterMV": 41.1452,
+              "medianErrorMV": 1.1452,
+              "individualErrorsMV": [
+                1.1452,
+                2.081,
+                0.8333
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15,
+          "testOutsideCorrectionRange": [
+            {
+              "requestedPercent": 0,
+              "tripMV": -59.8695,
+              "rearmMV": -4.3054,
+              "measuredNearRefMV": -58.4399,
+              "tripCode": 1937,
+              "resetCode": 1982
+            },
+            {
+              "requestedPercent": 1,
+              "tripMV": -59.8695,
+              "rearmMV": -19.3744,
+              "measuredNearRefMV": -59.8356,
+              "tripCode": 1937,
+              "resetCode": 1961
+            },
+            {
+              "requestedPercent": 5,
+              "tripMV": -59.8695,
+              "rearmMV": 20.8095,
+              "measuredNearRefMV": -57.5062,
+              "tripCode": 1937,
+              "resetCode": 2017
+            },
+            {
+              "requestedPercent": 10,
+              "tripMV": -59.8695,
+              "rearmMV": 71.0394,
+              "measuredNearRefMV": -56.811,
+              "tripCode": 1937,
+              "resetCode": 2087
+            }
+          ]
+        },
+        {
+          "channel": 1,
+          "rising": true,
+          "initialBiasMV": -6.4753,
+          "maximumMedianErrorMV": 1.0885,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -32.5,
+              "beforeMV": -46.5491,
+              "afterMV": -39.7812,
+              "medianErrorMV": 0.2188,
+              "individualErrorsMV": [
+                0.2188,
+                0.2743,
+                -0.3385
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": -12.5,
+              "afterMV": -18.9115,
+              "medianErrorMV": 1.0885,
+              "individualErrorsMV": [
+                1.0885,
+                0.9123,
+                1.5219
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": 7.5,
+              "beforeMV": -6.5085,
+              "afterMV": 0.5936,
+              "medianErrorMV": 0.5936,
+              "individualErrorsMV": [
+                0.5936,
+                1.0089,
+                -0.3961
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 27.5,
+              "afterMV": 21.065,
+              "medianErrorMV": 1.065,
+              "individualErrorsMV": [
+                0.6113,
+                1.065,
+                1.2679
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 47.5,
+              "beforeMV": 33.6667,
+              "afterMV": 40.0951,
+              "medianErrorMV": 0.0951,
+              "individualErrorsMV": [
+                0.0951,
+                0.5478,
+                -0.0896
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15,
+          "testOutsideCorrectionRange": [
+            {
+              "requestedPercent": 0,
+              "tripMV": 59.848,
+              "rearmMV": 4.4178,
+              "measuredNearRefMV": 53.6651,
+              "tripCode": 2209,
+              "resetCode": 2047
+            },
+            {
+              "requestedPercent": 1,
+              "tripMV": 59.848,
+              "rearmMV": 19.1437,
+              "measuredNearRefMV": 54.768,
+              "tripCode": 2209,
+              "resetCode": 2067
+            },
+            {
+              "requestedPercent": 5,
+              "tripMV": 59.848,
+              "rearmMV": -20.6163,
+              "measuredNearRefMV": 52.1298,
+              "tripCode": 2209,
+              "resetCode": 2013
+            },
+            {
+              "requestedPercent": 10,
+              "tripMV": 59.848,
+              "rearmMV": -70.6844,
+              "measuredNearRefMV": 52.559,
+              "tripCode": 2209,
+              "resetCode": 1945
+            }
+          ]
+        }
+      ],
+      "concurrentBench": {
+        "arms": 64,
+        "pretriggerPercent": 75,
+        "hits": 64,
+        "readyDelayUS": {
+          "median": 108.5,
+          "p95": 117,
+          "max": 123,
+          "n": 64
+        },
+        "gapUS": {
+          "median": 14964,
+          "p95": 15539,
+          "max": 16422,
+          "n": 63
+        },
+        "gapToReadyUS": {
+          "median": 15074,
+          "p95": 15649,
+          "max": 16516,
+          "n": 63
+        },
+        "readoutUS": {
+          "median": 5167.0,
+          "p95": 5458,
+          "max": 6109,
+          "n": 64
+        },
+        "stopAndStampUS": {
+          "median": 4195.0,
+          "p95": 4393,
+          "max": 4497,
+          "n": 64
+        },
+        "armUS": {
+          "median": 5250,
+          "p95": 5543,
+          "max": 5896,
+          "n": 63
+        },
+        "ackUS": {
+          "median": 364,
+          "p95": 538,
+          "max": 552,
+          "n": 63
+        },
+        "refToNextStartUS": {
+          "median": 48890.5792,
+          "p95": 49520.0832,
+          "max": 50015.9616,
+          "n": 63
+        },
+        "observedTailTicks": {
+          "median": 5139.0,
+          "p95": 5139,
+          "max": 5139,
+          "n": 64
+        },
+        "physicalDMAs": 128,
+        "postTicks": 5137,
+        "maxClockDifferenceUS": 3.088
+      },
+      "concurrentWait": {
+        "arms": 34,
+        "pretriggerPercent": 75,
+        "hits": 0,
+        "readyDelayUS": {
+          "median": 115.0,
+          "p95": 151,
+          "max": 168,
+          "n": 34
+        },
+        "gapUS": {
+          "median": 7861,
+          "p95": 9402,
+          "max": 9903,
+          "n": 33
+        },
+        "gapToReadyUS": {
+          "median": 7978,
+          "p95": 9517,
+          "max": 10054,
+          "n": 33
+        },
+        "waitingPercent": 99.58228,
+        "cancelled": false,
+        "renewalUS": [
+          9402,
+          9903
+        ],
+        "restarts": 0,
+        "points": 65536,
+        "requestedPercent": 5,
+        "programmedMV": 60,
+        "rearmMV": 140.891
+      }
+    }
+  ]
+}

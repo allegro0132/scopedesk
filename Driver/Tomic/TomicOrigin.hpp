@@ -53,4 +53,34 @@ static_assert(Origin::groups==2639936 && Origin::groups%64==0 &&
               Origin{1}.lead()==82498 && Origin{1}.trail()==247503 &&
               Origin{2}.lead()==164996 && Origin{2}.trail()==165005 &&
               Origin{3}.lead()==247494 && Origin{3}.trail()==82507);
+
+// Full-rate single-slot Live only. Keep the entire pair of physical
+// reads at a split inside this record. The wanted window begins one
+// whole transfer after the nominal start, rounded down to 16 groups.
+// 3 * transfer leaves room on BOTH sides, even for a one-line fragment.
+struct LiveDepth {
+    unsigned tiles=0,quarter=0;
+    constexpr bool enabled() const { return tiles || quarter; }
+    constexpr bool valid() const {
+        return !enabled() || ((tiles==1 || tiles==4 || tiles==16) && quarter>=1 && quarter<=3);
+    }
+    constexpr bool supports(unsigned slots) const {
+        return valid() && (slots==1 || (slots==2 && enabled()));
+    }
+    constexpr unsigned groups() const {return tiles*PXIeLiveRefTile;}
+    constexpr unsigned transfer() const {
+        return tiles==1 ? PXIeStreamWindowBytes/8 : groups()+PXIeStreamOverlap/8;
+    }
+    constexpr unsigned visibleBefore() const {return groups()*quarter/4;}
+    constexpr unsigned before() const {return transfer()+visibleBefore();}
+    constexpr unsigned after() const {return 2*transfer()-visibleBefore();}
+    constexpr unsigned lead() const {return before()/8;}
+    constexpr unsigned trail() const {return after()/8+9;}
+    constexpr bool operator==(LiveDepth other) const {
+        return tiles==other.tiles && quarter==other.quarter;
+    }
+};
+static_assert(LiveDepth{1,1}.lead()==548 && LiveDepth{1,3}.trail()==785 &&
+              LiveDepth{4,2}.lead()==1540 && LiveDepth{4,2}.trail()==1553 &&
+              LiveDepth{16,3}.lead()==7172 && LiveDepth{16,1}.trail()==7185);
 }

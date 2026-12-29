@@ -811,7 +811,13 @@ def fetch(block, seek_status=0xD3, points=1024, records=1, index=0, slot_bytes=1
         bulk_window = (points, columns, block) == (122880, 2, 491776) or (large and bulk_turn)
         pair_window = (points, columns, block) == (880000, 4, 7040256)
         completed_bulk = (points, columns, block) == (61440, 4, 491776)
-        if completed_bulk or pair_window:
+        if (points, columns, block) in ((8192, 4, 65792), (32768, 4, 262400)):
+            assert not acquiring and ((records == 1 and index == 0) or
+                                      (records == 2 and index in (0, 1)))
+            assert records*slot_bytes == 1 << 29
+            assert resident is None and not bulk_turn and not rolling_turn
+            assert position >= 0 and position % 16 == 0 and position*8 % slot_bytes <= slot_bytes-block
+        elif completed_bulk or pair_window:
             assert not pair_window or records == 2
             assert not acquiring and records in (2, 4, 8, 16) and records*slot_bytes == 1 << 29 and resident is None
             assert 0 <= position <= (slot_bytes-block)//8 and position % 16 == 0

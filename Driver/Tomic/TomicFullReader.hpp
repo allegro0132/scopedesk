@@ -10,12 +10,14 @@ namespace topaz::analog::fullRate {
 struct Evidence {
     uint64_t link[PXIeWaveScalars]{}, details[PXIeWaveScalars]{};
 };
-struct Frame {
+template<unsigned bytes> struct WindowFrame {
+    static_assert(bytes>=longSize && !(bytes%width));
     uint64_t logical=0;
     unsigned number=0, segment=0, parts=0, skip=0, keep=0;
     Evidence physical[2]{};
-    uint64_t data[longSize/width]{};
+    uint64_t data[bytes/width]{};
 };
+using Frame=WindowFrame<longSize>;
 
 enum class Fault { none, plan, transfer, overlap, anchor, length, response };
 template<unsigned slots> struct SlotReader {
@@ -33,12 +35,13 @@ template<unsigned slots> struct SlotReader {
     // Live REF uses the identical split-slot transport, but reads just the
     // TDC-centred portion of a single completed slot. No physical seek
     // comes from a client. This path cannot advance a Buffer page reader.
-    template<class Wave,class Get>
-    bool focus(const Record &record,uint64_t absolute,Frame &out,Get &get) {
-        static_assert(slots==1);
+    template<class Wave,class Get,unsigned bytes>
+    bool focus(const Record &record,uint64_t absolute,WindowFrame<bytes> &out,Get &get) {
+        static_assert(slots<=2 && Wave::slotSpan==span);
         Request request;
-        if (attempted || active || fault!=Fault::none || out.segment ||
-            !request.template build<span>(absolute,Wave::limit,record.written)) return false;
+        if (attempted || active || fault!=Fault::none || out.segment>=slots ||
+            !record.live.supports(slots) ||
+            !request.template build<span,Wave::bulkWindow>(absolute,Wave::limit,record.written)) return false;
         return receive<Wave>(request,out,get);
     }
     bool complete() const {
@@ -164,8 +167,9 @@ private:
         fault=error;
         return false;
     }
-    template<class Wave,class Get>
-    bool receive(const Request &p,Frame &out,Get &get) {
+    template<class Wave,class Get,unsigned bytes>
+    bool receive(const Request &p,WindowFrame<bytes> &out,Get &get) {
+        static_assert(Wave::limit<=bytes);
         if (!p.parts || p.parts>2 || p.length!=Wave::limit) return fail(Fault::plan);
         unsigned copied=0;
         for (unsigned i=0;i<p.parts;++i) {

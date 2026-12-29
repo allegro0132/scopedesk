@@ -1,0 +1,565 @@
+{
+  "source": "NI-SCOPE 26.8 virtual board",
+  "records": 2,
+  "advanceTicks": 257,
+  "layouts": [
+    {
+      "points": 4096,
+      "percent": 25,
+      "cases": [
+        {
+          "first": [
+            15,
+            33550047
+          ],
+          "reads": [
+            2,
+            4
+          ],
+          "exchanged": false,
+          "lead": 548,
+          "trail": 913,
+          "configurationSHA256": "bef6bee036064543e305c4d13d7e49c152bf6cd0e40645e7f19091a4470fe65b"
+        },
+        {
+          "first": [
+            33550047,
+            4596953296
+          ],
+          "reads": [
+            4,
+            4
+          ],
+          "exchanged": true,
+          "lead": 548,
+          "trail": 913,
+          "configurationSHA256": "bef6bee036064543e305c4d13d7e49c152bf6cd0e40645e7f19091a4470fe65b"
+        },
+        {
+          "first": [
+            4596953296,
+            100655568
+          ],
+          "reads": [
+            4,
+            3
+          ],
+          "exchanged": false,
+          "lead": 548,
+          "trail": 913,
+          "configurationSHA256": "bef6bee036064543e305c4d13d7e49c152bf6cd0e40645e7f19091a4470fe65b"
+        },
+        {
+          "first": [
+            100655568,
+            15
+          ],
+          "reads": [
+            3,
+            2
+          ],
+          "exchanged": true,
+          "lead": 548,
+          "trail": 913,
+          "configurationSHA256": "bef6bee036064543e305c4d13d7e49c152bf6cd0e40645e7f19091a4470fe65b"
+        }
+      ]
+    },
+    {
+      "points": 4096,
+      "percent": 50,
+      "cases": [
+        {
+          "first": [
+            15,
+            33549535
+          ],
+          "reads": [
+            2,
+            4
+          ],
+          "exchanged": false,
+          "lead": 612,
+          "trail": 849,
+          "configurationSHA256": "30217f971565ae5fc4ea24845fed61141bcfe8fd8eb5102250c22df107f9c46f"
+        },
+        {
+          "first": [
+            33549535,
+            4596953296
+          ],
+          "reads": [
+            4,
+            4
+          ],
+          "exchanged": true,
+          "lead": 612,
+          "trail": 849,
+          "configurationSHA256": "30217f971565ae5fc4ea24845fed61141bcfe8fd8eb5102250c22df107f9c46f"
+        },
+        {
+          "first": [
+            4596953296,
+            100655568
+          ],
+          "reads": [
+            4,
+            3
+          ],
+          "exchanged": false,
+          "lead": 612,
+          "trail": 849,
+          "configurationSHA256": "30217f971565ae5fc4ea24845fed61141bcfe8fd8eb5102250c22df107f9c46f"
+        },
+        {
+          "first": [
+            100655568,
+            15
+          ],
+          "reads": [
+            3,
+            2
+          ],
+          "exchanged": true,
+          "lead": 612,
+          "trail": 849,
+          "configurationSHA256": "30217f971565ae5fc4ea24845fed61141bcfe8fd8eb5102250c22df107f9c46f"
+        }
+      ]
+    },
+    {
+      "points": 4096,
+      "percent": 75,
+      "cases": [
+        {
+          "first": [
+            15,
+            33549023
+          ],
+          "reads": [
+            2,
+            4
+          ],
+          "exchanged": false,
+          "lead": 676,
+          "trail": 785,
+          "configurationSHA256": "ad4fdbd6fb7aadd36ac849a1801f520fe0c998b7990c3c93b057fd1cea9db0c3"
+        },
+        {
+          "first": [
+            33549023,
+            4596953296
+          ],
+          "reads": [
+            4,
+            4
+          ],
+          "exchanged": true,
+          "lead": 676,
+          "trail": 785,
+          "configurationSHA256": "ad4fdbd6fb7aadd36ac849a1801f520fe0c998b7990c3c93b057fd1cea9db0c3"
+        },
+        {
+          "first": [
+            4596953296,
+            100655568
+          ],
+          "reads": [
+            4,
+            3
+          ],
+          "exchanged": false,
+          "lead": 676,
+          "trail": 785,
+          "configurationSHA256": "ad4fdbd6fb7aadd36ac849a1801f520fe0c998b7990c3c93b057fd1cea9db0c3"
+        },
+        {
+          "first": [
+            100655568,
+            15
+          ],
+          "reads": [
+            3,
+            2
+          ],
+          "exchanged": true,
+          "lead": 676,
+          "trail": 785,
+          "configurationSHA256": "ad4fdbd6fb7aadd36ac849a1801f520fe0c998b7990c3c93b057fd1cea9db0c3"
+        }
+      ]
+    },
+    {
+      "points": 16384,
+      "percent": 25,
+      "cases": [
+        {
+          "first": [
+            15,
+            33544159
+          ],
+          "reads": [
+            2,
+            4
+          ],
+          "exchanged": false,
+          "lead": 1284,
+          "trail": 1809,
+          "configurationSHA256": "5184b2418345bd54837a4e7c73e90cfe5acca0741da9379b34991b1c65defdb5"
+        },
+        {
+          "first": [
+            33544159,
+            4596948944
+          ],
+          "reads": [
+            4,
+            3
+          ],
+          "exchanged": true,
+          "lead": 1284,
+          "trail": 1809,
+          "configurationSHA256": "5184b2418345bd54837a4e7c73e90cfe5acca0741da9379b34991b1c65defdb5"
+        },
+        {
+          "first": [
+            4596948944,
+            100646864
+          ],
+          "reads": [
+            3,
+            3
+          ],
+          "exchanged": false,
+          "lead": 1284,
+          "trail": 1809,
+          "configurationSHA256": "5184b2418345bd54837a4e7c73e90cfe5acca0741da9379b34991b1c65defdb5"
+        },
+        {
+          "first": [
+            100646864,
+            15
+          ],
+          "reads": [
+            3,
+            2
+          ],
+          "exchanged": true,
+          "lead": 1284,
+          "trail": 1809,
+          "configurationSHA256": "5184b2418345bd54837a4e7c73e90cfe5acca0741da9379b34991b1c65defdb5"
+        }
+      ]
+    },
+    {
+      "points": 16384,
+      "percent": 50,
+      "cases": [
+        {
+          "first": [
+            15,
+            33542111
+          ],
+          "reads": [
+            2,
+            4
+          ],
+          "exchanged": false,
+          "lead": 1540,
+          "trail": 1553,
+          "configurationSHA256": "e1805ff07b6c1ca70bb26b8462293c38ab13fa87c2706651ffffd4ec54f15f8b"
+        },
+        {
+          "first": [
+            33542111,
+            4596948944
+          ],
+          "reads": [
+            4,
+            3
+          ],
+          "exchanged": true,
+          "lead": 1540,
+          "trail": 1553,
+          "configurationSHA256": "e1805ff07b6c1ca70bb26b8462293c38ab13fa87c2706651ffffd4ec54f15f8b"
+        },
+        {
+          "first": [
+            4596948944,
+            100646864
+          ],
+          "reads": [
+            3,
+            3
+          ],
+          "exchanged": false,
+          "lead": 1540,
+          "trail": 1553,
+          "configurationSHA256": "e1805ff07b6c1ca70bb26b8462293c38ab13fa87c2706651ffffd4ec54f15f8b"
+        },
+        {
+          "first": [
+            100646864,
+            15
+          ],
+          "reads": [
+            3,
+            2
+          ],
+          "exchanged": true,
+          "lead": 1540,
+          "trail": 1553,
+          "configurationSHA256": "e1805ff07b6c1ca70bb26b8462293c38ab13fa87c2706651ffffd4ec54f15f8b"
+        }
+      ]
+    },
+    {
+      "points": 16384,
+      "percent": 75,
+      "cases": [
+        {
+          "first": [
+            15,
+            33540063
+          ],
+          "reads": [
+            2,
+            4
+          ],
+          "exchanged": false,
+          "lead": 1796,
+          "trail": 1297,
+          "configurationSHA256": "5e48f67435258622d07f5e1e249e2798bc052a8d6d6a1afff115dcc2a0436318"
+        },
+        {
+          "first": [
+            33540063,
+            4596948944
+          ],
+          "reads": [
+            4,
+            3
+          ],
+          "exchanged": true,
+          "lead": 1796,
+          "trail": 1297,
+          "configurationSHA256": "5e48f67435258622d07f5e1e249e2798bc052a8d6d6a1afff115dcc2a0436318"
+        },
+        {
+          "first": [
+            4596948944,
+            100646864
+          ],
+          "reads": [
+            3,
+            3
+          ],
+          "exchanged": false,
+          "lead": 1796,
+          "trail": 1297,
+          "configurationSHA256": "5e48f67435258622d07f5e1e249e2798bc052a8d6d6a1afff115dcc2a0436318"
+        },
+        {
+          "first": [
+            100646864,
+            15
+          ],
+          "reads": [
+            3,
+            2
+          ],
+          "exchanged": true,
+          "lead": 1796,
+          "trail": 1297,
+          "configurationSHA256": "5e48f67435258622d07f5e1e249e2798bc052a8d6d6a1afff115dcc2a0436318"
+        }
+      ]
+    },
+    {
+      "points": 65536,
+      "percent": 25,
+      "cases": [
+        {
+          "first": [
+            15,
+            33513439
+          ],
+          "reads": [
+            2,
+            4
+          ],
+          "exchanged": false,
+          "lead": 5124,
+          "trail": 7185,
+          "configurationSHA256": "ae0e89a40042cb8b26df0252ba41c7c0f1a4cb1d7d31c71190244f1d83809ae9"
+        },
+        {
+          "first": [
+            33513439,
+            4596924368
+          ],
+          "reads": [
+            4,
+            3
+          ],
+          "exchanged": true,
+          "lead": 5124,
+          "trail": 7185,
+          "configurationSHA256": "ae0e89a40042cb8b26df0252ba41c7c0f1a4cb1d7d31c71190244f1d83809ae9"
+        },
+        {
+          "first": [
+            4596924368,
+            100597712
+          ],
+          "reads": [
+            3,
+            3
+          ],
+          "exchanged": false,
+          "lead": 5124,
+          "trail": 7185,
+          "configurationSHA256": "ae0e89a40042cb8b26df0252ba41c7c0f1a4cb1d7d31c71190244f1d83809ae9"
+        },
+        {
+          "first": [
+            100597712,
+            15
+          ],
+          "reads": [
+            3,
+            2
+          ],
+          "exchanged": true,
+          "lead": 5124,
+          "trail": 7185,
+          "configurationSHA256": "ae0e89a40042cb8b26df0252ba41c7c0f1a4cb1d7d31c71190244f1d83809ae9"
+        }
+      ]
+    },
+    {
+      "points": 65536,
+      "percent": 50,
+      "cases": [
+        {
+          "first": [
+            15,
+            33505247
+          ],
+          "reads": [
+            2,
+            4
+          ],
+          "exchanged": false,
+          "lead": 6148,
+          "trail": 6161,
+          "configurationSHA256": "bfb69220841fdd4ed7ebf78538dc962415398ddb5d5ad11d973ee0fe7edf0840"
+        },
+        {
+          "first": [
+            33505247,
+            4596924368
+          ],
+          "reads": [
+            4,
+            3
+          ],
+          "exchanged": true,
+          "lead": 6148,
+          "trail": 6161,
+          "configurationSHA256": "bfb69220841fdd4ed7ebf78538dc962415398ddb5d5ad11d973ee0fe7edf0840"
+        },
+        {
+          "first": [
+            4596924368,
+            100597712
+          ],
+          "reads": [
+            3,
+            3
+          ],
+          "exchanged": false,
+          "lead": 6148,
+          "trail": 6161,
+          "configurationSHA256": "bfb69220841fdd4ed7ebf78538dc962415398ddb5d5ad11d973ee0fe7edf0840"
+        },
+        {
+          "first": [
+            100597712,
+            15
+          ],
+          "reads": [
+            3,
+            2
+          ],
+          "exchanged": true,
+          "lead": 6148,
+          "trail": 6161,
+          "configurationSHA256": "bfb69220841fdd4ed7ebf78538dc962415398ddb5d5ad11d973ee0fe7edf0840"
+        }
+      ]
+    },
+    {
+      "points": 65536,
+      "percent": 75,
+      "cases": [
+        {
+          "first": [
+            15,
+            33497055
+          ],
+          "reads": [
+            2,
+            4
+          ],
+          "exchanged": false,
+          "lead": 7172,
+          "trail": 5137,
+          "configurationSHA256": "02dcad17434a4ae22a6e4712be7c5c474651c1ff4d7db780ed54b8056a652a6f"
+        },
+        {
+          "first": [
+            33497055,
+            4596924368
+          ],
+          "reads": [
+            4,
+            3
+          ],
+          "exchanged": true,
+          "lead": 7172,
+          "trail": 5137,
+          "configurationSHA256": "02dcad17434a4ae22a6e4712be7c5c474651c1ff4d7db780ed54b8056a652a6f"
+        },
+        {
+          "first": [
+            4596924368,
+            100597712
+          ],
+          "reads": [
+            3,
+            3
+          ],
+          "exchanged": false,
+          "lead": 7172,
+          "trail": 5137,
+          "configurationSHA256": "02dcad17434a4ae22a6e4712be7c5c474651c1ff4d7db780ed54b8056a652a6f"
+        },
+        {
+          "first": [
+            100597712,
+            15
+          ],
+          "reads": [
+            3,
+            2
+          ],
+          "exchanged": true,
+          "lead": 7172,
+          "trail": 5137,
+          "configurationSHA256": "02dcad17434a4ae22a6e4712be7c5c474651c1ff4d7db780ed54b8056a652a6f"
+        }
+      ]
+    }
+  ]
+}

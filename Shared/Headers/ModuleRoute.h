@@ -1,14 +1,47 @@
 #pragma once
 #include <stdint.h>
 
-// A separate CPU-only page. The host can only shorten an existing arm.
-// The read-only event page and all DMA pages are independent of this word.
-typedef struct { uint32_t stop; } PXIeLiveRefControl;
+// CPU-only. STOP, acknowledge the exact last ordinal, or accept a new
+// lease offered at that ordinal. No routing, gain, DMA size or address.
+typedef struct { uint32_t stop, consumed, renewAfter; } PXIeLiveRefControl;
 static inline void PXIeLiveRefCancel(PXIeLiveRefControl *c) {
     __atomic_store_n(&c->stop,1u,__ATOMIC_RELEASE);
 }
 static inline int PXIeLiveRefCancelled(const PXIeLiveRefControl *c) {
     return __atomic_load_n(&c->stop,__ATOMIC_ACQUIRE)!=0;
+}
+static inline uint32_t PXIeLiveRefConsumed(const PXIeLiveRefControl *c) {
+    return __atomic_load_n(&c->consumed,__ATOMIC_ACQUIRE);
+}
+static inline void PXIeLiveRefAcknowledge(PXIeLiveRefControl *c, uint32_t ordinal) {
+    __atomic_store_n(&c->consumed,ordinal,__ATOMIC_RELEASE);
+}
+static inline void PXIeLiveRefRenew(PXIeLiveRefControl *c, uint32_t ordinal) {
+    __atomic_store_n(&c->renewAfter,ordinal,__ATOMIC_RELEASE);
+}
+static inline uint32_t PXIeLiveRefRenewal(const PXIeLiveRefControl *c) {
+    return __atomic_load_n(&c->renewAfter,__ATOMIC_ACQUIRE);
+}
+
+// Last 80 bytes of the read-only 512 KiB CPU mapping, outside Page.
+// The writer may reuse the sample area only after the exact ACK. The
+// initial and final settings of a sequence are always idle high impedance.
+// Enough room for 2 x 65,536 dual-channel points, their 40-word
+// receipt, and the end-of-page publisher. CPU-only, never device DMA.
+enum { PXIeLiveRefDataBytes=33*16384, PXIeLiveRefTrailerOffset=PXIeLiveRefDataBytes-80, PXIeLiveRefBatchLimit=4096,
+       PXIeLiveRefBatchUS=60000000, PXIeLiveRefAckUS=500000,
+       PXIeLiveRefQuickUS=1000, PXIeLiveRefQuickPolls=32, PXIeLiveRefSteadyUS=5000 };
+typedef struct {
+    uint64_t beganUS, armedUS, observedUS, capturedUS, readUS, publishedUS;
+    uint32_t firstOrdinal, readyDelayUS, diagnosticBiasUS, ordinal;
+    uint64_t leaseBeganUS;
+    uint32_t leaseFirst, renewalOffered;
+} PXIeLiveRefTrailer;
+static inline uint32_t PXIeLiveRefPublished(const PXIeLiveRefTrailer *t) {
+    return __atomic_load_n(&t->ordinal,__ATOMIC_ACQUIRE);
+}
+static inline void PXIeLiveRefPublish(PXIeLiveRefTrailer *t,uint32_t ordinal) {
+    __atomic_store_n(&t->ordinal,ordinal,__ATOMIC_RELEASE);
 }
 
 static inline uint64_t PXIeLiveRefHold(uint32_t ordinal,uint32_t key,uint32_t tiles) {
@@ -22,6 +55,47 @@ static inline uint64_t PXIeLiveRefRequest(uint32_t ordinal,uint32_t key,uint32_t
     if (!ordinal || ordinal==UINT32_MAX || !key || key>65535 ||
         (tiles!=1 && tiles!=4 && tiles!=16) || (diagnostic!=0 && diagnostic!=1)) return 0;
     return ((uint64_t)((diagnostic?0x5360u:0x5260u)|tiles)<<48)|((uint64_t)ordinal<<16)|key;
+}
+
+// v6 changes the trailer layout. Reject v4/v5 (55,57) batches before ARM.
+// 59 renews passive arms. 56 traverses the complete internal offset once.
+// 58 puts both diagnostic DAC moves after ARM. Each test also requires
+// the separate disconnected selector.
+static inline uint64_t PXIeLiveRefBatch(uint32_t ordinal,uint32_t key,uint32_t tiles,int diagnostic) {
+    const uint64_t v=PXIeLiveRefRequest(ordinal,key,tiles,diagnostic);
+    return v ? (v&~(UINT64_C(0xff)<<56))|((uint64_t)(diagnostic ? 0x58:0x59)<<56) : 0;
+}
+static inline uint64_t PXIeLiveRefSpan(uint32_t ordinal,uint32_t key,uint32_t tiles) {
+    const uint64_t v=PXIeLiveRefRequest(ordinal,key,tiles,1);
+    return v ? (v&~(UINT64_C(0xff)<<56))|(UINT64_C(0x56)<<56):0;
+}
+// Bits 55:53 formerly always contained 3. A zero position preserves
+// this conservative hardware depth. 1..3 select fixed short records with
+// the reference at 25, 50, or 75 percent of the returned samples.
+static inline uint64_t PXIeLiveRefPosition(uint64_t ticket,uint32_t quarter) {
+    if (!ticket || quarter>3 || ((ticket>>53)&7)!=3) return 0;
+    return ticket+((uint64_t)quarter<<53);
+}
+// Two fixed segments per arm. The disconnected diagnostic can also
+// deliberately leave one segment unfinished to prove a clean STOP.
+static inline uint64_t PXIeLiveRefPair(uint64_t ticket,int incomplete) {
+    const unsigned tag=(unsigned)(ticket>>56), tiles=(unsigned)(ticket>>48)&31u;
+    const unsigned position=(unsigned)(ticket>>53)&7u;
+    if ((tag!=0x58 && tag!=0x59) || (incomplete && (incomplete!=1 || tag!=0x58)) ||
+        (tiles!=1 && tiles!=4 && tiles!=16) || position<4 || position>6 ||
+        ticket!=PXIeLiveRefPosition(PXIeLiveRefBatch((uint32_t)(ticket>>16),
+            (uint32_t)ticket&65535u,tiles,tag==0x58),position-3)) return 0;
+    return (ticket&~(UINT64_C(0xff)<<56))|((uint64_t)(incomplete ? 0x5c:tag==0x58 ? 0x5b:0x5a)<<56);
+}
+
+// Preserve the plain pair tags when no holdoff was requested. Four
+// disjoint tags per preset reserve one invalid value and keep passive,
+// two-step and one-step diagnostics distinct. No free-form tick count.
+static inline uint64_t PXIeLiveRefHoldoff(uint64_t positioned,int incomplete,unsigned preset) {
+    const uint64_t pair=PXIeLiveRefPair(positioned,incomplete);
+    if (!pair || preset>4) return 0;
+    if (!preset) return pair;
+    return pair+((uint64_t)(6u+4u*(preset-1u))<<56);
 }
 
 // Only an additional word on a fixed-input arm. Leave the analog setting

@@ -1,5 +1,6 @@
 #pragma once
 #include "TomicInput.hpp"
+#include "../DMA/DMAWindowObjects.hpp"
 #include "../../Shared/Headers/ModuleRoute.h"
 #include "../../Shared/Headers/RollingRing.h"
 
@@ -17,6 +18,9 @@ struct HeldInput {
     }
 };
 static_assert(PXIeLiveRefHoldUS%PXIeLiveRefPeriodUS==0);
+// Every idle poll writes the snapshot/latch pair. Preserve room for
+// setup, STOP and cleanup, including the last incomplete tail poll.
+static_assert(2u*(PXIeLiveRefHoldUS/PXIeLiveRefSteadyUS+2u+PXIeLiveRefQuickPolls)+200u<=PXIeStreamMaxWrites);
 static_assert(uint64_t(PXIeLiveRefStrideLimit)*PXIeCrossStride>(PXIeLiveRefHoldUS+20000ull)*10000);
 }
 namespace topaz::dma::link {
@@ -25,9 +29,12 @@ namespace topaz::dma::link {
 template<class P,class T>
 inline constexpr uint32_t prepareLimitUS<analog::passive::Transfer<P,T,analog::liveRef::HeldInput,1>> =
     PXIeLiveRefHoldUS+500000u;
+template<class P,class T>
+inline constexpr uint32_t prepareLimitUS<analog::passive::Transfer<P,T,analog::liveRef::HeldInput,2>> =
+    PXIeLiveRefHoldUS+500000u;
 }
 
-// A single physical analog reference per method. The host may ask again
+// One or two physical analog references per arm. The host may ask again
 // only after STOP, timestamp validation, the witnessed read and PCI restore.
 // No host address, free-form seek, trigger pulse, timeout or register value.
 namespace topaz::analog::liveRef {
@@ -35,35 +42,144 @@ namespace fast=fullRate;
 using dma::pair;
 using Result=passive::SlotOutcome<1>;
 using Reader=fast::SlotReader<1>;
-using Page=fast::Page;
+// This read-only descriptor is independent of the Buffer transport.
+// The publisher is outside the frame. Only the host can acknowledge
+// a copied frame using its distinct, writable control descriptor.
+struct Page {
+    uint64_t contents[PXIeLiveRefTrailerOffset/8]{};
+    PXIeLiveRefTrailer trailer{};
+    void clear() {__builtin_memset(contents,0,sizeof contents);}
+};
 constexpr unsigned tile=PXIeLiveRefTile, limit=PXIeLiveRefLimit*tile;
 constexpr unsigned words=PXIeLiveRefWords, overlap=PXIeStreamOverlap/8;
 static_assert(sizeof(Page)>=(words+limit)*8 && words==32 && tile==2048);
+static_assert(sizeof(Page)==PXIeLiveRefDataBytes && __builtin_offsetof(Page,trailer)==PXIeLiveRefTrailerOffset &&
+              PXIeLiveRefTrailerOffset+sizeof(PXIeLiveRefTrailer)==PXIeLiveRefDataBytes);
 static_assert(Reader::span==2u*PXIeCrossStride && overlap==32);
+static_assert(PXIeLiveRefPairWords==40 && (PXIeLiveRefPairWords+2u*limit)*8<=PXIeLiveRefTrailerOffset);
+
+// Only empty object shells live across an ACK. There are distinct sets for
+// timestamps, the witness and the chosen frame size. Never hold a Mapping,
+// IOVA, PCI open, or command with DMA in progress while waiting on the host.
+template<class Backend>
+class Objects {
+    template<unsigned bytes> using Pool=dma::WindowObjects<Backend,0,bytes>;
+    Pool<dma::page> stamps;
+    Pool<PXIeWaveBufferBytes> anchors,shorts;
+    Pool<PXIeBulkBufferBytes> frames;
+    unsigned credit=0;
+    template<class Wave>
+    auto &select() {
+        static_assert(Wave::engine==1 && (Wave::slotSpan==Reader::span ||
+            (Wave::slotSpan==fast::slot && Wave::limit<=PXIeLiveRefLongBytes)));
+        if constexpr (Wave::limit==fast::shortSize) return anchors;
+        else if constexpr (Wave::limit==fast::longSize) return shorts;
+        else {
+            static_assert(Wave::limit==PXIeLiveRefMediumBytes || Wave::limit==PXIeLiveRefLongBytes);
+            return frames;
+        }
+    }
+public:
+    unsigned arms() const {return stamps.closed();}
+    unsigned reads() const {return anchors.closed()+shorts.closed()+frames.closed();}
+    unsigned reuse() const {
+        return arms()+reads()-unsigned(bool(arms()))-unsigned(bool(anchors.closed()))-
+            unsigned(bool(shorts.closed()))-unsigned(bool(frames.closed()));
+    }
+    void endLease() {
+        stamps.endLease();
+        anchors.endLease();
+        shorts.endLease();
+        frames.endLease();
+        credit=0;
+    }
+    template<class Create,class Acquire,class Check>
+    bool arm(dma::link::Result &r,Backend *&held,Create create,Acquire acquire,Check check) {
+        if (arms()>=PXIeLiveRefBatchLimit) return false;
+        return stamps.reference(r,held,create,acquire,check);
+    }
+    template<class Wave,class Access>
+    bool read(Wave &w,Access &access) {
+        if (!arms() || !w.liveSeek() || !w.validSeek() ||
+            access.retained() || !access.available() || !w.begin()) return false;
+        if constexpr (Wave::limit!=fast::shortSize) {
+            if (credit && credit!=Wave::limit) return false;
+            credit=Wave::limit;
+        }
+        if (!access.identify(w.bus)) {
+            w.bus.finished=true;
+            w.bus.fail(dma::link::Fault::context);
+            return false;
+        }
+        return select<Wave>().reference(w.bus,access.retained(),[&](){return access.create();},
+            [&](auto &window){access.transfer(w,window);},[&](){return w.ok() && access.available();});
+    }
+};
 
 struct Choice {
     uint32_t ordinal=0,key=0,tiles=0;
-    bool test=false,hold=false;
-    uint64_t token() const {
+    bool test=false,hold=false,batch=false,traverse=false;
+    unsigned quarter=0;
+    bool dual=false,incomplete=false;
+    unsigned holdoff=0;
+    record::LiveDepth depth() const {
+        return quarter ? record::LiveDepth{tiles,quarter}:record::LiveDepth{};
+    }
+    uint64_t baseToken() const {
+        if (batch) return traverse || test==hold ? 0:PXIeLiveRefBatch(ordinal,key,tiles,test);
+        if (traverse) return test && !hold ? PXIeLiveRefSpan(ordinal,key,tiles):0;
         return hold ? (test ? 0:PXIeLiveRefHold(ordinal,key,tiles)):PXIeLiveRefRequest(ordinal,key,tiles,test);
+    }
+    uint64_t token() const {
+        const auto t=PXIeLiveRefPosition(baseToken(),quarter);
+        return dual ? PXIeLiveRefHoldoff(t,incomplete,holdoff):((incomplete || holdoff) ? 0:t);
     }
     bool valid() const {
         PXIeSenseChoice p{};
-        if (!token() || !pxieInputLevel(key,1000,&p) || p.input>1 || p.rising>1 ||
+        PXIeTomicPosition pos{};
+        if (!token() || !pxieInputSetting(key,1000,&p,&pos) || p.input>1 || p.rising>1 ||
             p.levelUV%2500 || p.levelUV< -250000 || p.levelUV>250000 ||
-            key!=pxieInputSetpoint(1000,p.levelUV/2500,p.input,p.rising,PXIeStampAPI)) return false;
-        return !test || p.levelUV==(p.rising?-40000:40000);
+            (key&~0xc00u)!=pxieInputSetpoint(1000,p.levelUV/2500,p.input,p.rising,PXIeStampAPI)) return false;
+        const int32_t width=int32_t(pxieInputHysteresisPercent(key));
+        if (test && width && (!traverse || (p.rising?-p.levelUV:p.levelUV)+10000*width>70000))
+            return false;
+        return !test || (traverse ? (p.levelUV>=-60000 && p.levelUV<=60000) :
+                          p.levelUV==(p.rising?-40000:40000));
+    }
+    // Do not let an alternative reset threshold change the active DAC.
+    // Both plans are local calculations against the attached card's table.
+    bool plan(const uint8_t *data,unsigned bytes,PXIeTomicPlan &selected) const {
+        if (!valid() || !pxieInputPlanForPreset(data,bytes,key,PXIeRollingFront,&selected)) return false;
+        const auto width=pxieInputHysteresisPercent(key);
+        if (!width) return true;
+        PXIeSenseChoice p{};
+        PXIeTomicPlan automatic{};
+        if (!pxieInputLevel(key,1000,&p) ||
+            !pxieInputPlanForPreset(data,bytes,key&~0xc00u,PXIeRollingFront,&automatic) ||
+            automatic.offsetDAC!=selected.offsetDAC ||
+            (p.rising ? automatic.highDAC!=selected.highDAC:automatic.lowDAC!=selected.lowDAC)) return false;
+        const double delta=(selected.highV-selected.lowV)-(automatic.highV-automatic.lowV);
+        const double difference=delta-(double(width)/100.-.025);
+        return difference>=-.0015 && difference<=.0015;
     }
 };
 
 struct Journal {
     uint32_t ordinal=0;
-    bool pending=false;
+    bool pending=false,pairStamp=false;
     uint64_t lastReference=0;
     record::Handoff stopped{};
     bool select(uint64_t value,bool test,Choice &choice) const {
+        const unsigned wire=value>>56;
+        const bool spaced=wire>=0x60 && wire<=0x6e && (wire&3u)!=3;
+        const unsigned tag=spaced ? 0x5a+(wire&3u):wire;
+        const unsigned holdoff=spaced ? 1+(wire-0x60)/4:0;
+        const unsigned position=(value>>53)&7u;
+        if (position<3 || position>6) return false;
+        const bool dual=tag>=0x5a && tag<=0x5c;
         Choice c{uint32_t(value>>16),uint32_t(value&65535u),uint32_t((value>>48)&31u),test,
-                 (value>>56)==0x54};
+                 tag==0x54 || tag==0x59 || tag==0x5a, tag==0x59 || tag==0x58 || dual,
+                 tag==0x56,position-3,dual,tag==0x5c,holdoff};
         if (!value || c.token()!=value || !c.valid() || c.ordinal!=ordinal+1 ||
             (pending && (!ordinal || !stopped.fromRef ||
              !stopped.matches(stopped.raw,stopped.records)))) return false;
@@ -79,6 +195,42 @@ struct Journal {
     }
 };
 
+// The host copies this one frame before explicitly granting reuse of the
+// same CPU memory. There is no acknowledgement path to any device DMA.
+enum class Next {again,renew,stop,abandoned};
+template<class Timer>
+Next handoff(Timer &t,const PXIeLiveRefControl &control,PXIeLiveRefTrailer &mailbox,
+             uint32_t current,uint32_t previous,uint64_t begin,uint32_t maxArms,
+             const uint32_t *online,bool renewable=false) {
+    const auto now=t.nowUS();
+    if (!online || !__atomic_load_n(online,__ATOMIC_ACQUIRE) || !current || !maxArms ||
+        !mailbox.firstOrdinal || current<mailbox.leaseFirst || mailbox.leaseFirst<mailbox.firstOrdinal ||
+        current-mailbox.leaseFirst>=maxArms || (renewable && maxArms!=PXIeLiveRefBatchLimit) ||
+        (!renewable && mailbox.leaseFirst!=mailbox.firstOrdinal) ||
+        PXIeLiveRefConsumed(&control)!=previous || PXIeLiveRefPublished(&mailbox)!=previous ||
+        begin>mailbox.beganUS || mailbox.beganUS>mailbox.armedUS ||
+        mailbox.armedUS>mailbox.observedUS || mailbox.observedUS>mailbox.capturedUS ||
+        mailbox.capturedUS>mailbox.readUS || mailbox.readUS>now) return Next::abandoned;
+    const bool due=current-mailbox.leaseFirst+1>=maxArms || now-begin>=PXIeLiveRefBatchUS;
+    mailbox.renewalOffered=renewable && due;
+    mailbox.leaseBeganUS=begin;
+    mailbox.publishedUS=now;
+    PXIeLiveRefPublish(&mailbox,current);
+    for (unsigned i=0;i<600 && __atomic_load_n(online,__ATOMIC_ACQUIRE);++i) {
+        const auto elapsed=t.nowUS()-now;
+        const auto ack=PXIeLiveRefConsumed(&control);
+        if (elapsed>=PXIeLiveRefAckUS || (ack!=previous && ack!=current)) break;
+        if (ack==current) {
+            if (PXIeLiveRefCancelled(&control) || current>=UINT32_MAX-1) return Next::stop;
+            const auto accepted=PXIeLiveRefRenewal(&control);
+            if (accepted) return mailbox.renewalOffered && accepted==current ? Next::renew:Next::abandoned;
+            return due ? Next::stop:Next::again;
+        }
+        t.delayUS(i<32 ? 50:1000);
+    }
+    return Next::abandoned;
+}
+
 // A diagnostic requires a different selector AND a different ticket. Only
 // the selected input moves. Check state 5 and an empty event counter before
 // moving back to the calibrated centre. A normal arm has no step code.
@@ -87,13 +239,22 @@ struct DisconnectedStep {
     template<class Run> bool acquire(Run &t) {
         auto &e=t.b.e;
         if (e.channel>1 || e.profile.key()!=1000 || e.profile.loadMask || e.profile.acMask ||
-            e.selection!=pxieInputSetpoint(1000,e.rising?-16:16,e.channel,e.rising,PXIeStampAPI) ||
+            (!t.out.traverse && e.selection!=pxieInputSetpoint(1000,e.rising?-16:16,e.channel,e.rising,PXIeStampAPI)) ||
             !t.b.serial.identity(analogClock)) return false;
         const unsigned other=e.profile.bias[e.channel][e.rising?down:up];
         const unsigned mid=e.profile.bias[e.channel][center];
-        if (other<8192 || other>57344 || (e.rising?other+500>=mid:mid+500>=other) ||
-            !t.b.bias(e.channel,!e.rising)) return false;
+        if (other<8192 || other>57344 || (e.rising?other+500>=mid:mid+500>=other)) return false;
+        // For the repeated benchmark start from the identical centered
+        // state as a passive arm. Neither 30 ms DAC delay is in the gap.
         t.out.testBefore=other;
+        if (t.out.parked)
+            return !t.out.traverse && !t.out.heldReference &&
+                t.b.serial.offsets[e.channel]==mid && t.observe();
+        const auto before=t.b.c.timer.nowUS();
+        if (!t.b.bias(e.channel,!e.rising)) return false;
+        const auto elapsed=t.b.c.timer.nowUS()-before;
+        if (elapsed<30000 || elapsed>500000) return false;
+        t.out.biasUS=uint32_t(elapsed);
         return t.observe();
     }
     template<class Run> bool sample(Run &t) {
@@ -101,137 +262,197 @@ struct DisconnectedStep {
         auto &b=t.b;
         auto &c=b.c;
         auto &e=b.e;
-        if (s.testUS) return b.r.state==10 || b.r.state==6 || b.r.state==5;
-        if (b.r.state==3) return true;
+        const bool second=s.testUS && s.steps()==2;
+        auto &when=second ? s.secondTestUS:s.testUS;
+        auto &bias=second ? s.secondBiasUS:s.biasUS;
+        auto &cursor=second ? s.secondCursor:s.testCursor;
+        if (when) return b.r.state==10 || b.r.state==6 || b.r.state==5;
+        if (second && !bias && b.r.state==6) return true;
+        if (b.r.state==3) return !s.parked || !bias;
         uint32_t status=0;
-        uint64_t n=0;
+        const auto prior=cursor;
         if (b.r.state!=5 || !b.serial.command(2) || !b.serial.identity(analogClock) ||
-            !c.counts(s.testCursor,n) || n || s.testCursor<64 || s.testCursor%8 ||
-            !c.get(0x201f8,status) || !record::inputMatches(status,0) ||
-            b.serial.offsets[e.channel]!=s.testBefore) return false;
+            !c.counts(cursor,s.stepCount) || s.stepCount!=unsigned(second) ||
+            (second ? !s.secondProgress(c.timer.nowUS()-b.epoch) :
+             (cursor<64 || cursor%8 || cursor>=passive::counterLimit)) ||
+            !c.get(0x201f8,status) || !record::inputMatches(status,0)) return false;
         const auto elapsed=c.timer.nowUS()-b.epoch;
-        if (!elapsed || elapsed>=9000) return false;
-        s.testUS=uint32_t(elapsed);
-        return b.serial.input(e.channel,e.profile.bias[e.channel][center],latch,2) &&
-            b.serial.identity(analogClock) && b.serial.offsets[e.channel]==e.profile.bias[e.channel][center];
+        const unsigned start=second ? s.testUS+30000u:0u;
+        if (s.parked && !bias) {
+            if (elapsed<=start || elapsed>=start+(second?15000u:9000u) || prior ||
+                b.serial.offsets[e.channel]!=e.profile.bias[e.channel][center]) return false;
+            const auto before=c.timer.nowUS();
+            if (!b.bias(e.channel,!e.rising) || !b.serial.identity(analogClock) ||
+                b.serial.offsets[e.channel]!=s.testBefore) return false;
+            const auto spent=c.timer.nowUS()-before;
+            if (spent<30000 || spent>40000) return false;
+            bias=uint32_t(spent);
+            // A separate, later poll must still show ready with no event
+            // and advancing capture before stepping back through threshold.
+            return true;
+        }
+        if (b.serial.offsets[e.channel]!=s.testBefore || !elapsed ||
+            (s.parked ? (!prior || cursor<=prior || elapsed<=start+bias || elapsed>=start+(second?55000u:50000u)) :
+                        elapsed>=9000)) return false;
+        when=uint32_t(elapsed);
+        const unsigned target=e.profile.bias[e.channel][s.traverse?(e.rising?up:down):center];
+        return b.serial.input(e.channel,target,latch,2) && b.serial.identity(analogClock) &&
+            b.serial.offsets[e.channel]==target;
     }
 };
 
 // Allocated off the DriverKit stack. Only copy to client memory after the
 // event proof, witness, each seam, and the entire last DMA have passed.
-struct Sweep {
+template<unsigned N> struct Series {
+    static_assert(N==1 || N==2);
+    using Reader=fast::SlotReader<N>;
+    static constexpr unsigned headerWords=N==1 ? PXIeLiveRefWords:PXIeLiveRefPairWords;
+    static constexpr unsigned frameBytes=PXIeLiveRefLongBytes;
     Choice choice{};
-    Result result{};
-    fast::Segmented<1,true> index{};
+    passive::SlotOutcome<N> result{};
+    fast::Segmented<N,true> index{};
     Reader reader{};
-    fast::Frame frame{};
-    uint64_t header[words]{}, samples[limit]{};
+    fast::WindowFrame<frameBytes> frames[N]{};
+    unsigned skips[N]{},counts[N]{},seekWaits=0,confirmWaits=0,discarded=0;
+    uint64_t header[headerWords]{},scratch[fast::shortSize/8]{};
     uint32_t stage=0, maximumUS=0;
     fast::Controller::LastRead last{};
     bool hit() const {return result.status==passive::Status::recorded;}
     bool start(const Journal &book,uint64_t rollingStop,Choice c) {
-        if (stage || !c.valid() || !book.select(c.token(),c.test,choice)) return false;
+        if (stage || c.dual!=(N==2) || !c.valid() || !book.select(c.token(),c.test,choice)) return false;
         auto &h=result.frontend.edge.control.handoff;
         if (book.pending) h=book.stopped;
         else if (rollingStop) h={rollingStop,0,false};
         result.liveReference=true;
+        result.priorPairStamp=book.pairStamp && h.active();
+        result.liveDepth=choice.depth();
         result.heldReference=c.hold;
-        result.wait.window=choice.test ? 0:2;
+        result.traverse=c.traverse;
+        result.incompleteTest=c.incomplete;
+        result.wait.window=choice.test && !choice.batch ? 0:2;
+        result.wait.holdoff={choice.holdoff};
         stage=1;
         return true;
     }
     template<class Ref,class PCI,class Timer,class Backend>
     void arm(PCI *pci,uint8_t bar,Timer &timer,uint32_t *online,
-             const calibration::Result *cal,const analog::Sweep *prior,Backend &backend,Ref input={}) {
+             const calibration::Result *cal,const analog::Sweep *prior,Backend &backend,
+             sense::HeldFront *front,Ref input={}) {
         if (stage!=1) return;
         stage=2;
-        passive::Transfer<PCI,Timer,Ref,1> capture(pci,bar,timer,online,result);
+        passive::Transfer<PCI,Timer,Ref,N> capture(pci,bar,timer,online,result);
         capture.reference=input;
+        capture.front=front;
         capture.run(cal,prior,choice.key,backend);
         if (capture.b.c.available() && capture.b.serial.command(0) &&
             result.tested()==choice.test && (hit() || result.status==passive::Status::expired)) stage=3;
     }
     template<class PCI,class Timer,class Backend>
     void acquire(PCI *pci,uint8_t bar,Timer &timer,uint32_t *online,const calibration::Result *cal,
-                 const analog::Sweep *prior,Backend &backend,const PXIeLiveRefControl *control=nullptr) {
-        if (choice.hold!=(control!=nullptr)) return;
-        if (choice.hold) arm<HeldInput>(pci,bar,timer,online,cal,prior,backend,HeldInput{control});
-        else if (choice.test) arm<DisconnectedStep>(pci,bar,timer,online,cal,prior,backend);
-        else arm<passive::LocalInput>(pci,bar,timer,online,cal,prior,backend);
+                 const analog::Sweep *prior,Backend &backend,const PXIeLiveRefControl *control=nullptr,
+                 sense::HeldFront *front=nullptr) {
+        if ((choice.hold || choice.batch)!=(control!=nullptr) || choice.batch!=(front!=nullptr)) return;
+        if (choice.hold) arm<HeldInput>(pci,bar,timer,online,cal,prior,backend,front,HeldInput{control});
+        else if (choice.test) arm<DisconnectedStep>(pci,bar,timer,online,cal,prior,backend,front);
+        else arm<passive::LocalInput>(pci,bar,timer,online,cal,prior,backend,front);
+        if (front && (!front->active || !front->matchesView(result.frontend.edge))) stage=2;
     }
     bool check(const Journal &book) {
         const auto &e=result.frontend.edge;
         const auto &r=e.control;
         const auto &d=result.timing;
         if (stage!=3 || book.ordinal+1!=choice.ordinal || e.profile.key()!=1000 ||
+            !(result.liveDepth==choice.depth()) || result.wait.holdoff.code!=choice.holdoff ||
             e.selection!=choice.key || e.profile.acMask || e.profile.loadMask ||
             !record::inputMatches(r.status,0) || !record::inputMatches(result.latchedStatus,0) ||
             !idleReceiver(e.after) || e.active.output || e.after.output || r.emitted ||
-            r.afterRaw>=result.cursorBound() || r.afterRecords>1) return false;
+            r.afterRaw>=result.cursorBound() || r.afterRecords>N ||
+            choice.incomplete!=result.incompleteTest) return false;
         if (hit()) {
-            if (!result.received() || !index.parseLive(d.events,d.changed,e.bounds,result.wait.window,nullptr,choice.hold)) return false;
+            if (choice.incomplete || !result.received() ||
+                !index.parseLive(d.events,d.changed,e.bounds,result.wait.window,nullptr,choice.hold,choice.depth())) return false;
             const auto &a=*index.at(0);
             if ((book.lastReference && (a.start<=book.lastReference ||
                  a.start-book.lastReference<PXIeCrossPostTicks)) ||
                 (choice.test && result.testCursor>(a.reference-a.start)*64)) return false;
+            if constexpr (N==2) {
+                const auto &b=*index.at(1);
+                if (choice.test && result.secondCursor>(b.reference-b.start)*64) return false;
+            }
             reader.rearmed=d.liveHandoff;
-        } else if (choice.test || !result.noTransfer() || r.records || r.afterRecords ||
-                   r.state!=5 || (r.seen&~0x28u)) return false;
+        } else if ((choice.test && (!choice.incomplete || r.records!=1)) ||
+                   !result.noTransfer() || !result.idleStop()) return false;
         stage=4;
         return true;
     }
     template<class Run> bool read(Run run) {
         if (stage!=4) return false;
         if (!hit()) {stage=7;return true;}
-        const auto &a=*index.at(0);
+        for (unsigned j=0;j<N;++j) {
+            const auto before=reader.transfers;
+            if (!readSegment(j,run)) return false;
+            counts[j]=reader.transfers-before;
+            if (counts[j]<2 || counts[j]>4) return false;
+        }
+        stage=7;
+        return true;
+    }
+    template<class Run> bool readSegment(unsigned j,Run &run) {
+        if (j>=N || !index.at(j) || stage!=(j?6u:4u) || counts[j] || (j && !counts[j-1])) return false;
+        const auto &a=*index.at(j);
         const unsigned n=choice.tiles*tile;
-        const uint64_t middle=a.first+a.origin.before();
-        if (middle<n/2 || n>limit || n<tile) return false;
-        const uint64_t first=middle-n/2, base=first/16*16;
-        const unsigned skip=unsigned(first-base);
-        const uint64_t anchor=middle/16*16-tile/2;
-        fast::Controller::WaveBuffers<1> buffers;
+        const uint64_t middle=a.referenceGroup();
+        if (!(a.live==choice.depth()) || n>limit || n<tile) return false;
+        const unsigned visible=a.live.enabled()?a.live.visibleBefore():n/2;
+        if (middle<visible) return false;
+        const uint64_t first=middle-visible, base=first/16*16;
+        skips[j]=unsigned(first-base);
+        uint64_t anchor=middle/16*16-tile/2;
+        if (a.live.enabled()) {
+            fast::Request witness,full;
+            if (!a.template liveWindows<Reader::span>(witness,full) || full.logical!=base*8) return false;
+            anchor=witness.logical/8;
+        }
+        if (choice.tiles==1) return readPair<typename Reader::Deep>(j,a,anchor,base,n,run);
+        if (choice.tiles==4) return readPair<Wide<PXIeLiveRefMediumBytes>>(j,a,anchor,base,n,run);
+        if (choice.tiles==16) return readPair<Wide<PXIeLiveRefLongBytes>>(j,a,anchor,base,n,run);
+        return false;
+    }
+    template<unsigned bytes> using Wide=dma::WaveTransfer<true,true,false,false,N,false,true,0,bytes>;
+    template<class W> struct Pair {using Witness=typename Reader::Witness;using Deep=W;};
+    // The first read independently witnesses 4096 points including REF.
+    // The second covers the entire requested frame, even at the largest
+    // setting. Either read may need two separately guarded DMAs at a wrap.
+    template<class Deep,class Run>
+    bool readPair(unsigned j,const fast::Record &a,uint64_t anchor,uint64_t base,unsigned n,Run &run) {
+        const auto skip=skips[j];
+        auto &frame=frames[j];
+        frame.segment=j;
+        constexpr unsigned capacity=Deep::limit/8;
+        static_assert(Deep::slotSpan==Reader::span && Deep::limit%128==0);
+        if (skip>=16 || n+skip>capacity || anchor<base || anchor-base>capacity-fast::shortSize/8 ||
+            (!Deep::bulkWindow ? n!=tile : n+overlap!=capacity)) return false;
+        fast::Controller::WaveBuffers<N,Pair<Deep>> buffers;
         auto get=[&](auto tag,unsigned slot,unsigned seek,bool resume) {
             last.requested(slot,seek);
             auto fetch=[&](auto &w) {
+                w.liveRefWindow=true;
                 const bool ok=run(w);
                 last.remember(w);
+                if (w.deferred53) ++seekWaits;
+                if (w.discardedSeek) {++confirmWaits;discarded=w.discardedSeek;}
                 if (maximumUS<w.bus.masterUS) maximumUS=w.bus.masterUS;
                 return ok;
             };
             return buffers.read(tag,slot,seek,resume,fetch);
         };
         stage=5;
-        if (!reader.focus<Reader::Witness>(a,anchor*8,frame,get)) return false;
-        constexpr unsigned step=PXIeStreamBlockBytes/8, length=fast::shortSize/8;
-        static_assert(step+overlap==fast::longSize/8 && length==tile+overlap);
-        uint64_t *witness=scratch;
-        __builtin_memcpy(witness,frame.data,fast::shortSize);
+        if (!reader.template focus<typename Reader::Witness>(a,anchor*8,frame,get)) return false;
+        __builtin_memcpy(scratch,frame.data,fast::shortSize);
         stage=6;
-        unsigned matched=0,delivered=0;
-        for (unsigned j=0;j<n;j+=step) {
-            const auto where=base+j;
-            if (!reader.focus<Reader::Deep>(a,where*8,frame,get)) return false;
-            if (j && __builtin_memcmp(tail,frame.data,overlap*8)) return false;
-            __builtin_memcpy(tail,frame.data+step,overlap*8);
-            const unsigned keep=n-j<step?n-j:step;
-            const unsigned offset=j ? 0:skip;
-            const unsigned end=j+keep==n?keep+skip:keep;
-            if (offset>=end || end>step+overlap || delivered+end-offset>n) return false;
-            __builtin_memcpy(samples+delivered,frame.data+offset,(end-offset)*8);
-            delivered+=end-offset;
-            // The witness may straddle a pair of long reads.
-            const auto next=anchor+matched;
-            if (matched<length && next<where+step+overlap) {
-                if (next<where) return false;
-                const auto available=unsigned(where+step+overlap-next);
-                const auto take=available<length-matched?available:length-matched;
-                if (__builtin_memcmp(witness+matched,frame.data+unsigned(next-where),take*8)) return false;
-                matched+=take;
-            }
-        }
-        if (delivered!=n || matched!=length || !maximumUS || reader.transfers!=last.number) return false;
-        stage=7;
+        if (!reader.template focus<Deep>(a,base*8,frame,get) ||
+            __builtin_memcmp(scratch,frame.data+(anchor-base),fast::shortSize) ||
+            !maximumUS || reader.transfers!=last.number) return false;
         return true;
     }
     bool finish(Journal &book,uint64_t id,Page &page,uint64_t *reply) {
@@ -256,31 +477,40 @@ struct Sweep {
         header[12]=pair(r.polls,maximumUS);
         header[13]=r.afterRaw;
         header[14]=book.lastReference;
-        header[15]=hit()?index.at(0)->reference:0;
+        header[15]=hit()?index.at(N-1)->reference:0;
         if (hit()) for (unsigned i=0;i<5;++i) header[16+i]=d.events[i];
         header[21]=choice.hold ? uint64_t(result.cancelled):result.testCursor;
         header[22]=pair(result.testUS,result.testBefore);
         header[23]=pair(r.ratio,d.zeroCreditChecks);
         header[24]=r.initialRaw;
-        header[25]=r.initialRecords;
+        header[25]=pair(uint32_t(r.initialRecords),r.handoff.clearedRecord(r.initialRaw,r.initialRecords)
+                        ? 6:r.handoff.fromPair ? 2:0);
         header[26]=pair(e.clockBefore,e.clockActive);
         header[27]=pair(e.commands,e.serialWrites);
         header[28]=pair(result.armUS,r.emitted);
         header[29]=r.raw;
         header[30]=pair(uint32_t(r.afterRecords),result.latchProof);
         header[31]=pair(d.bus.masterUS,e.waitUS);
+        if constexpr (N==2) {
+            if (hit()) for (unsigned i=0;i<5;++i) header[32+i]=d.events[5+i];
+            header[37]=pair(counts[0],counts[1]);
+            header[38]=result.secondCursor;
+            header[39]=pair(result.secondTestUS,result.secondBiasUS);
+        }
         page.clear();
-        auto *dst=reinterpret_cast<unsigned char *>(&page);
-        if (n) __builtin_memcpy(dst+sizeof header,samples,n*8);
+        auto *dst=reinterpret_cast<unsigned char *>(page.contents);
+        if (n) for (unsigned j=0;j<N;++j)
+            __builtin_memcpy(dst+sizeof header+j*n*8,frames[j].data+skips[j],n*8);
         __builtin_memcpy(dst,header,sizeof header);
         __builtin_memcpy(reply,header,sizeof(uint64_t)*16);
         book.ordinal=choice.ordinal;
         book.pending=true;
-        book.stopped={r.afterRaw,r.afterRecords,false,true};
+        book.pairStamp=hit() ? N==2:d.preArmCount==80;
+        book.stopped={r.afterRaw,r.afterRecords,false,true,N==2};
         if (hit()) book.lastReference=header[15];
         stage=8;
         return true;
     }
-    uint64_t scratch[fast::shortSize/8]{},tail[overlap]{};
 };
+using Sweep=Series<1>;
 } // namespace topaz::analog::liveRef

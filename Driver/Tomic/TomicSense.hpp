@@ -128,9 +128,74 @@ inline bool permits(const Report *p,uint64_t selector) {
         selector<PXIeCalibrationFirst+PXIeCalibrationPages);
 }
 
+// Owned by one driver invocation, never by the user client. There is no
+// warm state across calls, disconnects, Stop or a change of comparator.
+struct HeldFront {
+    Profile saved{};
+    uint32_t key=0,channel=0;
+    bool active=false;
+    bool matchesView(const FullEdge &e) const {
+        return active && key && key==e.selection && channel<2 && channel==e.channel &&
+            saved.key()==1000 && !saved.loadMask && !saved.acMask && saved.sameInputs(e.profile) &&
+            saved.low[channel]==e.profile.low[channel] && saved.high[channel]==e.profile.high[channel];
+    }
+    template<class Receiver> bool take(Receiver &b) {
+        auto &s=b.serial;
+        if (!matchesView(b.e) || s.selecting || s.touched || s.writes || s.uncertain ||
+            s.returned || !s.identity()) return false;
+        s.activePreset=saved.key();
+        for (unsigned i=0;i<2;++i) {
+            s.offsets[i]=saved.bias[i][center];
+            s.capacitors[i]=s.targets[i]=saved.cap[i];
+        }
+        s.touched=3;
+        s.selecting=true;
+        b.e.source=true;
+        active=false;
+        return true;
+    }
+    template<class Receiver> bool keep(const Receiver &b) {
+        const auto &e=b.e;
+        const auto &s=b.serial;
+        if (active || !e.selection || e.channel>1 || !e.fixedRoute() ||
+            !idleReceiver(e.after) || e.profile.key()!=1000 || e.profile.loadMask || e.profile.acMask ||
+            !s.selecting || s.uncertain || s.returned || s.touched!=3 || s.activePreset!=1000 ||
+            s.loadMask || s.dcLatch!=latch || s.applied || s.latchProof()) return false;
+        for (unsigned i=0;i<2;++i)
+            if (s.offsets[i]!=e.profile.bias[i][center] || s.capacitors[i]!=e.profile.cap[i] ||
+                s.targets[i]!=e.profile.cap[i]) return false;
+        saved=e.profile;
+        key=e.selection;
+        channel=e.channel;
+        active=true;
+        return true;
+    }
+    // Release needs no ARM and cannot read a record or enable bus mastering.
+    template<class PCI,class Timer>
+    bool release(PCI *pci,uint8_t bar,Timer &timer,uint32_t *online) {
+        if (!active || !pci || !online || !__atomic_load_n(online,__ATOMIC_ACQUIRE)) return false;
+        FullEdge e{};
+        Detect<PCI,Timer,record::Layout::shared,1> b(pci,bar,timer,e,online);
+        e.profile=saved; e.channel=channel; e.selection=key;
+        auto &s=b.serial;
+        auto &c=b.c;
+        auto &r=b.r;
+        if (!r.begin() || !s.command(0)) return false;
+        c.start=timer.nowUS();
+        c.cleaning=true; c.cleanupStart=c.start;
+        bool ok=s.set(2) && s.identity() && c.health() && e.after.read(c) && idleReceiver(e.after) &&
+            take(b) && s.restoreSource() && b.levels(false) && s.release() &&
+            s.condition(2,cold,0) && s.identity() && c.health() && s.returned &&
+            !s.touched && !s.uncertain && !s.latchProof() && r.error==Error::none;
+        const bool restored=__atomic_load_n(online,__ATOMIC_ACQUIRE) && s.set(0);
+        return ok && restored && !active;
+    }
+};
+
 template<class Receiver>
-bool prepare(Receiver &b,record::Origin origin={},record::Holdoff holdoff={},bool series=false,unsigned window=0) {
-    if (window && series) return false;
+bool prepare(Receiver &b,record::Origin origin={},record::Holdoff holdoff={},bool series=false,unsigned window=0,
+             HeldFront *held=nullptr,record::LiveDepth depth={}) {
+    if ((window || depth.enabled()) && series) return false;
     auto &e=b.e;
     auto &r=b.r;
     auto &c=b.c;
@@ -142,11 +207,15 @@ bool prepare(Receiver &b,record::Origin origin={},record::Holdoff holdoff={},boo
         !s.identity() ||
         !c.get(0x20e00,e.clockBefore) || e.clockBefore!=PXIeClockControl) return r.fail(Error::unsafe);
     e.stage=2;
-    if (!c.setup(true,origin,holdoff,window) || !s.command(2)) return false;
+    if (!c.setup(true,origin,holdoff,window,depth) || !s.command(2)) return false;
     r.stage=record::Stage::arm;
     uint32_t stopped=0;
-    if (!c.stop(stopped,true) || !s.selectNormal() || !s.enable(e.profile) ||
-        !b.select() || !b.mux()) return false;
+    if (!c.stop(stopped,true)) return false;
+    if (held && held->active) {
+        if (!r.handoff.fromRef || !idleReceiver(e.before) || !held->take(b) ||
+            !c.put(0x20e0c,e.rising?0x20002c:0x20002e)) return r.fail(Error::context);
+    } else if (!s.selectNormal() || !s.enable(e.profile) || !b.select()) return false;
+    if (!b.mux()) return false;
     for (unsigned i=0;i<2;++i)
         if (s.offsets[i]!=e.profile.bias[i][center] || s.capacitors[i]!=e.profile.cap[i])
             return r.fail(Error::context);

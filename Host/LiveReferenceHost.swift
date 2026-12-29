@@ -1,10 +1,155 @@
 #if PXIE_NATIVE_DESK && os(macOS)
 import Foundation
+import Darwin
+
+/// The per-port key limits preference growth. It is not the identity
+/// check: a different service, boot, EEPROM image or device cannot reuse it.
+enum LiveRefAlignmentCache {
+    static let boot:String = {
+        var buffer=[CChar](repeating:0,count:64),n=buffer.count
+        guard sysctlbyname("kern.bootsessionuuid",&buffer,&n,nil,0)==0,n==37,
+              let uuid=UUID(uuidString:String(cString:buffer)) else {return ""}
+        return uuid.uuidString
+    }()
+    private static func key(_ id:FleetBinding,_ source:LiveRefComparator)->String {
+        "LiveRef.v3.\(id.port).CH\(source.input).\(source.rising ? "rise":"fall")"
+    }
+    static func load(_ id:FleetBinding,source:LiveRefComparator,hash:String?=nil)->LiveRefCorrection? {
+        guard source.valid,let data=UserDefaults.standard.data(forKey:key(id,source)),data.count<=32768,
+              let entry=try? JSONDecoder().decode(LiveRefAlignment.self,from:data),entry.source==source else {return nil}
+        return try? entry.checked(for:id,boot:boot,hash:hash ?? entry.tableSHA256)
+    }
+    static func save(_ entry:LiveRefAlignment)throws->LiveRefCorrection {
+        let correction=try entry.checked(for:entry.id,boot:boot,hash:entry.tableSHA256)
+        let data=try JSONEncoder().encode(entry)
+        guard data.count<=32768 else {throw LiveRefAlignment.invalid}
+        UserDefaults.standard.set(data,forKey:key(entry.id,entry.source))
+        guard load(entry.id,source:entry.source,hash:entry.tableSHA256)==correction else {throw LiveRefAlignment.invalid}
+        return correction
+    }
+}
+
+/// One exclusive device lease, one immutable table. Each transition is
+/// independently stopped, unmapped from DMA and verified by the host.
+final class LiveRefCalibrationRun {
+    let id:FleetBinding
+    let source:LiveRefComparator
+    private var rows=[LiveRefAlignment.Point]()
+    private var hash:String?
+    private(set) var result:LiveRefAlignment?
+    init(_ id:FleetBinding,source:LiveRefComparator) {self.id=id;self.source=source}
+    func request(_ steps:Int)->LiveRefSettings {
+        LiveRefSettings(id:id,input:source.input,rising:source.rising,steps:steps,points:65536,
+                        diagnostic:true,traverse:true)
+    }
+    var first:LiveRefSettings {request(LiveRefAlignment.fit[0])}
+    func next(_ frame:LiveRefFrame,hash:String)throws->LiveRefSettings? {
+        guard result==nil,hash.utf8.count==64,self.hash==nil || self.hash==hash,
+              let expected=try LiveRefAlignment.nextStep(rows),frame.settings==request(expected)
+        else {throw LiveRefAlignment.invalid}
+        self.hash=hash
+        rows.append(try LiveRefAlignment.Point.measure(frame))
+        if let next=try LiveRefAlignment.nextStep(rows) {return request(next)}
+        result=LiveRefAlignment(id:id,tableSHA256:hash,boot:LiveRefAlignmentCache.boot,points:rows,source:source)
+        return nil
+    }
+}
+
+/// The blocking scalar method owns the front end. A second host thread
+/// drains immutable copies. Always join the method before unmapping.
+private final class LiveRefCall:@unchecked Sendable {
+    private let done=DispatchGroup()
+    private var result:Result<[UInt64],Error>?
+    init(_ call:@escaping ()throws->[UInt64]) {
+        done.enter()
+        let thread=Thread { [self] in
+            result=Result {try call()}
+            done.leave()
+        }
+        thread.name="ScopeDesk.Live.trigger"
+        thread.qualityOfService = .userInitiated
+        thread.start()
+    }
+    func joined(waitUS:Int=0)->Bool {
+        done.wait(timeout:.now()+(.microseconds(waitUS))) == .success
+    }
+    func finish()throws->[UInt64] {
+        done.wait()
+        guard let result else {throw LiveRefFrame.invalid}
+        return try result.get()
+    }
+}
+
+enum LiveRefDrain {
+    static func run(decoder:LiveRefDecoder,control:UnsafeMutablePointer<PXIeLiveRefControl>,
+                    address:UnsafeRawPointer,first:Int,prior:UInt64,stop:StreamStop,
+                    call:@escaping ()throws->[UInt64],
+                    receive:(LiveRefFrame)throws->Bool)throws->(LiveRefFrame,Bool) {
+        let t=address.advanced(by:PXIeLiveRefTrailerOffset).assumingMemoryBound(to:PXIeLiveRefTrailer.self)
+        let bad=LiveRefFrame.invalid
+        var seen=PXIeLiveRefPublished(t)
+        guard first>0,seen==0 || Int(seen)==first-1,PXIeLiveRefConsumed(control)==seen else {throw bad}
+        var last:LiveRefFrame?,again=true
+        let job=LiveRefCall(call)
+        // Do not call outward while the driver is waiting on an ACK
+        // unless a full CPU copy and all receipt checks have succeeded.
+        do {
+            while true {
+                let number=PXIeLiveRefPublished(t)
+                if number==seen {
+                    // Bound the handoff latency. A final release/acquire
+                    // pair covers the race between completion and this poll.
+                    if job.joined(waitUS:350) && PXIeLiveRefPublished(t)==seen {break}
+                    continue
+                }
+                let ordinal=(last?.ordinal ?? (first-1))+1
+                guard again,ordinal==number,PXIeLiveRefConsumed(control)==seen else {throw bad}
+                let cycle=try LiveRefCycle(t.pointee,first:first,ordinal:ordinal)
+                if let old=last?.cycle,cycle.gap(after:old)==nil {throw bad}
+                let reply=FullAnalogAudit.words(Data(bytes:address,count:128),0,16)
+                let groups=Int(reply[3]&0xffffffff)
+                guard groups==0 || groups==decoder.settings.points/2 else {throw bad}
+                let bytes=(decoder.settings.headerWords+groups*decoder.settings.segments)*8
+                guard bytes<=PXIeLiveRefTrailerOffset else {throw bad}
+                let frame=try decoder.decode(reply,Data(bytes:address,count:bytes),ordinal:ordinal,
+                                             prior:last?.lastReference ?? prior,
+                                             stopRequested:stop.requested,cycle:cycle)
+                guard PXIeLiveRefPublished(t)==number,last.map({frame.follows($0)}) != false else {throw bad}
+                last=frame
+                again=try receive(frame) && !frame.cancelled && !stop.requested
+                // Renew only a normal passive receiver, after a verified
+                // ordinal and a fresh lookup of this exact driver instance.
+                // The driver sees this grant before the release-store ACK.
+                if again && cycle.renewalOffered {
+                    let s=decoder.settings
+                    guard s.batch,s.hold,!s.diagnostic,
+                          try Chassis.driverBinding(s.id.registryID)==s.id.serviceID else {throw SD200Plan.changed}
+                    again = !stop.requested
+                }
+                PXIeLiveRefRenew(control,again && cycle.renewalOffered ? number:0)
+                if !again {PXIeLiveRefCancel(control)}
+                seen=number
+                PXIeLiveRefAcknowledge(control,number)
+            }
+            let reply=try job.finish()
+            guard let frame=last,frame.header.prefix(16).elementsEqual(reply),
+                  PXIeLiveRefPublished(t)==seen,PXIeLiveRefConsumed(control)==seen else {throw bad}
+            return (frame,again)
+        } catch {
+            // A missing ACK has a finite driver timeout. Never acknowledge
+            // a rejected frame. STOP alone cannot authorize another arm.
+            PXIeLiveRefCancel(control)
+            _=try? job.finish()
+            throw error
+        }
+    }
+}
 
 /// Shared by the desktop and the signed commissioning CLI. Run on a worker.
 /// A lease and a process lock cover the same device, including final unmap.
 enum LiveRefRun {
     static func run(_ settings:LiveRefSettings,stop:StreamStop,generation:UUID,
+                    calibration:LiveRefCalibrationRun?=nil,
                     receive:(LiveRefFrame)throws->Bool) throws {
         try SD200Plan.checkedHost()
         let id=settings.id
@@ -19,12 +164,29 @@ enum LiveRefRun {
         defer {ProcessInfo.processInfo.endActivity(activity)}
         guard !stop.requested,!lease.cancelled(id) else {return}
         do {
-            try TopazClient(module:id).liveReference(settings,lease:lease,stop:stop,receive:receive)
+            try TopazClient(module:id).liveReference(settings,lease:lease,stop:stop,
+                                                      calibration:calibration,receive:receive)
             try SD200Plan.checkedHost()
         } catch {
-            if let reason=lease.failure(error,for:id) {failures[id]=reason}
+            if !(error is LiveRefAlignment.Rejected),let reason=lease.failure(error,for:id) {failures[id]=reason}
             throw error
         }
+        if let calibration {
+            guard !stop.requested,!lease.cancelled(id),let entry=calibration.result,
+                  try Chassis.driverBinding(id.registryID)==id.serviceID else {throw LiveRefAlignment.invalid}
+            _=try LiveRefAlignmentCache.save(entry)
+        }
+    }
+    static func calibrate(_ id:FleetBinding,source:LiveRefComparator,stop:StreamStop,generation:UUID,
+                          receive:(LiveRefFrame)->Void)throws->LiveRefAlignment {
+        let run=LiveRefCalibrationRun(id,source:source)
+        guard source.valid,!LiveRefAlignmentCache.boot.isEmpty else {throw LiveRefAlignment.invalid}
+        try self.run(run.first,stop:stop,generation:generation,calibration:run) {frame in
+            receive(frame)
+            return true
+        }
+        guard let result=run.result else {throw LiveRefAlignment.invalid}
+        return result
     }
 }
 
@@ -93,14 +255,23 @@ enum LiveRefCLI {
     }
     struct Receipt:Encodable {
         let ordinal:Int,triggered:Bool,cancelled:Bool,waitUS:Int,elapsedUS:Int,pointsPerInput:Int,reads:Int
+        let pretriggerPoints:Int,preTicks:Int,postTicks:Int
         let reference:UInt64?,tdcOffsetPS:Double?,diagnosticStepUS:Int
         let activeMV:Double,rearmMV:Double
+        let cycle:LiveRefCycle?
         let signals:[Signal]
         let proof:[String]
         // A single explicitly requested, disconnected diagnostic can be
         // audited from stdout. Passive/Normal streams only keep data in RAM.
         let diagnosticSamples:Data?
         let diagnosticScales:[CenteredLevels.Scale]?
+        let partial:Bool
+        let firstReference:UInt64?
+        let firstTDCOffsetPS:Double?
+        let firstSignals:[Signal]?
+        let firstDiagnosticSamples:Data?
+        let restartTicks,idleTicks:UInt64?
+        let spacingNS:Double?
         init(_ f:LiveRefFrame) {
             ordinal=f.ordinal
             triggered=f.hit
@@ -108,45 +279,128 @@ enum LiveRefCLI {
             waitUS=f.waitUS
             elapsedUS=f.elapsedUS
             pointsPerInput=f.points
+            pretriggerPoints=f.settings.visibleBefore
+            preTicks=f.settings.leadTicks
+            postTicks=f.settings.trailTicks
             reads=f.transfers
             reference=f.timing?.referenceTicks
             tdcOffsetPS=f.timing?.nominalOffsetPS
             diagnosticStepUS=Int(f.header[22]&0xffffffff)
             activeMV=f.activeMV
             rearmMV=f.rearmMV
+            cycle=f.cycle
             signals=f.hit ? [Signal(f,0),Signal(f,1)]:[]
             proof=f.header.map {"0x"+String($0,radix:16)}
-            diagnosticSamples=f.settings.diagnostic ? f.bytes:nil
-            diagnosticScales=f.settings.diagnostic ? f.scales:nil
+            diagnosticSamples=f.settings.diagnostic && f.hit ? f.bytes:nil
+            diagnosticScales=f.settings.diagnostic && f.hit ? f.scales:nil
+            partial=f.partial
+            firstReference=f.pair?.timing.referenceTicks
+            firstTDCOffsetPS=f.pair?.timing.nominalOffsetPS
+            firstSignals=f.firstFrame.map {[Signal($0,0),Signal($0,1)]}
+            firstDiagnosticSamples=f.settings.diagnostic ? f.pair?.bytes:nil
+            restartTicks=f.pair?.restartTicks
+            idleTicks=f.pair?.idleTicks
+            spacingNS=f.pair?.spacingNS
         }
     }
     struct Summary:Encodable {
         let module:FleetBinding
-        let diagnostic:Bool,hold:Bool,input:Int,rising:Bool,levelMV:Double
+        let diagnostic:Bool,hold:Bool,batch:Bool,traverse:Bool,input:Int,rising:Bool,levelMV:Double
         let seconds:Double
         let receipts:[Receipt]
         let hits:Int
         let verifiedUnmap:Bool
+        let programmedMV:Double
+        let correction:LiveRefCorrection?
+        let shortPretriggerPercent:Int?
+        let hysteresisPercent:Int
+        let holdoffUS:Int
+        let segmentsPerArm,partialArms,records:Int
+        let incompleteTest:Bool
+    }
+    struct AlignmentReport:Encodable {
+        let module:FleetBinding
+        let correction:LiveRefCorrection
+        let points:[LiveRefAlignment.Point]
+        let receipts:[Receipt]
+        let verifiedUnmap:Bool
+    }
+    static func calibrate(_ args:[String],stop:StreamStop)throws->AlignmentReport {
+        guard (args.count==4 || args.count==6),args[0]=="live-ref-calibrate-disconnected" else {throw LiveRefAlignment.invalid}
+        var source=LiveRefComparator.ch1Falling
+        if args.count==6 {
+            guard let input=Int(args[4]),(0...1).contains(input),["rising","falling"].contains(args[5])
+            else {throw LiveRefAlignment.invalid}
+            source=LiveRefComparator(input:input,rising:args[5]=="rising")
+        }
+        let id=try pin(args)
+        var frames=[LiveRefFrame]()
+        let entry=try LiveRefRun.calibrate(id,source:source,stop:stop,generation:FleetNative.coordinator.generation) {
+            frames.append($0)
+        }
+        let correction=try entry.checked(for:id,boot:LiveRefAlignmentCache.boot,hash:entry.tableSHA256)
+        return AlignmentReport(module:id,correction:correction,points:entry.points,
+                               receipts:frames.map(Receipt.init),verifiedUnmap:true)
     }
     static func run(_ args:[String],stop:StreamStop) throws -> Summary {
-        let id=try pin(args),diagnostic=args[0]=="live-ref-test-disconnected"
-        guard args.count==9,["rising","falling"].contains(args[5]),let input=Int(args[4]),
+        let id=try pin(args),diagnostic=args[0].hasSuffix("-disconnected")
+        let bench=args[0]=="live-ref-bench-disconnected",fast=args[0]=="live-ref-fast"
+        let span=args[0]=="live-ref-span-disconnected"
+        guard (9...13).contains(args.count),["rising","falling"].contains(args[5]),let input=Int(args[4]),
               let uv=SenseChoice.microvolts(args[6]),uv%2500==0,
-              let points=Int(args[7]),let cycles=Int(args[8]),(1...(diagnostic ? 1:1000)).contains(cycles)
+              let points=Int(args[7]),let cycles=Int(args[8]),(1...(bench ? 64:diagnostic ? 1:1000)).contains(cycles)
         else {throw LiveRefFrame.invalid}
-        let s=LiveRefSettings(id:id,input:input,rising:args[5]=="rising",steps:uv/2500,points:points,
-                              diagnostic:diagnostic,hold:args[0]=="live-ref-hold")
+        var s=LiveRefSettings(id:id,input:input,rising:args[5]=="rising",steps:uv/2500,points:points,
+                              diagnostic:diagnostic,hold:args[0]=="live-ref-hold" || fast,
+                              batch:bench || fast,traverse:span)
+        var options=args.dropFirst(9)
+        if options.last=="pair" || options.last=="incomplete" {
+            s.dual=true
+            s.incompleteTest=options.last=="incomplete"
+            guard (fast || bench),!s.incompleteTest || (bench && cycles==1) else {throw LiveRefFrame.invalid}
+            options=options.dropLast()
+            if let word=options.last,let spacing=InputHoldoff.allCases.first(where:{$0.suffix.first==word}) {
+                s.holdoff=spacing
+                options=options.dropLast()
+            }
+        }
+        if let key=options.first,let q=["pre25":1,"pre50":2,"pre75":3][key] {
+            s.quarter=q
+            options=options.dropFirst()
+        }
+        if let key=options.first {
+            guard options.count==1,let width=InputHysteresis.allCases.first(where:{$0.argument==key})
+            else {throw LiveRefFrame.invalid}
+            s.hysteresis=width
+        }
+        if !diagnostic,(-16...16).contains(s.steps) {
+            s.correction=LiveRefAlignmentCache.load(id,source:s.source)
+        }
         guard s.choice != nil else {throw LiveRefFrame.invalid}
         var reports=[Receipt]()
+        // Limit retained ADC data to the explicit bench (at most 16 MiB).
+        // Do not scan voltages, interpolate crossings or encode a receipt
+        // between a copied diagnostic and the driver acknowledgement.
+        var steps=[LiveRefFrame]()
+        if bench {steps.reserveCapacity(cycles)}
         let start=ProcessInfo.processInfo.systemUptime
         try LiveRefRun.run(s,stop:stop,generation:FleetNative.coordinator.generation) {frame in
+            if bench {steps.append(frame);return steps.count<cycles}
             reports.append(Receipt(frame))
             return reports.count<cycles
         }
+        let duration=ProcessInfo.processInfo.systemUptime-start
+        if bench {reports=steps.map(Receipt.init)}
         guard !reports.isEmpty,reports.count==cycles || stop.requested else {throw SD200Plan.changed}
-        return Summary(module:id,diagnostic:diagnostic,hold:s.hold,input:input,rising:s.rising,levelMV:s.levelMV,
-                       seconds:ProcessInfo.processInfo.systemUptime-start,receipts:reports,
-                       hits:reports.filter(\.triggered).count,verifiedUnmap:true)
+        return Summary(module:id,diagnostic:diagnostic,hold:s.hold,batch:s.batch,traverse:s.traverse,
+                       input:input,rising:s.rising,levelMV:s.levelMV,
+                       seconds:duration,receipts:reports,
+                       hits:reports.filter(\.triggered).count,verifiedUnmap:true,
+                       programmedMV:s.programmedMV,correction:s.correction,
+                       shortPretriggerPercent:s.quarter>0 ? s.quarter*25:nil,hysteresisPercent:s.hysteresis.percent,
+                       holdoffUS:s.holdoff.us,
+                       segmentsPerArm:s.segments,partialArms:reports.filter(\.partial).count,
+                       records:reports.filter(\.triggered).count*s.segments,incompleteTest:s.incompleteTest)
     }
 }
 #endif

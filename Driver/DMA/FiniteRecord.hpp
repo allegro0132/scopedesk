@@ -53,20 +53,34 @@ constexpr bool inputMatches(uint32_t word,unsigned loadMask) {
 struct Handoff {
     uint64_t raw=0, records=0;
     bool fromBuffer=false;
-    // Only the sealed, single-record Live REF controller supplies this
-    // predecessor. A quiet STOP can legitimately clear both counters.
-    bool fromRef=false;
-    bool active() const {return fromBuffer || raw || fromRef;}
+    // Only a sealed Live REF predecessor can introduce the pair flag.
+    // A partial STOP can have both a count of one and a byte cursor.
+    bool fromRef=false,fromPair=false,rollingAfterPartial=false;
+    bool active() const {return fromBuffer || raw || fromRef || fromPair || rollingAfterPartial;}
+    bool partialPair() const {
+        return ((fromRef && fromPair && !fromBuffer && !rollingAfterPartial) ||
+                (rollingAfterPartial && fromBuffer && !fromRef && !fromPair)) &&
+            records==1 && raw>=64 && !(raw%8) &&
+            raw<uint64_t(PXIeLiveRefStrideLimit)*PXIeCrossStride;
+    }
+    // Programming a fresh segment limit resets the number of complete
+    // records independently of the byte cursor. Never accept a different
+    // nonzero cursor, even after a wrap or a change of capture mode.
+    bool clearedRecord(uint64_t bytes,uint64_t count) const {
+        return !count && bytes==raw && partialPair();
+    }
     bool matches(uint64_t bytes,uint64_t count) const {
-        if (!active() || PXIeStampAPI<PXIeHandoffAPI) return false;
+        if (!active() || PXIeStampAPI<PXIeHandoffAPI || (fromPair && !fromRef) ||
+            (rollingAfterPartial && !partialPair())) return false;
         if (fromRef) {
-            if (fromBuffer || records>1 || (records && raw) ||
+            const unsigned total=fromPair ? 2:1;
+            if (fromBuffer || records>total || (records==total && raw) ||
                 raw>=uint64_t(PXIeLiveRefStrideLimit)*PXIeCrossStride ||
                 raw%8 || (raw && raw<64)) return false;
         } else if (fromBuffer) {
             if (records>16 || raw%8 || (raw && raw<64)) return false;
         } else if (records || raw<PXIeBulkWindowBytes || raw%64) return false;
-        return (!bytes && !count) || (bytes==raw && count==records);
+        return (!bytes && !count) || (bytes==raw && count==records) || clearedRecord(bytes,count);
     }
 };
 
@@ -307,7 +321,7 @@ struct Capture {
     uint32_t rateWord() const {return rate|(clockPair ? 0x02000000u:0u);}
     uint64_t transferStart=0;
     // Credit only the time actually observed during a bounded, master-off
-    // single-slot hardware wait. This never extends cleanup or DMA time.
+    // Live REF hardware wait. This never extends cleanup or DMA time.
     uint32_t liveWaitUS=0;
     // Only D15 credits the measured, synchronous setup, once before ARM.
     // The independent clock in Run::timely still starts at the arm command.
@@ -325,7 +339,7 @@ struct Capture {
         if (lost || !__atomic_load_n(online,__ATOMIC_ACQUIRE)) return r.fail(Error::offline);
         if (timed && !cleaning && timer.nowUS()-transferStart>=12000) return r.fail(Error::timeout);
         uint32_t budget=cleaning ? cleanupUS:maxCaptureUS;
-        if constexpr (shared && restoreAnalog && slots==1 && !jointListener) {
+        if constexpr (shared && restoreAnalog && slots<=2 && !jointListener) {
             if (!cleaning && liveWaitUS<=PXIeLiveRefHoldUS+20000u) budget+=liveWaitUS;
         }
         if constexpr (turns && periodNS==12) {
@@ -487,7 +501,11 @@ struct Capture {
         r.emitted|=1u<<i;
         return put(inputs[input],0x4000);
     }
-    bool setup(bool edgeInput=false,Origin origin={},Holdoff holdoff={},unsigned window=0) {
+    bool setup(bool edgeInput=false,Origin origin={},Holdoff holdoff={},unsigned window=0,LiveDepth liveDepth={}) {
+        if (!liveDepth.valid() || (liveDepth.enabled() && (!liveDepth.supports(slots) ||
+            (slots==2 && window!=2) || !shared || !edgeInput ||
+            !restoreAnalog || jointListener || origin.code || (holdoff.code && slots!=2) || window==1)))
+            return r.fail(Error::context);
         if (!holdoff.valid(slots,window) || ((window || holdoff.code) && (!shared || !edgeInput || !restoreAnalog || jointListener)))
             return r.fail(Error::context);
         if (!origin.valid() || (origin.code && (!shared || !edgeInput || (!restoreAnalog && !(jointListener && origin.joint())))))
@@ -515,8 +533,10 @@ struct Capture {
         }
         if (!put(0x20424,0) || !put(0x20420,0x30000000|rateWord())) return false;
         if (clockPair) r.clockSteps|=2;
-        if (!put(0x2042c,1) || !put(0x20290,origin.code ? origin.lead():pre) || !put(0x20294,0) ||
-            !put(0x20298,origin.code ? origin.trail():post) || !put(0x2029c,0) ||
+        const unsigned lead=liveDepth.enabled()?liveDepth.lead():(origin.code ? origin.lead():pre);
+        const unsigned trail=liveDepth.enabled()?liveDepth.trail():(origin.code ? origin.trail():post);
+        if (!put(0x2042c,1) || !put(0x20290,lead) || !put(0x20294,0) ||
+            !put(0x20298,trail) || !put(0x2029c,0) ||
             !put(0x201cc,holdoff.ticks()) || !put(0x201c8,0) || !put(0x201d0,thirdInterval)) return false;
         // k7698 with settings + 0x3c0 = 0. Select the same Tomic source
         // command used in startup, before BME, so k2285 takes the router path.
@@ -589,7 +609,7 @@ struct Capture {
         // have zero records and either its own byte cursor or zero.
         if (!counts(r.initialRaw,r.initialRecords)) return false;
         if (r.handoff.active()) {
-            if ((r.handoff.fromRef && slots!=1) ||
+            if ((r.handoff.fromRef && slots>2) ||
                 previous || priorTurn || r.resumedInputDepth || r.resumedJointSteps || r.quietCursor ||
                 (r.handoff.fromBuffer ? !(ring && blocks && clockPair) :
                     (!shared || !restoreAnalog || jointListener || extendedSteps || rollingStop)) ||

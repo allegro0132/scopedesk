@@ -11,6 +11,7 @@ import base64
 import json
 import math
 from pathlib import Path
+from statistics import median
 import struct
 import sys
 
@@ -39,41 +40,256 @@ def _key(channel, rising, mv):
     return 256 + 8*(n-20) + side
 
 
+VERSION = 14
+HOLDOFF = (0, 2500, 5000, 10000, 20000)
+
+
+def _holdoff(d, version, slots):
+    if version < 13:
+        require("holdoffUS" not in d, "holdoff version")
+        return 0
+    us = d.get("holdoffUS")
+    require(type(us) is int and us in HOLDOFF and (not us or slots == 2), "holdoff")
+    return ((HOLDOFF.index(us)-1)*4+6) << 8 if us else 0
+
+
 def _header(row):
-    require(type(row["proof"]) is list and len(row["proof"]) == 32, "receipt length")
+    require(type(row["proof"]) is list and len(row["proof"]) in (32, 40), "receipt length")
     proof = [int(v, 16) for v in row["proof"]]
     require(all(0 <= v < (1 << 64) for v in proof), "header")
+    version = proof[0] >> 32
+    tag = proof[2] >> 56
+    require(2 <= version <= VERSION, "version")
+    paired = version >= 10 and (0x5a <= tag <= 0x5c or
+                                (version >= 13 and 0x60 <= tag <= 0x6e and (tag & 3) != 3))
+    require(len(proof) == (40 if paired else 32), "segment count")
+    if version >= 10:
+        require(row.get("partial") is (paired and not row["triggered"] and proof[30] == 1), "partial")
+    if not paired or not row["triggered"]:
+        require(all(k not in row for k in ("firstReference", "firstTDCOffsetPS", "firstSignals",
+                "firstDiagnosticSamples", "restartTicks", "idleTicks", "spacingNS")), "unexpected first record")
     return proof, [v & 0xffffffff for v in proof], [v >> 32 for v in proof]
+
+
+def _baseline(proof, previous=None):
+    source, count = divmod(proof[25], 1 << 32)
+    raw = proof[24]
+    version = proof[0] >> 32
+    cleared = source == 6
+    depth = 2 if source else 1
+    require((source == 0 or (source == 2 and version >= 10) or
+             (cleared and version >= 12 and count == 0 and raw)) and count <= depth and
+            (not raw or (count < depth and 64 <= raw < 152*(1 << 28) and raw % 8 == 0)),
+            "predecessor")
+    if previous is not None and version >= 10:
+        p = _header(previous)[0]
+        require((len(p) == 40) == bool(source) and
+                ((p[30] == 1 and raw == p[13]) if cleared else
+                 (raw, count) in ((0, 0), (p[13], p[30]))), "handoff")
+
+
+def _shape(doc, slots, hits, partial=0, incomplete=False):
+    require(all(type(doc[k]) is int for k in ("segmentsPerArm", "records", "partialArms")) and
+            doc["segmentsPerArm"] == slots and doc["records"] == slots*hits and
+            doc["partialArms"] == partial and doc["incompleteTest"] is incomplete, "run totals")
+
+
+def _cycle(row, first):
+    c = row["cycle"]
+    _, lo, hi = _header(row)
+    keys = ["beganUS", "armedUS", "observedUS", "capturedUS", "readUS", "publishedUS"]
+    ts = [c[k] for k in keys]
+    require(all(type(t) is int and 0 < t < 1 << 64 for t in ts) and ts == sorted(ts) and
+            ts[0] < ts[1] and ts[-1]-ts[0] <= 10_000_000 and c["firstOrdinal"] == first and
+            0 < first <= row["ordinal"] and type(c["readyDelayUS"]) is int and
+            0 <= c["readyDelayUS"] <= ts[2]-ts[1] and
+            ts[2]-ts[1] == lo[4]-lo[28] and ts[3]-ts[0] >= hi[4], "cycle timing")
+    step = row["diagnosticStepUS"] > 0
+    if hi[0] >= 6:
+        lease, began, offered = c["leaseFirst"], c["leaseBeganUS"], c["renewalOffered"]
+        require(type(lease) is int and first <= lease <= row["ordinal"] == c["ordinal"] and
+                row["ordinal"]-lease < (64 if step else 4096) and
+                type(began) is int and 0 < began <= ts[0] and type(offered) is bool and
+                (lease == first and not offered if step else
+                 offered == (row["ordinal"]-lease+1 >= 4096 or ts[-1]-began >= 60_000_000)), "lease")
+    else:
+        require(row["ordinal"]-first < 4096 and not any(k in c for k in
+                ("leaseFirst", "leaseBeganUS", "renewalOffered")), "unexpected lease")
+    if hi[0] >= 5:
+        bias = c["diagnosticBiasUS"]
+        inside = hi[0] >= 6
+        steps = 2 if len(hi) == 40 and row["triggered"] else 1
+        require(type(bias) is int and (30000 <= bias <= (40000 if inside else 500000) if step else bias == 0)
+                and (not step or not inside or bias < lo[22])
+                and ts[1]-ts[0] >= hi[31]-(60000*steps if step else 0)+(0 if inside else bias), "bias timing")
+    else:
+        require("diagnosticBiasUS" not in c, "unexpected timing")
+    return c
+
+
+def _successor(previous, current):
+    if previous["publishedUS"] > current["beganUS"]:
+        return False
+    if "leaseFirst" not in current:
+        return "leaseFirst" not in previous
+    if previous["renewalOffered"] or previous["firstOrdinal"] != current["firstOrdinal"]:
+        return (current["leaseFirst"] == current["ordinal"] and
+                current["leaseBeganUS"] >= previous["publishedUS"])
+    return (current["leaseFirst"] == previous["leaseFirst"] and
+            current["leaseBeganUS"] == previous["leaseBeganUS"])
+
+
+def _budget(row, diagnostic, first):
+    """Independently recover permitted serial costs, including omitted capacitors."""
+    _, lo, hi = _header(row)
+    count, writes, delay = lo[27], hi[27], hi[31]
+    if diagnostic:
+        steps = 2 if len(hi) == 40 and row["triggered"] else 1
+        count, writes, delay = count-6*steps, writes-14*steps, delay-60000*steps
+    if not first:
+        return count == writes == delay == 0
+    for caps in range(4):
+        commands, us = 13, 21500
+        for i in range(2):
+            bias = ((hi[5] >> (16*i)) & 65535) != 32768
+            cap = (caps >> i) & 1
+            commands += bias + cap
+            us += 650 + (30000*bias + 10000*cap or 6000)
+        if (count, writes, delay) == (commands, 2*commands+5, us):
+            return True
+    return False
+
+
+def _rounded(v):
+    return int(math.copysign(math.floor(abs(v)+0.5), v))
+
+
+def _interpolate(values, level):
+    i = min(3, int((level+40)//20))
+    return values[i]+(values[i+1]-values[i])*((level+40-20*i)/20)
+
+
+def _profile(trim, requested, version):
+    shift, bias = trim["deltaSteps"], trim["biasMV"]
+    require(type(shift) is int and abs(shift) <= 8 and abs(bias) <= 22.5 and
+            abs(bias+2.5*shift) <= 2.5 and 0 <= trim["maximumMedianErrorMV"] <= 3.75,
+            "correction")
+    if version < 7:
+        require("nodeSteps" not in trim and "nodeBiasMV" not in trim, "unexpected profile")
+        return shift, bias
+    codes, offsets = trim["nodeSteps"], trim["nodeBiasMV"]
+    require(len(codes) == len(offsets) == 5 and
+            all(type(n) is int and abs(n) <= 8 and abs(n-shift) <= 1 and abs(x+2.5*n) < 4.75
+                for n, x in zip(codes, offsets)), "correction profile")
+    return _rounded(_interpolate(codes, requested)), _interpolate(offsets, requested)
+
+
+def _source(value, version):
+    if version < 9:
+        require("source" not in value, "legacy comparator")
+        return 1, False
+    source = value.get("source")
+    require(type(source) is dict and type(source.get("input")) is int and source["input"] in (0, 1)
+            and type(source.get("rising")) is bool, "calibration source")
+    return source["input"], source["rising"]
+
+
+def _width(doc, row, version, level):
+    if version < 9:
+        require("hysteresisPercent" not in doc, "unexpected hysteresis")
+        return 0
+    percent = doc.get("hysteresisPercent")
+    require(type(percent) is int and percent in (0, 1, 5, 10), "hysteresis")
+    sign = 1 if doc["rising"] else -1
+    nominal = 10*(percent or 2.5)
+    margin = (row["activeMV"]-row["rearmMV"])*sign-nominal
+    require(19 <= margin <= 36 and abs(level-sign*nominal) <= 275 and
+            abs(row["activeMV"]-level) <= 0.701 and abs(row["rearmMV"]) <= 311,
+            "rearm setting")
+    if doc["diagnostic"] and percent:
+        require(doc.get("traverse") is True and nominal-sign*level <= 70, "traverse clearance")
+    return (0, 1, 5, 10).index(percent) << 10
+
+
+def _geometry(doc, row, version, n):
+    """Derive counts independently of the receipt and the driver."""
+    percent = doc.get("shortPretriggerPercent", 0)
+    require(type(percent) is int and percent in (0, 25, 50, 75) and n in (4096, 16384, 65536), "position")
+    before, lead, trail = n//2, 160000, 170001
+    if percent:
+        require(version >= 8, "old ticket with short window")
+        before = n*percent//100
+        length = 30976 if n == 4096 else 4*n+256
+        lead, trail = (length+4*before)//64, (2*length-4*before)//64+9
+    for key, expected in (("pretriggerPoints", before), ("preTicks", lead), ("postTicks", trail)):
+        if version >= 8:
+            require(type(row.get(key)) is int and row[key] == expected, key)
+        else:
+            require(key not in row, "unexpected geometry")
+    return percent//25, before, lead, trail
 
 
 def quiet(document):
     """Check timing, 64-bit cursors and the absence of event/DMA activity."""
     d, rows, m = document, document["receipts"], document["module"]
     hold = d.get("hold", False)
+    batch = d.get("batch", False)
+    require(type(batch) is bool and (not batch or hold) and not d.get("traverse", False), "batch mode")
     require(d["diagnostic"] is False and type(hold) is bool and d["verifiedUnmap"] is True and
             d["hits"] == 0 and type(rows) is list and 1 <= len(rows) <= 1000 and
             m["registryID"] > 0 and m["serviceID"] > 0, "passive operation")
-    key = _key(d["input"], d["rising"], d["levelMV"])
+    requested = d["levelMV"]
+    level = d.get("programmedMV", requested)
+    trim = d.get("correction")
+    _key(d["input"], d["rising"], requested)
+    if trim is not None:
+        require(_source(trim, _header(rows[0])[2][0]) == (d["input"], d["rising"]) and
+                abs(requested) <= 40, "correction range")
+        shift, predicted_bias = _profile(trim, requested, _header(rows[0])[2][0])
+        require(level == requested+2.5*shift, "correction setting")
+    else:
+        require(requested == level, "unverified level change")
+    key = _key(d["input"], d["rising"], level)
     limit, period, grace, strides = (4000000, 6250, 20000, 152) if hold else (200000, 2500, 10000, 9)
     bound = strides * (1 << 28)
     waited = elapsed = maximum = 0
     config = None
     first = rows[0]["ordinal"]
+    origin = first
+    cycles = []
     for i, row in enumerate(rows):
         p, lo, hi = _header(row)
         no_event = (row["triggered"] is False and row["pointsPerInput"] == row["reads"] == 0 and
                     row["signals"] == [] and row["diagnosticStepUS"] == 0 and
                     all(k not in row for k in ("reference", "tdcOffsetPS", "diagnosticSamples", "diagnosticScales")))
-        require(no_event and lo[0] == 0x52454631 and hi[0] in ((3,) if hold else (2, 3)) and
+        require(no_event and lo[0] == 0x52454631 and (4 if batch else 3 if hold else 2) <= hi[0] <= VERSION and
                 p[1] == m["registryID"] and 0 < first+i == row["ordinal"] < 0xffffffff, "identity")
         tiles = (p[2] >> 48) & 31
-        ticket = (((0x5460 if hold else 0x5260) | tiles) << 48) | ((first+i) << 16) | key
+        marker = (0x5960 if hi[0] >= 6 else 0x5560) if batch else 0x5460 if hold else 0x5260
+        quarter, before, lead, trail = _geometry(d, row, hi[0], tiles*4096)
+        slots = 2 if len(p) == 40 else 1
+        if hi[0] >= 10:
+            _shape(d, slots, 0)
+        if slots == 2:
+            require(quarter and batch and (tiles in (1, 4) or (hi[0] >= 14 and tiles == 16)) and not any(p[32:]), "empty pair")
+            marker = 0x5a60
+        ticket = ((marker+_holdoff(d, hi[0], slots)+quarter*32 | tiles) << 48) | ((first+i) << 16) | key | _width(d, row, hi[0], level)
         require(tiles in (1, 4, 16) and p[2] == ticket, "ticket")
-        current = (p[0], tiles, p[5], p[6], p[14], p[27], p[31], row["activeMV"], row["rearmMV"])
+        current = (p[0], tiles, p[5], p[6], p[14], row["activeMV"], row["rearmMV"])
+        if batch:
+            if row["cycle"]["firstOrdinal"] == row["ordinal"]:
+                origin = row["ordinal"]
+            c = _cycle(row, origin)
+            require(_budget(row, False, origin == row["ordinal"]) and
+                    (not cycles or _successor(cycles[-1], c)), "passive handoff")
+            cycles.append(c)
+        else:
+            require(lo[27] > 0 and hi[27] == 2*lo[27]+8 and hi[31] > 0 and "cycle" not in row, "serial")
+            current += (p[27], p[31])
         if config is None:
             config = current
         require(config == current and
-                abs(row["activeMV"]-d["levelMV"]) < 2 and
+                abs(row["activeMV"]-level) < 2 and (trim is None or hi[0] >= 5) and
                 (row["activeMV"]-row["rearmMV"])*(1 if d["rising"] else -1) > 0 and
                 0 < (lo[5] & 65535) < (lo[5] >> 16) < 4096 and
                 60 <= (lo[6] & 65535) < (lo[6] >> 16) <= 200, "setup")
@@ -81,70 +297,160 @@ def quiet(document):
                 not any(p[15:21]) and p[14] < 1 << 61 and p[23] == 0x300000001, "unexpected transfer")
         require(hi[6] == 0x7d7f and p[7] == 0x100000005 and lo[8] == 0xc03 and hi[8] in (32, 40) and
                 lo[9] in (2, 0x3c076) and hi[9] == 0x46 and p[10] == 0x10df0003c076 and
-                p[26] == 0x11df000010df and lo[27] > 0 and hi[27] == 2*lo[27]+8, "receiver")
-        require(p[25] <= 1 and (p[24] == 0 or (p[25] == 0 and 64 <= p[24] < 152*(1 << 28) and not p[24] % 8)) and
-                64 <= p[29] < bound and not p[29] % 8 and
+                p[26] == 0x11df000010df, "receiver")
+        _baseline(p, rows[i-1] if i else None)
+        require(64 <= p[29] < bound and not p[29] % 8 and
                 (p[13] == 0 or (p[29] <= p[13] < bound and not p[13] % 8)), "cursor")
         cancelled = row.get("cancelled", False)
         require(type(cancelled) is bool and p[21] == int(cancelled) and
                 (hold and i+1 == len(rows) and lo[4] < limit if cancelled else limit <= lo[4] < limit+grace),
                 "stop or expiry")
+        quick = 32 if batch else 0
+        if batch and hi[0] >= 5:
+            period = 5000
         require(lo[4] == row["waitUS"] and hi[4] == row["elapsedUS"] and 0 < p[28] < 40000 and
-                1 <= lo[12] <= limit//period+2 and lo[4] >= p[28]+(lo[12]-1)*period and
-                hi[31] > 0 and lo[4]+hi[31] <= hi[4] <= 1500000+(lo[4] if hold else 0), "timing")
+                1 <= lo[12] <= limit//period+2+quick and
+                lo[4] >= p[28]+(lo[12]-1)*period-min(quick,lo[12]-1)*(period-1000) and
+                lo[4]+hi[31] <= hi[4] <= 1500000+(lo[4] if hold else 0), "timing")
         # Same measure as LiveRefHistory, excluding the initial arm command.
         waited += lo[4] - p[28]
         elapsed += hi[4]
         maximum = max(maximum, p[13], p[29])
     require(math.isfinite(d["seconds"]) and d["seconds"]*1000000 >= elapsed, "host duration")
-    return dict(port=m["port"], channel=d["input"], rising=d["rising"], hold=hold,
+    report = dict(port=m["port"], channel=d["input"], rising=d["rising"], hold=hold,
                 points=tiles*4096, firstOrdinal=first, lastOrdinal=first+len(rows)-1,
                 waits=len(rows)-int(cancelled), cancelled=cancelled, hits=0,
                 maximumCursorBytes=maximum, waitUS=waited, seconds=d["seconds"],
                 waitingFraction=waited/(d["seconds"]*1000000))
+    if batch:
+        report.update(cycle_stats(cycles))
+    report.update(segmentsPerArm=slots, holdoffUS=d.get("holdoffUS", 0))
+    if quarter:
+        report.update(pretriggerPoints=before, preTicks=lead, postTicks=trail)
+    if trim is not None:
+        report.update(requestedMV=requested, programmedMV=level,
+                      estimatedTripMV=rows[0]["activeMV"]+predicted_bias)
+    return report
+
+
+def cycle_stats(cycles):
+    pairs = list(zip(cycles, cycles[1:]))
+    # A stop may arrive before the first ready observation. Preserve its
+    # position with null, never substitute the ARM return for readiness.
+    report = dict(readoutUS=[c["readUS"]-c["capturedUS"] for c in cycles],
+                  closeUS=[c["capturedUS"]-c["observedUS"] for c in cycles],
+                  handoffUS=[b["beganUS"]-a["readUS"] for a, b in pairs],
+                  armUS=[c["armedUS"]-c["beganUS"] for c in cycles],
+                  gapUS=[b["armedUS"]-a["observedUS"] for a, b in pairs],
+                  readyDelayUS=[c["readyDelayUS"] or None for c in cycles],
+                  gapToReadyUS=[b["armedUS"]+b["readyDelayUS"]-a["observedUS"]
+                                if b["readyDelayUS"] else None for a, b in pairs],
+                  restart=[b["firstOrdinal"] != a["firstOrdinal"] for a, b in pairs])
+    if cycles and "leaseFirst" in cycles[0]:
+        report["renewed"] = [a["renewalOffered"] and a["firstOrdinal"] == b["firstOrdinal"]
+                             for a, b in pairs]
+    elif cycles and "diagnosticBiasUS" in cycles[0]:
+        report["gapWithoutBiasUS"] = [b["armedUS"]-a["observedUS"]-b["diagnosticBiasUS"] for a, b in pairs]
+    return report
 
 
 def decode(document):
     """Return recomputed measurements along with two calibrated input arrays."""
     d = document
     require(d["diagnostic"] is True and d.get("hold", False) is False and
+            d.get("correction") is None and d.get("programmedMV", d["levelMV"]) == d["levelMV"] and
             d["verifiedUnmap"] is True and d["hits"] == len(d["receipts"]) == 1, "operation")
     row = d["receipts"][0]
     source, up = d["input"], d["rising"]
     require(type(source) is int and source in (0, 1) and type(up) is bool, "source")
-    require(row["triggered"] is True and row.get("cancelled", False) is False and
-            d["levelMV"] == (-40 if up else 40), "diagnostic trigger")
+    span, batch = d.get("traverse", False), d.get("batch", False)
+    require(type(span) is bool and type(batch) is bool and not (span and batch) and
+            row["triggered"] is True and row.get("cancelled", False) is False and
+            (abs(d["levelMV"]) <= 60 if span else d["levelMV"] == (-40 if up else 40)), "diagnostic trigger")
     n, ordinal = row["pointsPerInput"], row["ordinal"]
     require(n in (4096, 16384, 65536) and 0 < ordinal < 0xffffffff, "geometry")
     proof, lo, hi = _header(row)
-    ticket = ((0x5360 | (n // 4096)) << 48) | (ordinal << 16) | ((0x244 if up else 0x242) + source)
-    require(lo[0] == 0x52454631 and hi[0] in (2, 3) and proof[2] == ticket and
+    armed_step = batch and hi[0] >= 6
+    slots = 2 if len(proof) == 40 else 1
+    prefix = 0x5b60 if slots == 2 else 0x5660 if span else 0x5860 if armed_step else 0x5760 if batch else 0x5360
+    quarter, pre, lead, trail = _geometry(d, row, hi[0], n)
+    if hi[0] >= 10:
+        _shape(d, slots, 1)
+    require(slots == 1 or (quarter and (hi[0] >= 14 or n <= 16384) and armed_step and not span), "pair configuration")
+    ticket = ((prefix+_holdoff(d, hi[0], slots)+quarter*32 | (n // 4096)) << 48) | (ordinal << 16) | _key(source, up, d["levelMV"])
+    ticket |= _width(d, row, hi[0], d["levelMV"])
+    require(lo[0] == 0x52454631 and (4 if batch or span else 2) <= hi[0] <= VERSION and proof[2] == ticket and
             d["module"]["registryID"] == proof[1] != 0 and d["module"]["serviceID"] > 0, "ticket")
     require(0 < (lo[5] & 65535) < (lo[5] >> 16) < 4096, "comparator codes")
     require(lo[3] == n // 2 and hi[3] == row["reads"] and hi[6] == 0x7fff and
             proof[7] == 1 << 32 | 10 and lo[8] == 0xc03 and hi[8] & 0x400 and
             not hi[8] & ~0x468 and lo[9] in (2, 0x3c076) and hi[9] == 0x46 and
-            proof[10] == 0x10df0003c076 and proof[11] == 40 and proof[13] == 0,
+            proof[10] == 0x10df0003c076 and proof[11] == 40*slots and proof[13] == 0,
             "receiver, completion or DMA count")
+    limit, polls, period = (200000, 82, 2500) if armed_step else (40000, 81, 500)
     require(lo[4] == row["waitUS"] and hi[4] == row["elapsedUS"] and
-            1 <= lo[12] <= 81 and 0 < hi[12] < 50000 and 0 < lo[31] < 50000 and
-            0 < proof[28] < 40000 and proof[28] + 500 * (lo[12]-1) <= lo[4] < 40000 and
-            0 < lo[22] == row["diagnosticStepUS"] < 9000 and lo[22]+30000 <= lo[4] and
-            hi[31] + lo[4] - 30000 <= hi[4] <= 1500000, "timing bounds")
-    require(proof[21] >= 64 and proof[21] % 8 == 0 and proof[23] == 0x400000001 and
-            proof[25] <= 1 and (not proof[24] or not proof[25]) and proof[24] % 8 == 0 and
-            proof[26] == 0x11df000010df and proof[27] == 0x5000000023 and
-            proof[29] == 0 and proof[30] == 1 and hi[31] == 255100,
+            1 <= lo[12] <= polls and 0 < hi[12] < 50000 and 0 < lo[31] < 50000 and
+            0 < proof[28] < 40000 and proof[28] + period * (lo[12]-1) <= lo[4] < limit and
+            0 < lo[22] == row["diagnosticStepUS"] < (50000 if armed_step else 9000) and lo[22]+30000 <= lo[4] and
+            hi[31] + lo[4] - (60000*slots if armed_step else 30000) <= hi[4] <= 1500000, "timing bounds")
+    _baseline(proof)
+    require(64 <= proof[21] < 1 << 29 and proof[21] % 8 == 0 and proof[23] == 0x400000001 and
+            proof[26] == 0x11df000010df and proof[29] == 0 and proof[30] == slots,
             "front-end sequence or latch")
-    tags = [v >> 61 for v in proof[16:21]]
+    if batch:
+        c = _cycle(row, row["cycle"]["firstOrdinal"])
+        require(_budget(row, True, ordinal == c["firstOrdinal"]), "step sequence")
+    else:
+        require("cycle" not in row and (lo[27], hi[27], hi[31]) ==
+                ((38, 87, 285100) if span else (35, 80, 255100)), "step timing")
+    if slots == 1:
+        return _segment(d, row, proof[16:21], proof[14], proof[15], proof[21], hi[3], slots)
+    require(64 <= proof[38] and not proof[38] % 8 and 30000 <= hi[39] <= 40000 and
+            (proof[38] < 1 << 29 if hi[0] == 10 else proof[38] <= ((lo[39]-lo[22])*157+512)*64) and
+            lo[22]+30000+hi[39] < lo[39] < lo[22]+85000 and lo[39]+30000 <= lo[4] and
+            lo[37]+hi[37] == hi[3], "second step")
+    raw = proof[16:21]+proof[32:37]
+    if raw[4] >> 61 == 2 and raw[5] >> 61 == 4:
+        raw[4], raw[5] = raw[5], raw[4]
+    a, _ = _segment(d, row, raw[:5], proof[14], row["firstReference"], proof[21], lo[37], slots, first=True)
+    b, inputs = _segment(d, row, raw[5:], 0, proof[15], proof[38], hi[37], slots)
+    mask = (1 << 61)-1
+    start, stop, second = raw[0] & mask, raw[4] & mask, raw[5] & mask
+    delta = second-row["firstReference"]
+    idle = second-start-stop
+    require(delta == row["restartTicks"] >= trail and idle == row["idleTicks"] >= 0 and
+            proof[15]-start+trail <= lo[4]*157+512, "inter-segment timing")
+    require(proof[15]-row["firstReference"] >= d.get("holdoffUS", 0)*625//4, "reference holdoff")
+    lower, upper = lo[6] & 65535, lo[6] >> 16
+    def phase(words):
+        fine, = [v & mask for v in words if v >> 61 == 5]
+        return ((fine >> 8) & 15)-(min(max(fine & 255, lower), upper)-lower)/(upper-lower)
+    spacing = (proof[15]-row["firstReference"])*6.4+(phase(raw[5:])-phase(raw[:5]))*0.4
+    require(near(spacing, row["spacingNS"]), "REF spacing")
+    # START2 can precede the expiration of the REF-to-REF holdoff.
+    # Both the prefill and the coarse holdoff must be satisfied.
+    prefilled = (delta+lead)*0.0064
+    b.update(first=a, totalReads=hi[3], restartTicks=delta, idleTicks=idle, spacingNS=spacing,
+             refToStartUS=delta*0.0064, prefilledUS=prefilled,
+             earliestSecondRefUS=max(prefilled, d.get("holdoffUS", 0)))
+    return b, inputs
+
+
+def _segment(d, row, raw, previous, expected, cursor, expected_reads, slots, first=False):
+    _, lo, hi = _header(row)
+    source, up = d["input"], d["rising"]
+    n, ordinal = row["pointsPerInput"], row["ordinal"]
+    quarter, pre, lead, trail = _geometry(d, row, hi[0], n)
+    armed_step = d.get("batch", False) and hi[0] >= 6
+    tags = [v >> 61 for v in raw]
     require(tags[0] == 2 and tags[-1] == 4 and sorted(tags[1:-1]) == [3, 5, 7], "event order")
-    words = {v >> 61: v & ((1 << 61)-1) for v in proof[16:21]}
+    words = {v >> 61: v & ((1 << 61)-1) for v in raw}
     start, ref, fine = words[2], words[3], words[5]
     dt = ref-start
-    require(0 < start < ref == words[7] == row["reference"] == proof[15] and
-            (not proof[14] or start-proof[14] >= 170001) and
-            160000 <= dt and dt+170001 <= words[4] <= dt+170009 and
-            dt+170001 <= lo[4]*200+512 and proof[21] <= dt*64, "reference or STOP count")
+    require(0 < start < ref == words[7] == row["firstReference" if first else "reference"] == expected and
+            (not previous or start-previous >= 170001) and
+            lead <= dt and dt+trail <= words[4] <= dt+trail+8 and
+            dt+trail <= lo[4]*(157 if armed_step else 200)+512 and cursor <= dt*64, "reference or STOP count")
     require((fine >> 12)-ref == -19 or 0 <= (fine >> 12)-ref < 128, "TDC coarse counter")
     lower, upper = lo[6] & 65535, lo[6] >> 16
     require(60 <= lower < upper <= 200, "TDC endpoints")
@@ -152,20 +458,35 @@ def decode(document):
     time = (dt*16 + ((fine >> 8) & 15))*width - (min(max(fine & 255, lower), upper)-lower)
     middle, fraction = divmod(time, 2*width)
     ps = 800*fraction/(2*width)
-    require(near(ps, row["tdcOffsetPS"]), "fractional time")
+    require(near(ps, row["firstTDCOffsetPS" if first else "tdcOffsetPS"]), "fractional time")
 
+    require(middle >= lead*8, "short pretrigger")
+    floor = (middle-lead*8)*8
+    end = floor+(lead+trail-9)*64
     def parts(position, length):
         written = words[4]*64
-        span = 1 << 29
+        span = (1 << 29)//slots
         require(0 <= position <= written-length and written-position <= span, "read bounds")
-        return 1 + int(position % span + length > span)
+        boundary = (position//span+1)*span
+        split = position+length > boundary
+        if split:
+            require(max(0, written-span) <= boundary-length and boundary+length <= written, "split bounds")
+        if quarter:
+            require(floor <= position and position+length <= end and
+                    (not split or floor <= boundary-length and boundary+length <= end), "compact slot")
+        return 1 + int(split)
 
-    reads = parts((middle // 16 * 16-1024)*8, 16640)
-    base = (middle-n//4)//16*128
-    reads += sum(parts(base+i, 30976) for i in range(0, 4*n, 30720))
-    require(reads == hi[3], "physical reads")
-    samples = base64.b64decode(row["diagnosticSamples"], validate=True)
-    require(len(samples) == n*4 and len(row["diagnosticScales"]) == len(row["signals"]) == 2, "length")
+    base = (middle-pre//2)//16*128
+    witness = base if quarter and n == 4096 else (middle // 16 * 16-1024)*8
+    reads = parts(witness, 16640)
+    if hi[0] >= 5:
+        reads += parts(base, 30976 if n == 4096 else 4*n+256)
+    else:
+        reads += sum(parts(base+i, 30976) for i in range(0, 4*n, 30720))
+    require(reads == expected_reads, "physical reads")
+    samples = base64.b64decode(row["firstDiagnosticSamples" if first else "diagnosticSamples"], validate=True)
+    signals = row["firstSignals" if first else "signals"]
+    require(len(samples) == n*4 and len(row["diagnosticScales"]) == len(signals) == 2, "length")
     inputs = [[], []]
     for group in struct.iter_unpack("<hhhh", samples):
         require(all(v & 63 == 0 for v in group), "10-bit format")
@@ -173,7 +494,7 @@ def decode(document):
             inputs[i//2].append(code >> 6)
     levels = []
     for i, codes in enumerate(inputs):
-        scale, measured = row["diagnosticScales"][i], row["signals"][i]
+        scale, measured = row["diagnosticScales"][i], signals[i]
         center = (hi[5] >> (i*16)) & 65535
         require(i == scale["input"] == measured["input"] and scale["columns"] == [i*2, i*2+1] and
                 scale["offsetDAC"] == center and 0 < scale["mvPerCode"] < 10 and
@@ -190,10 +511,10 @@ def decode(document):
         inputs[i] = x
     x = inputs[source]
     frac = ps / 400
-    index = n//2 + int(frac)
+    index = pre + int(frac)
     value = x[index] + (x[index+1]-x[index]) * (frac-int(frac))
     # A local average suppresses ADC noise on the slow internal DAC ramp.
-    window = slice(n//2-512, n//2+512)
+    window = slice(pre-512, pre+512)
     around = x[window]
     mean = sum(around)/1024
     # Keep both physical storage columns visible. They can differ even
@@ -204,6 +525,7 @@ def decode(document):
     require(abs(target-d["levelMV"]) < 2 and (target-rearm if up else rearm-target) > 0, "trip settings")
     before, after = levels[source]
     summary = dict(port=d["module"]["port"], channel=source, rising=up, points=n, ordinal=ordinal,
+                   pretriggerPoints=pre, preTicks=lead, postTicks=trail, observedTailTicks=words[4]-dt,
                    order="".join(map(str, tags)), reads=reads, tdcOffsetPS=ps, tripMV=target,
                    beforeMV=before, afterMV=after, atRefMV=value, nearRefMV=mean, differenceMV=mean-target,
                    laneMeansMV=lanes, peerMeanMV=peer,
@@ -212,28 +534,326 @@ def decode(document):
     return summary, inputs
 
 
+def _incomplete(d):
+    """A single controlled return step, no second edge and no host DMA."""
+    _shape(d, 2, 0, partial=1, incomplete=True)
+    require(d["batch"] is True and d["diagnostic"] is True and d["traverse"] is False and
+            d["verifiedUnmap"] is True and not d["hold"] and not d["hits"] and
+            len(d["receipts"]) == 1 and d["module"]["serviceID"] > 0 and
+            "correction" not in d, "incomplete test")
+    r = d["receipts"][0]
+    p, lo, hi = _header(r)
+    channel, rising, level = d["input"], d["rising"], d["levelMV"]
+    tiles = (p[2] >> 48) & 31
+    q, _, _, _ = _geometry(d, r, hi[0], 4096*tiles)
+    ticket = ((0x5c60+_holdoff(d, hi[0], 2)+q*32 | tiles) << 48) | r["ordinal"] << 16 | _key(channel, rising, level)
+    require(hi[0] >= 10 and lo[0] == 0x52454631 and (tiles in (1, 4) or (hi[0] >= 14 and tiles == 16)) and q and p[2] == ticket and
+            d["module"]["registryID"] == p[1] > 0 and level == d["programmedMV"] == (-40 if rising else 40)
+            and _width(d, r, hi[0], level) == 0, "partial ticket")
+    c = _cycle(r, r["ordinal"])
+    _baseline(p)
+    center = (hi[5] >> (16*channel)) & 65535
+    require(0 < (lo[5] & 65535) < lo[5] >> 16 < 4096 and 60 <= (lo[6] & 65535) < (lo[6] >> 16) <= 200
+            and 8192 <= hi[22] <= 57344 and (center-hi[22] if rising else hi[22]-center) > 500 and
+            _budget(r, True, True) and 64 <= p[21] < 1 << 29 and not p[21] % 8 and
+            c["diagnosticBiasUS"] < r["diagnosticStepUS"] == lo[22] < 50000, "partial step")
+    require(r["partial"] is True and r["cancelled"] is False and r["triggered"] is False and
+            r["pointsPerInput"] == r["reads"] == 0 and r["signals"] == [] and
+            not any(k in r for k in ("diagnosticSamples", "diagnosticScales", "reference", "tdcOffsetPS")) and
+            p[3] == p[11] == hi[12] == lo[31] == 0 and not any(p[15:21]+p[32:]) and
+            p[14] < 1 << 61 and p[23] == 0x300000001 and p[30] == 1, "partial DMA or data")
+    require(hi[6] == 0x7d7f and p[7] == 0x100000005 and lo[8] == 0xc03 and
+            hi[8] & 32 and not hi[8] & ~0x68 and lo[9] in (2, 0x3c076) and hi[9] == 0x46 and
+            p[10] == 0x10df0003c076 and p[26] == 0x11df000010df and
+            64 <= p[29] < 9*(1 << 28) and not p[29] % 8 and
+            (not p[13] or (p[29] <= p[13] < 9*(1 << 28) and not p[13] % 8)), "partial receiver")
+    require(0 < p[28] < 40000 and 1 <= lo[12] <= 82 and p[28]+2500*(lo[12]-1)+60000 <= lo[4] and
+            200000 <= r["waitUS"] == lo[4] < 210000 and
+            hi[31]+lo[4]-60000 <= r["elapsedUS"] == hi[4] <= 1500000, "partial timing")
+    return dict(port=d["module"]["port"], ordinal=r["ordinal"], partialArms=1,
+                segmentsPerArm=2, holdoffUS=d.get("holdoffUS", 0),
+                steps=[], reads=0, timestampBytes=0, waitUS=lo[4])
+
+
+def bench(d):
+    rows = d["receipts"]
+    if d.get("incompleteTest"):
+        return _incomplete(d)
+    require(d["batch"] is True and d["diagnostic"] is True and len(rows) == d["hits"] and
+            1 <= len(rows) <= 64, "diagnostic batch")
+    results, cycles = [], []
+    first = rows[0]["ordinal"]
+    if _header(rows[0])[2][0] >= 10:
+        _shape(d, 2 if len(rows[0]["proof"]) == 40 else 1, len(rows))
+    for i, row in enumerate(rows):
+        stats, _ = decode(dict(d, hits=1, records=d.get("segmentsPerArm", 1), receipts=[row]))
+        p, _, _ = _header(row)
+        _baseline(p, rows[i-1] if i else None)
+        c = _cycle(row, first)
+        require(row["ordinal"] == first+i and row["proof"][0] == rows[0]["proof"][0] and (not i or
+                (_successor(cycles[-1], c) and p[14] == rows[i-1]["reference"] and
+                 stats["points"] == results[0]["points"] and
+                 row["diagnosticScales"] == rows[0]["diagnosticScales"])), "step sequence continuity")
+        results.append(stats)
+        cycles.append(c)
+    # The board clock runs across arms. An internal step also has a DAC
+    # settling delay after REF, so show the full hardware interval as well
+    # as the host's narrower completion-to-ARM interval. They are distinct.
+    start = [int(r["proof"][16], 16) & ((1 << 61)-1) for r in rows]
+    ticks_us = 0.0064
+    ref_to_start = [(start[i+1]-r["reference"])*ticks_us for i, r in enumerate(rows[:-1])]
+    clock_delta = [(start[i+1]-start[i])*ticks_us-(b["armedUS"]-a["armedUS"])
+                   for i, (a, b) in enumerate(zip(cycles, cycles[1:]))]
+    return dict(steps=results, segmentsPerArm=2 if "first" in results[0] else 1,
+                holdoffUS=d.get("holdoffUS", 0), refToNextStartUS=ref_to_start,
+                startIntervalDifferenceUS=clock_delta, **cycle_stats(cycles))
+
+
+def alignment(d):
+    """Reconstruct the fit and every held-out error from original ADC words."""
+    train = [-16, 0, 16, 0, 16, -16, 16, -16, 0]
+    test = [-16, -8, 0, 8, 16, 16, 8, 0, -8, -16, 0, 16, -8, 8, -16]
+    rows, points = d["receipts"], d["points"]
+    require(d["verifiedUnmap"] is True and rows and len(rows) == len(points), "alignment count")
+    version = _header(rows[0])[2][0]
+    channel, rising = _source(d["correction"], version)
+    sign = 1 if rising else -1
+    passes = 3 if version >= 7 else 1
+    require(len(rows) == len(train)+passes*len(test), "alignment count")
+    targets = sorted(set(test))
+    baseline, alternatives, selection, residuals = {}, {}, {}, {}
+    by_level, validation, offsets = {}, {}, []
+    shift, bias = 0, 0
+    for i, target in enumerate(train+test*passes):
+        if i == len(train):
+            bias = median(offsets)
+            shift = max(-8, min(8, _rounded(-bias/2.5)))
+            selection = {k: shift for k in targets}
+            require(abs(bias) <= 22.5 and abs(bias+2.5*shift) <= 2.5 and
+                    all(abs(median(v)-bias) <= 4 for v in by_level.values()) and
+                    all(abs(v-bias) < 7 for v in offsets), "fit residuals")
+        if i == len(train)+len(test):
+            for k in targets:
+                neighbor = shift+(1 if median(baseline[k]) < 0 else -1)
+                selection[k] = neighbor if abs(neighbor) <= 8 else 2*shift-neighbor
+        if i == len(train)+2*len(test):
+            for k in targets:
+                if median(map(abs, alternatives[k])) >= median(map(abs, baseline[k])):
+                    selection[k] = shift
+        row, pt = rows[i], points[i]
+        command = target+selection.get(target, 0)
+        level = command*2.5
+        require(_source(pt, version) == (channel, rising), "alignment source")
+        t, _ = decode(dict(module=d["module"], diagnostic=True, hold=False, batch=False, traverse=True,
+                           hits=1, verifiedUnmap=True, input=channel, rising=rising, levelMV=level,
+                           receipts=[row], segmentsPerArm=1, records=1, partialArms=0, incompleteTest=False,
+                           **({"holdoffUS": 0} if version >= 13 else {}),
+                           **({"hysteresisPercent": 0} if version >= 9 else {})))
+        proof, _, hi = _header(row)
+        require(5 <= hi[0] <= VERSION and row["proof"][0] == rows[0]["proof"][0] and
+                pt["steps"] == command and t["points"] == 65536 and
+                row["ordinal"] == pt["ordinal"] == rows[0]["ordinal"]+i and
+                row["reference"] == pt["reference"] and (not i or proof[14] == rows[i-1]["reference"]) and
+                row["diagnosticScales"] == rows[0]["diagnosticScales"], "alignment order")
+        a, b = t["laneMeansMV"]
+        mean = t["nearRefMV"]
+        require(near(a, pt["evenMV"]) and near(b, pt["oddMV"]) and near(t["tripMV"], pt["tableMV"]) and
+                all(near(t[k], pt[k]) for k in ("beforeMV", "afterMV")) and near(t["peerMeanMV"], pt["peerMV"]) and
+                abs(t["tripMV"]-level) < 1 and abs(t["differenceMV"]) <= 30 and
+                abs(a-b) < 6 and abs(t["peerMeanMV"]) < 15 and
+                max(abs(t["beforeMV"]), abs(t["afterMV"])) < 160 and
+                (mean-t["beforeMV"])*sign > 4 and (t["afterMV"]-mean)*sign > 4, "alignment waveform")
+        if i < len(train):
+            by_level.setdefault(target, []).append(t["differenceMV"])
+            offsets.append(t["differenceMV"])
+        elif i < len(rows)-len(test):
+            group = baseline if i < len(train)+len(test) else alternatives
+            group.setdefault(target, []).append(mean-target*2.5)
+        else:
+            error = mean-target*2.5
+            require(abs(error) <= 7.5, "validation error")
+            validation.setdefault(target, []).append(error)
+            residuals.setdefault(target, []).append(t["differenceMV"])
+    worst = max(abs(median(v)) for v in validation.values())
+    correction = d["correction"]
+    _profile(correction, 0, version)
+    if passes == 3:
+        require([selection[k] for k in targets] == correction["nodeSteps"] and
+                all(near(median(residuals[k]), z) for k, z in zip(targets, correction["nodeBiasMV"])),
+                "selection or measured offset")
+    require(shift == correction["deltaSteps"] and near(bias, correction["biasMV"]) and
+            near(worst, correction["maximumMedianErrorMV"]) and worst <= 3.75 and
+            (abs(bias) < 5 or worst < abs(bias)*0.75), "reported correction")
+    return dict(port=d["module"]["port"], channel=channel, rising=rising, biasMV=bias, shiftMV=shift*2.5,
+                shiftsMV={int(k*2.5): selection[k]*2.5 for k in targets}, comparisonCount=(passes-1)*len(test),
+                maximumMedianErrorMV=worst, fitCount=len(train), validationCount=len(test),
+                errorsMV={int(k*2.5): v for k, v in validation.items()})
+
+
+def _kind(d):
+    require(type(d) is dict, "expected a JSON object")
+    if "receipts" not in d:
+        return "rolling"
+    if "points" in d:
+        require("diagnostic" not in d, "ambiguous alignment")
+        return "calibration"
+    if d["diagnostic"] is False:
+        return "quiet"
+    return "bench" if d.get("batch") else "step"
+
+
+def _verified_roll(d):
+    if __package__:
+        from .verify_rolling import receipt
+    else:
+        from verify_rolling import receipt
+    # These standalone module-live receipts have a registry ID but no
+    # DriverKit service ID. Require both neighbouring REF calls on one service.
+    info = receipt(d)
+    require(d["version"] == 309 and info["Round"] == 1, "expected one module-live run")
+    return info["Stop"]
+
+
+def session(documents):
+    """Audit consecutive REF calls from one binding, in caller-supplied order."""
+    previous = module = version = centers = first = reference = stop = None
+    calls = rolling = arms = frames = pairs = partial = empty = reads = 0
+    aligned = matched = automatic = 0
+    fits = {}
+    for d in documents:
+        kind = _kind(d)
+        if kind == "rolling":
+            require(previous is not None and stop is None, "unexpected rolling run")
+            stop = _verified_roll(d)
+            require(d["registryID"] == hex(module["registryID"]) and
+                    d["centers"] == [centers & 65535, centers >> 16], "rolling module or centers")
+            rolling += 1
+            continue
+
+        m = d["module"]
+        require(type(m) is dict and type(m["port"]) is int and 0 <= m["port"] <= 255 and m["port"] != 4 and
+                all(type(m[k]) is int and 0 < m[k] < 1 << 64 for k in ("registryID", "serviceID")) and
+                m["registryID"] != m["serviceID"] and (module is None or module == m), "binding changed")
+        module = m
+        calls += 1
+        rows = d["receipts"]
+        require(type(rows) is list and rows, "empty run")
+        if version is None:
+            p = _header(rows[0])[0]
+            version, centers = p[0] >> 32, p[5] >> 32
+            first, reference = rows[0]["ordinal"], p[14]
+            require(version >= 12 and 0 < (centers & 65535) < 65535 and
+                    0 < centers >> 16 < 65535, "session version or centers")
+        check = None
+        if kind == "calibration":
+            alignment(d)
+            aligned += len(rows)
+            # Only the independent final pass establishes the expected DAC
+            # codes at the five nodes. Do not infer codes between nodes.
+            codes = {}
+            for r, point in zip(rows[-15:], d["points"][-15:]):
+                dac = _header(r)[1][5]
+                require(codes.setdefault(point["steps"], dac) == dac, "unstable calibration DAC")
+            fits[_source(d["correction"], version)] = (d["correction"], codes)
+        elif kind == "quiet":
+            quiet(d)
+            fit = fits.get((d["input"], d["rising"]))
+            if fit and d.get("correction") is not None:
+                require(d["correction"] == fit[0], "calibration changed")
+                check = fit[1].get(d["programmedMV"]/2.5)
+        elif kind == "bench":
+            bench(d)
+        else:
+            decode(d)
+
+        for r in rows:
+            p, lo, hi = _header(r)
+            require(hi[0] == version and hi[5] == centers and type(r["ordinal"]) is int and
+                    0 < r["ordinal"] == first+arms < 0xffffffff, "session sequence")
+            require(p[14] == reference and (not p[15] or p[15] > reference), "last REF changed")
+            if stop is not None:
+                require(p[24] == stop and p[25] == 0, "rolling STOP handoff")
+                stop = None
+            else:
+                _baseline(p, previous)
+            if check is not None:
+                # Rising uses the upper comparator, falling the lower.
+                mask = (0xffff0000 if d["rising"] else 0xffff) if d["hysteresisPercent"] else 0xffffffff
+                require((lo[5] ^ check) & mask == 0, "calibration DAC mismatch")
+                matched += 1
+                automatic += int(d["hysteresisPercent"] == 0)
+            if r["triggered"]:
+                reference = p[15]
+                frames += p[30]
+                pairs += int(p[30] == 2)
+                reads += r["reads"]
+            elif r["partial"]:
+                partial += 1
+            else:
+                empty += 1
+            arms += 1
+            previous = r
+    require(calls >= 2 and stop is None, "provide at least two REF runs and end on REF")
+    return dict(port=module["port"], firstOrdinal=first, lastOrdinal=first+arms-1,
+                refCalls=calls, rollingTransitions=rolling, arms=arms, deliveredFrames=frames,
+                twoEdgeArms=pairs, partialArms=partial, emptyArms=empty,
+                alignmentArms=aligned, otherSingleArms=frames-2*pairs-aligned,
+                waveformDMAs=reads, matchedCalibrationArms=matched, matchedAutomaticRearmArms=automatic)
+
+
+# A maximal batch has 64 arms x two 65,536-point, dual-input records.
+# The binary samples alone occupy 32 MiB before Base64 and proofs.
+_LIMIT_MIB = dict(step=1, quiet=4, calibration=24, bench=48, rolling=1)
+
+
+def _read(path, kind=None):
+    def unique(pairs):
+        d = dict(pairs)
+        require(len(d) == len(pairs), "duplicate JSON key")
+        return d
+    size = path.stat().st_size
+    require(size <= _LIMIT_MIB[kind or "bench"] << 20, "oversized receipt")
+    d = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    if kind is None:
+        require(size <= _LIMIT_MIB[_kind(d)] << 20, "oversized session receipt")
+    return d
+
+
 def load(filename):
-    path = Path(filename)
-    require(path.stat().st_size <= 1024*1024, "oversized receipt")
-    return decode(json.loads(path.read_text(encoding="utf-8")))
+    return decode(_read(Path(filename), "step"))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--quiet-run", action="store_true", help="require zero hits in every passive arm")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--quiet-run", action="store_true", help="require zero hits in every passive arm")
+    mode.add_argument("--bench", action="store_true", help="verify every step of a disconnected batch")
+    mode.add_argument("--calibration", action="store_true", help="recompute the selected comparator fit and independent checks")
+    mode.add_argument("--session", action="store_true", help="audit consecutive calls for one binding in given order, including intervening module-live JSON")
     parser.add_argument("receipts", nargs="+", type=Path)
     args = parser.parse_args()
     results = []
-    for path in args.receipts:
-        try:
-            if args.quiet_run:
-                require(path.stat().st_size <= 4*1024*1024, "oversized passive run")
-                results.append(quiet(json.loads(path.read_text(encoding="utf-8"))))
-            else:
-                results.append(load(path)[0])
-        except (KeyError, TypeError, ValueError, OverflowError, OSError, IndexError) as exc:
-            print(f"{path}: {exc}", file=sys.stderr)
-            return 1
+    path = None
+    def stream():
+        nonlocal path
+        for path in args.receipts:
+            yield _read(path)
+    try:
+        if args.session:
+            results.append(session(stream()))
+        else:
+            for path in args.receipts:
+                if args.quiet_run:
+                    results.append(quiet(_read(path, "quiet")))
+                elif args.calibration:
+                    results.append(alignment(_read(path, "calibration")))
+                elif args.bench:
+                    results.append(bench(_read(path, "bench")))
+                else:
+                    results.append(load(path)[0])
+    except (KeyError, TypeError, ValueError, OverflowError, OSError, IndexError) as exc:
+        print(f"{path}: {exc}", file=sys.stderr)
+        return 1
     print(json.dumps(results, allow_nan=False, indent=2))
     return 0
 

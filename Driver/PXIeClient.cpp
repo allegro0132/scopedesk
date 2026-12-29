@@ -9,6 +9,7 @@
 #include "ProbeState.hpp"
 #include "Topaz/TopazLoader.hpp"
 #include "../Shared/Headers/TopazAPI.h"
+#include "../Shared/Headers/ModuleRoute.h"
 #ifdef PXIE_SURVEY
 #include "Topaz/TopazSurvey.hpp"
 #ifdef PXIE_TOMIC
@@ -65,6 +66,7 @@ struct PXIeClient_IVars {
     IOBufferMemoryDescriptor *fullMemory=nullptr;
 #ifdef PXIE_FLEET
     IOBufferMemoryDescriptor *refMemory=nullptr;
+    topaz::analog::liveRef::Page *refPage=nullptr;
     PXIeLiveRefControl *refStop=nullptr;
 #endif
     topaz::analog::fullRate::Page *fullPage=nullptr;
@@ -544,7 +546,7 @@ kern_return_t rollingRequest(PXIeProbe *probe,PXIeClient_IVars *client,Port &por
 #ifdef PXIE_FLEET
     if (state->liveRef.pending) {
         const auto &stopped=state->liveRef.stopped;
-        r.handoff={stopped.raw,stopped.records,true};
+        r.handoff={stopped.raw,stopped.records,true,false,false,stopped.partialPair()};
     }
 #endif
     const auto status=pci->Open(probe);
@@ -751,6 +753,9 @@ static bool canArmFull(PXIeProbe_IVars *s,bool local=false,bool receiverPath=fal
 
 #ifdef PXIE_FLEET
 static constexpr uint64_t registryCounter(uint64_t);
+template<unsigned N>
+static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args,
+                                topaz::analog::liveRef::Choice request);
 static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,uint64_t selector,
                                     IOUserClientMethodArguments *args) {
     namespace ref=topaz::analog::liveRef;
@@ -760,53 +765,133 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
     ref::Choice request{};
     if (args->structureOutput || args->structureOutputMaximumSize || args->scalarOutputCount!=16 ||
         !s->liveRef.select(args->scalarInput[2],selector==PXIeLiveRefSelfTest,request) ||
-        request.hold!=(client->refMemory!=nullptr) || request.hold!=(client->refStop!=nullptr))
+        (request.hold || request.batch)!=(client->refMemory!=nullptr) ||
+        (request.hold || request.batch)!=(client->refStop!=nullptr))
         return kIOReturnBadArgument;
     if (!s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true) ||
         s->fullPhase!=fast::Phase::fresh || !s->analog || s->analog->profile.key()!=PXIeRollingFront ||
         s->analog->profile.acMask || s->analog->profile.loadMask || s->comparator || s->jointGate ||
-        s->tick || s->launch || s->sense || !client->fullMemory || !client->fullPage ||
+        s->tick || s->launch || s->sense || !client->fullMemory || !client->refPage || client->fullPage ||
         client->pairPage || client->full || client->jointMemory || client->controlMemory ||
         client->ringMemory || s->quarantine) return kIOReturnNotReady;
     PXIeTomicPlan plan{};
-    if (!pxieInputPlanForPreset(s->calibration->image,sizeof s->calibration->image,request.key,
-                               PXIeRollingFront,&plan)) return kIOReturnBadArgument;
-    auto &page=*client->fullPage;
+    if (!request.plan(s->calibration->image,sizeof s->calibration->image,plan)) return kIOReturnBadArgument;
+    return request.dual ? runLiveRef<2>(client,probe,args,request):runLiveRef<1>(client,probe,args,request);
+}
+
+template<unsigned N>
+static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args,
+                                topaz::analog::liveRef::Choice request) {
+    namespace ref=topaz::analog::liveRef;
+    auto *s=probe->ivars;
+    auto &page=*client->refPage;
+    auto *mailbox=&page.trailer;
+    uint32_t previous=0;
+    if (request.batch) {
+        previous=PXIeLiveRefPublished(mailbox);
+        if ((previous && previous!=s->liveRef.ordinal) || PXIeLiveRefConsumed(client->refStop)!=previous)
+            return kIOReturnBadArgument;
+    }
     page.clear();
-    auto sweep=new ref::Sweep{};
+    auto sweep=new ref::Series<N>{};
     if (!sweep) return kIOReturnNoMemory;
-    // The previous verified STOP stays visible across rearms. Publish the
-    // current request separately so observers cannot mistake it for idle.
-    // No hardware has been opened yet. Clear together with the new receipt.
-    auto progress=OSDictionary::withCapacity(1);
-    const bool announced=progress && put(progress,"PXIeLiveRefInFlight",request.ordinal) &&
-        probe->SetProperties(progress)==kIOReturnSuccess;
-    if (progress) progress->release();
-    if (!announced) {delete sweep;return kIOReturnError;}
     auto pci=s->pci;
     Port port{pci,0,{}};
-    bool good=false;
-    if (sweep->start(s->liveRef,s->recordings.rollingStop,request) &&
-        mach_timebase_info(&port.scale)==KERN_SUCCESS && port.scale.numer && port.scale.denom &&
-        pci->Open(probe)==kIOReturnSuccess) {
-        if (validTarget(pci,port.bar,s)) {
-            auto backend=new topaz::dma::MapBackend(pci,&s->online);
-            if (backend) {
-                sweep->acquire(pci,port.bar,port,&s->online,s->calibration,s->analog,*backend,client->refStop);
-                if (sweep->result.timing.bus.flags&topaz::dma::link::retained) s->quarantine=backend;
-                else delete backend;
-                good=!s->quarantine && sweep->check(s->liveRef);
+    if (mach_timebase_info(&port.scale)!=KERN_SUCCESS || !port.scale.numer || !port.scale.denom) {
+        delete sweep;
+        return kIOReturnError;
+    }
+    auto leaseStart=port.nowUS();
+    const auto first=request.ordinal;
+    auto leaseFirst=first;
+    auto journal=s->liveRef;
+    topaz::analog::sense::HeldFront front{};
+    ref::Objects<topaz::dma::MapBackend> objects;
+    bool good=false,abandoned=false,returned=!request.batch;
+    for (;;) {
+        const auto start=port.nowUS();
+        auto progress=OSDictionary::withCapacity(3);
+        const bool announced=progress && put(progress,"PXIeLiveRefInFlight",request.ordinal) &&
+            put(progress,"PXIeLiveRefVerifiedThrough",journal.ordinal) &&
+            put(progress,"PXIeLiveRefBatch",request.batch) &&
+            probe->SetProperties(progress)==kIOReturnSuccess;
+        if (progress) progress->release();
+        good=false;
+        if (announced && sweep->start(journal,s->recordings.rollingStop,request) &&
+            __atomic_load_n(&s->online,__ATOMIC_ACQUIRE) && pci->Open(probe)==kIOReturnSuccess) {
+            if (validTarget(pci,port.bar,s)) {
+                auto create=[&](){return new topaz::dma::MapBackend(pci,&s->online);};
+                auto acquire=[&](auto &backend) {
+                    sweep->acquire(pci,port.bar,port,&s->online,s->calibration,s->analog,backend,
+                                    client->refStop,request.batch ? &front:nullptr);
+                };
+                auto &bus=sweep->result.timing.bus;
+                if (request.batch) {
+                    good=objects.arms()==request.ordinal-leaseFirst &&
+                        objects.arm(bus,s->quarantine,create,acquire,[&](){return sweep->check(journal);});
+                } else if (auto backend=create()) {
+                    acquire(*backend);
+                    if (bus.flags&topaz::dma::link::retained) s->quarantine=backend;
+                    else delete backend;
+                    good=!s->quarantine && sweep->check(journal);
+                }
+            }
+            pci->Close(probe);
+        }
+        const auto captured=port.nowUS();
+        if (good) {
+            // Do not carry a 64 KiB witness pool into the 512 KiB reader.
+            // Both waveforms validate their own mapping and PCI restore.
+            if (request.batch) {
+                BufferConnection access(probe);
+                const auto prior=objects.reads();
+                good=sweep->read([&](auto &wave){return objects.read(wave,access);}) &&
+                    objects.reads()==prior+sweep->reader.transfers;
+            } else if (request.tiles==1) {
+                BufferInput input(probe);
+                good=sweep->read([&](auto &wave){return input.read(wave);});
+            } else {
+                good=sweep->read([&](auto &wave){BufferInput input(probe);return input.read(wave);});
             }
         }
+        const auto read=port.nowUS();
+        good=good && !s->quarantine && __atomic_load_n(&s->online,__ATOMIC_ACQUIRE) &&
+            sweep->finish(journal,s->attachment.entry,page,args->scalarOutput);
+        if (!good || !request.batch) break;
+        const auto &q=sweep->result;
+        mailbox->beganUS=start;
+        mailbox->armedUS=q.armedAt;
+        mailbox->observedUS=q.armedAt+q.doneUS-q.armUS;
+        mailbox->capturedUS=captured;
+        mailbox->readUS=read;
+        mailbox->firstOrdinal=first;
+        mailbox->leaseFirst=leaseFirst;
+        mailbox->readyDelayUS=q.readyDelay;
+        mailbox->diagnosticBiasUS=q.biasUS;
+        const auto next=ref::handoff(port,*client->refStop,*mailbox,request.ordinal,previous,leaseStart,
+                                     request.test?64u:unsigned(PXIeLiveRefBatchLimit),&s->online,
+                                     request.hold && !request.test);
+        abandoned=next==ref::Next::abandoned;
+        if (abandoned || next==ref::Next::stop || q.cancelled || PXIeLiveRefCancelled(client->refStop)) break;
+        auto *fresh=new ref::Series<N>{};
+        if (!fresh) break;
+        delete sweep;
+        sweep=fresh;
+        previous=request.ordinal++;
+        if (next==ref::Next::renew) {
+            objects.endLease();
+            leaseFirst=request.ordinal;
+            leaseStart=port.nowUS();
+        }
+    }
+    const auto poolArms=objects.arms(),poolReads=objects.reads(),poolReuse=objects.reuse();
+    objects.endLease();
+    if (front.active && !s->quarantine && __atomic_load_n(&s->online,__ATOMIC_ACQUIRE) &&
+        pci->Open(probe)==kIOReturnSuccess) {
+        returned=validTarget(pci,port.bar,s) && front.release(pci,port.bar,port,&s->online);
         pci->Close(probe);
     }
-    if (good) {
-        BufferInput input(probe);
-        good=sweep->read([&](auto &wave){return input.read(wave);});
-    }
-    auto journal=s->liveRef;
-    good=good && !s->quarantine && __atomic_load_n(&s->online,__ATOMIC_ACQUIRE) &&
-        sweep->finish(journal,s->attachment.entry,page,args->scalarOutput);
+    good=good && returned && !front.active && !s->quarantine && __atomic_load_n(&s->online,__ATOMIC_ACQUIRE);
     const auto &capture=sweep->result;
     const auto &edge=capture.frontend.edge;
     const auto &r=edge.control;
@@ -816,15 +901,43 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
         // Diagnose only the already returned tags and relative intervals.
         // Never expose an unverified timestamp, address or sample on failure.
         const auto &d=capture.timing;
-        uint32_t order=0;
-        for (unsigned i=0;i<d.changed && i<5;++i) order=order*10+uint32_t(d.events[i]>>61);
-        fast::Segmented<1,true> check;
-        fast::Segmented<1,true>::Failure why{};
-        if (d.changed) check.parseLive(d.events,d.changed,edge.bounds,capture.wait.window,&why,request.hold);
+        uint64_t order=0;
+        for (unsigned i=0;i<d.changed && i<5*N;++i) order=order*10+uint32_t(d.events[i]>>61);
+        fast::Segmented<N,true> check;
+        typename fast::Segmented<N,true>::Failure why{};
+        if (d.changed) check.parseLive(d.events,d.changed,edge.bounds,capture.wait.window,&why,request.hold,request.depth());
+        uint64_t restart=0,firstTail=0;
+        if constexpr (N==2) {
+            if (d.changed==10 && check.stepTriplet(d.events,1,0) && check.stepTriplet(d.events,6,1)) {
+                constexpr uint64_t mask=(1ull<<61)-1;
+                const bool exchanged=(d.events[4]>>61)==2;
+                uint64_t ref=0;
+                for (unsigned i=1;i<4;++i)
+                    if ((d.events[i]>>61)==3) ref=d.events[i]&mask;
+                const auto start=d.events[0]&mask, next=d.events[exchanged?4:5]&mask;
+                const auto stop=d.events[exchanged?5:4]&mask;
+                if (ref>start && next>=ref && stop>=ref-start) {
+                    restart=next-ref;
+                    firstTail=stop-(ref-start);
+                }
+            }
+        }
         good=put(fields,"PXIeLiveRefInFlight",0) &&
+            put(fields,"PXIeLiveRefVerifiedThrough",journal.ordinal) &&
+            put(fields,"PXIeLiveRefBatch",request.batch) &&
+            put(fields,"PXIeLiveRefBatchFirst",first) &&
+            put(fields,"PXIeLiveRefLeaseFirst",leaseFirst) &&
+            put(fields,"PXIeLiveRefPoolArms",poolArms) &&
+            put(fields,"PXIeLiveRefPoolReads",poolReads) &&
+            put(fields,"PXIeLiveRefPoolReuse",poolReuse) &&
+            put(fields,"PXIeLiveRefFrontReleased",returned && !front.active) &&
+            put(fields,"PXIeLiveRefAbandoned",abandoned) &&
             put(fields,"PXIeLiveRefOrdinal",request.ordinal) &&
             put(fields,"PXIeLiveRefEpoch",s->recordings.closed) &&
             put(fields,"PXIeLiveRefKey",request.key) &&
+            put(fields,"PXIeLiveRefPosition",request.quarter*25) &&
+            put(fields,"PXIeLiveRefPreTicks",request.quarter?request.depth().lead():unsigned(PXIeCrossPreTicks)) &&
+            put(fields,"PXIeLiveRefPostTicks",request.quarter?request.depth().trail():unsigned(PXIeCrossPostTicks)) &&
             put(fields,"PXIeLiveRefTest",request.test) &&
             put(fields,"PXIeLiveRefHold",request.hold) &&
             put(fields,"PXIeLiveRefCancelled",capture.cancelled) &&
@@ -839,6 +952,11 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
             put(fields,"PXIeLiveRefAfter",edge.after.input) &&
             put(fields,"PXIeLiveRefElapsed",capture.doneUS) &&
             put(fields,"PXIeLiveRefRaw",registryCounter(r.afterRaw)) &&
+            put(fields,"PXIeLiveRefInitialRaw",registryCounter(r.initialRaw)) &&
+            put(fields,"PXIeLiveRefInitialRecords",registryCounter(r.initialRecords)) &&
+            put(fields,"PXIeLiveRefPriorRaw",registryCounter(r.handoff.raw)) &&
+            put(fields,"PXIeLiveRefPriorRecords",registryCounter(r.handoff.records)) &&
+            put(fields,"PXIeLiveRefClearedRecord",r.handoff.clearedRecord(r.initialRaw,r.initialRecords)) &&
             put(fields,"PXIeLiveRefTimestampBytes",capture.timing.observed) &&
             put(fields,"PXIeLiveRefTransfers",sweep->reader.transfers) &&
             put(fields,"PXIeLiveRefLink",uint32_t(bus.fault)) &&
@@ -847,36 +965,54 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
             put(fields,"PXIeLiveRefReceiver",uint32_t(capture.status)) &&
             put(fields,"PXIeLiveRefFlags",r.flags) &&
             put(fields,"PXIeLiveRefTestUS",capture.testUS) &&
+            put(fields,"PXIeLiveRefSlots",N) &&
+            put(fields,"PXIeLiveRefSecondTestUS",capture.secondTestUS) &&
+            put(fields,"PXIeLiveRefSecondBiasUS",capture.secondBiasUS) &&
+            put(fields,"PXIeLiveRefStepCount",registryCounter(capture.stepCount)) &&
+            put(fields,"PXIeLiveRefSecondProgress",registryCounter(capture.secondCursor)) &&
+            put(fields,"PXIeLiveRefPartial",N==2 && !sweep->hit() && r.afterRecords==1) &&
             put(fields,"PXIeLiveRefWindow",capture.wait.window) &&
+            put(fields,"PXIeLiveRefHoldoffTicks",capture.wait.holdoff.ticks()) &&
             put(fields,"PXIeLiveRefOrder",order) &&
             put(fields,"PXIeLiveRefIndex",uint32_t(why.kind)) &&
+            put(fields,"PXIeLiveRefIndexSlot",why.index) &&
+            put(fields,"PXIeLiveRefRestartTicks",registryCounter(restart)) &&
+            put(fields,"PXIeLiveRefFirstTailTicks",registryCounter(firstTail)) &&
             put(fields,"PXIeLiveRefPlan",uint32_t(why.plan)) &&
             put(fields,"PXIeLiveRefLag",registryCounter(why.phaseLag)) &&
             put(fields,"PXIeLiveRefLead",registryCounter(why.phaseLead)) &&
             put(fields,"PXIeLiveRefTail",registryCounter(why.tail)) &&
             put(fields,"PXIeLiveRefRecordOK",d.recordReady()) &&
-            put(fields,"PXIeLiveRefSlotOK",r.slotReady<1>(0)) &&
+            put(fields,"PXIeLiveRefSlotOK",r.template slotReady<N>(0)) &&
             put(fields,"PXIeLiveRefEventOK",d.ok()) &&
             put(fields,"PXIeLiveRefEventFlags",d.flags) &&
             put(fields,"PXIeLiveRefRecords",registryCounter(r.afterRecords)) &&
             put(fields,"PXIeLiveRefLastPhase",sweep->last.phase) &&
             put(fields,"PXIeLiveRefLastAt",sweep->last.at) &&
+            put(fields,"PXIeLiveRefLastValue",sweep->last.value) &&
+            put(fields,"PXIeLiveRefSeekPolls",sweep->last.seekPolls) &&
+            put(fields,"PXIeLiveRefFirstSeek",sweep->last.firstSeek) &&
+            put(fields,"PXIeLiveRefSeekStatus",sweep->last.seekStatus) &&
+            put(fields,"PXIeLiveRefSeekWaits",sweep->seekWaits) &&
+            put(fields,"PXIeLiveRefConfirmWaits",sweep->confirmWaits) &&
+            put(fields,"PXIeLiveRefDiscarded",sweep->discarded) &&
+            put(fields,"PXIeLiveRefLastMasterUS",sweep->last.masterUS) &&
             put(fields,"PXIeLiveRefLastRead",sweep->last.fault) &&
             put(fields,"PXIeLiveRefReference",journal.lastReference) &&
             put(fields,"PXIeLiveRefRetained",s->quarantine!=nullptr) &&
-            put(fields,"PXIeLiveRefRestored",capture.restored() && !s->quarantine) &&
+            put(fields,"PXIeLiveRefRestored",returned && !front.active && capture.restored() && !s->quarantine) &&
             put(fields,"PXIeLiveRefFailure",good?0:1) &&
             probe->SetProperties(fields)==kIOReturnSuccess && good;
         fields->release();
     } else good=false;
     delete sweep;
     if (!good) {
-        page.clear();
+        if (!request.batch || !abandoned) page.clear();
         s->verified=s->compatible=false;
         return kIOReturnError;
     }
     s->liveRef=journal;
-    return kIOReturnSuccess;
+    return abandoned ? kIOReturnTimeout:kIOReturnSuccess;
 }
 #endif
 
@@ -1762,7 +1898,12 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
     const bool payload=type==PXIeRingMemory || large;
     const bool rolling=payload || type==PXIeRingControlMemory;
     const bool pairBuffer=type==PXIePairBufferMemory;
-    const bool full=pairBuffer || type==PXIeFullMemory;
+#ifdef PXIE_FLEET
+    const bool refData=type==PXIeLiveRefDataMemory;
+#else
+    const bool refData=false;
+#endif
+    const bool full=pairBuffer || refData || type==PXIeFullMemory;
     const bool joint=type==PXIeJointControlMemory;
     const bool comparatorGate=type==PXIeGateMemory;
     const bool startGate=type==PXIeLaunchMemory || comparatorGate;
@@ -1782,10 +1923,11 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
     const bool b=devices.b.enabled && state->attachment.isB();
     const bool localMemory=(rolling || full || joint || refControl) && moduleAllowed(state->attachment);
 #ifdef PXIE_FLEET
+    if (refData && !localMemory) return kIOReturnNotPermitted;
     if (refControl) {
-        // Map the cancellation word only beside the same client's ordinary
-        // read-only full-rate page. It is never mapped into an engine.
-        if (!localMemory || !ivars->fullMemory || !ivars->fullPage || ivars->pairPage || ivars->full ||
+        // Only the same client's dedicated read-only Live descriptor
+        // may have a control word. Neither descriptor is used for DMA.
+        if (!localMemory || !ivars->fullMemory || !ivars->refPage || ivars->fullPage || ivars->pairPage || ivars->full ||
             ivars->jointMemory || ivars->launchMemory || ivars->ticketMemory || ivars->controlMemory ||
             ivars->ringMemory || ivars->feedMemory || ivars->depthMemory) return kIOReturnBusy;
         if (!ivars->refMemory) {
@@ -1809,7 +1951,7 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
         *memory=ivars->refMemory;
         return kIOReturnSuccess;
     }
-    if (ivars->refMemory && type!=PXIeFullMemory) return kIOReturnBusy;
+    if (ivars->refMemory && !refData) return kIOReturnBusy;
 #endif
     if (!localMemory && !(b || ((preview || rolling || depth || joint || startGate) && a))) return kIOReturnNotPermitted;
     // Return only the same CPU descriptor when the owner unmaps it after STOP.
@@ -1826,6 +1968,9 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
     if (full && ivars->fullMemory) {
         // Unmap after success or fault requires the identical descriptor.
         if (pairBuffer!=(ivars->pairPage!=nullptr)) return kIOReturnBusy;
+#ifdef PXIE_FLEET
+        if (refData!=(ivars->refPage!=nullptr)) return kIOReturnBusy;
+#endif
         ivars->fullMemory->retain();
         *options=kIOUserClientMemoryReadOnly;
         *memory=ivars->fullMemory;
@@ -1884,7 +2029,8 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
         if (!streamOrigin(state,rolling,prior,source) ||
             (!rolling && !preview && (prior || state->checked!=2))) return kIOReturnNotReady;
         }
-        const uint64_t bytes=pairBuffer ? uint64_t(PXIeEightBufferBytes) : depth ? uint64_t(PXIeDepthMemoryBytes) : rolling ? (payload ? uint64_t(large==PXIeSweep8M ? PXIeEightBytes:large ? PXIeLargeBytes:PXIeRingBytes) : uint64_t(PXIeRingPage)) :
+        const uint64_t bytes=refData ? uint64_t(PXIeLiveRefDataBytes) :
+                                pairBuffer ? uint64_t(PXIeEightBufferBytes) : depth ? uint64_t(PXIeDepthMemoryBytes) : rolling ? (payload ? uint64_t(large==PXIeSweep8M ? PXIeEightBytes:large ? PXIeLargeBytes:PXIeRingBytes) : uint64_t(PXIeRingPage)) :
                                        (preview ? uint64_t(PXIeFeedBytes) : uint64_t(PXIeBarrierBytes));
         IOBufferMemoryDescriptor *d=nullptr;
         auto rc=IOBufferMemoryDescriptor::Create(kIOMemoryDirectionInOut,bytes,0,&d);
@@ -1903,6 +2049,9 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
         }
         else if (joint) ivars->jointControl=reinterpret_cast<PXIeBarrier*>(range.address);
         else if (pairBuffer) ivars->pairPage=reinterpret_cast<fast::PairPage*>(range.address);
+#ifdef PXIE_FLEET
+        else if (refData) ivars->refPage=reinterpret_cast<topaz::analog::liveRef::Page*>(range.address);
+#endif
         else if (full) ivars->fullPage=reinterpret_cast<fast::Page*>(range.address);
         else if (depth) ivars->depth.frames=reinterpret_cast<topaz::depth::Frame*>(range.address);
         else if (payload) {
@@ -1968,7 +2117,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
     auto state = probe->ivars;
     if (!state->attachment.entry || args->scalarInput[1] != state->attachment.entry) return kIOReturnBadArgument;
 #ifdef PXIE_FLEET
-    if (ivars->refMemory && selector!=PXIeLiveRef) return kIOReturnNotPermitted;
+    if ((ivars->refMemory || ivars->refPage) && !refCall) return kIOReturnNotPermitted;
 #endif
 #ifdef PXIE_DMA_STAMP
     const bool reset = selector == PXIeReserveReset || selector == PXIeReleaseReset;

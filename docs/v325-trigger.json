@@ -1,0 +1,6102 @@
+{
+  "version": 325,
+  "setup": "PXIe-8379 and two PXIe-5160, DC, 1 MΩ, 1 Vpp, 20 MHz, nominal 2.5 GS/s per input. All external cables disconnected. PFI outputs disabled.",
+  "visibility": "endpointChangeMV or endpointDropMV compares means in the first and last eighth of the visible record, signed for the expected polarity. A short window on a slow DAC transition can be flat or reverse sign. These counts do not gate capture. The independent full traversals are the analog check.",
+  "analog": "54 internal traversals per comparator with independent validation. The level is a mean of 1024 points around hardware REF. Five passive checks per comparator use the same corrected DACs. No external voltage reference.",
+  "diagnostic": "Bench uses direct uncorrected +40 mV falling or −40 mV rising. One or two internal return-to-center steps per ARM. Two 30 ms settles per step. No forced triggers. Pair bench includes two independent timestamps and two witnessed waveforms per successful ARM.",
+  "timing": "Nearest-rank p95. restartTicks from REF1 to START2. idleTicks from the end of slot 1 to START2. 6.4 ns per tick. earliestSecondRefUS includes the programmed prefill or the longer holdoff. This is a lower bound, not a measured pulse-pair resolution. spacingNS is measured REF spacing with internal DAC settling. gapUS starts when completion was observed and ends at next ARM. gapToReadyUS includes observed readiness. refToNextStartUS includes diagnostic settling.",
+  "desktopCheck": {
+    "afterCli": true,
+    "input": 1,
+    "rising": false,
+    "requestedMV": 40,
+    "normal": {
+      "port": 2,
+      "points": 16384,
+      "segments": 1,
+      "pretriggerPercent": 50,
+      "hysteresisPercent": 0,
+      "programmedMV": 50,
+      "displayedEstimateMV": 39.10,
+      "displayedRearmMV": 105.85,
+      "verifiedAfterOtherStop": [756, 759],
+      "hitsAtCheck": 0,
+      "historyFramesAtCheck": 0
+    },
+    "single": {
+      "port": 3,
+      "points": 65536,
+      "segments": 2,
+      "pretriggerPercent": 75,
+      "hysteresisPercent": 1,
+      "programmedMV": 60,
+      "displayedEstimateMV": 39.90,
+      "displayedRearmMV": 100.85,
+      "preTicks": 7172,
+      "postTicks": 5137,
+      "holdoffTicks": 781250,
+      "firstOrdinal": 724,
+      "leaseFirst": 739,
+      "cancelledOrdinal": 741,
+      "emptyExpiries": 17,
+      "hitsAtCheck": 0,
+      "historyFramesAtCheck": 0,
+      "lastPartial": false,
+      "lastTransfers": 0,
+      "frontReleased": true,
+      "retained": 0,
+      "pciCommand": 0,
+      "failure": 0
+    }
+  },
+  "modules": [
+    {
+      "port": 2,
+      "diagnostic": {
+        "quietBeforeAndAfter": 2,
+        "first": {
+          "points": 16384,
+          "input": 1,
+          "rising": false,
+          "percent": 50,
+          "leadTicks": 1540,
+          "trailTicks": 1553,
+          "arms": 1,
+          "records": 2,
+          "timestampBytes": 80,
+          "physicalDMAs": 4,
+          "allDirections": true,
+          "idleTicks": {
+            "median": 280,
+            "p95": 280,
+            "max": 280,
+            "n": 1
+          },
+          "restartTicks": {
+            "median": 1835,
+            "p95": 1835,
+            "max": 1835,
+            "n": 1
+          },
+          "refToStartUS": {
+            "median": 11.744,
+            "p95": 11.744,
+            "max": 11.744,
+            "n": 1
+          },
+          "earliestSecondRefUS": {
+            "median": 21.6,
+            "p95": 21.6,
+            "max": 21.6,
+            "n": 1
+          },
+          "spacingNS": {
+            "median": 69743870.7469,
+            "p95": 69743870.7469,
+            "max": 69743870.7469,
+            "n": 1
+          },
+          "observedTailTicks": {
+            "median": 1555.0,
+            "p95": 1555,
+            "max": 1555,
+            "n": 2
+          },
+          "firstAtRefMV": {
+            "median": 30.1956,
+            "p95": 30.1956,
+            "max": 30.1956,
+            "n": 1
+          },
+          "secondAtRefMV": {
+            "median": 31.8111,
+            "p95": 31.8111,
+            "max": 31.8111,
+            "n": 1
+          },
+          "peakPeerMeanMV": 0.4576,
+          "endpointChangeMV": {
+            "total": 2,
+            "positive": 2,
+            "peakPeer": 0.4575958109853673,
+            "median": 5.4445,
+            "minimum": 5.2234,
+            "max": 5.6657,
+            "mean": 5.4445,
+            "stdev": 0.3128,
+            "atReference": 31.0033,
+            "above4": 2
+          },
+          "secondProgressBytes": {
+            "min": 692525760,
+            "max": 692525760,
+            "above512MiB": 1
+          },
+          "order": {
+            "2375423754": 1
+          }
+        },
+        "partial": {
+          "partialArms": 1,
+          "waitUS": 200591,
+          "reads": 0,
+          "timestampBytes": 0
+        },
+        "afterPartial": {
+          "points": 16384,
+          "input": 1,
+          "rising": false,
+          "percent": 50,
+          "leadTicks": 1540,
+          "trailTicks": 1553,
+          "arms": 3,
+          "records": 6,
+          "timestampBytes": 240,
+          "physicalDMAs": 12,
+          "allDirections": false,
+          "idleTicks": {
+            "median": 280,
+            "p95": 280,
+            "max": 280,
+            "n": 3
+          },
+          "restartTicks": {
+            "median": 1835,
+            "p95": 1835,
+            "max": 1835,
+            "n": 3
+          },
+          "refToStartUS": {
+            "median": 11.744,
+            "p95": 11.744,
+            "max": 11.744,
+            "n": 3
+          },
+          "earliestSecondRefUS": {
+            "median": 21.6,
+            "p95": 21.6,
+            "max": 21.6,
+            "n": 3
+          },
+          "spacingNS": {
+            "median": 71438697.5347,
+            "p95": 71515574.0735,
+            "max": 71515574.0735,
+            "n": 3
+          },
+          "observedTailTicks": {
+            "median": 1555.0,
+            "p95": 1555,
+            "max": 1555,
+            "n": 6
+          },
+          "firstAtRefMV": {
+            "median": 30.7642,
+            "p95": 34.781,
+            "max": 34.781,
+            "n": 3
+          },
+          "secondAtRefMV": {
+            "median": 31.7036,
+            "p95": 32.4689,
+            "max": 32.4689,
+            "n": 3
+          },
+          "peakPeerMeanMV": 1.3148,
+          "gapUS": {
+            "median": 17753.5,
+            "p95": 18207,
+            "max": 18207,
+            "n": 2
+          },
+          "gapToReadyUS": {
+            "median": 17811.0,
+            "p95": 18267,
+            "max": 18267,
+            "n": 2
+          },
+          "readoutUS": {
+            "median": 8411,
+            "p95": 8591,
+            "max": 8591,
+            "n": 3
+          },
+          "stopAndStampUS": {
+            "median": 4119,
+            "p95": 4405,
+            "max": 4405,
+            "n": 3
+          },
+          "armUS": {
+            "median": 5148.0,
+            "p95": 5158,
+            "max": 5158,
+            "n": 2
+          },
+          "ackUS": {
+            "median": 436.0,
+            "p95": 526,
+            "max": 526,
+            "n": 2
+          },
+          "refToNextStartUS": {
+            "median": 52465.6736,
+            "p95": 52527.0976,
+            "max": 52527.0976,
+            "n": 2
+          },
+          "maxClockDifferenceUS": 4.7968,
+          "endpointChangeMV": {
+            "total": 6,
+            "positive": 5,
+            "peakPeer": 1.3148114931027521,
+            "median": 0.9013,
+            "minimum": -0.581,
+            "max": 5.5475,
+            "mean": 2.1394,
+            "stdev": 2.6907,
+            "atReference": 31.2516,
+            "above4": 2
+          },
+          "secondProgressBytes": {
+            "min": 696764864,
+            "max": 710192768,
+            "above512MiB": 3
+          },
+          "order": {
+            "2375423754": 1,
+            "2537425374": 2
+          }
+        },
+        "afterStopBytes": 1641394048,
+        "nextArmBytes": 1641394048,
+        "nextArmRecords": 0,
+        "recordCountReset": true
+      },
+      "comparators": [
+        {
+          "channel": 1,
+          "rising": false,
+          "initialBiasMV": -9.8126,
+          "maximumMedianErrorMV": 2.5009,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -30.0,
+              "beforeMV": -49.8659,
+              "afterMV": -39.0709,
+              "medianErrorMV": 0.9291,
+              "individualErrorsMV": [
+                0.9044,
+                2.6629,
+                0.9291
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": -10.0,
+              "afterMV": -17.4991,
+              "medianErrorMV": 2.5009,
+              "individualErrorsMV": [
+                2.5009,
+                2.3494,
+                6.88
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": 10.0,
+              "beforeMV": -9.8126,
+              "afterMV": -0.4697,
+              "medianErrorMV": -0.4697,
+              "individualErrorsMV": [
+                -0.3397,
+                -0.4697,
+                -0.8191
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 30.0,
+              "afterMV": 19.5091,
+              "medianErrorMV": -0.4909,
+              "individualErrorsMV": [
+                -0.6489,
+                -0.4232,
+                -0.4909
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 50.0,
+              "beforeMV": 29.4732,
+              "afterMV": 39.102,
+              "medianErrorMV": -0.898,
+              "individualErrorsMV": [
+                -0.9958,
+                -0.5142,
+                -0.898
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15
+        },
+        {
+          "channel": 0,
+          "rising": true,
+          "initialBiasMV": 1.496,
+          "maximumMedianErrorMV": 1.4428,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -40.0,
+              "beforeMV": -38.4556,
+              "afterMV": -38.8366,
+              "medianErrorMV": 1.1634,
+              "individualErrorsMV": [
+                1.3932,
+                0.5267,
+                1.1634
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": -22.5,
+              "afterMV": -20.7564,
+              "medianErrorMV": -0.7564,
+              "individualErrorsMV": [
+                -0.7564,
+                0.7168,
+                -0.8134
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": -2.5,
+              "beforeMV": 1.496,
+              "afterMV": -0.6367,
+              "medianErrorMV": -0.6367,
+              "individualErrorsMV": [
+                0.2392,
+                -1.203,
+                -0.6367
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 20.0,
+              "afterMV": 21.4428,
+              "medianErrorMV": 1.4428,
+              "individualErrorsMV": [
+                1.4428,
+                0.9624,
+                1.8228
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 40.0,
+              "beforeMV": 41.3948,
+              "afterMV": 41.3658,
+              "medianErrorMV": 1.3658,
+              "individualErrorsMV": [
+                1.3658,
+                0.7291,
+                1.487
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15
+        },
+        {
+          "channel": 1,
+          "rising": true,
+          "initialBiasMV": 4.146,
+          "maximumMedianErrorMV": 1.9423,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -45.0,
+              "beforeMV": -35.9602,
+              "afterMV": -41.1217,
+              "medianErrorMV": -1.1217,
+              "individualErrorsMV": [
+                -1.1217,
+                -1.2292,
+                -0.8165
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": -22.5,
+              "afterMV": -18.1021,
+              "medianErrorMV": 1.8979,
+              "individualErrorsMV": [
+                0.4458,
+                2.0409,
+                1.8979
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": -5.0,
+              "beforeMV": 4.1867,
+              "afterMV": -1.9423,
+              "medianErrorMV": -1.9423,
+              "individualErrorsMV": [
+                -1.9423,
+                -1.1254,
+                -2.2401
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 17.5,
+              "afterMV": 20.8452,
+              "medianErrorMV": 0.8452,
+              "individualErrorsMV": [
+                1.3203,
+                0.6506,
+                0.8452
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 37.5,
+              "beforeMV": 43.8648,
+              "afterMV": 41.2808,
+              "medianErrorMV": 1.2808,
+              "individualErrorsMV": [
+                1.2808,
+                0.7584,
+                1.3905
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15
+        },
+        {
+          "channel": 0,
+          "rising": false,
+          "initialBiasMV": -2.317,
+          "maximumMedianErrorMV": 1.5154,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -37.5,
+              "beforeMV": -41.8793,
+              "afterMV": -38.4846,
+              "medianErrorMV": 1.5154,
+              "individualErrorsMV": [
+                1.0319,
+                1.9388,
+                1.5154
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": -17.5,
+              "afterMV": -19.102,
+              "medianErrorMV": 0.898,
+              "individualErrorsMV": [
+                0.898,
+                3.9407,
+                0.0604
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": 2.5,
+              "beforeMV": -1.7589,
+              "afterMV": 0.0538,
+              "medianErrorMV": 0.0538,
+              "individualErrorsMV": [
+                -0.0611,
+                0.0911,
+                0.0538
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 22.5,
+              "afterMV": 20.0265,
+              "medianErrorMV": 0.0265,
+              "individualErrorsMV": [
+                0.0265,
+                -0.4694,
+                0.7326
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 42.5,
+              "beforeMV": 37.0725,
+              "afterMV": 39.7322,
+              "medianErrorMV": -0.2678,
+              "individualErrorsMV": [
+                -0.3362,
+                -0.2678,
+                0.4952
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15
+        }
+      ],
+      "layoutMatrix": [
+        {
+          "points": 4096,
+          "input": 1,
+          "rising": false,
+          "percent": 25,
+          "leadTicks": 548,
+          "trailTicks": 913,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": true,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1195.0,
+            "p95": 1195,
+            "max": 1195,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 7.648,
+            "p95": 7.648,
+            "max": 7.648,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 11.1552,
+            "p95": 11.1552,
+            "max": 11.1552,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 70032806.8939,
+            "p95": 71584622.8898,
+            "max": 71584622.8898,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 915.0,
+            "p95": 915,
+            "max": 915,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 32.0352,
+            "p95": 33.934,
+            "max": 33.934,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 31.121,
+            "p95": 33.302,
+            "max": 33.302,
+            "n": 4
+          },
+          "peakPeerMeanMV": 1.7186,
+          "gapUS": {
+            "median": 19722,
+            "p95": 19869,
+            "max": 19869,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 19783,
+            "p95": 19929,
+            "max": 19929,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9262.5,
+            "p95": 9650,
+            "max": 9650,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4310.0,
+            "p95": 4518,
+            "max": 4518,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5653,
+            "p95": 5699,
+            "max": 5699,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 389,
+            "p95": 393,
+            "max": 393,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 54694.1952,
+            "p95": 54905.9968,
+            "max": 54905.9968,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 4.9472,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 8,
+            "peakPeer": 1.7185725027957233,
+            "median": 3.7621,
+            "minimum": 0.2515,
+            "max": 3.9814,
+            "mean": 2.9806,
+            "stdev": 1.6039,
+            "atReference": 31.121,
+            "above4": 0
+          },
+          "secondProgressBytes": {
+            "min": 678586432,
+            "max": 710921408,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 4
+          }
+        },
+        {
+          "points": 4096,
+          "input": 1,
+          "rising": false,
+          "percent": 50,
+          "leadTicks": 612,
+          "trailTicks": 849,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": false,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1131.0,
+            "p95": 1131,
+            "max": 1131,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 7.2384,
+            "p95": 7.2384,
+            "max": 7.2384,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 11.1552,
+            "p95": 11.1552,
+            "max": 11.1552,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 69686159.3388,
+            "p95": 69904304.4041,
+            "max": 69904304.4041,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 851.0,
+            "p95": 851,
+            "max": 851,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 31.3419,
+            "p95": 34.1683,
+            "max": 34.1683,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 32.3523,
+            "p95": 33.259,
+            "max": 33.259,
+            "n": 4
+          },
+          "peakPeerMeanMV": 1.5188,
+          "gapUS": {
+            "median": 19708,
+            "p95": 19716,
+            "max": 19716,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 19770,
+            "p95": 19778,
+            "max": 19778,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9236.5,
+            "p95": 9408,
+            "max": 9408,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4265.0,
+            "p95": 4315,
+            "max": 4315,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5676,
+            "p95": 5773,
+            "max": 5773,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 496,
+            "p95": 605,
+            "max": 605,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 53006.1888,
+            "p95": 54970.2272,
+            "max": 54970.2272,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 4.8048,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 6,
+            "peakPeer": 1.5187625672297145,
+            "median": 3.6868,
+            "minimum": -1.5779,
+            "max": 3.9534,
+            "mean": 2.5365,
+            "stdev": 2.3056,
+            "atReference": 31.7864,
+            "above4": 0
+          },
+          "secondProgressBytes": {
+            "min": 683288512,
+            "max": 694211648,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 2,
+            "2375425374": 1,
+            "2537423754": 1
+          }
+        },
+        {
+          "points": 4096,
+          "input": 1,
+          "rising": false,
+          "percent": 75,
+          "leadTicks": 676,
+          "trailTicks": 785,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": false,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1067.0,
+            "p95": 1067,
+            "max": 1067,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 6.8288,
+            "p95": 6.8288,
+            "max": 6.8288,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 11.1552,
+            "p95": 11.1552,
+            "max": 11.1552,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 69677286.0184,
+            "p95": 70349749.249,
+            "max": 70349749.249,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 787.0,
+            "p95": 787,
+            "max": 787,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 32.1836,
+            "p95": 34.0544,
+            "max": 34.0544,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 32.3448,
+            "p95": 32.7022,
+            "max": 32.7022,
+            "n": 4
+          },
+          "peakPeerMeanMV": 0.3717,
+          "gapUS": {
+            "median": 19638,
+            "p95": 20041,
+            "max": 20041,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 19705,
+            "p95": 20101,
+            "max": 20101,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9363.5,
+            "p95": 9520,
+            "max": 9520,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4533.5,
+            "p95": 4644,
+            "max": 4644,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5426,
+            "p95": 5434,
+            "max": 5434,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 409,
+            "p95": 451,
+            "max": 451,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 54713.2608,
+            "p95": 54759.168,
+            "max": 54759.168,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 4.7232,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 5,
+            "peakPeer": 0.3716671858455811,
+            "median": 3.4772,
+            "minimum": -1.5156,
+            "max": 3.704,
+            "mean": 1.7069,
+            "stdev": 2.5783,
+            "atReference": 32.3448,
+            "above4": 0
+          },
+          "secondProgressBytes": {
+            "min": 678607360,
+            "max": 698688768,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 3,
+            "2537425374": 1
+          }
+        },
+        {
+          "points": 16384,
+          "input": 1,
+          "rising": false,
+          "percent": 25,
+          "leadTicks": 1284,
+          "trailTicks": 1809,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": true,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 2091.0,
+            "p95": 2091,
+            "max": 2091,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 13.3824,
+            "p95": 13.3824,
+            "max": 13.3824,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 21.6,
+            "p95": 21.6,
+            "max": 21.6,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 71072882.3102,
+            "p95": 71638353.8408,
+            "max": 71638353.8408,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 1811.0,
+            "p95": 1811,
+            "max": 1811,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 31.8815,
+            "p95": 33.0859,
+            "max": 33.0859,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 29.9768,
+            "p95": 32.0411,
+            "max": 32.0411,
+            "n": 4
+          },
+          "peakPeerMeanMV": 1.9349,
+          "gapUS": {
+            "median": 19772,
+            "p95": 19946,
+            "max": 19946,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 19847,
+            "p95": 20027,
+            "max": 20027,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9289.0,
+            "p95": 9638,
+            "max": 9638,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4360.0,
+            "p95": 4394,
+            "max": 4394,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5464,
+            "p95": 5603,
+            "max": 5603,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 491,
+            "p95": 607,
+            "max": 607,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 53975.4432,
+            "p95": 54461.2608,
+            "max": 54461.2608,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 4.8864,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 8,
+            "peakPeer": 1.9349469926055463,
+            "median": 4.0362,
+            "minimum": 0.9287,
+            "max": 5.5002,
+            "mean": 3.7548,
+            "stdev": 1.8045,
+            "atReference": 30.812,
+            "above4": 4
+          },
+          "secondProgressBytes": {
+            "min": 684034240,
+            "max": 711525056,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 2,
+            "2375425374": 1,
+            "2537423754": 1
+          }
+        },
+        {
+          "points": 16384,
+          "input": 1,
+          "rising": false,
+          "percent": 50,
+          "leadTicks": 1540,
+          "trailTicks": 1553,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": false,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1835.0,
+            "p95": 1835,
+            "max": 1835,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 11.744,
+            "p95": 11.744,
+            "max": 11.744,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 21.6,
+            "p95": 21.6,
+            "max": 21.6,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 69563454.0796,
+            "p95": 70225595.8857,
+            "max": 70225595.8857,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 1555.0,
+            "p95": 1555,
+            "max": 1555,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 31.1952,
+            "p95": 36.1719,
+            "max": 36.1719,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 31.8616,
+            "p95": 32.9333,
+            "max": 32.9333,
+            "n": 4
+          },
+          "peakPeerMeanMV": 0.498,
+          "gapUS": {
+            "median": 19631,
+            "p95": 20342,
+            "max": 20342,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 19708,
+            "p95": 20420,
+            "max": 20420,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9508.0,
+            "p95": 10239,
+            "max": 10239,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4207.5,
+            "p95": 4352,
+            "max": 4352,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5474,
+            "p95": 5577,
+            "max": 5577,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 321,
+            "p95": 397,
+            "max": 397,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 54778.9824,
+            "p95": 55567.4304,
+            "max": 55567.4304,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 5.1904,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 7,
+            "peakPeer": 0.4979719119546644,
+            "median": 4.0948,
+            "minimum": -0.1403,
+            "max": 5.7479,
+            "mean": 3.2791,
+            "stdev": 2.5178,
+            "atReference": 31.1952,
+            "above4": 4
+          },
+          "secondProgressBytes": {
+            "min": 683301184,
+            "max": 697282688,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 2,
+            "2375425374": 2
+          }
+        },
+        {
+          "points": 16384,
+          "input": 1,
+          "rising": false,
+          "percent": 75,
+          "leadTicks": 1796,
+          "trailTicks": 1297,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": false,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1579.0,
+            "p95": 1579,
+            "max": 1579,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 10.1056,
+            "p95": 10.1056,
+            "max": 10.1056,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 21.6,
+            "p95": 21.6,
+            "max": 21.6,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 69559347.6143,
+            "p95": 71132411.9755,
+            "max": 71132411.9755,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 1299.0,
+            "p95": 1299,
+            "max": 1299,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 30.9469,
+            "p95": 31.8992,
+            "max": 31.8992,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 30.1504,
+            "p95": 33.1203,
+            "max": 33.1203,
+            "n": 4
+          },
+          "peakPeerMeanMV": 1.642,
+          "gapUS": {
+            "median": 19841,
+            "p95": 23110,
+            "max": 23110,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 19919,
+            "p95": 23194,
+            "max": 23194,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9335.0,
+            "p95": 11503,
+            "max": 11503,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4339.5,
+            "p95": 4934,
+            "max": 4934,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5445,
+            "p95": 6274,
+            "max": 6274,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 399,
+            "p95": 522,
+            "max": 522,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 54127.2,
+            "p95": 57286.8544,
+            "max": 57286.8544,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 5.4816,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 7,
+            "peakPeer": 1.6419614394180826,
+            "median": 5.1366,
+            "minimum": -0.2596,
+            "max": 5.4932,
+            "mean": 3.459,
+            "stdev": 2.5181,
+            "atReference": 30.5024,
+            "above4": 5
+          },
+          "secondProgressBytes": {
+            "min": 677446016,
+            "max": 706305920,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 2,
+            "2375425374": 1,
+            "2537423754": 1
+          }
+        },
+        {
+          "points": 65536,
+          "input": 1,
+          "rising": false,
+          "percent": 25,
+          "leadTicks": 5124,
+          "trailTicks": 7185,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": true,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 7467.0,
+            "p95": 7467,
+            "max": 7467,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 47.7888,
+            "p95": 47.7888,
+            "max": 47.7888,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 80.5824,
+            "p95": 80.5824,
+            "max": 80.5824,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 69679037.4531,
+            "p95": 70529583.8653,
+            "max": 70529583.8653,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 7187.0,
+            "p95": 7187,
+            "max": 7187,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 30.7384,
+            "p95": 31.867,
+            "max": 31.867,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 32.9349,
+            "p95": 34.8863,
+            "max": 34.8863,
+            "n": 4
+          },
+          "peakPeerMeanMV": 0.5052,
+          "gapUS": {
+            "median": 20694,
+            "p95": 20902,
+            "max": 20902,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 20788,
+            "p95": 21003,
+            "max": 21003,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 10307.0,
+            "p95": 10689,
+            "max": 10689,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4443.0,
+            "p95": 4558,
+            "max": 4558,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5457,
+            "p95": 5494,
+            "max": 5494,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 333,
+            "p95": 674,
+            "max": 674,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 55859.0272,
+            "p95": 56045.7856,
+            "max": 56045.7856,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 4.7888,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 8,
+            "peakPeer": 0.5052189044363331,
+            "median": 7.79,
+            "minimum": 7.4913,
+            "max": 8.9516,
+            "mean": 7.9824,
+            "stdev": 0.5366,
+            "atReference": 31.4467,
+            "above4": 8
+          },
+          "secondProgressBytes": {
+            "min": 687336320,
+            "max": 700208512,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 1,
+            "2375425374": 2,
+            "2537423754": 1
+          }
+        },
+        {
+          "points": 65536,
+          "input": 1,
+          "rising": false,
+          "percent": 50,
+          "leadTicks": 6148,
+          "trailTicks": 6161,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": true,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 6443.0,
+            "p95": 6443,
+            "max": 6443,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 41.2352,
+            "p95": 41.2352,
+            "max": 41.2352,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 80.5824,
+            "p95": 80.5824,
+            "max": 80.5824,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 69105094.2571,
+            "p95": 69826614.9061,
+            "max": 69826614.9061,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 6163.0,
+            "p95": 6163,
+            "max": 6163,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 31.3204,
+            "p95": 33.0515,
+            "max": 33.0515,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 32.9623,
+            "p95": 33.9039,
+            "max": 33.9039,
+            "n": 4
+          },
+          "peakPeerMeanMV": 1.5312,
+          "gapUS": {
+            "median": 20787,
+            "p95": 21287,
+            "max": 21287,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 20889,
+            "p95": 21391,
+            "max": 21391,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 10219.0,
+            "p95": 10648,
+            "max": 10648,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4213.5,
+            "p95": 4430,
+            "max": 4430,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5563,
+            "p95": 5646,
+            "max": 5646,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 404,
+            "p95": 752,
+            "max": 752,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 55305.1008,
+            "p95": 56510.8032,
+            "max": 56510.8032,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 4.872,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 8,
+            "peakPeer": 1.5311859829125751,
+            "median": 8.9909,
+            "minimum": 4.8955,
+            "max": 9.9123,
+            "mean": 8.4033,
+            "stdev": 1.6524,
+            "atReference": 32.0272,
+            "above4": 8
+          },
+          "secondProgressBytes": {
+            "min": 672480704,
+            "max": 693048640,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 2,
+            "2375425374": 1,
+            "2537423754": 1
+          }
+        },
+        {
+          "points": 65536,
+          "input": 1,
+          "rising": false,
+          "percent": 75,
+          "leadTicks": 7172,
+          "trailTicks": 5137,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": true,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 5419.0,
+            "p95": 5419,
+            "max": 5419,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 34.6816,
+            "p95": 34.6816,
+            "max": 34.6816,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 80.5824,
+            "p95": 80.5824,
+            "max": 80.5824,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 70835979.6041,
+            "p95": 71735477.6082,
+            "max": 71735477.6082,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 5139.0,
+            "p95": 5139,
+            "max": 5139,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 31.5177,
+            "p95": 35.0078,
+            "max": 35.0078,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 30.697,
+            "p95": 31.3575,
+            "max": 31.3575,
+            "n": 4
+          },
+          "peakPeerMeanMV": 0.586,
+          "gapUS": {
+            "median": 22075,
+            "p95": 22341,
+            "max": 22341,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 22182,
+            "p95": 22447,
+            "max": 22447,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 10578.5,
+            "p95": 11230,
+            "max": 11230,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4310.5,
+            "p95": 4713,
+            "max": 4713,
+            "n": 4
+          },
+          "armUS": {
+            "median": 6030,
+            "p95": 6042,
+            "max": 6042,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 528,
+            "p95": 545,
+            "max": 545,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 57354.3296,
+            "p95": 57556.0128,
+            "max": 57556.0128,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 5.1328,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 8,
+            "peakPeer": 0.5859711063749273,
+            "median": 8.2142,
+            "minimum": 8.0299,
+            "max": 10.619,
+            "mean": 8.4935,
+            "stdev": 0.8647,
+            "atReference": 31.0823,
+            "above4": 8
+          },
+          "secondProgressBytes": {
+            "min": 677560960,
+            "max": 712017920,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 3,
+            "2537425374": 1
+          }
+        }
+      ],
+      "otherRoutes": [
+        {
+          "points": 4096,
+          "input": 0,
+          "rising": true,
+          "percent": 50,
+          "leadTicks": 612,
+          "trailTicks": 849,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": false,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1131.0,
+            "p95": 1131,
+            "max": 1131,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 7.2384,
+            "p95": 7.2384,
+            "max": 7.2384,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 11.1552,
+            "p95": 11.1552,
+            "max": 11.1552,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 69942742.9551,
+            "p95": 70915820.8367,
+            "max": 70915820.8367,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 851.0,
+            "p95": 851,
+            "max": 851,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": -38.7248,
+            "p95": -38.4443,
+            "max": -38.4443,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": -39.4739,
+            "p95": -38.0726,
+            "max": -38.0726,
+            "n": 4
+          },
+          "peakPeerMeanMV": 2.4679,
+          "gapUS": {
+            "median": 21008,
+            "p95": 21202,
+            "max": 21202,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 21069,
+            "p95": 21288,
+            "max": 21288,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 10091.0,
+            "p95": 10951,
+            "max": 10951,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4508.5,
+            "p95": 4972,
+            "max": 4972,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5742,
+            "p95": 5800,
+            "max": 5800,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 529,
+            "p95": 711,
+            "max": 711,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 55714.9952,
+            "p95": 56216.0896,
+            "max": 56216.0896,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 5.2352,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 7,
+            "peakPeer": 2.4679272291905363,
+            "median": 0.5632,
+            "minimum": -0.3975,
+            "max": 2.3232,
+            "mean": 0.8963,
+            "stdev": 0.9007,
+            "atReference": -38.9236,
+            "above4": 0
+          },
+          "secondProgressBytes": {
+            "min": 676193600,
+            "max": 704244800,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 3,
+            "2537423754": 1
+          }
+        },
+        {
+          "points": 4096,
+          "input": 1,
+          "rising": true,
+          "percent": 50,
+          "leadTicks": 612,
+          "trailTicks": 849,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": true,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1131.0,
+            "p95": 1131,
+            "max": 1131,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 7.2384,
+            "p95": 7.2384,
+            "max": 7.2384,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 11.1552,
+            "p95": 11.1552,
+            "max": 11.1552,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 69092508.2204,
+            "p95": 70119696.1837,
+            "max": 70119696.1837,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 851.0,
+            "p95": 851,
+            "max": 851,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": -36.4277,
+            "p95": -35.8505,
+            "max": -35.8505,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": -36.6255,
+            "p95": -35.8785,
+            "max": -35.8785,
+            "n": 4
+          },
+          "peakPeerMeanMV": 1.4152,
+          "gapUS": {
+            "median": 18960,
+            "p95": 19443,
+            "max": 19443,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 19011,
+            "p95": 19498,
+            "max": 19498,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9090.0,
+            "p95": 9332,
+            "max": 9332,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4129.0,
+            "p95": 4326,
+            "max": 4326,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5665,
+            "p95": 5726,
+            "max": 5726,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 326,
+            "p95": 347,
+            "max": 347,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 53765.7024,
+            "p95": 53785.856,
+            "max": 53785.856,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 4.8144,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 8,
+            "peakPeer": 1.4152341032058757,
+            "median": 0.9792,
+            "minimum": 0.3934,
+            "max": 3.3042,
+            "mean": 1.3307,
+            "stdev": 1.1297,
+            "atReference": -36.5148,
+            "above4": 0
+          },
+          "secondProgressBytes": {
+            "min": 675786240,
+            "max": 696384000,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 1,
+            "2537423754": 3
+          }
+        },
+        {
+          "points": 4096,
+          "input": 0,
+          "rising": false,
+          "percent": 50,
+          "leadTicks": 612,
+          "trailTicks": 849,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": false,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1131.0,
+            "p95": 1131,
+            "max": 1131,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 7.2384,
+            "p95": 7.2384,
+            "max": 7.2384,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 11.1552,
+            "p95": 11.1552,
+            "max": 11.1552,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 70283557.849,
+            "p95": 71335925.0694,
+            "max": 71335925.0694,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 851.0,
+            "p95": 851,
+            "max": 851,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 38.5644,
+            "p95": 40.5397,
+            "max": 40.5397,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 39.6338,
+            "p95": 41.663,
+            "max": 41.663,
+            "n": 4
+          },
+          "peakPeerMeanMV": 1.2318,
+          "gapUS": {
+            "median": 19792,
+            "p95": 20012,
+            "max": 20012,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 19854,
+            "p95": 20070,
+            "max": 20070,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9600.0,
+            "p95": 9626,
+            "max": 9626,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4251.0,
+            "p95": 4355,
+            "max": 4355,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5562,
+            "p95": 5625,
+            "max": 5625,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 484,
+            "p95": 642,
+            "max": 642,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 54101.4336,
+            "p95": 54829.824,
+            "max": 54829.824,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 4.7728,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 3,
+            "peakPeer": 1.2318138522005029,
+            "median": -0.3416,
+            "minimum": -0.7019,
+            "max": 2.348,
+            "mean": 0.3595,
+            "stdev": 1.2538,
+            "atReference": 39.2062,
+            "above4": 0
+          },
+          "secondProgressBytes": {
+            "min": 688586880,
+            "max": 708728320,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375425374": 1,
+            "2537423754": 2,
+            "2537425374": 1
+          }
+        }
+      ],
+      "pairBench": {
+        "points": 16384,
+        "input": 1,
+        "rising": false,
+        "percent": 50,
+        "leadTicks": 1540,
+        "trailTicks": 1553,
+        "arms": 32,
+        "records": 64,
+        "timestampBytes": 2560,
+        "physicalDMAs": 128,
+        "allDirections": false,
+        "idleTicks": {
+          "median": 280.0,
+          "p95": 280,
+          "max": 280,
+          "n": 32
+        },
+        "restartTicks": {
+          "median": 1835.0,
+          "p95": 1835,
+          "max": 1835,
+          "n": 32
+        },
+        "refToStartUS": {
+          "median": 11.744,
+          "p95": 11.744,
+          "max": 11.744,
+          "n": 32
+        },
+        "earliestSecondRefUS": {
+          "median": 21.6,
+          "p95": 21.6,
+          "max": 21.6,
+          "n": 32
+        },
+        "spacingNS": {
+          "median": 70071610.0592,
+          "p95": 71642492.5878,
+          "max": 71711750.9102,
+          "n": 32
+        },
+        "observedTailTicks": {
+          "median": 1555.0,
+          "p95": 1555,
+          "max": 1555,
+          "n": 64
+        },
+        "firstAtRefMV": {
+          "median": 30.9211,
+          "p95": 33.7824,
+          "max": 34.0641,
+          "n": 32
+        },
+        "secondAtRefMV": {
+          "median": 31.3532,
+          "p95": 34.9723,
+          "max": 35.484,
+          "n": 32
+        },
+        "peakPeerMeanMV": 1.8035,
+        "gapUS": {
+          "median": 19517,
+          "p95": 20831,
+          "max": 22172,
+          "n": 31
+        },
+        "gapToReadyUS": {
+          "median": 19584,
+          "p95": 20904,
+          "max": 22250,
+          "n": 31
+        },
+        "readoutUS": {
+          "median": 9393.0,
+          "p95": 10319,
+          "max": 11059,
+          "n": 32
+        },
+        "stopAndStampUS": {
+          "median": 4315.0,
+          "p95": 4712,
+          "max": 4751,
+          "n": 32
+        },
+        "armUS": {
+          "median": 5437,
+          "p95": 6028,
+          "max": 6094,
+          "n": 31
+        },
+        "ackUS": {
+          "median": 385,
+          "p95": 587,
+          "max": 599,
+          "n": 31
+        },
+        "refToNextStartUS": {
+          "median": 54478.2656,
+          "p95": 55420.7616,
+          "max": 57434.176,
+          "n": 31
+        },
+        "maxClockDifferenceUS": 5.232,
+        "endpointChangeMV": {
+          "total": 64,
+          "positive": 58,
+          "peakPeer": 1.803465843295271,
+          "median": 5.2933,
+          "minimum": -0.2972,
+          "max": 5.7033,
+          "mean": 3.5591,
+          "stdev": 2.2874,
+          "atReference": 31.0302,
+          "above4": 36
+        },
+        "secondProgressBytes": {
+          "min": 674169280,
+          "max": 712221376,
+          "above512MiB": 32
+        },
+        "order": {
+          "2375423754": 13,
+          "2375425374": 9,
+          "2537423754": 6,
+          "2537425374": 4
+        }
+      },
+      "shortPairBench": {
+        "points": 4096,
+        "input": 1,
+        "rising": false,
+        "percent": 50,
+        "leadTicks": 612,
+        "trailTicks": 849,
+        "arms": 32,
+        "records": 64,
+        "timestampBytes": 2560,
+        "physicalDMAs": 128,
+        "allDirections": false,
+        "idleTicks": {
+          "median": 280.0,
+          "p95": 280,
+          "max": 280,
+          "n": 32
+        },
+        "restartTicks": {
+          "median": 1131.0,
+          "p95": 1131,
+          "max": 1131,
+          "n": 32
+        },
+        "refToStartUS": {
+          "median": 7.2384,
+          "p95": 7.2384,
+          "max": 7.2384,
+          "n": 32
+        },
+        "earliestSecondRefUS": {
+          "median": 11.1552,
+          "p95": 11.1552,
+          "max": 11.1552,
+          "n": 32
+        },
+        "spacingNS": {
+          "median": 70108473.1796,
+          "p95": 71714315.9388,
+          "max": 71753321.8816,
+          "n": 32
+        },
+        "observedTailTicks": {
+          "median": 851.0,
+          "p95": 851,
+          "max": 851,
+          "n": 64
+        },
+        "firstAtRefMV": {
+          "median": 31.2403,
+          "p95": 34.6606,
+          "max": 35.9215,
+          "n": 32
+        },
+        "secondAtRefMV": {
+          "median": 30.467,
+          "p95": 34.3597,
+          "max": 35.0454,
+          "n": 32
+        },
+        "peakPeerMeanMV": 1.7973,
+        "gapUS": {
+          "median": 19676,
+          "p95": 23408,
+          "max": 23616,
+          "n": 31
+        },
+        "gapToReadyUS": {
+          "median": 19736,
+          "p95": 23478,
+          "max": 23676,
+          "n": 31
+        },
+        "readoutUS": {
+          "median": 9341.0,
+          "p95": 11768,
+          "max": 11875,
+          "n": 32
+        },
+        "stopAndStampUS": {
+          "median": 4329.5,
+          "p95": 5030,
+          "max": 5196,
+          "n": 32
+        },
+        "armUS": {
+          "median": 5487,
+          "p95": 6176,
+          "max": 6382,
+          "n": 31
+        },
+        "ackUS": {
+          "median": 395,
+          "p95": 535,
+          "max": 647,
+          "n": 31
+        },
+        "refToNextStartUS": {
+          "median": 54177.4464,
+          "p95": 57272.2048,
+          "max": 57733.312,
+          "n": 31
+        },
+        "maxClockDifferenceUS": 5.36,
+        "endpointChangeMV": {
+          "total": 64,
+          "positive": 46,
+          "peakPeer": 1.7972541354538407,
+          "median": 1.6005,
+          "minimum": -1.9584,
+          "max": 4.1684,
+          "mean": 1.5979,
+          "stdev": 2.1578,
+          "atReference": 30.8104,
+          "above4": 5
+        },
+        "secondProgressBytes": {
+          "min": 673691712,
+          "max": 712434624,
+          "above512MiB": 32
+        },
+        "order": {
+          "2375423754": 18,
+          "2375425374": 6,
+          "2537423754": 8
+        }
+      },
+      "longPairBench": {
+        "points": 65536,
+        "input": 1,
+        "rising": false,
+        "percent": 75,
+        "leadTicks": 7172,
+        "trailTicks": 5137,
+        "arms": 32,
+        "records": 64,
+        "timestampBytes": 2560,
+        "physicalDMAs": 128,
+        "allDirections": true,
+        "idleTicks": {
+          "median": 280.0,
+          "p95": 280,
+          "max": 280,
+          "n": 32
+        },
+        "restartTicks": {
+          "median": 5419.0,
+          "p95": 5419,
+          "max": 5419,
+          "n": 32
+        },
+        "refToStartUS": {
+          "median": 34.6816,
+          "p95": 34.6816,
+          "max": 34.6816,
+          "n": 32
+        },
+        "earliestSecondRefUS": {
+          "median": 80.5824,
+          "p95": 80.5824,
+          "max": 80.5824,
+          "n": 32
+        },
+        "spacingNS": {
+          "median": 70063450.3653,
+          "p95": 71663894.9306,
+          "max": 71695064.7592,
+          "n": 32
+        },
+        "observedTailTicks": {
+          "median": 5139.0,
+          "p95": 5139,
+          "max": 5139,
+          "n": 64
+        },
+        "firstAtRefMV": {
+          "median": 31.6923,
+          "p95": 35.6119,
+          "max": 35.7215,
+          "n": 32
+        },
+        "secondAtRefMV": {
+          "median": 30.9931,
+          "p95": 35.6603,
+          "max": 36.8964,
+          "n": 32
+        },
+        "peakPeerMeanMV": 1.7072,
+        "gapUS": {
+          "median": 20413,
+          "p95": 22133,
+          "max": 23071,
+          "n": 31
+        },
+        "gapToReadyUS": {
+          "median": 20536,
+          "p95": 22254,
+          "max": 23187,
+          "n": 31
+        },
+        "readoutUS": {
+          "median": 10105.5,
+          "p95": 11077,
+          "max": 12265,
+          "n": 32
+        },
+        "stopAndStampUS": {
+          "median": 4318.0,
+          "p95": 4584,
+          "max": 4725,
+          "n": 32
+        },
+        "armUS": {
+          "median": 5517,
+          "p95": 6043,
+          "max": 6100,
+          "n": 31
+        },
+        "ackUS": {
+          "median": 455,
+          "p95": 678,
+          "max": 683,
+          "n": 31
+        },
+        "refToNextStartUS": {
+          "median": 54478.7008,
+          "p95": 57336.6336,
+          "max": 58248.9984,
+          "n": 31
+        },
+        "maxClockDifferenceUS": 5.5472,
+        "endpointChangeMV": {
+          "total": 64,
+          "positive": 64,
+          "peakPeer": 1.707184371753101,
+          "median": 8.546,
+          "minimum": 5.2335,
+          "max": 11.1884,
+          "mean": 8.65,
+          "stdev": 1.3804,
+          "atReference": 31.2742,
+          "above4": 64
+        },
+        "secondProgressBytes": {
+          "min": 672160576,
+          "max": 711783296,
+          "above512MiB": 32
+        },
+        "order": {
+          "2375423754": 16,
+          "2375425374": 7,
+          "2537423754": 9
+        }
+      },
+      "maxBatch": {
+        "points": 65536,
+        "input": 1,
+        "rising": false,
+        "percent": 75,
+        "leadTicks": 7172,
+        "trailTicks": 5137,
+        "arms": 64,
+        "records": 128,
+        "timestampBytes": 5120,
+        "physicalDMAs": 256,
+        "allDirections": true,
+        "idleTicks": {
+          "median": 280.0,
+          "p95": 280,
+          "max": 280,
+          "n": 64
+        },
+        "restartTicks": {
+          "median": 5419.0,
+          "p95": 5419,
+          "max": 5419,
+          "n": 64
+        },
+        "refToStartUS": {
+          "median": 34.6816,
+          "p95": 34.6816,
+          "max": 34.6816,
+          "n": 64
+        },
+        "earliestSecondRefUS": {
+          "median": 80.5824,
+          "p95": 80.5824,
+          "max": 80.5824,
+          "n": 64
+        },
+        "spacingNS": {
+          "median": 69933265.9776,
+          "p95": 71741590.1878,
+          "max": 71826175.1796,
+          "n": 64
+        },
+        "observedTailTicks": {
+          "median": 5139.0,
+          "p95": 5139,
+          "max": 5139,
+          "n": 128
+        },
+        "firstAtRefMV": {
+          "median": 31.1398,
+          "p95": 34.3801,
+          "max": 36.0429,
+          "n": 64
+        },
+        "secondAtRefMV": {
+          "median": 31.0985,
+          "p95": 35.1271,
+          "max": 36.4772,
+          "n": 64
+        },
+        "peakPeerMeanMV": 1.8583,
+        "gapUS": {
+          "median": 20568,
+          "p95": 23826,
+          "max": 25062,
+          "n": 63
+        },
+        "gapToReadyUS": {
+          "median": 20680,
+          "p95": 23945,
+          "max": 25176,
+          "n": 63
+        },
+        "readoutUS": {
+          "median": 10180.0,
+          "p95": 12507,
+          "max": 12950,
+          "n": 64
+        },
+        "stopAndStampUS": {
+          "median": 4279.0,
+          "p95": 4619,
+          "max": 5411,
+          "n": 64
+        },
+        "armUS": {
+          "median": 5590,
+          "p95": 6217,
+          "max": 6568,
+          "n": 63
+        },
+        "ackUS": {
+          "median": 532,
+          "p95": 681,
+          "max": 766,
+          "n": 63
+        },
+        "refToNextStartUS": {
+          "median": 55170.816,
+          "p95": 58767.0272,
+          "max": 60274.8288,
+          "n": 63
+        },
+        "maxClockDifferenceUS": 5.6768,
+        "endpointChangeMV": {
+          "total": 128,
+          "positive": 128,
+          "peakPeer": 1.8583359292279056,
+          "median": 8.5964,
+          "minimum": 5.1273,
+          "max": 13.5909,
+          "mean": 8.5636,
+          "stdev": 1.5251,
+          "atReference": 31.1243,
+          "above4": 128
+        },
+        "secondProgressBytes": {
+          "min": 672358528,
+          "max": 713120064,
+          "above512MiB": 64
+        },
+        "order": {
+          "2375423754": 16,
+          "2375425374": 15,
+          "2537423754": 23,
+          "2537425374": 10
+        }
+      },
+      "longStepValidation": {
+        "CH1 falling": {
+          "n": 54,
+          "minimumChangeMV": 15.7391,
+          "medianChangeMV": 27.3232
+        },
+        "CH0 rising": {
+          "n": 54,
+          "minimumChangeMV": 17.3225,
+          "medianChangeMV": 30.5196
+        },
+        "CH1 rising": {
+          "n": 54,
+          "minimumChangeMV": 15.9061,
+          "medianChangeMV": 30.6391
+        },
+        "CH0 falling": {
+          "n": 54,
+          "minimumChangeMV": 19.1566,
+          "medianChangeMV": 27.2355
+        }
+      },
+      "holdoff": [
+        {
+          "holdoffUS": 2500,
+          "ticks": 390625,
+          "minObservedTicks": 10661569,
+          "validPairs": 4,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "physicalDMAs": 16,
+          "endpointDropMV": {
+            "total": 8,
+            "positive": 4,
+            "peakPeer": 1.6502437165399897,
+            "median": -0.1451,
+            "minimum": -1.8896,
+            "max": 3.6976,
+            "mean": 0.3931,
+            "stdev": 2.0909,
+            "atReference": 32.0293,
+            "above4": 0
+          },
+          "spacingNS": {
+            "median": 69391467.3163,
+            "p95": 70590916.049,
+            "max": 70590916.049,
+            "n": 4
+          },
+          "partialArms": 1,
+          "partialReads": 0,
+          "silentArms": 1,
+          "hysteresisPercent": 1
+        },
+        {
+          "holdoffUS": 5000,
+          "ticks": 781250,
+          "minObservedTicks": 10757560,
+          "validPairs": 4,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "physicalDMAs": 16,
+          "endpointDropMV": {
+            "total": 8,
+            "positive": 6,
+            "peakPeer": 1.9297705694043543,
+            "median": 1.235,
+            "minimum": -0.1757,
+            "max": 3.129,
+            "mean": 1.3005,
+            "stdev": 1.1503,
+            "atReference": 30.1407,
+            "above4": 0
+          },
+          "spacingNS": {
+            "median": 69886897.1653,
+            "p95": 70559213.5347,
+            "max": 70559213.5347,
+            "n": 4
+          },
+          "partialArms": 1,
+          "partialReads": 0,
+          "silentArms": 1,
+          "hysteresisPercent": 5
+        },
+        {
+          "holdoffUS": 10000,
+          "ticks": 1562500,
+          "minObservedTicks": 10807133,
+          "validPairs": 4,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "physicalDMAs": 16,
+          "endpointDropMV": {
+            "total": 8,
+            "positive": 4,
+            "peakPeer": 2.011558055983187,
+            "median": -0.1516,
+            "minimum": -1.5865,
+            "max": 0.6965,
+            "mean": -0.2679,
+            "stdev": 0.9428,
+            "atReference": 31.2398,
+            "above4": 0
+          },
+          "spacingNS": {
+            "median": 69477811.4408,
+            "p95": 69768080.7469,
+            "max": 69768080.7469,
+            "n": 4
+          },
+          "partialArms": 1,
+          "partialReads": 0,
+          "silentArms": 1,
+          "hysteresisPercent": 10
+        },
+        {
+          "holdoffUS": 20000,
+          "ticks": 3125000,
+          "minObservedTicks": 10577728,
+          "validPairs": 4,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "physicalDMAs": 16,
+          "endpointDropMV": {
+            "total": 8,
+            "positive": 2,
+            "peakPeer": 2.0105227713429485,
+            "median": -0.1212,
+            "minimum": -0.3488,
+            "max": 3.5837,
+            "mean": 0.3958,
+            "stdev": 1.3447,
+            "atReference": 30.2036,
+            "above4": 0
+          },
+          "spacingNS": {
+            "median": 68401923.1857,
+            "p95": 71215208.502,
+            "max": 71215208.502,
+            "n": 4
+          },
+          "partialArms": 1,
+          "partialReads": 0,
+          "silentArms": 1,
+          "hysteresisPercent": 1
+        }
+      ],
+      "singleBench": {
+        "4096": {
+          "endpointDropMV": {
+            "total": 64,
+            "positive": 43,
+            "peakPeer": 1.9597938239712676,
+            "median": 3.2537,
+            "minimum": -2.0616,
+            "max": 4.0953,
+            "mean": 1.7383,
+            "stdev": 2.231,
+            "atReference": 31.3151,
+            "above4": 2
+          },
+          "arms": 64,
+          "pretriggerPercent": 50,
+          "hits": 64,
+          "readyDelayUS": {
+            "median": 60.0,
+            "p95": 72,
+            "max": 76,
+            "n": 64
+          },
+          "gapUS": {
+            "median": 14764,
+            "p95": 17128,
+            "max": 25361,
+            "n": 63
+          },
+          "gapToReadyUS": {
+            "median": 14830,
+            "p95": 17186,
+            "max": 25412,
+            "n": 63
+          },
+          "readoutUS": {
+            "median": 4640.0,
+            "p95": 5749,
+            "max": 12673,
+            "n": 64
+          },
+          "stopAndStampUS": {
+            "median": 4329.5,
+            "p95": 4936,
+            "max": 6455,
+            "n": 64
+          },
+          "armUS": {
+            "median": 5506,
+            "p95": 6181,
+            "max": 6267,
+            "n": 63
+          },
+          "ackUS": {
+            "median": 320,
+            "p95": 515,
+            "max": 532,
+            "n": 63
+          },
+          "refToNextStartUS": {
+            "median": 48927.8144,
+            "p95": 51069.1456,
+            "max": 60496.6144,
+            "n": 63
+          },
+          "observedTailTicks": {
+            "median": 851.0,
+            "p95": 851,
+            "max": 851,
+            "n": 64
+          },
+          "physicalDMAs": 128,
+          "postTicks": 849,
+          "maxClockDifferenceUS": 3.1728
+        },
+        "16384": {
+          "endpointDropMV": {
+            "total": 64,
+            "positive": 58,
+            "peakPeer": 1.7361723416797759,
+            "median": 5.1602,
+            "minimum": -0.3418,
+            "max": 5.7796,
+            "mean": 3.4779,
+            "stdev": 2.2435,
+            "atReference": 30.6846,
+            "above4": 33
+          },
+          "arms": 64,
+          "pretriggerPercent": 50,
+          "hits": 64,
+          "readyDelayUS": {
+            "median": 68.5,
+            "p95": 79,
+            "max": 87,
+            "n": 64
+          },
+          "gapUS": {
+            "median": 14903,
+            "p95": 16943,
+            "max": 17098,
+            "n": 63
+          },
+          "gapToReadyUS": {
+            "median": 14975,
+            "p95": 17006,
+            "max": 17167,
+            "n": 63
+          },
+          "readoutUS": {
+            "median": 4753.5,
+            "p95": 5784,
+            "max": 6045,
+            "n": 64
+          },
+          "stopAndStampUS": {
+            "median": 4375.5,
+            "p95": 4784,
+            "max": 4945,
+            "n": 64
+          },
+          "armUS": {
+            "median": 5469,
+            "p95": 6127,
+            "max": 6236,
+            "n": 63
+          },
+          "ackUS": {
+            "median": 325,
+            "p95": 515,
+            "max": 566,
+            "n": 63
+          },
+          "refToNextStartUS": {
+            "median": 49333.8304,
+            "p95": 51608.1472,
+            "max": 52110.6368,
+            "n": 63
+          },
+          "observedTailTicks": {
+            "median": 1555.0,
+            "p95": 1555,
+            "max": 1555,
+            "n": 64
+          },
+          "physicalDMAs": 128,
+          "postTicks": 1553,
+          "maxClockDifferenceUS": 3.376
+        },
+        "65536": {
+          "endpointDropMV": {
+            "total": 64,
+            "positive": 64,
+            "peakPeer": 1.8303832439414691,
+            "median": 8.3219,
+            "minimum": 5.1632,
+            "max": 11.164,
+            "mean": 8.2187,
+            "stdev": 1.4043,
+            "atReference": 30.9055,
+            "above4": 64
+          },
+          "arms": 64,
+          "pretriggerPercent": 75,
+          "hits": 64,
+          "readyDelayUS": {
+            "median": 114.0,
+            "p95": 125,
+            "max": 177,
+            "n": 64
+          },
+          "gapUS": {
+            "median": 15093,
+            "p95": 17284,
+            "max": 17829,
+            "n": 63
+          },
+          "gapToReadyUS": {
+            "median": 15242,
+            "p95": 17400,
+            "max": 17948,
+            "n": 63
+          },
+          "readoutUS": {
+            "median": 4894.0,
+            "p95": 6125,
+            "max": 6484,
+            "n": 64
+          },
+          "stopAndStampUS": {
+            "median": 4328.5,
+            "p95": 4772,
+            "max": 4960,
+            "n": 64
+          },
+          "armUS": {
+            "median": 5464,
+            "p95": 5987,
+            "max": 6119,
+            "n": 63
+          },
+          "ackUS": {
+            "median": 445,
+            "p95": 600,
+            "max": 673,
+            "n": 63
+          },
+          "refToNextStartUS": {
+            "median": 49573.5872,
+            "p95": 51257.9136,
+            "max": 52053.9008,
+            "n": 63
+          },
+          "observedTailTicks": {
+            "median": 5139.0,
+            "p95": 5139,
+            "max": 5139,
+            "n": 64
+          },
+          "physicalDMAs": 128,
+          "postTicks": 5137,
+          "maxClockDifferenceUS": 3.3184
+        }
+      },
+      "mixed": {
+        "rollingAfterPartial": {
+          "restored": true,
+          "precedingPartialCursor": 1662566272,
+          "stopCursor": 120388416,
+          "nextInitialCursor": 120388416,
+          "nextInitialRecords": 0,
+          "previousReferencePreserved": true,
+          "elapsedHostUS": 1718647,
+          "frames": 244,
+          "measuredBytesPerSecond": 79848254.1436832,
+          "retainedBytes": 33554432,
+          "acquiredBytes": 119930880,
+          "capacityBytes": 33554432,
+          "laps": 0
+        },
+        "singleFollowingMV": 50
+      },
+      "continuousWait": [
+        {
+          "segmentsPerArm": 1,
+          "hysteresisPercent": 0,
+          "programmedMV": 50,
+          "rearmMV": 105.8482,
+          "arms": 18,
+          "pretriggerPercent": 50,
+          "hits": 0,
+          "readyDelayUS": {
+            "median": 71.5,
+            "p95": 83,
+            "max": 83,
+            "n": 18
+          },
+          "gapUS": {
+            "median": 7817,
+            "p95": 9200,
+            "max": 9200,
+            "n": 17
+          },
+          "gapToReadyUS": {
+            "median": 7891,
+            "p95": 9283,
+            "max": 9283,
+            "n": 17
+          },
+          "waitingPercent": 99.37059,
+          "cancelled": false,
+          "renewalUS": [
+            8332
+          ],
+          "restarts": 0
+        },
+        {
+          "segmentsPerArm": 2,
+          "hysteresisPercent": 1,
+          "programmedMV": 50,
+          "rearmMV": 91.147,
+          "arms": 18,
+          "pretriggerPercent": 50,
+          "hits": 0,
+          "readyDelayUS": {
+            "median": 91.0,
+            "p95": 130,
+            "max": 130,
+            "n": 18
+          },
+          "gapUS": {
+            "median": 9400,
+            "p95": 13731,
+            "max": 13731,
+            "n": 17
+          },
+          "gapToReadyUS": {
+            "median": 9470,
+            "p95": 13860,
+            "max": 13860,
+            "n": 17
+          },
+          "waitingPercent": 99.32972,
+          "cancelled": false,
+          "renewalUS": [
+            13731
+          ],
+          "restarts": 0
+        }
+      ],
+      "cliSession": {
+        "refCalls": 75,
+        "rollingTransitions": 1,
+        "matchedCalibrationArms": 61,
+        "matchedAutomaticRearmArms": 39,
+        "firstOrdinal": 1,
+        "lastOrdinal": 723,
+        "arms": 723,
+        "deliveredFrames": 885,
+        "waveformDMAs": 1770,
+        "alignmentArms": 216,
+        "twoEdgeArms": 236,
+        "emptyArms": 66,
+        "partialArms": 8,
+        "otherSingleArms": 197
+      }
+    },
+    {
+      "port": 3,
+      "diagnostic": {
+        "quietBeforeAndAfter": 2,
+        "first": {
+          "points": 16384,
+          "input": 1,
+          "rising": false,
+          "percent": 50,
+          "leadTicks": 1540,
+          "trailTicks": 1553,
+          "arms": 1,
+          "records": 2,
+          "timestampBytes": 80,
+          "physicalDMAs": 4,
+          "allDirections": true,
+          "idleTicks": {
+            "median": 280,
+            "p95": 280,
+            "max": 280,
+            "n": 1
+          },
+          "restartTicks": {
+            "median": 1835,
+            "p95": 1835,
+            "max": 1835,
+            "n": 1
+          },
+          "refToStartUS": {
+            "median": 11.744,
+            "p95": 11.744,
+            "max": 11.744,
+            "n": 1
+          },
+          "earliestSecondRefUS": {
+            "median": 21.6,
+            "p95": 21.6,
+            "max": 21.6,
+            "n": 1
+          },
+          "spacingNS": {
+            "median": 68152876.6835,
+            "p95": 68152876.6835,
+            "max": 68152876.6835,
+            "n": 1
+          },
+          "observedTailTicks": {
+            "median": 1555.0,
+            "p95": 1555,
+            "max": 1555,
+            "n": 2
+          },
+          "firstAtRefMV": {
+            "median": 20.1959,
+            "p95": 20.1959,
+            "max": 20.1959,
+            "n": 1
+          },
+          "secondAtRefMV": {
+            "median": 20.2109,
+            "p95": 20.2109,
+            "max": 20.2109,
+            "n": 1
+          },
+          "peakPeerMeanMV": 4.0679,
+          "endpointChangeMV": {
+            "total": 2,
+            "positive": 2,
+            "peakPeer": 4.0678923629684505,
+            "median": 0.6491,
+            "minimum": 0.6208,
+            "max": 0.6774,
+            "mean": 0.6491,
+            "stdev": 0.04,
+            "atReference": 20.2034,
+            "above4": 0
+          },
+          "secondProgressBytes": {
+            "min": 676051520,
+            "max": 676051520,
+            "above512MiB": 1
+          },
+          "order": {
+            "2537423754": 1
+          }
+        },
+        "partial": {
+          "partialArms": 1,
+          "waitUS": 201359,
+          "reads": 0,
+          "timestampBytes": 0
+        },
+        "afterPartial": {
+          "points": 16384,
+          "input": 1,
+          "rising": false,
+          "percent": 50,
+          "leadTicks": 1540,
+          "trailTicks": 1553,
+          "arms": 3,
+          "records": 6,
+          "timestampBytes": 240,
+          "physicalDMAs": 12,
+          "allDirections": true,
+          "idleTicks": {
+            "median": 280,
+            "p95": 280,
+            "max": 280,
+            "n": 3
+          },
+          "restartTicks": {
+            "median": 1835,
+            "p95": 1835,
+            "max": 1835,
+            "n": 3
+          },
+          "refToStartUS": {
+            "median": 11.744,
+            "p95": 11.744,
+            "max": 11.744,
+            "n": 3
+          },
+          "earliestSecondRefUS": {
+            "median": 21.6,
+            "p95": 21.6,
+            "max": 21.6,
+            "n": 3
+          },
+          "spacingNS": {
+            "median": 69812283.9845,
+            "p95": 71527641.833,
+            "max": 71527641.833,
+            "n": 3
+          },
+          "observedTailTicks": {
+            "median": 1555.0,
+            "p95": 1555,
+            "max": 1555,
+            "n": 6
+          },
+          "firstAtRefMV": {
+            "median": 20.6678,
+            "p95": 20.7479,
+            "max": 20.7479,
+            "n": 3
+          },
+          "secondAtRefMV": {
+            "median": 19.3984,
+            "p95": 20.2184,
+            "max": 20.2184,
+            "n": 3
+          },
+          "peakPeerMeanMV": 4.1435,
+          "gapUS": {
+            "median": 16772.5,
+            "p95": 17512,
+            "max": 17512,
+            "n": 2
+          },
+          "gapToReadyUS": {
+            "median": 16842.0,
+            "p95": 17579,
+            "max": 17579,
+            "n": 2
+          },
+          "readoutUS": {
+            "median": 7475,
+            "p95": 7595,
+            "max": 7595,
+            "n": 3
+          },
+          "stopAndStampUS": {
+            "median": 3882,
+            "p95": 3891,
+            "max": 3891,
+            "n": 3
+          },
+          "armUS": {
+            "median": 5216.0,
+            "p95": 5453,
+            "max": 5453,
+            "n": 2
+          },
+          "ackUS": {
+            "median": 384.0,
+            "p95": 582,
+            "max": 582,
+            "n": 2
+          },
+          "refToNextStartUS": {
+            "median": 51879.2064,
+            "p95": 52622.0672,
+            "max": 52622.0672,
+            "n": 2
+          },
+          "maxClockDifferenceUS": 4.9664,
+          "endpointChangeMV": {
+            "total": 6,
+            "positive": 6,
+            "peakPeer": 4.14347999912934,
+            "median": 4.9871,
+            "minimum": 0.5749,
+            "max": 5.1328,
+            "mean": 3.588,
+            "stdev": 2.2803,
+            "atReference": 19.8084,
+            "above4": 4
+          },
+          "secondProgressBytes": {
+            "min": 679459968,
+            "max": 709922304,
+            "above512MiB": 3
+          },
+          "order": {
+            "2375423754": 2,
+            "2537425374": 1
+          }
+        },
+        "afterStopBytes": 1667859904,
+        "nextArmBytes": 1667859904,
+        "nextArmRecords": 0,
+        "recordCountReset": true
+      },
+      "comparators": [
+        {
+          "channel": 1,
+          "rising": false,
+          "initialBiasMV": -19.3674,
+          "maximumMedianErrorMV": 1.9901,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -20.0,
+              "beforeMV": -58.4866,
+              "afterMV": -39.3445,
+              "medianErrorMV": 0.6555,
+              "individualErrorsMV": [
+                1.421,
+                0.6555,
+                0.347
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": 0.0,
+              "afterMV": -18.4524,
+              "medianErrorMV": 1.5476,
+              "individualErrorsMV": [
+                4.5338,
+                1.5476,
+                0.1051
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": 17.5,
+              "beforeMV": -19.3674,
+              "afterMV": -1.9901,
+              "medianErrorMV": -1.9901,
+              "individualErrorsMV": [
+                -2.0745,
+                -1.9901,
+                -1.4648
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 40.0,
+              "afterMV": 19.6301,
+              "medianErrorMV": -0.3699,
+              "individualErrorsMV": [
+                -0.9219,
+                -0.3699,
+                -0.292
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 60.0,
+              "beforeMV": 20.2034,
+              "afterMV": 39.8965,
+              "medianErrorMV": -0.1035,
+              "individualErrorsMV": [
+                -0.1035,
+                -0.0886,
+                -0.474
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15
+        },
+        {
+          "channel": 0,
+          "rising": true,
+          "initialBiasMV": 9.7683,
+          "maximumMedianErrorMV": 0.7954,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -50.0,
+              "beforeMV": -30.02,
+              "afterMV": -40.549,
+              "medianErrorMV": -0.549,
+              "individualErrorsMV": [
+                -0.7002,
+                -0.4117,
+                -0.549
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": -30.0,
+              "afterMV": -20.1404,
+              "medianErrorMV": -0.1404,
+              "individualErrorsMV": [
+                -0.1404,
+                -0.0925,
+                -0.2596
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": -10.0,
+              "beforeMV": 9.6401,
+              "afterMV": -0.0713,
+              "medianErrorMV": -0.0713,
+              "individualErrorsMV": [
+                -0.0713,
+                -0.4173,
+                0.0043
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 10.0,
+              "afterMV": 19.2046,
+              "medianErrorMV": -0.7954,
+              "individualErrorsMV": [
+                -0.7954,
+                -1.5428,
+                -0.657
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 30.0,
+              "beforeMV": 50.1167,
+              "afterMV": 39.2747,
+              "medianErrorMV": -0.7253,
+              "individualErrorsMV": [
+                -0.7253,
+                -0.3899,
+                -0.9648
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15
+        },
+        {
+          "channel": 1,
+          "rising": true,
+          "initialBiasMV": -6.5993,
+          "maximumMedianErrorMV": 1.1232,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -32.5,
+              "beforeMV": -47.1128,
+              "afterMV": -39.7769,
+              "medianErrorMV": 0.2231,
+              "individualErrorsMV": [
+                0.2391,
+                -0.0353,
+                0.2231
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": -12.5,
+              "afterMV": -18.9777,
+              "medianErrorMV": 1.0223,
+              "individualErrorsMV": [
+                1.1803,
+                0.1927,
+                1.0223
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": 7.5,
+              "beforeMV": -6.4978,
+              "afterMV": 1.0153,
+              "medianErrorMV": 1.0153,
+              "individualErrorsMV": [
+                1.01,
+                1.0698,
+                1.0153
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 27.5,
+              "afterMV": 20.371,
+              "medianErrorMV": 0.371,
+              "individualErrorsMV": [
+                1.3084,
+                0.2397,
+                0.371
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 47.5,
+              "beforeMV": 33.7083,
+              "afterMV": 41.1232,
+              "medianErrorMV": 1.1232,
+              "individualErrorsMV": [
+                1.2407,
+                1.1232,
+                -0.3833
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15
+        },
+        {
+          "channel": 0,
+          "rising": false,
+          "initialBiasMV": 1.7074,
+          "maximumMedianErrorMV": 1.4756,
+          "levels": [
+            {
+              "targetMV": -40,
+              "commandMV": -42.5,
+              "beforeMV": -37.8236,
+              "afterMV": -40.977,
+              "medianErrorMV": -0.977,
+              "individualErrorsMV": [
+                2.1093,
+                -1.0526,
+                -0.977
+              ]
+            },
+            {
+              "targetMV": -20,
+              "commandMV": -22.5,
+              "afterMV": -18.9118,
+              "medianErrorMV": 1.0882,
+              "individualErrorsMV": [
+                1.8973,
+                1.0882,
+                -0.7004
+              ]
+            },
+            {
+              "targetMV": 0,
+              "commandMV": -2.5,
+              "beforeMV": 1.5118,
+              "afterMV": -1.4756,
+              "medianErrorMV": -1.4756,
+              "individualErrorsMV": [
+                -1.4756,
+                -1.5746,
+                -0.4812
+              ]
+            },
+            {
+              "targetMV": 20,
+              "commandMV": 20.0,
+              "afterMV": 20.7568,
+              "medianErrorMV": 0.7568,
+              "individualErrorsMV": [
+                0.6961,
+                0.7568,
+                1.7235
+              ]
+            },
+            {
+              "targetMV": 40,
+              "commandMV": 37.5,
+              "beforeMV": 40.9653,
+              "afterMV": 38.9276,
+              "medianErrorMV": -1.0724,
+              "individualErrorsMV": [
+                -1.0724,
+                -1.445,
+                -0.9116
+              ]
+            }
+          ],
+          "comparisonArms": 30,
+          "fitArms": 9,
+          "validationArms": 15
+        }
+      ],
+      "layoutMatrix": [
+        {
+          "points": 4096,
+          "input": 1,
+          "rising": false,
+          "percent": 25,
+          "leadTicks": 548,
+          "trailTicks": 913,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": false,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1195.0,
+            "p95": 1195,
+            "max": 1195,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 7.648,
+            "p95": 7.648,
+            "max": 7.648,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 11.1552,
+            "p95": 11.1552,
+            "max": 11.1552,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 71007459.3456,
+            "p95": 71665862.2951,
+            "max": 71665862.2951,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 915.0,
+            "p95": 915,
+            "max": 915,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 20.2354,
+            "p95": 21.7077,
+            "max": 21.7077,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 22.6393,
+            "p95": 24.3321,
+            "max": 24.3321,
+            "n": 4
+          },
+          "peakPeerMeanMV": 4.1956,
+          "gapUS": {
+            "median": 19757,
+            "p95": 20065,
+            "max": 20065,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 19819,
+            "p95": 20130,
+            "max": 20130,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9443.5,
+            "p95": 9657,
+            "max": 9657,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4266.0,
+            "p95": 4423,
+            "max": 4423,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5422,
+            "p95": 5662,
+            "max": 5662,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 384,
+            "p95": 616,
+            "max": 616,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 53187.0336,
+            "p95": 54848.1216,
+            "max": 54848.1216,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 4.752,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 5,
+            "peakPeer": 4.195646114226292,
+            "median": 0.662,
+            "minimum": -2.3894,
+            "max": 3.9696,
+            "mean": 0.6203,
+            "stdev": 2.4235,
+            "atReference": 20.97,
+            "above4": 0
+          },
+          "secondProgressBytes": {
+            "min": 685567744,
+            "max": 711423552,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 1,
+            "2375425374": 3
+          }
+        },
+        {
+          "points": 4096,
+          "input": 1,
+          "rising": false,
+          "percent": 50,
+          "leadTicks": 612,
+          "trailTicks": 849,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": false,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1131.0,
+            "p95": 1131,
+            "max": 1131,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 7.2384,
+            "p95": 7.2384,
+            "max": 7.2384,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 11.1552,
+            "p95": 11.1552,
+            "max": 11.1552,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 70927233.4117,
+            "p95": 71559496.1903,
+            "max": 71559496.1903,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 851.0,
+            "p95": 851,
+            "max": 851,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 21.7974,
+            "p95": 23.0765,
+            "max": 23.0765,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 20.1116,
+            "p95": 23.8719,
+            "max": 23.8719,
+            "n": 4
+          },
+          "peakPeerMeanMV": 4.2648,
+          "gapUS": {
+            "median": 19661,
+            "p95": 19733,
+            "max": 19733,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 19728,
+            "p95": 19793,
+            "max": 19793,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9156.5,
+            "p95": 9319,
+            "max": 9319,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4486.0,
+            "p95": 4577,
+            "max": 4577,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5537,
+            "p95": 5593,
+            "max": 5593,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 519,
+            "p95": 599,
+            "max": 599,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 53907.5392,
+            "p95": 54753.6256,
+            "max": 54753.6256,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 4.792,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 4,
+            "peakPeer": 4.26484606282429,
+            "median": 0.0128,
+            "minimum": -2.3275,
+            "max": 3.9311,
+            "mean": 0.004,
+            "stdev": 1.9548,
+            "atReference": 20.8371,
+            "above4": 0
+          },
+          "secondProgressBytes": {
+            "min": 671749632,
+            "max": 710214592,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 2,
+            "2375425374": 1,
+            "2537423754": 1
+          }
+        },
+        {
+          "points": 4096,
+          "input": 1,
+          "rising": false,
+          "percent": 75,
+          "leadTicks": 676,
+          "trailTicks": 785,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": false,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1067.0,
+            "p95": 1067,
+            "max": 1067,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 6.8288,
+            "p95": 6.8288,
+            "max": 6.8288,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 11.1552,
+            "p95": 11.1552,
+            "max": 11.1552,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 69856747.1515,
+            "p95": 70989244.3961,
+            "max": 70989244.3961,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 787.0,
+            "p95": 787,
+            "max": 787,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 19.4998,
+            "p95": 24.347,
+            "max": 24.347,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 21.104,
+            "p95": 21.6085,
+            "max": 21.6085,
+            "n": 4
+          },
+          "peakPeerMeanMV": 4.2265,
+          "gapUS": {
+            "median": 19862,
+            "p95": 19939,
+            "max": 19939,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 19923,
+            "p95": 20001,
+            "max": 20001,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9383.0,
+            "p95": 9634,
+            "max": 9634,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4262.0,
+            "p95": 4309,
+            "max": 4309,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5761,
+            "p95": 5797,
+            "max": 5797,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 399,
+            "p95": 529,
+            "max": 529,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 53203.3152,
+            "p95": 54175.2832,
+            "max": 54175.2832,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 5.1232,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 4,
+            "peakPeer": 4.2265199374469375,
+            "median": 0.1367,
+            "minimum": -2.0926,
+            "max": 4.0166,
+            "mean": 0.9993,
+            "stdev": 2.5086,
+            "atReference": 20.2162,
+            "above4": 1
+          },
+          "secondProgressBytes": {
+            "min": 692643968,
+            "max": 704458432,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 2,
+            "2537423754": 2
+          }
+        },
+        {
+          "points": 16384,
+          "input": 1,
+          "rising": false,
+          "percent": 25,
+          "leadTicks": 1284,
+          "trailTicks": 1809,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": false,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 2091.0,
+            "p95": 2091,
+            "max": 2091,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 13.3824,
+            "p95": 13.3824,
+            "max": 13.3824,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 21.6,
+            "p95": 21.6,
+            "max": 21.6,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 69869835.1359,
+            "p95": 71571127.4175,
+            "max": 71571127.4175,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 1811.0,
+            "p95": 1811,
+            "max": 1811,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 20.1847,
+            "p95": 20.4885,
+            "max": 20.4885,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 23.3402,
+            "p95": 24.2798,
+            "max": 24.2798,
+            "n": 4
+          },
+          "peakPeerMeanMV": 4.1328,
+          "gapUS": {
+            "median": 19639,
+            "p95": 19891,
+            "max": 19891,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 19718,
+            "p95": 19959,
+            "max": 19959,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9319.0,
+            "p95": 9528,
+            "max": 9528,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4217.5,
+            "p95": 4355,
+            "max": 4355,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5591,
+            "p95": 5640,
+            "max": 5640,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 481,
+            "p95": 608,
+            "max": 608,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 53266.3488,
+            "p95": 54853.696,
+            "max": 54853.696,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 4.728,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 4,
+            "peakPeer": 4.132833853191187,
+            "median": 2.4164,
+            "minimum": -1.1061,
+            "max": 5.1136,
+            "mean": 2.1989,
+            "stdev": 3.0292,
+            "atReference": 21.1339,
+            "above4": 4
+          },
+          "secondProgressBytes": {
+            "min": 685932544,
+            "max": 710354240,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 2,
+            "2375425374": 1,
+            "2537423754": 1
+          }
+        },
+        {
+          "points": 16384,
+          "input": 1,
+          "rising": false,
+          "percent": 50,
+          "leadTicks": 1540,
+          "trailTicks": 1553,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": false,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1835.0,
+            "p95": 1835,
+            "max": 1835,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 11.744,
+            "p95": 11.744,
+            "max": 11.744,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 21.6,
+            "p95": 21.6,
+            "max": 21.6,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 70153298.6466,
+            "p95": 71080621.7515,
+            "max": 71080621.7515,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 1555.0,
+            "p95": 1555,
+            "max": 1555,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 19.7795,
+            "p95": 21.4462,
+            "max": 21.4462,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 20.6171,
+            "p95": 22.9067,
+            "max": 22.9067,
+            "n": 4
+          },
+          "peakPeerMeanMV": 4.4362,
+          "gapUS": {
+            "median": 19754,
+            "p95": 20354,
+            "max": 20354,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 19826,
+            "p95": 20432,
+            "max": 20432,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9387.5,
+            "p95": 10258,
+            "max": 10258,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4245.5,
+            "p95": 4360,
+            "max": 4360,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5519,
+            "p95": 5550,
+            "max": 5550,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 477,
+            "p95": 541,
+            "max": 541,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 54523.5776,
+            "p95": 54650.9696,
+            "max": 54650.9696,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 4.9472,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 7,
+            "peakPeer": 4.436249012428561,
+            "median": 1.7923,
+            "minimum": -1.4259,
+            "max": 5.0917,
+            "mean": 2.0563,
+            "stdev": 2.3774,
+            "atReference": 20.2659,
+            "above4": 2
+          },
+          "secondProgressBytes": {
+            "min": 690976320,
+            "max": 705328448,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 2,
+            "2375425374": 1,
+            "2537425374": 1
+          }
+        },
+        {
+          "points": 16384,
+          "input": 1,
+          "rising": false,
+          "percent": 75,
+          "leadTicks": 1796,
+          "trailTicks": 1297,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": false,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1579.0,
+            "p95": 1579,
+            "max": 1579,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 10.1056,
+            "p95": 10.1056,
+            "max": 10.1056,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 21.6,
+            "p95": 21.6,
+            "max": 21.6,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 69232217.0505,
+            "p95": 71413078.633,
+            "max": 71413078.633,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 1299.0,
+            "p95": 1299,
+            "max": 1299,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 19.7027,
+            "p95": 25.3923,
+            "max": 25.3923,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 22.9025,
+            "p95": 23.9648,
+            "max": 23.9648,
+            "n": 4
+          },
+          "peakPeerMeanMV": 3.9487,
+          "gapUS": {
+            "median": 19955,
+            "p95": 23083,
+            "max": 23083,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 20018,
+            "p95": 23164,
+            "max": 23164,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9564.0,
+            "p95": 11504,
+            "max": 11504,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4196.5,
+            "p95": 4898,
+            "max": 4898,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5480,
+            "p95": 6283,
+            "max": 6283,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 483,
+            "p95": 620,
+            "max": 620,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 55149.0368,
+            "p95": 58280.4288,
+            "max": 58280.4288,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 5.336,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 4,
+            "peakPeer": 3.9486555284611313,
+            "median": 0.0942,
+            "minimum": -1.2636,
+            "max": 4.9187,
+            "mean": 1.3877,
+            "stdev": 2.9028,
+            "atReference": 21.4414,
+            "above4": 3
+          },
+          "secondProgressBytes": {
+            "min": 675226176,
+            "max": 708699200,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 2,
+            "2375425374": 1,
+            "2537423754": 1
+          }
+        },
+        {
+          "points": 65536,
+          "input": 1,
+          "rising": false,
+          "percent": 25,
+          "leadTicks": 5124,
+          "trailTicks": 7185,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": true,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 7467.0,
+            "p95": 7467,
+            "max": 7467,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 47.7888,
+            "p95": 47.7888,
+            "max": 47.7888,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 80.5824,
+            "p95": 80.5824,
+            "max": 80.5824,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 69266136.0155,
+            "p95": 70950327.3903,
+            "max": 70950327.3903,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 7187.0,
+            "p95": 7187,
+            "max": 7187,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 20.6022,
+            "p95": 24.8339,
+            "max": 24.8339,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 20.0256,
+            "p95": 23.4897,
+            "max": 23.4897,
+            "n": 4
+          },
+          "peakPeerMeanMV": 4.2265,
+          "gapUS": {
+            "median": 20937,
+            "p95": 21675,
+            "max": 21675,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 21034,
+            "p95": 21769,
+            "max": 21769,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 10443.5,
+            "p95": 10631,
+            "max": 10631,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4302.5,
+            "p95": 4346,
+            "max": 4346,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5678,
+            "p95": 5893,
+            "max": 5893,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 491,
+            "p95": 805,
+            "max": 805,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 55630.816,
+            "p95": 56807.7632,
+            "max": 56807.7632,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 4.7984,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 8,
+            "peakPeer": 4.2265199374469375,
+            "median": 6.6168,
+            "minimum": 5.5631,
+            "max": 8.5819,
+            "mean": 6.9331,
+            "stdev": 1.3289,
+            "atReference": 20.3086,
+            "above4": 8
+          },
+          "secondProgressBytes": {
+            "min": 674801792,
+            "max": 703799296,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 2,
+            "2375425374": 1,
+            "2537423754": 1
+          }
+        },
+        {
+          "points": 65536,
+          "input": 1,
+          "rising": false,
+          "percent": 50,
+          "leadTicks": 6148,
+          "trailTicks": 6161,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": true,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 6443.0,
+            "p95": 6443,
+            "max": 6443,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 41.2352,
+            "p95": 41.2352,
+            "max": 41.2352,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 80.5824,
+            "p95": 80.5824,
+            "max": 80.5824,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 70253873.9689,
+            "p95": 71519134.8854,
+            "max": 71519134.8854,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 6163.0,
+            "p95": 6163,
+            "max": 6163,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 21.7061,
+            "p95": 23.779,
+            "max": 23.779,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 19.9552,
+            "p95": 21.8049,
+            "max": 21.8049,
+            "n": 4
+          },
+          "peakPeerMeanMV": 4.003,
+          "gapUS": {
+            "median": 20702,
+            "p95": 20852,
+            "max": 20852,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 20810,
+            "p95": 20959,
+            "max": 20959,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 10056.5,
+            "p95": 10416,
+            "max": 10416,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4409.5,
+            "p95": 4494,
+            "max": 4494,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5257,
+            "p95": 5789,
+            "max": 5789,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 392,
+            "p95": 601,
+            "max": 601,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 54195.2896,
+            "p95": 55926.56,
+            "max": 55926.56,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 5.1504,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 8,
+            "peakPeer": 4.002950872745714,
+            "median": 7.0126,
+            "minimum": 1.9953,
+            "max": 9.7372,
+            "mean": 6.4491,
+            "stdev": 3.0947,
+            "atReference": 20.5702,
+            "above4": 5
+          },
+          "secondProgressBytes": {
+            "min": 683408000,
+            "max": 709516736,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 3,
+            "2375425374": 1
+          }
+        },
+        {
+          "points": 65536,
+          "input": 1,
+          "rising": false,
+          "percent": 75,
+          "leadTicks": 7172,
+          "trailTicks": 5137,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": true,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 5419.0,
+            "p95": 5419,
+            "max": 5419,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 34.6816,
+            "p95": 34.6816,
+            "max": 34.6816,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 80.5824,
+            "p95": 80.5824,
+            "max": 80.5824,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 70757926.3087,
+            "p95": 71725701.3942,
+            "max": 71725701.3942,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 5139.0,
+            "p95": 5139,
+            "max": 5139,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 20.1548,
+            "p95": 21.6063,
+            "max": 21.6063,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 24.9951,
+            "p95": 25.9101,
+            "max": 25.9101,
+            "n": 4
+          },
+          "peakPeerMeanMV": 3.9167,
+          "gapUS": {
+            "median": 22140,
+            "p95": 22238,
+            "max": 22238,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 22250,
+            "p95": 22347,
+            "max": 22347,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 10536.0,
+            "p95": 11260,
+            "max": 11260,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4422.0,
+            "p95": 4678,
+            "max": 4678,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5922,
+            "p95": 6002,
+            "max": 6002,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 423,
+            "p95": 519,
+            "max": 519,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 56847.7632,
+            "p95": 57315.5968,
+            "max": 57315.5968,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 4.9248,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 8,
+            "peakPeer": 3.916717090646671,
+            "median": 6.6895,
+            "minimum": 4.6945,
+            "max": 8.5958,
+            "mean": 6.7409,
+            "stdev": 1.2319,
+            "atReference": 23.0845,
+            "above4": 8
+          },
+          "secondProgressBytes": {
+            "min": 698597440,
+            "max": 711570432,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 2,
+            "2375425374": 2
+          }
+        }
+      ],
+      "otherRoutes": [
+        {
+          "points": 4096,
+          "input": 0,
+          "rising": true,
+          "percent": 50,
+          "leadTicks": 612,
+          "trailTicks": 849,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": true,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1131.0,
+            "p95": 1131,
+            "max": 1131,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 7.2384,
+            "p95": 7.2384,
+            "max": 7.2384,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 11.1552,
+            "p95": 11.1552,
+            "max": 11.1552,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 69656051.8291,
+            "p95": 71571414.9243,
+            "max": 71571414.9243,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 851.0,
+            "p95": 851,
+            "max": 851,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": -31.0351,
+            "p95": -30.4852,
+            "max": -30.4852,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": -30.6316,
+            "p95": -30.4171,
+            "max": -30.4171,
+            "n": 4
+          },
+          "peakPeerMeanMV": 2.3158,
+          "gapUS": {
+            "median": 20588,
+            "p95": 20696,
+            "max": 20696,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 20655,
+            "p95": 20770,
+            "max": 20770,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9932.0,
+            "p95": 10990,
+            "max": 10990,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4545.5,
+            "p95": 4968,
+            "max": 4968,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5795,
+            "p95": 5892,
+            "max": 5892,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 198,
+            "p95": 210,
+            "max": 210,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 55849.3824,
+            "p95": 55955.808,
+            "max": 55955.808,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 4.7504,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 8,
+            "peakPeer": 2.315763743581556,
+            "median": 0.6963,
+            "minimum": 0.2065,
+            "max": 1.6885,
+            "mean": 0.819,
+            "stdev": 0.5777,
+            "atReference": -30.8642,
+            "above4": 0
+          },
+          "secondProgressBytes": {
+            "min": 675082816,
+            "max": 710944768,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 3,
+            "2375425374": 1
+          }
+        },
+        {
+          "points": 4096,
+          "input": 1,
+          "rising": true,
+          "percent": 50,
+          "leadTicks": 612,
+          "trailTicks": 849,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": true,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1131.0,
+            "p95": 1131,
+            "max": 1131,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 7.2384,
+            "p95": 7.2384,
+            "max": 7.2384,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 11.1552,
+            "p95": 11.1552,
+            "max": 11.1552,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 70354832.7146,
+            "p95": 71747722.3612,
+            "max": 71747722.3612,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 851.0,
+            "p95": 851,
+            "max": 851,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": -47.3445,
+            "p95": -47.2303,
+            "max": -47.2303,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": -46.8,
+            "p95": -46.6121,
+            "max": -46.6121,
+            "n": 4
+          },
+          "peakPeerMeanMV": 5.4647,
+          "gapUS": {
+            "median": 19019,
+            "p95": 19646,
+            "max": 19646,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 19078,
+            "p95": 19705,
+            "max": 19705,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 8954.0,
+            "p95": 9378,
+            "max": 9378,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4516.5,
+            "p95": 4546,
+            "max": 4546,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5326,
+            "p95": 5500,
+            "max": 5500,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 259,
+            "p95": 455,
+            "max": 455,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 54187.9744,
+            "p95": 54522.6752,
+            "max": 54522.6752,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 5.224,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 8,
+            "peakPeer": 5.464666710054189,
+            "median": 0.7185,
+            "minimum": 0.2691,
+            "max": 2.2741,
+            "mean": 0.9131,
+            "stdev": 0.6394,
+            "atReference": -47.2527,
+            "above4": 0
+          },
+          "secondProgressBytes": {
+            "min": 677884608,
+            "max": 712812096,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 3,
+            "2375425374": 1
+          }
+        },
+        {
+          "points": 4096,
+          "input": 0,
+          "rising": false,
+          "percent": 50,
+          "leadTicks": 612,
+          "trailTicks": 849,
+          "arms": 4,
+          "records": 8,
+          "timestampBytes": 320,
+          "physicalDMAs": 16,
+          "allDirections": false,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "restartTicks": {
+            "median": 1131.0,
+            "p95": 1131,
+            "max": 1131,
+            "n": 4
+          },
+          "refToStartUS": {
+            "median": 7.2384,
+            "p95": 7.2384,
+            "max": 7.2384,
+            "n": 4
+          },
+          "earliestSecondRefUS": {
+            "median": 11.1552,
+            "p95": 11.1552,
+            "max": 11.1552,
+            "n": 4
+          },
+          "spacingNS": {
+            "median": 70742656.1709,
+            "p95": 71676836.5748,
+            "max": 71676836.5748,
+            "n": 4
+          },
+          "observedTailTicks": {
+            "median": 851.0,
+            "p95": 851,
+            "max": 851,
+            "n": 8
+          },
+          "firstAtRefMV": {
+            "median": 42.7166,
+            "p95": 43.8046,
+            "max": 43.8046,
+            "n": 4
+          },
+          "secondAtRefMV": {
+            "median": 42.5841,
+            "p95": 46.9974,
+            "max": 46.9974,
+            "n": 4
+          },
+          "peakPeerMeanMV": 1.6015,
+          "gapUS": {
+            "median": 19522,
+            "p95": 19524,
+            "max": 19524,
+            "n": 3
+          },
+          "gapToReadyUS": {
+            "median": 19578,
+            "p95": 19591,
+            "max": 19591,
+            "n": 3
+          },
+          "readoutUS": {
+            "median": 9409.0,
+            "p95": 9533,
+            "max": 9533,
+            "n": 4
+          },
+          "stopAndStampUS": {
+            "median": 4344.5,
+            "p95": 4438,
+            "max": 4438,
+            "n": 4
+          },
+          "armUS": {
+            "median": 5493,
+            "p95": 5571,
+            "max": 5571,
+            "n": 3
+          },
+          "ackUS": {
+            "median": 259,
+            "p95": 395,
+            "max": 395,
+            "n": 3
+          },
+          "refToNextStartUS": {
+            "median": 54393.12,
+            "p95": 54451.9936,
+            "max": 54451.9936,
+            "n": 3
+          },
+          "maxClockDifferenceUS": 5.0832,
+          "endpointChangeMV": {
+            "total": 8,
+            "positive": 6,
+            "peakPeer": 1.6014963648558478,
+            "median": 0.675,
+            "minimum": -0.6303,
+            "max": 2.5551,
+            "mean": 0.8874,
+            "stdev": 1.1532,
+            "atReference": 42.6192,
+            "above4": 0
+          },
+          "secondProgressBytes": {
+            "min": 692976128,
+            "max": 712098944,
+            "above512MiB": 4
+          },
+          "order": {
+            "2375423754": 3,
+            "2375425374": 1
+          }
+        }
+      ],
+      "pairBench": {
+        "points": 16384,
+        "input": 1,
+        "rising": false,
+        "percent": 50,
+        "leadTicks": 1540,
+        "trailTicks": 1553,
+        "arms": 32,
+        "records": 64,
+        "timestampBytes": 2560,
+        "physicalDMAs": 128,
+        "allDirections": false,
+        "idleTicks": {
+          "median": 280.0,
+          "p95": 280,
+          "max": 280,
+          "n": 32
+        },
+        "restartTicks": {
+          "median": 1835.0,
+          "p95": 1835,
+          "max": 1835,
+          "n": 32
+        },
+        "refToStartUS": {
+          "median": 11.744,
+          "p95": 11.744,
+          "max": 11.744,
+          "n": 32
+        },
+        "earliestSecondRefUS": {
+          "median": 21.6,
+          "p95": 21.6,
+          "max": 21.6,
+          "n": 32
+        },
+        "spacingNS": {
+          "median": 69863404.9398,
+          "p95": 71593189.9728,
+          "max": 71628972.3612,
+          "n": 32
+        },
+        "observedTailTicks": {
+          "median": 1555.0,
+          "p95": 1555,
+          "max": 1555,
+          "n": 64
+        },
+        "firstAtRefMV": {
+          "median": 20.7698,
+          "p95": 25.6666,
+          "max": 27.6781,
+          "n": 32
+        },
+        "secondAtRefMV": {
+          "median": 20.2691,
+          "p95": 24.9236,
+          "max": 25.1061,
+          "n": 32
+        },
+        "peakPeerMeanMV": 3.9338,
+        "gapUS": {
+          "median": 19531,
+          "p95": 21288,
+          "max": 22146,
+          "n": 31
+        },
+        "gapToReadyUS": {
+          "median": 19600,
+          "p95": 21358,
+          "max": 22223,
+          "n": 31
+        },
+        "readoutUS": {
+          "median": 9244.0,
+          "p95": 10510,
+          "max": 11149,
+          "n": 32
+        },
+        "stopAndStampUS": {
+          "median": 4335.5,
+          "p95": 4716,
+          "max": 4885,
+          "n": 32
+        },
+        "armUS": {
+          "median": 5570,
+          "p95": 6060,
+          "max": 6095,
+          "n": 31
+        },
+        "ackUS": {
+          "median": 411,
+          "p95": 595,
+          "max": 602,
+          "n": 31
+        },
+        "refToNextStartUS": {
+          "median": 53665.3888,
+          "p95": 55346.3936,
+          "max": 57423.968,
+          "n": 31
+        },
+        "maxClockDifferenceUS": 5.352,
+        "endpointChangeMV": {
+          "total": 64,
+          "positive": 52,
+          "peakPeer": 3.9337509241477164,
+          "median": 0.7842,
+          "minimum": -1.4147,
+          "max": 5.3677,
+          "mean": 2.2537,
+          "stdev": 2.5676,
+          "atReference": 20.3988,
+          "above4": 25
+        },
+        "secondProgressBytes": {
+          "min": 673524736,
+          "max": 710455360,
+          "above512MiB": 32
+        },
+        "order": {
+          "2375423754": 18,
+          "2375425374": 8,
+          "2537423754": 4,
+          "2537425374": 2
+        }
+      },
+      "shortPairBench": {
+        "points": 4096,
+        "input": 1,
+        "rising": false,
+        "percent": 50,
+        "leadTicks": 612,
+        "trailTicks": 849,
+        "arms": 32,
+        "records": 64,
+        "timestampBytes": 2560,
+        "physicalDMAs": 128,
+        "allDirections": false,
+        "idleTicks": {
+          "median": 280.0,
+          "p95": 280,
+          "max": 280,
+          "n": 32
+        },
+        "restartTicks": {
+          "median": 1131.0,
+          "p95": 1131,
+          "max": 1131,
+          "n": 32
+        },
+        "refToStartUS": {
+          "median": 7.2384,
+          "p95": 7.2384,
+          "max": 7.2384,
+          "n": 32
+        },
+        "earliestSecondRefUS": {
+          "median": 11.1552,
+          "p95": 11.1552,
+          "max": 11.1552,
+          "n": 32
+        },
+        "spacingNS": {
+          "median": 69936263.468,
+          "p95": 71642639.1379,
+          "max": 71687868.5709,
+          "n": 32
+        },
+        "observedTailTicks": {
+          "median": 851.0,
+          "p95": 851,
+          "max": 851,
+          "n": 64
+        },
+        "firstAtRefMV": {
+          "median": 20.7725,
+          "p95": 24.2136,
+          "max": 25.1051,
+          "n": 32
+        },
+        "secondAtRefMV": {
+          "median": 19.8751,
+          "p95": 24.8552,
+          "max": 25.2407,
+          "n": 32
+        },
+        "peakPeerMeanMV": 3.9625,
+        "gapUS": {
+          "median": 19479,
+          "p95": 23334,
+          "max": 23605,
+          "n": 31
+        },
+        "gapToReadyUS": {
+          "median": 19546,
+          "p95": 23410,
+          "max": 23669,
+          "n": 31
+        },
+        "readoutUS": {
+          "median": 9399.0,
+          "p95": 11785,
+          "max": 12026,
+          "n": 32
+        },
+        "stopAndStampUS": {
+          "median": 4331.5,
+          "p95": 5025,
+          "max": 5085,
+          "n": 32
+        },
+        "armUS": {
+          "median": 5564,
+          "p95": 6164,
+          "max": 6379,
+          "n": 31
+        },
+        "ackUS": {
+          "median": 337,
+          "p95": 531,
+          "max": 590,
+          "n": 31
+        },
+        "refToNextStartUS": {
+          "median": 54448.0,
+          "p95": 57674.3296,
+          "max": 58626.1184,
+          "n": 31
+        },
+        "maxClockDifferenceUS": 5.4256,
+        "endpointChangeMV": {
+          "total": 64,
+          "positive": 38,
+          "peakPeer": 3.962495518180731,
+          "median": 0.3384,
+          "minimum": -2.5837,
+          "max": 4.2771,
+          "mean": 1.0276,
+          "stdev": 2.4071,
+          "atReference": 20.4911,
+          "above4": 6
+        },
+        "secondProgressBytes": {
+          "min": 673892032,
+          "max": 711229440,
+          "above512MiB": 32
+        },
+        "order": {
+          "2375423754": 14,
+          "2375425374": 9,
+          "2537423754": 5,
+          "2537425374": 4
+        }
+      },
+      "longPairBench": {
+        "points": 65536,
+        "input": 1,
+        "rising": false,
+        "percent": 75,
+        "leadTicks": 7172,
+        "trailTicks": 5137,
+        "arms": 32,
+        "records": 64,
+        "timestampBytes": 2560,
+        "physicalDMAs": 128,
+        "allDirections": true,
+        "idleTicks": {
+          "median": 280.0,
+          "p95": 280,
+          "max": 280,
+          "n": 32
+        },
+        "restartTicks": {
+          "median": 5419.0,
+          "p95": 5419,
+          "max": 5419,
+          "n": 32
+        },
+        "refToStartUS": {
+          "median": 34.6816,
+          "p95": 34.6816,
+          "max": 34.6816,
+          "n": 32
+        },
+        "earliestSecondRefUS": {
+          "median": 80.5824,
+          "p95": 80.5824,
+          "max": 80.5824,
+          "n": 32
+        },
+        "spacingNS": {
+          "median": 69949889.2194,
+          "p95": 71561982.0699,
+          "max": 71675643.5456,
+          "n": 32
+        },
+        "observedTailTicks": {
+          "median": 5139.0,
+          "p95": 5139,
+          "max": 5139,
+          "n": 64
+        },
+        "firstAtRefMV": {
+          "median": 20.4917,
+          "p95": 25.0079,
+          "max": 26.1823,
+          "n": 32
+        },
+        "secondAtRefMV": {
+          "median": 20.4084,
+          "p95": 23.9573,
+          "max": 26.4119,
+          "n": 32
+        },
+        "peakPeerMeanMV": 4.1052,
+        "gapUS": {
+          "median": 20380,
+          "p95": 22122,
+          "max": 22877,
+          "n": 31
+        },
+        "gapToReadyUS": {
+          "median": 20487,
+          "p95": 22247,
+          "max": 23003,
+          "n": 31
+        },
+        "readoutUS": {
+          "median": 10081.0,
+          "p95": 11220,
+          "max": 12293,
+          "n": 32
+        },
+        "stopAndStampUS": {
+          "median": 4252.0,
+          "p95": 4544,
+          "max": 4670,
+          "n": 32
+        },
+        "armUS": {
+          "median": 5466,
+          "p95": 6092,
+          "max": 6115,
+          "n": 31
+        },
+        "ackUS": {
+          "median": 406,
+          "p95": 685,
+          "max": 744,
+          "n": 31
+        },
+        "refToNextStartUS": {
+          "median": 55122.3744,
+          "p95": 56612.0576,
+          "max": 57278.7328,
+          "n": 31
+        },
+        "maxClockDifferenceUS": 5.1808,
+        "endpointChangeMV": {
+          "total": 64,
+          "positive": 64,
+          "peakPeer": 4.105153873751988,
+          "median": 8.0063,
+          "minimum": 4.4037,
+          "max": 9.3002,
+          "mean": 7.6251,
+          "stdev": 1.1652,
+          "atReference": 20.4468,
+          "above4": 64
+        },
+        "secondProgressBytes": {
+          "min": 671196096,
+          "max": 711228288,
+          "above512MiB": 32
+        },
+        "order": {
+          "2375423754": 17,
+          "2375425374": 8,
+          "2537423754": 6,
+          "2537425374": 1
+        }
+      },
+      "maxBatch": {
+        "points": 65536,
+        "input": 1,
+        "rising": false,
+        "percent": 75,
+        "leadTicks": 7172,
+        "trailTicks": 5137,
+        "arms": 64,
+        "records": 128,
+        "timestampBytes": 5120,
+        "physicalDMAs": 256,
+        "allDirections": true,
+        "idleTicks": {
+          "median": 280.0,
+          "p95": 280,
+          "max": 280,
+          "n": 64
+        },
+        "restartTicks": {
+          "median": 5419.0,
+          "p95": 5419,
+          "max": 5419,
+          "n": 64
+        },
+        "refToStartUS": {
+          "median": 34.6816,
+          "p95": 34.6816,
+          "max": 34.6816,
+          "n": 64
+        },
+        "earliestSecondRefUS": {
+          "median": 80.5824,
+          "p95": 80.5824,
+          "max": 80.5824,
+          "n": 64
+        },
+        "spacingNS": {
+          "median": 70359499.8796,
+          "p95": 71678025.9262,
+          "max": 71762519.1456,
+          "n": 64
+        },
+        "observedTailTicks": {
+          "median": 5139.0,
+          "p95": 5139,
+          "max": 5139,
+          "n": 128
+        },
+        "firstAtRefMV": {
+          "median": 20.9139,
+          "p95": 25.356,
+          "max": 25.8449,
+          "n": 64
+        },
+        "secondAtRefMV": {
+          "median": 20.875,
+          "p95": 24.583,
+          "max": 25.499,
+          "n": 64
+        },
+        "peakPeerMeanMV": 4.1925,
+        "gapUS": {
+          "median": 20492,
+          "p95": 23777,
+          "max": 24897,
+          "n": 63
+        },
+        "gapToReadyUS": {
+          "median": 20612,
+          "p95": 23897,
+          "max": 25002,
+          "n": 63
+        },
+        "readoutUS": {
+          "median": 10205.0,
+          "p95": 12594,
+          "max": 12913,
+          "n": 64
+        },
+        "stopAndStampUS": {
+          "median": 4340.0,
+          "p95": 4768,
+          "max": 5408,
+          "n": 64
+        },
+        "armUS": {
+          "median": 5495,
+          "p95": 6199,
+          "max": 6403,
+          "n": 63
+        },
+        "ackUS": {
+          "median": 475,
+          "p95": 674,
+          "max": 706,
+          "n": 63
+        },
+        "refToNextStartUS": {
+          "median": 55182.0288,
+          "p95": 58451.552,
+          "max": 59367.8272,
+          "n": 63
+        },
+        "maxClockDifferenceUS": 5.4096,
+        "endpointChangeMV": {
+          "total": 128,
+          "positive": 128,
+          "peakPeer": 4.192452270444846,
+          "median": 7.8238,
+          "minimum": 4.1876,
+          "max": 9.9442,
+          "mean": 7.3769,
+          "stdev": 1.3939,
+          "atReference": 20.9075,
+          "above4": 128
+        },
+        "secondProgressBytes": {
+          "min": 672185664,
+          "max": 711991744,
+          "above512MiB": 64
+        },
+        "order": {
+          "2375423754": 35,
+          "2375425374": 15,
+          "2537423754": 10,
+          "2537425374": 4
+        }
+      },
+      "longStepValidation": {
+        "CH1 falling": {
+          "n": 54,
+          "minimumChangeMV": 16.2696,
+          "medianChangeMV": 26.6123
+        },
+        "CH0 rising": {
+          "n": 54,
+          "minimumChangeMV": 16.7789,
+          "medianChangeMV": 30.1131
+        },
+        "CH1 rising": {
+          "n": 54,
+          "minimumChangeMV": 18.203,
+          "medianChangeMV": 29.6123
+        },
+        "CH0 falling": {
+          "n": 54,
+          "minimumChangeMV": 17.8851,
+          "medianChangeMV": 26.6682
+        }
+      },
+      "holdoff": [
+        {
+          "holdoffUS": 2500,
+          "ticks": 390625,
+          "minObservedTicks": 10648632,
+          "validPairs": 4,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "physicalDMAs": 16,
+          "endpointDropMV": {
+            "total": 8,
+            "positive": 5,
+            "peakPeer": 4.15731998884894,
+            "median": 0.315,
+            "minimum": -2.2891,
+            "max": 4.055,
+            "mean": 0.7097,
+            "stdev": 2.3819,
+            "atReference": 21.6149,
+            "above4": 1
+          },
+          "spacingNS": {
+            "median": 70365471.8485,
+            "p95": 71506660.6485,
+            "max": 71506660.6485,
+            "n": 4
+          },
+          "partialArms": 1,
+          "partialReads": 0,
+          "silentArms": 1,
+          "hysteresisPercent": 1
+        },
+        {
+          "holdoffUS": 5000,
+          "ticks": 781250,
+          "minObservedTicks": 10603759,
+          "validPairs": 4,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "physicalDMAs": 16,
+          "endpointDropMV": {
+            "total": 8,
+            "positive": 4,
+            "peakPeer": 2.3293767312679847,
+            "median": 1.1443,
+            "minimum": -0.6561,
+            "max": 5.2369,
+            "mean": 1.7556,
+            "stdev": 2.5643,
+            "atReference": 20.9252,
+            "above4": 2
+          },
+          "spacingNS": {
+            "median": 69568005.2777,
+            "p95": 70695838.0,
+            "max": 70695838.0,
+            "n": 4
+          },
+          "partialArms": 1,
+          "partialReads": 0,
+          "silentArms": 1,
+          "hysteresisPercent": 5
+        },
+        {
+          "holdoffUS": 10000,
+          "ticks": 1562500,
+          "minObservedTicks": 10602461,
+          "validPairs": 4,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "physicalDMAs": 16,
+          "endpointDropMV": {
+            "total": 8,
+            "positive": 6,
+            "peakPeer": 1.8950139769913221,
+            "median": 1.8161,
+            "minimum": -1.1595,
+            "max": 3.7197,
+            "mean": 1.5593,
+            "stdev": 2.0518,
+            "atReference": 20.9833,
+            "above4": 0
+          },
+          "spacingNS": {
+            "median": 68697017.7981,
+            "p95": 69965166.0466,
+            "max": 69965166.0466,
+            "n": 4
+          },
+          "partialArms": 1,
+          "partialReads": 0,
+          "silentArms": 1,
+          "hysteresisPercent": 10
+        },
+        {
+          "holdoffUS": 20000,
+          "ticks": 3125000,
+          "minObservedTicks": 10690291,
+          "validPairs": 4,
+          "idleTicks": {
+            "median": 280.0,
+            "p95": 280,
+            "max": 280,
+            "n": 4
+          },
+          "physicalDMAs": 16,
+          "endpointDropMV": {
+            "total": 8,
+            "positive": 6,
+            "peakPeer": 2.1483922503193753,
+            "median": 2.9289,
+            "minimum": -0.6187,
+            "max": 5.6245,
+            "mean": 2.9423,
+            "stdev": 2.5178,
+            "atReference": 20.473,
+            "above4": 3
+          },
+          "spacingNS": {
+            "median": 70316697.2971,
+            "p95": 71223863.0369,
+            "max": 71223863.0369,
+            "n": 4
+          },
+          "partialArms": 1,
+          "partialReads": 0,
+          "silentArms": 1,
+          "hysteresisPercent": 1
+        }
+      ],
+      "singleBench": {
+        "4096": {
+          "endpointDropMV": {
+            "total": 64,
+            "positive": 39,
+            "peakPeer": 4.222261479071676,
+            "median": 0.4495,
+            "minimum": -2.5731,
+            "max": 4.2984,
+            "mean": 1.0406,
+            "stdev": 2.5005,
+            "atReference": 20.3796,
+            "above4": 9
+          },
+          "arms": 64,
+          "pretriggerPercent": 50,
+          "hits": 64,
+          "readyDelayUS": {
+            "median": 60.0,
+            "p95": 70,
+            "max": 73,
+            "n": 64
+          },
+          "gapUS": {
+            "median": 14713,
+            "p95": 17149,
+            "max": 23697,
+            "n": 63
+          },
+          "gapToReadyUS": {
+            "median": 14782,
+            "p95": 17207,
+            "max": 23759,
+            "n": 63
+          },
+          "readoutUS": {
+            "median": 4632.5,
+            "p95": 5695,
+            "max": 12667,
+            "n": 64
+          },
+          "stopAndStampUS": {
+            "median": 4296.0,
+            "p95": 4749,
+            "max": 5018,
+            "n": 64
+          },
+          "armUS": {
+            "median": 5506,
+            "p95": 6182,
+            "max": 6277,
+            "n": 63
+          },
+          "ackUS": {
+            "median": 300,
+            "p95": 509,
+            "max": 602,
+            "n": 63
+          },
+          "refToNextStartUS": {
+            "median": 49164.256,
+            "p95": 51101.856,
+            "max": 58895.1232,
+            "n": 63
+          },
+          "observedTailTicks": {
+            "median": 851.0,
+            "p95": 851,
+            "max": 851,
+            "n": 64
+          },
+          "physicalDMAs": 128,
+          "postTicks": 849,
+          "maxClockDifferenceUS": 3.3568
+        },
+        "16384": {
+          "endpointDropMV": {
+            "total": 64,
+            "positive": 52,
+            "peakPeer": 3.9316216949600857,
+            "median": 3.2249,
+            "minimum": -1.3661,
+            "max": 5.389,
+            "mean": 2.7974,
+            "stdev": 2.5535,
+            "atReference": 20.1009,
+            "above4": 31
+          },
+          "arms": 64,
+          "pretriggerPercent": 50,
+          "hits": 64,
+          "readyDelayUS": {
+            "median": 70.0,
+            "p95": 77,
+            "max": 79,
+            "n": 64
+          },
+          "gapUS": {
+            "median": 14986,
+            "p95": 16935,
+            "max": 17049,
+            "n": 63
+          },
+          "gapToReadyUS": {
+            "median": 15052,
+            "p95": 16999,
+            "max": 17117,
+            "n": 63
+          },
+          "readoutUS": {
+            "median": 4774.0,
+            "p95": 5785,
+            "max": 6045,
+            "n": 64
+          },
+          "stopAndStampUS": {
+            "median": 4255.5,
+            "p95": 4781,
+            "max": 4949,
+            "n": 64
+          },
+          "armUS": {
+            "median": 5600,
+            "p95": 6175,
+            "max": 6372,
+            "n": 63
+          },
+          "ackUS": {
+            "median": 263,
+            "p95": 523,
+            "max": 572,
+            "n": 63
+          },
+          "refToNextStartUS": {
+            "median": 49381.408,
+            "p95": 51522.9632,
+            "max": 52081.76,
+            "n": 63
+          },
+          "observedTailTicks": {
+            "median": 1555.0,
+            "p95": 1555,
+            "max": 1555,
+            "n": 64
+          },
+          "physicalDMAs": 128,
+          "postTicks": 1553,
+          "maxClockDifferenceUS": 3.3584
+        },
+        "65536": {
+          "endpointDropMV": {
+            "total": 64,
+            "positive": 64,
+            "peakPeer": 4.15731998884894,
+            "median": 8.0678,
+            "minimum": 4.2924,
+            "max": 9.3535,
+            "mean": 7.6729,
+            "stdev": 1.285,
+            "atReference": 20.3438,
+            "above4": 64
+          },
+          "arms": 64,
+          "pretriggerPercent": 75,
+          "hits": 64,
+          "readyDelayUS": {
+            "median": 114.5,
+            "p95": 125,
+            "max": 132,
+            "n": 64
+          },
+          "gapUS": {
+            "median": 15095,
+            "p95": 17295,
+            "max": 17845,
+            "n": 63
+          },
+          "gapToReadyUS": {
+            "median": 15207,
+            "p95": 17419,
+            "max": 17959,
+            "n": 63
+          },
+          "readoutUS": {
+            "median": 4891.0,
+            "p95": 6125,
+            "max": 6483,
+            "n": 64
+          },
+          "stopAndStampUS": {
+            "median": 4270.5,
+            "p95": 4768,
+            "max": 4966,
+            "n": 64
+          },
+          "armUS": {
+            "median": 5513,
+            "p95": 5911,
+            "max": 6122,
+            "n": 63
+          },
+          "ackUS": {
+            "median": 381,
+            "p95": 614,
+            "max": 648,
+            "n": 63
+          },
+          "refToNextStartUS": {
+            "median": 49539.7888,
+            "p95": 50912.5888,
+            "max": 52960.0512,
+            "n": 63
+          },
+          "observedTailTicks": {
+            "median": 5139.0,
+            "p95": 5139,
+            "max": 5139,
+            "n": 64
+          },
+          "physicalDMAs": 128,
+          "postTicks": 5137,
+          "maxClockDifferenceUS": 3.3232
+        }
+      },
+      "mixed": {
+        "rollingAfterPartial": {
+          "restored": true,
+          "precedingPartialCursor": 1637232960,
+          "stopCursor": 120383104,
+          "nextInitialCursor": 120383104,
+          "nextInitialRecords": 0,
+          "previousReferencePreserved": true,
+          "elapsedHostUS": 1720261,
+          "frames": 244,
+          "measuredBytesPerSecond": 79850912.32310319,
+          "retainedBytes": 33554432,
+          "acquiredBytes": 119930880,
+          "capacityBytes": 33554432,
+          "laps": 0
+        },
+        "singleFollowingMV": 60
+      },
+      "continuousWait": [
+        {
+          "segmentsPerArm": 2,
+          "hysteresisPercent": 1,
+          "programmedMV": 60,
+          "rearmMV": 100.8483,
+          "arms": 18,
+          "pretriggerPercent": 50,
+          "hits": 0,
+          "readyDelayUS": {
+            "median": 72.5,
+            "p95": 80,
+            "max": 80,
+            "n": 18
+          },
+          "gapUS": {
+            "median": 7708,
+            "p95": 8301,
+            "max": 8301,
+            "n": 17
+          },
+          "gapToReadyUS": {
+            "median": 7774,
+            "p95": 8381,
+            "max": 8381,
+            "n": 17
+          },
+          "waitingPercent": 99.37401,
+          "cancelled": false,
+          "renewalUS": [
+            8232
+          ],
+          "restarts": 0
+        },
+        {
+          "segmentsPerArm": 1,
+          "hysteresisPercent": 0,
+          "programmedMV": 60,
+          "rearmMV": 115.6789,
+          "arms": 18,
+          "pretriggerPercent": 50,
+          "hits": 0,
+          "readyDelayUS": {
+            "median": 94.5,
+            "p95": 156,
+            "max": 156,
+            "n": 18
+          },
+          "gapUS": {
+            "median": 8455,
+            "p95": 11650,
+            "max": 11650,
+            "n": 17
+          },
+          "gapToReadyUS": {
+            "median": 8553,
+            "p95": 11755,
+            "max": 11755,
+            "n": 17
+          },
+          "waitingPercent": 99.34667,
+          "cancelled": false,
+          "renewalUS": [
+            11650
+          ],
+          "restarts": 0
+        }
+      ],
+      "cliSession": {
+        "refCalls": 75,
+        "rollingTransitions": 1,
+        "matchedCalibrationArms": 61,
+        "matchedAutomaticRearmArms": 39,
+        "firstOrdinal": 1,
+        "lastOrdinal": 723,
+        "arms": 723,
+        "deliveredFrames": 885,
+        "waveformDMAs": 1770,
+        "alignmentArms": 216,
+        "twoEdgeArms": 236,
+        "emptyArms": 66,
+        "partialArms": 8,
+        "otherSingleArms": 197
+      }
+    }
+  ]
+}

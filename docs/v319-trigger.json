@@ -1,0 +1,2125 @@
+{
+  "version": 319,
+  "setup": "2x PXIe-5160, 1 Vpp, 20 MHz, DC, 1 MΩ, nominal 2.5 GS/s/channel. No external cables. PFI off.",
+  "calibration": "CH1 falling, on-board bias steps, automatic hysteresis. Reference levels are averages of 1024 ADC points. Not an external voltage standard.",
+  "windows": "One passive arm at requested +40 mV and three internal traversals at the same programmed threshold per setting.",
+  "timing": "µs. Ticks of 6.4 ns. gapUS = observed completion to next ARM return. gapToReadyUS adds next first observed non-3 state. Diagnostics include extra bias settling from REF to observed completion. No external event rate inferred. p95 by nearest rank.",
+  "modules": [
+    {
+      "port": 2,
+      "calibration": {
+        "arms": 54,
+        "initialBiasMV": -8.9129,
+        "levels": [
+          {
+            "targetMV": -40,
+            "shiftMV": 10.0,
+            "errorMV": 3.3799,
+            "priorMV": -48.3116
+          },
+          {
+            "targetMV": -20,
+            "shiftMV": 10.0,
+            "errorMV": 0.765
+          },
+          {
+            "targetMV": 0,
+            "shiftMV": 10.0,
+            "errorMV": 0.015,
+            "priorMV": -8.9129
+          },
+          {
+            "targetMV": 20,
+            "shiftMV": 10.0,
+            "errorMV": -0.3522
+          },
+          {
+            "targetMV": 40,
+            "shiftMV": 10.0,
+            "errorMV": -0.9023,
+            "priorMV": 29.1691
+          }
+        ],
+        "maximumMedianErrorMV": 3.3799
+      },
+      "windows": [
+        {
+          "points": 4096,
+          "percent": 25,
+          "beforeSamples": 1024,
+          "preTicks": 548,
+          "postTicks": 913,
+          "observedTailTicks": [
+            915,
+            915,
+            915
+          ],
+          "direction": 3,
+          "refMV": [
+            39.0246,
+            38.9784,
+            39.2934
+          ],
+          "medianErrorMV": -0.9754,
+          "hits": 3,
+          "maxPeerMV": 1.0166
+        },
+        {
+          "points": 4096,
+          "percent": 50,
+          "beforeSamples": 2048,
+          "preTicks": 612,
+          "postTicks": 849,
+          "observedTailTicks": [
+            851,
+            851,
+            851
+          ],
+          "direction": 3,
+          "refMV": [
+            39.9834,
+            38.9601,
+            38.9913
+          ],
+          "medianErrorMV": -1.0087,
+          "hits": 3,
+          "maxPeerMV": 1.0291
+        },
+        {
+          "points": 4096,
+          "percent": 75,
+          "beforeSamples": 3072,
+          "preTicks": 676,
+          "postTicks": 785,
+          "observedTailTicks": [
+            787,
+            787,
+            787
+          ],
+          "direction": 3,
+          "refMV": [
+            38.4635,
+            38.9655,
+            38.7882
+          ],
+          "medianErrorMV": -1.2118,
+          "hits": 3,
+          "maxPeerMV": 1.1233
+        },
+        {
+          "points": 16384,
+          "percent": 25,
+          "beforeSamples": 4096,
+          "preTicks": 1284,
+          "postTicks": 1809,
+          "observedTailTicks": [
+            1811,
+            1811,
+            1811
+          ],
+          "direction": 3,
+          "refMV": [
+            39.3879,
+            39.432,
+            38.5377
+          ],
+          "medianErrorMV": -0.6121,
+          "hits": 3,
+          "maxPeerMV": 1.0229
+        },
+        {
+          "points": 16384,
+          "percent": 50,
+          "beforeSamples": 8192,
+          "preTicks": 1540,
+          "postTicks": 1553,
+          "observedTailTicks": [
+            1555,
+            1555,
+            1555
+          ],
+          "direction": 3,
+          "refMV": [
+            38.9526,
+            39.0623,
+            39.547
+          ],
+          "medianErrorMV": -0.9377,
+          "hits": 3,
+          "maxPeerMV": 0.9442
+        },
+        {
+          "points": 16384,
+          "percent": 75,
+          "beforeSamples": 12288,
+          "preTicks": 1796,
+          "postTicks": 1297,
+          "observedTailTicks": [
+            1299,
+            1299,
+            1299
+          ],
+          "direction": 3,
+          "refMV": [
+            39.6276,
+            39.8663,
+            40.0769
+          ],
+          "medianErrorMV": -0.1337,
+          "hits": 3,
+          "maxPeerMV": 0.939
+        },
+        {
+          "points": 65536,
+          "percent": 25,
+          "beforeSamples": 16384,
+          "preTicks": 5124,
+          "postTicks": 7185,
+          "observedTailTicks": [
+            7187,
+            7187,
+            7187
+          ],
+          "direction": 3,
+          "refMV": [
+            40.8896,
+            39.9953,
+            39.6051
+          ],
+          "medianErrorMV": -0.0047,
+          "hits": 3,
+          "maxPeerMV": 0.9773
+        },
+        {
+          "points": 65536,
+          "percent": 50,
+          "beforeSamples": 32768,
+          "preTicks": 6148,
+          "postTicks": 6161,
+          "observedTailTicks": [
+            6163,
+            6163,
+            6163
+          ],
+          "direction": 3,
+          "refMV": [
+            39.0042,
+            39.461,
+            38.111
+          ],
+          "medianErrorMV": -0.9958,
+          "hits": 3,
+          "maxPeerMV": 1.056
+        },
+        {
+          "points": 65536,
+          "percent": 75,
+          "beforeSamples": 49152,
+          "preTicks": 7172,
+          "postTicks": 5137,
+          "observedTailTicks": [
+            5139,
+            5139,
+            5139
+          ],
+          "direction": 3,
+          "refMV": [
+            40.839,
+            39.6255,
+            38.9827
+          ],
+          "medianErrorMV": -0.3745,
+          "hits": 3,
+          "maxPeerMV": 0.9794
+        }
+      ],
+      "waitComparison": {
+        "longwait-base": {
+          "arms": 18,
+          "pretriggerPercent": null,
+          "hits": 0,
+          "readyDelayUS": {
+            "median": 1244.0,
+            "p95": 1327,
+            "max": 1327,
+            "n": 18
+          },
+          "gapUS": {
+            "median": 7926,
+            "p95": 12614,
+            "max": 12614,
+            "n": 17
+          },
+          "gapToReadyUS": {
+            "median": 9207,
+            "p95": 13892,
+            "max": 13892,
+            "n": 17
+          },
+          "waitingPercent": 99.36945,
+          "cancelled": false,
+          "renewalUS": [
+            12614
+          ],
+          "restarts": 0
+        },
+        "renew-short": {
+          "arms": 34,
+          "pretriggerPercent": 50,
+          "hits": 0,
+          "readyDelayUS": {
+            "median": 49.0,
+            "p95": 66,
+            "max": 79,
+            "n": 34
+          },
+          "gapUS": {
+            "median": 7413,
+            "p95": 8092,
+            "max": 8179,
+            "n": 33
+          },
+          "gapToReadyUS": {
+            "median": 7472,
+            "p95": 8150,
+            "max": 8221,
+            "n": 33
+          },
+          "waitingPercent": 99.59689,
+          "cancelled": false,
+          "renewalUS": [
+            7571,
+            8179
+          ],
+          "restarts": 0
+        }
+      },
+      "singleModule": [
+        {
+          "points": 4096,
+          "arms": 16,
+          "pretriggerPercent": 25,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 48.5,
+            "p95": 56,
+            "max": 56,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13417,
+            "p95": 13978,
+            "max": 13978,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 13471,
+            "p95": 14020,
+            "max": 14020,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4132.0,
+            "p95": 4457,
+            "max": 4457,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3932.5,
+            "p95": 4094,
+            "max": 4094,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5137,
+            "p95": 5343,
+            "max": 5343,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 285,
+            "p95": 470,
+            "max": 470,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47517.7728,
+            "p95": 48215.36,
+            "max": 48215.36,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 915.0,
+            "p95": 915,
+            "max": 915,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 913,
+          "maxClockDifferenceUS": 3.0016
+        },
+        {
+          "points": 4096,
+          "arms": 16,
+          "pretriggerPercent": 50,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 45.0,
+            "p95": 53,
+            "max": 53,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13514,
+            "p95": 14894,
+            "max": 14894,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 13561,
+            "p95": 14943,
+            "max": 14943,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4110.0,
+            "p95": 4917,
+            "max": 4917,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3911.0,
+            "p95": 4062,
+            "max": 4062,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5123,
+            "p95": 5985,
+            "max": 5985,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 269,
+            "p95": 467,
+            "max": 467,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47492.2496,
+            "p95": 49108.9792,
+            "max": 49108.9792,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 851.0,
+            "p95": 851,
+            "max": 851,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 849,
+          "maxClockDifferenceUS": 3.2368
+        },
+        {
+          "points": 4096,
+          "arms": 16,
+          "pretriggerPercent": 75,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 42.0,
+            "p95": 58,
+            "max": 58,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13258,
+            "p95": 13712,
+            "max": 13712,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 13297,
+            "p95": 13765,
+            "max": 13765,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 3931.5,
+            "p95": 4201,
+            "max": 4201,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3831.5,
+            "p95": 4059,
+            "max": 4059,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5066,
+            "p95": 5214,
+            "max": 5214,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 410,
+            "p95": 662,
+            "max": 662,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47050.3616,
+            "p95": 47916.1792,
+            "max": 47916.1792,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 787.0,
+            "p95": 787,
+            "max": 787,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 785,
+          "maxClockDifferenceUS": 3.1056
+        },
+        {
+          "points": 16384,
+          "arms": 16,
+          "pretriggerPercent": 25,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 46.0,
+            "p95": 55,
+            "max": 55,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13515,
+            "p95": 14116,
+            "max": 14116,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 13565,
+            "p95": 14171,
+            "max": 14171,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4116.0,
+            "p95": 4524,
+            "max": 4524,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3925.5,
+            "p95": 4144,
+            "max": 4144,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5139,
+            "p95": 5330,
+            "max": 5330,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 297,
+            "p95": 559,
+            "max": 559,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47575.5136,
+            "p95": 48230.1184,
+            "max": 48230.1184,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 1811.0,
+            "p95": 1811,
+            "max": 1811,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 1809,
+          "maxClockDifferenceUS": 3.0704
+        },
+        {
+          "points": 16384,
+          "arms": 16,
+          "pretriggerPercent": 50,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 44.0,
+            "p95": 60,
+            "max": 60,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13561,
+            "p95": 14450,
+            "max": 14450,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 13602,
+            "p95": 14486,
+            "max": 14486,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4165.5,
+            "p95": 5097,
+            "max": 5097,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3851.5,
+            "p95": 3989,
+            "max": 3989,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5139,
+            "p95": 5347,
+            "max": 5347,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 348,
+            "p95": 467,
+            "max": 467,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47657.8112,
+            "p95": 48683.7888,
+            "max": 48683.7888,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 1555.0,
+            "p95": 1555,
+            "max": 1555,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 1553,
+          "maxClockDifferenceUS": 3.2928
+        },
+        {
+          "points": 16384,
+          "arms": 16,
+          "pretriggerPercent": 75,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 43.0,
+            "p95": 84,
+            "max": 84,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13357,
+            "p95": 14010,
+            "max": 14010,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 13410,
+            "p95": 14061,
+            "max": 14061,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4060.5,
+            "p95": 4361,
+            "max": 4361,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3843.5,
+            "p95": 4006,
+            "max": 4006,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5081,
+            "p95": 5315,
+            "max": 5315,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 347,
+            "p95": 463,
+            "max": 463,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47226.6368,
+            "p95": 48235.5456,
+            "max": 48235.5456,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 1299.0,
+            "p95": 1299,
+            "max": 1299,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 1297,
+          "maxClockDifferenceUS": 3.0544
+        },
+        {
+          "points": 65536,
+          "arms": 16,
+          "pretriggerPercent": 25,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 50.5,
+            "p95": 68,
+            "max": 68,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13887,
+            "p95": 14653,
+            "max": 14653,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 13927,
+            "p95": 14706,
+            "max": 14706,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4394.0,
+            "p95": 5020,
+            "max": 5020,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3877.5,
+            "p95": 4079,
+            "max": 4079,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5170,
+            "p95": 5251,
+            "max": 5251,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 437,
+            "p95": 626,
+            "max": 626,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47750.208,
+            "p95": 48898.4704,
+            "max": 48898.4704,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 7187.0,
+            "p95": 7187,
+            "max": 7187,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 7185,
+          "maxClockDifferenceUS": 2.9552
+        },
+        {
+          "points": 65536,
+          "arms": 16,
+          "pretriggerPercent": 50,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 54.0,
+            "p95": 2695,
+            "max": 2695,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13847,
+            "p95": 14207,
+            "max": 14207,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 14174,
+            "p95": 16865,
+            "max": 16865,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4426.5,
+            "p95": 4837,
+            "max": 4837,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3856.5,
+            "p95": 4002,
+            "max": 4002,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5152,
+            "p95": 5283,
+            "max": 5283,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 335,
+            "p95": 591,
+            "max": 591,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47877.3888,
+            "p95": 48323.1744,
+            "max": 48323.1744,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 6163.0,
+            "p95": 6163,
+            "max": 6163,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 6161,
+          "maxClockDifferenceUS": 3.0256
+        },
+        {
+          "points": 65536,
+          "arms": 16,
+          "pretriggerPercent": 75,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 2634.0,
+            "p95": 2673,
+            "max": 2673,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13798,
+            "p95": 14362,
+            "max": 14362,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 16393,
+            "p95": 16954,
+            "max": 16954,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4477.5,
+            "p95": 4783,
+            "max": 4783,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3926.5,
+            "p95": 4036,
+            "max": 4036,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5146,
+            "p95": 5307,
+            "max": 5307,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 284,
+            "p95": 557,
+            "max": 557,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47903.4816,
+            "p95": 48522.6944,
+            "max": 48522.6944,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 5139.0,
+            "p95": 5139,
+            "max": 5139,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 5137,
+          "maxClockDifferenceUS": 3.2176
+        }
+      ],
+      "legacyBench": {
+        "arms": 16,
+        "pretriggerPercent": null,
+        "hits": 16,
+        "readyDelayUS": {
+          "median": 2651.5,
+          "p95": 2674,
+          "max": 2674,
+          "n": 16
+        },
+        "gapUS": {
+          "median": 13559,
+          "p95": 13958,
+          "max": 13958,
+          "n": 15
+        },
+        "gapToReadyUS": {
+          "median": 16208,
+          "p95": 16592,
+          "max": 16592,
+          "n": 15
+        },
+        "readoutUS": {
+          "median": 4167.5,
+          "p95": 4404,
+          "max": 4404,
+          "n": 16
+        },
+        "stopAndStampUS": {
+          "median": 3891.5,
+          "p95": 4061,
+          "max": 4061,
+          "n": 16
+        },
+        "armUS": {
+          "median": 5143,
+          "p95": 5251,
+          "max": 5251,
+          "n": 15
+        },
+        "ackUS": {
+          "median": 290,
+          "p95": 528,
+          "max": 528,
+          "n": 15
+        },
+        "refToNextStartUS": {
+          "median": 47432.9984,
+          "p95": 48132.8704,
+          "max": 48132.8704,
+          "n": 15
+        },
+        "observedTailTicks": {
+          "median": 170003.0,
+          "p95": 170003,
+          "max": 170003,
+          "n": 16
+        },
+        "physicalDMAs": 32,
+        "postTicks": 170001,
+        "maxClockDifferenceUS": 2.8928
+      },
+      "concurrent": {
+        "arms": 64,
+        "pretriggerPercent": 25,
+        "hits": 64,
+        "readyDelayUS": {
+          "median": 48.0,
+          "p95": 58,
+          "max": 2627,
+          "n": 64
+        },
+        "gapUS": {
+          "median": 13870,
+          "p95": 15020,
+          "max": 16387,
+          "n": 63
+        },
+        "gapToReadyUS": {
+          "median": 13944,
+          "p95": 15296,
+          "max": 16443,
+          "n": 63
+        },
+        "readoutUS": {
+          "median": 4427.5,
+          "p95": 5193,
+          "max": 6069,
+          "n": 64
+        },
+        "stopAndStampUS": {
+          "median": 3891.0,
+          "p95": 4230,
+          "max": 4577,
+          "n": 64
+        },
+        "armUS": {
+          "median": 5148,
+          "p95": 5597,
+          "max": 5621,
+          "n": 63
+        },
+        "ackUS": {
+          "median": 404,
+          "p95": 560,
+          "max": 625,
+          "n": 63
+        },
+        "refToNextStartUS": {
+          "median": 47951.6096,
+          "p95": 49021.9008,
+          "max": 49833.6448,
+          "n": 63
+        },
+        "observedTailTicks": {
+          "median": 7187.0,
+          "p95": 7187,
+          "max": 7187,
+          "n": 64
+        },
+        "physicalDMAs": 128,
+        "postTicks": 7185,
+        "maxClockDifferenceUS": 3.3088
+      },
+      "otherEdges": [
+        {
+          "channel": 0,
+          "rising": true,
+          "pretriggerPercent": 25,
+          "points": 16384,
+          "referenceMV": -38.6855,
+          "expectedDirection": true
+        },
+        {
+          "channel": 0,
+          "rising": true,
+          "pretriggerPercent": 50,
+          "points": 16384,
+          "referenceMV": -38.8346,
+          "expectedDirection": true
+        },
+        {
+          "channel": 0,
+          "rising": true,
+          "pretriggerPercent": 75,
+          "points": 16384,
+          "referenceMV": -38.9288,
+          "expectedDirection": true
+        },
+        {
+          "channel": 0,
+          "rising": false,
+          "pretriggerPercent": 25,
+          "points": 16384,
+          "referenceMV": 37.9566,
+          "expectedDirection": true
+        },
+        {
+          "channel": 0,
+          "rising": false,
+          "pretriggerPercent": 50,
+          "points": 16384,
+          "referenceMV": 37.3303,
+          "expectedDirection": true
+        },
+        {
+          "channel": 0,
+          "rising": false,
+          "pretriggerPercent": 75,
+          "points": 16384,
+          "referenceMV": 37.2682,
+          "expectedDirection": true
+        },
+        {
+          "channel": 1,
+          "rising": true,
+          "pretriggerPercent": 25,
+          "points": 16384,
+          "referenceMV": -36.4825,
+          "expectedDirection": true
+        },
+        {
+          "channel": 1,
+          "rising": true,
+          "pretriggerPercent": 50,
+          "points": 16384,
+          "referenceMV": -36.3751,
+          "expectedDirection": true
+        },
+        {
+          "channel": 1,
+          "rising": true,
+          "pretriggerPercent": 75,
+          "points": 16384,
+          "referenceMV": -37.1232,
+          "expectedDirection": true
+        }
+      ],
+      "stopVerified": true
+    },
+    {
+      "port": 3,
+      "calibration": {
+        "arms": 54,
+        "initialBiasMV": -19.5669,
+        "levels": [
+          {
+            "targetMV": -40,
+            "shiftMV": 17.5,
+            "errorMV": -0.8424,
+            "priorMV": -56.3524
+          },
+          {
+            "targetMV": -20,
+            "shiftMV": 17.5,
+            "errorMV": -1.1205
+          },
+          {
+            "targetMV": 0,
+            "shiftMV": 20.0,
+            "errorMV": 0.5039,
+            "priorMV": -20.0112
+          },
+          {
+            "targetMV": 20,
+            "shiftMV": 20.0,
+            "errorMV": -0.64
+          },
+          {
+            "targetMV": 40,
+            "shiftMV": 20.0,
+            "errorMV": -0.3,
+            "priorMV": 19.5137
+          }
+        ],
+        "maximumMedianErrorMV": 1.1205
+      },
+      "windows": [
+        {
+          "points": 4096,
+          "percent": 25,
+          "beforeSamples": 1024,
+          "preTicks": 548,
+          "postTicks": 913,
+          "observedTailTicks": [
+            915,
+            915,
+            915
+          ],
+          "direction": 3,
+          "refMV": [
+            38.9868,
+            39.2014,
+            39.4449
+          ],
+          "medianErrorMV": -0.7986,
+          "hits": 3,
+          "maxPeerMV": 2.9575
+        },
+        {
+          "points": 4096,
+          "percent": 50,
+          "beforeSamples": 2048,
+          "preTicks": 612,
+          "postTicks": 849,
+          "observedTailTicks": [
+            851,
+            851,
+            851
+          ],
+          "direction": 3,
+          "refMV": [
+            40.2413,
+            39.3797,
+            39.7652
+          ],
+          "medianErrorMV": -0.2348,
+          "hits": 3,
+          "maxPeerMV": 3.2194
+        },
+        {
+          "points": 4096,
+          "percent": 75,
+          "beforeSamples": 3072,
+          "preTicks": 676,
+          "postTicks": 785,
+          "observedTailTicks": [
+            787,
+            787,
+            787
+          ],
+          "direction": 3,
+          "refMV": [
+            39.7438,
+            39.8431,
+            40.4527
+          ],
+          "medianErrorMV": -0.1569,
+          "hits": 3,
+          "maxPeerMV": 2.9958
+        },
+        {
+          "points": 16384,
+          "percent": 25,
+          "beforeSamples": 4096,
+          "preTicks": 1284,
+          "postTicks": 1809,
+          "observedTailTicks": [
+            1811,
+            1811,
+            1811
+          ],
+          "direction": 3,
+          "refMV": [
+            39.7865,
+            40.1207,
+            39.8954
+          ],
+          "medianErrorMV": -0.1046,
+          "hits": 3,
+          "maxPeerMV": 3.0171
+        },
+        {
+          "points": 16384,
+          "percent": 50,
+          "beforeSamples": 8192,
+          "preTicks": 1540,
+          "postTicks": 1553,
+          "observedTailTicks": [
+            1555,
+            1555,
+            1555
+          ],
+          "direction": 3,
+          "refMV": [
+            39.4865,
+            39.8655,
+            39.2527
+          ],
+          "medianErrorMV": -0.5135,
+          "hits": 3,
+          "maxPeerMV": 2.9341
+        },
+        {
+          "points": 16384,
+          "percent": 75,
+          "beforeSamples": 12288,
+          "preTicks": 1796,
+          "postTicks": 1297,
+          "observedTailTicks": [
+            1299,
+            1299,
+            1299
+          ],
+          "direction": 3,
+          "refMV": [
+            39.778,
+            40.473,
+            39.9114
+          ],
+          "medianErrorMV": -0.0886,
+          "hits": 3,
+          "maxPeerMV": 2.9128
+        },
+        {
+          "points": 65536,
+          "percent": 25,
+          "beforeSamples": 16384,
+          "preTicks": 5124,
+          "postTicks": 7185,
+          "observedTailTicks": [
+            7187,
+            7187,
+            7187
+          ],
+          "direction": 3,
+          "refMV": [
+            39.778,
+            39.9659,
+            40.205
+          ],
+          "medianErrorMV": -0.0341,
+          "hits": 3,
+          "maxPeerMV": 3.0565
+        },
+        {
+          "points": 65536,
+          "percent": 50,
+          "beforeSamples": 32768,
+          "preTicks": 6148,
+          "postTicks": 6161,
+          "observedTailTicks": [
+            6163,
+            6163,
+            6163
+          ],
+          "direction": 3,
+          "refMV": [
+            39.6285,
+            39.5025,
+            41.1916
+          ],
+          "medianErrorMV": -0.3715,
+          "hits": 3,
+          "maxPeerMV": 2.8478
+        },
+        {
+          "points": 65536,
+          "percent": 75,
+          "beforeSamples": 49152,
+          "preTicks": 7172,
+          "postTicks": 5137,
+          "observedTailTicks": [
+            5139,
+            5139,
+            5139
+          ],
+          "direction": 3,
+          "refMV": [
+            39.6883,
+            39.7406,
+            39.9723
+          ],
+          "medianErrorMV": -0.2594,
+          "hits": 3,
+          "maxPeerMV": 2.9469
+        }
+      ],
+      "waitComparison": {
+        "longwait-base": {
+          "arms": 18,
+          "pretriggerPercent": null,
+          "hits": 0,
+          "readyDelayUS": {
+            "median": 1239.5,
+            "p95": 1332,
+            "max": 1332,
+            "n": 18
+          },
+          "gapUS": {
+            "median": 7915,
+            "p95": 10649,
+            "max": 10649,
+            "n": 17
+          },
+          "gapToReadyUS": {
+            "median": 9188,
+            "p95": 11981,
+            "max": 11981,
+            "n": 17
+          },
+          "waitingPercent": 99.38935,
+          "cancelled": false,
+          "renewalUS": [
+            10649
+          ],
+          "restarts": 0
+        },
+        "renew-short": {
+          "arms": 34,
+          "pretriggerPercent": 50,
+          "hits": 0,
+          "readyDelayUS": {
+            "median": 49.0,
+            "p95": 71,
+            "max": 72,
+            "n": 34
+          },
+          "gapUS": {
+            "median": 7526,
+            "p95": 8354,
+            "max": 8816,
+            "n": 33
+          },
+          "gapToReadyUS": {
+            "median": 7575,
+            "p95": 8405,
+            "max": 8874,
+            "n": 33
+          },
+          "waitingPercent": 99.59441,
+          "cancelled": false,
+          "renewalUS": [
+            8252,
+            8816
+          ],
+          "restarts": 0
+        }
+      },
+      "singleModule": [
+        {
+          "points": 4096,
+          "arms": 16,
+          "pretriggerPercent": 25,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 47.5,
+            "p95": 61,
+            "max": 61,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13793,
+            "p95": 13967,
+            "max": 13967,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 13848,
+            "p95": 14014,
+            "max": 14014,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4195.0,
+            "p95": 4455,
+            "max": 4455,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3943.5,
+            "p95": 4125,
+            "max": 4125,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5190,
+            "p95": 5324,
+            "max": 5324,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 344,
+            "p95": 535,
+            "max": 535,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47666.7136,
+            "p95": 48222.3616,
+            "max": 48222.3616,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 915.0,
+            "p95": 915,
+            "max": 915,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 913,
+          "maxClockDifferenceUS": 3.28
+        },
+        {
+          "points": 4096,
+          "arms": 16,
+          "pretriggerPercent": 50,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 46.5,
+            "p95": 59,
+            "max": 59,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13256,
+            "p95": 13815,
+            "max": 13815,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 13304,
+            "p95": 13865,
+            "max": 13865,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4044.5,
+            "p95": 4414,
+            "max": 4414,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3884.0,
+            "p95": 4099,
+            "max": 4099,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5106,
+            "p95": 5250,
+            "max": 5250,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 285,
+            "p95": 489,
+            "max": 489,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47329.2288,
+            "p95": 47993.1968,
+            "max": 47993.1968,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 851.0,
+            "p95": 851,
+            "max": 851,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 849,
+          "maxClockDifferenceUS": 3.0304
+        },
+        {
+          "points": 4096,
+          "arms": 16,
+          "pretriggerPercent": 75,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 41.5,
+            "p95": 52,
+            "max": 52,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13304,
+            "p95": 13452,
+            "max": 13452,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 13344,
+            "p95": 13494,
+            "max": 13494,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 3960.0,
+            "p95": 4105,
+            "max": 4105,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3858.0,
+            "p95": 3957,
+            "max": 3957,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5086,
+            "p95": 5228,
+            "max": 5228,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 406,
+            "p95": 514,
+            "max": 514,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47231.4048,
+            "p95": 47595.1104,
+            "max": 47595.1104,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 787.0,
+            "p95": 787,
+            "max": 787,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 785,
+          "maxClockDifferenceUS": 3.2176
+        },
+        {
+          "points": 16384,
+          "arms": 16,
+          "pretriggerPercent": 25,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 45.0,
+            "p95": 90,
+            "max": 90,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13603,
+            "p95": 14275,
+            "max": 14275,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 13648,
+            "p95": 14327,
+            "max": 14327,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4198.5,
+            "p95": 4521,
+            "max": 4521,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3938.0,
+            "p95": 4046,
+            "max": 4046,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5136,
+            "p95": 5386,
+            "max": 5386,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 405,
+            "p95": 556,
+            "max": 556,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47472.3584,
+            "p95": 48292.9152,
+            "max": 48292.9152,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 1811.0,
+            "p95": 1811,
+            "max": 1811,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 1809,
+          "maxClockDifferenceUS": 3.112
+        },
+        {
+          "points": 16384,
+          "arms": 16,
+          "pretriggerPercent": 50,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 45.5,
+            "p95": 61,
+            "max": 61,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13373,
+            "p95": 13777,
+            "max": 13777,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 13418,
+            "p95": 13821,
+            "max": 13821,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4132.0,
+            "p95": 4338,
+            "max": 4338,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3860.5,
+            "p95": 4019,
+            "max": 4019,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5115,
+            "p95": 5271,
+            "max": 5271,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 278,
+            "p95": 526,
+            "max": 526,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47287.1296,
+            "p95": 47962.8864,
+            "max": 47962.8864,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 1555.0,
+            "p95": 1555,
+            "max": 1555,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 1553,
+          "maxClockDifferenceUS": 3.3696
+        },
+        {
+          "points": 16384,
+          "arms": 16,
+          "pretriggerPercent": 75,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 46.0,
+            "p95": 54,
+            "max": 54,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13463,
+            "p95": 14027,
+            "max": 14027,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 13503,
+            "p95": 14077,
+            "max": 14077,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4102.5,
+            "p95": 4388,
+            "max": 4388,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3889.5,
+            "p95": 4101,
+            "max": 4101,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5128,
+            "p95": 5256,
+            "max": 5256,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 425,
+            "p95": 560,
+            "max": 560,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47645.3312,
+            "p95": 48208.2944,
+            "max": 48208.2944,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 1299.0,
+            "p95": 1299,
+            "max": 1299,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 1297,
+          "maxClockDifferenceUS": 2.9248
+        },
+        {
+          "points": 65536,
+          "arms": 16,
+          "pretriggerPercent": 25,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 49.0,
+            "p95": 58,
+            "max": 58,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13762,
+            "p95": 14252,
+            "max": 14252,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 13809,
+            "p95": 14303,
+            "max": 14303,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4377.0,
+            "p95": 4606,
+            "max": 4606,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3872.0,
+            "p95": 4012,
+            "max": 4012,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5102,
+            "p95": 5223,
+            "max": 5223,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 341,
+            "p95": 777,
+            "max": 777,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47719.936,
+            "p95": 48435.8848,
+            "max": 48435.8848,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 7187.0,
+            "p95": 7187,
+            "max": 7187,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 7185,
+          "maxClockDifferenceUS": 3.104
+        },
+        {
+          "points": 65536,
+          "arms": 16,
+          "pretriggerPercent": 50,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 54.0,
+            "p95": 2641,
+            "max": 2641,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13817,
+            "p95": 14598,
+            "max": 14598,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 13980,
+            "p95": 16628,
+            "max": 16628,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4481.5,
+            "p95": 4808,
+            "max": 4808,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3876.0,
+            "p95": 4118,
+            "max": 4118,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5132,
+            "p95": 5294,
+            "max": 5294,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 401,
+            "p95": 586,
+            "max": 586,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47948.6208,
+            "p95": 48732.64,
+            "max": 48732.64,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 6163.0,
+            "p95": 6163,
+            "max": 6163,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 6161,
+          "maxClockDifferenceUS": 3.2544
+        },
+        {
+          "points": 65536,
+          "arms": 16,
+          "pretriggerPercent": 75,
+          "hits": 16,
+          "readyDelayUS": {
+            "median": 2637.5,
+            "p95": 2659,
+            "max": 2659,
+            "n": 16
+          },
+          "gapUS": {
+            "median": 13671,
+            "p95": 14094,
+            "max": 14094,
+            "n": 15
+          },
+          "gapToReadyUS": {
+            "median": 16138,
+            "p95": 16725,
+            "max": 16725,
+            "n": 15
+          },
+          "readoutUS": {
+            "median": 4314.0,
+            "p95": 4745,
+            "max": 4745,
+            "n": 16
+          },
+          "stopAndStampUS": {
+            "median": 3855.5,
+            "p95": 4005,
+            "max": 4005,
+            "n": 16
+          },
+          "armUS": {
+            "median": 5130,
+            "p95": 5218,
+            "max": 5218,
+            "n": 15
+          },
+          "ackUS": {
+            "median": 290,
+            "p95": 573,
+            "max": 573,
+            "n": 15
+          },
+          "refToNextStartUS": {
+            "median": 47519.3728,
+            "p95": 48279.2576,
+            "max": 48279.2576,
+            "n": 15
+          },
+          "observedTailTicks": {
+            "median": 5139.0,
+            "p95": 5139,
+            "max": 5139,
+            "n": 16
+          },
+          "physicalDMAs": 32,
+          "postTicks": 5137,
+          "maxClockDifferenceUS": 3.4208
+        }
+      ],
+      "legacyBench": {
+        "arms": 16,
+        "pretriggerPercent": null,
+        "hits": 16,
+        "readyDelayUS": {
+          "median": 2640.5,
+          "p95": 2685,
+          "max": 2685,
+          "n": 16
+        },
+        "gapUS": {
+          "median": 13370,
+          "p95": 14132,
+          "max": 14132,
+          "n": 15
+        },
+        "gapToReadyUS": {
+          "median": 16018,
+          "p95": 16775,
+          "max": 16775,
+          "n": 15
+        },
+        "readoutUS": {
+          "median": 4124.0,
+          "p95": 4596,
+          "max": 4596,
+          "n": 16
+        },
+        "stopAndStampUS": {
+          "median": 3872.0,
+          "p95": 4004,
+          "max": 4004,
+          "n": 16
+        },
+        "armUS": {
+          "median": 5137,
+          "p95": 5286,
+          "max": 5286,
+          "n": 15
+        },
+        "ackUS": {
+          "median": 453,
+          "p95": 538,
+          "max": 538,
+          "n": 15
+        },
+        "refToNextStartUS": {
+          "median": 47517.76,
+          "p95": 48286.0864,
+          "max": 48286.0864,
+          "n": 15
+        },
+        "observedTailTicks": {
+          "median": 170003.0,
+          "p95": 170003,
+          "max": 170003,
+          "n": 16
+        },
+        "physicalDMAs": 32,
+        "postTicks": 170001,
+        "maxClockDifferenceUS": 3.1184
+      },
+      "concurrent": {
+        "arms": 64,
+        "pretriggerPercent": 75,
+        "hits": 64,
+        "readyDelayUS": {
+          "median": 2628.0,
+          "p95": 2661,
+          "max": 2676,
+          "n": 64
+        },
+        "gapUS": {
+          "median": 13865,
+          "p95": 14902,
+          "max": 16513,
+          "n": 63
+        },
+        "gapToReadyUS": {
+          "median": 16392,
+          "p95": 17501,
+          "max": 19139,
+          "n": 63
+        },
+        "readoutUS": {
+          "median": 4434.0,
+          "p95": 5143,
+          "max": 6060,
+          "n": 64
+        },
+        "stopAndStampUS": {
+          "median": 3887.0,
+          "p95": 4312,
+          "max": 4590,
+          "n": 64
+        },
+        "armUS": {
+          "median": 5132,
+          "p95": 5350,
+          "max": 5545,
+          "n": 63
+        },
+        "ackUS": {
+          "median": 422,
+          "p95": 591,
+          "max": 621,
+          "n": 63
+        },
+        "refToNextStartUS": {
+          "median": 47860.4416,
+          "p95": 48891.8528,
+          "max": 50698.0416,
+          "n": 63
+        },
+        "observedTailTicks": {
+          "median": 5139.0,
+          "p95": 5139,
+          "max": 5139,
+          "n": 64
+        },
+        "physicalDMAs": 128,
+        "postTicks": 5137,
+        "maxClockDifferenceUS": 9.5616
+      },
+      "otherEdges": [
+        {
+          "channel": 0,
+          "rising": true,
+          "pretriggerPercent": 25,
+          "points": 16384,
+          "referenceMV": -30.1222,
+          "expectedDirection": true
+        },
+        {
+          "channel": 0,
+          "rising": true,
+          "pretriggerPercent": 50,
+          "points": 16384,
+          "referenceMV": -30.5949,
+          "expectedDirection": true
+        },
+        {
+          "channel": 0,
+          "rising": true,
+          "pretriggerPercent": 75,
+          "points": 16384,
+          "referenceMV": -32.4143,
+          "expectedDirection": true
+        },
+        {
+          "channel": 0,
+          "rising": false,
+          "pretriggerPercent": 25,
+          "points": 16384,
+          "referenceMV": 41.108,
+          "expectedDirection": true
+        },
+        {
+          "channel": 0,
+          "rising": false,
+          "pretriggerPercent": 50,
+          "points": 16384,
+          "referenceMV": 41.4007,
+          "expectedDirection": true
+        },
+        {
+          "channel": 0,
+          "rising": false,
+          "pretriggerPercent": 75,
+          "points": 16384,
+          "referenceMV": 41.6477,
+          "expectedDirection": true
+        },
+        {
+          "channel": 1,
+          "rising": true,
+          "pretriggerPercent": 25,
+          "points": 16384,
+          "referenceMV": -46.4797,
+          "expectedDirection": true
+        },
+        {
+          "channel": 1,
+          "rising": true,
+          "pretriggerPercent": 50,
+          "points": 16384,
+          "referenceMV": -47.9712,
+          "expectedDirection": true
+        },
+        {
+          "channel": 1,
+          "rising": true,
+          "pretriggerPercent": 75,
+          "points": 16384,
+          "referenceMV": -46.1423,
+          "expectedDirection": true
+        }
+      ],
+      "stopVerified": true
+    }
+  ]
+}

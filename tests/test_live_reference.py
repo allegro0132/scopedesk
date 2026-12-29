@@ -6,7 +6,7 @@ from itertools import permutations
 import struct
 import unittest
 
-from tools.verify_live_reference import decode, quiet
+from tools.verify_live_reference import _baseline, alignment, bench, decode, quiet, session
 
 
 def receipt():
@@ -58,7 +58,572 @@ def passive():
                 receipts=[row, last])
 
 
+def renewed_session():
+    d = passive()
+    d.update(batch=True, input=1, rising=False, programmedMV=50, seconds=61.2,
+             correction=dict(deltaSteps=4, biasMV=-10, maximumMedianErrorMV=1))
+    rows = []
+    start = lease = 1000
+    for n in range(1, 17):
+        r = deepcopy(d["receipts"][int(n == 16)])
+        # At 60 s renew in place. No new serial front-end entry.
+        if n == 16:
+            lease = start
+        arm = start+5000+(34800 if n == 1 else 0)
+        observed = arm+r["waitUS"]-22
+        published = observed+2800
+        t = dict(firstOrdinal=1, ordinal=n, leaseFirst=1 if n <= 15 else n,
+                 leaseBeganUS=lease, renewalOffered=n == 15, diagnosticBiasUS=0,
+                 beganUS=start, armedUS=arm, observedUS=observed, capturedUS=observed+2600,
+                 readUS=observed+2600, publishedUS=published, readyDelayUS=1600)
+        duration = observed+2000-start
+        r.update(ordinal=n, cycle=t, activeMV=50, rearmMV=105, elapsedUS=duration)
+        for i, word in [(0, 0x652454631), (2, 0x5964000000000253 | n << 16),
+                        (4, duration << 32 | r["waitUS"]), (24, 40_000_000_064 if n > 1 else 0),
+                        (27, 31 << 32 | 13 if n == 1 else 0), (31, 34800 << 32 if n == 1 else 0)]:
+            r["proof"][i] = hex(word)
+        rows.append(r)
+        start = published+200
+    d["receipts"] = rows
+    return d
+
+
+def armed_step():
+    d = receipt()
+    d["batch"] = True
+    r = d["receipts"][0]
+    r.update(elapsedUS=110000, waitUS=71000, diagnosticStepUS=37000,
+             cycle=dict(firstOrdinal=1, ordinal=1, leaseFirst=1, leaseBeganUS=500,
+                        renewalOffered=False, diagnosticBiasUS=31000, readyDelayUS=2300,
+                        beganUS=1000, armedUS=40000, observedUS=110980, capturedUS=113000,
+                        readUS=117500, publishedUS=117600))
+    # REF about 38 ms from START, after the return-to-center command.
+    ref, dt = 7000000, 6000000
+    r["reference"] = ref
+    for i, word in [(0, 0x652454631), (2, 0x5861000000010244), (4, 110000 << 32 | 71000),
+                    (15, ref), (16, 2 << 61 | ref-dt), (17, 3 << 61 | ref), (18, 7 << 61 | ref),
+                    (19, 5 << 61 | (ref-19) << 12 | 80), (20, 4 << 61 | dt+170003), (21, 352000000),
+                    (22, 26500 << 32 | 37000), (27, 45 << 32 | 19), (31, 94800 << 32 | 1030)]:
+        r["proof"][i] = hex(word)
+    return d
+
+
+def paired_step(incomplete=False):
+    d = armed_step()
+    d.update(segmentsPerArm=2, partialArms=int(incomplete), records=0 if incomplete else 2,
+             hits=0 if incomplete else 1, incompleteTest=incomplete, shortPretriggerPercent=50,
+             hysteresisPercent=0, programmedMV=-40, hold=False, traverse=False)
+    r = d["receipts"][0]
+    r.update(preTicks=612, postTicks=849, pretriggerPoints=2048, partial=incomplete, cancelled=False)
+    p = [int(v, 16) for v in r["proof"]]+[0]*8
+    p[0] = 0xa52454631
+    p[2] = (0x5ca1 if incomplete else 0x5ba1) << 48 | 0x10244
+    if incomplete:
+        r.update(triggered=False, pointsPerInput=0, reads=0, signals=[], waitUS=201000, elapsedUS=241000)
+        for key in ("diagnosticSamples", "diagnosticScales", "reference", "tdcOffsetPS"):
+            del r[key]
+        p[3], p[6], p[7], p[8], p[11], p[12] = 0, 0x7d7f00b40050, 0x100000005, 0x6800000c03, 0, 56
+        p[15:21] = [0]*6
+        p[23], p[29], p[13], p[31] = 0x300000001, 1000000000, 1000000064, 94800 << 32
+    else:
+        start, ref = 7000865, 17000865
+        r.update(waitUS=133000, elapsedUS=173000, reads=4, firstReference=r["reference"],
+                 firstTDCOffsetPS=0, firstDiagnosticSamples=r["diagnosticSamples"],
+                 firstSignals=deepcopy(r["signals"]), reference=ref,
+                 restartTicks=865, idleTicks=14, spacingNS=(ref-r["reference"])*6.4)
+        p[3], p[11], p[15], p[20], p[27], p[30], p[31] = (4 << 32 | 2048), 80, ref, (2 << 61 | start), (
+            59 << 32 | 25), 2, (154800 << 32 | 1030)
+        p[32:] = [4 << 61 | 6000851, 5 << 61 | (ref-19) << 12 | 80, 7 << 61 | ref, 3 << 61 | ref,
+                  4 << 61 | 10000849, 2 << 32 | 2, 322000000, 31000 << 32 | 102000]
+    p[4] = r["elapsedUS"] << 32 | r["waitUS"]
+    r["proof"] = list(map(hex, p))
+    t = r["cycle"]
+    t.update(observedUS=t["armedUS"]+r["waitUS"]-20, capturedUS=r["elapsedUS"]+2000,
+             readUS=r["elapsedUS"]+7400, publishedUS=r["elapsedUS"]+7500)
+    return d
+
+
+def mixed_session():
+    partial = paired_step(True)
+    partial["holdoffUS"] = 0
+    before = partial["receipts"][0]["proof"]
+    before[0], before[14] = "0xe52454631", "0x64"
+    size = 491520
+    roll = dict(card="A", registryID="0x6f", version=309, round=1, rate=4,
+                capacityBytes=1 << 24, retainedBytes=size, acquiredBytes=size,
+                firstGroup=0, droppedFromHistory=0, frames=1, laps=0,
+                peakOutstanding=1, maximumMasterUS=241, startCursor=64, previousStop=0,
+                finalCursor=size+4608, stopCursor=size+4672, backlog=dict(latestBytes=64, peakBytes=64),
+                elapsedUS=122880, elapsedHostUS=123880, nominalBytesPerSecond=4000000,
+                measuredBytesPerSecond=4000000, sampleIntervalNS=1000, centers=[32768, 32768],
+                restored=True)
+    after = passive()
+    after.update(segmentsPerArm=1, records=0, partialArms=0, incompleteTest=False,
+                 hysteresisPercent=0, holdoffUS=0)
+    after["receipts"].pop()
+    r = after["receipts"][0]
+    r.update(ordinal=2, partial=False, pretriggerPoints=8192, preTicks=160000, postTicks=170001)
+    p = r["proof"]
+    p[0], p[2], p[24] = before[0], "0x5464000000020240", hex(roll["stopCursor"])
+    return partial, roll, after
+
+
 class TestLiveReference(unittest.TestCase):
+    def test_session_with_intervening_rolling_stop(self):
+        before, roll, after = mixed_session()
+        result = session(iter([before, roll, after]))
+        self.assertEqual(result, dict(port=7, firstOrdinal=1, lastOrdinal=2, refCalls=2,
+                                     rollingTransitions=1, arms=2, deliveredFrames=0, twoEdgeArms=0,
+                                     partialArms=1, emptyArms=1, waveformDMAs=0, alignmentArms=0,
+                                     otherSingleArms=0, matchedCalibrationArms=0, matchedAutomaticRearmArms=0))
+        for docs in ([], [before], [roll, after], [before, roll], [before, roll, roll, after],
+                     [before, after], [before, before], [after, before]):
+            with self.assertRaises(ValueError):
+                session(docs)
+        for key, value in (("registryID", "0x70"), ("centers", [32769, 32768]), ("restored", False),
+                           ("retainedBytes", 0), ("stopCursor", roll["stopCursor"]+64)):
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                session([before, dict(roll, **{key: value}), after])
+        for i, changed in ((0, "0xd52454631"), (5, "0x8001800008880820"), (14, "0x65"),
+                           (24, "0x0"), (25, "0x200000000")):
+            bad = deepcopy(after)
+            bad["receipts"][0]["proof"][i] = changed
+            quiet(bad)  # locally consistent, incompatible with the previous run
+            with self.subTest(i=i), self.assertRaises(ValueError):
+                session([before, roll, bad])
+        for key, value in (("port", 8), ("serviceID", 223), ("serviceID", 222.0)):
+            bad = dict(after, module=dict(after["module"], **{key: value}))
+            with self.assertRaisesRegex(ValueError, "binding"):
+                session([before, roll, bad])
+        for port in (0, 255, -1, 4, 256, False):
+            identity = dict(before["module"], port=port)
+            docs = [dict(before, module=identity), roll, dict(after, module=identity)]
+            if type(port) is int and port in (0, 255):
+                self.assertEqual(session(docs)["port"], port)
+            else:
+                with self.assertRaisesRegex(ValueError, "binding"):
+                    session(docs)
+        bad = deepcopy(after)
+        r = bad["receipts"][0]
+        r["ordinal"], r["proof"][2] = 3, "0x5464000000030240"
+        quiet(bad)
+        with self.assertRaisesRegex(ValueError, "sequence"):
+            session([before, roll, bad])
+
+    def test_session_pair_handoff(self):
+        before, _, after = mixed_session()
+        p = after["receipts"][0]["proof"]
+        p[24], p[25] = before["receipts"][0]["proof"][13], "0x600000000"
+        self.assertEqual(session([before, after])["partialArms"], 1)
+        p[24] = hex(int(p[24], 16)+64)
+        with self.assertRaisesRegex(ValueError, "handoff"):
+            session([before, after])
+        hit = paired_step()
+        hit["holdoffUS"] = 0
+        hit["receipts"][0]["proof"][0] = "0xe52454631"
+        p[14], p[24], p[25] = hex(hit["receipts"][0]["reference"]), "0x0", "0x200000002"
+        result = session([hit, after])
+        self.assertEqual((result["twoEdgeArms"], result["deliveredFrames"], result["waveformDMAs"]), (1, 2, 4))
+        p[14] = hex(hit["receipts"][0]["firstReference"])
+        with self.assertRaisesRegex(ValueError, "last REF"):
+            session([hit, after])
+
+    def test_session_matches_measured_automatic_and_custom_width_codes(self):
+        for up in (True, False):
+            fit = self._fit_data(14, 0, up)
+            _, _, wait = mixed_session()
+            wait.update(rising=up, programmedMV=50, correction=deepcopy(fit["correction"]))
+            r = wait["receipts"][0]
+            r.update(ordinal=55, activeMV=50, rearmMV=-5 if up else 105)
+            p = r["proof"]
+            p[2] = hex(0x5464000000370250 | (0 if up else 2))
+            p[5], p[14], p[24], p[25] = fit["receipts"][-1]["proof"][5], hex(54*1280000), "0x0", "0x1"
+            custom = deepcopy(wait)
+            custom["hysteresisPercent"] = 1
+            q = custom["receipts"][0]
+            q.update(ordinal=56, rearmMV=10 if up else 90)
+            words = q["proof"]
+            words[2], words[24], words[25] = hex(int(p[2], 16)+0x10400), p[13], "0x0"
+            words[5] = hex(int(p[5], 16) ^ (1 if up else 65536))
+            result = session([fit, wait, custom])
+            self.assertEqual(result["matchedCalibrationArms"], 2)
+            self.assertEqual(result["matchedAutomaticRearmArms"], 1)
+            self.assertEqual((result["alignmentArms"], result["otherSingleArms"]), (54, 0))
+            words[5] = hex(int(words[5], 16) ^ (65536 if up else 1))
+            quiet(custom)
+            with self.assertRaisesRegex(ValueError, "calibration DAC"):
+                session([fit, wait, custom])
+            p[5] = hex(int(p[5], 16) ^ (1 if up else 65536))
+            quiet(wait)
+            with self.assertRaisesRegex(ValueError, "calibration DAC"):
+                session([fit, wait])
+            wait["correction"]["nodeBiasMV"][0] += 0.1
+            with self.assertRaisesRegex(ValueError, "calibration changed"):
+                session([fit, wait])
+
+    def test_two_long_records_with_holdoff(self):
+        # First STOP and second START appear in the reversed wire order.
+        # Exercise both independent 256 MiB slots and all four DMA reads.
+        d = paired_step()
+        d["holdoffUS"] = 5000
+        r = d["receipts"][0]
+        raw = base64.b64decode(r["diagnosticSamples"])
+        data = base64.b64encode(raw[:8192]*16 + raw[8192:]*16).decode()
+        start = r["firstReference"]+6163+280
+        ref = start+10_000_000
+        r.update(pretriggerPoints=32768, preTicks=6148, postTicks=6161,
+                 pointsPerInput=65536, reference=ref, restartTicks=6443, idleTicks=280,
+                 diagnosticSamples=data, firstDiagnosticSamples=data,
+                 spacingNS=(ref-r["firstReference"])*6.4)
+        p = [int(w, 16) for w in r["proof"]]
+        p[0], p[2], p[3] = 0xe52454631, 0x65b0000000010244, 4 << 32 | 32768
+        p[15], p[20], p[32] = ref, 2 << 61 | start, 4 << 61 | 6006163
+        p[33:37] = [5 << 61 | (ref-19) << 12 | 80, 7 << 61 | ref,
+                    3 << 61 | ref, 4 << 61 | 10006163]
+        r["proof"] = list(map(hex, p))
+        out = bench(d)["steps"][0]
+        self.assertEqual((out["points"], out["first"]["points"], out["totalReads"]), (65536, 65536, 4))
+        self.assertAlmostEqual(out["prefilledUS"], 80.5824)
+        self.assertEqual(out["earliestSecondRefUS"], 5000)
+        for name in ("diagnosticSamples", "firstDiagnosticSamples"):
+            r[name] = data[:-4]
+            with self.assertRaisesRegex(ValueError, "length"):
+                bench(d)
+            r[name] = data
+        r["proof"][0] = "0xd52454631"
+        with self.assertRaisesRegex(ValueError, "pair configuration"):
+            bench(d)
+
+    def test_long_pair_requires_its_own_page(self):
+        # Same engine, same per-slot DMA envelope. The combined 524,608-byte
+        # receipt only fits the dedicated read-only page introduced in v14.
+        d = paired_step(True)
+        d["holdoffUS"] = 0
+        r = d["receipts"][0]
+        r.update(pretriggerPoints=32768, preTicks=6148, postTicks=6161)
+        p = r["proof"]
+        p[2] = hex(int(p[2], 16)+(15 << 48))
+        p[0] = "0xd52454631"
+        with self.assertRaisesRegex(ValueError, "partial ticket"):
+            bench(d)
+        p[0] = "0xe52454631"
+        self.assertEqual(bench(d)["partialArms"], 1)
+        for key, value in (("records", False), ("partialArms", True), ("segmentsPerArm", 2.0)):
+            with self.assertRaisesRegex(ValueError, "run totals"):
+                bench(dict(d, **{key:value}))
+        for k in ("pretriggerPoints", "preTicks", "postTicks"):
+            r[k] += 1
+            with self.assertRaises(ValueError):
+                bench(d)
+            r[k] -= 1
+
+    def test_pair_reference_holdoff(self):
+        for partial in (False, True):
+            for index, us in enumerate((0, 2500, 5000, 10000, 20000)):
+                d = paired_step(partial)
+                d["holdoffUS"] = us
+                p = d["receipts"][0]["proof"]
+                p[0] = "0xd52454631"
+                if us:
+                    p[2] = hex(int(p[2], 16) + ((6+4*(index-1)) << 56))
+                result = bench(d)
+                self.assertEqual((result["segmentsPerArm"], result["holdoffUS"]), (2, us))
+                steps = result["steps"]
+                self.assertEqual(len(steps), int(not partial))
+                if not partial:
+                    self.assertAlmostEqual(steps[0]["prefilledUS"], (865+612)*0.0064)
+                    self.assertEqual(steps[0]["earliestSecondRefUS"], us or steps[0]["prefilledUS"])
+                for broken in (-1, 1, 2501, 20001, False, (0 if us else 10000)):
+                    d["holdoffUS"] = broken
+                    with self.assertRaises(ValueError):
+                        bench(d)
+        # Place the second REF one tick inside a nominal 20 ms holdoff.
+        d = paired_step()
+        d["holdoffUS"] = 20000
+        r = d["receipts"][0]
+        p = r["proof"]
+        p[0] = "0xd52454631"
+        p[2] = hex(int(p[2], 16)+(18 << 56))
+        for delta in (3125000, 3124999):
+            ref = r["firstReference"] + delta
+            r.update(reference=ref, spacingNS=delta*6.4)
+            p[15] = hex(ref)
+            p[33:37] = list(map(hex, [5 << 61 | (ref-19) << 12 | 80, 7 << 61 | ref, 3 << 61 | ref,
+                                      4 << 61 | delta-865+849]))
+            p[38] = hex(100000000)
+            if delta == 3125000:
+                self.assertEqual(bench(d)["steps"][0]["spacingNS"], 20000000)
+            else:
+                with self.assertRaisesRegex(ValueError, "reference holdoff"):
+                    bench(d)
+
+    def test_partial_counter_reset(self):
+        half = paired_step(True)["receipts"][0]
+        half["proof"][0] = "0xc52454631"
+        cursor = 40009229376
+        half["proof"][13] = hex(cursor)
+        q = [int(x, 16) for x in paired_step()["receipts"][0]["proof"]]
+        q[0], q[24], q[25] = 0xc52454631, cursor, 6 << 32
+        _baseline(q, half)
+        for i, mask in ((0, 7 << 32), (24, cursor), (24, 8), (24, 1 << 32), (25, 1), (25, 4 << 32)):
+            bad = q.copy()
+            bad[i] ^= mask
+            with self.assertRaises(ValueError):
+                _baseline(bad, half)
+        half["proof"][30] = "0x0"
+        half["partial"] = False
+        with self.assertRaises(ValueError):
+            _baseline(q, half)
+
+    def test_pair_expiry_cancel_reuse(self):
+        d = renewed_session()
+        del d["correction"]
+        d.update(segmentsPerArm=2, records=0, partialArms=0, incompleteTest=False,
+                 shortPretriggerPercent=50, levelMV=50, hysteresisPercent=0)
+        for i, r in enumerate(d["receipts"]):
+            r.update(pretriggerPoints=8192, preTicks=1540, postTicks=1553, partial=False)
+            p = r["proof"]
+            p.extend(["0x0"]*8)
+            p[0] = "0xa52454631"
+            p[2] = hex(0x5aa4000000000253 | (i+1) << 16)
+            if i:
+                p[25] = "0x200000000"
+        self.assertTrue(quiet(d)["cancelled"])
+        for index, mask in ((25, 2 << 32), (24, 128), (32, 1), (11, 80), (2, 3 << 56)):
+            bad = deepcopy(d)
+            p = bad["receipts"][1]["proof"]
+            p[index] = hex(int(p[index], 16) ^ mask)
+            with self.assertRaises(ValueError):
+                quiet(bad)
+
+    def test_pair_wire_order_and_partial_stop(self):
+        d = paired_step()
+        b = bench(d)["steps"][0]
+        self.assertEqual((b["restartTicks"], b["idleTicks"], b["totalReads"]), (865, 14, 4))
+        self.assertEqual((b["first"]["nearRefMV"], b["nearRefMV"]), (-30, -30))
+        for key in ("restartTicks", "idleTicks", "spacingNS", "firstTDCOffsetPS", "firstReference"):
+            bad = deepcopy(d)
+            bad["receipts"][0][key] += 1
+            with self.assertRaises(ValueError):
+                bench(bad)
+        for q in (d, paired_step(True)):
+            for index, mask in ((0, 2 << 32), (2, 1 << 56), (25, 1 << 32), (11, 1), (27, 1), (30, 1),
+                                (32, 1 << 61), (35, 1), (36, 128), (37, 1), (38, 1), (39, 1 << 50)):
+                bad = deepcopy(q)
+                p = bad["receipts"][0]["proof"]
+                p[index] = hex(int(p[index], 16) ^ mask)
+                with self.assertRaises(ValueError, msg=str(index)):
+                    bench(bad)
+        q = paired_step(True)
+        self.assertEqual(bench(q)["timestampBytes"], 0)
+        q["receipts"][0]["diagnosticSamples"] = ""
+        with self.assertRaises(ValueError):
+            bench(q)
+        d["receipts"][0]["firstSignals"][0]["beforeMV"] += 1
+        with self.assertRaises(ValueError):
+            bench(d)
+
+    def test_second_slot_progress_during_two_dac_settles(self):
+        d = paired_step()
+        proof = d["receipts"][0]["proof"]
+        proof[38] = hex(640000000)
+        with self.assertRaises(ValueError):
+            bench(d)  # v10 allowed less than 512 MiB.
+        proof[0] = "0xb52454631"
+        self.assertEqual(bench(d)["steps"][0]["idleTicks"], 14)
+        for cursor in (640000008, 900000000):
+            proof[38] = hex(cursor)
+            with self.assertRaises(ValueError):
+                bench(d)
+        proof[38] = hex(640000000)
+        proof[39] = hex(31000 << 32 | 99000)
+        with self.assertRaises(ValueError):
+            bench(d)  # fits START to REF but exceeds the observed DAC interval
+        q = paired_step(True)
+        q["receipts"][0]["proof"][0] = "0xb52454631"
+        self.assertEqual(bench(q)["timestampBytes"], 0)
+
+    def test_short_record_uses_the_received_reference_position(self):
+        for q in (1, 2, 3):
+            doc = receipt()
+            doc["shortPretriggerPercent"] = 25*q
+            r = doc["receipts"][0]
+            r.update(pretriggerPoints=q*1024, preTicks=484+q*64, postTicks=977-q*64)
+            r["proof"][0] = hex((8 << 32) | 0x52454631)
+            r["proof"][2] = hex(int(r["proof"][2], 16)+(q << 53))
+            r["proof"][20] = hex(4 << 61 | (280000+977-q*64))
+            result, _ = decode(doc)
+            self.assertEqual(result["nearRefMV"], (-35, -30, -25)[q-1])
+            self.assertEqual(result["atRefMV"], (-35, -25, -25)[q-1])
+            self.assertEqual(result["observedTailTicks"], r["postTicks"])
+            for key in ("pretriggerPoints", "preTicks", "postTicks"):
+                r[key] += 1
+                with self.assertRaises(ValueError):
+                    decode(doc)
+                r[key] -= 1
+            for word, mask in [(0, 1 << 32), (2, 1 << 53), (20, 1024)]:
+                original = r["proof"][word]
+                r["proof"][word] = hex(int(original, 16) ^ mask)
+                with self.assertRaises(ValueError):
+                    decode(doc)
+                r["proof"][word] = original
+            quiet_doc = passive()
+            quiet_doc["shortPretriggerPercent"] = 25*q
+            for row in quiet_doc["receipts"]:
+                row["proof"][0] = r["proof"][0]
+                row["proof"][2] = hex(int(row["proof"][2], 16)+(q << 53))
+                row.update(pretriggerPoints=q*4096, preTicks=1028+q*256, postTicks=2065-q*256)
+            self.assertEqual(quiet(quiet_doc)["pretriggerPoints"], q*4096)
+            quiet_doc["shortPretriggerPercent"] = 0
+            with self.assertRaises(ValueError):
+                quiet(quiet_doc)
+
+    def test_fit_and_held_out_traversals_from_original_adc(self):
+        self._fit(6)
+        self._fit(7)
+        self._fit(8)
+        self._fit(9, 0, True)
+
+    def test_explicit_reset_and_comparator_identity(self):
+        for index, width in enumerate([0, 1, 5, 10]):
+            d = passive()
+            d.update(hysteresisPercent=width)
+            for r in d["receipts"]:
+                r.update(pretriggerPoints=8192, preTicks=160000, postTicks=170001,
+                         rearmMV=39.9-30-(width*10 or 25))
+                r["proof"][0] = hex(9 << 32 | 0x52454631)
+                r["proof"][2] = hex(int(r["proof"][2], 16) | index << 10)
+            self.assertEqual(quiet(d)["waits"], 1)
+            for wrong in [v for v in (0, 1, 2, 5, 10, True, "1") if type(v) is not int or v != width]:
+                with self.assertRaises(ValueError):
+                    quiet(dict(d, hysteresisPercent=wrong))
+            for source in [dict(input=1, rising=True), dict(input=0, rising=False), dict(input=0, rising=1)]:
+                profile = dict(deltaSteps=0, biasMV=0, maximumMedianErrorMV=1, nodeSteps=[0]*5,
+                               nodeBiasMV=[0]*5, source=source)
+                with self.assertRaisesRegex(ValueError, "calibration source|correction range"):
+                    quiet(dict(d, correction=profile))
+            d["receipts"][0]["rearmMV"] -= 10
+            with self.assertRaisesRegex(ValueError, "rearm setting"):
+                quiet(d)
+
+    def _fit_data(self, version, channel, rising):
+        d = dict(module=receipt()["module"], verifiedUnmap=True, receipts=[], points=[],
+                 correction=dict(deltaSteps=4, biasMV=-10, maximumMedianErrorMV=0))
+        fit = [-16, 0, 16, 0, 16, -16, 16, -16, 0]
+        checks = [-16, -8, 0, 8, 16, 16, 8, 0, -8, -16, 0, 16, -8, 8, -16]
+        cycles = 3 if version >= 7 else 1
+        source = dict(input=channel, rising=rising)
+        if version >= 9:
+            d["correction"].update(source=source)
+        if cycles == 3:
+            d["correction"].update(nodeSteps=[4]*5, nodeBiasMV=[-10]*5)
+        for n, target in enumerate(fit+checks*cycles, 1):
+            steps = target+(0 if n <= 9 else 3 if 25 <= n <= 39 else 4)
+            mv = steps*5//2
+            side = channel + (0 if rising else 2) + (4 if steps < 0 else 0)
+            key = (0xe000+abs(steps)*8 if steps % 2 else 512+abs(steps)*4)+side
+            ref = n*1280000
+            r = receipt()["receipts"][0]
+            if version >= 8:
+                r.update(pretriggerPoints=32768, preTicks=160000, postTicks=170001)
+            if version >= 10:
+                r.update(partial=False)
+            r.update(pointsPerInput=65536, elapsedUS=310000, ordinal=n, reference=ref,
+                     activeMV=mv, rearmMV=mv+(-55 if rising else 55))
+            # The neighboring code can lie halfway between two ADC codes.
+            for i, w in [(0, version << 32 | 0x52454631), (2, 0x5670000000000000 | n << 16 | key),
+                         (3, 2 << 32 | 32768), (4, 310000 << 32 | 34000), (14, ref-1280000),
+                         (15, ref), (16, 2 << 61 | ref-280000), (17, 3 << 61 | ref),
+                         (18, 7 << 61 | ref), (19, 5 << 61 | (ref-19) << 12 | 80),
+                         (22, (26000 if rising else 42000) << 32 | 1400), (27, 87 << 32 | 38),
+                         (31, 285100 << 32 | 1030)]:
+                r["proof"][i] = hex(w)
+            before, after = (mv-20, mv) if rising else (mv, mv-20)
+            r["signals"] = [dict(input=i, beforeMV=0, afterMV=0, minMV=-1, maxMV=1) for i in (0, 1)]
+            r["signals"][channel] = dict(input=channel, beforeMV=before, afterMV=after, minMV=mv-20, maxMV=mv)
+            samples = b"".join(struct.pack("<hhhh", *((64, -64, v*64, v*64) if channel
+                                                      else (v*64, v*64, 64, -64)))*16384 for v in (before, after))
+            r["diagnosticSamples"] = base64.b64encode(samples).decode()
+            d["receipts"].append(r)
+            d["points"].append(dict(ordinal=n, steps=steps, reference=ref, tableMV=mv, beforeMV=before,
+                                    afterMV=after, evenMV=mv-10, oddMV=mv-10, peerMV=0))
+            if version >= 9:
+                d["points"][-1].update(source=source)
+        return d
+
+    def _fit(self, version, channel=1, rising=False):
+        cycles = 3 if version >= 7 else 1
+        source = dict(input=channel, rising=rising)
+        d = self._fit_data(version, channel, rising)
+        result = alignment(d)
+        self.assertEqual((result["channel"], result["rising"]), (channel, rising))
+        if version >= 9:
+            d["points"][0]["source"] = dict(input=1-channel, rising=rising)
+            with self.assertRaisesRegex(ValueError, "alignment source"):
+                alignment(d)
+            d["points"][0]["source"] = source
+        self.assertEqual((result["biasMV"], result["shiftMV"], result["maximumMedianErrorMV"]), (-10, 10, 0))
+        self.assertEqual(result["errorsMV"][20], [0, 0, 0])
+        self.assertEqual(result["comparisonCount"], (cycles-1)*15)
+        self.assertEqual(result["shiftsMV"][-40], 10)
+        d["points"][0]["oddMV"] += 2
+        with self.assertRaisesRegex(ValueError, "alignment waveform"):
+            alignment(d)
+
+    def test_in_place_renewal_and_correction(self):
+        d = renewed_session()
+        stats = quiet(d)
+        self.assertEqual(stats["estimatedTripMV"], 40)
+        self.assertEqual((stats["segmentsPerArm"], stats["holdoffUS"]), (1, 0))
+        self.assertEqual(stats["gapUS"], [8000]*15)
+        self.assertEqual(stats["readyDelayUS"], [1600]*16)
+        self.assertEqual(stats["gapToReadyUS"], [9600]*15)
+        stopped = deepcopy(d)
+        stopped["receipts"][-1]["cycle"]["readyDelayUS"] = 0
+        self.assertEqual(quiet(stopped)["gapToReadyUS"], [9600]*14+[None])
+        self.assertEqual(stats["renewed"], [False]*14+[True])
+        self.assertFalse(any(stats["restart"]))
+        for n, key, value in [(0, "leaseFirst", 0), (1, "leaseFirst", 2), (3, "renewalOffered", True),
+                              (14, "renewalOffered", False), (15, "leaseBeganUS", 1000),
+                              (15, "leaseFirst", 1), (15, "ordinal", 15), (4, "readyDelayUS", 4001000)]:
+            wrong = deepcopy(d)
+            wrong["receipts"][n]["cycle"][key] = value
+            with self.subTest(key=key, n=n), self.assertRaises(ValueError):
+                quiet(wrong)
+        for changed in [dict(correction=None), dict(input=0), dict(rising=True), dict(levelMV=42.5),
+                        dict(programmedMV=47.5), dict(correction=dict(d["correction"], biasMV=-13))]:
+            with self.subTest(fields=changed), self.assertRaises(ValueError):
+                quiet(dict(d, **changed))
+
+    def test_step_inside_arm_and_span(self):
+        d = armed_step()
+        stats = bench(d)
+        self.assertEqual(stats["readoutUS"], [4500])
+        self.assertEqual(stats["refToNextStartUS"], [])
+        self.assertNotIn("gapWithoutBiasUS", stats)
+        for key, value in [("diagnosticBiasUS", 37000), ("diagnosticBiasUS", 29000),
+                           ("renewalOffered", True), ("armedUS", 0)]:
+            wrong = deepcopy(d)
+            wrong["receipts"][0]["cycle"][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                bench(wrong)
+        for i, w in [(2, 0x5761000000010244), (21, 1 << 29), (27, 31 << 32 | 13), (31, 34800 << 32 | 1030)]:
+            wrong = deepcopy(d)
+            wrong["receipts"][0]["proof"][i] = hex(w)
+            with self.subTest(index=i), self.assertRaises(ValueError):
+                bench(wrong)
+        span = dict(receipt(), traverse=True)
+        row = span["receipts"][0]
+        row.update(elapsedUS=310000)
+        for i, w in [(0, 0x652454631), (2, 0x5661000000010244), (4, 310000 << 32 | 34000),
+                     (27, 87 << 32 | 38), (31, 285100 << 32 | 1030)]:
+            row["proof"][i] = hex(w)
+        self.assertEqual(decode(span)[0]["tripMV"], -40)
+        with self.assertRaises(ValueError):
+            decode(dict(span, levelMV=-62.5))
+        with self.assertRaises(ValueError):
+            alignment(dict(span, points=[]))
+
     def test_quiet_wrap_cancel_and_reject(self):
         document = passive()
         stats = quiet(document)

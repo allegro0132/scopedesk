@@ -1,6 +1,106 @@
 import Foundation
 
 @main enum LiveReferenceTests {
+    static func alignment(_ id:FleetBinding,front:StreamFrontPlan)throws {
+        typealias Model=LiveRefAlignment
+        let hash=String(repeating:"a",count:64)
+        let session="session-1"
+        for (bias,expected) in [(-18.7,7),(-9.5,4),(2.1,-1),(0,0)] {
+            var points=[Model.Point]()
+            for (i,target) in (Model.fit+Model.check+Model.check+Model.check).enumerated() {
+                let alternative=expected+((bias+Double(expected)*2.5)<0 ? 1 : -1)
+                let neighbor=abs(alternative)<=8 ? alternative:2*expected-alternative
+                let step=target+(i<Model.fit.count ? 0:(24..<39).contains(i) ? neighbor:expected)
+                let programmed=Double(step)*2.5
+                let reading=programmed+bias
+                let next=try Model.nextStep(points)
+                precondition(next==step)
+                points.append(.init(ordinal:23+i,steps:step,reference:20000+UInt64(i)*500,
+                                    tableMV:programmed,beforeMV:reading+15,afterMV:reading-13,
+                                    evenMV:reading-0.4,oddMV:reading+0.4,peerMV:2))
+            }
+            func check(_ rows:[Model.Point],_ boot:String=session,_ table:String=hash)throws->LiveRefCorrection {
+                try Model(id:id,tableSHA256:hash,boot:session,points:rows).checked(for:id,boot:boot,hash:table)
+            }
+            let c=try check(points)
+            for input in 0...1 {for rising in [false,true] {
+                let source=LiveRefComparator(input:input,rising:rising)
+                var rows=points.map {p in
+                    Model.Point(ordinal:p.ordinal,steps:p.steps,reference:p.reference,tableMV:p.tableMV,
+                                beforeMV:rising ? p.afterMV:p.beforeMV,afterMV:rising ? p.beforeMV:p.afterMV,
+                                evenMV:p.evenMV,oddMV:p.oddMV,peerMV:p.peerMV,source:source)
+                }
+                func verify()throws->LiveRefCorrection {
+                    try Model(id:id,tableSHA256:hash,boot:session,points:rows,source:source)
+                        .checked(for:id,boot:session,hash:hash)
+                }
+                let fit=try verify()
+                precondition(fit.source==source && fit.deltaSteps==expected)
+                for width in InputHysteresis.allCases {
+                    let request=LiveRefSettings(id:id,input:input,rising:rising,steps:16,points:4096,
+                                                correction:fit,hysteresis:width)
+                    let trim=try LiveRefDecoder(request,front:front)
+                    precondition(abs(trim.activeMV+bias-40)<2 && request.choice?.hysteresis==width)
+                    let other=LiveRefSettings(id:id,input:input,rising:!rising,steps:16,points:4096,
+                                              correction:fit,hysteresis:width)
+                    precondition(other.choice==nil)
+                }
+                rows[0].source = .init(input:1-input,rising:rising)
+                reject {_=try verify()}
+                rows[0].source = .init(input:input,rising:!rising)
+                precondition(!rows[0].valid)
+                reject {_=try verify()}
+            }}
+            precondition(c.deltaSteps==expected && abs(c.biasMV-bias)<0.0001)
+            for t in -16...16 {precondition(c.shift(t)==expected && abs(c.bias(t)-bias)<0.0001)}
+            let original=LiveRefSettings(id:id,input:1,rising:false,steps:16,points:16384,hold:true,batch:true)
+            var corrected=original
+            corrected.correction=c
+            let raw=try LiveRefDecoder(original,front:front),trim=try LiveRefDecoder(corrected,front:front)
+            precondition(trim.scales==raw.scales && trim.settings.levelMV==40)
+            precondition((raw.lowDAC==trim.lowDAC)==(expected==0) && abs(trim.activeMV+bias-40)<2)
+            reject {_=try check(points,"next boot")}
+            reject {_=try check(points,session,String(repeating:"b",count:64))}
+            reject {_=try check(Array(points.dropLast()))}
+            let other=FleetBinding(switchID:id.switchID,controller:id.controller,port:id.port,registryID:id.registryID,
+                                   serviceID:id.serviceID+1,bdf:id.bdf)
+            let model=Model(id:id,tableSHA256:hash,boot:session,points:points)
+            reject {_=try model.checked(for:other,boot:session,hash:hash)}
+            var swapped=points
+            swapped.swapAt(12,13)
+            reject {_=try check(swapped)}
+            for mode in 0..<6 {
+                var changed=points
+                for i in (39..<points.count) where Model.check[i-39]==8 {
+                    let v=points[i],shift=mode==0 ? 5.0:0.0
+                    changed[i] = .init(ordinal:v.ordinal,steps:mode==1 ? v.steps+1:v.steps,reference:v.reference,
+                            tableMV:v.tableMV,beforeMV:mode==2 ? v.meanMV:v.beforeMV,afterMV:v.afterMV,
+                            evenMV:mode==3 ? v.meanMV+7:v.evenMV+shift,oddMV:mode==4 ? .nan:v.oddMV+shift,
+                            peerMV:mode==5 ? 16:v.peerMV)
+                }
+                reject {_=try check(changed)}
+            }
+            for (input,rising,steps,diagnostic) in [(1,true,16,false),(0,false,16,false),(1,false,17,false),
+                                                     (1,false,16,true),(1,false,Int.max,false)] {
+                let invalid=LiveRefSettings(id:id,input:input,rising:rising,steps:steps,points:4096,
+                                            diagnostic:diagnostic,correction:c)
+                precondition(invalid.choice==nil)
+            }
+        }
+        var curved=[Model.Point]()
+        for i in 0..<Model.count {
+            guard let step=try Model.nextStep(curved) else {preconditionFailure()}
+            let code=Double(step)*2.5,reading=code*0.96-18.5
+            curved.append(.init(ordinal:1+i,steps:step,reference:20000+UInt64(i)*500,tableMV:code,
+                                beforeMV:reading+15,afterMV:reading-13,evenMV:reading,oddMV:reading,peerMV:0))
+        }
+        let profile=try Model(id:id,tableSHA256:hash,boot:session,points:curved)
+            .checked(for:id,boot:session,hash:hash)
+        precondition(profile.shift(-16)==7 && profile.shift(16)==8 && profile.maximumMedianErrorMV<1.5)
+        let codes=(-16...16).map{$0+profile.shift($0)}
+        precondition(zip(codes,codes.dropFirst()).allSatisfy{$1 >= $0 && $1-$0<=2})
+        print("CH 1 falling: neighbor selection, independent validation, monotonic grid, original ADC scales, session isolation and outliers passed")
+    }
     static func reject(_ body:() throws->Void, line:UInt=#line) {
         do {try body();fatalError("Accepted invalid Live REF at \(line)")} catch {}
     }
@@ -32,6 +132,154 @@ import Foundation
         try exercise([],raw)
         precondition(count==120 && accepted==6)
     }
+    // The panel evicts whole pairs, and each half keeps its own fine time
+    // and ADC bytes. Exercise this independently of the lifetime of the page.
+    static func pairHistory(_ row:LiveRefFrame) throws {
+        let a=row.firstFrame!
+        precondition(abs(abs(a.zero-row.zero)-1)<1e-8)
+        for f in [a,row] {
+            for zoom in [1,2,4,8,16,32,64] {
+                let axis=LiveRefAxis(row.settings,frame:f,zoom:zoom)
+                let nearest=axis.sample(axis.marker,count:f.points)
+                precondition(abs(axis.timeNS(axis.marker))<1e-8 && abs(f.timeNS(nearest))<=0.200001)
+            }
+        }
+        var history=LiveRefHistory()
+        for i in 0..<40 {
+            var v=row.header
+            if let last=history.latest {v[14]=last.lastReference}
+            // Reuse the two decoded samples as display fixtures only.
+            let f=LiveRefFrame(settings:row.settings,ordinal:row.ordinal+i,scales:row.scales,
+                    activeMV:row.activeMV,rearmMV:row.rearmMV,timing:row.timing,header:v,
+                    bytes:row.bytes,pair:row.pair,segment:1)
+            try history.append(f,seconds:Double(i+1))
+            let kept=min(i+1,16)
+            precondition(history.hits==2*(i+1) && history.frames.count==2*kept)
+            for (j,visible) in history.frames.enumerated() {
+                let expected=j.isMultiple(of:2) ? a:row
+                let ordinal=f.ordinal-kept+1+j/2
+                precondition(visible.ordinal==ordinal && visible.id==2*ordinal+j%2 &&
+                             visible.label=="\(ordinal).\(1+j%2)" && visible.segment==j%2 &&
+                             visible.bytes==expected.bytes && visible.zero==expected.zero)
+            }
+        }
+    }
+    static func pairs(_ file:FullRecordInput,_ id:FleetBinding,_ config:StreamFrontPlan,
+                      ordinal:inout Int,prior:inout UInt64) throws {
+        var clock:UInt64=1000
+        for points in [4096,16384,65536] {for q in 1...3 {
+            var h=LiveRefHistory()
+            for m in 0...6 {
+                let diagnostic=m>=5,hit=m<2 || m==6,partial=(3...5).contains(m)
+                let s=LiveRefSettings(id:id,input:q%2,rising:q==2,steps:q==2 ? -16:16,points:points,
+                                      diagnostic:diagnostic,hold:!diagnostic,batch:true,quarter:q,
+                                      dual:true,incompleteTest:m==5,
+                                      holdoff:diagnostic ? InputHoldoff(rawValue:q)!:points>=16384 && q==3 ? .us20000:.off)
+                let decoder=try LiveRefDecoder(s,front:config)
+                // The largest paired receipt spans more than one file reader
+                // page. Assemble it in memory without changing archive limits.
+                var data=try file.read(PXIeLiveRefPairWords*8)
+                if hit {
+                    for _ in 0..<2 {data.append(try file.read(4*points))}
+                }
+                precondition(data.count<=PXIeLiveRefTrailerOffset)
+                let v=FullAnalogAudit.words(data,0,40)
+                ordinal+=1
+                var t=PXIeLiveRefTrailer()
+                t.firstOrdinal=UInt32(ordinal);t.leaseFirst=t.firstOrdinal;t.ordinal=t.firstOrdinal
+                t.beganUS=clock;t.leaseBeganUS=clock
+                t.diagnosticBiasUS=diagnostic ? 30000:0
+                t.armedUS=clock+UInt64(decoder.entryWaitUS)+1000
+                t.observedUS=t.armedUS+(v[4]&0xffffffff)-(v[28]&0xffffffff)
+                t.capturedUS=max(clock+(v[4]>>32),t.observedUS)+2000
+                t.readUS=t.capturedUS+(hit ? 6000:0)
+                t.publishedUS=t.readUS+100
+                clock=t.publishedUS+250
+                let proof=try LiveRefCycle(t,first:ordinal,ordinal:ordinal)
+                func decode(_ data:Data) throws ->LiveRefFrame {
+                    try decoder.decode(FullAnalogAudit.words(data,0,16),data,ordinal:ordinal,prior:prior,
+                                       stopRequested:m==4,cycle:proof)
+                }
+                let f=try decode(data)
+                precondition(f.hit==hit && f.partial==partial && f.cancelled==(m==4))
+                if diagnostic || (points>=16384 && q==3) {
+                    precondition(s.holdoff != .off)
+                    var invalid=s
+                    invalid.dual=false
+                    precondition(invalid.choice==nil)
+                    var changed=data
+                    changed[23]^=4
+                    reject {_=try decode(changed)}
+                }
+                if let last=h.latest,!diagnostic {precondition(f.follows(last))}
+                if m>=4,q != 3 {
+                    precondition(v[25]==6<<32 && v[24]>0)
+                    for offset in [25*8,25*8+4] {
+                        var bad=data
+                        bad[offset]^=1
+                        reject {_=try decode(bad)}
+                    }
+                    if m==4 {
+                        var stale=data
+                        stale[24*8+4]^=1
+                        precondition((try? decode(stale).follows(h.latest!)) != true)
+                    }
+                }
+                if m==4 {reject {_=try decoder.decode(Array(v.prefix(16)),data,ordinal:ordinal,prior:prior,cycle:proof)}}
+                if !diagnostic {try h.append(f,seconds:Double(clock)*1e-6)}
+                if hit {
+                    let a=f.firstFrame!
+                    precondition(a.id != f.id && a.reference<f.reference && a.lastReference==f.reference)
+                    precondition(a.bytes != f.bytes && a.points==points && f.points==points)
+                    precondition(a.zero==f.zero && a.zero>=Double(s.visibleBefore))
+                    precondition(f.pair?.idleTicks==20)
+                    if m==0 {
+                        // Move only the second TDC phase by one sample.
+                        var offset=data
+                        let fine=(33...35).first {v[$0]>>61==5}!
+                        offset[8*fine+1]^=1
+                        let shifted=try decode(offset)
+                        precondition(shifted.firstFrame!.zero==a.zero &&
+                            abs(abs(shifted.pair!.spacingNS-f.pair!.spacingNS)-0.4)<1e-6)
+                        try pairHistory(shifted)
+                    }
+                    if m==6 {precondition(v[38]>UInt64(1<<29))}
+                    precondition(f.transfers==(m==1 ? 8:4))
+                    reject { _=try decode(data.dropLast(4*points)) }
+                    // Payload, per-segment read count, cross-slot tags, cursor and step proof.
+                    for offset in [320,320+4*points,37*8,37*8+4,20*8+7,32*8+7,33*8+7,34*8+7,35*8+7,36*8+7,38*8,39*8+3] {
+                        var bad=data
+                        bad[offset]^=(offset%8==7 ? 0x20:1)
+                        reject({_=try decode(bad)},line:UInt(offset))
+                    }
+                } else {
+                    precondition(f.bytes.isEmpty && f.firstFrame==nil && f.lastReference==prior)
+                    for index in 32..<40 {
+                        var bad=data
+                        bad[index*8]=1
+                        reject {_=try decode(bad)}
+                    }
+                }
+                var bad=s
+                bad.quarter=0;precondition(bad.choice==nil)
+                bad=s;bad.dual=false
+                if let single=try? LiveRefDecoder(bad,front:config) {
+                    reject {_=try single.decode(Array(v.prefix(16)),data,ordinal:ordinal,prior:prior,cycle:proof)}
+                }
+                prior=f.lastReference
+            }
+            precondition(h.hits==4 && h.waits==1 && h.partials==2 && h.attempts==5 && h.frames.count==4)
+            precondition(Set(h.frames.map(\.id)).count==4 && h.frames.map(\.segment)==[0,1,0,1])
+        }}
+        let single=LiveRefSettings(id:id,input:1,rising:false,steps:16,points:4096)
+        let decoder=try LiveRefDecoder(single,front:config)
+        let data=try file.read(256+4*4096)
+        ordinal+=1
+        let f=try decoder.decode(FullAnalogAudit.words(data,0,16),data,ordinal:ordinal,prior:prior)
+        precondition(f.hit && f.firstFrame==nil && f.header[25]>>32==2)
+        prior=f.lastReference
+        print("Live REF paired records: both slots, history, timing, incomplete waits, STOP and single-slot handoff passed")
+    }
     static func main() throws {
         let file=try FullRecordInput(URL(fileURLWithPath:CommandLine.arguments[1]))
         let head=try file.read(16*8+28672+16*8+16*8+PXIeAnalogBytes)
@@ -47,6 +295,7 @@ import Foundation
         let front=try AnalogReport(test:.front,profile:p.qualified(preset)!,meta:words(16),words:words(PXIeAnalogBytes/8))
         let config=StreamFrontPlan(binding:273,table:table,trim:trim,front:front)
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
+        try alignment(id,front:config)
         var board=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,detail:"",version:309)
         let owner=FleetCoordinator()
         reject {_=try owner.begin(.liveReference,on:id,inventory:[board])}
@@ -152,5 +401,167 @@ import Foundation
         precondition(hits==21 && ordinal==36)
         print("Live REF held mode verified 64-bit cursor, early STOP, expiry and completed event during STOP")
         print("Live REF driver → desktop verified \(hits) triggers, \(ordinal-hits) quiet arms, 3 widths, stale and corrupt frames")
+        var clock:UInt64=100
+        for input in 0...1 {
+            for rising in [false,true] {
+                for level in [-24,-16,0,16,24] {
+                    let span=LiveRefSettings(id:id,input:input,rising:rising,steps:level,points:65536,
+                                             diagnostic:true,traverse:true)
+                    let reader=try LiveRefDecoder(span,front:config)
+                    let data=try file.read(256+4*span.points)
+                    ordinal+=1
+                    let frame=try reader.decode(FullAnalogAudit.words(data,0,16),data,ordinal:ordinal,prior:prior)
+                    precondition(frame.hit)
+                    prior=frame.lastReference
+                }
+                for diagnostic in [false,true] {
+                    let settings=LiveRefSettings(id:id,input:input,rising:rising,steps:rising ? -16:16,
+                                                 points:16384,diagnostic:diagnostic,hold:!diagnostic,batch:true)
+                    let reader=try LiveRefDecoder(settings,front:config)
+                    var h=LiveRefHistory()
+                    let first=ordinal+1
+                    let leaseBegan=clock
+                    for n in 0..<4 {
+                        let hit=diagnostic || n%2==1
+                        let data=try file.read(256+(hit ? 4*settings.points:0))
+                        let reply=FullAnalogAudit.words(data,0,16)
+                        let header=FullAnalogAudit.words(data,0,32)
+                        ordinal+=1
+                        var t=PXIeLiveRefTrailer()
+                        t.firstOrdinal=UInt32(first)
+                        t.leaseFirst=UInt32(first)
+                        t.leaseBeganUS=leaseBegan
+                        t.diagnosticBiasUS=diagnostic ? 30000:0
+                        t.ordinal=UInt32(ordinal)
+                        t.beganUS=clock
+                        t.armedUS=clock+(header[31]>>32)-(diagnostic ? 60000:0)+1000
+                        t.observedUS=t.armedUS+(header[4]&0xffffffff)-(header[28]&0xffffffff)
+                        t.capturedUS=max(clock+(header[4]>>32),t.observedUS)+2000
+                        t.readUS=t.capturedUS+(hit ? 7000:0)
+                        t.publishedUS=t.readUS+100
+                        clock=t.publishedUS+250
+                        let proof=try LiveRefCycle(t,first:first,ordinal:ordinal)
+                        let f=try reader.decode(reply,data,ordinal:ordinal,prior:prior,cycle:proof)
+                        precondition(f.hit==hit && f.cycle==proof)
+                        reject { _=try reader.decode(reply,data,ordinal:ordinal,prior:prior) }
+                        var wrong=t
+                        wrong.renewalOffered=1
+                        reject {
+                            let early=try LiveRefCycle(wrong,first:first,ordinal:ordinal)
+                            _=try reader.decode(reply,data,ordinal:ordinal,prior:prior,cycle:early)
+                        }
+                        wrong=t
+                        wrong.leaseFirst=UInt32(ordinal+1)
+                        reject { _=try LiveRefCycle(wrong,first:first,ordinal:ordinal) }
+                        wrong=t
+                        wrong.leaseBeganUS=clock
+                        reject { _=try LiveRefCycle(wrong,first:first,ordinal:ordinal) }
+                        if let old=h.latest?.cycle {
+                            wrong=t
+                            wrong.leaseFirst=UInt32(ordinal)
+                            wrong.leaseBeganUS=t.beganUS
+                            let stale=try LiveRefCycle(wrong,first:first,ordinal:ordinal)
+                            precondition(stale.gap(after:old)==nil)
+                        }
+                        t.capturedUS=t.observedUS-1
+                        reject { _=try LiveRefCycle(t,first:first,ordinal:ordinal) }
+                        if diagnostic {reject {try h.append(f,seconds:100)}}
+                        else {
+                            try h.append(f,seconds:Double(clock)*1e-6)
+                            precondition((h.lastGapUS != nil)==(n>0))
+                        }
+                        prior=f.lastReference
+                    }
+                }
+            }
+        }
+        precondition(ordinal==88)
+        print("Live REF: 20 full transitions, 32 batch arms, timing proofs and seven invalid handshake conditions checked")
+        for points in LiveRefSettings.sizes {
+            for quarter in 1...3 {
+                for i in 0...2 {
+                    let hit=i>0,step=i==2
+                    let s=LiveRefSettings(id:id,input:1,rising:!step,steps:step ? 20:-16,
+                                          points:points,diagnostic:step,traverse:step,quarter:quarter)
+                    let decoder=try LiveRefDecoder(s,front:config)
+                    ordinal+=1
+                    let data=try file.read(256+(hit ? points*4:0))
+                    let reply=FullAnalogAudit.words(data,0,16)
+                    let f=try decoder.decode(reply,data,ordinal:ordinal,prior:prior)
+                    precondition(f.hit==hit && s.visibleBefore==points*quarter/4)
+                    if hit {
+                        precondition(f.transfers==(step ? 2:4))
+                        let ref=Double(points*quarter/4)
+                        precondition(f.zero>=ref && f.zero<ref+2 && f.measuredAtRef != nil)
+                        precondition(abs(f.timeNS(0)+ref*0.4+f.timing!.nominalOffsetPS/1000)<1e-8)
+                        for zoom in [1,2,8,64] {
+                            var changed=s
+                            changed.quarter=quarter==1 ? 3:1
+                            let axis=LiveRefAxis(changed,frame:f,zoom:zoom)
+                            precondition(axis.left>=0 && axis.left+axis.width<=Double(points))
+                            precondition(abs(axis.timeNS(axis.marker))<1e-9)
+                            precondition(axis.sample(axis.marker,count:points)==Int(f.zero.rounded()))
+                            if zoom==1 {
+                                precondition(axis.left==0 && axis.timeNS(0)==f.timeNS(0))
+                                precondition(axis.sample(1,count:points)==points-1)
+                            } else {precondition(abs(axis.marker-Double(quarter)/4)<1e-10)}
+                        }
+                        var damaged=data
+                        damaged[20*8+1]^=0x10
+                        reject {_=try decoder.decode(reply,damaged,ordinal:ordinal,prior:prior)}
+                    }
+                    for other in [-1,0,1,2,3,4] where other != quarter {
+                        var alt=s
+                        alt.quarter=other
+                        reject {
+                            let fake=try LiveRefDecoder(alt,front:config)
+                            _=try fake.decode(reply,data,ordinal:ordinal,prior:prior)
+                        }
+                    }
+                    prior=f.lastReference
+                }
+            }
+        }
+        precondition(ordinal==115)
+        print("Live REF: nine FPGA timing presets, short REF offsets and 135 position mismatches checked")
+        var arms=0,traversals=0
+        for input in 0...1 {for rising in [false,true] {for h in InputHysteresis.allCases {
+            let range=LiveRefSettings.stepRange(rising:rising,hysteresis:h)
+            for x in -101...101 {
+                var r=LiveRefSettings(id:id,input:input,rising:rising,steps:x,points:4096,hysteresis:h)
+                precondition(range.contains(x)==(r.choice != nil))
+                if let choice=r.choice {
+                    precondition(choice.input==input && choice.rising==rising && choice.hysteresis==h)
+                    _=try LiveRefDecoder(r,front:config)
+                    arms+=1
+                }
+                r.diagnostic=true
+                r.traverse=true
+                if r.choice != nil {traversals+=1}
+            }
+            if h == .automatic {continue}
+            for trial in 0...2 {
+                let span=trial==0,hit=trial != 1
+                let level=(rising ? -1:1)*(span ? (h == .wide ? -24:0):16)
+                let s=LiveRefSettings(id:id,input:input,rising:rising,steps:level,points:span ? 16384:4096,
+                                      diagnostic:span,traverse:span,quarter:span ? 2:1,hysteresis:h)
+                let decoder=try LiveRefDecoder(s,front:config)
+                ordinal+=1
+                let data=try file.read(256+(hit ? s.points*4:0))
+                let reply=FullAnalogAudit.words(data,0,16)
+                let f=try decoder.decode(reply,data,ordinal:ordinal,prior:prior)
+                precondition(f.hit==hit && f.settings.hysteresis==h)
+                var other=s
+                other.hysteresis = .automatic
+                let plain=try LiveRefDecoder(other,front:config)
+                precondition(plain.activeMV==decoder.activeMV && plain.rearmMV != decoder.rearmMV)
+                reject {_=try plain.decode(reply,data,ordinal:ordinal,prior:prior)}
+                prior=f.lastReference
+            }
+        }}}
+        precondition(arms==3056 && traversals==576 && ordinal==151)
+        print("Live REF: 3056 choices, 576 traverse levels, four isolated fits, 36 explicit hysteresis receipts passed")
+        try pairs(file,id,config,ordinal:&ordinal,prior:&prior)
+        precondition(ordinal==151+9*7+1)
     }
 }

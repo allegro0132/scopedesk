@@ -30,18 +30,22 @@ final class RingMapping {
     let address:mach_vm_address_t
     private var releaseStatus:kern_return_t?
 
-    init(_ conn:io_connect_t,payload:Bool,depth:Bool=false,full:Bool=false,large:Bool=false,eight:Bool=false,pairBuffer:Bool=false,refControl:Bool=false) throws {
+    init(_ conn:io_connect_t,payload:Bool,depth:Bool=false,full:Bool=false,large:Bool=false,eight:Bool=false,pairBuffer:Bool=false,refControl:Bool=false,refData:Bool=false) throws {
+        guard !refData || (payload && depth && full && !pairBuffer && !large && !eight && !refControl) else {throw StreamMemory.invalid}
         guard !refControl || (!payload && !depth && !full && !large && !eight && !pairBuffer) else {throw StreamMemory.invalid}
         guard !pairBuffer || full,!eight || large,!large || (payload && !depth && !full) else {throw StreamMemory.invalid}
         guard !full || depth else { throw ScopeError("Full-rate analog mapping requires the read-only deep record region") }
         guard !depth || payload else {throw ScopeError("The deep record data region can only be mapped read-only")}
-        let type=refControl ? UInt32(PXIeLiveRefControlMemory) :
+        let type=refData ? UInt32(PXIeLiveRefDataMemory):refControl ? UInt32(PXIeLiveRefControlMemory) :
             full ? UInt32(pairBuffer ? PXIePairBufferMemory:PXIeFullMemory):depth ? UInt32(PXIeDepthMemory):UInt32(eight ? PXIeEightMemory:large ? PXIeLargeMemory:payload ? PXIeRingMemory : PXIeRingControlMemory)
         var address:mach_vm_address_t=0, count:mach_vm_size_t=0
         let flags=IOOptionBits(payload ? kIOMapAnywhere|kIOMapReadOnly : kIOMapAnywhere)
         let r=IOConnectMapMemory64(conn,type,mach_task_self_,&address,&count,flags)
         guard r==KERN_SUCCESS else {throw ScopeError("Capture memory mapping failed (\(r))")}
-        guard address>0,address%8==0,count==(depth ? UInt64(pairBuffer ? PXIeEightBufferBytes:PXIeDepthMemoryBytes):UInt64(eight ? PXIeEightBytes:large ? PXIeLargeBytes:payload ? PXIeRingBytes:PXIeRingPage)),
+        let expected=refData ? UInt64(PXIeLiveRefDataBytes):
+            depth ? UInt64(pairBuffer ? PXIeEightBufferBytes:PXIeDepthMemoryBytes):
+            UInt64(eight ? PXIeEightBytes:large ? PXIeLargeBytes:payload ? PXIeRingBytes:PXIeRingPage)
+        guard address>0,address%8==0,count==expected,
               address<=UInt64(Int.max)-count else {
             IOConnectUnmapMemory64(conn,type,mach_task_self_,address)
             throw ScopeError("Invalid capture mapping address or length")

@@ -216,7 +216,7 @@ static void trial(unsigned method,Journal &book,unsigned stop,LiveFault fault=Li
     assert(PXIeRollingDivisor(method)==divider);
     c.simulatedStep=Wave::blockBytes;
     c.previous=handoff.fromBuffer ? handoff.raw:book.rollingStop;
-    c.initialRecords=unsigned(handoff.records);
+    c.initialRecords=handoff.rollingAfterPartial ? 0:unsigned(handoff.records);
     c.fault=fault;
     if (fault==LiveFault::stale) c.previous+=64;
     if (fault==LiveFault::staleHigh) c.previous^=1ull<<32;
@@ -441,7 +441,8 @@ int main(int argc,char **argv) {
         trial<50>(PXIeRolling200,alternating,3);
         trial<50>(PXIeRolling200,alternating,3,LiveFault::none,nullptr,false,0,{0,16,true});
         trial<50>(PXIeRolling200,alternating,3,LiveFault::none,nullptr,false,0,{8192,1,true});
-        assert(alternating.closed==3);
+        trial<50>(PXIeRolling200,alternating,3,LiveFault::none,nullptr,false,0,{40009229376ull,1,true,false,false,true});
+        assert(alternating.closed==4);
         trial<50>(PXIeRolling200,alternating,3,LiveFault::stale,nullptr,false,0,{8192,0,true});
         assert(!alternating.canMap());
     }

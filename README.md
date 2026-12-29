@@ -6,7 +6,7 @@ The [iPad mini app](ScopeDesk/iPad/README.md) opens recordings and examples for 
 
 ScopeDesk connects an Apple Silicon Mac directly to PXIe-5160 digitizers through a PXIe-8379. The signed macOS app includes the DriverKit extension. Device setup, acquisition, DMA transfers, analysis and playback all run on the Mac.
 
-Press **Shift-Command-T** for [Live hardware trigger](ScopeDesk/Manual/en/Docs/Acquisition.md#live-hardware-trigger). Each armed module waits for its own analog comparator and updates both traces on verified events. Rolling Live remains available for continuous history.
+Press **Shift-Command-T** for [Live hardware trigger](ScopeDesk/Manual/en/Docs/Acquisition.md#live-hardware-trigger). Each armed module waits for its own analog comparator and updates both traces on verified events. **Edge pair** captures two edges before host readout at all three lengths, up to 65,536 points per input per edge. Optional hardware holdoff sets a minimum interval of 2.5, 5, 10 or 20 ms within a pair. Both must arrive within the same four-second arm. Choose the default **One edge** for isolated events. Rolling Live remains available for continuous history.
 
 ## Acquisition groups on macOS
 
@@ -96,7 +96,7 @@ The [v301 Live tests](docs/v301-live.json) sustained **499.79 MB/s combined** fo
 
 | Test | Observed result |
 | --- | --- |
-| [Live hardware trigger](docs/live-reference.md#v314-换绑后复测) | Both cards waited through five rounds apiece with no events on disconnected inputs. Eight internal steps triggered both edge directions on all four inputs. The CH 1 falling-edge ADC levels differed from the comparator estimates. External threshold accuracy remains unverified. |
+| [Live hardware trigger](docs/live-reference.md#v325-双卡实测) | Select 25%, 50% or 75% pretrigger and four hysteresis settings. At 65,536 points and 75% pretrigger, the two modules took 15.24 and 15.21 ms from confirmed completion to observed readiness in single-edge mode (medians). In pair mode, the FPGA advanced from STOP to START in 1.792 µs, plus separate acquisition and prefill time. At +40 mV, CH 1 falling-edge internal ADC medians after correction were +39.10 and +39.90 mV. Each comparator has a separate ±40 mV correction for this preset and binding. External threshold accuracy remains unverified. |
 | [RAM streaming](docs/stream-memory.md) | In v290, four-second runs reached 500.15 and 500.22 MB/s. Four one-second runs ranged from 580.83 to 594.55 MB/s. |
 | [Full-rate segmented acquisition](docs/manual.md) | In v219, each card captured 16 segments of 2,639,936 groups using independent internal references. |
 | [Analog comparator](docs/analog.md) | In v240, both cards completed four segments. The internal step differed from the calibration prediction by less than one ADC code. |

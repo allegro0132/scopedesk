@@ -7,6 +7,11 @@ mkdir -p build
 out=$(mktemp -d build/fleet-syntax.XXXXXX)
 xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror tests/fleet.cpp -o "$out/table"
 "$out/table"
+xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror tests/live_depth.cpp -o "$out/live-depth"
+"$out/live-depth"
+xcrun --sdk macosx clang++ -std=c++17 -O1 -Wall -Wextra -Werror -DPXIE_TEST_BACKPLANE=1 \
+    -Itests/driverkit_dma tests/dma_objects.cpp -o "$out/dma-objects"
+"$out/dma-objects"
 xcrun --sdk macosx swiftc -typecheck -module-cache-path "$out/modules" tools/identify_chassis.swift
 cat > "$out/TopazTarget.h" <<'HEADER'
 #pragma once
