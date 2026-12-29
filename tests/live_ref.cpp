@@ -233,11 +233,13 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
                  unsigned tiles,unsigned input,bool rising,bool hit,bool self,
                  unsigned damage=0,std::ofstream *stream=nullptr,bool rolling=false,unsigned longMode=0,
                  analog::sense::HeldFront *front=nullptr,bool release=false,int level=1000,
-                 Sequence *seq=nullptr,unsigned quarter=0,unsigned width=0) {
+                 Sequence *seq=nullptr,unsigned quarter=0,unsigned width=0,unsigned band=20) {
     auto run=std::make_unique<lr::Sweep>();
     const bool traverse=level!=1000;
     const auto key=pxieInputSetpoint(1000,traverse?level:rising?-16:16,input,rising,PXIeStampAPI)|(width<<10);
-    const lr::Choice ticket{book.ordinal+1,key,tiles,self,bool(longMode),bool(front),traverse,quarter};
+    lr::Choice ticket{book.ordinal+1,key,tiles,self,bool(longMode),bool(front),traverse,quarter};
+    ticket.io=pxieLiveIOWithBand(0,band);
+    assert(ticket.presetKey()==s.profile.key());
     auto bus=seq ? nullptr:std::make_unique<RefBus>(s,ticket);
     auto &d=seq ? seq->reset(seq->control,s,ticket):*bus;
     d.warm=front && front->active;
@@ -264,7 +266,7 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
         traverse ? PXIeLiveRefSpan(book.ordinal+1,key,tiles):
         longMode ? PXIeLiveRefHold(book.ordinal+1,key,tiles):PXIeLiveRefRequest(book.ordinal+1,key,tiles,self);
     const auto request=PXIeLiveRefPosition(original,quarter);
-    assert(!book.select(request,!self,choice) && book.select(request,self,choice));
+    assert(!book.select(request,!self,choice,ticket.io) && book.select(request,self,choice,ticket.io));
     assert(choice.quarter==quarter && choice.token()==request && (request>>53&7u)==quarter+3);
     assert(run->start(book,rolling ? PXIeBulkWindowBytes:0,choice));
     assert(!run->start(book,0,choice));
@@ -472,6 +474,21 @@ int main(int argc,char **argv) {
         for (auto &frame:s.frame) write(frame.raw);
     }
     frontIOTests(cal,file);
+    for (unsigned band:{175u,300u}) {
+        auto wide=frontCheck(cal,1000,band);
+        for (unsigned input:{0u,1u}) for (bool rising:{false,true}) for (unsigned n:{1u,4u,16u}) {
+            for (bool step:{false,true}) {
+                lr::Journal live;
+                analog::sense::HeldFront front{};
+                Sequence seq;
+                for (unsigned i=0;i<3;++i)
+                    test(cal,wide,live,n,input,rising,step || i==1,step,0,nullptr,false,step?0:9,
+                         &front,i==2,1000,&seq,input+1,0,band);
+                assert(!front.active);
+            }
+        }
+    }
+    puts("Live REF high impedance: 144 cold/warm arms, internal steps, idle and hits at 175 and 300 MHz passed");
     unsigned count=0,steps=0,continuous=0,bench=0,span=0;
     for (unsigned k=0;k<65536;++k) {
         if (book.select(PXIeLiveRefRequest(1,k,1,0),false,choice)) {

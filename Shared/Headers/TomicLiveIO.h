@@ -44,6 +44,22 @@ static inline uint32_t pxieLiveIOKey(uint32_t source, uint32_t filter, uint32_t 
     return flags ? 0x51600000u|flags : 0;
 }
 
+// Bits 14..15 bind the normal 1 Vpp high-impedance receiver to the
+// previously prepared input filters. They are not commands to change
+// impedance, coupling or bandwidth on a connected instrument.
+static inline uint32_t pxieLiveIOBand(uint32_t code) {
+    const uint32_t tag=(code>>14)&3;
+    return tag==0 ? 20u:tag==1 ? 175u:tag==2 ? 300u:0u;
+}
+static inline uint32_t pxieLiveIOPreset(uint32_t code) {
+    return pxieTomicLivePreset(1000,pxieLiveIOBand(code));
+}
+static inline uint32_t pxieLiveIOWithBand(uint32_t base,uint32_t mhz) {
+    const uint32_t preset=pxieTomicLivePreset(1000,mhz);
+    if (!preset || (base && (base&0xffffce00u)!=0x51600000u)) return UINT32_MAX;
+    return mhz==20 ? base:0x51600000u|base|(preset&0xc000u);
+}
+
 // Disconnected diagnostic only. The opposite channel holds a known
 // internal bias while the selected comparator crosses its normal step.
 // 1..5 select -125, -62.5, 0, +62.5 and +125 mV at the ADC input.
@@ -68,7 +84,8 @@ static inline int pxieLiveIOSetting(uint64_t code, uint32_t key, PXIeLiveIOPlan 
     const uint32_t dc=(code>>9)&7;
     PXIeSenseChoice setting;
     const uint32_t width=pxieInputHysteresisPercent(key);
-    if (!result || code>UINT32_MAX-1 || code!=(dc ? pxieLiveDCKey(dc):pxieLiveIOKey(source,filter,pin,event,clk)) ||
+    if (!result || code>UINT32_MAX-1 || code!=(dc ? pxieLiveDCKey(dc):
+        pxieLiveIOWithBand(pxieLiveIOKey(source,filter,pin,event,clk),pxieLiveIOBand((uint32_t)code))) ||
         !pxieInputLevel(key,1000,&setting) || setting.input>1 || setting.rising>1 ||
         (source && setting.input) || (source>=2 && (setting.levelUV || width)) ||
         setting.levelUV%2500 || setting.levelUV < -250000 || setting.levelUV > 250000) return 0;
@@ -119,7 +136,8 @@ static inline int pxieLiveIOPlan(const uint8_t *data, size_t length, uint32_t co
         io.cap=trig.capacitor.code;
     }
     if (!io.digital) {
-        const PXIeTomicInput c={1000000,0,io.bnc ? 0u:20u,io.bnc ? 10000u:1000u,0.0};
+        const uint32_t mhz=pxieLiveIOBand(code);
+        const PXIeTomicInput c={1000000,0,(io.bnc || mhz==300) ? 0u:mhz,io.bnc ? 10000u:1000u,0.0};
         PXIeTomicFilterPlan f;
         if (!pxieTomicTriggerFilter(data,length,c,io.bnc ? 2u:s.input,s.rising,io.filter,
                   io.levelUV/1e6,io.widthUV/1e6,&f) || f.mux!=io.mux ||

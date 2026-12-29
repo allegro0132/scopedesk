@@ -191,6 +191,18 @@ struct DeskLiveReferenceButton:View {
         calibrationReport=NativeBoardCalibration.latest(id)
         correction=LiveRefAlignmentCache.load(id,source:source)
     }
+    func reflectFront(_ row:FleetDevice) {
+        guard row.id==id,!running,let preset=row.front,!preset.split,
+              preset.rangeMV==1000,io.bandwidth != preset.bandMHz else {return}
+        io.bandMHz=preset.bandMHz==20 ? nil:UInt32(preset.bandMHz)
+        // Read back the prepared path. No relay change or persistent output request.
+        io.event = .off
+        io.pin=0
+        io.clockOut=false
+        clockReport=nil
+        calibrationReport=preset.bandMHz==20 ? NativeBoardCalibration.latest(id):nil
+        temperatureReport=nil
+    }
     func checkClock(_ console:DeskFleetConsole) {
         guard !running,!io.drives,!console.reserved.contains(id),let q=clockRequest,
               console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && $0.supportsClockCheck})
@@ -314,10 +326,10 @@ struct DeskLiveReferenceButton:View {
             request=s
         } else {request=settings}
         guard !running,request.choice != nil,!console.reserved.contains(id),
-              console.rows.contains(where:{$0.id==id && $0.liveRefAvailable}) else {return}
+              console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && $0.front==request.io.frontPreset}) else {return}
         let cancel=StreamStop()
         let generation=FleetNative.coordinator.generation
-        calibrationReport=NativeBoardCalibration.latest(id)
+        calibrationReport=request.io.bandwidth==20 ? NativeBoardCalibration.latest(id):nil
         stop=cancel
         single=once
         runningClock=clock
@@ -377,6 +389,7 @@ struct DeskLiveReference:View {
     private func reconcile() {
         let ids=available
         for id in ids where receivers[id]==nil {receivers[id]=DeskLiveReceiver(id)}
+        for row in console.rows {receivers[row.id]?.reflectFront(row)}
         receivers=receivers.filter {ids.contains($0.key)}
         if selected==nil {selected=console.rows.first(where:\.liveRefAvailable)?.id ?? ids.first}
         // Never silently move an arm to the same port after a rebind.
@@ -414,7 +427,7 @@ struct DeskLiveReference:View {
                 VStack(spacing:14) {
                     Image(systemName:"cable.connector").font(.largeTitle)
                     Text(L("Select a connected PXIe-5160.")).font(.title2)
-                    Text(console.notice ?? L("Prepare a module at 1 Vpp, 20 MHz, DC, 1 MΩ in Acquisition groups."))
+                    Text(console.notice ?? L("In Acquisition groups, prepare both inputs at 1 Vpp, DC, 1 MΩ with the same 20, 175 or 300 MHz filter."))
                         .foregroundStyle(DeskColor.muted)
                 }.frame(maxWidth:.infinity,maxHeight:.infinity)
             }
@@ -453,7 +466,7 @@ private struct DeskLiveRefDetails:View {
     @State private var confirmingSelfCal=false
     private var row:FleetDevice? {console.rows.first {$0.id==rx.id}}
     private var canStart:Bool {
-        row?.liveRefAvailable==true && !console.reserved.contains(rx.id) && !rx.running && rx.settings.choice != nil
+        row?.liveRefAvailable==true && row?.front==rx.io.frontPreset && !console.reserved.contains(rx.id) && !rx.running && rx.settings.choice != nil
     }
     private var blocked:String? {
         if rx.running {return nil}
@@ -465,7 +478,7 @@ private struct DeskLiveRefDetails:View {
         if row.state == .ready && row.front?.field==PXIeRollingFront {
             return L("This binding cannot rearm. Check the driver and module state in Acquisition groups.")
         }
-        return L("Prepare a module at 1 Vpp, 20 MHz, DC, 1 MΩ in Acquisition groups.")
+        return L("In Acquisition groups, prepare both inputs at 1 Vpp, DC, 1 MΩ with the same 20, 175 or 300 MHz filter.")
     }
     var body:some View {
         HStack(spacing:0) {
@@ -483,7 +496,7 @@ private struct DeskLiveRefDetails:View {
                     let source=rx.runningClock.map {q in
                         String(format:"CLK IN  ·  %.6g GS/s",Double(q.rate)/1e9)
                     } ?? "PXI_Clk10  ·  2.5 GS/s"
-                    Text(verbatim:source+"\n1 Vpp  ·  20 MHz  ·  DC  ·  1 MΩ").font(mono(12))
+                    Text(verbatim:source+"\n1 Vpp  ·  \(rx.io.bandwidth) MHz  ·  DC  ·  1 MΩ").font(mono(12))
                         .foregroundStyle(DeskColor.muted).lineSpacing(3)
                     Divider()
                     setup.disabled(rx.running)
@@ -1061,7 +1074,7 @@ struct LiveRefScope:View {
             }
         }
         text("0 ns",CGPoint(x:reference,y:h+15))
-        if source.io.analogCorrection {
+        if source.io.localComparator {
             let trip=y(frame?.estimatedTripMV ?? source.levelMV)
             line(CGPoint(x:0,y:trip),CGPoint(x:w,y:trip),DeskColor.trace("A\(source.input)").opacity(0.68),[5,5])
         }

@@ -289,7 +289,9 @@ enum LiveRefCLI {
         if args[0]=="module-reset" {
             _=try FleetNative.reset(id,generation:FleetNative.coordinator.generation)
         } else {
-            guard args[0]=="module-prepare-disconnected",let preset=TomicFrontPreset(rangeMV:1000,bandMHz:20)
+            guard args[0]=="module-prepare-disconnected",(4...5).contains(args.count),
+                  let band=args.count==4 ? 20:["band175":175,"band300":300][args[4]],
+                  let preset=TomicFrontPreset(rangeMV:1000,bandMHz:band)
             else {throw StreamFrontPlan.invalid}
             try FleetNative.initialize(id,preset:preset,generation:FleetNative.coordinator.generation) {stage in
                 FileHandle.standardError.write(Data((id.label+" · "+stage+"\n").utf8))
@@ -341,7 +343,7 @@ enum LiveRefCLI {
             let count=x.count/8
             beforeMV=x.prefix(count).reduce(0,+)/Double(count)
             afterMV=x.suffix(count).reduce(0,+)/Double(count)
-            guard frame.settings.io.analogCorrection else {nearestCrossingNS=nil;return}
+            guard frame.settings.io.localComparator else {nearestCrossingNS=nil;return}
             let trigger=frame.activeMV,rising=frame.settings.rising
             var best:Double?
             for j in 1..<x.count {
@@ -446,11 +448,11 @@ enum LiveRefCLI {
                                receipts:frames.map(Receipt.init),verifiedUnmap:true)
     }
     static func parse(_ args:[String]) throws -> (LiveRefSettings,Int) {
-        guard (9...16).contains(args.count) else {throw LiveRefFrame.invalid}
+        guard (9...17).contains(args.count) else {throw LiveRefFrame.invalid}
         return try settings(args,id:pin(args))
     }
     static func settings(_ args:[String],id:FleetBinding)throws->(LiveRefSettings,Int) {
-        guard (9...16).contains(args.count) else {throw LiveRefFrame.invalid}
+        guard (9...17).contains(args.count) else {throw LiveRefFrame.invalid}
         let diagnostic=args[0].hasSuffix("-disconnected")
         let bench=args[0]=="live-ref-bench-disconnected",fast=args[0]=="live-ref-fast"
         let span=args[0]=="live-ref-span-disconnected"
@@ -474,6 +476,11 @@ enum LiveRefCLI {
                               diagnostic:diagnostic,hold:args[0]=="live-ref-hold" || fast || timed,
                               batch:bench || fast,traverse:span)
         var options=args.dropFirst(9)
+        if let last=options.last,let band=["band175":175,"band300":300][last] {
+            guard fast || bench else {throw LiveRefFrame.invalid}
+            io.bandMHz=UInt32(band)
+            options=options.dropLast()
+        }
         if timed {
             guard args.count==12,args[8]=="1",["pre25","pre50","pre75"].contains(args[9]),
                   let source=ClockCheck.Source(rawValue:args[10]),source != .pxi10,

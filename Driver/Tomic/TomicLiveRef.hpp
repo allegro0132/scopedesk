@@ -128,6 +128,7 @@ struct Choice {
         return clockSource()==2 ? 0x20dfu:clockSource()==3 ? 0x10ddu:unsigned(PXIeClockControl);
     }
     uint32_t frontCode() const {return clockSource() ? 0:io;}
+    uint32_t presetKey() const {return pxieLiveIOPreset(frontCode());}
     record::LiveDepth depth() const {
         return quarter ? record::LiveDepth{tiles,quarter}:record::LiveDepth{};
     }
@@ -165,7 +166,7 @@ struct Choice {
     // Do not let an alternative reset threshold change the active DAC.
     // Both plans are local calculations against the attached card's table.
     bool plan(const uint8_t *data,unsigned bytes,PXIeTomicPlan &selected) const {
-        if (!valid() || !pxieInputPlanForPreset(data,bytes,key,PXIeRollingFront,&selected)) return false;
+        if (!valid() || !pxieInputPlanForPreset(data,bytes,key,presetKey(),&selected)) return false;
         PXIeLiveIOPlan extra{};
         if (frontCode() && !pxieLiveIOPlan(data,bytes,io,key,&extra)) return false;
         const auto width=pxieInputHysteresisPercent(key);
@@ -173,7 +174,7 @@ struct Choice {
         PXIeSenseChoice p{};
         PXIeTomicPlan automatic{};
         if (!pxieInputLevel(key,1000,&p) ||
-            !pxieInputPlanForPreset(data,bytes,key&~0xc00u,PXIeRollingFront,&automatic) ||
+            !pxieInputPlanForPreset(data,bytes,key&~0xc00u,presetKey(),&automatic) ||
             automatic.offsetDAC!=selected.offsetDAC ||
             (p.rising ? automatic.highDAC!=selected.highDAC:automatic.lowDAC!=selected.lowDAC)) return false;
         const double delta=(selected.highV-selected.lowV)-(automatic.highV-automatic.lowV);
@@ -258,7 +259,7 @@ struct DisconnectedStep {
     static constexpr bool paired=false;
     template<class Run> bool acquire(Run &t) {
         auto &e=t.b.e;
-        if (e.channel>1 || e.profile.key()!=1000 || e.profile.loadMask || e.profile.acMask ||
+        if (e.channel>1 || e.profile.key()!=pxieLiveIOPreset(e.io.code) || e.profile.loadMask || e.profile.acMask ||
             (!t.out.traverse && e.selection!=pxieInputSetpoint(1000,e.rising?-16:16,e.channel,e.rising,PXIeStampAPI)) ||
             !t.b.serial.identity(e.io.clock())) return false;
         const unsigned other=e.profile.bias[e.channel][e.rising?down:up];
@@ -385,7 +386,7 @@ template<unsigned N> struct Series {
         const auto &e=result.frontend.edge;
         const auto &r=e.control;
         const auto &d=result.timing;
-        if (stage!=3 || book.ordinal+1!=choice.ordinal || e.profile.key()!=1000 ||
+        if (stage!=3 || book.ordinal+1!=choice.ordinal || e.profile.key()!=choice.presetKey() ||
             !(result.liveDepth==choice.depth()) || result.wait.holdoff.code!=choice.holdoff ||
             e.selection!=choice.key || e.io.code!=choice.frontCode() || e.io.baseClock!=choice.baseClock() ||
             e.profile.acMask || e.profile.loadMask ||

@@ -203,6 +203,7 @@ def _front_io(doc, hi):
     if io is None:
         require(hi[28] == 0, "unexpected front IO")
         return 0, 0, 0x11df
+    require(type(io) is dict, "front IO object")
     if "clockInput" in io:
         q = io["clockInput"]
         require(type(q) is dict and set(q) == {"source", "hz"} and type(q["hz"]) is int and
@@ -221,7 +222,10 @@ def _front_io(doc, hi):
                 hi[28] == 0x80000000 + q["hz"] - 1_250_000_000, "sample clock")
         return 0, 0, 0x11dd
     require(hi[0] >= 15 and doc.get("batch") is True and doc.get("shortPretriggerPercent") in (25, 50, 75)
-            and set(io) == {"source", "reject", "pin", "event", "clockOut"}, "front IO fields")
+            and set(io) - {"bandMHz"} == {"source", "reject", "pin", "event", "clockOut"}, "front IO fields")
+    band = io.get("bandMHz", 20)
+    require(type(band) is int and band in (20, 175, 300) and (band == 20 or not doc.get("correction")),
+            "live bandwidth")
     src, reject, pin, event, clk = [io[k] for k in ("source", "reject", "pin", "event", "clockOut")]
     require(all(type(v) is int for v in (src, reject, pin, event)) and type(clk) is bool and
             0 <= src <= 4 and 0 <= reject <= 2 and 0 <= event <= 10 and 0 <= pin <= int(bool(event)) and
@@ -231,7 +235,7 @@ def _front_io(doc, hi):
             (not doc.get("correction") and not doc["diagnostic"])), "pin conflict")
     source = (f'CH {doc["input"]}', "TRIG", "PFI 0", "PFI 1", "PFI 0")[src]
     flags = ((0x1002 if src == 4 else src) | (reject << 2) | (pin << 4) |
-             ((event & 7) << 5) | (clk << 8) | ((event >> 3) << 13))
+             ((event & 7) << 5) | (clk << 8) | ((event >> 3) << 13) | ({20: 0, 175: 1, 300: 2}[band] << 14))
     require(flags and hi[28] == (0x51600000 | flags) and doc.get("triggerSource") == source, "front IO echo")
     return src, reject, (0x109f if src == 4 else 0x10df if src >= 2 else 0x11df) & ~(4 if clk else 0)
 

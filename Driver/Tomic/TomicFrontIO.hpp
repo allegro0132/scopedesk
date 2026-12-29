@@ -115,7 +115,7 @@ struct FrontIO {
     // Use only the verified DC high-impedance TRIG relay word. The two
     // sample inputs must already have their independent fixed DC latch.
     template<class S> bool trig(S &s,bool on) {
-        if (!plan.bnc || !checked || on==touched || s.touched!=3 || s.activePreset!=1000 ||
+        if (!plan.bnc || !checked || on==touched || s.touched!=3 || s.activePreset!=pxieLiveIOPreset(code) ||
             s.loadMask || s.dcLatch!=latch || s.uncertain) return false;
         if (on) touched=true;
         if (!s.send(0x065a1701,0x1a0000u|(on ? plan.bias:mid)) ||
@@ -126,8 +126,8 @@ struct FrontIO {
         return true;
     }
     template<class S,class P> bool route(S &s,const P &p,unsigned channel) const {
-        if (!checked || plan.digital || channel>1 || s.touched!=3 || s.activePreset!=1000 ||
-            s.loadMask || p.key()!=1000 || p.acMask || p.loadMask ||
+        if (!checked || plan.digital || channel>1 || s.touched!=3 || s.activePreset!=pxieLiveIOPreset(code) ||
+            s.loadMask || p.key()!=s.activePreset || p.acMask || p.loadMask ||
             !plan.mux || plan.mux>3 || touched!=bool(plan.bnc)) return false;
         if (!s.send(selectCommand,normalSource+(plan.bnc?4u:1u+channel))) return false;
         for (unsigned i=0;i<2;++i) {
@@ -136,7 +136,7 @@ struct FrontIO {
                 if (!s.routeInput(i,p,setting)) return false;
             } else {
                 const auto word=p.word(i);
-                if (!word || word!=preset(1000) ||
+                if (!word || word!=preset(p.key()) ||
                     !s.send(0x0f422410+(i<<18),uint32_t(word),uint32_t(word>>32)|3u)) return false;
             }
         }

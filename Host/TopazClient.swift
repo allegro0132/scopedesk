@@ -3493,6 +3493,9 @@ extension TopazClient {
               lease.devices==[module],settings.choice != nil else {throw SD200Plan.changed}
         let scan=try Chassis.scan(),card=try target(scan,cold:false)
         let p=card.probe,epoch=p["RollingRound"] ?? 0
+        guard let preset=settings.io.frontPreset,TomicFrontPreset(snapshot:p)==preset,
+              settings.io.bandwidth==20 || (p["LiveBandProtocol"]==1 && calibration==nil)
+        else {throw SD200Plan.changed}
         if settings.io.needsIO2,p["LiveIOProtocol"] != 2 {throw SD200Plan.changed}
         if let q=settings.io.clockInput {
             guard q.qualified(p),calibration==nil else {throw ClockCheck.unqualified}

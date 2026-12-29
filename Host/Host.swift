@@ -172,7 +172,8 @@ enum PXIeHost {
         help += "\nPXIeHost desk                         Open the bundled ScopeDesk with direct local driver access"
         help += "\nPXIeHost module-status                Inspect the published module inventory without opening a driver connection"
         help += "\nPXIeHost desk-trigger                 Open the Live hardware trigger window without arming a card"
-        help += "\nPXIeHost module-prepare-disconnected|module-reset <port> <0xentryID> <serviceID>   Commission or release a single idle module"
+        help += "\nPXIeHost module-prepare-disconnected <port> <0xentryID> <serviceID> [band175|band300]    Prepare 1 Vpp DC, 1 MΩ with all cables removed. Defaults to 20 MHz."
+        help += "\nPXIeHost module-reset <port> <0xentryID> <serviceID>    Release a single idle module"
         help += "\nPXIeHost module-temperature <port> <0xentryID> <serviceID>    Read the local sensor on an idle, initialized 5160"
         help += "\nPXIeHost module-clock-check <port> <0xentryID> <serviceID> pxi10|clk10|sample <Hz>    Temporary clock selection with automatic PXI_Clk10 restore"
         help += "\nPXIeHost module-live <port> <0xentryID> <serviceID> <rate MB/s> <window MiB> <500..60000 ms>    Independent rolling RAM capture, receipt only"
@@ -181,7 +182,7 @@ enum PXIeHost {
         help += "\nPXIeHost live-ref-hold <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 <1..1000 arms>    Up to 4 s per arm. Ctrl-C requests STOP."
         help += "\nPXIeHost live-ref-clock <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 1 pre25|pre50|pre75 clk10|sample <Hz>    Check CLK IN, arm once, restore PXI_Clk10."
         help += "\nPXIeHost live-ref-fast <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> 4096|16384|65536 <1..1000 arms>    Ctrl-C requests STOP."
-        help += "\nFront I/O requires pre25|pre50|pre75. Use ttl for a digital input. TRIG uses 25 mV steps. Append [reject-hf|reject-lf] [out0:EVENT|out1:EVENT] [clk-out] last. Outputs are active during acquisition only."
+        help += "\nFront I/O requires pre25|pre50|pre75. Use ttl for a digital input. TRIG uses 25 mV steps. Append [reject-hf|reject-lf] [out0:EVENT|out1:EVENT] [clk-out] [band175|band300] last. Match the prepared bandwidth, including for disconnected benchmarks. Outputs are active during acquisition only."
         help += "\nEVENT is advance-ready, start-ready, started, done, end-record, arm-ready, reference-ready, acquisition-running, acquisition-active or reference-trigger. The last requires CH 0/1, TRIG or pfi0-tdc."
         help += "\nPXIeHost live-ref-span-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-60..60 mV> 4096|16384|65536 1    Full internal offset transition with all cables disconnected."
         help += "\nPXIeHost module-self-calibrate-disconnected <port> <0xentryID> <serviceID>    All cables removed. Verify four ADC lanes and four comparator directions, with calibration bound to this service only."
@@ -318,7 +319,7 @@ enum PXIeHost {
         case ("module-status",1):
             let scan=try Chassis.scanForDesk()
             try emit(FleetInspection.Status(scan.chassis,other:scan.other))
-        case ("module-prepare-disconnected",4),("module-reset",4):
+        case ("module-prepare-disconnected",4...5),("module-reset",4):
             try emit(LiveRefCLI.prepare(args))
         case ("live-ref-calibrate-disconnected",4),("live-ref-calibrate-disconnected",6):
             try emit(interruptibleStream {try LiveRefCLI.calibrate(args,stop:$0)})
@@ -349,8 +350,8 @@ enum PXIeHost {
             try emit(interruptibleStream {try LiveRefCLI.rolling(args,stop:$0)})
         case ("group-live",10):
             try emit(interruptibleStream {try LiveRefCLI.rollingPair(args,stop:$0)})
-        case ("live-ref",9...11),("live-ref-hold",9...11),("live-ref-clock",12),("live-ref-fast",9...16),("live-ref-test-disconnected",9...10),
-             ("live-ref-span-disconnected",9...11),("live-ref-bench-disconnected",9...14):
+        case ("live-ref",9...11),("live-ref-hold",9...11),("live-ref-clock",12),("live-ref-fast",9...17),("live-ref-test-disconnected",9...10),
+             ("live-ref-span-disconnected",9...11),("live-ref-bench-disconnected",9...15):
             try emit(interruptibleStream {try LiveRefCLI.run(args,stop:$0)})
         case ("group-check",2):
             try emit(FleetInspection.check(FleetProfile.load(urls[0]),on:Chassis.scanForDesk().chassis))

@@ -56,14 +56,14 @@ struct LiveRefDisplay:Sendable {
         self.frame=frame
         self.enabled=enabled
         let active=calibration.flatMap { c in
-            c.id==frame.settings.id && frame.settings.io.clockInput==nil &&
+            c.id==frame.settings.id && frame.settings.io.clockInput==nil && frame.settings.io.bandwidth==20 &&
                 !frame.settings.diagnostic && c.tableSHA256==frame.tableSHA256 &&
                 c.lastOrdinal<frame.ordinal && c.fits.count==2 ? c.fits:nil
         }
         tracks=try (0...1).map {try Track(frame,$0,enabled:enabled,calibration:active?[$0])}
     }
     var measuredAtRef:Double? {
-        guard frame.settings.io.analogCorrection else {return nil}
+        guard frame.settings.io.localComparator else {return nil}
         let x=tracks[frame.settings.input],i=Int(frame.zero)
         guard let a=x.value(i),let b=x.value(i+1) else {return nil}
         return a+(b-a)*(frame.zero-Double(i))

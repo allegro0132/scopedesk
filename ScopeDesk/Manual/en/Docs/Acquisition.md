@@ -69,7 +69,9 @@ Files ending in `.pxpassive` are synthetic pulse tests. The workbench labels the
 
 ### Live hardware trigger
 
-In the native Mac app, choose **Hardware trigger** in **Acquisition groups** or **Live**, or press **Shift-Command-T**. Select an initialized PXIe-5160 with both inputs set to 1 Vpp, 20 MHz, DC and 1 MΩ. Each tab identifies a port and a specific driver service. Opening the window leaves the card idle.
+In the native Mac app, choose **Hardware trigger** in **Acquisition groups** or **Live**, or press **Shift-Command-T**. Select an initialized PXIe-5160 with both inputs set to 1 Vpp, DC and 1 MΩ at the same bandwidth. Each tab identifies a port and a specific driver service. Opening the window leaves the card idle.
+
+With v338, prepare the disconnected module at 20, 175 or 300 MHz. The trace conversion and local comparator use the verified filter on the module. Per-frame interleave correction remains available at the wider settings. Internal self-calibration, CLK IN checks and rolling Live still use 20 MHz. The TRIG path and trigger reject filters are independent of the bandwidth of the two traces.
 
 1. Choose CH 0 or CH 1, a rising or falling edge and an input level between −250 and +250 mV in 2.5 mV steps. Enter the voltage at the card connector, accounting for probe attenuation. The readout shows the calibrated trip and rearm levels.
 2. Choose 4,096, 16,384 or 65,536 points per input. At a nominal 2.5 GS/s per channel these span 1.6384, 6.5536 or 26.2144 µs. **Pretrigger** keeps 25%, 50% or 75% of the samples before the edge. The hardware timestamp and the TDC fine code locate time zero for each record.

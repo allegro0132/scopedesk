@@ -42,7 +42,7 @@ struct Report {
         edge.rising=choice.rising;
         if (edge.io.code) {
             auto &io=edge.io;
-            if (!receive || edge.profile.key()!=1000 || edge.profile.loadMask || edge.profile.acMask ||
+            if (!receive || edge.profile.key()!=pxieLiveIOPreset(io.code) || edge.profile.loadMask || edge.profile.acMask ||
                 !pxieLiveIOPlan(cal->image,sizeof cal->image,io.code,edge.selection,&io.plan)) return false;
             comparatorLow=plan.lowDAC=io.plan.low;
             comparatorHigh=plan.highDAC=io.plan.high;
@@ -144,7 +144,7 @@ struct HeldFront {
     bool active=false;
     bool matchesView(const FullEdge &e) const {
         return active && key && key==e.selection && route.same(e.io) && channel<2 && channel==e.channel &&
-            saved.key()==1000 && !saved.loadMask && !saved.acMask && saved.sameInputs(e.profile) &&
+            saved.key()==pxieLiveIOPreset(route.code) && !saved.loadMask && !saved.acMask && saved.sameInputs(e.profile) &&
             saved.low[channel]==e.profile.low[channel] && saved.high[channel]==e.profile.high[channel];
     }
     template<class Receiver> bool take(Receiver &b) {
@@ -167,8 +167,8 @@ struct HeldFront {
         const auto &e=b.e;
         const auto &s=b.serial;
         if (active || !e.selection || e.channel>1 || !e.fixedRoute() ||
-            !idleReceiver(e.after) || e.profile.key()!=1000 || e.profile.loadMask || e.profile.acMask ||
-            !s.selecting || s.uncertain || s.returned || s.touched!=3 || s.activePreset!=1000 ||
+            !idleReceiver(e.after) || e.profile.key()!=pxieLiveIOPreset(e.io.code) || e.profile.loadMask || e.profile.acMask ||
+            !s.selecting || s.uncertain || s.returned || s.touched!=3 || s.activePreset!=e.profile.key() ||
             s.loadMask || s.dcLatch!=latch || s.applied || s.latchProof()) return false;
         for (unsigned i=0;i<2;++i)
             if (s.offsets[i]!=e.profile.bias[i][center] || s.capacitors[i]!=e.profile.cap[i] ||

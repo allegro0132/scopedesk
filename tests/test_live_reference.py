@@ -253,6 +253,21 @@ class TestLiveReference(unittest.TestCase):
         d["frontIO"]["source"] = 2
         self.assertRaises(ValueError, events, d)
 
+    def test_prepared_input_band(self):
+        for source in (1, 2, 3, 4):
+            for band, mask in ((175, 0x4000), (300, 0x8000)):
+                d = external_hit(source, 1)
+                d["frontIO"]["bandMHz"] = band
+                self.assertRaises(ValueError, events, d)
+                p = d["receipts"][0]["proof"]
+                p[28] = hex(int(p[28], 16) | (mask << 32))
+                self.assertEqual(events(d)["physicalReads"], 2)
+                for wrong in (500, 20, None, str(band), float(band), 475-band):
+                    d["frontIO"]["bandMHz"] = wrong
+                    self.assertRaises(ValueError, events, d)
+                del d["frontIO"]["bandMHz"]
+                self.assertRaises(ValueError, events, d)
+
     def test_session_with_intervening_rolling_stop(self):
         before, roll, after = mixed_session()
         result = session(iter([before, roll, after]))

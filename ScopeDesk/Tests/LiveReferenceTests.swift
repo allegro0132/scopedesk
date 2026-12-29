@@ -329,7 +329,7 @@ import Foundation
         prior=f.lastReference
         print("Live REF paired records: both slots, history, timing, incomplete waits, STOP and single-slot handoff passed")
     }
-    static func frontIO(_ file:FullRecordInput,_ id:FleetBinding,_ profile:StreamFrontPlan) throws {
+    static func frontIO(_ file:FullRecordInput,_ id:FleetBinding,_ profile:StreamFrontPlan,band:Int) throws {
         var count=0
         for source in LiveRefIO.Source.allCases {
             for filter in LiveRefIO.Reject.allCases {
@@ -337,7 +337,7 @@ import Foundation
                     for event in LiveRefIO.Event.allCases {
                         for rising in [false,true] {
                             let io=LiveRefIO(source:source,reject:filter,event:event,pin:pin,
-                                      clockOut:(event.rawValue+(rising ? 1:0))%2==1)
+                                      clockOut:(event.rawValue+(rising ? 1:0))%2==1,bandMHz:band==20 ? nil:UInt32(band))
                             let input=source == .local ? Int(event.rawValue%2):0
                             let setup=LiveRefSettings(id:id,input:input,rising:rising,steps:io.digital ? 0:16,
                                     points:4096,hold:true,batch:true,quarter:2,io:io)
@@ -364,7 +364,15 @@ import Foundation
                             precondition(f.hit && f.timing?.hasFineTime == !io.coarse)
                             precondition(io.inputPin.map {io.event == .off || $0 != io.pin} ?? true)
                             precondition(io.eventBytes==Int(v[11]))
-                            precondition((f.measuredAtRef != nil)==io.analogCorrection)
+                            precondition((f.measuredAtRef != nil)==io.localComparator)
+                            precondition(io.analogCorrection==(io.localComparator && band==20))
+                            if count==0 {
+                                var mismatched=setup
+                                mismatched.io.bandMHz=band==20 ? 175:nil
+                                reject {_=try LiveRefDecoder(mismatched,front:profile)}
+                                mismatched.io.bandMHz=500
+                                precondition(mismatched.choice==nil)
+                            }
                             precondition(f.points==4096 && f.transfers==(input==1 && rising ? 4:2))
                             for at in [28*8+4,26*8+4,11*8,5*8,20*8,9*8+4] {
                                 var corrupt=data
@@ -377,9 +385,8 @@ import Foundation
                 }
             }
         }
-        precondition(count==307)
-        print("Front I/O: 307 DriverKit frames and 1842 corrupted receipts checked in Swift")
-        try dcCalibration(file,id,profile)
+        precondition(count==(band==20 ? 307:308))
+        print("Front I/O at \(band) MHz: \(count) DriverKit frames and \(6*count) corrupted receipts checked in Swift")
     }
 
     static func dcCalibration(_ file:FullRecordInput,_ id:FleetBinding,_ profile:StreamFrontPlan)throws {
@@ -660,7 +667,16 @@ import Foundation
         try clockChecks(id)
         try temperatureChecks(id)
         try external(file,id,config)
-        try frontIO(file,id,config)
+        try frontIO(file,id,config,band:20)
+        for band in [175,300] {
+            let bytes=try file.read(128+PXIeAnalogBytes)
+            let wider=TomicFrontPreset(rangeMV:1000,bandMHz:band)!
+            let capture=try AnalogReport(test:.front,profile:p.qualified(wider)!,
+                     meta:FullAnalogAudit.words(bytes,0,16),words:FullAnalogAudit.words(bytes,128,PXIeAnalogBytes/8))
+            let fast=StreamFrontPlan(binding:273,table:table,trim:trim,front:capture)
+            try frontIO(file,id,fast,band:band)
+        }
+        try dcCalibration(file,id,config)
         try alignment(id,front:config)
         var board=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,detail:"",version:309)
         let owner=FleetCoordinator()

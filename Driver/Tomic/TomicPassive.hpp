@@ -181,7 +181,7 @@ template<unsigned slots> struct SlotOutcome {
         if (steps()!=2 && (secondTestUS || secondCursor || secondBiasUS)) return false;
         if (parked) {
             if (!longLive() || traverse || (tested()==heldReference) ||
-                e.profile.key()!=1000 || e.profile.acMask || load() || e.channel>1 ||
+                e.profile.key()!=pxieLiveIOPreset(e.io.code) || e.profile.acMask || load() || e.channel>1 ||
                 (reused && !e.control.handoff.fromRef)) return false;
             // Entry has three normal selectors, two conditioners with
             // latches, one comparator selector, three routes and two DACs.

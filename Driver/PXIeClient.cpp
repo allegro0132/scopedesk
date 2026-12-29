@@ -898,7 +898,7 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
         (request.hold || request.batch)!=(client->refStop!=nullptr))
         return kIOReturnBadArgument;
     if (!s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true) ||
-        s->fullPhase!=fast::Phase::fresh || !s->analog || s->analog->profile.key()!=PXIeRollingFront ||
+        s->fullPhase!=fast::Phase::fresh || !s->analog || s->analog->profile.key()!=request.presetKey() ||
         s->analog->profile.acMask || s->analog->profile.loadMask || s->comparator || s->jointGate ||
         s->tick || s->launch || s->sense || !client->fullMemory || !client->refPage || client->fullPage ||
         client->pairPage || client->full || client->jointMemory || client->controlMemory ||
@@ -1120,6 +1120,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             put(fields,"PXIeLiveRefEpoch",s->recordings.closed) &&
             put(fields,"PXIeLiveRefKey",request.key) &&
             put(fields,"PXIeLiveRefIO",request.io) &&
+            put(fields,"PXIeLiveRefBand",pxieLiveIOBand(request.frontCode())) &&
             put(fields,"PXIeLiveRefPinsReleased",edge.io.proof()) &&
             put(fields,"PXIeLiveRefInputActive",edge.active.input) &&
             put(fields,"PXIeLiveRefInputAfter",edge.after.input) &&
@@ -2927,6 +2928,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeVolatileCalProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeClockInputProtocol",r->ok() ? 2u:0u) &&
                 put(fields,"PXIeLiveIOProtocol",r->ok() ? 2u:0u) &&
+                put(fields,"PXIeLiveBandProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeTemperatureProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeLiveClockProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeParallelBuffer",r->ok() ? 1u:0u) &&

@@ -75,7 +75,11 @@ extension Chassis {
                 var result=row(.ready,details+" · DC · 1 MΩ")
                 result.front=preset
                 result.cableSense=CableSenseEvidence(p)
-                result.supportsLiveIO2=p["LiveIOProtocol"]==2 && preset.field==PXIeRollingFront
+                // Rolling and the internal references keep their fixed 20 MHz preset.
+                let wide=p["LiveBandProtocol"]==1 && preset.rangeMV==1000 &&
+                    [175,300].contains(preset.bandMHz) && !previousLive && readyForInput
+                let refFront=(live && preset.field==PXIeRollingFront) || wide
+                result.supportsLiveIO2=p["LiveIOProtocol"]==2 && refFront
                 result.supportsInternalCal=p["VolatileCalProtocol"]==1 && preset.field==PXIeRollingFront
                 result.supportsTemperature=result.supportsInternalCal && p["TemperatureProtocol"]==1 &&
                     (0..<Int(UInt32.max)).contains(p["TemperatureRound"] ?? 0)
@@ -85,9 +89,9 @@ extension Chassis {
                 result.manualRound=local
                 result.edgeAvailable=edge
                 result.liveRefPending=refPending
-                result.liveRefAvailable=live && p["LiveRefProtocol"]==PXIeLiveRefVersion && p["FleetProtocol"]==1 &&
-                    preset.field==PXIeRollingFront && (p["LiveRefOrdinal"] ?? 0)<Int(UInt32.max)-1
-                if live || (result.routeCapacity>0 && (local != nil || edge)) {return result}
+                result.liveRefAvailable=refFront && p["LiveRefProtocol"]==PXIeLiveRefVersion && p["FleetProtocol"]==1 &&
+                    (p["LiveRefOrdinal"] ?? 0)<Int(UInt32.max)-1
+                if live || result.liveRefAvailable || (result.routeCapacity>0 && (local != nil || edge)) {return result}
             }
             return row(.partial,"Check the current acquisition or reset this module")
         }

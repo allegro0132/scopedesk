@@ -17,16 +17,23 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
     var clockOut=false
     var clockInput:ClockCheck.Request?
     var dcSlot:UInt32?=nil
+    // Missing on existing 20 MHz recordings. Never infer a wider filter
+    // from the signal, the requested trigger source or a clock word.
+    var bandMHz:UInt32?=nil
+    var bandwidth:Int {Int(bandMHz ?? 20)}
+    var frontPreset:TomicFrontPreset? {TomicFrontPreset(rangeMV:1000,bandMHz:bandwidth)}
     var coarse:Bool {source == .pfi0 || source == .pfi1}
     var digital:Bool {coarse || source == .pfi0Fine}
     var inputPin:UInt32? {digital ? (source == .pfi1 ? 1:0):nil}
     var needsIO2:Bool {source == .pfi0Fine || event.rawValue>7}
-    var analogCorrection:Bool {source == .local && reject == .off && clockInput==nil}
+    var localComparator:Bool {source == .local && reject == .off && clockInput==nil}
+    var analogCorrection:Bool {localComparator && bandwidth==20}
     var drives:Bool {event != .off || clockOut}
     var key:UInt32 {
         let io=pxieLiveIOKey(source.rawValue,reject.rawValue,pin,event.rawValue,clockOut ? 1:0)
-        if let clockInput {return io==0 && dcSlot==nil ? clockInput.key:UInt32.max}
-        guard let dcSlot else {return io}
+        if let clockInput {return io==0 && dcSlot==nil && bandwidth==20 ? clockInput.key:UInt32.max}
+        guard let dcSlot else {return pxieLiveIOWithBand(io,bandMHz ?? 20)}
+        guard bandwidth==20 else {return UInt32.max}
         return io==0 ? pxieLiveDCKey(dcSlot):UInt32.max
     }
     var dcMoves:Int {dcSlot==nil || dcSlot==3 ? 0:2}
@@ -94,7 +101,7 @@ struct LiveRefSettings: Equatable, Sendable {
                                 hysteresis == .automatic && !hold && batch),
               io.clockInput != nil ?
                  (hold && !batch && !dual && !incompleteTest && !diagnostic && !traverse && quarter>0):
-                 (io.key==0 || (batch && quarter>0 && !incompleteTest && (!diagnostic || io.analogCorrection))),
+                 (io.key==0 || (batch && quarter>0 && !incompleteTest && (!diagnostic || io.localComparator))),
               io.source == .local || input==0,
               !io.digital || (steps==0 && hysteresis == .automatic),
               io.analogCorrection || correction==nil else {return nil}
@@ -104,7 +111,7 @@ struct LiveRefSettings: Equatable, Sendable {
               !incompleteTest || (dual && diagnostic),
               !traverse || (diagnostic && (-24...24).contains(steps)),
               !diagnostic || (!hold && (traverse || steps==(rising ? -16:16))),
-              let preset=TomicFrontPreset(rangeMV:1000,bandMHz:20) else {return nil}
+              let preset=io.frontPreset else {return nil}
         guard Self.stepRange(rising:rising,hysteresis:hysteresis).contains(steps) else {return nil}
         if diagnostic && hysteresis != .automatic {
             // Reserve clearance below the offset step for the reset DAC.
@@ -201,7 +208,7 @@ struct LiveRefDecoder {
         let p=try front.qualified()
         guard front.binding==settings.id.serviceID,
               p.registryID=="0x"+String(settings.id.registryID,radix:16),
-              p.testPresetField==PXIeRollingFront,let t=p.tdc,
+              p.testPresetField==settings.io.frontPreset?.field,let t=p.tdc,
               t.lowerBound>=60,t.upperBound<=200,t.lowerBound<t.upperBound,
               let choice=settings.choice,let trigger=p.sensePlan(key:choice.key,receiver:true),
               trigger.lowV.isFinite,trigger.highV.isFinite,trigger.lowV<trigger.highV else {throw LiveRefFrame.invalid}
@@ -518,7 +525,7 @@ struct LiveRefFrame: Sendable, Identifiable {
     // A linear estimate at the hardware timestamp. Never translate the
     // trace to force agreement with the nominal comparator setting.
     var measuredAtRef:Double? {
-        guard hit,settings.io.analogCorrection else {return nil}
+        guard hit,settings.io.localComparator else {return nil}
         let i=Int(zero)
         guard i>=0,i+1<points else {return nil}
         let a=value(i,input:settings.input)
@@ -567,6 +574,11 @@ struct LiveRefFrame: Sendable, Identifiable {
         } else if p["LiveRefSeekPolls"] != 0 || p["LiveRefLastMasterUS"] != 0 {return false}
         let stamps=Array(header[16...20])+(settings.dual ? Array(header[32...36]):[])
         let order=hit ? stamps.filter{$0 != 0}.reduce(0) {$0*10+Int($1>>61)} : 0
+        if settings.io.bandwidth != 20 || p["LiveBandProtocol"] != nil {
+            guard p["LiveBandProtocol"]==1,p["LiveRefBand"]==settings.io.bandwidth,
+                  p["LiveRefIO"]==Int(settings.io.key),TomicFrontPreset(snapshot:p)==settings.io.frontPreset
+            else {return false}
+        }
         if settings.io.key != 0 {
             guard p["LiveRefIO"]==Int(settings.io.key),p["LiveRefPinsReleased"]==1,
                   p["LiveRefInputActive"]==Int(header[9]>>32),p["LiveRefInputAfter"]==0x3c076,

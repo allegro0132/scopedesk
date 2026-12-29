@@ -203,6 +203,20 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
             if (file.is_open()) file.write(reinterpret_cast<const char *>(page.get()),lr::words*8+4096*tiles*4);
         }
     }
+    assert(pxieLiveIOWithBand(0,0)==UINT32_MAX && pxieLiveIOWithBand(0,500)==UINT32_MAX &&
+           pxieLiveIOWithBand(pxieLiveDCKey(3),175)==UINT32_MAX &&
+           pxieLiveIOWithBand(0x51604000,300)==UINT32_MAX &&
+           pxieLiveIOWithBand(pxieLiveClockKey(2,10000000),300)==UINT32_MAX);
+    for (unsigned band:{20u,175u,300u}) {
+    auto s=frontCheck(cal,1000,band);
+    if (file.is_open() && band!=20) {
+        uint64_t head[16]{};
+        s.encode(head,456);
+        file.write(reinterpret_cast<const char *>(head),sizeof head);
+        for (auto &frame:s.frame) file.write(reinterpret_cast<const char *>(&frame.raw),sizeof frame.raw);
+        assert(file);
+    }
+    const uint32_t tag=band==20 ? 0:band==175 ? 0x4000:0x8000;
     unsigned n=0,bad=0;
     for (unsigned source=0;source<5;++source)
     for (unsigned filter=0;filter<3;++filter)
@@ -211,7 +225,7 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
     for (unsigned edge=0;edge<2;++edge) {
         const bool digital=source>=2,coarse=digital && source!=4;
         const bool driveClock=bool((edge+event)&1);
-        const uint32_t word=pxieLiveIOKey(source,filter,pin,event,driveClock);
+        const uint32_t word=pxieLiveIOWithBand(pxieLiveIOKey(source,filter,pin,event,driveClock),band);
         if ((pin && !event) || (digital && (filter || (event && pin==(source==3 ? 1:0)))) ||
             (event==10 && coarse)) {
             assert(word==UINT32_MAX);
@@ -219,7 +233,7 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
             continue;
         }
         if (!word) continue;
-        const auto wire=0x51600000|(source==4 ? 0x1002:source)|(filter<<2)|(pin<<4)|
+        const auto wire=0x51600000|tag|(source==4 ? 0x1002:source)|(filter<<2)|(pin<<4)|
                         ((event&7)<<5)|(driveClock<<8)|((event>7)<<13);
         assert(word==wire);
         const auto key=pxieInputSetpoint(1000,digital?0:16,source?0:event&1,edge,PXIeStampAPI);
@@ -227,9 +241,10 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
         lr::Journal book;
         lr::Choice choice;
         assert(!book.select(token,false,choice,word|(1ull<<32)));
-        assert(!book.select(token,false,choice,word|0x8000));
+        assert(!book.select(token,false,choice,word|0xc000));
         assert(!book.select(PXIeLiveRefHold(1,key,1),false,choice,word));
         assert(book.select(token,false,choice,word));
+        assert(choice.presetKey()==(1000|tag) && s.profile.key()==choice.presetKey());
         if (digital && event==1 && edge) {
             for (unsigned which:{1u,2u}) for (unsigned v:{0u,2u,0x3c076u,0x3c077u,coarse?0x46u:3u,~0u}) {
                 auto fault=std::make_unique<IOBus>(s,choice,cal);
@@ -284,8 +299,9 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
         if (source==1) assert(d.serial==8);
         ++n;
     }
-    assert(n==307 && bad==346);
-    printf("Live front I/O: %u captures, %u rejected routes, event output fault cleanup passed\n",n,bad);
+    assert(n==(band==20 ? 307u:308u) && bad==346);
+    printf("Live front I/O at %u MHz: %u captures, %u rejected routes, event output fault cleanup passed\n",band,n,bad);
+    }
     assert(pxieLiveDCKey(0)==UINT32_MAX && pxieLiveDCKey(6)==UINT32_MAX);
     for (unsigned ch:{0u,1u}) for (unsigned dir:{0u,1u}) for (unsigned slot=1;slot<=5;++slot) {
         const auto key=pxieInputSetpoint(1000,dir?-16:16,ch,dir,PXIeStampAPI);
@@ -293,6 +309,8 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
         const auto word=pxieLiveDCKey(slot);
         lr::Choice choice;
         lr::Journal book;
+        assert(!book.select(token,true,choice,word|0x4000));
+        assert(!book.select(token,true,choice,word|0x8000));
         for (unsigned bit=0;bit<9;++bit) assert(!book.select(token,true,choice,word|(1u<<bit)));
         assert(!book.select(PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,16,0),2),false,choice,word));
         assert(!book.select(PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,4,1),2),true,choice,word));

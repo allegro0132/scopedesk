@@ -127,7 +127,7 @@
   "Offline": "已离线",
   "Only verified events update the plot. No automatic disk recording.": "仅在硬件触发通过校验后更新波形，默认只存内存。",
   "Points per input": "每通道点数",
-  "Prepare a module at 1 Vpp, 20 MHz, DC, 1 MΩ in Acquisition groups.": "请在采集组中按 1 Vpp、20 MHz、直流、1 MΩ 初始化模块。",
+  "In Acquisition groups, prepare both inputs at 1 Vpp, DC, 1 MΩ with the same 20, 175 or 300 MHz filter.": "请在采集组中将两路输入都初始化为 1 Vpp、直流、1 MΩ，并选用相同的 20、175 或 300 MHz 带宽。",
   "RAM · {0} of 32": "内存 · {0} / 32",
   "Rearm after each edge. Hold the last trace while waiting.": "每次触发后重新武装，等待期间保留上次波形。",
   "Rearm {0} mV": "回差复位 {0} mV",
