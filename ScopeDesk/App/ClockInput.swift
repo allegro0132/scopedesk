@@ -25,7 +25,7 @@ struct ClockCheck:Sendable,Equatable,Encodable {
         var mux:Int {self == .pxi10 ? 0x10df:self == .clk10 ? 0x20df:0x10dd}
     }
     enum Outcome:String,Sendable,Encodable,CaseIterable {
-        case verified,noLock,noSignal,wrongRate,unstable,resetTimeout
+        case verified,noLock,noSignal,wrongRate,unstable,resetTimeout,armDrift
         var code:Int {Self.allCases.firstIndex(of:self)!+1}
     }
     struct Request:Sendable,Encodable,Equatable {
@@ -41,7 +41,7 @@ struct ClockCheck:Sendable,Equatable,Encodable {
         var key:UInt32 {pxieLiveClockKey(UInt32(source.code),UInt32(hz))}
         var rate:Int {source == .sample ? hz:2_500_000_000}
         func qualified(_ p:[String:Int]) -> Bool {
-            guard source != .pxi10,p["LiveClockProtocol"]==1,p["ClockInputProtocol"]==2,
+            guard source != .pxi10,p["LiveClockProtocol"]==2,p["ClockInputProtocol"]==2,
                   Realignment.valid(p,"ClockInput"),
                   p["ClockInputReady"]==1,p["ClockInputResult"]==1,p["ClockInputRestored"]==1,
                   p["ClockInputFailure"]==0,p["ClockInputMode"]==source.code,p["ClockInputHz"]==hz,
@@ -58,18 +58,28 @@ struct ClockCheck:Sendable,Equatable,Encodable {
             let range=(expected-16)...(expected+16)
             return range.contains(a) && range.contains(b) && abs(a-b)<=16
         }
+        func stable(_ counts:[Int])->Bool {
+            let valid=(expected-16)...(expected+16)
+            guard counts.allSatisfy(valid.contains),let low=counts.min(),let high=counts.max() else {return false}
+            return high-low<=16
+        }
         func verifiedCapture(_ p:[String:Int])->Bool {
             guard qualified(p),p["LiveClockKey"]==Int(key),
                   Realignment.valid(p,"LiveClockPre"),Realignment.valid(p,"LiveClockPost"),
                   p["LiveClockVerified"]==1,p["LiveClockRestored"]==1,
                   p["LiveClockResult"]==1,p["LiveClockStatus"]==0,p["PCICommand"]==0,
                   let a=p["LiveClockFirst"],let b=p["LiveClockSecond"],
+                  let u=p["LiveClockArmFirst"],let v=p["LiveClockArmSecond"],
                   let c=p["LiveClockEndFirst"],let d=p["LiveClockEndSecond"],
                   (154688...157812).contains(p["LiveClockBefore"] ?? 0),
                   (154688...157812).contains(p["LiveClockAfter"] ?? 0),
                   (1..<6_500_000).contains(p["LiveClockCaptureUS"] ?? 0),
-                  (582_000..<2_800_000).contains(p["LiveClockSwitchUS"] ?? 0) else {return false}
-            return inRange(a,b) && inRange(c,d) && inRange(a,d)
+                  ((source == .sample ? 587_000:1_159_000)..<2_800_000).contains(p["LiveClockSwitchUS"] ?? 0),
+                  stable([a,b,u,v,c,d]) else {return false}
+            for stage in ["LiveClock","LiveClockArm","LiveClockEnd"] {
+                guard let lo=p[stage+"Low"],let hi=p[stage+"High"],extremes(lo,hi) else {return false}
+            }
+            return true
         }
     }
 
@@ -82,14 +92,18 @@ struct ClockCheck:Sendable,Equatable,Encodable {
     let clockCountHz=16000
     var adcHz:Int? {result == .verified ? (first+second)*8000:nil}
     struct Rejected:LocalizedError {
-        var errorDescription:String? {L("CLK IN did not pass the frequency and lock checks")}
+        var afterAlignment=false
+        var errorDescription:String? {
+            afterAlignment ? L("CLK IN changed during ADC alignment. Not armed. PXI_Clk10 restored."):
+                L("CLK IN did not pass the frequency and lock checks")
+        }
     }
     static var unqualified:Rejected {Rejected()}
     var canArm:Bool {
         request.source != .pxi10 && result == .verified && request.inRange(first,second) && request.extremes(low,high)
     }
 
-    init(_ data:[UInt64],id:FleetBinding,request q:Request)throws {
+    init(_ data:[UInt64],id:FleetBinding,request q:Request,armReply:Bool=false)throws {
         func lo(_ n:Int)->Int {Int(data[n]&0xffffffff)}
         func hi(_ n:Int)->Int {Int(data[n]>>32)}
         func near(_ x:Int,_ y:Int)->Bool {abs(x-y)<=1562}
@@ -115,7 +129,11 @@ struct ClockCheck:Sendable,Equatable,Encodable {
               lo(8)<0xffffffff,hi(8)<0xffffffff,lock<0xffffffff,
               local ? (data[8]==0 && time>=5000):time>=572000,
               !local || outcome == .verified, a<0x80000000,b<0x80000000 else {throw rejected}
-        if outcome == .resetTimeout {
+        if outcome == .armDrift {
+            guard armReply,!local,ready,lock==0,writes==count+2,
+                  time>=(sample ? 572_000:1_144_000)+10_000,
+                  q.inRange(a,b),q.extremes(low,high) else {throw rejected}
+        } else if outcome == .resetTimeout {
             guard !ready,!local,writes==(sample ? 19:13),a|b|low|high|lock==0 else {throw rejected}
         } else if outcome == .noLock {
             guard q.source == .clk10,ready,lock != 0,time>=1_144_000,
@@ -153,6 +171,13 @@ struct ClockCheck:Sendable,Equatable,Encodable {
                     "High":high,"Low":low,"Status":lock,"Result":result.code,
                     "Ready":result == .verified ? 1:0,"Restored":1,"Writes":writes,
                     "Elapsed":elapsedUS,"Failure":0,"At":0x20e24,"Last":after]
-        return p["PCICommand"]==0 && fields.allSatisfy {p["ClockInput"+$0.key]==$0.value}
+        guard p["PCICommand"]==0,fields.allSatisfy({p["ClockInput"+$0.key]==$0.value}) else {return false}
+        guard result == .armDrift else {return true}
+        guard p["LiveClockProtocol"]==2,Realignment.valid(p,"ClockInputArm"),
+              let a=p["ClockInputArmFirst"],let b=p["ClockInputArmSecond"],
+              let lo=p["ClockInputArmLow"],let hi=p["ClockInputArmHigh"],
+              [a,b,lo,hi].allSatisfy({(0..<0x80000000).contains($0)}),
+              request.source == .sample || (lo==0 && hi==0) else {return false}
+        return !request.stable([first,second,a,b]) || !request.extremes(lo,hi)
     }
 }

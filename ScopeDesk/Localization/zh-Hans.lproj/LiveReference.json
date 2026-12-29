@@ -63,6 +63,7 @@
   "No sample clock detected": "未检出采样时钟",
   "Unstable sample clock": "采样时钟不稳定",
   "Unexpected sample rate": "采样频率与设定不符",
+  "CLK IN changed during ADC alignment. Not armed. PXI_Clk10 restored.": "ADC 对齐后 CLK IN 复检未通过。未武装，已恢复 PXI_Clk10。",
   "No clock reset acknowledgement": "未收到时钟复位确认",
   "Invalid clock receipt or backplane recovery failed": "时钟回执无效或恢复背板时钟失败",
   "Self-calibration · {0} / {1}": "板卡自校准 · {0} / {1}",

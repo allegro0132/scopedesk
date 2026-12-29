@@ -10,7 +10,12 @@ struct SimAlign {
     bool run(PCI *pci,uint8_t b,Timer &timer,uint32_t *online,ck::Alignment &r) {
         assert(online && *online && !pci->cmd && b==7 && timer.clockControl()==pci->selected);
         assert(r.initial==0x10805);
-        timer.delayUS(710000);
+        timer.delayUS(pci->issue>=18 ? 862000:710000);
+        if (pci->selected!=ck::baseline) {
+            if (pci->issue==18) pci->rate=0;
+            if (pci->issue==19) pci->reg(0x20e2c)+=1563;
+            if (pci->issue==20) pci->reg(ck::reset)=8;
+        }
         r.stage=4;r.writes=227;r.pattern=4;r.trim=254;r.verified=15;
         if (pci->issue==14) r.verified=7;
         if (pci->issue==15) r.writes=226;
@@ -25,6 +30,7 @@ struct Board:LinkBus {
     uint32_t onlineFlag=1,rate=ck::nominal,selected=ck::baseline;
     unsigned measures=0,signals=0,ack=0,slept=0,issue=0;
     Writes ops;
+    uint32_t overrideAt=0,overrideCount=0,otherAt=0,otherCount=0;
     Board() {
         for (unsigned i=0;i<16;++i) reg(0x2058+i*256)=2;
         reg(0x2160)=1;reg(0x2260)=2;reg(0x24800)=reg(0x26800)=stampOff;
@@ -57,7 +63,10 @@ struct Board:LinkBus {
             assert(v==1);
             ++measures;
             if (selected==ck::baseline) reg(at)=ck::nominal;
-            else {++signals;reg(at)=rate;}
+            else {
+                ++signals;
+                reg(at)=signals==overrideAt ? overrideCount:signals==otherAt ? otherCount:rate;
+            }
             break;
         case ck::reset:
             assert(v==1 || v==2 || v==4);
@@ -208,5 +217,66 @@ int main() {
             if (!issue) assert(r.captureUS==4000111u && r.endFirst==r.first && r.endSecond==r.second);
         }
     }
+    unsigned dropped=0,spread=0,boundary=0;
+    for (auto q:{ref,sample,request(Mode::sample,1250000000),request(Mode::sample,1841110000)}) {
+        for (unsigned issue=18;issue<=20;++issue) {
+            if (issue==19 && q.mode()!=Mode::sample) continue;
+            Board b;b.issue=issue;b.rate=q.expected();
+            b.reg(0x20e2c)=b.reg(0x20e30)=b.rate;
+            ck::Report r;r.q=q;
+            ck::Probe<Board,Board,SimAlign> trial{&b,7,b,&b.onlineFlag,r,{}};
+            int arms=0;
+            // A source returning after the arm would previously pass both checks.
+            assert(!trial.acquire([&](uint32_t) {
+                ++arms;b.rate=q.expected();b.time+=1000;return true;
+            }));
+            assert(!arms && !r.entered && !r.captured() && !b.cmd && r.restored &&
+                   b.selected==ck::baseline && r.externalADC.ok());
+            if (issue==20) {
+                assert(r.fault==ck::Fault::readback && !r.clean());
+                continue;
+            }
+            assert(r.result==Outcome::armDrift && r.clean() && !r.good() && r.backplaneADC.ok());
+            assert(b.signals==4 && r.writes==(q.mode()==Mode::sample ? 25u:20u));
+            uint64_t words[16]={};
+            r.encode(words,17);
+            assert(words[3]==(7ull<<32) && words[14]==1 && words[15]==0x434c4b31);
+            auto changed=r;
+            changed.armFirst=changed.first;changed.armSecond=changed.second;
+            changed.armLow=changed.low;changed.armHigh=changed.high;
+            assert(!changed.clean());
+            changed=r;--changed.writes;assert(!changed.clean());
+            changed=r;changed.externalADC.verified=7;assert(!changed.clean());
+            ++dropped;
+        }
+        for (unsigned a=1;a<=6;++a) for (unsigned b=a+1;b<=6;++b)
+        for (unsigned step:{8u,9u}) {
+            Board board;
+            board.rate=q.expected();
+            board.reg(0x20e2c)=board.reg(0x20e30)=board.rate;
+            board.overrideAt=a;board.overrideCount=q.expected()-8;
+            board.otherAt=b;board.otherCount=q.expected()+step;
+            ck::Report r;r.q=q;
+            ck::Probe<Board,Board,SimAlign> trial{&board,7,board,&board.onlineFlag,r,{}};
+            int arms=0;
+            bool pass=trial.acquire([&](uint32_t) {
+                ++arms;assert(board.signals==4);board.time+=5000;return true;
+            });
+            assert(!board.cmd && board.selected==ck::baseline);
+            if (step==8) {
+                assert(pass && arms==1 && r.captured() && r.clean() && board.signals==6);
+                assert(r.writes==(q.mode()==Mode::sample ? 27u:22u));
+                ++boundary;
+            } else {
+                assert(!pass && !r.captured() && arms==int(b>=5));
+                if (b<5) assert(r.clean() && r.backplaneADC.ok());
+                if (b>=3 && b<5) assert(r.result==Outcome::armDrift);
+                if (b>=5) assert(r.fault==ck::Fault::readback && !r.completed);
+                ++spread;
+            }
+        }
+    }
+    printf("Clock guard: %u losses before arm, %u out-of-span pairs and %u boundary pairs passed\n",
+           dropped,spread,boundary);
     puts("Clock inputs: counter, PLL limits, idle-only switching, loss and recovery OK");
 }

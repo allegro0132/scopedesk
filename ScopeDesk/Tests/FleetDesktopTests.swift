@@ -623,7 +623,7 @@ enum FleetDesktopTests {
             await single.refresh()
             try await render(single,name:"solo",size:NSSize(width:1130,height:735),folder:folder)
             try await render(live,name:"live-ref",size:NSSize(width:980,height:654),folder:folder)
-            let extras=["LiveIOProtocol":2,"ClockInputProtocol":2,"LiveClockProtocol":1,"TemperatureProtocol":1]
+            let extras=["LiveIOProtocol":2,"ClockInputProtocol":2,"LiveClockProtocol":2,"TemperatureProtocol":1]
             let complete=sampleOutput(adcProtocols.merging(extras) {_,v in v})
             precondition(complete.supportsADCBalance && complete.supportsClockCheck && complete.supportsLiveIO2)
             let controls=DeskFleetConsole(inventory:{_ in [complete]},prepare:{_ in fatalError("No hardware operation")})

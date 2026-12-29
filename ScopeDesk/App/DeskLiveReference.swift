@@ -873,6 +873,7 @@ struct DeskLiveRefDetails:View {
         case .unstable:return L("Unstable sample clock")
         case .wrongRate:return L("Unexpected sample rate")
         case .resetTimeout:return L("No clock reset acknowledgement")
+        case .armDrift:return L("CLK IN changed during ADC alignment. Not armed. PXI_Clk10 restored.")
         }
     }
     @ViewBuilder private var outputPanel:some View {

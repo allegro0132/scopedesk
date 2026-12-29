@@ -95,7 +95,7 @@ extension Chassis {
                     (0..<Int(UInt32.max)).contains(p["PanelOutputRound"] ?? 0) &&
                     (p["LiveRefInFlight"] ?? 0)==0 && (p["LiveRefVerifiedThrough"] ?? 0)==(p["LiveRefOrdinal"] ?? 0)
                 result.supportsClockCheck=p["ClockInputProtocol"]==2 && preset.field==PXIeRollingFront
-                result.supportsLiveClock=result.supportsClockCheck && p["LiveClockProtocol"]==1
+                result.supportsLiveClock=result.supportsClockCheck && p["LiveClockProtocol"]==2
                 result.liveAvailable=live
                 result.manualRound=local
                 result.edgeAvailable=edge

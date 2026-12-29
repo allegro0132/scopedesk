@@ -28,7 +28,7 @@ struct Request {
     }
     uint32_t expected() const {return mode()==Mode::sample ? hz()/16000u:nominal;}
 };
-enum class Outcome:uint32_t { unchecked, verified, noLock, noSignal, wrongRate, unstable, resetTimeout };
+enum class Outcome:uint32_t { unchecked, verified, noLock, noSignal, wrongRate, unstable, resetTimeout, armDrift };
 enum class Fault:uint32_t { none, request, pci, offline, busy, baselineClock, serialBusy, timeout,
                            readback, restore, countTimeout, unsafe, adc };
 
@@ -66,6 +66,7 @@ struct Report {
     uint64_t elapsed=0;
     Alignment externalADC{},backplaneADC{};
     bool idleBefore=false,idleAfter=false,restored=false;
+    uint32_t armFirst=0,armSecond=0,armLow=0,armHigh=0;
     uint32_t endFirst=0,endSecond=0,endLow=0,endHigh=0;
     uint64_t captureUS=0;
     bool entered=false,completed=false;
@@ -75,10 +76,23 @@ struct Report {
               q.mode()==Mode::sample && hi>=lo && hi-lo<=tolerance &&
               close(lo,q.expected()) && close(hi,q.expected()));
     }
+    // A pair on each side of alignment separates loss while realigning
+    // from loss after arming. Also bound the spread across the entire run.
+    static bool together(uint32_t a,uint32_t b,uint32_t c,uint32_t d) {
+        return close(a,c,acquisitionCounts) && close(a,d,acquisitionCounts) &&
+               close(b,c,acquisitionCounts) && close(b,d,acquisitionCounts);
+    }
+    bool armStable() const {
+        return rate(first,second,low,high) && rate(armFirst,armSecond,armLow,armHigh) &&
+               together(first,second,armFirst,armSecond);
+    }
+    bool endStable() const {
+        return armStable() && rate(endFirst,endSecond,endLow,endHigh) &&
+               together(first,second,endFirst,endSecond) && together(armFirst,armSecond,endFirst,endSecond);
+    }
     bool captured() const {
         return entered && completed && externalADC.ok() && captureUS && captureUS<captureLimitUS && good() &&
-            rate(first,second,low,high) && rate(endFirst,endSecond,endLow,endHigh) &&
-            close(endSecond,first,acquisitionCounts);
+            endStable();
     }
     bool fail(Fault e) {if (fault==Fault::none) fault=e;return false;}
     static bool close(uint32_t x,uint32_t y,unsigned band=tolerance) {
@@ -92,8 +106,14 @@ struct Report {
         if (result==Outcome::resetTimeout) return writes==(sampled ? 19u:13u) && (!(asserted&4) || (released&4));
         if (!(asserted&4) || (released&4)) return false;
         if (result==Outcome::noLock) return !sampled && lock && (writes==16 || writes==18);
-        return writes==(sampled ? 23u:18u)+(entered ? 2u:0u) && !lock &&
-            elapsed>=(sampled?waitUS:2*waitUS)+(entered ? 10000u:5000u);
+        const bool drift=result==Outcome::armDrift;
+        if (drift && (entered || completed || captureUS || !externalADC.ok() ||
+            !rate(first,second,low,high) || armStable() ||
+            ((armFirst|armSecond|armLow|armHigh)&0x80000000u) ||
+            (!sampled && (armLow|armHigh)))) return false;
+        const auto extra=entered ? 4u:drift ? 2u:0u;
+        return writes==(sampled ? 23u:18u)+extra && !lock &&
+            elapsed>=(sampled?waitUS:2*waitUS)+5000u*(1+extra/2);
     }
     bool clean() const {
         return q.valid() && result!=Outcome::unchecked && fault==Fault::none && restored &&
@@ -331,10 +351,22 @@ template<class PCI,class Timer,class Aligner> struct Probe {
         return (get(mux,m) && m==r.q.target() && get(0x20e08,s) && s==0x80000440u &&
                 get(reset,k) && !k) || r.fail(Fault::readback);
     }
+    bool checkRate(uint32_t &a,uint32_t &b,uint32_t &lo,uint32_t &hi) {
+        if (!selectedClock() || !measure(a) || !delay(5000) || !measure(b)) return false;
+        if (r.q.mode()==Mode::sample) {
+            if (!get(0x20e30,lo) || !get(0x20e2c,hi)) return false;
+            if ((lo|hi)&0x80000000u) return r.fail(Fault::readback);
+        }
+        return selectedClock();
+    }
     template<class Capture> bool capture(Capture &fn) {
         if (r.result!=Outcome::verified || !r.rate(r.first,r.second,r.low,r.high) ||
             !selectedClock() || !pciState(2) || !alignADC(r.q.target(),r.externalADC) ||
-            !selectedClock()) return false;
+            !checkRate(r.armFirst,r.armSecond,r.armLow,r.armHigh)) return false;
+        if (!r.armStable()) {
+            r.result=Outcome::armDrift;
+            return false;
+        }
         pci->ConfigurationWrite16(4,0);
         if (!pciState(0)) return false;
         const auto t=timer.nowUS();
@@ -348,12 +380,8 @@ template<class PCI,class Timer,class Aligner> struct Probe {
         pci->ConfigurationWrite16(4,2);
         if (!pciState(2)) return false;
         if (!accepted || !r.captureUS || r.captureUS>=captureLimitUS) return r.fail(Fault::unsafe);
-        if (!selectedClock() || !measure(r.endFirst) || !delay(5000) || !measure(r.endSecond))
-            return false;
-        if (r.q.mode()==Mode::sample &&
-            (!get(0x20e30,r.endLow) || !get(0x20e2c,r.endHigh))) return false;
-        r.completed=selectedClock() && r.rate(r.endFirst,r.endSecond,r.endLow,r.endHigh) &&
-                    Report::close(r.first,r.endSecond,acquisitionCounts);
+        if (!checkRate(r.endFirst,r.endSecond,r.endLow,r.endHigh)) return false;
+        r.completed=r.endStable();
         return r.completed || r.fail(Fault::readback);
     }
     template<class Capture> bool runScoped(Capture *fn) {

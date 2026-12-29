@@ -773,7 +773,7 @@ static bool canArmFull(PXIeProbe_IVars *s,bool local=false,bool receiverPath=fal
 #ifdef PXIE_FLEET
 static bool publishClockInput(PXIeProbe *probe,const topaz::clockInput::Report &report,bool refused=false) {
     bool published=false;
-    if (auto m=OSDictionary::withCapacity(28)) {
+    if (auto m=OSDictionary::withCapacity(38)) {
         published=put(m,"PXIeClockInputMode",uint32_t(report.q.mode())) &&
             put(m,"PXIeClockInputAlignment",report.backplaneADC.summary()) &&
             put(m,"PXIeClockInputAlignUS",report.backplaneADC.elapsed) &&
@@ -791,6 +791,12 @@ static bool publishClockInput(PXIeProbe *probe,const topaz::clockInput::Report &
             put(m,"PXIeClockInputRestored",report.clean()) && put(m,"PXIeClockInputWrites",report.writes) &&
             put(m,"PXIeClockInputElapsed",report.elapsed) && put(m,"PXIeClockInputFailure",uint32_t(report.fault)) &&
             put(m,"PXIeClockInputAt",report.at) && put(m,"PXIeClockInputLast",report.last) &&
+            put(m,"PXIeClockInputArmFirst",report.armFirst) &&
+            put(m,"PXIeClockInputArmSecond",report.armSecond) &&
+            put(m,"PXIeClockInputArmLow",report.armLow) &&
+            put(m,"PXIeClockInputArmHigh",report.armHigh) &&
+            put(m,"PXIeClockInputArmAlignment",report.externalADC.summary()) &&
+            put(m,"PXIeClockInputArmAlignUS",report.externalADC.elapsed) &&
             (!refused || put(m,"PXIeLiveRefInFlight",0)) &&
             probe->SetProperties(m)==kIOReturnSuccess;
         m->release();
@@ -1248,7 +1254,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
     const auto &capture=sweep->result;
     const auto &edge=capture.frontend.edge;
     const auto &r=edge.control;
-    auto fields=OSDictionary::withCapacity(56);
+    auto fields=OSDictionary::withCapacity(72);
     if (fields) {
         const auto &bus=capture.timing.bus;
         // Diagnose only the already returned tags and relative intervals.
@@ -1291,6 +1297,14 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             (!request.clockSource() || (
                 put(fields,"PXIeLiveClockFirst",external.first) &&
                 put(fields,"PXIeLiveClockSecond",external.second) &&
+                put(fields,"PXIeLiveClockLow",external.low) &&
+                put(fields,"PXIeLiveClockHigh",external.high) &&
+                put(fields,"PXIeLiveClockArmFirst",external.armFirst) &&
+                put(fields,"PXIeLiveClockArmSecond",external.armSecond) &&
+                put(fields,"PXIeLiveClockArmLow",external.armLow) &&
+                put(fields,"PXIeLiveClockArmHigh",external.armHigh) &&
+                put(fields,"PXIeLiveClockEndLow",external.endLow) &&
+                put(fields,"PXIeLiveClockEndHigh",external.endHigh) &&
                 put(fields,"PXIeLiveClockEndFirst",external.endFirst) &&
                 put(fields,"PXIeLiveClockEndSecond",external.endSecond) &&
                 put(fields,"PXIeLiveClockPreAlignment",external.externalADC.summary()) &&
@@ -3142,7 +3156,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeACBurstProtocol",r->ok() ? uint32_t(PXIeACBurstVersion):0u) &&
                 put(fields,"PXIeADCMapProtocol",r->ok() ? uint32_t(PXIeADCMapVersion):0u) &&
                 put(fields,"PXIePanelOutputProtocol",r->ok() ? uint32_t(PXIePanelVersion):0u) &&
-                put(fields,"PXIeLiveClockProtocol",r->ok() ? 1u:0u) &&
+                put(fields,"PXIeLiveClockProtocol",r->ok() ? 2u:0u) &&
                 put(fields,"PXIeParallelBuffer",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeBufferBlockProtocol",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeFleetReadbackExit",0u) &&

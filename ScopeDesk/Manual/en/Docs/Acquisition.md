@@ -114,7 +114,7 @@ Acquisition groups flags outputs requested by another window or command. If you 
 
 On the **Clock** page, use **Clock input check** to choose and test a clock. CLK IN is an AC-coupled 50 Ω input. Use a source meeting the module specifications. Select a 10 MHz external reference or enter the external sample clock frequency in integer Hz from 1.25 to 2.5 GHz. Choose **Check and restore**. If the source is missing or the PLL loses lock, inspect the report and wait for recovery to PXI_Clk10. This checks lock and approximate frequency. Timebase accuracy and inter-module phase require separate measurements.
 
-After a successful check leave the source connected. Choose CH 0 or CH 1 and **One edge**. Disable trigger filtering, PFI events and CLK OUT. Use **Single with CLK IN**. The driver restores the backplane and verifies the ADC after capture. Repeat the check before each use. Normal and the standard Single button use the backplane clock.
+After a successful check leave the source connected. Choose CH 0 or CH 1 and **One edge**. Disable trigger filtering, PFI events and CLK OUT. Use **Single with CLK IN**. From v349 the driver measures the clock again after ADC alignment. If the frequency check fails, the module skips the arm and reports whether the backplane clock was restored. The driver restores the backplane and verifies the ADC after capture. Repeat the check before each use. Normal and the standard Single button use the backplane clock.
 
 ### Module self-calibration and waveform correction
 

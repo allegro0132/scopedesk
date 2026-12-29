@@ -3769,7 +3769,7 @@ extension TopazClient {
             else {reply=try call(conn,card,selector,count:16,sequence:ticket,route:settings.io.scalar)}
             if let q=settings.io.clockInput,reply.count==16,reply[0]==UInt64(PXIeStampAPI),
                reply[2]==q.token,reply[15]==0x434c4b31 {
-                let declined=try ClockCheck(reply,id:module,request:q)
+                let declined=try ClockCheck(reply,id:module,request:q,armReply:true)
                 guard !declined.canArm,releaseControl() else {throw LiveRefFrame.invalid}
                 try map.finishDepth("Before CLK IN arm")
                 let updated=try Chassis.scan(),new=try updated.fleetEndpoint(module).probe
@@ -3777,7 +3777,7 @@ extension TopazClient {
                       ["LiveRefReference","LiveRefOrdinal","RollingRound","LiveRefIO","LiveRefBatch"].allSatisfy({p[$0]==new[$0]}),
                       updated.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable}),
                       try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
-                throw ClockCheck.unqualified
+                throw ClockCheck.Rejected(afterAlignment:declined.result == .armDrift)
             }
             let groups=Int(reply[3]&0xffffffff)
             guard !settings.dual,groups==0 || groups==settings.points/2 else {throw LiveRefFrame.invalid}

@@ -464,7 +464,7 @@ import Foundation
             precondition(pxieLiveClockHz(q.key)==hz && pxieLiveClockSource(q.key)==q.source.code)
             let f=q.expected
             let status:[String:Int]=[
-                "PCICommand":0,"LiveClockProtocol":1,"ClockInputProtocol":2,
+                "PCICommand":0,"LiveClockProtocol":2,"ClockInputProtocol":2,
                 "ClockInputAlignment":clockAlignment,"ClockInputAlignUS":720000,
                 "LiveClockPreAlignment":clockAlignment,"LiveClockPostAlignment":clockAlignment,
                 "LiveClockPreAlignUS":720000,"LiveClockPostAlignUS":720001,
@@ -477,9 +477,33 @@ import Foundation
                 "LiveClockEndFirst":f-1,"LiveClockEndSecond":f+1,
                 "LiveClockBefore":156250,"LiveClockAfter":156249,
                 "LiveClockSwitchUS":1300000,"LiveClockCaptureUS":4200000]
-            precondition(q.verifiedCapture(status))
-            for key in status.keys {
-                var broken=status;broken[key]=Int.min;precondition(!q.verifiedCapture(broken))
+            let e=q.source == .sample ? f:0
+            var proof=status
+            proof["LiveClockArmFirst"]=f
+            proof["LiveClockArmSecond"]=f+1
+            for stage in ["LiveClock","LiveClockArm","LiveClockEnd"] {
+                proof[stage+"Low"]=e
+                proof[stage+"High"]=e
+            }
+            precondition(!q.verifiedCapture(status))
+            precondition(q.verifiedCapture(proof))
+            var stale=proof
+            stale["LiveClockProtocol"]=1
+            precondition(!q.qualified(stale))
+            let pairs=["LiveClockFirst","LiveClockSecond","LiveClockArmFirst","LiveClockArmSecond",
+                       "LiveClockEndFirst","LiveClockEndSecond"]
+            for key in pairs {
+                var edge=proof
+                edge[key]=f+15
+                precondition(q.verifiedCapture(edge))
+                for other in pairs where other != key {
+                    var mismatch=edge
+                    mismatch[other]=f-2
+                    precondition(!q.verifiedCapture(mismatch))
+                }
+            }
+            for key in proof.keys {
+                var broken=proof;broken[key]=Int.min;precondition(!q.verifiedCapture(broken))
                 broken[key]=nil;precondition(!q.verifiedCapture(broken))
             }
             for quarter in 1...3 {
@@ -761,6 +785,41 @@ import Foundation
             var gap=v
             gap[3]=pair(0,3);gap[5]=0;gap[6]=0;gap[14]=1
             if source == .pxi10 {reject {_=try ClockCheck(gap,id:id,request:q)};continue}
+            var drift=v
+            drift[3]=pair(0,7);drift[10]=pair(137,writes+2);drift[14]=1
+            reject {_=try ClockCheck(drift,id:id,request:q)}
+            let stopped=try ClockCheck(drift,id:id,request:q,armReply:true)
+            precondition(stopped.result == .armDrift && !stopped.canArm)
+            var decline:[String:Int]=[
+                "PCICommand":0,"LiveClockProtocol":2,
+                "ClockInputProtocol":2,"ClockInputMode":source.code,"ClockInputHz":q.hz,
+                "ClockInputBefore":156249,"ClockInputAfter":156250,"ClockInputFirst":f,"ClockInputSecond":f+1,
+                "ClockInputLow":sample ? f-1:0,"ClockInputHigh":sample ? f+2:0,"ClockInputStatus":0,
+                "ClockInputResult":7,"ClockInputReady":0,"ClockInputRestored":1,
+                "ClockInputWrites":writes+2,"ClockInputElapsed":1_294_511,"ClockInputFailure":0,
+                "ClockInputAt":0x20e24,"ClockInputLast":156250,
+                "ClockInputAlignment":clockAlignment,"ClockInputAlignUS":720000,
+                "ClockInputAlignStage":4,"ClockInputAlignError":0,"ClockInputADCInitial":0x10805,
+                "ClockInputADCWrites":227,"ClockInputPatternWrites":4,"ClockInputTrimWrites":254,
+                "ClockInputArmFirst":0,"ClockInputArmSecond":0,"ClockInputArmLow":0,"ClockInputArmHigh":0,
+                "ClockInputArmAlignment":clockAlignment,"ClockInputArmAlignUS":861000]
+            precondition(stopped.matches(decline))
+            for key in decline.keys {
+                var missing=decline;missing[key]=nil
+                precondition(!stopped.matches(missing))
+                missing[key]=Int.min;precondition(!stopped.matches(missing))
+            }
+            decline["ClockInputArmFirst"]=f
+            decline["ClockInputArmSecond"]=f+1
+            if sample {
+                precondition(stopped.matches(decline))
+                decline["ClockInputArmLow"]=f-1;decline["ClockInputArmHigh"]=f+1
+            }
+            precondition(!stopped.matches(decline))
+            decline["ClockInputArmSecond"]=f-16
+            precondition(stopped.matches(decline))
+            drift[10]=pair(137,writes)
+            reject {_=try ClockCheck(drift,id:id,request:q,armReply:true)}
             let empty=try ClockCheck(gap,id:id,request:q)
             precondition(empty.adcHz==nil && empty.result == .noSignal)
             gap[3]=pair(0,4);gap[5]=pair(f-1563,f)
