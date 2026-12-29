@@ -175,6 +175,7 @@ enum PXIeHost {
         help += "\nPXIeHost module-prepare-disconnected <port> <0xentryID> <serviceID> [band175|band300]    Prepare 1 Vpp DC, 1 MΩ with all cables removed. Defaults to 20 MHz."
         help += "\nPXIeHost module-reset <port> <0xentryID> <serviceID>    Release a single idle module"
         help += "\nPXIeHost module-output <port> <0xentryID> <serviceID> pfi1-1k|clk-out    Up to 4 s on one idle 5160. High-impedance loads only. Ctrl-C stops."
+        help += "\nPXIeHost module-adc-balance-disconnected <port> <0xentryID> <serviceID>    Unplug ALL cables. 50 ohms internal sine and conditional ADC core mapping. No stored trims."
         help += "\nPXIeHost module-adc-map-disconnected <port> <0xentryID> <serviceID>    Unplug ALL cables first. Identify ADC cores from reversible offset steps, FIFO and DMA."
         help += "\nPXIeHost module-adc-burst-disconnected <port> <0xentryID> <serviceID>    Unplug ALL cables first. 50 ohms. Screen the internal source, then read 1024 extra independent FIFO frames if present."
         help += "\nPXIeHost module-adc-tone-disconnected <port> <0xentryID> <serviceID>    Unplug ALL cables first. Both inputs switch to 50 ohms. Read 8 internal FIFO frames, no trims."
@@ -333,6 +334,12 @@ enum PXIeHost {
             guard let source=PanelOutput.Source(rawValue:args[4]) else {throw ScopeError("Use pfi1-1k or clk-out.")}
             let id=try LiveRefCLI.pin(args)
             try emit(interruptibleStream {try LiveRefRun.output(id,source,stop:$0,generation:FleetNative.coordinator.generation)})
+        case ("module-adc-balance-disconnected",4):
+            let id=try LiveRefCLI.pin(args)
+            guard let result=try interruptibleStream({ stop in
+                try LiveRefRun.adcBalance(id,stop:stop,generation:FleetNative.coordinator.generation) {_ in}
+            }) else {throw ScopeError("ADC check stopped")}
+            try emit(result)
         case ("module-adc-map-disconnected",4):
             let id=try LiveRefCLI.pin(args)
             try emit(interruptibleStream {try LiveRefRun.adcMap(id,stop:$0,generation:FleetNative.coordinator.generation)})

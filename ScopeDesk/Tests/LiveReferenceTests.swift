@@ -599,7 +599,7 @@ import Foundation
         }
         print("Independent PFI 1 and CLK OUT receipts, two timeouts, 400 stops and stale bindings passed")
     }
-    static func toneChecks(_ id:FleetBinding)throws {
+    static func toneChecks(_ id:FleetBinding)throws -> ADCSurvey {
         let file=try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[2]))
         precondition(file.count==32128)
         let header=FullAnalogAudit.words(file,0,16)
@@ -615,7 +615,7 @@ import Foundation
             try ADCTone(m,payload:b,setup:setup,round:1,afterOrdinal:5)
         }
         let a=try read(meta,body)
-        try burstChecks(setup,a)
+        let burst=try burstChecks(setup,a)
         precondition(a.allSlotsCandidate && !a.trimsApplied && a.slots.count==4 && a.frames.count==8)
         precondition(a.slots.allSatisfy {abs($0.peakMHz-193.7)<0.15 && $0.controlRMS==0 && $0.clipped==0 &&
             $0.peaks.allSatisfy {abs($0-300)<1} && $0.explained.allSatisfy {$0>0.9999}})
@@ -659,8 +659,13 @@ import Foundation
             let wrong=try read(meta,b)
             precondition(!wrong.allSlotsCandidate && !wrong.slots[0].candidate && ADCBurst.request(after:wrong)==nil)
             precondition(wrong.slots.dropFirst().allSatisfy {$0.candidate})
+            let rejected=try ADCBalance.inspect(ADCSurvey(screen:wrong,burst:nil),stopped:{false}) {_ in
+                preconditionFailure("A rejected tone cannot start a core map")
+            }
+            precondition(rejected?.state == .absent && rejected?.channels.isEmpty==true)
         }
         print("ADC tone receipts passed, 32 metadata fields, 800 payload faults and 6 negative signal controls")
+        return ADCSurvey(screen:a,burst:burst)
     }
     static func temperatureChecks(_ id:FleetBinding)throws {
         func pair(_ a:Int,_ b:Int)->UInt64 {UInt64(a)|(UInt64(b)<<32)}
@@ -788,8 +793,9 @@ import Foundation
         try clockChecks(id)
         try panelOutputChecks(id)
         try temperatureChecks(id)
-        try toneChecks(id)
-        try coreMapChecks(id)
+        let survey=try toneChecks(id)
+        let coreMap=try coreMapChecks(id)
+        try balanceChecks(survey,coreMap)
         try external(file,id,config)
         try frontIO(file,id,config,band:20)
         for band in [175,300] {

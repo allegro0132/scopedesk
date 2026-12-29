@@ -1,7 +1,7 @@
 import Foundation
 
 extension LiveReferenceTests {
-    static func coreMapChecks(_ id:FleetBinding)throws {
+    static func coreMapChecks(_ id:FleetBinding)throws -> ADCMap {
         let file=try Data(contentsOf:URL(fileURLWithPath:CommandLine.arguments[3]))
         precondition(file.count==28800+PXIeADCMapBytes*16)
         let header=FullAnalogAudit.words(file,0,16)
@@ -80,5 +80,6 @@ extension LiveReferenceTests {
             precondition(!result.identified && !result.trimsApplied)
         }
         print("Physical core assignment: 16 factory restores, distinct FIFO and DMA permutations, 464 field faults and 9 rejected mappings passed")
+        return evidence
     }
 }

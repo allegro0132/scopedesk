@@ -83,6 +83,7 @@ extension Chassis {
                 let refFront=(live && preset.field==PXIeRollingFront) || wide
                 result.supportsLiveIO2=p["LiveIOProtocol"]==2 && refFront
                 result.supportsInternalCal=p["VolatileCalProtocol"]==1 && preset.field==PXIeRollingFront
+                result.supportsADCBalance=result.supportsInternalCal && !refPending && ADCBalance.supported(p)
                 result.supportsTemperature=result.supportsInternalCal && p["TemperatureProtocol"]==1 &&
                     (0..<Int(UInt32.max)).contains(p["TemperatureRound"] ?? 0)
                 result.supportsPanelOutput=live && preset.field==PXIeRollingFront && p["PanelOutputProtocol"]==Int(PXIePanelVersion) &&

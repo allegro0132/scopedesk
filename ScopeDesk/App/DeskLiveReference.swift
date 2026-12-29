@@ -84,6 +84,8 @@ struct DeskLiveReferenceButton:View {
     @Published private(set) var calibrationReport:NativeBoardCalibration.Report?
     @Published private(set) var temperatureReport:BoardTemperature?
     @Published private(set) var checkingTemperature=false
+    @Published private(set) var balanceReport:ADCBalance?
+    @Published private(set) var balanceStep:Int?
     @Published var outputSource:PanelOutput.Source = .square
     @Published private(set) var testingOutput:PanelOutput.Source?
     @Published private(set) var outputReport:PanelOutput?
@@ -179,6 +181,10 @@ struct DeskLiveReferenceButton:View {
         if checkingClock {return L("Checking clock and restoring PXI_Clk10…")}
         if checkingTemperature {return L("Reading local sensor…")}
         if stopping {return L("Stopping…")}
+        if let step=balanceStep {
+            return step<0 ? L("Checking internal sine · 50 Ω") :
+                L("Identifying ADC cores · {0} / {1}",step,Int(PXIeADCMapSteps))
+        }
         if let test=testingOutput {return L("Testing {0} · up to 4 s",test.label)}
         if runningClock != nil {return L("CLK IN · single acquisition")}
         if let n=boardStep {return L("Self-calibration · {0} / {1}",n,NativeBoardCalibration.count)}
@@ -208,6 +214,7 @@ struct DeskLiveReferenceButton:View {
         clockReport=nil
         calibrationReport=preset.bandMHz==20 ? NativeBoardCalibration.latest(id):nil
         temperatureReport=nil
+        balanceReport=nil
     }
     func checkClock(_ console:DeskFleetConsole) {
         guard !running,!io.drives,!console.reserved.contains(id),let q=clockRequest,
@@ -288,6 +295,36 @@ struct DeskLiveReferenceButton:View {
             } catch {message=error.scopeDescription}
             await console.endReference(module,stop:cancel)
             checkingTemperature=false
+            stopping=false
+            stop=nil
+        }
+    }
+    func checkBalance(_ console:DeskFleetConsole) {
+        guard !running,!io.drives,!outputUncertain,!console.reserved.contains(id),
+              console.rows.contains(where:{$0.id==id && $0.liveRefAvailable && $0.supportsADCBalance}) else {return}
+        let cancel=StreamStop(),module=id,generation=FleetNative.coordinator.generation
+        stop=cancel
+        balanceStep = -1
+        balanceReport=nil
+        clockReport=nil
+        message=nil
+        Task {
+            do {
+                try await console.ownReference(module,stop:cancel)
+                if !cancel.requested {
+                    let worker=Task.detached(priority:.userInitiated) { [self] in
+                        try LiveRefRun.adcBalance(module,stop:cancel,generation:generation) { count in
+                            Task { @MainActor in
+                                if self.stop === cancel,let n=self.balanceStep {self.balanceStep=max(n,count)}
+                            }
+                        }
+                    }
+                    let report=try await worker.value
+                    if !cancel.requested,report?.id==module {balanceReport=report}
+                }
+            } catch {message=error.scopeDescription}
+            await console.endReference(module,stop:cancel)
+            balanceStep=nil
             stopping=false
             stop=nil
         }
@@ -513,6 +550,7 @@ private struct DeskLiveRefDetails:View {
     @ObservedObject var console:DeskFleetConsole
     @State private var confirmingAlignment=false
     @State private var confirmingSelfCal=false
+    @State private var confirmingBalance=false
     @State private var confirmingOutput=false
     private var row:FleetDevice? {console.rows.first {$0.id==rx.id}}
     private var canStart:Bool {
@@ -546,7 +584,8 @@ private struct DeskLiveRefDetails:View {
                     let source=rx.runningClock.map {q in
                         String(format:"CLK IN  ·  %.6g GS/s",Double(q.rate)/1e9)
                     } ?? "PXI_Clk10  ·  2.5 GS/s"
-                    Text(verbatim:source+"\n1 Vpp  ·  \(rx.io.bandwidth) MHz  ·  DC  ·  1 MΩ").font(mono(12))
+                    Text(verbatim:rx.balanceStep != nil ? L("Internal ADC check · do not connect inputs") :
+                        source+"\n1 Vpp  ·  \(rx.io.bandwidth) MHz  ·  DC  ·  1 MΩ").font(mono(12))
                         .foregroundStyle(DeskColor.muted).lineSpacing(3)
                     Divider()
                     setup.disabled(rx.running)
@@ -558,6 +597,7 @@ private struct DeskLiveRefDetails:View {
                     if row?.supportsInternalCal==true {
                         selfCalibration
                     }
+                    if row?.supportsADCBalance==true || rx.balanceStep != nil {balancePanel}
                     if let issue=rx.message ?? blocked {
                         Text(verbatim:issue).foregroundStyle(DeskColor.amber).textSelection(.enabled)
                     }
@@ -898,6 +938,50 @@ private struct DeskLiveRefDetails:View {
             }
         }
         .font(.caption.monospacedDigit())
+    }
+    private func balanceTitle(_ state:ADCBalance.State)->String {
+        switch state {
+        case .absent:return L("Internal sine not confirmed on all four cores")
+        case .clipped:return L("ADC burst clipped · no core map requested")
+        case .mapMissing:return L("Core to DMA mapping inconclusive")
+        case .inconsistent:return L("Gain or phase not repeatable")
+        case .repeatable:return L("Both ADC pairs passed the repeatability check")
+        }
+    }
+    @ViewBuilder private var balancePanel:some View {
+        Divider()
+        if let n=rx.balanceStep {
+            if n<0 {ProgressView().controlSize(.small)}
+            else {ProgressView(value:Double(n),total:Double(PXIeADCMapSteps))}
+            Text(rx.status).font(.caption).foregroundStyle(DeskColor.amber)
+            Text(L("Keep all cables disconnected until restoration finishes."))
+                .font(.caption).foregroundStyle(DeskColor.muted)
+        } else {
+            Button(L("Check ADC gain and phase…")) {confirmingBalance=true}
+                .accessibilityIdentifier("desk.liveRef.balance")
+                .disabled(rx.running || rx.io.drives || rx.outputUncertain || console.reserved.contains(rx.id) ||
+                          row?.liveRefAvailable != true || row?.supportsADCBalance != true)
+                .alert(L("Check the four ADC cores on {0}?",rx.id.label),isPresented:$confirmingBalance) {
+                    Button(L("Cancel"),role:.cancel) {}
+                    Button(L("All cables removed · check ADCs")) {rx.checkBalance(console)}
+                } message:{
+                    Text(L("Disconnect all cables from this module. Both inputs temporarily switch to 50 Ω. If the internal sine passes, 16 offset checks identify the cores. Settings are restored after each test. No calibration values are saved."))
+                }
+            if let report=rx.balanceReport {
+                Text(balanceTitle(report.state)).font(.caption.bold())
+                    .foregroundStyle(report.state == .repeatable ? DeskColor.accent:DeskColor.amber)
+                if report.state == .repeatable {
+                    ForEach(report.channels,id:\.channel) {p in
+                        if let g=p.dmaOddOverEven,let ps=p.dmaOddMinusEvenPS {
+                            Text(verbatim:String(format:"CH %d    ×%.5f    %+.2f ps",p.channel,g,ps))
+                                .font(mono(12)).textSelection(.enabled)
+                        }
+                    }
+                    Text(L("Odd/even gain and odd minus even delay at the internal sine frequency. Diagnostic only."))
+                        .font(.caption).foregroundStyle(DeskColor.muted)
+                }
+            }
+        }
     }
     @ViewBuilder private var selfCalibration:some View {
         Divider()

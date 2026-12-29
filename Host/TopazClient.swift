@@ -3432,7 +3432,7 @@ extension TopazClient {
         return receipt
     }
 
-    func adcTone(lease:FleetCoordinator.Lease,extend:Bool)throws->ADCSurvey {
+    func adcTone(lease:FleetCoordinator.Lease,extend:Bool,stop:StreamStop?=nil)throws->ADCSurvey {
         guard let module,lease.operation == .liveReference,lease.devices==[module],!lease.cancelled(module)
         else {throw SD200Plan.changed}
         let scan=try Chassis.scan(),card=try target(scan,cold:false),p=card.probe
@@ -3451,7 +3451,7 @@ extension TopazClient {
         guard try query(conn,card).consumed else {throw SD200Plan.changed}
         let table=try calibrationReport(conn,card,start:false)
         let setup=try ADCTone.Setup(table,id:module)
-        guard !lease.cancelled(module),table.card==name else {throw SD200Plan.changed}
+        guard !lease.cancelled(module),table.card==name,stop?.requested != true else {throw SD200Plan.changed}
         try lease.beginTransfer(module)
         func read(_ selector:Int,_ ticket:UInt64,_ count:Int,_ page:Int?=nil)throws->([UInt64],[UInt32]) {
             guard !lease.cancelled(module) else {throw SD200Plan.changed}
@@ -3479,7 +3479,7 @@ extension TopazClient {
         let (words,data)=try read(PXIeADCTone,token,PXIeToneWords)
         let screen=try ADCTone(words,payload:data,setup:setup,round:previous+1,afterOrdinal:ordinal)
         try verify(screen.matches)
-        guard extend,screen.allSlotsCandidate else {return ADCSurvey(screen:screen,burst:nil)}
+        guard extend,screen.allSlotsCandidate,stop?.requested != true else {return ADCSurvey(screen:screen,burst:nil)}
         guard let ticket=ADCBurst.request(after:screen) else {throw ADCBurst.invalid}
         let (header,body)=try read(PXIeADCToneBurst,ticket,PXIeACBurstWords)
         let receipt=try ADCBurst(header,payload:body,setup:setup,screen:screen) {page in
@@ -3597,7 +3597,30 @@ extension TopazClient {
         }
     }
 
+    /// Both phases stay under one device lease. No map transfer follows
+    /// an absent, clipped or unverified source. Before each new arm STOP
+    /// can prevent the next step. A started restoration must always finish.
+    func adcBalance(lease:FleetCoordinator.Lease,stop:StreamStop,
+                    progress:(Int)->Void)throws->ADCBalance? {
+        guard let module,!stop.requested,
+              try Chassis.scan().fleetDevices().contains(where:{
+                  $0.id==module && $0.liveRefAvailable && $0.supportsADCBalance
+              }) else {throw SD200Plan.changed}
+        let survey=try adcTone(lease:lease,extend:true,stop:stop)
+        return try ADCBalance.inspect(survey,stopped:{stop.requested || lease.cancelled(module)}) {burst in
+            progress(0)
+            return try mapSteps(lease:lease,stop:stop,prior:burst,progress:progress)
+        }
+    }
+
     func adcMap(lease:FleetCoordinator.Lease,stop:StreamStop)throws->ADCMap {
+        guard let answer=try mapSteps(lease:lease,stop:stop,prior:nil,progress:{_ in})
+        else {throw ADCMap.invalid}
+        return answer
+    }
+
+    private func mapSteps(lease:FleetCoordinator.Lease,stop:StreamStop,prior:ADCBurst?,
+                          progress:(Int)->Void)throws->ADCMap? {
         guard let module,lease.operation == .liveReference,lease.devices==[module],
               !lease.cancelled(module),!stop.requested else {throw SD200Plan.changed}
         let scan=try Chassis.scan(),card=try target(scan,cold:false),p=card.probe
@@ -3610,9 +3633,16 @@ extension TopazClient {
               try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
         let front=try captureFront(card,binding:module.serviceID)
         let setup=try ADCMap.Setup(front.table,id:module)
-        var first=true,rows=[ADCMap.Measurement]()
+        if let prior {
+            guard prior.matches(p),prior.envelope.id==module,prior.envelope.tableSHA256==setup.digest,
+                  prior.envelope.afterOrdinal==firstOrdinal,prior.envelope.allSlotsCandidate
+            else {throw ADCMap.invalid}
+        }
+        // The short screen has already called beginTransfer on this lease.
+        var first=prior==nil,rows=[ADCMap.Measurement]()
         for step in 1...PXIeADCMapSteps {
-            guard let q=ADCMap.request(module,step),!stop.requested,!lease.cancelled(module)
+            if stop.requested {return nil}
+            guard let q=ADCMap.request(module,step),!lease.cancelled(module)
             else {throw ADCMap.invalid}
             let trial=CoreTrial(setup,step:step,ordinal:firstOrdinal+step)
             try liveRefSession(q,lease:lease,stop:stop,first:&first,calibration:nil,core:trial) {frame in
@@ -3623,6 +3653,7 @@ extension TopazClient {
                 return false
             }
             guard rows.count==step else {throw ADCMap.invalid}
+            progress(step)
         }
         return try ADCMap(rows,setup:setup)
     }

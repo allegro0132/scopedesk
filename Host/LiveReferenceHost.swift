@@ -162,6 +162,12 @@ enum LiveRefRun {
             try client.panelOutput(source,stop:stop,lease:lease,panel:panel)
         }
     }
+    static func adcBalance(_ id:FleetBinding,stop:StreamStop,generation:UUID,
+                           progress:(Int)->Void)throws->ADCBalance? {
+        try inspect(id,generation:generation) {client,lease in
+            try client.adcBalance(lease:lease,stop:stop,progress:progress)
+        }
+    }
     static func adcMap(_ id:FleetBinding,stop:StreamStop,generation:UUID)throws->ADCMap {
         try inspect(id,generation:generation) {client,lease in try client.adcMap(lease:lease,stop:stop)}
     }

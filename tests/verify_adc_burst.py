@@ -34,6 +34,19 @@ def main(folder):
     assert out["repeatable"] and not out["trimsApplied"] and not out["calibrationVerified"]
     for ch in out["channels"]:
         assert abs(ch["dmaOddOverEven"]-1) < .0001 and abs(ch["dmaOddMinusEvenPS"]) < .05
+    native = ac.adc.read(folder/"burst.bin.fit.json")
+    assert native["state"] == "repeatable" and not native["trimsApplied"]
+    assert not native["calibrationVerified"] and len(native["channels"]) == 2
+    for p, q in zip(native["channels"], out["channels"]):
+        for key in ("channel", "fifoPositions", "dmaPositions"):
+            assert p[key] == q[key]
+        for key in ("dmaOddOverEven", "dmaOddMinusEvenPS"):
+            assert abs(p[key]-q[key]) < 2e-5
+        assert len(p["groups"]) == 4
+        for measured, expected in zip(p["groups"], q["groups"]):
+            for key, value in expected.items():
+                assert abs(measured[key]-value) < 2e-5, (key, value, measured[key])
+    print("Native and independent estimators agree for both core pairs and all eight groups")
     fixtures = b["burst"]["pages"]
     n = 0
 

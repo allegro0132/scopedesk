@@ -1,7 +1,7 @@
 import Foundation
 
 extension LiveReferenceTests {
-    static func burstChecks(_ setup:ADCTone.Setup,_ screen:ADCTone)throws {
+    static func burstChecks(_ setup:ADCTone.Setup,_ screen:ADCTone)throws -> ADCBurst {
         let path=CommandLine.arguments[4]
         let file=try Data(contentsOf:URL(fileURLWithPath:path))
         let start=PXIeACBurstWords*8+PXIeToneBytes
@@ -54,5 +54,6 @@ extension LiveReferenceTests {
             preconditionFailure("accepted the wrong screening round")
         }}
         print("ADC burst: 1024 FIFO snapshots, 128 page swaps, 128 payload changes, release and stale rounds passed")
+        return burst
     }
 }

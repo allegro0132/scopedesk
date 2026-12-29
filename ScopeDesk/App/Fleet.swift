@@ -103,6 +103,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var cableSense:CableSenseEvidence?
     var supportsInternalCal=false
     var supportsTemperature=false
+    var supportsADCBalance=false
     var supportsPanelOutput=false
     var outputNotice:PanelOutputNotice?
     var supportsLiveIO2=false
