@@ -40,16 +40,26 @@ class Selector(Builder):
         self.put(self.graph+0x38,self.vec+16)
         for j,p in enumerate(self.inputs):
             self.put(self.vec+j*8,p)
-        for p in [self.key,self.out]+self.channels:
+        for p in [self.out]+self.channels:
             self.put(p,self.access)
-        for a in (0x37f440,0x37f450):
+        for a in (0x37f440,0x37f450,0x37f2e0):
             self.hook(a,self.allocated)
         self.hook(0x2461d0,self.start)
         self.hook(0x268b70,lambda *_:self.ret())
         self.hook(0x35ecb0,lambda *_:self.ret())
         self.u.reg_write(regid('r14'),self.graph)
         self.u.reg_write(regid('r12'),self.status)
-        self.run(0x1bfd03,0x1bfd30)
+        # Construct the enum access object, its property ID and defaults.
+        # Only dependency registration is stubbed. The actual factory and
+        # getter now decide which of the three candidate words is used.
+        self.run(0x19e9ef,0x19ea39)
+        assert self.get(self.key)==0x468968
+        assert self.get(0x468978)==0x16ec00
+        self.run(0x1bfce2,0x1bfd30)
+        assert self.get(self.graph+0xe390,4)==0x1969
+        self.hook(0x285d50,self.register)
+        self.hook(0x2862a0,self.register)
+        self.hook(0x15ba00,self.attribute)
         assert [self.get(self.graph+i,4) for i in (0xe3b8,0xe3bc,0xe3c0)]==[10230]*3
         # Start at the Tomic binding and stop after the common source builder.
         self.u.reg_write(rsp,STACK)
@@ -60,10 +70,28 @@ class Selector(Builder):
             self.u.reg_write(regid(k),v)
         self.run(0x356cf0,0x356d1f,10000)
         assert self.get(self.ctrl+0xe0)==self.settings+0x14
-        assert self.get(self.ctrl+0xe8)==self.out and self.get(self.ctrl+0xf0)==self.key
+        assert self.get(self.ctrl+0xe8)==self.out
+        self.getter=self.get(self.ctrl+0xf0)
+        assert self.get(self.getter)==0x456e60
+        assert self.get(self.getter+16)==self.graph+0xe388
+        assert self.get(0x456e88)==0x15ba10
+        self.call(0x15ba10,self.getter,self.status)
+        assert self.u.reg_read(regid('rax'))==self.graph+0xe3bc
         a=self.get(self.ctrl+0xf8)
         assert self.get(self.ctrl+0x100)==a+16 and [self.get(a+i*8) for i in range(2)]==self.channels
         assert self.get(0x48e718+0x68)==0x25b660
+
+    def register(self,u,addr,*_):
+        expected=(self.graph+0xe3e8,self.ctrl)
+        if addr==0x2862a0:
+            expected=expected[::-1]
+        assert (self.arg(0),self.arg(1))==expected and self.arg(2)==self.status
+        self.ret()
+
+    def attribute(self,*_):
+        # Only used for error reporting. Dynamic symbol in the Linux ELF.
+        assert self.arg(0)==self.getter
+        self.ret(self.get(self.graph+0xe390,4))
 
     def start(self,*_):
         assert self.arg(0)==self.ctrl and self.arg(1)==self.obj and self.arg(2)==self.status
@@ -82,14 +110,9 @@ class Selector(Builder):
         method=addr-0x600000
         if self.arg(1)==self.ctrl:
             assert self.arg(2)==self.status
-            assert (p==self.key and method==0x10 or p==self.out and method==0x18 or
+            assert (p==self.out and method==0x18 or
                     p in self.channels and method==0x10)
             return self.ret(p)
-        if p==self.key and method==0:
-            return self.ret(0)  # property ID is used only for error reporting
-        if p==self.key and method==0x28:
-            assert self.arg(1)==self.status
-            return self.ret(self.graph+0xe3bc)
         if p in self.channels and method==0x20:
             assert self.arg(1)==self.status
             return self.ret(p+8)
