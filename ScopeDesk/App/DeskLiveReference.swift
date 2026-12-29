@@ -17,6 +17,19 @@ struct DeskLiveReferenceButton:View {
 /// One worker for each selected physical service. Switching the visible
 /// traces does not transfer setup, evidence or ownership to another slot.
 @MainActor final class DeskLiveReceiver:ObservableObject,Identifiable {
+    enum Pane:String,CaseIterable {
+        case trigger, outputs, clock, calibration, display
+        var title:String {
+            switch self {
+            case .trigger:return L("Trigger")
+            case .outputs:return L("Outputs")
+            case .clock:return L("Clock")
+            case .calibration:return L("Cal")
+            case .display:return L("Display")
+            }
+        }
+    }
+    @Published var pane:Pane = .trigger
     let id:FleetBinding
     @Published var input=0 {didSet {changeSource()}}
     @Published var io=LiveRefIO()
@@ -552,7 +565,7 @@ private struct LiveRefTab:View {
     }
 }
 
-private struct DeskLiveRefDetails:View {
+struct DeskLiveRefDetails:View {
     @ObservedObject var rx:DeskLiveReceiver
     @ObservedObject var console:DeskFleetConsole
     @State private var confirmingAlignment=false
@@ -585,66 +598,115 @@ private struct DeskLiveRefDetails:View {
                 readings
             }.padding(18)
             Divider()
-            ScrollView {
-                VStack(alignment:.leading,spacing:14) {
-                    Text(verbatim:"\(rx.id.label)    PXIe-5160").font(mono(15,.semibold))
-                    let source=rx.runningClock.map {q in
-                        String(format:"CLK IN  ·  %.6g GS/s",Double(q.rate)/1e9)
-                    } ?? "PXI_Clk10  ·  2.5 GS/s"
-                    if let check=row?.adcCheckNotice {
-                        outputWarning(check.text)
-                    } else if rx.balanceStep != nil {
-                        outputWarning(L("Internal ADC check · do not connect inputs"))
-                    } else if rx.balanceUnconfirmed {
-                        outputWarning(ADCCheckNotice.unconfirmed.text)
-                    } else if row?.state == .fault || row == nil {
-                        outputWarning(L("Input settings unconfirmed"))
-                    } else {
-                        Text(verbatim:source+"\n1 Vpp  ·  \(rx.io.bandwidth) MHz  ·  DC  ·  1 MΩ")
-                            .font(mono(12)).foregroundStyle(DeskColor.muted).lineSpacing(3)
-                    }
-                    Divider()
-                    setup.disabled(rx.running || row?.adcCheckNotice != nil)
-                    frontConnectors.disabled(rx.running || row?.adcCheckNotice != nil)
-                    if row?.supportsPanelOutput==true || rx.testingOutput != nil {outputPanel}
-                    if row?.supportsClockCheck==true {
-                        clockPanel
-                    }
-                    if row?.supportsInternalCal==true {
-                        selfCalibration
-                    }
-                    if row?.supportsADCBalance==true || rx.balanceStep != nil {balancePanel}
-                    if let issue=rx.message ?? blocked {
-                        Text(verbatim:issue).foregroundStyle(DeskColor.amber).textSelection(.enabled)
-                    }
-                    Divider()
-                    display
-                    Text(rx.dual ? L("The FPGA captures two edges before readout. A gap remains between pairs.") :
-                                   L("The FPGA waits for each edge. There is a gap while the card reads out and rearms."))
-                        .foregroundStyle(DeskColor.muted).font(.caption)
-                }.padding(18).frame(maxWidth:.infinity,alignment:.leading)
+            VStack(spacing:0) {
+                hardwareHeader
+                Picker(L("Hardware controls"),selection:Binding(get:{pane},set:{rx.pane=$0})) {
+                    ForEach(panes,id:\.rawValue) {item in Text(verbatim:item.title).tag(item)}
+                }
+                .pickerStyle(.segmented).controlSize(.small).labelsHidden()
+                .accessibilityIdentifier("desk.liveRef.pane")
+                .padding(.horizontal,12).padding(.bottom,12)
+                Divider()
+                ScrollView {
+                    VStack(alignment:.leading,spacing:12) {
+                        if let issue=rx.message ?? blocked {
+                            Text(verbatim:issue).foregroundStyle(DeskColor.amber).textSelection(.enabled)
+                                .fixedSize(horizontal:false,vertical:true)
+                        }
+                        paneControls
+                    }.padding(15).frame(maxWidth:.infinity,alignment:.leading)
+                }.id(pane)
+                Divider()
+                if let notice=row?.outputNotice {
+                    outputWarning(notice.state == .inUse ?
+                        L("{0} in use. Keep wiring in place.",notice.names):
+                        L("Release of {0} unconfirmed. Check hardware before rewiring.",notice.names))
+                } else if rx.outputUncertain {
+                    outputWarning(L("Panel output release could not be verified. Check the module before rewiring."))
+                } else if let test=rx.testingOutput {
+                    Label(test.label,systemImage:"bolt.fill")
+                        .font(.caption.bold()).foregroundStyle(DeskColor.amber).padding(.top,8)
+                } else if rx.io.drives {
+                    Text(verbatim:[rx.io.event == .off ? nil:"PFI \(rx.io.pin) · "+eventName(rx.io.event),
+                                   rx.io.clockOut ? "CLK OUT":nil].compactMap{$0}.joined(separator:"  •  "))
+                        .font(.caption.bold()).foregroundStyle(DeskColor.amber).padding(.top,8)
+                }
+                if pane != .trigger && !rx.running {
+                    let source=rx.io.source == .pfi0Fine ? "PFI 0 · TDC":rx.io.label(rx.input)
+                    let level=rx.io.digital ? "TTL":SenseChoice.text(mv:rx.settings.levelMV)+" mV"
+                    HStack {
+                        Text(verbatim:source+(rx.rising ? " ↑ ":" ↓ ")+level)
+                        Spacer()
+                        Text(verbatim:(rx.dual ? "2 × ":"")+String(rx.points))
+                    }.font(mono(11)).foregroundStyle(DeskColor.muted)
+                        .padding(.horizontal,15).padding(.top,10)
+                }
+                actions.padding(14)
+            }.frame(width:287).background(DeskColor.panel)
+        }
+    }
+
+    private var panes:[DeskLiveReceiver.Pane] {
+        var items:[DeskLiveReceiver.Pane]=[.trigger,.outputs]
+        if row?.supportsClockCheck==true || rx.checkingClock || rx.runningClock != nil {items.append(.clock)}
+        if row?.supportsInternalCal==true || rx.io.analogCorrection || rx.balanceStep != nil ||
+            rx.boardStep != nil || rx.calibrationStep != nil || rx.checkingTemperature {
+            items.append(.calibration)
+        }
+        items.append(.display)
+        return items
+    }
+    private var pane:DeskLiveReceiver.Pane {panes.contains(rx.pane) ? rx.pane:.trigger}
+    private var hardwareHeader:some View {
+        VStack(alignment:.leading,spacing:6) {
+            HStack {
+                Text(verbatim:"\(rx.id.label) · PXIe-5160").font(mono(13,.semibold))
+                Spacer()
+                if let q=rx.runningClock {
+                    Text(verbatim:String(format:"%.6g GS/s",Double(q.rate)/1e9)).font(mono(11))
+                } else {
+                    Text(verbatim:"2.5 GS/s").font(mono(11)).foregroundStyle(DeskColor.muted)
+                }
             }
-            .safeAreaInset(edge:.bottom,spacing:0) {
-                VStack(spacing:0) {
-                    Divider()
-                    if let notice=row?.outputNotice {
-                        outputWarning(notice.state == .inUse ?
-                            L("{0} in use. Keep wiring in place.",notice.names):
-                            L("Release of {0} unconfirmed. Check hardware before rewiring.",notice.names))
-                    } else if rx.outputUncertain {
-                        outputWarning(L("Panel output release could not be verified. Check the module before rewiring."))
-                    } else if let test=rx.testingOutput {
-                        Label(test.label,systemImage:"bolt.fill")
-                            .font(.caption.bold()).foregroundStyle(DeskColor.amber).padding(.top,8)
-                    } else if rx.io.drives {
-                        Text(verbatim:[rx.io.event == .off ? nil:"PFI \(rx.io.pin) · "+eventName(rx.io.event),
-                                       rx.io.clockOut ? "CLK OUT":nil].compactMap{$0}.joined(separator:"  •  "))
-                            .font(.caption.bold()).foregroundStyle(DeskColor.amber).padding(.top,8)
-                    }
-                    actions.padding(14)
-                }.background(DeskColor.panel)
+            if let check=row?.adcCheckNotice {
+                outputWarning(check.text)
+            } else if rx.balanceStep != nil {
+                outputWarning(L("Internal ADC check · do not connect inputs"))
+            } else if rx.balanceUnconfirmed {
+                outputWarning(ADCCheckNotice.unconfirmed.text)
+            } else if row?.state != .ready && !rx.running {
+                outputWarning(L("Input settings unconfirmed"))
+            } else {
+                let source=rx.runningClock == nil ? "PXI_Clk10":"CLK IN"
+                Text(verbatim:source+" · 1 Vpp · \(rx.io.bandwidth) MHz · DC · 1 MΩ")
+                    .font(mono(11)).foregroundStyle(DeskColor.muted)
+                    .lineLimit(1).minimumScaleFactor(0.85)
             }
-            .frame(width:281).background(DeskColor.panel)
+        }.padding(.horizontal,15).padding(.vertical,12)
+    }
+
+    @ViewBuilder private var paneControls:some View {
+        switch pane {
+        case .trigger:
+            setup.disabled(rx.running || row?.adcCheckNotice != nil)
+            Text(rx.dual ? L("The FPGA captures two edges before readout. A gap remains between pairs.") :
+                           L("The FPGA waits for each edge. There is a gap while the card reads out and rearms."))
+                .foregroundStyle(DeskColor.muted).font(.caption)
+        case .outputs:
+            frontConnectors.disabled(rx.running || row?.adcCheckNotice != nil)
+            if row?.supportsPanelOutput==true || rx.testingOutput != nil {outputPanel}
+        case .clock:
+            clockPanel
+        case .calibration:
+            if row?.supportsInternalCal==true || rx.boardStep != nil || rx.checkingTemperature {selfCalibration}
+            if row?.supportsADCBalance==true || rx.balanceStep != nil {balancePanel}
+            if rx.io.analogCorrection {
+                Divider()
+                Text(L("Trigger calibration")).font(.headline)
+                alignment.disabled(rx.running || row?.adcCheckNotice != nil)
+            }
+        case .display:
+            display
         }
     }
     private func outputWarning(_ text:String)->some View {
@@ -762,7 +824,7 @@ private struct DeskLiveRefDetails:View {
             Text(L("150 kHz nominal. Only the trigger path is filtered."))
                 .font(.caption).foregroundStyle(DeskColor.muted)
         }
-        if rx.io.analogCorrection {alignment}
+        if rx.io.analogCorrection,rx.correction != nil {correctionSwitch}
         width
     }
     private func eventName(_ event:LiveRefIO.Event)->String {
@@ -781,7 +843,6 @@ private struct DeskLiveRefDetails:View {
         }
     }
     @ViewBuilder private var frontConnectors:some View {
-        Divider()
         Text(L("Front panel outputs")).font(.headline)
         Picker(L("PFI event"),selection:Binding(get:{rx.io.event},set:rx.setEvent)) {
             ForEach(LiveRefIO.Event.allCases,id:\.rawValue) {e in
@@ -850,8 +911,8 @@ private struct DeskLiveRefDetails:View {
         }.font(.caption)
     }
     @ViewBuilder private var clockPanel:some View {
-        Divider()
-        DisclosureGroup(L("Clock input check")) {
+        VStack(alignment:.leading,spacing:4) {
+            Text(L("Clock input check")).font(.headline)
             VStack(alignment:.leading,spacing:8) {
                 Picker(L("Test source"),selection:$rx.clockSource) {
                     Text(verbatim:"PXI_Clk10").tag(ClockCheck.Source.pxi10)
@@ -859,9 +920,20 @@ private struct DeskLiveRefDetails:View {
                     Text(L("CLK IN · sample clock")).tag(ClockCheck.Source.sample)
                 }.accessibilityIdentifier("desk.liveRef.clockSource")
                 if rx.clockSource == .sample {
-                    TextField(L("Input frequency (Hz)"),text:$rx.clockHz)
-                        .textFieldStyle(.roundedBorder)
-                        .accessibilityIdentifier("desk.liveRef.clockHz")
+                    HStack {
+                        TextField(L("Input frequency (Hz)"),text:$rx.clockHz)
+                            .textFieldStyle(.roundedBorder).font(mono(13))
+                            .accessibilityLabel(L("Input frequency (Hz)"))
+                            .accessibilityIdentifier("desk.liveRef.clockHz")
+                        Text(verbatim:"Hz").foregroundStyle(DeskColor.muted)
+                    }
+                    if let request=rx.clockRequest {
+                        Text(verbatim:String(format:"%.10g MHz",Double(request.hz)/1e6))
+                            .font(mono(12,.semibold)).foregroundStyle(DeskColor.muted)
+                    } else {
+                        Text(L("Enter a whole number of hertz from 1250000000 to 2500000000."))
+                            .foregroundStyle(DeskColor.amber).font(.caption)
+                    }
                     Text(verbatim:"1.25–2.5 GHz · −10…+16 dBm · AC · 50 Ω")
                         .foregroundStyle(rx.clockRequest==nil ? DeskColor.amber:DeskColor.muted)
                         .font(.caption)
@@ -873,6 +945,10 @@ private struct DeskLiveRefDetails:View {
                     .font(.caption).foregroundStyle(DeskColor.muted)
                 if rx.clockSource != .pxi10 {
                     Text(L("Use a compatible external source. Do not connect CLK OUT directly to CLK IN."))
+                        .foregroundStyle(DeskColor.amber).font(.caption)
+                }
+                if rx.io.drives {
+                    Text(L("Turn off the PFI event and CLK OUT for acquisition first."))
                         .foregroundStyle(DeskColor.amber).font(.caption)
                 }
                 Button(L("Check and restore")) {rx.checkClock(console)}
@@ -1000,7 +1076,7 @@ private struct DeskLiveRefDetails:View {
         }
     }
     @ViewBuilder private var selfCalibration:some View {
-        Divider()
+        Text(L("Board calibration")).font(.headline)
         if let step=rx.boardStep {
             ProgressView(value:Double(step),total:Double(NativeBoardCalibration.count))
             Text(step<LiveRefDC.count ? L("Checking ADC pairs") : L("Checking all four trigger directions"))
@@ -1028,7 +1104,7 @@ private struct DeskLiveRefDetails:View {
             }
         }
     }
-    @ViewBuilder private var alignment:some View {
+    @ViewBuilder private var correctionSwitch:some View {
         if let c=rx.correction {
             Toggle(L("{0} correction · ±40 mV",rx.source.label),isOn:$rx.useCorrection)
                 .disabled(abs(rx.steps)>16)
@@ -1043,6 +1119,9 @@ private struct DeskLiveRefDetails:View {
                     .font(.caption).foregroundStyle(DeskColor.muted)
             }
         }
+    }
+    @ViewBuilder private var alignment:some View {
+        correctionSwitch
         Button(L("Calibrate {0} with cables disconnected…",rx.source.label)) {confirmingAlignment=true}
             .font(.caption).disabled(!canStart || rx.io.drives)
             .accessibilityIdentifier("desk.liveRef.calibrate")

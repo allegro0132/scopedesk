@@ -77,6 +77,8 @@ The preview and **Inspect waveform** use the same coefficients across pages. Swi
 
 In the native Mac app, choose **Hardware trigger** in **Acquisition groups** or **Live**, or press **Shift-Command-T**. Select an initialized PXIe-5160 with both inputs set to 1 Vpp, DC and 1 MΩ at the same bandwidth. Each tab identifies a port and a specific driver service. Opening the window leaves the card idle.
 
+In v348 each module remembers its own settings page. **Trigger** sets the source, edge and segments. **Outputs** configures PFI events and CLK OUT. **Clock** checks CLK IN. **Cal** provides temperature and internal tests. **Display** controls zoom and interleave correction. Available pages depend on the module and its preparation. Switching pages leaves outputs and acquisition settings intact. Check the trigger and output summary before starting.
+
 With v338, prepare the disconnected module at 20, 175 or 300 MHz. The trace conversion and local comparator use the verified filter on the module. Per-frame interleave correction remains available at the wider settings. Internal self-calibration, CLK IN checks and rolling Live still use 20 MHz. The TRIG path and trigger reject filters are independent of the bandwidth of the two traces.
 
 1. Choose CH 0 or CH 1, a rising or falling edge and an input level between −250 and +250 mV in 2.5 mV steps. Enter the voltage at the card connector, accounting for probe attenuation. The readout shows the calibrated trip and rearm levels.
@@ -110,7 +112,7 @@ Acquisition groups flags outputs requested by another window or command. If you 
 
 ### External clocks and single acquisition
 
-Use **Clock input check** to choose and test a clock. CLK IN is an AC-coupled 50 Ω input. Use a source meeting the module specifications. Select a 10 MHz external reference or enter the external sample clock frequency in integer Hz from 1.25 to 2.5 GHz. Choose **Check and restore**. If the source is missing or the PLL loses lock, inspect the report and wait for recovery to PXI_Clk10. This checks lock and approximate frequency. Timebase accuracy and inter-module phase require separate measurements.
+On the **Clock** page, use **Clock input check** to choose and test a clock. CLK IN is an AC-coupled 50 Ω input. Use a source meeting the module specifications. Select a 10 MHz external reference or enter the external sample clock frequency in integer Hz from 1.25 to 2.5 GHz. Choose **Check and restore**. If the source is missing or the PLL loses lock, inspect the report and wait for recovery to PXI_Clk10. This checks lock and approximate frequency. Timebase accuracy and inter-module phase require separate measurements.
 
 After a successful check leave the source connected. Choose CH 0 or CH 1 and **One edge**. Disable trigger filtering, PFI events and CLK OUT. Use **Single with CLK IN**. The driver restores the backplane and verifies the ADC after capture. Repeat the check before each use. Normal and the standard Single button use the backplane clock.
 
@@ -120,7 +122,13 @@ After warm-up, stop the module and disconnect all inputs, triggers, clocks and o
 
 Select **Read board temperature** on an idle module for a single local sensor reading. Where supported, self-calibration saves the starting and ending temperatures. The panel flags changes above 3 °C during calibration or between the end and your last manual reading. Allow the module to warm up and follow the disconnection steps above. Missing readings stay blank. There is no polling during acquisition.
 
-**Interleaved ADC correction** checks gain, offset and time skew separately for each input at the recording’s sample rate. With CLK IN, the app uses the selected clock and skips the internal DC correction. Weak signals and failed checks leave unverified corrections disabled. Turn correction off to compare raw samples. Export retains raw codes and acquisition timing.
+To check the internal sine path, turn off all outputs and disconnect every cable on the module. Select **Cal → Check ADC gain and phase**. Both inputs briefly switch to **50 Ω**. Only a qualified sine enables the 16 temporary offset measurements that identify the ADC cores. The panel shows odd/even gain and residual delay only if both channels pass repeatability checks. This diagnostic saves no calibration values. Keep the module disconnected if restoration is unconfirmed.
+
+On the **Display** page, **Interleaved ADC correction** checks gain, offset and time skew separately for each input at the recording’s sample rate. With CLK IN, the app uses the selected clock and skips the internal DC correction. Weak signals and failed checks leave unverified corrections disabled. Turn correction off to compare raw samples. Export retains raw codes and acquisition timing.
+
+### Rolling Live sine preview
+
+Open **History → Sample view** and select 4,096 samples per input. For a known steady sine, choose one input under **Single-tone overlay**. The amber overlay appears only after verification on the second half of the window. Cursors, extrema, alignment and export still use the original samples. Leave the preview off for unknown or multitone inputs. A real component at Fs/2 − f can look like the interleave image of f.
 
 ### Live and full-rate interleave correction
 

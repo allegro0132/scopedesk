@@ -219,7 +219,24 @@ enum FleetDesktopTests {
     static func render(_ console:DeskFleetConsole,name:String,size:NSSize,folder:URL) async throws {
         let desk=DeskModel()
         let content:AnyView
-        if name=="live-ref" {
+        if name.hasPrefix("section-"),let device=console.rows.first,
+           let pane=DeskLiveReceiver.Pane(rawValue:String(name.dropFirst(8))) {
+            let receiver=DeskLiveReceiver(device.id)
+            receiver.pane=pane
+            receiver.reflectFront(device)
+            if pane == .trigger {
+                receiver.selectConnector(2)
+                receiver.steps=40
+                receiver.io.reject = .high
+                receiver.dual=true
+            }
+            if pane == .outputs {
+                receiver.selectConnector(5)
+                receiver.setEvent(.reference)
+            }
+            if pane == .clock {receiver.clockSource = .sample}
+            content=AnyView(DeskLiveRefDetails(rx:receiver,console:console))
+        } else if name=="live-ref" {
             content=AnyView(DeskLiveReference(desk:desk,console:console))
         } else if name=="interleave",case .buffer(let group)=console.recording?.capture {
             let module=group.tracks[2].id
@@ -606,6 +623,14 @@ enum FleetDesktopTests {
             await single.refresh()
             try await render(single,name:"solo",size:NSSize(width:1130,height:735),folder:folder)
             try await render(live,name:"live-ref",size:NSSize(width:980,height:654),folder:folder)
+            let extras=["LiveIOProtocol":2,"ClockInputProtocol":2,"LiveClockProtocol":1,"TemperatureProtocol":1]
+            let complete=sampleOutput(adcProtocols.merging(extras) {_,v in v})
+            precondition(complete.supportsADCBalance && complete.supportsClockCheck && complete.supportsLiveIO2)
+            let controls=DeskFleetConsole(inventory:{_ in [complete]},prepare:{_ in fatalError("No hardware operation")})
+            await controls.refresh()
+            for pane in DeskLiveReceiver.Pane.allCases {
+                try await render(controls,name:"section-"+pane.rawValue,size:NSSize(width:980,height:599),folder:folder)
+            }
             if let path=ProcessInfo.processInfo.environment["SCOPEDESK_FLEET_TEST_PRESETS"] {
                 // Match the two port names from the example recipes without
                 // querying a registry, opening a client or starting a group.
