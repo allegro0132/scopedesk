@@ -1,0 +1,270 @@
+{
+  "version": 360,
+  "disconnected": true,
+  "groups": [
+    {
+      "sourcePort": 2,
+      "listenerPort": 3,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": true,
+      "points": 65536,
+      "segments": 2,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 4,
+      "completedPairs": 4,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 8,
+      "physicalWindowReads": 32,
+      "intervals": 7,
+      "intervalErrorTicks": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "listenerLeadUS": {
+        "min": 164,
+        "median": 275.5,
+        "max": 116725
+      },
+      "nonzeroIntervals": 0,
+      "ticksSinceFirst": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "relativeToFirstPS": {
+        "min": -4922.448979591836,
+        "median": -2353.0612244897957,
+        "max": 0
+      },
+      "outsideTimingWindow": 0,
+      "observedToBothPublishedUS": {
+        "min": 16232,
+        "median": 16318,
+        "max": 17936
+      },
+      "observedToNextSourceArmUS": {
+        "min": 23416,
+        "median": 23442,
+        "max": 25362
+      },
+      "concurrentPreparations": 3,
+      "preparationOverlapUS": {
+        "min": 6055,
+        "median": 6076,
+        "max": 6282
+      },
+      "listenerReadyToArmUS": {
+        "min": 265,
+        "median": 320,
+        "max": 455
+      },
+      "readoutOverlapUS": {
+        "min": 11923,
+        "median": 12286,
+        "max": 13562
+      },
+      "dmaTrace": true,
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 4,
+        "median": 32.5,
+        "max": 41
+      },
+      "progressWindows": 16,
+      "progressOverlapUS": {
+        "min": 237,
+        "median": 356.5,
+        "max": 476
+      },
+      "concurrentDMAPairs": 4,
+      "samplePhaseMeasured": false
+    },
+    {
+      "sourcePort": 2,
+      "listenerPort": 3,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": true,
+      "points": 65536,
+      "segments": 2,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 64,
+      "completedPairs": 64,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 128,
+      "physicalWindowReads": 512,
+      "intervals": 127,
+      "intervalErrorTicks": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "listenerLeadUS": {
+        "min": 19,
+        "median": 286.5,
+        "max": 117833
+      },
+      "nonzeroIntervals": 0,
+      "ticksSinceFirst": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "relativeToFirstPS": {
+        "min": -318.3673469387759,
+        "median": 3136.734693877551,
+        "max": 6028.571428571428
+      },
+      "outsideTimingWindow": 0,
+      "observedToBothPublishedUS": {
+        "min": 14339,
+        "median": 16790,
+        "max": 18624
+      },
+      "observedToNextSourceArmUS": {
+        "min": 21151,
+        "median": 24015,
+        "max": 26161
+      },
+      "concurrentPreparations": 63,
+      "preparationOverlapUS": {
+        "min": 5832,
+        "median": 6287,
+        "max": 6540
+      },
+      "listenerReadyToArmUS": {
+        "min": 128,
+        "median": 396,
+        "max": 608
+      },
+      "readoutOverlapUS": {
+        "min": 10018,
+        "median": 12564,
+        "max": 13715
+      },
+      "dmaTrace": true,
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 3,
+        "median": 36.5,
+        "max": 93
+      },
+      "progressWindows": 256,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 411,
+        "max": 481
+      },
+      "concurrentDMAPairs": 52,
+      "samplePhaseMeasured": false
+    },
+    {
+      "sourcePort": 3,
+      "listenerPort": 2,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": true,
+      "points": 4096,
+      "segments": 1,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 3,
+      "completedPairs": 3,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 3,
+      "physicalWindowReads": 12,
+      "intervals": 2,
+      "intervalErrorTicks": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "listenerLeadUS": {
+        "min": 89,
+        "median": 236,
+        "max": 116011
+      },
+      "nonzeroIntervals": 0,
+      "ticksSinceFirst": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "relativeToFirstPS": {
+        "min": -3996.116504854369,
+        "median": -702.9126213592235,
+        "max": 0
+      },
+      "outsideTimingWindow": 0,
+      "observedToBothPublishedUS": {
+        "min": 8733,
+        "median": 9019,
+        "max": 9686
+      },
+      "observedToNextSourceArmUS": {
+        "min": 15587,
+        "median": 16308,
+        "max": 17029
+      },
+      "concurrentPreparations": 2,
+      "preparationOverlapUS": {
+        "min": 5547,
+        "median": 5886.5,
+        "max": 6226
+      },
+      "listenerReadyToArmUS": {
+        "min": 193,
+        "median": 264,
+        "max": 335
+      },
+      "readoutOverlapUS": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "dmaTrace": true,
+      "gatedReadout": false,
+      "readReleaseDifferenceUS": null,
+      "progressWindows": 0,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "concurrentDMAPairs": 0,
+      "samplePhaseMeasured": false
+    }
+  ],
+  "abortedBatch": {
+    "sourcePort": 3,
+    "listenerPort": 2,
+    "points": 65536,
+    "segments": 2,
+    "arm": 40,
+    "verifiedThrough": 110,
+    "failedOrdinal": 111,
+    "listenerState": 14,
+    "listenerSeenMask": 32,
+    "listenerFrontReleased": false,
+    "sourceFrontReleased": true,
+    "pciCommand": [
+      0,
+      0
+    ],
+    "retained": false,
+    "validExport": false
+  }
+}

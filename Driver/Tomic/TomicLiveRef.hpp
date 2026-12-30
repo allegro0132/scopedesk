@@ -50,7 +50,8 @@ using Reader=fast::SlotReader<1>;
 // The publisher is outside the frame. Only the host can acknowledge
 // a copied frame using its distinct, writable control descriptor.
 struct Page {
-    uint64_t contents[PXIeLiveBusOffset/8]{};
+    uint64_t contents[PXIeLiveDMAOffset/8]{};
+    PXIeLiveDMATrace trace{};
     PXIeLiveBusStamp bus{};
     PXIeLiveRefTrailer trailer{};
     void clear() {__builtin_memset(contents,0,sizeof contents);}
@@ -58,11 +59,49 @@ struct Page {
 constexpr unsigned tile=PXIeLiveRefTile, limit=PXIeLiveRefLimit*tile;
 constexpr unsigned words=PXIeLiveRefWords, overlap=PXIeStreamOverlap/8;
 static_assert(sizeof(Page)>=(words+limit)*8 && words==32 && tile==2048);
+static_assert(__builtin_offsetof(Page,trace)==PXIeLiveDMAOffset && sizeof(PXIeLiveDMATrace)==448);
 static_assert(__builtin_offsetof(Page,bus)==PXIeLiveBusOffset && sizeof(PXIeLiveBusStamp)==64);
 static_assert(sizeof(Page)==PXIeLiveRefDataBytes && __builtin_offsetof(Page,trailer)==PXIeLiveRefTrailerOffset &&
               PXIeLiveRefTrailerOffset+sizeof(PXIeLiveRefTrailer)==PXIeLiveRefDataBytes);
 static_assert(Reader::span==2u*PXIeCrossStride && overlap==32);
-static_assert(PXIeLiveRefPairWords==40 && (PXIeLiveRefPairWords+2u*limit)*8<=PXIeLiveBusOffset);
+static_assert(PXIeLiveRefPairWords==40 && (PXIeLiveRefPairWords+2u*limit)*8<=PXIeLiveDMAOffset);
+
+// A diagnostic step has two mandatory 30 ms DAC dwells. That places
+// the listener's readout long before the sender's. Only the explicit
+// disconnected readout test waits for the other STOP. Neither device
+// is open at this point, and this wait cannot request any PCI access.
+template<class Timer> bool awaitRead(Timer &timer,PXIeLiveDMATrace &trace,
+                                    const PXIeLiveRefControl &control,uint32_t ordinal,
+                                    uint64_t captured,const uint32_t *online) {
+    if (!ordinal || !captured || !online || PXIeLiveParked(&trace)>=ordinal ||
+        PXIeLiveReadPermit(&control)>=ordinal || PXIeLiveWantsPairedReads(&control)!=1) return false;
+    PXIeLivePark(&trace,ordinal);
+    for (unsigned i=0;i<1800;++i) {
+        const auto now=timer.nowUS();
+        if (now<captured || now-captured>=PXIeLiveGateUS || !__atomic_load_n(online,__ATOMIC_ACQUIRE) ||
+            PXIeLiveRefCancelled(&control) || PXIeLiveWantsPairedReads(&control)!=1) return false;
+        const auto permit=PXIeLiveReadPermit(&control);
+        if (permit==ordinal) {
+            trace.releasedUS=timer.nowUS();
+            return trace.releasedUS>=now && trace.releasedUS-captured<PXIeLiveGateUS;
+        }
+        if (permit>ordinal) return false;
+        timer.delayUS(80);
+    }
+    return false;
+}
+template<class Wave> bool traceRead(PXIeLiveDMATrace &log,const Wave &w,uint64_t start,uint64_t end) {
+    if (!w.traceLive || !w.liveRefWindow || log.count>=PXIeLiveDMAMax || !start || end<start ||
+        (log.count && log.slots[log.count-1].doneUS>start)) return false;
+    auto slot=w.progress;
+    slot.index=log.count;
+    slot.bytes=w.limit;
+    if (!PXIeRollingDMAValid(&slot,log.count,w.limit,start,end,w.bus.masterUS)) return false;
+    log.masterUS[log.count]=w.bus.masterUS;
+    log.slots[log.count++]=slot;
+    return true;
+}
+
 
 // Only empty object shells live across an ACK. There are distinct sets for
 // timestamps, the witness and the chosen frame size. Never hold a Mapping,

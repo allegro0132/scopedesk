@@ -1557,6 +1557,16 @@ struct DeskLiveRefDetails:View {
                 .accessibilityIdentifier("desk.liveRef.receiverTime")
                 Text(L("{0} tick changes in {1} intervals",shared.tickChanges,shared.comparisons))
                     .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
+                if let us=shared.latestRearmUS {
+                    Text(L("Rearm · {0} ms",String(format:"%.2f",Double(us)/1000)))
+                        .help(L("From source completion detection to the next source arm, including both cards."))
+                        .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
+                }
+                if shared.readouts>0 {
+                    Text(L("DMA progress overlap · {0}/{1}",shared.overlapping,shared.readouts))
+                        .help(L("Pairs with overlapping byte-count progress on both cards. A short read can finish between polls."))
+                        .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
+                }
                 if let timing=rx.presentation?.timing {
                     if let ps=timing.relativePS {
                         Text(L("Since first pair · {0} ticks · {1} ns",timing.deltaTicks,String(format:"%+.3f",ps/1000)))

@@ -80,7 +80,7 @@ def parts(middle, points, quarter, slots, stop):
                 boundary+n <= min(start+3*length, written), "split DMA")
         return 2
     require(base <= witness and witness+16640 <= base+length, "witness")
-    return count(base, length) + count(witness, 16640)
+    return [16640]*count(witness, 16640) + [length]*count(base, length)
 
 
 def segments(p, lo, hi, row, side, q, hold, points):
@@ -90,7 +90,7 @@ def segments(p, lo, hi, row, side, q, hold, points):
     raw = p[16:21]+p[32:37]
     if slots == 2 and raw[4] >> 61 == 2 and raw[5] >> 61 == 4:
         raw[4], raw[5] = raw[5], raw[4]
-    refs, fine_ps = [], []
+    refs, fine_ps, sizes = [], [], []
     lower, upper = lo[6] & 65535, lo[6] >> 16
     reads = [lo[37], hi[37]] if slots == 2 else [hi[3]]
     require(sum(reads) == hi[3], "total reads")
@@ -128,10 +128,40 @@ def segments(p, lo, hi, row, side, q, hold, points):
             phase = (fine >> 8 & 15)*width - fraction
             fine_ps.append(400*phase/width)
             middle = (dt*16*width + phase)//(2*width)
-        require(parts(middle, points, q, slots, stop) == reads[i], "physical reads")
+        sizes_here = parts(middle, points, q, slots, stop)
+        require(len(sizes_here) == reads[i], "physical reads")
+        sizes.extend(sizes_here)
         refs.append(ref)
     require(p[15] == refs[-1] and (slots > 1 or side+"First" not in row), "last reference")
-    return refs, fine_ps
+    return refs, fine_ps, sizes
+
+
+def transfer(meta, ordinal, cycle, sizes, maximum, gated):
+    release = meta["releasedUS"]
+    require(uint(meta["ordinal"]) and meta["ordinal"] == ordinal and uint(release), "DMA identity")
+    start, end = cycle["capturedUS"], cycle["readUS"]
+    require(start <= release <= end and release-start < 135000 if gated and sizes else release == 0,
+            "DMA barrier")
+    slots = meta["windows"]
+    require(type(slots) is list and len(slots) == len(sizes) <= 8, "DMA count")
+    previous = max(start, release)
+    peak = 0
+    interior = []
+    for index, (s, width) in enumerate(zip(slots, sizes)):
+        require(all(uint(v) for v in s.values()) and s["index"] == index and s["bytes"] == width,
+                "DMA geometry")
+        issued, done, master = s["issuedUS"], s["doneUS"], s["masterUS"]
+        require(previous <= issued < done <= end and done-issued <= master < 30000, "DMA clocks")
+        minimum, last = s["firstBytes"], s["lastBytes"]
+        a, b = s["firstUS"], s["lastUS"]
+        require((0 < minimum <= last < width and issued <= a <= b <= done) or
+                not (minimum or last or a or b), "DMA byte progress")
+        if minimum < last and a < b:
+            interior.append((a, b))
+        previous = done
+        peak = max(peak, master)
+    require(peak == maximum, "DMA master duration")
+    return interior
 
 
 def local(doc, row, side, prior, first):
@@ -178,7 +208,7 @@ def local(doc, row, side, prior, first):
                 p[7] == 0x10000000a and hi[8] & 0x400 and not hi[8] & ~0x468 and
                 p[11] == (32 if rx else 40)*slots and 0 < hi[12] < 50000 and not p[13] and
                 p[23] == 0x400000001 and not p[29] and p[30] == slots and 0 < lo[31] < 50000, "transfer")
-        refs, fine_ps = segments(p, lo, hi, row, side, quarter, hold, points)
+        refs, fine_ps, sizes = segments(p, lo, hi, row, side, quarter, hold, points)
     else:
         require(p[3] == p[11] == hi[12] == lo[31] == 0 and not any(p[15:21]+p[32:]) and
                 p[23] == 0x300000001 and hi[6] == 0x7d7f and p[7] == 0x100000005 and
@@ -187,8 +217,8 @@ def local(doc, row, side, prior, first):
                 (not p[13] or p[29] <= p[13] < LIMIT and not p[13] % 8) and
                 not any(side+k in row for k in ("First", "REF")), "quiet state")
         require(lo[4] < bound if cancel else (3700000 <= lo[4] if rx else 3430000 <= lo[4] < bound), "expiry")
-        refs, fine_ps = [], []
-    return dict(frame=aux, refs=refs, fine=fine_ps, last=p[15] if hit else p[14], levels=p[5],
+        refs, fine_ps, sizes = [], [], []
+    return dict(frame=aux, sizes=sizes, maximum=hi[12], refs=refs, fine=fine_ps, last=p[15] if hit else p[14], levels=p[5],
                 ticket=p[2], route=stamp["code"], layout=(quarter, hold), reads=hi[3])
 
 
@@ -211,6 +241,10 @@ def audit(doc):
     sequence = reads = partial = cancelled = 0
     leads, errors, tails, gaps = [], [], [], []
     setup_overlap, ready_to_arm, read_overlap = [], [], []
+    progress, counts, releases = [], [], []
+    detailed = "sourceDMA" in rows[0]
+    gated = bool(detailed and rows[0]["sourceDMA"]["releasedUS"])
+    require(not gated or diag, "paired readout gate requires a diagnostic")
     first = None
     movements, changes = [], []
     prior = [None, None]
@@ -229,6 +263,23 @@ def audit(doc):
         tx, rx = [local(doc, row, side, prior[j], rows[0]["ab"[j]]["ordinal"]) for j, side in enumerate(CYCLES)]
         require(tx["layout"] == rx["layout"] and len(tx["refs"]) == len(rx["refs"]), "pair geometry")
         x, y = row["sourceCycle"], row["listenerCycle"]
+        require(all((key+"DMA" in row) == detailed for key in CYCLES) and
+                ("dmaProgressOverlapUS" in row) == (detailed and row["hit"]), "paired DMA metadata")
+        if detailed:
+            spans = [transfer(row[side+"DMA"], row[side+"Cycle"]["ordinal"], row[side+"Cycle"],
+                              channel["sizes"], channel["maximum"], gated)
+                     for side, channel in zip(CYCLES, (tx, rx))]
+            if row["hit"]:
+                if gated:
+                    left, right = (row[side+"DMA"]["releasedUS"] for side in CYCLES)
+                    require(min(left, right) >= max(x["capturedUS"], y["capturedUS"]), "early gate")
+                    releases.append(abs(left-right))
+                overlap = sum(max(0, min(j, l)-max(i, k))
+                              for i, j in spans[0] for k, l in spans[1])
+                require(uint(row["dmaProgressOverlapUS"]) and row["dmaProgressOverlapUS"] == overlap,
+                        "DMA overlap")
+                progress.append(overlap)
+                counts.extend(map(len, spans))
         lead = a["enabledUS"]-b["readyUS"]
         require(y["armedUS"] <= b["readyUS"] <= y["observedUS"] and
                 x["beganUS"] <= a["enabledUS"] <= x["armedUS"] and
@@ -298,6 +349,9 @@ def audit(doc):
                 observedToBothPublishedUS=stats(tails), observedToNextSourceArmUS=stats(gaps),
                 concurrentPreparations=sum(v>0 for v in setup_overlap), preparationOverlapUS=stats(setup_overlap),
                 listenerReadyToArmUS=stats(ready_to_arm), readoutOverlapUS=stats(read_overlap),
+                dmaTrace=detailed, gatedReadout=gated, readReleaseDifferenceUS=stats(releases),
+                progressWindows=sum(counts) if detailed else None, progressOverlapUS=stats(progress),
+                concurrentDMAPairs=sum(x > 0 for x in progress) if detailed else None,
                 samplePhaseMeasured=False)
 
 

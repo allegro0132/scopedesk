@@ -31,6 +31,28 @@ typedef struct PXIeRollingDMA {
     uint64_t issuedUS, firstUS, lastUS, doneUS;
     uint32_t firstBytes, lastBytes, index, bytes;
 } PXIeRollingDMA;
+// Live shares only the TTC interval format with the rolling transport.
+// Kept in the unused part of the read-only CPU descriptor. Each segment
+// has a witness and a full window, either of which may straddle a wrap.
+enum { PXIeLiveDMAProtocol=1, PXIeLiveDMAMax=8,
+       PXIeLiveDMAOffset=PXIeLiveBusOffset-448, PXIeLiveGateUS=135000 };
+typedef struct {
+    uint32_t parked, version, ordinal, count;
+    uint64_t releasedUS, entry;
+    PXIeRollingDMA slots[PXIeLiveDMAMax];
+    uint32_t masterUS[PXIeLiveDMAMax];
+} PXIeLiveDMATrace;
+static inline uint32_t PXIeLiveParked(const PXIeLiveDMATrace *t) {
+    return __atomic_load_n(&t->parked,__ATOMIC_ACQUIRE);
+}
+static inline void PXIeLivePark(PXIeLiveDMATrace *t,uint32_t ordinal) {
+    __atomic_store_n(&t->parked,ordinal,__ATOMIC_RELEASE);
+}
+static inline uint32_t PXIeLiveWindow(const PXIeLiveDMATrace *t,uint32_t i,PXIeRollingDMA *out) {
+    if (!out || !t || i>=t->count || t->count>PXIeLiveDMAMax) return 0;
+    *out=t->slots[i];
+    return t->masterUS[i];
+}
 typedef struct PXIeRollingTransfers {
     uint64_t format;
     PXIeRollingDMA slot[PXIeBulkSlots];

@@ -309,6 +309,96 @@ extension FleetDesktopTests {
         precondition(panel.reserved.isEmpty && panel.liveSources.isEmpty && rx.canShare(panel))
         return panel
     }
+    static func stoppedReaders(_ trial:LiveBusPlan)throws {
+        let done=DispatchGroup(),permitted=DispatchSemaphore(value:0)
+        let link=LiveBusExchange(trial,parent:StreamStop(),overlap:true,traceDMA:true,gated:true) { frame in
+            precondition(frame.dmaOverlapUS==70)
+            return frame.sequence<5
+        }
+        for leader in [false,true] {
+            done.enter()
+            let worker=Thread {
+                defer {done.leave()}
+                let s=leader ? trial.source:trial.listener
+                do {
+                    let started=try link.join(s)
+                    precondition(started)
+                    var c=PXIeLiveRefControl()
+                    PXIeLivePairReads(&c)
+                    for n in 1...5 {
+                        let (f,proof)=try BusMock.make(s,n,source:leader)
+                        let ordinal=f.ordinal,old=n==1 ? 0:UInt32(ordinal-1)
+                        if leader {
+                            if n>1 {
+                                try link.prepare(ordinal,&c)
+                                PXIeLiveRefAcknowledge(&c,old)
+                            }
+                            let granted=try link.permit(ordinal,&c)
+                            precondition(granted)
+                            permitted.signal()
+                            Thread.sleep(forTimeInterval:0.003)
+                        } else {
+                            PXIeLiveRefAcknowledge(&c,old)
+                            try withUnsafePointer(to:proof) {try link.poll(s,$0,ordinal:ordinal,previous:old)}
+                            // The sender cannot park before receiving our state-5 stamp.
+                            precondition(permitted.wait(timeout:.now()+1) == .success)
+                        }
+                        var h=f.header
+                        h[3]=2<<32
+                        h[12]=(100<<32)|13
+                        var frame=LiveRefFrame(settings:s,ordinal:ordinal,scales:f.scales,activeMV:40,
+                            rearmMV:65,timing:f.timing,header:h,bytes:f.bytes,cycle:f.cycle)
+                        var trace=PXIeLiveDMATrace()
+                        trace.ordinal=UInt32(ordinal);trace.count=2;trace.entry=s.id.registryID
+                        trace.version=UInt32(PXIeLiveDMAProtocol)
+                        PXIeLivePark(&trace,UInt32(ordinal))
+                        for _ in 0..<2 {
+                            try link.parked(s,&trace,ordinal:ordinal,previous:old,control:&c)
+                            precondition(PXIeLiveReadPermit(&c)==ordinal)
+                        }
+                        trace.releasedUS=f.cycle!.capturedUS+1
+                        let begin=trace.releasedUS+(leader ? 10:15)
+                        for i in 0..<2 {
+                            let t=begin+UInt64(150*i)
+                            let sample=PXIeRollingDMA(issuedUS:t,firstUS:t+20,lastUS:t+60,doneUS:t+90,
+                                firstBytes:128,lastBytes:1152,index:UInt32(i),
+                                bytes:UInt32(i==0 ? PXIeWaveBytes:PXIeStreamWindowBytes))
+                            if i==0 {trace.slots.0=sample;trace.masterUS.0=100}
+                            else {trace.slots.1=sample;trace.masterUS.1=100}
+                        }
+                        for j in 0..<13 {
+                            var bad=trace
+                            switch j {
+                            case 0: bad.version=0
+                            case 1: bad.entry=0
+                            case 2: bad.ordinal+=1
+                            case 3: bad.parked=0
+                            case 4: bad.count=9
+                            case 5: bad.slots.1.lastBytes=1
+                            case 6: bad.slots.0.index=1
+                            case 7: bad.slots.0.bytes=8192
+                            case 8: bad.slots.1.issuedUS=begin
+                            case 9: bad.slots.1.doneUS+=400
+                            case 10: bad.masterUS.0=30
+                            case 11: bad.masterUS.1=102
+                            default: bad.releasedUS=0
+                            }
+                            do {
+                                _=try LiveBusTransfer(&bad,frame,gated:true)
+                                preconditionFailure("Accepted bad DMA receipt")
+                            } catch {}
+                        }
+                        frame.transfer=try LiveBusTransfer(&trace,frame,gated:true)
+                        let more=try link.accept(frame,proof)
+                        precondition(more==(n<5))
+                    }
+                } catch {link.abort(s.id,error)}
+            }
+            worker.start()
+        }
+        precondition(done.wait(timeout:.now()+3) == .success && link.failure==nil)
+        print("Live readers: 5 paired gates, 20 guarded windows and 130 damaged receipts passed")
+    }
     static func quietBus(_ plan:LiveBusPlan,cancel:Bool,overlap:Bool=false)throws {
         let done=DispatchGroup(),armed=DispatchSemaphore(value:0)
         let stop=StreamStop()
@@ -464,6 +554,10 @@ extension FleetDesktopTests {
         let cmd=["live-bus-test-disconnected","9","0x1c8","273","10","0x1c9","274","1","falling","40","4096","4","pre50"]
         let (trial,n)=try checked {try LiveBusCLI.parse(cmd,lead:leader,peer:peer)}
         precondition(trial.source.diagnostic && n==4 && trial.listener.io.coarse && !trial.listener.diagnostic)
+        var paired=cmd;paired[0]="live-bus-dma-disconnected"
+        let (stopped,arms)=try checked {try LiveBusCLI.parse(paired,lead:leader,peer:peer)}
+        precondition(stopped==trial && arms==n)
+        try checked {try stoppedReaders(stopped)}
         var normal=cmd;normal[0]="live-bus"
         let (plan,_)=try checked {try LiveBusCLI.parse(normal,lead:leader,peer:peer)}
         try checked {try phaseBus(plan)}

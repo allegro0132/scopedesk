@@ -64,7 +64,73 @@ struct JointRefBus:IOBus {
     }
 };
 
+static void stoppedReadTests() {
+    struct Clock {
+        PXIeLiveRefControl control{};
+        uint32_t online=1;
+        unsigned mode=0;
+        uint64_t now=1000;
+        uint64_t nowUS() const {return now;}
+        void delayUS(unsigned u) {
+            now+=u;
+            if (now>=31000 && !PXIeLiveReadPermit(&control)) {
+                if (!mode) PXIeLivePermitRead(&control,7);
+                if (mode==1) PXIeLivePermitRead(&control,8);
+                if (mode==2) PXIeLiveRefCancel(&control);
+                if (mode==3) online=0;
+                if (mode==4) control.pairReads=0;
+            }
+        }
+    };
+    for (unsigned mode=0;mode<10;++mode) {
+        Clock clock;
+        clock.mode=mode;
+        auto &c=clock.control;
+        PXIeLiveDMATrace trace{};
+        if (mode!=6) PXIeLivePairReads(&c);
+        if (mode==7) PXIeLivePermitRead(&c,7);
+        if (mode==8) PXIeLivePark(&trace,7);
+        if (mode==9) PXIeLivePermitRead(&c,6);
+        const bool ok=lr::awaitRead(clock,trace,c,7,1000,&clock.online);
+        assert(ok==(!mode) && (ok ? trace.releasedUS>=31000:!trace.releasedUS));
+        assert(clock.now<=1000+PXIeLiveGateUS+80);
+    }
+    struct Window {
+        bool traceLive=true,liveRefWindow=true;
+        unsigned limit=16640;
+        struct {unsigned masterUS=300;} bus;
+        PXIeRollingDMA progress{100,155,211,333,128,1024,0,0};
+    } w;
+    PXIeLiveDMATrace trace{};
+    for (unsigned i=0;i<8;++i) {
+        const auto t=i*500u;
+        assert(lr::traceRead(trace,w,t+80,t+400));
+        PXIeRollingDMA slot{};
+        assert(PXIeLiveWindow(&trace,i,&slot)==300 && slot.firstUS==t+155 && slot.index==i);
+        assert(!lr::traceRead(trace,w,t+80,t+400));
+        w.progress.issuedUS+=500;w.progress.doneUS+=500;
+        w.progress.firstUS+=500;w.progress.lastUS+=500;
+    }
+    assert(!lr::traceRead(trace,w,4080,4400));
+    trace.count=0;
+    for (unsigned i=0;i<9;++i) {
+        auto bad=w;
+        if (i==0) bad.traceLive=false;
+        if (i==1) bad.liveRefWindow=false;
+        if (i==2) bad.bus.masterUS=1;
+        if (i==3) bad.bus.masterUS=30000;
+        if (i==4) bad.progress.firstBytes=1025;
+        if (i==5) bad.progress.lastBytes=16640;
+        if (i==6) bad.progress.lastUS=4154;
+        if (i==7) bad.progress.doneUS=4401;
+        if (i==8) bad.progress.issuedUS=4079;
+        assert(!lr::traceRead(trace,bad,4080,4400) && !trace.count);
+    }
+    puts("Live stopped readout: 10 barriers, 8 ordered windows and 9 invalid byte clocks passed");
+}
+
 template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal,Reader read,std::ofstream &file) {
+    stoppedReadTests();
     for (unsigned mode=0;mode<=20;++mode) {
         const bool listener=mode==0 || mode==6 || mode==8 || mode==9;
         const bool step=mode==13;

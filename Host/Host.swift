@@ -190,7 +190,7 @@ enum PXIeHost {
         help += "\nPXIeHost live-phase-home <port ID service>"
         help += "\nPXIeHost live-phase-test-disconnected <source port ID service> <listener port ID service> center|pilot|home"
         help += "\nPXIeHost live-bus <source port ID service> <listener port ID service> 0|1|trig rising|falling <mV> 4096|16384|65536 <1..1000 arms> pre25|pre50|pre75 [width] [holdoff] [pair] [reject-hf|reject-lf] [band175|band300]"
-        help += "\nUse live-bus-test-disconnected with both modules disconnected, CH 0 or 1, -40 mV rising or +40 mV falling, up to 64 arms. Both commands reserve PXI_Trig0 exclusively."
+        help += "\nUse live-bus-test-disconnected with both modules disconnected, CH 0 or 1, -40 mV rising or +40 mV falling, up to 64 arms. Use live-bus-dma-disconnected for the same test with a barrier before DMA. All reserve PXI_Trig0 exclusively."
         help += "\nPXIeHost live-ref-fast <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> 4096|16384|65536 <1..1000 arms>    Ctrl-C requests STOP."
         help += "\nFront I/O requires pre25|pre50|pre75. Use ttl for a digital input. TRIG uses 25 mV steps. Append [reject-hf|reject-lf] [out0:EVENT|out1:EVENT] [clk-out] [band175|band300] last. Match the prepared bandwidth, including for disconnected benchmarks. Outputs are active during acquisition only."
         help += "\nEVENT is advance-ready, start-ready, started, done, end-record, arm-ready, reference-ready, acquisition-running, acquisition-active or reference-trigger. The last requires CH 0/1, TRIG or pfi0-tdc."
@@ -386,7 +386,7 @@ enum PXIeHost {
             try emit(LivePhaseRun.restoreOne(try LiveRefCLI.pin(args),generation:FleetNative.coordinator.generation))
         case ("live-phase-test-disconnected",8):
             try emit(LivePhaseRun.cli(args))
-        case ("live-bus",13...18),("live-bus-test-disconnected",13...18):
+        case ("live-bus",13...18),("live-bus-test-disconnected",13...18),("live-bus-dma-disconnected",13...18):
             try emit(interruptibleStream {try LiveBusCLI.run(args,stop:$0)})
         case ("live-ref",9...11),("live-ref-hold",9...11),("live-ref-clock",12),("live-ref-fast",9...17),("live-ref-test-disconnected",9...10),
              ("live-ref-span-disconnected",9...11),("live-ref-bench-disconnected",9...15):

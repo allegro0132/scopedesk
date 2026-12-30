@@ -1163,6 +1163,13 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
     auto *s=probe->ivars;
     auto &page=*client->refPage;
     auto *mailbox=&page.trailer;
+    const auto liveRole=pxieLiveBusRole(request.io);
+    const bool monitor=request.batch && liveRole;
+    const auto pairReads=request.batch ? PXIeLiveWantsPairedReads(client->refStop):0u;
+    if (pairReads && (pairReads!=1 || !monitor || PXIeLiveReadPermit(client->refStop) ||
+                 (liveRole==PXIeLiveBusSource && (!request.test || request.io>>16!=0x53ac)) ||
+                 (liveRole==PXIeLiveBusListener && (!request.hold || request.test))))
+        return kIOReturnBadArgument;
     uint32_t previous=0;
     if (request.batch) {
         previous=PXIeLiveRefPublished(mailbox);
@@ -1254,14 +1261,33 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             pci->Close(probe);
         }
         const auto captured=port.nowUS();
+        if (good && monitor) {
+            auto &trace=page.trace;
+            trace.version=0;
+            trace.ordinal=request.ordinal;
+            trace.count=0;
+            trace.releasedUS=0;
+            trace.entry=s->attachment.entry;
+            if (pairReads && sweep->hit())
+                good=!s->quarantine && sweep->result.restored() &&
+                    ref::awaitRead(port,trace,*client->refStop,request.ordinal,captured,&s->online);
+        }
         if (good && !request.clockSource()) {
             // Do not carry a 64 KiB witness pool into the 512 KiB reader.
             // Both waveforms validate their own mapping and PCI restore.
             if (request.batch) {
                 BufferConnection access(probe);
                 const auto prior=objects.reads();
-                good=sweep->read([&](auto &wave){return objects.read(wave,access);}) &&
-                    objects.reads()==prior+sweep->reader.transfers;
+                good=sweep->read([&](auto &wave) {
+                    if (!monitor) return objects.read(wave,access);
+                    wave.traceLive=true;
+                    const auto startRead=port.nowUS();
+                    return objects.read(wave,access) &&
+                        ref::traceRead(page.trace,wave,startRead,port.nowUS());
+                }) && objects.reads()==prior+sweep->reader.transfers;
+                if (good && monitor && page.trace.count==sweep->reader.transfers)
+                    page.trace.version=PXIeLiveDMAProtocol;
+                else if (monitor) good=false;
             } else if (request.tiles==1) {
                 BufferInput input(probe);
                 good=sweep->read([&](auto &wave){return input.read(wave);});
@@ -3231,7 +3257,8 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeLiveStepPilotProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveStepPilotProtocol):0u) &&
                 put(fields,"PXIeLivePilotProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLivePilotProtocol):0u) &&
                 put(fields,"PXIeLivePhaseProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLivePhaseVersion):0u) &&
-                put(fields,"PXIeLiveBusOverlap",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveBusOverlapProtocol):0u) &&
+                put(fields,"PXIeLiveBusDMA",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveDMAProtocol):0u) &&
+            put(fields,"PXIeLiveBusOverlap",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveBusOverlapProtocol):0u) &&
                 put(fields,"PXIeLiveBusProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveBusProtocol):0u) &&
                 put(fields,"PXIeLiveClockProtocol",r->ok() ? 2u:0u) &&
                 put(fields,"PXIeParallelBuffer",r->ok() ? 1u:0u) &&

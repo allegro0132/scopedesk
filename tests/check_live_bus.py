@@ -100,12 +100,75 @@ def reject(d):
     raise AssertionError("accepted a damaged pair")
 
 
+def traced(d):
+    n, slots = d["points"], d["segments"]
+    for r in d["arms"]:
+        for side in ("source", "listener"):
+            c = r[side+"Cycle"]
+            windows = []
+            if r["hit"]:
+                for i in range(2*slots):
+                    width = 16640 if i % 2 == 0 else 30976 if n == 4096 else n*4+256
+                    t = c["capturedUS"] + 48*i + (1 if side == "source" else 4)
+                    windows.append(dict(index=i, bytes=width, issuedUS=t, firstBytes=256,
+                                        firstUS=t+7, lastUS=t+27, doneUS=t+36, lastBytes=768, masterUS=111))
+            r[side+"DMA"] = dict(ordinal=c["ordinal"], releasedUS=0, windows=windows)
+        if r["hit"]:
+            r["dmaProgressOverlapUS"] = slots*2*17
+    return d
+
+
+def check_trace(doc):
+    d = traced(deepcopy(doc))
+    pairs = len(d["arms"]) if d["arms"][0]["hit"] else 0
+    result = audit(d)
+    require(result["concurrentDMAPairs"] == pairs and
+            result["progressWindows"] == result["physicalWindowReads"], "observed intervals")
+    cases = 0
+    if pairs:
+        changed = deepcopy(d)
+        for w in changed["arms"][0]["sourceDMA"]["windows"]:
+            w["firstBytes"] = w["lastBytes"] = w["firstUS"] = w["lastUS"] = 0
+        changed["arms"][0]["dmaProgressOverlapUS"] = 0
+        require(audit(changed)["concurrentDMAPairs"] == pairs-1, "no progress observed")
+        for side in ("sourceDMA", "listenerDMA"):
+            for index, window in enumerate(d["arms"][0][side]["windows"]):
+                for k in window:
+                    bad = deepcopy(d)
+                    bad["arms"][0][side]["windows"][index][k] = -1
+                    reject(bad)
+                    cases += 1
+                for k, v in (("index", 8), ("firstBytes", 900), ("bytes", 512),
+                             ("firstUS", window["doneUS"]), ("lastUS", window["issuedUS"]),
+                             ("lastBytes", window["bytes"]), ("masterUS", 112)):
+                    bad = deepcopy(d)
+                    bad["arms"][0][side]["windows"][index][k] = v
+                    reject(bad)
+                    cases += 1
+        for k, v in (("ordinal", 0), ("releasedUS", 1), ("windows", [])):
+            bad = deepcopy(d)
+            bad["arms"][0]["sourceDMA"][k] = v
+            reject(bad)
+            cases += 1
+        bad = deepcopy(d)
+        bad["arms"][0]["dmaProgressOverlapUS"] += 1
+        reject(bad)
+        cases += 1
+    for side in ("sourceDMA", "listenerDMA"):
+        bad = deepcopy(d)
+        del bad["arms"][-1][side]
+        reject(bad)
+        cases += 1
+    return cases
+
+
 def main():
     cases = 0
     for n in (4096, 16384, 65536):
         for slots in (1, 2):
             for hit, stop in ((True, False), (False, False), (False, True)):
                 d = session(n, slots, hit, stop)
+                cases += check_trace(d)
                 result = audit(d)
                 require(result["physicalWindowReads"] == 8*slots*int(hit), "read count")
                 for key, val in (("samplePhaseVerified", True), ("reference", "CLK IN"), ("route", "PXI_Trig1"),

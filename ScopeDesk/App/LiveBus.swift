@@ -135,6 +135,79 @@ struct LiveBusReceipt:Sendable,Encodable,Equatable {
     }
 }
 
+/// Each interval is inside a single, stopped-record waveform DMA.
+/// The two interior times bracket different, incomplete TTC byte counts.
+/// The outer issue/done bounds alone do not establish concurrent progress.
+struct LiveBusTransfer:Sendable,Encodable {
+    struct Window:Sendable,Encodable {
+        let index,bytes,firstBytes,lastBytes,masterUS:UInt32
+        let issuedUS,firstUS,lastUS,doneUS:UInt64
+        init(_ slot:PXIeRollingDMA,_ master:UInt32) {
+            index=slot.index;bytes=slot.bytes
+            firstBytes=slot.firstBytes;lastBytes=slot.lastBytes;masterUS=master
+            issuedUS=slot.issuedUS;firstUS=slot.firstUS;lastUS=slot.lastUS;doneUS=slot.doneUS
+        }
+        var interior:Bool {firstBytes>0 && firstBytes<lastBytes && firstUS<lastUS}
+    }
+    let ordinal:Int
+    let releasedUS:UInt64
+    let windows:[Window]
+
+    static func sizes(_ frame:LiveRefFrame)throws->[Int] {
+        if !frame.hit {return []}
+        let s=frame.settings,span=PXIeCrossStride*2/s.segments
+        var sizes=[Int]()
+        for f in [frame.firstFrame,frame].compactMap({$0}) {
+            guard let t=f.timing,t.referenceGroup>=s.visibleBefore/2 else {throw LiveRefFrame.invalid}
+            let start=(t.referenceGroup-s.visibleBefore/2)/16*128
+            let anchor=s.points==4096 ? start:(t.referenceGroup/16*16-1024)*8
+            for (offset,width) in [(anchor,PXIeWaveBytes),(start,s.transferGroups*8)] {
+                guard offset>=0,width>0 else {throw LiveRefFrame.invalid}
+                sizes.append(width)
+                if offset%span+width>span {sizes.append(width)}
+            }
+        }
+        return sizes
+    }
+
+    init(_ trace:UnsafePointer<PXIeLiveDMATrace>,_ frame:LiveRefFrame,gated:Bool)throws {
+        let bad=LiveRefFrame.invalid
+        let h=trace.pointee
+        guard frame.settings.io.bus != nil,let t=frame.cycle,frame.header.count>=32,
+              h.version==PXIeLiveDMAProtocol,h.entry==frame.settings.id.registryID,
+              h.ordinal==frame.ordinal,h.count==frame.transfers,h.count<=PXIeLiveDMAMax,
+              gated && frame.hit ? (h.parked==frame.ordinal && h.releasedUS>=t.capturedUS &&
+                  h.releasedUS-t.capturedUS<UInt64(PXIeLiveGateUS) && h.releasedUS<=t.readUS):
+                  (h.releasedUS==0 && (gated ? h.parked<frame.ordinal:h.parked==0))
+        else {throw bad}
+        let sizes=try Self.sizes(frame)
+        guard sizes.count==frame.transfers else {throw bad}
+        var out=[Window]()
+        var start=max(h.releasedUS,t.capturedUS)
+        for (i,n) in sizes.enumerated() {
+            var slot=PXIeRollingDMA()
+            let master=PXIeLiveWindow(trace,UInt32(i),&slot)
+            guard master>0,PXIeRollingDMAValid(&slot,UInt32(i),UInt32(n),start,t.readUS,UInt64(master)) != 0
+            else {throw bad}
+            out.append(Window(slot,master))
+            start=slot.doneUS
+        }
+        guard (out.map(\.masterUS).max() ?? 0)==UInt32(frame.header[12]>>32) else {throw bad}
+        ordinal=frame.ordinal;releasedUS=h.releasedUS;windows=out
+    }
+
+    func progressOverlap(_ other:Self)->UInt64 {
+        var overlap:UInt64=0
+        for a in windows where a.interior {
+            for b in other.windows where b.interior {
+                let lo=max(a.firstUS,b.firstUS),hi=min(a.lastUS,b.lastUS)
+                if lo<hi {overlap+=hi-lo}
+            }
+        }
+        return overlap
+    }
+}
+
 struct LiveBusFrame:Sendable {
     let source,listener:LiveRefFrame
     let tx,rx:LiveBusReceipt
@@ -146,6 +219,10 @@ struct LiveBusFrame:Sendable {
     var cancelled:Bool {source.cancelled || listener.cancelled}
     var partial:Bool {source.partial}
     var listenerLeadUS:UInt64 {tx.enabledUS-rx.readyUS}
+    var dmaOverlapUS:UInt64? {
+        guard hit,let a=source.transfer,let b=listener.transfer else {return nil}
+        return a.progressOverlap(b)
+    }
     struct Anchor:Sendable {
         let ordinal,peerOrdinal,sequence:Int
         let txTick,rxTick:UInt64
@@ -173,6 +250,13 @@ struct LiveBusFrame:Sendable {
               (a.firstFrame != nil)==(b.firstFrame != nil),
               a.hit ? (a.points==a.settings.points && b.points==a.points):a.points==0 && b.points==0,
               !a.hit || (!a.cancelled && !b.cancelled) else {throw bad}
+        guard (a.transfer==nil)==(b.transfer==nil) else {throw bad}
+        if let left=a.transfer,let right=b.transfer {
+            guard left.ordinal==a.ordinal,right.ordinal==b.ordinal,
+                  (left.releasedUS==0 && right.releasedUS==0) ||
+                  (a.settings.diagnostic && a.hit &&
+                   min(left.releasedUS,right.releasedUS)>=max(c.capturedUS,d.capturedUS)) else {throw bad}
+        }
         tx=try LiveBusReceipt(sent,frame:a)
         rx=try LiveBusReceipt(received,frame:b)
         guard tx.peerOrdinal==rx.ordinal,tx.peerReadyUS==rx.readyUS,

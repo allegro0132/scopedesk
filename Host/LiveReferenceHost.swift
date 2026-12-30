@@ -101,6 +101,8 @@ enum LiveRefDrain {
         var seen=PXIeLiveRefPublished(t)
         guard first>0,seen==0 || Int(seen)==first-1,PXIeLiveRefConsumed(control)==seen else {throw bad}
         var last:LiveRefFrame?,again=true
+        let trace=address.advanced(by:PXIeLiveDMAOffset).assumingMemoryBound(to:PXIeLiveDMATrace.self)
+        if bus?.gated==true {PXIeLivePairReads(control)}
         let job=LiveRefCall(call)
         // Do not call outward while the driver is waiting on an ACK
         // unless a full CPU copy and all receipt checks have succeeded.
@@ -109,6 +111,10 @@ enum LiveRefDrain {
                 let number=PXIeLiveRefPublished(t)
                 if number==seen {
                     try bus?.poll(decoder.settings,stamp,ordinal:(last?.ordinal ?? (first-1))+1,previous:seen,control:control)
+                    if let bus,bus.gated {
+                        try bus.parked(decoder.settings,trace,ordinal:(last?.ordinal ?? (first-1))+1,
+                                       previous:seen,control:control)
+                    }
                     // Bound the handoff latency. A final release/acquire
                     // pair covers the race between completion and this poll.
                     if job.joined(waitUS:350) && PXIeLiveRefPublished(t)==seen {break}
@@ -123,9 +129,13 @@ enum LiveRefDrain {
                 guard groups==0 || groups==decoder.settings.points/2 else {throw bad}
                 let bytes=(decoder.settings.headerWords+groups*decoder.settings.segments)*8
                 guard bytes<=PXIeLiveBusOffset else {throw bad}
-                let frame=try decoder.decode(reply,Data(bytes:address,count:bytes),ordinal:ordinal,
+                var frame=try decoder.decode(reply,Data(bytes:address,count:bytes),ordinal:ordinal,
                                              prior:last?.lastReference ?? prior,
                                              stopRequested:stop.requested,cycle:cycle)
+                if let bus,bus.traceDMA {
+                    guard bytes<=PXIeLiveDMAOffset else {throw bad}
+                    frame.transfer=try LiveBusTransfer(trace,frame,gated:bus.gated)
+                }
                 guard PXIeLiveRefPublished(t)==number,last.map({frame.follows($0)}) != false else {throw bad}
                 last=frame
                 if let bus {

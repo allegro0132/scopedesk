@@ -147,6 +147,8 @@ struct LiveBusHistory:Sendable {
     private(set) var source=LiveRefHistory(),listener=LiveRefHistory()
     private(set) var last:LiveBusFrame?
     private(set) var comparisons=0
+    private(set) var readouts=0,overlapping=0
+    private(set) var latestRearmUS:UInt64?
     private(set) var first:LiveBusTiming.Origin?
     private(set) var tickChanges=0
     let calibration:LiveBusTiming.Calibration?
@@ -166,6 +168,13 @@ struct LiveBusHistory:Sendable {
               a.waits==b.waits,a.attempts==b.attempts else {throw LiveRefFrame.invalid}
         if source.hits==0,frame.hit {
             first=LiveBusTiming.Origin(frame.source.firstFrame ?? frame.source,frame.listener.firstFrame ?? frame.listener)
+        }
+        if let overlap=frame.dmaOverlapUS {
+            readouts+=1
+            if overlap>0 {overlapping+=1}
+        }
+        if let previous=last?.source.cycle,let next=frame.source.cycle,next.armedUS>=previous.observedUS {
+            latestRearmUS=next.armedUS-previous.observedUS
         }
         source=a;listener=b;last=frame
         tickChanges+=frame.intervalErrors.filter{$0 != 0}.count

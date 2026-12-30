@@ -15,6 +15,8 @@ final class LiveBusExchange:@unchecked Sendable {
     private let condition=NSCondition()
     private var ended=false
     let overlap:Bool
+    let traceDMA,gated:Bool
+    private var parkedReaders=Set<FleetBinding>()
     private var preparing:Int?
     private var error:(FleetBinding,Error)?
     private var ready:(number:UInt32,time:UInt64)?
@@ -25,9 +27,12 @@ final class LiveBusExchange:@unchecked Sendable {
     private var arriving=Set<FleetBinding>()
     private var round=0
 
-    init(_ plan:LiveBusPlan,parent:StreamStop,overlap:Bool=false,receive:@escaping @Sendable (LiveBusFrame)throws->Bool) {
+    init(_ plan:LiveBusPlan,parent:StreamStop,overlap:Bool=false,
+         traceDMA:Bool=false,gated:Bool=false,receive:@escaping @Sendable (LiveBusFrame)throws->Bool) {
         self.plan=plan;self.parent=parent;submit=receive
         self.overlap=overlap && plan.source.io.key>>16==0x53ac
+        self.traceDMA=traceDMA
+        self.gated=gated
     }
     private func close() {
         ended=true
@@ -138,6 +143,28 @@ final class LiveBusExchange:@unchecked Sendable {
         ready=(marker,stamp.readyUS)
         condition.broadcast()
     }
+    /// The disconnected DMA test synchronizes only stopped readers.
+    /// Each worker retains its own control page. No pointer crosses
+    /// between boards and the barrier cannot release an ARM.
+    func parked(_ setup:LiveRefSettings,_ trace:UnsafePointer<PXIeLiveDMATrace>,ordinal:Int,
+                previous:UInt32,control:UnsafeMutablePointer<PXIeLiveRefControl>)throws {
+        let marker=PXIeLiveParked(trace)
+        if marker==0 || marker==previous {return}
+        guard gated,setup==plan.source || setup==plan.listener,ordinal>0,marker==ordinal,
+              PXIeLiveWantsPairedReads(control)==1 else {throw LiveRefFrame.invalid}
+        if PXIeLiveReadPermit(control)==marker {return}
+        condition.lock();defer {condition.unlock()}
+        guard !ended,let grant=granted,plan.source.diagnostic,
+              setup==plan.source ? (PXIeLiveBusPermit(control)==marker &&
+                  PXIeLiveBusPeerOrdinal(control)==grant.number):grant.number==marker,
+              PXIeLiveReadPermit(control)==previous,parkedReaders.insert(setup.id).inserted
+        else {throw LiveRefFrame.invalid}
+        condition.broadcast()
+        try wait(115_000) {parkedReaders.count==2}
+        guard !ended,PXIeLiveParked(trace)==marker,PXIeLiveRefConsumed(control)==previous
+        else {throw LiveRefFrame.invalid}
+        PXIeLivePermitRead(control,marker)
+    }
     func accept(_ f:LiveRefFrame,_ stamp:PXIeLiveBusStamp)throws->Bool {
         condition.lock();defer {condition.unlock()}
         guard !ended else {return false}
@@ -150,6 +177,8 @@ final class LiveBusExchange:@unchecked Sendable {
             guard let token=granted,token.number==matched.rx.ordinal,token.time==matched.rx.readyUS else {
                 throw LiveRefFrame.invalid
             }
+            guard !gated || !matched.hit || parkedReaders.count==2 else {throw LiveRefFrame.invalid}
+            parkedReaders.removeAll(keepingCapacity:true)
             prior=matched.anchor
             pending=nil
             granted=nil
@@ -186,7 +215,7 @@ final class LiveBusReservation {
 }
 
 enum LiveBusRun {
-    static func run(_ plan:LiveBusPlan,stop:StreamStop,generation:UUID,reservation:LiveBusReservation?=nil,
+    static func run(_ plan:LiveBusPlan,stop:StreamStop,generation:UUID,reservation:LiveBusReservation?=nil,gated:Bool=false,
                     receive:@escaping @Sendable (LiveBusFrame)throws->Bool)throws {
         try SD200Plan.checkedHost()
         let owner=FleetNative.coordinator
@@ -205,7 +234,12 @@ enum LiveBusRun {
         let overlap=try plan.devices.allSatisfy {id in
             try scan.fleetEndpoint(id).probe["LiveBusOverlap"]==Int(PXIeLiveBusOverlapProtocol)
         }
-        let link=LiveBusExchange(plan,parent:stop,overlap:overlap,receive:receive)
+        let trace=try plan.devices.allSatisfy {id in
+            try scan.fleetEndpoint(id).probe["LiveBusDMA"]==Int(PXIeLiveDMAProtocol)
+        }
+        guard !gated || (trace && plan.source.diagnostic && plan.source.io.key>>16==0x53ac)
+        else {throw LiveRefFrame.invalid}
+        let link=LiveBusExchange(plan,parent:stop,overlap:overlap,traceDMA:trace,gated:gated,receive:receive)
         let done=DispatchGroup()
         for settings in [plan.listener,plan.source] {
             let id=settings.id
@@ -236,6 +270,8 @@ enum LiveBusCLI {
         let sequence:Int,hit:Bool,cancelled:Bool,partial:Bool
         let a,b:LiveBusReceipt
         let sourceCycle,listenerCycle:LiveRefCycle?
+        let sourceDMA,listenerDMA:LiveBusTransfer?
+        let dmaProgressOverlapUS:UInt64?
         let sourceHeader,listenerHeader:[String]
         let tickErrors:[Int]
         let sourceFirst,listenerFirst:UInt64?
@@ -244,6 +280,7 @@ enum LiveBusCLI {
         let sourceTripMV:Double
         let listenerLeadUS:UInt64
         init(_ f:LiveBusFrame) {
+            sourceDMA=f.source.transfer;listenerDMA=f.listener.transfer;dmaProgressOverlapUS=f.dmaOverlapUS
             sequence=f.sequence;hit=f.hit;partial=f.partial;cancelled=f.cancelled
             a=f.tx;b=f.rx;sourceCycle=f.source.cycle;listenerCycle=f.listener.cycle
             sourceHeader=f.source.header.map {"0x"+String($0,radix:16)}
@@ -272,9 +309,9 @@ enum LiveBusCLI {
         var arms:[Arm] {lock.withLock {rows}}
     }
     static func parse(_ args:[String],lead:FleetBinding,peer:FleetBinding)throws->(LiveBusPlan,Int) {
-        guard (13...18).contains(args.count),["live-bus","live-bus-test-disconnected"].contains(args[0]),
+        guard (13...18).contains(args.count),["live-bus","live-bus-test-disconnected","live-bus-dma-disconnected"].contains(args[0]),
               ["0","1","trig"].contains(args[7]) else {throw LiveRefFrame.invalid}
-        let test=args[0]=="live-bus-test-disconnected"
+        let test=args[0] != "live-bus"
         var request=[test ? "live-ref-bench-disconnected":"live-ref-fast"]
         request.append(contentsOf:args[1...3])
         request.append(contentsOf:args.dropFirst(7))
@@ -287,7 +324,8 @@ enum LiveBusCLI {
         let peer=try LiveRefCLI.pin([args[0]]+Array(args[4...6]))
         let (plan,n)=try parse(args,lead:lead,peer:peer)
         let records=Log()
-        try LiveBusRun.run(plan,stop:stop,generation:FleetNative.coordinator.generation) { f in
+        try LiveBusRun.run(plan,stop:stop,generation:FleetNative.coordinator.generation,
+                            gated:args[0]=="live-bus-dma-disconnected") { f in
             records.append(f,max:n)
         }
         let arms=records.arms

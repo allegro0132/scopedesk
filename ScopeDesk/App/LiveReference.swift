@@ -531,6 +531,7 @@ struct LiveRefFrame: Sendable, Identifiable {
     let header:[UInt64]
     let bytes:Data
     var cycle:LiveRefCycle?=nil
+    var transfer:LiveBusTransfer?=nil
     var pair:LiveRefPair?=nil
     var segment=0
     var tableSHA256:String?=nil
@@ -540,7 +541,7 @@ struct LiveRefFrame: Sendable, Identifiable {
     var firstFrame:LiveRefFrame? {
         guard let pair,segment==1 else {return nil}
         return LiveRefFrame(settings:settings,ordinal:ordinal,scales:scales,activeMV:activeMV,rearmMV:rearmMV,
-                            timing:pair.timing,header:header,bytes:pair.bytes,cycle:cycle,pair:pair,tableSHA256:tableSHA256)
+                            timing:pair.timing,header:header,bytes:pair.bytes,cycle:cycle,transfer:transfer,pair:pair,tableSHA256:tableSHA256)
     }
     var hit:Bool {timing != nil}
     var partial:Bool {!hit && settings.dual && UInt32(truncatingIfNeeded:header[30])==1}

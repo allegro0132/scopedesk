@@ -12,8 +12,23 @@ typedef struct {
     // The sender may start the idle preflight after both CPU copies
     // have been checked. This word never allows it to export or arm.
     uint32_t prepare;
+    // CPU-only diagnostic rendezvous after STOP and PCI close.
+    // Acknowledging this does not grant a DMA address or a trigger.
+    uint32_t pairReads, readPermit;
 } PXIeLiveRefControl;
 enum { PXIeLiveBusOverlapProtocol=1 };
+static inline void PXIeLivePairReads(PXIeLiveRefControl *c) {
+    __atomic_store_n(&c->pairReads,1u,__ATOMIC_RELEASE);
+}
+static inline uint32_t PXIeLiveWantsPairedReads(const PXIeLiveRefControl *c) {
+    return __atomic_load_n(&c->pairReads,__ATOMIC_ACQUIRE);
+}
+static inline void PXIeLivePermitRead(PXIeLiveRefControl *c,uint32_t ordinal) {
+    __atomic_store_n(&c->readPermit,ordinal,__ATOMIC_RELEASE);
+}
+static inline uint32_t PXIeLiveReadPermit(const PXIeLiveRefControl *c) {
+    return __atomic_load_n(&c->readPermit,__ATOMIC_ACQUIRE);
+}
 static inline uint32_t PXIeLiveBusPrepared(const PXIeLiveRefControl *c) {
     return __atomic_load_n(&c->prepare,__ATOMIC_ACQUIRE);
 }

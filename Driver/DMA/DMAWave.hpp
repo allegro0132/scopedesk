@@ -28,7 +28,7 @@ struct WaveState {
     bool deferred53=false, jointWindow=false, rollingWindow=false, liveRefWindow=false;
     // Fleet readback of an already stopped record. Does not select a
     // rolling route, change a seek address or alter the credit limit.
-    bool traceBuffer=false;
+    bool traceBuffer=false, traceLive=false;
     PXIeRollingDMA progress{};
     // Nonzero only when a 0x53 confirmation invalidated a ready first read.
     // Keep this separate from the two accepted samples in the wire receipt.
@@ -358,7 +358,7 @@ struct WaveTransfer : WaveState {
             !io.readAddress(0x21a0,n) || n || !active(io)) return false;
         flags|=streaming;
         streamStart=status;
-        if (rollingWindow || traceBuffer) progress.issuedUS=io.timer.nowUS();
+        if (rollingWindow || traceBuffer || traceLive) progress.issuedUS=io.timer.nowUS();
         io.put(0x21088,0x10); // k1172, only after DMA start
         flags|=issued;
         return true;
@@ -401,11 +401,11 @@ struct WaveTransfer : WaveState {
         while (polls<1024 && active(io) && io.timer.nowUS()<deadline) {
             ++polls;
             uint32_t remaining;
-            const auto sampled=(rollingWindow || traceBuffer) ? io.timer.nowUS():0;
+            const auto sampled=(rollingWindow || traceBuffer || traceLive) ? io.timer.nowUS():0;
             if (!state(io) || !io.readAddress(0x21a0,n) || n>target || n<observed || n<floor ||
                 !io.get(credit,remaining) || remaining>left || n+remaining>target) return false;
             observed=uint32_t(n);
-            if ((rollingWindow || traceBuffer) && n && n<target)
+            if ((rollingWindow || traceBuffer || traceLive) && n && n<target)
                 countProgress(observed,sampled,io.timer.nowUS());
             left=remaining;
             if (polls==1) { firstCount=observed; firstLeft=left; }
@@ -417,7 +417,7 @@ struct WaveTransfer : WaveState {
                 if (io.timer.nowUS()>=deadline) return false;
                 if (target==limit) {
                     flags|=received;
-                    if (rollingWindow || traceBuffer) progress.doneUS=io.timer.nowUS();
+                    if (rollingWindow || traceBuffer || traceLive) progress.doneUS=io.timer.nowUS();
                 }
                 return true;
             }
