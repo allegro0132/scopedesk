@@ -18,6 +18,14 @@ import Foundation
         try D.Round(channel(197+drift),channel(197+delta+drift))
     }
     static func main()throws {
+        let center=try pair(0.75)
+        let near=try pair(-1.25,1.5)
+        let delta=try near.recheck(after:center)
+        precondition(abs(delta+2)<0.001)
+        reject {try pair(6.5).recheck(after:center)}
+        reject {try pair(-5.75).recheck(after:center)}
+        reject {try pair(0.75,13).recheck(after:center)}
+        reject {try pair(4,11).recheck(after:center)}
         var cases=0
         for gain in [1.0,1.08,-1.0,-1.08] {
             for pilot in [99.994128,99.996336] {

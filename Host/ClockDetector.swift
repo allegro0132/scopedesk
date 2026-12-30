@@ -60,7 +60,31 @@ enum ClockDetector {
             try self.init(points)
         }
     }
+    struct Recheck:Sendable,Encodable {
+        let packet:ClockBridgeReport
+        let round:D.Round
+        let continuity:Continuity
+        let driftPS:Double
+        init(_ next:ClockBridgeReport,_ state:Summary)throws {
+            guard let prior=state.packets.last,let before=state.rounds.last,
+                  let origin=state.continuity.last,prior.reports.count==2,
+                  next.reports.count==2,zip(prior.reports,next.reports).allSatisfy({
+                      $0.dacCode==$1.dacCode && $1.phaseStep==4
+                  }) else {throw D.Reject.count}
+            packet=next
+            round=try ClockDetector.summarize(next,prior)
+            continuity=try Continuity(next)
+            driftPS=try round.recheck(after:before)
+            // Compare on the unwrapped axis too. A whole-sample change
+            // is invisible to the modulo 400 ps phase estimator.
+            try continuity.verifyMotion(from:origin,predictedPS:driftPS)
+            let ticks=continuity.firstTick-origin.firstTick
+            let shift=Double(ticks)*6400+continuity.fractionalPS-origin.fractionalPS
+            guard abs(shift)<=6,abs(shift+driftPS)<=0.1 else {throw D.Reject.drift}
+        }
+    }
     struct Summary:Sendable,Encodable {
+        var recheck:Recheck?
         var packets=[ClockBridgeReport]()
         var rounds=[D.Round]()
         var continuity=[Continuity]()
@@ -216,7 +240,17 @@ enum ClockDetector {
                 try command(action,proof:next)
                 if action == .check {break}
             }
-            guard controls.last?.allSatisfy({$0.step==4 && $0.writes==0})==true else {throw bad}
+            guard let end=controls.last,end.allSatisfy({$0.step==4 && $0.writes==0 && $0.code==$0.previous}),
+                  let reference=state.reference else {throw D.Reject.drift}
+            progress(6)
+            let after=try ClockBridgeReport.run(a,b,count:33,generation:generation,reservation:lock,
+                                                 controls:end,stop:stop)
+            if stop.requested {throw CancellationError()}
+            let checked=try Recheck(after,state)
+            let post=checked.continuity
+            guard LiveBusTiming.Backplane(firstTick:post.firstTick,fractionalPS:post.fractionalPS,
+                                          triggerTick:reference.triggerTick) != nil else {throw D.Reject.drift}
+            state.recheck=checked
             state.held=true
         } catch let e as D.Reject {
             state.rejection=String(describing:e)

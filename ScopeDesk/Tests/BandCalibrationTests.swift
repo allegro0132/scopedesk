@@ -83,6 +83,9 @@ extension FleetDesktopTests {
                     }
                     let bad=try LiveRefAlignment.FitCheck(high)
                     precondition(!bad.passed && ![bad.withinBiasLimit,bad.withinSpreadLimit,bad.withinLevelLimit][change])
+                    let detail=LiveRefAlignment.Rejected(sample:9,source:source,fit:bad)
+                    precondition(detail.description.contains(source.label) &&
+                                 detail.description.contains(["23.000","7.000","5.000"][change]))
                 }
                 edges.append(LiveRefAlignment(id:id,tableSHA256:hash,boot:boot,points:points,source:source))
             }

@@ -197,6 +197,26 @@ struct LiveRefAxis {
     }
 }
 
+/// One pointer for the visible pair. Only a qualified common axis may
+/// project it onto the other panel. The sample index always comes from
+/// the local array, so the blank interval remains blank at every zoom.
+struct LiveRefCursor:Equatable,Sendable {
+    private(set) var owner:FleetBinding?
+    private var fraction:Double?
+    private var peer:FleetBinding?
+    mutating func hover(on id:FleetBinding,peer:FleetBinding?,at x:Double?) {
+        if let x,x.isFinite,(0...1).contains(x) {
+            owner=id;self.peer=peer;fraction=x
+        } else if owner==id {
+            owner=nil;self.peer=nil;fraction=nil
+        }
+    }
+    func position(on id:FleetBinding,pairedWith other:FleetBinding?)->Double? {
+        guard let owner,owner==id || (other==owner && peer==id) else {return nil}
+        return fraction
+    }
+}
+
 /// Driver monotonic microseconds. No clock conversion to wall time or
 /// assumption that a software poll marks the exact analog transition.
 struct LiveRefCycle:Codable,Sendable,Equatable {
@@ -412,6 +432,8 @@ struct LiveRefDecoder {
         let writesBefore=settings.batch ? (first ? 2*entryCommands+upper:0):2*commands+8
         let waitBefore=settings.batch ? (first ? entryWaitUS:0):waitUS
         let moves=(settings.traverse ? 3:2*settings.diagnosticSteps)+io.dcMoves
+        let settled=diagnostic && settings.batch && !settings.dual && io.bandwidth != 20
+        let armMoves=diagnostic ? (settings.batch && !settled ? moves-io.dcMoves:1):0
         guard settings.batch==(cycle != nil) else {throw bad}
         if let cycle {
             let due=ordinal-cycle.leaseFirst+1>=PXIeLiveRefBatchLimit ||
@@ -422,7 +444,7 @@ struct LiveRefDecoder {
                   cycle.capturedUS-cycle.beganUS>=duration,
                   first ? cycle.leaseFirst==ordinal:true,
                   diagnostic ? (30000...40000).contains(cycle.diagnosticBiasUS):cycle.diagnosticBiasUS==0,
-                  cycle.armedUS-cycle.beganUS>=UInt64(waitBefore+io.dcMoves*15000) else {throw bad}
+                  cycle.armedUS-cycle.beganUS>=UInt64(waitBefore+io.dcMoves*15000)+(settled ? UInt64(cycle.diagnosticBiasUS):0) else {throw bad}
         }
         guard v.prefix(16).elementsEqual(reply),
               lo(0)==PXIeLiveRefSignature,hi(0)==PXIeLiveRefVersion,
@@ -439,8 +461,8 @@ struct LiveRefDecoder {
               hi(31)==waitBefore+moves*30000,
               lo(28)>0,lo(28)<PXIeInputDefaultUS,(1...maxPolls).contains(polls),
               done>=lo(28)+period*(polls-1)-(period-PXIeLiveRefQuickUS)*min(quick,polls-1),
-              // A repeated diagnostic settles both DAC moves inside the arm.
-              duration>=hi(31)+done-(diagnostic ? (settings.batch ? (moves-io.dcMoves)*30000:30000):0),
+              // Wide single steps settle the first DAC move before ARM.
+              duration>=hi(31)+done-armMoves*30000,
               duration<=PXIeStreamDeadlineUS+200000+(hold ? done:0),hi(30)==0,
               v[24]<UInt64(PXIeLiveRefStrideLimit)*UInt64(PXIeCrossStride),
               [0,2,6].contains(hi(25)),lo(25)<=(hi(25)==0 ? 1:2),
@@ -450,7 +472,8 @@ struct LiveRefDecoder {
         if diagnostic {
             let center=scales[settings.input].offsetDAC
             guard hit != settings.incompleteTest,v[21]>=64,v[21]<2*UInt64(PXIeCrossStride),v[21]%8==0,
-                  lo(22)>Int(cycle?.diagnosticBiasUS ?? 0),lo(22)<(settings.batch ? 50000:9000),
+                  lo(22)>(settled ? 0:Int(cycle?.diagnosticBiasUS ?? 0)),
+                  lo(22)<(settings.batch && !settled ? 50000:9000),!settled || polls>=3,
                   lo(22)+30000<=done,
                   (8192...57344).contains(hi(22)),settings.rising ? hi(22)+500<center:center+500<hi(22) else {throw bad}
         } else if cancelled {

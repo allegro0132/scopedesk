@@ -132,11 +132,28 @@ extension FleetDesktopTests {
         }
         for bad in [aligned(frame.source.ordinal),aligned(0,"wrong"),aligned(0,nil,-13)] {
             precondition(bad.offset(origin,frame.source,frame.listener)==nil)
+            var fallback=LiveBusHistory(plan,calibration:nil,clock:bad)
+            try fallback.append(frame,seconds:1)
+            precondition(fallback.alignedSegments==0 && fallback.source.hits>0)
         }
         var track=LiveBusHistory(plan,calibration:nil,clock:aligned())
         try track.append(frame,seconds:1)
         let alignedFrame=try LiveRefPresentation(frame.source,enabled:false,calibration:nil,prior:[],
                                                 pair:track,peerCal:nil,train:false)
+        precondition(track.alignedSegments==track.source.hits && track.alignedSegments>0)
+        var pointer=LiveRefCursor()
+        let tx=plan.source.id,rx=plan.listener.id
+        pointer.hover(on:tx,peer:rx,at:0.45)
+        precondition(pointer.position(on:rx,pairedWith:nil)==nil)
+        precondition(pointer.position(on:rx,pairedWith:tx)==0.45)
+        pointer.hover(on:rx,peer:tx,at:0.6)
+        pointer.hover(on:tx,peer:rx,at:nil)
+        precondition(pointer.position(on:tx,pairedWith:rx)==0.6)
+        for bad in [Double.nan,-0.1,.infinity,1.01] {
+            pointer.hover(on:rx,peer:tx,at:bad)
+            precondition(pointer.position(on:tx,pairedWith:rx)==nil)
+            pointer.hover(on:rx,peer:tx,at:0.9)
+        }
         let dt=alignedFrame.timing!.offset(.backplane)!
         precondition(dt==113571 && alignedFrame.timing?.commonPS==nil)
         for zoom in [1,4,16,64,256] {
@@ -144,6 +161,16 @@ extension FleetDesktopTests {
             let b=LiveRefAxis(plan.listener,frame:frame.listener,zoom:zoom,offsetPS:dt,leader:a)
             for x in [0.0,0.25,0.5,0.75,1.0] {precondition(abs(a.timeNS(x)-b.timeNS(x))<1e-9)}
             precondition(abs(b.tickNS(frame.listener.points/2)-113.571)<1e-9)
+            for k in 0...128 {
+                let x=Double(k)/128
+                pointer.hover(on:tx,peer:rx,at:x)
+                guard let pos=pointer.position(on:rx,pairedWith:tx) else {fatalError("missing linked cursor")}
+                if let i=b.visibleSample(pos,count:frame.listener.points) {
+                    precondition(abs(b.tickNS(i)-a.timeNS(x))<=0.200001)
+                } else {
+                    precondition(a.timeNS(x)<=b.tickNS(0) || a.timeNS(x)>=b.tickNS(frame.listener.points-1))
+                }
+            }
         }
         let exported=try alignedFrame.csv().split(separator:"\n")
         let refRow=exported[1+frame.listener.points/2].split(separator:",")
@@ -602,17 +629,17 @@ extension FleetDesktopTests {
         let v:[UInt64]=[UInt64(PXIeStampAPI),q.id.registryID,try q.token(1),q.reference,
                        pair(q.ordinal,q.code),pair(73,171),pair(305298,98),pair(12000,1300),
                        2<<61|start,3<<61|ref,7<<61|(ref+195),5<<61|delayed,4<<61|519,
-                       pair(3,21),pair(0x0a027fff,0x420),q.sessionUS]
+                       pair(3,21),pair(0x0b027fff,0x420),q.sessionUS]
         func parse(_ x:[UInt64])throws->SyncPulseReading {
             try SyncPulseReading(x,intent:q,index:1,bounds:scale,after:q.reference)
         }
         let x=try parse(v)
         precondition(x.rawCode==101 && x.phase==5 && !x.clipped && x.reference==ref && x.units==305298)
         var noEcho=v
-        noEcho[14]=pair(0x0a007fff,0x420)
+        noEcho[14]=pair(0x0b007fff,0x420)
         let silent=try parse(noEcho)
         precondition(x.armEcho==2 && silent.armEcho==0)
-        for proof in [0x7fff,0x0a017fff,0x0a037fff,0x0a047fff,0x09027fff,0x08027fff,0x06027fff,0x07027fff] {
+        for proof in [0x7fff,0x0b017fff,0x0b037fff,0x0b047fff,0x0a027fff,0x09027fff,0x08027fff,0x06027fff,0x07027fff] {
             var invalid=v;invalid[14]=pair(proof,0x420)
             requireFailure {try parse(invalid)}
         }
@@ -650,7 +677,7 @@ extension FleetDesktopTests {
             var msg=v
             let echo=audible ? (source ? 2:8):0
             let route=(source ? (audible ? 0x50:0x10):0x20)|echo
-            msg[14]=pair(0x0a007fff|(route<<16),0x420)
+            msg[14]=pair(0x0b007fff|(route<<16),0x420)
             msg[2]=try dual.token(1)
             let read=try SyncPulseReading(msg,intent:dual,index:1,bounds:scale,after:q.reference)
             precondition(read.armEcho==echo && read.txEcho==(source && audible ? 0x102:0))
@@ -695,6 +722,41 @@ extension FleetDesktopTests {
         for invalid in [1,3,8] {
             p["SyncPulseArmActive"]=invalid
             requireFailure {try q.matches(p,after:1)}
+        }
+        // Both paths end in a fresh pulse group after the phase check.
+        p["SyncPulseArmActive"]=0;p["SyncPulseLineEcho"]=0
+        p["SyncPulseRoute"]=q.role;p["SyncPulseIndex"]=33
+        p["LivePhaseStep"]=4;p["LivePhasePrevious"]=q.code;p["LivePhaseWrites"]=0
+        p["LivePhaseAmount"]=200000
+        for key in ["LivePhaseOrdinal","LiveRefOrdinal","LiveRefVerifiedThrough"] {p[key]=q.ordinal+128}
+        for stage in [3,6] {
+            var props=p
+            props["LivePhaseSequence"]=stage==3 ? 4:5
+            props["SyncPulseSequence"]=props["LivePhaseSequence"]!-1
+            props["SyncPulseCheckpoint"]=stage
+            func check(_ row:[String:Int])throws->SyncPulseIntent {
+                try SyncPulseIntent(row,id:id,source:source,paired:true)
+            }
+            let initial=try check(props)
+            precondition(initial.cursor==0 && initial.step==4)
+            for key in ["LivePhasePrevious","LivePhaseAmount","LivePhaseWrites","SyncPulseOrdinal",
+                        "SyncPulseSequence","SyncPulseCheckpoint","SyncPulseIndex","SyncPulseRoute"] {
+                var damaged=props;damaged[key,default:0]+=1
+                requireFailure {try check(damaged)}
+            }
+            for i in 1...33 {
+                let held=try check(props)
+                _=try held.token(i)
+                props["SyncPulseOrdinal"]=initial.ordinal
+                props["SyncPulseSequence"]=initial.sequence
+                props["SyncPulseIndex"]=i
+                props["SyncPulseCheckpoint"]=i==33 ? 4:0
+                try held.matches(props,after:i)
+                requireFailure {try held.token(34)}
+            }
+            var stale=props
+            stale["SyncPulseCheckpoint"]=0
+            requireFailure {try check(stale)}
         }
     }
     static func phaseBus(_ plan:LiveBusPlan)throws {
@@ -863,6 +925,40 @@ extension FleetDesktopTests {
         try checked {try stoppedReaders(stopped)}
         var normal=cmd;normal[0]="live-bus"
         let (plan,_)=try checked {try LiveBusCLI.parse(normal,lead:leader,peer:peer)}
+        for test in [false,true] {
+            for band in [20,175,300] {
+                for tail in [[],["pair"]]+InputHoldoff.allCases.dropFirst().map({$0.suffix+["pair"]}) {
+                    let args=(test ? cmd:normal)+tail+(band==20 ? []:["band"+String(band)])
+                    let (request,_)=try LiveBusCLI.parse(args,lead:leader,peer:peer)
+                    for s in [request.source,request.listener] {
+                        let tx=s.io.bus == .source
+                        for n in [1,65536,Int(UInt32.max)-1] {
+                            let props=["LiveBusProtocol":Int(PXIeLiveBusProtocol),"LiveRefBatch":1,
+                                "LiveRefInFlight":n,"LiveRefVerifiedThrough":n-1,
+                                "LiveBusRequest":Int(try s.request(n)),"LiveRefIO":Int(s.io.key)]
+                            guard let status=LiveBusActivity(props) else {fatalError("missing active trigger")}
+                            precondition(status.role==(tx ? "source":"listener") && status.bandwidthMHz==band)
+                            precondition(status.segments==s.segments && status.points==4096 && status.ordinal==n)
+                            precondition(status.pretriggerPercent==50 && status.holdoffUS==s.holdoff.us)
+                            precondition(status.edge==(tx ? "falling":nil) && status.input==(tx ? "CH 1":"PXI_Trig0"))
+                            precondition(status.programmedMV==(tx ? s.programmedMV:nil) && status.diagnostic==s.diagnostic)
+                            for name in props.keys {
+                                var bad=props;bad[name]=nil
+                                precondition(LiveBusActivity(bad)==nil)
+                                bad[name] = -1
+                                precondition(LiveBusActivity(bad)==nil)
+                            }
+                            for key in ["LiveRefInFlight","LiveRefVerifiedThrough","LiveBusRequest"] {
+                                var bad=props
+                                bad[key,default:0]+=key=="LiveBusRequest" ? 1<<16:1
+                                precondition(LiveBusActivity(bad)==nil)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        print("Shared Live status: 216 request words, both roles, stale counters and missing fields passed")
         try checked {try clockTickets()}
         try checked {try phaseBus(plan)}
         try checked {try sharedPhasePilot(leader,peer)}

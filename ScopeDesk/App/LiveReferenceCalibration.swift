@@ -81,13 +81,28 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
     }
     /// A rejected fit is local to this calibration. Driver and transport
     /// failures still follow the normal per-device fault isolation path.
-    struct Rejected:LocalizedError {
+    struct Rejected:LocalizedError,CustomStringConvertible {
         let sample:Int?
-        var errorDescription:String? {
-            let text=L("Edge calibration did not pass. No correction was saved.")
-            guard let sample else {return text}
-            return text+" "+L("Checked {0} of {1} steps.",sample,LiveRefAlignment.count)
+        var source:LiveRefComparator?
+        var fit:FitCheck?
+        var description:String {
+            var text=L("Edge calibration did not pass. No correction was saved.")
+            if let source {text=source.label+" · "+text}
+            if let sample {text+=" "+L("Checked {0} of {1} steps.",sample,LiveRefAlignment.count)}
+            guard let fit,!fit.passed else {return text}
+            func mv(_ value:Double)->String {String(format:"%.3f",value)}
+            if !fit.withinBiasLimit {
+                text+=" "+L("Median bias {0} mV exceeds ±22.5 mV.",mv(fit.medianMV))
+            }
+            if !fit.withinSpreadLimit {
+                text+=" "+L("One step differs from the median by {0} mV. The limit is below 7 mV.",mv(fit.maximumDeviationMV))
+            }
+            if !fit.withinLevelLimit {
+                text+=" "+L("A level median differs by {0} mV. The limit is 4 mV.",mv(fit.maximumLevelDeviationMV))
+            }
+            return text
         }
+        var errorDescription:String? {description}
     }
     static var invalid:Rejected {Rejected(sample:nil)}
     static let fit=[-16,0,16, 0,16,-16, 16,-16,0]

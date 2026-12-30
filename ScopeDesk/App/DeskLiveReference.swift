@@ -353,6 +353,7 @@ struct DeskLiveReferenceButton:View {
         if stopping {return L("Stopping…")}
         if let mode=pilotMode {
             if mode == .detector {
+                if pilotStage==6 {return L("Rechecking both clocks after 128 triggers…")}
                 if pilotStage==5 {return L("Verifying 128 shared triggers…")}
                 if pilotStage==4 {return L("Checking the fine adjustment…")}
                 return L("Internal timing · {0} / 3",max(1,pilotStage))
@@ -882,7 +883,7 @@ private struct LivePilotPanel:View {
         return result
     }
     private var status:String {
-        if let final=detector?.rounds.last {
+        if let final=detector?.recheck?.round {
             return L("Internal timing · {0} ps",String(format:"%+.2f",final.difference.phasePS))
         }
         if let ps=rx.measuredPhase(console) {return L("Residual · {0} ps",String(format:"%+.2f",ps))}
@@ -911,9 +912,11 @@ private struct LivePilotPanel:View {
             if let note=rx.pilotMessage,rx.pilotReport?.detector?.held != true || detector != nil {
                 Text(verbatim:note).font(.caption).fixedSize(horizontal:false,vertical:true)
             }
-            if let d=detector,let first=d.rounds.first,let last=d.rounds.last,let fit=d.fit {
+            if let d=detector,let first=d.rounds.first,let post=d.recheck,let fit=d.fit {
                 Text(L("Initial {0} ps · final {1} ps",String(format:"%+.2f",first.difference.phasePS),
-                       String(format:"%+.2f",last.difference.phasePS))).font(.caption.monospacedDigit())
+                       String(format:"%+.2f",post.round.difference.phasePS))).font(.caption.monospacedDigit())
+                Text(L("Drift across 128 triggers · {0} ps",String(format:"%+.2f",post.driftPS)))
+                    .font(.caption.monospacedDigit())
                 Text(L("Pilot response {0} ps · adjustment {1} ps",String(format:"%+.1f",fit.relativeChange.phasePS),
                        String(format:"%+.2f",Double(fit.commandFS)*0.001))).font(.caption.monospacedDigit())
                 if let fine=d.refinement {
@@ -986,7 +989,7 @@ private struct LivePilotPanel:View {
                 .disabled(rx.running || console.reserved.contains(rx.id))
                 .accessibilityIdentifier("desk.liveRef.phase.local")
             }
-            if detector==nil && row.livePhaseStep>0 {
+            if rx.measuredPhase(console) != nil {
                 Text(L("The residual includes both probes and front ends. It is modulo 400 ps. Recheck after any wiring or configuration change."))
                     .font(.caption).foregroundStyle(DeskColor.muted)
             }
@@ -1029,6 +1032,7 @@ struct DeskLiveRefDetails:View {
     @ObservedObject var rx:DeskLiveReceiver
     @ObservedObject var console:DeskFleetConsole
     @State private var confirmingAlignment=false
+    @State private var pairCursor=LiveRefCursor()
     @State private var confirmingSelfCal=false
     @State private var confirmingBalance=false
     @State private var confirmingOutput=false
@@ -1233,13 +1237,20 @@ struct DeskLiveRefDetails:View {
                 if let ref=rx.presentation?.timing?.reference {
                     Text(L("Last common point · {0} ps",String(format:"%+.1f",ref.residualPS)))
                         .foregroundStyle(DeskColor.accent)
+                } else if let clock=info.clock {
+                    Text(L("Internal timing · {0} ps",String(format:"%+.2f",clock.residualPS)))
+                        .help(L("Backplane only. Analog input and probe delays are not measured."))
+                        .foregroundStyle(DeskColor.accent)
                 } else {Text(L("Sample phase unverified")).foregroundStyle(DeskColor.amber)}
             }.font(.caption).lineLimit(1)
-            LiveRefScope(display:rx.preview,setup:info.plan.source,zoom:rx.zoom,span:rx.span,waiting:rx.running)
+            let canLink=rx.timingShift != nil
+            LiveRefScope(display:rx.preview,setup:info.plan.source,zoom:rx.zoom,span:rx.span,waiting:rx.running,
+                         shared:$pairCursor,peer:canLink ? info.plan.listener.id:nil)
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
             LiveRefScope(display:rx.presentation?.listener,setup:info.plan.listener,zoom:rx.zoom,span:rx.span,waiting:rx.running,
                          offsetPS:rx.timingShift,mode:rx.timeAxis,
-                         leader:LiveRefAxis(info.plan.source,frame:rx.preview?.frame,zoom:rx.zoom))
+                         leader:LiveRefAxis(info.plan.source,frame:rx.preview?.frame,zoom:rx.zoom),
+                         shared:$pairCursor,peer:canLink ? info.plan.source.id:nil)
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
         } else {
             LiveRefScope(display:rx.preview,setup:rx.settings,zoom:rx.zoom,span:rx.span,waiting:rx.running)
@@ -1712,6 +1723,15 @@ struct DeskLiveRefDetails:View {
                 .accessibilityIdentifier("desk.liveRef.receiverTime")
                 Text(L("{0} tick changes in {1} intervals",shared.tickChanges,shared.comparisons))
                     .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
+                if shared.clock != nil && shared.source.hits>0 {
+                    Text(L("Backplane timing · {0}/{1} segments",shared.alignedSegments,shared.source.hits))
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(shared.alignedSegments==shared.source.hits ? DeskColor.muted:DeskColor.amber)
+                }
+                if rx.timingShift != nil {
+                    Text(L("Hover over either trace to compare the nearest samples. Each time is the sample time."))
+                        .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+                }
                 if let us=shared.latestRearmUS {
                     Text(L("Rearm · {0} ms",String(format:"%.2f",Double(us)/1000)))
                         .help(L("From source completion detection to the next source arm, including both cards."))
@@ -1886,7 +1906,16 @@ struct LiveRefScope:View {
     var offsetPS:Double?=nil
     var mode:LiveBusTiming.Axis = .local
     var leader:LiveRefAxis?=nil
-    @State private var cursor:CGFloat?
+    var shared:Binding<LiveRefCursor>?=nil
+    var peer:FleetBinding?=nil
+    @State private var local=LiveRefCursor()
+    private var pointer:Binding<LiveRefCursor> {shared ?? $local}
+    private var cursor:Double? {pointer.wrappedValue.position(on:source.id,pairedWith:peer)}
+    private func hover(_ x:Double?) {
+        var p=pointer.wrappedValue
+        p.hover(on:source.id,peer:peer,at:x)
+        if p != pointer.wrappedValue {pointer.wrappedValue=p}
+    }
     private var source:LiveRefSettings {frame?.settings ?? setup}
     private var axis:LiveRefAxis {LiveRefAxis(setup,frame:frame,zoom:zoom,offsetPS:offsetPS,leader:leader)}
     private var width:Double {axis.width}
@@ -1904,8 +1933,10 @@ struct LiveRefScope:View {
                 }
                 if let frame,let display,let cursor,let i=axis.visibleSample(cursor,count:frame.points) {
                     let levels=display.tracks.map {$0.value(i).map {String(format:"%+.2f",$0)} ?? "—"}
-                    Text(verbatim:String(format:"%+.2f ns     ",axis.tickNS(i))+levels.joined(separator:"  /  ")+" mV")
+                    Text(verbatim:String(format:"%+.3f ns   ",axis.tickNS(i))+levels.joined(separator:"  /  ")+" mV")
                         .font(mono(11))
+                } else if frame != nil,cursor != nil {
+                    Text(L("Outside this record")).font(mono(11)).foregroundStyle(DeskColor.muted)
                 } else if let frame {
                     Text(verbatim:"REF \(frame.reference)").font(mono(11)).foregroundStyle(DeskColor.muted)
                 }
@@ -1929,9 +1960,10 @@ struct LiveRefScope:View {
                     .contentShape(Rectangle())
                     .onContinuousHover {phase in
                         if case let .active(p)=phase,bounds.size.width>64 {
-                            cursor=min(1,max(0,(p.x-52)/(bounds.size.width-64)))
-                        } else {cursor=nil}
+                            hover((p.x-52)/(bounds.size.width-64))
+                        } else {hover(nil)}
                     }
+                    .onDisappear {hover(nil)}
             }
             .background(DeskColor.well,in:RoundedRectangle(cornerRadius:9))
             .overlay(RoundedRectangle(cornerRadius:9).stroke(DeskColor.line))

@@ -13,7 +13,7 @@ from pathlib import Path
 from statistics import median
 import sys
 
-from verify_live_reference import _baseline, _cycle, _header, _key, _successor, require
+from verify_live_reference import _baseline, _cycle, _header, _key, _settled, _successor, require
 
 MASK = (1 << 61) - 1
 LIMIT = 152 << 28
@@ -175,7 +175,7 @@ def local(doc, row, side, prior, first):
     aux = dict(proof=row[side+"Header"], triggered=hit, partial=row["partial"],
                cycle=c, ordinal=n, diagnosticStepUS=int(test))
     p, lo, hi = _header(aux)
-    require(hi[0] == 15 and lo[0] == 0x52454631 and len(p) == (40 if slots == 2 else 32) and
+    require(hi[0] in (15,16) and lo[0] == 0x52454631 and len(p) == (40 if slots == 2 else 32) and
             p[1] == doc[side]["registryID"] and 0 < n < 0xffffffff, "header")
     quarter, hold = ticket(doc, rx, test, n, p[2])
     _baseline(p, prior and prior["frame"])
@@ -195,7 +195,8 @@ def local(doc, row, side, prior, first):
             lo[4] < bound+20000 and hi[4] >= lo[4] and hi[4] <= 1500000+lo[4], "timing")
     if test:
         require(hit and 64 <= p[21] < 1 << 29 and not p[21] % 8 and
-                c["diagnosticBiasUS"] < lo[22] < 50000 and lo[22]+30000 <= lo[4] and
+                (0 < lo[22] < 9000 if _settled(hi) else c["diagnosticBiasUS"] < lo[22] < 50000) and
+                lo[22]+30000 <= lo[4] and
                 8192 <= hi[22] <= 57344, "step")
         if slots == 2:
             require(64 <= p[38] and not p[38] % 8 and 30000 <= hi[39] <= 40000 and
@@ -262,6 +263,8 @@ def audit(doc):
                                        "enableRead", "idleChecks")), "bus ownership")
         tx, rx = [local(doc, row, side, prior[j], rows[0]["ab"[j]]["ordinal"]) for j, side in enumerate(CYCLES)]
         require(tx["layout"] == rx["layout"] and len(tx["refs"]) == len(rx["refs"]), "pair geometry")
+        require(row["sourceHeader"][0] == row["listenerHeader"][0] == rows[0]["sourceHeader"][0],
+                "mixed Live protocols")
         x, y = row["sourceCycle"], row["listenerCycle"]
         require(all((key+"DMA" in row) == detailed for key in CYCLES) and
                 ("dmaProgressOverlapUS" in row) == (detailed and row["hit"]), "paired DMA metadata")

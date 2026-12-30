@@ -40,7 +40,7 @@ def _key(channel, rising, mv):
     return 256 + 8*(n-20) + side
 
 
-VERSION = 15
+VERSION = 16
 HOLDOFF = (0, 2500, 5000, 10000, 20000)
 
 
@@ -94,6 +94,12 @@ def _shape(doc, slots, hits, partial=0, incomplete=False):
             doc["partialArms"] == partial and doc["incompleteTest"] is incomplete, "run totals")
 
 
+def _settled(hi):
+    # The v16 wide single benchmark and DC sweep settle the initial
+    # diagnostic offset before ARM. Pair and passive timing is unchanged.
+    return hi[0] >= 16 and len(hi) == 32 and (hi[28] & 0xc000) in (0x4000, 0x8000)
+
+
 def _cycle(row, first):
     c = row["cycle"]
     _, lo, hi = _header(row)
@@ -117,10 +123,12 @@ def _cycle(row, first):
                 ("leaseFirst", "leaseBeganUS", "renewalOffered")), "unexpected lease")
     if hi[0] >= 5:
         bias = c["diagnosticBiasUS"]
-        inside = hi[0] >= 6
+        settled = step and _settled(hi)
+        inside = hi[0] >= 6 and not settled
         steps = 2 if len(hi) == 40 and row["triggered"] else 1
-        require(type(bias) is int and (30000 <= bias <= (40000 if inside else 500000) if step else bias == 0)
+        require(type(bias) is int and (30000 <= bias <= (40000 if hi[0] >= 6 else 500000) if step else bias == 0)
                 and (not step or not inside or bias < lo[22])
+                and (not settled or 0 < lo[22] < 9000 and lo[12] >= 3)
                 and ts[1]-ts[0] >= hi[31]-(60000*steps if step else 0)+(0 if inside else bias), "bias timing")
     else:
         require("diagnosticBiasUS" not in c, "unexpected timing")
@@ -513,12 +521,14 @@ def decode(document):
             not hi[8] & ~0x468 and lo[9] in (2, 0x3c076) and hi[9] == 0x46 and
             proof[10] == 0x10df0003c076 and proof[11] == 40*slots and proof[13] == 0,
             "receiver, completion or DMA count")
+    settled = armed_step and _settled(hi)
+    in_arm = (60000*slots if armed_step else 30000) - 30000*settled
     limit, polls, period = (200000, 82, 2500) if armed_step else (40000, 81, 500)
     require(lo[4] == row["waitUS"] and hi[4] == row["elapsedUS"] and
             1 <= lo[12] <= polls and 0 < hi[12] < 50000 and 0 < lo[31] < 50000 and
             0 < lo[28] < 40000 and lo[28] + period * (lo[12]-1) <= lo[4] < limit and
             0 < lo[22] == row["diagnosticStepUS"] < (50000 if armed_step else 9000) and lo[22]+30000 <= lo[4] and
-            hi[31] + lo[4] - (60000*slots if armed_step else 30000) <= hi[4] <= 1500000, "timing bounds")
+            hi[31] + lo[4] - in_arm <= hi[4] <= 1500000, "timing bounds")
     _baseline(proof)
     require(64 <= proof[21] < 1 << 29 and proof[21] % 8 == 0 and proof[23] == 0x400000001 and
             hi[26] == clock and lo[26] == 0x10df and proof[29] == 0 and proof[30] == slots,

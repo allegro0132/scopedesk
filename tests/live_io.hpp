@@ -6,7 +6,7 @@ struct IOBus:RefBus {
     uint32_t clockControl() const {return reference;}
     PXIeLiveIOPlan io{};
     unsigned outputs=0,pinValue=0,clock=0,rx=0,serial=0,peerCenter=0,peerChanges=0;
-    unsigned exports=0;
+    unsigned exports=0,preFault=0;
     // Observe the actual serial command stream and the clock pin separately.
     // No analog load changes while a loopback source might still be on.
     uint64_t trigLatchUS=0;
@@ -46,6 +46,15 @@ struct IOBus:RefBus {
             return;
         }
         RefBus::MemoryRead32(b,a,v);
+        if (preFault && settled && board.arm && !returned) {
+            // Reproduce the rejected P2 transition 5 -> 10 before the
+            // requested edge. Separately model an ADC with no progress.
+            if (preFault==1 && progressChecks==1 && a==0x201a0) {
+                board.records=1;
+                *v=10;
+            }
+            if (preFault==2 && progressChecks>=2 && a==0x2109c) *v=64000;
+        }
         if (io.bnc && io.clockOut && a==0x20e00 && clockWrites) {
             if (clockWrites==1) {
                 assert(trigHighZ && clockLive && *v==clock);
@@ -385,6 +394,25 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
         assert(!book.select(PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,16,1),1),true,choice,word));
         assert(book.select(token,true,choice,word));
         assert(choice.presetKey()==pxieTomicLivePreset(1000,band));
+        if (band!=20 && slot==5) for (unsigned failure:{1u,2u}) {
+            auto fault=std::make_unique<IOBus>(s,choice,cal);
+            fault->preFault=failure;
+            auto trial=std::make_unique<lr::Sweep>();
+            auto journal=book;
+            analog::sense::HeldFront held{};
+            assert(trial->start(journal,0,choice));
+            trial->acquire(fault.get(),7,*fault,&fault->board.available,&cal,&s,*fault,&fault->stop,&held);
+            const auto &o=trial->result;
+            const auto &e=o.frontend.edge;
+            const auto &r=e.control;
+            assert(!trial->check(journal) && trial->stage==2 && !trial->hit() &&
+                r.error==decltype(r.error)::mode && (r.seen&(1u<<5)) && r.state==(failure==1 ? 10u:5u));
+            assert(fault->applied && fault->progressChecks==failure && !o.testUS &&
+                !fault->returned && !fault->grants && !fault->masterStarts && !fault->cmd &&
+                !held.active && !journal.pending && !journal.ordinal && !journal.lastReference);
+            assert(o.inlineRelease && e.io.dcSet && !e.io.dcReturned &&
+                e.io.pinsReleased() && !e.io.proof());
+        }
         auto bus=std::make_unique<IOBus>(s,choice,cal);
         auto &d=*bus;
         auto run=std::make_unique<lr::Sweep>();

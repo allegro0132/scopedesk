@@ -1,5 +1,48 @@
 import Foundation
 
+/// Passive status only. This is the current in-flight request, including
+/// setup, hardware wait and readback. Never infer a hit from a request.
+struct LiveBusActivity:Encodable,Equatable,Sendable {
+    let ordinal:Int
+    let role,input:String
+    let diagnostic:Bool
+    let edge:String?
+    let programmedMV:Double?
+    let bandwidthMHz,points,segments,pretriggerPercent,holdoffUS:Int
+    init?(_ p:[String:Int]) {
+        guard p["LiveBusProtocol"]==PXIeLiveBusProtocol,p["LiveRefBatch"]==1,
+              let n=p["LiveRefInFlight"],let seq=UInt32(exactly:n),seq>0,seq<UInt32.max,
+              p["LiveRefVerifiedThrough"]==n-1,
+              let raw=p["LiveBusRequest"],let word=UInt64(exactly:raw),word>0,
+              let route=p["LiveRefIO"],let io=UInt32(exactly:route) else {return nil}
+        let key=UInt32(word&65535),tiles=UInt32(word>>48&31)
+        let position=UInt32(word>>53&7),side=pxieLiveBusRole(io)
+        var level=PXIeSenseChoice(),config=PXIeLiveIOPlan()
+        guard (4...6).contains(position),[1,4,16].contains(tiles),
+              side==1 || side==2,pxieLiveStepPilot(io)==0,io != PXIeLivePilotRoute,
+              pxieInputLevel(UInt64(key),1000,&level) != 0,
+              pxieLiveIOSetting(UInt64(io),key,&config) != 0 else {return nil}
+        var parsed:(test:Bool,count:Int,delay:Int)?
+        for test in [false,true] {
+            let single=PXIeLiveRefPosition(PXIeLiveRefBatch(seq,key,tiles,test ? 1:0),position-3)
+            if word==single {parsed=(test,1,0)}
+            for h in InputHoldoff.allCases where word==PXIeLiveRefHoldoff(single,0,UInt32(h.rawValue)) {
+                parsed=(test,2,h.us)
+            }
+        }
+        guard let parsed,!parsed.test || (side==1 && config.bnc==0 && config.filter==0 &&
+              level.levelUV==(level.rising==1 ? -40000:40000)) else {return nil}
+        ordinal=n;diagnostic=parsed.test
+        role=side==1 ? "source":"listener"
+        input=side==2 ? "PXI_Trig0":config.bnc==1 ? "TRIG":"CH "+String(level.input)
+        edge=side==2 ? nil:level.rising==1 ? "rising":"falling"
+        programmedMV=side==2 ? nil:Double(config.levelUV)/1000
+        bandwidthMHz=Int(pxieLiveIOBand(io))
+        points=Int(tiles)*4096;segments=parsed.count
+        pretriggerPercent=Int(position-3)*25;holdoffUS=parsed.delay
+    }
+}
+
 /// Both inputs remain local to their respective module. Only the
 /// source comparator's reference event is shared over PXI_Trig0.
 struct LiveBusPlan:Sendable,Equatable {

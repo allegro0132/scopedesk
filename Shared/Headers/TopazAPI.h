@@ -482,14 +482,15 @@ enum {
     PXIeADCMapBytes = 32*8 + 4*(96+4)*4,
     PXIeADCToneBurst = 0x3ef17, PXIeADCTonePage = 0x3ef18,
     PXIeLivePhase = 0x3ef19, PXIeLivePhaseVersion = 1,
-    PXIeSyncPulse = 0x3ef1a, PXIeSyncPulseVersion = 10, PXIeSyncPulseTag = 0x53430000u,
+    PXIeSyncPulse = 0x3ef1a, PXIeSyncPulseVersion = 11, PXIeSyncPulseTag = 0x53430000u,
     PXIeSyncPulseTx = 0x53440000u, PXIeSyncPulseRx = 0x53450000u,
     PXIeACBurstTag = 0x41435431u, PXIeACBurstVersion = 1,
     PXIeACBurstPages = 128, PXIeACBurstWords = 20, PXIeACPageWords = 7,
     PXIeADCTone = 0x3ef15, PXIeToneTag = 0x544f4e45u, PXIeToneVersion = 1,
     PXIeToneFrames = 8, PXIeToneWords = 16, PXIeToneBytes = 8 * (96 + 4) * 4,
     PXIePanelSquare = 1, PXIePanelReference = 2, PXIePanelOutputUS = 4000000,
-    PXIeLiveRefVersion = 15, PXIeLiveRefWords = 32, PXIeLiveRefPairWords = 40,
+    // v16 settles the initial bias before ARM for a single wide diagnostic.
+    PXIeLiveRefVersion = 16, PXIeLiveRefWords = 32, PXIeLiveRefPairWords = 40,
     // Per sealed slot, two 16-bit inputs and the usual
     // alignment allowance. The fixed 512 KiB descriptor stays unchanged.
     PXIeLiveRefMediumBytes = 16384*4+PXIeStreamOverlap,

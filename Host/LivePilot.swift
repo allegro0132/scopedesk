@@ -67,13 +67,17 @@ enum LivePilot {
                   controls.count==(d.refinement==nil ? 4:5),let pair=controls.last,pair.count==2,
                   let previous=controls.dropLast().last,previous.count==2,
                   pair[0].sessionUS>0,pair[0].sessionUS==pair[1].sessionUS,
-                  d.rounds.count==controls.count-1,d.packets.count==d.rounds.count,let end=d.rounds.last,
+                  d.rounds.count==controls.count-1,d.packets.count==d.rounds.count,let sealed=d.recheck,
                   d.continuity.count==d.rounds.count,d.triggers.count==controls.count+1,stability.count==1,stability[0].constant,
                   stability[0].ticksFromFirst==[Int](repeating:0,count:128) else {return nil}
             let timing=try ClockDetector.Continuity(d.packets[d.packets.count-1])
             guard timing.firstTick==ref.firstTick,timing.fractionalPS==ref.fractionalPS,
                   let last=d.triggers.last?.arms.last,let tx=last.sourceREF,let rx=last.listenerREF,
                   Int64(rx)-Int64(tx)==ref.triggerTick else {return nil}
+            let verified=try ClockDetector.Recheck(sealed.packet,d)
+            let final=verified.continuity
+            guard let live=LiveBusTiming.Backplane(firstTick:final.firstTick,fractionalPS:final.fractionalPS,
+                                                   triggerTick:ref.triggerTick) else {return nil}
             let scan=try Chassis.scan()
             for (i,c) in pair.enumerated() {
                 let prev=previous[i]
@@ -85,14 +89,14 @@ enum LivePilot {
                 let p=try scan.fleetEndpoint(c.id).probe
                 guard c.matches(p),p["PCICommand"]==0,p["LiveRefInFlight"]==0,
                       p["LiveRefVerifiedThrough"]==p["LiveRefOrdinal"],(p["LiveRefOrdinal"] ?? -1)>=c.ordinal,
-                      p["SyncPulseSequence"]==prev.sequence,p["SyncPulseRoute"]==c.role,
-                      p["SyncPulseCheckpoint"]==prev.step,p["SyncPulseOrdinal"]==prev.ordinal,
+                      p["SyncPulseSequence"]==c.sequence,p["SyncPulseRoute"]==c.role,
+                      p["SyncPulseCheckpoint"]==4,p["SyncPulseOrdinal"]==c.ordinal,
                       p["SyncPulseIndex"]==33,p["SyncPulseGates"]==5,p["SyncPulseRestored"]==1,
                       p["SyncPulseFailure"]==0,p["SyncPulseRetained"]==0 else {return nil}
             }
             return .init(source:source,listener:listener,sourceOrdinal:pair[0].ordinal,listenerOrdinal:pair[1].ordinal,
                          sourceTable:pair[0].tableSHA256,listenerTable:pair[1].tableSHA256,
-                         preset:front,alignment:ref,residualPS:end.difference.phasePS)
+                         preset:front,alignment:live,residualPS:verified.round.difference.phasePS)
         }
 
         /// Called only after reserving the ordered pair. A phase badge on

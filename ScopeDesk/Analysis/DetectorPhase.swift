@@ -70,6 +70,17 @@ enum DetectorPhase {
             source=a;listener=b
             difference=try b.level.change(from:a.level)
         }
+        /// A new pulse train after both 64-event batches, with no DAC
+        /// change. Require two stable channels as well as a stable difference.
+        func recheck(after prior:Round)throws->Double {
+            try source.level.change(from:prior.source.level).unmoved()
+            try listener.level.change(from:prior.listener.level).unmoved()
+            let delta=try difference.change(from:prior.difference)
+            guard abs(difference.phasePS)<=6,abs(delta.phasePS)<=6,
+                  difference.blocksPS.allSatisfy({abs($0)<=12}),
+                  delta.blocksPS.allSatisfy({abs($0)<=12}) else {throw Reject.drift}
+            return delta.phasePS
+        }
     }
     /// One local secant update is useful where the gain near the final
     /// DAC code differs from that of the +100 ps pilot. Never change

@@ -89,9 +89,12 @@ struct FrontIO {
         }
         return released;
     }
-    bool proof() const {
+    bool pinsReleased() const {
         return !code || (checked && released && drive==bool(plan.event) &&
-            routed==reference() && unrouted==routed && dcSet==bool(plan.dcSlot) && dcReturned==dcSet);
+                         routed==reference() && unrouted==routed);
+    }
+    bool proof() const {
+        return pinsReleased() && (!code || (dcSet==bool(plan.dcSlot) && dcReturned==dcSet));
     }
     unsigned dcMoves() const {return plan.dcSlot && plan.dcSlot!=3 ? 2u:0u;}
     template<class S,class P> bool parkDC(S &s,const P &p,unsigned channel,bool restore) {

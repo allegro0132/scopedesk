@@ -345,12 +345,12 @@ print("Clock alignment: 99 pairs, 4 phase checkpoints, listener latches, sample 
 from check_live_bus import arm, session, traced
 
 
-def add_events(report):
+def add_events(report,extra=()):
     d=report["detector"]
     docs=d["triggers"]=[]
     first=1
     last=[0,0]
-    for count in [4]*len(d["packets"])+[64,64]:
+    for count in [4]*len(d["packets"])+[64,64]+list(extra):
         doc=session()
         docs.append(doc)
         doc.update(source=report["source"],listener=report["listener"],diagnostic=True,arms=[])
@@ -538,3 +538,135 @@ for band,mask in ((20,0),(175,0x4000),(300,0x8000)):
             continue
         raise AssertionError("allowed mismatched filters")
 print("Calibrated high-impedance clocks: paired 20 / 175 / 300 MHz receipts passed")
+
+
+def rechecked(base):
+    result=deepcopy(base)
+    summary=result["detector"]
+    # Issue a fresh packet after the final shared trigger. Code, role and
+    # calibration are intentionally the same as the pre-trigger packet.
+    record=deepcopy(summary["packets"][-1])
+    summary["recheck"]=dict(packet=record,round=deepcopy(summary["rounds"][-1]),
+                            continuity=deepcopy(summary["continuity"][-1]),driftPS=0.)
+    for packet in summary["packets"]+[record]:
+        for r in packet["reports"]:
+            for s in r["samples"]:
+                s["words"][14]=(s["words"][14]&~(255<<24))|(11<<24)
+    for j,(side,c) in enumerate(zip(record["reports"],result["controls"][-1])):
+        side.update(phaseStep=4,phaseSequence=c["sequence"],dacCode=c["code"])
+        for s,h in zip(side["samples"],record["handoffs"]):
+            w=s["words"]
+            w[2]+=1<<32
+            w[3]=c["reference"]
+            w[4]=pack(c["ordinal"],c["code"])
+            distance=128*10000000
+            for key,tag,idx in (("start",2,8),("reference",3,9),("sync",7,10)):
+                s[key]+=distance
+                w[idx]=tag<<61|s[key]
+            s["fine"]+=distance<<12
+            w[11]=5<<61|s["fine"]
+            for k in ("opened","closed"):
+                h[k][j]=[v+128*500000 for v in h[k][j]]
+    return result
+
+
+for initial in (full,refined,bound):
+    end=rechecked(initial)
+    result=inspect(end)
+    assert result["recheckPS"]==result["finalPS"] and result["driftPS"]==0.
+    assert result["liveCoarsePS"]==result["backplane"]["coarsePS"]
+    for path,val in [
+        (("recheck",),None), (("recheck","driftPS"),0.2),
+        (("recheck","round","difference","phasePS"),1.2),
+        (("recheck","continuity","firstTick"),50001),
+        (("recheck","packet","reports",0,"phaseStep"),3),
+        (("recheck","packet","reports",1,"samples",0,"words",2),0),
+        (("recheck","packet","reports",1,"samples",31,"words",14),0),
+        (("recheck","packet","handoffs",0,"opened",1,0),1000),
+        (("recheck","packet","handoffs"),[]),
+        (("recheck","packet"),initial["detector"]["packets"][-1]),
+    ]:
+        bad=deepcopy(end)
+        p=bad["detector"]
+        for name in path[:-1]:
+            p=p[name]
+        p[path[-1]]=val
+        try:
+            inspect(bad)
+        except ValueError:
+            continue
+        raise AssertionError(path)
+print("After 128 triggers: 33 fresh clock checks, both phase paths, 30 stale or corrupted packets rejected")
+
+
+# A preconditioned diagnostic may only cross the threshold *after*
+# two ready polls. The elapsed setup includes the source DAC settling.
+settled=rechecked(bound)
+for doc in settled["detector"]["triggers"]:
+    for row in doc["arms"]:
+        c=row["sourceCycle"]
+        c["armedUS"]+=30000
+        for side in ("source","listener"):
+            h=row[side+"Header"]
+            h[0]=hex(pack(0x52454631,16))
+        h=row["sourceHeader"]
+        h[4]=hex(pack(36025,c["observedUS"]-c["beganUS"]))
+        h[22]=hex(pack(3500,32768))
+        h[31]=hex(pack(800,60000))
+assert inspect(settled)["bandMHz"]==300
+for name,key,val in [
+    ("sourceHeader",22,hex(pack(31000,32768))),
+    ("sourceHeader",22,hex(pack(9000,32768))),
+    ("sourceHeader",12,hex(pack(2,111))),
+    ("sourceHeader",31,hex(pack(800,65000))),
+    ("listenerHeader",0,hex(pack(0x52454631,15))),
+    ("sourceCycle","diagnosticBiasUS",32900)
+]:
+    damaged=deepcopy(settled)
+    damaged["detector"]["triggers"][0]["arms"][0][name][key]=val
+    try:
+        inspect(damaged)
+    except ValueError:
+        continue
+    raise AssertionError((name,key))
+print("Wide pre-ARM bias: full alignment, late crossing, mixed version, poll and setup checks passed")
+
+
+from verify_clock_alignment import follow
+
+
+def continuation():
+    clone=add_events(deepcopy(report),extra=(3,2))
+    extra=clone["detector"]["triggers"][-2:]
+    del clone["detector"]["triggers"][-2:]
+    return rechecked(clone),extra
+
+
+joined,series=continuation()
+after=follow(joined,series)["following"]
+assert after["rechecked"] and after["originPS"]==115200
+assert [z["backplane"]["validFine"] for z in after["sessions"]]==[3,2]
+assert all(z["backplane"]["nonzeroTicks"]==0 for z in after["sessions"])
+clipped=deepcopy(series)
+fine=clipped[0]["arms"][0]["sourceHeader"]
+fine[19]=hex((int(fine[19],0)&~255)|72)
+c=follow(joined,clipped)["following"]["sessions"][0]["backplane"]
+assert c["clippedFine"]==1 and c["validFine"]==2
+
+for wrong in (series[1:],series[::-1],series+series[-1:],[]):
+    try:
+        follow(joined,wrong)
+    except ValueError:
+        continue
+    raise AssertionError("accepted replay or skipped ordinal")
+
+for field,index in (("sourceHeader",14),("listenerHeader",14),("listenerHeader",6),("sourceHeader",6)):
+    broken=deepcopy(series)
+    w=broken[1]["arms"][0][field]
+    w[index]=hex(int(w[index],0)+1)
+    try:
+        follow(joined,broken)
+    except ValueError:
+        continue
+    raise AssertionError((field,index))
+print("Shared arm continuity, post-check time origin, out-of-range fine time and replay checks passed")

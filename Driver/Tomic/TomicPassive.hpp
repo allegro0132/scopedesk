@@ -208,6 +208,16 @@ template<unsigned slots> struct SlotOutcome {
         return heldReference ? uint64_t(PXIeLiveRefStrideLimit)*PXIeCrossStride:wait.cursorBound();
     }
     bool tested() const {return testBefore!=0;}
+    // Only the disconnected single-record path can move both the
+    // reference DAC and the optional DC target before hardware ARM.
+    bool settledBeforeArm() const {
+        const auto band=pxieLiveIOBand(frontend.edge.io.code);
+        return slots==1 && parked && longLive() && tested() && !heldReference &&
+               !traverse && (band==175 || band==300);
+    }
+    unsigned serialWritesInArm() const {
+        return steps()*(parked && !settledBeforeArm() ? 14u:7u);
+    }
     bool bandSweep() const {
         const auto code=frontend.edge.io.code;
         return slots==1 && liveReference && traverse && !parked && !heldReference &&
@@ -248,7 +258,9 @@ template<unsigned slots> struct SlotOutcome {
                 if (e.io.plan.digital) {commands-=6; writes-=15; us-=1000;}
             }
             if (tested()) {
-                if (biasUS<30000 || biasUS>40000 || testUS<=biasUS || testUS>=50000 ||
+                if (biasUS<30000 || biasUS>40000 ||
+                    (settledBeforeArm() ? (!testUS || testUS>=9000 || e.control.polls<3) :
+                                         (testUS<=biasUS || testUS>=50000)) ||
                     testUS+30000>doneUS || testCursor<64 || testCursor%8 ||
                     testCursor>=counterLimit || testBefore!=e.profile.bias[e.channel][e.rising?down:up] ||
                     e.selection!=pxieInputSetpoint(1000,e.rising?-16:16,e.channel,e.rising,PXIeStampAPI))
@@ -264,7 +276,7 @@ template<unsigned slots> struct SlotOutcome {
                 }
             } else if (testUS || testCursor || biasUS) return false;
             return e.commands==commands && e.serialWrites==writes && e.waitUS==us &&
-                serialAtArm+14*steps()+7*(e.io.dcMoves()/2)==writes;
+                serialAtArm+serialWritesInArm()+7*(e.io.dcMoves()/2)==writes;
         }
         if (reused || (traverse && !tested())) return false;
         if (!tested()) return !testUS && !testCursor &&
@@ -543,7 +555,7 @@ struct Transfer final: dma::EventBatch<slots> {
                 if (!out.latch.valid(out.readyListener(),r.records)) return r.fail(Error::count);
                 out.latchedStatus=r.status;
                 if ((r.status&0x100) || (out.load() && !record::inputMatches(r.status,out.load())) ||
-                    b.serial.writes!=out.serialAtArm+out.steps()*(out.parked?14u:7u)) return r.fail(Error::status);
+                    b.serial.writes!=out.serialAtArm+out.serialWritesInArm()) return r.fail(Error::status);
                 if (r.state==10) {
                     if (out.incompleteTest || (elapsed>=deadline && !out.longLive()) || !out.fitsElapsed() ||
                         !record::inputMatches(r.status,out.load()) || r.records!=slots || r.raw)
@@ -623,7 +635,10 @@ struct Transfer final: dma::EventBatch<slots> {
                 // On a rejected arm there may never be a held front to
                 // release later. Record the independent unwind result.
                 out.inlineRelease=front && !park && !front->active && b.e.returned &&
-                    b.serial.returned && !b.serial.uncertain && b.e.io.proof() &&
+                    b.serial.returned && !b.serial.uncertain && b.e.io.pinsReleased() &&
+                    !b.serial.touched && !b.serial.loadMask &&
+                    b.serial.offsets[0]==mid && b.serial.offsets[1]==mid &&
+                    !b.serial.capacitors[0] && !b.serial.capacitors[1] &&
                     idleReceiver(b.e.after) && b.e.clockAfter==b.e.io.baseClock &&
                     (r.flags&record::idle) && (r.flags&record::healthy);
                 if (b.e.returned && park && !front->keep(b)) b.e.returned=false;

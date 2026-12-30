@@ -51,6 +51,10 @@ final class LiveRefCalibrationRun {
         LiveRefSettings(id:id,input:source.input,rising:source.rising,steps:steps,points:65536,
                         diagnostic:true,traverse:true,io:LiveRefIO(bandMHz:bandMHz))
     }
+    func rejection(_ sample:Int)->LiveRefAlignment.Rejected {
+        let diagnostic=rows.count==LiveRefAlignment.fit.count ? try? LiveRefAlignment.FitCheck(rows):nil
+        return .init(sample:sample,source:source,fit:diagnostic)
+    }
     var first:LiveRefSettings {request(LiveRefAlignment.fit[0])}
     func next(_ frame:LiveRefFrame,hash:String)throws->LiveRefSettings? {
         guard result==nil,hash.utf8.count==64,self.hash==nil || self.hash==hash,

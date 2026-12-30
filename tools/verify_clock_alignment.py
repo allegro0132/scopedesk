@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check 3 or 4 x 33 shared TDC returns, the volatile DAC receipts and the
+"""Check shared TDC returns, the post-capture recheck, volatile DAC receipts and the
 reported 128-event coarse stability result of a completed internal alignment.
 No front-panel measurement is inferred. No driver access is performed.
 """
@@ -189,15 +189,27 @@ def inspect(report):
                         "stale or switched controls")
     require(len(summary["continuity"])==n,"missing continuity proof")
     checks=[]
-    for k,packet in enumerate(packets):
+    post=summary.get("recheck")
+    trials=list(zip(packets,rounds,summary["continuity"],stages))
+    if post is not None:
+        trials.append((post["packet"],post["round"],post["continuity"],4))
+    for k,(packet,measured,data0,step) in enumerate(trials):
         require(len(packet["handoffs"])==33, "detector count")
-        data, stamps=observe(controls[k],[packet],stages[k],True)
+        data, stamps=observe(controls[k],[packet],step,True)
         require(data["commonPulse"], "local measurements cannot certify shared capture")
         for side in range(2):
             d=data["phase"][side]
-            row=rounds[k][("source","listener")[side]]
-            require(stamps[side][-1] in (8,9,10) and controls[k+1][side]["reference"]>stamps[side][3] and
-                    row["count"]==32, "missing detector sequence")
+            name=("source","listener")[side]
+            row=measured[name]
+            require(stamps[side][-1] in (8,9,10,11) and row["count"]==32, "missing detector sequence")
+            if k<n:
+                require(controls[k+1][side]["reference"]>stamps[side][3], "stale trigger")
+            else:
+                last=summary["triggers"][-1]["arms"][-1]
+                require(packet["handoffs"][0]["opened"][side][0]>last[name+"Cycle"]["publishedUS"] and
+                        packet["reports"][side]["samples"][0]["start"]>last[name+"REF"] and
+                        controls[k][side]["writes"]==0 and controls[k][side]["code"]==controls[k-1][side]["code"],
+                        "recheck not after held trigger pair")
             if k:
                 require(stamps[side][:3]==checks[k-1][1][side][:3] and stamps[side][4:]==checks[k-1][1][side][4:]
                         and packet["handoffs"][0]["opened"][side][0]>
@@ -206,10 +218,9 @@ def inspect(report):
             close(row["firstPS"],wrap(data["qualificationPS"][side]))
             for field in ("concentration","rmsPS","maxPS"):
                 close(row[field],d[field])
-        level(rounds[k]["difference"],data["difference"])
+        level(measured["difference"],data["difference"])
         if "triggers" in summary:
             x,y=packet["reports"]
-            data0=summary["continuity"][k]
             dt=y["samples"][0]["reference"]-x["samples"][0]["reference"]
             require(data0["firstTick"]==dt,"wrong counter origin")
             close(data0["fractionalPS"],math.fsum(6400*(b["reference"]-a["reference"]-dt)+
@@ -217,8 +228,31 @@ def inspect(report):
                        (b["rawCode"]-y["lower"])/b["width"])
                   for a,b in zip(x["samples"][1:],y["samples"][1:]))/32)
         for key,value in continuity(packet).items():
-            close(summary["continuity"][k][key],value)
+            close(data0[key],value)
         checks.append((data,stamps))
+    follow={}
+    if checks[0][1][0][-1]==11:
+        require(post is not None,"missing post-trigger clock recheck")
+        current,_=checks.pop()
+        previous=checks[-1][0]
+        for start,finish in zip(previous["phase"],current["phase"]):
+            move=compare(start,finish)
+            require(move["qualified"] and abs(move["phasePS"])<=12 and
+                    max(map(abs,move["blocksPS"]))<=20,"clock moved during trigger series")
+        latest=current["difference"]
+        delta=compare(previous["difference"],latest)
+        drift=delta["phasePS"]
+        close(post["driftPS"],drift)
+        require(delta["qualified"] and abs(latest["phasePS"])<=6 and abs(drift)<=6 and
+                max(map(abs,latest["blocksPS"]+delta["blocksPS"]))<=12,"recheck failed")
+        a,b=summary["continuity"][-1],post["continuity"]
+        shift=6400*(b["firstTick"]-a["firstTick"])+b["fractionalPS"]-a["fractionalPS"]
+        require(abs(shift)<=6 and abs(shift+drift)<=0.1,"counter slipped during trigger series")
+        live=6400*(summary["reference"]["triggerTick"]-b["firstTick"])-b["fractionalPS"]
+        require(0<live<204800,"invalid rechecked origin")
+        follow=dict(recheckPS=latest["phasePS"],driftPS=drift,liveCoarsePS=live)
+    else:
+        require(post is None,"unsupported post-trigger evidence")
     fit=summary["fit"]
     proof=analyze((controls[0],[packets[0]]),(controls[1],[packets[1]]),True)
     for k,key in (("sourceDrift","sourceChange"),("relativeChange","relativeChange"),
@@ -263,6 +297,7 @@ def inspect(report):
     require(z["changes"]==z["minority"]==0 and z["ticksFromFirst"]==[0]*128 and
             abs(z["receiverRequestPS"]-actual)<=0.500001,"reference moved")
     detail=dict(refinementFS=trim["commandFS"]) if trim else {}
+    detail.update(follow)
     if "triggers" in summary or "reference" in summary or "firstTick" in summary["continuity"][0]:
         detail["backplane"]=check_events(report,packets[-1],summary["reference"])
     return dict(source=controls[0][0]["id"]["port"],listener=controls[0][1]["id"]["port"],
@@ -273,14 +308,94 @@ def inspect(report):
                 digitalEvents=128,reportedTickChanges=0,periodPS=400,measuredAperture=False,**detail)
 
 
+def follow(report, sessions):
+    """Audit a contiguous series of shared-trigger receipts after alignment.
+
+    Clock alignment only sets an origin. Subsequent bus headers confirm
+    counters, roles, routes and timestamps but contain no phase DAC readback.
+    They cannot establish that the phase stayed fixed during a gap.
+    """
+    from verify_live_bus import audit, MASK, CYCLES
+    verified=inspect(report)
+    detail=verified.get("backplane")
+    require(detail is not None and sessions, "missing alignment events or shared receipts")
+    d=report["detector"]
+    latest=d.get("recheck")
+    packet=latest["packet"] if latest else d["packets"][-1]
+    origin=verified.get("liveCoarsePS",detail["coarsePS"])
+    epoch=d["reference"]["triggerTick"]
+    require(type(epoch) is int and abs(epoch)<1<<61, "bad trigger epoch")
+    heads=report["controls"][-1]
+    ordinals=[c["ordinal"] for c in heads]
+    refs=[c["reference"] for c in heads]
+    reports=packet["reports"]
+    end=max(d["triggers"][-1]["arms"][-1][s+"Cycle"]["publishedUS"] for s in CYCLES)
+    if latest:
+        end=max(end,*[c[-1] for c in packet["handoffs"][-1]["closed"]])
+    lastHardware=[max(r["samples"][-1]["reference"],ref) for r,ref in zip(reports,refs)]
+    results=[]
+    for doc in sessions:
+        stats=audit(doc)
+        require(doc["bandMHz"]==verified["bandMHz"] and all(doc[s]==report[s] for s in CYCLES),
+                "binding, role or bandwidth changed")
+        delays=[]
+        changes=[]
+        clipped=outside=0
+        for row in doc["arms"]:
+            for i,(name,sensor) in enumerate(zip(CYCLES,reports)):
+                head=[int(w,0) for w in row[name+"Header"]]
+                cycle=row[name+"Cycle"]
+                require(cycle["ordinal"]==ordinals[i]+1 and head[14]==refs[i] and
+                        cycle["beganUS"]>=end,"gap or replay in shared trigger chain")
+                require((head[6]&65535,(head[6]>>16)&65535)==(sensor["lower"],sensor["upper"]),
+                        "changed TDC endpoints")
+                ordinals[i]+=1
+                if row["hit"]:
+                    require((head[16]&MASK)>lastHardware[i],"replayed hardware timestamp")
+                    lastHardware[i]=refs[i]=row[name+"REF"]
+                if i==0:
+                    fine=[x&MASK for x in head[16:21]+head[32:37] if x>>61==5]
+            end=max(row[s+"Cycle"]["publishedUS"] for s in CYCLES)
+            if not row["hit"]:
+                continue
+            require(len(fine)==doc["segments"], "missing fine timestamp")
+            lo,hi=reports[0]["lower"],reports[0]["upper"]
+            for key,raw in zip(("First","REF") if len(fine)==2 else ("REF",),fine):
+                change=row["listener"+key]-row["source"+key]-epoch
+                changes.append(change)
+                if not lo<=raw&255<=hi:
+                    clipped+=1
+                    continue
+                ps=origin+6400*change-400*((raw>>8&15)-((raw&255)-lo)/(hi-lo))
+                if abs(change)>1 or not 0<ps<204800:
+                    outside+=1
+                else:
+                    delays.append(ps)
+        require(len(changes)==stats["recordsPerModule"]==len(delays)+clipped+outside,"timing count")
+        stats["backplane"]=dict(validFine=len(delays),clippedFine=clipped,outsideWindow=outside,
+            nonzeroTicks=sum(t!=0 for t in changes),tickRange=[min(changes),max(changes)] if changes else None,
+            offsetRangePS=[min(delays),max(delays)] if delays else None)
+        results.append(stats)
+    verified["following"]=dict(originPS=origin,rechecked=bool(latest),phaseReadBackDuringCapture=False,
+                               measuredAperture=False,sessions=results)
+    return verified
+
+
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("receipt",type=Path)
     parser.add_argument("--require-trigger-evidence", action="store_true",
                         help="require original event headers and an independently verified backplane origin")
+    parser.add_argument("--require-recheck", action="store_true",
+                        help="require 33 independently measured pulses after the last 128 pairs")
+    parser.add_argument("--follow",type=Path,nargs="+",
+                        help="audit uninterrupted live-bus receipt files in capture order after alignment")
     args=parser.parse_args()
     try:
-        result=inspect(json.loads(args.receipt.read_bytes()))
+        record=json.loads(args.receipt.read_bytes())
+        result=follow(record,[json.loads(p.read_bytes()) for p in args.follow]) if args.follow else inspect(record)
+        if args.require_recheck:
+            require("recheckPS" in result,"missing post-trigger recheck")
         if args.require_trigger_evidence:
             require("backplane" in result, "missing raw hardware trigger evidence")
         print(json.dumps(result,indent=2,allow_nan=False))

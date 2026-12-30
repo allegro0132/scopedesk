@@ -151,6 +151,7 @@ struct LiveBusHistory:Sendable {
     private(set) var latestRearmUS:UInt64?
     private(set) var first:LiveBusTiming.Origin?
     private(set) var tickChanges=0
+    private(set) var alignedSegments=0
     let calibration:LiveBusTiming.Calibration?
     private(set) var maximumError=0
     let clock:LiveBusTiming.ClockReference?
@@ -169,6 +170,16 @@ struct LiveBusHistory:Sendable {
               a.waits==b.waits,a.attempts==b.attempts else {throw LiveRefFrame.invalid}
         if source.hits==0,frame.hit {
             first=LiveBusTiming.Origin(frame.source.firstFrame ?? frame.source,frame.listener.firstFrame ?? frame.listener)
+        }
+        if frame.hit,let clock {
+            func qualified(_ tx:LiveRefFrame,_ rx:LiveRefFrame)->Int {
+                guard let origin=LiveBusTiming.Origin(tx,rx) else {return 0}
+                return clock.offset(origin,tx,rx)==nil ? 0:1
+            }
+            if let x=frame.source.firstFrame,let y=frame.listener.firstFrame {
+                alignedSegments+=qualified(x,y)
+            }
+            alignedSegments+=qualified(frame.source,frame.listener)
         }
         if let overlap=frame.dmaOverlapUS {
             readouts+=1

@@ -3502,7 +3502,11 @@ extension TopazClient {
               card.probe["LivePhaseStepAS"]==scale.stepAS,
               try Chassis.driverBinding(q.id.registryID)==q.id.serviceID else {throw SD200Plan.changed}
         let pilot=try OscillatorReceipt.target(scale,current:scale.zero,fs:q.role==2 ? 100000:0)
-        if q.step==6 {
+        if q.step==4 {
+            guard card.probe["LivePhasePrevious"]==q.code,card.probe["LivePhaseWrites"]==0,
+                  card.probe["LivePhaseAmount"]==200000,q.role==2 || q.code==scale.zero
+            else {throw SD200Plan.changed}
+        } else if q.step==6 {
             guard let prior=card.probe["LivePhasePrevious"],let word=card.probe["LivePhaseAmount"],
                   (184000...216000).contains(word),q.role==2 ? word != 200000:word==200000 && prior==scale.zero,
                   q.code==(try OscillatorReceipt.target(scale,current:prior,fs:word-200000)),
@@ -3929,7 +3933,7 @@ extension TopazClient {
                     decoder=try LiveRefDecoder(next,front:front)
                 } catch is LiveRefAlignment.Rejected {
                     // Still demand a verified unmap and a valid binding.
-                    rejected=LiveRefAlignment.Rejected(sample:ordinal-initialOrdinal)
+                    rejected=calibration.rejection(ordinal-initialOrdinal)
                     break
                 }
             } else if settings.diagnostic {break}

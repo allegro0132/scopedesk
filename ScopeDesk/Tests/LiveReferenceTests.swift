@@ -438,7 +438,7 @@ import Foundation
             var t=PXIeLiveRefTrailer()
             t.firstOrdinal=1;t.leaseFirst=1;t.ordinal=1
             t.beganUS=100;t.leaseBeganUS=100;t.diagnosticBiasUS=30000
-            t.armedUS=UInt64(decoder.entryWaitUS+s.io.dcMoves*15000)+1100
+            t.armedUS=UInt64(decoder.entryWaitUS+s.io.dcMoves*15000)+1100+(band==nil ? 0:30000)
             t.observedUS=t.armedUS+(v[4]&0xffffffff)-(v[28]&0xffffffff)
             t.capturedUS=max(100+(v[4]>>32),t.observedUS)+2000
             t.readUS=t.capturedUS+6000;t.publishedUS=t.readUS+100

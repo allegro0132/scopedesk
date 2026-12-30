@@ -363,12 +363,43 @@ static void checkpoints() {
                 book.accepted(o);
                 assert(book.witnessed(o)==(n==33));
             }
+            if (step<3) continue;
+            // Recheck only after exactly two complete batches. Exercise
+            // both the untrimmed and once-trimmed terminal states.
+            auto end=o;auto raw=j;auto test=book;
+            ++end.sequence;end.step=4;
+            end.ordinal=raw.ordinal=o.ordinal+128;
+            end.reference=raw.lastReference=o.reference+10000;
+            const uint64_t tok=(uint64_t(end.sequence)<<32)|(role==1?PXIeSyncPulseTx:PXIeSyncPulseRx);
+            for (unsigned n=1;n<=33;++n) {
+                const cp::Token t{tok|n};
+                auto bad=end;++bad.current;
+                assert(!test.accepts(t,bad,raw));
+                for (unsigned span:{0u,4u,64u,127u,129u,256u}) {
+                    auto x=raw;bad=end;
+                    bad.ordinal=x.ordinal=o.ordinal+span;
+                    assert(!test.accepts(t,bad,x));
+                }
+                auto wrong=raw;wrong.diagnosticBus=!j.diagnosticBus;
+                assert(!test.accepts(t,end,wrong));
+                auto stale=test;stale.checkpoint=2;
+                assert(!stale.accepts(t,end,raw));
+                assert(!test.accepts({tok|uint64_t(n+1)},end,raw));
+                assert(!test.witnessed(end) && test.accepts(t,end,raw));
+                test.pending=t.wire;
+                assert(test.finish(t,end.reference+5*n,end.reference+5*n+1));
+                test.accepted(end);
+                assert(test.witnessed(end)==(n==33));
+            }
+            assert(test.checkpoint==5 && !test.accepts({tok|34},end,raw));
+            ++end.sequence;
+            assert(!test.accepts({(tok+(1ull<<32))|1},end,raw));
         }
         assert(!book.accepts({(uint64_t(o.sequence)<<32)|(role==1?PXIeSyncPulseTx:PXIeSyncPulseRx)|34},o,j));
         ++o.sessionUS;
         assert(!book.witnessed(o));
     }
-    puts("Clock qualification: 20, 175 and 300 MHz, zero, pilot, correction and refinement require same role, phase session and 33 receipts");
+    puts("Clock qualification: 20, 175 and 300 MHz, zero, pilot, correction, refinement and 128-pair post-check require same code, session and 33 receipts");
 }
 int main() {
     checkpoints();

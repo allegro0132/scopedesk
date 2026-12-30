@@ -1320,8 +1320,12 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
     uint32_t relatches=0,relatchOrdinal=0,relatchUS=0,relatchState=0;
     for (;;) {
         const auto start=port.nowUS();
-        auto progress=OSDictionary::withCapacity(map ? 6:4);
+        auto progress=OSDictionary::withCapacity(map ? 7:5);
+        // Publish a request separately from the most recent terminal
+        // result. This is outside the PCI transaction and carries no
+        // hardware address. It proves neither a trigger nor a completed arm.
         const bool announced=progress && put(progress,"PXIeLiveRefInFlight",request.ordinal) &&
+            put(progress,"PXIeLiveBusRequest",monitor ? request.token():0) &&
             (!map || (put(progress,"PXIeADCMapInFlight",map->point.step) && put(progress,"PXIeADCMapRestored",0u))) &&
             (request.clockSource() ||
              (put(progress,"PXIeLiveRefIO",request.io) &&
@@ -1502,7 +1506,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
                 }
             }
         }
-        good=put(fields,"PXIeLiveRefInFlight",0) &&
+        good=put(fields,"PXIeLiveRefInFlight",0) && put(fields,"PXIeLiveBusRequest",0) &&
             (!map || (put(fields,"PXIeADCMapInFlight",0u) &&
                       put(fields,"PXIeADCMapOrdinal",request.ordinal) &&
                       put(fields,"PXIeADCMapStep",map->point.step) &&
@@ -1555,7 +1559,11 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             put(fields,"PXIeLiveRefKey",request.key) &&
             put(fields,"PXIeLiveRefIO",request.io) &&
             put(fields,"PXIeLiveRefBand",pxieLiveIOBand(request.frontCode())) &&
-            put(fields,"PXIeLiveRefPinsReleased",edge.io.proof()) &&
+            put(fields,"PXIeLiveRefPinsReleased",edge.io.pinsReleased()) &&
+            put(fields,"PXIeLiveRefDCSet",edge.io.dcSet) &&
+            put(fields,"PXIeLiveRefDCReturned",edge.io.dcReturned) &&
+            put(fields,"PXIeLiveRefPrebiased",capture.settledBeforeArm() && capture.biasUS>=30000) &&
+            put(fields,"PXIeLiveRefBiasUS",capture.biasUS) &&
             put(fields,"PXIeLiveRefInputActive",edge.active.input) &&
             put(fields,"PXIeLiveRefInputAfter",edge.after.input) &&
             put(fields,"PXIeLiveRefClockActive",edge.clockActive) &&

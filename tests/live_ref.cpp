@@ -51,7 +51,8 @@ static void mailboxTests() {
 }
 
 struct RefBus:Bus {
-    bool diagnostic=false,warm=false,armedBias=false,applied=false;
+    bool diagnostic=false,warm=false,armedBias=false,applied=false,settled=false;
+    unsigned progressChecks=0;
     // 1 expires, 2 stops from wait, 3 stops during a record, 4 overruns.
     // On the last normal poll: 5 stop only, 6 stop with posttrigger
     // samples pending, 7 stalled posttrigger, 8 complete and stop together.
@@ -89,6 +90,7 @@ struct RefBus:Bus {
         }
         diagnostic=c.test;
         armedBias=diagnostic && c.batch;
+        settled=armedBias && !c.dual && pxieLiveIOBand(c.frontCode())!=20;
         window=diagnostic && !armedBias ? 0:2;
         offset=s.profile.bias[board.channel][board.rising?analog::down:analog::up];
         middle=s.profile.bias[board.channel][c.traverse?(board.rising?analog::up:analog::down):analog::center];
@@ -99,7 +101,13 @@ struct RefBus:Bus {
             board.sourceSet=true;
             return;
         }
+        if (settled && !board.arm && !board.armed && a==0x20e54 && v==0x065a1701 &&
+            (board.low>>16)==0x18+board.channel && (board.low&65535u)==offset) {
+            assert(!applied && !grants && !masterStarts && cmd==2);
+            applied=true;
+        }
         if (diagnostic && board.arm && (a==0x20e54 || a==0x20e5c || a==0x20e60)) {
+            assert(!settled || (applied && progressChecks>=2));
             assert(cmd==2 && !grants && !masterStarts);
             if (a==0x20e54 && v==0x065a1701) {
                 if (armedBias && !applied) {
@@ -119,7 +127,7 @@ struct RefBus:Bus {
         Bus::MemoryWrite32(bar,a,v);
         if (a==0x26810 && armedBias && v==Flow::limit) {
             assert(applied && returned==1);
-            const uint64_t dt=6000000;
+            const uint64_t dt=settled ? 600000:6000000;
             const uint64_t ref=(topaz::dma::readLE64(data[0])&((1ull<<61)-1))+dt;
             pxie::putLE64(data[0]+8,3ull<<61|ref);
             pxie::putLE64(data[0]+16,7ull<<61|ref);
@@ -144,7 +152,7 @@ struct RefBus:Bus {
     void MemoryRead32(unsigned bar,unsigned a,uint32_t *v) {
         Bus::MemoryRead32(bar,a,v);
         if (armedBias && board.arm && !returned && a==0x2109c)
-            *v=applied ? 352000000u:32000000u;
+            *v=settled ? (++progressChecks==1 ? 64000u:3200000u):applied ? 352000000u:32000000u;
         if (!board.armed && previous && a==0x210a0) *v=uint32_t(baselineRaw>>32);
         if (longMode && board.arm && a==0x201a0) {
             const auto at=longMode>=9 ? 450u:longMode>=6 ? 640u:450u;

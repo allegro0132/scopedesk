@@ -326,13 +326,24 @@ struct DisconnectedStep {
         const unsigned other=e.profile.bias[e.channel][e.rising?down:up];
         const unsigned mid=e.profile.bias[e.channel][center];
         if (other<8192 || other>57344 || (e.rising?other+500>=mid:mid+500>=other)) return false;
-        // For the repeated benchmark start from the identical centered
-        // state as a passive arm. Neither 30 ms DAC delay is in the gap.
+        // Start each repeated measurement from the same center. In the
+        // wide single-step case only the intended crossing occurs armed.
         t.out.testBefore=other;
-        if (t.out.parked)
-            return !t.out.traverse && !t.out.heldReference &&
-                t.b.serial.offsets[e.channel]==mid &&
-                e.io.parkDC(t.b.serial,e.profile,e.channel,false) && t.observe();
+        if (t.out.parked) {
+            if (t.out.traverse || t.out.heldReference || t.b.serial.offsets[e.channel]!=mid ||
+                !e.io.parkDC(t.b.serial,e.profile,e.channel,false)) return false;
+            // On wide filters a preparatory move away from threshold
+            // produced a real completion before the intended edge. Move
+            // while disarmed. No added serial command or DMA credit.
+            if (!t.out.settledBeforeArm()) return t.observe();
+            const auto begin=t.b.c.timer.nowUS();
+            if (!t.b.bias(e.channel,!e.rising) || !t.b.serial.identity(e.io.clock()) ||
+                t.b.serial.offsets[e.channel]!=other) return false;
+            const auto spent=t.b.c.timer.nowUS()-begin;
+            if (spent<30000 || spent>40000) return false;
+            t.out.biasUS=uint32_t(spent);
+            return t.observe();
+        }
         const auto before=t.b.c.timer.nowUS();
         if (!t.b.bias(e.channel,!e.rising)) return false;
         const auto elapsed=t.b.c.timer.nowUS()-before;
@@ -351,7 +362,7 @@ struct DisconnectedStep {
         auto &cursor=second ? s.secondCursor:s.testCursor;
         if (when) return b.r.state==10 || b.r.state==6 || b.r.state==5;
         if (second && !bias && b.r.state==6) return true;
-        if (b.r.state==3) return !s.parked || !bias;
+        if (b.r.state==3) return !s.parked || !bias || (s.settledBeforeArm() && !cursor);
         uint32_t status=0;
         const auto prior=cursor;
         if (b.r.state!=5 || !b.serial.command(2) || !b.serial.identity(e.io.clock()) ||
@@ -361,7 +372,14 @@ struct DisconnectedStep {
             !c.get(0x201f8,status) || !record::inputMatches(status,0)) return false;
         const auto elapsed=c.timer.nowUS()-b.epoch;
         const unsigned start=second ? s.testUS+30000u:0u;
-        if (s.parked && !bias) {
+        if (s.settledBeforeArm()) {
+            if (second || bias<30000 || bias>40000 || !elapsed || elapsed>=9000 ||
+                b.serial.offsets[e.channel]!=s.testBefore) return false;
+            // Require two separate state-5 polls with an empty event
+            // counter, valid receiver and advancing capture.
+            if (!prior) return true;
+            if (cursor<=prior) return false;
+        } else if (s.parked && !bias) {
             if (elapsed<=start || elapsed>=start+(second?15000u:9000u) || prior ||
                 b.serial.offsets[e.channel]!=e.profile.bias[e.channel][center]) return false;
             const auto before=c.timer.nowUS();
@@ -374,9 +392,9 @@ struct DisconnectedStep {
             // and advancing capture before stepping back through threshold.
             return true;
         }
-        if (b.serial.offsets[e.channel]!=s.testBefore || !elapsed ||
+        if (!s.settledBeforeArm() && (b.serial.offsets[e.channel]!=s.testBefore || !elapsed ||
             (s.parked ? (!prior || cursor<=prior || elapsed<=start+bias || elapsed>=start+(second?55000u:50000u)) :
-                        elapsed>=9000)) return false;
+                        elapsed>=9000))) return false;
         when=uint32_t(elapsed);
         const unsigned target=e.profile.bias[e.channel][s.traverse?(e.rising?up:down):center];
         return b.serial.input(e.channel,target,latch,2) && b.serial.identity(e.io.clock()) &&

@@ -235,7 +235,7 @@ struct SyncPulseIntent:Sendable {
         let selected=previous==2 ? 8:2
         guard p["SyncPulseProtocol"]==PXIeSyncPulseVersion,(0...2).contains(previous),
               last != seq || previous==(paired ? q.role:0),p["LivePhaseActive"]==1,
-              ((1...2).contains(q.previousStep) || (paired && (q.previousStep==3 || q.previousStep==6))),
+              ((1...2).contains(q.previousStep) || (paired && (q.previousStep==3 || q.previousStep==6 || q.previousStep==4))),
               seq>0,p["LivePhaseOrdinal"]==q.ordinal,
               p["LivePhaseReference"]==Int(q.reference),p["LiveRefSlots"]==1,q.readyUS>0,
               (paired || p["LiveRefBand"]==20),p["LiveRefTest"]==(source ? 1:0),
@@ -250,6 +250,18 @@ struct SyncPulseIntent:Sendable {
                    p["SyncPulseCountProof"]==15 && p["SyncPulseArmProof"]==0x7f && p["SyncPulseArmBefore"]==0 &&
                    (p["SyncPulseArmActive"]==0 || p["SyncPulseArmActive"]==selected) && p["SyncPulseArmAfter"]==0),
               last != seq || p["SyncPulseOrdinal"]==q.ordinal else {throw Self.invalid}
+        if q.previousStep==4 {
+            guard paired,previous==q.role,p["LivePhasePrevious"]==q.previous,p["LivePhaseWrites"]==0,
+                  p["LivePhaseAmount"]==200000,p["LivePhaseRestored"]==1,
+                  let n=p["SyncPulseOrdinal"],n>0,n<=q.ordinal else {throw Self.invalid}
+            if last==seq {
+                guard (1...33).contains(index),p["SyncPulseCheckpoint"]==(index==33 ? 4:0)
+                else {throw Self.invalid}
+            } else {
+                guard last==seq-1,index==33,q.ordinal-n==128,
+                      p["SyncPulseCheckpoint"]==3 || p["SyncPulseCheckpoint"]==6 else {throw Self.invalid}
+            }
+        }
         self.id=id;ordinal=q.ordinal;role=q.role;step=q.previousStep;sequence=seq
         code=q.previous;reference=q.reference;sessionUS=q.sessionUS;readyUS=q.readyUS
         self.paired=paired
@@ -266,7 +278,7 @@ struct SyncPulseIntent:Sendable {
         cursor=last==seq ? index:0
     }
     func token(_ index:Int)throws->UInt64 {
-        guard (1...64).contains(index),index>cursor else {throw Self.invalid}
+        guard (1...(step==4 ? 33:64)).contains(index),index>cursor else {throw Self.invalid}
         let tag=paired ? (role==1 ? PXIeSyncPulseTx:PXIeSyncPulseRx):PXIeSyncPulseTag
         return UInt64(sequence)<<32 | UInt64(tag) | UInt64(index)
     }
