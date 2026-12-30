@@ -37,11 +37,11 @@ def fixture(role,step):
         words = [0x51600130,card["registryID"],pack(0x53430000|k,seq),ts,pack(n,code),
                  pack(73,171),pack(units,98),pack(12000,1300),2<<61|start,
                  3<<61|ref,7<<61|(ref+delta),5<<61|fine,4<<61|322,
-                 pack(3,23),pack(0x04007fff|((role-1)<<17),0x420),900]
+                 pack(3,21),pack(0x05007fff|((role-1)<<17),0x420),900]
         samples.append(dict(index=k,armEcho=(role-1)*2,start=start,reference=ref,sync=ref+delta,stop=322,
                             fine=fine,rawCode=raw,phase=5,units=units,width=98,
                             internalDelayPS=400*units/98,clipped=raw!=101,words=words,
-                            checks=23,polls=3,elapsedUS=12000,masterUS=1300))
+                            checks=21,polls=3,elapsedUS=12000,masterUS=1300))
     return control,[dict(id=card,tableSHA256=control["tableSHA256"],lower=73,upper=171,divider=125,tdcArm="Clock10Pulse",
                          phaseStep=step,phaseSequence=seq,dacCode=code,role=role,
                          samples=chunk,samplePhaseMeasured=False,externalSignalMeasured=False)
@@ -64,6 +64,7 @@ for stage in (1,2):
     assert len(result["sides"])==2
     assert all(s["count"]==64 and s["clipped"]==51 for s in result["sides"])
     assert not result["samplePhaseMeasured"] and not result["externalSignalMeasured"]
+    assert all(s["signedOnly"]==32 and s["niUserMeanPS"] is None for s in result["sides"])
     reject(pair,[])
     reject(pair,[dict(a[1],samples=[])])
     reject(pair,[dict(a[1],role=True)])
@@ -142,9 +143,24 @@ def reject_response(before, pilot):
 
 
 base=synthetic(1,0)
+first=deepcopy(base[1][1])
+first["samples"]=first["samples"][:1]
+side=audit(base[0],[first])["sides"][0]
+assert side["signedOnly"]==0 and side["niUserMeanPS"]==100000+side["meanPS"]
 for direction in (1,-1):
     after=synthetic(2,direction)
     result=analyze(base,after)
+    def with_qualifier(case):
+        pair, packets=deepcopy(case)
+        for batch in packets:
+            batch["samples"]=[s for s in batch["samples"] if s["index"]<=33]
+        return pair,packets
+    qc,qt=with_qualifier(base),with_qualifier(after)
+    reject_response(qc,qt)
+    qualified=analyze(qc,qt,qualification=True)
+    for phase in ("center","pilot"):
+        assert len(qualified[phase]["qualificationPS"])==2
+        assert qualified[phase]["difference"]["count"]==32
     assert abs(result["relativeChange"]["phasePS"]-100*direction)<3
     assert not result["samplePhaseMeasured"] and not result["externalSignalMeasured"]
     reject_response(base, synthetic(2,direction,source=5))

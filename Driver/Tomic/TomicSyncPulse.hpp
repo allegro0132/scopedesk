@@ -93,6 +93,8 @@ struct Probe final : dma::EventBatch<1> {
     uint32_t stage=0,priorStatus=0,statusWord=0,ackPolls=0,activeRX=0,finalRX=0;
     uint64_t previous=0;
     uint32_t dividerWrites=0,dividerAcks=0,dividerStatus=0,pulseStatus=0,captureStatus=0;
+    // Diagnostic classifications only. Never publish a raw device cursor.
+    uint32_t countProof=0;
     bool programmed=false,cleared=false;
     uint32_t routeProof=0,armBefore=0,armActive=0,armAfter=0,expectedArm=UINT32_MAX;
     bool entered=false,mux=false,clock=false,select=false,mode=false;
@@ -184,8 +186,9 @@ struct Probe final : dma::EventBatch<1> {
             if (!r.polls++) r.first=r.state;
             r.seen|=1u<<r.state;
             if (r.state==10) {
-                if (!pulsed || !c.counts(r.raw,r.records) || r.records!=1 || r.raw ||
-                    !c.get(0x201f8,captureStatus) || captureStatus!=0xc03 ||
+                if (!pulsed || !c.counts(r.raw,r.records)) return r.fail(Error::count);
+                countProof|=2u | (!r.raw ? 4u:0u) | (r.records==1 ? 8u:0u);
+                if (countProof!=15 || !c.get(0x201f8,captureStatus) || captureStatus!=0xc03 ||
                     c.timer.nowUS()-start>=20000) return r.fail(Error::count);
                 r.status=captureStatus;
                 r.flags|=record::complete;
@@ -197,15 +200,13 @@ struct Probe final : dma::EventBatch<1> {
                     records || raw<64 || raw%8 || raw>=PXIeCrossStride ||
                     !outputsOff() || !check(0x20e00,clockTDC) || !io.command(2))
                     return r.fail(Error::count);
-                // k10856 and k10854. No TClk advance commands, software REF,
-                // front-panel or backplane drive.
+                countProof=1;
+                // NI request 0x42e dispatches k10854 alone. Do not reopen
+                // the divider or reset its epoch once the receiver is ready.
                 if (!check(armInput,armActive)) return r.fail(Error::mode);
                 routeProof|=8;
                 stage=5;
-                if (!c.put(0x20910,1)) return false;
-                const bool ok=ack();
-                if (!c.put(0x20910,0x100) || !ok || !ack() ||
-                    !c.put(0x20914,0x80)) return false;
+                if (!c.put(0x20914,0x80)) return false;
                 pulsed=true;
                 if (!ack() || !observeDivider(2)) return false;
                 pulseStatus=statusWord;
@@ -304,9 +305,9 @@ struct Probe final : dma::EventBatch<1> {
             r.error!=Error::none || !r.template slotReady<1>() || r.finalState!=1 ||
             !r.polls || r.polls>128 || !(r.seen&32) || !(r.seen&1024) || (r.seen&~0x468u) ||
             !bus.masterUS || bus.masterUS>=link::limitUS || r.elapsed>=500000 ||
-            routeProof!=0x7f || !programmed || !cleared || dividerWrites!=0xfff || dividerAcks!=0xfff ||
+            countProof!=15 || routeProof!=0x7f || !programmed || !cleared || dividerWrites!=0xfff || dividerAcks!=0xfff ||
             (dividerStatus&0x4444)!=0x4444 || captureStatus!=0xc03 ||
-            ackPolls<23 || ackPolls>23*record::maxPolls ||
+            ackPolls<21 || ackPolls>21*record::maxPolls ||
             r.routeTrace!=15 || r.sources!=4 || r.stoppedMask!=link::all || r.afterMask!=link::all ||
             !c.available() || !Batch::ok() || !deferredBaseline(preArmCount) ||
             !controllerHeld || preArmCredit || baselineChecks!=2 || zeroCreditChecks!=4 ||

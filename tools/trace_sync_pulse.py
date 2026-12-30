@@ -10,7 +10,7 @@ from pathlib import Path
 import sys
 
 from trace_capture import decode_record
-from trace_dma import k
+from trace_dma import STACK, STUB, k
 from trace_phase_clock import unchanged_path
 
 
@@ -126,13 +126,52 @@ def divider(b,t,enable):
     assert b.section()==expected
 
 
+def dispatch(b,t):
+    """Exercise NI's request dispatcher with a mock module-index input,
+    output serializer and controller lookup. Use the original command
+    handlers and the selected Topaz controller on a synthetic device.
+    """
+    ctl,reader,writer=b.alloc(0x240),b.alloc(),b.alloc()
+    v,w,o=b.alloc(),b.alloc(),b.alloc()
+    b.p(ctl,v);b.p(reader,w);b.p(writer+8,o)
+    events=[]
+    output=[]
+    def select():
+        assert b.arg(0)==ctl and b.arg(1)==0 and b.arg(2)==b.status
+        events.append('tomic')
+        return t
+    def index():
+        assert b.arg(0)==reader and b.arg(1)==b.status+8
+        events.append('reader')
+        return 0
+    def emit(width):
+        def append():
+            assert b.arg(0)==writer+8 and b.arg(2)==b.status+8
+            output.append((width,b.arg(1)&((1<<width)-1)))
+            return 0
+        return append
+    for at,ptr,fn in ((v+0x78,STUB+0xbe80,select),(w+0x48,STUB+0xbe90,index),
+                      (o+0x48,STUB+0xbea0,emit(32)),(o+0x58,STUB+0xbeb0,emit(64))):
+        assert ptr not in b.ext and ptr not in b.handlers
+        b.p(at,ptr)
+        b.handlers[ptr]=fn
+    def submit(cmd):
+        events.clear()
+        output.clear()
+        b.call(1545,ctl,cmd,reader,writer if cmd==0x3f2 else 0,b.status)
+        assert events==['reader','tomic'],events
+        assert [w for w,_ in output]==([32]*4+[64] if cmd==0x3f2 else [])
+        return [v for _,v in output]
+    return submit
+
+
 def measure(routes,lo,hi,phase,code,coarse,sync):
     b,t=model(lo,hi)
-    out=[b.alloc(128) for _ in range(5)]
     route=(0x20a58,0x20e00,0x20910,0x20914)
     select_arm(b,routes[0])
     divider(b,t,True)
-    b.call(803,t,b.status)
+    submit=dispatch(b,t)
+    submit(0x41a)
     arm=b.section()
     assert writes(arm,route)==[(0x20a58,0x7000),(0x20e00,0x12df),
                                (0x20a58,0x207048),(0x20914,2)]
@@ -142,11 +181,9 @@ def measure(routes,lo,hi,phase,code,coarse,sync):
     assert [(off,val) for op,off,val in arm if op=='R' and off==0x201a0][-2:]==[
         (0x201a0,5),(0x201a0,5)]
     b.handlers.pop(b.syms[k(8849)])
-    b.call(10856,t,b.status)
-    b.call(10854,t,b.status)
+    submit(0x42e)
     pulse=b.section()
-    assert pulse==[('W',0x20910,1),('R',0x20914,0),('W',0x20910,256),
-                   ('R',0x20914,0),('W',0x20914,128),('R',0x20914,0)]
+    assert pulse==[('W',0x20914,128),('R',0x20914,0)]
 
     start=100000
     ref=start+256
@@ -163,13 +200,16 @@ def measure(routes,lo,hi,phase,code,coarse,sync):
     for i,x in enumerate(record['counters']):
         b.p(ts+0xa0+8*i,x)
     b.bus[0x201a0]=10
-    b.call(801,t,*out,b.status)
+    # k801 starts a separate request in this harness. Give it a fresh
+    # synthetic stack so it cannot consume scratch from k1545. Controller
+    # state, emulated events, status and PCI shadow are left intact.
+    b.u.mem_write(STACK-0x4000,bytes(0x4100))
+    result=submit(0x3f2)
     get=b.section()
-    numerator=struct.unpack('<i',bytes(b.u.mem_read(out[0],4)))[0]
-    result=[numerator]+[b.g(a,4) for a in out[1:]]
+    numerator=result[0]=struct.unpack('<i',struct.pack('<I',result[0]))[0]
     expected=(16*sync-phase)*(hi-lo)+min(hi,max(lo,code))-lo
     assert result==[expected,hi-lo,code,0,0],(result,expected,lo,hi,phase,code,coarse,sync)
-    b.call(800,t,b.status)
+    submit(0x424)
     release=b.section()
     assert not writes(get,route)
     assert writes(release,route)==[(0x20914,0x200),(0x20e00,0x10df),(0x20a58,0x4000)]
@@ -194,7 +234,8 @@ def main():
         assert measure(routes,lo,hi,3,lo+23,-19,1)==measure(routes,lo,hi,3,lo+23,100,1)
         out.append(dict(lower=lo,upper=hi,cases=len(values)+2,
                         minNumerator=min(values),maxNumerator=max(values)))
-    print(json.dumps(dict(virtual=True,scope='26.8',tdcArm='Clock10Pulse',divider=125,tdc=out)))
+    print(json.dumps(dict(virtual=True,scope='26.8',tdcArm='Clock10Pulse',divider=125,
+                          dispatcher=[0x41a,0x42e,0x3f2,0x424],pulseWrites=1,tdc=out)))
 
 
 if __name__=='__main__':

@@ -486,17 +486,17 @@ extension FleetDesktopTests {
         let v:[UInt64]=[UInt64(PXIeStampAPI),q.id.registryID,try q.token(1),q.reference,
                        pair(q.ordinal,q.code),pair(73,171),pair(1106,98),pair(12000,1300),
                        2<<61|start,3<<61|ref,7<<61|(ref+1),5<<61|delayed,4<<61|322,
-                       pair(3,23),pair(0x04027fff,0x420),q.sessionUS]
+                       pair(3,21),pair(0x05027fff,0x420),q.sessionUS]
         func parse(_ x:[UInt64])throws->SyncPulseReading {
             try SyncPulseReading(x,intent:q,index:1,bounds:scale,after:q.reference)
         }
         let x=try parse(v)
         precondition(x.rawCode==101 && x.phase==5 && !x.clipped && x.reference==ref && x.units==1106)
         var noEcho=v
-        noEcho[14]=pair(0x04007fff,0x420)
+        noEcho[14]=pair(0x05007fff,0x420)
         let silent=try parse(noEcho)
         precondition(x.armEcho==2 && silent.armEcho==0)
-        for proof in [0x7fff,0x04017fff,0x04037fff,0x04047fff,0x03027fff] {
+        for proof in [0x7fff,0x05017fff,0x05037fff,0x05047fff,0x04027fff] {
             var invalid=v;invalid[14]=pair(proof,0x420)
             requireFailure {try parse(invalid)}
         }
@@ -518,10 +518,11 @@ extension FleetDesktopTests {
         p["SyncPulseRestored"]=1
         p["SyncPulseDividerWrites"]=0xfff;p["SyncPulseDividerAcks"]=0xfff
         p["SyncPulseDivider"]=125;p["SyncPulseCleared"]=1
+        p["SyncPulseCountProof"]=15
         p["SyncPulseArmProof"]=0x7f;p["SyncPulseArmActive"]=2
         p["SyncPulseArmBefore"]=0;p["SyncPulseArmAfter"]=0
         try q.matches(p,after:1)
-        for name in ["DividerWrites","DividerAcks","Divider","Cleared","ArmProof","ArmActive","ArmBefore","ArmAfter"] {
+        for name in ["DividerWrites","DividerAcks","Divider","Cleared","CountProof","ArmProof","ArmActive","ArmBefore","ArmAfter"] {
             var broken=p;broken["SyncPulse"+name]=nil
             requireFailure {try q.matches(broken,after:1)}
         }

@@ -7,7 +7,7 @@ namespace cp=topaz::clockPulse;
 struct MeterBus:EventsBus {
     uint32_t available=1;
     bool armed=false,completedRef=false,latched=false;
-    unsigned pulses=0,confirmed=0,selected=0,restores=0,issue=0,syncStep=0,ready=0;
+    unsigned pulses=0,confirmed=0,selected=0,restores=0,issue=0,ready=0;
     bool dividerOpen=false,enabledTClk=false;
     unsigned connects=0,disarms=0;
     unsigned entries=0,part=0,ackIndex=0,stallAt=0;
@@ -94,7 +94,7 @@ struct MeterBus:EventsBus {
             else if (v==0x200) {assert(selected && !armed);++restores;}
             else {
                 assert(v==0x80 && selected==1 && !restores && armed && !grants &&
-                       !pulses && ready==2 && syncStep==2);++pulses;
+                       !pulses && ready==2 && enabledTClk && !dividerOpen);++pulses;
             }
             return;
         case 0x20900: case 0x20904: case 0x20908: {
@@ -106,11 +106,8 @@ struct MeterBus:EventsBus {
             break;
         }
         case 0x20910:
-            if (armed) {
-                assert(ready==2 && !grants && !pulses && syncStep<2 &&
-                       v==(syncStep?0x100u:1u) && enabledTClk && !dividerOpen);
-                ++syncStep;
-            } else if (v==1) {
+            assert(!armed);
+            if (v==1) {
                 assert(!dividerOpen && entries<2);
                 ++entries;part=0;
                 dividerOpen=true;
@@ -230,11 +227,11 @@ int main() {
             p.bus.errorAt,b.ready,b.confirmed,p.statusWord,p.tags);
         assert(ok==valid && !b.cmd && !b.armed && b.selected==b.restores);
         if (ok) {
-            assert(p.routeProof==0x7f && p.armBefore==0 && p.armActive==(issue==16 ? 0u:2u) && p.armAfter==0);
+            assert(p.countProof==15 && p.routeProof==0x7f && p.armBefore==0 && p.armActive==(issue==16 ? 0u:2u) && p.armAfter==0);
             assert(b.entries==2 && !b.dividerOpen && !b.enabledTClk && b.part==3 &&
                    !b.reg(0x20900) && !b.reg(0x20904) && !b.reg(0x20908) &&
                    p.programmed && p.cleared && p.dividerWrites==0xfff && p.dividerAcks==0xfff &&
-                   p.ackPolls==23 && p.dividerStatus==0x4764 && p.captureStatus==0xc03);
+                   p.ackPolls==21 && p.dividerStatus==0x4764 && p.captureStatus==0xc03);
             reads=b.io;
             assert(p.delta(5)==32749 && p.delta(4)==32834 && p.delta(7)==32769);
         } else assert(p.delta(5)==65535);
@@ -247,7 +244,7 @@ int main() {
         if (issue==15) assert(!p.released);
         assert(b.reg(0x20e00)==cp::clockIdle && b.reg(0x20b1c)==0);
     }
-    for (unsigned check=1;check<=23;++check) {
+    for (unsigned check=1;check<=21;++check) {
         auto board=std::make_unique<MeterBus>();
         auto &b=*board;
         b.stallAt=check;
@@ -255,8 +252,8 @@ int main() {
         assert(!p.run(b,{0,1,false,true,false},{73,171},250));
         assert(!b.cmd && !b.armed && !b.dividerOpen && !b.enabledTClk && b.pulses<=1 &&
                b.entries<=2 && b.connects==b.disarms && !b.reg(cp::armInput) && b.prepared==b.completed && p.r.error!=topaz::record::Error::none);
-        if (check<=14) assert(!b.startedOnce && !b.grants);
-        if (check>=16 && check<=22) assert(!p.cleared && !p.released);
+        if (check<=12) assert(!b.startedOnce && !b.grants);
+        if (check>=14 && check<=20) assert(!p.cleared && !p.released);
         if (check<=8) assert(!p.programmed && !b.pulses);
     }
     for (unsigned drop=0;drop<2;++drop) for (unsigned i=1;i<=reads;++i) {
@@ -276,5 +273,5 @@ int main() {
         assert(!b.cmd && b.prepared==3 && !b.completed && (p.bus.flags&retained));
     }
     printf("Clock pulse: 1152 signed values, 128 session steps, %u missing reads and removals, hung engine retained\n",reads);
-    puts("Clock pulse: one release, exact five-word timing, two consistent arm echoes, 20 injected faults and 23 stuck acknowledgements passed");
+    puts("Clock pulse: one release, exact five-word timing, two consistent arm echoes, 20 injected faults and 21 stuck acknowledgements passed");
 }

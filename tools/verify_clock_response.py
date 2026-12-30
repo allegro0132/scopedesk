@@ -71,24 +71,30 @@ def response(before,pilot):
     return step
 
 
-def observe(controls, packets, step):
+def observe(controls, packets, step, qualification):
     summary = audit(controls, packets)
     require(summary["step"] == step and len(summary["sides"]) == 2, "incomplete pair")
-    phases = []
+    phases, first = [], []
     witnesses = []
     for side in summary["sides"]:
         rows = [p for p in packets if p["role"] == side["role"]]
         points = sorted((s for p in rows for s in p["samples"]), key=lambda s: s["index"])
+        if qualification:
+            # audit() has already checked all wire words, including this
+            # sample. Do not mask a saturation by excluding the first one.
+            require(len(points)>=33 and not points[0]["clipped"], "first pulse")
+            first.append(points[0]["internalDelayPS"])
+            points = points[1:]
         phases.append(characterize([s["internalDelayPS"] for s in points], side["clipped"]))
         witnesses.append((rows[0]["lower"], rows[0]["upper"], side["armEcho"], points[-1]["reference"]))
     difference = compare(*phases)
     require(difference["qualified"], "differential drift")
-    return dict(phase=phases, difference=difference), witnesses
+    return dict(qualificationPS=first, phase=phases, difference=difference), witnesses
 
 
-def analyze(before, pilot):
-    center, x = observe(*before, 1)
-    shifted, y = observe(*pilot, 2)
+def analyze(before, pilot, qualification=False):
+    center, x = observe(*before, 1, qualification)
+    shifted, y = observe(*pilot, 2, qualification)
     for a, b, first, last in zip(before[0], pilot[0], x, y):
         require(all(a[k] == b[k] for k in ("id","role","zero","stepAS","tableSHA256","sessionUS"))
                 and b["sequence"] == a["sequence"]+1 and b["previous"] == a["code"]
@@ -114,8 +120,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("center", nargs="+", type=Path)
     parser.add_argument("--pilot", nargs="+", required=True, type=Path)
+    parser.add_argument("--qualification", action="store_true",
+                        help="report the first validated pulse separately on both cards and at both settings")
     args = parser.parse_args()
     try:
-        print(json.dumps(analyze(load(args.center), load(args.pilot)), indent=2, allow_nan=False))
+        print(json.dumps(analyze(load(args.center), load(args.pilot), args.qualification), indent=2, allow_nan=False))
     except (KeyError, ValueError, TypeError, OverflowError, OSError) as e:
         parser.error(str(e))

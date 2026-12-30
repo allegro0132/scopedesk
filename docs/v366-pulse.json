@@ -1,0 +1,192 @@
+{
+  "version": 366,
+  "disconnected": true,
+  "source": 3,
+  "listener": 2,
+  "step": {
+    "input": 1,
+    "edge": "falling",
+    "levelMV": 40,
+    "points": 4096,
+    "slots": 1,
+    "pairs": 4,
+    "intervals": 3,
+    "nonzeroIntervals": 0,
+    "rearmUS": {
+      "min": 15534,
+      "median": 15539,
+      "max": 15564
+    }
+  },
+  "phaseZero": [
+    {
+      "port": 3,
+      "code": 21152
+    },
+    {
+      "port": 2,
+      "code": 21223
+    }
+  ],
+  "internalPulse": {
+    "port": 3,
+    "protocol": 5,
+    "issued": 1,
+    "armProof": "0x7f",
+    "armBefore": 0,
+    "armActive": 0,
+    "armAfter": 0,
+    "dividerWrites": "0xfff",
+    "dividerAcks": "0xfff",
+    "dividerStatus": "0x6664",
+    "issuedStatus": "0x2",
+    "stage": 8,
+    "seenStates": [
+      5,
+      10
+    ],
+    "polls": 3,
+    "elapsedUS": 9113,
+    "masterUS": 1216,
+    "bytes": 40,
+    "result": "timingRejected",
+    "activeRX": "0x47",
+    "finalRX": "0x3c076",
+    "restored": true,
+    "retained": 0,
+    "retries": 0,
+    "tags": "0xbc",
+    "countProof": 15,
+    "ageFromREF": 263,
+    "ageFromSYNC": 68,
+    "syncMinusREF": 195,
+    "rawTDCMinusREF": -19,
+    "ackChecks": 21,
+    "mask": "0x7fff"
+  },
+  "pciCommandsAfter": [
+    0,
+    0
+  ],
+  "samplePhaseMeasured": false,
+  "internalTimingMeasured": false,
+  "offline": {
+    "client": {
+      "virtual": true,
+      "scope": "26.8",
+      "groups": 45,
+      "calls": 900,
+      "pair": [
+        [
+          0,
+          "0x41a"
+        ],
+        [
+          1,
+          "0x41a"
+        ],
+        [
+          1,
+          "0x42e"
+        ],
+        [
+          0,
+          "0x3f2"
+        ],
+        [
+          1,
+          "0x3f2"
+        ],
+        [
+          0,
+          "0x424"
+        ],
+        [
+          1,
+          "0x424"
+        ]
+      ],
+      "reader": "tChuckDriverClient",
+      "ticksPerSecond": 2500000000,
+      "offsetNS": 100,
+      "numeratorBits": 32,
+      "numeratorUnsigned": true,
+      "syntheticReadCases": 9,
+      "averagingCases": 86,
+      "selectors": {
+        "listener": {
+          "reservations": 6,
+          "active": [
+            [
+              "0x20a08",
+              "0x8"
+            ]
+          ],
+          "idle": [
+            [
+              "0x20a08",
+              "0x0"
+            ]
+          ]
+        },
+        "source": {
+          "reservations": 7,
+          "active": [
+            [
+              "0x20a08",
+              "0x2"
+            ],
+            [
+              "0x20a10",
+              "0x102"
+            ]
+          ],
+          "idle": [
+            [
+              "0x20a10",
+              "0x2"
+            ],
+            [
+              "0x20a08",
+              "0x0"
+            ],
+            [
+              "0x20a10",
+              "0x0"
+            ]
+          ]
+        }
+      },
+      "apertureMeasured": false
+    },
+    "driver": {
+      "virtual": true,
+      "scope": "26.8",
+      "tdcArm": "Clock10Pulse",
+      "divider": 125,
+      "dispatcher": [
+        1050,
+        1070,
+        1010,
+        1060
+      ],
+      "pulseWrites": 1,
+      "tdc": [
+        {
+          "lower": 73,
+          "upper": 171,
+          "cases": 98,
+          "minNumerator": -4509,
+          "maxNumerator": 48706
+        },
+        {
+          "lower": 75,
+          "upper": 178,
+          "cases": 98,
+          "minNumerator": -4739,
+          "maxNumerator": 51191
+        }
+      ]
+    }
+  }
+}

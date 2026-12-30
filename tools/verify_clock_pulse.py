@@ -76,10 +76,10 @@ def reading(obj, r, bounds, index, previous):
                     pack(r["ordinal"],r["code"]),pack(lo,hi)] and v[15]==r["sessionUS"], "identity or sequence")
     elapsed, master = v[7]&MASK, v[7]>>32
     polls, checks = v[13]&MASK, v[13]>>32
-    require(0<master<50000 and master<=elapsed<500000 and 3<=polls<=128 and 23<=checks<=2944, "budget")
+    require(0<master<50000 and master<=elapsed<500000 and 3<=polls<=128 and 21<=checks<=2688, "budget")
     seen = v[14]>>32
     echo = (v[14]>>16)&255
-    require(echo in (0,2) and v[14]&MASK==0x04007fff|(echo<<16)
+    require(echo in (0,2) and v[14]&MASK==0x05007fff|(echo<<16)
             and seen&0x420==0x420 and not seen&~0x468, "incomplete")
     t = {w>>61:w&((1<<61)-1) for w in v[8:13]}
     require(set(t)=={2,3,4,5,7} and min(t.values())>0, "missing or repeated event")
@@ -113,7 +113,7 @@ def audit(controls, reports):
         batch.sort(key=lambda x:x["samples"][0]["index"])
         lo,hi = batch[0]["lower"],batch[0]["upper"]
         require(integer(lo,60,199) and integer(hi,lo+1,200), "table interval")
-        values, codes, clips, echoes = [], [], 0, set()
+        values, codes, clips, echoes, negative = [], [], 0, set(), 0
         previous = r["reference"]
         for doc in batch:
             require(doc["id"]==r["id"] and doc["tableSHA256"]==r["tableSHA256"], "binding")
@@ -126,12 +126,17 @@ def audit(controls, reports):
             for s in doc["samples"]:
                 value, previous = reading(s,r,(lo,hi),len(values)+1,previous)
                 values.append(value)
+                negative += int(s["units"]<0)
                 clips += int(s["clipped"])
                 codes.append(s["rawCode"])
                 echoes.add(s["armEcho"])
         require(len(echoes)==1, "arm echo changed")
         result.append(dict(port=r["id"]["port"],role=r["role"],count=len(values),clipped=clips,armEcho=echoes.pop(),
                            rawRange=[min(codes),max(codes)],meanPS=mean(values),
+                           # tChuckDriverClient adds 100 ns to a zero-extended
+                           # 32-bit numerator. Do not claim equivalence when our
+                           # signed extension and the vendor ABI would differ.
+                           signedOnly=negative,niUserMeanPS=None if negative else 100000+mean(values),
                            medianPS=median(values),sigmaPS=pstdev(values),
                            rangePS=[min(values),max(values)]))
     return dict(step=controls[0]["step"],sides=result,samplePhaseMeasured=False,
