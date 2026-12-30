@@ -16,6 +16,8 @@ final class LiveBusExchange:@unchecked Sendable {
     private var ended=false
     let overlap:Bool
     let traceDMA,gated:Bool
+    var passiveGate:Bool {gated && !plan.source.diagnostic}
+    private var lastRelease=[FleetBinding:UInt32]()
     private var parkedReaders=Set<FleetBinding>()
     private var preparing:Int?
     private var error:(FleetBinding,Error)?
@@ -143,26 +145,37 @@ final class LiveBusExchange:@unchecked Sendable {
         ready=(marker,stamp.readyUS)
         condition.broadcast()
     }
-    /// The disconnected DMA test synchronizes only stopped readers.
+    /// Synchronize stopped readers in long Normal records and in the
+    /// disconnected test. Quiet arms never spend a read permit.
     /// Each worker retains its own control page. No pointer crosses
     /// between boards and the barrier cannot release an ARM.
     func parked(_ setup:LiveRefSettings,_ trace:UnsafePointer<PXIeLiveDMATrace>,ordinal:Int,
                 previous:UInt32,control:UnsafeMutablePointer<PXIeLiveRefControl>)throws {
-        let marker=PXIeLiveParked(trace)
-        if marker==0 || marker==previous {return}
-        guard gated,setup==plan.source || setup==plan.listener,ordinal>0,marker==ordinal,
-              PXIeLiveWantsPairedReads(control)==1 else {throw LiveRefFrame.invalid}
-        if PXIeLiveReadPermit(control)==marker {return}
+        let marker=PXIeLiveParked(trace),permit=PXIeLiveReadPermit(control)
+        let mode=UInt32(passiveGate ? PXIeLiveReadPassive:PXIeLiveReadDiagnostic)
+        guard gated,setup==plan.source || setup==plan.listener,ordinal>0,
+              PXIeLiveWantsPairedReads(control)==mode else {throw LiveRefFrame.invalid}
+        if marker==0 && permit==0 {return}
         condition.lock();defer {condition.unlock()}
-        guard !ended,let grant=granted,plan.source.diagnostic,
+        let last=lastRelease[setup.id] ?? 0
+        guard permit==last else {throw LiveRefFrame.invalid}
+        if marker==last && (last<=previous || last==ordinal) {return}
+        // The previous published ordinal may be a quiet wait. Match the
+        // last *hit* independently on each card, including across renewals.
+        guard !ended,let grant=granted,last<=previous,marker==ordinal,
+              PXIeLiveRefConsumed(control)==previous,
               setup==plan.source ? (PXIeLiveBusPermit(control)==marker &&
-                  PXIeLiveBusPeerOrdinal(control)==grant.number):grant.number==marker,
-              PXIeLiveReadPermit(control)==previous,parkedReaders.insert(setup.id).inserted
+                  PXIeLiveBusPeerOrdinal(control)==grant.number &&
+                  PXIeLiveBusPeerTime(control)==grant.time):grant.number==marker,
+              parkedReaders.insert(setup.id).inserted
         else {throw LiveRefFrame.invalid}
         condition.broadcast()
         try wait(115_000) {parkedReaders.count==2}
         guard !ended,PXIeLiveParked(trace)==marker,PXIeLiveRefConsumed(control)==previous
         else {throw LiveRefFrame.invalid}
+        guard PXIeLiveReadPermit(control)==last,PXIeLiveWantsPairedReads(control)==mode
+        else {throw LiveRefFrame.invalid}
+        lastRelease[setup.id]=marker
         PXIeLivePermitRead(control,marker)
     }
     func accept(_ f:LiveRefFrame,_ stamp:PXIeLiveBusStamp)throws->Bool {
@@ -177,7 +190,10 @@ final class LiveBusExchange:@unchecked Sendable {
             guard let token=granted,token.number==matched.rx.ordinal,token.time==matched.rx.readyUS else {
                 throw LiveRefFrame.invalid
             }
-            guard !gated || !matched.hit || parkedReaders.count==2 else {throw LiveRefFrame.invalid}
+            guard !gated || (matched.hit ?
+                    (parkedReaders.count==2 && lastRelease[plan.source.id,default:0]==matched.tx.ordinal &&
+                     lastRelease[plan.listener.id,default:0]==matched.rx.ordinal):
+                    parkedReaders.isEmpty) else {throw LiveRefFrame.invalid}
             parkedReaders.removeAll(keepingCapacity:true)
             prior=matched.anchor
             pending=nil
@@ -239,7 +255,11 @@ enum LiveBusRun {
         }
         guard !gated || (trace && plan.source.diagnostic && plan.source.io.key>>16==0x53ac)
         else {throw LiveRefFrame.invalid}
-        let link=LiveBusExchange(plan,parent:stop,overlap:overlap,traceDMA:trace,gated:gated,receive:receive)
+        let supportsPassive=try trace && plan.passiveReadout && plan.devices.allSatisfy {id in
+            try scan.fleetEndpoint(id).probe["LiveBusPassiveDMA"]==Int(PXIeLiveBusPassiveDMAProtocol)
+        }
+        let link=LiveBusExchange(plan,parent:stop,overlap:overlap,traceDMA:trace,
+                                 gated:gated || supportsPassive,receive:receive)
         let done=DispatchGroup()
         for settings in [plan.listener,plan.source] {
             let id=settings.id
@@ -277,7 +297,7 @@ enum LiveBusCLI {
         let sourceFirst,listenerFirst:UInt64?
         let sourceREF,listenerREF:UInt64?
         let sourceAtREF:Double?
-        let sourceTripMV:Double
+        let sourceTripMV,sourceTableMV:Double
         let listenerLeadUS:UInt64
         init(_ f:LiveBusFrame) {
             sourceDMA=f.source.transfer;listenerDMA=f.listener.transfer;dmaProgressOverlapUS=f.dmaOverlapUS
@@ -289,12 +309,14 @@ enum LiveBusCLI {
             sourceFirst=f.source.firstFrame?.reference;listenerFirst=f.listener.firstFrame?.reference
             sourceREF=f.source.timing?.referenceTicks;listenerREF=f.listener.timing?.referenceTicks
             sourceAtREF=f.source.measuredAtRef;sourceTripMV=f.source.estimatedTripMV
+            sourceTableMV=f.source.activeMV
             listenerLeadUS=f.listenerLeadUS
         }
     }
     struct Result:Sendable,Encodable {
         let source,listener:FleetBinding
-        let input:String,rising:Bool,programmedMV:Double
+        let input:String,rising:Bool,programmedMV:Double,requestedMV:Double
+        let correction:LiveRefCorrection?
         let points:Int,segments:Int,diagnostic:Bool,bandMHz:Int
         let arms:[Arm]
         let route="PXI_Trig0",reference="PXI_Clk10"
@@ -332,6 +354,7 @@ enum LiveBusCLI {
         guard arms.count==n || stop.requested || arms.last?.cancelled==true else {throw LiveRefFrame.invalid}
         let f=plan.source
         return Result(source:f.id,listener:peer,input:f.io.label(f.input),rising:f.rising,programmedMV:f.programmedMV,
+                      requestedMV:f.levelMV,correction:f.correction,
                       points:f.points,segments:f.segments,diagnostic:f.diagnostic,bandMHz:f.io.bandwidth,arms:arms)
     }
 }

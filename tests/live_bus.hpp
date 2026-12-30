@@ -138,6 +138,11 @@ static void stoppedReadTests() {
                 if (mode==2) PXIeLiveRefCancel(&control);
                 if (mode==3) online=0;
                 if (mode==4) control.pairReads=0;
+                if (mode==10) {
+                    PXIeLiveRefCancel(&control);
+                    PXIeLivePermitRead(&control,7);
+                }
+                if (mode==11) PXIeLivePairReads(&control);
             }
         }
     };
@@ -153,6 +158,35 @@ static void stoppedReadTests() {
         const bool ok=lr::awaitRead(clock,trace,c,7,1000,&clock.online);
         assert(ok==(!mode) && (ok ? trace.releasedUS>=31000:!trace.releasedUS));
         assert(clock.now<=1000+PXIeLiveGateUS+80);
+    }
+    for (auto tiles:{1u,4u,16u}) for (auto role:{0u,1u,2u}) for (auto test:{false,true}) {
+        lr::Choice request{};
+        request.io=role==1 ? 0x53ac0000u:role==2 ? 0x53ca0000u:0u;
+        request.batch=true;request.quarter=2;request.tiles=tiles;
+        request.test=test;request.hold=!test;
+        assert(request.permitsPairedReads(PXIeLiveReadDiagnostic)==((role==1 && test) || (role==2 && !test)));
+        assert(request.permitsPairedReads(PXIeLiveReadPassive)==(role && !test && tiles>1));
+        assert(!request.permitsPairedReads(0) && !request.permitsPairedReads(3));
+        request.incomplete=true;
+        assert(!request.permitsPairedReads(PXIeLiveReadPassive));
+        request.incomplete=false;request.io=PXIeLivePilotRoute;
+        assert(!request.permitsPairedReads(PXIeLiveReadPassive));
+    }
+    for (unsigned mode=0;mode<12;++mode) {
+        Clock clock;
+        clock.mode=mode;
+        auto &c=clock.control;
+        PXIeLiveDMATrace trace{};
+        PXIeLivePairPassiveReads(&c);
+        if (mode==6) PXIeLivePairReads(&c);
+        if (mode==7) PXIeLivePermitRead(&c,7);
+        if (mode==8) PXIeLivePark(&trace,7);
+        if (mode==9) PXIeLivePark(&trace,5);
+        const bool ok=lr::awaitRead(clock,trace,c,7,1000,&clock.online,PXIeLiveReadPassive);
+        assert(ok==(mode==0 || mode==10));
+        assert(clock.now<=1000+PXIeLiveGateUS+80);
+        if (ok) assert(trace.releasedUS>=31000 && PXIeLiveReadPermit(&c)==7 && PXIeLiveParked(&trace)==7);
+        else assert(!trace.releasedUS);
     }
     struct Window {
         bool traceLive=true,liveRefWindow=true;
@@ -185,7 +219,7 @@ static void stoppedReadTests() {
         if (i==8) bad.progress.issuedUS=4079;
         assert(!lr::traceRead(trace,bad,4080,4400) && !trace.count);
     }
-    puts("Live stopped readout: 10 barriers, 8 ordered windows and 9 invalid byte clocks passed");
+    puts("Live stopped readout: 10 diagnostic and 12 passive barriers, 8 ordered windows and 9 invalid byte clocks passed");
 }
 
 template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal,Reader read,std::ofstream &file) {

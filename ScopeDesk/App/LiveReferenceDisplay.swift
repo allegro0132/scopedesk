@@ -148,6 +148,8 @@ struct LiveBusHistory:Sendable {
     private(set) var last:LiveBusFrame?
     private(set) var comparisons=0
     private(set) var readouts=0,overlapping=0
+    private(set) var releaseSkewUS:UInt64?
+    var passiveGate:Bool {last?.source.transfer?.passiveGate==true}
     private(set) var latestRearmUS:UInt64?
     private(set) var first:LiveBusTiming.Origin?
     private(set) var tickChanges=0
@@ -180,6 +182,10 @@ struct LiveBusHistory:Sendable {
                 alignedSegments+=qualified(x,y)
             }
             alignedSegments+=qualified(frame.source,frame.listener)
+        }
+        if let a=frame.source.transfer,let b=frame.listener.transfer,
+           a.releasedUS>0,b.releasedUS>0 {
+            releaseSkewUS=max(a.releasedUS,b.releasedUS)-min(a.releasedUS,b.releasedUS)
         }
         if let overlap=frame.dmaOverlapUS {
             readouts+=1

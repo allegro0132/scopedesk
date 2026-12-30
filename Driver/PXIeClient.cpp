@@ -1286,9 +1286,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
     const auto liveRole=pxieLiveBusRole(request.io);
     const bool monitor=request.batch && liveRole;
     const auto pairReads=request.batch ? PXIeLiveWantsPairedReads(client->refStop):0u;
-    if (pairReads && (pairReads!=1 || !monitor || PXIeLiveReadPermit(client->refStop) ||
-                 (liveRole==PXIeLiveBusSource && (!request.test || request.io>>16!=0x53ac)) ||
-                 (liveRole==PXIeLiveBusListener && (!request.hold || request.test))))
+    if (pairReads && (!monitor || PXIeLiveReadPermit(client->refStop) || !request.permitsPairedReads(pairReads)))
         return kIOReturnBadArgument;
     uint32_t previous=0;
     if (request.batch) {
@@ -1320,12 +1318,13 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
     uint32_t relatches=0,relatchOrdinal=0,relatchUS=0,relatchState=0;
     for (;;) {
         const auto start=port.nowUS();
-        auto progress=OSDictionary::withCapacity(map ? 7:5);
+        auto progress=OSDictionary::withCapacity(map ? 8:6);
         // Publish a request separately from the most recent terminal
         // result. This is outside the PCI transaction and carries no
         // hardware address. It proves neither a trigger nor a completed arm.
         const bool announced=progress && put(progress,"PXIeLiveRefInFlight",request.ordinal) &&
             put(progress,"PXIeLiveBusRequest",monitor ? request.token():0) &&
+            put(progress,"PXIeLiveBusReadMode",pairReads) &&
             (!map || (put(progress,"PXIeADCMapInFlight",map->point.step) && put(progress,"PXIeADCMapRestored",0u))) &&
             (request.clockSource() ||
              (put(progress,"PXIeLiveRefIO",request.io) &&
@@ -1401,7 +1400,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             trace.entry=s->attachment.entry;
             if (pairReads && sweep->hit())
                 good=!s->quarantine && sweep->result.restored() &&
-                    ref::awaitRead(port,trace,*client->refStop,request.ordinal,captured,&s->online);
+                    ref::awaitRead(port,trace,*client->refStop,request.ordinal,captured,&s->online,pairReads);
         }
         if (good && !request.clockSource()) {
             // Do not carry a 64 KiB witness pool into the 512 KiB reader.
@@ -1418,7 +1417,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
                         ref::traceRead(page.trace,wave,startRead,port.nowUS());
                 }) && objects.reads()==prior+sweep->reader.transfers;
                 if (good && monitor && page.trace.count==sweep->reader.transfers)
-                    page.trace.version=PXIeLiveDMAProtocol;
+                    page.trace.version=pairReads==PXIeLiveReadPassive ? PXIeLiveDMAPassiveVersion:PXIeLiveDMAProtocol;
                 else if (monitor) good=false;
             } else if (request.tiles==1) {
                 BufferInput input(probe);
@@ -1507,6 +1506,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             }
         }
         good=put(fields,"PXIeLiveRefInFlight",0) && put(fields,"PXIeLiveBusRequest",0) &&
+            put(fields,"PXIeLiveBusReadMode",0) &&
             (!map || (put(fields,"PXIeADCMapInFlight",0u) &&
                       put(fields,"PXIeADCMapOrdinal",request.ordinal) &&
                       put(fields,"PXIeADCMapStep",map->point.step) &&
@@ -3400,6 +3400,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeLivePilotProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLivePilotProtocol):0u) &&
                 put(fields,"PXIeSyncPulseProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeSyncPulseVersion):0u) &&
                 put(fields,"PXIeLivePhaseProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLivePhaseVersion):0u) &&
+                put(fields,"PXIeLiveBusPassiveDMA",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveBusPassiveDMAProtocol):0u) &&
                 put(fields,"PXIeLiveBusDMA",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveDMAProtocol):0u) &&
             put(fields,"PXIeLiveBusOverlap",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveBusOverlapProtocol):0u) &&
                 put(fields,"PXIeLiveBusProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveBusProtocol):0u) &&

@@ -93,17 +93,34 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
     }
     /// A rejected fit is local to this calibration. Driver and transport
     /// failures still follow the normal per-device fault isolation path.
+    struct Validation:Sendable {
+        let maximumPointMV,maximumMedianMV:Double
+        let worstLevelMV:Int
+        let medianWithinBound,improved:Bool
+        let worstRecord:Int
+    }
     struct Rejected:LocalizedError,CustomStringConvertible {
         let sample:Int?
         var source:LiveRefComparator?
         var fit:FitCheck?
         var total=LiveRefAlignment.count
+        var validation:Validation?
         var description:String {
             var text=L("Edge calibration did not pass. No correction was saved.")
             if let source {text=source.label+" · "+text}
             if let sample {text+=" "+L("Checked {0} of {1} steps.",sample,total)}
-            guard let fit,!fit.passed else {return text}
             func mv(_ value:Double)->String {String(format:"%.3f",value)}
+            if let q=validation {
+                text+=" "+L("Worst median {0} mV at {1} mV. Largest error {2} mV.",
+                            mv(q.maximumMedianMV),q.worstLevelMV,mv(q.maximumPointMV))
+                text+=" "+L("The largest error was in record {0}.",q.worstRecord)
+                if !q.medianWithinBound || q.maximumPointMV>7.5 {
+                    text+=" "+L("Limits are 3.75 mV per median and 7.5 mV per record.")
+                }
+                if !q.improved {text+=" "+L("The new setting did not reduce the initial bias enough.")}
+                return text
+            }
+            guard let fit,!fit.passed else {return text}
             if !fit.withinBiasLimit {
                 text+=" "+L("Median bias {0} mV exceeds ±22.5 mV.",mv(fit.medianMV))
             }
@@ -223,8 +240,9 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
         else if points.contains(where:{$0.internalSample != nil}) {throw Self.invalid}
         let shifts=try Self.settings(points,pass:2,anchor:timing?.anchorMV)
         let errors=try Self.pass(points,2,shifts)
-        guard errors.joined().allSatisfy({abs($0)<=7.5}) else {throw Self.invalid}
-        let worst=errors.map{abs(Self.median($0))}.max() ?? .infinity
+        let medians=errors.map{abs(Self.median($0))}
+        guard let worst=medians.max(),let i=medians.firstIndex(of:worst),
+              let largest=errors.joined().map({abs($0)}).max() else {throw Self.invalid}
         let verification=Array(points.suffix(Self.check.count))
         let offsets=Self.targets.map {t in
             Self.median(Self.check.indices.filter{Self.check[$0]==t}.map{verification[$0].residual})
@@ -232,7 +250,18 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
         let correction=LiveRefCorrection(deltaSteps:delta,biasMV:bias,maximumMedianErrorMV:worst,
                                          nodeSteps:shifts,nodeBiasMV:offsets,source:source,bandMHz:expected,
                                          measurementLeadPS:timing?.leadPS)
-        guard correction.valid,abs(bias)<5 || worst<abs(bias)*0.75 else {throw Self.invalid}
+        let improved=abs(bias)<5 || worst<abs(bias)*0.75
+        guard largest<=7.5,correction.valid,improved else {
+            let n=points.count+(timing?.controls.count ?? 0)
+            let j=Self.check.indices.max {a,b in
+                abs(verification[a].meanMV-Double(Self.check[a])*2.5) <
+                    abs(verification[b].meanMV-Double(Self.check[b])*2.5)
+            } ?? 0
+            let why=Validation(maximumPointMV:largest,maximumMedianMV:worst,
+                               worstLevelMV:Self.targets[i]*5/2,medianWithinBound:worst<=3.75,
+                               improved:improved,worstRecord:n-Self.check.count+j+1)
+            throw Rejected(sample:n,source:source,total:n,validation:why)
+        }
         return correction
     }
 }

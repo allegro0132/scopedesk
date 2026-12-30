@@ -1742,6 +1742,12 @@ struct DeskLiveRefDetails:View {
                         .help(L("From source completion detection to the next source arm, including both cards."))
                         .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
                 }
+                if shared.passiveGate {
+                    Text(shared.releaseSkewUS.map {L("Paired DMA · last release gap {0} µs",$0)} ??
+                         L("Paired DMA · waiting for a complete pair"))
+                        .help(L("The driver waits until both readers have stopped. Release time is independent of sampling phase."))
+                        .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
+                }
                 if shared.readouts>0 {
                     Text(L("DMA progress overlap · {0}/{1}",shared.overlapping,shared.readouts))
                         .help(L("Pairs with overlapping byte-count progress on both cards. A short read can finish between polls."))

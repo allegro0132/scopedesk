@@ -34,7 +34,7 @@ typedef struct PXIeRollingDMA {
 // Live shares only the TTC interval format with the rolling transport.
 // Kept in the unused part of the read-only CPU descriptor. Each segment
 // has a witness and a full window, either of which may straddle a wrap.
-enum { PXIeLiveDMAProtocol=1, PXIeLiveDMAMax=8,
+enum { PXIeLiveDMAProtocol=1, PXIeLiveDMAPassiveVersion=2, PXIeLiveDMAMax=8,
        PXIeLiveDMAOffset=PXIeLiveBusOffset-448, PXIeLiveGateUS=135000 };
 typedef struct {
     uint32_t parked, version, ordinal, count;

@@ -79,6 +79,8 @@ The preview and **Inspect waveform** use the same coefficients across pages. Swi
 
 Both plots follow the same event. The RAM history holds up to 32 events. Only verified pairs update the four traces. Idle waits produce no records. Manually exporting CSV preserves separate time and voltage columns for each module. By default each plot uses its own reference origin. The receiving module has 6.4 ns reference ticks.
 
+For 16,384 or 65,536 points, **Paired DMA** starts automatically when both modules support it. Each reader waits for both modules to finish capture. Idle waits and incomplete groups transfer no waveforms. **Last release gap** measures how far apart the readers saw permission to start. It is independent of sampling phase. **DMA progress overlap** counts pairs with overlapping intervals of measured byte progress. Fast transfers can finish between polls.
+
 **Align internal clocks**  Stop the group. Disconnect every external cable from both modules. Prepare both at factory phase with the same 20, 175 or 300 MHz DC high-impedance setting. Reserve PXI_Trig0 for this pair. Select the receiver, then choose **Clock → Align internal clocks** on the source. Keep the cables disconnected until the check finishes. ScopeDesk uses internal bias steps and adjusts the receiver's volatile phase setting. The factory tables stay intact.
 
 * ScopeDesk measures common clock pulses before and after 128 shared triggers from the source CH 1 comparator. It reports the final phase difference and drift. If the measurements fail the quality checks, ScopeDesk requests a return to factory phase. Check both modules after a driver fault.

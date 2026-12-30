@@ -176,7 +176,8 @@ enum ClockDetector {
             let f=plan.source
             for start in stride(from:0,to:count,by:64) {
                 state.triggers.append(.init(source:a,listener:b,input:f.io.label(f.input),rising:f.rising,
-                    programmedMV:f.programmedMV,points:f.points,segments:f.segments,diagnostic:f.diagnostic,
+                    programmedMV:f.programmedMV,requestedMV:f.levelMV,correction:f.correction,
+                    points:f.points,segments:f.segments,diagnostic:f.diagnostic,
                     bandMHz:f.io.bandwidth,arms:Array(frames.arms[start..<min(start+64,count)])))
             }
             counts.append(count)

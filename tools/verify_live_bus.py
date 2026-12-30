@@ -13,7 +13,8 @@ from pathlib import Path
 from statistics import median
 import sys
 
-from verify_live_reference import _baseline, _cycle, _header, _key, _settled, _successor, require
+from verify_live_reference import (_baseline, _cycle, _header, _key, _settled, _successor,
+                                   _calibration_band, _profile, _source, near, require)
 
 MASK = (1 << 61) - 1
 LIMIT = 152 << 28
@@ -244,8 +245,25 @@ def audit(doc):
     setup_overlap, ready_to_arm, read_overlap = [], [], []
     progress, counts, releases = [], [], []
     detailed = "sourceDMA" in rows[0]
-    gated = bool(detailed and rows[0]["sourceDMA"]["releasedUS"])
-    require(not gated or diag, "paired readout gate requires a diagnostic")
+    first_meta = rows[0].get("sourceDMA", {})
+    passive = "passiveGate" in first_meta
+    gated = passive or bool(detailed and first_meta["releasedUS"])
+    require(not gated or (diag and not passive) or
+            (passive and not diag and doc["points"] in (16384, 65536)), "paired readout mode")
+    requested = doc.get("requestedMV", doc["programmedMV"])
+    _key(int(doc["input"] == "CH 1"), doc["rising"], requested/(10 if trig else 1))
+    bias = 0.
+    tables = "sourceTableMV" in rows[0]
+    if "correction" in doc:
+        trim = doc["correction"]
+        version = int(rows[0]["sourceHeader"][0], 16) >> 32
+        require(type(trim) is dict and not diag and not trig and abs(requested) <= 40 and
+                "requestedMV" in doc and tables and _calibration_band(trim) == band and
+                _source(trim, version) == (int(doc["input"] == "CH 1"), doc["rising"]), "comparator source")
+        shift, bias = _profile(trim, requested, version)
+        require(doc["programmedMV"] == requested+2.5*shift, "comparator command")
+    else:
+        require(requested == doc["programmedMV"], "missing correction")
     first = None
     movements, changes = [], []
     prior = [None, None]
@@ -269,6 +287,10 @@ def audit(doc):
         require(all((key+"DMA" in row) == detailed for key in CYCLES) and
                 ("dmaProgressOverlapUS" in row) == (detailed and row["hit"]), "paired DMA metadata")
         if detailed:
+            for side in CYCLES:
+                meta = row[side+"DMA"]
+                require(meta.get("passiveGate") is True if passive else "passiveGate" not in meta,
+                        "paired readout mode changed")
             spans = [transfer(row[side+"DMA"], row[side+"Cycle"]["ordinal"], row[side+"Cycle"],
                               channel["sizes"], channel["maximum"], gated)
                      for side, channel in zip(CYCLES, (tx, rx))]
@@ -304,8 +326,13 @@ def audit(doc):
             # validation. It is not an observation of individual PCIe TLPs.
             read_overlap.append(max(0, min(x["readUS"], y["readUS"])-max(x["capturedUS"], y["capturedUS"])))
         trip = row["sourceTripMV"]
-        require(type(trip) in (float, int) and math.isfinite(trip) and
-                abs(trip-doc["programmedMV"]) <= (20 if trig else 2), "comparator estimate")
+        table = row.get("sourceTableMV", trip)
+        require(("sourceTableMV" in row) == tables and type(trip) in (float, int) and
+                type(table) in (float, int) and math.isfinite(trip) and math.isfinite(table) and
+                abs(table-doc["programmedMV"]) <= (20 if trig else 2) and near(trip, table+bias) and
+                table == rows[0].get("sourceTableMV", rows[0]["sourceTripMV"]), "comparator estimate")
+        if "correction" in doc:
+            require(a["code"] == 0x53ac0000 | flags, "filtered comparator calibration")
         delta = []
         require(len(tx["fine"]) == len(tx["refs"]) == len(rx["refs"]), "event geometry")
         for segment, pair in enumerate(zip(tx["refs"], rx["refs"])):
@@ -341,7 +368,8 @@ def audit(doc):
 
     return dict(sourcePort=doc["source"]["port"], listenerPort=doc["listener"]["port"],
                 input=doc["input"], edge="rising" if doc["rising"] else "falling",
-                programmedMV=doc["programmedMV"], bandMHz=band, testStep=diag,
+                requestedMV=requested, programmedMV=doc["programmedMV"], estimatedTripMV=rows[0]["sourceTripMV"],
+                bandMHz=band, testStep=diag,
                 points=doc["points"], segments=doc["segments"], pretriggerPercent=25*tx["layout"][0],
                 holdoffUS=tx["layout"][1], arms=len(rows), completedPairs=sequence, partialPairs=partial,
                 cancellations=cancelled, recordsPerModule=sequence*doc["segments"],

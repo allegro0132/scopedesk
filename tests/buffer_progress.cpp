@@ -1,4 +1,6 @@
+#define PXIE_TEST_BULK 1
 #include "wave_bus.hpp"
+#include <memory>
 
 // Keep the original full TTC and credit checks after the short burst.
 // A decreasing byte counter, including across the burst boundary, must
@@ -25,7 +27,8 @@ template<unsigned Slots>
 static void stoppedSeek() {
     using Deep=WaveTransfer<true,true,false,false,Slots>;
     for (unsigned mode=0;mode<7;++mode) {
-        WaveBus d;
+        auto storage=std::make_unique<WaveBus>();
+        auto &d=*storage;
         Deep w;
         d.slot=w.slot=Slots-1;
         d.stride=w.slotSpan;
@@ -77,11 +80,12 @@ static void exerciseCounter(CounterBus &d, Read &w) {
     }
 }
 
-template<unsigned Slots,bool Deep>
+template<unsigned Slots,bool Deep,unsigned Focus=0>
 static void pairedProgress() {
-    using Read=WaveTransfer<Deep,true,false,!Deep,Slots>;
+    using Read=WaveTransfer<Deep,true,false,!Deep,Slots,false,Focus!=0,0,Focus>;
     for (unsigned mode=0;mode<10;++mode) {
-        CounterBus d;
+        auto storage=std::make_unique<CounterBus>();
+        auto &d=*storage;
         Read w;
         d.scenario=mode;
         d.slot=w.slot=Slots-1;
@@ -89,6 +93,7 @@ static void pairedProgress() {
         d.seek=w.seek=0x40000;
         d.initial=d.payloadBytes=w.limit;
         d.reg(0x24800)=0x402;
+        d.extent=Read::extent;d.verifyBulkHead=Read::bulkWindow;
         w.resuming=w.liveRefWindow=w.traceLive=w.pairedProgress=true;
         assert(w.liveSeek() && w.begin());
         exerciseCounter(d,w);
@@ -106,10 +111,13 @@ static void pairedProgress() {
 int main() {
     pairedProgress<1,false>();pairedProgress<1,true>();
     pairedProgress<2,false>();pairedProgress<2,true>();
-    puts("Paired Live TTC: 40 short-window cases, one or two slots, diagnostics only");
+    pairedProgress<1,true,PXIeLiveRefMediumBytes>();pairedProgress<1,true,PXIeLiveRefLongBytes>();
+    pairedProgress<2,true,PXIeLiveRefMediumBytes>();pairedProgress<2,true,PXIeLiveRefLongBytes>();
+    puts("Paired Live TTC: 80 cases, four window sizes, one and two slots");
     stoppedSeek<2>(); stoppedSeek<4>(); stoppedSeek<8>(); stoppedSeek<16>();
     for (unsigned mode=0;mode<10;++mode) {
-        CounterBus d;
+        auto storage=std::make_unique<CounterBus>();
+        auto &d=*storage;
         d.scenario=mode;
         Wave w;
         w.traceBuffer=true;

@@ -398,10 +398,10 @@ struct WaveTransfer : WaveState {
         if (!(flags&issued) || !target || target>limit || observed>=target) return false;
         uint64_t n;
         uint32_t floor=observed;
-        // Only the stopped, gated Live diagnostic can ask for the same
-        // high-cadence TTC snapshots on its short reads. Leave the normal
-        // Live, deep and rolling paths at their existing polling cadence.
-        if ((traceBuffer || (pairedProgress && !bulk)) &&
+        // The first complete status poll can miss the early part even
+        // of a 256 KiB transfer. Sample TTC without adding any credits.
+        // This remains bounded to stopped Buffer or paired Live records.
+        if ((traceBuffer || pairedProgress) &&
             !sampleBuffer(io,target,deadline,floor)) return false;
         while (polls<1024 && active(io) && io.timer.nowUS()<deadline) {
             ++polls;

@@ -38,8 +38,11 @@ enum BusMock {
         let tick=UInt64(i*156_250_000+drift)
         let previous=seq==1 ? 0:UInt64((i-1)*156_250_000)
         h[14]=previousHit ?? previous;h[15]=hit ? tick:0
-        let timing=hit ? (source ? AnalogTiming(start:tick-512,reference:tick,fine:(tick<<12)|95,
-                          bounds:70...170,divisor:1):AnalogTiming(digitalStart:tick-512,reference:tick)):nil
+        // At 50% pretrigger a 16k record needs 4096 groups plus room
+        // for TDC borrowing. The older 512 tick fixture yields only 4095.
+        let origin=tick-UInt64(s.points>4096 ? s.points/8:512)
+        let timing=hit ? (source ? AnalogTiming(start:origin,reference:tick,fine:(tick<<12)|95,
+                          bounds:70...170,divisor:1):AnalogTiming(digitalStart:origin,reference:tick)):nil
         let scales=(0...1).map {
             CenteredLevels.Scale(input:$0,columns:[2*$0,2*$0+1],offsetDAC:0x8000,mvPerCode:1,zeroMV:0)
         }
@@ -387,8 +390,11 @@ extension FleetDesktopTests {
     }
     static func stoppedReaders(_ trial:LiveBusPlan)throws {
         let done=DispatchGroup(),permitted=DispatchSemaphore(value:0)
+        let passive=trial.passiveReadout
+        let hits=passive ? [2,5,6,8,10]:[1,2,3,4,5]
         let link=LiveBusExchange(trial,parent:StreamStop(),overlap:true,traceDMA:true,gated:true) { frame in
-            precondition(frame.dmaOverlapUS==70)
+            precondition(frame.hit ? frame.dmaOverlapUS==70:frame.dmaOverlapUS==nil)
+            precondition((frame.source.transfer?.passiveGate==true)==passive)
             return frame.sequence<5
         }
         for leader in [false,true] {
@@ -400,9 +406,11 @@ extension FleetDesktopTests {
                     let started=try link.join(s)
                     precondition(started)
                     var c=PXIeLiveRefControl()
-                    PXIeLivePairReads(&c)
-                    for n in 1...5 {
-                        let (f,proof)=try BusMock.make(s,n,source:leader)
+                    if passive {PXIeLivePairPassiveReads(&c)} else {PXIeLivePairReads(&c)}
+                    var last:UInt64=0
+                    for n in 1...hits.last! {
+                        let (f,proof)=try BusMock.make(s,n,source:leader,hit:hits.contains(n),previousHit:last)
+                        last=f.lastReference
                         let ordinal=f.ordinal,old=n==1 ? 0:UInt32(ordinal-1)
                         if leader {
                             if n>1 {
@@ -419,14 +427,37 @@ extension FleetDesktopTests {
                             // The sender cannot park before receiving our state-5 stamp.
                             precondition(permitted.wait(timeout:.now()+1) == .success)
                         }
+                        var trace=PXIeLiveDMATrace()
+                        trace.ordinal=UInt32(ordinal);trace.entry=s.id.registryID
+                        trace.version=UInt32(passive ? PXIeLiveDMAPassiveVersion:PXIeLiveDMAProtocol)
+                        let prior=PXIeLiveReadPermit(&c)
+                        PXIeLivePark(&trace,prior)
+                        try link.parked(s,&trace,ordinal:ordinal,previous:old,control:&c)
+                        if !f.hit {
+                            precondition(passive && prior<ordinal)
+                            if prior>0 {
+                                var stale=trace
+                                PXIeLivePark(&stale,prior-1)
+                                do {
+                                    try link.parked(s,&stale,ordinal:ordinal,previous:old,control:&c)
+                                    preconditionFailure("Accepted a stale DMA handoff")
+                                } catch {}
+                                precondition(PXIeLiveReadPermit(&c)==prior)
+                            }
+                            var empty=f
+                            empty.transfer=try LiveBusTransfer(&trace,empty,gated:true,passive:true)
+                            let more=try link.accept(empty,proof)
+                            precondition(more && PXIeLiveReadPermit(&c)==prior)
+                            continue
+                        }
                         var h=f.header
                         h[3]=2<<32
                         h[12]=(100<<32)|13
                         var frame=LiveRefFrame(settings:s,ordinal:ordinal,scales:f.scales,activeMV:40,
                             rearmMV:65,timing:f.timing,header:h,bytes:f.bytes,cycle:f.cycle)
-                        var trace=PXIeLiveDMATrace()
-                        trace.ordinal=UInt32(ordinal);trace.count=2;trace.entry=s.id.registryID
-                        trace.version=UInt32(PXIeLiveDMAProtocol)
+                        trace.count=2
+                        let sizes=try LiveBusTransfer.sizes(frame)
+                        precondition(sizes.count==2)
                         PXIeLivePark(&trace,UInt32(ordinal))
                         for _ in 0..<2 {
                             try link.parked(s,&trace,ordinal:ordinal,previous:old,control:&c)
@@ -438,7 +469,7 @@ extension FleetDesktopTests {
                             let t=begin+UInt64(150*i)
                             let sample=PXIeRollingDMA(issuedUS:t,firstUS:t+20,lastUS:t+60,doneUS:t+90,
                                 firstBytes:128,lastBytes:1152,index:UInt32(i),
-                                bytes:UInt32(i==0 ? PXIeWaveBytes:PXIeStreamWindowBytes))
+                                bytes:UInt32(sizes[i]))
                             if i==0 {trace.slots.0=sample;trace.masterUS.0=100}
                             else {trace.slots.1=sample;trace.masterUS.1=100}
                         }
@@ -460,20 +491,23 @@ extension FleetDesktopTests {
                             default: bad.releasedUS=0
                             }
                             do {
-                                _=try LiveBusTransfer(&bad,frame,gated:true)
+                                _=try LiveBusTransfer(&bad,frame,gated:true,passive:passive)
                                 preconditionFailure("Accepted bad DMA receipt")
                             } catch {}
                         }
-                        frame.transfer=try LiveBusTransfer(&trace,frame,gated:true)
+                        frame.transfer=try LiveBusTransfer(&trace,frame,gated:true,passive:passive)
                         let more=try link.accept(frame,proof)
-                        precondition(more==(n<5))
+                        precondition(more==(n<hits.last!))
                     }
                 } catch {link.abort(s.id,error)}
             }
             worker.start()
         }
-        precondition(done.wait(timeout:.now()+3) == .success && link.failure==nil)
-        print("Live readers: 5 paired gates, 20 guarded windows and 130 damaged receipts passed")
+        precondition(done.wait(timeout:.now()+3) == .success)
+        if let (module,reason)=link.failure {
+            throw ScopeError("Paired reader failure (passive \(passive), \(module.label)) · \(reason)")
+        }
+        print("Live readers: \(hits.last!-5) idle arms, 5 paired gates, 20 guarded windows and 130 damaged receipts passed")
     }
     static func quietBus(_ plan:LiveBusPlan,cancel:Bool,overlap:Bool=false)throws {
         let done=DispatchGroup(),armed=DispatchSemaphore(value:0)
@@ -925,6 +959,12 @@ extension FleetDesktopTests {
         try checked {try stoppedReaders(stopped)}
         var normal=cmd;normal[0]="live-bus"
         let (plan,_)=try checked {try LiveBusCLI.parse(normal,lead:leader,peer:peer)}
+        precondition(!plan.passiveReadout && !trial.passiveReadout)
+        var wide=normal
+        wide[10]="16384"
+        let (passive,_)=try checked {try LiveBusCLI.parse(wide,lead:leader,peer:peer)}
+        precondition(passive.passiveReadout)
+        try checked {try stoppedReaders(passive)}
         for test in [false,true] {
             for band in [20,175,300] {
                 for tail in [[],["pair"]]+InputHoldoff.allCases.dropFirst().map({$0.suffix+["pair"]}) {
@@ -942,6 +982,30 @@ extension FleetDesktopTests {
                             precondition(status.pretriggerPercent==50 && status.holdoffUS==s.holdoff.us)
                             precondition(status.edge==(tx ? "falling":nil) && status.input==(tx ? "CH 1":"PXI_Trig0"))
                             precondition(status.programmedMV==(tx ? s.programmedMV:nil) && status.diagnostic==s.diagnostic)
+                            precondition(status.pairedReadout == nil)
+                            var pairedProps=props
+                            pairedProps["LiveBusReadMode"]=0
+                            precondition(LiveBusActivity(pairedProps)?.pairedReadout==false)
+                            pairedProps["LiveBusReadMode"]=Int(PXIeLiveReadDiagnostic)
+                            precondition((LiveBusActivity(pairedProps)?.pairedReadout==true)==(!tx || test))
+                            pairedProps["LiveBusReadMode"]=Int(PXIeLiveReadPassive)
+                            pairedProps["LiveBusPassiveDMA"]=Int(PXIeLiveBusPassiveDMAProtocol)
+                            precondition(LiveBusActivity(pairedProps)==nil) // short records never use this mode
+                            for tiles in [4,16] {
+                                // Replace only the tile count, preserving the edge, preset, segment count and ordinal.
+                                let raw=props["LiveBusRequest"]!
+                                pairedProps["LiveBusRequest"]=(raw & ~(31 << 48)) | (tiles << 48)
+                                let read=LiveBusActivity(pairedProps)
+                                precondition(test && tx ? read==nil:read?.pairedReadout==true && read?.points==4096*tiles)
+                                var old=pairedProps
+                                old["LiveBusPassiveDMA"]=nil
+                                precondition(LiveBusActivity(old)==nil)
+                                old["LiveBusPassiveDMA"]=0
+                                precondition(LiveBusActivity(old)==nil)
+                                old=pairedProps
+                                old["LiveBusReadMode"]=3
+                                precondition(LiveBusActivity(old)==nil)
+                            }
                             for name in props.keys {
                                 var bad=props;bad[name]=nil
                                 precondition(LiveBusActivity(bad)==nil)
@@ -958,7 +1022,7 @@ extension FleetDesktopTests {
                 }
             }
         }
-        print("Shared Live status: 216 request words, both roles, stale counters and missing fields passed")
+        print("Shared Live status: 216 requests, 3 lengths, both roles, paired readout modes, stale counters and missing fields passed")
         try checked {try clockTickets()}
         try checked {try phaseBus(plan)}
         try checked {try sharedPhasePilot(leader,peer)}

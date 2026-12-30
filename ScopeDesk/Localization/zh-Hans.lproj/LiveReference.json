@@ -1,4 +1,11 @@
 {
+  "Paired DMA · last release gap {0} µs": "双卡 DMA · 上次放行间隔 {0} µs",
+  "Paired DMA · waiting for a complete pair": "双卡 DMA · 等待首对完整记录",
+  "The driver waits until both readers have stopped. Release time is independent of sampling phase.": "两卡停止采集后才允许读回。放行间隔与采样相位无关。",
+  "The largest error was in record {0}.": "单次最大误差出现在第 {0} 帧。",
+  "Worst median {0} mV at {1} mV. Largest error {2} mV.": "{1} mV 档中位误差最大，为 {0} mV。单次最大误差 {2} mV。",
+  "Limits are 3.75 mV per median and 7.5 mV per record.": "中位误差上限为 3.75 mV，单次误差上限为 7.5 mV。",
+  "The new setting did not reduce the initial bias enough.": "新设置对初始偏差的改善不足。",
   "Live arm {0} completed before the internal step. Frame rejected.": "Live 第 {0} 次武装在机内阶跃前已完成，该帧已拒收。",
   "Live arm {0} failed. Last verified arm {1}.": "Live 第 {0} 次武装失败，已验证至第 {1} 次。",
   "Stage {0} · timestamp bytes {1} · transfers {2}": "阶段 {0} · 时间戳 {1} 字节 · 传输 {2} 次",

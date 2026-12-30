@@ -113,6 +113,10 @@ python3 -B tools/verify_buffer_timing.py --require-overlap counters.json
 
 可下载[不含波形的计数回执](v352-buffer.json)，在仓库中运行 `python3 -B tools/verify_buffer_timing.py --require-overlap docs/v352-buffer.json` 复算。该吞吐量包含已停止记录的跨环与复读开销，不能用于推算持续流速。相同的参考事件间隔也不能证明两卡 ADC 采样相位一致。
 
+## Live 共触发的并行回传
+
+两卡共用模拟触发时，16,384 和 65,536 点记录可在两端都已停止后[配对放行](live-reference.md#普通双卡-live-的-dma-放行)。驱动仅在已停采的配对窗口内追加至多 12 次 TTC 低 32 位读取来观测本次额度内的进度。完整 TTC、额度归零和完成状态仍须分别核实。不会额外授予传输额度，不改变滚动流、内存历史或文件录制。
+
 ## 两张卡共同启动并行回传
 
 在 **采集组** 选择两个模块、相同的流速与内存容量、**共同启动** 和一个源端口。每张卡都有自己的驱动服务、DMA 地址和 RAM 历史。PXI_Trig0 只分发启动事件，不能据此推断两路采样相位已经对齐。内存覆盖最早的数据，仅显式保存时才导出波形。

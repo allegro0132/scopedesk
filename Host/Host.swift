@@ -383,7 +383,7 @@ enum PXIeHost {
             let band=try LiveRefCLI.calibrationBand(args)
             let id=try LiveRefCLI.pin(args)
             let full=args[0]=="module-self-calibrate-disconnected"
-            let count=full ? NativeBoardCalibration.count:LiveRefDC.count
+            let count=full ? NativeBoardCalibration.count(band):LiveRefDC.count
             try emit(interruptibleStream { stop in
                 try LiveRefRun.selfCalibrate(id,full:full,stop:stop,generation:FleetNative.coordinator.generation,bandMHz:band) {n in
                     if n%6==0 || n==count {

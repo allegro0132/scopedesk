@@ -154,6 +154,21 @@ extension FleetDesktopTests {
                     precondition(detail.description.contains(source.label) &&
                                  detail.description.contains(["23.000","7.000","5.000"][change]))
                 }
+                var corrupt=points
+                let last=corrupt.removeLast()
+                let y=last.meanMV+9
+                corrupt.append(.init(ordinal:last.ordinal,steps:last.steps,reference:last.reference,
+                    tableMV:last.tableMV,beforeMV:y-14*sign,afterMV:y+14*sign,
+                    evenMV:y-0.1,oddMV:y+0.1,peerMV:0,source:source,bandMHz:band))
+                do {
+                    let failed=LiveRefAlignment(id:id,tableSHA256:hash,boot:boot,points:corrupt,source:source)
+                    _=try failed.checked(for:id,boot:boot,hash:hash,bandMHz:band)
+                    fatalError("corrupt final holdout admitted")
+                } catch let reason as LiveRefAlignment.Rejected {
+                    guard let q=reason.validation else {fatalError("missing holdout details")}
+                    precondition(q.worstRecord==points.count && q.maximumPointMV>8 &&
+                                 q.medianWithinBound && q.improved && reason.description.contains(String(points.count)))
+                }
                 edges.append(LiveRefAlignment(id:id,tableSHA256:hash,boot:boot,points:points,source:source))
             }
             for full in [false,true] {

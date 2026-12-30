@@ -66,20 +66,23 @@ static_assert(sizeof(Page)==PXIeLiveRefDataBytes && __builtin_offsetof(Page,trai
 static_assert(Reader::span==2u*PXIeCrossStride && overlap==32);
 static_assert(PXIeLiveRefPairWords==40 && (PXIeLiveRefPairWords+2u*limit)*8<=PXIeLiveDMAOffset);
 
-// A diagnostic step has two mandatory 30 ms DAC dwells. That places
-// the listener's readout long before the sender's. Only the explicit
-// disconnected readout test waits for the other STOP. Neither device
-// is open at this point, and this wait cannot request any PCI access.
+// Wait for the matching STOP on the other board after closing PCI.
+// A passive hit has already committed before a user can stop the
+// readout. Finish that one pair on a matching permit. A missing peer
+// never authorizes a transfer. No PCI access while waiting.
 template<class Timer> bool awaitRead(Timer &timer,PXIeLiveDMATrace &trace,
                                     const PXIeLiveRefControl &control,uint32_t ordinal,
-                                    uint64_t captured,const uint32_t *online) {
-    if (!ordinal || !captured || !online || PXIeLiveParked(&trace)>=ordinal ||
-        PXIeLiveReadPermit(&control)>=ordinal || PXIeLiveWantsPairedReads(&control)!=1) return false;
+                                    uint64_t captured,const uint32_t *online,uint32_t mode=PXIeLiveReadDiagnostic) {
+    if ((mode!=PXIeLiveReadDiagnostic && mode!=PXIeLiveReadPassive) ||
+        !ordinal || !captured || !online || PXIeLiveParked(&trace)>=ordinal ||
+        PXIeLiveReadPermit(&control)!=PXIeLiveParked(&trace) ||
+        PXIeLiveWantsPairedReads(&control)!=mode) return false;
     PXIeLivePark(&trace,ordinal);
     for (unsigned i=0;i<1800;++i) {
         const auto now=timer.nowUS();
         if (now<captured || now-captured>=PXIeLiveGateUS || !__atomic_load_n(online,__ATOMIC_ACQUIRE) ||
-            PXIeLiveRefCancelled(&control) || PXIeLiveWantsPairedReads(&control)!=1) return false;
+            (mode!=PXIeLiveReadPassive && PXIeLiveRefCancelled(&control)) ||
+            PXIeLiveWantsPairedReads(&control)!=mode) return false;
         const auto permit=PXIeLiveReadPermit(&control);
         if (permit==ordinal) {
             trace.releasedUS=timer.nowUS();
@@ -168,6 +171,14 @@ struct Choice {
     bool dual=false,incomplete=false;
     unsigned holdoff=0;
     uint32_t io=0;
+    bool permitsPairedReads(uint32_t mode) const {
+        if (!batch || !quarter || traverse || incomplete) return false;
+        const bool source=io>>16==0x53ac,listener=io>>16==0x53ca;
+        if (mode==PXIeLiveReadDiagnostic)
+            return (source && test && !hold) || (listener && hold && !test);
+        return mode==PXIeLiveReadPassive && hold && !test &&
+            (source || listener) && (tiles==4 || tiles==16);
+    }
     unsigned clockSource() const {return pxieLiveClockSource(io);}
     unsigned baseClock() const {
         return clockSource()==2 ? 0x20dfu:clockSource()==3 ? 0x10ddu:unsigned(PXIeClockControl);

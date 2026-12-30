@@ -162,7 +162,50 @@ def check_trace(doc):
     return cases
 
 
+def passive_checks():
+    d = traced(session(16384, 1))
+    trim = dict(source=dict(input=1, rising=False), biasMV=-10., deltaSteps=4,
+                maximumMedianErrorMV=1., nodeSteps=[4]*5, nodeBiasMV=[-10.]*5)
+    d.update(requestedMV=30, correction=trim)
+    for row in d["arms"]:
+        row.update(sourceTableMV=40, sourceTripMV=30)
+        for side in ("source", "listener"):
+            row[side+"DMA"].update(passiveGate=True, releasedUS=row[side+"Cycle"]["capturedUS"]+1)
+    result = audit(d)
+    require(result["gatedReadout"] and result["estimatedTripMV"] == 30 and result["requestedMV"] == 30 and
+            result["programmedMV"] == 40, "passive readout with correction")
+    for key, bad in (("sourceTripMV", 40), ("sourceTableMV", 30)):
+        damaged = deepcopy(d)
+        damaged["arms"][1][key] = bad
+        reject(damaged)
+    for key in ("requestedMV", "correction"):
+        damaged = deepcopy(d)
+        del damaged[key]
+        reject(damaged)
+    for key, bad in (("releasedUS", 0), ("passiveGate", False), ("passiveGate", 1)):
+        damaged = deepcopy(d)
+        damaged["arms"][1]["listenerDMA"][key] = bad
+        reject(damaged)
+    reject(dict(d, requestedMV=40))
+    reject(dict(d, correction=dict(trim, source=dict(input=0, rising=False))))
+    reject(dict(d, correction=dict(trim, bandMHz=175)))
+    for points in (4096, 16384, 65536):
+        for segments in (1, 2):
+            for stop in (False, True):
+                quiet = traced(session(points, segments, False, stop))
+                for row in quiet["arms"]:
+                    for side in ("source", "listener"):
+                        row[side+"DMA"]["passiveGate"] = True
+                if points == 4096:
+                    reject(quiet)
+                else:
+                    require(audit(quiet)["gatedReadout"], "quiet passive handoff")
+                    quiet["arms"][-1]["sourceDMA"]["releasedUS"] = 1
+                    reject(quiet)
+
+
 def main():
+    passive_checks()
     cases = 0
     for n in (4096, 16384, 65536):
         for slots in (1, 2):

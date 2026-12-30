@@ -130,7 +130,8 @@ enum LiveRefDrain {
         guard first>0,seen==0 || Int(seen)==first-1,PXIeLiveRefConsumed(control)==seen else {throw bad}
         var last:LiveRefFrame?,again=true
         let trace=address.advanced(by:PXIeLiveDMAOffset).assumingMemoryBound(to:PXIeLiveDMATrace.self)
-        if bus?.gated==true {PXIeLivePairReads(control)}
+        if bus?.passiveGate==true {PXIeLivePairPassiveReads(control)}
+        else if bus?.gated==true {PXIeLivePairReads(control)}
         let job=LiveRefCall(call)
         // Do not call outward while the driver is waiting on an ACK
         // unless a full CPU copy and all receipt checks have succeeded.
@@ -162,7 +163,10 @@ enum LiveRefDrain {
                                              stopRequested:stop.requested,cycle:cycle)
                 if let bus,bus.traceDMA {
                     guard bytes<=PXIeLiveDMAOffset else {throw bad}
-                    frame.transfer=try LiveBusTransfer(trace,frame,gated:bus.gated)
+                    if bus.gated {
+                        guard PXIeLiveParked(trace)==PXIeLiveReadPermit(control) else {throw bad}
+                    }
+                    frame.transfer=try LiveBusTransfer(trace,frame,gated:bus.gated,passive:bus.passiveGate)
                 }
                 guard PXIeLiveRefPublished(t)==number,last.map({frame.follows($0)}) != false else {throw bad}
                 last=frame

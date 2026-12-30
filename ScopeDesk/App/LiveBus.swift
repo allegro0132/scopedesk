@@ -6,6 +6,7 @@ struct LiveBusActivity:Encodable,Equatable,Sendable {
     let ordinal:Int
     let role,input:String
     let diagnostic:Bool
+    let pairedReadout:Bool?
     let edge:String?
     let programmedMV:Double?
     let bandwidthMHz,points,segments,pretriggerPercent,holdoffUS:Int
@@ -32,6 +33,19 @@ struct LiveBusActivity:Encodable,Equatable,Sendable {
         }
         guard let parsed,!parsed.test || (side==1 && config.bnc==0 && config.filter==0 &&
               level.levelUV==(level.rising==1 ? -40000:40000)) else {return nil}
+        if let mode=p["LiveBusReadMode"] {
+            switch mode {
+            case 0:pairedReadout=false
+            case Int(PXIeLiveReadDiagnostic):
+                guard side==2 || parsed.test else {return nil}
+                pairedReadout=true
+            case Int(PXIeLiveReadPassive):
+                guard p["LiveBusPassiveDMA"]==Int(PXIeLiveBusPassiveDMAProtocol),
+                      !parsed.test,tiles>=4 else {return nil}
+                pairedReadout=true
+            default:return nil
+            }
+        } else {pairedReadout=nil}
         ordinal=n;diagnostic=parsed.test
         role=side==1 ? "source":"listener"
         input=side==2 ? "PXI_Trig0":config.bnc==1 ? "TRIG":"CH "+String(level.input)
@@ -48,6 +62,10 @@ struct LiveBusActivity:Encodable,Equatable,Sendable {
 struct LiveBusPlan:Sendable,Equatable {
     let source,listener:LiveRefSettings
     var devices:[FleetBinding] {[source.id,listener.id]}
+    var passiveReadout:Bool {
+        source.hold && !source.diagnostic && source.io.key>>16==0x53ac &&
+        (source.points==16384 || source.points==65536)
+    }
 
     init(_ setup:LiveRefSettings,listener id:FleetBinding)throws {
         try self.init(setup,listener:id,pilot:false)
@@ -243,6 +261,8 @@ struct LiveBusTransfer:Sendable,Encodable {
     }
     let ordinal:Int
     let releasedUS:UInt64
+    // Older traces use version 1 with no passive gate. Keep their shape.
+    let passiveGate:Bool?
     let windows:[Window]
 
     static func sizes(_ frame:LiveRefFrame)throws->[Int] {
@@ -262,11 +282,13 @@ struct LiveBusTransfer:Sendable,Encodable {
         return sizes
     }
 
-    init(_ trace:UnsafePointer<PXIeLiveDMATrace>,_ frame:LiveRefFrame,gated:Bool)throws {
+    init(_ trace:UnsafePointer<PXIeLiveDMATrace>,_ frame:LiveRefFrame,gated:Bool,passive:Bool=false)throws {
         let bad=LiveRefFrame.invalid
         let h=trace.pointee
         guard frame.settings.io.bus != nil,let t=frame.cycle,frame.header.count>=32,
-              h.version==PXIeLiveDMAProtocol,h.entry==frame.settings.id.registryID,
+              !passive || (gated && frame.settings.hold && !frame.settings.diagnostic &&
+                  (frame.settings.points==16384 || frame.settings.points==65536)),
+              h.version==(passive ? PXIeLiveDMAPassiveVersion:PXIeLiveDMAProtocol),h.entry==frame.settings.id.registryID,
               h.ordinal==frame.ordinal,h.count==frame.transfers,h.count<=PXIeLiveDMAMax,
               gated && frame.hit ? (h.parked==frame.ordinal && h.releasedUS>=t.capturedUS &&
                   h.releasedUS-t.capturedUS<UInt64(PXIeLiveGateUS) && h.releasedUS<=t.readUS):
@@ -285,6 +307,7 @@ struct LiveBusTransfer:Sendable,Encodable {
             start=slot.doneUS
         }
         guard (out.map(\.masterUS).max() ?? 0)==UInt32(frame.header[12]>>32) else {throw bad}
+        passiveGate=passive ? true:nil
         ordinal=frame.ordinal;releasedUS=h.releasedUS;windows=out
     }
 
@@ -344,9 +367,11 @@ struct LiveBusFrame:Sendable {
               !a.hit || (!a.cancelled && !b.cancelled) else {throw bad}
         guard (a.transfer==nil)==(b.transfer==nil) else {throw bad}
         if let left=a.transfer,let right=b.transfer {
+            let passive=left.passiveGate==true
             guard left.ordinal==a.ordinal,right.ordinal==b.ordinal,
-                  (left.releasedUS==0 && right.releasedUS==0) ||
-                  (a.settings.diagnostic && a.hit &&
+                  left.passiveGate==right.passiveGate,!passive || plan.passiveReadout,
+                  (left.releasedUS==0 && right.releasedUS==0 && (!passive || !a.hit)) ||
+                  ((passive || a.settings.diagnostic) && a.hit &&
                    min(left.releasedUS,right.releasedUS)>=max(c.capturedUS,d.capturedUS)) else {throw bad}
         }
         tx=try LiveBusReceipt(sent,frame:a)
