@@ -54,6 +54,32 @@ def continuity(packet):
     return dict(coarseChanges=coarse,sampleChanges=samples,spanPS=span,rmsPS=rms)
 
 
+def paired_residuals(packet, center):
+    """Spread around the two-detector phase estimate, not ADC aperture jitter.
+
+    The first pair is the qualification pulse. Keep it in continuity() and
+    the wire audit, but use the same 32 pairs as the circular phase fit here.
+    Subtract within each pair so shared movement is not counted twice.
+    """
+    a,b=(r["samples"] for r in packet["reports"])
+    require(len(a)==len(b)==33 and math.isfinite(center), "missing phase estimate")
+    residual=[]
+    for i,(x,y) in enumerate(zip(a,b),1):
+        require(x["index"]==y["index"]==i and not x["clipped"] and not y["clipped"],
+                "unpaired or clipped pulse")
+        if i==1:
+            continue
+        # observe() has checked both integer codes and widths against the
+        # scalar hardware replies. Reduce before division to avoid rounding
+        # an entire detector interval into the sub-sample residual.
+        u,v=((s["units"]%s["width"])/s["width"] for s in (x,y))
+        residual.append(wrap(PERIOD*(v-u)-center))
+    ordered=sorted(map(abs,residual))
+    return dict(count=len(residual),rmsPS=math.sqrt(math.fsum(x*x for x in residual)/len(residual)),
+                p95AbsPS=ordered[math.ceil(0.95*len(residual))-1],maxAbsPS=ordered[-1],
+                peakToPeakPS=max(residual)-min(residual))
+
+
 def check_events(report, packet, alignment):
     """Join the bounded driver calls and the final common pulse.
 
@@ -276,7 +302,10 @@ def inspect(report):
         require(abs(shift)<=6 and abs(shift+drift)<=0.1,"counter slipped during trigger series")
         live=6400*(summary["reference"]["triggerTick"]-b["firstTick"])-b["fractionalPS"]
         require(0<live<204800,"invalid rechecked origin")
-        follow=dict(recheckPS=latest["phasePS"],driftPS=drift,liveCoarsePS=live)
+        follow=dict(recheckPS=latest["phasePS"],driftPS=drift,liveCoarsePS=live,
+                    pairedResiduals=dict(
+                        aligned=paired_residuals(packets[-1],previous["difference"]["phasePS"]),
+                        rechecked=paired_residuals(post["packet"],latest["phasePS"])))
     else:
         require(post is None,"unsupported post-trigger evidence")
     fit=summary["fit"]

@@ -28,6 +28,22 @@
       "recheckPS": 0.9671,
       "driftPS": 0.197,
       "liveCoarsePS": 118400.9672,
+      "pairedResiduals": {
+        "aligned": {
+          "count": 32,
+          "rmsPS": 2.9963,
+          "p95AbsPS": 4.1437,
+          "maxAbsPS": 7.9031,
+          "peakToPeakPS": 12.0468
+        },
+        "rechecked": {
+          "count": 32,
+          "rmsPS": 2.8804,
+          "p95AbsPS": 4.4147,
+          "maxAbsPS": 8.2982,
+          "peakToPeakPS": 12.0468
+        }
+      },
       "backplane": {
         "verifiedPairs": 144,
         "alignedPairs": 128,
@@ -198,6 +214,22 @@
       "recheckPS": 0.7395,
       "driftPS": 1.6412,
       "liveCoarsePS": 118800.7393,
+      "pairedResiduals": {
+        "aligned": {
+          "count": 32,
+          "rmsPS": 2.7516,
+          "p95AbsPS": 5.3795,
+          "maxAbsPS": 6.6672,
+          "peakToPeakPS": 12.0468
+        },
+        "rechecked": {
+          "count": 32,
+          "rmsPS": 2.7154,
+          "p95AbsPS": 4.1346,
+          "maxAbsPS": 8.0181,
+          "peakToPeakPS": 12.0468
+        }
+      },
       "backplane": {
         "verifiedPairs": 140,
         "alignedPairs": 128,
@@ -1416,10 +1448,15 @@
       0,
       16,
       18,
-      34
+      34,
+      56,
+      72,
+      120,
+      274,
+      325
     ],
-    "observations": 4,
-    "observationSpanSeconds": 126.47,
+    "observations": 9,
+    "observationSpanSeconds": 1209.47,
     "clockReceiptsUnchanged": true,
     "noFaultFlagsObserved": true,
     "hardwareHitsInferred": false,

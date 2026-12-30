@@ -244,7 +244,34 @@ reject(pair,[dict(packets[0],line="PFI1"),packets[1]])
 reject(pair,[dict(packets[0],transmittedByRole=2),packets[1]])
 print("Shared clock pulse: dual gate chronology, paired identifiers, route, echo and invalid relay tickets passed")
 
-from verify_clock_alignment import inspect, continuity
+from verify_clock_alignment import inspect, continuity, paired_residuals
+
+
+def check_spread():
+    # Different code widths, common motion and a wrap across zero. Exclude
+    # the deliberately different first qualification pair from the fit.
+    source,listener=[],[]
+    for index in range(1,34):
+        code=11 if index%2==0 else -1
+        delta={1:50,32:2,33:-4}.get(index,0)
+        source.append(dict(index=index,width=100,units=code,clipped=False))
+        listener.append(dict(index=index,width=200,units=2*code+4+delta,clipped=False))
+    pair=dict(reports=[dict(samples=source),dict(samples=listener)])
+    values=paired_residuals(pair,8)
+    assert values["count"]==32
+    for key,expect in [("rmsPS",(80/32)**0.5),("p95AbsPS",4),("maxAbsPS",8),("peakToPeakPS",12)]:
+        assert abs(values[key]-expect)<1e-9
+    for i,key,v in [(0,"clipped",True),(32,"clipped",True),(1,"index",3)]:
+        bad=deepcopy(pair)
+        bad["reports"][0]["samples"][i][key]=v
+        try:
+            paired_residuals(bad,8)
+        except ValueError:
+            continue
+        raise AssertionError((i,key,v))
+
+
+check_spread()
 from verify_clock_response import observe, wrap
 
 
@@ -585,6 +612,8 @@ for initial in (full,refined,bound):
     result=inspect(end)
     assert result["recheckPS"]==result["finalPS"] and result["driftPS"]==0.
     assert result["liveCoarsePS"]==result["backplane"]["coarsePS"]
+    scatter=result["pairedResiduals"]
+    assert scatter["aligned"]==scatter["rechecked"] and scatter["rechecked"]["count"]==32
     for path,val in [
         (("recheck",),None), (("recheck","driftPS"),0.2),
         (("recheck","round","difference","phasePS"),1.2),

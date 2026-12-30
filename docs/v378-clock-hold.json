@@ -27,6 +27,22 @@
       "recheckPS": -1.023,
       "driftPS": -0.0186,
       "liveCoarsePS": 113998.9771,
+      "pairedResiduals": {
+        "aligned": {
+          "count": 32,
+          "rmsPS": 2.8218,
+          "p95AbsPS": 6.0767,
+          "maxAbsPS": 9.8535,
+          "peakToPeakPS": 15.9303
+        },
+        "rechecked": {
+          "count": 32,
+          "rmsPS": 2.8254,
+          "p95AbsPS": 6.0953,
+          "maxAbsPS": 6.0953,
+          "peakToPeakPS": 12.0468
+        }
+      },
       "backplane": {
         "verifiedPairs": 140,
         "alignedPairs": 128,
@@ -170,6 +186,22 @@
       "recheckPS": 0.6117,
       "driftPS": 1.4564,
       "liveCoarsePS": 116800.6117,
+      "pairedResiduals": {
+        "aligned": {
+          "count": 32,
+          "rmsPS": 2.2033,
+          "p95AbsPS": 2.4048,
+          "maxAbsPS": 5.5603,
+          "peakToPeakPS": 7.9651
+        },
+        "rechecked": {
+          "count": 32,
+          "rmsPS": 2.3332,
+          "p95AbsPS": 4.104,
+          "maxAbsPS": 4.104,
+          "peakToPeakPS": 7.9651
+        }
+      },
       "backplane": {
         "verifiedPairs": 144,
         "alignedPairs": 128,
@@ -345,6 +377,22 @@
       "recheckPS": 0.9028,
       "driftPS": -0.0381,
       "liveCoarsePS": 114000.9028,
+      "pairedResiduals": {
+        "aligned": {
+          "count": 32,
+          "rmsPS": 2.6544,
+          "p95AbsPS": 4.1314,
+          "maxAbsPS": 4.1314,
+          "peakToPeakPS": 8.1633
+        },
+        "rechecked": {
+          "count": 32,
+          "rmsPS": 2.4235,
+          "p95AbsPS": 4.1695,
+          "maxAbsPS": 4.3676,
+          "peakToPeakPS": 8.1633
+        }
+      },
       "backplane": {
         "verifiedPairs": 140,
         "alignedPairs": 128,
@@ -488,6 +536,22 @@
       "recheckPS": 1.2641,
       "driftPS": 1.1774,
       "liveCoarsePS": 116801.2644,
+      "pairedResiduals": {
+        "aligned": {
+          "count": 32,
+          "rmsPS": 2.3885,
+          "p95AbsPS": 4.4308,
+          "maxAbsPS": 4.4308,
+          "peakToPeakPS": 7.9651
+        },
+        "rechecked": {
+          "count": 32,
+          "rmsPS": 2.8145,
+          "p95AbsPS": 4.9099,
+          "maxAbsPS": 6.9387,
+          "peakToPeakPS": 11.8486
+        }
+      },
       "backplane": {
         "verifiedPairs": 144,
         "alignedPairs": 128,
