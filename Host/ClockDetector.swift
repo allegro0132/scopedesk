@@ -1,0 +1,180 @@
+#if PXIE_NATIVE_DESK && os(macOS)
+import Foundation
+
+/// The phase DAC changes a real clock, but the witness is a TDC inside
+/// each device. No detector result enrolls a BNC input in display deskew.
+enum ClockDetector {
+    typealias Phase=LivePhaseIntent.Action
+    typealias D=DetectorPhase
+    /// A TDC phase index is an integral ADC sample within a coarse tick.
+    /// Compare only changes in the per-card counter difference, before
+    /// multiplication, so neither the device epoch nor its sign can
+    /// overflow. Do not fold a missing full sample into a small residual.
+    struct Continuity:Encodable,Sendable {
+        let coarseChanges,sampleChanges:Int
+        let spanPS,rmsPS:Double
+        init(_ points:[(tick:Int64,phase:Int,fine:Double)])throws {
+            guard points.count==33,let first=points.first else {throw D.Reject.count}
+            var coarse=0,sample=0
+            var deltas=[Double]()
+            for x in points {
+                guard (-(1<<61)..<(1<<61)).contains(x.tick),(-(1<<61)..<(1<<61)).contains(first.tick),
+                      (-15...15).contains(x.phase),x.fine.isFinite,abs(x.fine)<=400 else {throw D.Reject.range}
+                let tick=x.tick-first.tick
+                guard abs(tick)<=1 else {throw D.Reject.unstable}
+                let move=Int(tick)*16+x.phase-first.phase
+                if tick != 0 {coarse+=1}
+                if move != 0 {sample+=1}
+                deltas.append(Double(move)*400-(x.fine-first.fine))
+            }
+            coarseChanges=coarse;sampleChanges=sample
+            let mu=deltas.reduce(0,+)/Double(points.count)
+            spanPS=(deltas.max() ?? .infinity)-(deltas.min() ?? 0)
+            rmsPS=sqrt(deltas.reduce(0.0){$0+($1-mu)*($1-mu)}/Double(points.count))
+            guard spanPS<=80 else {throw D.Reject.unstable}
+        }
+        init(_ packet:ClockBridgeReport)throws {
+            guard packet.reports.count==2,packet.reports.allSatisfy({$0.samples.count==33}) else {throw D.Reject.count}
+            let a=packet.reports[0],b=packet.reports[1]
+            func fine(_ r:SyncPulseReading,_ lower:Int)->Double {
+                400*Double(r.rawCode-lower)/Double(r.width)
+            }
+            let points=zip(a.samples,b.samples).map { x,y in
+                (tick:Int64(y.reference)-Int64(x.reference),phase:y.phase-x.phase,
+                 fine:fine(y,b.lower)-fine(x,a.lower))
+            }
+            try self.init(points)
+        }
+    }
+    struct Summary:Sendable,Encodable {
+        var packets=[ClockBridgeReport]()
+        var rounds=[D.Round]()
+        var continuity=[Continuity]()
+        var fit:D.Fit?
+        var rejection:String?
+        var held=false
+        let periodPS=400
+        let measuredAperture=false
+        let measuredExternalSignal=false
+        let storedOnDevice=false
+    }
+    struct Next {
+        fileprivate let previous:[LivePhaseReceipt]
+        fileprivate let packet:ClockBridgeReport
+        fileprivate let action:Phase
+        fileprivate let fs:Int?
+        func check(_ tx:LivePhaseIntent,_ rx:LivePhaseIntent,scan:Chassis,correctionFS:Int?)throws {
+            guard action==tx.action,action==rx.action,fs==correctionFS,tx.diagnostic,!rx.diagnostic,
+                  previous.count==2,packet.reports.count==2,packet.handoffs.count==33 else {
+                throw LivePhaseIntent.invalid
+            }
+            for (i,t) in [tx,rx].enumerated() {
+                let c=previous[i],r=packet.reports[i],p=try scan.fleetEndpoint(t.id).probe
+                guard c.id==t.id,t.id==r.id,c.role==t.role,t.role==r.role,t.sessionUS==c.sessionUS,
+                      c.step+1==t.action.rawValue,c.code==t.previous,c.matches(p),c.sequence+1==t.sequence,
+                      t.ordinal==c.ordinal+(action == .check ? 128:4),
+                      t.reference>(r.samples.last?.reference ?? .max),
+                      p["SyncPulseSequence"]==c.sequence,p["SyncPulseRoute"]==t.role,
+                      p["SyncPulseCheckpoint"]==c.step,p["SyncPulseOrdinal"]==c.ordinal,
+                      p["SyncPulseIndex"]==33,p["SyncPulseGates"]==5,p["SyncPulseRestored"]==1,
+                      p["SyncPulseFailure"]==0,p["SyncPulseRetained"]==0 else {throw LivePhaseIntent.invalid}
+            }
+        }
+    }
+    static func setting(_ c:LivePhaseReceipt)->Double {
+        Double(c.code-c.zero)*Double(c.stepAS)/1e6
+    }
+    static func summarize(_ packet:ClockBridgeReport,_ prior:ClockBridgeReport?)throws->D.Round {
+        guard packet.reports.count==2,packet.handoffs.count==33 else {throw D.Reject.count}
+        let channels=try packet.reports.enumerated().map { i,r in
+            guard r.role==i+1,r.samples.count==33,
+                  r.tdcArm==(i==0 ? "Clock10Pulse":"PXI_Trig0"),
+                  r.samples.enumerated().allSatisfy({ $0.offset+1==$0.element.index }) else {throw D.Reject.count}
+            if let prior {
+                let last=prior.reports[i]
+                guard last.id==r.id,last.phaseSequence+1==r.phaseSequence,last.phaseStep+1==r.phaseStep,
+                      last.tableSHA256==r.tableSHA256,last.lower==r.lower,last.upper==r.upper,
+                      last.samples.last?.armEcho==r.samples.first?.armEcho,
+                      last.samples.last?.txEcho==r.samples.first?.txEcho,
+                      let a=last.samples.last,let b=r.samples.first,a.reference<b.start,
+                      packet.handoffs[0].opened[i][0]>prior.handoffs[32].closed[i][4] else {throw D.Reject.drift}
+            }
+            return try D.Channel(r.samples.map(\.internalDelayPS),clipped:r.samples.filter(\.clipped).count)
+        }
+        return try D.Round(channels[0],channels[1])
+    }
+    static func run(_ plan:LiveBusPlan,stop:StreamStop,generation:UUID,reservation lock:LiveBusReservation,
+                    progress:@escaping @Sendable(Int)->Void)throws->LivePilot.Report {
+        let a=plan.source.id,b=plan.listener.id
+        let bad=LivePhaseIntent.invalid
+        try lock.require([a,b])
+        var state=Summary(),controls=[[LivePhaseReceipt]](),counts=[Int](),stability=[LivePilot.Stability]()
+        func command(_ action:Phase,proof:Next?=nil)throws {
+            let c=try LivePhaseRun.apply(a,b,action:action,diagnostic:true,correctionFS:proof?.fs,
+                                         detector:proof,generation:generation,reservation:lock)
+            guard c.count==2,c[0].sessionUS==c[1].sessionUS,c[0].sessionUS>0,
+                  controls.isEmpty || controls[0][0].sessionUS==c[0].sessionUS else {throw bad}
+            controls.append(c)
+        }
+        func step(_ count:Int)throws {
+            let batch=LivePilot.Batch(plan,mode:.stability)
+            for _ in 0..<(count==128 ? 2:1) {
+                if stop.requested {throw CancellationError()}
+                try LiveBusRun.run(plan,stop:stop,generation:generation,reservation:lock) { frame in
+                    batch.receive(frame) && batch.result.count<count
+                }
+                if let failure=batch.result.failure {throw failure}
+            }
+            if stop.requested {throw CancellationError()}
+            let frames=batch.result
+            guard count==frames.count,count==frames.epochs.count,let first=frames.epochs.first,
+                  let last=frames.last,last.hit,!last.partial,!last.cancelled else {throw bad}
+            counts.append(count)
+            if count==128 {
+                guard let checked=try? LivePilot.Stability(frames.epochs,trial:false,initial:first,
+                    settingPS:Int(setting(controls[2][1]).rounded())) else {throw D.Reject.drift}
+                stability.append(checked)
+                guard checked.constant else {throw D.Reject.drift}
+            }
+        }
+        try step(4)
+        try command(.center)
+        do {
+            for (stage,action) in [Phase.pilot,.correct,.check].enumerated() {
+                progress(stage+1)
+                if stop.requested {throw CancellationError()}
+                let c=controls[stage]
+                let raw=try ClockBridgeReport.run(a,b,count:33,generation:generation,reservation:lock,
+                                                   controls:c,stop:stop)
+                let prior=state.packets.last
+                state.packets.append(raw)
+                let summary=try summarize(raw,prior)
+                state.continuity.append(try Continuity(raw))
+                state.rounds.append(summary)
+                if stage==1 {
+                    state.fit=try D.Fit(center:state.rounds[0],pilot:summary,actualPS:setting(c[1]))
+                } else if stage==2 {
+                    guard let fit=state.fit else {throw bad}
+                    try fit.verify(center:state.rounds[0],pilot:state.rounds[1],final:summary,actualPS:setting(c[1]))
+                    progress(4)
+                }
+                let next=Next(previous:c,packet:raw,action:action,fs:action == .correct ? state.fit?.commandFS:nil)
+                try step(stage==2 ? 128:4)
+                if stop.requested {throw CancellationError()}
+                try command(action,proof:next)
+            }
+            guard controls.last?.allSatisfy({$0.step==4 && $0.writes==0})==true else {throw bad}
+            state.held=true
+        } catch let e as D.Reject {
+            state.rejection=String(describing:e)
+            try command(.home)
+        } catch is CancellationError {
+            try command(.home)
+            throw CancellationError()
+        }
+        return LivePilot.Report(source:a,listener:b,mode:LivePilot.Mode.detector.rawValue,acquisitions:counts,
+                                controls:controls,groups:[],fit:nil,measuredAperture:false,
+                                stability:stability,detector:state,includesProbesAndAnalogPaths:false)
+    }
+}
+#endif

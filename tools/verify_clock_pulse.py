@@ -38,7 +38,7 @@ def phase_pair(controls):
     require(a["sessionUS"]==b["sessionUS"] and a["step"]==b["step"], "different phase sessions")
     for role, r in enumerate(controls, 1):
         step = r["step"]
-        require(integer(step,1,2) and integer(r["role"],role,role), "role or step")
+        require(integer(step,1,4) and integer(r["role"],role,role), "role or step")
         for k in ("sequence", "ordinal"):
             require(integer(r[k],1,MASK), k)
         require(integer(r["sessionUS"],1,(1<<63)-1) and integer(r["reference"],1,(1<<61)-1), "epoch")
@@ -46,11 +46,17 @@ def phase_pair(controls):
         require(re.fullmatch("[a-fA-F0-9]{64}",r["tableSHA256"]), "table digest")
         zero, slope = r["zero"], r["stepAS"]
         require(integer(zero,1,65534) and integer(slope,10000,30000), "phase scale")
-        fs = 100000 if step==2 and role==2 else 0
-        prior = zero if step==2 else 0
+        require(r["sequence"]>=step and integer(r["fs"],-200000,200000), "missing center or bad increment")
+        fs = r["fs"] if step==3 and role==2 else 100000 if step==2 and role==2 else 0
         previous = zero if r['sequence']>1 else 0
-        require(step==1 or r['sequence']>1, 'missing center')
-        code = zero+(fs*1000+slope//2)//slope
+        if step==3 and role==2:
+            previous += (100000000+slope//2)//slope
+        if step==4 and role==2:
+            previous=r["previous"]
+            require(integer(previous,zero,min(65534,zero+(400000000+slope//2)//slope)), "invalid prior")
+        prior = previous if step>=2 else 0
+        offset = ((prior-zero)*slope+fs*1000)%400000000 if fs else 0
+        code = zero+(offset+slope//2)//slope if fs else prior or zero
         require(code<65535 and (r["fs"],r["previous"],r["code"])==(fs,previous,code), "phase command")
         did_set = int(code!=prior)
         ready = r["readyPolls"]
@@ -76,11 +82,17 @@ def reading(obj, r, bounds, index, previous, paired=False):
     require(v[:6]==[0x51600130,r["id"]["registryID"],token,r["reference"],
                     pack(r["ordinal"],r["code"]),pack(lo,hi)] and v[15]==r["sessionUS"], "identity or sequence")
     elapsed, master = v[7]&MASK, v[7]>>32
+    echo,tx,protocol = (v[14]>>16)&15, obj.get("txEcho",0), (v[14]>>24)&255
     polls, checks = v[13]&MASK, v[13]>>32
+    if protocol==8:
+        after,delay=polls>>16&15,polls>>20
+        require(integer(obj.get("latchAfter"),after,after) and integer(obj.get("latchUS"),delay,delay)
+                and ((not after and not delay) or (role==2 and 5<=delay<1000 and after in (5,6,10)
+                and v[14]>>32 & (1<<after))), "unverified listener transition")
+        polls &= 65535
     require(0<master<50000 and master<=elapsed<500000 and 3<=polls<=128 and 21<=checks<=2688, "budget")
     seen = v[14]>>32
-    echo,tx,protocol = (v[14]>>16)&15, obj.get("txEcho",0), (v[14]>>24)&255
-    require((protocol==7 and type(obj["txEcho"]) is int and (not tx or (tx==0x102 and role==1))) or
+    require((protocol in (7,8) and type(obj.get("txEcho")) is int and (not tx or (tx==0x102 and role==1))) or
             (protocol==6 and not paired and "txEcho" not in obj), "ticket protocol")
     proof=echo|(role<<4)|(64 if tx else 0)
     require(echo in (0,8 if role==2 else 2) and v[14]&MASK==(protocol<<24)|(proof<<16)|0x7fff
@@ -146,6 +158,7 @@ def audit(controls, reports):
                 type(doc.get("samples")) is list and 1<=len(doc["samples"])<=64 and
                 all(type(s) is dict and integer(s.get("index"),1,64) for s in doc["samples"])
                 for doc in reports), "malformed detector packet")
+    require(controls[0]["step"]<=2 or (paired and controls[0]["step"]==3), "unexpected acquisition phase")
     result = []
     for r in controls:
         batch = [x for x in reports if x["role"]==r["role"]]
@@ -173,6 +186,7 @@ def audit(controls, reports):
                 echoes.add((s["armEcho"],s.get("txEcho"),(s["words"][14]>>24)&255))
         require(len(echoes)==1, "arm echo changed")
         arm,tx,version=echoes.pop()
+        require(r["step"]<3 or (version==8 and len(values)==33), "unwitnessed correction")
         result.append(dict(port=r["id"]["port"],role=r["role"],count=len(values),clipped=clips,armEcho=arm,txEcho=tx,protocol=version,
                            rawRange=[min(codes),max(codes)],meanPS=mean(values),
                            # tChuckDriverClient adds 100 ns to a zero-extended

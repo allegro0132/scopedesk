@@ -156,6 +156,12 @@ extension FleetDesktopTests {
         let setup=try LivePilot.plan(leader,peer,mode:.board,band:20)
         let passive=try LivePilot.plan(leader,peer,mode:.external,band:175)
         let initial=try LivePilot.plan(leader,peer,mode:.prepare,band:20)
+        let internalClock=try LivePilot.plan(leader,peer,mode:.detector,band:20)
+        precondition(internalClock.source.diagnostic && internalClock.source.points==4096 &&
+            internalClock.source.input==1 && !internalClock.source.rising && internalClock.source.steps==16 &&
+            !internalClock.source.io.drives && !internalClock.listener.io.drives &&
+            internalClock.source.io.key==0x53ac0000 && internalClock.listener.io.key==0x53ca0000)
+        for band in [175,300] {requireFailure {try LivePilot.plan(leader,peer,mode:.detector,band:band)}}
         precondition(setup.source.io.key==PXIeLivePilotRoute && setup.source.io.clockOut)
         precondition(!setup.listener.io.drives && !passive.source.io.drives && !initial.source.io.drives)
         requireFailure {try LivePilot.plan(leader,peer,mode:.board,band:175)}
@@ -470,6 +476,18 @@ extension FleetDesktopTests {
         let p=P.allocate(capacity:12)
         p.initialize(repeating:PXIeBarrier(),count:12)
         defer {p.deinitialize(count:12);p.deallocate()}
+        typealias Point=(tick:Int64,phase:Int,fine:Double)
+        let base:Int64=(1<<60)+7
+        for sign:Int64 in [-1,1] {
+            var points=[Point](repeating:(base*sign,12,126),count:33)
+            points[16]=(base*sign+1,-4,128)
+            let summary=try ClockDetector.Continuity(points)
+            precondition(summary.coarseChanges==1 && summary.sampleChanges==0 && summary.spanPS==2)
+            points[19]=(base*sign,11,127)
+            requireFailure {try ClockDetector.Continuity(points)}
+            points[19]=(base*sign+2,-4,127)
+            requireFailure {try ClockDetector.Continuity(points)}
+        }
         for fault in -1..<7 {
             p.update(repeating:PXIeBarrier(),count:12)
             let pages=[p,p+6]
@@ -536,17 +554,17 @@ extension FleetDesktopTests {
         let v:[UInt64]=[UInt64(PXIeStampAPI),q.id.registryID,try q.token(1),q.reference,
                        pair(q.ordinal,q.code),pair(73,171),pair(305298,98),pair(12000,1300),
                        2<<61|start,3<<61|ref,7<<61|(ref+195),5<<61|delayed,4<<61|519,
-                       pair(3,21),pair(0x07027fff,0x420),q.sessionUS]
+                       pair(3,21),pair(0x08027fff,0x420),q.sessionUS]
         func parse(_ x:[UInt64])throws->SyncPulseReading {
             try SyncPulseReading(x,intent:q,index:1,bounds:scale,after:q.reference)
         }
         let x=try parse(v)
         precondition(x.rawCode==101 && x.phase==5 && !x.clipped && x.reference==ref && x.units==305298)
         var noEcho=v
-        noEcho[14]=pair(0x07007fff,0x420)
+        noEcho[14]=pair(0x08007fff,0x420)
         let silent=try parse(noEcho)
         precondition(x.armEcho==2 && silent.armEcho==0)
-        for proof in [0x7fff,0x07017fff,0x07037fff,0x07047fff,0x06027fff] {
+        for proof in [0x7fff,0x08017fff,0x08037fff,0x08047fff,0x06027fff,0x07027fff] {
             var invalid=v;invalid[14]=pair(proof,0x420)
             requireFailure {try parse(invalid)}
         }
@@ -574,10 +592,21 @@ extension FleetDesktopTests {
             var msg=v
             let echo=audible ? (source ? 2:8):0
             let route=(source ? (audible ? 0x50:0x10):0x20)|echo
-            msg[14]=pair(0x07007fff|(route<<16),0x420)
+            msg[14]=pair(0x08007fff|(route<<16),0x420)
             msg[2]=try dual.token(1)
             let read=try SyncPulseReading(msg,intent:dual,index:1,bounds:scale,after:q.reference)
             precondition(read.armEcho==echo && read.txEcho==(source && audible ? 0x102:0))
+            for (after,us) in [(10,5),(5,999),(10,4),(10,1000),(3,77),(14,42),(0,1),(6,100)] {
+                var test=msg;test[13] |= UInt64((after<<16)|(us<<20))
+                if after==6 {test[14] |= 1<<38}
+                func relatch()throws->SyncPulseReading {
+                    try SyncPulseReading(test,intent:dual,index:1,bounds:scale,after:q.reference)
+                }
+                if !source && [5,6,10].contains(after) && (5..<1000).contains(us) {
+                    let r=try relatch()
+                    precondition(r.latchAfter==after && r.latchUS==us)
+                } else {requireFailure {try relatch()}}
+            }
             requireFailure {try parse(msg)}
             requireFailure {try SyncPulseReading(v,intent:dual,index:1,bounds:scale,after:q.reference)}
             for mask:UInt64 in [1,4,16,32,128] {

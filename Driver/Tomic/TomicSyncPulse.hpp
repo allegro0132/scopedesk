@@ -2,6 +2,7 @@
 #include "../DMA/DMAEvents.hpp"
 #include "../DMA/FiniteRecord.hpp"
 #include "TomicLivePhase.hpp"
+#include "TomicPassive.hpp"
 #include "TomicSyncGate.hpp"
 
 // Fixed, disconnected Topaz clock-pulse metrology. No arbitrary selector,
@@ -34,11 +35,35 @@ struct Session {
     uint32_t sequence=0,index=0,armEcho=UINT32_MAX;
     uint64_t pending=0,reference=0;
     uint32_t route=0,listenEcho=UINT32_MAX,outputEcho=UINT32_MAX;
+    // Completing 33 pulses advances at most one diagnostic checkpoint.
+    // A new phase sequence, binding or extra pulse cannot inherit it.
+    uint64_t phaseSession=0;
+    uint32_t checkpoint=0;
+    bool witnessed(const oscillator::live::Session &o) const {
+        return !pending && route==o.role && phaseSession && phaseSession==o.sessionUS &&
+            o.step>=1 && o.step<=3 && o.step==checkpoint && index==33 &&
+            o.sequence==sequence && o.reference<reference;
+    }
+    void accepted(const oscillator::live::Session &o) {
+        if (index==1) {
+            if (o.step==1 || !route || phaseSession!=o.sessionUS || checkpoint+1!=o.step) checkpoint=0;
+            phaseSession=o.sessionUS;
+        }
+        if (index==33 && route==o.role && phaseSession && phaseSession==o.sessionUS && o.step==checkpoint+1)
+            checkpoint=o.step;
+        if (index>33) checkpoint=0;
+    }
+    bool checking(Token t,const oscillator::live::Session &o) const {
+        return o.step==3 && t.role() && t.role()==o.role && t.index()<=33 &&
+            checkpoint==2 && route==o.role && phaseSession && phaseSession==o.sessionUS &&
+            (o.sequence==sequence || (o.sequence>sequence && o.sequence-sequence==1 &&
+             index==33 && o.reference>reference));
+    }
     template<class Journal>
     bool accepts(Token t,const oscillator::live::Session &o,const Journal &j) const {
         return !pending && t.valid() && o.sequence==t.sequence() && o.sequence>=sequence &&
             (!t.role() || o.role==t.role()) && (o.sequence!=sequence || route==t.role()) &&
-            t.index()==(o.sequence==sequence ? index+1u:1u) && o.active() && o.step<=2 && !o.pending &&
+            t.index()==(o.sequence==sequence ? index+1u:1u) && o.active() && (o.step<=2 || checking(t,o)) && !o.pending &&
             o.current && o.current<65535 && o.ordinal && o.ordinal==j.ordinal &&
             j.pending && j.stopped.fromRef && !j.stopped.fromPair && !j.stopped.raw &&
             j.stopped.records==1 && j.stopped.matches(0,1) && !j.pairStamp && !j.pinPairStamp &&
@@ -46,7 +71,7 @@ struct Session {
             (o.role==PXIeLiveBusSource || o.role==PXIeLiveBusListener) &&
             j.diagnosticBus==(o.role==PXIeLiveBusSource) &&
             pxieLiveBusRole(j.acceptedBus)==o.role && j.busListener && j.busReadyUS &&
-            pxieLiveIOPreset(j.acceptedBus)==pxieTomicLivePreset(1000,20);
+            j.acceptedBus==pxieLiveBusKey(o.role,0,0,20);
     }
     uint64_t prior(uint64_t latest) const {return reference>latest ? reference:latest;}
     bool finish(Token t,uint64_t start,uint64_t next) {
@@ -102,6 +127,10 @@ struct Probe final : dma::EventBatch<1> {
     PXIeTomicTDC cal{};
     Reading reading{};
     Gate bridge{};
+    analog::passive::ListenerLatch latch{};
+    uint32_t polling() const {
+        return r.polls|(latch.after<<16)|(latch.elapsedUS<<20);
+    }
     uint32_t expectedTX=UINT32_MAX;
     uint32_t selector() const {return bridge.listener()?armLine:armLocal;}
     bool pins() {
@@ -207,9 +236,21 @@ struct Probe final : dma::EventBatch<1> {
         if (!io.command(2) || !io.backend.online() || !c.arm()) return false;
         unsigned ready=0;
         const auto start=c.timer.nowUS();
+        auto read=[&]() {
+            return io.command(2) && c.put(0x20184,0x28) && c.get(0x201a0,r.state) &&
+                (r.state==10 || c.put(0x20184,8));
+        };
         for (unsigned i=0;i<128 && c.timer.nowUS()-start<20000;++i) {
-            if (!io.command(2) || !c.put(0x20184,0x28) || !c.get(0x201a0,r.state) ||
-                (r.state!=10 && !c.put(0x20184,8))) return false;
+            if (!read()) return false;
+            if (r.state==14) {
+                // A receiver can be sampled during the transition to 10.
+                // Release the snapshot, not the arm. No second clock pulse
+                // and no DMA credit until both state and counts agree.
+                const bool ticket=bridge.listener() && pulsed && !issued && ready==2 &&
+                    countProof==1 && bridge.passed==3 && bridge.intact() && pins();
+                if (!latch.resolve(r.state,ticket,start,20000,c.timer,read))
+                    return r.fail(Error::state);
+            }
             if ((!pulsed && r.state!=3 && r.state!=5) ||
                 (pulsed && r.state!=5 && r.state!=6 && r.state!=10)) return r.fail(Error::state);
             if (!r.polls++) r.first=r.state;
@@ -367,6 +408,7 @@ struct Probe final : dma::EventBatch<1> {
             r.error!=Error::none || !r.template slotReady<1>() || r.finalState!=1 ||
             !r.polls || r.polls>128 || !(r.seen&32) || !(r.seen&1024) || (r.seen&~0x468u) ||
             !bus.masterUS || bus.masterUS>=link::limitUS || r.elapsed>=500000 ||
+            !latch.valid(bridge.listener(),r.records) || latch.after==3 ||
             countProof!=15 || routeProof!=0x7f || !programmed || !cleared || dividerWrites!=0xfff || dividerAcks!=0xfff ||
             (dividerStatus&0x4444)!=0x4444 || captureStatus!=0xc03 ||
             ackPolls<21 || ackPolls>21*record::maxPolls ||

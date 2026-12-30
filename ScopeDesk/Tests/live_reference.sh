@@ -23,6 +23,8 @@ xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACK
 python3 -B tests/check_live_bus.py
 python3 -B tests/check_bus_epoch.py
 python3 -B tests/check_clock_pulse.py
+"${compiler[@]}" ScopeDesk/Analysis/DetectorPhase.swift tests/DetectorPhaseTests.swift -o "$out/live-ref/detector"
+"$out/live-ref/detector"
 python3 -B tests/verify_adc_balance.py "$out/live-ref"
 python3 -B tests/verify_adc_burst.py "$out/live-ref"
 "${compiler[@]}" -O -whole-module-optimization "${base[@]}" \

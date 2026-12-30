@@ -30,7 +30,7 @@ enum FleetInspection {
             let outputNotice:PanelOutputNotice?
             let panelOutputInFlight,lastPanelOutputRound,lastPanelOutputEnd,lastPanelOutputReleased:Int?
             let supportsLiveIO2:Bool
-            let supportsLiveBus,supportsLivePhase,supportsLivePilot,supportsStepPilot:Bool
+            let supportsLiveBus,supportsLivePhase,supportsLivePilot,supportsStepPilot,supportsClockDetector:Bool
             let livePhaseStep,livePhaseRole:Int
             let liveBandwidthMHz:Int?
             let lastTemperatureRound:Int?
@@ -68,6 +68,7 @@ enum FleetInspection {
                 supportsLivePhase=d.supportsLivePhase
                 supportsLivePilot=d.supportsLivePilot
                 supportsStepPilot=d.supportsStepPilot
+                supportsClockDetector=d.supportsClockDetector
                 livePhaseStep=d.livePhaseStep
                 livePhaseRole=d.livePhaseStep==0 ? 0:d.livePhaseRole
                 liveBandwidthMHz=d.liveRefAvailable ? d.front?.bandMHz:nil

@@ -984,6 +984,10 @@ static kern_return_t adjustLivePhase(PXIeClient_IVars *client,PXIeProbe *probe,I
     auto &state=s->livePhase;
     auto &book=s->liveRef;
     if (!PXIeSharedClock || !s->analog || !state.accepts(book,q)) return kIOReturnNotReady;
+    if ((q.step()==3 || q.step()==4) && book.diagnosticBus &&
+        !pxieLiveStepPilot(book.acceptedBus) &&
+        (book.acceptedBus!=pxieLiveBusKey(PXIeLiveBusSource,0,0,20) ||
+         !s->syncPulse.witnessed(state))) return kIOReturnNotReady;
     const auto preset=s->analog->profile.key();
     if ((preset!=pxieTomicLivePreset(1000,20) && preset!=pxieTomicLivePreset(1000,175) &&
          preset!=pxieTomicLivePreset(1000,300)) || (!q.home() && preset!=pxieLiveIOPreset(book.acceptedBus)) ||
@@ -1084,12 +1088,14 @@ static kern_return_t measureSyncPulse(PXIeClient_IVars *client,PXIeProbe *probe,
     ok=ok && !s->quarantine && __atomic_load_n(&s->online,__ATOMIC_ACQUIRE) &&
         journal.finish(t,p.reading.start,p.reading.ref);
     if (ok) {
+        journal.accepted(phase);
         pinned=p.armActive;
         if (bridge.source()) journal.outputEcho=p.bridge.echo;
     }
     bool published=false;
     if (auto m=OSDictionary::withCapacity(32)) {
         published=put(m,"PXIeSyncPulseSequence",t.sequence()) && put(m,"PXIeSyncPulseIndex",t.index()) &&
+            put(m,"PXIeSyncPulseCheckpoint",ok && journal.witnessed(phase) ? phase.step:0u) &&
             put(m,"PXIeSyncPulseOrdinal",book.ordinal) && put(m,"PXIeSyncPulseStage",p.stage) &&
             put(m,"PXIeSyncPulseState",p.r.state) && put(m,"PXIeSyncPulseSeen",p.r.seen) &&
             put(m,"PXIeSyncPulseInitial",p.priorStatus) && put(m,"PXIeSyncPulseStatus",p.statusWord) &&
@@ -1100,6 +1106,7 @@ static kern_return_t measureSyncPulse(PXIeClient_IVars *client,PXIeProbe *probe,
             put(m,"PXIeSyncPulseIssuedStatus",p.pulseStatus) && put(m,"PXIeSyncPulseCaptureStatus",p.captureStatus) &&
             put(m,"PXIeSyncPulseDividerWrites",p.dividerWrites) && put(m,"PXIeSyncPulseDividerAcks",p.dividerAcks) &&
             put(m,"PXIeSyncPulseDivider",p.programmed?125u:0u) && put(m,"PXIeSyncPulseCleared",p.cleared) &&
+            put(m,"PXIeSyncPulseLatchAfter",p.latch.after) && put(m,"PXIeSyncPulseLatchUS",p.latch.elapsedUS) &&
             put(m,"PXIeSyncPulseAck",p.ackPolls) && put(m,"PXIeSyncPulsePolls",p.r.polls) &&
             put(m,"PXIeSyncPulseIssued",p.issued) && put(m,"PXIeSyncPulseRoute",p.bridge.role) &&
             put(m,"PXIeSyncPulseGates",p.bridge.passed) && put(m,"PXIeSyncPulseTxProof",p.bridge.proof) &&
@@ -1132,7 +1139,7 @@ static kern_return_t measureSyncPulse(PXIeClient_IVars *client,PXIeProbe *probe,
         v[6]=pair(uint32_t(p.reading.units),p.reading.width);
         v[7]=pair(p.r.elapsed,p.bus.masterUS);
         for (unsigned i=0;i<5;++i) v[8+i]=p.events[i];
-        v[13]=pair(p.r.polls,p.ackPolls);v[14]=pair(p.r.flags|((p.armActive|p.bridge.code())<<16)|(uint32_t(PXIeSyncPulseVersion)<<24),p.r.seen);
+        v[13]=pair(p.polling(),p.ackPolls);v[14]=pair(p.r.flags|((p.armActive|p.bridge.code())<<16)|(uint32_t(PXIeSyncPulseVersion)<<24),p.r.seen);
         v[15]=phase.sessionUS;
     } else {
         s->verified=s->compatible=false;

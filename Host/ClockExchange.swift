@@ -122,12 +122,19 @@ struct ClockBridgeReport:Sendable,Encodable {
         let bad=ClockExchange.invalid
         guard args.count==8,let count=Int(args[7]),(1...64).contains(count) else {throw bad}
         let a=try LiveRefCLI.pin(args),b=try LiveRefCLI.pin([args[0]]+Array(args[4...6]))
+        return try run(a,b,count:count,generation:FleetNative.coordinator.generation)
+    }
+    static func run(_ a:FleetBinding,_ b:FleetBinding,count:Int,generation:UUID,
+                    reservation:LiveBusReservation?=nil,controls:[LivePhaseReceipt]?=nil,
+                    stop:StreamStop?=nil)throws->Self {
+        let bad=ClockExchange.invalid
+        guard (1...64).contains(count),controls==nil || (count==33 && controls?.count==2) else {throw bad}
         try SD200Plan.checkedHost()
         let owner=FleetNative.coordinator
-        let lease=try owner.begin(.sharedReference(a,b),inventory:Chassis.scan().fleetDevices(),generation:owner.generation)
+        let lease=try owner.begin(.sharedReference(a,b),inventory:Chassis.scan().fleetDevices(),generation:generation)
         var failures=[FleetBinding:String]()
         defer {owner.finish(lease,failures:failures)}
-        let lock=try LiveBusReservation([a,b])
+        let lock=try reservation ?? LiveBusReservation([a,b])
         defer {withExtendedLifetime(lock) {}}
         try lock.require([a,b])
         let ids=[a,b],clients=ids.map {TopazClient(module:$0)}
@@ -140,6 +147,7 @@ struct ClockBridgeReport:Sendable,Encodable {
         var stamps=[ClockHandoff]()
         var reports=[SyncPulseReport]()
         for n in 0..<count {
+            if stop?.requested==true {throw CancellationError()}
             let scan=try Chassis.scan(),regs=try ids.map {try scan.fleetEndpoint($0).probe}
             let x=try LivePhaseIntent(regs[0],id:a,source:true,action:.home)
             let y=try LivePhaseIntent(regs[1],id:b,source:false,action:.home)
@@ -151,6 +159,15 @@ struct ClockBridgeReport:Sendable,Encodable {
             guard x.listener==rx.ordinal,y.listener==rx.ordinal,tx.readyUS==rx.readyUS,
                   tx.step==rx.step,tx.sessionUS==rx.sessionUS,tx.cursor==rx.cursor,
                   count-n<=64-tx.cursor else {throw bad}
+            if let controls {
+                guard index==n+1 else {throw bad}
+                for i in sides {
+                    let r=controls[i],q=qs[i]
+                    guard r.id==ids[i],r.role==i+1,r.sequence==q.sequence,r.step==q.step,
+                          r.sessionUS==q.sessionUS,r.reference==q.reference,r.ordinal==q.ordinal,
+                          r.code==q.code,r.matches(regs[i]) else {throw bad}
+                }
+            } else if tx.step>2 {throw bad}
             let ports=try sides.map { i in
                 try clients[i].openClockBridge(qs[i],index:index,scan:scan,front:fronts[i],lease:lease)
             }
@@ -180,6 +197,10 @@ struct ClockBridgeReport:Sendable,Encodable {
                     try q.matches(s,after:index)
                     let value=try SyncPulseReading(pair.words[i],intent:q,index:index,bounds:port.bounds,
                                                    after:rows[i].last?.reference ?? q.reference)
+                    if let controls {
+                        guard controls[i].tableSHA256==port.hash,
+                              s["SyncPulseCheckpoint"]==(index==33 ? q.step:0) else {throw bad}
+                    }
                     guard try Chassis.driverBinding(ids[i].registryID)==ids[i].serviceID,value.matches(s,q),
                           rows[i].last.map({$0.armEcho==value.armEcho && $0.txEcho==value.txEcho}) != false
                     else {throw bad}

@@ -3500,8 +3500,14 @@ extension TopazClient {
         guard let scale=profile.clockPhase,let bounds=profile.tdc,let hash=front.table.sha256,
               hash.utf8.count==64,card.probe["LivePhaseZero"]==scale.zero,
               card.probe["LivePhaseStepAS"]==scale.stepAS,
-              q.code==(try OscillatorReceipt.target(scale,current:scale.zero,fs:q.step==2 && q.role==2 ? 100000:0)),
               try Chassis.driverBinding(q.id.registryID)==q.id.serviceID else {throw SD200Plan.changed}
+        let pilot=try OscillatorReceipt.target(scale,current:scale.zero,fs:q.role==2 ? 100000:0)
+        if q.step==3 {
+            guard card.probe["LivePhasePrevious"]==pilot,let word=card.probe["LivePhaseAmount"],
+                  (0...400000).contains(word),q.role==2 || word==200000,
+                  q.code==(try OscillatorReceipt.target(scale,current:pilot,fs:word-200000))
+            else {throw SD200Plan.changed}
+        } else if q.code != (q.step==2 ? pilot:scale.zero) {throw SD200Plan.changed}
         let token=try q.token(index)
         let conn=try connection(card)
         do {

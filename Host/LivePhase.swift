@@ -117,7 +117,7 @@ struct LivePhaseReceipt:Sendable,Encodable {
 enum LivePhaseRun {
     static func apply(_ a:FleetBinding,_ b:FleetBinding,action:LivePhaseIntent.Action,
                       diagnostic:Bool,correctionFS:Int?=nil,expected:LiveBusFrame?=nil,
-                      generation:UUID,reservation:LiveBusReservation?=nil)throws->[LivePhaseReceipt] {
+                      detector:ClockDetector.Next?=nil,generation:UUID,reservation:LiveBusReservation?=nil)throws->[LivePhaseReceipt] {
         try SD200Plan.checkedHost()
         let owner=FleetNative.coordinator
         let lease=try owner.begin(.sharedReference(a,b),inventory:Chassis.scan().fleetDevices(),generation:generation)
@@ -134,7 +134,10 @@ enum LivePhaseRun {
             guard diagnostic==tx.diagnostic else {throw LivePhaseIntent.invalid}
             let step=pxieLiveStepPilot(UInt32(tx.route)) != 0
             if diagnostic && !step {
-                guard expected==nil,action == .center || action == .pilot else {throw LivePhaseIntent.invalid}
+                guard expected==nil else {throw LivePhaseIntent.invalid}
+                if let detector {
+                    try detector.check(tx,rx,scan:scan,correctionFS:correctionFS)
+                } else if action != .center && action != .pilot {throw LivePhaseIntent.invalid}
             } else {
                 guard step==diagnostic,let f=expected,f.hit,!f.partial,!f.cancelled,
                       f.source.settings.io.stepPilot==step,Int(f.tx.code)==tx.route,
@@ -209,11 +212,12 @@ struct SyncPulseIntent:Sendable {
         let selected=previous==2 ? 8:2
         guard p["SyncPulseProtocol"]==PXIeSyncPulseVersion,(0...2).contains(previous),
               last != seq || previous==(paired ? q.role:0),p["LivePhaseActive"]==1,
-              (1...2).contains(q.previousStep),seq>0,p["LivePhaseOrdinal"]==q.ordinal,
+              ((1...2).contains(q.previousStep) || (paired && q.previousStep==3)),
+              seq>0,p["LivePhaseOrdinal"]==q.ordinal,
               p["LivePhaseReference"]==Int(q.reference),p["LiveRefSlots"]==1,q.readyUS>0,
               p["LiveRefBand"]==20,p["LiveRefTest"]==(source ? 1:0),
               p["LiveRefRecordOK"]==1,p["LiveRefSlotOK"]==1,p["LiveRefIO"]==q.route,
-              pxieLiveBusRole(UInt32(q.route))==q.role,q.listener>0,
+              UInt32(q.route)==pxieLiveBusKey(UInt32(q.role),0,0,20),q.listener>0,
               (p["SyncPulseFailure"] ?? 0)==0,(p["SyncPulseRetained"] ?? 0)==0,
               last>=0,last<=seq,(0...64).contains(index),
               last==0 ? index==0 : (index>0 && p["SyncPulseRestored"]==1 &&
@@ -253,7 +257,7 @@ struct SyncPulseIntent:Sendable {
 }
 
 struct SyncPulseReading:Sendable,Encodable {
-    let index,elapsedUS,masterUS,polls,checks,armEcho,txEcho:Int
+    let index,elapsedUS,masterUS,polls,checks,armEcho,txEcho,latchAfter,latchUS:Int
     let start,reference,sync,fine,stop:UInt64
     let rawCode,phase,units,width:Int
     let clipped:Bool
@@ -275,7 +279,10 @@ struct SyncPulseReading:Sendable,Encodable {
               route & ~79 == q.routing<<4,q.routing==1 || txEcho==0,
               q.routing != 1 || q.previousTxEcho==nil || txEcho==q.previousTxEcho else {throw bad}
         let seen=v[14]>>32
-        polls=Int(v[13]&0xffffffff);checks=Int(v[13]>>32)
+        polls=Int(v[13]&65535);checks=Int(v[13]>>32)
+        latchAfter=Int((v[13]>>16)&15);latchUS=Int((v[13]>>20)&4095)
+        guard (latchAfter==0 && latchUS==0) || (q.lineInput && [5,6,10].contains(latchAfter) &&
+            (5..<1000).contains(latchUS) && (seen & (1<<latchAfter)) != 0) else {throw bad}
         elapsedUS=Int(v[7]&0xffffffff);masterUS=Int(v[7]>>32)
         guard seen & ~0x468==0,seen&0x420==0x420,(3...128).contains(polls),
               (21...2688).contains(checks),(1..<50000).contains(masterUS),elapsedUS>=masterUS,
@@ -304,6 +311,7 @@ struct SyncPulseReading:Sendable,Encodable {
                     "State":10,"Seen":Int(words[14]>>32),"FinalRX":0x3c076,"Issued":q.lineInput ? 0:1,
                     "Route":q.routing,"TxEcho":txEcho,"Gates":q.paired ? 5:0,"TxProof":q.paired ? 15:0,
                     "TxOn":q.routing==1 ? 1:0,"TxOff":q.routing==1 ? 1:0,"TxClear":q.paired ? 1:0,
+                    "LatchAfter":latchAfter,"LatchUS":latchUS,
                     "Control":0,"Link":0,"Bytes":40,"Tags":0xbc,"Mask":0x7fff,"Polls":polls,
                     "Ack":checks,"MasterUS":masterUS,"Elapsed":elapsedUS,"Restored":1,
                     "CountProof":15,"ArmProof":0x7f,"ArmBefore":0,"ArmActive":armEcho,"ArmAfter":0,

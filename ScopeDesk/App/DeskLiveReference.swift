@@ -267,6 +267,14 @@ struct DeskLiveReferenceButton:View {
                     switch mode {
                     case .prepare:pilotMessage=L("Both modules are at factory zero. No output is active.")
                     case .home:pilotMessage=L("Both phase settings returned to factory zero.")
+                    case .detector:
+                        if result.detector?.held==true {
+                            pilotMessage=L("Internal clocks aligned · 128 consecutive shared triggers verified.")
+                        } else if result.stability.last?.constant==false {
+                            pilotMessage=L("The shared trigger moved between ticks. Both clocks returned to factory zero.")
+                        } else {
+                            pilotMessage=L("Internal timing check rejected. Both clocks returned to factory zero.")
+                        }
                     case .stability:
                         guard let first=result.stability.first,let last=result.stability.last else {
                             throw LivePhaseIntent.invalid
@@ -325,6 +333,9 @@ struct DeskLiveReferenceButton:View {
         if restoringPhase {return L("Return to factory phase")}
         if stopping {return L("Stopping…")}
         if let mode=pilotMode {
+            if mode == .detector {
+                return pilotStage==4 ? L("Verifying 128 shared triggers…"):L("Internal timing · {0} / 3",max(1,pilotStage))
+            }
             if mode == .stability {
                 return pilotStage<2 ? L("Verifying the backplane · factory zero"):L("Verifying the backplane · +100 ps")
             }
@@ -819,7 +830,18 @@ private struct LivePilotPanel:View {
         .disabled(rx.pilotPlan(console,mode)==nil)
         .accessibilityIdentifier("desk.liveRef.phase."+name)
     }
+    private var detector:ClockDetector.Summary? {
+        guard let report=rx.pilotReport,let result=report.detector,result.held,
+              let peer,report.source==row.id,report.listener==peer.id,row.livePhaseStep==4,peer.livePhaseStep==4,
+              row.livePhaseRole==1,peer.livePhaseRole==2,let session=report.sessionUS,
+              session==UInt64(exactly:row.livePhaseSessionUS),peer.livePhaseSessionUS==row.livePhaseSessionUS
+        else {return nil}
+        return result
+    }
     private var status:String {
+        if let final=detector?.rounds.last {
+            return L("Internal timing · {0} ps",String(format:"%+.2f",final.difference.phasePS))
+        }
         if let ps=rx.measuredPhase(console) {return L("Residual · {0} ps",String(format:"%+.2f",ps))}
         switch row.livePhaseStep {
         case 0:return L("No active phase adjustment")
@@ -838,15 +860,22 @@ private struct LivePilotPanel:View {
     var body:some View {
         VStack(alignment:.leading,spacing:10) {
             Text(L("Shared clock calibration")).font(.headline)
-            Text(verbatim:source+" CH 0  →  "+target+" CH 1").font(mono(12,.semibold))
+            Text(verbatim:source+"  →  "+target).font(mono(12,.semibold))
             Text(verbatim:"PXI_Clk10 · 2.5 GS/s · "+String(rx.io.bandwidth)+" MHz")
                 .font(.caption).foregroundStyle(DeskColor.muted)
             Text(verbatim:status).font(.body.bold()).foregroundStyle(
-                rx.measuredPhase(console) == nil ? DeskColor.amber:DeskColor.accent)
-            if let note=rx.pilotMessage {
+                rx.measuredPhase(console) == nil && detector==nil ? DeskColor.amber:DeskColor.accent)
+            if let note=rx.pilotMessage,rx.pilotReport?.detector?.held != true || detector != nil {
                 Text(verbatim:note).font(.caption).fixedSize(horizontal:false,vertical:true)
             }
-            if rx.pilotReport?.stability.isEmpty==false {
+            if let d=detector,let first=d.rounds.first,let last=d.rounds.last,let fit=d.fit {
+                Text(L("Initial {0} ps · final {1} ps",String(format:"%+.2f",first.difference.phasePS),
+                       String(format:"%+.2f",last.difference.phasePS))).font(.caption.monospacedDigit())
+                Text(L("Pilot response {0} ps · adjustment {1} ps",String(format:"%+.1f",fit.relativeChange.phasePS),
+                       String(format:"%+.2f",Double(fit.commandFS)*0.001))).font(.caption.monospacedDigit())
+                Text(L("Backplane only. Analog input and probe delays are not measured."))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
+            } else if rx.pilotReport?.detector==nil && rx.pilotReport?.stability.isEmpty==false {
                 Text(L("Digital reference check only. ADC phase remains unverified."))
                     .font(.caption).foregroundStyle(DeskColor.amber)
             }
@@ -859,6 +888,14 @@ private struct LivePilotPanel:View {
                 if row.livePhaseStep==0 && peer.livePhaseStep==0 {
                     Text(L("First disconnect both modules. Reserve PXI_Trig0 for this pair."))
                         .font(.caption).foregroundStyle(DeskColor.amber)
+                    if row.supportsClockDetector && peer.supportsClockDetector && row.front?.bandMHz==20 {
+                        action(.detector,L("Align internal clocks…"),"align",
+                            L("Disconnect all external cables from {0} and {1}. Reserve PXI_Trig0. The driver measures a common clock pulse, adjusts only the receiving phase, then checks 128 shared triggers. The setting is volatile. BNC inputs are not calibrated.",source,target))
+                        Text(L("Backplane only. Analog input and probe delays are not measured."))
+                            .font(.caption).foregroundStyle(DeskColor.muted)
+                        Divider()
+                        Text(L("Same-point probe test")).font(.subheadline.bold())
+                    }
                     action(.prepare,L("1. Set factory zero…"),"prepare",
                            L("Disconnect every external cable from {0} and {1}. Four internal steps will test the shared line before both volatile phase controls are centered.",source,target))
                 } else if row.livePhaseStep==1 && peer.livePhaseStep==1 && row.livePhaseRole==1 && canHome {
@@ -867,6 +904,7 @@ private struct LivePilotPanel:View {
                     action(.stability,L("Stabilize PXI_Trig0…"),"stability",
                            L("Disconnect all external cables from {0} and {1}. Verify 128 events. If the digital reference moves between adjacent ticks, try +100 ps on {1} and verify 128 more. Restore zero if the split persists. ADC phase is not measured.",source,target))
                     Divider()
+                    Text(verbatim:source+" CH 0  →  "+target+" CH 1").font(mono(12,.semibold))
                     Text(L("Use two 10× probes on one low-voltage test point with a common ground. Keep all other inputs open."))
                         .font(.caption).foregroundStyle(DeskColor.amber)
                     if row.front?.bandMHz==20 {
@@ -901,8 +939,10 @@ private struct LivePilotPanel:View {
                 .disabled(rx.running || console.reserved.contains(rx.id))
                 .accessibilityIdentifier("desk.liveRef.phase.local")
             }
-            Text(L("The residual includes both probes and front ends. It is modulo 400 ps. Recheck after any wiring or configuration change."))
-                .font(.caption).foregroundStyle(DeskColor.muted)
+            if detector==nil && row.livePhaseStep>0 {
+                Text(L("The residual includes both probes and front ends. It is modulo 400 ps. Recheck after any wiring or configuration change."))
+                    .font(.caption).foregroundStyle(DeskColor.muted)
+            }
         }.fixedSize(horizontal:false,vertical:true)
         .disabled(rx.running)
         .alert(item:$request) {q in

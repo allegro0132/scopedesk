@@ -12,6 +12,7 @@ struct MeterBus:EventsBus {
     unsigned connects=0,disarms=0,txOn=0,txOff=0,txClear=0;
     PXIeBarrier tickets[6]{};
     unsigned role=0,answered=0,halt=99,fault=0,actions=0;
+    unsigned detour=0;
     bool silence=false;
     bool receiver() const {return role==PXIeLiveBusListener;}
     bool event() const {return pulses || (receiver() && answered>=3 && !silence);}
@@ -32,7 +33,10 @@ struct MeterBus:EventsBus {
     }
     void delayUS(unsigned u) {
         if (cmd==6) return EventsBus::delayUS(u);
-        if (u==200) {
+        if (u==5) {
+            assert(cmd==2 && receiver() && event() && answered==3 && detour);
+            if (issue==29) time+=1000;
+        } else if (u==200) {
             assert(cmd==2 && role && answered<5 && !grants);
             const auto n=answered;
             auto page=tickets+n;
@@ -75,6 +79,13 @@ struct MeterBus:EventsBus {
         if (a==0x201a0 && armed) {
             if (!event()) {++ready;*v=issue==2 ? 10:issue==3 ? 3:5;}
             else if (issue==4) *v=5;
+            else if (issue>=25 && (!detour++ || issue==26)) *v=14;
+            else if (issue==27 && detour==2) *v=6;
+            else if (issue==28 && detour==2) *v=5;
+            else if (issue==30 && detour==2) *v=3;
+            else if (issue==31 && detour==2) *v=0;
+            else if (issue==32 && detour==2) *v=6;
+            else if (issue==32 && detour==3) *v=14;
             else {*v=10;completedRef=latched=true;}
         }
         if (a==0x2109c) *v=armed && !completedRef ? 102400:0;
@@ -273,7 +284,7 @@ static void admission() {
 static void paired() {
     unsigned cases=0;
     for (unsigned role:{1u,2u}) {
-        for (unsigned k=0;k<36;++k) {
+        for (unsigned k=0;k<44;++k) {
             auto owner=std::make_unique<MeterBus>();
             auto &b=*owner;
             b.role=role;
@@ -292,12 +303,20 @@ static void paired() {
             if (k==33) b.issue=b.receiver()?12:23;
             if (k==34) b.issue=b.receiver()?13:24;
             if (k==35) {b.silence=true;b.issue=4;}
+            if (k>=36) {
+                b.issue=25+k-36;
+                valid=b.receiver() && (k==36 || k==38 || k==39);
+            }
             const bool ok=p.run(b,{0,1,false,true,false},{73,171},250);
             assert(ok==valid && !b.armed && !b.cmd && !b.reg(cp::Gate::line) && !b.reg(cp::armInput));
             assert(!b.enabledTClk && !b.dividerOpen && b.txOn==b.txOff && b.txOff==b.txClear);
             assert(!b.receiver() || (!b.txOn && !b.pulses && !p.issued));
             assert(b.connects==b.disarms && b.pulses<=1 && b.prepared==b.completed);
             if (valid) {
+                if (k>=36) {
+                    assert(p.latch.elapsedUS==8 && p.latch.after==(k==36 ? 10u:k==38 ? 6u:5u));
+                    assert(p.polling()==(p.r.polls|(8u<<20)|(p.latch.after<<16)));
+                }
                 assert(b.grants==1 && p.bridge.sealed() && p.issued==!b.receiver());
                 assert(p.bridge.code()==((role<<4) | (role==1 && k!=2 ? 0x40u:0u)));
                 assert(p.armActive==(k==1 ? 0u:b.receiver()?8u:2u));
@@ -307,7 +326,48 @@ static void paired() {
     }
     printf("Paired TDC: %u trials, five tickets, one sender, zero receiver pulses and release before DMA passed\n",cases);
 }
+static void checkpoints() {
+    for (unsigned role:{1u,2u}) {
+        topaz::oscillator::live::Session o{};
+        o.current=21223;o.role=role;o.sessionUS=101;
+        topaz::analog::liveRef::Journal j{};
+        j.pending=true;j.stopped={0,1,false,true,false};
+        j.acceptedBus=pxieLiveBusKey(role,0,0,20);
+        j.diagnosticBus=role==1;j.busListener=3;j.busReadyUS=888;
+        cp::Session book{};
+        for (unsigned step=1;step<=3;++step) {
+            o.sequence=step+5;o.step=step;
+            o.ordinal=j.ordinal=4*step;o.reference=j.lastReference=step*10000;
+            if (step==3) {
+                cp::Token t{(uint64_t(o.sequence)<<32)|(role==1?PXIeSyncPulseTx:PXIeSyncPulseRx)|1};
+                auto alt=o;alt.sessionUS++;
+                assert(!book.accepts(t,alt,j));
+                alt=o;alt.sequence+=1;
+                assert(!book.accepts({t.wire+(1ull<<32)},alt,j));
+                auto broken=book;broken.checkpoint=1;
+                assert(!broken.accepts(t,o,j));
+                broken=book;broken.index=32;
+                assert(!broken.accepts(t,o,j));
+                assert(!book.accepts({(uint64_t(o.sequence)<<32)|PXIeSyncPulseTag|1},o,j));
+            }
+            for (unsigned n=1;n<=33;++n) {
+                const auto base=uint64_t(o.sequence)<<32;
+                const cp::Token t{base|(role==1?PXIeSyncPulseTx:PXIeSyncPulseRx)|n};
+                assert(book.accepts(t,o,j) && !book.witnessed(o));
+                book.pending=t.wire;
+                assert(book.finish(t,o.reference+10*n,o.reference+10*n+2));
+                book.accepted(o);
+                assert(book.witnessed(o)==(n==33));
+            }
+        }
+        assert(!book.accepts({(uint64_t(o.sequence)<<32)|(role==1?PXIeSyncPulseTx:PXIeSyncPulseRx)|34},o,j));
+        ++o.sessionUS;
+        assert(!book.witnessed(o));
+    }
+    puts("Clock qualification: zero, pilot and correction require same role, phase session and 33 receipts");
+}
 int main() {
+    checkpoints();
     paired();
     model();
     admission();

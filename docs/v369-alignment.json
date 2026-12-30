@@ -1,0 +1,391 @@
+{
+  "version": 369,
+  "protocol": 8,
+  "externalCables": false,
+  "panelOutputs": false,
+  "reference": "PXI_Clk10",
+  "route": "PXI_Trig0",
+  "receiverOnlyAdjustment": true,
+  "frontEnd": "1 Vpp · 20 MHz · DC · 1 MΩ",
+  "detector": [
+    {
+      "source": 2,
+      "listener": 3,
+      "beforePS": -125.9773,
+      "trialPS": -17.8337,
+      "responsePS": 108.1436,
+      "commandFS": 16490,
+      "heldCode": 27918,
+      "finalPS": 0.1149,
+      "blocksPS": [
+        -0.3516,
+        -0.8867,
+        1.1294,
+        0.5692
+      ],
+      "digitalEvents": 128,
+      "reportedTickChanges": 0,
+      "periodPS": 400,
+      "measuredAperture": false,
+      "held": true,
+      "stages": [
+        {
+          "count": 33,
+          "programmed": [
+            21223,
+            21152
+          ],
+          "relatches": [],
+          "clipped": 0,
+          "medianMasterUS": 1433.5,
+          "maxMasterUS": 1472,
+          "epochChangePS": 0,
+          "phasePS": -125.9773,
+          "blocksPS": [
+            -125.1338,
+            -126.0802,
+            -126.1539,
+            -126.5407
+          ],
+          "sourcePS": -62.3722,
+          "listenerPS": -188.3495,
+          "continuity": {
+            "coarseChanges": 18,
+            "rmsPS": 2.0635,
+            "sampleChanges": 0,
+            "spanPS": 7.9651
+          }
+        },
+        {
+          "count": 33,
+          "programmed": [
+            21223,
+            26960
+          ],
+          "relatches": [],
+          "clipped": 0,
+          "medianMasterUS": 1416,
+          "maxMasterUS": 1471,
+          "epochChangePS": -108.1435,
+          "phasePS": -17.8337,
+          "blocksPS": [
+            -16.8319,
+            -18.3628,
+            -17.8026,
+            -18.3376
+          ],
+          "sourcePS": -62.6275,
+          "listenerPS": -80.4613,
+          "continuity": {
+            "coarseChanges": 19,
+            "rmsPS": 2.7671,
+            "sampleChanges": 0,
+            "spanPS": 12.0468
+          }
+        },
+        {
+          "count": 33,
+          "programmed": [
+            21223,
+            27918
+          ],
+          "relatches": [],
+          "clipped": 0,
+          "medianMasterUS": 1415,
+          "maxMasterUS": 1472,
+          "epochChangePS": -126.0922,
+          "phasePS": 0.1149,
+          "blocksPS": [
+            -0.3516,
+            -0.8867,
+            1.1294,
+            0.5692
+          ],
+          "sourcePS": -62.3722,
+          "listenerPS": -62.2573,
+          "continuity": {
+            "coarseChanges": 13,
+            "rmsPS": 2.4065,
+            "sampleChanges": 0,
+            "spanPS": 11.8486
+          }
+        }
+      ],
+      "slope": 1.0815,
+      "targetPS": 116.4863,
+      "checkedSteps": [
+        4,
+        4,
+        4,
+        128
+      ],
+      "setpoints": [
+        116
+      ],
+      "tickChanges": [
+        0
+      ],
+      "minorities": [
+        0
+      ]
+    },
+    {
+      "source": 3,
+      "listener": 2,
+      "beforePS": 125.2292,
+      "trialPS": -166.9001,
+      "responsePS": 107.8708,
+      "commandFS": 154713,
+      "heldCode": 35926,
+      "finalPS": -9.3682,
+      "blocksPS": [
+        -9.8971,
+        -9.3372,
+        -8.3663,
+        -9.8723
+      ],
+      "digitalEvents": 128,
+      "reportedTickChanges": 0,
+      "periodPS": 400,
+      "measuredAperture": false,
+      "held": true,
+      "stages": [
+        {
+          "count": 33,
+          "programmed": [
+            21152,
+            21223
+          ],
+          "relatches": [],
+          "clipped": 0,
+          "medianMasterUS": 1298,
+          "maxMasterUS": 1472,
+          "epochChangePS": 0,
+          "phasePS": 125.2292,
+          "blocksPS": [
+            124.3613,
+            124.3613,
+            127.3476,
+            124.8464
+          ],
+          "sourcePS": -183.0097,
+          "listenerPS": -57.7805,
+          "continuity": {
+            "coarseChanges": 20,
+            "rmsPS": 3.1013,
+            "sampleChanges": 0,
+            "spanPS": 15.9303
+          }
+        },
+        {
+          "count": 33,
+          "programmed": [
+            21152,
+            26995
+          ],
+          "relatches": [],
+          "clipped": 0,
+          "medianMasterUS": 1402.5,
+          "maxMasterUS": 1461,
+          "epochChangePS": -107.871,
+          "phasePS": -166.9001,
+          "blocksPS": [
+            -166.5053,
+            -167.0644,
+            -166.53,
+            -167.5007
+          ],
+          "sourcePS": -183.7378,
+          "listenerPS": 49.3621,
+          "continuity": {
+            "coarseChanges": 8,
+            "rmsPS": 2.5638,
+            "sampleChanges": 0,
+            "spanPS": 12.0468
+          }
+        },
+        {
+          "count": 33,
+          "programmed": [
+            21152,
+            35926
+          ],
+          "relatches": [],
+          "clipped": 0,
+          "medianMasterUS": 1424,
+          "maxMasterUS": 1469,
+          "epochChangePS": -265.4027,
+          "phasePS": -9.3682,
+          "blocksPS": [
+            -9.8971,
+            -9.3372,
+            -8.3663,
+            -9.8723
+          ],
+          "sourcePS": -183.6163,
+          "listenerPS": -192.9844,
+          "continuity": {
+            "coarseChanges": 21,
+            "rmsPS": 2.2994,
+            "sampleChanges": 0,
+            "spanPS": 7.9651
+          }
+        }
+      ],
+      "slope": 1.0788,
+      "targetPS": 254.7071,
+      "checkedSteps": [
+        4,
+        4,
+        4,
+        128
+      ],
+      "setpoints": [
+        255
+      ],
+      "tickChanges": [
+        0
+      ],
+      "minorities": [
+        0
+      ]
+    }
+  ],
+  "zeroReciprocityPS": 0.748,
+  "followUp": [
+    {
+      "sourcePort": 2,
+      "arms": 64,
+      "completedPairs": 64,
+      "physicalWindowReads": 512,
+      "intervals": 127,
+      "gatedReadout": false,
+      "readReleaseDifferenceUS": null,
+      "progressWindows": 256,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "concurrentDMAPairs": 0,
+      "input": "CH 1",
+      "points": 65536,
+      "segments": 2,
+      "rising": false,
+      "diagnostic": true
+    },
+    {
+      "sourcePort": 2,
+      "arms": 64,
+      "completedPairs": 64,
+      "physicalWindowReads": 256,
+      "intervals": 63,
+      "gatedReadout": false,
+      "readReleaseDifferenceUS": null,
+      "progressWindows": 0,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "concurrentDMAPairs": 0,
+      "input": "CH 0",
+      "points": 16384,
+      "segments": 1,
+      "rising": true,
+      "diagnostic": true
+    },
+    {
+      "sourcePort": 2,
+      "arms": 64,
+      "completedPairs": 64,
+      "physicalWindowReads": 512,
+      "intervals": 127,
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 1,
+        "median": 32,
+        "max": 91
+      },
+      "progressWindows": 343,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 453,
+        "max": 484
+      },
+      "concurrentDMAPairs": 58,
+      "input": "CH 1",
+      "points": 65536,
+      "segments": 2,
+      "rising": false,
+      "diagnostic": true
+    },
+    {
+      "sourcePort": 3,
+      "arms": 64,
+      "completedPairs": 64,
+      "physicalWindowReads": 512,
+      "intervals": 127,
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 1,
+        "median": 24,
+        "max": 90
+      },
+      "progressWindows": 360,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 437.5,
+        "max": 484
+      },
+      "concurrentDMAPairs": 57,
+      "input": "CH 1",
+      "points": 65536,
+      "segments": 2,
+      "rising": false,
+      "diagnostic": true
+    },
+    {
+      "sourcePort": 3,
+      "arms": 64,
+      "completedPairs": 64,
+      "physicalWindowReads": 256,
+      "intervals": 63,
+      "gatedReadout": false,
+      "readReleaseDifferenceUS": null,
+      "progressWindows": 1,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "concurrentDMAPairs": 0,
+      "input": "CH 0",
+      "points": 16384,
+      "segments": 1,
+      "rising": true,
+      "diagnostic": true
+    },
+    {
+      "sourcePort": 3,
+      "arms": 2,
+      "completedPairs": 0,
+      "physicalWindowReads": 0,
+      "intervals": 0,
+      "gatedReadout": false,
+      "readReleaseDifferenceUS": null,
+      "progressWindows": 0,
+      "progressOverlapUS": null,
+      "concurrentDMAPairs": 0,
+      "input": "CH 1",
+      "points": 16384,
+      "segments": 1,
+      "rising": false,
+      "diagnostic": false
+    }
+  ],
+  "unchangedEpochPairsAfterHold": 512,
+  "verifiedFactoryZeroAfterwards": true,
+  "measuredAperture": false,
+  "storedOnDevice": false
+}

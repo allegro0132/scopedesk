@@ -11,20 +11,21 @@ from verify_clock_pulse import audit, pack
 def fixture(role,step):
     card = dict(registryID=600+role,serviceID=700+role,switchID=100,controller=200,
                 port=5-role,bdf="3:%d.0"%role)
-    seq, n, ts = step+3, 3+step, 2**43+50000*role
+    seq, n, ts = step+3, (4,8,12,140)[step-1], 2**43+50000*role
     zero, slope = 22000,20000
-    fs = 100000 if (role,step)==(2,2) else 0
-    code = zero+fs//20
-    prior = zero if step==2 else 0
+    fs = (0,100000,33333,0)[step-1] if role==2 else 0
+    codes = [zero,zero+5000,zero+6667,zero+6667] if role==2 else [zero]*4
+    previous,code = codes[max(0,step-2)],codes[step-1]
+    prior = previous if step>1 else 0
     ready,reads,writes,elapsed = (0,84,0,300) if prior==code else (5,92,5,600000)
     ticket = pack(0xc7000000|(role<<22)|(step<<19)|(200000+fs),n)
     control = dict(id=card,tableSHA256=str(role)*64,step=step,role=role,ordinal=n,
-                   sequence=seq,sessionUS=900,reference=ts,previous=zero,code=code,fs=fs,
+                   sequence=seq,sessionUS=900,reference=ts,previous=previous,code=code,fs=fs,
                    stepAS=slope,zero=zero,readyPolls=ready,reads=reads,writes=writes,
                    elapsedUS=elapsed,physicalPhaseMeasured=False)
     control["words"] = [0x51600130,card["registryID"],pack(200000+fs,0x414c4700|step),
                         ts,pack(zero,slope),pack(prior,code),pack(reads,writes),pack(ready,2),
-                        elapsed,0x100000001,0,0,ticket,pack(zero,seq),
+                        elapsed,0x100000001,0,0,ticket,pack(previous,seq),
                         0x53ac0000 if role==1 else 0x53ca0000,1000]
     samples=[]
     for k in range(1,65):
@@ -192,7 +193,7 @@ for values, clipped in [([1.]*64,1),([1.]*28,0),([1.]*32+[201.]*32,0),
 print("Internal pilot: both signs, modulo crossings, split peaks, clipping, source drift and binding passed")
 
 def paired(step):
-    controls, raw = synthetic(step,1)
+    controls, raw = synthetic(step,1,receiver=-16 if step==3 else 0)
     data=[]
     for i in range(2):
         samples=[]
@@ -242,3 +243,98 @@ reject(pair,bad)
 reject(pair,[dict(packets[0],line="PFI1"),packets[1]])
 reject(pair,[dict(packets[0],transmittedByRole=2),packets[1]])
 print("Shared clock pulse: dual gate chronology, paired identifiers, route, echo and invalid relay tickets passed")
+
+from verify_clock_alignment import inspect, continuity
+from verify_clock_response import observe, wrap
+
+
+def checkpoint(step):
+    controls, (tail, packet) = paired(step)
+    packet["handoffs"] += tail["handoffs"][:28]
+    for i, doc in enumerate(packet["reports"]):
+        doc["samples"] += tail["reports"][i]["samples"][:28]
+        for s in doc["samples"]:
+            s["words"][14] += 1<<24
+            s.update(latchUS=0,latchAfter=0)
+    return controls, packet
+
+
+def latch(sample,after,delay):
+    sample.update(latchAfter=after,latchUS=delay)
+    sample["words"][13] = pack(sample["polls"]|(after<<16)|(delay<<20),sample["checks"])
+
+
+controls,packet=checkpoint(1)
+for after,delay in ((5,5),(6,999),(10,68)):
+    good=deepcopy(packet)
+    row=good["reports"][1]["samples"][20]
+    latch(row,after,delay)
+    if after==6:
+        reject(controls,[good])
+        row["words"][14]|=1<<(32+6)
+    assert audit(controls,[good])["commonPulse"]
+    row["latchUS"]+=1
+    reject(controls,[good])
+for role,after,delay in ((0,10,6),(1,10,4),(1,5,1000),(1,14,77),(1,0,5),(1,5,0)):
+    bad=deepcopy(packet)
+    latch(bad["reports"][role]["samples"][9],after,delay)
+    reject(controls,[bad])
+
+# Detect full-sample movement even with an unchanged phase modulo 400 ps.
+for idx in (0,1,32):
+    bad=deepcopy(packet)
+    bad["reports"][1]["samples"][idx]["phase"]+=1
+    try:
+        continuity(bad)
+    except ValueError:
+        continue
+    raise AssertionError("accepted a whole sample slip")
+
+
+def alignment():
+    stages=[checkpoint(i) for i in (1,2,3)]
+    controls=[s[0] for s in stages]+[synthetic(4,1)[0]]
+    packets=[s[1] for s in stages]
+    rounds=[]
+    for k,(c,p) in enumerate(stages,1):
+        values,_=observe(c,[p],k,True)
+        pair=dict(difference=values["difference"])
+        for i,name in enumerate(("source","listener")):
+            side=values["phase"][i]
+            pair[name]=dict(level=side,firstPS=wrap(values["qualificationPS"][i]),**side)
+        rounds.append(pair)
+    proof=analyze((controls[0],[packets[0]]),(controls[1],[packets[1]]),True)
+    fit=dict(sourceDrift=proof["sourceChange"],listenerChange=proof["receiverChange"],
+             relativeChange=proof["relativeChange"],pilotPS=100,gain=96/98,targetPS=133.333,commandFS=33333)
+    detector=dict(held=True,packets=packets,rounds=rounds,fit=fit,periodPS=400,
+                  measuredAperture=False,measuredExternalSignal=False,storedOnDevice=False,
+                  continuity=[continuity(p) for p in packets])
+    return dict(mode="clock-align-disconnected",controls=controls,detector=detector,groups=[],
+                source=controls[0][0]["id"],listener=controls[0][1]["id"],acquisitions=[4,4,4,128],
+                measuredAperture=False,includesProbesAndAnalogPaths=False,absoluteDelayVerified=False,
+                storedOnDevice=False,referencePeriodAmbiguous=True,
+                stability=[dict(changes=0,minority=0,ticksFromFirst=[0]*128,receiverRequestPS=133)])
+
+
+report=alignment()
+summary=inspect(report)
+assert abs(summary["finalPS"])<1e-6 and summary["heldCode"]==28667
+for path,val in [
+    (("measuredAperture",),True), (("acquisitions",3),127), (("detector","held"),False),
+    (("detector","fit","commandFS"),33334), (("detector","continuity",2,"spanPS"),400),
+    (("detector","rounds",1,"listener","count"),31),
+    (("detector","rounds",2,"difference","blocksPS",2),10),
+    (("stability",0,"ticksFromFirst",64),1), (("controls",3,1,"previous"),28666),
+    (("detector","packets",2,"reports",1,"samples",32,"words",12),0),
+]:
+    damaged=deepcopy(report)
+    p=damaged
+    for k in path[:-1]:
+        p=p[k]
+    p[path[-1]]=val
+    try:
+        inspect(damaged)
+    except ValueError:
+        continue
+    raise AssertionError(path)
+print("Clock alignment: 99 pairs, 4 phase checkpoints, listener latches, sample slips and false holds passed")

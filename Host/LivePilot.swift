@@ -12,6 +12,7 @@ enum LivePilot {
         case weak="external-common-100mhz-ch1-open"
         case stepOpen="external-open-disconnected"
         case stability="bus-stability-disconnected"
+        case detector="clock-align-disconnected"
         case home
         var internalStep:Bool {self == .weak || self == .stepOpen}
         var measures:Bool {self == .board || self == .external || self == .weak}
@@ -26,11 +27,11 @@ enum LivePilot {
         let ticksFromFirst:[Int]
         let changes,minority:Int
         var constant:Bool {changes==0}
-        init(_ epochs:[Int64],trial:Bool,initial:Int64)throws {
+        init(_ epochs:[Int64],trial:Bool,initial:Int64,settingPS:Int?=nil)throws {
             guard epochs.count==128,let first=epochs.first,let lo=epochs.min(),let hi=epochs.max(),
                   lo > -(1<<61), hi < 1<<61,initial > -(1<<61),initial < 1<<61,hi-lo<=1,
                   abs(lo-initial)<=1,abs(hi-initial)<=1 else {throw Pilot.Failure.unstable}
-            receiverRequestPS=trial ? 100:0
+            receiverRequestPS=settingPS ?? (trial ? 100:0)
             ticksFromFirst=epochs.map{Int($0-initial)}
             changes=zip(epochs,epochs.dropFirst()).filter{$0 != $1}.count
             let matches=epochs.filter{$0==first}.count
@@ -46,8 +47,9 @@ enum LivePilot {
         let fit:ClockDeskew.Correction?
         let measuredAperture:Bool
         let stability:[Stability]
+        var detector:ClockDetector.Summary?=nil
         let referencePeriodAmbiguous=true
-        let includesProbesAndAnalogPaths=true
+        var includesProbesAndAnalogPaths:Bool=false
         let absoluteDelayVerified=false
         let storedOnDevice=false
         var finalPS:Double? {measuredAperture ? groups.last?.measurement.residualPS:nil}
@@ -146,12 +148,12 @@ enum LivePilot {
     }
 
     static func plan(_ a:FleetBinding,_ b:FleetBinding,mode:Mode,band:Int)throws->LiveBusPlan {
-        guard [20,175,300].contains(band),band==20 || !mode.output else {throw LivePhaseIntent.invalid}
+        guard [20,175,300].contains(band),band==20 || (!mode.output && mode != .detector) else {throw LivePhaseIntent.invalid}
         if mode.output {return try LiveBusPlan.clockPilot(a,listener:b)}
         if mode.internalStep {return try LiveBusPlan.stepPilot(a,listener:b,band:band==20 ? nil:UInt32(band))}
-        let prepare=mode == .prepare || mode == .stability
+        let prepare=mode == .prepare || mode == .stability || mode == .detector
         let s=LiveRefSettings(id:a,input:prepare ? 1:0,rising:!prepare,steps:prepare ? 16:0,
-                points:mode == .stability ? 4096:65536,diagnostic:prepare,hold:!prepare,batch:true,quarter:2,
+                points:(mode == .stability || mode == .detector) ? 4096:65536,diagnostic:prepare,hold:!prepare,batch:true,quarter:2,
                 io:LiveRefIO(bandMHz:band==20 ? nil:UInt32(band)))
         return try LiveBusPlan(s,listener:b)
     }
@@ -205,7 +207,10 @@ enum LivePilot {
               !mode.internalStep || (tx.supportsStepPilot && rx.supportsStepPilot),
               tx.outputNotice==nil,rx.outputNotice==nil,tx.adcCheckNotice==nil,rx.adcCheckNotice==nil
         else {throw LivePhaseIntent.invalid}
-        if mode == .prepare {
+        if mode == .detector {
+            guard tx.supportsClockDetector,rx.supportsClockDetector,preset.bandMHz==20 else {throw LivePhaseIntent.invalid}
+        }
+        if mode == .prepare || mode == .detector {
             guard tx.livePhaseStep==0,rx.livePhaseStep==0 else {throw LivePhaseIntent.invalid}
         } else {
             guard tx.livePhaseRole==1,rx.livePhaseRole==2,
@@ -226,6 +231,9 @@ enum LivePilot {
               let band=tx.front?.bandMHz else {throw LivePhaseIntent.invalid}
         try validate(tx,rx,mode)
         let setup=try plan(a,b,mode:mode,band:band)
+        if mode == .detector {
+            return try ClockDetector.run(setup,stop:stop,generation:generation,reservation:gate,progress:progress)
+        }
         var controls=[[LivePhaseReceipt]](),rows=[Pilot.Evidence](),counts=[Int]()
         var fit:ClockDeskew.Correction?
         var stability=[Stability]()
@@ -326,7 +334,8 @@ enum LivePilot {
             controls.last?.allSatisfy({$0.step==4 && $0.writes==0})==true
         guard mode.measures==verified else {throw LivePhaseIntent.invalid}
         return Report(source:a,listener:b,mode:mode.rawValue,acquisitions:counts,controls:controls,
-                      groups:rows,fit:fit,measuredAperture:verified,stability:stability)
+                      groups:rows,fit:fit,measuredAperture:verified,stability:stability,
+                      includesProbesAndAnalogPaths:mode.measures)
     }
     static func cli(_ args:[String],stop:StreamStop)throws->Report {
         guard args.count==8,let mode=Mode(rawValue:args[7]) else {throw LivePhaseIntent.invalid}
