@@ -1141,7 +1141,7 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
                 auto create=[&](){return new topaz::dma::MapBackend(pci,&s->online);};
                 auto acquire=[&](auto &backend) {
                     sweep->acquire(pci,port.bar,port,&s->online,s->calibration,s->analog,backend,
-                                    client->refStop,request.batch ? &front:nullptr);
+                                    client->refStop,request.batch ? &front:nullptr,&page.bus);
                 };
                 auto &bus=sweep->result.timing.bus;
                 if (request.clockSource()) {
@@ -3157,6 +3157,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeACBurstProtocol",r->ok() ? uint32_t(PXIeACBurstVersion):0u) &&
                 put(fields,"PXIeADCMapProtocol",r->ok() ? uint32_t(PXIeADCMapVersion):0u) &&
                 put(fields,"PXIePanelOutputProtocol",r->ok() ? uint32_t(PXIePanelVersion):0u) &&
+                put(fields,"PXIeLiveBusProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveBusProtocol):0u) &&
                 put(fields,"PXIeLiveClockProtocol",r->ok() ? 2u:0u) &&
                 put(fields,"PXIeParallelBuffer",r->ok() ? 1u:0u) &&
                 put(fields,"PXIeBufferBlockProtocol",r->ok() ? 1u:0u) &&

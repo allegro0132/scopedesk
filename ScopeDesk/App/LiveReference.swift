@@ -2,6 +2,8 @@ import Foundation
 
 struct LiveRefIO: Equatable, Sendable, Encodable {
     enum Source:UInt32,Sendable,Encodable,CaseIterable {case local,trig,pfi0,pfi1,pfi0Fine}
+    enum Bus:UInt32,Sendable,Encodable {case source=1,listener=2}
+    var bus:Bus?
     enum Reject:UInt32,Sendable,Encodable,CaseIterable {case off,high,low}
     enum Event:UInt32,Sendable,Encodable,CaseIterable {
         case off,advanceReady,startReady,started,done,endRecord,armReady,referenceReady,running,active,reference
@@ -22,16 +24,21 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
     var bandMHz:UInt32?=nil
     var bandwidth:Int {Int(bandMHz ?? 20)}
     var frontPreset:TomicFrontPreset? {TomicFrontPreset(rangeMV:1000,bandMHz:bandwidth)}
-    var coarse:Bool {source == .pfi0 || source == .pfi1}
+    var coarse:Bool {bus == .listener || source == .pfi0 || source == .pfi1}
     var digital:Bool {coarse || source == .pfi0Fine}
-    var inputPin:UInt32? {digital ? (source == .pfi1 ? 1:0):nil}
+    var inputPin:UInt32? {digital && bus != .listener ? (source == .pfi1 ? 1:0):nil}
     var needsIO2:Bool {source == .pfi0Fine || event.rawValue>7}
-    var localComparator:Bool {source == .local && reject == .off && clockInput==nil}
+    var localComparator:Bool {bus != .listener && source == .local && reject == .off && clockInput==nil}
     static func calibrationBand(_ band:UInt32?)->Bool {band==nil || band==175 || band==300}
     var analogCorrection:Bool {localComparator && Self.calibrationBand(bandMHz)}
-    var wideSweep:Bool {bandMHz != nil && analogCorrection && dcSlot==nil && !drives && pin==0}
+    var wideSweep:Bool {bus==nil && bandMHz != nil && analogCorrection && dcSlot==nil && !drives && pin==0}
     var drives:Bool {event != .off || clockOut}
     var key:UInt32 {
+        if let bus {
+            guard event == .off,pin==0,!clockOut,clockInput==nil,dcSlot==nil,
+                  Self.calibrationBand(bandMHz) else {return UInt32.max}
+            return pxieLiveBusKey(bus.rawValue,source.rawValue,reject.rawValue,bandMHz ?? 20)
+        }
         let io=pxieLiveIOKey(source.rawValue,reject.rawValue,pin,event.rawValue,clockOut ? 1:0)
         if let clockInput {return io==0 && dcSlot==nil && bandwidth==20 ? clockInput.key:UInt32.max}
         guard let dcSlot else {return pxieLiveIOWithBand(io,bandMHz ?? 20)}
@@ -49,6 +56,7 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
     var sampleNS:Double {1e9/Double(clockInput?.rate ?? 2_500_000_000)}
     var eventBytes:Int {coarse ? 32:40}
     func label(_ input:Int)->String {
+        if bus == .listener {return "PXI_Trig0"}
         switch source {
         case .local:return "CH \(input)"
         case .trig:return "TRIG"
@@ -99,6 +107,8 @@ struct LiveRefSettings: Equatable, Sendable {
     var programmedMV:Double {levelMV+Double(correction?.shift(steps) ?? 0)*2.5}
     var choice:SenseChoice? {
         guard io.key != UInt32.max,
+              io.bus==nil || (batch && quarter>0 && !traverse && !incompleteTest &&
+                  (io.bus != .listener || (rising && input==0 && !diagnostic && hold))),
               io.dcSlot==nil || (diagnostic && !dual && quarter==2 && points==65536 && !traverse &&
                                 hysteresis == .automatic && !hold && batch),
               io.clockInput != nil ?
@@ -362,7 +372,7 @@ struct LiveRefDecoder {
         let ticket=try settings.request(ordinal)
         let deadline=settings.deadline
         let hold=settings.hold
-        let armUS=hold ? PXIeLiveRefHoldUS:deadline.us
+        let armUS=hold ? PXIeLiveRefHoldUS-(settings.io.bus == .source ? PXIeLiveBusReserveUS:0):deadline.us
         let period=hold ? (settings.batch ? PXIeLiveRefSteadyUS:PXIeLiveRefPeriodUS):deadline.period
         let grace=hold ? 20000:10000
         let quick=(hold && settings.batch) ? PXIeLiveRefQuickPolls:0
@@ -396,7 +406,7 @@ struct LiveRefDecoder {
               half(5,2)==scales[0].offsetDAC,half(5,3)==scales[1].offsetDAC,
               half(6,0)==tdc.lowerBound,half(6,1)==tdc.upperBound,
               hi(7)==1,lo(8)==0xc03,[2,0x3c076].contains(lo(9)),
-              hi(9)==(io.coarse ? 3:0x46),
+              (io.bus == .listener ? [0x3c076,0x3c077].contains(hi(9)):hi(9)==(io.coarse ? 3:0x46)),
               lo(10)==0x3c076,hi(10)==io.baseClock,hi(11)==0,lo(23)==1,
               lo(26)==io.baseClock,hi(26)==io.clock,hi(28)==Int(io.key),
               lo(27)==commandsBefore+moves*3,hi(27)==writesBefore+moves*7,

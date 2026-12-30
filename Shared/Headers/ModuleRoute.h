@@ -1,9 +1,30 @@
 #pragma once
 #include <stdint.h>
 
-// CPU-only. STOP, acknowledge the exact last ordinal, or accept a new
-// lease offered at that ordinal. No routing, gain, DMA size or address.
-typedef struct { uint32_t stop, consumed, renewAfter; } PXIeLiveRefControl;
+// CPU-only. The three original words remain at the same offsets.
+// For a paired source, the signed host also forwards the receiver's
+// readiness time and ordinal before permitting exactly one new arm.
+// No writable register, routing word, gain, DMA size or address.
+typedef struct {
+    uint32_t stop, consumed, renewAfter, permit;
+    uint64_t peerReadyUS;
+    uint32_t peerOrdinal;
+} PXIeLiveRefControl;
+enum { PXIeLiveBusLeadUS=250000, PXIeLiveBusReserveUS=300000 };
+static inline void PXIeLiveBusGrant(PXIeLiveRefControl *c,uint32_t local,uint32_t peer,uint64_t ready) {
+    __atomic_store_n(&c->peerReadyUS,ready,__ATOMIC_RELAXED);
+    __atomic_store_n(&c->peerOrdinal,peer,__ATOMIC_RELAXED);
+    __atomic_store_n(&c->permit,local,__ATOMIC_RELEASE);
+}
+static inline uint32_t PXIeLiveBusPermit(const PXIeLiveRefControl *c) {
+    return __atomic_load_n(&c->permit,__ATOMIC_ACQUIRE);
+}
+static inline uint64_t PXIeLiveBusPeerTime(const PXIeLiveRefControl *c) {
+    return __atomic_load_n(&c->peerReadyUS,__ATOMIC_RELAXED);
+}
+static inline uint32_t PXIeLiveBusPeerOrdinal(const PXIeLiveRefControl *c) {
+    return __atomic_load_n(&c->peerOrdinal,__ATOMIC_RELAXED);
+}
 static inline void PXIeLiveRefCancel(PXIeLiveRefControl *c) {
     __atomic_store_n(&c->stop,1u,__ATOMIC_RELEASE);
 }
@@ -37,6 +58,21 @@ typedef struct {
     uint64_t leaseBeganUS;
     uint32_t leaseFirst, renewalOffered;
 } PXIeLiveRefTrailer;
+
+// The final 64 bytes before the original trailer stay outside every
+// sample payload. The driver publishes readiness while the receiver
+// waits in state 5. The ordinary completed ordinal commits the rest.
+enum { PXIeLiveBusOffset=PXIeLiveRefTrailerOffset-64 };
+typedef struct {
+    uint64_t readyUS, counter, peerReadyUS, enabledUS, releasedUS;
+    uint32_t readyOrdinal, peerOrdinal, code, enableRead, idleChecks, reserved;
+} PXIeLiveBusStamp;
+static inline uint32_t PXIeLiveBusReady(const PXIeLiveBusStamp *s) {
+    return __atomic_load_n(&s->readyOrdinal,__ATOMIC_ACQUIRE);
+}
+static inline void PXIeLiveBusPublish(PXIeLiveBusStamp *s,uint32_t ordinal) {
+    __atomic_store_n(&s->readyOrdinal,ordinal,__ATOMIC_RELEASE);
+}
 static inline uint32_t PXIeLiveRefPublished(const PXIeLiveRefTrailer *t) {
     return __atomic_load_n(&t->ordinal,__ATOMIC_ACQUIRE);
 }

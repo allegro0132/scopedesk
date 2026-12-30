@@ -16,7 +16,7 @@ struct IOBus:RefBus {
         assert(!trigHighZ && !clockLive && clockReadOff && clockWrites==2 && clockAcks>=1);
     }
     bool fine() const {return io.source==4;}
-    bool coarse() const {return io.source==2 || io.source==3;}
+    bool coarse() const {return io.source==2 || io.source==3 || io.source==5;}
     bool inject=false;
     unsigned observed=0,badRead=0,badWord=0;
     IOBus(const analog::Sweep &s,lr::Choice choice,const AnalogCal &cal):RefBus(s,choice) {
@@ -24,7 +24,7 @@ struct IOBus:RefBus {
         reference=choice.baseClock();
         reg(0x20e00)=board.reg(0x20e00)=reference;
         clock=(fine()?0x109fu:reference|(io.digital?0u:0x100u))&~(io.clockOut?4u:0u);
-        rx=coarse() ? (board.rising?0x10000u:0x20000u)|(0x110+io.source-2):0x200148;
+        rx=io.source==5 ? 0x10108:coarse() ? (board.rising?0x10000u:0x20000u)|(0x110+io.source-2):0x200148;
         incoming=true;
         longMode=io.dcSlot ? 0:9;
         peerCenter=s.profile.bias[1-board.channel][analog::center];
@@ -56,7 +56,7 @@ struct IOBus:RefBus {
             }
         }
         if (a==trig::rx && board.selected) {
-            *v=board.reg(trig::mux) ? (coarse()?3:0x46):0x3c076;
+            *v=board.reg(trig::mux) ? (io.source==5 ? 0x3c077:coarse()?3:0x46):0x3c076;
             if (io.digital && board.reg(trig::mux) && ++observed==badRead) *v=badWord;
         }
     }
@@ -172,6 +172,8 @@ struct IOBus:RefBus {
     }
 };
 
+#include "live_bus.hpp"
+
 static void frontIOCalibration(AnalogCal &cal) {
     auto set=[&](unsigned k,auto v){std::memcpy(cal.image+k,&v,4);};
     set(14400,31001u);set(15720,11.55f);set(17040,-0.000145f);
@@ -185,7 +187,7 @@ static void frontIOCalibration(AnalogCal &cal) {
 
 static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
     auto s=frontCheck(cal,1000);
-    auto readPage=[](auto &run,auto &book) {
+    auto readPage=[](auto &run,auto &book,const PXIeLiveBusStamp *stamp=nullptr) {
         auto wave=[&](auto &w) {
             using W=std::remove_reference_t<decltype(w)>;
             struct TimedWave:SegmentWave {
@@ -206,9 +208,11 @@ static void frontIOTests(const AnalogCal &cal,std::ofstream &file) {
         };
         uint64_t reply[16]{};
         auto page=std::make_unique<lr::Page>();
+        if (stamp) page->bus=*stamp;
         assert(run->read(wave) && run->finish(book,456,*page,reply));
         return page;
     };
+    busTests(s,cal,readPage,file);
     for (uint32_t hz:{10000000u,1250000000u,1687499123u,2500000000u}) {
         const auto source=hz==10000000u ? 2u:3u;
         const auto route=pxieLiveClockKey(source,hz);

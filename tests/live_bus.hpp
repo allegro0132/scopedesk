@@ -1,0 +1,99 @@
+#pragma once
+// The backplane is never part of the ordinary PFI mock. Trap a drive
+// with DMA enabled, an unguarded source, or a late route change.
+struct JointRefBus:IOBus {
+    unsigned role=0,transitions=0,tx=0,err=0,rxMoves=0;
+    JointRefBus(const analog::Sweep &s,lr::Choice c,const AnalogCal &cal):IOBus(s,c,cal) {
+        role=pxieLiveBusRole(c.io);
+        time+=900000;
+        board.time=time;
+        if (c.test) longMode=0;
+    }
+    void MemoryWrite32(unsigned b,unsigned a,uint32_t v) {
+        if (a==trig::tx) {
+            assert(role==1 && cmd==2 && !masterStarts && !grants && rxMoves==1);
+            assert(transitions<3 && v==(transitions==0?0x2322u:transitions==1?0x2022u:0u));
+            if (!transitions) assert(!board.arm && !tx);
+            ++transitions;
+            tx=v;
+            return;
+        }
+        if (role==1 && a==trig::rx && (v==0x640148 || (rxMoves==1 && v==0x200148))) {
+            assert(!tx && !masterStarts && cmd==2 && !grants && rxMoves<2);
+            if (rxMoves==0) assert(v==0x640148 && !board.arm);
+            else assert(v==0x200148 && transitions==3);
+            ++rxMoves;
+            return;
+        }
+        if (diagnostic && board.arm && (a==0x20e54 || a==0x20e5c || a==0x20e60))
+            RefBus::MemoryWrite32(b,a,v);
+        else IOBus::MemoryWrite32(b,a,v);
+    }
+    void MemoryRead32(unsigned b,unsigned a,uint32_t *v) {
+        if (a==trig::tx) {
+            if (err==1 && tx==0x2322) {*v=1234;return;}
+            if (err==2 && transitions==3) {*v=1;return;}
+            *v=err==3 ? tx:0;
+            return;
+        }
+        IOBus::MemoryRead32(b,a,v);
+        if (role==2 && board.arm && !board.records && incoming && (a==0x2109c || a==0x210a0)) {
+            *v=err==6 ? 0:a==0x2109c ? 123456:0;
+        }
+    }
+};
+
+template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal,Reader read,std::ofstream &file) {
+    for (unsigned mode=0;mode<=11;++mode) {
+        const bool listener=mode==0 || mode==6 || mode==8 || mode==9;
+        const bool test=mode==7;
+        const auto code=pxieLiveBusKey(listener?2:1,0,0,20);
+        const auto key=pxieInputSetpoint(1000,listener?0:16,listener?0:1,listener,PXIeStampAPI);
+        const auto token=PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,1,test),2);
+        lr::Choice choice{};
+        lr::Journal book{};
+        assert(book.select(token,test,choice,code));
+        assert(!book.select(token,test,choice,code|0x100));
+        assert(!book.select(token,test,choice,code|0x20));
+        assert(!book.select(token,test,choice,code|0x200));
+        auto bus=std::make_unique<JointRefBus>(s,choice,cal);
+        auto &d=*bus;
+        d.err=mode;
+        if (!listener && mode!=4) PXIeLiveBusGrant(&d.stop,mode==5 ? 2:1,23,mode==10 ? d.time-500000:d.time);
+        if (mode==8 || mode==11) d.incoming=false;
+        if (mode==9) {d.badRead=1;d.badWord=3;}
+        lr::Page page{};
+        auto run=std::make_unique<lr::Sweep>();
+        analog::sense::HeldFront front{};
+        assert(run->start(book,0,choice));
+        run->acquire(&d,7,d,&d.board.available,&cal,&s,d,&d.stop,&front,&page.bus);
+        assert(!d.tx && !d.outputs && !d.pinValue && !d.cmd);
+        const bool rejected=mode==1 || mode==2 || mode==4 || mode==5 || mode==6 || mode==9 || mode==10;
+        if (rejected) {
+            assert(!run->check(book) && !d.masterStarts && !d.grants && !front.active);
+            assert(d.transitions==(mode==1 || mode==2 ? 3u:0u));
+            continue;
+        }
+        if (!run->check(book)) {
+            const auto &e=run->result.frontend.edge;
+            fprintf(stderr,"bus %u step=%u/%u err=%u at=%x state=%u reads=%u clock=%x serial=%d\n",
+                mode,run->stage,e.stage,unsigned(e.control.error),e.control.errorAt,e.control.state,
+                run->result.timing.observed,e.clockActive,run->result.serialProof());
+            assert(false);
+        }
+        assert(d.transitions==(listener?0u:3u) && d.rxMoves==(listener?0u:2u));
+        assert(d.masterStarts==unsigned(d.incoming) && front.active && d.incoming==run->hit());
+        auto p=read(run,book,&page.bus);
+        if (file.is_open()) {
+            const uint64_t info[]={mode,run->result.armedAt,run->result.readyDelay,run->result.biasUS};
+            file.write(reinterpret_cast<const char *>(info),sizeof info);
+            file.write(reinterpret_cast<const char *>(&p->bus),sizeof p->bus);
+            file.write(reinterpret_cast<const char *>(p.get()),lr::words*8+(d.incoming?4096*4:0));
+            assert(file);
+        }
+        assert(PXIeLiveBusReady(&p->bus)==1 && p->bus.code==code && p->contents[28]>>32==code);
+        if (listener) assert(p->bus.counter && !p->bus.enabledUS && p->bus.readyUS>=run->result.armedAt);
+        else assert(p->bus.peerOrdinal==23 && p->bus.idleChecks==2 && p->bus.releasedUS>p->bus.enabledUS);
+    }
+    puts("Live shared REF: listener, gated source, idle and step, invalid grants and route cleanup passed");
+}

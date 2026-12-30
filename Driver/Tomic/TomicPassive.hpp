@@ -146,7 +146,12 @@ template<unsigned slots> struct SlotOutcome {
         const auto &r=frontend.edge.control;
         return r.state==5 && !(r.seen&~((longLive() && slots==2 && r.records==1)?0x68u:0x28u));
     }
-    unsigned deadline() const {return heldReference ? unsigned(PXIeLiveRefHoldUS):wait.deadline();}
+    unsigned deadline() const {
+        // Keep the entire transmitter interval inside the receiver's arm.
+        if (heldReference && pxieLiveBusRole(frontend.edge.io.code)==PXIeLiveBusSource)
+            return PXIeLiveRefHoldUS-PXIeLiveBusReserveUS;
+        return heldReference ? unsigned(PXIeLiveRefHoldUS):wait.deadline();
+    }
     unsigned grace() const {return heldReference ? 20000u:10000u;}
     unsigned period(unsigned elapsedPolls=PXIeLiveRefQuickPolls) const {
         if (heldReference && parked)

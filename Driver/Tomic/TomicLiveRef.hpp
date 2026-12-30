@@ -5,6 +5,7 @@
 #include "../../Shared/Headers/RollingRing.h"
 
 namespace topaz::analog::liveRef {
+struct BusInput;
 struct HeldInput {
     static constexpr bool paired=false;
     const PXIeLiveRefControl *control=nullptr;
@@ -24,6 +25,9 @@ static_assert(2u*(PXIeLiveRefHoldUS/PXIeLiveRefSteadyUS+2u+PXIeLiveRefQuickPolls
 static_assert(uint64_t(PXIeLiveRefStrideLimit)*PXIeCrossStride>(PXIeLiveRefHoldUS+20000ull)*10000);
 }
 namespace topaz::dma::link {
+template<class P,class T,unsigned N>
+inline constexpr uint32_t prepareLimitUS<analog::passive::Transfer<P,T,analog::liveRef::BusInput,N>> =
+    PXIeLiveRefHoldUS+500000u;
 // Only the pre-master wait may grow. The transfer, STOP and cleanup
 // watchdogs are identical to the short passive path.
 template<class P,class T>
@@ -46,17 +50,19 @@ using Reader=fast::SlotReader<1>;
 // The publisher is outside the frame. Only the host can acknowledge
 // a copied frame using its distinct, writable control descriptor.
 struct Page {
-    uint64_t contents[PXIeLiveRefTrailerOffset/8]{};
+    uint64_t contents[PXIeLiveBusOffset/8]{};
+    PXIeLiveBusStamp bus{};
     PXIeLiveRefTrailer trailer{};
     void clear() {__builtin_memset(contents,0,sizeof contents);}
 };
 constexpr unsigned tile=PXIeLiveRefTile, limit=PXIeLiveRefLimit*tile;
 constexpr unsigned words=PXIeLiveRefWords, overlap=PXIeStreamOverlap/8;
 static_assert(sizeof(Page)>=(words+limit)*8 && words==32 && tile==2048);
+static_assert(__builtin_offsetof(Page,bus)==PXIeLiveBusOffset && sizeof(PXIeLiveBusStamp)==64);
 static_assert(sizeof(Page)==PXIeLiveRefDataBytes && __builtin_offsetof(Page,trailer)==PXIeLiveRefTrailerOffset &&
               PXIeLiveRefTrailerOffset+sizeof(PXIeLiveRefTrailer)==PXIeLiveRefDataBytes);
 static_assert(Reader::span==2u*PXIeCrossStride && overlap==32);
-static_assert(PXIeLiveRefPairWords==40 && (PXIeLiveRefPairWords+2u*limit)*8<=PXIeLiveRefTrailerOffset);
+static_assert(PXIeLiveRefPairWords==40 && (PXIeLiveRefPairWords+2u*limit)*8<=PXIeLiveBusOffset);
 
 // Only empty object shells live across an ACK. There are distinct sets for
 // timestamps, the witness and the chosen frame size. Never hold a Mapping,
@@ -148,6 +154,9 @@ struct Choice {
             p.levelUV%2500 || p.levelUV< -250000 || p.levelUV>250000 ||
             (key&~0xc00u)!=pxieInputSetpoint(1000,p.levelUV/2500,p.input,p.rising,PXIeStampAPI)) return false;
         const int32_t width=int32_t(pxieInputHysteresisPercent(key));
+        const auto role=pxieLiveBusRole(io);
+        if (role && (!PXIeSharedClock || !batch || !quarter || incomplete || traverse ||
+            (role==PXIeLiveBusListener && (test || !hold)))) return false;
         if (clockSource()) {
             if (test || !hold || batch || dual || !quarter || incomplete || traverse ||
                 pxieLiveClockKey(clockSource(),pxieLiveClockHz(io))!=io) return false;
@@ -330,6 +339,104 @@ struct DisconnectedStep {
     }
 };
 
+// The two DriverKit instances do not share a BAR, DMA page or clock
+// counter. The host relays the listener's state-5 ticket once per arm.
+// Only the actual FPGA ReferenceTrigger can cross the backplane.
+struct BusInput {
+    // Reference::paired identifies the legacy, large Buffer acquisition.
+    static constexpr bool paired=false;
+    static constexpr uint32_t exportRX=0x640148,enable=0x2322,disable=0x2022;
+    const PXIeLiveRefControl *control;
+    PXIeLiveBusStamp *stamp;
+    uint32_t ordinal;
+    bool test;
+    bool ready=false;
+    template<class Run> bool sample(Run &t) {
+        auto &b=t.b;
+        auto &c=b.c;
+        if (b.e.io.backplane() && !ready && b.r.state!=3) {
+            uint32_t out=dma::missing;
+            uint64_t raw=0,records=0;
+            if (b.r.state!=5 || !b.serial.command(2) ||
+                !c.counts(raw,records) || records || raw<64 || raw%8 ||
+                raw>=t.out.cursorBound() || !c.get(trigger::tx,out) || out) return false;
+            stamp->readyUS=c.timer.nowUS();
+            stamp->counter=raw;
+            if (!stamp->readyUS || stamp->readyUS<t.out.armedAt) return false;
+            ready=true;
+            PXIeLiveBusPublish(stamp,ordinal);
+        }
+        return test ? DisconnectedStep{}.sample(t):HeldInput{control}.sample(t);
+    }
+    template<class Run> bool acquire(Run &t) {
+        auto &b=t.b;
+        auto &c=b.c;
+        auto &io=b.e.io;
+        const auto role=pxieLiveBusRole(io.code);
+        if (!control || !stamp || !ordinal || !t.out.parked || !t.out.longLive() ||
+            !b.e.fixedSelection() || !b.serial.command(2) || !io.checked ||
+            io.plan.pin || io.plan.event || io.plan.clockOut || io.plan.dcSlot ||
+            io.baseClock!=PXIeClockControl || b.e.before.route || b.e.active.output ||
+            PXIeLiveBusReady(stamp)>=ordinal) return b.r.fail(record::Error::context);
+        stamp->code=io.code;
+        if (role==PXIeLiveBusListener) {
+            if (test || !io.backplane() || io.rx()!=trigger::selected || !t.out.heldReference ||
+                PXIeLiveBusPermit(control)) return b.r.fail(record::Error::mode);
+            const bool result=t.observe();
+            if (!ready || PXIeLiveBusReady(stamp)!=ordinal || stamp->code!=io.code)
+                return b.r.fail(record::Error::context);
+            return result;
+        }
+        if (role!=PXIeLiveBusSource || io.plan.digital || io.rx()!=analogRx ||
+            t.out.heldReference==test || (test && io.plan.bnc) ||
+            PXIeLiveBusPermit(control)!=ordinal) return b.r.fail(record::Error::mode);
+        const auto peer=PXIeLiveBusPeerOrdinal(control);
+        const auto began=PXIeLiveBusPeerTime(control);
+        const auto now=c.timer.nowUS();
+        uint32_t tx=dma::missing;
+        if (!peer || !began || now<began || now-began>=PXIeLiveBusLeadUS ||
+            !c.get(trigger::tx,tx) || tx || PXIeLiveBusPermit(control)!=ordinal ||
+            PXIeLiveBusPeerOrdinal(control)!=peer || PXIeLiveBusPeerTime(control)!=began)
+            return b.r.fail(record::Error::context);
+        stamp->peerOrdinal=peer;
+        stamp->peerReadyUS=began;
+        // Install the route on the disarmed comparator. Waiting for the
+        // first CPU poll after ARM loses a fast edge on the other card.
+        if (!c.put(trigger::rx,exportRX)) return false;
+        const auto at=c.timer.nowUS();
+        const bool attempted=at>=now && at-began<PXIeLiveBusLeadUS &&
+                             c.put(trigger::tx,enable);
+        if (attempted) stamp->enabledUS=at;
+        bool active=attempted && c.get(trigger::tx,stamp->enableRead) &&
+            (!stamp->enableRead || stamp->enableRead==enable);
+        bool result=active && (test ? DisconnectedStep{}.acquire(t):t.observe());
+        // Failure and STOP follow the same deassert, clear and check path.
+        // Timestamp DMA is still at zero credit throughout.
+        if (c.lost || c.cleaning || !b.serial.command(2)) return b.r.fail(record::Error::restore);
+        c.cleaning=true;
+        c.cleanupStart=c.timer.nowUS();
+        bool off=!attempted || c.put(trigger::tx,disable);
+        if (!c.lost && attempted) off=c.put(trigger::tx,0) && off;
+        stamp->idleChecks=0;
+        for (unsigned i=0;i<2 && !c.lost;++i) {
+            if (c.get(trigger::tx,tx) && !tx) ++stamp->idleChecks;
+            else off=false;
+        }
+        off=off && stamp->idleChecks==2 && c.put(trigger::rx,analogRx);
+        stamp->releasedUS=c.timer.nowUS();
+        c.cleaning=false;
+        if (!off) return b.r.fail(record::Error::restore);
+        if (!active || t.out.armedAt<at || t.out.armedAt-began>=PXIeLiveBusLeadUS ||
+            stamp->releasedUS<t.out.armedAt || stamp->releasedUS-began>=PXIeLiveRefHoldUS ||
+            PXIeLiveBusPermit(control)!=ordinal || PXIeLiveBusPeerOrdinal(control)!=peer ||
+            PXIeLiveBusPeerTime(control)!=began) return b.r.fail(record::Error::context);
+        PXIeLiveBusPublish(stamp,ordinal);
+        return result;
+    }
+};
+static_assert(PXIeLiveBusLeadUS+20000<PXIeLiveBusReserveUS);
+static_assert(BusInput::exportRX==0x640148 && (BusInput::exportRX&analogRx)==analogRx);
+
 // Allocated off the DriverKit stack. Only copy to client memory after the
 // event proof, witness, each seam, and the entire last DMA have passed.
 template<unsigned N> struct Series {
@@ -382,9 +489,13 @@ template<unsigned N> struct Series {
     template<class PCI,class Timer,class Backend>
     void acquire(PCI *pci,uint8_t bar,Timer &timer,uint32_t *online,const calibration::Result *cal,
                  const analog::Sweep *prior,Backend &backend,const PXIeLiveRefControl *control=nullptr,
-                 sense::HeldFront *front=nullptr) {
+                 sense::HeldFront *front=nullptr,PXIeLiveBusStamp *stamp=nullptr) {
         if ((choice.hold || choice.batch)!=(control!=nullptr) || choice.batch!=(front!=nullptr)) return;
-        if (choice.hold) arm<HeldInput>(pci,bar,timer,online,cal,prior,backend,front,HeldInput{control});
+        if (pxieLiveBusRole(choice.io)) {
+            if (!stamp || !front || !control) return;
+            arm<BusInput>(pci,bar,timer,online,cal,prior,backend,front,
+                          BusInput{control,stamp,choice.ordinal,choice.test});
+        } else if (choice.hold) arm<HeldInput>(pci,bar,timer,online,cal,prior,backend,front,HeldInput{control});
         else if (choice.test) arm<DisconnectedStep>(pci,bar,timer,online,cal,prior,backend,front);
         else arm<passive::LocalInput>(pci,bar,timer,online,cal,prior,backend,front);
         if (front && (!front->active || !front->matchesView(result.frontend.edge))) stage=2;
@@ -531,6 +642,16 @@ template<unsigned N> struct Series {
             header[38]=result.secondCursor;
             header[39]=pair(result.secondTestUS,result.secondBiasUS);
         }
+        const auto role=pxieLiveBusRole(choice.io);
+        const auto &proof=page.bus;
+        if (role && (PXIeLiveBusReady(&proof)!=choice.ordinal || proof.code!=choice.io || proof.reserved ||
+            (role==PXIeLiveBusListener ?
+              (!proof.readyUS || proof.counter<64 || proof.counter%8 || proof.counter>=result.cursorBound() ||
+               proof.peerReadyUS || proof.enabledUS || proof.releasedUS || proof.peerOrdinal || proof.enableRead || proof.idleChecks):
+              (proof.readyUS || proof.counter || !proof.peerReadyUS || !proof.peerOrdinal ||
+               proof.enabledUS<proof.peerReadyUS || proof.enabledUS>result.armedAt ||
+               proof.releasedUS<result.armedAt || proof.releasedUS-proof.peerReadyUS>=PXIeLiveRefHoldUS ||
+               (proof.enableRead && proof.enableRead!=BusInput::enable) || proof.idleChecks!=2)))) return false;
         page.clear();
         auto *dst=reinterpret_cast<unsigned char *>(page.contents);
         if (n) for (unsigned j=0;j<N;++j)

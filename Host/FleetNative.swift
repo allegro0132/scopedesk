@@ -87,6 +87,7 @@ extension Chassis {
                     [175,300].contains(preset.bandMHz) && !previousLive && readyForInput
                 let refFront=(live && preset.field==PXIeRollingFront) || wide
                 result.supportsLiveIO2=p["LiveIOProtocol"]==2 && refFront
+                result.supportsLiveBus=result.supportsLiveIO2 && p["LiveBusProtocol"]==Int(PXIeLiveBusProtocol)
                 let standard=p["VolatileCalProtocol"]==1 && preset.field==PXIeRollingFront
                 result.supportsInternalCal=standard || (wide && p["VolatileCalProtocol"]==1 &&
                     p["VolatileBandCalProtocol"]==1)

@@ -882,6 +882,7 @@ import Foundation
         let survey=try toneChecks(id)
         let coreMap=try coreMapChecks(id)
         try balanceChecks(survey,coreMap)
+        try liveBus(file,id,config)
         try external(file,id,config)
         try frontIO(file,id,config,band:20)
         var bands:[(UInt32?,StreamFrontPlan)]=[(nil,config)]

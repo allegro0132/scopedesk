@@ -1,0 +1,236 @@
+#if PXIE_NATIVE_DESK && os(macOS)
+import Foundation
+import Darwin
+
+/// Only a notification of actual state 5 can allow a source arm. Never
+/// pass pointers between workers, even when both endpoints are local.
+/// Both copies must be checked before releasing either ACK. For the next
+/// round release the receiving ACK first, then wait for the new ticket.
+final class LiveBusExchange:@unchecked Sendable {
+    let plan:LiveBusPlan
+    let stop=StreamStop(),listenerStop=StreamStop()
+    private let parent:StreamStop
+    private let submit:@Sendable (LiveBusFrame)->Bool
+    private let condition=NSCondition()
+    private var ended=false
+    private var error:(FleetBinding,Error)?
+    private var ready:(number:UInt32,time:UInt64)?
+    private var granted:(number:UInt32,time:UInt64)?
+    private var pending:(LiveRefFrame,PXIeLiveBusStamp)?
+    private var prior:LiveBusFrame.Anchor?
+    private var started=Set<FleetBinding>()
+    private var arriving=Set<FleetBinding>()
+    private var round=0
+
+    init(_ plan:LiveBusPlan,parent:StreamStop,receive:@escaping @Sendable (LiveBusFrame)->Bool) {
+        self.plan=plan;self.parent=parent;submit=receive
+    }
+    private func close() {
+        ended=true
+        condition.broadcast()
+    }
+    func abort(_ id:FleetBinding?=nil,_ reason:Error?=nil) {
+        condition.lock()
+        if let id,let reason,error==nil {error=(id,reason)}
+        close()
+        condition.unlock()
+        stop.request()
+        listenerStop.request()
+    }
+    var failure:(FleetBinding,Error)? {
+        condition.lock();defer {condition.unlock()}
+        return error
+    }
+    private func wait(_ us:Int,until test:()->Bool)throws {
+        let until=DispatchTime.now()+(.microseconds(us))
+        while !ended && !test() {
+            if parent.requested {close();return}
+            guard DispatchTime.now()<until else {
+                throw ScopeError("Shared trigger handshake timed out")
+            }
+            _=condition.wait(until:Date(timeIntervalSinceNow:0.003))
+        }
+    }
+    /// Before the first hardware call both clients must have completed
+    /// inventory, calibration and mapping. No device has a DMA grant.
+    func join(_ s:LiveRefSettings)throws->Bool {
+        condition.lock();defer {condition.unlock()}
+        guard s==plan.source || s==plan.listener,
+              started.insert(s.id).inserted else {throw LiveRefFrame.invalid}
+        condition.broadcast()
+        try wait(3_000_000) {started.count==2}
+        if parent.requested {close()}
+        return !ended
+    }
+    func permit(_ ordinal:Int,_ control:UnsafeMutablePointer<PXIeLiveRefControl>)throws->Bool {
+        condition.lock();defer {condition.unlock()}
+        try wait(prior==nil ? 1_000_000:155_000) {ready != nil}
+        if parent.requested {close()}
+        guard !ended else {return false}
+        let previous=PXIeLiveBusPermit(control)
+        guard let ready,granted==nil,let value=UInt32(exactly:ordinal),value>0,
+              previous==0 || previous==value-1,prior.map({$0.ordinal+1==ordinal}) != false,
+              PXIeLiveRefCancelled(control)==0 else {throw LiveRefFrame.invalid}
+        PXIeLiveBusGrant(control,value,ready.number,ready.time)
+        granted=ready
+        self.ready=nil
+        return true
+    }
+    func poll(_ setup:LiveRefSettings,_ pointer:UnsafePointer<PXIeLiveBusStamp>,
+              ordinal:Int,previous:UInt32)throws {
+        if parent.requested {abort();return}
+        guard setup.io.bus == .listener else {return}
+        let marker=PXIeLiveBusReady(pointer)
+        if marker==0 || marker==previous {return}
+        guard marker==ordinal else {throw LiveRefFrame.invalid}
+        condition.lock();defer {condition.unlock()}
+        if ended || ready?.number==marker || granted?.number==marker {return}
+        // Read only fields published by the state-5 release. The terminal
+        // receipt may still be pending at this point.
+        let stamp=pointer.pointee
+        guard ready==nil,granted==nil,stamp.readyUS>0,stamp.counter>=64,stamp.counter%8==0,
+              stamp.counter<UInt64(PXIeLiveRefStrideLimit)*UInt64(PXIeCrossStride),
+              stamp.code==plan.listener.io.key,setup==plan.listener,
+              prior.map({$0.peerOrdinal+1==ordinal && $0.rxExit<stamp.readyUS}) != false,
+              PXIeLiveBusReady(pointer)==marker else {throw LiveRefFrame.invalid}
+        ready=(marker,stamp.readyUS)
+        condition.broadcast()
+    }
+    func accept(_ f:LiveRefFrame,_ stamp:PXIeLiveBusStamp)throws->Bool {
+        condition.lock();defer {condition.unlock()}
+        guard !ended else {return false}
+        guard (f.settings==plan.source || f.settings==plan.listener),
+              arriving.insert(f.settings.id).inserted else {throw LiveRefFrame.invalid}
+        if let other=pending {
+            let lead=f.settings==plan.source
+            let matched=try LiveBusFrame(plan:plan,source:lead ? f:other.0,listener:lead ? other.0:f,
+                    sent:lead ? stamp:other.1,received:lead ? other.1:stamp,after:prior)
+            guard let token=granted,token.number==matched.rx.ordinal,token.time==matched.rx.readyUS else {
+                throw LiveRefFrame.invalid
+            }
+            prior=matched.anchor
+            pending=nil
+            granted=nil
+            arriving.removeAll(keepingCapacity:true)
+            round+=1
+            let more=submit(matched)
+            if !more || parent.requested || matched.cancelled {close()}
+            condition.broadcast()
+        } else {
+            guard granted != nil else {throw LiveRefFrame.invalid}
+            pending=(f,stamp)
+            let expected=round
+            try wait(415_000) {round>expected}
+        }
+        return !ended
+    }
+}
+
+enum LiveBusRun {
+    static func run(_ plan:LiveBusPlan,stop:StreamStop,generation:UUID,
+                    receive:@escaping @Sendable (LiveBusFrame)->Bool)throws {
+        try SD200Plan.checkedHost()
+        let owner=FleetNative.coordinator
+        let lease=try owner.begin(.sharedReference(plan.source.id,plan.listener.id),
+            inventory:Chassis.scan().fleetDevices(),generation:generation)
+        var failures=[FleetBinding:String]()
+        defer {owner.finish(lease,failures:failures)}
+        let lock=try FleetReservation(plan.devices,shared:true)
+        defer {withExtendedLifetime(lock) {}}
+        let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
+                                                           reason:"ScopeDesk shared trigger")
+        defer {ProcessInfo.processInfo.endActivity(activity)}
+        guard !stop.requested else {return}
+        let link=LiveBusExchange(plan,parent:stop,receive:receive)
+        let done=DispatchGroup()
+        for settings in [plan.listener,plan.source] {
+            let id=settings.id
+            done.enter()
+            let thread=Thread {
+                defer {done.leave()}
+                do {
+                    try TopazClient(module:id).liveReference(settings,lease:lease,
+                        stop:settings.io.bus == .source ? link.stop:link.listenerStop,bus:link) { _ in
+                            throw LiveRefFrame.invalid
+                        }
+                } catch {link.abort(id,error)}
+            }
+            thread.name="ScopeDesk.Live."+id.label
+            thread.qualityOfService = .userInitiated
+            thread.start()
+        }
+        done.wait()
+        if let (id,error)=link.failure {
+            if let why=lease.failure(error,for:id) {failures[id]=why}
+            throw error
+        }
+        try SD200Plan.checkedHost()
+    }
+}
+enum LiveBusCLI {
+    struct Arm:Encodable {
+        let sequence:Int,hit:Bool,cancelled:Bool,partial:Bool
+        let a,b:LiveBusReceipt
+        let sourceCycle,listenerCycle:LiveRefCycle?
+        let sourceHeader,listenerHeader:[String]
+        let tickErrors:[Int]
+        let sourceFirst,listenerFirst:UInt64?
+        let sourceREF,listenerREF:UInt64?
+        let sourceAtREF:Double?
+        let sourceTripMV:Double
+        let listenerLeadUS:UInt64
+        init(_ f:LiveBusFrame) {
+            sequence=f.sequence;hit=f.hit;partial=f.partial;cancelled=f.cancelled
+            a=f.tx;b=f.rx;sourceCycle=f.source.cycle;listenerCycle=f.listener.cycle
+            sourceHeader=f.source.header.map {"0x"+String($0,radix:16)}
+            listenerHeader=f.listener.header.map {"0x"+String($0,radix:16)}
+            tickErrors=f.intervalErrors
+            sourceFirst=f.source.firstFrame?.reference;listenerFirst=f.listener.firstFrame?.reference
+            sourceREF=f.source.timing?.referenceTicks;listenerREF=f.listener.timing?.referenceTicks
+            sourceAtREF=f.source.measuredAtRef;sourceTripMV=f.source.estimatedTripMV
+            listenerLeadUS=f.listenerLeadUS
+        }
+    }
+    struct Result:Encodable {
+        let source,listener:FleetBinding
+        let input:String,rising:Bool,programmedMV:Double
+        let points:Int,segments:Int,diagnostic:Bool,bandMHz:Int
+        let arms:[Arm]
+        let route="PXI_Trig0",reference="PXI_Clk10"
+        let samplePhaseVerified=false
+    }
+    private final class Log:@unchecked Sendable {
+        private let lock=NSLock()
+        private var rows=[Arm]()
+        func append(_ f:LiveBusFrame,max:Int)->Bool {
+            lock.withLock {rows.append(Arm(f));return rows.count<max}
+        }
+        var arms:[Arm] {lock.withLock {rows}}
+    }
+    static func parse(_ args:[String],lead:FleetBinding,peer:FleetBinding)throws->(LiveBusPlan,Int) {
+        guard (13...18).contains(args.count),["live-bus","live-bus-test-disconnected"].contains(args[0]),
+              ["0","1","trig"].contains(args[7]) else {throw LiveRefFrame.invalid}
+        let test=args[0]=="live-bus-test-disconnected"
+        var request=[test ? "live-ref-bench-disconnected":"live-ref-fast"]
+        request.append(contentsOf:args[1...3])
+        request.append(contentsOf:args.dropFirst(7))
+        let (setup,n)=try LiveRefCLI.settings(request,id:lead)
+        return (try LiveBusPlan(setup,listener:peer),n)
+    }
+    static func run(_ args:[String],stop:StreamStop)throws->Result {
+        guard (13...18).contains(args.count) else {throw LiveRefFrame.invalid}
+        let lead=try LiveRefCLI.pin(args)
+        let peer=try LiveRefCLI.pin([args[0]]+Array(args[4...6]))
+        let (plan,n)=try parse(args,lead:lead,peer:peer)
+        let records=Log()
+        try LiveBusRun.run(plan,stop:stop,generation:FleetNative.coordinator.generation) { f in
+            records.append(f,max:n)
+        }
+        let arms=records.arms
+        guard arms.count==n || stop.requested || arms.last?.cancelled==true else {throw LiveRefFrame.invalid}
+        let f=plan.source
+        return Result(source:f.id,listener:peer,input:f.io.label(f.input),rising:f.rising,programmedMV:f.programmedMV,
+                      points:f.points,segments:f.segments,diagnostic:f.diagnostic,bandMHz:f.io.bandwidth,arms:arms)
+    }
+}
+#endif

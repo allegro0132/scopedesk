@@ -152,6 +152,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var supportsLiveIO2=false
     var supportsClockCheck=false
     var supportsLiveClock=false
+    var supportsLiveBus=false
     func supports(_ plan:FleetPlan,_ member:FleetPlan.Member) -> Bool {
         if let settings=member.setup,settings.preset != front {return false}
         if let spec=plan.buffer {
@@ -312,7 +313,7 @@ struct FleetPlan: Identifiable, Equatable, Codable, Sendable {
 /// A retiring binding holds its slot until the receiver has really exited.
 final class FleetCoordinator: @unchecked Sendable {
     enum Operation: Sendable, Equatable {
-        case initialize, reset, liveReference, capture(FleetPlan)
+        case initialize, reset, liveReference, sharedReference(FleetBinding,FleetBinding), capture(FleetPlan)
     }
     final class Lease: @unchecked Sendable, Identifiable {
         let id = UUID()
@@ -459,6 +460,14 @@ final class FleetCoordinator: @unchecked Sendable {
                 guard let device else {throw ScopeError("Select one module")}
                 requested = [device]
                 if operation == .liveReference {bytes=16*1024*1024}
+            case .sharedReference(let lead,let follow):
+                guard device==nil,lead.valid,follow.valid,lead.switchID==follow.switchID,
+                      lead.controller==follow.controller,lead.port != follow.port,
+                      lead.registryID != follow.registryID,lead.serviceID != follow.serviceID,lead.bdf != follow.bdf
+                else {throw ScopeError("Choose two different modules on the same chassis")}
+                requested=[lead,follow]
+                trigger=lead.switchID
+                bytes=32*1024*1024
             case .capture(let plan):
                 try plan.validate()
                 guard plan.routeAvailable(in:scanned) else {
@@ -493,6 +502,11 @@ final class FleetCoordinator: @unchecked Sendable {
                     guard row.state == .cold else {throw ScopeError("\(id.label) is not cold")}
                 case .reset:
                     guard row.canReset else {throw ScopeError("\(id.label) cannot be safely reset")}
+                case .sharedReference:
+                    guard row.state == .ready,row.referenceLocked,row.liveRefAvailable,row.supportsLiveBus,
+                          let preset=row.front,requested.allSatisfy({ member in
+                              scanned.first(where:{$0.id==member})?.front==preset
+                          }) else {throw ScopeError("Both modules need matching inputs and shared trigger support")}
                 case .liveReference:
                     guard row.state == .ready, row.referenceLocked, row.liveRefAvailable else {
                         throw ScopeError("\(id.label) needs a live reference receiver and a verified 1 Vpp high-impedance setup")

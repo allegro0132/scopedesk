@@ -3538,15 +3538,16 @@ extension TopazClient {
     /// so cancellation prevents a new arm without tearing down an active map.
     func liveReference(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,
                        calibration:LiveRefCalibrationRun?=nil,
-                       board:NativeBoardCalibration?=nil,
+                       board:NativeBoardCalibration?=nil,bus:LiveBusExchange?=nil,
                        receive:(LiveRefFrame)throws->Bool) throws {
         // One lease, one beginTransfer, disjoint mappings per DC level.
         // The device must have released each parked front and control
         // page before the next point or comparator may begin.
         var first=true
+        guard bus==nil || (board==nil && calibration==nil) else {throw SD200Plan.changed}
         guard let board else {
             try liveRefSession(settings,lease:lease,stop:stop,first:&first,
-                               calibration:calibration,receive:receive)
+                               calibration:calibration,bus:bus,receive:receive)
             return
         }
         guard calibration==nil,settings==board.first,settings.id==module,
@@ -3676,10 +3677,18 @@ extension TopazClient {
     }
 
     private func liveRefSession(_ settings:LiveRefSettings,lease:FleetCoordinator.Lease,stop:StreamStop,
-                       first:inout Bool,calibration:LiveRefCalibrationRun?,core:CoreTrial?=nil,
+                       first:inout Bool,calibration:LiveRefCalibrationRun?,core:CoreTrial?=nil,bus:LiveBusExchange?=nil,
                        receive:(LiveRefFrame)throws->Bool) throws {
-        guard let module,module==settings.id,name=="A",lease.operation == .liveReference,
-              lease.devices==[module],settings.choice != nil else {throw SD200Plan.changed}
+        guard let module,module==settings.id,name=="A",settings.choice != nil else {throw SD200Plan.changed}
+        if let bus {
+            let plan=bus.plan
+            guard lease.operation == .sharedReference(plan.source.id,plan.listener.id),lease.devices==plan.devices,
+                  core==nil,calibration==nil,settings.io.bus != nil,
+                  settings==plan.source || settings==plan.listener else {throw SD200Plan.changed}
+        } else {
+            guard settings.io.bus==nil,lease.operation == .liveReference,lease.devices==[module]
+            else {throw SD200Plan.changed}
+        }
         let scan=try Chassis.scan(),card=try target(scan,cold:false)
         let p=card.probe,epoch=p["RollingRound"] ?? 0
         guard let preset=settings.io.frontPreset,TomicFrontPreset(snapshot:p)==preset,
@@ -3688,6 +3697,7 @@ extension TopazClient {
                     (p["VolatileBandCalProtocol"]==1 && p["VolatileCalProtocol"]==1)))
         else {throw SD200Plan.changed}
         if settings.io.needsIO2,p["LiveIOProtocol"] != 2 {throw SD200Plan.changed}
+        if bus != nil,p["LiveBusProtocol"] != Int(PXIeLiveBusProtocol) {throw SD200Plan.changed}
         if let q=settings.io.clockInput {
             guard q.qualified(p),calibration==nil else {throw ClockCheck.unqualified}
         }
@@ -3728,7 +3738,7 @@ extension TopazClient {
         guard let address=UnsafeRawPointer(bitPattern:UInt(map.address)),
               try target(Chassis.scan(),cold:false)==card else {throw SD200Plan.changed}
         let selector=settings.diagnostic ? PXIeLiveRefSelfTest:PXIeLiveRef
-        lease.onStop(module) {stop.request()}
+        lease.onStop(module) {if let bus {bus.abort()} else {stop.request()}}
         let control=(settings.hold || settings.batch) ? try RingMapping(conn,payload:false,refControl:true):nil
         if let control {
             guard control.address+UInt64(PXIeRingPage)<=map.address ||
@@ -3754,8 +3764,13 @@ extension TopazClient {
             if settings.batch {
                 guard let control,let word=UnsafeMutablePointer<PXIeLiveRefControl>(bitPattern:UInt(control.address))
                     else {throw LiveRefFrame.invalid}
+                if let bus {
+                    guard ordinal==initialOrdinal else {throw LiveRefFrame.invalid}
+                    if try !bus.join(settings) {break}
+                    if settings.io.bus == .source,try !bus.permit(ordinal+1,word) {break}
+                }
                 let (frame,again)=try LiveRefDrain.run(decoder:decoder,control:word,address:address,
-                    first:ordinal+1,prior:prior,stop:stop,call:{
+                    first:ordinal+1,prior:prior,stop:stop,bus:bus,call:{
                         try self.call(conn,card,selector,count:16,sequence:ticket,route:settings.io.scalar)
                     },receive:receive)
                 let bound=try Chassis.scan().fleetEndpoint(module)

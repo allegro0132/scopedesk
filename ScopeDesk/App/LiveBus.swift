@@ -1,0 +1,116 @@
+import Foundation
+
+/// Both inputs remain local to their respective module. Only the
+/// source comparator's reference event is shared over PXI_Trig0.
+struct LiveBusPlan:Sendable,Equatable {
+    let source,listener:LiveRefSettings
+    var devices:[FleetBinding] {[source.id,listener.id]}
+
+    init(_ setup:LiveRefSettings,listener id:FleetBinding)throws {
+        let a=setup.id
+        guard a.valid,id.valid,a.switchID==id.switchID,a.controller==id.controller,
+              a.port != id.port,a.registryID != id.registryID,a.serviceID != id.serviceID,a.bdf != id.bdf,
+              setup.batch,setup.quarter>0,!setup.traverse,!setup.incompleteTest,
+              setup.io.bus==nil,setup.io.clockInput==nil,!setup.io.drives,setup.io.pin==0,
+              setup.io.dcSlot==nil,!setup.io.digital,setup.choice != nil else {throw LiveRefFrame.invalid}
+        var lead=setup
+        lead.io.bus = .source
+        let listen=LiveRefSettings(id:id,input:0,rising:true,steps:0,points:setup.points,
+            hold:true,batch:true,quarter:setup.quarter,dual:setup.dual,holdoff:setup.holdoff,
+            io:LiveRefIO(bus:.listener,bandMHz:setup.io.bandMHz))
+        guard lead.choice != nil,listen.choice != nil else {throw LiveRefFrame.invalid}
+        source=lead;listener=listen
+    }
+}
+
+/// Evidence is bound to each arm. A listener-ready notification only
+/// permits starting the source. It cannot publish or complete a pair.
+struct LiveBusReceipt:Sendable,Encodable,Equatable {
+    let ordinal,peerOrdinal:Int
+    let readyUS,counter,peerReadyUS,enabledUS,releasedUS:UInt64
+    let code,enableRead,idleChecks:UInt32
+    init(_ t:PXIeLiveBusStamp,frame f:LiveRefFrame)throws {
+        let bad=LiveRefFrame.invalid
+        guard let role=f.settings.io.bus,let cycle=f.cycle,cycle.ordinal==f.ordinal,
+              t.code==f.settings.io.key,t.reserved==0,t.readyOrdinal==f.ordinal,f.ordinal>0 else {throw bad}
+        switch role {
+        case .listener:
+            guard t.peerOrdinal==0,t.peerReadyUS==0,t.enabledUS==0,t.releasedUS==0,
+                  t.idleChecks==0,t.enableRead==0,t.readyUS>=cycle.armedUS,
+                  t.readyUS<=cycle.observedUS,t.counter>=64,t.counter%8==0,
+                  t.counter<UInt64(PXIeLiveRefStrideLimit)*UInt64(PXIeCrossStride) else {throw bad}
+        case .source:
+            guard t.readyUS==0,t.counter==0,t.peerOrdinal>0,t.peerReadyUS>0,
+                  t.peerReadyUS<=t.enabledUS,t.enabledUS<=cycle.armedUS,
+                  cycle.beganUS<=t.enabledUS,cycle.armedUS-t.peerReadyUS<UInt64(PXIeLiveBusLeadUS),
+                  cycle.observedUS<=t.releasedUS,t.releasedUS<=cycle.capturedUS,
+                  t.releasedUS-t.peerReadyUS<UInt64(PXIeLiveRefHoldUS),
+                  t.enableRead==0 || t.enableRead==0x2322,t.idleChecks==2 else {throw bad}
+        }
+        ordinal=f.ordinal;peerOrdinal=Int(t.peerOrdinal)
+        readyUS=t.readyUS;counter=t.counter;peerReadyUS=t.peerReadyUS
+        enabledUS=t.enabledUS;releasedUS=t.releasedUS;code=t.code
+        enableRead=t.enableRead;idleChecks=t.idleChecks
+    }
+}
+
+struct LiveBusFrame:Sendable {
+    let source,listener:LiveRefFrame
+    let tx,rx:LiveBusReceipt
+    // The difference of consecutive REF intervals in the two independent
+    // timebases. A common trigger is not a measurement of sample skew.
+    let intervalErrors:[Int]
+    let sequence:Int
+    var hit:Bool {source.hit}
+    var cancelled:Bool {source.cancelled || listener.cancelled}
+    var partial:Bool {source.partial}
+    var listenerLeadUS:UInt64 {tx.enabledUS-rx.readyUS}
+    struct Anchor:Sendable {
+        let ordinal,peerOrdinal,sequence:Int
+        let txTick,rxTick:UInt64
+        let txExit,rxExit:UInt64
+    }
+    let anchor:Anchor
+    init(plan:LiveBusPlan,source a:LiveRefFrame,listener b:LiveRefFrame,
+         sent:PXIeLiveBusStamp,received:PXIeLiveBusStamp,after prior:Anchor?)throws {
+        let bad=LiveRefFrame.invalid
+        guard a.settings==plan.source,b.settings==plan.listener,let c=a.cycle,let d=b.cycle,
+              a.header.count==a.settings.headerWords,b.header.count==b.settings.headerWords,
+              a.hit==b.hit,a.partial==b.partial,a.segment==b.segment,
+              (a.firstFrame != nil)==(b.firstFrame != nil),
+              a.hit ? (a.points==a.settings.points && b.points==a.points):a.points==0 && b.points==0,
+              !a.hit || (!a.cancelled && !b.cancelled) else {throw bad}
+        tx=try LiveBusReceipt(sent,frame:a)
+        rx=try LiveBusReceipt(received,frame:b)
+        guard tx.peerOrdinal==rx.ordinal,tx.peerReadyUS==rx.readyUS,
+              c.armedUS<=d.observedUS || (a.cancelled && b.cancelled),
+              a.hit || a.cancelled || b.cancelled || tx.releasedUS<=d.observedUS else {throw bad}
+        if let p=prior {
+            guard a.ordinal==p.ordinal+1,b.ordinal==p.peerOrdinal+1,
+                  p.txExit<=c.beganUS,p.rxExit<=d.beganUS,
+                  a.header[14]==p.txTick,b.header[14]==p.rxTick else {throw bad}
+        }
+        var errors=[Int]()
+        var x=prior?.txTick ?? 0,y=prior?.rxTick ?? 0
+        // A predecessor of the very first shared arm can be an unrelated
+        // local acquisition on either card. Never compare to that event.
+        var known=(prior?.sequence ?? 0)>0
+        func check(_ i:UInt64,_ j:UInt64)throws {
+            guard i>x,j>y else {throw bad}
+            if known {
+                let left=i-x,right=j-y
+                guard left<=UInt64(Int64.max),right<=UInt64(Int64.max) else {throw bad}
+                let delta=Int64(right)-Int64(left)
+                guard (-1...1).contains(delta) else {throw bad}
+                errors.append(Int(delta))
+            }
+            x=i;y=j;known=true
+        }
+        if let lead=a.firstFrame,let peer=b.firstFrame {try check(lead.reference,peer.reference)}
+        if a.hit {try check(a.reference,b.reference)}
+        let completed=(prior?.sequence ?? 0)+(a.hit ? 1:0)
+        source=a;listener=b;intervalErrors=errors;sequence=completed
+        anchor=Anchor(ordinal:a.ordinal,peerOrdinal:b.ordinal,sequence:completed,
+                      txTick:a.lastReference,rxTick:b.lastReference,txExit:c.publishedUS,rxExit:d.publishedUS)
+    }
+}

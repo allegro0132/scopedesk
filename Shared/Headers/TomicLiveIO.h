@@ -24,6 +24,7 @@ static inline uint32_t pxieLiveClockHz(uint32_t key) {
 // No pin is driven by a default or by decoding an input name.
 enum {
     PXIeFrontLocal=0, PXIeFrontTRIG=1, PXIeFrontPFI0=2, PXIeFrontPFI1=3, PXIeFrontPFI0Fine=4,
+    PXIeFrontBackplane=5,
     PXIeFrontOff=0, PXIeFrontAdvanceReady=1, PXIeFrontStartReady=2,
     PXIeFrontStarted=3, PXIeFrontDone=4, PXIeFrontEndRecord=5,
     PXIeFrontArmReady=6, PXIeFrontReferenceReady=7,
@@ -60,6 +61,21 @@ static inline uint32_t pxieLiveIOWithBand(uint32_t base,uint32_t mhz) {
     return mhz==20 ? base:0x51600000u|base|(preset&0xc000u);
 }
 
+// The chassis route is a separate protocol. No combination of pin,
+// event, clock output or diagnostic DAC flags can request a bus driver.
+// Source selects a local comparator or the dedicated TRIG input. The
+// listener is always a rising PXI_Trig0 reference without a local TDC.
+enum { PXIeLiveBusSource=1, PXIeLiveBusListener=2, PXIeLiveBusProtocol=1 };
+static inline uint32_t pxieLiveBusRole(uint32_t code) {
+    return code>>16==0x53ac ? 1u:code>>16==0x53ca ? 2u:0u;
+}
+static inline uint32_t pxieLiveBusKey(uint32_t role,uint32_t source,uint32_t filter,uint32_t mhz) {
+    const uint32_t preset=pxieTomicLivePreset(1000,mhz);
+    if (!preset || source>1 || filter>2 || (role!=1 && role!=2) ||
+        (role==2 && (source || filter))) return UINT32_MAX;
+    return (role==1 ? 0x53ac0000u:0x53ca0000u)|(preset&0xc000u)|source|(filter<<2);
+}
+
 // Disconnected diagnostic only. The opposite channel holds a known
 // internal bias while the selected comparator crosses its normal step.
 // 1..5 select -125, -62.5, 0, +62.5 and +125 mV at the ADC input.
@@ -84,25 +100,29 @@ typedef struct {
 } PXIeLiveIOPlan;
 
 static inline int pxieLiveIOSetting(uint64_t code, uint32_t key, PXIeLiveIOPlan *result) {
+    const uint32_t bus=pxieLiveBusRole((uint32_t)code);
     const uint32_t source=(code&0x1000) ? (uint32_t)PXIeFrontPFI0Fine:(uint32_t)(code&3);
     const uint32_t filter=(code>>2)&3, pin=(code>>4)&1;
     const uint32_t event=((code>>5)&7)|((code>>10)&8), clk=(code>>8)&1;
     const uint32_t dc=(code>>9)&7;
     PXIeSenseChoice setting;
     const uint32_t width=pxieInputHysteresisPercent(key);
-    if (!result || code>UINT32_MAX-1 || code!=(dc ? pxieLiveDCWithBand(dc,pxieLiveIOBand((uint32_t)code)):
+    if (!result || code>UINT32_MAX-1 || code!=(bus ?
+        pxieLiveBusKey(bus,source,filter,pxieLiveIOBand((uint32_t)code)):
+        dc ? pxieLiveDCWithBand(dc,pxieLiveIOBand((uint32_t)code)):
         pxieLiveIOWithBand(pxieLiveIOKey(source,filter,pin,event,clk),pxieLiveIOBand((uint32_t)code))) ||
         !pxieInputLevel(key,1000,&setting) || setting.input>1 || setting.rising>1 ||
+        (bus==2 && (!setting.rising || setting.input || setting.levelUV || width)) ||
         (source && setting.input) || (source>=2 && (setting.levelUV || width)) ||
         setting.levelUV%2500 || setting.levelUV < -250000 || setting.levelUV > 250000) return 0;
     __builtin_memset(result,0,sizeof *result);
-    result->source=source;
+    result->source=bus==2 ? (uint32_t)PXIeFrontBackplane:source;
     result->filter=filter;
     result->pin=pin;
     result->event=event;
     result->clockOut=clk;
     result->dcSlot=dc;
-    result->digital=source>=2;
+    result->digital=result->source>=2;
     result->bnc=source==PXIeFrontTRIG;
     result->mux=filter==PXIeTriggerRejectHF ? 1u:filter==PXIeTriggerRejectLF ? 3u:2u;
     result->routeRising=setting.rising^(filter==PXIeTriggerRejectHF);

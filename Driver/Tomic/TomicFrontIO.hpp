@@ -15,6 +15,7 @@ struct FrontIO {
             plan.mux==saved.plan.mux && plan.routeRising==saved.plan.routeRising &&
             plan.dcSlot==saved.plan.dcSlot && plan.dcDAC==saved.plan.dcDAC;
     }
+    bool backplane() const {return plan.source==PXIeFrontBackplane;}
     bool finePin() const {return plan.source==PXIeFrontPFI0Fine;}
     bool coarse() const {return plan.digital && !finePin();}
     bool reference() const {return plan.event==PXIeFrontReference;}
@@ -31,10 +32,11 @@ struct FrontIO {
         return plan.digital ? 0x200020:((code ? plan.routeRising:rising) ? 0x20002c:0x20002e);
     }
     uint32_t edge() const {return plan.routeRising ? 0x10000u:0x20000u;}
-    uint32_t rx() const {return coarse() ? edge()|(0x110u+plan.source-2u):0x200148u;}
+    uint32_t rx() const {return backplane() ? 0x10108u:coarse() ? edge()|(0x110u+plan.source-2u):0x200148u;}
     bool active(uint32_t status) const {
         // The PFI front-panel receiver returned 3 on the live status
         // port. Neither a PXI_Trig0 listener nor the idle word proves it.
+        if (backplane()) return status==0x3c077 || status==0x3c076;
         return coarse() ? status==3:status==0x46;
     }
     uint32_t address() const {return plan.pin ? 0x20a34:0x20a30;}

@@ -92,10 +92,12 @@ private final class LiveRefCall:@unchecked Sendable {
 enum LiveRefDrain {
     static func run(decoder:LiveRefDecoder,control:UnsafeMutablePointer<PXIeLiveRefControl>,
                     address:UnsafeRawPointer,first:Int,prior:UInt64,stop:StreamStop,
-                    call:@escaping ()throws->[UInt64],
+                    bus:LiveBusExchange?=nil,call:@escaping ()throws->[UInt64],
                     receive:(LiveRefFrame)throws->Bool)throws->(LiveRefFrame,Bool) {
         let t=address.advanced(by:PXIeLiveRefTrailerOffset).assumingMemoryBound(to:PXIeLiveRefTrailer.self)
         let bad=LiveRefFrame.invalid
+        let stamp=address.advanced(by:PXIeLiveBusOffset).assumingMemoryBound(to:PXIeLiveBusStamp.self)
+        guard (decoder.settings.io.bus != nil)==(bus != nil) else {throw bad}
         var seen=PXIeLiveRefPublished(t)
         guard first>0,seen==0 || Int(seen)==first-1,PXIeLiveRefConsumed(control)==seen else {throw bad}
         var last:LiveRefFrame?,again=true
@@ -106,6 +108,7 @@ enum LiveRefDrain {
             while true {
                 let number=PXIeLiveRefPublished(t)
                 if number==seen {
+                    try bus?.poll(decoder.settings,stamp,ordinal:(last?.ordinal ?? (first-1))+1,previous:seen)
                     // Bound the handoff latency. A final release/acquire
                     // pair covers the race between completion and this poll.
                     if job.joined(waitUS:350) && PXIeLiveRefPublished(t)==seen {break}
@@ -119,13 +122,17 @@ enum LiveRefDrain {
                 let groups=Int(reply[3]&0xffffffff)
                 guard groups==0 || groups==decoder.settings.points/2 else {throw bad}
                 let bytes=(decoder.settings.headerWords+groups*decoder.settings.segments)*8
-                guard bytes<=PXIeLiveRefTrailerOffset else {throw bad}
+                guard bytes<=PXIeLiveBusOffset else {throw bad}
                 let frame=try decoder.decode(reply,Data(bytes:address,count:bytes),ordinal:ordinal,
                                              prior:last?.lastReference ?? prior,
                                              stopRequested:stop.requested,cycle:cycle)
                 guard PXIeLiveRefPublished(t)==number,last.map({frame.follows($0)}) != false else {throw bad}
                 last=frame
-                again=try receive(frame) && !frame.cancelled && !stop.requested
+                if let bus {
+                    again=try bus.accept(frame,stamp.pointee) && !frame.cancelled && !stop.requested
+                } else {
+                    again=try receive(frame) && !frame.cancelled && !stop.requested
+                }
                 // Renew only a normal passive receiver, after a verified
                 // ordinal and a fresh lookup of this exact driver instance.
                 // The driver sees this grant before the release-store ACK.
@@ -134,6 +141,9 @@ enum LiveRefDrain {
                     guard s.batch,s.hold,!s.diagnostic,
                           try Chassis.driverBinding(s.id.registryID)==s.id.serviceID else {throw SD200Plan.changed}
                     again = !stop.requested
+                }
+                if again,let bus,decoder.settings.io.bus == .source {
+                    again=try bus.permit(ordinal+1,control)
                 }
                 PXIeLiveRefRenew(control,again && cycle.renewalOffered ? number:0)
                 if !again {PXIeLiveRefCancel(control)}
@@ -145,6 +155,7 @@ enum LiveRefDrain {
                   PXIeLiveRefPublished(t)==seen,PXIeLiveRefConsumed(control)==seen else {throw bad}
             return (frame,again)
         } catch {
+            bus?.abort(decoder.settings.id,error)
             // A missing ACK has a finite driver timeout. Never acknowledge
             // a rejected frame. STOP alone cannot authorize another arm.
             PXIeLiveRefCancel(control)
