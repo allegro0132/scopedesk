@@ -3491,9 +3491,15 @@ extension TopazClient {
 
     func applyLivePhase(_ q:LivePhaseIntent,front:StreamFrontPlan,
                         lease:FleetCoordinator.Lease)throws->LivePhaseReceipt {
-        guard let module,module==q.id,case let .sharedReference(tx,rx)=lease.operation,
-              lease.devices==[tx,rx],module==(q.role==1 ? tx:rx),!lease.cancelled(tx),!lease.cancelled(rx)
-        else {throw SD200Plan.changed}
+        guard let module,module==q.id,!lease.cancelled(module) else {throw SD200Plan.changed}
+        switch lease.operation {
+        case .sharedReference(let tx,let rx):
+            guard lease.devices==[tx,rx],module==(q.role==1 ? tx:rx),!lease.cancelled(tx),!lease.cancelled(rx)
+            else {throw SD200Plan.changed}
+        case .liveReference where q.action == .home && lease.devices==[module]:
+            break
+        default:throw SD200Plan.changed
+        }
         let scan=try Chassis.scan(),card=try target(scan,cold:false),p=card.probe
         try q.validate(p)
         let profile=try front.captureProfile(name,Self.id(card),binding:module.serviceID,row:p)
@@ -3724,6 +3730,11 @@ extension TopazClient {
         else {throw SD200Plan.changed}
         if settings.io.needsIO2,p["LiveIOProtocol"] != 2 {throw SD200Plan.changed}
         if bus != nil,p["LiveBusProtocol"] != Int(PXIeLiveBusProtocol) {throw SD200Plan.changed}
+        if settings.io.clockPilot {
+            guard bus != nil,p["LivePilotProtocol"]==PXIeLivePilotProtocol,p["LivePhaseActive"]==1,
+                  p["LivePhaseRole"]==1,(1...3).contains(p["LivePhaseStep"] ?? 0),
+                  p["LivePhaseFailure"]==0,p["LivePhaseRestored"]==1 else {throw SD200Plan.changed}
+        }
         if let q=settings.io.clockInput {
             guard q.qualified(p),calibration==nil else {throw ClockCheck.unqualified}
         }

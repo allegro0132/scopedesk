@@ -23,7 +23,7 @@ struct Ticket {
 };
 struct Session {
     uint32_t step=0,role=0,ordinal=0,current=0,sequence=0;
-    uint64_t reference=0;
+    uint64_t reference=0,sessionUS=0;
     uint64_t pending=0;
     bool active() const {return step && step<5;}
     template<class Journal>
@@ -60,6 +60,7 @@ struct Session {
             (q.source() && r.code!=r.scale.zero)) return false;
         step=q.step();role=q.role();ordinal=q.ordinal();current=r.code;
         reference=book.lastReference;
+        if (q.step()==1) sessionUS=book.busReadyUS;
         ++sequence;
         pending=0;
         return true;

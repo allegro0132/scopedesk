@@ -74,8 +74,12 @@ static inline uint64_t pxieLivePhaseToken(uint32_t ordinal,uint32_t role,uint32_
         (role==1 || step==1 || step>=4 ? fs!=0:step==2 && fs!=100000)) return 0;
     return ((uint64_t)ordinal<<32)|0xc7000000u|(role<<22)|(step<<19)|(uint32_t)(200000+fs);
 }
+// Deliberately disjoint from ordinary shared Live. A bit-8 change on an
+// existing TX or RX must still be rejected. Only a prepared phase run
+// can name this fixed 20 MHz, CH 0 rising, 150 mV source.
+enum { PXIeLivePilotRoute=0x53ad0100u, PXIeLivePilotProtocol=1 };
 static inline uint32_t pxieLiveBusRole(uint32_t code) {
-    return code>>16==0x53ac ? 1u:code>>16==0x53ca ? 2u:0u;
+    return code==PXIeLivePilotRoute || code>>16==0x53ac ? 1u:code>>16==0x53ca ? 2u:0u;
 }
 static inline uint32_t pxieLiveBusKey(uint32_t role,uint32_t source,uint32_t filter,uint32_t mhz) {
     const uint32_t preset=pxieTomicLivePreset(1000,mhz);
@@ -115,11 +119,13 @@ static inline int pxieLiveIOSetting(uint64_t code, uint32_t key, PXIeLiveIOPlan 
     const uint32_t dc=(code>>9)&7;
     PXIeSenseChoice setting;
     const uint32_t width=pxieInputHysteresisPercent(key);
-    if (!result || code>UINT32_MAX-1 || code!=(bus ?
+    const int pilot=code==PXIeLivePilotRoute;
+    if (!result || code>UINT32_MAX-1 || code!=(pilot ? (uint32_t)PXIeLivePilotRoute:bus ?
         pxieLiveBusKey(bus,source,filter,pxieLiveIOBand((uint32_t)code)):
         dc ? pxieLiveDCWithBand(dc,pxieLiveIOBand((uint32_t)code)):
         pxieLiveIOWithBand(pxieLiveIOKey(source,filter,pin,event,clk),pxieLiveIOBand((uint32_t)code))) ||
         !pxieInputLevel(key,1000,&setting) || setting.input>1 || setting.rising>1 ||
+        (pilot && (!setting.rising || setting.input || setting.levelUV!=150000 || width)) ||
         (bus==2 && (!setting.rising || setting.input || setting.levelUV || width)) ||
         (source && setting.input) || (source>=2 && (setting.levelUV || width)) ||
         setting.levelUV%2500 || setting.levelUV < -250000 || setting.levelUV > 250000) return 0;

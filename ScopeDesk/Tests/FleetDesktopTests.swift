@@ -219,9 +219,10 @@ enum FleetDesktopTests {
     static func render(_ console:DeskFleetConsole,name:String,size:NSSize,folder:URL) async throws {
         let desk=DeskModel()
         let content:AnyView
-        if name=="bus" {
+        if ["bus","phase-open","phase-ready"].contains(name) {
             let receiver=DeskLiveReceiver(console.rows[0].id)
             receiver.listenerID=console.rows[1].id
+            if name.hasPrefix("phase-") {receiver.pane = .clock}
             receiver.input=1
             receiver.rising=false
             receiver.steps=16
@@ -442,6 +443,20 @@ enum FleetDesktopTests {
                 precondition(PanelOutputNotice(bad)?.state == .unconfirmed)
             }
         }}}
+        var pilot=["LiveRefIO":Int(PXIeLivePilotRoute),"LiveRefInFlight":4,"LiveRefPinsReleased":1,
+                   "LiveRefClockAfter":0x10df,"LiveRefRestored":1,"LiveRefFrontReleased":1,
+                   "LiveRefReady":1,"LiveRefFailure":0]
+        precondition(PanelOutputNotice(pilot)?.connectors==["CLK OUT"] &&
+                     PanelOutputNotice(pilot)?.state == .inUse && !sampleOutput(pilot).canReset)
+        pilot["LiveRefInFlight"]=0
+        precondition(PanelOutputNotice(pilot)==nil)
+        for key in pilot.keys where key != "LiveRefIO" {
+            var bad=pilot;bad[key]=nil
+            precondition(PanelOutputNotice(bad)?.state == .unconfirmed &&
+                         PanelOutputNotice(bad)?.connectors==["CLK OUT"])
+        }
+        pilot["LiveRefClockAfter"]=0x11db
+        precondition(PanelOutputNotice(pilot)?.state == .unconfirmed)
         precondition(PanelOutputNotice(["LiveRefIO":0x8000017f,"LiveRefInFlight":1])==nil)
         print("Panel output warnings: old receipts, 41 Live routes, stuck clock and failed release passed")
         let primary=DeskLiveReceiver(armRows[0].id),secondary=DeskLiveReceiver(armRows[1].id)
@@ -646,6 +661,9 @@ enum FleetDesktopTests {
             let controls=DeskFleetConsole(inventory:{_ in [complete]},prepare:{_ in fatalError("No hardware operation")})
             await controls.refresh()
             try await render(sharedPanel,name:"bus",size:NSSize(width:980,height:599),folder:folder)
+            let centered=try await sharedConsole(testID,centered:true)
+            try await render(sharedPanel,name:"phase-open",size:NSSize(width:1060,height:716),folder:folder)
+            try await render(centered,name:"phase-ready",size:NSSize(width:1060,height:716),folder:folder)
             for pane in DeskLiveReceiver.Pane.allCases {
                 try await render(controls,name:"section-"+pane.rawValue,size:NSSize(width:980,height:599),folder:folder)
             }

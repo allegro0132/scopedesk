@@ -7,6 +7,13 @@ struct LiveBusPlan:Sendable,Equatable {
     var devices:[FleetBinding] {[source.id,listener.id]}
 
     init(_ setup:LiveRefSettings,listener id:FleetBinding)throws {
+        try self.init(setup,listener:id,pilot:false)
+    }
+    static func clockPilot(_ tx:FleetBinding,listener rx:FleetBinding)throws->Self {
+        let setup=LiveRefSettings(id:tx,input:0,rising:true,steps:60,points:65536,hold:true,batch:true,quarter:2)
+        return try Self(setup,listener:rx,pilot:true)
+    }
+    private init(_ setup:LiveRefSettings,listener id:FleetBinding,pilot:Bool)throws {
         let a=setup.id
         guard a.valid,id.valid,a.switchID==id.switchID,a.controller==id.controller,
               a.port != id.port,a.registryID != id.registryID,a.serviceID != id.serviceID,a.bdf != id.bdf,
@@ -15,6 +22,7 @@ struct LiveBusPlan:Sendable,Equatable {
               setup.io.dcSlot==nil,!setup.io.digital,setup.choice != nil else {throw LiveRefFrame.invalid}
         var lead=setup
         lead.io.bus = .source
+        if pilot {lead.io.clockOut=true;lead.io.clockPilot=true}
         let listen=LiveRefSettings(id:id,input:0,rising:true,steps:0,points:setup.points,
             hold:true,batch:true,quarter:setup.quarter,dual:setup.dual,holdoff:setup.holdoff,
             io:LiveRefIO(bus:.listener,bandMHz:setup.io.bandMHz))

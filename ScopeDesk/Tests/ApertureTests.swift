@@ -592,6 +592,10 @@ import Foundation
             try pulseReplays(Array(CommandLine.arguments.dropFirst(2)));return
         }
         if CommandLine.arguments.count>1 {
+            if CommandLine.arguments[1]=="--live-clock" {
+                try replayLiveClock(Array(CommandLine.arguments.dropFirst(2)))
+                return
+            }
             if CommandLine.arguments[1]=="--cycles" {
                 try clockAverage(Array(CommandLine.arguments.dropFirst(2)))
                 return
@@ -693,6 +697,6 @@ import Foundation
             return
         }
         for hz in [12_345_678.0,99_996_700.0,300_123_456.0,500_000_000.0] {try test(hz)}
-        try negatives();try clocks();try thirdHarmonic();try fifthHarmonic();try slicing();try spectra();try reversal();try verticalUnits();try archiveDamage();try meanModel();try phaseStability();try sampledClock()
+        try negatives();try clocks();try thirdHarmonic();try fifthHarmonic();try slicing();try spectra();try reversal();try verticalUnits();try archiveDamage();try meanModel();try phaseStability();try sampledClock();try sharedPilot()
     }
 }

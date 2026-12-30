@@ -1,0 +1,150 @@
+{
+  "version": 356,
+  "disconnected": true,
+  "measuredAperture": false,
+  "clockSignalMeasured": false,
+  "control": [
+    {
+      "source": 2,
+      "listener": 3,
+      "preparationPairs": 4,
+      "clockWord": [
+        "0x11db",
+        "0x10df"
+      ],
+      "notices": [
+        {
+          "connectors": [
+            "CLK OUT"
+          ],
+          "state": "inUse"
+        },
+        null
+      ],
+      "hits": 0,
+      "clockAfter": "0x10df",
+      "homeZero": [
+        21223,
+        21152
+      ],
+      "restored": true
+    },
+    {
+      "source": 3,
+      "listener": 2,
+      "preparationPairs": 4,
+      "clockWord": [
+        "0x11db",
+        "0x10df"
+      ],
+      "notices": [
+        {
+          "connectors": [
+            "CLK OUT"
+          ],
+          "state": "inUse"
+        },
+        null
+      ],
+      "hits": 0,
+      "clockAfter": "0x10df",
+      "homeZero": [
+        21152,
+        21223
+      ],
+      "restored": true
+    }
+  ],
+  "afterHome": [
+    {
+      "sourcePort": 2,
+      "listenerPort": 3,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": true,
+      "points": 65536,
+      "segments": 2,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 16,
+      "completedPairs": 16,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 32,
+      "physicalWindowReads": 128,
+      "intervals": 31,
+      "intervalErrorTicks": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "listenerLeadUS": {
+        "min": 5733,
+        "median": 6527.5,
+        "max": 118188
+      },
+      "observedToBothPublishedUS": {
+        "min": 12401,
+        "median": 13254.5,
+        "max": 13560
+      },
+      "observedToNextSourceArmUS": {
+        "min": 25573,
+        "median": 26197,
+        "max": 27392
+      },
+      "samplePhaseMeasured": false,
+      "errorCountByTick": {
+        "0": 31
+      }
+    },
+    {
+      "sourcePort": 3,
+      "listenerPort": 2,
+      "input": "CH 0",
+      "edge": "rising",
+      "programmedMV": -40,
+      "bandMHz": 20,
+      "testStep": true,
+      "points": 4096,
+      "segments": 1,
+      "pretriggerPercent": 25,
+      "holdoffUS": 0,
+      "arms": 16,
+      "completedPairs": 16,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 16,
+      "physicalWindowReads": 64,
+      "intervals": 15,
+      "intervalErrorTicks": {
+        "min": -1,
+        "median": 0,
+        "max": 1
+      },
+      "listenerLeadUS": {
+        "min": 5808,
+        "median": 6446.5,
+        "max": 116153
+      },
+      "observedToBothPublishedUS": {
+        "min": 7706,
+        "median": 8414.0,
+        "max": 8659
+      },
+      "observedToNextSourceArmUS": {
+        "min": 20702,
+        "median": 21357,
+        "max": 22157
+      },
+      "samplePhaseMeasured": false,
+      "errorCountByTick": {
+        "-1": 1,
+        "0": 13,
+        "1": 1
+      }
+    }
+  ]
+}

@@ -157,6 +157,7 @@ struct Choice {
         const auto role=pxieLiveBusRole(io);
         if (role && (!PXIeSharedClock || !batch || !quarter || incomplete || traverse ||
             (role==PXIeLiveBusListener && (test || !hold)))) return false;
+        if (io==PXIeLivePilotRoute && (test || !hold || dual || tiles!=16 || quarter!=2)) return false;
         if (clockSource()) {
             if (test || !hold || batch || dual || !quarter || incomplete || traverse ||
                 pxieLiveClockKey(clockSource(),pxieLiveClockHz(io))!=io) return false;
@@ -386,7 +387,7 @@ struct BusInput {
         const auto role=pxieLiveBusRole(io.code);
         if (!control || !stamp || !ordinal || !t.out.parked || !t.out.longLive() ||
             !b.e.fixedSelection() || !b.serial.command(2) || !io.checked ||
-            io.plan.pin || io.plan.event || io.plan.clockOut || io.plan.dcSlot ||
+            io.plan.pin || io.plan.event || bool(io.plan.clockOut)!=(io.code==PXIeLivePilotRoute) || io.plan.dcSlot ||
             io.baseClock!=PXIeClockControl || b.e.before.route || b.e.active.output ||
             PXIeLiveBusReady(stamp)>=ordinal) return b.r.fail(record::Error::context);
         stamp->code=io.code;

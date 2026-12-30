@@ -220,10 +220,100 @@ struct DeskLiveReferenceButton:View {
             scheduleDisplay()
         }
     }
+    @Published private(set) var pilotReport:LivePilot.Report?
+    @Published private(set) var pilotMode:LivePilot.Mode?
+    @Published private(set) var pilotStage=0
+    @Published private(set) var restoringPhase=false
+    @Published private(set) var pilotMessage:String?
+    func measuredPhase(_ console:DeskFleetConsole)->Double? {
+        guard let report=pilotReport,report.measuredAperture,report.source==id,
+              report.listener==listenerID,let session=report.sessionUS,
+              let a=console.rows.first(where:{$0.id==id}),
+              let b=console.rows.first(where:{$0.id==report.listener}),
+              a.livePhaseStep==4,b.livePhaseStep==4,a.livePhaseRole==1,b.livePhaseRole==2,
+              a.livePhaseSessionUS==session,b.livePhaseSessionUS==session else {return nil}
+        return report.finalPS
+    }
+    func pilotPlan(_ console:DeskFleetConsole,_ mode:LivePilot.Mode)->LiveBusPlan? {
+        guard !running,let peer=listenerID,
+              let a=console.rows.first(where:{$0.id==id}),
+              let b=console.rows.first(where:{$0.id==peer}),
+              !outputUncertain,!balanceUnconfirmed,!io.drives,let band=a.front?.bandMHz,
+              let plan=try? LivePilot.plan(id,peer,mode:mode,band:band),console.availableForBus(plan) else {return nil}
+        do {try LivePilot.validate(a,b,mode);return plan} catch {return nil}
+    }
+    func pilot(_ console:DeskFleetConsole,_ mode:LivePilot.Mode,expected:FleetBinding) {
+        guard let plan=pilotPlan(console,mode),plan.listener.id==expected else {return}
+        let module=id,cancel=StreamStop(),generation=FleetNative.coordinator.generation
+        stop=cancel;pilotMode=mode;pilotStage=0
+        message=nil;pilotMessage=nil;clockReport=nil
+        Task {
+            do {
+                try await console.ownReference(module,stop:cancel,label:L("Shared clock calibration"),bus:plan)
+                if !cancel.requested {
+                    let worker=Task.detached(priority:.userInitiated) { [self] in
+                        try LivePilot.run(module,expected,mode,stop:cancel,generation:generation) {stage in
+                            Task { @MainActor in
+                                if self.stop === cancel {self.pilotStage=stage}
+                            }
+                        }
+                    }
+                    let result=try await worker.value
+                    pilotReport=result
+                    switch mode {
+                    case .prepare:pilotMessage=L("Both modules are at factory zero. No output is active.")
+                    case .home:pilotMessage=L("Both phase settings returned to factory zero.")
+                    case .board,.external:pilotMessage=L("Verified with fresh pairs. Keep the same probes and input paths.")
+                    case .blank:pilotMessage=L("Open-input check complete. CLK OUT is off.")
+                    }
+                }
+            } catch is CancellationError {
+                pilotMessage=L("Calibration stopped. Check the phase state before continuing.")
+            } catch is SharedClockPilot.Failure {
+                pilotMessage=L("No stable common signal. Check the two 10× probes and the reference.")
+            } catch is ClockDeskew.Reject {
+                pilotMessage=L("Phase response or residual outside tolerance. No phase result accepted.")
+            } catch is InterleaveDSP.Failure {
+                pilotMessage=L("The four groups did not agree. No phase result accepted.")
+            } catch {message=error.scopeDescription}
+            await console.endReference(module,stop:cancel)
+            if mode.output && !console.rows.contains(where:{$0.id==module && $0.outputNotice==nil &&
+                                                            $0.state == .ready && $0.liveRefAvailable}) {
+                outputUncertain=true
+            }
+            pilotMode=nil;stopping=false;stop=nil
+        }
+    }
+    func restoreLocalPhase(_ console:DeskFleetConsole) {
+        guard !running,!console.reserved.contains(id),console.rows.contains(where:{
+            $0.id==id && $0.supportsLivePilot && $0.liveRefAvailable && $0.livePhaseStep>0
+        }) else {return}
+        let module=id,cancel=StreamStop(),generation=FleetNative.coordinator.generation
+        stop=cancel;restoringPhase=true;pilotMessage=nil;message=nil
+        Task {
+            do {
+                try await console.ownReference(module,stop:cancel,label:L("Return to factory phase"))
+                if !cancel.requested {
+                    let worker=Task.detached(priority:.userInitiated) {
+                        try LivePhaseRun.restoreOne(module,generation:generation)
+                    }
+                    _=try await worker.value
+                    pilotReport=nil
+                    pilotMessage=L("This module returned to factory zero.")
+                }
+            } catch {message=error.scopeDescription}
+            await console.endReference(module,stop:cancel)
+            restoringPhase=false;stopping=false;stop=nil
+        }
+    }
     var status:String {
+        if restoringPhase {return L("Return to factory phase")}
+        if stopping {return L("Stopping…")}
+        if let mode=pilotMode {
+            return mode.measures ? L("Measuring phase · {0} / 3",max(1,pilotStage)):L("Shared clock calibration")
+        }
         if checkingClock {return L("Checking clock and restoring PXI_Clk10…")}
         if checkingTemperature {return L("Reading local sensor…")}
-        if stopping {return L("Stopping…")}
         if let step=balanceStep {
             return step<0 ? L("Checking internal sine · 50 Ω") :
                 L("Identifying ADC cores · {0} / {1}",step,Int(PXIeADCMapSteps))
@@ -619,6 +709,107 @@ struct DeskLiveReference:View {
     }
 }
 
+/// Only an explicit action in this panel can turn on CLK OUT for a
+/// common-point measurement. Changing tabs or discovering a device never does.
+private struct LivePilotPanel:View {
+    @ObservedObject var rx:DeskLiveReceiver
+    @ObservedObject var console:DeskFleetConsole
+    let row:FleetDevice
+    private struct Request:Identifiable {
+        let id=UUID()
+        let mode:LivePilot.Mode
+        let peer:FleetBinding?
+        let title,details:String
+    }
+    @State private var request:Request?
+    private var peer:FleetDevice? {console.rows.first {$0.id==rx.listenerID}}
+    private var canHome:Bool {rx.pilotPlan(console,.home) != nil}
+    private var source:String {rx.id.label}
+    private var target:String {rx.listenerID?.label ?? "—"}
+    private func action(_ mode:LivePilot.Mode,_ label:String,_ name:String,_ detail:String)->some View {
+        Button(label) {
+            request=Request(mode:mode,peer:rx.listenerID,title:label,details:detail)
+        }
+        .frame(maxWidth:.infinity,alignment:.leading)
+        .disabled(rx.pilotPlan(console,mode)==nil)
+        .accessibilityIdentifier("desk.liveRef.phase."+name)
+    }
+    private var status:String {
+        if let ps=rx.measuredPhase(console) {return L("Residual · {0} ps",String(format:"%+.2f",ps))}
+        switch row.livePhaseStep {
+        case 0:return L("No active phase adjustment")
+        case 1:return L("Factory zero set")
+        case 2:return L("Pilot applied · return to zero")
+        case 3:return L("Correction pending verification")
+        default:return L("Phase setting held · no current evidence")
+        }
+    }
+    var body:some View {
+        VStack(alignment:.leading,spacing:10) {
+            Text(L("Shared clock calibration")).font(.headline)
+            Text(verbatim:source+" CH 0  →  "+target+" CH 1").font(mono(12,.semibold))
+            Text(verbatim:"PXI_Clk10 · 2.5 GS/s · "+String(rx.io.bandwidth)+" MHz")
+                .font(.caption).foregroundStyle(DeskColor.muted)
+            Text(verbatim:status).font(.body.bold()).foregroundStyle(
+                rx.measuredPhase(console) == nil ? DeskColor.amber:DeskColor.accent)
+            if let note=rx.pilotMessage {
+                Text(verbatim:note).font(.caption).fixedSize(horizontal:false,vertical:true)
+            }
+            if let report=rx.pilotReport,rx.measuredPhase(console) != nil,let fit=report.fit {
+                Text(L("Pilot response {0} ps · adjustment {1} ps",String(format:"%+.1f",fit.responsePS),
+                       String(format:"%+.2f",Double(fit.commandFS)*0.001))).font(.caption.monospacedDigit())
+            }
+            Divider()
+            if let peer,peer.supportsLivePilot {
+                if row.livePhaseStep==0 && peer.livePhaseStep==0 {
+                    Text(L("First disconnect both modules. Reserve PXI_Trig0 for this pair."))
+                        .font(.caption).foregroundStyle(DeskColor.amber)
+                    action(.prepare,L("1. Set factory zero…"),"prepare",
+                           L("Disconnect every external cable from {0} and {1}. Four internal steps will test the shared line before both volatile phase controls are centered.",source,target))
+                } else if row.livePhaseStep==1 && peer.livePhaseStep==1 && row.livePhaseRole==1 && canHome {
+                    Text(L("Use two 10× probes on one low-voltage test point with a common ground. Keep all other inputs open."))
+                        .font(.caption).foregroundStyle(DeskColor.amber)
+                    if row.front?.bandMHz==20 {
+                        action(.board,L("2. Measure with CLK OUT…"),"clockOut",
+                            L("Connect both 10× probes to the same {0} CLK OUT point and ground. Connect the probes to {0} CH 0 and {1} CH 1. Never connect CLK OUT directly to CLK IN or a 50 Ω load. The output turns on during capture. Keep the probes still.",source,target))
+                    }
+                    action(.external,L("2. Use a common 100 MHz signal…"),"external",
+                        L("Place {0} CH 0 and {1} CH 1 on the same grounded 100 MHz reference using 10× probes. The signal must cross 0 mV. No clock output will be enabled.",source,target))
+                    Text(L("Each step uses 4 pairs from CLK OUT or 128 from the external reference. Only the receiving clock is adjusted."))
+                        .font(.caption).foregroundStyle(DeskColor.muted)
+                } else if !canHome && row.livePhaseStep != 0 {
+                    Text(L("Select the original source and receiving module or restore this module separately."))
+                        .font(.caption).foregroundStyle(DeskColor.amber)
+                } else if !canHome {
+                    Text(L("Restore the other module before starting a new pair.")).font(.caption)
+                }
+                if canHome {
+                    action(.home,L("Return both clocks to zero…"),"home",
+                        L("Clear the volatile phase adjustment on {0} and {1}. Factory calibration data is unchanged.",source,target))
+                }
+            }
+            if row.livePhaseStep>0 && !canHome {
+                Button(L("Restore this module only…")) {
+                    request=Request(mode:.home,peer:nil,title:L("Return to factory phase"),
+                                   details:L("Only {0} will return to its factory phase. Any earlier pair measurement is invalid.",source))
+                }
+                .disabled(rx.running || console.reserved.contains(rx.id))
+                .accessibilityIdentifier("desk.liveRef.phase.local")
+            }
+            Text(L("The residual includes both probes and front ends. It is modulo 400 ps. Recheck after any wiring or configuration change."))
+                .font(.caption).foregroundStyle(DeskColor.muted)
+        }.fixedSize(horizontal:false,vertical:true)
+        .disabled(rx.running)
+        .alert(item:$request) {q in
+            Alert(title:Text(verbatim:q.title),message:Text(verbatim:q.details),
+                  primaryButton:.default(Text(L("Continue"))) {
+                    if let peer=q.peer {rx.pilot(console,q.mode,expected:peer)}
+                    else {rx.restoreLocalPhase(console)}
+                  },secondaryButton:.cancel())
+        }
+    }
+}
+
 private struct LiveRefTab:View {
     @ObservedObject var rx:DeskLiveReceiver
     @Binding var selection:FleetBinding?
@@ -631,7 +822,7 @@ private struct LiveRefTab:View {
                 Text(verbatim:rx.id.label)
                 if !connected {Text(L("Offline"))}
                 else if let owner {Text(verbatim:"← "+owner.label)}
-                else if rx.testingOutput != nil || (rx.running && rx.io.drives) {
+                else if rx.testingOutput != nil || rx.pilotMode?.output==true || (rx.running && rx.io.drives) {
                     Image(systemName:"bolt.fill").foregroundStyle(DeskColor.amber)
                 } else if rx.outputUncertain || rx.balanceUnconfirmed {
                     Image(systemName:"exclamationmark.triangle.fill").foregroundStyle(DeskColor.amber)
@@ -708,6 +899,9 @@ struct DeskLiveRefDetails:View {
                         L("Release of {0} unconfirmed. Check hardware before rewiring.",notice.names))
                 } else if rx.outputUncertain {
                     outputWarning(L("Panel output release could not be verified. Check the module before rewiring."))
+                } else if rx.pilotMode?.output==true {
+                    Label(L("CLK OUT in use. Keep wiring in place."),systemImage:"bolt.fill")
+                        .font(.caption.bold()).foregroundStyle(DeskColor.amber).padding(.top,8)
                 } else if let test=rx.testingOutput {
                     Label(test.label,systemImage:"bolt.fill")
                         .font(.caption.bold()).foregroundStyle(DeskColor.amber).padding(.top,8)
@@ -733,7 +927,10 @@ struct DeskLiveRefDetails:View {
 
     private var panes:[DeskLiveReceiver.Pane] {
         var items:[DeskLiveReceiver.Pane]=[.trigger,.outputs]
-        if row?.supportsClockCheck==true || rx.checkingClock || rx.runningClock != nil {items.append(.clock)}
+        if row?.supportsClockCheck==true || rx.checkingClock || rx.runningClock != nil ||
+            (row?.supportsLivePilot==true && (rx.listenerID != nil || row?.livePhaseStep != 0)) || rx.pilotMode != nil {
+            items.append(.clock)
+        }
         if row?.supportsInternalCal==true || (rx.io.bandMHz==nil && rx.io.analogCorrection) || rx.balanceStep != nil ||
             rx.boardStep != nil || rx.calibrationStep != nil || rx.checkingTemperature {
             items.append(.calibration)
@@ -781,7 +978,9 @@ struct DeskLiveRefDetails:View {
             frontConnectors.disabled(rx.running || row?.adcCheckNotice != nil)
             if row?.supportsPanelOutput==true || rx.testingOutput != nil {outputPanel}
         case .clock:
-            clockPanel
+            if let row,row.supportsLivePilot,(rx.listenerID != nil || row.livePhaseStep != 0 || rx.restoringPhase) {
+                LivePilotPanel(rx:rx,console:console,row:row)
+            } else {clockPanel}
         case .calibration:
             if row?.supportsInternalCal==true || rx.boardStep != nil || rx.checkingTemperature {selfCalibration}
             if row?.supportsADCBalance==true || rx.balanceStep != nil {balancePanel}
@@ -819,6 +1018,10 @@ struct DeskLiveRefDetails:View {
                 }
             }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("desk.liveRef.listener")
             if rx.listenerID != nil {
+                if row?.supportsLivePilot==true {
+                    Button(L("Shared clock calibration")) {rx.pane = .clock}
+                        .accessibilityIdentifier("desk.liveRef.phase")
+                }
                 Text(L("Reserve PXI_Trig0 for this pair. Check that no other instrument drives it."))
                     .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
             }
@@ -835,7 +1038,9 @@ struct DeskLiveRefDetails:View {
                         .help(L("{0} consecutive reference intervals checked",info.comparisons))
                 }
                 Spacer()
-                Text(L("Sample phase unverified")).foregroundStyle(DeskColor.amber)
+                if let ps=rx.measuredPhase(console),info.plan.listener.id==rx.listenerID {
+                    Text(L("Last common point · {0} ps",String(format:"%+.1f",ps))).foregroundStyle(DeskColor.accent)
+                } else {Text(L("Sample phase unverified")).foregroundStyle(DeskColor.amber)}
             }.font(.caption).lineLimit(1)
             LiveRefScope(display:rx.preview,setup:info.plan.source,zoom:rx.zoom,span:rx.span,waiting:rx.running)
                 .frame(maxWidth:.infinity,maxHeight:.infinity)

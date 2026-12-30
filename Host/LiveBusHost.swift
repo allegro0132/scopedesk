@@ -140,8 +140,23 @@ final class LiveBusExchange:@unchecked Sendable {
     }
 }
 
+/// Keep both ports and the chassis line locked across stop, analysis and
+/// the next short-lived lease. Never accept a guard for a different pair.
+final class LiveBusReservation {
+    private let ids:[FleetBinding]
+    private let reservation:FleetReservation
+    init(_ pair:[FleetBinding])throws {
+        guard pair.count==2 else {throw SD200Plan.changed}
+        ids=pair
+        reservation=try FleetReservation(pair,shared:true)
+    }
+    func require(_ pair:[FleetBinding])throws {
+        guard ids==pair else {throw SD200Plan.changed}
+    }
+}
+
 enum LiveBusRun {
-    static func run(_ plan:LiveBusPlan,stop:StreamStop,generation:UUID,
+    static func run(_ plan:LiveBusPlan,stop:StreamStop,generation:UUID,reservation:LiveBusReservation?=nil,
                     receive:@escaping @Sendable (LiveBusFrame)throws->Bool)throws {
         try SD200Plan.checkedHost()
         let owner=FleetNative.coordinator
@@ -149,7 +164,8 @@ enum LiveBusRun {
             inventory:Chassis.scan().fleetDevices(),generation:generation)
         var failures=[FleetBinding:String]()
         defer {owner.finish(lease,failures:failures)}
-        let lock=try FleetReservation(plan.devices,shared:true)
+        let lock=try reservation ?? LiveBusReservation(plan.devices)
+        try lock.require(plan.devices)
         defer {withExtendedLifetime(lock) {}}
         let activity=ProcessInfo.processInfo.beginActivity(options:[.userInitiated,.idleSystemSleepDisabled],
                                                            reason:"ScopeDesk shared trigger")

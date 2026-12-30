@@ -7,6 +7,7 @@ import Foundation
 enum ClockDeskew {
     typealias DSP=InterleaveDSP
     static let nominalHz=100e6
+    static let referenceHz=10e6
     static let periodPS=400.0
     static let ditherPS=100.0
     static let tolerancePS=12.0
@@ -37,7 +38,7 @@ enum ClockDeskew {
         /// spans 25 nominal samples. This check does not identify which
         /// cycle is common to the two inputs.
         init(epoch:Int64,hz:Double,delayPS:Double,segmentsPS:[Double]) throws {
-            guard (hz==PulsePilot.hz ? abs(delayPS)<100000:(99.95e6...100.05e6).contains(hz)),delayPS.isFinite,
+            guard (hz==PulsePilot.hz ? abs(delayPS)<100000:((99.95e6...100.05e6).contains(hz) || abs(hz-referenceHz)<=250)),delayPS.isFinite,
                   abs(delayPS)<=1e12/hz/2+1e-6,segmentsPS.count==4,
                   segmentsPS.allSatisfy(\.isFinite) else {throw Reject.carrier}
             let scatter=segmentsPS.map{abs($0-delayPS)}.max() ?? .infinity

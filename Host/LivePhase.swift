@@ -7,7 +7,7 @@ struct LivePhaseIntent:Sendable {
     enum Action:Int,Sendable {case center=1,pilot,correct,check,home}
     let id:FleetBinding
     let role,ordinal,sequence,previous,fs,preset,route,listener,previousStep:Int
-    let readyUS,reference,token:UInt64
+    let readyUS,reference,token,sessionUS:UInt64
     let action:Action
     let diagnostic:Bool
     static var invalid:ScopeError {ScopeError("Shared clock adjustment requires a fresh, matching, stopped trigger pair")}
@@ -36,6 +36,8 @@ struct LivePhaseIntent:Sendable {
               (action == .correct)==(correctionFS != nil),(-200000...200000).contains(correctionFS ?? 0) else {
             throw Self.invalid
         }
+        let session=action == .center ? ready:p["LivePhaseSessionUS"] ?? 0
+        guard session>0 else {throw Self.invalid}
         let test=p["LiveRefTest"]==1
         if action != .home {
             guard route==p["LiveRefIO"],pxieLiveBusRole(code)==role,listener>0,ready>0,
@@ -47,6 +49,7 @@ struct LivePhaseIntent:Sendable {
         let fs=source ? 0:action == .pilot ? 100000:correctionFS ?? 0
         let token=pxieLivePhaseToken(count,UInt32(role),UInt32(step),Int32(fs))
         guard token != 0 else {throw Self.invalid}
+        sessionUS=UInt64(session)
         self.id=id;self.role=role;ordinal=n;self.sequence=sequence+1;self.action=action
         self.fs=fs;self.token=token;reference=UInt64(ticks);preset=front.field;previous=old
         previousStep=last;self.route=route;self.listener=listener;readyUS=UInt64(ready);diagnostic=test
@@ -55,14 +58,14 @@ struct LivePhaseIntent:Sendable {
         guard role==1,b.role==2,action==b.action,
               id.switchID==b.id.switchID,id.controller==b.id.controller,id.port != b.id.port,
               id.registryID != b.id.registryID,id.serviceID != b.id.serviceID,id.bdf != b.id.bdf,
-              preset==b.preset,action == .home ||
+              preset==b.preset,sessionUS==b.sessionUS,action == .home ||
                  (listener==b.ordinal && readyUS==b.readyUS && !b.diagnostic)
         else {throw Self.invalid}
     }
     func validate(_ p:[String:Int])throws {
         let q=try Self(p,id:id,source:role==1,action:action,correctionFS:action == .correct ? fs:nil)
         guard q.token==token,q.sequence==sequence,q.previous==previous,q.reference==reference,
-              q.readyUS==readyUS,q.listener==listener,q.route==route,q.preset==preset,
+              q.sessionUS==sessionUS,q.readyUS==readyUS,q.listener==listener,q.route==route,q.preset==preset,
               q.diagnostic==diagnostic,q.previousStep==previousStep else {throw Self.invalid}
     }
 }
@@ -74,7 +77,7 @@ struct LivePhaseReceipt:Sendable,Encodable {
     let tableSHA256:String
     let role,ordinal,sequence,step,fs,previous,code,zero,stepAS:Int
     let reads,writes,readyPolls,elapsedUS:Int
-    let reference:UInt64
+    let reference,sessionUS:UInt64
     let words:[UInt64]
     let physicalPhaseMeasured=false
     init(_ v:[UInt64],intent q:LivePhaseIntent,phase scale:TomicClockPhase,hash:String)throws {
@@ -96,12 +99,13 @@ struct LivePhaseReceipt:Sendable,Encodable {
         guard set ? (2...4000).contains(polls) && v[8]>=572000:polls==0,
               v[6]==UInt64(reads)|(UInt64(writes)<<32) else {throw err}
         words=v;id=q.id;tableSHA256=hash;role=q.role;ordinal=q.ordinal;sequence=q.sequence;step=q.action.rawValue
+        sessionUS=q.sessionUS
         fs=q.fs;reference=q.reference;previous=q.previous;code=next;zero=scale.zero;stepAS=scale.stepAS
         self.reads=reads;self.writes=writes;readyPolls=polls;elapsedUS=Int(v[8])
     }
     var fields:[String:Int] {
         ["Step":step,"Role":role,"Sequence":sequence,"Active":step==5 ? 0:1,"Ordinal":ordinal,
-         "Reference":Int(reference),"Previous":previous,"Amount":fs+200000,"Zero":zero,"StepAS":stepAS,
+         "SessionUS":Int(sessionUS),"Reference":Int(reference),"Previous":previous,"Amount":fs+200000,"Zero":zero,"StepAS":stepAS,
          "Code":code,"Reads":reads,"Writes":writes,"Ready":readyPolls,"Checks":2,"Elapsed":elapsedUS,
          "Restored":1,"Failure":0,"At":0,"Last":0]
     }
@@ -113,13 +117,14 @@ struct LivePhaseReceipt:Sendable,Encodable {
 enum LivePhaseRun {
     static func apply(_ a:FleetBinding,_ b:FleetBinding,action:LivePhaseIntent.Action,
                       diagnostic:Bool,correctionFS:Int?=nil,expected:LiveBusFrame?=nil,
-                      generation:UUID)throws->[LivePhaseReceipt] {
+                      generation:UUID,reservation:LiveBusReservation?=nil)throws->[LivePhaseReceipt] {
         try SD200Plan.checkedHost()
         let owner=FleetNative.coordinator
         let lease=try owner.begin(.sharedReference(a,b),inventory:Chassis.scan().fleetDevices(),generation:generation)
         var failures=[FleetBinding:String]()
         defer {owner.finish(lease,failures:failures)}
-        let lock=try FleetReservation([a,b],shared:true)
+        let lock=try reservation ?? LiveBusReservation([a,b])
+        try lock.require([a,b])
         defer {withExtendedLifetime(lock) {}}
         let scan=try Chassis.scan()
         let tx=try LivePhaseIntent(scan.fleetEndpoint(a).probe,id:a,source:true,action:action,correctionFS:correctionFS)
@@ -153,6 +158,26 @@ enum LivePhaseRun {
         }
         try SD200Plan.checkedHost()
         return receipts
+    }
+    // An unplugged or failed peer must not strand a healthy module at
+    // the pilot code. Never repeat a failed hardware operation.
+    static func restoreOne(_ id:FleetBinding,generation:UUID)throws->LivePhaseReceipt {
+        try SD200Plan.checkedHost()
+        let owner=FleetNative.coordinator
+        let lease=try owner.begin(.liveReference,on:id,inventory:Chassis.scan().fleetDevices(),generation:generation)
+        var failures=[FleetBinding:String]()
+        defer {owner.finish(lease,failures:failures)}
+        let gate=try FleetReservation([id],shared:false)
+        defer {withExtendedLifetime(gate) {}}
+        let card=try Chassis.scan().fleetEndpoint(id)
+        let q=try LivePhaseIntent(card.probe,id:id,source:card.probe["LivePhaseRole"]==1,action:.home)
+        let client=TopazClient(module:id)
+        let front=try client.captureFront(card,binding:id.serviceID)
+        do {return try client.applyLivePhase(q,front:front,lease:lease)}
+        catch {
+            if let why=lease.failure(error,for:id) {failures[id]=why}
+            throw error
+        }
     }
     static func cli(_ args:[String])throws->[LivePhaseReceipt] {
         guard args.count==8,

@@ -65,14 +65,74 @@ enum BusMock {
     }
 }
 extension FleetDesktopTests {
-    static func sharedConsole(_ leader:FleetBinding) async throws ->DeskFleetConsole {
+    static func sharedPhasePilot(_ leader:FleetBinding,_ peer:FleetBinding)throws {
+        let setup=try LivePilot.plan(leader,peer,mode:.board,band:20)
+        let passive=try LivePilot.plan(leader,peer,mode:.external,band:175)
+        let initial=try LivePilot.plan(leader,peer,mode:.prepare,band:20)
+        precondition(setup.source.io.key==PXIeLivePilotRoute && setup.source.io.clockOut)
+        precondition(!setup.listener.io.drives && !passive.source.io.drives && !initial.source.io.drives)
+        requireFailure {try LivePilot.plan(leader,peer,mode:.board,band:175)}
+        requireFailure {try LiveBusPlan(setup.source,listener:peer)}
+        for m in 0..<7 {
+            var s=setup.source
+            switch m {
+            case 0:s=LiveRefSettings(id:leader,input:0,rising:true,steps:61,points:65536,hold:true,batch:true,
+                                    quarter:2,io:setup.source.io)
+            case 1:s.quarter=1
+            case 2:s.dual=true
+            case 3:s.io.clockOut=false
+            case 4:s.io.pin=1
+            case 5:s.io.clockPilot=false
+            default:s.io.event = .reference
+            }
+            precondition(s.choice==nil)
+        }
+        func encode(_ s:LiveRefSettings,_ seq:Int,_ lead:Bool)throws->(LiveRefFrame,PXIeLiveBusStamp) {
+            let (base,stamp)=try BusMock.make(s,seq,source:lead)
+            // Fine floor borrows one 800 ps group. An interpolated trigger
+            // origin would give an incorrect 100 ps sample displacement.
+            let ref=base.reference,start=ref-9000
+            let timing=lead ? AnalogTiming(start:start,reference:ref,fine:(ref<<12)|95,bounds:70...170,divisor:1):
+                AnalogTiming(digitalStart:start,reference:ref)
+            var data=Data(count:4*s.points)
+            data.withUnsafeMutableBytes {(p:UnsafeMutableRawBufferPointer) in
+                for j in 0..<s.points {
+                    let x=Double(j)*400+(lead ? 0:800+1342.25)
+                    let phase=x*(2*Double.pi/100000)+Double(seq)
+                    let y=Int16((127+160*cos(phase)+0.75*sin(Double(j)*0.83)).rounded())*64
+                    p.storeBytes(of:y.littleEndian,toByteOffset:8*(j/2)+2*(j%2)+(lead ? 0:4),as:Int16.self)
+                }
+            }
+            var h=base.header;h[16]=(2<<61)|start
+            let f=LiveRefFrame(settings:s,ordinal:base.ordinal,scales:base.scales,activeMV:150,rearmMV:125,
+                               timing:timing,header:h,bytes:data,cycle:base.cycle)
+            return (f,stamp)
+        }
+        var rows=[SharedClockPilot.Reading]()
+        var prior:LiveBusFrame.Anchor?
+        for i in 1...4 {
+            let a=try encode(setup.source,i,true)
+            let b=try encode(setup.listener,i,false)
+            let frame=try LiveBusFrame(plan:setup,source:a.0,listener:b.0,sent:a.1,received:b.1,after:prior)
+            prior=frame.anchor
+            rows.append(try LivePilot.read(frame,plan:setup,mode:.board))
+            requireFailure {try LivePilot.read(frame,plan:passive,mode:.external)}
+            requireFailure {try LivePilot.read(frame,plan:setup,mode:.prepare)}
+        }
+        let measurement=try SharedClockPilot.Evidence(rows)
+        precondition(abs(measurement.measurement.delayPS-1342.25)<6)
+        print("Live shared phase · signed group floor, raw A0 / B1, guarded 10 MHz output and role conflicts passed")
+    }
+    static func sharedConsole(_ leader:FleetBinding,centered:Bool=false) async throws ->DeskFleetConsole {
         let peer=FleetBinding(switchID:77,controller:78,port:10,registryID:457,serviceID:274,bdf:"36:0:0")
         let setup=LiveRefSettings(id:leader,input:1,rising:false,steps:16,points:4096,hold:true,batch:true,quarter:2)
         let plan=try LiveBusPlan(setup,listener:peer)
         let cards=plan.devices.map {id -> FleetDevice in
-            var d=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,detail:"",version:354)
+            var d=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,detail:"",version:356)
             d.supportsLiveBus=true;d.liveRefAvailable=true;d.front=setup.io.frontPreset
-            d.supportsInternalCal=true;d.supportsClockCheck=true
+            d.supportsInternalCal=true;d.supportsClockCheck = !centered
+            d.supportsLivePhase=true;d.supportsLivePilot=true
+            if centered {d.livePhaseRole=id==leader ? 1:2;d.livePhaseStep=1;d.livePhaseSessionUS=7780}
             return d
         }
         let panel=DeskFleetConsole(inventory:{_ in cards},prepare:{_ in fatalError("No hardware operation")})
@@ -80,6 +140,14 @@ extension FleetDesktopTests {
         let rx=DeskLiveReceiver(leader),stop=StreamStop()
         rx.listenerID=peer
         precondition(rx.canShare(panel))
+        precondition((rx.pilotPlan(panel,.prepare) != nil) != centered)
+        precondition((rx.pilotPlan(panel,.board) != nil)==centered)
+        precondition((rx.pilotPlan(panel,.home) != nil)==centered)
+        if centered {
+            var other=cards[1];other.livePhaseSessionUS+=1
+            requireFailure {try LivePilot.validate(cards[0],other,.board)}
+            requireFailure {try LivePilot.validate(cards[1],cards[0],.board)}
+        }
         rx.selectConnector(3)
         precondition(!rx.canShare(panel))
         rx.selectConnector(1)
@@ -238,6 +306,7 @@ extension FleetDesktopTests {
         var normal=cmd;normal[0]="live-bus"
         let (plan,_)=try checked {try LiveBusCLI.parse(normal,lead:leader,peer:peer)}
         try checked {try phaseBus(plan)}
+        try checked {try sharedPhasePilot(leader,peer)}
         precondition(plan.listener.io.label(0)=="PXI_Trig0" && plan.source.io.bus == .source)
         for bad in ["clk-out","out0:started","out1:reference-trigger"] {
             requireFailure {try LiveBusCLI.parse(normal+[bad],lead:leader,peer:peer)}

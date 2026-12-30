@@ -100,6 +100,9 @@ extension Chassis {
                 result.supportsLivePhase=result.supportsLiveBus && p["LivePhaseProtocol"]==Int(PXIeLivePhaseVersion) &&
                     (p["LivePhaseFailure"] ?? 0)==0
                 result.livePhaseStep=p["LivePhaseActive"]==1 ? (p["LivePhaseStep"] ?? -1):0
+                result.livePhaseRole=p["LivePhaseRole"] ?? 0
+                result.livePhaseSessionUS=p["LivePhaseSessionUS"] ?? 0
+                result.supportsLivePilot=result.supportsLivePhase && p["LivePilotProtocol"]==PXIeLivePilotProtocol
                 result.supportsClockCheck=result.livePhaseStep==0 && p["ClockInputProtocol"]==2 && preset.field==PXIeRollingFront
                 result.supportsLiveClock=result.supportsClockCheck && p["LiveClockProtocol"]==2
                 result.liveAvailable=live && result.livePhaseStep==0

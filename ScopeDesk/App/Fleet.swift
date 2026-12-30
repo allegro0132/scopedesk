@@ -99,7 +99,7 @@ struct PanelOutputNotice:Equatable,Sendable,Encodable {
         let source=p["PanelOutputSource"] ?? 0
         let live=(p["LiveRefInFlight"] ?? 0) != 0
         let route=p["LiveRefIO"] ?? 0
-        let requested=route & 0xffff0000 == 0x51600000 && route & 0x21e0 != 0
+        let requested=route==Int(PXIeLivePilotRoute) || (route & 0xffff0000 == 0x51600000 && route & 0x21e0 != 0)
         let staleTest = !test && ((p["PanelOutputRound"] ?? 0)>0 || source != 0) &&
             (p["PanelOutputInFlight"] != 0 || p["PanelOutputReleased"] != 1 ||
              p["PanelOutputRestored"] != 1 || p["PanelOutputFailure"] != 0)
@@ -155,6 +155,9 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var supportsLiveBus=false
     var supportsLivePhase=false
     var livePhaseStep=0
+    var livePhaseRole=0
+    var livePhaseSessionUS=0
+    var supportsLivePilot=false
     func supports(_ plan:FleetPlan,_ member:FleetPlan.Member) -> Bool {
         if let settings=member.setup,settings.preset != front {return false}
         if let spec=plan.buffer {
