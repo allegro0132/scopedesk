@@ -3,6 +3,25 @@
 // with DMA enabled, an unguarded source, or a late route change.
 struct JointRefBus:IOBus {
     unsigned role=0,transitions=0,tx=0,err=0,rxMoves=0;
+    unsigned waiting=0;
+    void delayUS(unsigned us) {
+        if (err>=14 && PXIeLiveBusPermit(&stop)==1 && us==50) {
+            assert(!masterStarts && !grants && !tx && cmd==2 && !board.arm && !rxMoves);
+            time+=us;
+            board.time=time;
+            if (++waiting==7) {
+                if (err==14) PXIeLiveBusGrant(&stop,2,23,time);
+                if (err==15) PXIeLiveBusPrepare(&stop,3);
+                if (err==16) PXIeLiveRefCancel(&stop);
+                if (err==17) PXIeLiveRefAcknowledge(&stop,2);
+                if (err==18) PXIeLiveBusClose(&stop,2);
+                if (err==19) PXIeLiveBusGrant(&stop,3,23,time);
+                if (err==20) {time+=200000;board.time=time;}
+            }
+            return;
+        }
+        IOBus::delayUS(us);
+    }
     JointRefBus(const analog::Sweep &s,lr::Choice c,const AnalogCal &cal):IOBus(s,c,cal) {
         role=pxieLiveBusRole(c.io);
         time+=900000;
@@ -46,16 +65,18 @@ struct JointRefBus:IOBus {
 };
 
 template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal,Reader read,std::ofstream &file) {
-    for (unsigned mode=0;mode<=13;++mode) {
+    for (unsigned mode=0;mode<=20;++mode) {
         const bool listener=mode==0 || mode==6 || mode==8 || mode==9;
         const bool step=mode==13;
         const bool test=mode==7 || step;
         const bool pilot=mode==12;
         const auto code=step ? pxieLiveStepPilotKey(20):pilot ? uint32_t(PXIeLivePilotRoute):pxieLiveBusKey(listener?2:1,0,0,20);
         const auto key=pxieInputSetpoint(1000,pilot?60:listener?0:16,listener||pilot?0:1,listener||pilot,PXIeStampAPI);
-        const auto token=PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,pilot||step?16:1,test),2);
+        const auto current=mode>=14 ? 2u:1u;
+        const auto token=PXIeLiveRefPosition(PXIeLiveRefBatch(current,key,pilot||step?16:1,test),2);
         lr::Choice choice{};
         lr::Journal book{};
+        book.ordinal=current-1;
         assert(book.select(token,test,choice,code));
         assert(!book.select(token,test,choice,code^0x100));
         if (step) {
@@ -98,6 +119,10 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
         auto &d=*bus;
         d.err=mode;
         if (!listener && mode!=4) PXIeLiveBusGrant(&d.stop,mode==5 ? 2:1,23,mode==10 ? d.time-500000:d.time);
+        if (mode>=14) {
+            PXIeLiveBusPrepare(&d.stop,2);
+            PXIeLiveRefAcknowledge(&d.stop,1);
+        }
         if (mode==8 || mode==11) d.incoming=false;
         if (mode==9) {d.badRead=1;d.badWord=3;}
         lr::Page page{};
@@ -106,7 +131,8 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
         assert(run->start(book,0,choice));
         run->acquire(&d,7,d,&d.board.available,&cal,&s,d,&d.stop,&front,&page.bus);
         assert(!d.tx && !d.outputs && !d.pinValue && !d.cmd);
-        const bool rejected=mode==1 || mode==2 || mode==4 || mode==5 || mode==6 || mode==9 || mode==10;
+        if (mode>=14) assert(d.waiting==7);
+        const bool rejected=mode>=15 || mode==1 || mode==2 || mode==4 || mode==5 || mode==6 || mode==9 || mode==10;
         if (rejected) {
             assert(!run->check(book) && !d.masterStarts && !d.grants && !front.active);
             assert(d.transitions==(mode==1 || mode==2 ? 3u:0u));
@@ -131,14 +157,14 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
             assert(run->result.frontend.edge.clockActive==0x11df && run->result.testCursor);
             assert((p->contents[3]&UINT32_MAX)==32768 && p->contents[21]==run->result.testCursor);
         }
-        if (file.is_open() && !pilot && !step) {
+        if (file.is_open() && !pilot && !step && mode<14) {
             const uint64_t info[]={mode,run->result.armedAt,run->result.readyDelay,run->result.biasUS};
             file.write(reinterpret_cast<const char *>(info),sizeof info);
             file.write(reinterpret_cast<const char *>(&p->bus),sizeof p->bus);
             file.write(reinterpret_cast<const char *>(p.get()),lr::words*8+(d.incoming?4096*4:0));
             assert(file);
         }
-        assert(PXIeLiveBusReady(&p->bus)==1 && p->bus.code==code && p->contents[28]>>32==code);
+        assert(PXIeLiveBusReady(&p->bus)==current && p->bus.code==code && p->contents[28]>>32==code);
         if (listener) assert(p->bus.counter && !p->bus.enabledUS && p->bus.readyUS>=run->result.armedAt);
         else assert(p->bus.peerOrdinal==23 && p->bus.idleChecks==2 && p->bus.releasedUS>p->bus.enabledUS);
     }

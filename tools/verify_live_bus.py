@@ -210,6 +210,7 @@ def audit(doc):
     permitted = [0x53ac0000 | flags | int(trig) | (n << 2) for n in range(1 if diag else 3)]
     sequence = reads = partial = cancelled = 0
     leads, errors, tails, gaps = [], [], [], []
+    setup_overlap, ready_to_arm, read_overlap = [], [], []
     first = None
     movements, changes = [], []
     prior = [None, None]
@@ -236,6 +237,18 @@ def audit(doc):
                 x["observedUS"] <= a["releasedUS"] <= x["capturedUS"] and
                 a["releasedUS"] < b["readyUS"]+4000000, "listener handoff")
         require(row["hit"] or y["publishedUS"] <= x["observedUS"], "source released while listener armed")
+        if i:
+            previous = rows[i-1]
+            released = max(previous[k+"Cycle"]["publishedUS"] for k in CYCLES)
+            require(min(x["beganUS"], y["beganUS"]) >= released, "new setup before previous pair")
+            setup_overlap.append(max(0, min(b["readyUS"], a["enabledUS"])-max(x["beganUS"], y["beganUS"])))
+            ready_to_arm.append(x["armedUS"]-b["readyUS"])
+        else:
+            require(x["beganUS"] >= b["readyUS"], "first arm must wait for receiver")
+        if row["hit"]:
+            # This is overlap of complete acquisition windows, including
+            # validation. It is not an observation of individual PCIe TLPs.
+            read_overlap.append(max(0, min(x["readUS"], y["readUS"])-max(x["capturedUS"], y["capturedUS"])))
         trip = row["sourceTripMV"]
         require(type(trip) in (float, int) and math.isfinite(trip) and
                 abs(trip-doc["programmedMV"]) <= (20 if trig else 2), "comparator estimate")
@@ -283,6 +296,8 @@ def audit(doc):
                 nonzeroIntervals=sum(error != 0 for error in errors), ticksSinceFirst=stats(movements),
                 relativeToFirstPS=stats(changes), outsideTimingWindow=len(movements)-len(changes),
                 observedToBothPublishedUS=stats(tails), observedToNextSourceArmUS=stats(gaps),
+                concurrentPreparations=sum(v>0 for v in setup_overlap), preparationOverlapUS=stats(setup_overlap),
+                listenerReadyToArmUS=stats(ready_to_arm), readoutOverlapUS=stats(read_overlap),
                 samplePhaseMeasured=False)
 
 

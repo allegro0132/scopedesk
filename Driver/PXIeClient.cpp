@@ -1166,7 +1166,8 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
     uint32_t previous=0;
     if (request.batch) {
         previous=PXIeLiveRefPublished(mailbox);
-        if ((previous && previous!=s->liveRef.ordinal) || PXIeLiveRefConsumed(client->refStop)!=previous)
+        if (PXIeLiveBusPrepared(client->refStop) || (previous && previous!=s->liveRef.ordinal) ||
+            PXIeLiveRefConsumed(client->refStop)!=previous)
             return kIOReturnBadArgument;
     }
     page.clear();
@@ -3230,6 +3231,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeLiveStepPilotProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveStepPilotProtocol):0u) &&
                 put(fields,"PXIeLivePilotProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLivePilotProtocol):0u) &&
                 put(fields,"PXIeLivePhaseProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLivePhaseVersion):0u) &&
+                put(fields,"PXIeLiveBusOverlap",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveBusOverlapProtocol):0u) &&
                 put(fields,"PXIeLiveBusProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveBusProtocol):0u) &&
                 put(fields,"PXIeLiveClockProtocol",r->ok() ? 2u:0u) &&
                 put(fields,"PXIeParallelBuffer",r->ok() ? 1u:0u) &&

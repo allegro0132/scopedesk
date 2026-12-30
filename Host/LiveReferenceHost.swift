@@ -142,13 +142,16 @@ enum LiveRefDrain {
                           try Chassis.driverBinding(s.id.registryID)==s.id.serviceID else {throw SD200Plan.changed}
                     again = !stop.requested
                 }
+                let early=again && bus?.overlap==true && decoder.settings.io.bus == .source
                 if again,let bus,decoder.settings.io.bus == .source {
-                    again=try bus.permit(ordinal+1,control)
+                    if early {try bus.prepare(ordinal+1,control)}
+                    else {again=try bus.permit(ordinal+1,control)}
                 }
                 PXIeLiveRefRenew(control,again && cycle.renewalOffered ? number:0)
                 if !again {PXIeLiveRefCancel(control)}
                 seen=number
                 PXIeLiveRefAcknowledge(control,number)
+                if early,let bus,try !bus.permit(ordinal+1,control) {throw bad}
             }
             let reply=try job.finish()
             guard let frame=last,frame.header.prefix(16).elementsEqual(reply),

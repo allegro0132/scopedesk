@@ -309,12 +309,13 @@ extension FleetDesktopTests {
         precondition(panel.reserved.isEmpty && panel.liveSources.isEmpty && rx.canShare(panel))
         return panel
     }
-    static func quietBus(_ plan:LiveBusPlan,cancel:Bool)throws {
+    static func quietBus(_ plan:LiveBusPlan,cancel:Bool,overlap:Bool=false)throws {
         let done=DispatchGroup(),armed=DispatchSemaphore(value:0)
         let stop=StreamStop()
-        let link=LiveBusExchange(plan,parent:stop) {f in
-            precondition(!f.hit && f.cancelled==cancel && f.sequence==0)
-            return f.tx.ordinal<12 && !cancel
+        let cancelAt=cancel ? (overlap ? 3:1):0
+        let link=LiveBusExchange(plan,parent:stop,overlap:overlap) {f in
+            precondition(!f.hit && f.cancelled==(f.tx.ordinal==9+cancelAt) && f.sequence==0)
+            return f.tx.ordinal<12 && !f.cancelled
         }
         for leader in [false,true] {
             done.enter()
@@ -325,10 +326,25 @@ extension FleetDesktopTests {
                     let joined=try link.join(s)
                     precondition(joined)
                     var ctrl=PXIeLiveRefControl()
-                    for n in 1...(cancel ? 1:3) {
+                    for n in 1...(cancel ? cancelAt:3) {
+                        let cancel=n==cancelAt
                         let (frame,proof)=try BusMock.make(s,n,source:leader,hit:false,previousHit:0,cancel:cancel)
                         let old=UInt32(frame.ordinal-1)
                         if leader {
+                            if overlap && n>1 {
+                                try link.prepare(frame.ordinal,&ctrl)
+                                precondition(PXIeLiveBusPrepared(&ctrl)==frame.ordinal && PXIeLiveBusPermit(&ctrl)==old)
+                                PXIeLiveRefAcknowledge(&ctrl,old)
+                                if cancel {
+                                    stop.request()
+                                    // A stop landing between the CPU ACK and
+                                    // actual grant cannot disarm the receiver yet.
+                                    try withUnsafePointer(to:proof) {p in
+                                        try link.poll(s,p,ordinal:frame.ordinal,previous:old,control:&ctrl)
+                                    }
+                                    precondition(!link.listenerStop.requested && !link.stop.requested)
+                                }
+                            }
                             let granted=try link.permit(frame.ordinal,&ctrl)
                             precondition(granted && PXIeLiveBusClosed(&ctrl)<frame.ordinal)
                             if cancel {stop.request()}
@@ -516,8 +532,14 @@ extension FleetDesktopTests {
         precondition(memory.source.attempts==42 && memory.listener.attempts==42)
         try quietBus(plan,cancel:false)
         try quietBus(plan,cancel:true)
-        print("Backplane: verified RX publication before TX release on 3 idle waits and STOP")
-        let ex=LiveBusExchange(plan,parent:StreamStop()) {f in
+        try quietBus(plan,cancel:false,overlap:true)
+        try quietBus(plan,cancel:true,overlap:true)
+        print("Backplane: verified RX publication before TX release on idle waits and STOP before and after a committed preflight")
+        try concurrentBus(plan,overlap:false)
+        try concurrentBus(plan,overlap:true)
+    }
+    static func concurrentBus(_ plan:LiveBusPlan,overlap:Bool)throws {
+        let ex=LiveBusExchange(plan,parent:StreamStop(),overlap:overlap) {f in
             precondition(f.tx.ordinal==f.sequence+9 && f.rx.ordinal==f.sequence+63)
             return f.sequence<40
         }
@@ -537,6 +559,11 @@ extension FleetDesktopTests {
                     for j in 1...40 {
                         let (f,stamp)=try BusMock.make(s,j,source:lead)
                         if lead {
+                            if overlap && j>1 {
+                                try ex.prepare(f.ordinal,&ptr)
+                                precondition(PXIeLiveBusPrepared(&ptr)==f.ordinal && PXIeLiveBusPermit(&ptr)==f.ordinal-1)
+                                PXIeLiveRefAcknowledge(&ptr,UInt32(f.ordinal-1))
+                            }
                             let granted=try ex.permit(f.ordinal,&ptr)
                             precondition(granted && PXIeLiveBusPermit(&ptr)==f.ordinal)
                             precondition(PXIeLiveBusPeerOrdinal(&ptr)==stamp.peerOrdinal)

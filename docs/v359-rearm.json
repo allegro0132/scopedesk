@@ -1,0 +1,368 @@
+{
+  "version": 359,
+  "disconnected": true,
+  "clock": "PXI_Clk10",
+  "trigger": "PXI_Trig0",
+  "baseline": "v358-stability.json",
+  "samplePhaseMeasured": false,
+  "stops": [
+    {
+      "waitSeconds": 4.5,
+      "arms": 2,
+      "renewals": 0,
+      "exitMS": 158.83,
+      "handshakeUS": 5656
+    },
+    {
+      "waitSeconds": 68,
+      "arms": 19,
+      "renewals": 1,
+      "exitMS": 155.7,
+      "handshakeUS": 5678
+    }
+  ],
+  "groups": [
+    {
+      "sourcePort": 2,
+      "listenerPort": 3,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": true,
+      "points": 65536,
+      "segments": 2,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 64,
+      "completedPairs": 64,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 128,
+      "physicalWindowReads": 512,
+      "intervals": 127,
+      "intervalErrorTicks": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "listenerLeadUS": {
+        "min": 86,
+        "median": 231.5,
+        "max": 114669
+      },
+      "nonzeroIntervals": 0,
+      "ticksSinceFirst": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "relativeToFirstPS": {
+        "min": -277.5510204081629,
+        "median": 2938.775510204082,
+        "max": 6004.081632653061
+      },
+      "outsideTimingWindow": 0,
+      "observedToBothPublishedUS": {
+        "min": 11996,
+        "median": 13371,
+        "max": 13642
+      },
+      "observedToNextSourceArmUS": {
+        "min": 18646,
+        "median": 20391,
+        "max": 21125
+      },
+      "concurrentPreparations": 63,
+      "preparationOverlapUS": {
+        "min": 5361,
+        "median": 5649,
+        "max": 6403
+      },
+      "listenerReadyToArmUS": {
+        "min": 199,
+        "median": 346,
+        "max": 607
+      },
+      "readoutOverlapUS": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "samplePhaseMeasured": false
+    },
+    {
+      "sourcePort": 2,
+      "listenerPort": 3,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": false,
+      "points": 4096,
+      "segments": 1,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 19,
+      "completedPairs": 0,
+      "partialPairs": 0,
+      "cancellations": 1,
+      "recordsPerModule": 0,
+      "physicalWindowReads": 0,
+      "intervals": 0,
+      "intervalErrorTicks": null,
+      "listenerLeadUS": {
+        "min": 124,
+        "median": 285,
+        "max": 118036
+      },
+      "nonzeroIntervals": 0,
+      "ticksSinceFirst": null,
+      "relativeToFirstPS": null,
+      "outsideTimingWindow": 0,
+      "observedToBothPublishedUS": null,
+      "observedToNextSourceArmUS": null,
+      "concurrentPreparations": 18,
+      "preparationOverlapUS": {
+        "min": 5192,
+        "median": 5871.5,
+        "max": 6728
+      },
+      "listenerReadyToArmUS": {
+        "min": 165,
+        "median": 309,
+        "max": 544
+      },
+      "readoutOverlapUS": null,
+      "samplePhaseMeasured": false
+    },
+    {
+      "sourcePort": 2,
+      "listenerPort": 3,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": false,
+      "points": 4096,
+      "segments": 1,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 2,
+      "completedPairs": 0,
+      "partialPairs": 0,
+      "cancellations": 1,
+      "recordsPerModule": 0,
+      "physicalWindowReads": 0,
+      "intervals": 0,
+      "intervalErrorTicks": null,
+      "listenerLeadUS": {
+        "min": 353,
+        "median": 58625.5,
+        "max": 116898
+      },
+      "nonzeroIntervals": 0,
+      "ticksSinceFirst": null,
+      "relativeToFirstPS": null,
+      "outsideTimingWindow": 0,
+      "observedToBothPublishedUS": null,
+      "observedToNextSourceArmUS": null,
+      "concurrentPreparations": 1,
+      "preparationOverlapUS": {
+        "min": 6509,
+        "median": 6509,
+        "max": 6509
+      },
+      "listenerReadyToArmUS": {
+        "min": 383,
+        "median": 383,
+        "max": 383
+      },
+      "readoutOverlapUS": null,
+      "samplePhaseMeasured": false
+    },
+    {
+      "sourcePort": 3,
+      "listenerPort": 2,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": true,
+      "points": 4096,
+      "segments": 1,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 3,
+      "completedPairs": 3,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 3,
+      "physicalWindowReads": 12,
+      "intervals": 2,
+      "intervalErrorTicks": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "listenerLeadUS": {
+        "min": 223,
+        "median": 420,
+        "max": 118776
+      },
+      "nonzeroIntervals": 0,
+      "ticksSinceFirst": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "relativeToFirstPS": {
+        "min": -132.038834951456,
+        "median": 0,
+        "max": 2574.7572815533986
+      },
+      "outsideTimingWindow": 0,
+      "observedToBothPublishedUS": {
+        "min": 8438,
+        "median": 8499,
+        "max": 8640
+      },
+      "observedToNextSourceArmUS": {
+        "min": 15519,
+        "median": 15628.5,
+        "max": 15738
+      },
+      "concurrentPreparations": 2,
+      "preparationOverlapUS": {
+        "min": 5355,
+        "median": 5461.5,
+        "max": 5568
+      },
+      "listenerReadyToArmUS": {
+        "min": 327,
+        "median": 434.5,
+        "max": 542
+      },
+      "readoutOverlapUS": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "samplePhaseMeasured": false
+    },
+    {
+      "sourcePort": 3,
+      "listenerPort": 2,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": false,
+      "points": 4096,
+      "segments": 1,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 3,
+      "completedPairs": 0,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 0,
+      "physicalWindowReads": 0,
+      "intervals": 0,
+      "intervalErrorTicks": null,
+      "listenerLeadUS": {
+        "min": 478,
+        "median": 507,
+        "max": 117146
+      },
+      "nonzeroIntervals": 0,
+      "ticksSinceFirst": null,
+      "relativeToFirstPS": null,
+      "outsideTimingWindow": 0,
+      "observedToBothPublishedUS": null,
+      "observedToNextSourceArmUS": null,
+      "concurrentPreparations": 2,
+      "preparationOverlapUS": {
+        "min": 5521,
+        "median": 5789.5,
+        "max": 6058
+      },
+      "listenerReadyToArmUS": {
+        "min": 507,
+        "median": 522.5,
+        "max": 538
+      },
+      "readoutOverlapUS": null,
+      "samplePhaseMeasured": false
+    },
+    {
+      "sourcePort": 3,
+      "listenerPort": 2,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": true,
+      "points": 4096,
+      "segments": 1,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 64,
+      "completedPairs": 64,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 64,
+      "physicalWindowReads": 256,
+      "intervals": 63,
+      "intervalErrorTicks": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "listenerLeadUS": {
+        "min": 57,
+        "median": 241,
+        "max": 118576
+      },
+      "nonzeroIntervals": 0,
+      "ticksSinceFirst": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "relativeToFirstPS": {
+        "min": -2621.359223300971,
+        "median": 390.2912621359226,
+        "max": 3763.106796116505
+      },
+      "outsideTimingWindow": 0,
+      "observedToBothPublishedUS": {
+        "min": 7677,
+        "median": 8548.5,
+        "max": 8913
+      },
+      "observedToNextSourceArmUS": {
+        "min": 13923,
+        "median": 15398,
+        "max": 16137
+      },
+      "concurrentPreparations": 63,
+      "preparationOverlapUS": {
+        "min": 5071,
+        "median": 5508,
+        "max": 5945
+      },
+      "listenerReadyToArmUS": {
+        "min": 173,
+        "median": 350,
+        "max": 578
+      },
+      "readoutOverlapUS": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "samplePhaseMeasured": false
+    }
+  ]
+}

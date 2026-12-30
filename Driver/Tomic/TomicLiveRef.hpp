@@ -356,6 +356,25 @@ struct BusInput {
     uint32_t ordinal;
     bool test;
     bool ready=false;
+    // Both DMA credits and PCI bus mastering are still off. Overlap
+    // only the idle setup of consecutive arms from the same call.
+    // The first arm always uses the ordinary receiver-first path.
+    template<class Capture> bool awaitGrant(Capture &c) const {
+        const auto planned=PXIeLiveBusPrepared(control);
+        if (!planned) return PXIeLiveBusPermit(control)==ordinal;
+        if (planned!=ordinal || ordinal<2 || PXIeLiveRefConsumed(control)!=ordinal-1) return false;
+        const auto start=c.timer.nowUS();
+        for (unsigned i=0;i<300;++i) {
+            if (c.timer.nowUS()-start>=175000 || !c.available() || PXIeLiveRefCancelled(control) ||
+                PXIeLiveBusPrepared(control)!=ordinal || PXIeLiveRefConsumed(control)!=ordinal-1 ||
+                PXIeLiveBusClosed(control)>=ordinal) return false;
+            const auto ticket=PXIeLiveBusPermit(control);
+            if (ticket==ordinal) return true;
+            if (ticket!=ordinal-1) return false;
+            c.timer.delayUS(i<32 ? 50:1000);
+        }
+        return false;
+    }
     template<class Run> bool sample(Run &t) {
         auto &b=t.b;
         auto &c=b.c;
@@ -394,7 +413,7 @@ struct BusInput {
         stamp->code=io.code;
         if (role==PXIeLiveBusListener) {
             if (test || !io.backplane() || io.rx()!=trigger::selected || !t.out.heldReference ||
-                PXIeLiveBusPermit(control)) return b.r.fail(record::Error::mode);
+                PXIeLiveBusPermit(control) || PXIeLiveBusPrepared(control)) return b.r.fail(record::Error::mode);
             const bool result=t.observe();
             if (!ready || PXIeLiveBusReady(stamp)!=ordinal || stamp->code!=io.code)
                 return b.r.fail(record::Error::context);
@@ -402,7 +421,8 @@ struct BusInput {
         }
         if (role!=PXIeLiveBusSource || io.plan.digital || io.rx()!=analogRx ||
             t.out.heldReference==test || (test && io.plan.bnc) ||
-            PXIeLiveBusPermit(control)!=ordinal) return b.r.fail(record::Error::mode);
+            (PXIeLiveBusPrepared(control) && (io.code>>16)!=0x53ac) ||
+            !awaitGrant(c)) return b.r.fail(record::Error::mode);
         const auto peer=PXIeLiveBusPeerOrdinal(control);
         const auto began=PXIeLiveBusPeerTime(control);
         const auto now=c.timer.nowUS();

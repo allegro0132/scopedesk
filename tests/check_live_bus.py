@@ -30,8 +30,9 @@ def arm(i, n, slots=1, hit=True, stop=False, shift=0):
             end += 5000
         if not rx:
             row["a"]["releasedUS"] = end+100
+        begin = t + (2200 if i==1 and not rx else 0)
         cycle = dict(ordinal=i+offset, firstOrdinal=offset+1, leaseFirst=offset+1,
-                     beganUS=t, leaseBeganUS=5000000, renewalOffered=False, diagnosticBiasUS=0,
+                     beganUS=begin, leaseBeganUS=begin if i==1 else (5000000 if rx else 5002200), renewalOffered=False, diagnosticBiasUS=0,
                      readyDelayUS=16, armedUS=a, observedUS=end, capturedUS=end+1000,
                      readUS=end+1200, publishedUS=end+1400)
         row[side+"Cycle"] = cycle
@@ -39,7 +40,7 @@ def arm(i, n, slots=1, hit=True, stop=False, shift=0):
         h[0] = 0xf52454631
         h[1] = 888+rx
         h[2] = ((0x59 if slots == 1 else 0x5a) << 56) | ((160+n//4096) << 48) | ((i+offset) << 16) | (512 if rx else 579)
-        h[4] = pair(end-a+25, end-t)
+        h[4] = pair(end-a+25, end-begin)
         h[5] = pair(0 if rx else pair_dac(), 0x81007f00)
         h[6] = pair(70+180*65536, 0x7fff if hit else 0x7d7f)
         h[7] = pair(10 if hit else 5, 1)
@@ -133,6 +134,7 @@ def main():
         d = session(shift=shift)
         d["arms"][1]["tickErrors"] = [shift]
         result = audit(d)
+        require(result["concurrentPreparations"]==1 and result["preparationOverlapUS"]["median"]==2100, "overlap")
         require(result["intervalErrorTicks"]["max"] == shift and result["nonzeroIntervals"] == 1, "one tick")
         require(result["relativeToFirstPS"]["median"] == shift*3200 and
                 result["outsideTimingWindow"] == 0, "signed timing change")

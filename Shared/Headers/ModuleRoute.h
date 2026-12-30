@@ -9,7 +9,17 @@ typedef struct {
     uint32_t stop, consumed, renewAfter, permit;
     uint64_t peerReadyUS;
     uint32_t peerOrdinal, peerStopped;
+    // The sender may start the idle preflight after both CPU copies
+    // have been checked. This word never allows it to export or arm.
+    uint32_t prepare;
 } PXIeLiveRefControl;
+enum { PXIeLiveBusOverlapProtocol=1 };
+static inline uint32_t PXIeLiveBusPrepared(const PXIeLiveRefControl *c) {
+    return __atomic_load_n(&c->prepare,__ATOMIC_ACQUIRE);
+}
+static inline void PXIeLiveBusPrepare(PXIeLiveRefControl *c,uint32_t ordinal) {
+    __atomic_store_n(&c->prepare,ordinal,__ATOMIC_RELEASE);
+}
 // RX has already stopped, released its route and published its verified
 // quiet header. This token cannot arm or cause a reference on either card.
 static inline void PXIeLiveBusClose(PXIeLiveRefControl *c,uint32_t local) {

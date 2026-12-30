@@ -4,8 +4,9 @@ import Darwin
 
 /// Only a notification of actual state 5 can allow a source arm. Never
 /// pass pointers between workers, even when both endpoints are local.
-/// Both copies must be checked before releasing either ACK. For the next
-/// round release the receiving ACK first, then wait for the new ticket.
+/// Both copies must be checked before releasing either ACK. On compatible
+/// endpoints the next two idle setups may overlap, but the receiver must
+/// still issue its new state-5 ticket before TX can drive the bus.
 final class LiveBusExchange:@unchecked Sendable {
     let plan:LiveBusPlan
     let stop=StreamStop(),listenerStop=StreamStop()
@@ -13,6 +14,8 @@ final class LiveBusExchange:@unchecked Sendable {
     private let submit:@Sendable (LiveBusFrame)throws->Bool
     private let condition=NSCondition()
     private var ended=false
+    let overlap:Bool
+    private var preparing:Int?
     private var error:(FleetBinding,Error)?
     private var ready:(number:UInt32,time:UInt64)?
     private var granted:(number:UInt32,time:UInt64)?
@@ -22,8 +25,9 @@ final class LiveBusExchange:@unchecked Sendable {
     private var arriving=Set<FleetBinding>()
     private var round=0
 
-    init(_ plan:LiveBusPlan,parent:StreamStop,receive:@escaping @Sendable (LiveBusFrame)throws->Bool) {
+    init(_ plan:LiveBusPlan,parent:StreamStop,overlap:Bool=false,receive:@escaping @Sendable (LiveBusFrame)throws->Bool) {
         self.plan=plan;self.parent=parent;submit=receive
+        self.overlap=overlap && plan.source.io.key>>16==0x53ac
     }
     private func close() {
         ended=true
@@ -44,7 +48,7 @@ final class LiveBusExchange:@unchecked Sendable {
     private func wait(_ us:Int,until test:()->Bool)throws {
         let until=DispatchTime.now()+(.microseconds(us))
         while !ended && !test() {
-            if parent.requested && granted==nil {close();return}
+            if parent.requested && granted==nil && preparing==nil {close();return}
             guard DispatchTime.now()<until else {
                 throw ScopeError("Shared trigger handshake timed out")
             }
@@ -62,16 +66,33 @@ final class LiveBusExchange:@unchecked Sendable {
         if parent.requested {close()}
         return !ended
     }
+    /// Authorize only the disarmed preflight. This does not advance the
+    /// trigger permit. The caller publishes this word before the CPU ACK.
+    func prepare(_ ordinal:Int,_ control:UnsafeMutablePointer<PXIeLiveRefControl>)throws {
+        condition.lock();defer {condition.unlock()}
+        guard overlap,!ended,granted==nil,preparing==ordinal,
+              let before=prior,before.ordinal+1==ordinal,
+              let value=UInt32(exactly:ordinal),value>1,
+              PXIeLiveBusPermit(control)==value-1,
+              PXIeLiveRefConsumed(control)==value-2 || (round==1 && PXIeLiveRefConsumed(control)==0),
+              PXIeLiveRefCancelled(control)==0 else {throw LiveRefFrame.invalid}
+        PXIeLiveBusPrepare(control,value)
+    }
     func permit(_ ordinal:Int,_ control:UnsafeMutablePointer<PXIeLiveRefControl>)throws->Bool {
         condition.lock();defer {condition.unlock()}
+        let staged=preparing != nil
+        guard ordinal>0,staged==(overlap && prior != nil),!staged ||
+              (preparing==ordinal && PXIeLiveBusPrepared(control)==ordinal &&
+               PXIeLiveRefConsumed(control)==ordinal-1) else {throw LiveRefFrame.invalid}
         try wait(prior==nil ? 1_000_000:155_000) {ready != nil}
-        if parent.requested {close()}
+        if parent.requested && !staged {close()}
         guard !ended else {return false}
         let previous=PXIeLiveBusPermit(control)
         guard let ready,granted==nil,let value=UInt32(exactly:ordinal),value>0,
               previous==0 || previous==value-1,prior.map({$0.ordinal+1==ordinal}) != false,
               PXIeLiveRefCancelled(control)==0 else {throw LiveRefFrame.invalid}
         PXIeLiveBusGrant(control,value,ready.number,ready.time)
+        preparing=nil
         granted=ready
         self.ready=nil
         return true
@@ -80,7 +101,15 @@ final class LiveBusExchange:@unchecked Sendable {
               ordinal:Int,previous:UInt32,control:UnsafeMutablePointer<PXIeLiveRefControl>?=nil)throws {
         // On STOP quiesce the receiver first. Releasing a driven, low
         // backplane line while RX still listens can register a false edge.
-        if parent.requested {listenerStop.request()}
+        if parent.requested {
+            // A committed next pair must first complete its two disarmed
+            // setups. Never stop RX between its ACK and TX accepting the
+            // grant. The next receiver poll services STOP normally.
+            condition.lock()
+            let canStop=preparing==nil
+            condition.unlock()
+            if canStop {listenerStop.request()}
+        }
         if setup.io.bus == .source {
             condition.lock();defer {condition.unlock()}
             guard !ended,let slot=pending,!slot.0.hit,slot.0.settings==plan.listener else {return}
@@ -128,6 +157,7 @@ final class LiveBusExchange:@unchecked Sendable {
             round+=1
             let more=try submit(matched)
             if !more || parent.requested || matched.cancelled {close()}
+            else if overlap {preparing=matched.tx.ordinal+1}
             condition.broadcast()
         } else {
             if granted==nil && parent.requested && f.cancelled {close();return false}
@@ -171,7 +201,11 @@ enum LiveBusRun {
                                                            reason:"ScopeDesk shared trigger")
         defer {ProcessInfo.processInfo.endActivity(activity)}
         guard !stop.requested else {return}
-        let link=LiveBusExchange(plan,parent:stop,receive:receive)
+        let scan=try Chassis.scan()
+        let overlap=try plan.devices.allSatisfy {id in
+            try scan.fleetEndpoint(id).probe["LiveBusOverlap"]==Int(PXIeLiveBusOverlapProtocol)
+        }
+        let link=LiveBusExchange(plan,parent:stop,overlap:overlap,receive:receive)
         let done=DispatchGroup()
         for settings in [plan.listener,plan.source] {
             let id=settings.id
