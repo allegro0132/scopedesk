@@ -7,7 +7,10 @@ import Foundation
 final class NativeBoardCalibration {
     static let sources=[LiveRefComparator(input:0,rising:true),.init(input:0,rising:false),
                         .init(input:1,rising:true),.ch1Falling]
-    static var count:Int {LiveRefDC.count+sources.count*LiveRefAlignment.count}
+    static var count:Int {count(nil)}
+    static func count(_ bandMHz:UInt32?)->Int {
+        sources.reduce(LiveRefDC.count) {$0+LiveRefAlignment.count($1,bandMHz)}
+    }
 
     struct Entry:Codable,Equatable {
         let adc:LiveRefDC
@@ -23,8 +26,8 @@ final class NativeBoardCalibration {
             var results=[LiveRefCorrection]()
             for (i,edge) in edges.enumerated() {
                 let c=try edge.checked(for:id,boot:boot,hash:h,bandMHz:bandMHz)
-                guard c.source==sources[i],edge.points[0].ordinal==ordinal+1,
-                      edge.points[0].reference>ref else {throw LiveRefAlignment.invalid}
+                guard c.source==sources[i],let first=edge.firstPoint,first.ordinal==ordinal+1,
+                      first.reference>ref else {throw LiveRefAlignment.invalid}
                 results.append(c)
                 ordinal=edge.points.last!.ordinal
                 ref=edge.points.last!.reference

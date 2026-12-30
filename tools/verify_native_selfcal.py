@@ -132,6 +132,17 @@ def sample(row, step, source):
     require(abs(level-step*2.5) < 1 and abs(mean-level) <= 30 and abs(even-odd) < 6 and
             abs(peer) < 15 and max(abs(start), abs(end)) < 160 and
             min((mean-start)*sign, (end-mean)*sign) > 4, "step shape")
+    if "internalSample" in row:
+        s = row["internalSample"]
+        require(not source["rising"] and row.get("bandMHz") in (175, 300) and type(s) is dict and
+                set(s) == {"leadPS", "peakMV", "evenMV", "oddMV"} and integer(s["leadPS"], 48001, 79999)
+                and s["leadPS"] % 20 == 0, "timing sample")
+        a, b, peak = s["evenMV"], s["oddMV"], s["peakMV"]
+        require(all(map(number, (a, b, peak))) and 0 <= peak <= 100 and abs(a-b) < 6 and
+                ((a == even and b == odd) if peak < 8 else mean-peak-6 <= (a+b)/2 <= mean+6),
+                "transient")
+        mean = (a+b)/2
+        require(abs(mean-level) <= 30, "timed level")
     return mean, mean-level
 
 
@@ -153,7 +164,8 @@ def training(report):
     binding(report["module"])
     rows = report["points"]
     require(type(rows) is list and len(rows) == len(FIT), "training length")
-    require(report["verifiedUnmap"] is True and report["savedCorrection"] is False, "diagnostic only")
+    require(report["verifiedUnmap"] is True and report["savedCorrection"] is False and
+            "timing" not in report and all("internalSample" not in p for p in rows), "diagnostic only")
     band = rows[0].get("bandMHz", 20)
     check_order(rows, band)
     source = rows[0]["source"]
@@ -165,10 +177,75 @@ def training(report):
                 source=source, fit=fit, savedCorrection=False)
 
 
+CONTROL_STEPS = (24, 22, 20, 24, 20, 22)
+
+
+def controls(edge):
+    if "timing" not in edge:
+        return []
+    return [v["point"] for v in edge["timing"]["controls"]]
+
+
+def timing_profile(edge, source, band):
+    rows = edge["points"]
+    if "timing" not in edge:
+        require(all("internalSample" not in p for p in rows), "unbound timing")
+        return None
+    t = edge["timing"]
+    require(band in (175, 300) and not source["rising"] and type(t) is dict and
+            set(t) == {"leadPS", "anchorMV", "controls", "coarse", "fine"}, "timing route")
+    ps = t["leadPS"]
+    require(integer(ps, 48001, 79999) and ps % 20 == 0 and
+            all(p["internalSample"]["leadPS"] == ps for p in rows), "lead")
+    stable = []
+    require(type(t["controls"]) is list and len(t["controls"]) == len(CONTROL_STEPS), "control length")
+    for c, step in zip(t["controls"], CONTROL_STEPS):
+        v = c["point"]
+        require(set(c) == {"peakMV", "point"} and "internalSample" not in v and
+                number(c["peakMV"]) and 0 <= c["peakMV"] <= 100, "control")
+        _, residual = sample(v, step, source)
+        if c["peakMV"] < 8:
+            stable.append(residual)
+    check_order(controls(edge)+rows, band)
+    fit = rows[:len(FIT)]
+    require(sum(p["internalSample"]["peakMV"] >= 8 for p in fit) >= 2, "missing transients")
+    residuals, broad = [], []
+    for p, step in zip(fit, FIT):
+        residuals.append(sample(p, step, source)[1])
+        broad.append((p["evenMV"]+p["oddMV"])/2-p["tableMV"])
+        if step == 16 and p["internalSample"]["peakMV"] < 8:
+            stable.append(broad[-1])
+    require(len(stable) >= 2, "insufficient quiet controls")
+    anchor = median(stable)
+    require(number(t["anchorMV"]) and abs(t["anchorMV"]-anchor) < 1e-7 and abs(anchor) <= 22.5 and
+            all(abs(x-anchor) < 4 for x in stable) and abs(median(residuals)-anchor) <= 4, "anchor")
+    def score(xs):
+        return math.floor(sum((x-anchor)**2 for x in xs)/len(xs)*1e6+.5)
+    a, b = t["coarse"], t["fine"]
+    require(type(a) is type(b) is list and len(a) == 161 and len(b) == 19 and
+            all(integer(x, 0, 10**12) for x in a+b), "timing scores")
+    center = 48000+200*a.index(min(a))
+    require(ps == center-180+20*b.index(min(b)) and b[9] == min(a) and
+            min(b) == score(residuals) <= 16000000 and
+            min(b) < .85**2*score(broad), "timing score mismatch")
+    return anchor
+
+
+def choice(original, alternative, shift, neighbor, anchor=None):
+    if median(map(abs, alternative)) >= median(map(abs, original)):
+        return shift
+    if anchor is not None:
+        prior = median([anchor, median(original)-2.5*shift, median(alternative)-2.5*neighbor])
+        if abs(prior+2.5*neighbor) >= abs(prior+2.5*shift):
+            return shift
+    return neighbor
+
+
 def comparator(edge, source, band):
     same(edge["source"], source, "edge source")
     rows = edge["points"]
     require(len(rows) == 54, "comparator count")
+    anchor = timing_profile(edge, source, band)
     fit, shift = fit_check(rows[:len(FIT)], source)
     require(fit["passed"], "comparator fit")
     bias = fit["medianMV"]
@@ -189,8 +266,7 @@ def comparator(edge, source, band):
         if abs(value) > 8:
             neighbor[t] = 2*shift-value
     alternative, _ = scan(1, neighbor)
-    choices = {t: neighbor[t] if median(map(abs, alternative[t])) <
-               median(map(abs, original[t])) else shift for t in NODES}
+    choices = {t: choice(original[t], alternative[t], shift, neighbor[t], anchor) for t in NODES}
     held, residual = scan(2, choices)
     worst = max(abs(median(v)) for v in held.values())
     require(all(abs(e) <= 7.5 for v in held.values() for e in v) and worst <= 3.75 and
@@ -198,6 +274,7 @@ def comparator(edge, source, band):
             all(abs(median(residual[k])+2.5*choices[k]) < 4.75 for k in NODES), "held-out edge")
     return dict(source=source, biasMV=bias, deltaSteps=shift, maximumMedianErrorMV=worst,
                 nodeSteps=list(choices.values()), nodeBiasMV=[median(residual[k]) for k in NODES],
+                **({"measurementLeadPS": edge["timing"]["leadPS"]} if anchor is not None else {}),
                 **band_key(band))
 
 
@@ -253,10 +330,11 @@ def compute(entry, band, full):
             len(edges) == (4 if full else 0), "measurement count")
     ordered = rows.copy()
     for edge in edges:
-        require(set(edge) == {"id", "boot", "tableSHA256", "source", "points"} and
+        require(set(edge)-{"timing"} == {"id", "boot", "tableSHA256", "source", "points"} and
                 type(edge["points"]) is list and len(edge["points"]) == 54, "comparator fields")
         for key in ("id", "boot", "tableSHA256"):
             same(edge[key], adc[key], "comparator " + key)
+        ordered.extend(controls(edge))
         ordered.extend(edge["points"])
     check_order(ordered, band)
     fits = [dc(rows[ch::2], ch) for ch in range(2)]
@@ -289,9 +367,9 @@ def verify(entry, report):
     if band == 20 and "bandwidthMHz" not in report["adc"]:
         del expected["adc"]["bandwidthMHz"]  # v328–349
     same(report, expected)
-    return dict(port=expected["adc"]["id"]["port"], bandwidthMHz=band, frames=264 if full else 48,
+    return dict(port=expected["adc"]["id"]["port"], bandwidthMHz=band, frames=expected["through"]-expected["adc"]["firstOrdinal"]+1,
                 lanes=[lane_summary(row) for row in expected["adc"]["fits"]],
-                edges=[{k: row[k] for k in ("source", "biasMV", "maximumMedianErrorMV")}
+                edges=[{k: row[k] for k in ("source", "biasMV", "maximumMedianErrorMV", "measurementLeadPS") if k in row}
                        for row in expected["comparators"]])
 
 

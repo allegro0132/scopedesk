@@ -371,8 +371,8 @@ struct DeskLiveReferenceButton:View {
         }
         if let test=testingOutput {return L("Testing {0} · up to 4 s",test.label)}
         if runningClock != nil {return L("CLK IN · single acquisition")}
-        if let n=boardStep {return L("Self-calibration · {0} / {1}",n,NativeBoardCalibration.count)}
-        if let n=calibrationStep {return L("Checking {0} · {1} / {2}",source.label,n,LiveRefAlignment.count)}
+        if let n=boardStep {return L("Self-calibration · {0} / {1}",n,NativeBoardCalibration.count(io.bandMHz))}
+        if let n=calibrationStep {return L("Checking {0} · {1} / {2}",source.label,n,LiveRefAlignment.count(source,io.bandMHz))}
         if running {
             if history.latest?.hit==true {return L("Triggered")}
             if dual {return single ? L("Single · waiting for two edges"):L("Normal · waiting for two edges")}
@@ -1622,7 +1622,7 @@ struct DeskLiveRefDetails:View {
     @ViewBuilder private var selfCalibration:some View {
         Text(L("Board calibration")).font(.headline)
         if let step=rx.boardStep {
-            ProgressView(value:Double(step),total:Double(NativeBoardCalibration.count))
+            ProgressView(value:Double(step),total:Double(NativeBoardCalibration.count(rx.io.bandMHz)))
             Text(step<LiveRefDC.count ? L("Checking ADC pairs") : L("Checking all four trigger directions"))
                 .font(.caption).foregroundStyle(DeskColor.muted)
         } else {
@@ -1650,6 +1650,11 @@ struct DeskLiveRefDetails:View {
     }
     @ViewBuilder private var correctionSwitch:some View {
         if let c=rx.correction {
+            if let lead=c.measurementLeadPS {
+                Text(L("Internal step measured {0} ns before REF",String(format:"%.2f",Double(lead)/1000)))
+                    .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
+                    .help(L("Applies only to the calibration step. Waveform and trigger times stay unchanged."))
+            }
             Toggle(L("{0} correction · ±40 mV",rx.source.label),isOn:$rx.useCorrection)
                 .disabled(abs(rx.steps)>16)
                 .accessibilityIdentifier("desk.liveRef.correct")
@@ -1673,7 +1678,7 @@ struct DeskLiveRefDetails:View {
                 Button(L("Cancel"),role:.cancel) {}
                 Button(L("Cables disconnected · calibrate")) {rx.calibrate(console)}
             } message:{
-                Text(L("Disconnect all cables on this module. This runs {0} internal offset steps. Only verified settings for this connection are saved. PFI stays off. This does not verify external voltage accuracy.",LiveRefAlignment.count))
+                Text(L("Disconnect all cables on this module. This runs {0} internal offset steps. Only verified settings for this connection are saved. PFI stays off. This does not verify external voltage accuracy.",LiveRefAlignment.count(rx.source,rx.io.bandMHz)))
             }
     }
     @ViewBuilder private var actions:some View {

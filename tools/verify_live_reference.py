@@ -198,6 +198,10 @@ def _interpolate(values, level):
 
 
 def _profile(trim, requested, version):
+    if "measurementLeadPS" in trim:
+        lead = trim["measurementLeadPS"]
+        require(version >= 16 and _calibration_band(trim) in (175, 300) and not _source(trim, version)[1]
+                and type(lead) is int and 48000 < lead < 80000 and not lead % 20, "calibration timing")
     shift, bias = trim["deltaSteps"], trim["biasMV"]
     require(type(shift) is int and abs(shift) <= 8 and abs(bias) <= 22.5 and
             abs(bias+2.5*shift) <= 2.5 and 0 <= trim["maximumMedianErrorMV"] <= 3.75,
@@ -236,6 +240,11 @@ def _front_io(doc, hi):
         require(hi[28] == 0, "unexpected front IO")
         return 0, 0, 0x11df
     require(type(io) is dict, "front IO object")
+    # LiveRefIO synthesizes Encodable for both booleans, including
+    # inactive flags. Actual pilots require a dedicated paired receipt.
+    io = dict(io)
+    for key in ("clockPilot", "stepPilot"):
+        require(io.pop(key, False) is False, "unexpected pilot route")
     if "clockInput" in io:
         q = io["clockInput"]
         require(type(q) is dict and set(q) == {"source", "hz"} and type(q["hz"]) is int and
@@ -550,6 +559,58 @@ def decode(document):
     return _pair_segments(d, row, proof, lo, hi, lead, trail)
 
 
+def _edge_detail(x, summary):
+    """Inspect the local shape. Never infer or apply a comparator trim here."""
+    n = summary["pretriggerPoints"]
+    offset = summary["tdcOffsetPS"]/400
+    require(len(x) == n*2 == 65536 and 0 <= offset < 2 and
+            all(math.isfinite(v) for v in x), "diagnostic samples")
+    sign = 1 if summary["rising"] else -1
+    target = summary["tripMV"]
+    # Use the same two ADC columns as the saved DC calibration. The
+    # centered ramp estimate removes a linear slope before finding peaks.
+    fit = x[n-512:n+512]
+    mean = math.fsum(fit)/1024
+    slope = math.fsum((i-511.5)*v for i, v in enumerate(fit)) / (1024*(1024**2-1)/12)
+    residual = [v-mean-(i-511.5)*slope for i, v in enumerate(fit)]
+    rms = math.sqrt(math.fsum(v*v for v in residual)/1024)
+    k = max(range(1024), key=lambda i: sign*residual[i])
+    # Averaging complete pairs prevents a DC lane difference from
+    # masquerading as a change in the edge level.
+    windows = [8, 32, 128, 512, 1024, 4096]
+    center = n+round(offset)
+    biases = [math.fsum(x[center-w//2:center+w//2])/w-target for w in windows]
+    require(near(mean, summary["nearRefMV"]), "calibration window")
+    # Median of 16-sample groups rejects isolated samples. Locate
+    # the closest crossing without assuming a globally monotonic ramp.
+    blocks = [(i+7.5, median(x[n+i:n+i+16])) for i in range(-n, n, 16)]
+    crossings = []
+    for (i, left), (j, right) in zip(blocks, blocks[1:]):
+        if sign*(left-target) < 0 <= sign*(right-target):
+            crossings.append(0.4*(i+(j-i)*(target-left)/(right-left)-offset))
+    return dict(slopeMVPerUS=slope*2500, linearAtTDCMV=mean+(offset+0.5)*slope,
+                residualRMSMV=rms, directionalPeakMV=sign*residual[k],
+                peakDelayNS=(k-512-offset)*0.4, windows=windows, residualsMV=biases,
+                medianCrossings=len(crossings),
+                closestCrossingNS=min(crossings, key=abs) if crossings else None)
+
+
+def transition(document):
+    """Only summarize an untuned full-span diagnostic at the native rate."""
+    require(document.get("traverse") is True and not document.get("hysteresisPercent", 0),
+            "full-span diagnostic with default hysteresis required")
+    summary, inputs = decode(document)
+    # The uncalibrated DAC code can trip outside the recorded range.
+    # Report that fact; require a real ramp on both sides of the measured level.
+    sign = 1 if summary["rising"] else -1
+    mean = summary["nearRefMV"]
+    require(summary["directionMatches"] and sign*(mean-summary["beforeMV"]) > 4
+            and sign*(summary["afterMV"]-mean) > 4, "internal edge")
+    mhz = (document.get("frontIO") or {}).get("bandMHz", 20)
+    return dict(summary, bandwidthMHz=mhz, levelMV=document["levelMV"],
+                edge=_edge_detail(inputs[summary["channel"]], summary))
+
+
 def _live_hit(d, row, proof, lo, hi, slots, source, points, trail):
     require(row["diagnosticStepUS"] == proof[22] == 0 and
             row["pointsPerInput"] == points == 2*lo[3] and row["reads"] == hi[3] and
@@ -793,8 +854,120 @@ def bench(d):
                 startIntervalDifferenceUS=clock_delta, **cycle_stats(cycles))
 
 
+def _alignment_waveform(d, rows, i, pt, command, channel, rising, band, version, front):
+    sign = 1 if rising else -1
+    row = rows[i]
+    level = command*2.5
+    require(_source(pt, version) == (channel, rising), "alignment source")
+    require(_calibration_band(pt) == band, "alignment bandwidth")
+    if band != 20:
+        before, _, high0 = _header(rows[0])
+        actual, _, high = _header(row)
+        require((high[5], actual[27], high[31]) == (high0[5], before[27], high0[31]), "band sweep changed")
+    t, inputs = decode(dict(**front, module=d["module"], diagnostic=True, hold=False, batch=False, traverse=True,
+                       hits=1, verifiedUnmap=True, input=channel, rising=rising, levelMV=level,
+                       receipts=[row], segmentsPerArm=1, records=1, partialArms=0, incompleteTest=False,
+                       **({"holdoffUS": 0} if version >= 13 else {}),
+                       **({"hysteresisPercent": 0} if version >= 9 else {})))
+    proof, _, hi = _header(row)
+    require(5 <= hi[0] <= VERSION and row["proof"][0] == rows[0]["proof"][0] and
+            pt["steps"] == command and t["points"] == 65536 and
+            row["ordinal"] == pt["ordinal"] == rows[0]["ordinal"]+i and
+            row["reference"] == pt["reference"] and (not i or proof[14] == rows[i-1]["reference"]) and
+            row["diagnosticScales"] == rows[0]["diagnosticScales"], "alignment order")
+    a, b = t["laneMeansMV"]
+    mean = t["nearRefMV"]
+    require(near(a, pt["evenMV"]) and near(b, pt["oddMV"]) and near(t["tripMV"], pt["tableMV"]) and
+            all(near(t[k], pt[k]) for k in ("beforeMV", "afterMV")) and near(t["peerMeanMV"], pt["peerMV"]) and
+            abs(t["tripMV"]-level) < 1 and abs(t["differenceMV"]) <= 30 and
+            abs(a-b) < 6 and abs(t["peerMeanMV"]) < 15 and
+            max(abs(t["beforeMV"]), abs(t["afterMV"])) < 160 and
+            (mean-t["beforeMV"])*sign > 4 and (t["afterMV"]-mean)*sign > 4, "alignment waveform")
+    return t, inputs
+
+
+def _timed_window(values, summary):
+    n, offset = summary["pretriggerPoints"], summary["tdcOffsetPS"]
+    require(n == 32768 and len(values) == 65536 and 0 <= offset < 800, "timing window")
+    y = values[n-512:n+512]
+    require(all(math.isfinite(v) and abs(v) < 250 for v in y), "timing voltage")
+    a, b = summary["laneMeansMV"]
+    mean = (a+b)/2
+    slope = math.fsum((i-511.5)*v for i, v in enumerate(y)) / (1024*(1024**2-1)/12)
+    peak = max(0., max(mean+(i-511.5)*slope-y[i] for i in range(272, 433)))
+    require(peak <= 100, "transient peak")
+
+    def pick(ps):
+        if peak < 8:
+            return a, b
+        z = 512+(offset-ps)/400
+        def lane(t, k):
+            j = int((t-k)/2)*2+k
+            return y[j]+(t-j)*(y[j+2]-y[j])/2
+        return tuple((lane(z-1, k)+lane(z+1, k))/2 for k in (0, 1))
+    return peak, pick
+
+
+def _timed_alignment(d):
+    if __package__:
+        from . import verify_native_selfcal as native
+    else:
+        import verify_native_selfcal as native
+    rows, timing, correction = d["receipts"], d["timing"], d["correction"]
+    require(d["verifiedUnmap"] is True and len(rows) == 60, "timed alignment count")
+    version = _header(rows[0])[2][0]
+    channel, rising = _source(correction, version)
+    band = _calibration_band(correction)
+    require(16 <= version <= VERSION and band in (175, 300) and not rising, "timed alignment route")
+    source = dict(input=channel, rising=rising)
+    report = dict(source=source, points=d["points"], timing=timing)
+    calculated = native.comparator(report, source, band)
+    native.same(correction, calculated, "timed correction")
+    _profile(correction, 0, version)
+    controls = native.controls(report)
+    front = dict(triggerSource=f"CH {channel}",
+                 frontIO=dict(source=0, reject=0, pin=0, event=0, clockOut=False, bandMHz=band))
+    fit = []
+    for i, pt in enumerate(controls+d["points"]):
+        summary, inputs = _alignment_waveform(d, rows, i, pt, pt["steps"], channel, rising, band, version, front)
+        peak, pick = _timed_window(inputs[channel], summary)
+        if i < len(controls):
+            require(near(peak, timing["controls"][i]["peakMV"]), "control peak")
+            continue
+        sample = pt["internalSample"]
+        a, b = pick(timing["leadPS"])
+        require(near(peak, sample["peakMV"]) and near(a, sample["evenMV"]) and
+                near(b, sample["oddMV"]), "timed level")
+        if len(fit) < len(native.FIT):
+            fit.append((pick, summary["tripMV"]))
+
+    def score(ps):
+        errors = [(sum(pick(ps))/2-mv-timing["anchorMV"]) for pick, mv in fit]
+        return math.floor(sum(e*e for e in errors)/len(errors)*1e6+.5)
+
+    coarse = [score(t) for t in range(48000, 80001, 200)]
+    center = 48000+200*coarse.index(min(coarse))
+    fine = [score(t) for t in range(center-180, center+181, 20)]
+    require(coarse == timing["coarse"] and fine == timing["fine"], "raw timing search")
+    errors = {int(t*2.5): [] for t in native.NODES}
+    for t, p in zip(native.SCAN, d["points"][-len(native.SCAN):]):
+        s = p["internalSample"]
+        errors[int(t*2.5)].append((s["evenMV"]+s["oddMV"])/2-2.5*t)
+    shifts = {int(t*2.5): 2.5*k for t, k in zip(native.NODES, calculated["nodeSteps"])}
+    return dict(port=d["module"]["port"], channel=channel, rising=rising, bandwidthMHz=band,
+                biasMV=calculated["biasMV"], shiftMV=calculated["deltaSteps"]*2.5, shiftsMV=shifts,
+                comparisonCount=30, maximumMedianErrorMV=calculated["maximumMedianErrorMV"],
+                controlCount=len(controls), fitCount=len(fit), validationCount=len(native.SCAN),
+                measurementLeadPS=timing["leadPS"], anchorMV=timing["anchorMV"], errorsMV=errors)
+
+
 def alignment(d):
     """Reconstruct the fit and every held-out error from original ADC words."""
+    require(type(d.get("correction")) is dict, "alignment correction")
+    if "timing" in d:
+        return _timed_alignment(d)
+    require("measurementLeadPS" not in d["correction"] and
+            all("internalSample" not in p for p in d["points"]), "missing timing")
     train = [-16, 0, 16, 0, 16, -16, 16, -16, 0]
     test = [-16, -8, 0, 8, 16, 16, 8, 0, -8, -16, 0, 16, -8, 8, -16]
     rows, points = d["receipts"], d["points"]
@@ -806,7 +979,6 @@ def alignment(d):
     if band != 20:
         front = dict(triggerSource=f"CH {channel}",
                      frontIO=dict(source=0, reject=0, pin=0, event=0, clockOut=False, bandMHz=band))
-    sign = 1 if rising else -1
     passes = 3 if version >= 7 else 1
     require(len(rows) == len(train)+passes*len(test), "alignment count")
     targets = sorted(set(test))
@@ -829,34 +1001,10 @@ def alignment(d):
             for k in targets:
                 if median(map(abs, alternatives[k])) >= median(map(abs, baseline[k])):
                     selection[k] = shift
-        row, pt = rows[i], points[i]
+        pt = points[i]
         command = target+selection.get(target, 0)
-        level = command*2.5
-        require(_source(pt, version) == (channel, rising), "alignment source")
-        require(_calibration_band(pt) == band, "alignment bandwidth")
-        if band != 20:
-            before, _, high0 = _header(rows[0])
-            actual, _, high = _header(row)
-            require((high[5], actual[27], high[31]) == (high0[5], before[27], high0[31]), "band sweep changed")
-        t, _ = decode(dict(**front, module=d["module"], diagnostic=True, hold=False, batch=False, traverse=True,
-                           hits=1, verifiedUnmap=True, input=channel, rising=rising, levelMV=level,
-                           receipts=[row], segmentsPerArm=1, records=1, partialArms=0, incompleteTest=False,
-                           **({"holdoffUS": 0} if version >= 13 else {}),
-                           **({"hysteresisPercent": 0} if version >= 9 else {})))
-        proof, _, hi = _header(row)
-        require(5 <= hi[0] <= VERSION and row["proof"][0] == rows[0]["proof"][0] and
-                pt["steps"] == command and t["points"] == 65536 and
-                row["ordinal"] == pt["ordinal"] == rows[0]["ordinal"]+i and
-                row["reference"] == pt["reference"] and (not i or proof[14] == rows[i-1]["reference"]) and
-                row["diagnosticScales"] == rows[0]["diagnosticScales"], "alignment order")
-        a, b = t["laneMeansMV"]
+        t, _ = _alignment_waveform(d, rows, i, pt, command, channel, rising, band, version, front)
         mean = t["nearRefMV"]
-        require(near(a, pt["evenMV"]) and near(b, pt["oddMV"]) and near(t["tripMV"], pt["tableMV"]) and
-                all(near(t[k], pt[k]) for k in ("beforeMV", "afterMV")) and near(t["peerMeanMV"], pt["peerMV"]) and
-                abs(t["tripMV"]-level) < 1 and abs(t["differenceMV"]) <= 30 and
-                abs(a-b) < 6 and abs(t["peerMeanMV"]) < 15 and
-                max(abs(t["beforeMV"]), abs(t["afterMV"])) < 160 and
-                (mean-t["beforeMV"])*sign > 4 and (t["afterMV"]-mean)*sign > 4, "alignment waveform")
         if i < len(train):
             by_level.setdefault(target, []).append(t["differenceMV"])
             offsets.append(t["differenceMV"])
@@ -1008,9 +1156,17 @@ def _read(path, kind=None):
         d = dict(pairs)
         require(len(d) == len(pairs), "duplicate JSON key")
         return d
-    size = path.stat().st_size
-    require(size <= _LIMIT_MIB[kind or "bench"] << 20, "oversized receipt")
-    d = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
+    limit = _LIMIT_MIB[kind or "bench"] << 20
+    if path is None:
+        require(kind == "step", "stdin is limited to a single diagnostic")
+        data = sys.stdin.buffer.read(limit+1)
+    else:
+        require(path.stat().st_size <= limit, "oversized receipt")
+        with path.open("rb") as stream:
+            data = stream.read(limit+1)
+    size = len(data)
+    require(size <= limit, "oversized receipt")
+    d = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
     if kind is None:
         require(size <= _LIMIT_MIB[_kind(d)] << 20, "oversized session receipt")
     return d
@@ -1026,10 +1182,13 @@ def main():
     mode.add_argument("--quiet-run", action="store_true", help="require zero hits in every passive arm")
     mode.add_argument("--events", action="store_true", help="verify live-ref-fast hardware event receipts")
     mode.add_argument("--bench", action="store_true", help="verify every step of a disconnected batch")
+    mode.add_argument("--transition", action="store_true", help="profile the internal edge on a 65536-point span (use - for stdin)")
     mode.add_argument("--calibration", action="store_true", help="recompute the selected comparator fit and independent checks")
     mode.add_argument("--session", action="store_true", help="audit consecutive calls for one binding in given order, including intervening module-live JSON")
     parser.add_argument("receipts", nargs="+", type=Path)
     args = parser.parse_args()
+    if args.transition and args.receipts.count(Path("-")) > 1:
+        parser.error("only one receipt can come from stdin")
     results = []
     path = None
     def stream():
@@ -1045,6 +1204,8 @@ def main():
                     results.append(quiet(_read(path, "quiet")))
                 elif args.events:
                     results.append(events(_read(path)))
+                elif args.transition:
+                    results.append(transition(_read(None if path == Path("-") else path, "step")))
                 elif args.calibration:
                     results.append(alignment(_read(path, "calibration")))
                 elif args.bench:

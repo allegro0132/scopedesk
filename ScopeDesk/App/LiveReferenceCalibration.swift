@@ -19,7 +19,13 @@ struct LiveRefCorrection:Codable,Equatable,Sendable {
     let nodeBiasMV:[Double]
     var source:LiveRefComparator = .ch1Falling
     var bandMHz:UInt32?=nil
+    // Only the internal calibration stimulus is measured at this lead.
+    // It never shifts the displayed waveform or the common reference.
+    var measurementLeadPS:Int?=nil
     var valid:Bool {
+        if let ps=measurementLeadPS {
+            guard !source.rising,bandMHz != nil,LiveRefAlignment.Timing.inRange(ps) else {return false}
+        }
         guard source.valid,LiveRefIO.calibrationBand(bandMHz),(-8...8).contains(deltaSteps),abs(biasMV)<=22.5,
               abs(biasMV+2.5*Double(deltaSteps))<=2.5,(0...3.75).contains(maximumMedianErrorMV),
               nodeSteps.count==5,nodeBiasMV.count==5 else {return false}
@@ -50,14 +56,20 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
         let tableMV,beforeMV,afterMV,evenMV,oddMV,peerMV:Double
         var source:LiveRefComparator = .ch1Falling
         var bandMHz:UInt32?=nil
-        var meanMV:Double {(evenMV+oddMV)*0.5}
+        var internalSample:InternalSample?=nil
+        var envelopeMV:Double {(evenMV+oddMV)*0.5}
+        var meanMV:Double {internalSample?.value ?? envelopeMV}
         var residual:Double {meanMV-tableMV}
         var valid:Bool {
             let sign:Double=source.rising ? 1:-1
+            if let q=internalSample {
+                guard !source.rising,bandMHz != nil,q.valid(self) else {return false}
+            }
             return source.valid && LiveRefIO.calibrationBand(bandMHz) && (1..<Int(UInt32.max)).contains(ordinal) && reference>0 && reference<1<<61 &&
             (-24...24).contains(steps) && abs(tableMV-Double(steps)*2.5)<1 &&
-            abs(residual)<=30 && abs(evenMV-oddMV)<6 && abs(peerMV)<15 &&
-            abs(beforeMV)<160 && abs(afterMV)<160 && (meanMV-beforeMV)*sign>4 && (afterMV-meanMV)*sign>4
+            abs(residual)<=30 && abs(envelopeMV-tableMV)<=30 && abs(evenMV-oddMV)<6 && abs(peerMV)<15 &&
+            abs(beforeMV)<160 && abs(afterMV)<160 && (envelopeMV-beforeMV)*sign>4 &&
+            (afterMV-envelopeMV)*sign>4
         }
         static func measure(_ frame:LiveRefFrame)throws->Self {
             let s=frame.settings
@@ -85,10 +97,11 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
         let sample:Int?
         var source:LiveRefComparator?
         var fit:FitCheck?
+        var total=LiveRefAlignment.count
         var description:String {
             var text=L("Edge calibration did not pass. No correction was saved.")
             if let source {text=source.label+" · "+text}
-            if let sample {text+=" "+L("Checked {0} of {1} steps.",sample,LiveRefAlignment.count)}
+            if let sample {text+=" "+L("Checked {0} of {1} steps.",sample,total)}
             guard let fit,!fit.passed else {return text}
             func mv(_ value:Double)->String {String(format:"%.3f",value)}
             if !fit.withinBiasLimit {
@@ -111,9 +124,14 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
     static let targets=[-16,-8,0,8,16]
     static let check=[-16,-8,0,8,16, 16,8,0,-8,-16, 0,16,-8,8,-16]
     static var count:Int {fit.count+3*check.count}
+    static func count(_ source:LiveRefComparator,_ bandMHz:UInt32?)->Int {
+        count+(Timing.applies(source,bandMHz) ? Timing.controlSteps.count:0)
+    }
     let id:FleetBinding
     let tableSHA256,boot:String
     let points:[Point]
+    var timing:Timing?=nil
+    var firstPoint:Point? {timing?.controls.first?.point ?? points.first}
     var bandMHz:UInt32? {points.first?.bandMHz}
     var source:LiveRefComparator = .ch1Falling
     static func median(_ a:[Double])->Double {a.sorted()[a.count/2]}
@@ -162,7 +180,7 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
         }
         return errors
     }
-    static func settings(_ rows:[Point],pass number:Int)throws->[Int] {
+    static func settings(_ rows:[Point],pass number:Int,anchor:Double?=nil)throws->[Int] {
         let (delta,_)=try fitOffset(Array(rows.prefix(fit.count)))
         let base=targets.map{_ in delta}
         if number==0 {return base}
@@ -175,15 +193,23 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
         guard number==2 else {throw invalid}
         let alternative=try pass(rows,1,adjacent)
         return targets.indices.map {i in
-            median(alternative[i].map{abs($0)})<median(original[i].map{abs($0)}) ? adjacent[i]:delta
+            guard median(alternative[i].map({abs($0)}))<median(original[i].map({abs($0)})) else {return delta}
+            if let anchor {
+                // A small improvement in absolute error alone can choose
+                // the wrong neighbor when the comparator sees a fast dip.
+                let prior=median([anchor,median(original[i])-Double(delta)*2.5,
+                                  median(alternative[i])-Double(adjacent[i])*2.5])
+                if abs(prior+Double(adjacent[i])*2.5)>=abs(prior+Double(delta)*2.5) {return delta}
+            }
+            return adjacent[i]
         }
     }
-    static func nextStep(_ rows:[Point])throws->Int? {
+    static func nextStep(_ rows:[Point],anchor:Double?=nil)throws->Int? {
         if rows.count<fit.count {return fit[rows.count]}
         if rows.count==count {return nil}
         guard rows.count<count else {throw invalid}
         let i=rows.count-fit.count,target=check[i%check.count]
-        let shifts=try settings(rows,pass:i/check.count)
+        let shifts=try settings(rows,pass:i/check.count,anchor:anchor)
         return target+shifts[(target+16)/8]
     }
     func checked(for module:FleetBinding,boot session:String,hash:String,bandMHz expected:UInt32?=nil)throws->LiveRefCorrection {
@@ -193,7 +219,9 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
               zip(points,points.dropFirst()).allSatisfy({$1.ordinal==$0.ordinal+1 && $1.reference>$0.reference})
         else {throw Self.invalid}
         let (delta,bias)=try Self.fitOffset(Array(points.prefix(Self.fit.count)))
-        let shifts=try Self.settings(points,pass:2)
+        if let timing {try timing.check(points)}
+        else if points.contains(where:{$0.internalSample != nil}) {throw Self.invalid}
+        let shifts=try Self.settings(points,pass:2,anchor:timing?.anchorMV)
         let errors=try Self.pass(points,2,shifts)
         guard errors.joined().allSatisfy({abs($0)<=7.5}) else {throw Self.invalid}
         let worst=errors.map{abs(Self.median($0))}.max() ?? .infinity
@@ -202,8 +230,157 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
             Self.median(Self.check.indices.filter{Self.check[$0]==t}.map{verification[$0].residual})
         }
         let correction=LiveRefCorrection(deltaSteps:delta,biasMV:bias,maximumMedianErrorMV:worst,
-                                         nodeSteps:shifts,nodeBiasMV:offsets,source:source,bandMHz:expected)
+                                         nodeSteps:shifts,nodeBiasMV:offsets,source:source,bandMHz:expected,
+                                         measurementLeadPS:timing?.leadPS)
         guard correction.valid,abs(bias)<5 || worst<abs(bias)*0.75 else {throw Self.invalid}
         return correction
+    }
+}
+
+// Only the falling edge at wide input bandwidths has shown a narrow
+// transient during the internal DAC sweep. Retain the broad ramp and
+// lane checks on every observation, including the holds used for fitting.
+extension LiveRefAlignment {
+    struct InternalSample:Codable,Equatable,Sendable {
+        let leadPS:Int
+        let peakMV,evenMV,oddMV:Double
+        var value:Double {(evenMV+oddMV)*0.5}
+        func valid(_ point:Point)->Bool {
+            guard Timing.inRange(leadPS),Timing.validPeak(peakMV),abs(evenMV-oddMV)<6 else {return false}
+            if peakMV<Timing.cut {return evenMV==point.evenMV && oddMV==point.oddMV}
+            // The interpolated value must be compatible with the
+            // underlying unshifted ramp and the negative excursion.
+            return value>=point.envelopeMV-peakMV-6 && value<=point.envelopeMV+6
+        }
+    }
+    struct Control:Codable,Equatable,Sendable {
+        let point:Point
+        let peakMV:Double
+    }
+
+    // Only the temporary training windows contain samples. The cache
+    // holds scalar measurements and aggregate error scores for the fit.
+    struct Window {
+        let point:Point
+        let offsetPS,peakMV:Double
+        private let y:[Double]
+        init(_ point:Point,_ values:[Double],_ offsetPS:Double)throws {
+            guard point.valid,point.internalSample==nil,Timing.applies(point.source,point.bandMHz),
+                  values.count==1024,(0..<800).contains(offsetPS),values.allSatisfy({$0.isFinite && abs($0)<250})
+            else {throw invalid}
+            self.point=point
+            self.offsetPS=offsetPS
+            y=values
+            let center=point.envelopeMV
+            guard abs(values.reduce(0,+)/1024-center)<1e-6 else {throw invalid}
+            var moment=0.0
+            for j in values.indices {moment+=(Double(j)-511.5)*values[j]}
+            let slope=moment/89_478_400.0
+            var peak=0.0
+            // 32 to 96 ns ahead of REF. An unrelated impulse near the
+            // other end of the 409.6 ns window is not a timing marker.
+            for j in 272...432 {peak=max(peak,center+(Double(j)-511.5)*slope-values[j])}
+            guard Timing.validPeak(peak) else {throw invalid}
+            peakMV=peak
+        }
+        init(_ frame:LiveRefFrame)throws {
+            let point=try Point.measure(frame)
+            guard let time=frame.timing,time.divisor==1 else {throw invalid}
+            let j=frame.points/2-512
+            try self.init(point,(j..<j+1024).map{frame.value($0,input:point.source.input)},time.nominalOffsetPS)
+        }
+        func pick(_ ps:Int)throws->Point {
+            guard (47000...81000).contains(ps) else {throw invalid}
+            let z=512+(offsetPS-Double(ps))/400
+            // Interpolate each lane on its own 800 ps grid, then average
+            // one symmetric pair per lane. Both estimates have the same
+            // time origin even on a steep edge.
+            func value(_ t:Double,_ lane:Int)->Double {
+                let k=Int((t-Double(lane))/2)*2+lane
+                return y[k]+(t-Double(k))/2*(y[k+2]-y[k])
+            }
+            func level(_ lane:Int)->Double {(value(z-1,lane)+value(z+1,lane))/2}
+            var q=point
+            q.internalSample=InternalSample(leadPS:ps,peakMV:peakMV,
+                evenMV:peakMV<Timing.cut ? point.evenMV:level(0),
+                oddMV:peakMV<Timing.cut ? point.oddMV:level(1))
+            return q
+        }
+    }
+
+    struct Timing:Codable,Equatable,Sendable {
+        static let controlSteps=[24,22,20,24,20,22]
+        static let cut=8.0
+        static func validPeak(_ v:Double)->Bool {(0...100).contains(v)}
+        static func applies(_ source:LiveRefComparator,_ bandMHz:UInt32?)->Bool {
+            source.valid && !source.rising && (bandMHz==175 || bandMHz==300)
+        }
+        static func inRange(_ ps:Int)->Bool {ps>48000 && ps<80000 && ps%20==0}
+        let controls:[Control]
+        let anchorMV:Double
+        let leadPS:Int
+        let coarse,fine:[Int]
+        static func anchor(_ rows:[Control])throws->Double {
+            let values=rows.compactMap {q -> Double? in
+                guard validPeak(q.peakMV),q.peakMV<cut else {return nil}
+                return q.point.envelopeMV-q.point.tableMV
+            }.sorted()
+            guard values.count>=2 else {throw invalid}
+            let v=(values[(values.count-1)/2]+values[values.count/2])/2
+            guard abs(v)<=22.5,values.allSatisfy({abs($0-v)<4}) else {throw invalid}
+            return v
+        }
+        static func error(_ rows:[Point],_ anchor:Double)->Int {
+            let total=rows.reduce(0.0) {s,p in let a=p.residual-anchor;return s+a*a}
+            return Int((total/Double(rows.count)*1e6).rounded())
+        }
+        private static func minimum(_ scores:[Int],_ n:Int)throws->Int {
+            guard scores.count==n,scores.allSatisfy({(0...1000000000000).contains($0)}),
+                  let low=scores.min(),let index=scores.firstIndex(of:low) else {throw invalid}
+            return index
+        }
+        static func estimate(_ windows:[Window])throws->(Timing,[Point]) {
+            guard windows.count==controlSteps.count+fit.count else {throw invalid}
+            let input=windows.map{Control(point:$0.point,peakMV:$0.peakMV)}
+            let refs=Array(input.prefix(controlSteps.count))
+            let shifts=windows.suffix(fit.count)
+            let anchor=try anchor(refs+input.suffix(fit.count).filter{$0.point.steps==16})
+            func measurements(_ lead:Int)throws->[Point] {try shifts.map{try $0.pick(lead)}}
+            func cost(_ ps:Int)throws->Int {try error(measurements(ps),anchor)}
+            let coarse=try stride(from:48000,through:80000,by:200).map(cost)
+            let center=48000+200*(try minimum(coarse,161))
+            let fine=try stride(from:center-180,through:center+180,by:20).map(cost)
+            let lead=center-180+20*(try minimum(fine,19))
+            let t=Self(controls:refs,anchorMV:anchor,leadPS:lead,coarse:coarse,fine:fine)
+            let rows=try measurements(lead)
+            try t.check(rows)
+            return (t,rows)
+        }
+        func check(_ rows:[Point])throws {
+            guard let first=rows.first,Self.applies(first.source,first.bandMHz),rows.count>=fit.count,
+                  controls.map({$0.point.steps})==Self.controlSteps,
+                  controls.allSatisfy({$0.point.valid && $0.point.source==first.source &&
+                      $0.point.bandMHz==first.bandMHz && $0.point.internalSample==nil && Self.validPeak($0.peakMV)}),
+                  rows.allSatisfy({$0.valid && $0.internalSample?.leadPS==leadPS &&
+                      $0.source==first.source && $0.bandMHz==first.bandMHz}) else {throw invalid}
+            let all=controls.map{$0.point}+rows
+            guard zip(all,all.dropFirst()).allSatisfy({$0.ordinal+1==$1.ordinal && $0.reference<$1.reference})
+            else {throw invalid}
+            let training=Array(rows.prefix(fit.count))
+            let extra=training.compactMap {p -> Control? in
+                guard p.steps==16,let q=p.internalSample else {return nil}
+                return Control(point:p,peakMV:q.peakMV)
+            }
+            let center=48000+200*(try Self.minimum(coarse,161))
+            let k=try Self.minimum(fine,19)
+            let reference=try Self.anchor(controls+extra)
+            let smooth=training.map {p -> Point in var q=p;q.internalSample=nil;return q}
+            guard training.map({$0.steps})==fit,abs(reference-anchorMV)<1e-7,
+                  training.filter({($0.internalSample?.peakMV ?? 0)>=Self.cut}).count>=2,
+                  Self.inRange(leadPS),leadPS==center-180+20*k,fine[9]==coarse[(center-48000)/200],
+                  fine[k]==Self.error(training,reference),fine[k]<=16000000,
+                  Double(fine[k])<0.85*0.85*Double(Self.error(smooth,reference)),
+                  abs(median(training.map{$0.residual})-reference)<=4 else {throw invalid}
+        }
     }
 }

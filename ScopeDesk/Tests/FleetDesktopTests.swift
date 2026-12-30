@@ -376,10 +376,35 @@ enum FleetDesktopTests {
             let row=FleetInspection.Status(test,other:0).modules[0]
             precondition(row.outputNotice==outputDevice.outputNotice && row.supportsPanelOutput==outputDevice.supportsPanelOutput)
             precondition(row.adcCheckNotice==outputDevice.adcCheckNotice)
+            precondition(row.liveRefIncident==outputDevice.liveRefIncident)
             precondition(row.supportsADCBalance==(outputDevice.supportsADCBalance && outputDevice.liveRefAvailable))
             return outputDevice
         }
         try bandCalibration(testID,sampleOutput)
+        let early:[String:Int]=[
+            "LiveRefFailure":1,"LiveRefReady":0,"LiveRefInFlight":0,
+            "LiveRefOrdinal":155,"LiveRefVerifiedThrough":154,"LiveRefStage":2,"LiveRefControl":10,
+            "LiveRefState":10,"LiveRefSeen":0x420,"LiveRefAt":0x201a0,"LiveRefTest":1,
+            "LiveRefTestUS":0,"LiveRefFrontReleased":1,"LiveRefPinsReleased":1,
+            "LiveRefDCSet":1,"LiveRefDCReturned":0,"LiveRefPrebiased":1,
+            "LiveRefTransfers":0,"LiveRefTimestampBytes":0]
+        let failed=sampleOutput(early)
+        guard let issue=failed.liveRefIncident else {fatalError("missing terminal failure")}
+        precondition(issue.completedBeforeStep && issue.prebiased && issue.ordinal==155 &&
+                     issue.verifiedThrough==154 && issue.frontReleased && issue.pinsReleased &&
+                     issue.dcReturned==false && !failed.liveRefAvailable && failed.state == .fault)
+        precondition(failed.blocked("busy",reset:true).liveRefIncident==issue)
+        for (field,value) in [("LiveRefProtocol",15),("LiveRefInFlight",156),("LiveRefOrdinal",0),
+                              ("LiveRefVerifiedThrough",156),("LiveRefFrontReleased",2),
+                              ("LiveRefFailure",0),("LiveRefReady",1),("LiveRefTransfers",-1)] {
+            var bad=early;bad[field]=value
+            precondition(sampleOutput(bad).liveRefIncident==nil)
+        }
+        for field in ["LiveRefTestUS","LiveRefTransfers","LiveRefTimestampBytes","LiveRefAt",
+                      "LiveRefControl","LiveRefSeen","LiveRefTest","LiveRefStage","LiveRefState"] {
+            var changed=early;changed[field]=early[field]==0 ? 1:0
+            precondition(sampleOutput(changed).liveRefIncident?.completedBeforeStep==false)
+        }
         let adcProtocols=["VolatileCalProtocol":1,"ToneProtocol":1,"ADCMapProtocol":1,"ACBurstProtocol":1]
         let toneIdle=["ToneRound":1,"ToneInFlight":0,"ToneRestored":1,"ToneOK":1,"ToneStage":6,
                       "ToneFailure":0,"ToneFIFOFailure":0,"ToneFrames":8]

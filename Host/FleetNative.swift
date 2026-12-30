@@ -43,7 +43,8 @@ extension Chassis {
                             canReset:state != .unavailable && reset,
                             detail:detail,version:p["ProbeVersion"] ?? 0,
                             routeCapacity:p["FleetProtocol"]==1 ? p["FleetSlots"] ?? 0:0,
-                            liveAvailable:check==nil && notice==nil,outputNotice:notice,adcCheckNotice:check)
+                            liveAvailable:check==nil && notice==nil,outputNotice:notice,adcCheckNotice:check,
+                            liveRefIncident:LiveRefIncident(p))
             }
             do {_=try fleetEndpoint(id)}
             catch {return row(.unavailable,card.diagnostic ?? error.scopeDescription)}

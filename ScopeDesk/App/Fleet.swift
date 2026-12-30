@@ -122,6 +122,36 @@ struct PanelOutputNotice:Equatable,Sendable,Encodable {
     }
 }
 
+/// A failed arm and its cleanup are different facts. Report only a
+/// terminal snapshot. The current request may still be replacing it.
+struct LiveRefIncident:Equatable,Encodable,Sendable {
+    let ordinal,verifiedThrough,stage,control,state:Int
+    let completedBeforeStep,frontReleased,pinsReleased,prebiased:Bool
+    let dcReturned:Bool?
+    let timestampBytes,transfers:Int
+    init?(_ p:[String:Int]) {
+        func flag(_ name:String)->Bool? {
+            guard let n=p["LiveRef"+name],n==0 || n==1 else {return nil}
+            return n==1
+        }
+        guard p["LiveRefProtocol"]==16,p["LiveRefFailure"]==1,p["LiveRefReady"]==0,
+              p["LiveRefInFlight"]==0,let n=p["LiveRefOrdinal"],(1..<Int(UInt32.max)).contains(n),
+              let through=p["LiveRefVerifiedThrough"],(0...n).contains(through),
+              let stage=p["LiveRefStage"],let control=p["LiveRefControl"],let state=p["LiveRefState"],
+              let front=flag("FrontReleased"),let pins=flag("PinsReleased"),let bias=flag("Prebiased"),
+              let dc=flag("DCSet"),let centered=flag("DCReturned"),
+              let bytes=p["LiveRefTimestampBytes"],let count=p["LiveRefTransfers"],
+              [stage,control,state,bytes,count].allSatisfy({$0>=0}) else {return nil}
+        self.ordinal=n;verifiedThrough=through;self.stage=stage;self.control=control;self.state=state
+        frontReleased=front;pinsReleased=pins;prebiased=bias
+        dcReturned=dc ? centered:nil
+        timestampBytes=bytes;transfers=count
+        completedBeforeStep=p["LiveRefTest"]==1 && p["LiveRefTestUS"]==0 &&
+            stage==2 && control==10 && state==10 && p["LiveRefAt"]==0x201a0 &&
+            ((p["LiveRefSeen"] ?? 0)&(1<<10)) != 0 && n==through+1 && bytes==0 && count==0
+    }
+}
+
 struct FleetDevice: Equatable, Sendable, Identifiable {
     enum State: String, Sendable { case unavailable, cold, partial, ready, fault }
     let id: FleetBinding
@@ -149,6 +179,7 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var supportsPanelOutput=false
     var outputNotice:PanelOutputNotice?
     var adcCheckNotice:ADCCheckNotice?
+    var liveRefIncident:LiveRefIncident?
     var supportsLiveIO2=false
     var supportsClockCheck=false
     var supportsLiveClock=false
@@ -179,7 +210,8 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     func blocked(_ message: String, reset: Bool = false) -> Self {
         Self(id:id, state:reset ? .fault : .unavailable, referenceLocked:false,
              canReset:reset && canReset, detail:message, version:version,routeCapacity:routeCapacity,
-             liveAvailable:false,cableSense:cableSense,outputNotice:outputNotice,adcCheckNotice:adcCheckNotice)
+             liveAvailable:false,cableSense:cableSense,outputNotice:outputNotice,adcCheckNotice:adcCheckNotice,
+             liveRefIncident:liveRefIncident)
     }
 
     /// Reject collisions locally. In particular two entries for one slot do

@@ -398,6 +398,23 @@ struct DeskFleetPanel:View {
                 Text(row.detail).font(.caption).foregroundStyle(DeskColor.muted)
                     .fixedSize(horizontal:false,vertical:true).textSelection(.enabled)
             }
+            if let issue=row.liveRefIncident {
+                VStack(alignment:.leading,spacing:3) {
+                    Label(issue.completedBeforeStep ?
+                          L("Live arm {0} completed before the internal step. Frame rejected.",String(issue.ordinal)):
+                          L("Live arm {0} failed. Last verified arm {1}.",String(issue.ordinal),String(issue.verifiedThrough)),
+                          systemImage:"exclamationmark.triangle.fill")
+                        .font(.caption.bold()).foregroundStyle(DeskColor.amber)
+                    Text(L("Stage {0} · timestamp bytes {1} · transfers {2}",
+                           String(issue.stage),String(issue.timestampBytes),String(issue.transfers)))
+                    if !issue.frontReleased || !issue.pinsReleased {
+                        Text(L("Front-end or pin release unconfirmed. Keep wiring in place."))
+                    } else if issue.dcReturned==false {
+                        Text(L("Front end released. DC offset return unconfirmed."))
+                    }
+                }
+                .font(.caption).fixedSize(horizontal:false,vertical:true)
+            }
             if let check=row.adcCheckNotice {
                 Label(check.text,systemImage:"exclamationmark.triangle.fill")
                     .font(.caption.bold()).foregroundStyle(DeskColor.amber)

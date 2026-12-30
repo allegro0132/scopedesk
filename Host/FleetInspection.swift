@@ -16,6 +16,7 @@ enum FleetInspection {
             let liveReferenceInFlight:Int?
             let lastLiveReferenceOrdinal:Int?
             let pendingSharedTrigger:LiveBusActivity?
+            let liveRefIncident:LiveRefIncident?
             let pci:String
             let state:String
             let publishedClockLocked:Bool
@@ -47,6 +48,7 @@ enum FleetInspection {
                 liveReferenceHandoffPending=d.liveRefPending
                 liveReferenceInFlight=probe?["LiveRefInFlight"]
                 pendingSharedTrigger=probe.flatMap(LiveBusActivity.init)
+                liveRefIncident=d.liveRefIncident
                 lastLiveReferenceOrdinal=probe?["LiveRefVerifiedThrough"] ?? probe?["LiveRefOrdinal"]
                 pci=d.id.bdf
                 state=d.state.rawValue

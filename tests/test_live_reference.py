@@ -2,11 +2,14 @@
 
 import base64
 from copy import deepcopy
+import io
+import json
+from unittest.mock import patch
 from itertools import permutations
 import struct
 import unittest
 
-from tools.verify_live_reference import _baseline, alignment, bench, decode, events, quiet, session
+from tools.verify_live_reference import _read, _edge_detail, transition, _baseline, alignment, bench, decode, events, quiet, session
 
 
 def receipt():
@@ -636,7 +639,7 @@ class TestLiveReference(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "rearm setting"):
                 quiet(d)
 
-    def _fit_data(self, version, channel, rising):
+    def _fit_data(self, version, channel, rising, extra=None):
         d = dict(module=receipt()["module"], verifiedUnmap=True, receipts=[], points=[],
                  correction=dict(deltaSteps=4, biasMV=-10, maximumMedianErrorMV=0))
         fit = [-16, 0, 16, 0, 16, -16, 16, -16, 0]
@@ -647,8 +650,10 @@ class TestLiveReference(unittest.TestCase):
             d["correction"].update(source=source)
         if cycles == 3:
             d["correction"].update(nodeSteps=[4]*5, nodeBiasMV=[-10]*5)
-        for n, target in enumerate(fit+checks*cycles, 1):
-            steps = target+(0 if n <= 9 else 3 if 25 <= n <= 39 else 4)
+        controls = extra or []
+        for n, target in enumerate(controls+fit+checks*cycles, 1):
+            index = n-len(controls)
+            steps = target+(0 if index <= 9 else 3 if 25 <= index <= 39 else 4)
             mv = steps*5//2
             side = channel + (0 if rising else 2) + (4 if steps < 0 else 0)
             key = (0xe000+abs(steps)*8 if steps % 2 else 512+abs(steps)*4)+side
@@ -680,6 +685,150 @@ class TestLiveReference(unittest.TestCase):
             if version >= 9:
                 d["points"][-1].update(source=source)
         return d
+
+    def test_wide_timed_alignment(self):
+        # Hardware-independent. Construct both the scalar cache evidence and
+        # the raw interleaved words, including six quiet control acquisitions.
+        d = self._fit_data(16, 1, False, extra=[24, 22, 20, 24, 20, 22])
+        d["correction"].update(bandMHz=175, measurementLeadPS=62000)
+        training = []
+        for i, (r, pt) in enumerate(zip(d["receipts"], d["points"])):
+            h = r["proof"]
+            h[28] = hex(int(h[28], 16) | 0x51604000 << 32)
+            h[27] = hex(71 << 32 | 30)
+            h[31] = hex(149100 << 32 | 1030)
+            pt["bandMHz"] = 175
+            mv = pt["tableMV"]
+            slope = 0 if pt["steps"] >= 16 else 2+i%2
+            base = mv-10+slope*6
+            end = 11+i%5
+            y = [base]*1024
+            for k in range(2*end+1):
+                y[351+k] -= slope*min(k, 2*end-k)
+            before, after = base+16, base-20
+            def constant(v):
+                return struct.pack("<hhhh", 64, -64, v*64, v*64)*16128
+            mid = b"".join(struct.pack("<hhhh", 64, -64, a*64, b*64) for a, b in zip(y[::2], y[1::2]))
+            r["diagnosticSamples"] = base64.b64encode(constant(before)+mid+constant(after)).decode()
+            r["signals"][1].update(beforeMV=before, afterMV=after, minMV=min(after, min(y)), maxMV=before)
+            pt.update(beforeMV=before, afterMV=after, evenMV=sum(y[::2])/512, oddMV=sum(y[1::2])/512)
+            trend = sum((j-511.5)*v for j, v in enumerate(y))/89478400
+            peak = max(sum(y)/1024+(j-511.5)*trend-y[j] for j in range(272, 433))
+            if i >= 6:
+                pt["internalSample"] = dict(leadPS=62000, peakMV=peak, evenMV=mv-10, oddMV=mv-10)
+            if 6 <= i < 15:
+                training.append((y, mv-10))
+        def cost(lead):
+            j = 512-lead/400
+            def interp(y, column, position):
+                k = column+int((position-column)//2)*2
+                f = (position-k)*.5
+                return y[k]*(1-f)+y[k+2]*f
+            def error(y, goal):
+                return sum(interp(y, c, j+x) for c in (0, 1) for x in (-1, 1))/4-goal
+            return int(sum(error(y, m)**2 for y, m in training)*1e6/9+.5)
+        controls = [dict(point=p, peakMV=0.0) for p in d["points"][:6]]
+        d["points"] = d["points"][6:]
+        d["timing"] = dict(leadPS=62000, anchorMV=-10., controls=controls,
+                           coarse=list(map(cost, range(48000, 80001, 200))),
+                           fine=list(map(cost, range(61820, 62181, 20))))
+        result = alignment(d)
+        self.assertEqual(result["measurementLeadPS"], 62000)
+        self.assertEqual(result["controlCount"], 6)
+        self.assertEqual(result["maximumMedianErrorMV"], 0)
+        for part, key, bad in [(d["timing"], "leadPS", 62020), (d["timing"], "anchorMV", -9.75),
+                               (d["timing"]["controls"][0], "peakMV", 1),
+                               (d["correction"], "measurementLeadPS", True),
+                               (d["points"][0]["internalSample"], "peakMV", 30),
+                               (d["points"][0], "ordinal", 33), (d["timing"]["coarse"], 0, 999999999)]:
+            old, part[key] = part[key], bad
+            self.assertRaises(ValueError, alignment, d)
+            part[key] = old
+        del d["timing"]
+        self.assertRaises(ValueError, alignment, d)
+
+    def test_step_input_size_and_duplicates(self):
+        def read(data):
+            with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(data))):
+                return _read(None, "step")
+        with self.assertRaisesRegex(ValueError, "duplicate JSON"):
+            read(b'{"a": 1, "a": 2}')
+        with self.assertRaisesRegex(ValueError, "oversized"):
+            read(b" "*(1<<20)+b"{}")
+        self.assertEqual(read(b" "*(2**20-2)+b"{}"), {})
+        with self.assertRaises(ValueError):
+            _read(None, "bench")
+
+    def test_internal_transition(self):
+        with self.assertRaises(ValueError):
+            transition(receipt())
+        for up in (False, True):
+            q = self._fit_data(16, 1, up)
+            row = q["receipts"][0]
+            doc = dict(module=q["module"], diagnostic=True, hold=False, batch=False, traverse=True,
+                       hits=1, verifiedUnmap=True, input=1, rising=up, levelMV=-40, receipts=[row],
+                       segmentsPerArm=1, records=1, partialArms=0, incompleteTest=False, holdoffUS=0,
+                       hysteresisPercent=0)
+            with patch("sys.stdin", io.TextIOWrapper(io.BytesIO(json.dumps(doc).encode()))):
+                result = transition(_read(None, "step"))
+            self.assertEqual(result["edge"]["windows"], [8, 32, 128, 512, 1024, 4096])
+            self.assertEqual(result["edge"]["medianCrossings"], int(up))
+            self.assertEqual(result["edge"]["closestCrossingNS"] is None, not up)
+            self.assertEqual(result["differenceMV"], -10)
+            # An actual internal transition can lie below the nominal trip
+            # when the comparator is uncalibrated. Keep this outcome visible.
+            biased = deepcopy(doc)
+            b = biased["receipts"][0]
+            b["diagnosticScales"][1]["zeroMV"] = -2
+            for key in ("beforeMV", "afterMV", "minMV", "maxMV"):
+                b["signals"][1][key] -= 2
+            self.assertFalse(transition(biased)["spansTrip"])
+            for direction, levels in ((False, [-40., -60.]), (True, [-45., -40.])):
+                detail = dict(result, directionMatches=direction, beforeMV=levels[0], afterMV=levels[1])
+                with patch("tools.verify_live_reference.decode", return_value=(detail, [])):
+                    self.assertRaises(ValueError, transition, doc)
+            self.assertRaises(ValueError, transition, dict(doc, hysteresisPercent=1))
+            self.assertRaises(ValueError, transition, dict(doc, traverse=False))
+            for band, flags in ((175, 0x51604000), (300, 0x51608000)):
+                wide = deepcopy(doc)
+                wide.update(frontIO=dict(bandMHz=band, source=0, reject=0, pin=0, event=0, clockOut=False),
+                            triggerSource="CH 1")
+                h = wide["receipts"][0]["proof"]
+                h[28] = hex(int(h[28], 16) | flags << 32)
+                h[27] = hex(71 << 32 | 30)
+                h[31] = hex(149100 << 32 | 1030)
+                self.assertEqual(transition(wide)["bandwidthMHz"], band)
+                for key in ("clockPilot", "stepPilot"):
+                    wide["frontIO"][key] = False
+                    self.assertEqual(transition(wide)["bandwidthMHz"], band)
+                    for bad in (True, 0, None):
+                        wide["frontIO"][key] = bad
+                        self.assertRaises(ValueError, transition, wide)
+                    wide["frontIO"][key] = False
+                wide["frontIO"]["source"] = 1
+                self.assertRaises(ValueError, transition, wide)
+
+    def test_internal_ramps(self):
+        for up in (False, True):
+            sign = 1 if up else -1
+            for tdc in (0, 160, 400, 774):
+                x = [sign*(i-32768-tdc/400)/256 for i in range(65536)]
+                summary = dict(pretriggerPoints=32768, tdcOffsetPS=tdc, rising=up, tripMV=0,
+                               nearRefMV=sum(x[32768-512:32768+512])/1024)
+                a = _edge_detail(x, summary)
+                self.assertAlmostEqual(a["closestCrossingNS"], 0)
+                self.assertAlmostEqual(a["linearAtTDCMV"], 0)
+                self.assertAlmostEqual(a["slopeMVPerUS"], sign*2500/256)
+                self.assertAlmostEqual(a["residualRMSMV"], 0)
+                x[32768+5] += sign*20
+                summary["nearRefMV"] += sign*20/1024
+                b = _edge_detail(x, summary)
+                self.assertAlmostEqual(b["closestCrossingNS"], 0, delta=0.4)
+                self.assertGreater(b["directionalPeakMV"], 19.9)
+                self.assertAlmostEqual(b["peakDelayNS"], 2-tdc/1000)
+                self.assertGreater(b["residualRMSMV"], 0.6)
+                self.assertRaises(ValueError, _edge_detail, x[1:], summary)
+                self.assertRaises(ValueError, _edge_detail, x, dict(summary, tdcOffsetPS=800))
 
     def test_wide_comparator_calibration(self):
         for band, flags in ((175, 0x51604000), (300, 0x51608000)):

@@ -75,6 +75,8 @@ class NativeSelfCal(unittest.TestCase):
                 check = training(doc)
                 self.assertEqual(check["fit"]["passed"], ok)
                 self.assertEqual(check["bandwidthMHz"], b)
+                self.assertRaises(ValueError, training, dict(doc, timing={}))
+                self.assertRaises(ValueError, training, dict(doc, points=[dict(rows[0], internalSample={})]+rows[1:]))
                 self.assertRaises(ValueError, training, dict(doc, savedCorrection=True))
                 self.assertRaises(ValueError, training, dict(doc, fit=dict(fit, passed=not ok)))
                 self.assertRaises(ValueError, training, dict(doc, points=rows[::-1]))

@@ -1,4 +1,11 @@
 {
+  "Live arm {0} completed before the internal step. Frame rejected.": "Live 第 {0} 次武装在机内阶跃前已完成，该帧已拒收。",
+  "Live arm {0} failed. Last verified arm {1}.": "Live 第 {0} 次武装失败，已验证至第 {1} 次。",
+  "Stage {0} · timestamp bytes {1} · transfers {2}": "阶段 {0} · 时间戳 {1} 字节 · 传输 {2} 次",
+  "Front-end or pin release unconfirmed. Keep wiring in place.": "未确认前端或引脚已释放。请暂勿更改接线。",
+  "Front end released. DC offset return unconfirmed.": "前端已释放，未确认直流校准偏置已回到工作点。",
+  "Internal step measured {0} ns before REF": "机内阶跃测量位置 · REF 前 {0} ns",
+  "Applies only to the calibration step. Waveform and trigger times stay unchanged.": "仅用于机内校准阶跃。波形与触发时间不变。",
   "Backplane timing · {0}/{1} segments": "背板时间有效 · {0}/{1} 段",
   "Hover over either trace to compare the nearest samples. Each time is the sample time.": "移动光标可对照两卡最近的采样点。各行显示该点实际采样时间。",
   "Outside this record": "超出本段范围",

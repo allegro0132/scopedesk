@@ -3,6 +3,68 @@ import Foundation
 /// Build complete runs from independent measurements and exercise the real
 /// cache decoder. No preference writes or hardware connections are made.
 extension FleetDesktopTests {
+    private static func timedSweep(_ id:FleetBinding,_ source:LiveRefComparator,_ width:UInt32,
+                                   _ hash:String,_ boot:String,_ ordinal:inout Int)throws->LiveRefAlignment {
+        typealias Run=LiveRefAlignment
+        typealias Timing=Run.Timing
+        // Slopes vary, and the trailing edge shifts independently of REF.
+        // Only one point on the leading edge agrees with all quiet holds.
+        func make(_ step:Int,_ n:Int,_ quiet:Bool)throws->Run.Window {
+            let level=Double(step)*2.5
+            let offset=Double((n%4)*100)
+            let slope=Double(2+n%2)
+            let baseline=level-10+(quiet ? 0:slope*(6+offset/400))
+            var y=Array(repeating:baseline,count:1024)
+            if !quiet {
+                let end=11+n%5
+                for k in 0...(2*end) {y[351+k]-=Double(min(k,2*end-k))*slope}
+            }
+            let a=stride(from:0,to:1024,by:2).reduce(0.0){$0+y[$1]}/512
+            let b=stride(from:1,to:1024,by:2).reduce(0.0){$0+y[$1]}/512
+            let p=Run.Point(ordinal:n,steps:step,reference:UInt64(n)*2000,tableMV:level,
+                beforeMV:baseline+16,afterMV:baseline-20,evenMV:a,oddMV:b,peerMV:0,source:source,bandMHz:width)
+            return try Run.Window(p,y,offset)
+        }
+        var input=[Run.Window]()
+        for step in Timing.controlSteps+Run.fit {
+            input.append(try make(step,ordinal,step>=16))
+            ordinal+=1
+        }
+        let (timing,training)=try Timing.estimate(input)
+        precondition(timing.leadPS==62000 && timing.anchorMV == -10 && timing.fine.min()==0)
+        var measurements=training
+        while let step=try Run.nextStep(measurements,anchor:timing.anchorMV) {
+            let w=try make(step,ordinal,step>=16)
+            measurements.append(try w.pick(timing.leadPS))
+            ordinal+=1
+        }
+        func entry(_ t:Timing?,_ points:[Run.Point])->Run {
+            Run(id:id,tableSHA256:hash,boot:boot,points:points,timing:t,source:source)
+        }
+        func checked(_ x:Run)throws->LiveRefCorrection {
+            try x.checked(for:id,boot:boot,hash:hash,bandMHz:width)
+        }
+        let x=entry(timing,measurements)
+        let correction=try checked(x)
+        let data=try JSONEncoder().encode(x)
+        precondition(correction.measurementLeadPS==62000 && correction.deltaSteps==4 &&
+                     correction.nodeSteps==[4,4,4,4,4] && correction.maximumMedianErrorMV==0 && data.count<=32768)
+        requireFailure {try Timing.estimate(Array(input.dropLast()))}
+        requireFailure {try checked(entry(nil,measurements))}
+        let wrong=Timing(controls:timing.controls,anchorMV:timing.anchorMV,leadPS:timing.leadPS+20,
+                         coarse:timing.coarse,fine:timing.fine)
+        requireFailure {try checked(entry(wrong,measurements))}
+        var altered=measurements
+        altered[4].internalSample=nil
+        requireFailure {try checked(entry(timing,altered))}
+        var invalid=timing.controls
+        invalid.swapAt(0,3)
+        let stale=Timing(controls:invalid,anchorMV:timing.anchorMV,leadPS:timing.leadPS,
+                         coarse:timing.coarse,fine:timing.fine)
+        requireFailure {try checked(entry(stale,measurements))}
+        return x
+    }
+
     static func bandCalibration(_ id:FleetBinding,_ sample:([String:Int])->FleetDevice)throws {
         let hash=String(repeating:"c",count:64),boot=LiveRefAlignmentCache.boot
         let bands:[UInt32?]=[nil,175,300]
@@ -59,6 +121,11 @@ extension FleetDesktopTests {
             var edges=[LiveRefAlignment]()
             for source in NativeBoardCalibration.sources {
                 precondition(keys.insert(LiveRefAlignmentCache.key(id,source,band)).inserted)
+                if let band,!source.rising {
+                    let x=try timedSweep(id,source,band,hash,boot,&ordinal)
+                    edges.append(x)
+                    continue
+                }
                 let sign:Double=source.rising ? 1:-1
                 var points=[LiveRefAlignment.Point]()
                 while let step=try LiveRefAlignment.nextStep(points) {
@@ -101,7 +168,7 @@ extension FleetDesktopTests {
                 let proof=try read.verify(id,hash:hash,full:full,bandMHz:band)
                 precondition(proof.bandwidthMHz==width && proof.adc.bandwidthMHz==width)
                 precondition(proof.comparators.allSatisfy{$0.bandMHz==band})
-                precondition(proof.through==(full ? 264:48) && proof.temperature==nil)
+                precondition(proof.through==(full ? (band==nil ? 264:276):48) && proof.temperature==nil)
                 if CommandLine.arguments.dropFirst().first != "--competing-lock",
                    let root=ProcessInfo.processInfo.environment["SCOPEDESK_TEST_CAL_REPLAY"] {
                     let kind=full ? "full":"dc"
@@ -125,6 +192,6 @@ extension FleetDesktopTests {
         for invalid in [["band500"],["band175","band300"],["175"],["band20"],["band175","extra"]] {
             requireFailure {try LiveRefCLI.calibrationBand(args+invalid)}
         }
-        print("Band calibration: 3 front presets, 18 cache keys, 6 complete reports, stale binding, wrong band and old 20 MHz format passed")
+        print("Band calibration: 3 front presets, 18 cache keys, 6 complete reports, 4 independent timing fits, stale binding, wrong band and old 20 MHz format passed")
     }
 }
