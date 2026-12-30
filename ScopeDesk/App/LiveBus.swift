@@ -41,7 +41,7 @@ struct LiveBusPlan:Sendable,Equatable {
 /// converting a fraction of one coarse tick to picoseconds. Each source
 /// REF has a TDC measurement, while a PXI_Trig0 listener has none.
 struct LiveBusTiming:Sendable {
-    enum Axis:Int,Sendable {case local,relative,common}
+    enum Axis:Int,Sendable {case local,relative,common,backplane}
     struct Origin:Sendable {
         let epoch:Int64
         let finePS:Double
@@ -83,16 +83,64 @@ struct LiveBusTiming:Sendable {
             return delayPS+6400*Double(dt)-now.finePS
         }
     }
+    /// REF on the listener minus REF on the source, with the difference
+    /// of counter origins estimated on their common internal pulse. This
+    /// includes the pulse routing and TDC paths. Never subtract half a
+    /// round trip or claim an absolute front-panel delay.
+    struct Backplane:Sendable,Encodable {
+        let firstTick,triggerTick:Int64
+        let fractionalPS,coarsePS:Double
+        init?(firstTick:Int64,fractionalPS:Double,triggerTick:Int64) {
+            let bound:Int64=1<<61
+            guard (-bound..<bound).contains(firstTick),(-bound..<bound).contains(triggerTick),
+                  fractionalPS.isFinite,abs(fractionalPS)<=6480 else {return nil}
+            let ticks=triggerTick-firstTick
+            // Limit the optional display shift to 1/8 of even a 4096 point
+            // record. Reject counter resets before conversion to Double.
+            guard (0...32).contains(ticks) else {return nil}
+            let ps=Double(ticks)*6400-fractionalPS
+            guard ps>0,ps<204800 else {return nil}
+            self.firstTick=firstTick;self.fractionalPS=fractionalPS
+            self.triggerTick=triggerTick;self.coarsePS=ps
+        }
+        func offset(epoch:Int64,finePS:Double)->Double? {
+            let (ticks,overflow)=epoch.subtractingReportingOverflow(triggerTick)
+            guard !overflow,(-1...1).contains(ticks),finePS.isFinite,(-400...6000).contains(finePS)
+            else {return nil}
+            let value=coarsePS+Double(ticks)*6400-finePS
+            return value>0 && value<204800 ? value:nil
+        }
+    }
+    struct ClockReference:Sendable {
+        let source,listener:FleetBinding
+        let sourceOrdinal,listenerOrdinal:Int
+        let sourceTable,listenerTable:String
+        let preset:TomicFrontPreset
+        let alignment:Backplane
+        let residualPS:Double
+        func offset(_ now:Origin,_ tx:LiveRefFrame,_ rx:LiveRefFrame)->Double? {
+            guard tx.settings.id==source,rx.settings.id==listener,
+                  tx.ordinal>sourceOrdinal,rx.ordinal>listenerOrdinal,
+                  tx.tableSHA256==sourceTable,rx.tableSHA256==listenerTable,
+                  tx.settings.io.frontPreset==preset,rx.settings.io.frontPreset==preset,
+                  tx.settings.io.clockInput==nil,rx.settings.io.clockInput==nil,
+                  !tx.settings.diagnostic,!rx.settings.diagnostic,
+                  let t=tx.timing,t.rawCode>=t.minCode,t.rawCode<=t.maxCode,
+                  residualPS.isFinite,abs(residualPS)<=12 else {return nil}
+            return alignment.offset(epoch:now.epoch,finePS:now.finePS)
+        }
+    }
     let deltaTicks:Int64
     let relativePS:Double?
-    let commonPS:Double?
+    let commonPS,backplanePS:Double?
     let reference:Calibration?
-    init?(_ tx:LiveRefFrame,_ rx:LiveRefFrame,baseline:Origin?,calibration:Calibration?) {
+    init?(_ tx:LiveRefFrame,_ rx:LiveRefFrame,baseline:Origin?,calibration:Calibration?,clock:ClockReference?=nil) {
         guard let baseline,let now=Origin(tx,rx) else {return nil}
         deltaTicks=now.epoch-baseline.epoch
         relativePS=(-1...1).contains(deltaTicks) ?
             6400*Double(deltaTicks)-(now.finePS-baseline.finePS):nil
         commonPS=calibration?.offset(now,tx,rx)
+        backplanePS=clock?.offset(now,tx,rx)
         reference=commonPS==nil ? nil:calibration
     }
     func offset(_ mode:Axis)->Double? {
@@ -100,6 +148,7 @@ struct LiveBusTiming:Sendable {
         case .local:return nil
         case .relative:return relativePS
         case .common:return commonPS
+        case .backplane:return backplanePS
         }
     }
 }

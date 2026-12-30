@@ -13,6 +13,8 @@ enum ClockDetector {
     struct Continuity:Encodable,Sendable {
         let coarseChanges,sampleChanges:Int
         let spanPS,rmsPS:Double
+        let firstTick:Int64
+        let fractionalPS:Double
         init(_ points:[(tick:Int64,phase:Int,fine:Double)])throws {
             guard points.count==33,let first=points.first else {throw D.Reject.count}
             var coarse=0,sample=0
@@ -28,6 +30,10 @@ enum ClockDetector {
                 deltas.append(Double(move)*400-(x.fine-first.fine))
             }
             coarseChanges=coarse;sampleChanges=sample
+            // Keep the two independent free-running counters in integer
+            // units. Use the same 32 samples as the phase estimator.
+            firstTick=first.tick
+            fractionalPS=Double(first.phase)*400-first.fine+deltas.dropFirst().reduce(0,+)/32
             let mu=deltas.reduce(0,+)/Double(points.count)
             spanPS=(deltas.max() ?? .infinity)-(deltas.min() ?? 0)
             rmsPS=sqrt(deltas.reduce(0.0){$0+($1-mu)*($1-mu)}/Double(points.count))
@@ -50,6 +56,9 @@ enum ClockDetector {
         var packets=[ClockBridgeReport]()
         var rounds=[D.Round]()
         var continuity=[Continuity]()
+        // Trigger timestamps and driver receipts only. Capture arrays stay in RAM.
+        var triggers=[LiveBusCLI.Result]()
+        var reference:LiveBusTiming.Backplane?
         var fit:D.Fit?
         var rejection:String?
         var held=false
@@ -117,7 +126,7 @@ enum ClockDetector {
             controls.append(c)
         }
         func step(_ count:Int)throws {
-            let batch=LivePilot.Batch(plan,mode:.stability)
+            let batch=LivePilot.Batch(plan,mode:.stability,recordTiming:true)
             for _ in 0..<(count==128 ? 2:1) {
                 if stop.requested {throw CancellationError()}
                 try LiveBusRun.run(plan,stop:stop,generation:generation,reservation:lock) { frame in
@@ -129,12 +138,23 @@ enum ClockDetector {
             let frames=batch.result
             guard count==frames.count,count==frames.epochs.count,let first=frames.epochs.first,
                   let last=frames.last,last.hit,!last.partial,!last.cancelled else {throw bad}
+            guard frames.arms.count==count else {throw bad}
+            let f=plan.source
+            for start in stride(from:0,to:count,by:64) {
+                state.triggers.append(.init(source:a,listener:b,input:f.io.label(f.input),rising:f.rising,
+                    programmedMV:f.programmedMV,points:f.points,segments:f.segments,diagnostic:f.diagnostic,
+                    bandMHz:f.io.bandwidth,arms:Array(frames.arms[start..<min(start+64,count)])))
+            }
             counts.append(count)
             if count==128 {
                 guard let checked=try? LivePilot.Stability(frames.epochs,trial:false,initial:first,
                     settingPS:Int(setting(controls[2][1]).rounded())) else {throw D.Reject.drift}
                 stability.append(checked)
                 guard checked.constant else {throw D.Reject.drift}
+                if state.continuity.count==3,let q=state.continuity.last {
+                    state.reference=LiveBusTiming.Backplane(firstTick:q.firstTick,fractionalPS:q.fractionalPS,
+                                                          triggerTick:first)
+                }
             }
         }
         try step(4)

@@ -153,9 +153,10 @@ struct LiveBusHistory:Sendable {
     private(set) var tickChanges=0
     let calibration:LiveBusTiming.Calibration?
     private(set) var maximumError=0
-    init(_ plan:LiveBusPlan) {self.plan=plan;calibration=nil}
-    init(_ plan:LiveBusPlan,calibration:LiveBusTiming.Calibration?) {
-        self.plan=plan;self.calibration=calibration
+    let clock:LiveBusTiming.ClockReference?
+    init(_ plan:LiveBusPlan) {self.init(plan,calibration:nil)}
+    init(_ plan:LiveBusPlan,calibration:LiveBusTiming.Calibration?,clock:LiveBusTiming.ClockReference?=nil) {
+        self.plan=plan;self.calibration=calibration;self.clock=clock
     }
 
     mutating func append(_ frame:LiveBusFrame,seconds:Double)throws {
@@ -202,7 +203,7 @@ struct LiveRefPresentation:Sendable {
         source=try LiveRefDisplay(frame,enabled:enabled,calibration:calibration,prior:prior)
         if let pair {
             guard let second=pair.other(frame) else {throw LiveRefFrame.invalid}
-            timing=LiveBusTiming(frame,second,baseline:pair.first,calibration:pair.calibration)
+            timing=LiveBusTiming(frame,second,baseline:pair.first,calibration:pair.calibration,clock:pair.clock)
             listener=try LiveRefDisplay(second,enabled:enabled,calibration:peerCal,
                                     prior:train ? pair.listener.training(for:second):[])
         } else {listener=nil;timing=nil}
@@ -222,7 +223,10 @@ struct LiveRefPresentation:Sendable {
         if let timing {
             text+=",\(rx)_delta_ticks_since_first,\(rx)_relative_change_ps"
             fields+=",\(timing.deltaTicks),"+(timing.relativePS.map {String($0)} ?? "")
-            if let ref=timing.reference,let ps=timing.commonPS {
+            if let ps=timing.backplanePS {
+                text+=",\(rx)_internal_REF_offset_ps,\(rx)_backplane_ns"
+                fields+=",\(ps)"
+            } else if let ref=timing.reference,let ps=timing.commonPS {
                 text+=",pilot_Hz,\(rx)_CH1_to_\(tx)_CH0_offset_ps,\(rx)_pilot_branch0_ns"
                 fields+=",\(ref.hz),\(ps)"
             }
@@ -230,7 +234,7 @@ struct LiveRefPresentation:Sendable {
         text+="\n"
         for i in 1..<a.count {
             text+=String(a[i])+","+String(b[i])+fields
-            if let ps=timing?.commonPS {text+=","+String(listener.frame.timeNS(i-1)+ps/1000)}
+            if let ps=timing?.backplanePS ?? timing?.commonPS {text+=","+String(listener.frame.timeNS(i-1)+ps/1000)}
             text+="\n"
         }
         return text

@@ -55,6 +55,45 @@ enum LivePilot {
         var finalPS:Double? {measuredAperture ? groups.last?.measurement.residualPS:nil}
         var sessionUS:UInt64? {controls.last?.first?.sessionUS}
 
+        /// Recover the counter origin only for the original, still-held
+        /// oscillator pair. A later board reset, a phase write, a new
+        /// service, or a stale trace makes this reference inapplicable.
+        func clockReference(_ plan:LiveBusPlan,_ lock:LiveBusReservation)throws->LiveBusTiming.ClockReference? {
+            try lock.require(plan.devices)
+            guard mode==Mode.detector.rawValue,!measuredAperture,fit==nil,
+                  source==plan.source.id,listener==plan.listener.id,!plan.source.diagnostic,
+                  let front=plan.source.io.frontPreset,front==plan.listener.io.frontPreset,
+                  let d=detector,d.held,d.rejection==nil,let ref=d.reference,
+                  controls.count==4,let pair=controls.last,pair.count==2,controls[2].count==2,
+                  pair[0].sessionUS>0,pair[0].sessionUS==pair[1].sessionUS,
+                  d.rounds.count==3,d.packets.count==3,let end=d.rounds.last,
+                  d.continuity.count==3,d.triggers.count==5,stability.count==1,stability[0].constant,
+                  stability[0].ticksFromFirst==[Int](repeating:0,count:128) else {return nil}
+            let timing=try ClockDetector.Continuity(d.packets[2])
+            guard timing.firstTick==ref.firstTick,timing.fractionalPS==ref.fractionalPS,
+                  let last=d.triggers.last?.arms.last,let tx=last.sourceREF,let rx=last.listenerREF,
+                  Int64(rx)-Int64(tx)==ref.triggerTick else {return nil}
+            let scan=try Chassis.scan()
+            for (i,c) in pair.enumerated() {
+                let prev=controls[2][i]
+                guard c.id==plan.devices[i],c.step==4,c.role==i+1,c.writes==0,
+                      c.words.count==16,c.words[15]==UInt64(front.field),
+                      c.id==prev.id,c.code==prev.code,c.ordinal==prev.ordinal+128,
+                      c.sequence==prev.sequence+1,c.sessionUS==prev.sessionUS,
+                      c.reference==(i==0 ? tx:rx) else {return nil}
+                let p=try scan.fleetEndpoint(c.id).probe
+                guard c.matches(p),p["PCICommand"]==0,p["LiveRefInFlight"]==0,
+                      p["LiveRefVerifiedThrough"]==p["LiveRefOrdinal"],(p["LiveRefOrdinal"] ?? -1)>=c.ordinal,
+                      p["SyncPulseSequence"]==prev.sequence,p["SyncPulseRoute"]==c.role,
+                      p["SyncPulseCheckpoint"]==3,p["SyncPulseOrdinal"]==prev.ordinal,
+                      p["SyncPulseIndex"]==33,p["SyncPulseGates"]==5,p["SyncPulseRestored"]==1,
+                      p["SyncPulseFailure"]==0,p["SyncPulseRetained"]==0 else {return nil}
+            }
+            return .init(source:source,listener:listener,sourceOrdinal:pair[0].ordinal,listenerOrdinal:pair[1].ordinal,
+                         sourceTable:pair[0].tableSHA256,listenerTable:pair[1].tableSHA256,
+                         preset:front,alignment:ref,residualPS:end.difference.phasePS)
+        }
+
         /// Called only after reserving the ordered pair. A phase badge on
         /// the console, an earlier calibration or matching port numbers do
         /// not authorize a time offset on new records.
@@ -92,6 +131,7 @@ enum LivePilot {
             var failure:Error?
             var rows=[Pilot.Reading]()
             var epochs=[Int64]()
+            var arms=[LiveBusCLI.Arm]()
             func evidence()throws->Pilot.Evidence {
                 if let failure {throw failure}
                 guard rows.count==count else {throw Pilot.Failure.shape}
@@ -102,13 +142,15 @@ enum LivePilot {
         private let setup:LiveBusPlan
         private let mode:Mode
         private let predecessor:LiveBusFrame.Anchor?
+        private let recordTiming:Bool
         private var state=Result()
         // One diagnostic driver call admits at most 64 steps. The second
         // call requires a verified final STOP, contiguous raw REF stamps
         // on both cards, and a fresh RX-first grant under the same locks.
         var limit:Int {mode.internalStep || mode == .stability ? 64:mode == .external ? 128:mode == .blank ? 1:4}
         var batches:Int {mode.internalStep || mode == .stability ? 2:1}
-        init(_ plan:LiveBusPlan,mode:Mode,after predecessor:LiveBusFrame.Anchor?=nil) {
+        init(_ plan:LiveBusPlan,mode:Mode,after predecessor:LiveBusFrame.Anchor?=nil,recordTiming:Bool=false) {
+            self.recordTiming=recordTiming
             setup=plan;self.mode=mode;self.predecessor=predecessor
         }
         func receive(_ frame:LiveBusFrame)->Bool {
@@ -132,6 +174,7 @@ enum LivePilot {
                                 throw Pilot.Failure.shape
                             }
                             state.epochs.append(origin.epoch)
+                            if recordTiming {state.arms.append(LiveBusCLI.Arm(frame))}
                             return !state.count.isMultiple(of:limit)
                         }
                         let row=try read(frame,plan:setup,mode:mode)

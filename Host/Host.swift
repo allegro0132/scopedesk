@@ -172,7 +172,7 @@ enum PXIeHost {
         help += "\nPXIeHost desk                         Open the bundled ScopeDesk with direct local driver access"
         help += "\nPXIeHost module-status                Inspect the published module inventory without opening a driver connection"
         help += "\nPXIeHost desk-trigger                 Open the Live hardware trigger window without arming a card"
-        help += "\nPXIeHost desk-live-bus <source port ID service> <listener port ID service> 0|1 rising|falling <mV> <points> normal    Start Normal for an idle 20 MHz pair in a new window"
+        help += "\nPXIeHost desk-live-bus <source port ID service> <listener port ID service> 0|1 rising|falling <mV> <points> normal|align-disconnected-normal    Start Normal for an idle 20 MHz pair. For alignment only, first disconnect all cables and reserve PXI_Trig0"
         help += "\nPXIeHost module-prepare-disconnected <port> <0xentryID> <serviceID> [band175|band300]    Prepare 1 Vpp DC, 1 MΩ with all cables removed. Defaults to 20 MHz."
         help += "\nPXIeHost module-reset <port> <0xentryID> <serviceID>    Release a single idle module"
         help += "\nPXIeHost module-output <port> <0xentryID> <serviceID> pfi1-1k|clk-out    Up to 4 s on one idle 5160. High-impedance loads only. Ctrl-C stops."

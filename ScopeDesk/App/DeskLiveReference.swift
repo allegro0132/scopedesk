@@ -246,12 +246,18 @@ struct DeskLiveReferenceButton:View {
               let plan=try? LivePilot.plan(id,peer,mode:mode,band:band),console.availableForBus(plan) else {return nil}
         do {try LivePilot.validate(a,b,mode);return plan} catch {return nil}
     }
-    func pilot(_ console:DeskFleetConsole,_ mode:LivePilot.Mode,expected:FleetBinding) {
+    func pilot(_ console:DeskFleetConsole,_ mode:LivePilot.Mode,expected:FleetBinding,
+               thenNormal requested:LiveBusPlan?=nil) {
+        if let requested {
+            guard mode == .detector,requested==busPlan,!requested.source.diagnostic,
+                  !requested.source.io.drives,requested.source.hold else {return}
+        }
         guard let plan=pilotPlan(console,mode),plan.listener.id==expected else {return}
         let module=id,cancel=StreamStop(),generation=FleetNative.coordinator.generation
         stop=cancel;pilotMode=mode;pilotStage=0
         message=nil;pilotMessage=nil;clockReport=nil
         Task {
+            var accepted:UInt64?
             do {
                 try await console.ownReference(module,stop:cancel,label:L("Shared clock calibration"),bus:plan)
                 if !cancel.requested {
@@ -269,6 +275,7 @@ struct DeskLiveReferenceButton:View {
                     case .home:pilotMessage=L("Both phase settings returned to factory zero.")
                     case .detector:
                         if result.detector?.held==true {
+                            if result.detector?.reference != nil {accepted=result.sessionUS}
                             pilotMessage=L("Internal clocks aligned · 128 consecutive shared triggers verified.")
                         } else if result.stability.last?.constant==false {
                             pilotMessage=L("The shared trigger moved between ticks. Both clocks returned to factory zero.")
@@ -305,6 +312,18 @@ struct DeskLiveReferenceButton:View {
                 outputUncertain=true
             }
             pilotMode=nil;stopping=false;stop=nil
+            guard let requested,let session=accepted,!cancel.requested,!Task.isCancelled else {return}
+            // Only an explicit cold-start command may continue into Normal.
+            // Closing the window, a missed validation or another binding
+            // invalidates that one request even during the final rescan.
+            guard session>0,pilotReport?.sessionUS==session,busPlan==requested,canShare(console),
+                  requested.devices.enumerated().allSatisfy({ i,member in
+                      console.rows.contains(where:{$0.id==member && $0.livePhaseStep==4 &&
+                          $0.livePhaseRole==i+1 && UInt64(exactly:$0.livePhaseSessionUS)==session})
+                  }) else {message=SD200Plan.changed.scopeDescription;return}
+            timeAxis = .backplane
+            start(console,once:false,requiredPhase:session)
+            if !running {message=SD200Plan.changed.scopeDescription}
         }
     }
     func restoreLocalPhase(_ console:DeskFleetConsole) {
@@ -569,7 +588,11 @@ struct DeskLiveReferenceButton:View {
         stopping=true
         stop.request()
     }
-    func start(_ console:DeskFleetConsole,once:Bool,clock:ClockCheck.Request?=nil) {
+    func start(_ console:DeskFleetConsole,once:Bool,clock:ClockCheck.Request?=nil,requiredPhase:UInt64?=nil) {
+        if let requiredPhase {
+            guard !once,clock==nil,listenerID != nil,requiredPhase==pilotReport?.sessionUS,
+                  pilotReport?.detector?.held==true else {return}
+        }
         guard listenerID==nil || (clock==nil && canShare(console)) else {return}
         let bus=busPlan
         let request:LiveRefSettings
@@ -606,7 +629,9 @@ struct DeskLiveReferenceButton:View {
                         defer {relay.finish()}
                         let lock=try LiveBusReservation(bus.devices)
                         let calibration=try phase?.calibration(bus,lock)
-                        let collector=LiveBusCollector(bus,relay:relay,once:once,calibration:calibration)
+                        let clock=try phase?.clockReference(bus,lock)
+                        if requiredPhase != nil && clock==nil {throw SD200Plan.changed}
+                        let collector=LiveBusCollector(bus,relay:relay,once:once,calibration:calibration,clock:clock)
                         try LiveBusRun.run(bus,stop:cancel,generation:generation,reservation:lock) {try collector.receive($0)}
                     }
                     for await update in stream {publish(update)}
@@ -660,8 +685,9 @@ private final class LiveBusCollector:@unchecked Sendable {
     private let relay:AsyncStream<LiveBusHistory>.Continuation
     private let once:Bool
     private var history:LiveBusHistory
-    init(_ plan:LiveBusPlan,relay:AsyncStream<LiveBusHistory>.Continuation,once:Bool,calibration:LiveBusTiming.Calibration?=nil) {
-        history=LiveBusHistory(plan,calibration:calibration);self.relay=relay;self.once=once
+    init(_ plan:LiveBusPlan,relay:AsyncStream<LiveBusHistory>.Continuation,once:Bool,calibration:LiveBusTiming.Calibration?=nil,
+         clock:LiveBusTiming.ClockReference?=nil) {
+        history=LiveBusHistory(plan,calibration:calibration,clock:clock);self.relay=relay;self.once=once
     }
     func receive(_ frame:LiveBusFrame)throws->Bool {
         try lock.withLock {
@@ -676,15 +702,23 @@ private final class LiveBusCollector:@unchecked Sendable {
 /// Consume the request before awaiting discovery. Restoring/reopening a
 /// window or reconnecting a device must never start a new acquisition.
 @MainActor enum DeskBusStartup {
-    private static var pending:LiveBusPlan?
+    struct Request {
+        let plan:LiveBusPlan
+        let align:Bool
+    }
+    private static var pending:Request?
     static func prepare(_ args:[String])throws {
         guard pending==nil,args.count==12,args.first=="desk-live-bus" else {throw LiveRefFrame.invalid}
         try SD200Plan.checkedHost()
         let lead=try LiveRefCLI.pin(args)
         let peer=try LiveRefCLI.pin([args[0]]+Array(args[4...6]))
-        pending=try plan(args,lead,peer)
+        pending=try request(args,lead,peer)
     }
-    static func take()->LiveBusPlan? {
+    static func request(_ args:[String],_ a:FleetBinding,_ b:FleetBinding)throws->Request {
+        let plan=try plan(args,a,b)
+        return Request(plan:plan,align:args.last=="align-disconnected-normal")
+    }
+    static func take()->Request? {
         defer {pending=nil}
         return pending
     }
@@ -693,7 +727,7 @@ private final class LiveBusCollector:@unchecked Sendable {
             Int(args[i])==id.port && args[i+1].hasPrefix("0x") &&
             UInt64(args[i+1].dropFirst(2),radix:16)==id.registryID && UInt64(args[i+2])==id.serviceID
         }
-        guard args.count==12,args.first=="desk-live-bus",args.last=="normal",
+        guard args.count==12,args.first=="desk-live-bus",["normal","align-disconnected-normal"].contains(args[11]),
               pinned(a,1),pinned(b,4),["0","1"].contains(args[7]) else {throw LiveRefFrame.invalid}
         let cmd=["live-bus"]+Array(args[1...10])+["1","pre50"]
         let (bus,_)=try LiveBusCLI.parse(cmd,lead:a,peer:b)
@@ -778,7 +812,7 @@ struct DeskLiveReference:View {
         .tint(DeskColor.accent).preferredColorScheme(.dark)
         .onAppear {reconcile()}
         .task {
-            let plan=DeskBusStartup.take()
+            let request=DeskBusStartup.take(),plan=request?.plan
             if plan != nil {
                 for _ in 0..<60 where console.scanning && !Task.isCancelled {
                     try? await Task.sleep(nanoseconds:50_000_000)
@@ -792,7 +826,11 @@ struct DeskLiveReference:View {
                 guard !console.scanning,let receiver=receivers[plan.source.id] else {throw SD200Plan.changed}
                 selected=receiver.id
                 try DeskBusStartup.apply(plan,to:receiver,console:console)
-                receiver.start(console,once:false)
+                if request?.align==true {
+                    receiver.pilot(console,.detector,expected:plan.listener.id,thenNormal:plan)
+                } else {
+                    receiver.start(console,once:false)
+                }
                 guard receiver.running else {throw SD200Plan.changed}
             } catch {
                 receivers[plan.source.id]?.message=error.scopeDescription
@@ -1653,6 +1691,10 @@ struct DeskLiveRefDetails:View {
                 Picker(L("Receiver time axis"),selection:$rx.timeAxis) {
                     Text(L("Local hardware REF")).tag(LiveBusTiming.Axis.local)
                     Text(L("Relative to first pair")).tag(LiveBusTiming.Axis.relative)
+                    if shared.clock != nil || rx.timeAxis == .backplane {
+                        Text(L("Backplane reference")).tag(LiveBusTiming.Axis.backplane)
+                            .disabled(shared.clock==nil)
+                    }
                     if shared.calibration != nil || rx.timeAxis == .common {
                         Text(L("Common point · cycle 0")).tag(LiveBusTiming.Axis.common)
                             .disabled(shared.calibration==nil)
@@ -1676,12 +1718,19 @@ struct DeskLiveRefDetails:View {
                         Text(L("Since first pair · {0} ticks · {1} ns",timing.deltaTicks,String(format:"%+.3f",ps/1000)))
                             .font(.caption.monospacedDigit())
                     }
+                    if let ps=timing.backplanePS {
+                        Text(L("Backplane REF offset · {0} ns",String(format:"%+.3f",ps/1000)))
+                            .font(.caption.monospacedDigit())
+                    }
                     if rx.timeAxis != .local && rx.timingShift==nil {
                         Text(L("Timing check unavailable. Showing local REF.")).foregroundStyle(DeskColor.amber).font(.caption)
                     }
                 }
                 if rx.timeAxis == .relative {
                     Text(L("Only changes since the first paired event are removed. The initial delay is unknown."))
+                        .foregroundStyle(DeskColor.amber).font(.caption).fixedSize(horizontal:false,vertical:true)
+                } else if rx.timeAxis == .backplane {
+                    Text(L("From the common internal pulse and sender TDC. Includes routing delays. Analog inputs and probes are uncalibrated."))
                         .foregroundStyle(DeskColor.amber).font(.caption).fixedSize(horizontal:false,vertical:true)
                 } else if rx.timeAxis == .common {
                     Text(L("Uses the shortest pilot cycle on TX CH 0 and RX CH 1, including probe delay. The other channels were not calibrated."))
@@ -1854,7 +1903,9 @@ struct LiveRefScope:View {
                 Spacer()
                 if let offsetPS {
                     let dt=String(format:"%+.3f",offsetPS/1000)
-                    Text(mode == .relative ? L("Relative · {0} ns",dt):L("Common point · {0} ns",dt)).foregroundStyle(DeskColor.accent).font(mono(10))
+                    Text(mode == .relative ? L("Relative · {0} ns",dt):
+                        mode == .backplane ? L("Backplane · {0} ns",dt):L("Common point · {0} ns",dt))
+                        .foregroundStyle(DeskColor.accent).font(mono(10))
                 } else if frame != nil && mode != .local {
                     Text(L("Local time only")).foregroundStyle(DeskColor.amber).font(mono(10))
                 }

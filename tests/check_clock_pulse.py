@@ -338,3 +338,104 @@ for path,val in [
         continue
     raise AssertionError(path)
 print("Clock alignment: 99 pairs, 4 phase checkpoints, listener latches, sample slips and false holds passed")
+
+# Complete the same alignment with raw, synthetic trigger headers. The two
+# independent epochs are separated by 50,000 ticks and the event crosses
+# 18 more ticks. The driver call boundary falls between events 64 and 65.
+from check_live_bus import arm, session, traced
+
+
+def add_events(report):
+    d=report["detector"]
+    docs=d["triggers"]=[]
+    first=1
+    last=[0,0]
+    for count in (4,4,4,64,64):
+        doc=session()
+        docs.append(doc)
+        doc.update(source=report["source"],listener=report["listener"],diagnostic=True,arms=[])
+        for i in range(1,count+1):
+            row=arm(i,4096)
+            doc["arms"].append(row)
+            n=first+i-1
+            for j,name in enumerate(("source","listener")):
+                base=n*500000
+                route=row["ab"[j]]
+                route.update(ordinal=n)
+                if j:
+                    route.update(readyUS=base+2100)
+                else:
+                    route.update(peerOrdinal=n,peerReadyUS=base+2100,enabledUS=base+3000,releasedUS=base+70100)
+                cycle=row[name+"Cycle"]
+                cycle.update(ordinal=n,firstOrdinal=first,leaseFirst=first,beganUS=base+(2200 if i==1 and not j else 0),
+                             leaseBeganUS=first*500000+(0 if j else 2200),armedUS=base+(2000 if j else 4000),
+                             observedUS=base+70000,capturedUS=base+71000,readUS=base+71200,
+                             publishedUS=base+71400,diagnosticBiasUS=0 if j else 30000)
+                ref=(1<<43)+10000000*n+j*50018
+                row[name+"REF"]=ref
+                h=[int(w,0) for w in row[name+"Header"]]
+                h[1]=doc[name]["registryID"]
+                h[2]=((0x59 if j else 0x58)<<56)|(161<<48)|(n<<16)|(512 if j else 579)
+                h[4]=pack(70025+base-cycle["armedUS"],70000+base-cycle["beganUS"])
+                h[6]=pack(73+171*65536,0x7fff)
+                h[14],h[15]=last[j],ref
+                last[j]=ref
+                h[16:19]=[2<<61|(ref-300000),3<<61|ref,7<<61|ref]
+                if not j:
+                    h[19]=5<<61|ref<<12|95
+                    h[21:23]=[512,pack(31000,32768)]
+                row[name+"Header"]=[hex(w) for w in h]
+        traced(doc)
+        first+=count
+    start=docs[0]["arms"][-1]["b"]["readyUS"]
+    for k,pair in enumerate(report["controls"]):
+        for j,c in enumerate(pair):
+            ref=(1<<43)+10000000*c["ordinal"]+j*50018
+            c.update(sessionUS=start,reference=ref)
+            c["words"][3]=ref
+            if k==3:
+                continue
+            packet=d["packets"][k]
+            for s,t in zip(packet["reports"][j]["samples"],packet["handoffs"]):
+                index=s["index"]
+                h=s["words"]
+                h[3]=ref
+                h[15]=start
+                move=ref-j*18+10000*index-s["start"]
+                for key,tag,idx in (("start",2,8),("reference",3,9),("sync",7,10)):
+                    s[key]+=move
+                    h[idx]=tag<<61|s[key]
+                s["fine"]+=move<<12
+                h[11]=5<<61|s["fine"]
+                base=c["ordinal"]*500000+120000+index*5000
+                t["opened"][j]=[base+col*250+j for col in range(5)]
+                t["closed"][j]=[base+col*250+j+25 for col in range(5)]
+    for packet,point in zip(d["packets"],d["continuity"]):
+        a,b=packet["reports"]
+        fraction=sum(400*(x["rawCode"]-y["rawCode"])/98
+                     for x,y in zip(a["samples"][1:],b["samples"][1:]))/32
+        point.update(firstTick=50000,fractionalPS=fraction)
+    d["reference"]=dict(firstTick=50000,fractionalPS=0,triggerTick=50018,coarsePS=115200)
+    return report
+
+
+full=add_events(deepcopy(report))
+timing=inspect(full)["backplane"]
+assert timing["verifiedPairs"]==140 and timing["validFine"]==timing["alignedPairs"]==128
+assert timing["coarsePS"]==115200 and timing["clippedFine"]==0
+for path in [
+    ("reference","firstTick"), ("reference","fractionalPS"), ("reference","triggerTick"), ("reference","coarsePS"),
+    ("triggers",4,"arms",0,"listenerREF"), ("triggers",3,"arms",63,"a","peerOrdinal"),
+    ("triggers",0,"arms",3,"sourceCycle","ordinal"), ("triggers",2,"arms",1,"listenerDMA","ordinal")
+]:
+    damaged=deepcopy(full)
+    a=damaged["detector"]
+    for k in path[:-1]:
+        a=a[k]
+    a[path[-1]]+=1
+    try:
+        inspect(damaged)
+    except ValueError:
+        continue
+    raise AssertionError(path)
+print("Backplane epoch: 140 hardware trigger receipts, 64/65 boundary, raw time and DMA checks passed")

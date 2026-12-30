@@ -1,4 +1,8 @@
 {
+  "Backplane reference": "背板参考",
+  "Backplane REF offset · {0} ns": "背板参考时差 · {0} ns",
+  "Backplane · {0} ns": "背板 · {0} ns",
+  "From the common internal pulse and sender TDC. Includes routing delays. Analog inputs and probes are uncalibrated.": "根据机内共用脉冲和主卡细时间计算，含路由延迟。模拟输入和探头尚未校准。",
   "Align internal clocks…": "机内时钟对齐…",
   "Disconnect all external cables from {0} and {1}. Reserve PXI_Trig0. The driver measures a common clock pulse, adjusts only the receiving phase, then checks 128 shared triggers. The setting is volatile. BNC inputs are not calibrated.": "请断开 {0} 和 {1} 的全部外线，独占 PXI_Trig0。驱动测量同一个时钟脉冲，只调接收卡相位，然后验证 128 次共触发。设置仅本次绑定生效，不校准 BNC 输入。",
   "Internal timing · {0} ps": "内部时差 · {0} ps",

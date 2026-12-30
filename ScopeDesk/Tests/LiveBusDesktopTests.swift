@@ -111,6 +111,44 @@ extension FleetDesktopTests {
                   sourceTable:sourceTable ?? frame.source.tableSHA256!,listenerTable:frame.listener.tableSHA256!,
                   preset:preset,epoch:epoch,delayPS:1205,hz:100e6,residualPS:5)
         }
+        typealias BP=LiveBusTiming.Backplane
+        for tick:Int64 in [-(1<<60),0,1<<60] {
+            let ref=BP(firstTick:tick,fractionalPS:1729.25,triggerTick:tick+18)!
+            precondition(ref.coarsePS==113470.75)
+            precondition(ref.offset(epoch:tick+18,finePS:-100)==113570.75)
+            precondition(ref.offset(epoch:tick+17,finePS:0)==107070.75)
+            precondition(ref.offset(epoch:tick+19,finePS:0)==119870.75)
+            for bad:Int64 in [tick+20,tick+16,.min,.max] {precondition(ref.offset(epoch:bad,finePS:0)==nil)}
+            for bad in [Double.nan,.infinity,-401,6001] {precondition(ref.offset(epoch:tick+18,finePS:bad)==nil)}
+            for bad:Int64 in [tick-1,tick+33,.min,.max] {
+                precondition(BP(firstTick:tick,fractionalPS:1729,triggerTick:bad)==nil)
+            }
+        }
+        let pulse=BP(firstTick:origin.epoch-18,fractionalPS:1729,triggerTick:origin.epoch)!
+        func aligned(_ ordinal:Int=0,_ sourceTable:String?=nil,_ residual:Double=5)->LiveBusTiming.ClockReference {
+            .init(source:plan.source.id,listener:plan.listener.id,sourceOrdinal:ordinal,listenerOrdinal:1,
+                  sourceTable:sourceTable ?? frame.source.tableSHA256!,listenerTable:frame.listener.tableSHA256!,
+                  preset:preset,alignment:pulse,residualPS:residual)
+        }
+        for bad in [aligned(frame.source.ordinal),aligned(0,"wrong"),aligned(0,nil,-13)] {
+            precondition(bad.offset(origin,frame.source,frame.listener)==nil)
+        }
+        var track=LiveBusHistory(plan,calibration:nil,clock:aligned())
+        try track.append(frame,seconds:1)
+        let alignedFrame=try LiveRefPresentation(frame.source,enabled:false,calibration:nil,prior:[],
+                                                pair:track,peerCal:nil,train:false)
+        let dt=alignedFrame.timing!.offset(.backplane)!
+        precondition(dt==113571 && alignedFrame.timing?.commonPS==nil)
+        for zoom in [1,4,16,64,256] {
+            let a=LiveRefAxis(plan.source,frame:frame.source,zoom:zoom)
+            let b=LiveRefAxis(plan.listener,frame:frame.listener,zoom:zoom,offsetPS:dt,leader:a)
+            for x in [0.0,0.25,0.5,0.75,1.0] {precondition(abs(a.timeNS(x)-b.timeNS(x))<1e-9)}
+            precondition(abs(b.tickNS(frame.listener.points/2)-113.571)<1e-9)
+        }
+        let exported=try alignedFrame.csv().split(separator:"\n")
+        let refRow=exported[1+frame.listener.points/2].split(separator:",")
+        precondition(exported[0].hasSuffix(",P10_internal_REF_offset_ps,P10_backplane_ns"))
+        precondition(refRow.count==12 && Double(refRow[3])==0 && Double(refRow[11])==113.571)
         let profile=reference(origin.epoch)
         for delta in -1...1 {
             let f=try BusMock.pair(plan,2,after:frame.anchor,drift:delta)
@@ -482,6 +520,7 @@ extension FleetDesktopTests {
             var points=[Point](repeating:(base*sign,12,126),count:33)
             points[16]=(base*sign+1,-4,128)
             let summary=try ClockDetector.Continuity(points)
+            precondition(summary.firstTick==base*sign && summary.fractionalPS==4674-2.0/32)
             precondition(summary.coarseChanges==1 && summary.sampleChanges==0 && summary.spanPS==2)
             points[19]=(base*sign,11,127)
             requireFailure {try ClockDetector.Continuity(points)}
@@ -724,6 +763,10 @@ extension FleetDesktopTests {
         let peer=FleetBinding(switchID:77,controller:78,port:10,registryID:457,serviceID:274,bdf:"36:0:0")
         let cmd=["desk-live-bus","9","0x1c8","273","10","0x1c9","274","1","falling","40","4096","normal"]
         let plan=try DeskBusStartup.plan(cmd,leader,peer)
+        let plain=try DeskBusStartup.request(cmd,leader,peer)
+        let explicit=try DeskBusStartup.request(Array(cmd.dropLast())+["align-disconnected-normal"],leader,peer)
+        precondition(!plain.align && explicit.align && explicit.plan==plan && plain.plan==plan)
+        requireFailure {try DeskBusStartup.request(Array(cmd.dropLast())+["align"],leader,peer)}
         for i in cmd.indices {
             var bad=cmd;bad[i]="invalid"
             requireFailure {try DeskBusStartup.plan(bad,leader,peer)}
@@ -748,6 +791,10 @@ extension FleetDesktopTests {
         try DeskBusStartup.apply(plan,to:receiver,console:console)
         precondition(receiver.busPlan==plan && !receiver.running && receiver.listenerID==peer)
         precondition(receiver.input==1 && !receiver.rising && receiver.steps==16 && receiver.points==4096)
+        receiver.pilot(console,.detector,expected:peer,thenNormal:plan)
+        precondition(!receiver.running && receiver.pilotMode==nil)
+        receiver.start(console,once:false,requiredPhase:400)
+        precondition(!receiver.running)
         precondition(DeskBusStartup.take()==nil)
         print("Desktop shared Normal launch: pinned pair, fresh discovery, stale identities and option refusals passed")
     }

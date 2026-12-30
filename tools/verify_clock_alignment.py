@@ -53,6 +53,76 @@ def continuity(packet):
     return dict(coarseChanges=coarse,sampleChanges=samples,spanPS=span,rmsPS=rms)
 
 
+def check_events(report, packet, alignment):
+    """Join all five bounded driver calls and the final common pulse.
+
+    The REF and fine-event arrays are the same raw headers returned by
+    live-bus. Eliminate the independent counter starts before converting
+    ticks to floating point. No assumption about a symmetric route.
+    """
+    from verify_live_bus import audit, MASK, CYCLES
+    docs = report["detector"]["triggers"]
+    require([len(d["arms"]) for d in docs]==[4,4,4,64,64], "missing diagnostic trigger receipts")
+    prior = None
+    events = []
+    for k,doc in enumerate(docs):
+        audit(doc)
+        require(doc["input"]=="CH 1" and not doc["rising"] and doc["programmedMV"]==40 and
+                doc["points"]==4096 and doc["segments"]==1 and doc["diagnostic"] and
+                all(doc[side]==report[side] for side in CYCLES), "different setup")
+        for row in doc["arms"]:
+            require(row["hit"] and not row["partial"] and not row["cancelled"], "incomplete digital pair")
+            if prior:
+                for name in CYCLES:
+                    head = [int(w,0) for w in row[name+"Header"]]
+                    require(row[name+"Cycle"]["ordinal"]==prior[name+"Cycle"]["ordinal"]+1 and
+                            head[14]==prior[name+"REF"] and
+                            row[name+"Cycle"]["beganUS"]>=prior[name+"Cycle"]["publishedUS"],
+                            "trigger batch discontinuity")
+            prior=row
+            if k>=3:
+                events.append(row)
+        if k!=3:
+            pair=report["controls"][min(k,3)]
+            for side,c in zip(CYCLES,pair):
+                require(c["ordinal"]==prior[side+"Cycle"]["ordinal"] and c["reference"]==prior[side+"REF"],
+                        "command does not match last trigger")
+    require(report["controls"][0][0]["sessionUS"]==docs[0]["arms"][-1]["b"]["readyUS"], "session start")
+    for k,group in enumerate(report["detector"]["packets"]):
+        last=docs[k]["arms"][-1]
+        next_arm=docs[k+1]["arms"][0]
+        for i,side in enumerate(CYCLES):
+            h=[int(u,0) for u in next_arm[side+"Header"]]
+            require(group["handoffs"][0]["opened"][i][0]>last[side+"Cycle"]["publishedUS"] and
+                    group["handoffs"][-1]["closed"][i][-1]<next_arm[side+"Cycle"]["beganUS"] and
+                    group["reports"][i]["samples"][-1]["reference"]<(h[16]&MASK), "detector out of sequence")
+    tx,rx=packet["reports"]
+    first=rx["samples"][0]["reference"]-tx["samples"][0]["reference"]
+    points=[]
+    for x,y in zip(tx["samples"][1:],rx["samples"][1:]):
+        f=(y["rawCode"]-rx["lower"])/y["width"]-(x["rawCode"]-tx["lower"])/x["width"]
+        points.append(6400*(y["reference"]-x["reference"]-first)+400*(y["phase"]-x["phase"]-f))
+    fraction=math.fsum(points)/32
+    epoch=events[0]["listenerREF"]-events[0]["sourceREF"]
+    require(all(x["listenerREF"]-x["sourceREF"]==epoch for x in events), "unstable hardware REF")
+    coarse=6400*(epoch-first)-fraction
+    require(alignment["firstTick"]==first and alignment["triggerTick"]==epoch and 0<coarse<204800,
+            "backplane counter origin")
+    close(alignment["fractionalPS"],fraction)
+    close(alignment["coarsePS"],coarse)
+    delay=[]
+    for row in events:
+        w=[int(u,0) for u in row["sourceHeader"]]
+        lo,hi=w[6]&65535,w[6]>>16&65535
+        require((lo,hi)==(tx["lower"],tx["upper"]), "changed TDC calibration")
+        fine=next(u&MASK for u in w[16:21] if u>>61==5)
+        if lo <= (fine&255) <= hi:
+            delay.append(coarse-400*((fine>>8&15)-((fine&255)-lo)/(hi-lo)))
+    return dict(verifiedPairs=sum(len(doc["arms"]) for doc in docs),alignedPairs=len(events),
+                coarsePS=coarse,validFine=len(delay),clippedFine=len(events)-len(delay),
+                offsetRangePS=[min(delay),max(delay)] if delay else None,measuredAperture=False)
+
+
 def inspect(report):
     require(report["mode"]=="clock-align-disconnected" and report["acquisitions"]==[4,4,4,128],
             "not a completed internal clock alignment")
@@ -98,6 +168,15 @@ def inspect(report):
             for field in ("concentration","rmsPS","maxPS"):
                 close(row[field],d[field])
         level(rounds[k]["difference"],data["difference"])
+        if "triggers" in summary:
+            x,y=packet["reports"]
+            data0=summary["continuity"][k]
+            dt=y["samples"][0]["reference"]-x["samples"][0]["reference"]
+            require(data0["firstTick"]==dt,"wrong counter origin")
+            close(data0["fractionalPS"],math.fsum(6400*(b["reference"]-a["reference"]-dt)+
+                  400*(b["phase"]-a["phase"]+(a["rawCode"]-x["lower"])/a["width"]-
+                       (b["rawCode"]-y["lower"])/b["width"])
+                  for a,b in zip(x["samples"][1:],y["samples"][1:]))/32)
         for key,value in continuity(packet).items():
             close(summary["continuity"][k][key],value)
         checks.append((data,stamps))
@@ -133,18 +212,26 @@ def inspect(report):
     z=report["stability"][0]
     require(z["changes"]==z["minority"]==0 and z["ticksFromFirst"]==[0]*128 and
             abs(z["receiverRequestPS"]-actual)<=0.500001,"reference moved")
+    detail={}
+    if "triggers" in summary or "reference" in summary or "firstTick" in summary["continuity"][0]:
+        detail["backplane"]=check_events(report,packets[-1],summary["reference"])
     return dict(source=controls[0][0]["id"]["port"],listener=controls[0][1]["id"]["port"],
                 beforePS=origin,trialPS=proof["pilot"]["difference"]["phasePS"],
                 responsePS=proof["relativeChange"]["phasePS"],commandFS=command,
                 heldCode=controls[3][1]["code"],finalPS=end["phasePS"],blocksPS=end["blocksPS"],
-                digitalEvents=128,reportedTickChanges=0,periodPS=400,measuredAperture=False)
+                digitalEvents=128,reportedTickChanges=0,periodPS=400,measuredAperture=False,**detail)
 
 
 if __name__=="__main__":
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("receipt",type=Path)
+    parser.add_argument("--require-trigger-evidence", action="store_true",
+                        help="require original event headers and an independently verified backplane origin")
     args=parser.parse_args()
     try:
-        print(json.dumps(inspect(json.loads(args.receipt.read_bytes())),indent=2,allow_nan=False))
+        result=inspect(json.loads(args.receipt.read_bytes()))
+        if args.require_trigger_evidence:
+            require("backplane" in result, "missing raw hardware trigger evidence")
+        print(json.dumps(result,indent=2,allow_nan=False))
     except (KeyError,ValueError,TypeError,IndexError,OverflowError,OSError) as e:
         parser.error(str(e))

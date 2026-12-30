@@ -178,7 +178,7 @@ struct LiveRefAxis {
         sampleNS=source.io.sampleNS
         let total=Double(source.points)
         let before=Double(source.visibleBefore)
-        let shift=offsetPS.flatMap { $0.isFinite && abs($0)<64000 ? $0: nil } ?? 0
+        let shift=offsetPS.flatMap { $0.isFinite && abs($0)<204800 ? $0: nil } ?? 0
         zero=(frame?.zero ?? before)-shift/(sampleNS*1000)
         width=total/Double(max(1,zoom))
         // A calibrated receiver can have a leading/trailing gap. Leave

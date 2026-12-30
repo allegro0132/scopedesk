@@ -266,7 +266,7 @@ enum LiveBusRun {
     }
 }
 enum LiveBusCLI {
-    struct Arm:Encodable {
+    struct Arm:Sendable,Encodable {
         let sequence:Int,hit:Bool,cancelled:Bool,partial:Bool
         let a,b:LiveBusReceipt
         let sourceCycle,listenerCycle:LiveRefCycle?
@@ -292,7 +292,7 @@ enum LiveBusCLI {
             listenerLeadUS=f.listenerLeadUS
         }
     }
-    struct Result:Encodable {
+    struct Result:Sendable,Encodable {
         let source,listener:FleetBinding
         let input:String,rising:Bool,programmedMV:Double
         let points:Int,segments:Int,diagnostic:Bool,bandMHz:Int
