@@ -173,19 +173,28 @@ struct LiveRefAxis {
     let zero,left,width:Double
     let sampleNS:Double
     var marker:Double {(zero-left)/width}
-    init(_ setup:LiveRefSettings,frame:LiveRefFrame?,zoom:Int) {
+    init(_ setup:LiveRefSettings,frame:LiveRefFrame?,zoom:Int,offsetPS:Double?=nil,leader:LiveRefAxis?=nil) {
         let source=frame?.settings ?? setup
         sampleNS=source.io.sampleNS
         let total=Double(source.points)
         let before=Double(source.visibleBefore)
-        zero=frame?.zero ?? before
+        let shift=offsetPS.flatMap { $0.isFinite && abs($0)<64000 ? $0: nil } ?? 0
+        zero=(frame?.zero ?? before)-shift/(sampleNS*1000)
         width=total/Double(max(1,zoom))
-        left=min(total-width,max(0,zero-width*before/total))
+        // A calibrated receiver can have a leading/trailing gap. Leave
+        // that interval blank instead of clamping away its time shift.
+        let edge=zero+(leader.map{$0.left-$0.zero} ?? (-width*before/total))
+        left=offsetPS==nil ? min(total-width,max(0,edge)):edge
     }
     func sample(_ position:Double,count:Int)->Int {
         max(0,min(count-1,Int((left+position*width).rounded())))
     }
     func timeNS(_ position:Double)->Double {(left+position*width-zero)*sampleNS}
+    func tickNS(_ sample:Int)->Double {(Double(sample)-zero)*sampleNS}
+    func visibleSample(_ position:Double,count:Int)->Int? {
+        let i=Int((left+position*width).rounded())
+        return (0..<count).contains(i) ? i:nil
+    }
 }
 
 /// Driver monotonic microseconds. No clock conversion to wall time or

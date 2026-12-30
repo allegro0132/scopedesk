@@ -147,8 +147,14 @@ struct LiveBusHistory:Sendable {
     private(set) var source=LiveRefHistory(),listener=LiveRefHistory()
     private(set) var last:LiveBusFrame?
     private(set) var comparisons=0
+    private(set) var first:LiveBusTiming.Origin?
+    private(set) var tickChanges=0
+    let calibration:LiveBusTiming.Calibration?
     private(set) var maximumError=0
-    init(_ plan:LiveBusPlan) {self.plan=plan}
+    init(_ plan:LiveBusPlan) {self.plan=plan;calibration=nil}
+    init(_ plan:LiveBusPlan,calibration:LiveBusTiming.Calibration?) {
+        self.plan=plan;self.calibration=calibration
+    }
 
     mutating func append(_ frame:LiveBusFrame,seconds:Double)throws {
         guard frame.source.settings==plan.source,frame.listener.settings==plan.listener,
@@ -158,7 +164,11 @@ struct LiveBusHistory:Sendable {
         try b.append(frame.listener,seconds:seconds)
         guard a.frames.count==b.frames.count,a.hits==b.hits,a.partials==b.partials,
               a.waits==b.waits,a.attempts==b.attempts else {throw LiveRefFrame.invalid}
+        if source.hits==0,frame.hit {
+            first=LiveBusTiming.Origin(frame.source.firstFrame ?? frame.source,frame.listener.firstFrame ?? frame.listener)
+        }
         source=a;listener=b;last=frame
+        tickChanges+=frame.intervalErrors.filter{$0 != 0}.count
         comparisons+=frame.intervalErrors.count
         maximumError=max(maximumError,frame.intervalErrors.map(abs).max() ?? 0)
     }
@@ -175,6 +185,7 @@ struct LiveBusHistory:Sendable {
 struct LiveRefPresentation:Sendable {
     let source:LiveRefDisplay
     let listener:LiveRefDisplay?
+    let timing:LiveBusTiming?
     init(_ frame:LiveRefFrame,enabled:Bool,calibration:LiveRefDC.Checked?,
          prior:[LiveRefFrame],pair:LiveBusHistory?,peerCal:LiveRefDC.Checked?,train:Bool)throws {
         guard (frame.settings.io.bus == .source)==(pair != nil),
@@ -182,23 +193,37 @@ struct LiveRefPresentation:Sendable {
         source=try LiveRefDisplay(frame,enabled:enabled,calibration:calibration,prior:prior)
         if let pair {
             guard let second=pair.other(frame) else {throw LiveRefFrame.invalid}
+            timing=LiveBusTiming(frame,second,baseline:pair.first,calibration:pair.calibration)
             listener=try LiveRefDisplay(second,enabled:enabled,calibration:peerCal,
                                     prior:train ? pair.listener.training(for:second):[])
-        } else {listener=nil}
+        } else {listener=nil;timing=nil}
     }
     func csv()throws->String {
         guard let listener else {return source.csv()}
-        // Preserve each card's own time origin and TDC precision. Do
-        // not manufacture an interpolated common time or align by index.
+        // Keep both original local timestamps. Additional columns are
+        // references for this event, never resampled or shifted ADC data.
         let a=source.csv().split(separator:"\n"),b=listener.csv().split(separator:"\n")
         guard a.count==b.count,a.count==source.frame.points+1 else {throw LiveRefFrame.invalid}
         func names(_ line:Substring,_ prefix:String)->String {
             line.split(separator:",").map{prefix+"_"+$0}.joined(separator:",")
         }
         let tx=source.frame.settings.id.label,rx=listener.frame.settings.id.label
-        var text=names(a[0],tx)+","+names(b[0],rx)+",\(tx)_REF_ticks,\(rx)_REF_ticks\n"
-        let ticks=",\(source.frame.reference),\(listener.frame.reference)\n"
-        for i in 1..<a.count {text+=String(a[i])+","+String(b[i])+ticks}
+        var text=names(a[0],tx)+","+names(b[0],rx)+",\(tx)_REF_ticks,\(rx)_REF_ticks"
+        var fields=",\(source.frame.reference),\(listener.frame.reference)"
+        if let timing {
+            text+=",\(rx)_delta_ticks_since_first,\(rx)_relative_change_ps"
+            fields+=",\(timing.deltaTicks),"+(timing.relativePS.map {String($0)} ?? "")
+            if let ref=timing.reference,let ps=timing.commonPS {
+                text+=",pilot_Hz,\(rx)_CH1_to_\(tx)_CH0_offset_ps,\(rx)_pilot_branch0_ns"
+                fields+=",\(ref.hz),\(ps)"
+            }
+        }
+        text+="\n"
+        for i in 1..<a.count {
+            text+=String(a[i])+","+String(b[i])+fields
+            if let ps=timing?.commonPS {text+=","+String(listener.frame.timeNS(i-1)+ps/1000)}
+            text+="\n"
+        }
         return text
     }
 }

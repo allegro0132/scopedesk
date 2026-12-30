@@ -38,12 +38,14 @@ enum BusMock {
         let tick=UInt64(i*156_250_000+drift)
         let previous=seq==1 ? 0:UInt64((i-1)*156_250_000)
         h[14]=previousHit ?? previous;h[15]=hit ? tick:0
-        let timing=hit ? AnalogTiming(digitalStart:tick-512,reference:tick):nil
+        let timing=hit ? (source ? AnalogTiming(start:tick-512,reference:tick,fine:(tick<<12)|95,
+                          bounds:70...170,divisor:1):AnalogTiming(digitalStart:tick-512,reference:tick)):nil
         let scales=(0...1).map {
             CenteredLevels.Scale(input:$0,columns:[2*$0,2*$0+1],offsetDAC:0x8000,mvPerCode:1,zeroMV:0)
         }
         let f=LiveRefFrame(settings:s,ordinal:i,scales:scales,activeMV:40,rearmMV:65,timing:timing,
-                header:h,bytes:hit ? (seq==1 ? trace(s,source ? 0.2:0.85):Data(count:s.points*4)):Data(),cycle:cycle)
+                header:h,bytes:hit ? (seq==1 ? trace(s,source ? 0.2:0.85):Data(count:s.points*4)):Data(),cycle:cycle,
+                tableSHA256:String(repeating:source ? "a":"b",count:64))
         var stamp=PXIeLiveBusStamp()
         stamp.code=s.io.key;stamp.readyOrdinal=UInt32(i)
         if source {
@@ -65,6 +67,91 @@ enum BusMock {
     }
 }
 extension FleetDesktopTests {
+    static func digitalMargin(_ normal:LiveBusPlan)throws {
+        let plan=try LivePilot.plan(normal.source.id,normal.listener.id,mode:.stability,band:20)
+        precondition(plan.source.diagnostic && plan.source.points==4096 && plan.source.input==1 &&
+                     !plan.source.rising && plan.source.steps==16 && !plan.source.io.drives)
+        var first:Int64?
+        for stable in [false,true] {
+            let group=LivePilot.Batch(plan,mode:.stability)
+            var prior:LiveBusFrame.Anchor?
+            for i in 1...128 {
+                let offset=stable ? 0:(i==65 || i==66 || i==111 ? 1:0)
+                let a=try BusMock.make(plan.source,i,source:true,previousHit:prior?.txTick)
+                let b=try BusMock.make(plan.listener,i,source:false,drift:offset,previousHit:prior?.rxTick)
+                let pair=try LiveBusFrame(plan:plan,source:a.0,listener:b.0,sent:a.1,received:b.1,after:i==65 ? nil:prior)
+                precondition(group.receive(pair) == !i.isMultiple(of:64))
+                prior=pair.anchor
+            }
+            let r=group.result
+            precondition(r.epochs.count==128 && r.rows.isEmpty && r.failure==nil)
+            first=first ?? r.epochs.first
+            let result=try LivePilot.Stability(r.epochs,trial:stable,initial:first!)
+            precondition(result.constant==stable && result.changes==(stable ? 0:4))
+            precondition(result.minority==(stable ? 0:3) && result.receiverRequestPS==(stable ? 100:0))
+            precondition(result.ticksFromFirst.count==128 && result.ticksFromFirst[64]==(stable ? 0:1))
+        }
+        for n in [0,1,64,127,129] {
+            requireFailure {try LivePilot.Stability(Array(repeating:0,count:n),trial:false,initial:0)}
+        }
+        for value in [Int64.min,-2,2,Int64.max] {
+            var samples=[Int64](repeating:0,count:128)
+            samples[99]=value
+            requireFailure {try LivePilot.Stability(samples,trial:true,initial:0)}
+            requireFailure {try LivePilot.Stability(Array(repeating:0,count:128),trial:false,initial:value)}
+        }
+        print("Backplane stability · 128 consecutive events per state, trial, split at the batch boundary and range checks passed")
+    }
+    static func compareSharedTiming(_ plan:LiveBusPlan,_ frame:LiveBusFrame)throws {
+        guard let origin=LiveBusTiming.Origin(frame.source,frame.listener),
+              let preset=plan.source.io.frontPreset else {fatalError("missing timing")}
+        precondition(origin.finePS == -100)
+        func reference(_ epoch:Int64,_ skip:Int=0,_ sourceTable:String?=nil)->LiveBusTiming.Calibration {
+            .init(source:plan.source.id,listener:plan.listener.id,sourceOrdinal:skip,listenerOrdinal:1,
+                  sourceTable:sourceTable ?? frame.source.tableSHA256!,listenerTable:frame.listener.tableSHA256!,
+                  preset:preset,epoch:epoch,delayPS:1205,hz:100e6,residualPS:5)
+        }
+        let profile=reference(origin.epoch)
+        for delta in -1...1 {
+            let f=try BusMock.pair(plan,2,after:frame.anchor,drift:delta)
+            let t=LiveBusTiming(f.source,f.listener,baseline:origin,calibration:profile)!
+            let elapsed=Double(delta)*6400
+            precondition(t.relativePS==elapsed && t.commonPS==elapsed+1305)
+            for zoom in [1,4,16,64,256] {
+                let a=LiveRefAxis(plan.source,frame:f.source,zoom:zoom)
+                let b=LiveRefAxis(plan.listener,frame:f.listener,zoom:zoom,offsetPS:t.commonPS,leader:a)
+                for x in [0.0,0.25,0.5,0.75,1.0] {precondition(abs(a.timeNS(x)-b.timeNS(x))<1e-9)}
+                let k=f.listener.points/2
+                precondition(abs(b.tickNS(k)-f.listener.timeNS(k)-t.commonPS!/1000)<1e-8)
+                if zoom==1 {precondition(b.visibleSample(delta<0 ? 1:0,count:f.listener.points)==nil)}
+            }
+        }
+        for cal in [reference(origin.epoch,frame.source.ordinal),reference(origin.epoch,0,"invalid"),
+                    reference(origin.epoch+2),reference(Int64.min)] {
+            precondition(cal.offset(origin,frame.source,frame.listener)==nil)
+        }
+        var history=LiveBusHistory(plan,calibration:profile)
+        try history.append(frame,seconds:1)
+        let second=try BusMock.pair(plan,2,after:frame.anchor,drift:1)
+        try history.append(second,seconds:2)
+        let fit=try LiveRefPresentation(second.source,enabled:false,calibration:nil,prior:[],
+                                       pair:history,peerCal:nil,train:false)
+        let csv=try fit.csv().split(separator:"\n")
+        precondition(csv[0].hasSuffix(",pilot_Hz,P10_CH1_to_P9_CH0_offset_ps,P10_pilot_branch0_ns"))
+        let row=csv[1+second.listener.points/2].split(separator:",")
+        precondition(row.count==13 && Double(row[3])==0 && Double(row[9])==6400 && Double(row[12])==7.705)
+        var prior=second
+        for n in 3...40 {
+            let next=try BusMock.pair(plan,n,after:prior.anchor,drift:1)
+            try history.append(next,seconds:Double(n));prior=next
+        }
+        precondition(history.tickChanges==1 && history.first?.epoch==origin.epoch && history.source.frames.count==32)
+        let slipped=try BusMock.pair(plan,41,after:prior.anchor,drift:2)
+        try history.append(slipped,seconds:41)
+        let t=LiveBusTiming(slipped.source,slipped.listener,baseline:history.first,calibration:profile)
+        precondition(t?.deltaTicks==2 && t?.commonPS==nil && t?.relativePS==nil && history.tickChanges==2)
+        print("Receiver timing · signed TDC, 3 tick offsets, 5 zooms, calibration lifetime, rollover, CSV and stale channels passed")
+    }
     static func sharedPhasePilot(_ leader:FleetBinding,_ peer:FleetBinding)throws {
         let setup=try LivePilot.plan(leader,peer,mode:.board,band:20)
         let passive=try LivePilot.plan(leader,peer,mode:.external,band:175)
@@ -412,8 +499,10 @@ extension FleetDesktopTests {
                                        pair:memory,peerCal:nil,train:false)
         let csv=try fit.csv().split(separator:"\n")
         precondition(fit.listener?.frame.ordinal==64 && csv.count==4097)
-        precondition(csv[0]=="P9_time_ns,P9_CH0_mV,P9_CH1_mV,P10_time_ns,P10_CH0_mV,P10_CH1_mV,P9_REF_ticks,P10_REF_ticks")
-        precondition(csv[1].split(separator:",").count==8 && csv[1].hasSuffix(",1562500000,10000000000"))
+        precondition(csv[0]=="P9_time_ns,P9_CH0_mV,P9_CH1_mV,P10_time_ns,P10_CH0_mV,P10_CH1_mV,P9_REF_ticks,P10_REF_ticks,P10_delta_ticks_since_first,P10_relative_change_ps")
+        precondition(csv[1].split(separator:",").count==10 && csv[1].hasSuffix(",1562500000,10000000000,0,0.0"))
+        try compareSharedTiming(plan,frame)
+        try digitalMargin(plan)
         var latest=final
         for j in 4...42 {
             latest=try BusMock.pair(plan,j,after:latest.anchor)

@@ -11,11 +11,31 @@ enum LivePilot {
         case external="external-common-100mhz"
         case weak="external-common-100mhz-ch1-open"
         case stepOpen="external-open-disconnected"
+        case stability="bus-stability-disconnected"
         case home
         var internalStep:Bool {self == .weak || self == .stepOpen}
         var measures:Bool {self == .board || self == .external || self == .weak}
         var externalTone:Bool {self == .external || internalStep}
         var output:Bool {self == .blank || self == .board}
+    }
+    /// Stability of the digital reference endpoint, independent of sample
+    /// phase. A constant count difference says nothing about ADC deskew.
+    /// Keep both 64-event batches, including the boundary observation.
+    struct Stability:Sendable,Encodable {
+        let receiverRequestPS:Int
+        let ticksFromFirst:[Int]
+        let changes,minority:Int
+        var constant:Bool {changes==0}
+        init(_ epochs:[Int64],trial:Bool,initial:Int64)throws {
+            guard epochs.count==128,let first=epochs.first,let lo=epochs.min(),let hi=epochs.max(),
+                  lo > -(1<<61), hi < 1<<61,initial > -(1<<61),initial < 1<<61,hi-lo<=1,
+                  abs(lo-initial)<=1,abs(hi-initial)<=1 else {throw Pilot.Failure.unstable}
+            receiverRequestPS=trial ? 100:0
+            ticksFromFirst=epochs.map{Int($0-initial)}
+            changes=zip(epochs,epochs.dropFirst()).filter{$0 != $1}.count
+            let matches=epochs.filter{$0==first}.count
+            minority=min(matches,epochs.count-matches)
+        }
     }
     struct Report:Sendable,Encodable {
         let source,listener:FleetBinding
@@ -25,12 +45,40 @@ enum LivePilot {
         let groups:[Pilot.Evidence]
         let fit:ClockDeskew.Correction?
         let measuredAperture:Bool
+        let stability:[Stability]
         let referencePeriodAmbiguous=true
         let includesProbesAndAnalogPaths=true
         let absoluteDelayVerified=false
         let storedOnDevice=false
         var finalPS:Double? {measuredAperture ? groups.last?.measurement.residualPS:nil}
         var sessionUS:UInt64? {controls.last?.first?.sessionUS}
+
+        /// Called only after reserving the ordered pair. A phase badge on
+        /// the console, an earlier calibration or matching port numbers do
+        /// not authorize a time offset on new records.
+        func calibration(_ plan:LiveBusPlan,_ lock:LiveBusReservation)throws->LiveBusTiming.Calibration? {
+            try lock.require(plan.devices)
+            guard measuredAperture,groups.count==3,controls.count==3,let fit,
+                  source==plan.source.id,listener==plan.listener.id,
+                  !plan.source.diagnostic,let front=plan.source.io.frontPreset,
+                  front==plan.listener.io.frontPreset,
+                  let last=groups.last?.measurement,let pair=controls.last,pair.count==2,
+                  pair[0].sessionUS==pair[1].sessionUS,pair[0].sessionUS>0,
+                  try ClockDeskew.plan(groups.map(\.measurement)).fit==fit else {return nil}
+            let scan=try Chassis.scan()
+            for (index,part) in pair.enumerated() {
+                guard part.id==plan.devices[index],part.step==4,part.role==index+1,part.writes==0,
+                      part.words.count==16,part.words[15]==UInt64(front.field) else {return nil}
+                let properties=try scan.fleetEndpoint(part.id).probe
+                guard part.matches(properties),properties["PCICommand"]==0,
+                      properties["LiveRefInFlight"]==0,
+                      properties["LiveRefVerifiedThrough"]==properties["LiveRefOrdinal"],
+                      (properties["LiveRefOrdinal"] ?? -1)>=part.ordinal else {return nil}
+            }
+            return .init(source:source,listener:listener,sourceOrdinal:pair[0].ordinal,listenerOrdinal:pair[1].ordinal,
+                         sourceTable:pair[0].tableSHA256,listenerTable:pair[1].tableSHA256,preset:front,
+                         epoch:last.epoch,delayPS:last.delayPS,hz:last.hz,residualPS:last.residualPS)
+        }
     }
     /// Bound memory and any clock-output interval. Each callback sees an
     /// owned CPU copy, computes one short fit, and keeps only the latest
@@ -41,6 +89,7 @@ enum LivePilot {
             var last:LiveBusFrame?
             var failure:Error?
             var rows=[Pilot.Reading]()
+            var epochs=[Int64]()
             func evidence()throws->Pilot.Evidence {
                 if let failure {throw failure}
                 guard rows.count==count else {throw Pilot.Failure.shape}
@@ -50,27 +99,38 @@ enum LivePilot {
         private let lock=NSLock()
         private let setup:LiveBusPlan
         private let mode:Mode
+        private let predecessor:LiveBusFrame.Anchor?
         private var state=Result()
         // One diagnostic driver call admits at most 64 steps. The second
         // call requires a verified final STOP, contiguous raw REF stamps
         // on both cards, and a fresh RX-first grant under the same locks.
-        var limit:Int {mode.internalStep ? 64:mode == .external ? 128:mode == .blank ? 1:4}
-        var batches:Int {mode.internalStep ? 2:1}
-        init(_ plan:LiveBusPlan,mode:Mode) {setup=plan;self.mode=mode}
+        var limit:Int {mode.internalStep || mode == .stability ? 64:mode == .external ? 128:mode == .blank ? 1:4}
+        var batches:Int {mode.internalStep || mode == .stability ? 2:1}
+        init(_ plan:LiveBusPlan,mode:Mode,after predecessor:LiveBusFrame.Anchor?=nil) {
+            setup=plan;self.mode=mode;self.predecessor=predecessor
+        }
         func receive(_ frame:LiveBusFrame)->Bool {
             lock.withLock {
                 let previous=state.last
                 state.count+=1
                 state.last=frame
                 guard frame.hit,!frame.cancelled,!frame.partial else {return false}
-                if mode.measures || mode.internalStep {
+                if mode.measures || mode.internalStep || mode == .stability {
                     do {
                         guard state.count<=limit*batches,1+(state.count-1)%limit==frame.sequence,
                               previous.map({prior in
                                 prior.source.ordinal+1==frame.source.ordinal && prior.listener.ordinal+1==frame.listener.ordinal
                               }) != false else {throw Pilot.Failure.shape}
-                        if let prior=previous,frame.sequence==1 {
-                            try frame.verifyBoundary(after:prior.anchor)
+                        if let anchor=previous?.anchor ?? predecessor,frame.sequence==1 {
+                            try frame.verifyBoundary(after:anchor)
+                        }
+                        if mode == .stability {
+                            guard frame.source.settings==setup.source,frame.listener.settings==setup.listener,
+                                  let origin=LiveBusTiming.Origin(frame.source,frame.listener) else {
+                                throw Pilot.Failure.shape
+                            }
+                            state.epochs.append(origin.epoch)
+                            return !state.count.isMultiple(of:limit)
                         }
                         let row=try read(frame,plan:setup,mode:mode)
                         guard mode != .stepOpen else {throw Pilot.Failure.reference}
@@ -89,9 +149,9 @@ enum LivePilot {
         guard [20,175,300].contains(band),band==20 || !mode.output else {throw LivePhaseIntent.invalid}
         if mode.output {return try LiveBusPlan.clockPilot(a,listener:b)}
         if mode.internalStep {return try LiveBusPlan.stepPilot(a,listener:b,band:band==20 ? nil:UInt32(band))}
-        let prepare=mode == .prepare
+        let prepare=mode == .prepare || mode == .stability
         let s=LiveRefSettings(id:a,input:prepare ? 1:0,rising:!prepare,steps:prepare ? 16:0,
-                points:65536,diagnostic:prepare,hold:!prepare,batch:true,quarter:2,
+                points:mode == .stability ? 4096:65536,diagnostic:prepare,hold:!prepare,batch:true,quarter:2,
                 io:LiveRefIO(bandMHz:band==20 ? nil:UInt32(band)))
         return try LiveBusPlan(s,listener:b)
     }
@@ -168,8 +228,9 @@ enum LivePilot {
         let setup=try plan(a,b,mode:mode,band:band)
         var controls=[[LivePhaseReceipt]](),rows=[Pilot.Evidence](),counts=[Int]()
         var fit:ClockDeskew.Correction?
+        var stability=[Stability]()
         func apply(_ action:Phase,_ fs:Int?=nil,_ frame:LiveBusFrame?=nil)throws {
-            let response=try LivePhaseRun.apply(a,b,action:action,diagnostic:mode == .prepare || mode.internalStep,
+            let response=try LivePhaseRun.apply(a,b,action:action,diagnostic:setup.source.diagnostic,
                 correctionFS:fs,expected:frame,generation:generation,reservation:gate)
             guard response.count==2,response[0].sessionUS==response[1].sessionUS,
                   action == .center || response[0].sessionUS==tx.livePhaseSessionUS else {
@@ -177,8 +238,8 @@ enum LivePilot {
             }
             controls.append(response)
         }
-        func collect()throws->Batch.Result {
-            let batch=Batch(setup,mode:mode)
+        func collect(after prior:LiveBusFrame.Anchor?=nil)throws->Batch.Result {
+            let batch=Batch(setup,mode:mode,after:prior)
             for index in 1...batch.batches {
                 if stop.requested {break}
                 try LiveBusRun.run(setup,stop:stop,generation:generation,reservation:gate) {batch.receive($0)}
@@ -196,6 +257,38 @@ enum LivePilot {
                 throw LivePhaseIntent.invalid
             }
             try apply(.center)
+        } else if mode == .stability {
+            // This command starts at an explicitly prepared factory zero.
+            // Never dither a stable bus. On an observed one-tick split,
+            // try only +100 ps, then independently test 128 new events.
+            var initial:Int64?
+            var boundary:LiveBusFrame.Anchor?
+            for trial in [false,true] {
+                progress(trial ? 2:1)
+                let frames=try collect(after:boundary)
+                do {
+                    if stop.requested {throw CancellationError()}
+                    if let failure=frames.failure {throw failure}
+                    guard frames.count==128,let origin=frames.epochs.first,
+                          let last=frames.last,last.hit,!last.partial,!last.cancelled else {throw Pilot.Failure.shape}
+                    if let before=boundary {
+                        guard before.ordinal+128==last.tx.ordinal,before.peerOrdinal+128==last.rx.ordinal,
+                              last.source.reference>before.txTick,last.listener.reference>before.rxTick else {
+                            throw Pilot.Failure.shape
+                        }
+                    }
+                    let baseline=initial ?? origin
+                    stability.append(try Stability(frames.epochs,trial:trial,initial:baseline))
+                    initial=baseline
+                    boundary=last.anchor
+                } catch {
+                    if trial {try apply(.home)}
+                    throw error
+                }
+                if stability.last?.constant==true {break}
+                if trial {try apply(.home)}
+                else {try apply(.pilot)}
+            }
         } else if mode == .stepOpen {
             let frames=try collect()
             if let failure=frames.failure {throw failure}
@@ -233,7 +326,7 @@ enum LivePilot {
             controls.last?.allSatisfy({$0.step==4 && $0.writes==0})==true
         guard mode.measures==verified else {throw LivePhaseIntent.invalid}
         return Report(source:a,listener:b,mode:mode.rawValue,acquisitions:counts,controls:controls,
-                      groups:rows,fit:fit,measuredAperture:verified)
+                      groups:rows,fit:fit,measuredAperture:verified,stability:stability)
     }
     static func cli(_ args:[String],stop:StreamStop)throws->Report {
         guard args.count==8,let mode=Mode(rawValue:args[7]) else {throw LivePhaseIntent.invalid}

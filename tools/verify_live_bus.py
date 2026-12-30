@@ -90,7 +90,7 @@ def segments(p, lo, hi, row, side, q, hold, points):
     raw = p[16:21]+p[32:37]
     if slots == 2 and raw[4] >> 61 == 2 and raw[5] >> 61 == 4:
         raw[4], raw[5] = raw[5], raw[4]
-    refs = []
+    refs, fine_ps = [], []
     lower, upper = lo[6] & 65535, lo[6] >> 16
     reads = [lo[37], hi[37]] if slots == 2 else [hi[3]]
     require(sum(reads) == hi[3], "total reads")
@@ -124,11 +124,14 @@ def segments(p, lo, hi, row, side, q, hold, points):
             require(coarse == -19 or 0 <= coarse < 128, "TDC")
             width = upper-lower
             fraction = min(max(fine & 255, lower), upper)-lower
-            middle = ((dt*16 + (fine >> 8 & 15))*width - fraction)//(2*width)
+            require(0 < width <= 255, "fine clock range")
+            phase = (fine >> 8 & 15)*width - fraction
+            fine_ps.append(400*phase/width)
+            middle = (dt*16*width + phase)//(2*width)
         require(parts(middle, points, q, slots, stop) == reads[i], "physical reads")
         refs.append(ref)
     require(p[15] == refs[-1] and (slots > 1 or side+"First" not in row), "last reference")
-    return refs
+    return refs, fine_ps
 
 
 def local(doc, row, side, prior, first):
@@ -175,7 +178,7 @@ def local(doc, row, side, prior, first):
                 p[7] == 0x10000000a and hi[8] & 0x400 and not hi[8] & ~0x468 and
                 p[11] == (32 if rx else 40)*slots and 0 < hi[12] < 50000 and not p[13] and
                 p[23] == 0x400000001 and not p[29] and p[30] == slots and 0 < lo[31] < 50000, "transfer")
-        refs = segments(p, lo, hi, row, side, quarter, hold, points)
+        refs, fine_ps = segments(p, lo, hi, row, side, quarter, hold, points)
     else:
         require(p[3] == p[11] == hi[12] == lo[31] == 0 and not any(p[15:21]+p[32:]) and
                 p[23] == 0x300000001 and hi[6] == 0x7d7f and p[7] == 0x100000005 and
@@ -184,8 +187,8 @@ def local(doc, row, side, prior, first):
                 (not p[13] or p[29] <= p[13] < LIMIT and not p[13] % 8) and
                 not any(side+k in row for k in ("First", "REF")), "quiet state")
         require(lo[4] < bound if cancel else (3700000 <= lo[4] if rx else 3430000 <= lo[4] < bound), "expiry")
-        refs = []
-    return dict(frame=aux, refs=refs, last=p[15] if hit else p[14], levels=p[5],
+        refs, fine_ps = [], []
+    return dict(frame=aux, refs=refs, fine=fine_ps, last=p[15] if hit else p[14], levels=p[5],
                 ticket=p[2], route=stamp["code"], layout=(quarter, hold), reads=hi[3])
 
 
@@ -207,6 +210,8 @@ def audit(doc):
     permitted = [0x53ac0000 | flags | int(trig) | (n << 2) for n in range(1 if diag else 3)]
     sequence = reads = partial = cancelled = 0
     leads, errors, tails, gaps = [], [], [], []
+    first = None
+    movements, changes = [], []
     prior = [None, None]
     last = None
     for i, row in enumerate(rows):
@@ -235,7 +240,16 @@ def audit(doc):
         require(type(trip) in (float, int) and math.isfinite(trip) and
                 abs(trip-doc["programmedMV"]) <= (20 if trig else 2), "comparator estimate")
         delta = []
-        for pair in zip(tx["refs"], rx["refs"]):
+        require(len(tx["fine"]) == len(tx["refs"]) == len(rx["refs"]), "event geometry")
+        for segment, pair in enumerate(zip(tx["refs"], rx["refs"])):
+            ticks = pair[1]-pair[0]
+            phase = tx["fine"][segment]
+            if first is None:
+                first = ticks, phase
+            dt = ticks-first[0]
+            movements.append(dt)
+            if abs(dt) <= 1:
+                changes.append(6400*dt-(phase-first[1]))
             if last is not None:
                 left, right = (now-old for now, old in zip(pair, last))
                 require(left > 0 and right > 0 and abs(right-left) <= 1, "relative REF drift")
@@ -266,6 +280,8 @@ def audit(doc):
                 cancellations=cancelled, recordsPerModule=sequence*doc["segments"],
                 physicalWindowReads=reads, intervals=len(errors),
                 intervalErrorTicks=stats(errors), listenerLeadUS=stats(leads),
+                nonzeroIntervals=sum(error != 0 for error in errors), ticksSinceFirst=stats(movements),
+                relativeToFirstPS=stats(changes), outsideTimingWindow=len(movements)-len(changes),
                 observedToBothPublishedUS=stats(tails), observedToNextSourceArmUS=stats(gaps),
                 samplePhaseMeasured=False)
 

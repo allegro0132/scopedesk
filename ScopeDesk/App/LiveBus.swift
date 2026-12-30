@@ -37,6 +37,73 @@ struct LiveBusPlan:Sendable,Equatable {
     }
 }
 
+/// Clock epochs are unrelated. Subtract the original integers before
+/// converting a fraction of one coarse tick to picoseconds. Each source
+/// REF has a TDC measurement, while a PXI_Trig0 listener has none.
+struct LiveBusTiming:Sendable {
+    enum Axis:Int,Sendable {case local,relative,common}
+    struct Origin:Sendable {
+        let epoch:Int64
+        let finePS:Double
+        init?(_ tx:LiveRefFrame,_ rx:LiveRefFrame) {
+            guard tx.settings.io.bus == .source,rx.settings.io.bus == .listener,
+                  tx.segment==rx.segment,tx.settings.visibleBefore==rx.settings.visibleBefore,
+                  let a=tx.timing,let b=rx.timing,a.hasFineTime,!b.hasFineTime,
+                  a.divisor==1,b.divisor==1,a.referenceTicks>0,b.referenceTicks>0,
+                  a.referenceTicks<(1<<61),b.referenceTicks<(1<<61),
+                  (0...15).contains(a.phase),a.minCode<a.maxCode else {return nil}
+            epoch=Int64(b.referenceTicks)-Int64(a.referenceTicks)
+            let u=Double(a.clampedCode-a.minCode)/Double(a.maxCode-a.minCode)
+            finePS=400*(Double(a.phase)-u)
+        }
+    }
+    /// Frozen when starting a new capture under the pair lock. Preserve
+    /// the pilot cycle ambiguity. An integer number of pilot periods
+    /// cannot be recovered by fitting a single carrier.
+    struct Calibration:Sendable {
+        let source,listener:FleetBinding
+        let sourceOrdinal,listenerOrdinal:Int
+        let sourceTable,listenerTable:String
+        let preset:TomicFrontPreset
+        let epoch:Int64
+        let delayPS,hz,residualPS:Double
+        func offset(_ now:Origin,_ tx:LiveRefFrame,_ rx:LiveRefFrame)->Double? {
+            guard tx.settings.id==source,rx.settings.id==listener,
+                  tx.ordinal>sourceOrdinal,rx.ordinal>listenerOrdinal,
+                  tx.tableSHA256==sourceTable,rx.tableSHA256==listenerTable,
+                  tx.settings.io.frontPreset==preset,rx.settings.io.frontPreset==preset,
+                  tx.settings.io.clockInput==nil,rx.settings.io.clockInput==nil,
+                  delayPS.isFinite,hz.isFinite,hz>0,abs(delayPS)<=5e11/hz+0.00001,
+                  abs(residualPS)<=12 else {return nil}
+            let (dt,overflow)=now.epoch.subtractingReportingOverflow(epoch)
+            guard !overflow,(-1...1).contains(dt) else {return nil}
+            // At the same array index the listener samples later by
+            // delay + 6400*dt - 800*floor(TDC/2). Its local time origin
+            // omits the sender's remaining fractional DMA group.
+            return delayPS+6400*Double(dt)-now.finePS
+        }
+    }
+    let deltaTicks:Int64
+    let relativePS:Double?
+    let commonPS:Double?
+    let reference:Calibration?
+    init?(_ tx:LiveRefFrame,_ rx:LiveRefFrame,baseline:Origin?,calibration:Calibration?) {
+        guard let baseline,let now=Origin(tx,rx) else {return nil}
+        deltaTicks=now.epoch-baseline.epoch
+        relativePS=(-1...1).contains(deltaTicks) ?
+            6400*Double(deltaTicks)-(now.finePS-baseline.finePS):nil
+        commonPS=calibration?.offset(now,tx,rx)
+        reference=commonPS==nil ? nil:calibration
+    }
+    func offset(_ mode:Axis)->Double? {
+        switch mode {
+        case .local:return nil
+        case .relative:return relativePS
+        case .common:return commonPS
+        }
+    }
+}
+
 /// Evidence is bound to each arm. A listener-ready notification only
 /// permits starting the source. It cannot publish or complete a pair.
 struct LiveBusReceipt:Sendable,Encodable,Equatable {

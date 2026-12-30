@@ -1,0 +1,169 @@
+{
+  "version": 358,
+  "disconnected": true,
+  "reference": "PXI_Clk10",
+  "trigger": "PXI_Trig0",
+  "samplePhaseMeasured": false,
+  "ports": [
+    {
+      "sourcePort": 2,
+      "listenerPort": 3,
+      "p2Code": 21223,
+      "p3Code": 21152,
+      "stabilityPairs": 128,
+      "changedTickDifferences": 0,
+      "minority": 0,
+      "trial": false,
+      "holdout": {
+        "sourcePort": 2,
+        "listenerPort": 3,
+        "input": "CH 1",
+        "edge": "falling",
+        "programmedMV": 40,
+        "bandMHz": 20,
+        "testStep": true,
+        "points": 65536,
+        "segments": 2,
+        "pretriggerPercent": 50,
+        "holdoffUS": 0,
+        "arms": 64,
+        "completedPairs": 64,
+        "partialPairs": 0,
+        "cancellations": 0,
+        "recordsPerModule": 128,
+        "physicalWindowReads": 512,
+        "intervals": 127,
+        "intervalErrorTicks": {
+          "min": 0,
+          "median": 0,
+          "max": 0
+        },
+        "listenerLeadUS": {
+          "min": 5501,
+          "median": 6288.5,
+          "max": 119597
+        },
+        "nonzeroIntervals": 0,
+        "ticksSinceFirst": {
+          "min": 0,
+          "median": 0.0,
+          "max": 0
+        },
+        "relativeToFirstPS": {
+          "min": -5436.734693877551,
+          "median": -2471.428571428571,
+          "max": 902.0408163265306
+        },
+        "outsideTimingWindow": 0,
+        "observedToBothPublishedUS": {
+          "min": 10498,
+          "median": 13161.5,
+          "max": 14097
+        },
+        "observedToNextSourceArmUS": {
+          "min": 22210,
+          "median": 26093,
+          "max": 27633
+        },
+        "concurrentPreparations": 0,
+        "preparationOverlapUS": {
+          "min": 0,
+          "median": 0,
+          "max": 0
+        },
+        "listenerReadyToArmUS": {
+          "min": 5602,
+          "median": 6392,
+          "max": 7198
+        },
+        "readoutOverlapUS": {
+          "min": 0,
+          "median": 0.0,
+          "max": 0
+        },
+        "samplePhaseMeasured": false
+      },
+      "returnedHome": true
+    },
+    {
+      "sourcePort": 3,
+      "listenerPort": 2,
+      "p2Code": 21223,
+      "p3Code": 21152,
+      "stabilityPairs": 128,
+      "changedTickDifferences": 0,
+      "minority": 0,
+      "trial": false,
+      "holdout": {
+        "sourcePort": 3,
+        "listenerPort": 2,
+        "input": "CH 1",
+        "edge": "falling",
+        "programmedMV": 40,
+        "bandMHz": 20,
+        "testStep": true,
+        "points": 4096,
+        "segments": 1,
+        "pretriggerPercent": 50,
+        "holdoffUS": 0,
+        "arms": 64,
+        "completedPairs": 64,
+        "partialPairs": 0,
+        "cancellations": 0,
+        "recordsPerModule": 64,
+        "physicalWindowReads": 256,
+        "intervals": 63,
+        "intervalErrorTicks": {
+          "min": 0,
+          "median": 0,
+          "max": 0
+        },
+        "listenerLeadUS": {
+          "min": 5327,
+          "median": 6310.5,
+          "max": 116785
+        },
+        "nonzeroIntervals": 0,
+        "ticksSinceFirst": {
+          "min": 0,
+          "median": 0.0,
+          "max": 0
+        },
+        "relativeToFirstPS": {
+          "min": -1231.0679611650494,
+          "median": 1871.8446601941741,
+          "max": 4664.077669902912
+        },
+        "outsideTimingWindow": 0,
+        "observedToBothPublishedUS": {
+          "min": 7503,
+          "median": 8540.0,
+          "max": 9756
+        },
+        "observedToNextSourceArmUS": {
+          "min": 18649,
+          "median": 21333,
+          "max": 23553
+        },
+        "concurrentPreparations": 0,
+        "preparationOverlapUS": {
+          "min": 0,
+          "median": 0,
+          "max": 0
+        },
+        "listenerReadyToArmUS": {
+          "min": 5429,
+          "median": 6414,
+          "max": 7272
+        },
+        "readoutOverlapUS": {
+          "min": 0,
+          "median": 0.0,
+          "max": 0
+        },
+        "samplePhaseMeasured": false
+      },
+      "returnedHome": true
+    }
+  ]
+}

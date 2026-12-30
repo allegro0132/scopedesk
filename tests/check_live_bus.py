@@ -132,7 +132,14 @@ def main():
     for shift in (-1, 1):
         d = session(shift=shift)
         d["arms"][1]["tickErrors"] = [shift]
-        require(audit(d)["intervalErrorTicks"]["max"] == shift, "one tick")
+        result = audit(d)
+        require(result["intervalErrorTicks"]["max"] == shift and result["nonzeroIntervals"] == 1, "one tick")
+        require(result["relativeToFirstPS"]["median"] == shift*3200 and
+                result["outsideTimingWindow"] == 0, "signed timing change")
+        h = d["arms"][1]["sourceHeader"]
+        index = next(i for i in range(16, 21) if int(h[i], 0) >> 61 == 5)
+        h[index] = f"0x{int(h[index], 0)+0x100:016x}"
+        require(audit(d)["relativeToFirstPS"]["median"] == shift*3200-200, "TDC contribution")
     for shift in (-2, 2):
         d = session(shift=shift)
         d["arms"][1]["tickErrors"] = [shift]

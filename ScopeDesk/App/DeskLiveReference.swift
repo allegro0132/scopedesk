@@ -33,7 +33,9 @@ struct DeskLiveReferenceButton:View {
     let id:FleetBinding
     @Published var input=0 {didSet {changeSource()}}
     @Published var io=LiveRefIO()
-    @Published var listenerID:FleetBinding?
+    @Published var listenerID:FleetBinding? {
+        didSet {if oldValue != listenerID {pilotMessage=nil;timeAxis = .local}}
+    }
     @Published private(set) var busHistory:LiveBusHistory?
     private var listenerCalibration:LiveRefDC.Checked?
     var busPlan:LiveBusPlan? {
@@ -74,6 +76,8 @@ struct DeskLiveReferenceButton:View {
     @Published private(set) var hysteresis:InputHysteresis = .automatic
     @Published private(set) var widthNotice:String?
     @Published var zoom=1
+    @Published var timeAxis:LiveBusTiming.Axis = .local
+    var timingShift:Double? {presentation?.timing?.offset(timeAxis)}
     @Published var span=1000
     @Published var history=LiveRefHistory() {didSet {scheduleDisplay()}}
     @Published var position:Int? {didSet {scheduleDisplay()}}
@@ -263,6 +267,16 @@ struct DeskLiveReferenceButton:View {
                     switch mode {
                     case .prepare:pilotMessage=L("Both modules are at factory zero. No output is active.")
                     case .home:pilotMessage=L("Both phase settings returned to factory zero.")
+                    case .stability:
+                        guard let first=result.stability.first,let last=result.stability.last else {
+                            throw LivePhaseIntent.invalid
+                        }
+                        if first.constant {pilotMessage=L("No tick changes in 128 events. Factory zero retained.")}
+                        else if last.constant {
+                            pilotMessage=L("Tick changes in 128 events · {0} → 0. Receiver held at +100 ps.",first.changes)
+                        } else {
+                            pilotMessage=L("Tick changes in 128 events · {0} → {1}. Both clocks returned to zero.",first.changes,last.changes)
+                        }
                     case .stepOpen:pilotMessage=L("No common reference met the detection threshold.")
                     case .board,.external,.weak:pilotMessage=L("Verified with fresh pairs. Keep the same probes and input paths.")
                     case .blank:pilotMessage=L("Open-input check complete. CLK OUT is off.")
@@ -311,6 +325,9 @@ struct DeskLiveReferenceButton:View {
         if restoringPhase {return L("Return to factory phase")}
         if stopping {return L("Stopping…")}
         if let mode=pilotMode {
+            if mode == .stability {
+                return pilotStage<2 ? L("Verifying the backplane · factory zero"):L("Verifying the backplane · +100 ps")
+            }
             return mode.measures ? L("Measuring phase · {0} / 3",max(1,pilotStage)):L("Shared clock calibration")
         }
         if checkingClock {return L("Checking clock and restoring PXI_Clk10…")}
@@ -572,11 +589,14 @@ struct DeskLiveReferenceButton:View {
                 history=LiveRefHistory()
                 if let bus {
                     listenerCalibration=NativeBoardCalibration.latest(bus.listener.id,bandMHz:bus.listener.io.bandMHz)?.adc
+                    let phase=pilotReport
                     let (stream,relay)=AsyncStream<LiveBusHistory>.makeStream(bufferingPolicy:.bufferingNewest(1))
                     let worker=Task.detached(priority:.userInitiated) {
                         defer {relay.finish()}
-                        let collector=LiveBusCollector(bus,relay:relay,once:once)
-                        try LiveBusRun.run(bus,stop:cancel,generation:generation) {try collector.receive($0)}
+                        let lock=try LiveBusReservation(bus.devices)
+                        let calibration=try phase?.calibration(bus,lock)
+                        let collector=LiveBusCollector(bus,relay:relay,once:once,calibration:calibration)
+                        try LiveBusRun.run(bus,stop:cancel,generation:generation,reservation:lock) {try collector.receive($0)}
                     }
                     for await update in stream {publish(update)}
                     try await worker.value
@@ -629,8 +649,8 @@ private final class LiveBusCollector:@unchecked Sendable {
     private let relay:AsyncStream<LiveBusHistory>.Continuation
     private let once:Bool
     private var history:LiveBusHistory
-    init(_ plan:LiveBusPlan,relay:AsyncStream<LiveBusHistory>.Continuation,once:Bool) {
-        history=LiveBusHistory(plan);self.relay=relay;self.once=once
+    init(_ plan:LiveBusPlan,relay:AsyncStream<LiveBusHistory>.Continuation,once:Bool,calibration:LiveBusTiming.Calibration?=nil) {
+        history=LiveBusHistory(plan,calibration:calibration);self.relay=relay;self.once=once
     }
     func receive(_ frame:LiveBusFrame)throws->Bool {
         try lock.withLock {
@@ -740,7 +760,13 @@ private struct LivePilotPanel:View {
         switch row.livePhaseStep {
         case 0:return L("No active phase adjustment")
         case 1:return L("Factory zero set")
-        case 2:return L("Pilot applied · return to zero")
+        case 2:
+            if let report=rx.pilotReport,let peer,report.listener==peer.id,report.source==row.id,
+               report.sessionUS==UInt64(exactly:row.livePhaseSessionUS),peer.livePhaseSessionUS==row.livePhaseSessionUS,
+               peer.livePhaseStep==2,report.stability.count==2,report.stability.last?.constant==true {
+                return L("Backplane check · +100 ps held")
+            }
+            return L("Pilot applied · return to zero")
         case 3:return L("Correction pending verification")
         default:return L("Phase setting held · no current evidence")
         }
@@ -756,6 +782,10 @@ private struct LivePilotPanel:View {
             if let note=rx.pilotMessage {
                 Text(verbatim:note).font(.caption).fixedSize(horizontal:false,vertical:true)
             }
+            if rx.pilotReport?.stability.isEmpty==false {
+                Text(L("Digital reference check only. ADC phase remains unverified."))
+                    .font(.caption).foregroundStyle(DeskColor.amber)
+            }
             if let report=rx.pilotReport,rx.measuredPhase(console) != nil,let fit=report.fit {
                 Text(L("Pilot response {0} ps · adjustment {1} ps",String(format:"%+.1f",fit.responsePS),
                        String(format:"%+.2f",Double(fit.commandFS)*0.001))).font(.caption.monospacedDigit())
@@ -768,6 +798,11 @@ private struct LivePilotPanel:View {
                     action(.prepare,L("1. Set factory zero…"),"prepare",
                            L("Disconnect every external cable from {0} and {1}. Four internal steps will test the shared line before both volatile phase controls are centered.",source,target))
                 } else if row.livePhaseStep==1 && peer.livePhaseStep==1 && row.livePhaseRole==1 && canHome {
+                    Text(L("Internal trigger test only. No cables or probes."))
+                        .font(.caption).foregroundStyle(DeskColor.amber)
+                    action(.stability,L("Stabilize PXI_Trig0…"),"stability",
+                           L("Disconnect all external cables from {0} and {1}. Verify 128 events. If the digital reference moves between adjacent ticks, try +100 ps on {1} and verify 128 more. Restore zero if the split persists. ADC phase is not measured.",source,target))
+                    Divider()
                     Text(L("Use two 10× probes on one low-voltage test point with a common ground. Keep all other inputs open."))
                         .font(.caption).foregroundStyle(DeskColor.amber)
                     if row.front?.bandMHz==20 {
@@ -1044,13 +1079,16 @@ struct DeskLiveRefDetails:View {
                         .help(L("{0} consecutive reference intervals checked",info.comparisons))
                 }
                 Spacer()
-                if let ps=rx.measuredPhase(console),info.plan.listener.id==rx.listenerID {
-                    Text(L("Last common point · {0} ps",String(format:"%+.1f",ps))).foregroundStyle(DeskColor.accent)
+                if let ref=rx.presentation?.timing?.reference {
+                    Text(L("Last common point · {0} ps",String(format:"%+.1f",ref.residualPS)))
+                        .foregroundStyle(DeskColor.accent)
                 } else {Text(L("Sample phase unverified")).foregroundStyle(DeskColor.amber)}
             }.font(.caption).lineLimit(1)
             LiveRefScope(display:rx.preview,setup:info.plan.source,zoom:rx.zoom,span:rx.span,waiting:rx.running)
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
-            LiveRefScope(display:rx.presentation?.listener,setup:info.plan.listener,zoom:rx.zoom,span:rx.span,waiting:rx.running)
+            LiveRefScope(display:rx.presentation?.listener,setup:info.plan.listener,zoom:rx.zoom,span:rx.span,waiting:rx.running,
+                         offsetPS:rx.timingShift,mode:rx.timeAxis,
+                         leader:LiveRefAxis(info.plan.source,frame:rx.preview?.frame,zoom:rx.zoom))
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
         } else {
             LiveRefScope(display:rx.preview,setup:rx.settings,zoom:rx.zoom,span:rx.span,waiting:rx.running)
@@ -1507,6 +1545,35 @@ struct DeskLiveRefDetails:View {
             Picker(L("Vertical span"),selection:$rx.span) {
                 ForEach([1000,500,250,100,50,20],id:\.self) {n in Text(verbatim:"\(n) mV").tag(n)}
             }
+            if let shared=rx.busHistory {
+                Picker(L("Receiver time axis"),selection:$rx.timeAxis) {
+                    Text(L("Local hardware REF")).tag(LiveBusTiming.Axis.local)
+                    Text(L("Relative to first pair")).tag(LiveBusTiming.Axis.relative)
+                    if shared.calibration != nil || rx.timeAxis == .common {
+                        Text(L("Common point · cycle 0")).tag(LiveBusTiming.Axis.common)
+                            .disabled(shared.calibration==nil)
+                    }
+                }
+                .accessibilityIdentifier("desk.liveRef.receiverTime")
+                Text(L("{0} tick changes in {1} intervals",shared.tickChanges,shared.comparisons))
+                    .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
+                if let timing=rx.presentation?.timing {
+                    if let ps=timing.relativePS {
+                        Text(L("Since first pair · {0} ticks · {1} ns",timing.deltaTicks,String(format:"%+.3f",ps/1000)))
+                            .font(.caption.monospacedDigit())
+                    }
+                    if rx.timeAxis != .local && rx.timingShift==nil {
+                        Text(L("Timing check unavailable. Showing local REF.")).foregroundStyle(DeskColor.amber).font(.caption)
+                    }
+                }
+                if rx.timeAxis == .relative {
+                    Text(L("Only changes since the first paired event are removed. The initial delay is unknown."))
+                        .foregroundStyle(DeskColor.amber).font(.caption).fixedSize(horizontal:false,vertical:true)
+                } else if rx.timeAxis == .common {
+                    Text(L("Uses the shortest pilot cycle on TX CH 0 and RX CH 1, including probe delay. The other channels were not calibrated."))
+                        .foregroundStyle(DeskColor.amber).font(.caption).fixedSize(horizontal:false,vertical:true)
+                }
+            }
             Toggle(L("Interleaved ADC correction"),isOn:$rx.compensateADC)
                 .accessibilityIdentifier("desk.liveRef.interleave")
                 .help(L("Estimate gain, offset and timing skew on each trace. Apply only if independent samples improve. Raw samples are retained."))
@@ -1644,9 +1711,12 @@ struct LiveRefScope:View {
     let setup:LiveRefSettings
     let zoom,span:Int
     let waiting:Bool
+    var offsetPS:Double?=nil
+    var mode:LiveBusTiming.Axis = .local
+    var leader:LiveRefAxis?=nil
     @State private var cursor:CGFloat?
     private var source:LiveRefSettings {frame?.settings ?? setup}
-    private var axis:LiveRefAxis {LiveRefAxis(setup,frame:frame,zoom:zoom)}
+    private var axis:LiveRefAxis {LiveRefAxis(setup,frame:frame,zoom:zoom,offsetPS:offsetPS,leader:leader)}
     private var width:Double {axis.width}
     private var center:Double {span==1000 || source.io.source != .local ? 0:source.levelMV}
 
@@ -1660,15 +1730,20 @@ struct LiveRefScope:View {
                 ForEach(0..<2,id:\.self) {input in
                     Text(verbatim:"CH \(input)").font(mono(12,.semibold)).foregroundStyle(DeskColor.trace("A\(input)"))
                 }
-                if let frame,let display,let cursor {
-                    let i=axis.sample(cursor,count:frame.points)
+                if let frame,let display,let cursor,let i=axis.visibleSample(cursor,count:frame.points) {
                     let levels=display.tracks.map {$0.value(i).map {String(format:"%+.2f",$0)} ?? "—"}
-                    Text(verbatim:String(format:"%+.2f ns     ",frame.timeNS(i))+levels.joined(separator:"  /  ")+" mV")
+                    Text(verbatim:String(format:"%+.2f ns     ",axis.tickNS(i))+levels.joined(separator:"  /  ")+" mV")
                         .font(mono(11))
                 } else if let frame {
                     Text(verbatim:"REF \(frame.reference)").font(mono(11)).foregroundStyle(DeskColor.muted)
                 }
                 Spacer()
+                if let offsetPS {
+                    let dt=String(format:"%+.3f",offsetPS/1000)
+                    Text(mode == .relative ? L("Relative · {0} ns",dt):L("Common point · {0} ns",dt)).foregroundStyle(DeskColor.accent).font(mono(10))
+                } else if frame != nil && mode != .local {
+                    Text(L("Local time only")).foregroundStyle(DeskColor.amber).font(mono(10))
+                }
                 if let q=source.io.clockInput {
                     Text(verbatim:String(format:"CLK IN  %.6g GS/s",Double(q.rate)/1e9)).font(mono(11))
                 }
