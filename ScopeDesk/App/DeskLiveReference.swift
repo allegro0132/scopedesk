@@ -33,6 +33,17 @@ struct DeskLiveReferenceButton:View {
     let id:FleetBinding
     @Published var input=0 {didSet {changeSource()}}
     @Published var io=LiveRefIO()
+    @Published var listenerID:FleetBinding?
+    @Published private(set) var busHistory:LiveBusHistory?
+    private var listenerCalibration:LiveRefDC.Checked?
+    var busPlan:LiveBusPlan? {
+        guard let listenerID else {return nil}
+        return try? LiveBusPlan(settings,listener:listenerID)
+    }
+    func canShare(_ console:DeskFleetConsole)->Bool {
+        guard let busPlan else {return listenerID==nil}
+        return !outputUncertain && !balanceUnconfirmed && console.availableForBus(busPlan)
+    }
     var connector:Int {io.source == .local ? input:Int(io.source.rawValue)+1}
     func selectConnector(_ index:Int) {
         guard !running,(0...5).contains(index),index != connector else {return}
@@ -71,11 +82,12 @@ struct DeskLiveReferenceButton:View {
         didSet {
             guard oldValue != usePrevious else {return}
             presentationEpoch &+= 1
-            preview=nil
+            presentation=nil
             scheduleDisplay()
         }
     }
-    @Published private(set) var preview:LiveRefDisplay?
+    @Published private(set) var presentation:LiveRefPresentation?
+    var preview:LiveRefDisplay? {presentation?.source}
     private var preparing=false
     private var presentationEpoch:UInt64=0
     @Published private(set) var stop:StreamStop?
@@ -90,7 +102,7 @@ struct DeskLiveReferenceButton:View {
     @Published private(set) var clockReport:ClockCheck?
     @Published private(set) var runningClock:ClockCheck.Request?
     var clockedSettings:LiveRefSettings? {
-        guard let c=clockReport,c.request==clockRequest,c.canArm else {return nil}
+        guard listenerID==nil,let c=clockReport,c.request==clockRequest,c.canArm else {return nil}
         var s=settings
         s.batch=false
         s.io.clockInput=c.request
@@ -162,6 +174,11 @@ struct DeskLiveReferenceButton:View {
     }
     private func matches(_ frame:LiveRefFrame)->Bool {
         guard let current=preview else {return false}
+        if let busHistory {
+            guard let target=busHistory.other(frame),let peer=presentation?.listener,
+                  peer.frame.id==target.id,peer.frame.reference==target.reference,
+                  peer.frame.settings==target.settings,peer.enabled==compensateADC else {return false}
+        } else if presentation?.listener != nil {return false}
         return current.enabled==compensateADC && current.frame.id==frame.id &&
                current.frame.reference==frame.reference && current.frame.settings==frame.settings
     }
@@ -171,16 +188,19 @@ struct DeskLiveReferenceButton:View {
     private func scheduleDisplay() {
         guard let frame=showing else {
             presentationEpoch &+= 1
-            if preview != nil {preview=nil}
+            if presentation != nil {presentation=nil}
             return
         }
         guard !matches(frame),!preparing else {return}
         preparing=true
         let enabled=compensateADC,epoch=presentationEpoch,checked=adc
-        let prior=enabled && usePrevious ? history.training(for:frame):[]
+        let train=enabled && usePrevious
+        let prior=train ? history.training(for:frame):[]
+        let pair=busHistory,peerCal=listenerCalibration
         Task {
             let work=Task.detached(priority:.userInitiated) {
-                try LiveRefDisplay(frame,enabled:enabled,calibration:checked,prior:prior)
+                try LiveRefPresentation(frame,enabled:enabled,calibration:checked,prior:prior,
+                                        pair:pair,peerCal:peerCal,train:train)
             }
             do {
                 let ready=try await work.value
@@ -188,7 +208,7 @@ struct DeskLiveReferenceButton:View {
                    let target=showing,target.settings.id==frame.settings.id,
                    (target.id==frame.id && target.reference==frame.reference) ||
                    (running && position==nil && target.ordinal>=frame.ordinal) {
-                    preview=ready
+                    presentation=ready
                 }
             } catch {
                 if epoch==presentationEpoch {message=error.scopeDescription}
@@ -420,12 +440,19 @@ struct DeskLiveReferenceButton:View {
             stop=nil
         }
     }
+    func publish(_ update:LiveBusHistory) {
+        guard update.plan.source.id==id,update.plan.listener.id==listenerID else {return}
+        busHistory=update
+        history=update.source
+    }
     func halt() {
         guard let stop else {return}
         stopping=true
         stop.request()
     }
     func start(_ console:DeskFleetConsole,once:Bool,clock:ClockCheck.Request?=nil) {
+        guard listenerID==nil || (clock==nil && canShare(console)) else {return}
+        let bus=busPlan
         let request:LiveRefSettings
         if let clock {
             guard once,let s=clockedSettings,s.io.clockInput==clock,
@@ -448,22 +475,36 @@ struct DeskLiveReferenceButton:View {
         Task {
             var submitted=false
             do {
-                try await console.ownReference(id,stop:cancel)
+                try await console.ownReference(id,stop:cancel,bus:bus)
                 submitted=true
-                let (stream,relay)=AsyncStream<LiveRefHistory>.makeStream(bufferingPolicy:.bufferingNewest(1))
-                let worker=Task.detached(priority:.userInitiated) {
-                    defer {relay.finish()}
-                    var fresh=LiveRefHistory()
-                    let began=ProcessInfo.processInfo.systemUptime
-                    try LiveRefRun.run(request,stop:cancel,generation:generation) {frame in
-                        try fresh.append(frame,seconds:ProcessInfo.processInfo.systemUptime-began)
-                        relay.yield(fresh)
-                        return clock==nil && (!once || !frame.hit)
-                    }
-                }
+                busHistory=bus.map(LiveBusHistory.init)
                 history=LiveRefHistory()
-                for await update in stream {history=update}
-                try await worker.value
+                if let bus {
+                    listenerCalibration=NativeBoardCalibration.latest(bus.listener.id,bandMHz:bus.listener.io.bandMHz)?.adc
+                    let (stream,relay)=AsyncStream<LiveBusHistory>.makeStream(bufferingPolicy:.bufferingNewest(1))
+                    let worker=Task.detached(priority:.userInitiated) {
+                        defer {relay.finish()}
+                        let collector=LiveBusCollector(bus,relay:relay,once:once)
+                        try LiveBusRun.run(bus,stop:cancel,generation:generation) {try collector.receive($0)}
+                    }
+                    for await update in stream {publish(update)}
+                    try await worker.value
+                } else {
+                    listenerCalibration=nil
+                    let (stream,relay)=AsyncStream<LiveRefHistory>.makeStream(bufferingPolicy:.bufferingNewest(1))
+                    let worker=Task.detached(priority:.userInitiated) {
+                        defer {relay.finish()}
+                        var fresh=LiveRefHistory()
+                        let began=ProcessInfo.processInfo.systemUptime
+                        try LiveRefRun.run(request,stop:cancel,generation:generation) {frame in
+                            try fresh.append(frame,seconds:ProcessInfo.processInfo.systemUptime-began)
+                            relay.yield(fresh)
+                            return clock==nil && (!once || !frame.hit)
+                        }
+                    }
+                    for await update in stream {history=update}
+                    try await worker.value
+                }
                 if request.io.drives && history.attempts>0 {outputUncertain=false}
             } catch {
                 if submitted && request.io.drives {outputUncertain=true}
@@ -476,15 +517,36 @@ struct DeskLiveReferenceButton:View {
         }
     }
     func save() {
-        guard canExport,let preview else {return}
-        let frame=preview.frame
+        guard canExport,let presentation else {return}
+        let frame=presentation.source.frame
+        let names=[id.label,presentation.listener?.frame.settings.id.label].compactMap{$0}.joined(separator:"-")
         let panel=NSSavePanel()
-        panel.nameFieldStringValue="Live-\(id.label)-\(frame.label).csv"
+        panel.nameFieldStringValue="Live-\(names)-\(frame.label).csv"
         panel.allowedContentTypes=[.commaSeparatedText]
         guard panel.runModal() == .OK,let url=panel.url else {return}
         do {
-            try preview.csv().write(to:url,atomically:true,encoding:.utf8)
+            try presentation.csv().write(to:url,atomically:true,encoding:.utf8)
         } catch {message=error.scopeDescription}
+    }
+}
+
+/// Keep matched records in RAM, independently of the redraw rate. The
+/// exchange can release the final ACK from either of its two threads.
+private final class LiveBusCollector:@unchecked Sendable {
+    private let lock=NSLock()
+    private let began=ProcessInfo.processInfo.systemUptime
+    private let relay:AsyncStream<LiveBusHistory>.Continuation
+    private let once:Bool
+    private var history:LiveBusHistory
+    init(_ plan:LiveBusPlan,relay:AsyncStream<LiveBusHistory>.Continuation,once:Bool) {
+        history=LiveBusHistory(plan);self.relay=relay;self.once=once
+    }
+    func receive(_ frame:LiveBusFrame)throws->Bool {
+        try lock.withLock {
+            try history.append(frame,seconds:ProcessInfo.processInfo.systemUptime-began)
+            if case .terminated=relay.yield(history) {return false}
+            return !once || !frame.hit
+        }
     }
 }
 
@@ -518,7 +580,8 @@ struct DeskLiveReference:View {
                     HStack(spacing:8) {
                         ForEach(available,id:\.self) {key in
                             if let rx=receivers[key] {
-                                LiveRefTab(rx:rx,selection:$selected,connected:console.rows.contains {$0.id==key})
+                                LiveRefTab(rx:rx,selection:$selected,connected:console.rows.contains {$0.id==key},
+                                           owner:console.liveSources[key])
                             }
                         }
                     }
@@ -535,8 +598,8 @@ struct DeskLiveReference:View {
                 }
             }.padding(.horizontal,18).frame(height:55).background(DeskColor.panel)
             DeskDivider()
-            if let selected,let rx=receivers[selected] {
-                DeskLiveRefDetails(rx:rx,console:console).id(selected)
+            if let selected,let rx=receivers[console.liveSources[selected] ?? selected] {
+                DeskLiveRefDetails(rx:rx,console:console).id(rx.id)
             } else {
                 VStack(spacing:14) {
                     Image(systemName:"cable.connector").font(.largeTitle)
@@ -560,12 +623,14 @@ private struct LiveRefTab:View {
     @ObservedObject var rx:DeskLiveReceiver
     @Binding var selection:FleetBinding?
     let connected:Bool
+    let owner:FleetBinding?
     var body:some View {
-        Button {selection=rx.id} label:{
+        Button {selection=owner ?? rx.id} label:{
             HStack(spacing:7) {
-                Circle().fill(!connected ? DeskColor.amber:rx.running ? DeskColor.accent:DeskColor.muted).frame(width:7,height:7)
+                Circle().fill(!connected ? DeskColor.amber:rx.running || owner != nil ? DeskColor.accent:DeskColor.muted).frame(width:7,height:7)
                 Text(verbatim:rx.id.label)
                 if !connected {Text(L("Offline"))}
+                else if let owner {Text(verbatim:"← "+owner.label)}
                 else if rx.testingOutput != nil || (rx.running && rx.io.drives) {
                     Image(systemName:"bolt.fill").foregroundStyle(DeskColor.amber)
                 } else if rx.outputUncertain || rx.balanceUnconfirmed {
@@ -586,13 +651,22 @@ struct DeskLiveRefDetails:View {
     @State private var confirmingOutput=false
     private var row:FleetDevice? {console.rows.first {$0.id==rx.id}}
     private var canStart:Bool {
-        row?.liveRefAvailable==true && row?.front==rx.io.frontPreset && !console.reserved.contains(rx.id) && !rx.running && rx.settings.choice != nil
+        row?.liveRefAvailable==true && row?.front==rx.io.frontPreset && !console.reserved.contains(rx.id) &&
+            !rx.running && rx.settings.choice != nil && rx.canShare(console)
     }
     private var blocked:String? {
         if rx.running {return nil}
         guard let row else {return L("Driver service disconnected.")}
         if console.reserved.contains(rx.id) {return L("{0} is busy.",rx.id.label)}
-        if row.liveRefAvailable {return nil}
+        if row.liveRefAvailable {
+            if rx.listenerID != nil {
+                guard rx.busPlan != nil else {
+                    return L("Choose CH 0, CH 1 or TRIG. Turn off PFI and CLK OUT to share a trigger.")
+                }
+                if !rx.canShare(console) {return L("Both modules must be idle and locked to PXI_Clk10 with matching inputs. Check the selected services.")}
+            }
+            return nil
+        }
         if row.state == .fault || row.state == .unavailable {return row.detail}
         if row.routeCapacity==0 {return L("This module needs the Live hardware trigger driver.")}
         if row.state == .ready && row.front?.field==PXIeRollingFront {
@@ -604,8 +678,7 @@ struct DeskLiveRefDetails:View {
         HStack(spacing:0) {
             VStack(spacing:13) {
                 heading
-                LiveRefScope(display:rx.preview,setup:rx.settings,zoom:rx.zoom,span:rx.span,waiting:rx.running)
-                    .frame(maxWidth:.infinity,maxHeight:.infinity)
+                scopes
                 playback
                 readings
             }.padding(18)
@@ -727,6 +800,52 @@ struct DeskLiveRefDetails:View {
             .fixedSize(horizontal:false,vertical:true).padding(.horizontal,12).padding(.top,8)
             .accessibilityIdentifier("desk.liveRef.outputWarning")
     }
+    private var candidates:[FleetBinding] {
+        console.rows.filter {d in
+            d.id.switchID==rx.id.switchID && d.id.controller==rx.id.controller &&
+            d.id.port != rx.id.port && d.supportsLiveBus && d.front==rx.io.frontPreset
+        }.map(\.id)
+    }
+    @ViewBuilder private var sharing:some View {
+        if (row?.supportsLiveBus==true && !candidates.isEmpty) || rx.listenerID != nil {
+            Text(L("Shared analog trigger")).font(.headline)
+            Picker(L("Receiving module"),selection:$rx.listenerID) {
+                Text(L("This module only")).tag(FleetBinding?.none)
+                ForEach(candidates,id:\.self) {id in
+                    Text(verbatim:rx.id.label+" → "+id.label+" · PXI_Trig0").tag(Optional(id))
+                }
+                if let id=rx.listenerID,!candidates.contains(id) {
+                    Text(L("{0} unavailable",id.label)).tag(Optional(id)).disabled(true)
+                }
+            }.labelsHidden().pickerStyle(.menu).accessibilityIdentifier("desk.liveRef.listener")
+            if rx.listenerID != nil {
+                Text(L("Reserve PXI_Trig0 for this pair. Check that no other instrument drives it."))
+                    .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
+            }
+            Divider()
+        }
+    }
+    @ViewBuilder private var scopes:some View {
+        if let info=rx.busHistory,rx.preview != nil || rx.running || info.source.attempts>0 {
+            HStack(spacing:8) {
+                Text(verbatim:info.plan.source.id.label+" → PXI_Trig0 → "+info.plan.listener.id.label)
+                    .font(mono(12,.semibold)).foregroundStyle(DeskColor.accent)
+                if info.comparisons>0 {
+                    Text(L("Max interval error {0} ns",String(format:"%.1f",Double(info.maximumError)*6.4)))
+                        .help(L("{0} consecutive reference intervals checked",info.comparisons))
+                }
+                Spacer()
+                Text(L("Sample phase unverified")).foregroundStyle(DeskColor.amber)
+            }.font(.caption).lineLimit(1)
+            LiveRefScope(display:rx.preview,setup:info.plan.source,zoom:rx.zoom,span:rx.span,waiting:rx.running)
+                .frame(maxWidth:.infinity,maxHeight:.infinity)
+            LiveRefScope(display:rx.presentation?.listener,setup:info.plan.listener,zoom:rx.zoom,span:rx.span,waiting:rx.running)
+                .frame(maxWidth:.infinity,maxHeight:.infinity)
+        } else {
+            LiveRefScope(display:rx.preview,setup:rx.settings,zoom:rx.zoom,span:rx.span,waiting:rx.running)
+                .frame(maxWidth:.infinity,maxHeight:.infinity)
+        }
+    }
     private var heading:some View {
         HStack(spacing:10) {
             Circle().fill(rx.running ? DeskColor.accent:DeskColor.muted).frame(width:8,height:8)
@@ -748,6 +867,7 @@ struct DeskLiveRefDetails:View {
     }
     private var setup:some View {
         VStack(alignment:.leading,spacing:10) {
+            sharing
             Text(L("Trigger source")).font(.headline)
             Picker(L("Trigger source"),selection:Binding(get:{rx.connector},set:rx.selectConnector)) {
                 Text(verbatim:"CH 0").tag(0)
@@ -1147,7 +1267,10 @@ struct DeskLiveRefDetails:View {
     }
     @ViewBuilder private var actions:some View {
         if rx.running {
-            Button {rx.halt()} label:{Label(L("Stop"),systemImage:"stop.fill").frame(maxWidth:.infinity)}
+            Button {rx.halt()} label:{
+                Label(console.liveSources.values.contains(rx.id) ? L("Stop both modules"):L("Stop"),systemImage:"stop.fill")
+                    .frame(maxWidth:.infinity)
+            }
                 .buttonStyle(.borderedProminent).tint(.red).disabled(rx.stopping)
                 .keyboardShortcut(.space,modifiers:[]).controlSize(.large)
                 .accessibilityIdentifier("desk.liveRef.stop")
@@ -1247,9 +1370,16 @@ struct DeskLiveRefDetails:View {
                 }
             }
             Spacer(minLength:0)
-            Button {rx.save()} label:{Label(L("Export CSV…"),systemImage:"square.and.arrow.up")}
-                .disabled(!rx.canExport)
-                .help(L("CSV preserves both raw channels and adds verified corrections in separate columns."))
+            Button {rx.save()} label:{
+                Label(L("Export CSV…"),systemImage:"square.and.arrow.up")
+                    .foregroundStyle(rx.canExport ? DeskColor.accent:DeskColor.muted)
+                    .padding(.horizontal,10).frame(height:26)
+                    .background(DeskColor.raised,in:RoundedRectangle(cornerRadius:6))
+            }
+                .buttonStyle(.plain).disabled(!rx.canExport)
+                .help(rx.presentation?.listener != nil ?
+                      L("Export four channels with separate time and correction columns for each module."):
+                      L("CSV preserves both raw channels and adds verified corrections in separate columns."))
         }.lineLimit(1)
     }
     private var readings:some View {
@@ -1312,6 +1442,10 @@ struct LiveRefScope:View {
     var body:some View {
         VStack(spacing:8) {
             HStack(spacing:14) {
+                if let bus=source.io.bus {
+                    Text(verbatim:source.id.label+" · "+(bus == .listener ? "PXI_Trig0":source.io.label(source.input)))
+                        .font(mono(11,.semibold))
+                }
                 ForEach(0..<2,id:\.self) {input in
                     Text(verbatim:"CH \(input)").font(mono(12,.semibold)).foregroundStyle(DeskColor.trace("A\(input)"))
                 }

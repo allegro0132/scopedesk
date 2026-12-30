@@ -138,3 +138,67 @@ struct LiveRefDisplay:Sendable {
         return text
     }
 }
+
+/// The two arrays are advanced atomically. Each can start at a different
+/// ordinal and their clocks need not share an epoch. Array position only
+/// becomes a valid correspondence after the bus receipts matched.
+struct LiveBusHistory:Sendable {
+    let plan:LiveBusPlan
+    private(set) var source=LiveRefHistory(),listener=LiveRefHistory()
+    private(set) var last:LiveBusFrame?
+    private(set) var comparisons=0
+    private(set) var maximumError=0
+    init(_ plan:LiveBusPlan) {self.plan=plan}
+
+    mutating func append(_ frame:LiveBusFrame,seconds:Double)throws {
+        guard frame.source.settings==plan.source,frame.listener.settings==plan.listener,
+              frame.sequence==(last?.sequence ?? 0)+(frame.hit ? 1:0) else {throw LiveRefFrame.invalid}
+        var a=source,b=listener
+        try a.append(frame.source,seconds:seconds)
+        try b.append(frame.listener,seconds:seconds)
+        guard a.frames.count==b.frames.count,a.hits==b.hits,a.partials==b.partials,
+              a.waits==b.waits,a.attempts==b.attempts else {throw LiveRefFrame.invalid}
+        source=a;listener=b;last=frame
+        comparisons+=frame.intervalErrors.count
+        maximumError=max(maximumError,frame.intervalErrors.map(abs).max() ?? 0)
+    }
+    func other(_ f:LiveRefFrame)->LiveRefFrame? {
+        guard f.settings==plan.source,let index=source.frames.firstIndex(where:{$0.id==f.id}),
+              source.frames[index].reference==f.reference,listener.frames.indices.contains(index),
+              listener.frames[index].segment==f.segment else {return nil}
+        return listener.frames[index]
+    }
+}
+
+/// Both fits belong to exactly one received event. Replacing this value
+/// replaces all four traces in a single render, including during replay.
+struct LiveRefPresentation:Sendable {
+    let source:LiveRefDisplay
+    let listener:LiveRefDisplay?
+    init(_ frame:LiveRefFrame,enabled:Bool,calibration:LiveRefDC.Checked?,
+         prior:[LiveRefFrame],pair:LiveBusHistory?,peerCal:LiveRefDC.Checked?,train:Bool)throws {
+        guard (frame.settings.io.bus == .source)==(pair != nil),
+              frame.settings.io.bus != .listener else {throw LiveRefFrame.invalid}
+        source=try LiveRefDisplay(frame,enabled:enabled,calibration:calibration,prior:prior)
+        if let pair {
+            guard let second=pair.other(frame) else {throw LiveRefFrame.invalid}
+            listener=try LiveRefDisplay(second,enabled:enabled,calibration:peerCal,
+                                    prior:train ? pair.listener.training(for:second):[])
+        } else {listener=nil}
+    }
+    func csv()throws->String {
+        guard let listener else {return source.csv()}
+        // Preserve each card's own time origin and TDC precision. Do
+        // not manufacture an interpolated common time or align by index.
+        let a=source.csv().split(separator:"\n"),b=listener.csv().split(separator:"\n")
+        guard a.count==b.count,a.count==source.frame.points+1 else {throw LiveRefFrame.invalid}
+        func names(_ line:Substring,_ prefix:String)->String {
+            line.split(separator:",").map{prefix+"_"+$0}.joined(separator:",")
+        }
+        let tx=source.frame.settings.id.label,rx=listener.frame.settings.id.label
+        var text=names(a[0],tx)+","+names(b[0],rx)+",\(tx)_REF_ticks,\(rx)_REF_ticks\n"
+        let ticks=",\(source.frame.reference),\(listener.frame.reference)\n"
+        for i in 1..<a.count {text+=String(a[i])+","+String(b[i])+ticks}
+        return text
+    }
+}

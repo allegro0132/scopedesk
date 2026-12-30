@@ -65,7 +65,7 @@ static inline uint32_t pxieLiveIOWithBand(uint32_t base,uint32_t mhz) {
 // event, clock output or diagnostic DAC flags can request a bus driver.
 // Source selects a local comparator or the dedicated TRIG input. The
 // listener is always a rising PXI_Trig0 reference without a local TDC.
-enum { PXIeLiveBusSource=1, PXIeLiveBusListener=2, PXIeLiveBusProtocol=1 };
+enum { PXIeLiveBusSource=1, PXIeLiveBusListener=2, PXIeLiveBusProtocol=2 };
 static inline uint32_t pxieLiveBusRole(uint32_t code) {
     return code>>16==0x53ac ? 1u:code>>16==0x53ca ? 2u:0u;
 }

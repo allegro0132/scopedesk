@@ -37,6 +37,8 @@ struct JointRefBus:IOBus {
             return;
         }
         IOBus::MemoryRead32(b,a,v);
+        if (err==11 && a==0x201a0 && time>=PXIeLiveBusPeerTime(&stop)+3705000)
+            PXIeLiveBusClose(&stop,1);
         if (role==2 && board.arm && !board.records && incoming && (a==0x2109c || a==0x210a0)) {
             *v=err==6 ? 0:a==0x2109c ? 123456:0;
         }
@@ -81,6 +83,7 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
                 run->result.timing.observed,e.clockActive,run->result.serialProof());
             assert(false);
         }
+        if (mode==11) assert(run->result.busClosed && !run->result.cancelled && run->result.expired);
         assert(d.transitions==(listener?0u:3u) && d.rxMoves==(listener?0u:2u));
         assert(d.masterStarts==unsigned(d.incoming) && front.active && d.incoming==run->hit());
         auto p=read(run,book,&page.bus);

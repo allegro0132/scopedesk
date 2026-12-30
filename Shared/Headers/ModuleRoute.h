@@ -8,9 +8,17 @@
 typedef struct {
     uint32_t stop, consumed, renewAfter, permit;
     uint64_t peerReadyUS;
-    uint32_t peerOrdinal;
+    uint32_t peerOrdinal, peerStopped;
 } PXIeLiveRefControl;
-enum { PXIeLiveBusLeadUS=250000, PXIeLiveBusReserveUS=300000 };
+// RX has already stopped, released its route and published its verified
+// quiet header. This token cannot arm or cause a reference on either card.
+static inline void PXIeLiveBusClose(PXIeLiveRefControl *c,uint32_t local) {
+    __atomic_store_n(&c->peerStopped,local,__ATOMIC_RELEASE);
+}
+static inline uint32_t PXIeLiveBusClosed(const PXIeLiveRefControl *c) {
+    return __atomic_load_n(&c->peerStopped,__ATOMIC_ACQUIRE);
+}
+enum { PXIeLiveBusLeadUS=250000, PXIeLiveBusReserveUS=300000, PXIeLiveBusMinimumUS=3430000 };
 static inline void PXIeLiveBusGrant(PXIeLiveRefControl *c,uint32_t local,uint32_t peer,uint64_t ready) {
     __atomic_store_n(&c->peerReadyUS,ready,__ATOMIC_RELAXED);
     __atomic_store_n(&c->peerOrdinal,peer,__ATOMIC_RELAXED);

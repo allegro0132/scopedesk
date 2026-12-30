@@ -372,12 +372,13 @@ struct LiveRefDecoder {
         let ticket=try settings.request(ordinal)
         let deadline=settings.deadline
         let hold=settings.hold
-        let armUS=hold ? PXIeLiveRefHoldUS-(settings.io.bus == .source ? PXIeLiveBusReserveUS:0):deadline.us
+        let armUS=hold ? PXIeLiveRefHoldUS-(settings.io.bus == .listener ? PXIeLiveBusReserveUS:0):deadline.us
         let period=hold ? (settings.batch ? PXIeLiveRefSteadyUS:PXIeLiveRefPeriodUS):deadline.period
         let grace=hold ? 20000:10000
         let quick=(hold && settings.batch) ? PXIeLiveRefQuickPolls:0
         let maxPolls=hold ? armUS/period+2+quick:(diagnostic && !settings.batch ? 81:82)
         let cancelled=hold && v[21]==1
+        let closedByPeer=hold && settings.io.bus == .source && v[21]==2
         let hit=lo(3)>0,done=lo(4),duration=hi(4),polls=lo(12),seen=hi(8)
         let first=cycle?.firstOrdinal==ordinal
         let commandsBefore=settings.batch ? (first ? entryCommands:0):commands
@@ -429,7 +430,9 @@ struct LiveRefDecoder {
                   (8192...57344).contains(hi(22)),settings.rising ? hi(22)+500<center:center+500<hi(22) else {throw bad}
         } else if cancelled {
             guard !hit,stopRequested,done<armUS,v[22]==0 else {throw bad}
-        } else if v[21] != 0 || v[22] != 0 {throw bad}
+        } else if closedByPeer {
+            guard !hit,(PXIeLiveBusMinimumUS..<armUS).contains(done),v[22]==0 else {throw bad}
+        } else if v[21] != 0 || v[22] != 0 || (settings.io.bus == .source && !hit) {throw bad}
         if settings.dual {
             if settings.diagnosticSteps==2 {
                 guard v[38]>=64,v[38]%8==0,
@@ -464,7 +467,7 @@ struct LiveRefDecoder {
             }
         } else {
             let bound=UInt64(hold ? PXIeLiveRefStrideLimit*PXIeCrossStride:deadline.cursorBound)
-            guard hi(3)==0,cancelled || (armUS..<(armUS+grace)).contains(done),
+            guard hi(3)==0,cancelled || closedByPeer || (armUS..<(armUS+grace)).contains(done),
                   hi(6)==0x7d7f,lo(7)==5,seen & ~(lo(30)==1 ? 0x68:0x28)==0,seen&32 != 0,
                   seen.nonzeroBitCount<=polls,lo(30)<settings.segments,
                   !settings.incompleteTest || lo(30)==1,!settings.dual || v[32...39].allSatisfy({$0==0}),

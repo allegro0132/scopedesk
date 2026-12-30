@@ -108,7 +108,7 @@ enum LiveRefDrain {
             while true {
                 let number=PXIeLiveRefPublished(t)
                 if number==seen {
-                    try bus?.poll(decoder.settings,stamp,ordinal:(last?.ordinal ?? (first-1))+1,previous:seen)
+                    try bus?.poll(decoder.settings,stamp,ordinal:(last?.ordinal ?? (first-1))+1,previous:seen,control:control)
                     // Bound the handoff latency. A final release/acquire
                     // pair covers the race between completion and this poll.
                     if job.joined(waitUS:350) && PXIeLiveRefPublished(t)==seen {break}

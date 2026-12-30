@@ -147,8 +147,9 @@ template<unsigned slots> struct SlotOutcome {
         return r.state==5 && !(r.seen&~((longLive() && slots==2 && r.records==1)?0x68u:0x28u));
     }
     unsigned deadline() const {
-        // Keep the entire transmitter interval inside the receiver's arm.
-        if (heldReference && pxieLiveBusRole(frontend.edge.io.code)==PXIeLiveBusSource)
+        // Stop a quiet receiver before releasing the driven line. A
+        // high-impedance transition can itself look like a rising edge.
+        if (heldReference && pxieLiveBusRole(frontend.edge.io.code)==PXIeLiveBusListener)
             return PXIeLiveRefHoldUS-PXIeLiveBusReserveUS;
         return heldReference ? unsigned(PXIeLiveRefHoldUS):wait.deadline();
     }
@@ -246,7 +247,7 @@ template<unsigned slots> struct SlotOutcome {
                                          e.waitUS-62000-(traverse?30000u:0u));
     }
     Status status=Status::fresh;
-    bool expired=false;
+    bool expired=false,busClosed=false;
     bool restored() const {
         const auto &e=frontend.edge;
         const auto &r=e.control;
@@ -352,7 +353,10 @@ template<unsigned slots> struct SlotOutcome {
         const auto &b=d.bus;
         return expired && restored() && latchedStatus<=65535 && r.status && r.status<=65535 &&
             (r.seen&~0x68u)==0 && (r.state<32 && r.seen&(1u<<r.state)) &&
-            (cancelled || doneUS>=deadline()) && doneUS<deadline()+grace() &&
+            (cancelled || busClosed || doneUS>=deadline()) && doneUS<deadline()+grace() &&
+            (!busClosed || (!cancelled && heldReference && parked && longLive() && idleStop() &&
+                pxieLiveBusRole(frontend.edge.io.code)==PXIeLiveBusSource &&
+                doneUS>=PXIeLiveBusMinimumUS && doneUS<deadline())) &&
             r.flags==sense::quietFlags && (r.state==3 || r.state==5 || r.state==6) &&
             r.records<slots && r.afterRecords==r.records && r.raw>=64 && r.raw<cursorBound() && r.raw%8==0 &&
             (r.afterRaw==0 || (r.afterRaw>=r.raw && r.afterRaw<cursorBound() && r.afterRaw%8==0)) &&
@@ -492,7 +496,7 @@ struct Transfer final: dma::EventBatch<slots> {
             const bool tail=out.longLive() && !extending && r.state==6 &&
                 elapsed>=deadline && elapsed<deadline+out.grace()/2;
             if (tail) extending=true;
-            if (r.state==10 || out.cancelled || (elapsed>=deadline && !tail)) {
+            if (r.state==10 || out.cancelled || out.busClosed || (elapsed>=deadline && !tail)) {
                 if (!c.counts(r.raw,r.records) || !c.get(0x201f8,r.status)) return false;
                 out.latchedStatus=r.status;
                 if ((r.status&0x100) || (out.load() && !record::inputMatches(r.status,out.load())) ||

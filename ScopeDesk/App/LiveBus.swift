@@ -84,7 +84,8 @@ struct LiveBusFrame:Sendable {
         rx=try LiveBusReceipt(received,frame:b)
         guard tx.peerOrdinal==rx.ordinal,tx.peerReadyUS==rx.readyUS,
               c.armedUS<=d.observedUS || (a.cancelled && b.cancelled),
-              a.hit || a.cancelled || b.cancelled || tx.releasedUS<=d.observedUS else {throw bad}
+              a.hit || (a.cancelled==b.cancelled && (a.cancelled || a.header[21]==2) &&
+                        d.publishedUS<=c.observedUS && d.publishedUS<=tx.releasedUS) else {throw bad}
         if let p=prior {
             guard a.ordinal==p.ordinal+1,b.ordinal==p.peerOrdinal+1,
                   p.txExit<=c.beganUS,p.rxExit<=d.beganUS,

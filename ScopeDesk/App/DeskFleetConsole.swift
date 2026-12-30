@@ -106,22 +106,44 @@ final class DeskFleetConsole: ObservableObject {
 
     #if PXIE_NATIVE_DESK
     private var referenceStops=[FleetBinding:StreamStop]()
+    private(set) var liveSources=[FleetBinding:FleetBinding]()
     var referenceCount:Int {referenceStops.count}
-    func ownReference(_ id:FleetBinding,stop:StreamStop,label:String?=nil) async throws {
+    func availableForBus(_ plan:LiveBusPlan)->Bool {
+        let ids=plan.devices
+        return reserved.isDisjoint(with:ids) && !liveSources.keys.contains {$0.switchID==ids[0].switchID}
+            && ids.allSatisfy {id in rows.contains {
+                $0.id==id && $0.liveRefAvailable && $0.supportsLiveBus && $0.state == .ready &&
+                $0.referenceLocked && $0.front==plan.source.io.frontPreset &&
+                $0.adcCheckNotice==nil && $0.outputNotice==nil
+            }}
+    }
+    func ownReference(_ id:FleetBinding,stop:StreamStop,label:String?=nil,bus:LiveBusPlan?=nil) async throws {
         guard !reserved.contains(id),rows.contains(where:{$0.id==id && $0.liveRefAvailable}) else {
             throw SD200Plan.changed
         }
+        let members=bus?.devices ?? [id]
+        // Claim both cards in one MainActor turn, before the first await.
+        if let bus {
+            guard id==bus.source.id,availableForBus(bus) else {throw SD200Plan.changed}
+            liveSources[bus.listener.id]=id
+        }
         request+=1
-        referenceStops[id]=stop
-        operations[id]=label ?? L("Live hardware trigger")
-        lastIdle.removeAll {$0.id==id}
+        for member in members {
+            referenceStops[member]=stop
+            operations[member]=label ?? (bus==nil ? L("Live hardware trigger"):L("Shared analog trigger"))
+        }
+        lastIdle.removeAll {members.contains($0.id)}
         _=await scanTask?.result
     }
     func endReference(_ id:FleetBinding,stop:StreamStop) async {
         guard referenceStops[id]===stop else {return}
         request+=1
-        referenceStops[id]=nil
-        operations[id]=nil
+        let members=referenceStops.compactMap {$0.value===stop ? $0.key:nil}
+        for member in members {
+            liveSources[member]=nil
+            referenceStops[member]=nil
+            operations[member]=nil
+        }
         await refresh(force:true)
     }
     private let inventory:@Sendable (Set<FleetBinding>,[FleetDevice]) throws -> [FleetDevice]

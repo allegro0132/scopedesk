@@ -10,7 +10,7 @@ final class LiveBusExchange:@unchecked Sendable {
     let plan:LiveBusPlan
     let stop=StreamStop(),listenerStop=StreamStop()
     private let parent:StreamStop
-    private let submit:@Sendable (LiveBusFrame)->Bool
+    private let submit:@Sendable (LiveBusFrame)throws->Bool
     private let condition=NSCondition()
     private var ended=false
     private var error:(FleetBinding,Error)?
@@ -22,7 +22,7 @@ final class LiveBusExchange:@unchecked Sendable {
     private var arriving=Set<FleetBinding>()
     private var round=0
 
-    init(_ plan:LiveBusPlan,parent:StreamStop,receive:@escaping @Sendable (LiveBusFrame)->Bool) {
+    init(_ plan:LiveBusPlan,parent:StreamStop,receive:@escaping @Sendable (LiveBusFrame)throws->Bool) {
         self.plan=plan;self.parent=parent;submit=receive
     }
     private func close() {
@@ -44,7 +44,7 @@ final class LiveBusExchange:@unchecked Sendable {
     private func wait(_ us:Int,until test:()->Bool)throws {
         let until=DispatchTime.now()+(.microseconds(us))
         while !ended && !test() {
-            if parent.requested {close();return}
+            if parent.requested && granted==nil {close();return}
             guard DispatchTime.now()<until else {
                 throw ScopeError("Shared trigger handshake timed out")
             }
@@ -77,9 +77,22 @@ final class LiveBusExchange:@unchecked Sendable {
         return true
     }
     func poll(_ setup:LiveRefSettings,_ pointer:UnsafePointer<PXIeLiveBusStamp>,
-              ordinal:Int,previous:UInt32)throws {
-        if parent.requested {abort();return}
-        guard setup.io.bus == .listener else {return}
+              ordinal:Int,previous:UInt32,control:UnsafeMutablePointer<PXIeLiveRefControl>?=nil)throws {
+        // On STOP quiesce the receiver first. Releasing a driven, low
+        // backplane line while RX still listens can register a false edge.
+        if parent.requested {listenerStop.request()}
+        if setup.io.bus == .source {
+            condition.lock();defer {condition.unlock()}
+            guard !ended,let slot=pending,!slot.0.hit,slot.0.settings==plan.listener else {return}
+            let closed=try LiveBusReceipt(slot.1,frame:slot.0)
+            guard let control,let grant=granted,grant.time==closed.readyUS,grant.number==closed.ordinal,
+                  PXIeLiveBusPermit(control)==ordinal,PXIeLiveBusPeerOrdinal(control)==closed.ordinal,
+                  PXIeLiveBusPeerTime(control)==closed.readyUS else {throw LiveRefFrame.invalid}
+            if slot.0.cancelled {stop.request()}
+            else {PXIeLiveBusClose(control,UInt32(ordinal))}
+            return
+        }
+        guard setup.io.bus == .listener else {throw LiveRefFrame.invalid}
         let marker=PXIeLiveBusReady(pointer)
         if marker==0 || marker==previous {return}
         guard marker==ordinal else {throw LiveRefFrame.invalid}
@@ -113,10 +126,11 @@ final class LiveBusExchange:@unchecked Sendable {
             granted=nil
             arriving.removeAll(keepingCapacity:true)
             round+=1
-            let more=submit(matched)
+            let more=try submit(matched)
             if !more || parent.requested || matched.cancelled {close()}
             condition.broadcast()
         } else {
+            if granted==nil && parent.requested && f.cancelled {close();return false}
             guard granted != nil else {throw LiveRefFrame.invalid}
             pending=(f,stamp)
             let expected=round
@@ -128,7 +142,7 @@ final class LiveBusExchange:@unchecked Sendable {
 
 enum LiveBusRun {
     static func run(_ plan:LiveBusPlan,stop:StreamStop,generation:UUID,
-                    receive:@escaping @Sendable (LiveBusFrame)->Bool)throws {
+                    receive:@escaping @Sendable (LiveBusFrame)throws->Bool)throws {
         try SD200Plan.checkedHost()
         let owner=FleetNative.coordinator
         let lease=try owner.begin(.sharedReference(plan.source.id,plan.listener.id),

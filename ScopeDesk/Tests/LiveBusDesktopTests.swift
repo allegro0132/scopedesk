@@ -2,9 +2,23 @@ import Foundation
 
 /// Inject actual receipt layouts at the two independent drain boundaries.
 /// The tests never open DriverKit or scan PCI devices.
-private enum BusMock {
+enum BusMock {
+    static func trace(_ s:LiveRefSettings,_ phase:Double)->Data {
+        var data=Data(count:s.points*4)
+        data.withUnsafeMutableBytes {(p:UnsafeMutableRawBufferPointer) in
+            for i in 0..<s.points {
+                let x=Double(i-s.visibleBefore)*0.005
+                let start=8*(i/2)+2*(i%2)
+                let a=Int16(170*sin(x+phase))*64
+                let b=Int16(40-110*sin(x*1.8+phase-0.2))*64
+                p.storeBytes(of:a.littleEndian,toByteOffset:start,as:Int16.self)
+                p.storeBytes(of:b.littleEndian,toByteOffset:start+4,as:Int16.self)
+            }
+        }
+        return data
+    }
     static func make(_ s:LiveRefSettings,_ seq:Int,source:Bool,hit:Bool=true,
-                     drift:Int=0,previousHit:UInt64?=nil)throws->(LiveRefFrame,PXIeLiveBusStamp) {
+                     drift:Int=0,previousHit:UInt64?=nil,cancel:Bool=false,late:Bool=false)throws->(LiveRefFrame,PXIeLiveBusStamp) {
         let i=seq+(source ? 9:63)
         let base=UInt64(seq)*1_000_000
         var h=[UInt64](repeating:0,count:32)
@@ -14,8 +28,12 @@ private enum BusMock {
         t.leaseFirst=t.firstOrdinal;t.leaseBeganUS=1
         t.beganUS=base+(source ? 600:1)
         t.armedUS=base+(source ? 1100:300)
-        // In an idle round TX times out first and drops its route before RX stops.
-        t.observedUS=base+(!hit && !source ? 4100:3600);t.capturedUS=base+4500;t.readUS=base+5000;t.publishedUS=base+5500
+        // RX must be stopped and its frame published before TX closes.
+        let quietLead:UInt64 = !hit && !source && !late ? 2300:0
+        t.observedUS=base+3600-quietLead;t.capturedUS=base+4500-quietLead
+        t.readUS=base+5000-quietLead;t.publishedUS=base+5500-quietLead
+        if cancel {h[21]=1}
+        else if !hit && source {h[21]=2}
         let cycle=try LiveRefCycle(t,first:Int(t.firstOrdinal),ordinal:i)
         let tick=UInt64(i*156_250_000+drift)
         let previous=seq==1 ? 0:UInt64((i-1)*156_250_000)
@@ -25,7 +43,7 @@ private enum BusMock {
             CenteredLevels.Scale(input:$0,columns:[2*$0,2*$0+1],offsetDAC:0x8000,mvPerCode:1,zeroMV:0)
         }
         let f=LiveRefFrame(settings:s,ordinal:i,scales:scales,activeMV:40,rearmMV:65,timing:timing,
-                header:h,bytes:Data(count:hit ? s.points*4:0),cycle:cycle)
+                header:h,bytes:hit ? (seq==1 ? trace(s,source ? 0.2:0.85):Data(count:s.points*4)):Data(),cycle:cycle)
         var stamp=PXIeLiveBusStamp()
         stamp.code=s.io.key;stamp.readyOrdinal=UInt32(i)
         if source {
@@ -39,15 +57,95 @@ private enum BusMock {
     static func pair(_ plan:LiveBusPlan,_ seq:Int,after p:LiveBusFrame.Anchor?,
                      hit:Bool=true,drift:Int=0,damage:Int=0)throws->LiveBusFrame {
         var a=try make(plan.source,seq,source:true,hit:hit,previousHit:p?.txTick)
-        let b=try make(plan.listener,seq,source:false,hit:damage==4 ? !hit:hit,drift:drift,previousHit:p?.rxTick)
+        let b=try make(plan.listener,seq,source:false,hit:damage==4 ? !hit:hit,drift:drift,previousHit:p?.rxTick,late:damage==5)
         if damage==1 {a.1.peerOrdinal+=1}
         if damage==2 {a.1.peerReadyUS+=1}
         if damage==3 {a.1.enabledUS=a.1.peerReadyUS-1}
-        if damage==5 {a.1.releasedUS=b.0.cycle!.observedUS+1}
         return try LiveBusFrame(plan:plan,source:a.0,listener:b.0,sent:a.1,received:b.1,after:p)
     }
 }
 extension FleetDesktopTests {
+    static func sharedConsole(_ leader:FleetBinding) async throws ->DeskFleetConsole {
+        let peer=FleetBinding(switchID:77,controller:78,port:10,registryID:457,serviceID:274,bdf:"36:0:0")
+        let setup=LiveRefSettings(id:leader,input:1,rising:false,steps:16,points:4096,hold:true,batch:true,quarter:2)
+        let plan=try LiveBusPlan(setup,listener:peer)
+        let cards=plan.devices.map {id -> FleetDevice in
+            var d=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,detail:"",version:354)
+            d.supportsLiveBus=true;d.liveRefAvailable=true;d.front=setup.io.frontPreset
+            d.supportsInternalCal=true;d.supportsClockCheck=true
+            return d
+        }
+        let panel=DeskFleetConsole(inventory:{_ in cards},prepare:{_ in fatalError("No hardware operation")})
+        await panel.refresh()
+        let rx=DeskLiveReceiver(leader),stop=StreamStop()
+        rx.listenerID=peer
+        precondition(rx.canShare(panel))
+        rx.selectConnector(3)
+        precondition(!rx.canShare(panel))
+        rx.selectConnector(1)
+        rx.io.clockOut=true
+        precondition(!rx.canShare(panel))
+        rx.io.clockOut=false
+        try await panel.ownReference(leader,stop:stop,bus:plan)
+        precondition(panel.reserved==Set(plan.devices) && panel.liveSources[peer]==leader && !rx.canShare(panel))
+        do {try await panel.ownReference(peer,stop:StreamStop());fatalError("Listener claimed")}
+        catch {}
+        panel.stopAll()
+        precondition(stop.requested)
+        await panel.endReference(leader,stop:stop)
+        precondition(panel.reserved.isEmpty && panel.liveSources.isEmpty && rx.canShare(panel))
+        return panel
+    }
+    static func quietBus(_ plan:LiveBusPlan,cancel:Bool)throws {
+        let done=DispatchGroup(),armed=DispatchSemaphore(value:0)
+        let stop=StreamStop()
+        let link=LiveBusExchange(plan,parent:stop) {f in
+            precondition(!f.hit && f.cancelled==cancel && f.sequence==0)
+            return f.tx.ordinal<12 && !cancel
+        }
+        for leader in [false,true] {
+            done.enter()
+            let worker=Thread {
+                defer {done.leave()}
+                let s=leader ? plan.source:plan.listener
+                do {
+                    let joined=try link.join(s)
+                    precondition(joined)
+                    var ctrl=PXIeLiveRefControl()
+                    for n in 1...(cancel ? 1:3) {
+                        let (frame,proof)=try BusMock.make(s,n,source:leader,hit:false,previousHit:0,cancel:cancel)
+                        let old=UInt32(frame.ordinal-1)
+                        if leader {
+                            let granted=try link.permit(frame.ordinal,&ctrl)
+                            precondition(granted && PXIeLiveBusClosed(&ctrl)<frame.ordinal)
+                            if cancel {stop.request()}
+                            armed.signal()
+                            let deadline=DispatchTime.now()+(.milliseconds(200))
+                            while !link.stop.requested && PXIeLiveBusClosed(&ctrl) != frame.ordinal {
+                                try withUnsafePointer(to:proof) {p in
+                                    try link.poll(s,p,ordinal:frame.ordinal,previous:old,control:&ctrl)
+                                }
+                                precondition(DispatchTime.now()<deadline)
+                                Thread.sleep(forTimeInterval:0.0001)
+                            }
+                            precondition(link.stop.requested==cancel)
+                        } else {
+                            try withUnsafePointer(to:proof) {p in
+                                try link.poll(s,p,ordinal:frame.ordinal,previous:old)
+                                precondition(armed.wait(timeout:.now()+1) == .success)
+                                try link.poll(s,p,ordinal:frame.ordinal,previous:old)
+                            }
+                            precondition(link.listenerStop.requested==cancel)
+                        }
+                        let again=try link.accept(frame,proof)
+                        precondition(again==(!cancel && n<3),"Quiet arm \(n), cancel \(cancel), failure \(String(describing:link.failure))")
+                    }
+                } catch {link.abort(s.id,error)}
+            }
+            worker.start()
+        }
+        precondition(done.wait(timeout:.now()+4) == .success && link.failure==nil)
+    }
     static func sharedBus(_ leader:FleetBinding)throws {
         func checked<T>(_ line:Int = #line,_ body:()throws->T)throws->T {
             do { return try body() }
@@ -97,6 +195,31 @@ extension FleetDesktopTests {
         precondition(!quiet.hit && quiet.sequence==1)
         let final=try checked {try BusMock.pair(plan,3,after:quiet.anchor)}
         precondition(final.intervalErrors==[0])
+        var memory=LiveBusHistory(plan)
+        try memory.append(frame,seconds:1)
+        try memory.append(quiet,seconds:2)
+        try memory.append(final,seconds:3)
+        precondition(memory.source.waits==1 && memory.listener.waits==1 && memory.comparisons==1)
+        let fit=try LiveRefPresentation(frame.source,enabled:false,calibration:nil,prior:[],
+                                       pair:memory,peerCal:nil,train:false)
+        let csv=try fit.csv().split(separator:"\n")
+        precondition(fit.listener?.frame.ordinal==64 && csv.count==4097)
+        precondition(csv[0]=="P9_time_ns,P9_CH0_mV,P9_CH1_mV,P10_time_ns,P10_CH0_mV,P10_CH1_mV,P9_REF_ticks,P10_REF_ticks")
+        precondition(csv[1].split(separator:",").count==8 && csv[1].hasSuffix(",1562500000,10000000000"))
+        var latest=final
+        for j in 4...42 {
+            latest=try BusMock.pair(plan,j,after:latest.anchor)
+            try memory.append(latest,seconds:Double(j))
+        }
+        precondition(memory.source.frames.count==32 && memory.listener.frames.count==32 && memory.listener.hits==41)
+        precondition(memory.other(frame.source)==nil && memory.other(latest.source)?.reference==latest.listener.reference)
+        requireFailure {try LiveRefPresentation(frame.source,enabled:false,calibration:nil,prior:[],
+                                               pair:memory,peerCal:nil,train:false)}
+        requireFailure {try memory.append(latest,seconds:43)}
+        precondition(memory.source.attempts==42 && memory.listener.attempts==42)
+        try quietBus(plan,cancel:false)
+        try quietBus(plan,cancel:true)
+        print("Backplane: verified RX publication before TX release on 3 idle waits and STOP")
         let ex=LiveBusExchange(plan,parent:StreamStop()) {f in
             precondition(f.tx.ordinal==f.sequence+9 && f.rx.ordinal==f.sequence+63)
             return f.sequence<40

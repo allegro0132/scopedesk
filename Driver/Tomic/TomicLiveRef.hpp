@@ -366,7 +366,15 @@ struct BusInput {
             ready=true;
             PXIeLiveBusPublish(stamp,ordinal);
         }
-        return test ? DisconnectedStep{}.sample(t):HeldInput{control}.sample(t);
+        if (test) return DisconnectedStep{}.sample(t);
+        if (!HeldInput{control}.sample(t)) return false;
+        if (!b.e.io.backplane() && b.r.state==5 && !t.out.cancelled &&
+            PXIeLiveBusClosed(control)==ordinal) {
+            if (PXIeLiveBusPermit(control)!=ordinal || c.timer.nowUS()-b.epoch<PXIeLiveBusMinimumUS)
+                return false;
+            t.out.busClosed=true;
+        }
+        return true;
     }
     template<class Run> bool acquire(Run &t) {
         auto &b=t.b;
@@ -395,6 +403,7 @@ struct BusInput {
         const auto now=c.timer.nowUS();
         uint32_t tx=dma::missing;
         if (!peer || !began || now<began || now-began>=PXIeLiveBusLeadUS ||
+            PXIeLiveBusClosed(control)>=ordinal ||
             !c.get(trigger::tx,tx) || tx || PXIeLiveBusPermit(control)!=ordinal ||
             PXIeLiveBusPeerOrdinal(control)!=peer || PXIeLiveBusPeerTime(control)!=began)
             return b.r.fail(record::Error::context);
@@ -426,7 +435,9 @@ struct BusInput {
         stamp->releasedUS=c.timer.nowUS();
         c.cleaning=false;
         if (!off) return b.r.fail(record::Error::restore);
-        if (!active || t.out.armedAt<at || t.out.armedAt-began>=PXIeLiveBusLeadUS ||
+        if (!active || (t.out.expired && !t.out.cancelled &&
+            (!t.out.busClosed || PXIeLiveBusClosed(control)!=ordinal)) ||
+            t.out.armedAt<at || t.out.armedAt-began>=PXIeLiveBusLeadUS ||
             stamp->releasedUS<t.out.armedAt || stamp->releasedUS-began>=PXIeLiveRefHoldUS ||
             PXIeLiveBusPermit(control)!=ordinal || PXIeLiveBusPeerOrdinal(control)!=peer ||
             PXIeLiveBusPeerTime(control)!=began) return b.r.fail(record::Error::context);
@@ -624,7 +635,7 @@ template<unsigned N> struct Series {
         header[15]=hit()?index.at(N-1)->reference:0;
         const unsigned events=e.io.coarse() ? 4u:5u;
         if (hit()) for (unsigned i=0;i<events;++i) header[16+i]=d.events[i];
-        header[21]=choice.hold ? uint64_t(result.cancelled):result.testCursor;
+        header[21]=choice.hold ? (result.busClosed ? 2ull:uint64_t(result.cancelled)):result.testCursor;
         header[22]=pair(result.testUS,result.testBefore);
         header[23]=pair(r.ratio,d.zeroCreditChecks);
         header[24]=r.initialRaw;

@@ -219,7 +219,21 @@ enum FleetDesktopTests {
     static func render(_ console:DeskFleetConsole,name:String,size:NSSize,folder:URL) async throws {
         let desk=DeskModel()
         let content:AnyView
-        if name.hasPrefix("section-"),let device=console.rows.first,
+        if name=="bus" {
+            let receiver=DeskLiveReceiver(console.rows[0].id)
+            receiver.listenerID=console.rows[1].id
+            receiver.input=1
+            receiver.rising=false
+            receiver.steps=16
+            receiver.points=4096
+            let plan=try LiveBusPlan(receiver.settings,listener:console.rows[1].id)
+            var paired=LiveBusHistory(plan)
+            try paired.append(BusMock.pair(plan,1,after:nil),seconds:1)
+            receiver.publish(paired)
+            try await awaitState {receiver.canExport}
+            precondition(receiver.presentation?.listener?.frame.settings.id==console.rows[1].id)
+            content=AnyView(DeskLiveRefDetails(rx:receiver,console:console))
+        } else if name.hasPrefix("section-"),let device=console.rows.first,
            let pane=DeskLiveReceiver.Pane(rawValue:String(name.dropFirst(8))) {
             let receiver=DeskLiveReceiver(device.id)
             receiver.pane=pane
@@ -295,6 +309,7 @@ enum FleetDesktopTests {
     static func main() async throws {
         let testID=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
         try sharedBus(testID)
+        let sharedPanel=try await sharedConsole(testID)
         let command=["live-ref-clock","9","0x1c8","273","1","falling","40","4096","1","pre75","sample","1500000000"]
         let (preset,clockArms)=try LiveRefCLI.settings(command,id:testID)
         precondition(preset.io.clockInput?.hz==1500000000 && preset.hold && !preset.batch &&
@@ -630,6 +645,7 @@ enum FleetDesktopTests {
             precondition(complete.supportsADCBalance && complete.supportsClockCheck && complete.supportsLiveIO2)
             let controls=DeskFleetConsole(inventory:{_ in [complete]},prepare:{_ in fatalError("No hardware operation")})
             await controls.refresh()
+            try await render(sharedPanel,name:"bus",size:NSSize(width:980,height:599),folder:folder)
             for pane in DeskLiveReceiver.Pane.allCases {
                 try await render(controls,name:"section-"+pane.rawValue,size:NSSize(width:980,height:599),folder:folder)
             }

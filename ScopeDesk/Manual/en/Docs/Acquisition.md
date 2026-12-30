@@ -75,6 +75,10 @@ The preview and **Inspect waveform** use the same coefficients across pages. Swi
 
 ### Live hardware trigger
 
+**Shared analog trigger**  Prepare two 5160 modules for 1 Vpp, DC and 1 MΩ at the same bandwidth. Check that both have locked to PXI_Clk10 and that no other instrument drives PXI_Trig0. On the source module's **Trigger** tab choose the receiving module. Use CH 0, CH 1 or TRIG and turn off the PFI and CLK OUT outputs. Choose **Normal** to rearm or **Single** to wait for one complete group. Stopping either participant ends the group. For independent operation choose **This module only**.
+
+Both plots follow the same event. The RAM history holds up to 32 events. Only verified pairs update the four traces. Idle waits produce no records. Manually exporting CSV preserves separate time and voltage columns for each module. Each plot uses its own reference origin. The receiving module has 6.4 ns reference ticks. Verify sample phase separately.
+
 In the native Mac app, choose **Hardware trigger** in **Acquisition groups** or **Live**, or press **Shift-Command-T**. Select an initialized PXIe-5160 with both inputs set to 1 Vpp, DC and 1 MΩ at the same bandwidth. Each tab identifies a port and a specific driver service. Opening the window leaves the card idle.
 
 In v348 each module remembers its own settings page. **Trigger** sets the source, edge and segments. **Outputs** configures PFI events and CLK OUT. **Clock** checks CLK IN. **Cal** provides temperature and internal tests. **Display** controls zoom and interleave correction. Available pages depend on the module and its preparation. Switching pages leaves outputs and acquisition settings intact. Check the trigger and output summary before starting.
