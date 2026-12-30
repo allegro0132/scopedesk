@@ -127,7 +127,9 @@ def segments(p, lo, hi, row, side, q, hold, points):
             fraction = min(max(fine & 255, lower), upper)-lower
             require(0 < width <= 255, "fine clock range")
             phase = (fine >> 8 & 15)*width - fraction
-            fine_ps.append(400*phase/width)
+            # Clamping is only for reconstructing physical DMA addresses.
+            # It does not recover a missing inter-module timing measurement.
+            fine_ps.append(400*phase/width if lower <= (fine & 255) <= upper else None)
             middle = (dt*16*width + phase)//(2*width)
         sizes_here = parts(middle, points, q, slots, stop)
         require(len(sizes_here) == reads[i], "physical reads")
@@ -224,6 +226,15 @@ def local(doc, row, side, prior, first):
                 ticket=p[2], route=stamp["code"], layout=(quarter, hold), reads=hi[3])
 
 
+def recent_timing(values):
+    """Nearest-rank P95 over the last 32 observations, as in the desktop history."""
+    if not values:
+        return None
+    window = sorted(values[-32:])
+    n = len(window)
+    return dict(count=n, last=values[-1], median=median(window), p95=window[(19*n-1)//20])
+
+
 def audit(doc):
     identity(doc["source"], doc["listener"])
     rows = doc["arms"]
@@ -241,7 +252,7 @@ def audit(doc):
     flags = (20, 175, 300).index(band) << 14
     permitted = [0x53ac0000 | flags | int(trig) | (n << 2) for n in range(1 if diag else 3)]
     sequence = reads = partial = cancelled = 0
-    leads, errors, tails, gaps = [], [], [], []
+    leads, errors, tails, gaps, idle = [], [], [], [], []
     setup_overlap, ready_to_arm, read_overlap = [], [], []
     progress, counts, releases = [], [], []
     detailed = "sourceDMA" in rows[0]
@@ -266,6 +277,7 @@ def audit(doc):
         require(requested == doc["programmedMV"], "missing correction")
     first = None
     movements, changes = [], []
+    clipped = 0
     prior = [None, None]
     last = None
     for i, row in enumerate(rows):
@@ -342,7 +354,8 @@ def audit(doc):
                 first = ticks, phase
             dt = ticks-first[0]
             movements.append(dt)
-            if abs(dt) <= 1:
+            clipped += int(phase is None)
+            if abs(dt) <= 1 and phase is not None and first[1] is not None:
                 changes.append(6400*dt-(phase-first[1]))
             if last is not None:
                 left, right = (now-old for now, old in zip(pair, last))
@@ -359,8 +372,12 @@ def audit(doc):
         reads += tx["reads"] + rx["reads"]
         if row["hit"]:
             tails.append(max(x["publishedUS"], y["publishedUS"])-x["observedUS"])
-        if i and rows[i-1]["hit"]:
-            gaps.append(x["armedUS"]-rows[i-1]["sourceCycle"]["observedUS"])
+        if i:
+            delay = x["armedUS"]-previous["sourceCycle"]["observedUS"]
+            if previous["hit"]:
+                gaps.append(delay)
+            elif not previous["partial"] and not previous["cancelled"]:
+                idle.append(delay)
         prior = tx, rx
 
     def stats(values):
@@ -376,8 +393,14 @@ def audit(doc):
                 physicalWindowReads=reads, intervals=len(errors),
                 intervalErrorTicks=stats(errors), listenerLeadUS=stats(leads),
                 nonzeroIntervals=sum(error != 0 for error in errors), ticksSinceFirst=stats(movements),
-                relativeToFirstPS=stats(changes), outsideTimingWindow=len(movements)-len(changes),
+                relativeToFirstPS=stats(changes), outsideTimingWindow=sum(abs(dt)>1 for dt in movements),
+                sourceClippedCodes=clipped, relativeMeasurements=len(changes),
+                firstFineInRange=first[1] is not None if first else None,
                 observedToBothPublishedUS=stats(tails), observedToNextSourceArmUS=stats(gaps),
+                emptyToNextSourceArmUS=stats(idle),
+                recentTiming=dict(observedToBothPublishedUS=recent_timing(tails),
+                                  observedToNextSourceArmUS=recent_timing(gaps),
+                                  emptyToNextSourceArmUS=recent_timing(idle)),
                 concurrentPreparations=sum(v>0 for v in setup_overlap), preparationOverlapUS=stats(setup_overlap),
                 listenerReadyToArmUS=stats(ready_to_arm), readoutOverlapUS=stats(read_overlap),
                 dmaTrace=detailed, gatedReadout=gated, readReleaseDifferenceUS=stats(releases),

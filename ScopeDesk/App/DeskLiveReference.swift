@@ -227,6 +227,7 @@ struct DeskLiveReferenceButton:View {
     @Published private(set) var pilotReport:LivePilot.Report?
     @Published private(set) var pilotMode:LivePilot.Mode?
     @Published private(set) var pilotStage=0
+    @Published private(set) var pendingNormal=false
     @Published private(set) var restoringPhase=false
     @Published private(set) var pilotMessage:String?
     func measuredPhase(_ console:DeskFleetConsole)->Double? {
@@ -246,15 +247,24 @@ struct DeskLiveReferenceButton:View {
               let plan=try? LivePilot.plan(id,peer,mode:mode,band:band),console.availableForBus(plan) else {return nil}
         do {try LivePilot.validate(a,b,mode);return plan} catch {return nil}
     }
+    /// Snapshot the user's ordinary trigger separately from the internal
+    /// diagnostic plan. Both paths are checked against the same devices.
+    func normalAfterAlignment(_ console:DeskFleetConsole)->LiveBusPlan? {
+        guard let plan=busPlan,let check=pilotPlan(console,.detector),
+              !plan.source.diagnostic,plan.source.hold,!plan.source.io.drives,
+              plan.devices==check.devices,plan.source.io.frontPreset==check.source.io.frontPreset,
+              console.availableForBus(plan) else {return nil}
+        return plan
+    }
     func pilot(_ console:DeskFleetConsole,_ mode:LivePilot.Mode,expected:FleetBinding,
                thenNormal requested:LiveBusPlan?=nil) {
         if let requested {
-            guard mode == .detector,requested==busPlan,!requested.source.diagnostic,
-                  !requested.source.io.drives,requested.source.hold else {return}
+            guard mode == .detector,requested==normalAfterAlignment(console),expected==requested.listener.id
+            else {message=SD200Plan.changed.scopeDescription;return}
         }
         guard let plan=pilotPlan(console,mode),plan.listener.id==expected else {return}
         let module=id,cancel=StreamStop(),generation=FleetNative.coordinator.generation
-        stop=cancel;pilotMode=mode;pilotStage=0
+        stop=cancel;pilotMode=mode;pilotStage=0;pendingNormal=requested != nil
         message=nil;pilotMessage=nil;clockReport=nil
         Task {
             var accepted:UInt64?
@@ -311,9 +321,9 @@ struct DeskLiveReferenceButton:View {
                                                             $0.state == .ready && $0.liveRefAvailable}) {
                 outputUncertain=true
             }
-            pilotMode=nil;stopping=false;stop=nil
+            pendingNormal=false;pilotMode=nil;stopping=false;stop=nil
             guard let requested,let session=accepted,!cancel.requested,!Task.isCancelled else {return}
-            // Only an explicit cold-start command may continue into Normal.
+            // Only this explicit startup or panel request may continue into Normal.
             // Closing the window, a missed validation or another binding
             // invalidates that one request even during the final rescan.
             guard session>0,pilotReport?.sessionUS==session,busPlan==requested,canShare(console),
@@ -860,6 +870,7 @@ private struct LivePilotPanel:View {
         let mode:LivePilot.Mode
         let peer:FleetBinding?
         let title,details:String
+        var normal:LiveBusPlan?=nil
     }
     @State private var request:Request?
     private var peer:FleetDevice? {console.rows.first {$0.id==rx.listenerID}}
@@ -873,6 +884,24 @@ private struct LivePilotPanel:View {
         .frame(maxWidth:.infinity,alignment:.leading)
         .disabled(rx.pilotPlan(console,mode)==nil)
         .accessibilityIdentifier("desk.liveRef.phase."+name)
+    }
+    private var alignAndRun:some View {
+        let plan=rx.normalAfterAlignment(console)
+        let title=L("Align and start Normal…")
+        return Button(title) {
+            guard let plan else {return}
+            let s=plan.source
+            let edge=s.io.label(s.input)+(s.rising ? " ↑ ":" ↓ ")+SenseChoice.text(mv:s.levelMV)+" mV"
+            var settings=L("{0} · {1} points × {2} · {3}% pretrigger",edge,s.points,s.segments,s.quarter*25)
+            if s.programmedMV != s.levelMV {
+                settings+="\n"+L("Calibrated command {0} mV",SenseChoice.text(mv:s.programmedMV))
+            }
+            let warning=L("Disconnect every cable from {0} and {1} and reserve PXI_Trig0. Only the receiving clock will be adjusted. After 128 shared triggers and a fresh clock check, Normal starts with these settings. PFI and CLK OUT stay off.",source,target)
+            request=Request(mode:.detector,peer:plan.listener.id,title:title,
+                            details:warning+"\n\n"+settings,normal:plan)
+        }
+        .disabled(plan==nil)
+        .accessibilityIdentifier("desk.liveRef.phase.alignNormal")
     }
     private var detector:ClockDetector.Summary? {
         guard let report=rx.pilotReport,let result=report.detector,result.held,
@@ -909,6 +938,10 @@ private struct LivePilotPanel:View {
                 .font(.caption).foregroundStyle(DeskColor.muted)
             Text(verbatim:status).font(.body.bold()).foregroundStyle(
                 rx.measuredPhase(console) == nil && detector==nil ? DeskColor.amber:DeskColor.accent)
+            if rx.pendingNormal {
+                Text(L("Normal starts after verification. Stop cancels both steps."))
+                    .font(.caption).foregroundStyle(DeskColor.accent).fixedSize(horizontal:false,vertical:true)
+            }
             if let note=rx.pilotMessage,rx.pilotReport?.detector?.held != true || detector != nil {
                 Text(verbatim:note).font(.caption).fixedSize(horizontal:false,vertical:true)
             }
@@ -939,6 +972,7 @@ private struct LivePilotPanel:View {
                     Text(L("First disconnect both modules. Reserve PXI_Trig0 for this pair."))
                         .font(.caption).foregroundStyle(DeskColor.amber)
                     if row.supportsClockDetector && peer.supportsClockDetector && row.front==peer.front {
+                        alignAndRun
                         action(.detector,L("Align internal clocks…"),"align",
                             L("Disconnect all external cables from {0} and {1}. Reserve PXI_Trig0. The driver measures a common clock pulse, adjusts only the receiving phase, then checks 128 shared triggers. The setting is volatile. BNC inputs are not calibrated.",source,target))
                         Text(L("Backplane only. Analog input and probe delays are not measured."))
@@ -998,7 +1032,7 @@ private struct LivePilotPanel:View {
         .alert(item:$request) {q in
             Alert(title:Text(verbatim:q.title),message:Text(verbatim:q.details),
                   primaryButton:.default(Text(L("Continue"))) {
-                    if let peer=q.peer {rx.pilot(console,q.mode,expected:peer)}
+                    if let peer=q.peer {rx.pilot(console,q.mode,expected:peer,thenNormal:q.normal)}
                     else {rx.restoreLocalPhase(console)}
                   },secondaryButton:.cancel())
         }
@@ -1703,6 +1737,19 @@ struct DeskLiveRefDetails:View {
             }.controlSize(.large).disabled(!canStart)
         }
     }
+    @ViewBuilder private func duration(_ label:String,_ values:LiveBusHistory.Durations,_ hint:String)->some View {
+        if let result=values.stats {
+            VStack(alignment:.leading,spacing:2) {
+                Text(L("{0} · {1} ms",label,String(format:"%.2f",Double(result.last)/1000)))
+                if result.count>1 {
+                    Text(L("Last {0} · median {1} · P95 {2} ms",result.count,
+                           String(format:"%.2f",result.median/1000),String(format:"%.2f",Double(result.p95)/1000)))
+                        .foregroundStyle(DeskColor.muted)
+                }
+            }
+            .font(.caption.monospacedDigit()).fixedSize(horizontal:false,vertical:true).help(hint)
+        }
+    }
     private var display:some View {
         VStack(alignment:.leading,spacing:8) {
             Text(L("Display")).font(.headline)
@@ -1737,11 +1784,12 @@ struct DeskLiveRefDetails:View {
                     Text(L("Hover over either trace to compare the nearest samples. Each time is the sample time."))
                         .font(.caption).foregroundStyle(DeskColor.muted).fixedSize(horizontal:false,vertical:true)
                 }
-                if let us=shared.latestRearmUS {
-                    Text(L("Rearm · {0} ms",String(format:"%.2f",Double(us)/1000)))
-                        .help(L("From source completion detection to the next source arm, including both cards."))
-                        .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
-                }
+                duration(L("Both records ready"),shared.deliveredUS,
+                         L("From source completion detection until both drivers publish the verified records."))
+                duration(L("Rearm after hit"),shared.rearmUS,
+                         L("From source completion detection to the next source arm, including both cards."))
+                duration(L("Rearm after idle"),shared.idleUS,
+                         L("From an empty wait ending until the source arms again. Excludes incomplete groups and stops."))
                 if shared.passiveGate {
                     Text(shared.releaseSkewUS.map {L("Paired DMA · last release gap {0} µs",$0)} ??
                          L("Paired DMA · waiting for a complete pair"))
@@ -1754,6 +1802,13 @@ struct DeskLiveRefDetails:View {
                         .font(.caption.monospacedDigit()).foregroundStyle(DeskColor.muted)
                 }
                 if let timing=rx.presentation?.timing {
+                    if !timing.fineInRange {
+                        Text(L("Source TDC outside the calibration table. Only local time and coarse ticks are available."))
+                            .foregroundStyle(DeskColor.amber).font(.caption)
+                    } else if !timing.firstFineInRange {
+                        Text(L("The first TDC code was outside the calibration table. Relative time is unavailable."))
+                            .foregroundStyle(DeskColor.amber).font(.caption)
+                    }
                     if let ps=timing.relativePS {
                         Text(L("Since first pair · {0} ticks · {1} ns",timing.deltaTicks,String(format:"%+.3f",ps/1000)))
                             .font(.caption.monospacedDigit())

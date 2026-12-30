@@ -150,7 +150,24 @@ struct LiveBusHistory:Sendable {
     private(set) var readouts=0,overlapping=0
     private(set) var releaseSkewUS:UInt64?
     var passiveGate:Bool {last?.source.transfer?.passiveGate==true}
-    private(set) var latestRearmUS:UInt64?
+    /// Use complete events as the unit, so a two-segment group counts once.
+    /// These intervals are all in the monotonic host clock domain.
+    struct Durations:Sendable {
+        private(set) var samples=[UInt64]()
+        mutating func add(_ microseconds:UInt64) {
+            if samples.count==32 {samples.removeFirst()}
+            samples.append(microseconds)
+        }
+        var stats:(count:Int,last:UInt64,median:Double,p95:UInt64)? {
+            guard let last=samples.last else {return nil}
+            let sorted=samples.sorted(),n=sorted.count
+            let median=(Double(sorted[(n-1)/2])+Double(sorted[n/2]))*0.5
+            return (n,last,median,sorted[(19*n-1)/20])
+        }
+    }
+    private(set) var deliveredUS=Durations()
+    private(set) var rearmUS=Durations()
+    private(set) var idleUS=Durations()
     private(set) var first:LiveBusTiming.Origin?
     private(set) var tickChanges=0
     private(set) var alignedSegments=0
@@ -191,8 +208,16 @@ struct LiveBusHistory:Sendable {
             readouts+=1
             if overlap>0 {overlapping+=1}
         }
-        if let previous=last?.source.cycle,let next=frame.source.cycle,next.armedUS>=previous.observedUS {
-            latestRearmUS=next.armedUS-previous.observedUS
+        if let next=frame.source.cycle {
+            if frame.hit,let rx=frame.listener.cycle {
+                let published=max(next.publishedUS,rx.publishedUS)
+                if published>=next.observedUS {deliveredUS.add(published-next.observedUS)}
+            }
+            if let prior=last,let previous=prior.source.cycle,next.armedUS>=previous.observedUS {
+                let us=next.armedUS-previous.observedUS
+                if prior.hit {rearmUS.add(us)}
+                else if !prior.cancelled && !prior.partial {idleUS.add(us)}
+            }
         }
         source=a;listener=b;last=frame
         tickChanges+=frame.intervalErrors.filter{$0 != 0}.count

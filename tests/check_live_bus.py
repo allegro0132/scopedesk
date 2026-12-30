@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from verify_live_bus import audit, require
+from verify_live_bus import audit, recent_timing, require
 
 
 def pair(lo, hi):
@@ -206,6 +206,20 @@ def passive_checks():
 
 def main():
     passive_checks()
+    require(recent_timing([]) is None and recent_timing([100]*5 + list(range(32, 0, -1))) ==
+            dict(count=32, last=1, median=16.5, p95=31), "recent timings window")
+    mixed = session()
+    mixed["arms"] = [arm(i, 4096, hit=i == 1, stop=i == 4) for i in range(1, 5)]
+    for row in mixed["arms"][1:]:
+        row["sequence"] = 1
+        for side in ("sourceHeader", "listenerHeader"):
+            row[side][14] = mixed["arms"][0][side][15]
+    samples = audit(mixed)["recentTiming"]
+    require(samples["observedToBothPublishedUS"] == dict(count=1, last=1400, median=1400, p95=1400)
+            and samples["observedToNextSourceArmUS"]["last"] == 4979000
+            and samples["observedToNextSourceArmUS"]["count"] == 1
+            and samples["emptyToNextSourceArmUS"] == dict(count=2, last=1297000, median=1297000, p95=1297000),
+            "empty polls must preserve the last rearm after a hit")
     cases = 0
     for n in (4096, 16384, 65536):
         for slots in (1, 2):
@@ -248,6 +262,19 @@ def main():
         index = next(i for i in range(16, 21) if int(h[i], 0) >> 61 == 5)
         h[index] = f"0x{int(h[index], 0)+0x100:016x}"
         require(audit(d)["relativeToFirstPS"]["median"] == shift*3200-200, "TDC contribution")
+    for event in (0, 1):
+        for raw in (0, 69, 70, 180, 181, 255):
+            d = session()
+            h = d["arms"][event]["sourceHeader"]
+            index = next(i for i in range(16, 21) if int(h[i], 0) >> 61 == 5)
+            h[index] = hex((int(h[index], 0) & ~255) | raw)
+            result = audit(d)
+            clipped = raw < 70 or raw > 180
+            require(result["sourceClippedCodes"] == int(clipped) and not result["outsideTimingWindow"] and
+                    result["firstFineInRange"] == (not clipped or event == 1) and
+                    result["relativeMeasurements"] == (event if clipped else 2) and
+                    (result["relativeToFirstPS"] is None) == (clipped and event == 0),
+                    "invalid fine timing must not produce a relative axis")
     for shift in (-2, 2):
         d = session(shift=shift)
         d["arms"][1]["tickErrors"] = [shift]

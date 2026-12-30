@@ -18,7 +18,7 @@ enum BusMock {
         return data
     }
     static func make(_ s:LiveRefSettings,_ seq:Int,source:Bool,hit:Bool=true,
-                     drift:Int=0,previousHit:UInt64?=nil,cancel:Bool=false,late:Bool=false)throws->(LiveRefFrame,PXIeLiveBusStamp) {
+                     drift:Int=0,previousHit:UInt64?=nil,cancel:Bool=false,late:Bool=false,code:UInt64=95)throws->(LiveRefFrame,PXIeLiveBusStamp) {
         let i=seq+(source ? 9:63)
         let base=UInt64(seq)*1_000_000
         var h=[UInt64](repeating:0,count:32)
@@ -41,7 +41,7 @@ enum BusMock {
         // At 50% pretrigger a 16k record needs 4096 groups plus room
         // for TDC borrowing. The older 512 tick fixture yields only 4095.
         let origin=tick-UInt64(s.points>4096 ? s.points/8:512)
-        let timing=hit ? (source ? AnalogTiming(start:origin,reference:tick,fine:(tick<<12)|95,
+        let timing=hit ? (source ? AnalogTiming(start:origin,reference:tick,fine:(tick<<12)|code,
                           bounds:70...170,divisor:1):AnalogTiming(digitalStart:origin,reference:tick)):nil
         let scales=(0...1).map {
             CenteredLevels.Scale(input:$0,columns:[2*$0,2*$0+1],offsetDAC:0x8000,mvPerCode:1,zeroMV:0)
@@ -60,8 +60,8 @@ enum BusMock {
         return (f,stamp)
     }
     static func pair(_ plan:LiveBusPlan,_ seq:Int,after p:LiveBusFrame.Anchor?,
-                     hit:Bool=true,drift:Int=0,damage:Int=0)throws->LiveBusFrame {
-        var a=try make(plan.source,seq,source:true,hit:hit,previousHit:p?.txTick)
+                     hit:Bool=true,drift:Int=0,damage:Int=0,code:UInt64=95)throws->LiveBusFrame {
+        var a=try make(plan.source,seq,source:true,hit:hit,previousHit:p?.txTick,code:code)
         let b=try make(plan.listener,seq,source:false,hit:damage==4 ? !hit:hit,drift:drift,previousHit:p?.rxTick,late:damage==5)
         if damage==1 {a.1.peerOrdinal+=1}
         if damage==2 {a.1.peerReadyUS+=1}
@@ -132,6 +132,28 @@ extension FleetDesktopTests {
             .init(source:plan.source.id,listener:plan.listener.id,sourceOrdinal:ordinal,listenerOrdinal:1,
                   sourceTable:sourceTable ?? frame.source.tableSHA256!,listenerTable:frame.listener.tableSHA256!,
                   preset:preset,alignment:pulse,residualPS:residual)
+        }
+        for code:UInt64 in [0,69,70,170,171,255] {
+            let sample=try BusMock.pair(plan,1,after:nil,code:code)
+            let ok=(70...170).contains(code)
+            let now=LiveBusTiming.Origin(sample.source,sample.listener)!
+            let t=LiveBusTiming(sample.source,sample.listener,baseline:origin,
+                                calibration:reference(origin.epoch),clock:aligned())!
+            precondition(t.fineInRange==ok && t.firstFineInRange && t.deltaTicks==0)
+            precondition((t.relativePS != nil)==ok && (t.commonPS != nil)==ok && (t.backplanePS != nil)==ok)
+            let next=LiveBusTiming(frame.source,frame.listener,baseline:now,
+                                   calibration:reference(origin.epoch),clock:aligned())!
+            precondition(next.fineInRange && next.firstFineInRange==ok && (next.relativePS != nil)==ok)
+            precondition(next.commonPS != nil && next.backplanePS != nil)
+            if code==171 {
+                var clipped=LiveBusHistory(plan,calibration:reference(origin.epoch),clock:aligned())
+                try clipped.append(sample,seconds:1)
+                let display=try LiveRefPresentation(sample.source,enabled:false,calibration:nil,prior:[],
+                                                    pair:clipped,peerCal:nil,train:false)
+                let csv=try display.csv().split(separator:"\n")
+                precondition(clipped.alignedSegments==0 && csv[0].hasSuffix("_relative_change_ps"))
+                precondition(csv[1].hasSuffix(",0,") && csv.count==sample.source.points+1)
+            }
         }
         for bad in [aligned(frame.source.ordinal),aligned(0,"wrong"),aligned(0,nil,-13)] {
             precondition(bad.offset(origin,frame.source,frame.listener)==nil)
@@ -352,6 +374,7 @@ extension FleetDesktopTests {
             var d=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,detail:"",version:356)
             d.supportsLiveBus=true;d.liveRefAvailable=true;d.front=setup.io.frontPreset
             d.supportsInternalCal=true;d.supportsClockCheck = !centered
+            d.supportsClockDetector=true
             d.supportsLivePhase=true;d.supportsLivePilot=true;d.supportsStepPilot=true
             if centered {d.livePhaseRole=id==leader ? 1:2;d.livePhaseStep=1;d.livePhaseSessionUS=7780}
             return d
@@ -361,6 +384,24 @@ extension FleetDesktopTests {
         let rx=DeskLiveReceiver(leader),stop=StreamStop()
         rx.listenerID=peer
         precondition(rx.canShare(panel))
+        precondition((rx.normalAfterAlignment(panel) != nil) != centered)
+        if !centered {
+            guard let frozen=rx.normalAfterAlignment(panel) else {fatalError("no aligned launch")}
+            precondition(frozen==rx.busPlan && frozen.devices==[leader,peer] && !frozen.source.diagnostic)
+            rx.points=65536
+            rx.pilot(panel,.detector,expected:peer,thenNormal:frozen)
+            precondition(!rx.running && !rx.pendingNormal && rx.message != nil)
+            rx.points=frozen.source.points
+            rx.pilot(panel,.detector,expected:leader,thenNormal:frozen)
+            precondition(!rx.running && !rx.pendingNormal)
+            rx.dual=true
+            precondition(rx.normalAfterAlignment(panel)?.source.dual==true)
+            rx.dual=false
+            rx.listenerID=nil
+            precondition(rx.normalAfterAlignment(panel)==nil)
+            rx.listenerID=peer
+            precondition(rx.normalAfterAlignment(panel)==frozen)
+        }
         precondition((rx.pilotPlan(panel,.prepare) != nil) != centered)
         precondition((rx.pilotPlan(panel,.board) != nil)==centered)
         precondition((rx.pilotPlan(panel,.home) != nil)==centered)
@@ -373,12 +414,13 @@ extension FleetDesktopTests {
             requireFailure {try LivePilot.validate(cards[1],cards[0],.board)}
         }
         rx.selectConnector(3)
-        precondition(!rx.canShare(panel))
+        precondition(!rx.canShare(panel) && rx.normalAfterAlignment(panel)==nil)
         rx.selectConnector(1)
         rx.io.clockOut=true
-        precondition(!rx.canShare(panel))
+        precondition(!rx.canShare(panel) && rx.normalAfterAlignment(panel)==nil)
         rx.io.clockOut=false
         try await panel.ownReference(leader,stop:stop,bus:plan)
+        precondition(rx.normalAfterAlignment(panel)==nil)
         precondition(panel.reserved==Set(plan.devices) && panel.liveSources[peer]==leader && !rx.canShare(panel))
         do {try await panel.ownReference(peer,stop:StreamStop());fatalError("Listener claimed")}
         catch {}
@@ -1066,8 +1108,12 @@ extension FleetDesktopTests {
         precondition(final.intervalErrors==[0])
         var memory=LiveBusHistory(plan)
         try memory.append(frame,seconds:1)
+        precondition(memory.deliveredUS.stats?.median==1900 && memory.rearmUS.stats==nil && memory.idleUS.stats==nil)
         try memory.append(quiet,seconds:2)
+        precondition(memory.deliveredUS.samples==[1900] && memory.rearmUS.samples==[997500] && memory.idleUS.stats==nil)
         try memory.append(final,seconds:3)
+        precondition(memory.deliveredUS.samples==[1900,1900] && memory.rearmUS.samples==[997500] &&
+                     memory.idleUS.samples==[997500])
         precondition(memory.source.waits==1 && memory.listener.waits==1 && memory.comparisons==1)
         let fit=try LiveRefPresentation(frame.source,enabled:false,calibration:nil,prior:[],
                                        pair:memory,peerCal:nil,train:false)
@@ -1083,6 +1129,11 @@ extension FleetDesktopTests {
             try memory.append(latest,seconds:Double(j))
         }
         precondition(memory.source.frames.count==32 && memory.listener.frames.count==32 && memory.listener.hits==41)
+        precondition(memory.deliveredUS.stats?.count==32 && memory.rearmUS.stats?.count==32 && memory.idleUS.stats?.count==1)
+        var timings=LiveBusHistory.Durations()
+        for n in 0..<40 {timings.add(UInt64(n))}
+        precondition(timings.stats?.median==23.5 && timings.stats?.p95==38 && timings.stats?.last==39)
+        print("Shared Live timing: last 32 complete groups, median, P95, gaps after idle and after hits passed")
         precondition(memory.other(frame.source)==nil && memory.other(latest.source)?.reference==latest.listener.reference)
         requireFailure {try LiveRefPresentation(frame.source,enabled:false,calibration:nil,prior:[],
                                                pair:memory,peerCal:nil,train:false)}

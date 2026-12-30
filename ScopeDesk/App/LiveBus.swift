@@ -106,6 +106,9 @@ struct LiveBusTiming:Sendable {
     struct Origin:Sendable {
         let epoch:Int64
         let finePS:Double
+        // Bounds are still used for local sample addressing. A clipped
+        // code cannot establish a fractional interval between modules.
+        let fineInRange:Bool
         init?(_ tx:LiveRefFrame,_ rx:LiveRefFrame) {
             guard tx.settings.io.bus == .source,rx.settings.io.bus == .listener,
                   tx.segment==rx.segment,tx.settings.visibleBefore==rx.settings.visibleBefore,
@@ -114,6 +117,7 @@ struct LiveBusTiming:Sendable {
                   a.referenceTicks<(1<<61),b.referenceTicks<(1<<61),
                   (0...15).contains(a.phase),a.minCode<a.maxCode else {return nil}
             epoch=Int64(b.referenceTicks)-Int64(a.referenceTicks)
+            fineInRange=(a.minCode...a.maxCode).contains(a.rawCode)
             let u=Double(a.clampedCode-a.minCode)/Double(a.maxCode-a.minCode)
             finePS=400*(Double(a.phase)-u)
         }
@@ -134,7 +138,7 @@ struct LiveBusTiming:Sendable {
                   tx.tableSHA256==sourceTable,rx.tableSHA256==listenerTable,
                   tx.settings.io.frontPreset==preset,rx.settings.io.frontPreset==preset,
                   tx.settings.io.clockInput==nil,rx.settings.io.clockInput==nil,
-                  delayPS.isFinite,hz.isFinite,hz>0,abs(delayPS)<=5e11/hz+0.00001,
+                  now.fineInRange,delayPS.isFinite,hz.isFinite,hz>0,abs(delayPS)<=5e11/hz+0.00001,
                   abs(residualPS)<=12 else {return nil}
             let (dt,overflow)=now.epoch.subtractingReportingOverflow(epoch)
             guard !overflow,(-1...1).contains(dt) else {return nil}
@@ -192,13 +196,15 @@ struct LiveBusTiming:Sendable {
         }
     }
     let deltaTicks:Int64
+    let fineInRange,firstFineInRange:Bool
     let relativePS:Double?
     let commonPS,backplanePS:Double?
     let reference:Calibration?
     init?(_ tx:LiveRefFrame,_ rx:LiveRefFrame,baseline:Origin?,calibration:Calibration?,clock:ClockReference?=nil) {
         guard let baseline,let now=Origin(tx,rx) else {return nil}
         deltaTicks=now.epoch-baseline.epoch
-        relativePS=(-1...1).contains(deltaTicks) ?
+        fineInRange=now.fineInRange;firstFineInRange=baseline.fineInRange
+        relativePS=fineInRange && firstFineInRange && (-1...1).contains(deltaTicks) ?
             6400*Double(deltaTicks)-(now.finePS-baseline.finePS):nil
         commonPS=calibration?.offset(now,tx,rx)
         backplanePS=clock?.offset(now,tx,rx)
