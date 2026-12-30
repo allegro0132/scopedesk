@@ -74,10 +74,11 @@ final class LiveRefCalibrationRun {
         LiveRefSettings(id:id,input:source.input,rising:source.rising,steps:steps,points:65536,
                         diagnostic:true,traverse:true,io:LiveRefIO(bandMHz:bandMHz))
     }
-    func rejection(_ sample:Int)->LiveRefAlignment.Rejected {
+    func rejection(_ sample:Int,cause:LiveRefAlignment.Rejected)->LiveRefAlignment.Rejected {
         let diagnostic=rows.count==LiveRefAlignment.fit.count ? try? LiveRefAlignment.FitCheck(rows):nil
         return .init(sample:sample,source:source,fit:diagnostic,
-                     total:exactStep==nil ? LiveRefAlignment.count(source,bandMHz):LiveRefAlignment.exactCount)
+                     total:exactStep==nil ? LiveRefAlignment.count(source,bandMHz):LiveRefAlignment.exactCount,
+                     validation:cause.validation,timingIssue:cause.timingIssue)
     }
     var first:LiveRefSettings {request(resolveTiming ? commands[0]:LiveRefAlignment.fit[0])}
     func next(_ frame:LiveRefFrame,hash:String)throws->LiveRefSettings? {
@@ -98,7 +99,9 @@ final class LiveRefCalibrationRun {
                   frame.settings==request(expected) else {throw LiveRefAlignment.invalid}
             if let timing {
                 let point=try LiveRefAlignment.Window(frame).pick(timing.leadPS)
-                guard point.valid else {throw LiveRefAlignment.invalid}
+                guard point.valid else {
+                    throw LiveRefAlignment.timingRejected(.measurement(rows.count+timing.controls.count+1))
+                }
                 rows.append(point)
             } else {
                 rows.append(try LiveRefAlignment.Point.measure(frame))

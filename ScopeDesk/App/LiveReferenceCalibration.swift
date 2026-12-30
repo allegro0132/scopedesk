@@ -133,10 +133,12 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
         var fit:FitCheck?
         var total=LiveRefAlignment.count
         var validation:Validation?
+        var timingIssue:TimingIssue?
         var description:String {
             var text=L("Edge calibration did not pass. No correction was saved.")
             if let source {text=source.label+" · "+text}
             if let sample {text+=" "+L("Checked {0} of {1} steps.",sample,total)}
+            if let timingIssue {return text+" "+timingIssue.message}
             func mv(_ value:Double)->String {String(format:"%.3f",value)}
             if let q=validation {
                 text+=" "+L("Worst median {0} mV at {1} mV. Largest error {2} mV.",
@@ -329,6 +331,46 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
 // transient during the internal DAC sweep. Retain the broad ramp and
 // lane checks on every observation, including the holds used for fitting.
 extension LiveRefAlignment {
+    // A timing rejection can occur before the nine corrected points exist.
+    // Carry only the failed check and its scalar observations out of the
+    // temporary training windows. Never use this diagnostic as a fit.
+    enum TimingIssue:Equatable,Sendable {
+        case window,peak(Double),controls(Int),bias(Double),spread(Double)
+        case controlLevel(Int),measurement(Int),transients(Int),search(Int)
+        case rms(Double),improvement(Double,Double),median(Double)
+
+        var message:String {
+            func mv(_ x:Double)->String {String(format:"%.3f",x)}
+            switch self {
+            case .window:
+                return L("The internal edge or its 1,024-sample timing window failed validation.")
+            case .peak(let depth):
+                return L("The negative peak is {0} mV deep. The limit is 100 mV.",mv(depth))
+            case .controls(let n):
+                return L("Found {0} quiet readings. At least two must have a negative peak below 8 mV.",n)
+            case .bias(let v):
+                return L("The timing baseline is {0} mV. The limit is ±22.5 mV.",mv(v))
+            case .spread(let v):
+                return L("A quiet reading differs from the baseline by {0} mV. The limit is below 4 mV.",mv(v))
+            case .controlLevel(let n):
+                return L("Control record {0} failed the level check.",n)
+            case .measurement(let n):
+                return L("Record {0} failed the level or timing check at the fitted instant.",n)
+            case .transients(let n):
+                return L("Found {0} timing markers. At least two of nine peaks must reach 8 mV.",n)
+            case .search(let ps):
+                return L("The fitted lead of {0} ps lies outside the open interval from 48 to 80 ns.",ps)
+            case .rms(let v):
+                return L("Timing fit RMS error is {0} mV. The limit is 4 mV.",mv(v))
+            case .improvement(let initial,let fitted):
+                return L("RMS error changed from {0} to {1} mV. It must decrease by more than 15%.",mv(initial),mv(fitted))
+            case .median(let v):
+                return L("The fitted median differs from the baseline by {0} mV. The limit is 4 mV.",mv(v))
+            }
+        }
+    }
+    static func timingRejected(_ why:TimingIssue)->Rejected {Rejected(sample:nil,timingIssue:why)}
+
     struct InternalSample:Codable,Equatable,Sendable {
         let leadPS:Int
         let peakMV,evenMV,oddMV:Double
@@ -397,15 +439,19 @@ extension LiveRefAlignment {
                 let depth=center+(Double(j)-511.5)*slope-values[j]
                 if depth>peak {peak=depth;index=j}
             }
-            guard Timing.validPeak(peak) else {throw invalid}
+            guard Timing.validPeak(peak) else {throw timingRejected(.peak(peak))}
             peakMV=peak
             peakLeadPS=peak>=Timing.cut ? (512-index)*400+Int(offsetPS.rounded()):nil
         }
         init(_ frame:LiveRefFrame)throws {
-            let point=try Point.measure(frame,forWindow:true)
-            guard let time=frame.timing,time.divisor==1 else {throw invalid}
-            let j=frame.points/2-512
-            try self.init(point,(j..<j+1024).map{frame.value($0,input:point.source.input)},time.nominalOffsetPS)
+            do {
+                let point=try Point.measure(frame,forWindow:true)
+                guard let time=frame.timing,time.divisor==1 else {throw invalid}
+                let j=frame.points/2-512
+                try self.init(point,(j..<j+1024).map{frame.value($0,input:point.source.input)},time.nominalOffsetPS)
+            } catch let cause as Rejected where cause.timingIssue==nil {
+                throw timingRejected(.window)
+            }
         }
         func pick(_ ps:Int)throws->Point {
             guard (47000...81000).contains(ps) else {throw invalid}
@@ -465,9 +511,12 @@ extension LiveRefAlignment {
                 guard validPeak(q.peakMV),q.peakMV<cut else {return nil}
                 return q.point.envelopeMV-q.point.tableMV
             }.sorted()
-            guard values.count>=2 else {throw invalid}
+            guard values.count>=2 else {throw timingRejected(.controls(values.count))}
+            guard values.allSatisfy({$0.isFinite}) else {throw invalid}
             let v=(values[(values.count-1)/2]+values[values.count/2])/2
-            guard abs(v)<=22.5,values.allSatisfy({abs($0-v)<4}) else {throw invalid}
+            guard abs(v)<=22.5 else {throw timingRejected(.bias(v))}
+            let largest=values.map{abs($0-v)}.max()!
+            guard largest<4 else {throw timingRejected(.spread(largest))}
             return v
         }
         static func error(_ rows:[Point],_ anchor:Double)->Int {
@@ -478,6 +527,17 @@ extension LiveRefAlignment {
             guard scores.count==n,scores.allSatisfy({(0...1000000000000).contains($0)}),
                   let low=scores.min(),let index=scores.firstIndex(of:low) else {throw invalid}
             return index
+        }
+        // Both scores are mean squared errors in square microvolts.
+        // Compare the original integer scores before formatting any RMS.
+        static func verifyErrors(_ score:Int,baseline:Int,deviation:Double)throws {
+            guard score>=0,baseline>=0,deviation.isFinite,deviation>=0 else {throw invalid}
+            func rms(_ value:Int)->Double {sqrt(Double(value))/1000}
+            guard score<=16000000 else {throw timingRejected(.rms(rms(score)))}
+            guard Double(score)<0.85*0.85*Double(baseline) else {
+                throw timingRejected(.improvement(rms(baseline),rms(score)))
+            }
+            guard deviation<=4 else {throw timingRejected(.median(deviation))}
         }
         static func estimate(_ windows:[Window])throws->(Timing,[Point]) {
             guard windows.count==controlSteps.count+fit.count else {throw invalid}
@@ -499,15 +559,21 @@ extension LiveRefAlignment {
         func check(_ rows:[Point])throws {
             guard let first=rows.first,Self.applies(first.source,first.bandMHz),rows.count>=fit.count,
                   controls.map({$0.point.steps})==Self.controlSteps,
-                  controls.allSatisfy({$0.point.valid && $0.point.source==first.source &&
+                  controls.allSatisfy({$0.point.source==first.source &&
                       $0.point.bandMHz==first.bandMHz && $0.point.internalSample==nil && Self.validPeak($0.peakMV)}),
-                  rows.allSatisfy({$0.valid && $0.internalSample?.leadPS==leadPS &&
+                  rows.allSatisfy({$0.internalSample?.leadPS==leadPS &&
                       ($0.internalSample?.slewMVPerNS != nil)==(first.internalSample?.slewMVPerNS != nil) &&
                       $0.source==first.source && $0.bandMHz==first.bandMHz}) else {throw invalid}
+            if let i=controls.firstIndex(where:{!$0.point.valid}) {throw timingRejected(.controlLevel(i+1))}
+            let training=Array(rows.prefix(fit.count))
+            let markers=training.filter{($0.internalSample?.peakMV ?? 0)>=Self.cut}.count
+            guard markers>=2 else {throw timingRejected(.transients(markers))}
+            guard leadPS%20==0 else {throw invalid}
+            guard Self.inRange(leadPS) else {throw timingRejected(.search(leadPS))}
+            if let i=rows.firstIndex(where:{!$0.valid}) {throw timingRejected(.measurement(controls.count+i+1))}
             let all=controls.map{$0.point}+rows
             guard zip(all,all.dropFirst()).allSatisfy({$0.ordinal+1==$1.ordinal && $0.reference<$1.reference})
             else {throw invalid}
-            let training=Array(rows.prefix(fit.count))
             let extra=training.compactMap {p -> Control? in
                 guard p.steps==16,let q=p.internalSample else {return nil}
                 return Control(point:p,peakMV:q.peakMV)
@@ -517,11 +583,10 @@ extension LiveRefAlignment {
             let reference=try Self.anchor(controls+extra)
             let smooth=training.map {p -> Point in var q=p;q.internalSample=nil;return q}
             guard training.map({$0.steps})==fit,abs(reference-anchorMV)<1e-7,
-                  training.filter({($0.internalSample?.peakMV ?? 0)>=Self.cut}).count>=2,
-                  Self.inRange(leadPS),leadPS==center-180+20*k,fine[9]==coarse[(center-48000)/200],
-                  fine[k]==Self.error(training,reference),fine[k]<=16000000,
-                  Double(fine[k])<0.85*0.85*Double(Self.error(smooth,reference)),
-                  abs(median(training.map{$0.residual})-reference)<=4 else {throw invalid}
+                  leadPS==center-180+20*k,fine[9]==coarse[(center-48000)/200],
+                  fine[k]==Self.error(training,reference) else {throw invalid}
+            let deviation=abs(median(training.map{$0.residual})-reference)
+            try Self.verifyErrors(fine[k],baseline:Self.error(smooth,reference),deviation:deviation)
         }
     }
 }

@@ -3932,9 +3932,9 @@ extension TopazClient {
                 do {
                     guard let next=try calibration.next(frame,hash:hash) else {break}
                     decoder=try LiveRefDecoder(next,front:front)
-                } catch is LiveRefAlignment.Rejected {
+                } catch let cause as LiveRefAlignment.Rejected {
                     // Still demand a verified unmap and a valid binding.
-                    rejected=calibration.rejection(ordinal-initialOrdinal)
+                    rejected=calibration.rejection(ordinal-initialOrdinal,cause:cause)
                     break
                 }
             } else if settings.diagnostic {break}

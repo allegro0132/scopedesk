@@ -33,6 +33,72 @@ extension FleetDesktopTests {
         }
         let (timing,training)=try Timing.estimate(input)
         precondition(timing.leadPS==62000 && timing.anchorMV == -10 && timing.fine.min()==0)
+        // A rejected timing fit never reaches the ordinary nine-point
+        // offset check. The session must preserve its own cause even if
+        // the temporary training windows have already been released.
+        func rejects(_ expected:Run.TimingIssue,_ work:()throws->Void)throws {
+            do {
+                try work()
+                fatalError("accepted invalid internal timing")
+            } catch let failure as Run.Rejected {
+                precondition(failure.timingIssue==expected)
+                for exact in [nil,16] as [Int?] {
+                    let attempt=LiveRefCalibrationRun(id,source:source,bandMHz:width,exactStep:exact)
+                    let reported=attempt.rejection(15,cause:failure)
+                    precondition(reported.timingIssue==expected && reported.sample==15 && reported.fit==nil)
+                    precondition(reported.source==source && reported.total==(exact==nil ? 60:42))
+                    precondition(reported.description.contains(source.label) && reported.description.contains(expected.message))
+                    precondition(attempt.result==nil)
+                }
+            }
+        }
+        func control(_ bias:Double,_ peak:Double=0)->Run.Control {
+            let p=input[0].point
+            let v=p.tableMV+bias
+            let point=Run.Point(ordinal:p.ordinal,steps:p.steps,reference:p.reference,tableMV:p.tableMV,
+                beforeMV:v+12,afterMV:v-12,evenMV:v,oddMV:v,peerMV:0,source:source,bandMHz:width)
+            return Run.Control(point:point,peakMV:peak)
+        }
+        let test=LiveRefCalibrationRun(id,source:source,bandMHz:width)
+        let absent=LiveRefFrame(settings:test.first,ordinal:1,scales:[],activeMV:0,rearmMV:0,
+                                timing:nil,header:Array(repeating:0,count:32),bytes:Data())
+        try rejects(.window) {_=try test.next(absent,hash:hash)}
+        precondition(test.result==nil)
+        let ref=control(0).point
+        var spike=Array(repeating:ref.tableMV,count:1024)
+        // Opposite impulses preserve both the mean and the ramp slope.
+        spike[320]-=110;spike[703]-=110;spike[100]+=110;spike[923]+=110
+        try rejects(.peak(110)) {_=try Run.Window(ref,spike,0)}
+        try rejects(.controls(1)) {_=try Timing.anchor([control(0),control(0,8)])}
+        try rejects(.bias(-23)) {_=try Timing.anchor([control(-23),control(-23)])}
+        try rejects(.spread(4)) {_=try Timing.anchor([control(-6),control(-10),control(-10)])}
+        let edge=try Timing.anchor([control(22.5),control(22.5,7.99)])
+        precondition(edge==22.5)
+        let quiet=try input.map {try make($0.point.steps,$0.point.ordinal,true)}
+        try rejects(.transients(0)) {_=try Timing.estimate(quiet)}
+        let busy=try input.map {try make($0.point.steps,$0.point.ordinal,false)}
+        try rejects(.controls(0)) {_=try Timing.estimate(busy)}
+        let limit=Timing(controls:timing.controls,anchorMV:timing.anchorMV,leadPS:48000,coarse:timing.coarse,fine:timing.fine)
+        let early=try input.suffix(Run.fit.count).map {try $0.pick(limit.leadPS)}
+        try rejects(.search(48000)) {try limit.check(early)}
+        var controls=timing.controls
+        controls[0]=control(31)
+        let invalidLevel=Timing(controls:controls,anchorMV:timing.anchorMV,leadPS:timing.leadPS,
+                                coarse:timing.coarse,fine:timing.fine)
+        try rejects(.controlLevel(1)) {try invalidLevel.check(training)}
+        var measured=training
+        measured[0].internalSample=Run.InternalSample(leadPS:timing.leadPS,peakMV:20,evenMV:12,oddMV:1,
+            slewMVPerNS:width==300 ? 0:nil,peakLeadPS:width==300 ? timing.leadPS:nil)
+        try rejects(.measurement(7)) {try timing.check(measured)}
+        try Timing.verifyErrors(16_000_000,baseline:25_000_000,deviation:4)
+        requireFailure {try Timing.verifyErrors(-1,baseline:25_000_000,deviation:4)}
+        requireFailure {try Timing.verifyErrors(1,baseline:25_000_000,deviation:Double.nan)}
+        try rejects(.rms(4.1)) {try Timing.verifyErrors(16_810_000,baseline:25_000_000,deviation:4)}
+        try rejects(.improvement(4,3.4)) {try Timing.verifyErrors(11_560_000,baseline:16_000_000,deviation:4)}
+        try Timing.verifyErrors(11_559_999,baseline:16_000_000,deviation:4)
+        try rejects(.median(4.25)) {try Timing.verifyErrors(1,baseline:16_000_000,deviation:4.25)}
+        let opaque=LiveRefCalibrationRun(id,source:source,bandMHz:width).rejection(15,cause:Run.invalid)
+        precondition(opaque.timingIssue==nil && opaque.fit==nil)
         var measurements=training
         while let step=try Run.nextStep(measurements,anchor:timing.anchorMV) {
             let w=try make(step,ordinal,step>=16)
