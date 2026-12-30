@@ -71,6 +71,39 @@ enum DetectorPhase {
             difference=try b.level.change(from:a.level)
         }
     }
+    /// One local secant update is useful where the gain near the final
+    /// DAC code differs from that of the +100 ps pilot. Never change
+    /// branches. A failed or noisy measurement cannot request another write.
+    struct Refinement:Encodable,Sendable {
+        let previousPS,localGain,targetPS:Double
+        let commandFS:Int
+        init?(fit:Fit,center:Round,pilot:Round,corrected:Round,actualPS:Double)throws {
+            try fit.verify(center:center,pilot:pilot,final:corrected,actualPS:actualPS)
+            let error=corrected.difference.phasePS
+            guard abs(error)>4,corrected.difference.blocksPS.allSatisfy({$0*error>0}) else {return nil}
+            let travel=actualPS-fit.pilotPS
+            let observed=try corrected.difference.change(from:pilot.difference)
+            let predicted=travel*fit.gain
+            let unwrapped=predicted+wrap(observed.phasePS-predicted)
+            let slope=abs(travel)>=50 ? unwrapped/travel:fit.gain
+            guard (0.85...1.15).contains(abs(slope)),slope*fit.gain>0 else {return nil}
+            let amount=Int((-1000*error/slope).rounded())
+            let target=actualPS+Double(amount)/1000
+            guard (1...16000).contains(abs(amount)),(0.05...399.95).contains(target) else {return nil}
+            previousPS=actualPS;localGain=slope;targetPS=target;commandFS=amount
+        }
+        func verify(center:Round,pilot:Round,corrected:Round,final:Round,actualPS:Double)throws {
+            guard actualPS.isFinite,abs(actualPS-targetPS)<=0.02 else {throw Reject.range}
+            for prior in [center,pilot,corrected] {
+                try final.source.level.change(from:prior.source.level).unmoved()
+            }
+            let shift=try final.difference.change(from:corrected.difference)
+            let predicted=(actualPS-previousPS)*localGain
+            guard abs(wrap(shift.phasePS-predicted))<=5,shift.phasePS*predicted>0,
+                  abs(final.difference.phasePS)<=4,
+                  final.difference.blocksPS.allSatisfy({abs($0)<=12}) else {throw Reject.residual}
+        }
+    }
     /// Infer direction and local sensitivity from the isolated +100 ps
     /// command. Use the absolute code offset from zero when the correction
     /// crosses the end of the DAC range. The final packet is independent.

@@ -79,6 +79,9 @@ struct Trial {
     uint32_t prior=0,code=0,reads=0,writes=0,ready=0,checks=0,at=0,last=0;
     uint64_t elapsed=0;
     bool restored=false;
+    // Only an admitted Live feedback step can use a previous correction.
+    bool refine=false;
+    int32_t correctionFS=0;
     bool fail(Error why) {if (error==Error::none) error=why;return false;}
     bool good() const {
         const bool set=code!=prior;
@@ -207,12 +210,23 @@ struct Set {
         if (!valid || !PXIeSharedClock || !pci || !online || !r.request.valid(source) ||
             r.error!=Error::none || r.restored || r.reads || r.writes || r.checks || r.code ||
             (r.request.step()==1)!=(r.prior==0)) return r.fail(Error::target);
+        if (r.refine && (r.request.step()!=3 || r.request.fs() < -16000 || r.request.fs()>16000 ||
+            (source ? r.correctionFS!=0:!r.request.fs()) ||
+            r.correctionFS < -200000 || r.correctionFS>200000)) return r.fail(Error::target);
         if (!r.scale.load(cal) || (source && r.prior && r.prior!=r.scale.zero) ||
             (!source && r.request.step()==2 && r.prior!=r.scale.zero) ||
-            (!source && r.request.step()==3 && r.prior!=r.scale.code(r.scale.zero,testFS)))
+            (!source && r.request.step()==3 && !r.refine && r.prior!=r.scale.code(r.scale.zero,testFS)) ||
+            (!source && r.refine && r.prior!=r.scale.code(r.scale.code(r.scale.zero,testFS),r.correctionFS)))
             return r.fail(Error::calibration);
         r.code=r.scale.code(r.prior,r.request.fs());
         if (!r.code) return r.fail(Error::calibration);
+        if (r.refine && !source) {
+            // A small feedback step must stay on the same physical branch.
+            const int64_t motion=(int64_t(r.code)-r.prior)*r.scale.stepAS;
+            const int64_t error=motion-int64_t(r.request.fs())*1000;
+            if (!motion || error < -int64_t(r.scale.stepAS) || error>r.scale.stepAS)
+                return r.fail(Error::calibration);
+        }
         start=timer.nowUS();
         if (!live() || !config(0)) return r.fail(Error::pci);
         pci->ConfigurationWrite16(4,2);

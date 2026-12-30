@@ -353,7 +353,9 @@ struct DeskLiveReferenceButton:View {
         if stopping {return L("Stopping…")}
         if let mode=pilotMode {
             if mode == .detector {
-                return pilotStage==4 ? L("Verifying 128 shared triggers…"):L("Internal timing · {0} / 3",max(1,pilotStage))
+                if pilotStage==5 {return L("Verifying 128 shared triggers…")}
+                if pilotStage==4 {return L("Checking the fine adjustment…")}
+                return L("Internal timing · {0} / 3",max(1,pilotStage))
             }
             if mode == .stability {
                 return pilotStage<2 ? L("Verifying the backplane · factory zero"):L("Verifying the backplane · +100 ps")
@@ -891,7 +893,7 @@ private struct LivePilotPanel:View {
                 return L("Backplane check · +100 ps held")
             }
             return L("Pilot applied · return to zero")
-        case 3:return L("Correction pending verification")
+        case 3,6:return L("Correction pending verification")
         default:return L("Phase setting held · no current evidence")
         }
     }
@@ -911,6 +913,10 @@ private struct LivePilotPanel:View {
                        String(format:"%+.2f",last.difference.phasePS))).font(.caption.monospacedDigit())
                 Text(L("Pilot response {0} ps · adjustment {1} ps",String(format:"%+.1f",fit.relativeChange.phasePS),
                        String(format:"%+.2f",Double(fit.commandFS)*0.001))).font(.caption.monospacedDigit())
+                if let fine=d.refinement {
+                    Text(L("Fine adjustment {0} ps",String(format:"%+.2f",Double(fine.commandFS)*0.001)))
+                        .font(.caption.monospacedDigit())
+                }
                 Text(L("Backplane only. Analog input and probe delays are not measured."))
                     .font(.caption).foregroundStyle(DeskColor.muted)
             } else if rx.pilotReport?.detector==nil && rx.pilotReport?.stability.isEmpty==false {

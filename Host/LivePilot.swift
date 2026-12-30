@@ -64,18 +64,19 @@ enum LivePilot {
                   source==plan.source.id,listener==plan.listener.id,!plan.source.diagnostic,
                   let front=plan.source.io.frontPreset,front==plan.listener.io.frontPreset,
                   let d=detector,d.held,d.rejection==nil,let ref=d.reference,
-                  controls.count==4,let pair=controls.last,pair.count==2,controls[2].count==2,
+                  controls.count==(d.refinement==nil ? 4:5),let pair=controls.last,pair.count==2,
+                  let previous=controls.dropLast().last,previous.count==2,
                   pair[0].sessionUS>0,pair[0].sessionUS==pair[1].sessionUS,
-                  d.rounds.count==3,d.packets.count==3,let end=d.rounds.last,
-                  d.continuity.count==3,d.triggers.count==5,stability.count==1,stability[0].constant,
+                  d.rounds.count==controls.count-1,d.packets.count==d.rounds.count,let end=d.rounds.last,
+                  d.continuity.count==d.rounds.count,d.triggers.count==controls.count+1,stability.count==1,stability[0].constant,
                   stability[0].ticksFromFirst==[Int](repeating:0,count:128) else {return nil}
-            let timing=try ClockDetector.Continuity(d.packets[2])
+            let timing=try ClockDetector.Continuity(d.packets[d.packets.count-1])
             guard timing.firstTick==ref.firstTick,timing.fractionalPS==ref.fractionalPS,
                   let last=d.triggers.last?.arms.last,let tx=last.sourceREF,let rx=last.listenerREF,
                   Int64(rx)-Int64(tx)==ref.triggerTick else {return nil}
             let scan=try Chassis.scan()
             for (i,c) in pair.enumerated() {
-                let prev=controls[2][i]
+                let prev=previous[i]
                 guard c.id==plan.devices[i],c.step==4,c.role==i+1,c.writes==0,
                       c.words.count==16,c.words[15]==UInt64(front.field),
                       c.id==prev.id,c.code==prev.code,c.ordinal==prev.ordinal+128,
@@ -85,7 +86,7 @@ enum LivePilot {
                 guard c.matches(p),p["PCICommand"]==0,p["LiveRefInFlight"]==0,
                       p["LiveRefVerifiedThrough"]==p["LiveRefOrdinal"],(p["LiveRefOrdinal"] ?? -1)>=c.ordinal,
                       p["SyncPulseSequence"]==prev.sequence,p["SyncPulseRoute"]==c.role,
-                      p["SyncPulseCheckpoint"]==3,p["SyncPulseOrdinal"]==prev.ordinal,
+                      p["SyncPulseCheckpoint"]==prev.step,p["SyncPulseOrdinal"]==prev.ordinal,
                       p["SyncPulseIndex"]==33,p["SyncPulseGates"]==5,p["SyncPulseRestored"]==1,
                       p["SyncPulseFailure"]==0,p["SyncPulseRetained"]==0 else {return nil}
             }

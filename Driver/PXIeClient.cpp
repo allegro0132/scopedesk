@@ -984,6 +984,9 @@ static kern_return_t adjustLivePhase(PXIeClient_IVars *client,PXIeProbe *probe,I
     auto &state=s->livePhase;
     auto &book=s->liveRef;
     if (!PXIeSharedClock || !s->analog || !state.accepts(book,q)) return kIOReturnNotReady;
+    if ((q.refine() || (state.step==6 && q.step()==4)) &&
+        (!s->syncPulse.witnessed(state) || book.lastReference<=s->syncPulse.reference))
+        return kIOReturnNotReady;
     if ((q.step()==3 || q.step()==4) && book.diagnosticBus &&
         !pxieLiveStepPilot(book.acceptedBus) &&
         (book.acceptedBus!=pxieLiveBusKey(PXIeLiveBusSource,0,0,20) ||

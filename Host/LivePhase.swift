@@ -4,7 +4,18 @@ import Foundation
 /// A stopped, verified shared arm is the unit of admission. Never infer a
 /// pair from matching port numbers or from absolute clock counter values.
 struct LivePhaseIntent:Sendable {
-    enum Action:Int,Sendable {case center=1,pilot,correct,check,home}
+    enum Action:Int,Sendable {
+        case center=1,pilot,correct,check,home,refine
+        var changesPhase:Bool {self == .correct || self == .refine}
+        func follows(_ step:Int)->Bool {
+            switch self {
+            case .refine:return step==3
+            case .check:return step==3 || step==6
+            case .home:return (1...4).contains(step) || step==6
+            default:return step==rawValue-1
+            }
+        }
+    }
     let id:FleetBinding
     let role,ordinal,sequence,previous,fs,preset,route,listener,previousStep:Int
     let readyUS,reference,token,sessionUS:UInt64
@@ -17,7 +28,7 @@ struct LivePhaseIntent:Sendable {
         let last=p["LivePhaseStep"] ?? 0
         let sequence=p["LivePhaseSequence"] ?? 0
         let old=p["LivePhaseCode"] ?? 0
-        let active=(1...4).contains(last)
+        let active=(1...4).contains(last) || last==6
         guard id.valid,p["LivePhaseProtocol"]==PXIeLivePhaseVersion,p["LiveBusProtocol"]==PXIeLiveBusProtocol,
               p["PCICommand"]==0,p["LiveRefReady"]==1,p["LiveRefRestored"]==1,p["LiveRefFailure"]==0,
               p["LiveRefRetained"]==0,p["LiveRefInFlight"]==0,p["LiveRefAbandoned"]==0,
@@ -28,12 +39,12 @@ struct LivePhaseIntent:Sendable {
               let listener=p["LiveBusListener"],let ready=p["LiveBusReadyUS"],ready>=0,
               let band=p["LiveRefBand"],[20,175,300].contains(band),
               let front=TomicFrontPreset(rangeMV:1000,bandMHz:band),
-              (0...5).contains(last),(0..<Int(UInt32.max)).contains(sequence),
+              (0...6).contains(last),(0..<Int(UInt32.max)).contains(sequence),
               (p["LivePhaseActive"] ?? 0)==(active ? 1:0),(p["LivePhaseFailure"] ?? 0)==0,
               sequence==0 ? (last==0 && old==0):
                 (last>0 && (1..<65535).contains(old) && p["LivePhaseRestored"]==1),
-              active ? (p["LivePhaseRole"]==role && (action == .home || step==last+1)):action == .center,
-              (action == .correct)==(correctionFS != nil),(-200000...200000).contains(correctionFS ?? 0) else {
+              active ? (p["LivePhaseRole"]==role && action.follows(last)):action == .center,
+              action.changesPhase==(correctionFS != nil),(-200000...200000).contains(correctionFS ?? 0) else {
             throw Self.invalid
         }
         let session=action == .center ? ready:p["LivePhaseSessionUS"] ?? 0
@@ -45,6 +56,14 @@ struct LivePhaseIntent:Sendable {
                   p["LiveRefRecordOK"]==1,p["LiveRefSlotOK"]==1,
                   n>(p["LivePhaseOrdinal"] ?? 0),ticks>(p["LivePhaseReference"] ?? 0)
             else {throw Self.invalid}
+        }
+        if action == .refine || (last==6 && action == .check) {
+            guard p["SyncPulseProtocol"]==PXIeSyncPulseVersion,p["SyncPulseSequence"]==sequence,
+                  p["SyncPulseCheckpoint"]==last,p["SyncPulseIndex"]==33,p["SyncPulseRoute"]==role,
+                  p["SyncPulseRestored"]==1,p["SyncPulseFailure"]==0,p["SyncPulseRetained"]==0,
+                  let previousOrdinal=p["LivePhaseOrdinal"],previousOrdinal>0,previousOrdinal<n,
+                  n-previousOrdinal==(action == .refine ? 4:128),source==test,
+                  code==pxieLiveBusKey(UInt32(role),0,0,20) else {throw Self.invalid}
         }
         let fs=source ? 0:action == .pilot ? 100000:correctionFS ?? 0
         let token=pxieLivePhaseToken(count,UInt32(role),UInt32(step),Int32(fs))
@@ -63,7 +82,7 @@ struct LivePhaseIntent:Sendable {
         else {throw Self.invalid}
     }
     func validate(_ p:[String:Int])throws {
-        let q=try Self(p,id:id,source:role==1,action:action,correctionFS:action == .correct ? fs:nil)
+        let q=try Self(p,id:id,source:role==1,action:action,correctionFS:action.changesPhase ? fs:nil)
         guard q.token==token,q.sequence==sequence,q.previous==previous,q.reference==reference,
               q.sessionUS==sessionUS,q.readyUS==readyUS,q.listener==listener,q.route==route,q.preset==preset,
               q.diagnostic==diagnostic,q.previousStep==previousStep else {throw Self.invalid}
@@ -82,13 +101,17 @@ struct LivePhaseReceipt:Sendable,Encodable {
     let physicalPhaseMeasured=false
     init(_ v:[UInt64],intent q:LivePhaseIntent,phase scale:TomicClockPhase,hash:String)throws {
         let err=OscillatorReceipt.invalid
-        let k=q.action == .home ? 1:q.action.rawValue
+        let k=q.action == .home ? 1:q.action == .refine ? 3:q.action.rawValue
         let prior=k==1 ? 0:q.previous
         let wire=try OscillatorReceipt.wire(card:q.role==1 ? "A":"B",step:k,requestedFS:q.fs)
         let next=try OscillatorReceipt.target(scale,current:prior,fs:q.fs)
         let pilot=try OscillatorReceipt.target(scale,current:scale.zero,fs:100000)
+        if q.action == .refine && q.role==2 {
+            let motion=(next-prior)*scale.stepAS
+            guard motion != 0,abs(motion-q.fs*1000)<=scale.stepAS,abs(q.fs)<=16000 else {throw err}
+        }
         guard hash.utf8.count==64,hash.utf8.allSatisfy({(48...57).contains($0) || (97...102).contains($0)}),
-              k==1 || (q.role==1 || k==2 ? prior==scale.zero:k==4 || prior==pilot),
+              k==1 || (q.role==1 || k==2 ? prior==scale.zero:k==4 || q.action == .refine || prior==pilot),
               v.count==16,v[0]==UInt64(PXIeStampAPI),v[1]==q.id.registryID,v[2]==wire,v[3]==q.reference,
               v[4]==UInt64(scale.zero)|(UInt64(scale.stepAS)<<32),v[5]==UInt64(prior)|(UInt64(next)<<32),
               v[7]>>32==2,v[8]<1500000,v[9]==0x100000001,v[10]==0,v[11]==0,v[12]==q.token,
@@ -212,7 +235,7 @@ struct SyncPulseIntent:Sendable {
         let selected=previous==2 ? 8:2
         guard p["SyncPulseProtocol"]==PXIeSyncPulseVersion,(0...2).contains(previous),
               last != seq || previous==(paired ? q.role:0),p["LivePhaseActive"]==1,
-              ((1...2).contains(q.previousStep) || (paired && q.previousStep==3)),
+              ((1...2).contains(q.previousStep) || (paired && (q.previousStep==3 || q.previousStep==6))),
               seq>0,p["LivePhaseOrdinal"]==q.ordinal,
               p["LivePhaseReference"]==Int(q.reference),p["LiveRefSlots"]==1,q.readyUS>0,
               p["LiveRefBand"]==20,p["LiveRefTest"]==(source ? 1:0),

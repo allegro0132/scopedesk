@@ -521,6 +521,10 @@ extension FleetDesktopTests {
             points[16]=(base*sign+1,-4,128)
             let summary=try ClockDetector.Continuity(points)
             precondition(summary.firstTick==base*sign && summary.fractionalPS==4674-2.0/32)
+            let moved=try ClockDetector.Continuity(Array(repeating:(base*sign+1,-4,234),count:33))
+            try moved.verifyMotion(from:summary,predictedPS:108)
+            requireFailure {try moved.verifyMotion(from:summary,predictedPS:-292)}
+            requireFailure {try moved.verifyMotion(from:summary,predictedPS:508)}
             precondition(summary.coarseChanges==1 && summary.sampleChanges==0 && summary.spanPS==2)
             points[19]=(base*sign,11,127)
             requireFailure {try ClockDetector.Continuity(points)}
@@ -593,17 +597,17 @@ extension FleetDesktopTests {
         let v:[UInt64]=[UInt64(PXIeStampAPI),q.id.registryID,try q.token(1),q.reference,
                        pair(q.ordinal,q.code),pair(73,171),pair(305298,98),pair(12000,1300),
                        2<<61|start,3<<61|ref,7<<61|(ref+195),5<<61|delayed,4<<61|519,
-                       pair(3,21),pair(0x08027fff,0x420),q.sessionUS]
+                       pair(3,21),pair(0x09027fff,0x420),q.sessionUS]
         func parse(_ x:[UInt64])throws->SyncPulseReading {
             try SyncPulseReading(x,intent:q,index:1,bounds:scale,after:q.reference)
         }
         let x=try parse(v)
         precondition(x.rawCode==101 && x.phase==5 && !x.clipped && x.reference==ref && x.units==305298)
         var noEcho=v
-        noEcho[14]=pair(0x08007fff,0x420)
+        noEcho[14]=pair(0x09007fff,0x420)
         let silent=try parse(noEcho)
         precondition(x.armEcho==2 && silent.armEcho==0)
-        for proof in [0x7fff,0x08017fff,0x08037fff,0x08047fff,0x06027fff,0x07027fff] {
+        for proof in [0x7fff,0x09017fff,0x09037fff,0x09047fff,0x08027fff,0x06027fff,0x07027fff] {
             var invalid=v;invalid[14]=pair(proof,0x420)
             requireFailure {try parse(invalid)}
         }
@@ -631,7 +635,7 @@ extension FleetDesktopTests {
             var msg=v
             let echo=audible ? (source ? 2:8):0
             let route=(source ? (audible ? 0x50:0x10):0x20)|echo
-            msg[14]=pair(0x08007fff|(route<<16),0x420)
+            msg[14]=pair(0x09007fff|(route<<16),0x420)
             msg[2]=try dual.token(1)
             let read=try SyncPulseReading(msg,intent:dual,index:1,bounds:scale,after:q.reference)
             precondition(read.armEcho==echo && read.txEcho==(source && audible ? 0x102:0))
@@ -688,7 +692,7 @@ extension FleetDesktopTests {
         let scale=TomicClockPhase(numeric:data)!
         let hash=String(repeating:"8",count:64)
         func reply(_ q:Intent)throws->LivePhaseReceipt {
-            let step=q.action == .home ? 1:q.action.rawValue
+            let step=q.action == .home ? 1:q.action == .refine ? 3:q.action.rawValue
             let before=step==1 ? 0:q.previous
             let after=try OscillatorReceipt.target(scale,current:before,fs:q.fs)
             let write=after != before
@@ -710,12 +714,14 @@ extension FleetDesktopTests {
         }
         let cards=[plan.source,plan.listener]
         var props=[[String:Int](),[String:Int]()]
-        let sequence:[Action]=[.center,.pilot,.correct,.check,.home,.center,.pilot,.home]
+        let sequence:[Action]=[.center,.pilot,.correct,.check,.home,.center,.pilot,.home,
+                               .center,.pilot,.correct,.refine,.check,.home]
         for (k,action) in sequence.enumerated() {
-            let correction=action == .correct ? -146730:nil
+            let correction=action == .correct ? -146730:action == .refine ? 9200:nil
             var pair=[Intent]()
             for (j,card) in cards.enumerated() {
-                let ordinal=9+54*j+k
+                let offset=k+(k>=11 ? 3:0)+(k>=12 ? 127:0)
+                let ordinal=9+54*j+offset
                 var d=props[j]
                 let update:[String:Int]=[
                     "LivePhaseProtocol":Int(PXIeLivePhaseVersion),"LiveBusProtocol":Int(PXIeLiveBusProtocol),
@@ -723,9 +729,30 @@ extension FleetDesktopTests {
                     "LiveRefRetained":0,"LiveRefInFlight":0,"LiveRefAbandoned":0,
                     "LiveRefFrontReleased":1,"LiveRefPinsReleased":1,"LiveRefOrdinal":ordinal,
                     "LiveRefVerifiedThrough":ordinal,"LiveRefReference":944765*ordinal,"LiveBusHit":Int(card.io.key),
-                    "LiveBusListener":63+k,"LiveBusReadyUS":567891+k,"LiveRefBand":card.io.bandwidth,
+                    "LiveBusListener":63+offset,"LiveBusReadyUS":567891+k,"LiveRefBand":card.io.bandwidth,
                     "LiveRefIO":Int(card.io.key),"LiveRefRecordOK":1,"LiveRefSlotOK":1,"LiveRefTest":0]
                 d.merge(update){_,v in v}
+                if action == .refine || (action == .check && k>=12) {
+                    d["LiveRefTest"]=j==0 ? 1:0
+                    d["SyncPulseProtocol"]=Int(PXIeSyncPulseVersion)
+                    d["SyncPulseSequence"]=d["LivePhaseSequence"]
+                    d["SyncPulseRoute"]=j+1
+                    d["SyncPulseCheckpoint"]=d["LivePhaseStep"]
+                    d["SyncPulseIndex"]=33
+                    d["SyncPulseRestored"]=1
+                    d["SyncPulseRetained"]=0
+                    d["SyncPulseFailure"]=0
+                    for key in ["LivePhaseOrdinal","SyncPulseSequence","SyncPulseProtocol","SyncPulseIndex",
+                                "SyncPulseCheckpoint","SyncPulseRoute","SyncPulseRestored","SyncPulseFailure","SyncPulseRetained"] {
+                        var bad=d;bad[key,default:0]+=1
+                        requireFailure {try Intent(bad,id:card.id,source:j==0,action:action,correctionFS:correction)}
+                    }
+                    if action == .refine && j==1 {
+                        for n in [0,16001,-16001] {
+                            requireFailure {try Intent(d,id:card.id,source:false,action:.refine,correctionFS:n)}
+                        }
+                    }
+                }
                 if action == .home && k==7 {
                     for field in ["LiveBusHit","LiveBusListener","LiveBusReadyUS","LiveRefRecordOK","LiveRefSlotOK"] {d[field]=0}
                     d["LiveRefReference"]=props[j]["LivePhaseReference"]
@@ -757,7 +784,7 @@ extension FleetDesktopTests {
             try pair[0].paired(with:pair[1])
             requireFailure {try pair[1].paired(with:pair[0])}
         }
-        print("Live physical clock control · 16 receipts, 256 word corruptions, role, quiet restore and freshness gates passed")
+        print("Live physical clock control · 28 receipts, 448 word corruptions, single refinement, role, quiet restore and freshness gates passed")
     }
     static func desktopPairLaunch(_ leader:FleetBinding) async throws {
         let peer=FleetBinding(switchID:77,controller:78,port:10,registryID:457,serviceID:274,bdf:"36:0:0")

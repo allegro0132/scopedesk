@@ -61,6 +61,8 @@
   "No active phase adjustment": "尚未调相",
   "Factory zero set": "已设置原厂零点",
   "Pilot applied · return to zero": "已试调，请恢复零点",
+  "Fine adjustment {0} ps": "二次微调 {0} ps",
+  "Checking the fine adjustment…": "正在独立复核微调结果…",
   "Correction pending verification": "校正后尚未复核",
   "Phase setting held · no current evidence": "保留当前相位，缺少本次实测凭据",
   "Pilot response {0} ps · adjustment {1} ps": "试调响应 {0} ps · 补偿 {1} ps",

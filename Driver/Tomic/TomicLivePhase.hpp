@@ -14,18 +14,21 @@ struct Ticket {
     int32_t fs() const {return int32_t(wire&0x7ffffu)-200000;}
     bool source() const {return role()==PXIeLiveBusSource;}
     bool home() const {return step()==5;}
+    bool refine() const {return step()==6;}
     bool valid() const {
         return wire && pxieLivePhaseToken(ordinal(),role(),step(),fs())==wire;
     }
     Request request() const {
-        return {uint64_t(PXIeClockAlignTag|(home()?1u:step()))<<32 | uint32_t(fs()+200000)};
+        return {uint64_t(PXIeClockAlignTag|(home()?1u:refine()?3u:step()))<<32 | uint32_t(fs()+200000)};
     }
 };
 struct Session {
     uint32_t step=0,role=0,ordinal=0,current=0,sequence=0;
     uint64_t reference=0,sessionUS=0;
     uint64_t pending=0;
-    bool active() const {return step && step<5;}
+    int32_t correctionFS=0;
+    bool active() const {return (step && step<5) || step==6;}
+    unsigned checkpoint() const {return step==6 ? 4u:step;}
     template<class Journal>
     bool accepts(const Journal &book,Ticket q) const {
         if (!q.valid() || pending || sequence==UINT32_MAX || !book.pending || q.ordinal()!=book.ordinal ||
@@ -40,7 +43,14 @@ struct Session {
             (!q.source() && book.busListener!=book.ordinal) || pxieLiveBusRole(book.acceptedBus)!=q.role() ||
             !book.lastReference || book.lastReference<=reference || book.ordinal<=ordinal) return false;
         if (q.step()==1) return !active();
-        return active() && q.role()==role && q.step()==step+1 && current;
+        if (!active() || q.role()!=role || !current) return false;
+        if (q.refine() || step==6) {
+            if (book.stopped.fromPair || book.stopped.records!=1 || book.diagnosticBus!=q.source() ||
+                book.acceptedBus!=pxieLiveBusKey(role,0,0,20)) return false;
+            return q.refine() ? step==3 && book.ordinal-ordinal==4 :
+                   q.step()==4 && book.ordinal-ordinal==128;
+        }
+        return q.step()==step+1;
     }
     template<class Journal>
     bool begin(const Journal &book,Ticket q,Trial &r) {
@@ -49,6 +59,8 @@ struct Session {
         r=Trial{};
         r.request=q.request();
         r.prior=r.request.step()==1 ? 0:current;
+        r.refine=q.refine();
+        r.correctionFS=q.refine() ? correctionFS:0;
         return true;
     }
     // A failed attempt invalidates this binding in the caller. Never
@@ -56,8 +68,10 @@ struct Session {
     template<class Journal>
     bool finish(const Journal &book,Ticket q,const Trial &r) {
         if (pending!=q.wire || !q.valid() || q.ordinal()!=book.ordinal || q.request().wire!=r.request.wire ||
+            r.refine!=q.refine() || (q.refine() && r.correctionFS!=correctionFS) ||
             !r.good() || (r.request.step()==1 ? r.prior!=0:r.prior!=current) ||
             (q.source() && r.code!=r.scale.zero)) return false;
+        correctionFS=q.step()==3 ? q.fs():0;
         step=q.step();role=q.role();ordinal=q.ordinal();current=r.code;
         reference=book.lastReference;
         if (q.step()==1) sessionUS=book.busReadyUS;

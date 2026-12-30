@@ -1,0 +1,306 @@
+{
+  "extensionBuild": 371,
+  "connection": "PXI_Clk10 and PXI_Trig0, external inputs disconnected",
+  "analog": "DC 1 Mohm, 1 Vpp, 20 MHz, CH 1 falling +40 mV on source, internal step",
+  "calibration": "Common internal pulse, modulo 400 ps, no aperture measurement",
+  "directions": [
+    {
+      "source": 3,
+      "listener": 2,
+      "beforePS": 125.3007,
+      "trialPS": -166.9184,
+      "responsePS": 107.7809,
+      "commandFS": 154859,
+      "heldCode": 36484,
+      "finalPS": -0.6884,
+      "blocksPS": [
+        -0.7387,
+        -2.1693,
+        1.3025,
+        -1.1492
+      ],
+      "digitalEvents": 128,
+      "reportedTickChanges": 0,
+      "periodPS": 400,
+      "measuredAperture": false,
+      "refinementFS": 9532,
+      "backplane": {
+        "verifiedPairs": 144,
+        "alignedPairs": 128,
+        "coarsePS": 117599.3115,
+        "validFine": 126,
+        "clippedFine": 2,
+        "offsetRangePS": [
+          111704.1658,
+          117991.5445
+        ],
+        "measuredAperture": false
+      },
+      "held": true,
+      "stages": [
+        {
+          "count": 33,
+          "programmed": [
+            21152,
+            21223
+          ],
+          "relatches": [],
+          "clipped": 0,
+          "medianMasterUS": 1400.5,
+          "maxMasterUS": 1464,
+          "epochChangePS": 0,
+          "phasePS": 125.3007,
+          "blocksPS": [
+            124.8216,
+            123.3406,
+            126.763,
+            126.2783
+          ],
+          "sourcePS": -184.1018,
+          "listenerPS": -58.8011,
+          "continuity": {
+            "coarseChanges": 13,
+            "rmsPS": 2.9504,
+            "sampleChanges": 0,
+            "spanPS": 12.0468
+          }
+        },
+        {
+          "count": 33,
+          "programmed": [
+            21152,
+            26995
+          ],
+          "relatches": [],
+          "clipped": 0,
+          "medianMasterUS": 1389,
+          "maxMasterUS": 1465,
+          "epochChangePS": -107.7806,
+          "phasePS": -166.9184,
+          "blocksPS": [
+            -166.5053,
+            -169.0555,
+            -166.0444,
+            -166.0688
+          ],
+          "sourcePS": -184.102,
+          "listenerPS": 48.9796,
+          "continuity": {
+            "coarseChanges": 14,
+            "rmsPS": 2.9305,
+            "sampleChanges": 0,
+            "spanPS": 12.0468
+          }
+        },
+        {
+          "count": 33,
+          "programmed": [
+            21152,
+            35934
+          ],
+          "relatches": [],
+          "clipped": 0,
+          "medianMasterUS": 1249.5,
+          "maxMasterUS": 1438,
+          "epochChangePS": -265.0201,
+          "phasePS": -9.6789,
+          "blocksPS": [
+            -8.4654,
+            -9.4611,
+            -10.8429,
+            -9.9466
+          ],
+          "sourcePS": -184.7091,
+          "listenerPS": -194.3879,
+          "continuity": {
+            "coarseChanges": 18,
+            "rmsPS": 2.8257,
+            "sampleChanges": 0,
+            "spanPS": 7.9651
+          }
+        },
+        {
+          "count": 33,
+          "programmed": [
+            21152,
+            36484
+          ],
+          "relatches": [],
+          "clipped": 0,
+          "medianMasterUS": 1292,
+          "maxMasterUS": 1451,
+          "epochChangePS": -274.0106,
+          "phasePS": -0.6884,
+          "blocksPS": [
+            -0.7387,
+            -2.1693,
+            1.3025,
+            -1.1492
+          ],
+          "sourcePS": -183.4951,
+          "listenerPS": -184.1836,
+          "continuity": {
+            "coarseChanges": 10,
+            "rmsPS": 2.7207,
+            "sampleChanges": 0,
+            "spanPS": 8.1633
+          }
+        }
+      ],
+      "slope": 1.0779,
+      "targetPS": 254.8531,
+      "checkedSteps": [
+        4,
+        4,
+        4,
+        4,
+        128
+      ],
+      "setpoints": [
+        264
+      ],
+      "tickChanges": [
+        0
+      ],
+      "minorities": [
+        0
+      ],
+      "bandMHz": 20
+    },
+    {
+      "source": 2,
+      "listener": 3,
+      "beforePS": -125.8606,
+      "trialPS": -17.3468,
+      "responsePS": 108.5138,
+      "commandFS": 15985,
+      "heldCode": 27888,
+      "finalPS": -0.515,
+      "blocksPS": [
+        0.3473,
+        0.3466,
+        -2.1302,
+        -0.6241
+      ],
+      "digitalEvents": 128,
+      "reportedTickChanges": 0,
+      "periodPS": 400,
+      "measuredAperture": false,
+      "backplane": {
+        "verifiedPairs": 140,
+        "alignedPairs": 128,
+        "coarsePS": 119599.4848,
+        "validFine": 127,
+        "clippedFine": 1,
+        "offsetRangePS": [
+          113713.7706,
+          119999.4848
+        ],
+        "measuredAperture": false
+      },
+      "held": true,
+      "stages": [
+        {
+          "count": 33,
+          "programmed": [
+            21223,
+            21152
+          ],
+          "relatches": [],
+          "clipped": 0,
+          "medianMasterUS": 1265.5,
+          "maxMasterUS": 1475,
+          "epochChangePS": 0,
+          "phasePS": -125.8606,
+          "blocksPS": [
+            -127.8583,
+            -124.4355,
+            -126.8376,
+            -124.3112
+          ],
+          "sourcePS": -57.2704,
+          "listenerPS": -183.1311,
+          "continuity": {
+            "coarseChanges": 14,
+            "rmsPS": 2.7444,
+            "sampleChanges": 0,
+            "spanPS": 12.0468
+          }
+        },
+        {
+          "count": 33,
+          "programmed": [
+            21223,
+            26960
+          ],
+          "relatches": [],
+          "clipped": 0,
+          "medianMasterUS": 1283.5,
+          "maxMasterUS": 1449,
+          "epochChangePS": -108.5137,
+          "phasePS": -17.3468,
+          "blocksPS": [
+            -18.5853,
+            -17.1042,
+            -17.1288,
+            -16.5693
+          ],
+          "sourcePS": -57.653,
+          "listenerPS": -74.9998,
+          "continuity": {
+            "coarseChanges": 10,
+            "rmsPS": 2.9094,
+            "sampleChanges": 0,
+            "spanPS": 12.0468
+          }
+        },
+        {
+          "count": 33,
+          "programmed": [
+            21223,
+            27888
+          ],
+          "relatches": [],
+          "clipped": 0,
+          "medianMasterUS": 1391.5,
+          "maxMasterUS": 1458,
+          "epochChangePS": -125.3455,
+          "phasePS": -0.515,
+          "blocksPS": [
+            0.3473,
+            0.3466,
+            -2.1302,
+            -0.6241
+          ],
+          "sourcePS": -56.8878,
+          "listenerPS": -57.4027,
+          "continuity": {
+            "coarseChanges": 12,
+            "rmsPS": 3.3451,
+            "sampleChanges": 0,
+            "spanPS": 12.0468
+          }
+        }
+      ],
+      "slope": 1.0852,
+      "targetPS": 115.9813,
+      "checkedSteps": [
+        4,
+        4,
+        4,
+        128
+      ],
+      "setpoints": [
+        116
+      ],
+      "tickChanges": [
+        0
+      ],
+      "minorities": [
+        0
+      ],
+      "bandMHz": 20
+    }
+  ],
+  "returnedToFactoryPhase": true
+}

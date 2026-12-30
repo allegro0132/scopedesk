@@ -3502,7 +3502,13 @@ extension TopazClient {
               card.probe["LivePhaseStepAS"]==scale.stepAS,
               try Chassis.driverBinding(q.id.registryID)==q.id.serviceID else {throw SD200Plan.changed}
         let pilot=try OscillatorReceipt.target(scale,current:scale.zero,fs:q.role==2 ? 100000:0)
-        if q.step==3 {
+        if q.step==6 {
+            guard let prior=card.probe["LivePhasePrevious"],let word=card.probe["LivePhaseAmount"],
+                  (184000...216000).contains(word),q.role==2 ? word != 200000:word==200000 && prior==scale.zero,
+                  q.code==(try OscillatorReceipt.target(scale,current:prior,fs:word-200000)),
+                  abs((q.code-prior)*scale.stepAS-(word-200000)*1000)<=scale.stepAS
+            else {throw SD200Plan.changed}
+        } else if q.step==3 {
             guard card.probe["LivePhasePrevious"]==pilot,let word=card.probe["LivePhaseAmount"],
                   (0...400000).contains(word),q.role==2 || word==200000,
                   q.code==(try OscillatorReceipt.target(scale,current:pilot,fs:word-200000))

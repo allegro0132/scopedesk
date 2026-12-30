@@ -41,21 +41,21 @@ struct Session {
     uint32_t checkpoint=0;
     bool witnessed(const oscillator::live::Session &o) const {
         return !pending && route==o.role && phaseSession && phaseSession==o.sessionUS &&
-            o.step>=1 && o.step<=3 && o.step==checkpoint && index==33 &&
+            ((o.step>=1 && o.step<=3) || o.step==6) && o.checkpoint()==checkpoint && index==33 &&
             o.sequence==sequence && o.reference<reference;
     }
     void accepted(const oscillator::live::Session &o) {
         if (index==1) {
-            if (o.step==1 || !route || phaseSession!=o.sessionUS || checkpoint+1!=o.step) checkpoint=0;
+            if (o.step==1 || !route || phaseSession!=o.sessionUS || checkpoint+1!=o.checkpoint()) checkpoint=0;
             phaseSession=o.sessionUS;
         }
-        if (index==33 && route==o.role && phaseSession && phaseSession==o.sessionUS && o.step==checkpoint+1)
-            checkpoint=o.step;
+        if (index==33 && route==o.role && phaseSession && phaseSession==o.sessionUS && o.checkpoint()==checkpoint+1)
+            checkpoint=o.checkpoint();
         if (index>33) checkpoint=0;
     }
     bool checking(Token t,const oscillator::live::Session &o) const {
-        return o.step==3 && t.role() && t.role()==o.role && t.index()<=33 &&
-            checkpoint==2 && route==o.role && phaseSession && phaseSession==o.sessionUS &&
+        return (o.step==3 || o.step==6) && t.role() && t.role()==o.role && t.index()<=33 &&
+            checkpoint+1==o.checkpoint() && route==o.role && phaseSession && phaseSession==o.sessionUS &&
             (o.sequence==sequence || (o.sequence>sequence && o.sequence-sequence==1 &&
              index==33 && o.reference>reference));
     }

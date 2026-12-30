@@ -350,7 +350,7 @@ def add_events(report):
     docs=d["triggers"]=[]
     first=1
     last=[0,0]
-    for count in (4,4,4,64,64):
+    for count in [4]*len(d["packets"])+[64,64]:
         doc=session()
         docs.append(doc)
         doc.update(source=report["source"],listener=report["listener"],diagnostic=True,arms=[])
@@ -393,7 +393,7 @@ def add_events(report):
             ref=(1<<43)+10000000*c["ordinal"]+j*50018
             c.update(sessionUS=start,reference=ref)
             c["words"][3]=ref
-            if k==3:
+            if k==len(d["packets"]):
                 continue
             packet=d["packets"][k]
             for s,t in zip(packet["reports"][j]["samples"],packet["handoffs"]):
@@ -439,3 +439,74 @@ for path in [
         continue
     raise AssertionError(path)
 print("Backplane epoch: 140 hardware trigger receipts, 64/65 boundary, raw time and DMA checks passed")
+
+def feedback():
+    r=alignment()
+    r["acquisitions"].insert(3,4)
+    d=r["detector"]
+    d["packets"].append(deepcopy(d["packets"][-1]))
+    r["controls"].insert(3,deepcopy(r["controls"][2]))
+    d["rounds"].append(deepcopy(d["rounds"][-1]))
+    d["continuity"].append(deepcopy(d["continuity"][-1]))
+    for k,group in enumerate(d["packets"]):
+        for side,rec in enumerate(group["reports"]):
+            for s in rec["samples"]:
+                w=s["words"]
+                w[14]+=1<<24
+                if k==2 and side:
+                    s["rawCode"]-=2
+                    s["units"]-=2
+                    s["fine"]-=2
+                    s["internalDelayPS"]=400*s["units"]/98
+                    w[6]=pack(s["units"],98)
+                    w[11]-=2
+    for k in (3,4):
+        for j,c in enumerate(r["controls"][k]):
+            step=6 if k==3 else 4
+            previous=r["controls"][k-1][j]["code"]
+            fs=8333 if k==3 and j else 0
+            code=29084 if j else 22000
+            n,seq=(16 if k==3 else 144),4+k
+            c.update(step=step,ordinal=n,sequence=seq,fs=fs,previous=previous,code=code)
+            w=c["words"]
+            w[2]=pack(200000+fs,0x414c4700|(3 if k==3 else 4))
+            w[5]=pack(previous,code)
+            w[12]=pack(0xc7000000|((j+1)<<22)|(step<<19)|(200000+fs),n)
+            w[13]=pack(previous,seq)
+            if k==3:
+                side=d["packets"][3]["reports"][j]
+                side.update(phaseStep=6,phaseSequence=seq,dacCode=code)
+                for s in side["samples"]:
+                    s["words"][2]+=1<<32
+                    s["words"][4]=pack(n,code)
+    add_events(r)
+    data,_=observe(r["controls"][2],[d["packets"][2]],3,True)
+    changed=data["phase"][1]
+    d["rounds"][2].update(listener=dict(level=changed,firstPS=wrap(data["qualificationPS"][1]),**changed),
+                          difference=data["difference"])
+    d["refinement"]=dict(previousPS=133.34,targetPS=141.673,commandFS=8333,localGain=96/98)
+    r["stability"][0]["receiverRequestPS"]=142
+    return r
+
+
+refined=feedback()
+q=inspect(refined)
+assert q["refinementFS"]==8333 and q["heldCode"]==29084 and q["backplane"]["verifiedPairs"]==144
+for path,val in [
+    (("detector","refinement","localGain"),1.0), (("detector","refinement","commandFS"),8332),
+    (("detector","reference","firstTick"),50001), (("controls",3,1,"fs"),0),
+    (("controls",3,1,"step"),3), (("controls",4,0,"ordinal"),143),
+    (("detector","packets",3,"reports",0,"phaseStep"),3),
+    (("detector","packets",3,"reports",1,"samples",17,"words",14),0),
+]:
+    bad=deepcopy(refined)
+    p=bad
+    for name in path[:-1]:
+        p=p[name]
+    p[path[-1]]=val
+    try:
+        inspect(bad)
+    except ValueError:
+        continue
+    raise AssertionError(path)
+print("Clock feedback: 132 pulse pairs, 144 triggers, 5 command proofs and damaged results passed")

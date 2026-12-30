@@ -39,6 +39,14 @@ enum ClockDetector {
             rmsPS=sqrt(deltas.reduce(0.0){$0+($1-mu)*($1-mu)}/Double(points.count))
             guard spanPS<=80 else {throw D.Reject.unstable}
         }
+        /// Compare full sample motion between phases. A one-sample
+        /// discontinuity cannot be disguised by the modulo phase fit.
+        func verifyMotion(from prior:Self,predictedPS:Double)throws {
+            let tick=firstTick-prior.firstTick
+            guard (-2...2).contains(tick),predictedPS.isFinite else {throw D.Reject.drift}
+            let movement=6400*Double(tick)+fractionalPS-prior.fractionalPS
+            guard abs(movement+predictedPS)<=20 else {throw D.Reject.drift}
+        }
         init(_ packet:ClockBridgeReport)throws {
             guard packet.reports.count==2,packet.reports.allSatisfy({$0.samples.count==33}) else {throw D.Reject.count}
             let a=packet.reports[0],b=packet.reports[1]
@@ -60,6 +68,7 @@ enum ClockDetector {
         var triggers=[LiveBusCLI.Result]()
         var reference:LiveBusTiming.Backplane?
         var fit:D.Fit?
+        var refinement:D.Refinement?
         var rejection:String?
         var held=false
         let periodPS=400
@@ -80,7 +89,7 @@ enum ClockDetector {
             for (i,t) in [tx,rx].enumerated() {
                 let c=previous[i],r=packet.reports[i],p=try scan.fleetEndpoint(t.id).probe
                 guard c.id==t.id,t.id==r.id,c.role==t.role,t.role==r.role,t.sessionUS==c.sessionUS,
-                      c.step+1==t.action.rawValue,c.code==t.previous,c.matches(p),c.sequence+1==t.sequence,
+                      action.follows(c.step),c.code==t.previous,c.matches(p),c.sequence+1==t.sequence,
                       t.ordinal==c.ordinal+(action == .check ? 128:4),
                       t.reference>(r.samples.last?.reference ?? .max),
                       p["SyncPulseSequence"]==c.sequence,p["SyncPulseRoute"]==t.role,
@@ -101,7 +110,8 @@ enum ClockDetector {
                   r.samples.enumerated().allSatisfy({ $0.offset+1==$0.element.index }) else {throw D.Reject.count}
             if let prior {
                 let last=prior.reports[i]
-                guard last.id==r.id,last.phaseSequence+1==r.phaseSequence,last.phaseStep+1==r.phaseStep,
+                guard last.id==r.id,last.phaseSequence+1==r.phaseSequence,
+                      Phase(rawValue:r.phaseStep)?.follows(last.phaseStep)==true,
                       last.tableSHA256==r.tableSHA256,last.lower==r.lower,last.upper==r.upper,
                       last.samples.last?.armEcho==r.samples.first?.armEcho,
                       last.samples.last?.txEcho==r.samples.first?.txEcho,
@@ -148,10 +158,10 @@ enum ClockDetector {
             counts.append(count)
             if count==128 {
                 guard let checked=try? LivePilot.Stability(frames.epochs,trial:false,initial:first,
-                    settingPS:Int(setting(controls[2][1]).rounded())) else {throw D.Reject.drift}
+                    settingPS:Int(setting(controls[controls.count-1][1]).rounded())) else {throw D.Reject.drift}
                 stability.append(checked)
                 guard checked.constant else {throw D.Reject.drift}
-                if state.continuity.count==3,let q=state.continuity.last {
+                if (3...4).contains(state.continuity.count),let q=state.continuity.last {
                     state.reference=LiveBusTiming.Backplane(firstTick:q.firstTick,fractionalPS:q.fractionalPS,
                                                           triggerTick:first)
                 }
@@ -160,28 +170,51 @@ enum ClockDetector {
         try step(4)
         try command(.center)
         do {
-            for (stage,action) in [Phase.pilot,.correct,.check].enumerated() {
+            for stage in 0...3 {
                 progress(stage+1)
                 if stop.requested {throw CancellationError()}
+                guard controls.count==stage+1 else {throw bad}
                 let c=controls[stage]
                 let raw=try ClockBridgeReport.run(a,b,count:33,generation:generation,reservation:lock,
                                                    controls:c,stop:stop)
                 let prior=state.packets.last
                 state.packets.append(raw)
                 let summary=try summarize(raw,prior)
-                state.continuity.append(try Continuity(raw))
+                let epoch=try Continuity(raw)
+                state.continuity.append(epoch)
                 state.rounds.append(summary)
-                if stage==1 {
-                    state.fit=try D.Fit(center:state.rounds[0],pilot:summary,actualPS:setting(c[1]))
-                } else if stage==2 {
+                let action:Phase
+                var adjustment:Int?
+                let actual=setting(c[1])
+                switch stage {
+                case 0:action = .pilot
+                case 1:
+                    let fit=try D.Fit(center:state.rounds[0],pilot:summary,actualPS:actual)
+                    try epoch.verifyMotion(from:state.continuity[0],predictedPS:fit.relativeChange.phasePS)
+                    state.fit=fit
+                    adjustment=fit.commandFS
+                    action = .correct
+                case 2:
                     guard let fit=state.fit else {throw bad}
-                    try fit.verify(center:state.rounds[0],pilot:state.rounds[1],final:summary,actualPS:setting(c[1]))
-                    progress(4)
+                    try epoch.verifyMotion(from:state.continuity[1],predictedPS:(actual-fit.pilotPS)*fit.gain)
+                    let refinement=try D.Refinement(fit:fit,center:state.rounds[0],pilot:state.rounds[1],
+                                                    corrected:summary,actualPS:actual)
+                    state.refinement=refinement
+                    adjustment=refinement?.commandFS
+                    action=refinement==nil ? .check:.refine
+                default:
+                    guard let trim=state.refinement else {throw bad}
+                    try epoch.verifyMotion(from:state.continuity[2],predictedPS:(actual-trim.previousPS)*trim.localGain)
+                    try trim.verify(center:state.rounds[0],pilot:state.rounds[1],corrected:state.rounds[2],
+                                    final:summary,actualPS:actual)
+                    action = .check
                 }
-                let next=Next(previous:c,packet:raw,action:action,fs:action == .correct ? state.fit?.commandFS:nil)
-                try step(stage==2 ? 128:4)
+                if action == .check {progress(5)}
+                let next=Next(previous:c,packet:raw,action:action,fs:adjustment)
+                try step(action == .check ? 128:4)
                 if stop.requested {throw CancellationError()}
                 try command(action,proof:next)
+                if action == .check {break}
             }
             guard controls.last?.allSatisfy({$0.step==4 && $0.writes==0})==true else {throw bad}
             state.held=true

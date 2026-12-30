@@ -335,16 +335,16 @@ static void checkpoints() {
         j.acceptedBus=pxieLiveBusKey(role,0,0,20);
         j.diagnosticBus=role==1;j.busListener=3;j.busReadyUS=888;
         cp::Session book{};
-        for (unsigned step=1;step<=3;++step) {
-            o.sequence=step+5;o.step=step;
+        for (unsigned step=1;step<=4;++step) {
+            o.sequence=step+5;o.step=step==4?6:step;
             o.ordinal=j.ordinal=4*step;o.reference=j.lastReference=step*10000;
-            if (step==3) {
+            if (step>=3) {
                 cp::Token t{(uint64_t(o.sequence)<<32)|(role==1?PXIeSyncPulseTx:PXIeSyncPulseRx)|1};
                 auto alt=o;alt.sessionUS++;
                 assert(!book.accepts(t,alt,j));
                 alt=o;alt.sequence+=1;
                 assert(!book.accepts({t.wire+(1ull<<32)},alt,j));
-                auto broken=book;broken.checkpoint=1;
+                auto broken=book;broken.checkpoint=step-2;
                 assert(!broken.accepts(t,o,j));
                 broken=book;broken.index=32;
                 assert(!broken.accepts(t,o,j));
@@ -364,7 +364,7 @@ static void checkpoints() {
         ++o.sessionUS;
         assert(!book.witnessed(o));
     }
-    puts("Clock qualification: zero, pilot and correction require same role, phase session and 33 receipts");
+    puts("Clock qualification: zero, pilot, correction and refinement require same role, phase session and 33 receipts");
 }
 int main() {
     checkpoints();

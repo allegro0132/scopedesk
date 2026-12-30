@@ -240,8 +240,65 @@ static void sharedLive(bool lead,unsigned abortAt,int delta) {
         assert(!phase.active() && phase.current==scale.zero);
     }
 }
+static void feedback(bool source) {
+    using osc::live::Ticket;
+    const unsigned role=source?1:2;
+    const auto cal=makeTable(source);
+    osc::Scale scale;
+    assert(scale.load(cal));
+    for (int fs:{-16001,-16000,-3786,0,9211,16000,16001}) {
+        const auto key=pxieLivePhaseToken(77,role,6,fs);
+        assert((key!=0)==(source ? fs==0:fs && fs>=-16000 && fs<=16000));
+        if (!key) continue;
+        topaz::analog::liveRef::Journal j{};
+        j.pending=true;j.ordinal=77;j.stopped={0,1,false,true,false};
+        j.acceptedBus=pxieLiveBusKey(role,0,0,20);
+        j.diagnosticBus=source;j.busListener=77;j.busReadyUS=888;j.lastReference=12000;
+        osc::live::Session o{};
+        o.sessionUS=13;o.ordinal=73;o.reference=9000;o.step=3;o.role=role;o.sequence=41;
+        o.correctionFS=source?0:154713;
+        o.current=source?scale.zero:scale.code(scale.code(scale.zero,100000),o.correctionFS);
+        Ticket q{key};
+        assert(q.valid() && q.refine() && q.request().step()==3 && o.accepts(j,q));
+        auto bad=o;bad.ordinal--;assert(!bad.accepts(j,q));
+        bad=o;bad.step=6;assert(!bad.accepts(j,q));
+        bad=o;bad.step=2;assert(!bad.accepts(j,q));
+        auto wrong=j;wrong.diagnosticBus=!source;assert(!o.accepts(wrong,q));
+        wrong=j;wrong.stopped.fromPair=true;assert(!o.accepts(wrong,q));
+        osc::Trial r{};
+        assert(o.begin(j,q,r) && r.refine && r.correctionFS==o.correctionFS);
+        if (!source) {
+            for (int fault:{0,1,2,3}) {
+                auto b=r;
+                if (!fault) b.prior++;
+                if (fault==1) b.correctionFS=0;
+                if (fault==2) b.refine=false;
+                if (fault==3) {
+                    b.correctionFS=fs>0 ? -100005:-99993;
+                    b.prior=scale.code(scale.code(scale.zero,100000),b.correctionFS);
+                }
+                Board board;board.check(b,source,cal,false);
+                assert(board.config.empty() && !board.reads);
+            }
+        }
+        Board board;board.check(r,source,cal,true);
+        auto altered=r;altered.refine=false;
+        assert(!o.finish(j,q,altered));
+        assert(o.finish(j,q,r) && o.step==6 && o.active() && o.current==r.code);
+        assert(r.writes==(source?0:5) && o.current==scale.code(r.prior,fs));
+        assert(o.accepts(j,Ticket{pxieLivePhaseToken(77,role,5,0)}));
+        j.lastReference+=9000;
+        for (unsigned n:{4u,64u,127u,128u,129u}) {
+            j.ordinal=j.busListener=77+n;
+            assert(!o.accepts(j,Ticket{pxieLivePhaseToken(j.ordinal,role,6,fs)}));
+            assert(o.accepts(j,Ticket{pxieLivePhaseToken(j.ordinal,role,4,0)})==(n==128));
+        }
+    }
+}
 int main() {
     numeric();
+    feedback(false);feedback(true);
+    puts("Single clock feedback step: command bounds, DAC branch, role and 128 fresh events passed");
     for (int fs:{-200000,-100000,0,147000,200000})
         for (unsigned stop=1;stop<=4;++stop) for (bool src:{false,true}) sharedLive(src,stop,fs);
     puts("Live phase: 80 sessions, stale arms, wrong roles, timeouts, signed pilot and absolute zero return passed");

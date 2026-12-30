@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check 3 x 33 shared TDC returns, all four volatile DAC receipts and the
+"""Check 3 or 4 x 33 shared TDC returns, the volatile DAC receipts and the
 reported 128-event coarse stability result of a completed internal alignment.
 No front-panel measurement is inferred. No driver access is performed.
 """
@@ -54,7 +54,7 @@ def continuity(packet):
 
 
 def check_events(report, packet, alignment):
-    """Join all five bounded driver calls and the final common pulse.
+    """Join the bounded driver calls and the final common pulse.
 
     The REF and fine-event arrays are the same raw headers returned by
     live-bus. Eliminate the independent counter starts before converting
@@ -62,7 +62,8 @@ def check_events(report, packet, alignment):
     """
     from verify_live_bus import audit, MASK, CYCLES
     docs = report["detector"]["triggers"]
-    require([len(d["arms"]) for d in docs]==[4,4,4,64,64], "missing diagnostic trigger receipts")
+    n=len(report["detector"]["packets"])
+    require([len(d["arms"]) for d in docs]==[4]*n+[64,64], "missing diagnostic trigger receipts")
     prior = None
     events = []
     for k,doc in enumerate(docs):
@@ -80,10 +81,10 @@ def check_events(report, packet, alignment):
                             row[name+"Cycle"]["beganUS"]>=prior[name+"Cycle"]["publishedUS"],
                             "trigger batch discontinuity")
             prior=row
-            if k>=3:
+            if k>=n:
                 events.append(row)
-        if k!=3:
-            pair=report["controls"][min(k,3)]
+        if k!=n:
+            pair=report["controls"][min(k,n)]
             for side,c in zip(CYCLES,pair):
                 require(c["ordinal"]==prior[side+"Cycle"]["ordinal"] and c["reference"]==prior[side+"REF"],
                         "command does not match last trigger")
@@ -123,8 +124,44 @@ def check_events(report, packet, alignment):
                 offsetRangePS=[min(delay),max(delay)] if delay else None,measuredAperture=False)
 
 
+def adjustment(previous,fit,checks,trim,after):
+    """Recompute a non-wrapping feedback step from three measurements."""
+    corrected = checks[2][0]
+    measured = checks[3][0]
+    origin = corrected["difference"]["phasePS"]
+    require(4<abs(origin)<=12 and all(x*origin>0 for x in corrected["difference"]["blocksPS"]),
+            "unstable or unnecessary small correction")
+    travel = previous-fit["pilotPS"]
+    predicted = travel*fit["gain"]
+    actual = compare(checks[1][0]["difference"],corrected["difference"])["phasePS"]
+    slope = (predicted+wrap(actual-predicted))/travel if abs(travel)>=50 else fit["gain"]
+    require(0.85<=abs(slope)<=1.15 and slope*fit["gain"]>0,"invalid local gain")
+    close(trim["localGain"],slope)
+    close(trim["previousPS"],previous)
+    command=after["fs"]
+    require(trim["commandFS"]==command and abs(command+origin*1000/slope)<=0.500001,"invalid feedback code")
+    target=previous+command/1000
+    close(trim["targetPS"],target)
+    final=setting(after)
+    require(0.05<=target<=399.95 and abs(final-target)<=0.02,"new DAC branch")
+    for prior,_ in checks[:3]:
+        change=compare(prior["phase"][0],measured["phase"][0])
+        require(change["qualified"] and abs(change["phasePS"])<=12 and
+                max(map(abs,change["blocksPS"]))<=20,"drifting reference after feedback")
+    change=compare(corrected["difference"],measured["difference"])
+    move=(final-previous)*slope
+    end=measured["difference"]
+    require(change["qualified"] and abs(wrap(change["phasePS"]-move))<=5 and
+            change["phasePS"]*move>0 and abs(end["phasePS"])<=4 and
+            max(map(abs,end["blocksPS"]))<=12, "invalid refined residual")
+    return final, move
+
+
 def inspect(report):
-    require(report["mode"]=="clock-align-disconnected" and report["acquisitions"]==[4,4,4,128],
+    trim=report["detector"].get("refinement")
+    stages=[1,2,3,6] if trim is not None else [1,2,3]
+    n=len(stages)
+    require(report["mode"]=="clock-align-disconnected" and report["acquisitions"]==[4]*n+[128],
             "not a completed internal clock alignment")
     for k in ("measuredAperture","absoluteDelayVerified","includesProbesAndAnalogPaths","storedOnDevice"):
         flag(report,k,False)
@@ -137,27 +174,27 @@ def inspect(report):
     require(summary["periodPS"]==400 and summary.get("rejection") is None, "invalid detector result")
     controls=report["controls"]
     packets,rounds=summary["packets"],summary["rounds"]
-    require(len(controls)==4 and len(packets)==len(rounds)==3,"incomplete stages")
+    require(len(controls)==n+1 and len(packets)==len(rounds)==n,"incomplete stages")
     for k,receipts in enumerate(controls):
         phase_pair(receipts)
         for i,c in enumerate(receipts):
-            require(c["step"]==k+1 and c["id"]==report[("source","listener")[i]], "wrong owner or step")
+            require(c["step"]==(stages+[4])[k] and c["id"]==report[("source","listener")[i]], "wrong owner or step")
             if k:
                 p=controls[k-1][i]
                 require(c["previous"]==p["code"] and c["sequence"]==p["sequence"]+1 and
-                        c["ordinal"]==p["ordinal"]+(128 if k==3 else 4) and
+                        c["ordinal"]==p["ordinal"]+(128 if k==n else 4) and
                         all(c[name]==p[name] for name in ("id","role","zero","stepAS","sessionUS","tableSHA256")),
                         "stale or switched controls")
-    require(len(summary["continuity"])==3,"missing continuity proof")
+    require(len(summary["continuity"])==n,"missing continuity proof")
     checks=[]
     for k,packet in enumerate(packets):
         require(len(packet["handoffs"])==33, "detector count")
-        data, stamps=observe(controls[k],[packet],k+1,True)
+        data, stamps=observe(controls[k],[packet],stages[k],True)
         require(data["commonPulse"], "local measurements cannot certify shared capture")
         for side in range(2):
             d=data["phase"][side]
             row=rounds[k][("source","listener")[side]]
-            require(stamps[side][-1]==8 and controls[k+1][side]["reference"]>stamps[side][3] and
+            require(stamps[side][-1] in (8,9) and controls[k+1][side]["reference"]>stamps[side][3] and
                     row["count"]==32, "missing detector sequence")
             if k:
                 require(stamps[side][:3]==checks[k-1][1][side][:3] and stamps[side][4:]==checks[k-1][1][side][4:]
@@ -199,7 +236,7 @@ def inspect(report):
     close(fit["targetPS"],calculated)
     actual=setting(controls[2][1])
     require(abs(actual-calculated)<=0.02 and abs(calculated-target)<0.001,"codes do not match correction")
-    final=checks[-1][0]
+    final=checks[2][0]
     for c in (proof["center"],proof["pilot"]):
         source=compare(c["phase"][0],final["phase"][0])
         require(source["qualified"] and abs(source["phasePS"])<=12 and
@@ -208,17 +245,28 @@ def inspect(report):
     delta=compare(proof["pilot"]["difference"],end)
     require(delta["qualified"] and abs(wrap(delta["phasePS"]-(actual-pilot)*gain))<=15 and
             abs(end["phasePS"])<=12 and max(map(abs,end["blocksPS"]))<=20,"unverified residual")
+    movements=[fit["relativeChange"]["phasePS"],(actual-pilot)*gain]
+    if trim is not None:
+        actual,motion=adjustment(actual,fit,checks,trim,controls[3][1])
+        movements.append(motion)
+        end=checks[-1][0]["difference"]
+    if checks[0][1][0][-1]==9:
+        require("triggers" in summary and "reference" in summary, "missing event evidence")
+        for i,motion in enumerate(movements):
+            a,b=summary["continuity"][i:i+2]
+            change=6400*(b["firstTick"]-a["firstTick"])+b["fractionalPS"]-a["fractionalPS"]
+            require(abs(change+motion)<=20,"whole-period phase error")
     require(len(report["stability"])==1, "stability report")
     z=report["stability"][0]
     require(z["changes"]==z["minority"]==0 and z["ticksFromFirst"]==[0]*128 and
             abs(z["receiverRequestPS"]-actual)<=0.500001,"reference moved")
-    detail={}
+    detail=dict(refinementFS=trim["commandFS"]) if trim else {}
     if "triggers" in summary or "reference" in summary or "firstTick" in summary["continuity"][0]:
         detail["backplane"]=check_events(report,packets[-1],summary["reference"])
     return dict(source=controls[0][0]["id"]["port"],listener=controls[0][1]["id"]["port"],
                 beforePS=origin,trialPS=proof["pilot"]["difference"]["phasePS"],
                 responsePS=proof["relativeChange"]["phasePS"],commandFS=command,
-                heldCode=controls[3][1]["code"],finalPS=end["phasePS"],blocksPS=end["blocksPS"],
+                heldCode=controls[-1][1]["code"],finalPS=end["phasePS"],blocksPS=end["blocksPS"],
                 digitalEvents=128,reportedTickChanges=0,periodPS=400,measuredAperture=False,**detail)
 
 
