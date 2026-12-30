@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""Audit the JSON from a paired Live session (protocol 2).
+
+Read only files named on the command line. Reconstruct both timestamp
+streams, DMA window counts and cross-card handoffs. A matched pair of REF
+events does not measure the time difference between ADC sample apertures.
+"""
+
+import argparse
+import json
+import math
+from pathlib import Path
+from statistics import median
+import sys
+
+from verify_live_reference import _baseline, _cycle, _header, _key, _successor, require
+
+MASK = (1 << 61) - 1
+LIMIT = 152 << 28
+PERIODS = (0, 2500, 5000, 10000, 20000)
+CYCLES = ("source", "listener")
+
+
+def uint(x, end=1 << 64):
+    return type(x) is int and 0 <= x < end
+
+
+def identity(a, b):
+    for k in ("switchID", "controller"):
+        require(uint(a[k]) and a[k] and a[k] == b[k] and uint(b[k]), "different chassis")
+    for k in ("port", "serviceID", "registryID"):
+        require(a[k] != b[k] and all(uint(card[k]) and card[k] for card in (a, b)), "device identity")
+    require(a["bdf"] != b["bdf"] and all(isinstance(card["bdf"], str) and card["bdf"] for card in (a, b)), "BDF")
+
+
+def geometry(points, quarter):
+    before = points * quarter // 4
+    length = 30976 if points == 4096 else 4*points + 256
+    return before, length, (length+4*before)//64, (2*length-4*before)//64 + 9
+
+
+def ticket(doc, rx, test, ordinal, value):
+    points, slots = doc["points"], doc["segments"]
+    quarter = (value >> 53 & 7) - 3
+    tag = 0x58 if test else 0x59
+    hold = 0
+    if slots == 2:
+        tag = 0x5b if test else 0x5a
+        delta = (value >> 56) - tag
+        require(delta in (0, 6, 10, 14, 18), "holdoff index")
+        tag += delta
+        hold = PERIODS[0 if not delta else (delta-2)//4]
+    require(quarter in (1, 2, 3), "position")
+    chan = int(doc["input"] == "CH 1")
+    factor = 10 if doc["input"] == "TRIG" else 1
+    mv = doc["programmedMV"]
+    key = _key(0, True, 0) if rx else _key(chan, doc["rising"], mv / factor)
+    require(not test or mv == (-40 if doc["rising"] else 40), "step target")
+    expected = (tag << 56) | ((3+quarter) << 53) | ((points//4096) << 48) | (ordinal << 16) | key
+    width = 0 if rx or test else value & 0xc00
+    require(value == expected | width, "arm ticket")
+    return quarter, hold
+
+
+def parts(middle, points, quarter, slots, stop):
+    before, length, lead, _ = geometry(points, quarter)
+    start = (middle-lead*8)*8
+    base = (middle-before//2)//16*128
+    witness = base if points == 4096 else (middle//16*16-1024)*8
+    written = stop*64
+    span = (1 << 29)//slots
+
+    def count(pos, n):
+        require(0 <= start <= pos and pos+n <= start+3*length and
+                pos+n <= written <= pos+span, "DMA bounds")
+        boundary = (pos//span+1)*span
+        if pos+n <= boundary:
+            return 1
+        require(max(start, written-span) <= boundary-n and
+                boundary+n <= min(start+3*length, written), "split DMA")
+        return 2
+    require(base <= witness and witness+16640 <= base+length, "witness")
+    return count(base, length) + count(witness, 16640)
+
+
+def segments(p, lo, hi, row, side, q, hold, points):
+    rx = side == "listener"
+    slots = 2 if len(p) == 40 else 1
+    _, _, lead, trail = geometry(points, q)
+    raw = p[16:21]+p[32:37]
+    if slots == 2 and raw[4] >> 61 == 2 and raw[5] >> 61 == 4:
+        raw[4], raw[5] = raw[5], raw[4]
+    refs = []
+    lower, upper = lo[6] & 65535, lo[6] >> 16
+    reads = [lo[37], hi[37]] if slots == 2 else [hi[3]]
+    require(sum(reads) == hi[3], "total reads")
+    stop_at = origin = 0
+    for i in range(slots):
+        words = raw[i*5:i*5+5]
+        tags = [x >> 61 for x in words]
+        if rx:
+            require(tags == [2, 3, 7, 4, 0] and not words[-1], "listener events")
+        else:
+            require(tags[0] == 2 and tags[-1] == 4 and sorted(tags[1:-1]) == [3, 5, 7], "source events")
+        values = {x >> 61: x & MASK for x in words}
+        start, ref, stop = values[2], values[3], values[4]
+        key = side + ("First" if i+1 < slots else "REF")
+        dt = ref-start
+        cursor = p[38 if i else 21]
+        require(0 < start < ref == values[7] == row[key] and uint(row[key]) and
+                dt >= lead and dt+trail <= stop <= dt+trail+8 and cursor <= dt*64, "timestamp")
+        if not i:
+            origin = start
+            require(not p[14] or start-p[14] >= 170001, "prior record")
+        else:
+            require(start >= stop_at and start-refs[-1] >= trail and
+                    ref-refs[-1] >= hold*625//4, "segment spacing")
+        stop_at = start + stop
+        require(ref-origin+trail <= lo[4]*157+512, "time bound")
+        middle = dt*8
+        if not rx:
+            fine = values[5]
+            coarse = (fine >> 12)-ref
+            require(coarse == -19 or 0 <= coarse < 128, "TDC")
+            width = upper-lower
+            fraction = min(max(fine & 255, lower), upper)-lower
+            middle = ((dt*16 + (fine >> 8 & 15))*width - fraction)//(2*width)
+        require(parts(middle, points, q, slots, stop) == reads[i], "physical reads")
+        refs.append(ref)
+    require(p[15] == refs[-1] and (slots > 1 or side+"First" not in row), "last reference")
+    return refs
+
+
+def local(doc, row, side, prior, first):
+    rx = side == "listener"
+    stamp = row["b" if rx else "a"]
+    test = doc["diagnostic"] and not rx
+    slots, points = doc["segments"], doc["points"]
+    hit, cancel = row["hit"], row["cancelled"]
+    n = stamp["ordinal"]
+    c = row[side+"Cycle"]
+    aux = dict(proof=row[side+"Header"], triggered=hit, partial=row["partial"],
+               cycle=c, ordinal=n, diagnosticStepUS=int(test))
+    p, lo, hi = _header(aux)
+    require(hi[0] == 15 and lo[0] == 0x52454631 and len(p) == (40 if slots == 2 else 32) and
+            p[1] == doc[side]["registryID"] and 0 < n < 0xffffffff, "header")
+    quarter, hold = ticket(doc, rx, test, n, p[2])
+    _baseline(p, prior and prior["frame"])
+    _cycle(aux, first)
+    if prior:
+        require(n == prior["frame"]["ordinal"]+1 and p[14] == prior["last"] and
+                _successor(prior["frame"]["cycle"], c) and p[5] == prior["levels"] and
+                p[2] == prior["ticket"] + (1 << 16) and stamp["code"] == prior["route"], "sequence")
+    require(p[14] <= MASK and 60 <= lo[6] & 65535 < lo[6] >> 16 <= 200 and
+            lo[8] == 0xc03 and lo[9] in (2, 0x3c076) and hi[9] in ((0x3c076, 0x3c077) if rx else (0x46,)) and
+            p[10] == 0x10df0003c076 and hi[28] == stamp["code"] and
+            p[26] == (0x10df000010df if rx else 0x11df000010df), "routing or clock")
+    require((not lo[5]) if rx else (0 < lo[5] & 65535 < 4095 and 0 < lo[5] >> 16 < 4095), "DAC")
+    bound = 3700000 if rx else 4000000
+    require(0 < lo[28] < 40000 and 0 < lo[12] <= bound//5000+34 and
+            lo[4] >= lo[28]+(lo[12]-1)*5000-min(32, lo[12]-1)*4000 and
+            lo[4] < bound+20000 and hi[4] >= lo[4] and hi[4] <= 1500000+lo[4], "timing")
+    if test:
+        require(hit and 64 <= p[21] < 1 << 29 and not p[21] % 8 and
+                c["diagnosticBiasUS"] < lo[22] < 50000 and lo[22]+30000 <= lo[4] and
+                8192 <= hi[22] <= 57344, "step")
+        if slots == 2:
+            require(64 <= p[38] and not p[38] % 8 and 30000 <= hi[39] <= 40000 and
+                    lo[22]+30000+hi[39] < lo[39] < lo[22]+85000 and lo[39]+30000 <= lo[4], "second step")
+    else:
+        require(p[22] == 0 and not any(p[38:]) and
+                p[21] == (1 if cancel else 0 if rx or hit else 2), "stop cause")
+    if hit:
+        require(not cancel and not row["partial"] and lo[3] == points//2 and hi[6] == 0x7fff and
+                p[7] == 0x10000000a and hi[8] & 0x400 and not hi[8] & ~0x468 and
+                p[11] == (32 if rx else 40)*slots and 0 < hi[12] < 50000 and not p[13] and
+                p[23] == 0x400000001 and not p[29] and p[30] == slots and 0 < lo[31] < 50000, "transfer")
+        refs = segments(p, lo, hi, row, side, quarter, hold, points)
+    else:
+        require(p[3] == p[11] == hi[12] == lo[31] == 0 and not any(p[15:21]+p[32:]) and
+                p[23] == 0x300000001 and hi[6] == 0x7d7f and p[7] == 0x100000005 and
+                hi[8] & 32 and not hi[8] & ~(0x68 if row["partial"] else 0x28) and
+                p[30] == int(row["partial"]) < slots and 64 <= p[29] < LIMIT and not p[29] % 8 and
+                (not p[13] or p[29] <= p[13] < LIMIT and not p[13] % 8) and
+                not any(side+k in row for k in ("First", "REF")), "quiet state")
+        require(lo[4] < bound if cancel else (3700000 <= lo[4] if rx else 3430000 <= lo[4] < bound), "expiry")
+        refs = []
+    return dict(frame=aux, refs=refs, last=p[15] if hit else p[14], levels=p[5],
+                ticket=p[2], route=stamp["code"], layout=(quarter, hold), reads=hi[3])
+
+
+def audit(doc):
+    identity(doc["source"], doc["listener"])
+    rows = doc["arms"]
+    diag = doc["diagnostic"]
+    trig = doc["input"] == "TRIG"
+    band = doc["bandMHz"]
+    require(type(diag) is bool and type(doc["rising"]) is bool and
+            doc["samplePhaseVerified"] is False and doc["reference"] == "PXI_Clk10" and
+            doc["route"] == "PXI_Trig0" and doc["input"] in ("CH 0", "CH 1", "TRIG") and
+            not (trig and diag) and uint(band) and band in (20, 175, 300) and
+            uint(doc["points"]) and doc["points"] in (4096, 16384, 65536) and
+            uint(doc["segments"]) and doc["segments"] in (1, 2) and
+            type(doc["programmedMV"]) in (int, float) and
+            isinstance(rows, list) and 0 < len(rows) <= (64 if diag else 1000), "session")
+    flags = (20, 175, 300).index(band) << 14
+    permitted = [0x53ac0000 | flags | int(trig) | (n << 2) for n in range(1 if diag else 3)]
+    sequence = reads = partial = cancelled = 0
+    leads, errors, tails, gaps = [], [], [], []
+    prior = [None, None]
+    last = None
+    for i, row in enumerate(rows):
+        a, b = row["a"], row["b"]
+        require(all(uint(v) for m in (a, b) for v in m.values()) and
+                all(type(row[k]) is bool for k in ("hit", "cancelled", "partial")) and
+                (not row["cancelled"] or i+1 == len(rows)), "arm")
+        require(a["code"] in permitted and b["code"] == 0x53ca0000 | flags and
+                a["peerOrdinal"] == b["ordinal"] and a["peerReadyUS"] == b["readyUS"] and
+                (a["readyUS"], a["counter"], a["idleChecks"]) == (0, 0, 2) and
+                a["enableRead"] in (0, 0x2322) and 64 <= b["counter"] < LIMIT and not b["counter"] % 8 and
+                all(not b[k] for k in ("peerOrdinal", "peerReadyUS", "enabledUS", "releasedUS",
+                                       "enableRead", "idleChecks")), "bus ownership")
+        tx, rx = [local(doc, row, side, prior[j], rows[0]["ab"[j]]["ordinal"]) for j, side in enumerate(CYCLES)]
+        require(tx["layout"] == rx["layout"] and len(tx["refs"]) == len(rx["refs"]), "pair geometry")
+        x, y = row["sourceCycle"], row["listenerCycle"]
+        lead = a["enabledUS"]-b["readyUS"]
+        require(y["armedUS"] <= b["readyUS"] <= y["observedUS"] and
+                x["beganUS"] <= a["enabledUS"] <= x["armedUS"] and
+                0 <= lead == row["listenerLeadUS"] <= x["armedUS"]-b["readyUS"] < 250000 and
+                (x["armedUS"] <= y["observedUS"] or row["cancelled"]) and
+                x["observedUS"] <= a["releasedUS"] <= x["capturedUS"] and
+                a["releasedUS"] < b["readyUS"]+4000000, "listener handoff")
+        require(row["hit"] or y["publishedUS"] <= x["observedUS"], "source released while listener armed")
+        trip = row["sourceTripMV"]
+        require(type(trip) in (float, int) and math.isfinite(trip) and
+                abs(trip-doc["programmedMV"]) <= (20 if trig else 2), "comparator estimate")
+        delta = []
+        for pair in zip(tx["refs"], rx["refs"]):
+            if last is not None:
+                left, right = (now-old for now, old in zip(pair, last))
+                require(left > 0 and right > 0 and abs(right-left) <= 1, "relative REF drift")
+                delta.append(right-left)
+            last = pair
+        sequence += int(row["hit"])
+        partial += int(row["partial"])
+        cancelled += int(row["cancelled"])
+        require(uint(row["sequence"]) and row["sequence"] == sequence and
+                all(type(k) is int for k in row["tickErrors"]) and row["tickErrors"] == delta, "pair count")
+        leads.append(lead)
+        errors.extend(delta)
+        reads += tx["reads"] + rx["reads"]
+        if row["hit"]:
+            tails.append(max(x["publishedUS"], y["publishedUS"])-x["observedUS"])
+        if i and rows[i-1]["hit"]:
+            gaps.append(x["armedUS"]-rows[i-1]["sourceCycle"]["observedUS"])
+        prior = tx, rx
+
+    def stats(values):
+        return dict(min=min(values), median=median(values), max=max(values)) if values else None
+
+    return dict(sourcePort=doc["source"]["port"], listenerPort=doc["listener"]["port"],
+                input=doc["input"], edge="rising" if doc["rising"] else "falling",
+                programmedMV=doc["programmedMV"], bandMHz=band, testStep=diag,
+                points=doc["points"], segments=doc["segments"], pretriggerPercent=25*tx["layout"][0],
+                holdoffUS=tx["layout"][1], arms=len(rows), completedPairs=sequence, partialPairs=partial,
+                cancellations=cancelled, recordsPerModule=sequence*doc["segments"],
+                physicalWindowReads=reads, intervals=len(errors),
+                intervalErrorTicks=stats(errors), listenerLeadUS=stats(leads),
+                observedToBothPublishedUS=stats(tails), observedToNextSourceArmUS=stats(gaps),
+                samplePhaseMeasured=False)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("receipts", type=Path, nargs="+")
+    args = parser.parse_args()
+    result = []
+    for path in args.receipts:
+        try:
+            result.append(audit(json.loads(path.read_bytes())))
+        except (KeyError, ValueError, TypeError, IndexError, ArithmeticError, OSError) as e:
+            sys.exit(f"{path.name} rejected: {e}")
+    print(json.dumps(result, indent=2, allow_nan=False))
+
+
+if __name__ == "__main__":
+    main()

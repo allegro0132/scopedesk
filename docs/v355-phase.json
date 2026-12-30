@@ -1,0 +1,601 @@
+{
+  "version": 355,
+  "method": "Disconnected paired Live, PXI_Clk10, PXI_Trig0, volatile phase DAC",
+  "measuredAperture": false,
+  "controls": [
+    {
+      "sourcePort": 2,
+      "action": "center",
+      "receipts": [
+        {
+          "port": 2,
+          "sequence": 1,
+          "ordinal": 4,
+          "role": 1,
+          "step": 1,
+          "fs": 0,
+          "zero": 21223,
+          "stepAS": 17324,
+          "previous": 0,
+          "code": 21223,
+          "reads": 103,
+          "writes": 5,
+          "readyPolls": 16,
+          "elapsedUS": 575067,
+          "derivedSetpointPS": 0.0,
+          "pciAfter": 0,
+          "idleSnapshots": 2,
+          "retained": 0
+        },
+        {
+          "port": 3,
+          "sequence": 1,
+          "ordinal": 4,
+          "role": 2,
+          "step": 1,
+          "fs": 0,
+          "zero": 21152,
+          "stepAS": 17217,
+          "previous": 0,
+          "code": 21152,
+          "reads": 103,
+          "writes": 5,
+          "readyPolls": 16,
+          "elapsedUS": 575097,
+          "derivedSetpointPS": 0.0,
+          "pciAfter": 0,
+          "idleSnapshots": 2,
+          "retained": 0
+        }
+      ]
+    },
+    {
+      "sourcePort": 2,
+      "action": "pilot",
+      "receipts": [
+        {
+          "port": 2,
+          "sequence": 2,
+          "ordinal": 8,
+          "role": 1,
+          "step": 2,
+          "fs": 0,
+          "zero": 21223,
+          "stepAS": 17324,
+          "previous": 21223,
+          "code": 21223,
+          "reads": 84,
+          "writes": 0,
+          "readyPolls": 0,
+          "elapsedUS": 574,
+          "derivedSetpointPS": 0.0,
+          "pciAfter": 0,
+          "idleSnapshots": 2,
+          "retained": 0
+        },
+        {
+          "port": 3,
+          "sequence": 2,
+          "ordinal": 8,
+          "role": 2,
+          "step": 2,
+          "fs": 100000,
+          "zero": 21152,
+          "stepAS": 17217,
+          "previous": 21152,
+          "code": 26960,
+          "reads": 103,
+          "writes": 5,
+          "readyPolls": 16,
+          "elapsedUS": 575176,
+          "derivedSetpointPS": 99.996336,
+          "pciAfter": 0,
+          "idleSnapshots": 2,
+          "retained": 0
+        }
+      ]
+    },
+    {
+      "sourcePort": 2,
+      "action": "home",
+      "receipts": [
+        {
+          "port": 2,
+          "sequence": 3,
+          "ordinal": 12,
+          "role": 1,
+          "step": 5,
+          "fs": 0,
+          "zero": 21223,
+          "stepAS": 17324,
+          "previous": 21223,
+          "code": 21223,
+          "reads": 103,
+          "writes": 5,
+          "readyPolls": 16,
+          "elapsedUS": 575110,
+          "derivedSetpointPS": 0.0,
+          "pciAfter": 0,
+          "idleSnapshots": 2,
+          "retained": 0
+        },
+        {
+          "port": 3,
+          "sequence": 3,
+          "ordinal": 12,
+          "role": 2,
+          "step": 5,
+          "fs": 0,
+          "zero": 21152,
+          "stepAS": 17217,
+          "previous": 26960,
+          "code": 21152,
+          "reads": 103,
+          "writes": 5,
+          "readyPolls": 16,
+          "elapsedUS": 575186,
+          "derivedSetpointPS": 0.0,
+          "pciAfter": 0,
+          "idleSnapshots": 2,
+          "retained": 0
+        }
+      ]
+    },
+    {
+      "sourcePort": 3,
+      "action": "center",
+      "receipts": [
+        {
+          "port": 3,
+          "sequence": 4,
+          "ordinal": 20,
+          "role": 1,
+          "step": 1,
+          "fs": 0,
+          "zero": 21152,
+          "stepAS": 17217,
+          "previous": 21152,
+          "code": 21152,
+          "reads": 103,
+          "writes": 5,
+          "readyPolls": 16,
+          "elapsedUS": 575081,
+          "derivedSetpointPS": 0.0,
+          "pciAfter": 0,
+          "idleSnapshots": 2,
+          "retained": 0
+        },
+        {
+          "port": 2,
+          "sequence": 4,
+          "ordinal": 20,
+          "role": 2,
+          "step": 1,
+          "fs": 0,
+          "zero": 21223,
+          "stepAS": 17324,
+          "previous": 21223,
+          "code": 21223,
+          "reads": 103,
+          "writes": 5,
+          "readyPolls": 16,
+          "elapsedUS": 575070,
+          "derivedSetpointPS": 0.0,
+          "pciAfter": 0,
+          "idleSnapshots": 2,
+          "retained": 0
+        }
+      ]
+    },
+    {
+      "sourcePort": 3,
+      "action": "pilot",
+      "receipts": [
+        {
+          "port": 3,
+          "sequence": 5,
+          "ordinal": 24,
+          "role": 1,
+          "step": 2,
+          "fs": 0,
+          "zero": 21152,
+          "stepAS": 17217,
+          "previous": 21152,
+          "code": 21152,
+          "reads": 84,
+          "writes": 0,
+          "readyPolls": 0,
+          "elapsedUS": 532,
+          "derivedSetpointPS": 0.0,
+          "pciAfter": 0,
+          "idleSnapshots": 2,
+          "retained": 0
+        },
+        {
+          "port": 2,
+          "sequence": 5,
+          "ordinal": 24,
+          "role": 2,
+          "step": 2,
+          "fs": 100000,
+          "zero": 21223,
+          "stepAS": 17324,
+          "previous": 21223,
+          "code": 26995,
+          "reads": 103,
+          "writes": 5,
+          "readyPolls": 16,
+          "elapsedUS": 575414,
+          "derivedSetpointPS": 99.994128,
+          "pciAfter": 0,
+          "idleSnapshots": 2,
+          "retained": 0
+        }
+      ]
+    },
+    {
+      "sourcePort": 3,
+      "action": "home",
+      "receipts": [
+        {
+          "port": 3,
+          "sequence": 6,
+          "ordinal": 25,
+          "role": 1,
+          "step": 5,
+          "fs": 0,
+          "zero": 21152,
+          "stepAS": 17217,
+          "previous": 21152,
+          "code": 21152,
+          "reads": 103,
+          "writes": 5,
+          "readyPolls": 16,
+          "elapsedUS": 574410,
+          "derivedSetpointPS": 0.0,
+          "pciAfter": 0,
+          "idleSnapshots": 2,
+          "retained": 0
+        },
+        {
+          "port": 2,
+          "sequence": 6,
+          "ordinal": 25,
+          "role": 2,
+          "step": 5,
+          "fs": 0,
+          "zero": 21223,
+          "stepAS": 17324,
+          "previous": 26995,
+          "code": 21223,
+          "reads": 103,
+          "writes": 5,
+          "readyPolls": 16,
+          "elapsedUS": 575391,
+          "derivedSetpointPS": 0.0,
+          "pciAfter": 0,
+          "idleSnapshots": 2,
+          "retained": 0
+        }
+      ]
+    }
+  ],
+  "captures": [
+    {
+      "sourcePort": 2,
+      "listenerPort": 3,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": true,
+      "points": 65536,
+      "segments": 1,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 4,
+      "completedPairs": 4,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 4,
+      "physicalWindowReads": 16,
+      "intervals": 3,
+      "intervalErrorTicks": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "listenerLeadUS": {
+        "min": 5676,
+        "median": 6784.0,
+        "max": 118091
+      },
+      "observedToBothPublishedUS": {
+        "min": 8705,
+        "median": 8852.5,
+        "max": 8987
+      },
+      "observedToNextSourceArmUS": {
+        "min": 20960,
+        "median": 21588,
+        "max": 22758
+      },
+      "samplePhaseMeasured": false
+    },
+    {
+      "sourcePort": 2,
+      "listenerPort": 3,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": true,
+      "points": 65536,
+      "segments": 1,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 4,
+      "completedPairs": 4,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 4,
+      "physicalWindowReads": 16,
+      "intervals": 3,
+      "intervalErrorTicks": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "listenerLeadUS": {
+        "min": 5518,
+        "median": 6148.5,
+        "max": 118704
+      },
+      "observedToBothPublishedUS": {
+        "min": 8021,
+        "median": 8343.0,
+        "max": 8975
+      },
+      "observedToNextSourceArmUS": {
+        "min": 20378,
+        "median": 21197,
+        "max": 22518
+      },
+      "samplePhaseMeasured": false
+    },
+    {
+      "sourcePort": 2,
+      "listenerPort": 3,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": true,
+      "points": 65536,
+      "segments": 1,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 4,
+      "completedPairs": 4,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 4,
+      "physicalWindowReads": 16,
+      "intervals": 3,
+      "intervalErrorTicks": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "listenerLeadUS": {
+        "min": 5593,
+        "median": 6109.0,
+        "max": 116198
+      },
+      "observedToBothPublishedUS": {
+        "min": 8184,
+        "median": 8397.0,
+        "max": 8956
+      },
+      "observedToNextSourceArmUS": {
+        "min": 20253,
+        "median": 20590,
+        "max": 21102
+      },
+      "samplePhaseMeasured": false
+    },
+    {
+      "sourcePort": 2,
+      "listenerPort": 3,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": true,
+      "points": 65536,
+      "segments": 2,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 4,
+      "completedPairs": 4,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 8,
+      "physicalWindowReads": 32,
+      "intervals": 7,
+      "intervalErrorTicks": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "listenerLeadUS": {
+        "min": 6444,
+        "median": 6565.5,
+        "max": 117941
+      },
+      "observedToBothPublishedUS": {
+        "min": 12771,
+        "median": 13036.0,
+        "max": 13366
+      },
+      "observedToNextSourceArmUS": {
+        "min": 25394,
+        "median": 26796,
+        "max": 27097
+      },
+      "samplePhaseMeasured": false
+    },
+    {
+      "sourcePort": 3,
+      "listenerPort": 2,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": true,
+      "points": 65536,
+      "segments": 1,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 4,
+      "completedPairs": 4,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 4,
+      "physicalWindowReads": 16,
+      "intervals": 3,
+      "intervalErrorTicks": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "listenerLeadUS": {
+        "min": 5805,
+        "median": 5986.5,
+        "max": 116295
+      },
+      "observedToBothPublishedUS": {
+        "min": 8918,
+        "median": 9004.5,
+        "max": 9119
+      },
+      "observedToNextSourceArmUS": {
+        "min": 21361,
+        "median": 21550,
+        "max": 21765
+      },
+      "samplePhaseMeasured": false
+    },
+    {
+      "sourcePort": 3,
+      "listenerPort": 2,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": true,
+      "points": 65536,
+      "segments": 1,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 4,
+      "completedPairs": 4,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 4,
+      "physicalWindowReads": 16,
+      "intervals": 3,
+      "intervalErrorTicks": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "listenerLeadUS": {
+        "min": 5317,
+        "median": 5585.0,
+        "max": 115848
+      },
+      "observedToBothPublishedUS": {
+        "min": 7689,
+        "median": 7919.5,
+        "max": 8086
+      },
+      "observedToNextSourceArmUS": {
+        "min": 19421,
+        "median": 19584,
+        "max": 19747
+      },
+      "samplePhaseMeasured": false
+    },
+    {
+      "sourcePort": 3,
+      "listenerPort": 2,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": true,
+      "points": 65536,
+      "segments": 2,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 4,
+      "completedPairs": 4,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 8,
+      "physicalWindowReads": 32,
+      "intervals": 7,
+      "intervalErrorTicks": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "listenerLeadUS": {
+        "min": 6189,
+        "median": 6605.5,
+        "max": 115955
+      },
+      "observedToBothPublishedUS": {
+        "min": 12052,
+        "median": 13626.5,
+        "max": 13836
+      },
+      "observedToNextSourceArmUS": {
+        "min": 25441,
+        "median": 26424,
+        "max": 27453
+      },
+      "samplePhaseMeasured": false
+    },
+    {
+      "sourcePort": 3,
+      "listenerPort": 2,
+      "input": "CH 1",
+      "edge": "falling",
+      "programmedMV": 40,
+      "bandMHz": 20,
+      "testStep": false,
+      "points": 65536,
+      "segments": 1,
+      "pretriggerPercent": 50,
+      "holdoffUS": 0,
+      "arms": 1,
+      "completedPairs": 0,
+      "partialPairs": 0,
+      "cancellations": 0,
+      "recordsPerModule": 0,
+      "physicalWindowReads": 0,
+      "intervals": 0,
+      "intervalErrorTicks": null,
+      "listenerLeadUS": {
+        "min": 116802,
+        "median": 116802,
+        "max": 116802
+      },
+      "observedToBothPublishedUS": null,
+      "observedToNextSourceArmUS": null,
+      "samplePhaseMeasured": false
+    }
+  ]
+}

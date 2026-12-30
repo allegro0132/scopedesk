@@ -153,6 +153,8 @@ struct FleetDevice: Equatable, Sendable, Identifiable {
     var supportsClockCheck=false
     var supportsLiveClock=false
     var supportsLiveBus=false
+    var supportsLivePhase=false
+    var livePhaseStep=0
     func supports(_ plan:FleetPlan,_ member:FleetPlan.Member) -> Bool {
         if let settings=member.setup,settings.preset != front {return false}
         if let spec=plan.buffer {

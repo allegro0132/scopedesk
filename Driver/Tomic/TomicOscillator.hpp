@@ -7,8 +7,8 @@
 
 // Single-binding oscillator adjustment for two PXI_Clk10-locked Topaz
 // boards. Never change the mux, oscillator frequency, TClk divider,
-// ADC trim or EEPROM. A change is only possible AFTER an archived,
-// stopped four-record capture. A user client cannot supply a DAC code.
+// ADC trim or EEPROM. Both admission paths require a stopped capture
+// (archived Buffer series or sealed Live pair). No user-supplied DAC code.
 namespace topaz::oscillator {
 
 constexpr bool wiring(bool source,uint64_t base) {return base==(source ? (34u<<8)|2u:3u);}

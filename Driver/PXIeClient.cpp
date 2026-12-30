@@ -497,7 +497,8 @@ struct MethodLock {
                        (s->inputLease.permits(selector) ||
                         (PXIeRollingDivisor(selector) && inputHandoff(s)));
 #ifdef PXIE_FLEET
-        if (flag) flag=s->liveRef.permits(selector);
+        if (flag) flag=s->liveRef.permits(selector) &&
+            !(s->livePhase.active() && (selector==PXIeClockInput || PXIeRollingDivisor(selector)));
 #endif
 #else
         (void)selector;
@@ -803,9 +804,10 @@ static bool publishClockInput(PXIeProbe *probe,const topaz::clockInput::Report &
     }
     return published;
 }
-static bool idleCheckAllowed(PXIeClient_IVars *client,PXIeProbe_IVars *s,bool mailbox=false) {
+static bool idleCheckAllowed(PXIeClient_IVars *client,PXIeProbe_IVars *s,bool mailbox=false,
+                             unsigned preset=PXIeRollingFront) {
     return s->inputLease.fresh() && s->trim && s->trim->ok() && canArmFull(s,false,true,true) &&
-        s->fullPhase==fast::Phase::fresh && s->analog && s->analog->profile.key()==PXIeRollingFront &&
+        s->fullPhase==fast::Phase::fresh && s->analog && preset && s->analog->profile.key()==preset &&
         !s->analog->profile.acMask && !s->analog->profile.loadMask && !s->comparator && !s->jointGate &&
         !s->tick && !s->launch && !s->sense && !s->quarantine && !client->fullMemory && !client->refPage &&
         !client->fullPage && !client->pairPage && !client->full && !client->jointMemory &&
@@ -971,6 +973,66 @@ static kern_return_t checkADCTone(PXIeClient_IVars *client,PXIeProbe *probe,IOUs
     return kIOReturnSuccess;
 }
 
+static kern_return_t adjustLivePhase(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args) {
+    namespace osc=topaz::oscillator;
+    auto *s=probe->ivars;
+    MethodLock lock(s,PXIeLivePhase);
+    if (!lock.flag) return kIOReturnBusy;
+    osc::live::Ticket q{args->scalarInput[2]};
+    if (!q.valid() || args->structureOutput || args->structureOutputMaximumSize ||
+        args->scalarOutputCount!=16) return kIOReturnBadArgument;
+    auto &state=s->livePhase;
+    auto &book=s->liveRef;
+    if (!PXIeSharedClock || !s->analog || !state.accepts(book,q)) return kIOReturnNotReady;
+    const auto preset=s->analog->profile.key();
+    if ((preset!=pxieTomicLivePreset(1000,20) && preset!=pxieTomicLivePreset(1000,175) &&
+         preset!=pxieTomicLivePreset(1000,300)) || (!q.home() && preset!=pxieLiveIOPreset(book.acceptedBus)) ||
+        !idleCheckAllowed(client,s,false,preset) || !s->recordings.canMap() || client->toneBurst)
+        return kIOReturnNotReady;
+    auto pci=s->pci;
+    Port port{pci,0,{}};
+    if (mach_timebase_info(&port.scale)!=KERN_SUCCESS || !port.scale.numer || !port.scale.denom ||
+        !__atomic_load_n(&s->online,__ATOMIC_ACQUIRE) || !pci || pci->Open(probe)!=kIOReturnSuccess)
+        return kIOReturnNotReady;
+    osc::Trial r;
+    const unsigned before=state.current;
+    if (!state.begin(book,q,r)) {pci->Close(probe);return kIOReturnNotReady;}
+    if (validTarget(pci,port.bar,s)) {
+        osc::Set<IOPCIDevice,Port> op{pci,port.bar,port,&s->online,r};
+        op.run(true,q.source(),*s->calibration);
+    } else r.fail(osc::Error::target);
+    pci->Close(probe);
+    if (!__atomic_load_n(&s->online,__ATOMIC_ACQUIRE)) r.fail(osc::Error::disconnected);
+    const bool ok=state.finish(book,q,r);
+    if (!ok) r.fail(osc::Error::target);
+    bool published=false;
+    if (auto m=OSDictionary::withCapacity(24)) {
+        published=put(m,"PXIeLivePhaseStep",q.step()) && put(m,"PXIeLivePhaseRole",q.role()) &&
+            put(m,"PXIeLivePhaseSequence",state.sequence) && put(m,"PXIeLivePhaseActive",state.active()) &&
+            put(m,"PXIeLivePhaseOrdinal",book.ordinal) && put(m,"PXIeLivePhaseReference",book.lastReference) &&
+            put(m,"PXIeLivePhasePrevious",before) && put(m,"PXIeLivePhaseAmount",r.request.amount()) &&
+            put(m,"PXIeLivePhaseZero",r.scale.zero) && put(m,"PXIeLivePhaseStepAS",r.scale.stepAS) &&
+            put(m,"PXIeLivePhaseCode",r.code) && put(m,"PXIeLivePhaseReads",r.reads) &&
+            put(m,"PXIeLivePhaseWrites",r.writes) && put(m,"PXIeLivePhaseReady",r.ready) &&
+            put(m,"PXIeLivePhaseChecks",r.checks) && put(m,"PXIeLivePhaseElapsed",r.elapsed) &&
+            put(m,"PXIeLivePhaseRestored",r.restored) && put(m,"PXIeLivePhaseFailure",uint32_t(r.error)) &&
+            put(m,"PXIeLivePhaseAt",r.at) && put(m,"PXIeLivePhaseLast",r.last) &&
+            probe->SetProperties(m)==kIOReturnSuccess;
+        m->release();
+    }
+    if (!published || !ok) {
+        s->verified=s->compatible=false;
+        s->fullPhase=fast::Phase::fault;
+        return kIOReturnIOError;
+    }
+    r.encode(args->scalarOutput,s->attachment.entry,book.lastReference);
+    args->scalarOutput[12]=q.wire;
+    args->scalarOutput[13]=topaz::dma::pair(before,state.sequence);
+    args->scalarOutput[14]=book.acceptedBus;
+    args->scalarOutput[15]=preset;
+    return kIOReturnSuccess;
+}
+
 static kern_return_t checkTemperature(PXIeClient_IVars *client,PXIeProbe *probe,IOUserClientMethodArguments *args) {
     namespace t=topaz::temperature;
     auto *s=probe->ivars;
@@ -1068,6 +1130,7 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
         !s->liveRef.select(args->scalarInput[2],diagnostic || selector==PXIeLiveRefSelfTest,request,
                           diagnostic ? 0:extra) ||
         (diagnostic && (point.token()!=extra || !point.accepts(request))) ||
+        (request.clockSource() && s->livePhase.active()) ||
         (request.hold || request.batch)!=(client->refMemory!=nullptr) ||
         (request.hold || request.batch)!=(client->refStop!=nullptr))
         return kIOReturnBadArgument;
@@ -1401,6 +1464,9 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             put(fields,"PXIeLiveRefDiscarded",sweep->discarded) &&
             put(fields,"PXIeLiveRefLastMasterUS",sweep->last.masterUS) &&
             put(fields,"PXIeLiveRefLastRead",sweep->last.fault) &&
+            put(fields,"PXIeLiveBusHit",good ? journal.acceptedBus:0u) &&
+            put(fields,"PXIeLiveBusListener",good ? journal.busListener:0u) &&
+            put(fields,"PXIeLiveBusReadyUS",good ? journal.busReadyUS:0u) &&
             put(fields,"PXIeLiveRefReference",journal.lastReference) &&
             put(fields,"PXIeLiveRefRetained",s->quarantine!=nullptr) &&
             put(fields,"PXIeLiveRefRestored",returned && !front.active && capture.restored() && !s->quarantine) &&
@@ -2537,7 +2603,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
         (selector>=PXIeRingFour && selector<=PXIeRingLast);
 #ifdef PXIE_FLEET
     const bool refCall=selector==PXIeLiveRef || selector==PXIeLiveRefSelfTest || selector==PXIeADCMap;
-    sequenced|=refCall || selector==PXIeClockInput || selector==PXIeBoardTemperature || selector==PXIePanelOutput ||
+    sequenced|=refCall || selector==PXIeLivePhase || selector==PXIeClockInput || selector==PXIeBoardTemperature || selector==PXIePanelOutput ||
         selector==PXIeADCTone || selector==PXIeADCToneBurst || selector==PXIeADCTonePage;
 #endif
 #endif
@@ -2699,6 +2765,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
 #ifdef PXIE_FLEET
     if (refCall) return receiveLiveRef(ivars,probe,selector,args);
     if (selector==PXIeClockInput) return checkClockInput(ivars,probe,args);
+    if (selector==PXIeLivePhase) return adjustLivePhase(ivars,probe,args);
     if (selector==PXIeBoardTemperature) return checkTemperature(ivars,probe,args);
     if (selector==PXIeADCTone || selector==PXIeADCToneBurst)
         return checkADCTone(ivars,probe,args,selector==PXIeADCToneBurst);
@@ -3157,6 +3224,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeACBurstProtocol",r->ok() ? uint32_t(PXIeACBurstVersion):0u) &&
                 put(fields,"PXIeADCMapProtocol",r->ok() ? uint32_t(PXIeADCMapVersion):0u) &&
                 put(fields,"PXIePanelOutputProtocol",r->ok() ? uint32_t(PXIePanelVersion):0u) &&
+                put(fields,"PXIeLivePhaseProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLivePhaseVersion):0u) &&
                 put(fields,"PXIeLiveBusProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveBusProtocol):0u) &&
                 put(fields,"PXIeLiveClockProtocol",r->ok() ? 2u:0u) &&
                 put(fields,"PXIeParallelBuffer",r->ok() ? 1u:0u) &&

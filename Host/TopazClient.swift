@@ -3489,6 +3489,32 @@ extension TopazClient {
         return ADCSurvey(screen:screen,burst:receipt)
     }
 
+    func applyLivePhase(_ q:LivePhaseIntent,front:StreamFrontPlan,
+                        lease:FleetCoordinator.Lease)throws->LivePhaseReceipt {
+        guard let module,module==q.id,case let .sharedReference(tx,rx)=lease.operation,
+              lease.devices==[tx,rx],module==(q.role==1 ? tx:rx),!lease.cancelled(tx),!lease.cancelled(rx)
+        else {throw SD200Plan.changed}
+        let scan=try Chassis.scan(),card=try target(scan,cold:false),p=card.probe
+        try q.validate(p)
+        let profile=try front.captureProfile(name,Self.id(card),binding:module.serviceID,row:p)
+        guard let scale=profile.clockPhase,let hash=front.table.sha256,
+              scan.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable && $0.supportsLivePhase}),
+              p["LivePhaseCode"].map({$0==q.previous}) != false,
+              try Chassis.driverBinding(module.registryID)==module.serviceID else {throw SD200Plan.changed}
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        guard try query(conn,card).consumed,!lease.cancelled(module) else {throw SD200Plan.changed}
+        try lease.beginTransfer(module)
+        let words=try call(conn,card,PXIeLivePhase,count:16,sequence:q.token)
+        let report=try LivePhaseReceipt(words,intent:q,phase:scale,hash:hash)
+        let after=try Chassis.scan(),next=try after.fleetEndpoint(module).probe
+        guard try Chassis.driverBinding(module.registryID)==module.serviceID,next["PCICommand"]==0,
+              after.fleetDevices().contains(where:{$0.id==module && $0.liveRefAvailable && $0.supportsLivePhase}),
+              ["LiveRefOrdinal","LiveRefReference","LiveRefVerifiedThrough","LiveRefInFlight","LiveBusHit",
+               "LiveBusReadyUS","LiveBusListener","RollingRound"].allSatisfy({p[$0]==next[$0]}),
+              report.matches(next) else {throw OscillatorReceipt.invalid}
+        return report
+    }
     func temperature(lease:FleetCoordinator.Lease,first:inout Bool)throws->BoardTemperature {
         guard let module,lease.operation == .liveReference,lease.devices==[module],!lease.cancelled(module)
         else {throw SD200Plan.changed}

@@ -1,5 +1,7 @@
 #include "link_bus.hpp"
 #include "../Driver/Tomic/TomicOscillator.hpp"
+#include "../Driver/Tomic/TomicLivePhase.hpp"
+#include "../Driver/Tomic/TomicLiveRef.hpp"
 #include "../Driver/Tomic/TomicFullProtocol.hpp"
 #include <cmath>
 #include <utility>
@@ -179,8 +181,70 @@ static void damaged() {
     b.check(q,false,t,false);
     assert(b.config.empty() && !b.reads);
 }
+static void sharedLive(bool lead,unsigned abortAt,int delta) {
+    using osc::live::Ticket;
+    osc::live::Session phase;
+    topaz::analog::liveRef::Journal book{};
+    const uint32_t role=lead?1:2;
+    const auto t=makeTable(lead);
+    osc::Scale scale;
+    assert(scale.load(t));
+    unsigned count=0;
+    for (unsigned round=0;round<2;++round) {
+        for (unsigned step=1;step<=5;++step) {
+            if (step>abortAt && step<5) continue;
+            const int fs=lead ? 0:step==2 ? 100000:step==3 ? delta:0;
+            const auto wire=[&](uint32_t n) {return Ticket{pxieLivePhaseToken(n,role,step,fs)};};
+            if (step<5) {
+                assert(!phase.accepts(book,wire(book.ordinal)));
+                ++book.ordinal;
+                book.lastReference+=17777;
+                book.stopped={0,1,false,true,false};
+                book.pending=true;
+                book.acceptedBus=pxieLiveBusKey(role,0,0,20);
+                book.busListener=book.ordinal;book.busReadyUS=123456;
+            } else if (!round) {
+                ++book.ordinal;
+                book.acceptedBus=0;
+                book.stopped={128,0,false,true,false};
+            }
+            Ticket q=wire(book.ordinal);
+            assert(q.valid() && phase.accepts(book,q));
+            assert(!phase.accepts(book,wire(book.ordinal+1)));
+            assert(!phase.accepts(book,Ticket{q.wire^0x80000000u}));
+            auto bad=book;
+            bad.pending=false;
+            assert(!phase.accepts(bad,q));
+            if (step!=5) {
+                bad=book;bad.acceptedBus=pxieLiveBusKey(3-role,0,0,20);
+                assert(!phase.accepts(bad,q));
+                bad=book;bad.busReadyUS=0;
+                assert(!phase.accepts(bad,q));
+                bad=book;bad.stopped.records=0;
+                assert(!phase.accepts(bad,q));
+                bad=book;bad.lastReference=phase.reference;
+                assert(!phase.accepts(bad,q));
+            }
+            osc::Trial r{},spare{};
+            assert(phase.begin(book,q,r) && !phase.begin(book,q,spare));
+            Board board;board.check(r,lead,t,true);
+            assert(!phase.finish(book,Ticket{q.wire^1},r));
+            assert(phase.finish(book,q,r) && !phase.accepts(book,q));
+            ++count;
+            assert(phase.sequence==count && phase.current==r.code && phase.ordinal==book.ordinal);
+            if (step==1 || step==5 || lead) assert(r.code==scale.zero);
+            if (step==2 && !lead) assert(r.code==scale.code(scale.zero,100000));
+            if (step==3 && !lead) assert(r.code==scale.code(scale.code(scale.zero,100000),delta));
+            if (step==4) assert(r.writes==0);
+        }
+        assert(!phase.active() && phase.current==scale.zero);
+    }
+}
 int main() {
     numeric();
+    for (int fs:{-200000,-100000,0,147000,200000})
+        for (unsigned stop=1;stop<=4;++stop) for (bool src:{false,true}) sharedLive(src,stop,fs);
+    puts("Live phase: 80 sessions, stale arms, wrong roles, timeouts, signed pilot and absolute zero return passed");
     for (bool a:{false,true}) for (int v:{-200000,-155500,-9,-8,0,8,9,37123,200000}) sequence(a,v);
     // Four stages from docs/phase-clock-ni.json with zero status.
     // +100 ps yields 99.996336 ps after quantization on this B fixture.

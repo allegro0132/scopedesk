@@ -30,6 +30,8 @@ enum FleetInspection {
             let outputNotice:PanelOutputNotice?
             let panelOutputInFlight,lastPanelOutputRound,lastPanelOutputEnd,lastPanelOutputReleased:Int?
             let supportsLiveIO2:Bool
+            let supportsLiveBus,supportsLivePhase:Bool
+            let livePhaseStep:Int
             let liveBandwidthMHz:Int?
             let lastTemperatureRound:Int?
             let lastTemperatureC:Int?
@@ -62,6 +64,9 @@ enum FleetInspection {
                 lastPanelOutputEnd=probe?["PanelOutputEnd"]
                 lastPanelOutputReleased=probe?["PanelOutputReleased"]
                 supportsLiveIO2=d.supportsLiveIO2
+                supportsLiveBus=d.supportsLiveBus
+                supportsLivePhase=d.supportsLivePhase
+                livePhaseStep=d.livePhaseStep
                 liveBandwidthMHz=d.liveRefAvailable ? d.front?.bandMHz:nil
                 lastTemperatureRound=probe?["TemperatureRound"]
                 if let p=probe,d.supportsTemperature,p["TemperatureFailure"]==0,

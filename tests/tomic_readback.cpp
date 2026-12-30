@@ -45,7 +45,7 @@ int main(int argc,char **argv) {
         const bool route=
 #ifdef PXIE_FLEET
             n==PXIeLiveRef || n==PXIeLiveRefSelfTest || n==PXIeClockInput || n==PXIeBoardTemperature || n==PXIePanelOutput || n==PXIeADCTone || n==PXIeADCMap ||
-            n==PXIeADCToneBurst || n==PXIeADCTonePage ||
+            n==PXIeADCToneBurst || n==PXIeADCTonePage || n==PXIeLivePhase ||
 #endif
             n==PXIeTopazRecheck || n==PXIeSenseStart || n==PXIeSenseQuery ||
             (n>=PXIeComparatorBegin && n<=PXIeComparatorStop) ||

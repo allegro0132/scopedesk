@@ -146,6 +146,86 @@ extension FleetDesktopTests {
         }
         precondition(done.wait(timeout:.now()+4) == .success && link.failure==nil)
     }
+    static func phaseBus(_ plan:LiveBusPlan)throws {
+        typealias Intent=LivePhaseIntent
+        typealias Action=Intent.Action
+        var data=Data(repeating:0,count:CalibrationReport.bytes)
+        for (offset,value) in [(8120,UInt32(0x56534c0c)),(8124,UInt32(21152))] {
+            for k in 0..<4 {data[offset+k]=UInt8(truncatingIfNeeded:value>>(8*k))}
+        }
+        let scale=TomicClockPhase(numeric:data)!
+        let hash=String(repeating:"8",count:64)
+        func reply(_ q:Intent)throws->LivePhaseReceipt {
+            let step=q.action == .home ? 1:q.action.rawValue
+            let before=step==1 ? 0:q.previous
+            let after=try OscillatorReceipt.target(scale,current:before,fs:q.fs)
+            let write=after != before
+            func both(_ a:Int,_ b:Int)->UInt64 {UInt64(a)|(UInt64(b)<<32)}
+            let wire=try OscillatorReceipt.wire(card:q.role==1 ? "A":"B",step:step,requestedFS:q.fs)
+            let words:[UInt64]=[UInt64(PXIeStampAPI),q.id.registryID,wire,q.reference,both(scale.zero,scale.stepAS),
+                both(before,after),write ? both(89,5):84,both(write ? 2:0,2),write ? 572010:60,
+                0x100000001,0,0,q.token,both(q.previous,q.sequence),UInt64(q.route),UInt64(q.preset)]
+            for i in words.indices where i != 8 {
+                var bad=words;bad[i]^=1
+                requireFailure {try LivePhaseReceipt(bad,intent:q,phase:scale,hash:hash)}
+            }
+            var bad=words;bad[8]=write ? 571999:1500000
+            requireFailure {try LivePhaseReceipt(bad,intent:q,phase:scale,hash:hash)}
+            requireFailure {try LivePhaseReceipt(words,intent:q,phase:scale,hash:"bad")}
+            let r=try LivePhaseReceipt(words,intent:q,phase:scale,hash:hash)
+            precondition(!r.physicalPhaseMeasured && r.code==after && r.sequence==q.sequence)
+            return r
+        }
+        let cards=[plan.source,plan.listener]
+        var props=[[String:Int](),[String:Int]()]
+        let sequence:[Action]=[.center,.pilot,.correct,.check,.home,.center,.pilot,.home]
+        for (k,action) in sequence.enumerated() {
+            let correction=action == .correct ? -146730:nil
+            var pair=[Intent]()
+            for (j,card) in cards.enumerated() {
+                let ordinal=9+54*j+k
+                var d=props[j]
+                let update:[String:Int]=[
+                    "LivePhaseProtocol":Int(PXIeLivePhaseVersion),"LiveBusProtocol":Int(PXIeLiveBusProtocol),
+                    "PCICommand":0,"LiveRefReady":1,"LiveRefRestored":1,"LiveRefFailure":0,
+                    "LiveRefRetained":0,"LiveRefInFlight":0,"LiveRefAbandoned":0,
+                    "LiveRefFrontReleased":1,"LiveRefPinsReleased":1,"LiveRefOrdinal":ordinal,
+                    "LiveRefVerifiedThrough":ordinal,"LiveRefReference":944765*ordinal,"LiveBusHit":Int(card.io.key),
+                    "LiveBusListener":63+k,"LiveBusReadyUS":567891+k,"LiveRefBand":card.io.bandwidth,
+                    "LiveRefIO":Int(card.io.key),"LiveRefRecordOK":1,"LiveRefSlotOK":1,"LiveRefTest":0]
+                d.merge(update){_,v in v}
+                if action == .home && k==7 {
+                    for field in ["LiveBusHit","LiveBusListener","LiveBusReadyUS","LiveRefRecordOK","LiveRefSlotOK"] {d[field]=0}
+                    d["LiveRefReference"]=props[j]["LivePhaseReference"]
+                }
+                let q=try Intent(d,id:card.id,source:j==0,action:action,correctionFS:correction)
+                try q.validate(d)
+                for field in ["PCICommand","LiveRefVerifiedThrough","LiveRefInFlight","LiveRefRetained","LiveRefPinsReleased",
+                              "LiveRefAbandoned","LivePhaseSequence","LiveRefReference","LiveBusReadyUS","LiveBusListener"] {
+                    var bad=d;bad[field,default:0]+=1
+                    requireFailure {try q.validate(bad)}
+                    if field=="LiveBusReadyUS",j==1,action != .home {
+                        let other=try Intent(bad,id:card.id,source:false,action:action,correctionFS:correction)
+                        requireFailure {try pair[0].paired(with:other)}
+                    }
+                }
+                requireFailure {try Intent(d,id:card.id,source:j==1,action:action,correctionFS:correction)}
+                if action == .correct {
+                    for bad in [-200001,200001] {requireFailure {try Intent(d,id:card.id,source:j==0,action:action,correctionFS:bad)}}
+                }
+                let r=try reply(q)
+                for (key,value) in r.fields {d["LivePhase"+key]=value}
+                precondition(r.matches(d))
+                requireFailure {try q.validate(d)}
+                if action == .center {requireFailure {try Intent(d,id:card.id,source:j==0,action:.pilot)}}
+                if action == .home {precondition(r.code==scale.zero && r.writes==5)}
+                props[j]=d;pair.append(q)
+            }
+            try pair[0].paired(with:pair[1])
+            requireFailure {try pair[1].paired(with:pair[0])}
+        }
+        print("Live physical clock control · 16 receipts, 256 word corruptions, role, quiet restore and freshness gates passed")
+    }
     static func sharedBus(_ leader:FleetBinding)throws {
         func checked<T>(_ line:Int = #line,_ body:()throws->T)throws->T {
             do { return try body() }
@@ -157,6 +237,7 @@ extension FleetDesktopTests {
         precondition(trial.source.diagnostic && n==4 && trial.listener.io.coarse && !trial.listener.diagnostic)
         var normal=cmd;normal[0]="live-bus"
         let (plan,_)=try checked {try LiveBusCLI.parse(normal,lead:leader,peer:peer)}
+        try checked {try phaseBus(plan)}
         precondition(plan.listener.io.label(0)=="PXI_Trig0" && plan.source.io.bus == .source)
         for bad in ["clk-out","out0:started","out1:reference-trigger"] {
             requireFailure {try LiveBusCLI.parse(normal+[bad],lead:leader,peer:peer)}

@@ -1,0 +1,327 @@
+[
+  {
+    "sourcePort": 2,
+    "listenerPort": 3,
+    "input": "CH 1",
+    "edge": "falling",
+    "programmedMV": 40,
+    "bandMHz": 20,
+    "testStep": true,
+    "points": 4096,
+    "segments": 1,
+    "pretriggerPercent": 50,
+    "holdoffUS": 0,
+    "arms": 8,
+    "completedPairs": 8,
+    "partialPairs": 0,
+    "cancellations": 0,
+    "recordsPerModule": 8,
+    "physicalWindowReads": 32,
+    "intervals": 7,
+    "intervalErrorTicks": {
+      "min": 0,
+      "median": 0,
+      "max": 0
+    },
+    "listenerLeadUS": {
+      "min": 5610,
+      "median": 6373.0,
+      "max": 117882
+    },
+    "observedToBothPublishedUS": {
+      "min": 8199,
+      "median": 8442.5,
+      "max": 8592
+    },
+    "observedToNextSourceArmUS": {
+      "min": 20654,
+      "median": 21347,
+      "max": 21991
+    },
+    "samplePhaseMeasured": false
+  },
+  {
+    "sourcePort": 2,
+    "listenerPort": 3,
+    "input": "CH 1",
+    "edge": "falling",
+    "programmedMV": 40,
+    "bandMHz": 20,
+    "testStep": true,
+    "points": 65536,
+    "segments": 2,
+    "pretriggerPercent": 50,
+    "holdoffUS": 0,
+    "arms": 64,
+    "completedPairs": 64,
+    "partialPairs": 0,
+    "cancellations": 0,
+    "recordsPerModule": 128,
+    "physicalWindowReads": 512,
+    "intervals": 127,
+    "intervalErrorTicks": {
+      "min": 0,
+      "median": 0,
+      "max": 0
+    },
+    "listenerLeadUS": {
+      "min": 5600,
+      "median": 6284.5,
+      "max": 116014
+    },
+    "observedToBothPublishedUS": {
+      "min": 11486,
+      "median": 13335.0,
+      "max": 14557
+    },
+    "observedToNextSourceArmUS": {
+      "min": 24075,
+      "median": 26113,
+      "max": 28439
+    },
+    "samplePhaseMeasured": false
+  },
+  {
+    "sourcePort": 2,
+    "listenerPort": 3,
+    "input": "CH 1",
+    "edge": "falling",
+    "programmedMV": 40,
+    "bandMHz": 20,
+    "testStep": true,
+    "points": 65536,
+    "segments": 2,
+    "pretriggerPercent": 75,
+    "holdoffUS": 0,
+    "arms": 3,
+    "completedPairs": 3,
+    "partialPairs": 0,
+    "cancellations": 0,
+    "recordsPerModule": 6,
+    "physicalWindowReads": 24,
+    "intervals": 5,
+    "intervalErrorTicks": {
+      "min": 0,
+      "median": 0,
+      "max": 0
+    },
+    "listenerLeadUS": {
+      "min": 5375,
+      "median": 5543,
+      "max": 115173
+    },
+    "observedToBothPublishedUS": {
+      "min": 12399,
+      "median": 12665,
+      "max": 13082
+    },
+    "observedToNextSourceArmUS": {
+      "min": 24022,
+      "median": 24503.5,
+      "max": 24985
+    },
+    "samplePhaseMeasured": false
+  },
+  {
+    "sourcePort": 2,
+    "listenerPort": 3,
+    "input": "CH 1",
+    "edge": "falling",
+    "programmedMV": 40,
+    "bandMHz": 20,
+    "testStep": true,
+    "points": 4096,
+    "segments": 1,
+    "pretriggerPercent": 50,
+    "holdoffUS": 0,
+    "arms": 1,
+    "completedPairs": 1,
+    "partialPairs": 0,
+    "cancellations": 0,
+    "recordsPerModule": 1,
+    "physicalWindowReads": 4,
+    "intervals": 0,
+    "intervalErrorTicks": null,
+    "listenerLeadUS": {
+      "min": 118801,
+      "median": 118801,
+      "max": 118801
+    },
+    "observedToBothPublishedUS": {
+      "min": 8647,
+      "median": 8647,
+      "max": 8647
+    },
+    "observedToNextSourceArmUS": null,
+    "samplePhaseMeasured": false
+  },
+  {
+    "sourcePort": 2,
+    "listenerPort": 3,
+    "input": "CH 1",
+    "edge": "falling",
+    "programmedMV": 40,
+    "bandMHz": 20,
+    "testStep": false,
+    "points": 4096,
+    "segments": 1,
+    "pretriggerPercent": 50,
+    "holdoffUS": 0,
+    "arms": 1,
+    "completedPairs": 0,
+    "partialPairs": 0,
+    "cancellations": 0,
+    "recordsPerModule": 0,
+    "physicalWindowReads": 0,
+    "intervals": 0,
+    "intervalErrorTicks": null,
+    "listenerLeadUS": {
+      "min": 120771,
+      "median": 120771,
+      "max": 120771
+    },
+    "observedToBothPublishedUS": null,
+    "observedToNextSourceArmUS": null,
+    "samplePhaseMeasured": false
+  },
+  {
+    "sourcePort": 2,
+    "listenerPort": 3,
+    "input": "TRIG",
+    "edge": "rising",
+    "programmedMV": 1000,
+    "bandMHz": 20,
+    "testStep": false,
+    "points": 4096,
+    "segments": 1,
+    "pretriggerPercent": 50,
+    "holdoffUS": 0,
+    "arms": 2,
+    "completedPairs": 0,
+    "partialPairs": 0,
+    "cancellations": 0,
+    "recordsPerModule": 0,
+    "physicalWindowReads": 0,
+    "intervals": 0,
+    "intervalErrorTicks": null,
+    "listenerLeadUS": {
+      "min": 6383,
+      "median": 83453.0,
+      "max": 160523
+    },
+    "observedToBothPublishedUS": null,
+    "observedToNextSourceArmUS": null,
+    "samplePhaseMeasured": false
+  },
+  {
+    "sourcePort": 3,
+    "listenerPort": 2,
+    "input": "CH 0",
+    "edge": "rising",
+    "programmedMV": -40,
+    "bandMHz": 20,
+    "testStep": false,
+    "points": 16384,
+    "segments": 2,
+    "pretriggerPercent": 75,
+    "holdoffUS": 0,
+    "arms": 3,
+    "completedPairs": 0,
+    "partialPairs": 0,
+    "cancellations": 0,
+    "recordsPerModule": 0,
+    "physicalWindowReads": 0,
+    "intervals": 0,
+    "intervalErrorTicks": null,
+    "listenerLeadUS": {
+      "min": 6443,
+      "median": 6714,
+      "max": 118746
+    },
+    "observedToBothPublishedUS": null,
+    "observedToNextSourceArmUS": null,
+    "samplePhaseMeasured": false
+  },
+  {
+    "sourcePort": 3,
+    "listenerPort": 2,
+    "input": "CH 0",
+    "edge": "rising",
+    "programmedMV": -40,
+    "bandMHz": 20,
+    "testStep": true,
+    "points": 16384,
+    "segments": 1,
+    "pretriggerPercent": 25,
+    "holdoffUS": 0,
+    "arms": 6,
+    "completedPairs": 6,
+    "partialPairs": 0,
+    "cancellations": 0,
+    "recordsPerModule": 6,
+    "physicalWindowReads": 24,
+    "intervals": 5,
+    "intervalErrorTicks": {
+      "min": 0,
+      "median": 0,
+      "max": 0
+    },
+    "listenerLeadUS": {
+      "min": 5837,
+      "median": 6012.0,
+      "max": 114931
+    },
+    "observedToBothPublishedUS": {
+      "min": 8247,
+      "median": 8428.5,
+      "max": 8764
+    },
+    "observedToNextSourceArmUS": {
+      "min": 20440,
+      "median": 20730,
+      "max": 21852
+    },
+    "samplePhaseMeasured": false
+  },
+  {
+    "sourcePort": 3,
+    "listenerPort": 2,
+    "input": "CH 1",
+    "edge": "falling",
+    "programmedMV": 40,
+    "bandMHz": 20,
+    "testStep": true,
+    "points": 4096,
+    "segments": 1,
+    "pretriggerPercent": 25,
+    "holdoffUS": 0,
+    "arms": 64,
+    "completedPairs": 64,
+    "partialPairs": 0,
+    "cancellations": 0,
+    "recordsPerModule": 64,
+    "physicalWindowReads": 256,
+    "intervals": 63,
+    "intervalErrorTicks": {
+      "min": 0,
+      "median": 0,
+      "max": 0
+    },
+    "listenerLeadUS": {
+      "min": 5565,
+      "median": 6330.0,
+      "max": 117556
+    },
+    "observedToBothPublishedUS": {
+      "min": 7511,
+      "median": 8154.5,
+      "max": 8436
+    },
+    "observedToNextSourceArmUS": {
+      "min": 19851,
+      "median": 20722,
+      "max": 23355
+    },
+    "samplePhaseMeasured": false
+  }
+]

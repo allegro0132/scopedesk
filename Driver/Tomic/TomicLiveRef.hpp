@@ -204,6 +204,9 @@ struct Journal {
     uint64_t lastReference=0;
     record::Handoff stopped{};
     bool pinPairStamp=false;
+    // Zero for a local acquisition, a timeout, a partial pair or STOP.
+    uint32_t acceptedBus=0,busListener=0;
+    uint64_t busReadyUS=0;
     bool select(uint64_t value,bool test,Choice &choice,uint64_t io=0) const {
         if (io>UINT32_MAX) return false;
         const unsigned wire=value>>56;
@@ -224,7 +227,7 @@ struct Journal {
     }
     bool permits(uint64_t op) const {
         return !pending || op==PXIeLiveRef || op==PXIeLiveRefSelfTest || op==PXIeClockInput || op==PXIeBoardTemperature ||
-            op==PXIePanelOutput || op==PXIeADCMap ||
+            op==PXIePanelOutput || op==PXIeADCMap || op==PXIeLivePhase ||
             op==PXIeTopazQuery || op==PXIeTopazRecheck || op==PXIeAnalogQuery ||
             op==PXIeAnalogPage || op==PXIeTrimQuery || op==PXIeCalibrationQuery ||
             (op>=PXIeCalibrationFirst && op<PXIeCalibrationFirst+PXIeCalibrationPages) ||
@@ -670,6 +673,9 @@ template<unsigned N> struct Series {
         __builtin_memcpy(dst,header,sizeof header);
         __builtin_memcpy(reply,header,sizeof(uint64_t)*16);
         book.ordinal=choice.ordinal;
+        book.acceptedBus=role && hit() ? choice.io:0;
+        book.busListener=book.acceptedBus ? (role==PXIeLiveBusSource ? proof.peerOrdinal:choice.ordinal):0;
+        book.busReadyUS=book.acceptedBus ? (role==PXIeLiveBusSource ? proof.peerReadyUS:proof.readyUS):0;
         book.pending=true;
         book.pairStamp=hit() ? N==2 && !e.io.coarse():d.preArmCount==80;
         book.pinPairStamp=hit() ? N==2 && e.io.coarse():d.preArmCount==64;

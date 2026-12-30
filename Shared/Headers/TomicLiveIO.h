@@ -66,6 +66,14 @@ static inline uint32_t pxieLiveIOWithBand(uint32_t base,uint32_t mhz) {
 // Source selects a local comparator or the dedicated TRIG input. The
 // listener is always a rising PXI_Trig0 reference without a local TDC.
 enum { PXIeLiveBusSource=1, PXIeLiveBusListener=2, PXIeLiveBusProtocol=2 };
+// Only the follower has an adjustable sampling phase. 1 = factory zero,
+// 2 = +100 ps pilot, 3 = measured correction, 4 = lock check, 5 = home.
+// The local acquisition ordinal occupies the entire upper word.
+static inline uint64_t pxieLivePhaseToken(uint32_t ordinal,uint32_t role,uint32_t step,int32_t fs) {
+    if (!ordinal || (role!=1 && role!=2) || !step || step>5 || fs<-200000 || fs>200000 ||
+        (role==1 || step==1 || step>=4 ? fs!=0:step==2 && fs!=100000)) return 0;
+    return ((uint64_t)ordinal<<32)|0xc7000000u|(role<<22)|(step<<19)|(uint32_t)(200000+fs);
+}
 static inline uint32_t pxieLiveBusRole(uint32_t code) {
     return code>>16==0x53ac ? 1u:code>>16==0x53ca ? 2u:0u;
 }

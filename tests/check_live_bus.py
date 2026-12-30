@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Cross-codec paired Live evidence. No hardware, user data or saved waveforms."""
+
+from copy import deepcopy
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from verify_live_bus import audit, require
+
+
+def pair(lo, hi):
+    return hi << 32 | lo
+
+
+def arm(i, n, slots=1, hit=True, stop=False, shift=0):
+    row = dict(hit=hit, partial=False, cancelled=stop, sequence=i if hit else 0,
+               tickErrors=[0]*(slots-(i == 1)) if hit else [], sourceTripMV=40, listenerLeadUS=900)
+    t = 5000000*i
+    row["a"] = dict(code=0x53ac0000, ordinal=i, peerOrdinal=i+35, peerReadyUS=t+2100,
+                    readyUS=0, counter=0, enabledUS=t+3000, idleChecks=2, enableRead=0x2322, releasedUS=0)
+    row["b"] = dict(code=0x53ca0000, ordinal=i+35, peerOrdinal=0, peerReadyUS=0, readyUS=t+2100,
+                    counter=512, enabledUS=0, idleChecks=0, enableRead=0, releasedUS=0)
+    for side, rx in (("source", False), ("listener", True)):
+        offset = 35*rx
+        route = row["ab"[int(rx)]]
+        a = t+(2000 if rx else 4000)
+        end = t+(25000 if hit or stop else 3702000)
+        if not hit and not rx:
+            end += 5000
+        if not rx:
+            row["a"]["releasedUS"] = end+100
+        cycle = dict(ordinal=i+offset, firstOrdinal=offset+1, leaseFirst=offset+1,
+                     beganUS=t, leaseBeganUS=5000000, renewalOffered=False, diagnosticBiasUS=0,
+                     readyDelayUS=16, armedUS=a, observedUS=end, capturedUS=end+1000,
+                     readUS=end+1200, publishedUS=end+1400)
+        row[side+"Cycle"] = cycle
+        h = [0]*(40 if slots == 2 else 32)
+        h[0] = 0xf52454631
+        h[1] = 888+rx
+        h[2] = ((0x59 if slots == 1 else 0x5a) << 56) | ((160+n//4096) << 48) | ((i+offset) << 16) | (512 if rx else 579)
+        h[4] = pair(end-a+25, end-t)
+        h[5] = pair(0 if rx else pair_dac(), 0x81007f00)
+        h[6] = pair(70+180*65536, 0x7fff if hit else 0x7d7f)
+        h[7] = pair(10 if hit else 5, 1)
+        h[8] = pair(0xc03, 0x420 if hit else 0x20)
+        h[9] = pair(2, 0x3c077 if rx else 0x46)
+        h[10] = pair(0x3c076, 0x10df)
+        h[12] = pair(4, 111 if hit else 0)
+        h[23] = pair(1, 4 if hit else 3)
+        h[25] = pair(0, 2 if slots == 2 and i > 1 else 0)
+        h[26] = pair(0x10df, 0x10df if rx else 0x11df)
+        h[28] = pair(25, route["code"])
+        if hit:
+            h[3] = pair(n//2, 2*slots)
+            h[11] = (32 if rx else 40)*slots
+            h[30], h[31] = slots, 800
+            length = 30976 if n == 4096 else 4*n+256
+            trail = (2*length-2*n)//64+9
+            epoch = i*10000000+970000*rx
+            if i > 1:
+                h[14] = epoch-10000000+(slots-1)*800000+300000
+            for j in range(slots):
+                start = epoch+j*800000+(shift if rx and i == 2 else 0)
+                ref = start+300000
+                stop_value = (4 << 61) | (300000+trail)
+                fine = (5 << 61) | (ref << 12) | 93
+                k = 32 if j else 16
+                h[k:k+5] = [(2 << 61) | start, (3 << 61) | ref, (7 << 61) | ref] + (
+                    [stop_value, 0] if rx else [fine, stop_value])
+                row[side+("First" if j+1 < slots else "REF")] = ref
+                h[15] = ref
+            if slots == 2:
+                h[37] = pair(2, 2)
+        else:
+            h[13] = h[29] = 512
+            h[21] = 1 if stop else (0 if rx else 2)
+        row[side+"Header"] = [hex(x) for x in h]
+    return row
+
+
+def pair_dac():
+    return 2050 | (2150 << 16)
+
+
+def session(n=4096, slots=1, hit=True, stop=False, shift=0):
+    def board(k):
+        return dict(bdf=f"{7+k}:0:0", controller=8, switchID=7, port=4+k, registryID=888+k, serviceID=912+k)
+    return dict(source=board(0), listener=board(1), diagnostic=False, input="CH 1", rising=False, programmedMV=40,
+                samplePhaseVerified=False, reference="PXI_Clk10", route="PXI_Trig0", points=n, bandMHz=20,
+                segments=slots, arms=[arm(i, n, slots, hit, stop, shift) for i in range(1, 2 if stop else 3)])
+
+
+def reject(d):
+    try:
+        audit(d)
+    except (KeyError, TypeError, ValueError, ArithmeticError, IndexError):
+        return
+    raise AssertionError("accepted a damaged pair")
+
+
+def main():
+    cases = 0
+    for n in (4096, 16384, 65536):
+        for slots in (1, 2):
+            for hit, stop in ((True, False), (False, False), (False, True)):
+                d = session(n, slots, hit, stop)
+                result = audit(d)
+                require(result["physicalWindowReads"] == 8*slots*int(hit), "read count")
+                for key, val in (("samplePhaseVerified", True), ("reference", "CLK IN"), ("route", "PXI_Trig1"),
+                                 ("segments", 3-slots), ("programmedMV", 10), ("input", "CH 0"), ("bandMHz", 175)):
+                    reject(dict(d, **{key: val}))
+                    cases += 1
+                for side in ("source", "listener"):
+                    for idx in [0, 1, 2, 3, 7, 8, 10, 11, 15, 16, 17, 18, 23, 26, 28, 30]:
+                        bad = deepcopy(d)
+                        bad["arms"][-1][side+"Header"][idx] = "0xdeadbeef"
+                        reject(bad)
+                        cases += 1
+                for role, key in (("a", "peerOrdinal"), ("a", "enabledUS"), ("b", "counter"),
+                                  ("b", "readyUS"), ("a", "releasedUS"), ("b", "code")):
+                    bad = deepcopy(d)
+                    bad["arms"][-1][role][key] = 0
+                    reject(bad)
+                    cases += 1
+                if not hit:
+                    bad = deepcopy(d)
+                    r = bad["arms"][-1]
+                    r["listenerCycle"]["publishedUS"] = r["sourceCycle"]["observedUS"]+1
+                    reject(bad)
+                    cases += 1
+    for shift in (-1, 1):
+        d = session(shift=shift)
+        d["arms"][1]["tickErrors"] = [shift]
+        require(audit(d)["intervalErrorTicks"]["max"] == shift, "one tick")
+    for shift in (-2, 2):
+        d = session(shift=shift)
+        d["arms"][1]["tickErrors"] = [shift]
+        reject(d)
+        cases += 1
+    print(f"Live bus audit · 3 lengths, 2 segment counts, idle and STOP, {cases} damaged pairs rejected")
+
+
+if __name__ == "__main__":
+    main()
