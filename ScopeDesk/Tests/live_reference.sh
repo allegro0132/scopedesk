@@ -18,6 +18,7 @@ xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACK
     ScopeDesk/Tests/{LiveReferenceTests,LiveBusTests,PriorDisplayTests,ADCMapTests,ADCBurstTests,ADCBalanceTests}.swift -o "$out/live-ref/decoder"
 "$out/live-ref/decoder" "$out/live-ref/frames.bin" "$out/live-ref/tone.bin" "$out/live-ref/map.bin" "$out/live-ref/burst.bin"
 python3 -B tests/check_live_bus.py
+python3 -B tests/check_bus_epoch.py
 python3 -B tests/verify_adc_balance.py "$out/live-ref"
 python3 -B tests/verify_adc_burst.py "$out/live-ref"
 "${compiler[@]}" -O -whole-module-optimization "${base[@]}" \

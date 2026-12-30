@@ -1,0 +1,544 @@
+{
+  "version": 361,
+  "disconnected": true,
+  "epoch": {
+    "batches": 14,
+    "handoffs": 13,
+    "directionSwitches": 9,
+    "arms": 711,
+    "recordsPerCard": 1355,
+    "directions": [
+      {
+        "sourcePort": 2,
+        "records": 672,
+        "changes": 0,
+        "rangeTicks": 0
+      },
+      {
+        "sourcePort": 3,
+        "records": 683,
+        "changes": 0,
+        "rangeTicks": 0
+      }
+    ],
+    "sumTicks": [
+      36,
+      36
+    ],
+    "sumPS": [
+      230400,
+      230400
+    ],
+    "samplePhaseMeasured": false,
+    "oneWayLatencyMeasured": false
+  },
+  "groups": [
+    {
+      "sourcePort": 2,
+      "programmedMV": 40,
+      "points": 65536,
+      "segments": 2,
+      "arms": 64,
+      "completedPairs": 64,
+      "physicalWindowReads": 512,
+      "intervals": 127,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 21536,
+        "median": 23493,
+        "max": 24578
+      },
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 2,
+        "median": 53.5,
+        "max": 108
+      },
+      "progressWindows": 256,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 290.5,
+        "max": 481
+      },
+      "concurrentDMAPairs": 46
+    },
+    {
+      "sourcePort": 2,
+      "programmedMV": 40,
+      "points": 65536,
+      "segments": 2,
+      "arms": 64,
+      "completedPairs": 64,
+      "physicalWindowReads": 512,
+      "intervals": 127,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 20893,
+        "median": 23516,
+        "max": 24740
+      },
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 1,
+        "median": 32.5,
+        "max": 94
+      },
+      "progressWindows": 256,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 437.5,
+        "max": 482
+      },
+      "concurrentDMAPairs": 52
+    },
+    {
+      "sourcePort": 2,
+      "programmedMV": 40,
+      "points": 65536,
+      "segments": 2,
+      "arms": 64,
+      "completedPairs": 64,
+      "physicalWindowReads": 512,
+      "intervals": 127,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 21576,
+        "median": 23850,
+        "max": 24583
+      },
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 0,
+        "median": 31,
+        "max": 90
+      },
+      "progressWindows": 256,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 472,
+        "max": 486
+      },
+      "concurrentDMAPairs": 52
+    },
+    {
+      "sourcePort": 2,
+      "programmedMV": 40,
+      "points": 65536,
+      "segments": 2,
+      "arms": 64,
+      "completedPairs": 64,
+      "physicalWindowReads": 512,
+      "intervals": 127,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 21102,
+        "median": 23858,
+        "max": 24721
+      },
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 3,
+        "median": 37,
+        "max": 92
+      },
+      "progressWindows": 256,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 471,
+        "max": 481
+      },
+      "concurrentDMAPairs": 50
+    },
+    {
+      "sourcePort": 2,
+      "programmedMV": 40,
+      "points": 65536,
+      "segments": 2,
+      "arms": 64,
+      "completedPairs": 64,
+      "physicalWindowReads": 512,
+      "intervals": 127,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 21006,
+        "median": 23726,
+        "max": 25083
+      },
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 0,
+        "median": 34,
+        "max": 94
+      },
+      "progressWindows": 256,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 439.5,
+        "max": 483
+      },
+      "concurrentDMAPairs": 48
+    },
+    {
+      "sourcePort": 2,
+      "programmedMV": -40,
+      "points": 16384,
+      "segments": 1,
+      "arms": 32,
+      "completedPairs": 32,
+      "physicalWindowReads": 128,
+      "intervals": 31,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 15657,
+        "median": 16687,
+        "max": 17912
+      },
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 0,
+        "median": 52.5,
+        "max": 95
+      },
+      "progressWindows": 0,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "concurrentDMAPairs": 0
+    },
+    {
+      "sourcePort": 3,
+      "programmedMV": 40,
+      "points": 65536,
+      "segments": 2,
+      "arms": 64,
+      "completedPairs": 64,
+      "physicalWindowReads": 512,
+      "intervals": 127,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 21221,
+        "median": 23530,
+        "max": 25002
+      },
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 0,
+        "median": 34.5,
+        "max": 92
+      },
+      "progressWindows": 256,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 383,
+        "max": 482
+      },
+      "concurrentDMAPairs": 50
+    },
+    {
+      "sourcePort": 3,
+      "programmedMV": 40,
+      "points": 4096,
+      "segments": 1,
+      "arms": 3,
+      "completedPairs": 3,
+      "physicalWindowReads": 12,
+      "intervals": 2,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 15911,
+        "median": 15967,
+        "max": 16023
+      },
+      "gatedReadout": false,
+      "readReleaseDifferenceUS": null,
+      "progressWindows": 0,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "concurrentDMAPairs": 0
+    },
+    {
+      "sourcePort": 3,
+      "programmedMV": 40,
+      "points": 65536,
+      "segments": 2,
+      "arms": 4,
+      "completedPairs": 4,
+      "physicalWindowReads": 32,
+      "intervals": 7,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 22189,
+        "median": 24217,
+        "max": 24349
+      },
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 15,
+        "median": 21.5,
+        "max": 64
+      },
+      "progressWindows": 16,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 473.5,
+        "max": 476
+      },
+      "concurrentDMAPairs": 3
+    },
+    {
+      "sourcePort": 3,
+      "programmedMV": 40,
+      "points": 65536,
+      "segments": 2,
+      "arms": 64,
+      "completedPairs": 64,
+      "physicalWindowReads": 512,
+      "intervals": 127,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 20801,
+        "median": 23086,
+        "max": 24468
+      },
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 0,
+        "median": 36.5,
+        "max": 96
+      },
+      "progressWindows": 256,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 413.5,
+        "max": 486
+      },
+      "concurrentDMAPairs": 49
+    },
+    {
+      "sourcePort": 3,
+      "programmedMV": 40,
+      "points": 65536,
+      "segments": 2,
+      "arms": 64,
+      "completedPairs": 64,
+      "physicalWindowReads": 512,
+      "intervals": 127,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 21143,
+        "median": 23567,
+        "max": 24546
+      },
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 1,
+        "median": 38,
+        "max": 97
+      },
+      "progressWindows": 256,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 472,
+        "max": 488
+      },
+      "concurrentDMAPairs": 55
+    },
+    {
+      "sourcePort": 3,
+      "programmedMV": 40,
+      "points": 65536,
+      "segments": 2,
+      "arms": 64,
+      "completedPairs": 64,
+      "physicalWindowReads": 512,
+      "intervals": 127,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 21701,
+        "median": 23879,
+        "max": 30299
+      },
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 0,
+        "median": 29,
+        "max": 94
+      },
+      "progressWindows": 256,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 473,
+        "max": 484
+      },
+      "concurrentDMAPairs": 53
+    },
+    {
+      "sourcePort": 3,
+      "programmedMV": 40,
+      "points": 65536,
+      "segments": 2,
+      "arms": 64,
+      "completedPairs": 64,
+      "physicalWindowReads": 512,
+      "intervals": 127,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 21705,
+        "median": 23725,
+        "max": 24652
+      },
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 1,
+        "median": 29.5,
+        "max": 94
+      },
+      "progressWindows": 256,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 472,
+        "max": 484
+      },
+      "concurrentDMAPairs": 53
+    },
+    {
+      "sourcePort": 3,
+      "programmedMV": -40,
+      "points": 4096,
+      "segments": 1,
+      "arms": 32,
+      "completedPairs": 32,
+      "physicalWindowReads": 128,
+      "intervals": 31,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 15408,
+        "median": 16662,
+        "max": 17648
+      },
+      "gatedReadout": true,
+      "readReleaseDifferenceUS": {
+        "min": 0,
+        "median": 39,
+        "max": 100
+      },
+      "progressWindows": 0,
+      "progressOverlapUS": {
+        "min": 0,
+        "median": 0,
+        "max": 0
+      },
+      "concurrentDMAPairs": 0
+    }
+  ],
+  "quiet": {
+    "arms": 2,
+    "holdSeconds": 4.5,
+    "cancelExitMS": 158.55,
+    "ackUS": 5489
+  },
+  "ordinary": {
+    "sourcePort": 2,
+    "listenerPort": 3,
+    "input": "CH 1",
+    "edge": "falling",
+    "programmedMV": 40,
+    "bandMHz": 20,
+    "testStep": true,
+    "points": 65536,
+    "segments": 2,
+    "pretriggerPercent": 50,
+    "holdoffUS": 0,
+    "arms": 64,
+    "completedPairs": 64,
+    "partialPairs": 0,
+    "cancellations": 0,
+    "recordsPerModule": 128,
+    "physicalWindowReads": 512,
+    "intervals": 127,
+    "intervalErrorTicks": {
+      "min": 0,
+      "median": 0,
+      "max": 0
+    },
+    "listenerLeadUS": {
+      "min": 84,
+      "median": 240,
+      "max": 118292
+    },
+    "nonzeroIntervals": 0,
+    "ticksSinceFirst": {
+      "min": 0,
+      "median": 0,
+      "max": 0
+    },
+    "relativeToFirstPS": {
+      "min": -3665.3061224489797,
+      "median": -361.2244897959183,
+      "max": 2706.122448979592
+    },
+    "outsideTimingWindow": 0,
+    "observedToBothPublishedUS": {
+      "min": 12128,
+      "median": 13530,
+      "max": 15241
+    },
+    "observedToNextSourceArmUS": {
+      "min": 19063,
+      "median": 20946,
+      "max": 22514
+    },
+    "concurrentPreparations": 63,
+    "preparationOverlapUS": {
+      "min": 5394,
+      "median": 5784,
+      "max": 6461
+    },
+    "listenerReadyToArmUS": {
+      "min": 205,
+      "median": 365,
+      "max": 584
+    },
+    "readoutOverlapUS": {
+      "min": 0,
+      "median": 0,
+      "max": 0
+    },
+    "dmaTrace": true,
+    "gatedReadout": false,
+    "readReleaseDifferenceUS": null,
+    "progressWindows": 256,
+    "progressOverlapUS": {
+      "min": 0,
+      "median": 0,
+      "max": 0
+    },
+    "concurrentDMAPairs": 0,
+    "samplePhaseMeasured": false
+  },
+  "relatches": 0,
+  "abortedBatch": {
+    "source": 3,
+    "listener": 2,
+    "slots": 1,
+    "points": 4096,
+    "ordinal": 778,
+    "sourceVerified": 778,
+    "listenerVerified": 777,
+    "listenerSeen": 32,
+    "listenerState": 14,
+    "listenerMasterUS": 0,
+    "listenerBatchFrontReleased": false,
+    "pci": [
+      0,
+      0
+    ],
+    "retained": false,
+    "pairPublished": false
+  }
+}

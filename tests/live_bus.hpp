@@ -64,6 +64,54 @@ struct JointRefBus:IOBus {
     }
 };
 
+static void listenerLatchTests() {
+    struct Clock {
+        uint64_t us=2000;
+        unsigned skew=0;
+        uint64_t nowUS() const {return us;}
+        void delayUS(unsigned u) {us+=skew==1 ? 0:skew==2 ? 1000:u;}
+    };
+    analog::passive::SlotOutcome<2> out;
+    auto &e=out.frontend.edge;
+    out.heldReference=out.parked=out.liveReference=true;
+    out.wait.window=2;
+    out.liveDepth={16,2};
+    e.io.plan.source=PXIeFrontBackplane;
+    e.io.code=pxieLiveBusKey(2,0,0,20);
+    assert(!out.readyListener());
+    e.control.seen=32;
+    assert(out.readyListener());
+    e.io.code=pxieLiveBusKey(1,0,0,20);
+    assert(!out.readyListener());
+    e.io.code=pxieLiveBusKey(2,0,0,20);
+    out.parked=false;
+    assert(!out.readyListener());
+    out.parked=true;
+    for (unsigned mode=0;mode<8;++mode) for (uint32_t next=0;next<32;++next) {
+        Clock t;
+        t.skew=mode;
+        analog::passive::ListenerLatch x;
+        uint32_t state=14;
+        unsigned reads=0;
+        auto read=[&]() {
+            ++reads;
+            t.us+=mode==3 ? 995:12;
+            state=next;
+            return mode!=4;
+        };
+        assert(x.valid(false,0));
+        bool ok=x.resolve(state,mode!=5 && out.readyListener(),1000,mode==6?1005:mode==7?1017:9000,t,read);
+        assert(reads==unsigned(mode!=1 && mode!=2 && mode!=5 && mode!=6));
+        assert(ok==(!mode && (next==3 || next==5 || next==6 || next==10)));
+        if (!ok) continue;
+        assert(x.after==next && x.elapsedUS==17 && x.valid(true,2) && x.valid(true,1));
+        assert(!x.valid(false,2) && !x.valid(true,0));
+        state=14;
+        assert(!x.resolve(state,true,1000,9000,t,read) && reads==1);
+    }
+    puts("Live two-slot listener: 256 delayed snapshots, count guards and ticket checks passed");
+}
+
 static void stoppedReadTests() {
     struct Clock {
         PXIeLiveRefControl control{};
@@ -130,6 +178,7 @@ static void stoppedReadTests() {
 }
 
 template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal,Reader read,std::ofstream &file) {
+    listenerLatchTests();
     stoppedReadTests();
     for (unsigned mode=0;mode<=20;++mode) {
         const bool listener=mode==0 || mode==6 || mode==8 || mode==9;

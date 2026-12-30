@@ -80,6 +80,36 @@ static_assert(PXIeInputArmLimit==4 && PXIeInputRenewable==128 && PXIeStampAPI>=0
 constexpr uint32_t sealedStatus(unsigned mask) {
     return record::inputStatus(mask)|(mask ? 0xc03u<<16:0u);
 }
+// The receiver can latch 14 during a slot transition (v360, arm 111).
+// k9947 releases that snapshot with 8. It is not a ready, progress,
+// completion or cancel sample. Only after a verified state-5 listener
+// ticket allow ONE short, master-off re-latch in the entire dual arm.
+// Preserve the raw detour separately from the periodic status history.
+struct ListenerLatch {
+    uint32_t after=0,elapsedUS=0;
+    static constexpr unsigned waitUS=5,limitUS=1000;
+    template<class Clock,class Read>
+    bool resolve(uint32_t &state,bool ticket,uint64_t epoch,uint32_t deadline,Clock &clock,Read read) {
+        if (state!=14) return true;
+        const auto start=clock.nowUS();
+        if (!ticket || after || start-epoch+waitUS>=deadline) return false;
+        after=14;
+        clock.delayUS(waitUS);
+        const auto at=clock.nowUS();
+        if (at-start<waitUS || at-start>=limitUS || at-epoch>=deadline || !read()) return false;
+        const auto end=clock.nowUS();
+        after=state;
+        if (end<at || end-start>=limitUS || end-epoch>=deadline ||
+            (state!=3 && state!=5 && state!=6 && state!=10)) return false;
+        elapsedUS=uint32_t(end-start);
+        return true;
+    }
+    bool valid(bool listener,uint64_t count) const {
+        if (!after) return !elapsedUS;
+        return listener && count && elapsedUS>=waitUS && elapsedUS<limitUS &&
+            (after==3 || after==5 || after==6 || after==10);
+    }
+};
 template<unsigned slots> struct SlotOutcome {
     static_assert(slots==1 || slots==2 || slots==4 || slots==8 || slots==16);
     static constexpr unsigned wordCount=48+dma::EventBatch<slots>::traceWords;
@@ -130,6 +160,12 @@ template<unsigned slots> struct SlotOutcome {
     bool traverse=false,parked=false,reused=false;
     uint64_t armedAt=0;
     uint32_t readyDelay=0;
+    ListenerLatch latch{};
+    bool readyListener() const {
+        const auto &e=frontend.edge;
+        return slots==2 && heldReference && parked && longLive() && e.io.backplane() &&
+            pxieLiveBusRole(e.io.code)==PXIeLiveBusListener && (e.control.seen&(1u<<5));
+    }
     bool longLive() const {return liveDepth.supports(slots) && liveReference && wait.window==2;}
     bool fitsElapsed() const {
         if (!liveDepth.enabled()) return wait.fitsElapsed(slots,doneUS);
@@ -257,7 +293,7 @@ template<unsigned slots> struct SlotOutcome {
         PXIeTomicPreset cfg{};
         PXIeTomicPosition pos{};
         return pxieInputFromSweep(e.selection,e.profile.key(),PXIeStampAPI,&x,&pos,&cfg) &&
-            frontend.settingsMatch() && terminationOK() &&
+            frontend.settingsMatch() && terminationOK() && latch.valid(readyListener(),r.records) &&
             latchProof==pxieTomicSweepProof(e.profile.key(),PXIeStampAPI,e.profile.acMask,e.profile.loadMask) &&
             serialProof() &&
             x.input==e.channel && x.rising==e.rising && frontend.choice.input==x.input &&
@@ -473,10 +509,15 @@ struct Transfer final: dma::EventBatch<slots> {
             if (!out.liveReference || !fill || fill>46) return r.fail(Error::context);
             timer.delayUS(fill);
         }
+        auto latch=[&]() {
+            return b.serial.command(2) && c.put(0x20184,0x28) && c.get(0x201a0,r.state) &&
+                (r.state==10 || c.put(0x20184,8));
+        };
         bool extending=false;
         for (unsigned i=0;i<out.pollsAllowed();++i) {
-            if (!b.serial.command(2) || !c.put(0x20184,0x28) || !c.get(0x201a0,r.state) ||
-                (r.state!=10 && !c.put(0x20184,8))) return false;
+            if (!latch()) return false;
+            if (r.state==14 && !out.latch.resolve(r.state,out.readyListener(),b.epoch,deadline,timer,latch))
+                return r.fail(Error::state);
             if (r.state!=3 && r.state!=5 && r.state!=6 && r.state!=10) return r.fail(Error::state);
             if (!r.polls++) r.first=r.state;
             r.seen|=1u<<r.state;
@@ -498,6 +539,7 @@ struct Transfer final: dma::EventBatch<slots> {
             if (tail) extending=true;
             if (r.state==10 || out.cancelled || out.busClosed || (elapsed>=deadline && !tail)) {
                 if (!c.counts(r.raw,r.records) || !c.get(0x201f8,r.status)) return false;
+                if (!out.latch.valid(out.readyListener(),r.records)) return r.fail(Error::count);
                 out.latchedStatus=r.status;
                 if ((r.status&0x100) || (out.load() && !record::inputMatches(r.status,out.load())) ||
                     b.serial.writes!=out.serialAtArm+out.steps()*(out.parked?14u:7u)) return r.fail(Error::status);
