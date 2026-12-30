@@ -1,0 +1,503 @@
+{
+  "version": 368,
+  "protocol": 7,
+  "disconnected": true,
+  "line": "PXI_Trig0",
+  "periodPS": 400,
+  "noExternalDrive": true,
+  "adcApertureMeasured": false,
+  "physicalClockActuated": true,
+  "rangeColumns": [
+    "minimum",
+    "median",
+    "maximum"
+  ],
+  "forward": {
+    "source": 3,
+    "listener": 2,
+    "qualificationIncludedInRange": true,
+    "qualificationIncludedInFit": false,
+    "entries": [
+      {
+        "source": 3,
+        "pulses": 33,
+        "step": 1,
+        "settings": [
+          21152,
+          21223
+        ],
+        "clipped": [
+          0,
+          0
+        ],
+        "raw": [
+          [
+            128,
+            130
+          ],
+          [
+            154,
+            156
+          ]
+        ],
+        "elapsedUS": [
+          11496,
+          12251,
+          12619
+        ],
+        "masterUS": [
+          1235,
+          1422,
+          1478
+        ],
+        "deltaTicks": [
+          99,
+          159,
+          222
+        ],
+        "tdcTicks": [
+          -19,
+          -19,
+          -19
+        ],
+        "trail": [
+          68,
+          68,
+          68
+        ],
+        "gateUS": [
+          [
+            210,
+            256,
+            261
+          ],
+          [
+            209,
+            255,
+            259
+          ],
+          [
+            206,
+            256,
+            260
+          ],
+          [
+            207,
+            256,
+            472
+          ],
+          [
+            228,
+            256,
+            264
+          ]
+        ],
+        "pairUS": [
+          3046,
+          3256,
+          3359
+        ],
+        "coarseChanges": {
+          "0": 7,
+          "1": 26
+        },
+        "unfoldedSampleChanges": 0,
+        "relativePS": {
+          "phasePS": 126.09824,
+          "concentration": 0.99902,
+          "rmsPS": 2.82316,
+          "maxPS": 6.85203
+        },
+        "phasePS": [
+          {
+            "phasePS": -190.29126,
+            "concentration": 0.99955,
+            "rmsPS": 1.9121,
+            "maxPS": 3.8835
+          },
+          {
+            "phasePS": -64.19306,
+            "concentration": 0.99947,
+            "rmsPS": 2.07704,
+            "maxPS": 5.19469
+          }
+        ],
+        "qualified": true,
+        "rxMinusTx": {
+          "phasePS": 126.00542,
+          "blocksPS": [
+            126.49052493061413,
+            125.00964927257178,
+            125.49537650657078,
+            127.0259560134291
+          ],
+          "envelopePS": 1.02054,
+          "count": 32,
+          "qualified": true
+        }
+      },
+      {
+        "source": 3,
+        "pulses": 33,
+        "step": 2,
+        "settings": [
+          21152,
+          26995
+        ],
+        "clipped": [
+          0,
+          0
+        ],
+        "raw": [
+          [
+            128,
+            130
+          ],
+          [
+            83,
+            85
+          ]
+        ],
+        "elapsedUS": [
+          11336,
+          12202,
+          12583
+        ],
+        "masterUS": [
+          1172,
+          1429.5,
+          1454
+        ],
+        "deltaTicks": [
+          98,
+          159.5,
+          219
+        ],
+        "tdcTicks": [
+          -19,
+          -19,
+          -19
+        ],
+        "trail": [
+          68,
+          68,
+          68
+        ],
+        "gateUS": [
+          [
+            204,
+            255,
+            261
+          ],
+          [
+            219,
+            255.5,
+            259
+          ],
+          [
+            209,
+            255,
+            261
+          ],
+          [
+            215,
+            256,
+            450
+          ],
+          [
+            254,
+            256,
+            464
+          ]
+        ],
+        "pairUS": [
+          3030,
+          3201,
+          3346
+        ],
+        "coarseChanges": {
+          "0": 20,
+          "-1": 13
+        },
+        "unfoldedSampleChanges": 0,
+        "relativePS": {
+          "phasePS": -166.59964,
+          "concentration": 0.99917,
+          "rmsPS": 2.59413,
+          "maxPS": 6.17626
+        },
+        "phasePS": [
+          {
+            "phasePS": -188.9968,
+            "concentration": 0.99947,
+            "rmsPS": 2.0653,
+            "maxPS": 5.17796
+          },
+          {
+            "phasePS": 44.40338,
+            "concentration": 0.99966,
+            "rmsPS": 1.66861,
+            "maxPS": 4.57621
+          }
+        ],
+        "qualified": true,
+        "rxMinusTx": {
+          "phasePS": -166.53436,
+          "blocksPS": [
+            -166.26694818608985,
+            -167.7973965217467,
+            -166.8015725510296,
+            -165.27190364203523
+          ],
+          "envelopePS": 1.26304,
+          "count": 32,
+          "qualified": true
+        }
+      }
+    ],
+    "sourceDrift": {
+      "phasePS": 1.2135392516001673,
+      "blocksPS": [
+        1.9414088105177143,
+        0.9707044118208898,
+        0.9706479317486583,
+        0.9710996411064343
+      ],
+      "envelopePS": 0.727869558917547,
+      "count": 32,
+      "qualified": true
+    },
+    "listenerChange": {
+      "phasePS": 108.67376444286168,
+      "blocksPS": [
+        109.18393569381374,
+        108.16365861750239,
+        108.67369887414827,
+        108.67323998564211
+      ],
+      "envelopePS": 0.5101712509520553,
+      "count": 32,
+      "qualified": true
+    },
+    "relativeChange": {
+      "phasePS": 107.46022519126154,
+      "blocksPS": [
+        107.24252688329602,
+        107.19295420568153,
+        107.70305094239961,
+        107.70214034453568
+      ],
+      "envelopePS": 0.26727098558001217,
+      "count": 32,
+      "qualified": true
+    },
+    "returnedToZero": true
+  },
+  "reverse": {
+    "source": 2,
+    "listener": 3,
+    "quarterTurn": false,
+    "first": {
+      "source": 2,
+      "pulses": 1,
+      "step": 1,
+      "settings": [
+        21223,
+        21152
+      ],
+      "clipped": [
+        0,
+        0
+      ],
+      "actuation": [
+        0,
+        0
+      ],
+      "arms": [
+        0,
+        0
+      ],
+      "raw": [
+        [
+          156,
+          156
+        ],
+        [
+          129,
+          129
+        ]
+      ],
+      "elapsedUS": [
+        11844,
+        11851,
+        11858
+      ],
+      "masterUS": [
+        1255,
+        1283,
+        1311
+      ],
+      "deltaTicks": [
+        103,
+        135,
+        167
+      ],
+      "tdcTicks": [
+        -19,
+        -19,
+        -19
+      ],
+      "trail": [
+        68,
+        68,
+        68
+      ],
+      "gateUS": [
+        [
+          255,
+          256,
+          257
+        ],
+        [
+          255,
+          255.5,
+          256
+        ],
+        [
+          254,
+          255,
+          256
+        ],
+        [
+          256,
+          256,
+          256
+        ],
+        [
+          257,
+          260.5,
+          264
+        ]
+      ],
+      "pairUS": [
+        3062,
+        3062,
+        3062
+      ],
+      "coarseChanges": {
+        "0": 1
+      },
+      "relativePS": {
+        "phasePS": -129.06677,
+        "concentration": 1,
+        "rmsPS": 0,
+        "maxPS": 0
+      },
+      "phasePS": [
+        {
+          "phasePS": -61.22449,
+          "concentration": 1,
+          "rmsPS": 0,
+          "maxPS": 0
+        },
+        {
+          "phasePS": -190.29126,
+          "concentration": 1,
+          "rmsPS": 0,
+          "maxPS": 0
+        }
+      ]
+    },
+    "lastCompleteIndex": 3,
+    "batchAccepted": false,
+    "failedIndex": 4,
+    "failedReceipts": [
+      {
+        "port": 2,
+        "Route": 1,
+        "Stage": 6,
+        "State": 10,
+        "CountProof": 15,
+        "Issued": 1,
+        "TxOn": 1,
+        "TxOff": 1,
+        "TxClear": 1,
+        "TxProof": 15,
+        "Gates": 3,
+        "ArmAfter": 0,
+        "Cleared": 1,
+        "Bytes": 0,
+        "MasterUS": 0,
+        "Control": 20,
+        "Link": 28,
+        "Restored": 1,
+        "Retained": 0
+      },
+      {
+        "port": 3,
+        "Route": 2,
+        "Stage": 6,
+        "State": 14,
+        "CountProof": 1,
+        "Issued": 0,
+        "TxOn": 0,
+        "TxOff": 0,
+        "TxClear": 1,
+        "TxProof": 15,
+        "Gates": 3,
+        "ArmAfter": 0,
+        "Cleared": 1,
+        "Bytes": 0,
+        "MasterUS": 0,
+        "Control": 16,
+        "Link": 28,
+        "Restored": 1,
+        "Retained": 0
+      }
+    ],
+    "pciCommands": [
+      0,
+      0
+    ],
+    "phaseAtFactoryZero": true,
+    "retries": 0
+  },
+  "liveTrigger": [
+    {
+      "sourcePort": 3,
+      "listenerPort": 2,
+      "completedPairs": 4,
+      "intervals": 3,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 14279,
+        "median": 14395,
+        "max": 14635
+      }
+    },
+    {
+      "sourcePort": 3,
+      "listenerPort": 2,
+      "completedPairs": 4,
+      "intervals": 3,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 15367,
+        "median": 15611,
+        "max": 16050
+      }
+    },
+    {
+      "sourcePort": 2,
+      "listenerPort": 3,
+      "completedPairs": 4,
+      "intervals": 3,
+      "nonzeroIntervals": 0,
+      "observedToNextSourceArmUS": {
+        "min": 14764,
+        "median": 14884,
+        "max": 15117
+      }
+    }
+  ]
+}

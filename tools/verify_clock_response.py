@@ -8,7 +8,7 @@ No adjustment command is generated. Internal phases include routing latency.
 import argparse
 import json
 from pathlib import Path
-from verify_clock_pulse import audit, require
+from verify_clock_pulse import audit, require, flatten
 
 from math import fsum,cos,sin,hypot,atan2,tau,sqrt,isfinite
 
@@ -74,6 +74,7 @@ def response(before,pilot):
 def observe(controls, packets, step, qualification):
     summary = audit(controls, packets)
     require(summary["step"] == step and len(summary["sides"]) == 2, "incomplete pair")
+    packets,paired = flatten(controls,packets)
     phases, first = [], []
     witnesses = []
     for side in summary["sides"]:
@@ -86,10 +87,10 @@ def observe(controls, packets, step, qualification):
             first.append(points[0]["internalDelayPS"])
             points = points[1:]
         phases.append(characterize([s["internalDelayPS"] for s in points], side["clipped"]))
-        witnesses.append((rows[0]["lower"], rows[0]["upper"], side["armEcho"], points[-1]["reference"]))
+        witnesses.append((rows[0]["lower"], rows[0]["upper"], side["armEcho"], points[-1]["reference"], paired, side["txEcho"], side["protocol"]))
     difference = compare(*phases)
     require(difference["qualified"], "differential drift")
-    return dict(qualificationPS=first, phase=phases, difference=difference), witnesses
+    return dict(qualificationPS=first, phase=phases, difference=difference,commonPulse=paired), witnesses
 
 
 def analyze(before, pilot, qualification=False):
@@ -99,7 +100,7 @@ def analyze(before, pilot, qualification=False):
         require(all(a[k] == b[k] for k in ("id","role","zero","stepAS","tableSHA256","sessionUS"))
                 and b["sequence"] == a["sequence"]+1 and b["previous"] == a["code"]
                 and b["ordinal"] > a["ordinal"] and b["reference"] > first[3]
-                and first[:3] == last[:3], "different epoch or calibration")
+                and first[:3] == last[:3] and first[4:]==last[4:], "different epoch or calibration")
     source = compare(center["phase"][0], shifted["phase"][0])
     require(source["qualified"] and abs(source["phasePS"]) <= 12
             and all(abs(p) <= 20 for p in source["blocksPS"]), "source moved")

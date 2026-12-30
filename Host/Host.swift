@@ -189,6 +189,7 @@ enum PXIeHost {
         help += "\nPXIeHost live-ref-clock <port> <0xentryID> <serviceID> 0|1 rising|falling <mV> 4096|16384|65536 1 pre25|pre50|pre75 clk10|sample <Hz>    Check CLK IN, arm once, restore PXI_Clk10."
         help += "\nPXIeHost live-pilot <source port ID service> <listener port ID service> prepare-disconnected|clk-out-open-disconnected|clk-out-common-10x|external-common-100mhz|external-common-100mhz-ch1-open|external-open-disconnected|bus-stability-disconnected|home"
         help += "\nPXIeHost live-phase-home <port ID service>"
+        help += "\nPXIeHost live-clock-pair-disconnected <source port ID service> <listener port ID service> <1..64 shared pulses>"
         help += "\nPXIeHost live-clock-test-disconnected <source port ID service> <listener port ID service> source|listener <1..64 internal timing pulses>"
         help += "\nPXIeHost live-phase-test-disconnected <source port ID service> <listener port ID service> center|pilot|home"
         help += "\nPXIeHost live-bus <source port ID service> <listener port ID service> 0|1|trig rising|falling <mV> 4096|16384|65536 <1..1000 arms> pre25|pre50|pre75 [width] [holdoff] [pair] [reject-hf|reject-lf] [band175|band300]"
@@ -395,6 +396,8 @@ enum PXIeHost {
             try emit(interruptibleStream {try LivePilot.cli(args,stop:$0)})
         case ("live-phase-home",4):
             try emit(LivePhaseRun.restoreOne(try LiveRefCLI.pin(args),generation:FleetNative.coordinator.generation))
+        case ("live-clock-pair-disconnected",8):
+            try emit(ClockBridgeReport.cli(args))
         case ("live-clock-test-disconnected",9):
             try emit(SyncPulseReport.cli(args))
         case ("live-phase-test-disconnected",8):

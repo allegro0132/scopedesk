@@ -66,20 +66,24 @@ def phase_pair(controls):
         require(r["words"]==words and all(uint(w) for w in r["words"]), "phase wire receipt")
 
 
-def reading(obj, r, bounds, index, previous):
+def reading(obj, r, bounds, index, previous, paired=False):
     lo,hi = bounds
     v = obj["words"]
     require(type(v) is list and len(v)==16 and all(uint(w) for w in v), "16 scalar words")
     require(integer(obj["index"],index,index), "sequence cursor")
-    token = pack(0x53430000|index,r["sequence"])
+    role = r["role"] if paired else 0
+    token = pack((0x53430000+(role<<16))|index,r["sequence"])
     require(v[:6]==[0x51600130,r["id"]["registryID"],token,r["reference"],
                     pack(r["ordinal"],r["code"]),pack(lo,hi)] and v[15]==r["sessionUS"], "identity or sequence")
     elapsed, master = v[7]&MASK, v[7]>>32
     polls, checks = v[13]&MASK, v[13]>>32
     require(0<master<50000 and master<=elapsed<500000 and 3<=polls<=128 and 21<=checks<=2688, "budget")
     seen = v[14]>>32
-    echo = (v[14]>>16)&255
-    require(echo in (0,2) and v[14]&MASK==0x06007fff|(echo<<16)
+    echo,tx,protocol = (v[14]>>16)&15, obj.get("txEcho",0), (v[14]>>24)&255
+    require((protocol==7 and type(obj["txEcho"]) is int and (not tx or (tx==0x102 and role==1))) or
+            (protocol==6 and not paired and "txEcho" not in obj), "ticket protocol")
+    proof=echo|(role<<4)|(64 if tx else 0)
+    require(echo in (0,8 if role==2 else 2) and v[14]&MASK==(protocol<<24)|(proof<<16)|0x7fff
             and seen&0x420==0x420 and not seen&~0x468, "incomplete")
     t = {w>>61:w&((1<<61)-1) for w in v[8:13]}
     require(set(t)=={2,3,4,5,7} and min(t.values())>0, "missing or repeated event")
@@ -98,8 +102,45 @@ def reading(obj, r, bounds, index, previous):
     require(type(ps) in (float,int) and math.isfinite(ps) and abs(ps-value)<1e-8, "picoseconds")
     return value,t[3]
 
+def flatten(controls, packets):
+    """Validate the host relay separately from each module's DMA words."""
+    require(type(packets) is list and 0<len(packets)<=128, "no measurements")
+    if not any(type(p) is dict and "reports" in p for p in packets):
+        return packets, False
+    docs = []
+    prior = max(c["sessionUS"] for c in controls)
+    order = []
+    for p in packets:
+        require(type(p) is dict and p.get("line")=="PXI_Trig0" and
+                integer(p.get("transmittedByRole"),1,1), "unknown clock path")
+        flag(p,"samplePhaseMeasured",False)
+        flag(p,"externalSignalMeasured",False)
+        sides, tickets=p["reports"],p["handoffs"]
+        require(type(sides) is list and len(sides)==2 and type(tickets) is list
+                and 1<=len(tickets)<=64 and all(type(s) is dict and
+                    integer(s["role"],i,i) and type(s["samples"]) is list and
+                    len(s["samples"])==len(tickets) for i,s in enumerate(sides,1)), "unpaired reports")
+        order.append((sides[0]["samples"][0]["index"],sides,tickets))
+    for first,sides,tickets in sorted(order,key=lambda s:s[0]):
+        docs.extend(sides)
+        for n,t in enumerate(tickets,first):
+            require(all(integer(s["samples"][n-first]["index"],n,n) for s in sides),"mispaired cursor")
+            a,b=t["opened"],t["closed"]
+            require(all(type(c) is list and len(c)==2 and all(type(row) is list and len(row)==5
+                        and all(integer(v,1,(1<<63)-1) for v in row) for row in c)
+                        for c in [a,b]),"ticket format")
+            for k in range(5):
+                for i in (0,1):
+                    require(a[i][k]>prior and a[i][k]>=(b[i][k-1] if k else 0) and
+                            b[i][k]>=max(a[0][k],a[1][k]) and b[i][k]-a[i][k]<(8000 if k==2 else 15000)
+                            and b[i][k]-a[i][0]<60000, "stale or invalid clock ticket")
+            prior=max(b[0][-1],b[1][-1])
+    return docs, True
+
+
 def audit(controls, reports):
     phase_pair(controls)
+    reports, paired = flatten(controls,reports)
     require(len(reports)>0, "no measurements")
     require(all(type(doc) is dict and integer(doc.get("role"),1,2) and
                 type(doc.get("samples")) is list and 1<=len(doc["samples"])<=64 and
@@ -117,21 +158,22 @@ def audit(controls, reports):
         previous = r["reference"]
         for doc in batch:
             require(doc["id"]==r["id"] and doc["tableSHA256"]==r["tableSHA256"], "binding")
-            require(doc.get("tdcArm")=="Clock10Pulse" and doc["divider"]==125
+            require(doc.get("tdcArm")==("PXI_Trig0" if paired and r["role"]==2 else "Clock10Pulse") and doc["divider"]==125
                     and (doc["lower"],doc["upper"])==(lo,hi) and doc["phaseStep"]==r["step"]
                     and doc["phaseSequence"]==r["sequence"] and doc["dacCode"]==r["code"], "phase state")
             flag(doc,"samplePhaseMeasured",False)
             flag(doc,"externalSignalMeasured",False)
             require(type(doc["samples"]) is list and 1<=len(doc["samples"])<=64-len(values), "sample budget")
             for s in doc["samples"]:
-                value, previous = reading(s,r,(lo,hi),len(values)+1,previous)
+                value, previous = reading(s,r,(lo,hi),len(values)+1,previous,paired)
                 values.append(value)
                 negative += int(s["units"]<0)
                 clips += int(s["clipped"])
                 codes.append(s["rawCode"])
-                echoes.add(s["armEcho"])
+                echoes.add((s["armEcho"],s.get("txEcho"),(s["words"][14]>>24)&255))
         require(len(echoes)==1, "arm echo changed")
-        result.append(dict(port=r["id"]["port"],role=r["role"],count=len(values),clipped=clips,armEcho=echoes.pop(),
+        arm,tx,version=echoes.pop()
+        result.append(dict(port=r["id"]["port"],role=r["role"],count=len(values),clipped=clips,armEcho=arm,txEcho=tx,protocol=version,
                            rawRange=[min(codes),max(codes)],meanPS=mean(values),
                            # tChuckDriverClient adds 100 ns to a zero-extended
                            # 32-bit numerator. Do not claim equivalence when our
@@ -139,7 +181,8 @@ def audit(controls, reports):
                            signedOnly=negative,niUserMeanPS=None if negative else 100000+mean(values),
                            medianPS=median(values),sigmaPS=pstdev(values),
                            rangePS=[min(values),max(values)]))
-    return dict(step=controls[0]["step"],sides=result,samplePhaseMeasured=False,
+    require(len({s["protocol"] for s in result})==1, "mixed detector protocols")
+    return dict(step=controls[0]["step"],sides=result,commonPulse=paired,samplePhaseMeasured=False,
                 externalSignalMeasured=False)
 
 

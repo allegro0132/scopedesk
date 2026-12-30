@@ -196,13 +196,19 @@ enum LivePhaseRun {
 struct SyncPulseIntent:Sendable {
     let id:FleetBinding
     let ordinal,role,step,sequence,code,cursor:Int
-    let previousArmEcho:Int?
+    let previousArmEcho,previousTxEcho:Int?
+    let paired:Bool
+    var lineInput:Bool {paired && role==2}
+    var routing:Int {paired ? role:0}
     let reference,readyUS,sessionUS:UInt64
     static var invalid:ScopeError {ScopeError("Internal clock check requires a stopped, disconnected, single-record phase pair")}
-    init(_ p:[String:Int],id:FleetBinding,source:Bool)throws {
+    init(_ p:[String:Int],id:FleetBinding,source:Bool,paired:Bool=false)throws {
         let q=try LivePhaseIntent(p,id:id,source:source,action:.home)
         let seq=q.sequence-1,last=p["SyncPulseSequence"] ?? 0,index=p["SyncPulseIndex"] ?? 0
-        guard p["SyncPulseProtocol"]==PXIeSyncPulseVersion,p["LivePhaseActive"]==1,
+        let previous=p["SyncPulseRoute"] ?? 0
+        let selected=previous==2 ? 8:2
+        guard p["SyncPulseProtocol"]==PXIeSyncPulseVersion,(0...2).contains(previous),
+              last != seq || previous==(paired ? q.role:0),p["LivePhaseActive"]==1,
               (1...2).contains(q.previousStep),seq>0,p["LivePhaseOrdinal"]==q.ordinal,
               p["LivePhaseReference"]==Int(q.reference),p["LiveRefSlots"]==1,q.readyUS>0,
               p["LiveRefBand"]==20,p["LiveRefTest"]==(source ? 1:0),
@@ -214,28 +220,40 @@ struct SyncPulseIntent:Sendable {
                    p["SyncPulseDividerWrites"]==0xfff && p["SyncPulseDividerAcks"]==0xfff &&
                    p["SyncPulseDivider"]==125 && p["SyncPulseCleared"]==1 &&
                    p["SyncPulseCountProof"]==15 && p["SyncPulseArmProof"]==0x7f && p["SyncPulseArmBefore"]==0 &&
-                   (p["SyncPulseArmActive"]==0 || p["SyncPulseArmActive"]==2) && p["SyncPulseArmAfter"]==0),
+                   (p["SyncPulseArmActive"]==0 || p["SyncPulseArmActive"]==selected) && p["SyncPulseArmAfter"]==0),
               last != seq || p["SyncPulseOrdinal"]==q.ordinal else {throw Self.invalid}
         self.id=id;ordinal=q.ordinal;role=q.role;step=q.previousStep;sequence=seq
         code=q.previous;reference=q.reference;sessionUS=q.sessionUS;readyUS=q.readyUS
-        previousArmEcho=last==0 ? nil:p["SyncPulseArmActive"]
+        self.paired=paired
+        let line=paired && !source
+        let echo=p[line ? "SyncPulseLineEcho":"SyncPulseLocalEcho"]
+        let tx=p["SyncPulseDriveEcho"]
+        previousArmEcho=last==0 ? nil:echo==Int(UInt32.max) ? nil:echo
+        previousTxEcho=last==0 || tx==Int(UInt32.max) ? nil:tx
+        guard last==0 || (echo != nil && tx != nil &&
+            (previousArmEcho==nil || previousArmEcho==0 || previousArmEcho==(line ? 8:2)) &&
+            (previousTxEcho==nil || previousTxEcho==0 || previousTxEcho==0x102) &&
+            ((previous==2) != line || p["SyncPulseArmActive"]==previousArmEcho))
+        else {throw Self.invalid}
         cursor=last==seq ? index:0
     }
     func token(_ index:Int)throws->UInt64 {
         guard (1...64).contains(index),index>cursor else {throw Self.invalid}
-        return UInt64(sequence)<<32 | UInt64(PXIeSyncPulseTag) | UInt64(index)
+        let tag=paired ? (role==1 ? PXIeSyncPulseTx:PXIeSyncPulseRx):PXIeSyncPulseTag
+        return UInt64(sequence)<<32 | UInt64(tag) | UInt64(index)
     }
     func matches(_ p:[String:Int],after index:Int)throws {
-        let v=try Self(p,id:id,source:role==1)
+        let v=try Self(p,id:id,source:role==1,paired:paired)
         guard v.ordinal==ordinal,v.step==step,v.sequence==sequence,v.code==code,
               v.reference==reference,v.readyUS==readyUS,v.sessionUS==sessionUS,v.cursor==index,
-              previousArmEcho==nil || previousArmEcho==v.previousArmEcho
+              previousArmEcho==nil || previousArmEcho==v.previousArmEcho,
+              previousTxEcho==nil || previousTxEcho==v.previousTxEcho
         else {throw Self.invalid}
     }
 }
 
 struct SyncPulseReading:Sendable,Encodable {
-    let index,elapsedUS,masterUS,polls,checks,armEcho:Int
+    let index,elapsedUS,masterUS,polls,checks,armEcho,txEcho:Int
     let start,reference,sync,fine,stop:UInt64
     let rawCode,phase,units,width:Int
     let clipped:Bool
@@ -250,8 +268,12 @@ struct SyncPulseReading:Sendable,Encodable {
               v[4]==UInt64(q.ordinal)|(UInt64(q.code)<<32),v[5]==UInt64(lo)|(UInt64(hi)<<32),
               v[6]>>32==hi-lo,v[14]&0xffff==0x7fff,v[15]==q.sessionUS,
               (v[14]>>24)&255==UInt64(PXIeSyncPulseVersion) else {throw bad}
-        armEcho=Int((v[14]>>16)&255)
-        guard armEcho==0 || armEcho==2,q.previousArmEcho==nil || q.previousArmEcho==armEcho else {throw bad}
+        let route=Int((v[14]>>16)&255)
+        armEcho=route&15
+        txEcho=route&64==0 ? 0:0x102
+        guard armEcho==0 || armEcho==(q.lineInput ? 8:2),q.previousArmEcho==nil || q.previousArmEcho==armEcho,
+              route & ~79 == q.routing<<4,q.routing==1 || txEcho==0,
+              q.routing != 1 || q.previousTxEcho==nil || txEcho==q.previousTxEcho else {throw bad}
         let seen=v[14]>>32
         polls=Int(v[13]&0xffffffff);checks=Int(v[13]>>32)
         elapsedUS=Int(v[7]&0xffffffff);masterUS=Int(v[7]>>32)
@@ -279,7 +301,9 @@ struct SyncPulseReading:Sendable,Encodable {
     }
     func matches(_ p:[String:Int],_ q:SyncPulseIntent)->Bool {
         let fields=["Sequence":q.sequence,"Index":index,"Ordinal":q.ordinal,"Stage":9,
-                    "State":10,"Seen":Int(words[14]>>32),"FinalRX":0x3c076,"Issued":1,
+                    "State":10,"Seen":Int(words[14]>>32),"FinalRX":0x3c076,"Issued":q.lineInput ? 0:1,
+                    "Route":q.routing,"TxEcho":txEcho,"Gates":q.paired ? 5:0,"TxProof":q.paired ? 15:0,
+                    "TxOn":q.routing==1 ? 1:0,"TxOff":q.routing==1 ? 1:0,"TxClear":q.paired ? 1:0,
                     "Control":0,"Link":0,"Bytes":40,"Tags":0xbc,"Mask":0x7fff,"Polls":polls,
                     "Ack":checks,"MasterUS":masterUS,"Elapsed":elapsedUS,"Restored":1,
                     "CountProof":15,"ArmProof":0x7f,"ArmBefore":0,"ArmActive":armEcho,"ArmAfter":0,
@@ -300,7 +324,7 @@ struct SyncPulseReport:Sendable,Encodable {
     let phaseStep,phaseSequence,dacCode,role,lower,upper:Int
     let samples:[SyncPulseReading]
     let divider=125
-    let tdcArm="Clock10Pulse"
+    var tdcArm:String="Clock10Pulse"
     let samplePhaseMeasured=false
     let externalSignalMeasured=false
     static func cli(_ args:[String])throws->Self {

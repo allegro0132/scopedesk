@@ -190,3 +190,55 @@ for values, clipped in [([1.]*64,1),([1.]*28,0),([1.]*32+[201.]*32,0),
                         ([1.]*56+[101.]*8,0),([0.]*16+[30.]*16+[0.]*32,0)]:
     assert not characterize(values,clipped)["qualified"]
 print("Internal pilot: both signs, modulo crossings, split peaks, clipping, source drift and binding passed")
+
+def paired(step):
+    controls, raw = synthetic(step,1)
+    data=[]
+    for i in range(2):
+        samples=[]
+        for role in (1,2):
+            doc=[p for p in raw if p["role"]==role][i]
+            if role==2:
+                doc["tdcArm"]="PXI_Trig0"
+            samples.append(doc)
+            for s in doc["samples"]:
+                echo,tx = (2,0x102) if role==1 else (8,0)
+                s.update(armEcho=echo,txEcho=tx)
+                s["words"][2]+=role<<16
+                proof=echo | (role<<4) | (64 if tx else 0)
+                s["words"][14]=pack(0x07007fff|(proof<<16),0x420)
+        handoffs=[]
+        for s in samples[0]["samples"]:
+            t=step*1000000+s["index"]*10000
+            handoffs.append(dict(opened=[[t+k*250+i for k in range(5)] for i in (0,1)],
+                                 closed=[[t+k*250+i+25 for k in range(5)] for i in (0,1)]))
+        data.append(dict(line="PXI_Trig0",transmittedByRole=1,reports=samples,handoffs=handoffs,
+                         samplePhaseMeasured=False,externalSignalMeasured=False))
+    return controls, data
+
+
+before,after=paired(1),paired(2)
+assert analyze(before,after)["center"]["commonPulse"]
+reject_response(before, synthetic(2,1))
+pair,packets=before
+for i in (0,1):
+    for key in ("opened","closed"):
+        for k in range(5):
+            for val in (1,1<<48):
+                bad=deepcopy(packets)
+                bad[0]["handoffs"][0][key][i][k]=val
+                reject(pair,bad)
+    reject(pair,[packets[i]["reports"][0]])
+    bad=deepcopy(packets)
+    bad[0]["reports"][i]["samples"][0]["words"][2]^=0x10000
+    reject(pair,bad)
+    for mask in (1,4,8,16,32,64,128):
+        bad=deepcopy(packets)
+        bad[0]["reports"][i]["samples"][0]["words"][14]^=mask<<16
+        reject(pair,bad)
+bad=deepcopy(packets)
+bad[0]["handoffs"].reverse()
+reject(pair,bad)
+reject(pair,[dict(packets[0],line="PFI1"),packets[1]])
+reject(pair,[dict(packets[0],transmittedByRole=2),packets[1]])
+print("Shared clock pulse: dual gate chronology, paired identifiers, route, echo and invalid relay tickets passed")

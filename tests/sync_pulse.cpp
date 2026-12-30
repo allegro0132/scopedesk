@@ -9,7 +9,12 @@ struct MeterBus:EventsBus {
     bool armed=false,completedRef=false,latched=false;
     unsigned pulses=0,confirmed=0,selected=0,restores=0,issue=0,ready=0;
     bool dividerOpen=false,enabledTClk=false;
-    unsigned connects=0,disarms=0;
+    unsigned connects=0,disarms=0,txOn=0,txOff=0,txClear=0;
+    PXIeBarrier tickets[6]{};
+    unsigned role=0,answered=0,halt=99,fault=0,actions=0;
+    bool silence=false;
+    bool receiver() const {return role==PXIeLiveBusListener;}
+    bool event() const {return pulses || (receiver() && answered>=3 && !silence);}
     unsigned entries=0,part=0,ackIndex=0,stallAt=0;
     MeterBus(){
         time=1000000;
@@ -27,12 +32,38 @@ struct MeterBus:EventsBus {
     }
     void delayUS(unsigned u) {
         if (cmd==6) return EventsBus::delayUS(u);
-        assert(cmd==2 && (u==500 || u==50));
+        if (u==200) {
+            assert(cmd==2 && role && answered<5 && !grants);
+            const auto n=answered;
+            auto page=tickets+n;
+            const auto ticket=PXIeWaiting(page);
+            assert(ticket>0 && ticket<=time && !PXIeReleased(page));
+            assert((n==0 || n==4) ? !reg(cp::Gate::line):
+                   (receiver() ? !reg(cp::Gate::line):reg(cp::Gate::line)==0x102));
+            assert(armed==(n>=2));
+            if (n==2) assert(ready==2 && !event());
+            if (n>=3) assert(event() && confirmed==2);
+            if (halt==n) {
+                switch (fault) {
+                case 0:PXIeCancel(page);break;
+                case 1:page->released=ticket+1;break;
+                case 2:page->waiting--;break;
+                case 3:break;
+                case 4:PXIeCancel(tickets+5);assert(PXIeAnswer(page,ticket));break;
+                default:assert(false);
+                }
+            } else {
+                assert(PXIeAnswer(page,ticket));
+                ++answered;
+            }
+        } else assert(cmd==2 && (u==500 || u==50));
         time+=u;
     }
     void ConfigurationWrite16(unsigned where,uint16_t value) {
         if (value==6) {
-            assert(connects==1 && !disarms && reg(cp::armInput)==cp::armLocal && enabledTClk && !grants && armed && latched && pulses==1 && confirmed==2 &&
+            assert(connects==1 && disarms==unsigned(role!=0) && reg(cp::armInput)==(role?0u:cp::armLocal) &&
+                   (!role || (answered==5 && !reg(cp::Gate::line))) &&
+                   enabledTClk && !grants && armed && latched && event() && confirmed==2 &&
                    reg(0x20e00)==cp::clockTDC);
         }
         EventsBus::ConfigurationWrite16(where,value);
@@ -42,7 +73,7 @@ struct MeterBus:EventsBus {
         if (offline && io>=offline) available=0;
         if (*v==UINT32_MAX) return;
         if (a==0x201a0 && armed) {
-            if (!pulses) {++ready;*v=issue==2 ? 10:issue==3 ? 3:5;}
+            if (!event()) {++ready;*v=issue==2 ? 10:issue==3 ? 3:5;}
             else if (issue==4) *v=5;
             else {*v=10;completedRef=latched=true;}
         }
@@ -56,6 +87,11 @@ struct MeterBus:EventsBus {
         if (a==0x20914 && ++ackIndex>=stallAt && stallAt &&
             ackIndex-stallAt<topaz::record::maxPolls) *v=0x800000;
         if (a==0x20914 && (issue==1 || (issue==6 && pulses && !restores))) *v=0x800000;
+        if (a==cp::Gate::line && txOn && !txOff) {
+            if (issue==22) *v=0;
+            if (issue==23) *v=0x2322;
+            if (issue==24 && armed) *v=0;
+        }
         if (a==cp::armInput && issue==11 && !connects) *v=8;
         if (a==cp::armInput && issue==12 && connects && !disarms) *v=4;
         if (a==cp::armInput && connects && !disarms && (issue==16 || issue==17 ||
@@ -84,16 +120,22 @@ struct MeterBus:EventsBus {
         assert(b==7 && cmd==2);
         ++writes;
         switch (a) {
+        case cp::Gate::line:
+            assert(role==1 && !grants && actions++<3);
+            if (v==0x102) {assert(!armed && answered==1 && !txOn);++txOn;}
+            else if (v==2) {assert(txOn && !txOff);++txOff;}
+            else {assert(!v && txOff && !txClear && disarms);++txClear;}
+            break;
         case 0x20a08:
-            assert(!armed && !enabledTClk && !dividerOpen);
-            if (v==2) {assert(!entries && !selected && !connects && !disarms);++connects;}
+            assert((role && !v && answered>=4) || (!armed && !enabledTClk && !dividerOpen));
+            if (v==(receiver()?8u:2u)) {assert(!entries && !selected && !connects && !disarms);++connects;}
             else {assert(!v && connects==1 && !disarms);++disarms;}
             break;
         case 0x20914:
             if (v==2) {assert(enabledTClk && !selected && !armed && reg(cp::rx)==0x207048);++selected;}
             else if (v==0x200) {assert(selected && !armed);++restores;}
             else {
-                assert(v==0x80 && selected==1 && !restores && armed && !grants &&
+                assert(!receiver() && (!role || answered==3) && v==0x80 && selected==1 && !restores && armed && !grants &&
                        !pulses && ready==2 && enabledTClk && !dividerOpen);++pulses;
             }
             return;
@@ -200,7 +242,14 @@ static void admission() {
         j.diagnosticBus=role==1;j.busListener=3;j.busReadyUS=888;
         cp::Session s{};
         auto token=[](unsigned n){return cp::Token{(2ull<<32)|PXIeSyncPulseTag|n};};
+        const unsigned tag=role==1 ? PXIeSyncPulseTx:PXIeSyncPulseRx;
+        cp::Session together{};
         for (unsigned n=1;n<=64;++n) {
+            cp::Token a{(2ull<<32)|tag|n},other{a.wire^0x10000};
+            assert(together.accepts(a,osc,j) && !together.accepts(other,osc,j));
+            if (n>1) assert(!together.accepts(token(n),osc,j) && !s.accepts(a,osc,j));
+            together.pending=a.wire;
+            assert(together.finish(a,1000+10*n,1005+10*n));
             auto t=token(n);
             assert(s.accepts(t,osc,j) && !s.accepts(token(n-1),osc,j) && !s.accepts(token(n+1),osc,j));
             auto k=j;k.stopped.fromPair=true;assert(!s.accepts(t,osc,k));
@@ -221,7 +270,45 @@ static void admission() {
         assert(!s.accepts(token(65),osc,j));
     }
 }
+static void paired() {
+    unsigned cases=0;
+    for (unsigned role:{1u,2u}) {
+        for (unsigned k=0;k<36;++k) {
+            auto owner=std::make_unique<MeterBus>();
+            auto &b=*owner;
+            b.role=role;
+            cp::Probe<MeterBus,MeterBus> p(&b,7,b,&b.available);
+            p.bridge.role=role;
+            p.bridge.pages=b.tickets;
+            bool valid=k==0 || k==1 || k==2;
+            if (k==1) b.issue=16;
+            if (k==2) b.issue=22;
+            if (k>=3 && k<28) {b.halt=(k-3)/5;b.fault=(k-3)%5;}
+            if (k==28) b.tickets[1].waiting=1;
+            if (k==29) b.tickets[4].released=1;
+            if (k==30) p.bridge.pages=nullptr;
+            if (k==31) p.bridge.role=3;
+            if (k==32) p.expectedTX=b.receiver()?0x102:0;
+            if (k==33) b.issue=b.receiver()?12:23;
+            if (k==34) b.issue=b.receiver()?13:24;
+            if (k==35) {b.silence=true;b.issue=4;}
+            const bool ok=p.run(b,{0,1,false,true,false},{73,171},250);
+            assert(ok==valid && !b.armed && !b.cmd && !b.reg(cp::Gate::line) && !b.reg(cp::armInput));
+            assert(!b.enabledTClk && !b.dividerOpen && b.txOn==b.txOff && b.txOff==b.txClear);
+            assert(!b.receiver() || (!b.txOn && !b.pulses && !p.issued));
+            assert(b.connects==b.disarms && b.pulses<=1 && b.prepared==b.completed);
+            if (valid) {
+                assert(b.grants==1 && p.bridge.sealed() && p.issued==!b.receiver());
+                assert(p.bridge.code()==((role<<4) | (role==1 && k!=2 ? 0x40u:0u)));
+                assert(p.armActive==(k==1 ? 0u:b.receiver()?8u:2u));
+            } else assert(!b.grants && !b.startedOnce);
+            ++cases;
+        }
+    }
+    printf("Paired TDC: %u trials, five tickets, one sender, zero receiver pulses and release before DMA passed\n",cases);
+}
 int main() {
+    paired();
     model();
     admission();
     unsigned reads=0;

@@ -21,6 +21,11 @@ static inline uint64_t PXIeWaiting(const PXIeBarrier *p) {
 static inline uint64_t PXIeReleased(const PXIeBarrier *p) {
     return p ? __atomic_load_n(&p->released,__ATOMIC_ACQUIRE) : 0;
 }
+static inline int PXIeOffer(PXIeBarrier *p,uint64_t ticket) {
+    if (!ticket || !p || ticket==UINT64_MAX || PXIeReleased(p)) return 0;
+    uint64_t zero=0;
+    return __atomic_compare_exchange_n(&p->waiting,&zero,ticket,0,__ATOMIC_RELEASE,__ATOMIC_RELAXED);
+}
 static inline int PXIeAnswer(PXIeBarrier *p,uint64_t ticket) {
     if (!ticket || !p || ticket==UINT64_MAX || PXIeWaiting(p)!=ticket) return 0;
     uint64_t zero=0;
@@ -48,7 +53,7 @@ struct Barrier {
         if (!fresh() || !ticket || ticket==UINT64_MAX || !ready()) return false;
         opened=timer.nowUS();
         if (opened<ticket || opened-ticket>=220000) return false;
-        __atomic_store_n(&page->waiting,ticket,__ATOMIC_RELEASE);
+        if (!PXIeOffer(page,ticket)) return false;
         for (;polls<PXIeBarrierMaxPolls;) {
             ++polls;
             if (!ready() || PXIeWaiting(page)!=ticket) return false;

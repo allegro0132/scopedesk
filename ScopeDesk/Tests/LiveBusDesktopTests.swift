@@ -465,6 +465,56 @@ extension FleetDesktopTests {
         }
         precondition(done.wait(timeout:.now()+4) == .success && link.failure==nil)
     }
+    static func clockTickets()throws {
+        typealias P=ClockExchange.Page
+        let p=P.allocate(capacity:12)
+        p.initialize(repeating:PXIeBarrier(),count:12)
+        defer {p.deinitialize(count:12);p.deallocate()}
+        for fault in -1..<7 {
+            p.update(repeating:PXIeBarrier(),count:12)
+            let pages=[p,p+6]
+            func driver(_ role:Int)throws->[UInt64] {
+                let page=pages[role]
+                for k in 0..<5 {
+                    if role==1 && k==fault {throw ClockExchange.invalid}
+                    let tick=JointExchange.now()
+                    guard PXIeOffer(page+k,tick) != 0 else {throw ClockExchange.invalid}
+                    if role==1 && fault==5 && k==2 {PXIeCancel(page+k)}
+                    while PXIeReleased(page+k)==0 {
+                        if JointExchange.now()-tick>100000 {throw ClockExchange.invalid}
+                        usleep(60)
+                    }
+                    guard PXIeReleased(page+k)==tick else {throw ClockExchange.invalid}
+                }
+                return [UInt64(role)]
+            }
+            let calls:[ClockExchange.Call]=[{try driver(0)},{try driver(1)}]
+            if fault>=0 {
+                requireFailure {try ClockExchange.run(pages,calls){fault==6}}
+                continue
+            }
+            let done=try ClockExchange.run(pages,calls){false}
+            precondition(done.words==[[0],[1]])
+            requireFailure {try ClockExchange.run(pages,calls){false}}
+            var regs=[[String:Int]](repeating:[:],count:2)
+            for side in 0...1 {
+                for k in 0..<5 {
+                    regs[side]["SyncPulseOpen"+String(k)]=Int(done.tickets[side][k])
+                    regs[side]["SyncPulseClose"+String(k)]=Int(max(done.tickets[0][k],done.tickets[1][k]))
+                }
+            }
+            _=try ClockHandoff(done.tickets,regs)
+            for side in 0...1 {
+                for k in 0..<5 {
+                    for field in ["Open","Close"] {
+                        var corrupt=regs
+                        corrupt[side]["SyncPulse"+field+String(k)]=1
+                        requireFailure {try ClockHandoff(done.tickets,corrupt)}
+                    }
+                }
+            }
+        }
+    }
     static func pulseWords(_ fields:[String:Int],id:FleetBinding,source:Bool)throws {
         var p=fields
         p["SyncPulseProtocol"]=Int(PXIeSyncPulseVersion)
@@ -486,17 +536,17 @@ extension FleetDesktopTests {
         let v:[UInt64]=[UInt64(PXIeStampAPI),q.id.registryID,try q.token(1),q.reference,
                        pair(q.ordinal,q.code),pair(73,171),pair(305298,98),pair(12000,1300),
                        2<<61|start,3<<61|ref,7<<61|(ref+195),5<<61|delayed,4<<61|519,
-                       pair(3,21),pair(0x06027fff,0x420),q.sessionUS]
+                       pair(3,21),pair(0x07027fff,0x420),q.sessionUS]
         func parse(_ x:[UInt64])throws->SyncPulseReading {
             try SyncPulseReading(x,intent:q,index:1,bounds:scale,after:q.reference)
         }
         let x=try parse(v)
         precondition(x.rawCode==101 && x.phase==5 && !x.clipped && x.reference==ref && x.units==305298)
         var noEcho=v
-        noEcho[14]=pair(0x06007fff,0x420)
+        noEcho[14]=pair(0x07007fff,0x420)
         let silent=try parse(noEcho)
         precondition(x.armEcho==2 && silent.armEcho==0)
-        for proof in [0x7fff,0x06017fff,0x06037fff,0x06047fff,0x05027fff] {
+        for proof in [0x7fff,0x07017fff,0x07037fff,0x07047fff,0x06027fff] {
             var invalid=v;invalid[14]=pair(proof,0x420)
             requireFailure {try parse(invalid)}
         }
@@ -519,12 +569,30 @@ extension FleetDesktopTests {
         requireFailure {try SyncPulseReading(v,intent:q,index:2,bounds:scale,after:q.reference)}
         requireFailure {try SyncPulseReading(v,intent:q,index:1,bounds:scale,after:start)}
         requireFailure {try SyncPulseReading(v,intent:q,index:1,bounds:74...171,after:1)}
+        let dual=try SyncPulseIntent(p,id:id,source:source,paired:true)
+        for audible in [false,true] {
+            var msg=v
+            let echo=audible ? (source ? 2:8):0
+            let route=(source ? (audible ? 0x50:0x10):0x20)|echo
+            msg[14]=pair(0x07007fff|(route<<16),0x420)
+            msg[2]=try dual.token(1)
+            let read=try SyncPulseReading(msg,intent:dual,index:1,bounds:scale,after:q.reference)
+            precondition(read.armEcho==echo && read.txEcho==(source && audible ? 0x102:0))
+            requireFailure {try parse(msg)}
+            requireFailure {try SyncPulseReading(v,intent:dual,index:1,bounds:scale,after:q.reference)}
+            for mask:UInt64 in [1,4,16,32,128] {
+                var bad=msg;bad[14] ^= mask<<16
+                requireFailure {try SyncPulseReading(bad,intent:dual,index:1,bounds:scale,after:q.reference)}
+            }
+        }
         p["SyncPulseSequence"]=q.sequence;p["SyncPulseIndex"]=1;p["SyncPulseOrdinal"]=q.ordinal
         p["SyncPulseRestored"]=1
         p["SyncPulseDividerWrites"]=0xfff;p["SyncPulseDividerAcks"]=0xfff
         p["SyncPulseDivider"]=125;p["SyncPulseCleared"]=1
         p["SyncPulseCountProof"]=15
         p["SyncPulseArmProof"]=0x7f;p["SyncPulseArmActive"]=2
+        p["SyncPulseLocalEcho"]=2;p["SyncPulseLineEcho"]=Int(UInt32.max)
+        p["SyncPulseDriveEcho"]=Int(UInt32.max);p["SyncPulseRoute"]=0
         p["SyncPulseArmBefore"]=0;p["SyncPulseArmAfter"]=0
         try q.matches(p,after:1)
         for name in ["DividerWrites","DividerAcks","Divider","Cleared","CountProof","ArmProof","ArmActive","ArmBefore","ArmAfter"] {
@@ -534,7 +602,7 @@ extension FleetDesktopTests {
         requireFailure {try q.matches(p,after:0)}
         let next=try SyncPulseIntent(p,id:id,source:source)
         requireFailure {try next.token(1)}
-        p["SyncPulseArmActive"]=0
+        p["SyncPulseArmActive"]=0;p["SyncPulseLocalEcho"]=0
         try q.matches(p,after:1)
         requireFailure {try next.matches(p,after:1)}
         for invalid in [1,3,8] {
@@ -669,6 +737,7 @@ extension FleetDesktopTests {
         try checked {try stoppedReaders(stopped)}
         var normal=cmd;normal[0]="live-bus"
         let (plan,_)=try checked {try LiveBusCLI.parse(normal,lead:leader,peer:peer)}
+        try checked {try clockTickets()}
         try checked {try phaseBus(plan)}
         try checked {try sharedPhasePilot(leader,peer)}
         precondition(plan.listener.io.label(0)=="PXI_Trig0" && plan.source.io.bus == .source)

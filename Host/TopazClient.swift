@@ -3489,6 +3489,31 @@ extension TopazClient {
         return ADCSurvey(screen:screen,burst:receipt)
     }
 
+    func openClockBridge(_ q:SyncPulseIntent,index:Int,scan:Chassis,front:StreamFrontPlan,
+                         lease:FleetCoordinator.Lease)throws->ClockBridgeConnection {
+        guard q.paired,module==q.id,case .sharedReference(let a,let b)=lease.operation,
+              lease.devices==[a,b],q.id==(q.role==1 ? a:b),!lease.cancelled(a),!lease.cancelled(b)
+        else {throw SD200Plan.changed}
+        let card=try target(scan,cold:false)
+        try q.matches(card.probe,after:index-1)
+        let profile=try front.captureProfile(name,Self.id(card),binding:q.id.serviceID,row:card.probe)
+        guard let scale=profile.clockPhase,let bounds=profile.tdc,let hash=front.table.sha256,
+              hash.utf8.count==64,card.probe["LivePhaseZero"]==scale.zero,
+              card.probe["LivePhaseStepAS"]==scale.stepAS,
+              q.code==(try OscillatorReceipt.target(scale,current:scale.zero,fs:q.step==2 && q.role==2 ? 100000:0)),
+              try Chassis.driverBinding(q.id.registryID)==q.id.serviceID else {throw SD200Plan.changed}
+        let token=try q.token(index)
+        let conn=try connection(card)
+        do {
+            guard try query(conn,card).consumed else {throw SD200Plan.changed}
+            return try ClockBridgeConnection(conn,hash:hash,bounds:bounds) {
+                try self.call(conn,card,PXIeSyncPulse,count:16,sequence:token)
+            }
+        } catch {
+            IOServiceClose(conn)
+            throw error
+        }
+    }
     func measureSyncPulse(_ q:SyncPulseIntent,peer:SyncPulseIntent,count:Int,
                           front:StreamFrontPlan,lease:FleetCoordinator.Lease)throws->SyncPulseReport {
         guard let module,module==q.id,case .sharedReference(let tx,let rx)=lease.operation,

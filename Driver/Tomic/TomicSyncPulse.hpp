@@ -2,9 +2,11 @@
 #include "../DMA/DMAEvents.hpp"
 #include "../DMA/FiniteRecord.hpp"
 #include "TomicLivePhase.hpp"
+#include "TomicSyncGate.hpp"
 
 // Fixed, disconnected Topaz clock-pulse metrology. No arbitrary selector,
-// text address, waveform window, output line, phase or caller DMA page.
+// text address, waveform window, phase or caller DMA page. Only the
+// shared test exports Clock10Pulse once over the reserved PXI_Trig0.
 // Keep this off the normal Live path: ordinary REF requires tags 3 == 7.
 namespace topaz::clockPulse {
 namespace link=dma::link;
@@ -12,25 +14,30 @@ using record::Error;
 constexpr uint32_t limit=64;
 constexpr uint32_t clockIdle=0x10df,clockTDC=0x12df,rx=0x20a58;
 // Crosspoint 37 (MRU selector 26) is distinct from the TClk controller.
-// There are no panel or RTSI output actions in this route.
-constexpr uint32_t armInput=0x20a08,armLocal=2;
+constexpr uint32_t armInput=0x20a08,armLocal=2,armLine=8;
 static_assert(PXIeClockControl==clockIdle);
 
 struct Token {
     uint64_t wire;
     uint32_t sequence() const { return uint32_t(wire>>32); }
     uint32_t index() const { return uint32_t(wire)&65535; }
+    uint32_t role() const {
+        return (wire&0xffff0000u)==PXIeSyncPulseTx ? PXIeLiveBusSource:
+               (wire&0xffff0000u)==PXIeSyncPulseRx ? PXIeLiveBusListener:0;
+    }
     bool valid() const {
         return sequence() && index() && index()<=limit &&
-            uint32_t(wire)==(PXIeSyncPulseTag|index());
+            (role() || uint32_t(wire)==(PXIeSyncPulseTag|index()));
     }
 };
 struct Session {
     uint32_t sequence=0,index=0,armEcho=UINT32_MAX;
     uint64_t pending=0,reference=0;
+    uint32_t route=0,listenEcho=UINT32_MAX,outputEcho=UINT32_MAX;
     template<class Journal>
     bool accepts(Token t,const oscillator::live::Session &o,const Journal &j) const {
         return !pending && t.valid() && o.sequence==t.sequence() && o.sequence>=sequence &&
+            (!t.role() || o.role==t.role()) && (o.sequence!=sequence || route==t.role()) &&
             t.index()==(o.sequence==sequence ? index+1u:1u) && o.active() && o.step<=2 && !o.pending &&
             o.current && o.current<65535 && o.ordinal && o.ordinal==j.ordinal &&
             j.pending && j.stopped.fromRef && !j.stopped.fromPair && !j.stopped.raw &&
@@ -44,7 +51,7 @@ struct Session {
     uint64_t prior(uint64_t latest) const {return reference>latest ? reference:latest;}
     bool finish(Token t,uint64_t start,uint64_t next) {
         if (!pending || pending!=t.wire || !t.valid() || start<=reference || next<=start) return false;
-        sequence=t.sequence();index=t.index();reference=next;pending=0;
+        sequence=t.sequence();route=t.role();index=t.index();reference=next;pending=0;
         return true;
     }
 };
@@ -94,6 +101,12 @@ struct Probe final : dma::EventBatch<1> {
     Capture c;
     PXIeTomicTDC cal{};
     Reading reading{};
+    Gate bridge{};
+    uint32_t expectedTX=UINT32_MAX;
+    uint32_t selector() const {return bridge.listener()?armLine:armLocal;}
+    bool pins() {
+        return bridge.paired() ? bridge.active(c) && check(0x20a30,0) && check(0x20a34,0):outputsOff();
+    }
     uint32_t stage=0,priorStatus=0,statusWord=0,ackPolls=0,activeRX=0,finalRX=0;
     uint64_t previous=0;
     uint32_t dividerWrites=0,dividerAcks=0,dividerStatus=0,pulseStatus=0,captureStatus=0;
@@ -102,7 +115,7 @@ struct Probe final : dma::EventBatch<1> {
     bool programmed=false,cleared=false;
     uint32_t routeProof=0,armBefore=0,armActive=0,armAfter=0,expectedArm=UINT32_MAX;
     bool entered=false,mux=false,clock=false,select=false,mode=false;
-    bool pulsed=false,released=false,clean=false;
+    bool issued=false,pulsed=false,released=false,clean=false;
     Probe(PCI *pci,uint8_t bar,Timer &timer,uint32_t *online):c{pci,bar,timer,r,online} {
         deferred=true;
         liveHandoff=true;
@@ -152,12 +165,12 @@ struct Probe final : dma::EventBatch<1> {
         return write(5,0x20910,enabling ? 2:0x200) && ok;
     }
     bool install() {
-        if (!c.put(armInput,armLocal)) return false;
+        if (!c.put(armInput,selector())) return false;
         routeProof|=2;
         // On P3 this crosspoint read back zero immediately after a write
         // of 2. Pin the observation for this binding, including pulses
         // across phase changes. Neither value proves delivery of an edge.
-        if (!c.get(armInput,armActive) || (armActive && armActive!=armLocal) ||
+        if (!c.get(armInput,armActive) || (armActive && armActive!=selector()) ||
             (expectedArm!=UINT32_MAX && armActive!=expectedArm) || !outputsOff()) return false;
         routeProof|=4;
         programmed=divider(true);
@@ -178,7 +191,19 @@ struct Probe final : dma::EventBatch<1> {
         mode=true;
         return c.put(0x20184,0x20004) && c.stop(r.before,true) && outputsOff();
     }
+    template<class IO> bool rendezvous(IO &io,unsigned step) {
+        return io.command(2) && bridge.wait(c.timer,step,[&](){
+            return c.available() && io.backend.online();
+        }) && io.command(2);
+    }
     template<class IO> bool observe(IO &io) {
+        if (bridge.paired()) {
+            // Neither controller is armed while the only transmitter is
+            // enabled. Recheck both idle PFI outputs before either arm.
+            if (!rendezvous(io,0) || !outputsOff() || !bridge.enable(c) ||
+                (expectedTX!=UINT32_MAX && bridge.echo!=expectedTX) || !pins() ||
+                !rendezvous(io,1) || !pins()) return r.fail(Error::mode);
+        }
         if (!io.command(2) || !io.backend.online() || !c.arm()) return false;
         unsigned ready=0;
         const auto start=c.timer.nowUS();
@@ -202,7 +227,7 @@ struct Probe final : dma::EventBatch<1> {
                 uint64_t raw=0,records=0;
                 if (preArmCredit || zeroCreditChecks!=3 || !c.counts(raw,records) ||
                     records || raw<64 || raw%8 || raw>=PXIeCrossStride ||
-                    !outputsOff() || !check(0x20e00,clockTDC) || !io.command(2))
+                    !pins() || !check(0x20e00,clockTDC) || !io.command(2))
                     return r.fail(Error::count);
                 countProof=1;
                 // NI request 0x42e dispatches k10854 alone. Do not reopen
@@ -210,7 +235,20 @@ struct Probe final : dma::EventBatch<1> {
                 if (!check(armInput,armActive)) return r.fail(Error::mode);
                 routeProof|=8;
                 stage=5;
-                if (!c.put(0x20914,0x80)) return false;
+                if (bridge.paired()) {
+                    if (!rendezvous(io,2) || !pins() || !check(armInput,armActive) ||
+                        !check(0x20e00,clockTDC) || c.timer.nowUS()-start>=12000)
+                        return r.fail(Error::mode);
+                    // Only the source can still insist on zero records.
+                    // Once the host releases both, the listener can finish
+                    // before its thread next runs.
+                    if (bridge.source() && (!c.counts(raw,records) || records || raw<64 || raw%8 ||
+                        raw>=PXIeCrossStride || !bridge.intact())) return r.fail(Error::count);
+                }
+                if (!bridge.listener()) {
+                    if (!c.put(0x20914,0x80)) return false;
+                    issued=true;
+                }
                 pulsed=true;
                 if (!ack() || !observeDivider(2)) return false;
                 pulseStatus=statusWord;
@@ -220,9 +258,23 @@ struct Probe final : dma::EventBatch<1> {
         }
         return r.fail(Error::timeout);
     }
+    bool disarm() {
+        if (routeProof&32u) return (routeProof&64u)!=0;
+        if (c.lost || !(routeProof&2u) || !c.put(armInput,0)) return false;
+        routeProof|=32;
+        if (!c.get(armInput,armAfter) || armAfter) return false;
+        routeProof|=64;
+        return true;
+    }
+    bool disconnect() {
+        bool ok=bridge.drop(c);
+        if (!disarm()) ok=false;
+        if (!c.lost && bridge.paired() && !bridge.clear(c)) ok=false;
+        return ok;
+    }
     template<class IO> bool configure(IO &io) {
         stage=1;
-        if (entered || !io.command(2) || !inspect(io) || !c.preflight() ||
+        if (entered || !bridge.fresh() || !io.command(2) || !inspect(io) || !c.preflight() ||
             r.oldEvent!=eventOld || r.oldControl!=timingOld || !idle(finalRX) || !observeDivider(0))
             return r.fail(Error::unsafe);
         if (!c.get(armInput,armBefore) || armBefore) return r.fail(Error::unsafe);
@@ -236,14 +288,21 @@ struct Probe final : dma::EventBatch<1> {
         stage=4;
         hostBeginUS=io.timer.nowUS();
         if (!observe(io) || !c.pending || !confirmComplete(io) || statusAtCompletion!=0xc03 ||
-            !outputsOff() || !check(0x20e00,clockTDC) || !ack()) return r.fail(Error::status);
+            !pins() || !check(0x20e00,clockTDC) || !ack()) return r.fail(Error::status);
         if (!check(armInput,armActive)) return r.fail(Error::mode);
         routeProof|=16;
+        if (bridge.paired()) {
+            // No data is granted until both independent controllers
+            // confirm completion and the backplane path is released.
+            if (!rendezvous(io,3) || !pins() || !disconnect() || !outputsOff() ||
+                !rendezvous(io,4) || !outputsOff() || !bridge.sealed())
+                return r.fail(Error::restore);
+        }
         stage=7;
         return true;
     }
     template<class IO> bool transfer(IO &io) {
-        if (stage!=7 || !pulsed || !controllerHeld || zeroCreditChecks!=4 ||
+        if (stage!=7 || !bridge.sealed() || !pulsed || !controllerHeld || zeroCreditChecks!=4 ||
             baselineChecks!=2 || preArmCredit || !c.pending || !(r.flags&record::complete) ||
             !io.command(6) || !grant(io) || !collect(io)) return false;
         hostEndUS=io.timer.nowUS();
@@ -259,18 +318,17 @@ struct Probe final : dma::EventBatch<1> {
                 // The pulse enable and detector selection have independent
                 // releases. Continue cleanup after a failed verification.
                 bool ok=stopped;
+                if (!c.lost && !bridge.drop(c)) ok=false;
                 if (select) ok=c.put(0x20914,0x200) && ack() && ok;
                 if (clock) ok=c.put(0x20e00,clockIdle) && ok;
                 if (mux) ok=c.put(0x20b1c,0) && ok;
                 if (mode && stopped) ok=c.put(0x20184,0x10004) && ok;
                 if (!c.lost && (dividerWrites&0x3f)) cleared=divider(false);
-                if (!c.lost && (routeProof&2u) && c.put(armInput,0)) {
-                    routeProof|=32;
-                    if (c.get(armInput,armAfter) && !armAfter) routeProof|=64;
-                }
+                if (!c.lost && (routeProof&2u) && !disconnect()) ok=false;
                 return (routeProof&96u)==96u && (cleared || !dividerWrites) && ok;
             });
-            released=(routeProof&96u)==96u && (cleared || !dividerWrites) &&
+            released=(!bridge.attempted || (bridge.dropped && bridge.cleared && (bridge.proof&12)==12)) &&
+                (routeProof&96u)==96u && (cleared || !dividerWrites) &&
                 !c.lost && io.command(2) && idle(finalRX) && observeDivider(3);
             if (!released) r.fail(Error::cleanup);
         }
@@ -305,7 +363,7 @@ struct Probe final : dma::EventBatch<1> {
         if (bus.flags&link::restored) r.flags|=record::restored;
         r.finished=true;
         r.elapsed=uint32_t(c.timer.nowUS()-c.start);
-        if (stage!=8 || !clean || !released || r.flags!=record::success ||
+        if (stage!=8 || !clean || !released || !bridge.sealed() || issued==bridge.listener() || r.flags!=record::success ||
             r.error!=Error::none || !r.template slotReady<1>() || r.finalState!=1 ||
             !r.polls || r.polls>128 || !(r.seen&32) || !(r.seen&1024) || (r.seen&~0x468u) ||
             !bus.masterUS || bus.masterUS>=link::limitUS || r.elapsed>=500000 ||
