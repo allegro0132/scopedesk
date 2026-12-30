@@ -195,9 +195,14 @@ template<unsigned slots> struct SlotOutcome {
         // high-impedance transition can itself look like a rising edge.
         if (heldReference && pxieLiveBusRole(frontend.edge.io.code)==PXIeLiveBusListener)
             return PXIeLiveRefHoldUS-PXIeLiveBusReserveUS;
+        // Reserve enough of the original four seconds for an in-flight tail.
+        if (heldReference && liveDepth.divider>1)
+            return PXIeLiveRefHoldUS-(liveDepth.trail()*4u+624u)/625u;
         return heldReference ? unsigned(PXIeLiveRefHoldUS):wait.deadline();
     }
-    unsigned grace() const {return heldReference ? 20000u:10000u;}
+    unsigned grace() const {
+        return heldReference ? 20000u+(PXIeLiveRefHoldUS-deadline())*(liveDepth.divider>1):10000u;
+    }
     unsigned period(unsigned elapsedPolls=PXIeLiveRefQuickPolls) const {
         if (heldReference && parked)
             return elapsedPolls<PXIeLiveRefQuickPolls ? PXIeLiveRefQuickUS:PXIeLiveRefSteadyUS;
@@ -318,7 +323,9 @@ template<unsigned slots> struct SlotOutcome {
             serialProof() &&
             x.input==e.channel && x.rising==e.rising && frontend.choice.input==x.input &&
             frontend.choice.rising==x.rising && frontend.choice.levelUV==x.levelUV &&
-            r.attempted && r.finished && r.error==Error::none && r.state && baseline() && r.ratio==1 &&
+            r.attempted && r.finished && r.error==Error::none && r.state && baseline() &&
+            r.ratio==(liveDepth.divider | (liveDepth.divider>1 ? 0x02000000u:0u)) &&
+            r.clockSteps==(liveDepth.divider>1 ? 31u:0u) &&
             e.stage==10 && e.returned && e.source && e.clock && e.route && !e.taken &&
             (parked || (serialAtArm && serialAtArm<65536 && serialAtArm<e.serialWrites)) &&
             r.pulses()==0 && !r.emitted && r.routeTrace==15 && r.sources==4 &&
@@ -561,11 +568,11 @@ struct Transfer final: dma::EventBatch<slots> {
         b.e.stage=4;
         // A snapshot taken while the ring is still filling can miss
         // readiness by a whole poll. A 6.4 ns tick is 4/625 us. Wait at
-        // most 46 us before the first latch, without assuming a state or
+        // most 46 us per divider before the first latch, without assuming a state or
         // resetting the ARM clock. This is specific to the short REF path.
         if (out.liveDepth.enabled()) {
             const unsigned fill=(out.liveDepth.lead()*4u+624u)/625u;
-            if (!out.liveReference || !fill || fill>46) return r.fail(Error::context);
+            if (!out.liveReference || !fill || fill>46u*out.liveDepth.divider) return r.fail(Error::context);
             timer.delayUS(fill);
         }
         auto latch=[&]() {
@@ -593,8 +600,9 @@ struct Transfer final: dma::EventBatch<slots> {
             }
             // One extra poll for the tail of an already triggered record.
             // A partial event can never be reported as a quiet window.
-            const bool tail=out.longLive() && !extending && r.state==6 &&
-                elapsed>=deadline && elapsed<deadline+out.grace()/2;
+            const bool divided=out.liveDepth.divider>1;
+            const bool tail=out.longLive() && (!extending || divided) && r.state==6 &&
+                elapsed>=deadline && elapsed<(divided ? PXIeLiveRefHoldUS+10000u:deadline+out.grace()/2);
             if (tail) extending=true;
             if (r.state==10 || out.cancelled || out.busClosed || (elapsed>=deadline && !tail)) {
                 if (!c.counts(r.raw,r.records) || !c.get(0x201f8,r.status)) return false;

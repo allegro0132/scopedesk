@@ -1296,7 +1296,8 @@ struct DeskLiveRefDetails:View {
             HStack(spacing:0) {
                 if rx.busHistory==nil && analysis.serial>1 {
                     workspace.signalWorkspace(receiving:rx.running && !frozen,
-                                              analysisMenu:AnyView(triggerPointMenu))
+                                              analysisMenu:AnyView(triggerPointMenu),
+                                              sampleRateMenu:rateAvailable ? AnyView(triggerRateMenu):nil)
                 } else {
                     scopes.padding(.vertical,8)
                 }
@@ -1316,7 +1317,10 @@ struct DeskLiveRefDetails:View {
             if let plot=owner?.triggerPlot,analysis.canSelectPlot(plot) {analysis.plot=plot}
             analysis.inspector=1
             syncDepth()
+            syncRate()
         }
+        .onChange(of:rateAvailable) {_ in syncRate()}
+        .onChange(of:owner?.liveRate) {_ in syncRate()}
         .onChange(of:bufferMode) {_ in syncDepth();analysis.inspector=1}
         .task {await followFrames()}
         .task(id:analysis.key) {
@@ -1454,8 +1458,10 @@ struct DeskLiveRefDetails:View {
                 Spacer()
                 if let q=rx.runningClock {
                     Text(verbatim:String(format:"%.6g GS/s",Double(q.rate)/1e9)).font(mono(11))
+                } else if rateAvailable && analysis.serial<=1 {
+                    triggerRateMenu
                 } else {
-                    Text(verbatim:"2.5 GS/s").font(mono(11)).foregroundStyle(DeskColor.muted)
+                    Text(verbatim:compact(1e9/rx.io.sampleNS,"S/s")).font(mono(11)).foregroundStyle(DeskColor.muted)
                 }
             }
             if let check=row?.adcCheckNotice {
@@ -1685,6 +1691,50 @@ struct DeskLiveRefDetails:View {
             Text(verbatim:"+\(rx.levelRange.upperBound*5*scale/2)")
         }.font(mono(11)).foregroundStyle(DeskColor.muted)
     }
+    private var rateAvailable:Bool {
+        owner != nil && row?.passiveRate==true && rx.io.bandwidth==20 && !rx.io.drives &&
+            rx.listenerID==nil && rx.io.clockInput==nil
+    }
+    private func syncRate() {
+        guard !rx.running,let owner else {return}
+        let d=rateAvailable && !owner.triggerFullRate ? owner.liveRate.divisor:1
+        if rx.io.divider != d {rx.io.divider=d}
+    }
+    @ViewBuilder private var triggerRateMenu:some View {
+        if let owner {
+            let rates=RollingRate.choices(paired:owner.liveCard=="AB",version:owner.liveTarget?.version)
+            let current=analysis.frame.intervalS
+            let changed=current.map {abs($0*2.5e9-Double(rx.io.divider))>0.00001} ?? false
+            HStack(spacing:6) {
+                if changed,let current {Text(verbatim:compact(1/current,"S/s")).font(mono())}
+                Menu {
+                    Text(L("Sample rate"))
+                    ForEach(rates,id:\.self) {rate in
+                        Button {
+                            owner.triggerFullRate=false
+                            owner.liveRate=rate
+                            syncRate()
+                        } label:{
+                            if rx.io.divider==rate.divisor {Label(rate.label,systemImage:"checkmark")}
+                            else {Text(verbatim:rate.label)}
+                        }
+                    }
+                    Divider()
+                    Button {
+                        owner.triggerFullRate=true
+                        syncRate()
+                    } label:{
+                        if rx.io.divider==1 {Label("2.5 GS/s",systemImage:"checkmark")}
+                        else {Text(verbatim:"2.5 GS/s")}
+                    }
+                } label:{
+                    Text(verbatim:(changed ? L("Next record")+" · ":"")+compact(1e9/rx.io.sampleNS,"S/s")).font(mono())
+                }.menuStyle(.borderlessButton).fixedSize()
+                    .help(L("Sample rate")).accessibilityIdentifier("desk.liveRef.rate")
+                    .disabled(rx.running || !controlsEnabled || row?.adcCheckNotice != nil)
+            }
+        }
+    }
     private var triggerPointMenu:some View {
         let displayedCount=analysis.historyTrace?.span ?? analysis.frame.count
         return HStack(spacing:6) {
@@ -1722,8 +1772,8 @@ struct DeskLiveRefDetails:View {
             .pickerStyle(.segmented)
             .accessibilityIdentifier("desk.liveRef.position")
             Text(L("Before {0} µs · After {1} µs",
-                   String(format:"%.4f",Double(rx.settings.visibleBefore)*0.0004),
-                   String(format:"%.4f",Double(rx.points-rx.settings.visibleBefore)*0.0004)))
+                   String(format:"%.4f",Double(rx.settings.visibleBefore)*rx.io.sampleNS/1000),
+                   String(format:"%.4f",Double(rx.points-rx.settings.visibleBefore)*rx.io.sampleNS/1000)))
                 .font(.caption).foregroundStyle(DeskColor.muted)
     }
     @ViewBuilder private var analogOptions:some View {
@@ -2211,6 +2261,7 @@ struct DeskLiveRefDetails:View {
                         .foregroundStyle(DeskColor.amber).font(.caption).fixedSize(horizontal:false,vertical:true)
                 }
             }
+            if (rx.showing?.settings.io.divider ?? rx.io.divider)==1 {
             Toggle(L("Interleaved ADC correction"),isOn:$rx.compensateADC)
                 .accessibilityIdentifier("desk.liveRef.interleave")
                 .help(L("Estimate gain, offset and timing skew on each trace. Apply only if independent samples improve. Raw samples are retained."))
@@ -2218,6 +2269,7 @@ struct DeskLiveRefDetails:View {
                 Toggle(L("Use two prior frames for weak clocks"),isOn:$rx.usePrevious)
                     .accessibilityIdentifier("desk.liveRef.prior2")
                     .help(L("Only after a single-frame fit fails. Same input, same segment and three consecutive arms within one second. The current frame must verify the correction."))
+            }
             }
             if let view=rx.preview,let q=view.frame.settings.io.clockInput {
                 Text(verbatim:String(format:"CLK IN  ·  %.6g GS/s",Double(q.rate)/1e9))

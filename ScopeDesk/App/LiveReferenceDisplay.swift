@@ -39,7 +39,7 @@ struct LiveRefDisplay:Sendable {
              prior:[LiveRefFrame])throws {
             try Task.checkCancellation()
             raw=frame.millivolts(input)
-            guard enabled else {mv=raw[...];return}
+            guard enabled,frame.settings.io.divider==1 else {mv=raw[...];return}
             let scale=frame.scales[input]
             let (x,y)=Self.lanes(frame,input)
             do {
@@ -75,17 +75,23 @@ struct LiveRefDisplay:Sendable {
         let first=max(tracks[0].mv.startIndex,tracks[1].mv.startIndex)
         let end=min(tracks[0].mv.endIndex,tracks[1].mv.endIndex)
         guard first<end else {throw LiveRefFrame.invalid}
-        let channels=ScopeFrame.pairNames
+        let d=frame.settings.io.divider
+        let channels=d==1 ? ScopeFrame.pairNames:ScopeFrame.streamPairLabels(d)
         let values=Dictionary(uniqueKeysWithValues:zip(channels,tracks.map {Array($0.mv[first..<end])}))
         let id=frame.settings.id
         let card=id.port==2 ? "A":id.port==3 ? "B":id.label
+        var details=["card":card,"triggerSample":String(frame.zero-Double(first)),
+                     "timebaseVerified":"false","voltageVerified":"false",
+                     "physicalChannelsVerified":"false","calibrated":"false"]
+        if d != 1 {
+            ScopeFrame.describeStreamPairs(d,in:&details)
+            details["timingMode"]="nominal"
+        }
         return try ScopeFrame(channels:channels,values:values,unit:ScopeFrame.estimatedMV,
             startS:frame.timeNS(first)*1e-9,intervalS:frame.settings.io.sampleNS*1e-9,
             source:"PXIe-5160 · "+id.label+" · REF #"+frame.label,
             metadata:.init(format:"buffer",origin:"SD200",totalSamples:end-first,
-                details:["card":card,"triggerSample":String(frame.zero-Double(first)),
-                         "timebaseVerified":"false","voltageVerified":"false",
-                         "physicalChannelsVerified":"false","calibrated":"false"]))
+                details:details))
     }
     let enabled:Bool
 

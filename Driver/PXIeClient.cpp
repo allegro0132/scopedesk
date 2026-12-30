@@ -1270,6 +1270,7 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
         (request.hold || request.batch)!=(client->refStop!=nullptr))
         return kIOReturnBadArgument;
     const bool automatic=!s->analog;
+    if (request.divider!=1 && (!automatic || !request.passiveInput())) return kIOReturnBadArgument;
     if (!s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true,automatic) ||
         s->fullPhase!=fast::Phase::fresh ||
         (automatic ? !request.passiveInput() : (s->analog->profile.key()!=request.presetKey() ||
@@ -1582,6 +1583,9 @@ static kern_return_t runLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,IOUser
             put(fields,"PXIeLiveRefInputAfter",edge.after.input) &&
             put(fields,"PXIeLiveRefClockActive",edge.clockActive) &&
             put(fields,"PXIeLiveRefClockAfter",edge.clockAfter) &&
+            put(fields,"PXIeLiveRefDivisor",r.ratio&0x01ffffffu) &&
+            put(fields,"PXIeLiveRefClockRatio",r.ratio) &&
+            put(fields,"PXIeLiveRefClockSteps",r.clockSteps) &&
             put(fields,"PXIeLiveRefPosition",request.quarter*25) &&
             put(fields,"PXIeLiveRefPreTicks",request.quarter?request.depth().lead():unsigned(PXIeCrossPreTicks)) &&
             put(fields,"PXIeLiveRefPostTicks",request.quarter?request.depth().trail():unsigned(PXIeCrossPostTicks)) &&

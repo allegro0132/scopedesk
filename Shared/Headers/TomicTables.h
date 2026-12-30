@@ -33,11 +33,14 @@ static inline uint32_t pxieTomicU32(const uint8_t *data, uint32_t index) {
 // reference. The two v90 records both lead by exactly 19 coarse ticks.
 // Keep this exception local to the analog path. Only phase and fine code
 // affect the sample position, just as in the original k1213 routine.
-static inline int pxieTomicReferenceOK(uint64_t word, uint64_t reference, uint32_t divisor) {
+static inline int pxieTriggeredReferenceOK(uint64_t word, uint64_t reference, uint32_t divisor) {
     const uint64_t coarse = word >> 12;
-    if (!word || !reference || (divisor != 1 && divisor != 1250)) return 0;
+    if (!word || !reference || (!pxieTriggerDivider(divisor) && divisor != 1250)) return 0;
     if (coarse < reference) return reference - coarse == 19;
     return coarse - reference < 128u * divisor;
+}
+static inline int pxieTomicReferenceOK(uint64_t word, uint64_t reference, uint32_t divisor) {
+    return (divisor==1 || divisor==1250) && pxieTriggeredReferenceOK(word,reference,divisor);
 }
 
 // The time detector's transfer interval is in SelfCal2. Field 35 is

@@ -59,10 +59,13 @@ static_assert(Origin::groups==2639936 && Origin::groups%64==0 &&
 // whole transfer after the nominal start, rounded down to 16 groups.
 // 3 * transfer leaves room on BOTH sides, even for a one-line fragment.
 struct LiveDepth {
-    unsigned tiles=0,quarter=0;
+    unsigned tiles=0,quarter=0,divider=1;
+    constexpr bool allowedRate() const {
+        return pxieTriggerDivider(divider);
+    }
     constexpr bool enabled() const { return tiles || quarter; }
     constexpr bool valid() const {
-        return !enabled() || ((tiles==1 || tiles==4 || tiles==16) && quarter>=1 && quarter<=3);
+        return !enabled() ? divider==1 : allowedRate() && ((tiles==1 || tiles==4 || tiles==16) && quarter>=1 && quarter<=3);
     }
     constexpr bool supports(unsigned slots) const {
         return valid() && (slots==1 || (slots==2 && enabled()));
@@ -74,10 +77,10 @@ struct LiveDepth {
     constexpr unsigned visibleBefore() const {return groups()*quarter/4;}
     constexpr unsigned before() const {return transfer()+visibleBefore();}
     constexpr unsigned after() const {return 2*transfer()-visibleBefore();}
-    constexpr unsigned lead() const {return before()/8;}
-    constexpr unsigned trail() const {return after()/8+9;}
+    constexpr unsigned lead() const {return before()/8*divider;}
+    constexpr unsigned trail() const {return (after()/8+8)*divider+1;}
     constexpr bool operator==(LiveDepth other) const {
-        return tiles==other.tiles && quarter==other.quarter;
+        return tiles==other.tiles && quarter==other.quarter && divider==other.divider;
     }
 };
 static_assert(LiveDepth{1,1}.lead()==548 && LiveDepth{1,3}.trail()==785 &&

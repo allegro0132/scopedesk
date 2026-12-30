@@ -12,25 +12,26 @@ struct AnalogTiming: Equatable, Encodable {
 
     // A four-tag PFI packet carries no TDC word. It can share the
     // waveform coordinates but cannot take part in a fine interval.
-    init?(digitalStart start:UInt64,reference:UInt64) {
-        guard start>0,reference>start,reference<1<<61,
+    init?(digitalStart start:UInt64,reference:UInt64,divisor:Int=1) {
+        guard let d=UInt32(exactly:divisor),pxieTriggerDivider(d) != 0,start>0,reference>start,reference<1<<61,
               reference-start<=UInt64(PXIeLiveRefHoldUS)*157+512 else {return nil}
         referenceTicks=reference
-        referenceGroup=Int(reference-start)*8
-        divisor=1
+        let groups=Int(reference-start)*8
+        referenceGroup=groups/divisor
+        self.divisor=divisor
         minCode=0
         maxCode=0
         phase=0
         rawCode=0
         clampedCode=0
-        groupNumerator=0
-        groupDenominator=1
+        groupNumerator=groups%divisor
+        groupDenominator=divisor
     }
     var hasFineTime:Bool {minCode<maxCode}
 
-    init?(start:UInt64, reference:UInt64, fine:UInt64, bounds:ClosedRange<Int>, divisor:Int) {
-        guard divisor == 1 || divisor == 1250, start>0, reference>start,
-              fine<1<<61, pxieTomicReferenceOK(fine,reference,UInt32(divisor)) != 0,
+    init?(start:UInt64, reference:UInt64, fine:UInt64, bounds:ClosedRange<Int>, divisor:Int, triggered:Bool=false) {
+        guard let d=UInt32(exactly:divisor),start>0, reference>start,
+              fine<1<<61, (triggered ? pxieTriggeredReferenceOK(fine,reference,d):pxieTomicReferenceOK(fine,reference,d)) != 0,
               bounds.lowerBound>=0, bounds.upperBound<=255, bounds.lowerBound<bounds.upperBound
         else { return nil }
         self.divisor=divisor

@@ -315,10 +315,11 @@ struct Capture {
     bool lost=false, cleaning=false, touched=false, serialTouched=false, pending=false, stopping=false;
     uint64_t cleanupStart=0;
     bool timed=false;
-    // Enabled only by the bounded front-end check in stream::Run. Keep
+    // Rolling and divided hardware references share dual-input timing. Keep
     // the NI two-input timing bit independent of the nominal divider.
     bool clockPair=false;
-    uint32_t rateWord() const {return rate|(clockPair ? 0x02000000u:0u);}
+    uint32_t selectedRate=rate;
+    uint32_t rateWord() const {return selectedRate|(clockPair ? 0x02000000u:0u);}
     uint64_t transferStart=0;
     // Credit only the time actually observed during a bounded, master-off
     // Live REF hardware wait. This never extends cleanup or DMA time.
@@ -523,6 +524,12 @@ struct Capture {
         if (clockPair && (!ring || circular || edgeInput || r.clockSteps ||
             !(largeTurns || periodNS==40 || periodNS==64 || periodNS==80 || periodNS==100 || periodNS==400 || periodNS==2000 || periodNS==4000 || periodNS==10000)))
             return r.fail(Error::context);
+        // Without the pair bit a multiple-of-four divider can retain
+        // four samples from input 0 and none from input 1.
+        if (liveDepth.divider>1) {
+            if (!liveDepth.enabled() || clockPair || r.clockSteps) return r.fail(Error::context);
+            clockPair=true;
+        }
         r.stage=Stage::input;
         // Reassert the same ADC data mode used after alignment, with
         // the bus master off. Use the same bounded ready/settle sequence.
@@ -540,6 +547,7 @@ struct Capture {
             if (!put(0x20134,0xe801e848u)) return false;
             r.clockSteps|=1;
         }
+        selectedRate=liveDepth.enabled()?liveDepth.divider:rate;
         if (!put(0x20424,0) || !put(0x20420,0x30000000|rateWord())) return false;
         if (clockPair) r.clockSteps|=2;
         // The isolated k803 timing probe transfers no waveform.

@@ -165,7 +165,7 @@ public:
         if constexpr (N==2) {
             // Both segments share one deadline, even when they wrap
             // independently. The second writer cannot overlap the first.
-            if (depth.enabled() && (fields[1][2]-fields[0][2]<fields[0][4] ||
+            if (depth.enabled() && (fields[1][2]-fields[0][2]<(fields[0][4]-1)*depth.divider+1 ||
                 prev-fields[0][2]>uint64_t(heldReference ? PXIeLiveRefHoldUS:PXIeInputLongUS)*157+512))
                 return fail(Problem::reference,1);
         }
@@ -198,9 +198,10 @@ private:
             if (s[0]>=s[1] || s[1]!=s[2] || (j && (s[0]<=records[j-1].reference ||
                 s[0]-records[j-1].reference<depth.trail()))) return fail(Problem::reference,j);
             const auto dt=s[1]-s[0];
-            if (dt<depth.lead() || dt>limit || s[3]<dt+depth.trail() ||
-                s[3]>dt+depth.trail()+8 || dt*8<depth.before()) return fail(Problem::digital,j);
-            records[j]={s[0],s[1],0,s[3]*64,dt*8-depth.before(),{},depth};
+            const auto stop=(dt+depth.trail())/depth.divider;
+            if (dt<depth.lead() || dt>limit || s[3]<stop ||
+                s[3]>stop+8 || dt*8/depth.divider<depth.before()) return fail(Problem::digital,j);
+            records[j]={s[0],s[1],0,s[3]*64,dt*8/depth.divider-depth.before(),{},depth};
             Request a,b;
             if (!records[j].template liveWindows<span>(a,b) || s[1]-records[0].start>limit)
                 return fail(Problem::digital,j);

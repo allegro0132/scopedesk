@@ -786,3 +786,16 @@ enum {
     PXIeStampWord3,
     PXIeStampScalars
 };
+
+// Closed set shared by Rolling Live and the passive REF path, plus full rate.
+#ifdef __cplusplus
+static constexpr int pxieTriggerDivider(unsigned divider) {
+#else
+static inline int pxieTriggerDivider(unsigned divider) {
+#endif
+        switch (divider) {
+        case 1:case 15:case 16:case 17:case 18:case 19:case 20:case 25:
+        case 36:case 37:case 38:case 40:case 50:case 80:case 125:case 500:case 2500:return 1;
+        default:return 0;
+        }
+}

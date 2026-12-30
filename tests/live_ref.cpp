@@ -67,7 +67,7 @@ struct RefBus:Bus {
             board.time=time+=us;
             return;
         }
-        if (us<47 && board.arm && board.expectedPre<160000) {
+        if (board.arm && (board.referenceDivider>1 ? !observedFill:(us<47 && board.expectedPre<160000))) {
             assert(!observedFill && us && us*625>=board.expectedPre*4 &&
                    (us-1)*625<board.expectedPre*4 && cmd==2 && !grants && !masterStarts);
             observedFill=true;
@@ -91,8 +91,10 @@ struct RefBus:Bus {
     RefBus(const analog::Sweep &s,lr::Choice c):Bus(s,c.key) {
         if (c.quarter) {
             const unsigned length=c.tiles==1?3872:c.tiles*2048+32;
-            board.expectedPre=(length+c.tiles*512*c.quarter)/8;
-            board.expectedPost=(2*length-c.tiles*512*c.quarter)/8+9;
+            board.referenceDivider=c.divider;
+            board.clockPair=c.divider>1;
+            board.expectedPre=(length+c.tiles*512*c.quarter)/8*c.divider;
+            board.expectedPost=((2*length-c.tiles*512*c.quarter)/8+8)*c.divider+1;
         }
         diagnostic=c.test;
         armedBias=diagnostic && c.batch;
@@ -131,6 +133,14 @@ struct RefBus:Bus {
             return EdgeBus::MemoryWrite32(bar,a,v);
         }
         Bus::MemoryWrite32(bar,a,v);
+        if (a==0x26810 && board.referenceDivider>1 && v==Flow::limit) {
+            const uint64_t dt=25000000;
+            const uint64_t ref=(topaz::dma::readLE64(data[0])&((1ull<<61)-1))+dt;
+            pxie::putLE64(data[0]+8,3ull<<61|ref);
+            pxie::putLE64(data[0]+16,7ull<<61|ref);
+            pxie::putLE64(data[0]+24,5ull<<61|((ref+3)<<12)|0xab);
+            pxie::putLE64(data[0]+32,4ull<<61|((dt+board.expectedPost)/board.referenceDivider+1));
+        }
         if (a==0x26810 && armedBias && v==Flow::limit) {
             assert(applied && returned==1);
             const uint64_t dt=settled ? 600000:6000000;
@@ -251,11 +261,12 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
                  unsigned tiles,unsigned input,bool rising,bool hit,bool self,
                  unsigned damage=0,std::ofstream *stream=nullptr,bool rolling=false,unsigned longMode=0,
                  analog::sense::HeldFront *front=nullptr,bool release=false,int level=1000,
-                 Sequence *seq=nullptr,unsigned quarter=0,unsigned width=0,unsigned band=20,bool automatic=false) {
+                 Sequence *seq=nullptr,unsigned quarter=0,unsigned width=0,unsigned band=20,bool automatic=false,unsigned divider=1) {
     auto run=std::make_unique<lr::Sweep>();
     const bool traverse=level!=1000;
     const auto key=pxieInputSetpoint(1000,traverse?level:rising?-16:16,input,rising,PXIeStampAPI)|(width<<10);
     lr::Choice ticket{book.ordinal+1,key,tiles,self,bool(longMode),bool(front),traverse,quarter};
+    ticket.divider=divider;
     ticket.io=pxieLiveIOWithBand(0,band);
     assert(ticket.presetKey()==s.profile.key());
     auto bus=seq ? nullptr:std::make_unique<RefBus>(s,ticket);
@@ -284,7 +295,7 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
         traverse ? PXIeLiveRefSpan(book.ordinal+1,key,tiles):
         longMode ? PXIeLiveRefHold(book.ordinal+1,key,tiles):PXIeLiveRefRequest(book.ordinal+1,key,tiles,self);
     const auto request=PXIeLiveRefPosition(original,quarter);
-    assert(!book.select(request,!self,choice,ticket.io) && book.select(request,self,choice,ticket.io));
+    assert(!book.select(request,!self,choice,ticket.route()) && book.select(request,self,choice,ticket.route()));
     assert(choice.quarter==quarter && choice.token()==request && (request>>53&7u)==quarter+3);
     assert(run->start(book,rolling ? PXIeBulkWindowBytes:0,choice));
     assert(!run->start(book,0,choice));
@@ -377,7 +388,7 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
         return;
     }
     assert(run->read(wave) && run->finish(book,456,*page,reply));
-    assert(d.observedFill==bool(quarter));
+    assert(d.observedFill==bool(quarter) && uint32_t(run->header[23])==divider);
     assert(!run->finish(book,456,*page,reply) && !book.select(request,self,choice));
     assert(!memcmp(reply,page.get(),sizeof reply));
     assert(book.pending && book.permits(PXIeLiveRef) && book.permits(PXIeADCMap) && !book.permits(PXIeInputBegin));
@@ -488,6 +499,16 @@ int main(int argc,char **argv) {
     auto s=frontCheck(cal,1000);
     {
         lr::Choice q{1,pxieInputSetpoint(1000,0,0,1,PXIeStampAPI),4,false,true,true,false,2};
+        lr::Journal rates{};
+        lr::Choice accepted{};
+        for (unsigned divisor:{15u,36u,50u,125u,2500u}) {
+            q.divider=divisor;
+            assert(rates.select(q.token(),false,accepted,q.route()) && accepted.passiveInput());
+            assert(accepted.depth().divider==divisor);
+        }
+        q.divider=1;
+        for (uint64_t invalid:{0x52460000ull,0x52460001ull,0x52460002ull,0x524609c5ull,0x52470032ull})
+            assert(!rates.select(q.token(),false,accepted,invalid<<32));
         for (unsigned source:{0u,1u,2u,3u}) {
             q.io=pxieLiveIOKey(source,0,0,0,0);
             assert(q.passiveInput());
@@ -503,6 +524,14 @@ int main(int argc,char **argv) {
         lr::Journal journal{};
         analog::sense::HeldFront front{};
         Sequence batch;
+        for (unsigned factor:{15u,16u,17u,18u,19u,20u,25u,36u,37u,38u,40u,50u,80u,125u,500u,2500u}) {
+            lr::Journal divided{};
+            analog::sense::HeldFront receiver{};
+            test(cal,s,divided,16,0,true,true,false,0,nullptr,false,9,
+                 &receiver,true,1000,nullptr,3,0,20,true,factor);
+            assert(divided.ordinal==1 && !receiver.active);
+        }
+        puts("Live REF: all 16 rolling rates, register readback and 65536 samples passed");
         for (unsigned arm=1;arm<=400;++arm)
             test(cal,s,journal,4,0,true,true,false,0,nullptr,false,arm==380?10:9,
                  &front,arm==400,1000,&batch,2,0,20,true);

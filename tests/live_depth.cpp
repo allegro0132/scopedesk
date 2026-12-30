@@ -174,6 +174,21 @@ int main(int argc,char **argv) {
     unsigned examined=0;
     for (unsigned tiles:{1u,4u,16u}) for (unsigned q:{1u,2u,3u}) {
         Depth d{tiles,q};
+        for (unsigned k:{15u,16u,17u,18u,19u,20u,25u,36u,37u,38u,40u,50u,80u,125u,500u,2500u}) {
+            Depth divided{tiles,q,k};
+            assert(divided.valid() && divided.lead()==d.lead()*k && divided.groups()==d.groups());
+            const uint64_t dt=divided.lead()+37*k+3, ref=100000+dt;
+            const uint64_t stop=(dt+divided.trail())/k;
+            uint64_t w[]={2ull<<61|100000,3ull<<61|ref,7ull<<61|ref,5ull<<61|(ref<<12)|73,4ull<<61|stop};
+            Index a,b,c;
+            assert(a.parseLive(w,5,{73,171},2,nullptr,true,divided));
+            assert(a.at(0)->referenceGroup()==dt*8/k);
+            --w[4];
+            assert(!b.parseLive(w,5,{73,171},2,nullptr,true,divided));
+            w[3]=w[4]+1;
+            assert(c.parseLive(w,4,{73,171},2,nullptr,true,divided,true));
+            assert(c.at(0)->referenceGroup()==a.at(0)->referenceGroup());
+        }
         reject(d);
         pairs(d);
         examined+=boundaries(d);

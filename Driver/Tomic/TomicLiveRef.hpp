@@ -171,6 +171,10 @@ struct Choice {
     bool dual=false,incomplete=false;
     unsigned holdoff=0;
     uint32_t io=0;
+    unsigned divider=1;
+    uint64_t route() const {
+        return divider==1 ? io:((uint64_t(0x52460000u|divider)<<32)|io);
+    }
     // Automatic Live may only listen. Never route outputs or internal test steps.
     bool passiveInput() const {
         if (!hold || !batch || test || traverse || incomplete || clockSource() ||
@@ -194,7 +198,7 @@ struct Choice {
     uint32_t frontCode() const {return clockSource() ? 0:io;}
     uint32_t presetKey() const {return pxieLiveIOPreset(frontCode());}
     record::LiveDepth depth() const {
-        return quarter ? record::LiveDepth{tiles,quarter}:record::LiveDepth{};
+        return quarter ? record::LiveDepth{tiles,quarter,divider}:record::LiveDepth{};
     }
     uint64_t baseToken() const {
         if (batch) return traverse || test==hold ? 0:PXIeLiveRefBatch(ordinal,key,tiles,test);
@@ -208,6 +212,9 @@ struct Choice {
     bool valid() const {
         PXIeSenseChoice p{};
         PXIeTomicPosition pos{};
+        if (divider!=1 && (!quarter || !depth().valid() || !hold || !batch || test ||
+            traverse || incomplete || clockSource() || pxieLiveBusRole(io) || io==PXIeLivePilotRoute ||
+            pxieLiveStepPilot(io) || presetKey()!=PXIeRollingFront)) return false;
         if (!token() || !pxieInputSetting(key,1000,&p,&pos) || p.input>1 || p.rising>1 ||
             p.levelUV%2500 || p.levelUV< -250000 || p.levelUV>250000 ||
             (key&~0xc00u)!=pxieInputSetpoint(1000,p.levelUV/2500,p.input,p.rising,PXIeStampAPI)) return false;
@@ -269,7 +276,8 @@ struct Journal {
     bool diagnosticBus=false;
     uint64_t busReadyUS=0;
     bool select(uint64_t value,bool test,Choice &choice,uint64_t io=0) const {
-        if (io>UINT32_MAX) return false;
+        const unsigned tagRate=uint32_t(io>>32);
+        if (tagRate && (tagRate&0xffff0000u)!=0x52460000u) return false;
         const unsigned wire=value>>56;
         const bool spaced=wire>=0x60 && wire<=0x6e && (wire&3u)!=3;
         const unsigned tag=spaced ? 0x5a+(wire&3u):wire;
@@ -280,7 +288,8 @@ struct Journal {
         Choice c{uint32_t(value>>16),uint32_t(value&65535u),uint32_t((value>>48)&31u),test,
                  tag==0x54 || tag==0x59 || tag==0x5a, tag==0x59 || tag==0x58 || dual,
                  tag==0x56,position-3,dual,tag==0x5c,holdoff,uint32_t(io)};
-        if (!value || c.token()!=value || !c.valid() || c.ordinal!=ordinal+1 ||
+        if (tagRate) c.divider=tagRate&65535u;
+        if (c.route()!=io || !value || c.token()!=value || !c.valid() || c.ordinal!=ordinal+1 ||
             (pending && (!ordinal || !stopped.fromRef ||
              !stopped.matches(stopped.raw,stopped.records)))) return false;
         choice=c;
@@ -569,7 +578,7 @@ template<unsigned N> struct Series {
     fast::Controller::LastRead last{};
     bool hit() const {return result.status==passive::Status::recorded;}
     bool start(const Journal &book,uint64_t rollingStop,Choice c) {
-        if (stage || c.dual!=(N==2) || !c.valid() || !book.select(c.token(),c.test,choice,c.io)) return false;
+        if (stage || c.dual!=(N==2) || !c.valid() || !book.select(c.token(),c.test,choice,c.route())) return false;
         result.frontend.edge.io.code=c.frontCode();
         result.frontend.edge.io.baseClock=c.baseClock();
         auto &h=result.frontend.edge.control.handoff;
@@ -740,7 +749,7 @@ template<unsigned N> struct Series {
         if (hit()) for (unsigned i=0;i<events;++i) header[16+i]=d.events[i];
         header[21]=choice.hold ? (result.busClosed ? 2ull:uint64_t(result.cancelled)):result.testCursor;
         header[22]=pair(result.testUS,result.testBefore);
-        header[23]=pair(r.ratio,d.zeroCreditChecks);
+        header[23]=pair(r.ratio&0x01ffffffu,d.zeroCreditChecks);
         header[24]=r.initialRaw;
         header[25]=pair(uint32_t(r.initialRecords),r.handoff.clearedRecord(r.initialRaw,r.initialRecords)
                         ? 6:r.handoff.fromPair ? 2:0);

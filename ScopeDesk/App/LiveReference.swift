@@ -58,14 +58,19 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
         return io==0 ? pxieLiveDCWithBand(dcSlot,bandMHz ?? 20):UInt32.max
     }
     var dcMoves:Int {dcSlot==nil || dcSlot==3 ? 0:2}
-    var scalar:UInt64? {key==0 ? nil:UInt64(key)}
+    var divider:Int=1
+    var scalar:UInt64? {
+        if divider==1 {return key==0 ? nil:UInt64(key)}
+        guard let d=UInt32(exactly:divider),pxieTriggerDivider(d) != 0 else {return nil}
+        return UInt64(0x52460000|d)<<32 | UInt64(key)
+    }
     var levelScale:Int {source == .trig ? 10:1}
     var baseClock:Int {clockInput?.source.mux ?? 0x10df}
     var clock:Int {
         let selected=source == .pfi0Fine ? (baseClock & ~0x340):(baseClock | (digital ? 0:0x100))
         return selected & ~(clockOut ? 4:0)
     }
-    var sampleNS:Double {1e9/Double(clockInput?.rate ?? 2_500_000_000)}
+    var sampleNS:Double {clockInput.map {1e9/Double($0.rate)} ?? Double(divider)*0.4}
     var eventBytes:Int {coarse ? 32:40}
     func label(_ input:Int)->String {
         if bus == .listener {return "PXI_Trig0"}
@@ -122,13 +127,16 @@ struct LiveRefSettings: Equatable, Sendable {
     static let sizes=[4096,16384,65536]
     var visibleBefore:Int {points/4*(quarter==0 ? 2:quarter)}
     var transferGroups:Int {points==4096 ? PXIeStreamWindowBytes/8:points/2+PXIeStreamOverlap/8}
-    var leadTicks:Int {quarter==0 ? PXIeCrossPreTicks:(transferGroups+visibleBefore/2)/8}
-    var trailTicks:Int {quarter==0 ? PXIeCrossPostTicks:(2*transferGroups-visibleBefore/2)/8+9}
+    var leadTicks:Int {quarter==0 ? PXIeCrossPreTicks:(transferGroups+visibleBefore/2)/8*io.divider}
+    var trailTicks:Int {quarter==0 ? PXIeCrossPostTicks:((2*transferGroups-visibleBefore/2)/8+8)*io.divider+1}
     var deadline:InputDeadline {diagnostic && !batch ? .standard:.long}
     var levelMV:Double {Double(steps)*2.5*Double(io.levelScale)}
     var programmedMV:Double {levelMV+Double(correction?.shift(steps) ?? 0)*2.5}
     var choice:SenseChoice? {
-        guard io.key != UInt32.max,
+        guard io.key != UInt32.max,let d=UInt32(exactly:io.divider),pxieTriggerDivider(d) != 0,
+              io.divider==1 || (batch && hold && quarter>0 && !diagnostic && !io.drives &&
+                  io.clockInput==nil && io.dcSlot==nil && io.bus==nil && !io.clockPilot &&
+                  !io.stepPilot && io.bandwidth==20),
               !io.stepPilot || (input==1 && !rising && steps==16 && points==65536 && quarter==2 && !dual &&
                   diagnostic && !hold && batch && hysteresis == .automatic && correction==nil),
               !io.clockPilot || (input==0 && rising && steps==60 && points==65536 && quarter==2 && !dual &&
@@ -366,15 +374,15 @@ struct LiveRefDecoder {
         else {throw bad}
         let timing:AnalogTiming
         if settings.io.coarse {
-            guard segment.tdc==nil,let t=AnalogTiming(digitalStart:start,reference:ref) else {throw bad}
+            guard segment.tdc==nil,let t=AnalogTiming(digitalStart:start,reference:ref,divisor:settings.io.divider) else {throw bad}
             timing=t
         } else {
             guard let fine=segment.tdc.flatMap({UInt64($0)}),
-                let t=AnalogTiming(start:start,reference:ref,fine:fine,bounds:tdc,divisor:1) else {throw bad}
+                let t=AnalogTiming(start:start,reference:ref,fine:fine,bounds:tdc,divisor:settings.io.divider,triggered:true) else {throw bad}
             timing=t
         }
-        let required=Int(ref-start)+trail
-        let first=timing.referenceGroup-lead*8
+        let required=(Int(ref-start)+trail)/settings.io.divider
+        let first=timing.referenceGroup-lead*8/settings.io.divider
         guard first>=0,(required...required+8).contains(stop) else {throw bad}
         let visible=timing.referenceGroup-settings.visibleBefore/2
         let base=visible/16*128,span=PXIeCrossStride*2/settings.segments,length=settings.transferGroups*8
@@ -409,12 +417,12 @@ struct LiveRefDecoder {
         let u=try compactTiming(b,prior:0,reads:readsB)
         guard u.referenceTicks==v[15],second>t.referenceTicks,
               settings.holdoff.matches([t.referenceTicks,u.referenceTicks],deadline:.long),
-              second-start>=stop,second-t.referenceTicks>=UInt64(settings.trailTicks),
+              stop>0,second-start>=(stop-1)*UInt64(settings.io.divider)+1,second-t.referenceTicks>=UInt64(settings.trailTicks),
               u.referenceTicks-start+UInt64(settings.trailTicks)<=UInt64(done)*157+512,
               v[21]<=(t.referenceTicks-start)*64,v[38]<=(u.referenceTicks-second)*64,
               let interval=u.interval(since:t) else {throw bad}
         return (LiveRefPair(timing:t,restartTicks:second-t.referenceTicks,
-                            idleTicks:second-start-stop,spacingNS:interval.nominalNS),u)
+                            idleTicks:second-start-((stop-1)*UInt64(settings.io.divider)+1),spacingNS:interval.nominalNS),u)
     }
 
     func decode(_ reply:[UInt64],_ page:Data,ordinal:Int,prior:UInt64,stopRequested:Bool=false,
@@ -429,11 +437,12 @@ struct LiveRefDecoder {
         let ticket=try settings.request(ordinal)
         let deadline=settings.deadline
         let hold=settings.hold
-        let armUS=hold ? PXIeLiveRefHoldUS-(settings.io.bus == .listener ? PXIeLiveBusReserveUS:0):deadline.us
+        let reserve=settings.io.divider==1 ? 0:(settings.trailTicks*4+624)/625
+        let armUS=hold ? PXIeLiveRefHoldUS-reserve-(settings.io.bus == .listener ? PXIeLiveBusReserveUS:0):deadline.us
         let period=hold ? (settings.batch ? PXIeLiveRefSteadyUS:PXIeLiveRefPeriodUS):deadline.period
-        let grace=hold ? 20000:10000
+        let grace=hold ? 20000+reserve:10000
         let quick=(hold && settings.batch) ? PXIeLiveRefQuickPolls:0
-        let maxPolls=hold ? armUS/period+2+quick:(diagnostic && !settings.batch ? 81:82)
+        let maxPolls=hold ? (armUS+reserve)/period+2+quick:(diagnostic && !settings.batch ? 81:82)
         let cancelled=hold && v[21]==1
         let closedByPeer=hold && settings.io.bus == .source && v[21]==2
         let hit=lo(3)>0,done=lo(4),duration=hi(4),polls=lo(12),seen=hi(8)
@@ -467,7 +476,7 @@ struct LiveRefDecoder {
               half(6,0)==tdc.lowerBound,half(6,1)==tdc.upperBound,
               hi(7)==1,lo(8)==0xc03,[2,0x3c076].contains(lo(9)),
               (io.bus == .listener ? [0x3c076,0x3c077].contains(hi(9)):hi(9)==(io.coarse ? 3:0x46)),
-              lo(10)==0x3c076,hi(10)==io.baseClock,hi(11)==0,lo(23)==1,
+              lo(10)==0x3c076,hi(10)==io.baseClock,hi(11)==0,lo(23)==settings.io.divider,
               lo(26)==io.baseClock,hi(26)==io.clock,hi(28)==Int(io.key),
               lo(27)==commandsBefore+moves*3,hi(27)==writesBefore+moves*7,
               hi(31)==waitBefore+moves*30000,
@@ -612,7 +621,7 @@ struct LiveRefFrame: Sendable, Identifiable {
     func timeNS(_ index:Int)->Double {(Double(index)-zero)*settings.io.sampleNS}
     func value(_ index:Int,input:Int) -> Double {
         guard input==0 || input==1,(0..<points).contains(index) else {return .nan}
-        let offset=8*(index/2)+4*input+2*(index%2)
+        let offset=8*(index/2)+(settings.io.divider==1 ? 4*input+2*(index%2):2*input+4*(index%2))
         let word=bytes.withUnsafeBytes {$0.loadUnaligned(fromByteOffset:offset,as:Int16.self)}
         return Double(Int16(littleEndian:word)>>6)*scales[input].mvPerCode+scales[input].zeroMV
     }
@@ -625,7 +634,7 @@ struct LiveRefFrame: Sendable, Identifiable {
             var values=[Double]()
             values.reserveCapacity(points)
             for i in 0..<points {
-                let offset=8*(i/2)+4*input+2*(i%2)
+                let offset=8*(i/2)+(settings.io.divider==1 ? 4*input+2*(i%2):2*input+4*(i%2))
                 let word=Int16(littleEndian:raw.loadUnaligned(fromByteOffset:offset,as:Int16.self))
                 values.append(Double(word>>6)*scale.mvPerCode+scale.zeroMV)
             }
@@ -636,7 +645,8 @@ struct LiveRefFrame: Sendable, Identifiable {
         // Each arm uses an isolated timestamp pool. On the first hit the
         // witness and full transfer get separate empty buffer sets too.
         let arms=cycle.map {ordinal-$0.leaseFirst+1} ?? 0
-        guard p["LiveRefPoolArms"]==arms,let reads=p["LiveRefPoolReads"],
+        guard settings.io.divider==1 || p["LiveRefDivisor"]==settings.io.divider,
+              p["LiveRefPoolArms"]==arms,let reads=p["LiveRefPoolReads"],
               (0...4*settings.segments*arms).contains(reads),reads==0 || reads>=2*settings.segments,arms==0 || reads>=transfers,
               p["LiveRefPoolReuse"]==max(0,arms-1)+max(0,reads-2) else {return false}
         guard let waits=p["LiveRefSeekWaits"],let confirms=p["LiveRefConfirmWaits"],

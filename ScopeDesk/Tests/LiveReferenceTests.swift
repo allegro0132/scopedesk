@@ -897,6 +897,24 @@ import Foundation
         let front=try AnalogReport(test:.front,profile:p.qualified(preset)!,meta:words(16),words:words(PXIeAnalogBytes/8))
         let config=StreamFrontPlan(binding:273,table:table,trim:trim,front:front)
         let id=FleetBinding(switchID:77,controller:78,port:9,registryID:456,serviceID:273,bdf:"35:0:0")
+        for rate in RollingRate.allCases {
+            let d=rate.divisor
+            var s=LiveRefSettings(id:id,input:0,rising:true,steps:16,points:4096,hold:true,batch:true,quarter:2)
+            s.io.divider=d
+            let decoder=try LiveRefDecoder(s,front:config)
+            precondition(s.io.scalar==UInt64(0x52460000|d)<<32 && s.leadTicks==612*d)
+            let t=AnalogTiming(digitalStart:1,reference:UInt64(1+700*d),divisor:d)!
+            precondition(t.referenceGroup==5600 && t.groupFraction==0)
+            var payload=Data(count:4096*4)
+            payload[4]=64
+            let sample=LiveRefFrame(settings:s,ordinal:1,scales:decoder.scales,activeMV:0,rearmMV:0,
+                                    timing:t,header:[],bytes:payload)
+            let plot=try LiveRefDisplay(sample,enabled:true).canvasFrame()
+            precondition(plot.count==4096 && plot.channels==ScopeFrame.streamPairLabels(d))
+            precondition(abs(plot.intervalS!*rate.samplesPerSecond-1)<1e-10)
+            precondition(sample.value(1,input:0)==decoder.scales[0].zeroMV+decoder.scales[0].mvPerCode)
+            precondition(sample.millivolts(0)[1]==sample.value(1,input:0))
+        }
         try priorDisplay(id)
         try clockChecks(id)
         try panelOutputChecks(id)

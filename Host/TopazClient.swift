@@ -3937,7 +3937,8 @@ extension TopazClient {
         let scan=try Chassis.scan(),card=try target(scan,cold:false)
         let p=card.probe,epoch=p["RollingRound"] ?? 0
         let automatic=p["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(p)
-        guard settings.matchesFront(p),!automatic || (bus==nil && core==nil && calibration==nil),
+        guard settings.io.divider==1 || (automatic && p["PassiveRateProtocol"]==1),
+              settings.matchesFront(p),!automatic || (bus==nil && core==nil && calibration==nil),
               settings.io.bandwidth==20 || (p["LiveBandProtocol"]==1 &&
                 ((calibration==nil && settings.io.dcSlot==nil && settings.correction==nil) ||
                     (p["VolatileBandCalProtocol"]==1 && p["VolatileCalProtocol"]==1)))

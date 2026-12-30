@@ -112,7 +112,7 @@ struct Record {
     PlanIssue checkPlan(const uint64_t (&s)[8],uint64_t previous,PXIeTomicTDC t,record::Origin requested,unsigned inputWindow=0,
                         record::LiveDepth depth={}) {
         if (s[2]<=previous || s[3]<=s[2] || s[3]!=s[7]) return PlanIssue::reference;
-        if (!s[5] || !pxieTomicReferenceOK(s[5],s[3],1)) return PlanIssue::tdc;
+        if (!s[5] || !pxieTriggeredReferenceOK(s[5],s[3],depth.divider)) return PlanIssue::tdc;
         if (t.minCode<60 || t.maxCode>200 || t.minCode>=t.maxCode) return PlanIssue::bounds;
         const uint64_t dt=s[3]-s[2];
         if (!requested.valid() || !depth.valid() || (depth.enabled() &&
@@ -137,11 +137,13 @@ struct Record {
             inputWindow==1 ? PXIeInputMediumUS:PXIeInputLongUS;
         const uint64_t ticks=inputWindow ? uint64_t(duration)*157+512:limit/64;
         if (dt>ticks) return PlanIssue::turns;
-        if (s[4]<dt+trail || s[4]>dt+trail+8) return PlanIssue::trail;
+        // START/REF use the base clock. STOP counts blocks of eight output groups.
+        const auto stop=(dt+trail)/depth.divider;
+        if (s[4]<stop || s[4]>stop+8) return PlanIssue::trail;
         const auto raw=uint32_t(s[5]&255);
         const auto clipped=(raw<t.minCode?t.minCode:raw>t.maxCode?t.maxCode:raw)-t.minCode;
         const auto scale=t.maxCode-t.minCode;
-        const auto center=((dt*16+((s[5]>>8)&15))*scale-clipped)/(2*scale);
+        const auto center=((dt*16+((s[5]>>8)&15))*scale-clipped)/(2*scale*depth.divider);
         if (center<before) return PlanIssue::center;
         Record next{s[2],s[3],s[5],s[4]*64,center-before,requested,depth};
         if (depth.enabled()) {

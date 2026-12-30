@@ -2461,8 +2461,10 @@ final class DeskModel: ObservableObject {
         hardwareCanvas=true
     }
     #endif
+    var triggerFullRate=false
     @Published var liveRate=RollingRate.mb200 {
-        didSet {if liveCapacity<liveRate.minimumWindowMiB {liveCapacity=liveRate.minimumWindowMiB}}
+        didSet {if oldValue != liveRate {triggerFullRate=false}
+            if liveCapacity<liveRate.minimumWindowMiB {liveCapacity=liveRate.minimumWindowMiB}}
     }
     @Published var liveCapacity=128
     var bufferReference: DeskBufferReference?
