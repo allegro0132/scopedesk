@@ -2373,6 +2373,28 @@ final class DeskModel: ObservableObject {
     #endif
 
     @Published var showingLive=false
+    @Published var hardwareCanvas=false
+    @Published var finiteCanvas=false
+    #if PXIE_NATIVE_DESK && os(macOS)
+    var triggerReceivers=[FleetBinding:DeskLiveReceiver]()
+    func enterHardwareCanvas(finite:Bool=false) {
+        guard !sdStopping,playback==nil,!readingTables,!fleet.usingHardware,
+              !locked || liveActive != nil else {return}
+        guard continuous==nil else {error=L("Stop recording");return}
+        guard squareSource==nil,squareLease==nil,!squareStopping else {
+            error=L("Switch off PFI 1 or use Live.");return
+        }
+        devices.followStartup=false
+        if liveActive != nil {
+            settingsAfterLive=finite ? .triggerBuffer:.triggerLive
+            stop()
+            return
+        }
+        showingFleet=false
+        finiteCanvas=finite
+        hardwareCanvas=true
+    }
+    #endif
     @Published var liveRate=RollingRate.mb200 {
         didSet {if liveCapacity<liveRate.minimumWindowMiB {liveCapacity=liveRate.minimumWindowMiB}}
     }
@@ -2546,7 +2568,11 @@ final class DeskModel: ObservableObject {
 
     @Published var streamClip:DeskFeed.Clip?
     @Published var clipSamples=0
-    private enum LiveDestination {case hardware,buffer}
+    private enum LiveDestination {case hardware,buffer
+        #if PXIE_NATIVE_DESK && os(macOS)
+        case triggerLive,triggerBuffer
+        #endif
+    }
     private var settingsAfterLive:LiveDestination?
     func stopForSettings(buffer:Bool=false) {
         guard liveActive != nil,!sdStopping else {return}
@@ -2572,6 +2598,10 @@ final class DeskModel: ObservableObject {
             switch destination {
             case .buffer: openBuffer()
             case .hardware: openHardwareSettings()
+            #if PXIE_NATIVE_DESK && os(macOS)
+            case .triggerLive: enterHardwareCanvas()
+            case .triggerBuffer: enterHardwareCanvas(finite:true)
+            #endif
             }
         }
         scheduleInventory()

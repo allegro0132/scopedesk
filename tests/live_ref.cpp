@@ -241,7 +241,7 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
                  unsigned tiles,unsigned input,bool rising,bool hit,bool self,
                  unsigned damage=0,std::ofstream *stream=nullptr,bool rolling=false,unsigned longMode=0,
                  analog::sense::HeldFront *front=nullptr,bool release=false,int level=1000,
-                 Sequence *seq=nullptr,unsigned quarter=0,unsigned width=0,unsigned band=20) {
+                 Sequence *seq=nullptr,unsigned quarter=0,unsigned width=0,unsigned band=20,bool automatic=false) {
     auto run=std::make_unique<lr::Sweep>();
     const bool traverse=level!=1000;
     const auto key=pxieInputSetpoint(1000,traverse?level:rising?-16:16,input,rising,PXIeStampAPI)|(width<<10);
@@ -279,7 +279,7 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
     assert(run->start(book,rolling ? PXIeBulkWindowBytes:0,choice));
     assert(!run->start(book,0,choice));
     auto capture=[&](auto &backend) {
-        run->acquire(&d,7,d,&d.board.available,&cal,&s,backend,longMode || front ? &d.stop:nullptr,front);
+        run->acquire(&d,7,d,&d.board.available,&cal,automatic ? nullptr:&s,backend,longMode || front ? &d.stop:nullptr,front);
     };
     if (seq) {
         assert(seq->objects.arm(run->result.timing.bus,seq->held,[&](){return new Pinned{&d};},
@@ -467,6 +467,19 @@ int main(int argc,char **argv) {
     auto trim=exercise(*chip,cal,true);
     cal.elapsed=7011;
     auto s=frontCheck(cal,1000);
+    {
+        lr::Choice q{1,pxieInputSetpoint(1000,0,0,1,PXIeStampAPI),4,false,true,true,false,2};
+        for (unsigned source:{0u,1u,2u,3u}) {
+            q.io=pxieLiveIOKey(source,0,0,0,0);
+            assert(q.passiveInput());
+        }
+        q.io=pxieLiveIOKey(0,0,0,1,0);
+        assert(q.valid() && !q.passiveInput());
+        q.io=0;
+        q.test=true;
+        q.hold=false;
+        assert(!q.passiveInput());
+    }
     lr::Choice choice{};
     lr::Journal book{};
     std::ofstream file;
@@ -606,6 +619,10 @@ int main(int argc,char **argv) {
         Sequence seq;
         for (unsigned arm=0;arm<3;++arm)
             test(cal,s,active,4,input,rising,arm==1,false,0,nullptr,false,9,&front,arm==2,1000,&seq,3,width);
+        assert(!front.active);
+        Sequence automatic;
+        for (unsigned arm=0;arm<3;++arm)
+            test(cal,s,active,4,input,rising,arm==1,false,0,nullptr,false,9,&front,arm==2,1000,&automatic,3,width,20,true);
         assert(!front.active);
     }
     puts("Live REF: 3056 passive setpoints, 576 traverse requests and all four comparators at three explicit widths passed");

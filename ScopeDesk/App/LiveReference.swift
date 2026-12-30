@@ -81,6 +81,16 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
 /// A single card's comparator, rearmed only after the previous STOP.
 /// Only a disconnected comparator input may receive a diagnostic step.
 struct LiveRefSettings: Equatable, Sendable {
+    // Check the same input path before arming and after the final DMA receipt.
+    func matchesFront(_ row:[String:Int])->Bool {
+        guard let preset=io.frontPreset else {return false}
+        if row["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(row) {
+            return preset.field==PXIeRollingFront && !diagnostic && hold && batch &&
+                !io.drives && io.dcSlot==nil && io.clockInput==nil && io.bus==nil
+        }
+        return TomicFrontPreset(snapshot:row)==preset
+    }
+
     let id:FleetBinding
     let input:Int
     let rising:Bool
@@ -264,8 +274,10 @@ struct LiveRefDecoder {
     private(set) var dcModelMV:Double?
     let tableSHA256:String
     init(_ settings:LiveRefSettings,front:StreamFrontPlan) throws {
-        let p=try front.qualified()
-        guard front.binding==settings.id.serviceID,
+        try self.init(settings,profile:front.qualified(),binding:front.binding)
+    }
+    init(_ settings:LiveRefSettings,profile p:TomicProfile,binding:UInt64) throws {
+        guard binding==settings.id.serviceID,
               p.registryID=="0x"+String(settings.id.registryID,radix:16),
               p.testPresetField==settings.io.frontPreset?.field,let t=p.tdc,
               t.lowerBound>=60,t.upperBound<=200,t.lowerBound<t.upperBound,
@@ -642,7 +654,7 @@ struct LiveRefFrame: Sendable, Identifiable {
         let order=hit ? stamps.filter{$0 != 0}.reduce(0) {$0*10+Int($1>>61)} : 0
         if settings.io.bandwidth != 20 || p["LiveBandProtocol"] != nil {
             guard p["LiveBandProtocol"]==1,p["LiveRefBand"]==settings.io.bandwidth,
-                  p["LiveRefIO"]==Int(settings.io.key),TomicFrontPreset(snapshot:p)==settings.io.frontPreset
+                  p["LiveRefIO"]==Int(settings.io.key),settings.matchesFront(p)
             else {return false}
         }
         if settings.io.key != 0 {
@@ -683,6 +695,17 @@ struct LiveRefFrame: Sendable, Identifiable {
         p["LiveRefTimestampBytes"]==(hit ? settings.io.eventBytes*settings.segments:0) && p["LiveRefStage"]==8 &&
         p["LiveRefFailure"]==0 && p["LiveRefRetained"]==0 && p["LiveRefRestored"]==1 &&
         p["PCICommand"]==0 && (p["RollingRound"] ?? 0)==epoch
+    }
+}
+
+/// The FPGA records one edge or a pair per arm. Longer finite buffers
+/// consist of complete pairs separated by readout and rearming.
+struct TriggerBufferPlan:Equatable,Sendable {
+    let depth:InputDepth
+    var count:Int {depth.rawValue}
+    var paired:Bool {count>1}
+    func needsNext(hits:Int,hit:Bool,cancelled:Bool)->Bool {
+        hit && !cancelled && hits>0 && hits<count && hits%2==0
     }
 }
 

@@ -753,11 +753,11 @@ static bool freshCalibrated(PXIeProbe_IVars *state) {
 }
 
 static bool fullPrerequisites(PXIeProbe_IVars *s,bool local,bool receiverPath,bool allowRenew,
-                              bool passiveSensor=false) {
+                              bool passiveProfile=false) {
     uint32_t prior=0;
     return (s->inputLease.fresh() || (local && s->inputLease.repeatable()) ||
             (allowRenew && s->inputLease.resumable())) &&
-        (passiveSensor ? (!s->analog && receiverPath && !local && s->inputLease.fresh()) :
+        (passiveProfile ? (!s->analog && receiverPath && !local && s->inputLease.fresh()) :
             (s->analog && s->analog->ok() && (local || receiverPath || !s->analog->profile.split()))) &&
         !s->edge && !s->edgeRecords && s->calibration && s->calibration->ok() &&
         ((local || (allowRenew && receiverPath)) ? moduleAllowed(s->attachment) :
@@ -767,14 +767,14 @@ static bool fullPrerequisites(PXIeProbe_IVars *s,bool local,bool receiverPath,bo
         !s->quarantine && topaz::dma::link::acceptable(s->mapping) && s->link.wide && s->link.ok() &&
         s->stamp.ok() && !s->listen.attempted && !s->cross.attempted && !s->stream &&
         (!s->recordings.attempted || (allowRenew && s->recordings.rollingReady() &&
-          (passiveSensor || s->analog->profile.key()==PXIeRollingFront))) && !s->active[0].control.attempted &&
+          (passiveProfile || s->analog->profile.key()==PXIeRollingFront))) && !s->active[0].control.attempted &&
         topaz::record::beforeStream(s->shots,prior) && !prior &&
         __atomic_load_n(&s->online,__ATOMIC_ACQUIRE);
 }
 
-static bool canArmFull(PXIeProbe_IVars *s,bool local=false,bool receiverPath=false,bool allowRenew=false) {
+static bool canArmFull(PXIeProbe_IVars *s,bool local=false,bool receiverPath=false,bool allowRenew=false,bool passiveProfile=false) {
     return !s->jointSession && s->jointSeries.fresh() && s->fullSeries.available(s->fullPhase) &&
-           fullPrerequisites(s,local,receiverPath,allowRenew);
+           fullPrerequisites(s,local,receiverPath,allowRenew,passiveProfile);
 }
 
 #ifdef PXIE_FLEET
@@ -1269,9 +1269,11 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
         (request.hold || request.batch)!=(client->refMemory!=nullptr) ||
         (request.hold || request.batch)!=(client->refStop!=nullptr))
         return kIOReturnBadArgument;
-    if (!s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true) ||
-        s->fullPhase!=fast::Phase::fresh || !s->analog || s->analog->profile.key()!=request.presetKey() ||
-        s->analog->profile.acMask || s->analog->profile.loadMask || s->comparator || s->jointGate ||
+    const bool automatic=!s->analog;
+    if (!s->inputLease.fresh() || !s->trim || !s->trim->ok() || !canArmFull(s,false,true,true,automatic) ||
+        s->fullPhase!=fast::Phase::fresh ||
+        (automatic ? !request.passiveInput() : (s->analog->profile.key()!=request.presetKey() ||
+          s->analog->profile.acMask || s->analog->profile.loadMask)) || s->comparator || s->jointGate ||
         s->tick || s->launch || s->sense || !client->fullMemory || !client->refPage || client->fullPage ||
         client->pairPage || client->full || client->jointMemory || client->controlMemory ||
         client->ringMemory || s->quarantine) return kIOReturnNotReady;
@@ -2678,7 +2680,9 @@ kern_return_t IMPL(PXIeClient, CopyClientMemoryForType)
     } else if (full) {
         if (ivars->depthMemory || ivars->ringMemory || ivars->controlMemory ||
             ivars->feedMemory || ivars->ticketMemory ||
-            (!canArmFull(state,true,false,true) && !canContinueJoint(state))) return kIOReturnNotReady;
+            (refData && !state->analog ?
+                (!state->trim || !state->trim->ok() || !canArmFull(state,false,true,true,true)) :
+                (!canArmFull(state,true,false,true) && !canContinueJoint(state)))) return kIOReturnNotReady;
     } else if (ivars->fullMemory) return kIOReturnBusy;
     else if (depth) {
         const bool other=ivars->ringMemory || ivars->controlMemory || ivars->feedMemory || ivars->ticketMemory;

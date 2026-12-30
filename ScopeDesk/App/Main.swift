@@ -78,15 +78,6 @@ struct ScopeDeskApp: App {
         .defaultSize(width: 1350, height: 842)
         .windowResizability(.contentMinSize)
         .commands { DeskCommands(desk: desk, guide: guide, language: language) }
-        #if PXIE_NATIVE_DESK && os(macOS)
-        Window(L("Live hardware trigger"),id:"live-ref") {
-            DeskLiveReference(desk:desk,console:desk.fleet)
-                .onAppear {termination.model=desk}
-                .environment(\.locale,language.locale)
-        }
-        .defaultSize(width:1140,height:720)
-        .windowResizability(.contentMinSize)
-        #endif
         Window(L("ScopeDesk User Guide"), id: "guide") {
             GuideView(library: guide)
                 .environment(\.locale, language.locale)

@@ -92,7 +92,7 @@ struct DeskFleetPanel:View {
             Text(verbatim:"PXIe-8379  /  \(console.rows.count) × PXIe-5160")
                 .monospacedDigit().foregroundStyle(DeskColor.muted)
             if console.scanning {ProgressView().controlSize(.small)}
-            DeskLiveReferenceButton()
+            DeskLiveReferenceButton(desk:desk)
             Button {Task {await console.refresh(force:true)}} label:{Label(L("Rescan"),systemImage:"arrow.clockwise")}
                 .disabled(console.scanning)
             #endif

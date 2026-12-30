@@ -954,6 +954,12 @@ extension DeskModel {
         devices.bufferMode=true
         selectBufferMethod()
         if let reference { applyBufferReference(reference) }
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let hardware,let target=try? SD200Target(hardware),target.passiveLive,
+           target.cards.allSatisfy({$0.probe["PassiveTriggerProtocol"]==1}) {
+            enterHardwareCanvas(finite:true)
+        }
+        #endif
         devices.jump=DeskDeviceJump(place:.overview)
     }
 
@@ -1159,6 +1165,8 @@ extension DeskModel {
             pick.rising=rising
             if let row=hardware?.card(reference.card)?.probe,let preset=TomicFrontPreset(snapshot:row),
                let steps=reference.steps(spanMV:preset.range(reference.input)) {pick.setSteps(steps)}
+            else if let row=hardware?.card(reference.card)?.probe,row["PassiveTriggerProtocol"]==1,
+                    SD200Target.passiveReady(row),let steps=reference.steps(spanMV:1000) {pick.setSteps(steps)}
         }
         if reference.card=="B" {devices.edgeB=pick} else {devices.edgeA=pick}
     }

@@ -17,18 +17,21 @@ struct Report {
     PXIeSenseChoice choice{};
     uint32_t appliedKey=0,appliedDAC[2]{};
     uint32_t comparatorKey=0,comparatorLow=0,comparatorHigh=0;
-    bool configure(const calibration::Result *cal,const Sweep *sweep,uint64_t key,bool receive=false) {
-        if (!cal || !sweep || !cal->ok() || !sweep->ok()) return false;
+    bool configure(const calibration::Result *cal,const Sweep *sweep,uint64_t key,bool receive=false,bool automatic=false) {
+        if (!cal || !cal->ok()) return false;
+        if (automatic ? (!receive || sweep || (key&0xfff0000u)) : (!sweep || !sweep->ok())) return false;
+        const auto preset=automatic ? uint32_t(PXIeRollingFront):sweep->profile.key();
         PXIeTomicPreset cfg{};
         PXIeTomicPosition pos{};
         PXIeTomicPlan plan{};
         if ((!receive && (sweep->profile.split() || !pxieSenseKeyValid(key,PXIeStampAPI))) ||
-            !pxieInputFromSweep(key,sweep->profile.key(),PXIeStampAPI,&choice,&pos,&cfg) ||
-            !pxieInputPlanForPreset(cal->image,sizeof cal->image,key,sweep->profile.key(),&plan) ||
-            !edge.profile.resolveSweep(*cal,sweep->profile.key(),choice.rising) ||
-            !edge.profile.sameInputs(sweep->profile)) return false;
+            !pxieInputFromSweep(key,preset,PXIeStampAPI,&choice,&pos,&cfg) ||
+            !pxieInputPlanForPreset(cal->image,sizeof cal->image,key,preset,&plan) ||
+            !edge.profile.resolveSweep(*cal,preset,choice.rising) ||
+            (automatic ? (edge.profile.split() || edge.profile.loadMask || edge.profile.acMask || edge.profile.key()!=preset) :
+                         !edge.profile.sameInputs(sweep->profile))) return false;
         if (receive) {
-            const uint32_t held=(uint32_t(key)&0xfff0000u)|sweep->profile.key();
+            const uint32_t held=(uint32_t(key)&0xfff0000u)|preset;
             if (!edge.profile.heldPosition(*cal,held)) return false;
             appliedKey=held;
             comparatorKey=uint32_t(key);

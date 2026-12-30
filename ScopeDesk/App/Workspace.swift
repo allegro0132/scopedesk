@@ -65,7 +65,6 @@ struct DeskWorkspace: View {
     @ObservedObject var desk: DeskModel
     @ObservedObject var language: DeskLanguage
     #if PXIE_NATIVE_DESK && os(macOS)
-    @Environment(\.openWindow) private var openLiveWindow
     @State private var openTriggerOnLaunch=CommandLine.arguments.dropFirst().elementsEqual(["desk-trigger"]) ||
         CommandLine.arguments.dropFirst().first=="desk-live-bus"
     #endif
@@ -91,7 +90,15 @@ struct DeskWorkspace: View {
             #if os(macOS)
             if desk.showingFleet {
                 DeskFleetPanel(desk:desk,console:desk.fleet)
-            } else {instrument}
+            } else {
+                #if PXIE_NATIVE_DESK
+                if desk.hardwareCanvas {
+                    DeskLiveReference(desk:desk,console:desk.fleet,language:language)
+                } else {instrument}
+                #else
+                instrument
+                #endif
+            }
             #else
             instrument
             #endif
@@ -108,7 +115,7 @@ struct DeskWorkspace: View {
         .onAppear {
             if openTriggerOnLaunch {
                 openTriggerOnLaunch=false
-                openLiveWindow(id:"live-ref")
+                desk.enterHardwareCanvas()
             }
         }
         #endif

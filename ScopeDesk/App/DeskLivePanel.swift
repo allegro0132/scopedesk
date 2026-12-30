@@ -60,11 +60,12 @@ struct DeskNavigation: View {
     }
 
     var body: some View {
-        let inLive = desk.showingLive && desk.playback == nil
-        let device = desk.devices.displaying && !inLive && desk.playback == nil
+        let inLive = desk.hardwareCanvas ? !desk.finiteCanvas : desk.showingLive && desk.playback == nil
+        let device = !desk.hardwareCanvas && desk.devices.displaying && !inLive && desk.playback == nil
         HStack(spacing: 2) {
             #if PXIE_NATIVE_DESK && os(macOS)
             tab(L("Groups"),"square.stack.3d.up","openGroups",false) {
+                desk.hardwareCanvas=false
                 desk.presentFleet()
             }.disabled(desk.locked || desk.readingTables || desk.squareSource != nil || desk.squareLease != nil)
             #endif
@@ -77,12 +78,12 @@ struct DeskNavigation: View {
                     if !desk.showingLive { desk.presentLive() }
                 }
             }.disabled(live == nil && (desk.readingTables || (desk.locked && desk.liveActive == nil)))
-            tab("Buffer", "memorychip", "openBuffer", (device && desk.devices.bufferMode) || (!inLive && desk.playback == nil && !device && desk.frame.metadata.format=="buffer")) {
+            tab("Buffer", "memorychip", "openBuffer", desk.hardwareCanvas ? desk.finiteCanvas : (device && desk.devices.bufferMode) || (!inLive && desk.playback == nil && !device && desk.frame.metadata.format=="buffer")) {
                 if let buffer { buffer() } else { leaveResult(); desk.openBuffer() }
             }.disabled(buffer == nil && desk.locked)
             #if PXIE_NATIVE_DESK
-            if desk.squareSource != nil || ((inLive || device) && desk.liveRecording?.replay != true &&
-                (inLive || !desk.devices.bufferMode)) {
+            if !desk.hardwareCanvas && (desk.squareSource != nil || ((inLive || device) && desk.liveRecording?.replay != true &&
+                (inLive || !desk.devices.bufferMode))) {
                 DeskSquareOutput(desk:desk)
             }
             #endif
@@ -435,6 +436,9 @@ struct DeskLivePanel:View {
 
     private var actions:some View {
         HStack(spacing:10) {
+            #if PXIE_NATIVE_DESK && os(macOS)
+            DeskLiveReferenceButton(desk:desk)
+            #endif
             recordMenu
             Button {overview=true} label:{
                 Label(L("History"),systemImage:"waveform")
@@ -1077,7 +1081,7 @@ struct DeskLivePanel:View {
             .disabled(!ready).keyboardShortcut(.space,modifiers:[])
             .accessibilityIdentifier("desk.startLive")
         #if PXIE_NATIVE_DESK && os(macOS)
-        DeskLiveReferenceButton()
+        DeskLiveReferenceButton(desk:desk)
         #endif
         Button(L("Open Live recording…")) {desk.chooseLive()}
             .disabled(desk.locked || desk.readingTables)

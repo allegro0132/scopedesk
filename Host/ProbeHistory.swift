@@ -23,6 +23,20 @@ enum ProbeCapabilities {
 extension Dictionary where Key == String, Value == Int {
     func hasLiveActivity(_ key: String) -> Bool {
         guard key.hasPrefix("Live") else {return false}
+        // A closed, input-only Live trigger may hand the module back to rolling DMA.
+        if self["PassiveTriggerProtocol"]==1, self["AnalogReady"]==nil,
+           self["LiveRefProtocol"]==Int(PXIeLiveRefVersion),let ordinal=self["LiveRefOrdinal"],ordinal>0,
+           self["LiveRefVerifiedThrough"]==ordinal,self["LiveRefInFlight"]==0,
+           self["LiveRefReady"]==1,self["LiveRefRestored"]==1,self["LiveRefRetained"]==0,
+           self["LiveRefFailure"]==0,self["LiveRefTest"]==0,self["LiveRefHold"]==1,
+           self["LiveRefBatch"]==1,self["LiveRefAbandoned"]==0,
+           self["LiveRefFrontReleased"]==1,self["LiveRefPinsReleased"]==1,
+           let epoch=self["LiveRefEpoch"],epoch>=0,epoch<=(self["RollingRound"] ?? 0) {
+            if key.hasPrefix("LiveRef") {return false}
+            if ["LiveBusRequest","LiveBusReadMode","LiveBusHit","LiveBusListener","LiveBusReadyUS","LiveClockKey"].contains(key) {
+                return self[key] != 0
+            }
+        }
         switch key {
         case "LiveRefProtocol": return self[key] != Int(PXIeLiveRefVersion)
         case "LiveRefInFlight": return self[key] != 0

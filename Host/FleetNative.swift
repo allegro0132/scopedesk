@@ -62,6 +62,11 @@ extension Chassis {
                let n=SD200Target.nextRollingRound(p,version:TopazClient.version),n<=65535 {
                 var result=row(.ready,"PXI_Clk10 · 1 Vpp · 20 MHz · DC · 1 MΩ")
                 result.front=TomicFrontPreset(rangeMV:1000,bandMHz:20)
+                result.passiveTrigger=p["PassiveTriggerProtocol"]==1
+                result.liveRefAvailable=result.passiveTrigger && p["LiveRefProtocol"]==PXIeLiveRefVersion &&
+                    (p["LiveRefOrdinal"] ?? 0)<Int(UInt32.max)-1
+                result.liveRefPending=p["LiveRefReady"]==1 && p["LiveRefEpoch"]==(p["RollingRound"] ?? 0)
+                result.supportsLiveIO2=result.liveRefAvailable && p["LiveIOProtocol"]==2
                 return result
             }
             if locked,FleetNative.prepared(card),p["CalReady"]==1,p["CalMatched"]==63,p["CalRestored"]==1,

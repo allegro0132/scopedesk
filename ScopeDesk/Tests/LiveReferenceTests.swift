@@ -18,6 +18,12 @@ import Foundation
         let f=LiveRefFrame(settings:frame.settings,ordinal:frame.ordinal,scales:frame.scales,
                 activeMV:frame.activeMV,rearmMV:frame.rearmMV,timing:frame.timing,header:frame.header,bytes:samples)
         let off=try LiveRefDisplay(f,enabled:false),on=try LiveRefDisplay(f,enabled:true)
+        let raw=try off.canvasFrame(),trimmed=try on.canvasFrame()
+        precondition(raw.count==f.points && raw.startS==f.timeNS(0)*1e-9)
+        precondition(trimmed.count==f.points-160 && trimmed.startS==f.timeNS(80)*1e-9)
+        for i in 0...1 {
+            precondition(trimmed.values[ScopeFrame.pairNames[i]]==Array(on.tracks[i].mv[80..<(f.points-80)]))
+        }
         precondition(off.measuredAtRef==f.measuredAtRef && on.measuredAtRef != nil)
         precondition(on.tracks[peer].reason == .clipped && on.tracks[peer].fit==nil)
         let t=on.tracks[input]
@@ -224,6 +230,13 @@ import Foundation
             try history.append(f,seconds:Double(i+1))
             let kept=min(i+1,16)
             precondition(history.hits==2*(i+1) && history.frames.count==2*kept)
+            for depth in InputDepth.allCases {
+                let plan=TriggerBufferPlan(depth:depth)
+                precondition(plan.paired==(depth != .one))
+                precondition(plan.needsNext(hits:history.hits,hit:f.hit,cancelled:false)==(history.hits<depth.rawValue))
+                precondition(!plan.needsNext(hits:history.hits,hit:false,cancelled:false))
+                precondition(!plan.needsNext(hits:history.hits,hit:true,cancelled:true))
+            }
             for (j,visible) in history.frames.enumerated() {
                 let expected=j.isMultiple(of:2) ? a:row
                 let ordinal=f.ordinal-kept+1+j/2
@@ -868,6 +881,8 @@ import Foundation
         }
     }
     static func main() throws {
+        precondition(!TriggerBufferPlan(depth:.one).needsNext(hits:1,hit:true,cancelled:false))
+        precondition(!TriggerBufferPlan(depth:.four).needsNext(hits:1,hit:true,cancelled:false))
         let file=try FullRecordInput(URL(fileURLWithPath:CommandLine.arguments[1]))
         let head=try file.read(16*8+28672+16*8+16*8+PXIeAnalogBytes)
         var cursor=0

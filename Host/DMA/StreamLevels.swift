@@ -182,6 +182,11 @@ struct StreamPreviewScale:Equatable,Sendable {
 
     // Preview only. No measured front-end response is inferred from the trim.
     init?(passive table:CalibrationReport,trim:TomicTrimReport,binding:UInt64,row:[String:Int]) {
+        guard let profile=Self.passiveProfile(table,trim:trim,binding:binding,row:row) else {return nil}
+        self.init(profile,.zero,key:PXIeRollingFront,binding:binding,version:table.version)
+    }
+
+    static func passiveProfile(_ table:CalibrationReport,trim:TomicTrimReport,binding:UInt64,row:[String:Int])->TomicProfile? {
         guard binding>0,table.version==row["ProbeVersion"],row["PassiveLiveProtocol"]==1,
               table.published.allSatisfy({row[$0.key]==$0.value}),
               let preset=TomicFrontPreset(rangeMV:1000,bandMHz:20,version:table.version),
@@ -190,7 +195,7 @@ struct StreamPreviewScale:Equatable,Sendable {
               base.api==PXIeStampAPI,trim.verified(against:base),
               trim.published.allSatisfy({row[$0.key]==$0.value}),
               let profile=base.qualified(preset) else {return nil}
-        self.init(profile,.zero,key:preset.field,binding:binding,version:table.version)
+        return profile
     }
 
     private init?(_ profile:TomicProfile,_ position:TomicPosition,key:Int,binding:UInt64,version:Int) {

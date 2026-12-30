@@ -4,9 +4,9 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct DeskLiveReferenceButton:View {
-    @Environment(\.openWindow) private var openWindow
+    @ObservedObject var desk:DeskModel
     var body:some View {
-        Button {openWindow(id:"live-ref")} label:{
+        Button {desk.enterHardwareCanvas()} label:{
             Label(L("Hardware trigger"),systemImage:"waveform.path.ecg")
         }
         .help(L("Live hardware trigger"))
@@ -71,6 +71,7 @@ struct DeskLiveReferenceButton:View {
     @Published var steps=16 {didSet {checkLevel()}}
     @Published var points=16384
     @Published var quarter=2
+    @Published var bufferDepth:InputDepth = .one
     @Published var dual=false
     @Published var pairHoldoff:InputHoldoff = .off
     @Published private(set) var hysteresis:InputHysteresis = .automatic
@@ -612,7 +613,12 @@ struct DeskLiveReferenceButton:View {
         stopping=true
         stop.request()
     }
-    func start(_ console:DeskFleetConsole,once:Bool,clock:ClockCheck.Request?=nil,requiredPhase:UInt64?=nil) {
+    func start(_ console:DeskFleetConsole,once:Bool,clock:ClockCheck.Request?=nil,requiredPhase:UInt64?=nil,
+               buffer:TriggerBufferPlan?=nil) {
+        if let buffer {
+            guard once,clock==nil,listenerID==nil,dual==buffer.paired,
+                  console.rows.contains(where:{$0.id==id && $0.passiveTrigger}) else {return}
+        }
         if let requiredPhase {
             guard !once,clock==nil,listenerID != nil,requiredPhase==pilotReport?.sessionUS,
                   pilotReport?.detector?.held==true else {return}
@@ -670,11 +676,17 @@ struct DeskLiveReferenceButton:View {
                         try LiveRefRun.run(request,stop:cancel,generation:generation) {frame in
                             try fresh.append(frame,seconds:ProcessInfo.processInfo.systemUptime-began)
                             relay.yield(fresh)
+                            if let buffer {
+                                return buffer.needsNext(hits:fresh.hits,hit:frame.hit,cancelled:frame.cancelled)
+                            }
                             return clock==nil && (!once || !frame.hit)
                         }
                     }
                     for await update in stream {history=update}
                     try await worker.value
+                    if let buffer,history.hits<buffer.count,!cancel.requested {
+                        message=L("Trigger timeout · {0} of {1} records captured.",history.hits,buffer.count)
+                    }
                 }
                 if request.io.drives && history.attempts>0 {outputUncertain=false}
             } catch {
@@ -780,7 +792,7 @@ struct DeskLiveReference:View {
     @ObservedObject var console:DeskFleetConsole
     @State private var receivers=[FleetBinding:DeskLiveReceiver]()
     @State private var selected:FleetBinding?
-    @Environment(\.openWindow) private var openWindow
+    var language:DeskLanguage?=nil
 
     private var available:[FleetBinding] {
         let connected=console.rows.map(\.id)
@@ -789,18 +801,36 @@ struct DeskLiveReference:View {
     }
     private func reconcile() {
         let ids=available
-        for id in ids where receivers[id]==nil {receivers[id]=DeskLiveReceiver(id)}
+        for id in ids where receivers[id]==nil {
+            if let saved=desk.triggerReceivers[id] {receivers[id]=saved;continue}
+            let rx=DeskLiveReceiver(id)
+            if desk.finiteCanvas {
+                let edge=id.port==3 ? desk.devices.edgeB:desk.devices.edgeA
+                rx.input=edge.input
+                rx.rising=edge.rising
+                if let n=edge.magnitude {rx.steps=(edge.positive ? 1 : -1)*Int((Double(n)/5).rounded())}
+            }
+            receivers[id]=rx
+        }
         for row in console.rows {receivers[row.id]?.reflectFront(row)}
         receivers=receivers.filter {ids.contains($0.key)}
-        if selected==nil {selected=console.rows.first(where:\.liveRefAvailable)?.id ?? ids.first}
+        desk.triggerReceivers=receivers
+        if selected==nil {
+            let port=(desk.finiteCanvas ? desk.devices.selectedCard:desk.liveCard)=="B" ? 3:2
+            selected=console.rows.first {$0.id.port==port && $0.liveRefAvailable}?.id ??
+                console.rows.first(where:\.liveRefAvailable)?.id ?? ids.first
+        }
         // Never silently move an arm to the same port after a rebind.
         if let key=selected,!ids.contains(key) {selected=nil}
     }
-    var body:some View {
-        VStack(spacing:0) {
-            HStack(spacing:12) {
-                Label(L("Live hardware trigger"),systemImage:"waveform.path.ecg").font(.headline)
-                Divider().frame(height:20)
+    private var ready:Bool {
+        !desk.locked && !desk.waitingForDevice && !desk.verifyAfterWake && !desk.readingTables &&
+        !desk.devices.scanning && !desk.devices.rechecking && desk.devices.observation.trusted==desk.hardware &&
+        !console.scanning && !console.usingHardware && desk.squareSource==nil && !desk.squareStopping
+    }
+
+    private var modules:some View {
+        HStack(spacing:8) {
                 ScrollView(.horizontal,showsIndicators:false) {
                     HStack(spacing:8) {
                         ForEach(available,id:\.self) {key in
@@ -818,23 +848,28 @@ struct DeskLiveReference:View {
                 if console.scanning {ProgressView().controlSize(.small)}
                 Button {Task {await console.refresh(force:true)}} label:{Image(systemName:"arrow.clockwise")}
                     .help(L("Rescan")).disabled(console.scanning)
-                Button {desk.showingFleet=true;openWindow(id:"scope")} label:{
-                    Label(L("Acquisition groups"),systemImage:"square.stack.3d.up")
-                }
-            }.padding(.horizontal,18).frame(height:55).background(DeskColor.panel)
-            DeskDivider()
+        }
+    }
+    var body:some View {
+        VStack(spacing:0) {
+            DeskRecoveryBar(desk:desk)
             if let selected,let rx=receivers[console.liveSources[selected] ?? selected] {
-                DeskLiveRefDetails(rx:rx,console:console).id(rx.id)
+                let bound=desk.hardware?.cards.contains {
+                    $0.port==rx.id.port && $0.registryID==rx.id.registryID && $0.serviceID==rx.id.serviceID
+                }==true
+                DeskLiveRefDetails(rx:rx,console:console,bufferMode:desk.finiteCanvas,
+                    bufferReady:ready && bound,owner:desk,language:language,modules:AnyView(modules)).id(rx.id)
             } else {
-                VStack(spacing:14) {
-                    Image(systemName:"cable.connector").font(.largeTitle)
-                    Text(L("Select a connected PXIe-5160.")).font(.title2)
-                    Text(console.notice ?? L("In Acquisition groups, prepare both inputs at 1 Vpp, DC, 1 MΩ with the same 20, 175 or 300 MHz filter."))
-                        .foregroundStyle(DeskColor.muted)
-                }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                HStack {
+                    DeskNavigation(desk:desk,hardware:{desk.hardwareCanvas=false;desk.openHardwareSettings()},
+                        live:{desk.hardwareCanvas=false;desk.presentLive()},buffer:{desk.finiteCanvas=true})
+                        .disabled(console.usingHardware)
+                    modules
+                }.padding()
+                Text(console.notice ?? L("Select a connected PXIe-5160."))
+                    .frame(maxWidth:.infinity,maxHeight:.infinity)
             }
         }
-        .frame(minWidth:980,minHeight:654)
         .foregroundStyle(DeskColor.ink).background(DeskColor.background)
         .tint(DeskColor.accent).preferredColorScheme(.dark)
         .onAppear {reconcile()}
@@ -846,7 +881,7 @@ struct DeskLiveReference:View {
                 }
             }
             guard !Task.isCancelled else {return}
-            await console.refresh(force:plan != nil)
+            await console.refresh(force:true)
             reconcile()
             guard !Task.isCancelled,let plan else {return}
             do {
@@ -865,7 +900,17 @@ struct DeskLiveReference:View {
                 FileHandle.standardError.write(Data(("ScopeDesk: "+error.scopeDescription+"\n").utf8))
             }
         }
+        .onChange(of:desk.liveActive != nil) {active in
+            guard !active else {return}
+            Task {
+                while console.scanning && !Task.isCancelled {try? await Task.sleep(nanoseconds:50_000_000)}
+                guard !Task.isCancelled,desk.liveActive==nil else {return}
+                await console.refresh(force:true)
+                reconcile()
+            }
+        }
         .onChange(of:console.rows) {_ in reconcile()}
+        .onChange(of:console.usingHardware) {busy in if !busy {desk.scheduleInventory()} }
         .onDisappear {receivers.values.forEach {$0.halt()}}
     }
 }
@@ -1099,6 +1144,25 @@ private struct LiveRefTab:View {
 struct DeskLiveRefDetails:View {
     @ObservedObject var rx:DeskLiveReceiver
     @ObservedObject var console:DeskFleetConsole
+    var bufferMode=false
+    var bufferReady=false
+    let owner:DeskModel?
+    @ObservedObject var language:DeskLanguage
+    let modules:AnyView?
+    @StateObject private var analysis=DeskModel()
+    @State private var frozen=false
+    @State private var displayed:UUID?
+
+    init(rx:DeskLiveReceiver,console:DeskFleetConsole,bufferMode:Bool=false,bufferReady:Bool=false,
+         owner:DeskModel?=nil,language:DeskLanguage?=nil,modules:AnyView?=nil) {
+        self.rx=rx
+        self.console=console
+        self.bufferMode=bufferMode
+        self.bufferReady=bufferReady
+        self.owner=owner
+        self.language=language ?? DeskLanguage()
+        self.modules=modules
+    }
     @State private var confirmingAlignment=false
     @State private var exactRequest:LiveRefSettings?
     @State private var pairCursor=LiveRefCursor()
@@ -1130,16 +1194,107 @@ struct DeskLiveRefDetails:View {
         }
         return L("In Acquisition groups, prepare both inputs at 1 Vpp, DC, 1 MΩ with the same 20, 175 or 300 MHz filter.")
     }
+    @ViewBuilder private var navigation:some View {
+        if let owner {
+            DeskNavigation(desk:owner,hardware:{owner.hardwareCanvas=false;owner.openHardwareSettings()},
+                live:{owner.finiteCanvas=false},buffer:{
+                    if row?.passiveTrigger==true {owner.finiteCanvas=true}
+                    else {owner.hardwareCanvas=false;owner.openBuffer()}
+                }).disabled(console.usingHardware)
+        }
+    }
+
     var body:some View {
-        HStack(spacing:0) {
-            VStack(spacing:13) {
-                heading
-                scopes
-                playback
-                readings
-            }.padding(18)
-            Divider()
-            VStack(spacing:0) {
+        let workspace=DeskWorkspace(desk:analysis,language:language)
+        VStack(spacing:0) {
+            if analysis.serial>1 {
+                GeometryReader {size in
+                    workspace.toolbar(dense:size.size.width<1350,feedActions:AnyView(actions),
+                        feedName:bufferMode ? "Buffer":"Live",hardwareButton:AnyView(navigation))
+                }.frame(height:60)
+            } else {
+                HStack {navigation;Spacer();actions.fixedSize()}.padding(.horizontal).frame(height:60)
+            }
+            DeskDivider()
+            HStack(spacing:0) {
+                VStack(spacing:6) {
+                    heading.padding(.horizontal)
+                    if rx.busHistory != nil {
+                        scopes
+                    } else if analysis.serial>1 {
+                        if frozen {Text(L("Frozen Live history · waiting for hardware capture")).foregroundStyle(DeskColor.muted)}
+                        else if displayed != rx.presentation?.revision {
+                            Text(L("Last hardware capture")).foregroundStyle(DeskColor.muted)
+                        }
+                        workspace.signalWorkspace(receiving:rx.running && !frozen)
+                    } else {
+                        scopes
+                    }
+                    playback.padding(.horizontal)
+                    readings.padding(.horizontal)
+                }.padding(.vertical,8)
+                DeskDivider(vertical:true)
+                DeskInspector(desk:analysis,language:language,feedControls:AnyView(acquisition),
+                              hardwareControls:AnyView(triggerSettings))
+                    .frame(width:322).background(DeskColor.panel)
+            }
+        }
+        .onAppear {analysis.inspector=1;syncDepth()}
+        .onChange(of:bufferMode) {_ in syncDepth();analysis.inspector=1}
+        .task {await followFrames()}
+        .task(id:analysis.key) {
+            if analysis.serial>1 && analysis.current==nil {await analysis.refreshForView()}
+        }
+    }
+
+    private func syncDepth() {
+        guard bufferMode,!rx.running else {return}
+        if rx.dual != TriggerBufferPlan(depth:rx.bufferDepth).paired {rx.bufferDepth=rx.dual ? .two:.one}
+    }
+
+    // Serialize conversions. A fast rearm may supersede a preview, but never
+    // cancels the frame already being analyzed or queues an unbounded backlog.
+    @MainActor private func followFrames() async {
+        do {
+            if rx.preview==nil,let recording=owner?.liveRecording,!recording.replay,recording.groups>0 {
+                let source=DeskFeed.saved(recording,recording.groups-1)
+                analysis.prepareHistory(source,wiring:owner?.devices.liveConnections)
+                frozen=try await analysis.updateFeed(source,samples:min(65536,recording.groups*2),estimate:true,after:nil) != nil
+            }
+        } catch {rx.message=error.scopeDescription}
+        var prepared=false
+        while !Task.isCancelled {
+            if let item=rx.presentation,item.revision != displayed,rx.busHistory==nil {
+                do {
+                    let frame=try await Task.detached(priority:.userInitiated) {try item.source.canvasFrame()}.value
+                    try Task.checkCancellation()
+                    let source=DeskFeed.clip(.init(frame,scales:item.source.frame.scales))
+                    if !prepared {analysis.prepareHistory(source);prepared=true}
+                    if try await analysis.updateFeed(source,samples:frame.count,estimate:true,after:nil) != nil {
+                        displayed=item.revision
+                        frozen=false
+                    }
+                } catch is CancellationError {return}
+                catch {rx.message=error.scopeDescription}
+            }
+            try? await Task.sleep(nanoseconds:40_000_000)
+        }
+    }
+
+    private var acquisition:some View {
+        VStack(alignment:.leading,spacing:12) {
+            modules
+            if let owner {
+                Button(L("Live · rolling memory")) {owner.hardwareCanvas=false;owner.presentLive()}
+                    .disabled(console.usingHardware)
+            }
+            WaveformUnitPicker()
+        }
+    }
+
+    private var triggerSettings:some View {
+        VStack(alignment:.leading,spacing:10) {
+                acquisition
                 hardwareHeader
                 Picker(L("Hardware controls"),selection:Binding(get:{pane},set:{rx.pane=$0})) {
                     ForEach(panes,id:\.rawValue) {item in Text(verbatim:item.title).tag(item)}
@@ -1148,14 +1303,12 @@ struct DeskLiveRefDetails:View {
                 .accessibilityIdentifier("desk.liveRef.pane")
                 .padding(.horizontal,12).padding(.bottom,12)
                 Divider()
-                ScrollView {
-                    VStack(alignment:.leading,spacing:12) {
+                Group {
                         if let issue=rx.message ?? blocked {
                             Text(verbatim:issue).foregroundStyle(DeskColor.amber).textSelection(.enabled)
                                 .fixedSize(horizontal:false,vertical:true)
                         }
                         paneControls
-                    }.padding(15).frame(maxWidth:.infinity,alignment:.leading)
                 }.id(pane)
                 Divider()
                 if let notice=row?.outputNotice {
@@ -1185,12 +1338,12 @@ struct DeskLiveRefDetails:View {
                     }.font(mono(11)).foregroundStyle(DeskColor.muted)
                         .padding(.horizontal,15).padding(.top,10)
                 }
-                actions.padding(14)
-            }.frame(width:287).background(DeskColor.panel)
+
         }
     }
 
     private var panes:[DeskLiveReceiver.Pane] {
+        if bufferMode || row?.passiveTrigger==true {return [.trigger,.display]}
         var items:[DeskLiveReceiver.Pane]=[.trigger,.outputs]
         if row?.supportsClockCheck==true || rx.checkingClock || rx.runningClock != nil ||
             (row?.supportsLivePilot==true && (rx.listenerID != nil || row?.livePhaseStep != 0)) || rx.pilotMode != nil {
@@ -1384,12 +1537,25 @@ struct DeskLiveRefDetails:View {
                    String(format:"%.4f",Double(rx.settings.visibleBefore)*0.0004),
                    String(format:"%.4f",Double(rx.points-rx.settings.visibleBefore)*0.0004)))
                 .font(.caption).foregroundStyle(DeskColor.muted)
+            if bufferMode {
+                Picker(L("Record count"),selection:Binding(get:{rx.bufferDepth},set:{depth in
+                    rx.bufferDepth=depth
+                    rx.dual=TriggerBufferPlan(depth:depth).paired
+                })) {
+                    ForEach(InputDepth.allCases,id:\.rawValue) {depth in Text(verbatim:String(depth.rawValue)).tag(depth)}
+                }.pickerStyle(.segmented).accessibilityIdentifier("desk.buffer.count")
+                if rx.bufferDepth.rawValue>2 {
+                    Text(L("The FPGA captures two records per arm. Readout leaves a gap between pairs."))
+                        .font(.caption).foregroundStyle(DeskColor.muted)
+                }
+            } else {
             Picker(L("Records per arm"),selection:$rx.dual) {
                 Text(L("One edge")).tag(false)
                 Text(L("Edge pair")).tag(true)
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("desk.liveRef.pair")
+            }
             if rx.dual {
                 Picker(L("Hardware trigger holdoff"),selection:$rx.pairHoldoff) {
                     ForEach(InputHoldoff.allCases,id:\.rawValue) {value in
@@ -1782,6 +1948,12 @@ struct DeskLiveRefDetails:View {
                 .buttonStyle(.borderedProminent).tint(.red).disabled(rx.stopping)
                 .keyboardShortcut(.space,modifiers:[]).controlSize(.large)
                 .accessibilityIdentifier("desk.liveRef.stop")
+        } else if bufferMode {
+            Button {rx.start(console,once:true,buffer:TriggerBufferPlan(depth:rx.bufferDepth))} label:{
+                Label(L("Start capture"),systemImage:"play.fill").frame(maxWidth:.infinity)
+            }.buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.space,modifiers:[])
+                .disabled(!canStart || !bufferReady || row?.passiveTrigger != true || rx.listenerID != nil || rx.io.drives)
+                .accessibilityIdentifier("desk.startBuffer")
         } else {
             HStack {
                 Button {rx.start(console,once:false)} label:{
@@ -1811,11 +1983,13 @@ struct DeskLiveRefDetails:View {
     private var display:some View {
         VStack(alignment:.leading,spacing:8) {
             Text(L("Display")).font(.headline)
+            if rx.busHistory != nil {
             Picker(L("Time zoom"),selection:$rx.zoom) {
                 ForEach([1,4,16,64,256],id:\.self) {n in Text(verbatim:"\(n)×").tag(n)}
             }
             Picker(L("Vertical span"),selection:$rx.span) {
                 ForEach([1000,500,250,100,50,20],id:\.self) {n in Text(verbatim:"\(n) mV").tag(n)}
+            }
             }
             if let shared=rx.busHistory {
                 Picker(L("Receiver time axis"),selection:$rx.timeAxis) {

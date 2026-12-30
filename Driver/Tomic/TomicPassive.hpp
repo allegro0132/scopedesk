@@ -688,7 +688,7 @@ struct Transfer final: dma::EventBatch<slots> {
         return safeExit;
     }
     template<class Backend>
-    void run(const calibration::Result *cal,const Sweep *sweep,uint64_t key,Backend &backend) {
+    void run(const calibration::Result *cal,const Sweep *sweep,uint64_t key,Backend &backend,bool automatic=false) {
         auto &r=b.r;
         auto &e=b.e;
         auto &c=b.c;
@@ -729,7 +729,7 @@ struct Transfer final: dma::EventBatch<slots> {
         const bool valid=(!e.io.code || (!Reference::paired &&
             ((out.parked && out.longLive()) || out.bandSweep()))) &&
             c.online && __atomic_load_n(c.online,__ATOMIC_ACQUIRE) &&
-            out.frontend.configure(cal,sweep,key,true) &&
+            out.frontend.configure(cal,sweep,key,true,automatic && out.liveReference && out.heldReference) &&
             pxieTomicTDC(cal->image,sizeof cal->image,&e.bounds) &&
             e.bounds.minCode>=60 && e.bounds.maxCode<=200;
         c.start=c.timer.nowUS();

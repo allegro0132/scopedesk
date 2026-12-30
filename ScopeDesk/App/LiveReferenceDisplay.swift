@@ -68,6 +68,25 @@ struct LiveRefDisplay:Sendable {
     }
     let frame:LiveRefFrame
     let tracks:[Track]
+
+    /// Only the common valid samples are suitable for cross-channel math.
+    /// Preserve the fractional hardware reference after trimming the FIR edges.
+    func canvasFrame() throws -> ScopeFrame {
+        let first=max(tracks[0].mv.startIndex,tracks[1].mv.startIndex)
+        let end=min(tracks[0].mv.endIndex,tracks[1].mv.endIndex)
+        guard first<end else {throw LiveRefFrame.invalid}
+        let channels=ScopeFrame.pairNames
+        let values=Dictionary(uniqueKeysWithValues:zip(channels,tracks.map {Array($0.mv[first..<end])}))
+        let id=frame.settings.id
+        let card=id.port==2 ? "A":id.port==3 ? "B":id.label
+        return try ScopeFrame(channels:channels,values:values,unit:ScopeFrame.estimatedMV,
+            startS:frame.timeNS(first)*1e-9,intervalS:frame.settings.io.sampleNS*1e-9,
+            source:"PXIe-5160 · "+id.label+" · REF #"+frame.label,
+            metadata:.init(format:"buffer",origin:"SD200",totalSamples:end-first,
+                details:["card":card,"triggerSample":String(frame.zero-Double(first)),
+                         "timebaseVerified":"false","voltageVerified":"false",
+                         "physicalChannelsVerified":"false","calibrated":"false"]))
+    }
     let enabled:Bool
 
     /// Do not bridge a long wait, even if the next ordinal is contiguous.
@@ -245,6 +264,7 @@ struct LiveBusHistory:Sendable {
 /// Both fits belong to exactly one received event. Replacing this value
 /// replaces all four traces in a single render, including during replay.
 struct LiveRefPresentation:Sendable {
+    let revision=UUID()
     let source:LiveRefDisplay
     let listener:LiveRefDisplay?
     let timing:LiveBusTiming?

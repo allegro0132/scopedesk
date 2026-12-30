@@ -6,6 +6,8 @@ struct DeskInspector: View {
     @ObservedObject var language: DeskLanguage
     var feedControls:AnyView?=nil
     var setupAction: (() -> Void)? = nil
+    var liveOwner:DeskModel?=nil
+    var hardwareControls:AnyView?=nil
     @AppStorage(TriggerScale.Unit.key) private var triggerUnit = TriggerScale.Unit.millivolts
 
     var body: some View {
@@ -47,7 +49,14 @@ struct DeskInspector: View {
                             DeskDivider()
                             vertical
                         } else {sources}
-                    case 1: triggers
+                    case 1:
+                        #if PXIE_NATIVE_DESK && os(macOS)
+                        if let liveOwner {
+                            DeskLiveReferenceButton(desk:liveOwner).buttonStyle(.borderedProminent).tint(DeskColor.accent)
+                            DeskDivider()
+                        }
+                        #endif
+                        if let hardwareControls {hardwareControls} else {triggers}
                     case 2: DeskAnalysisControls(desk: desk)
                     default: sharing
                     }

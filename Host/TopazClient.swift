@@ -827,16 +827,28 @@ struct TopazClient: RawRepresentable, CaseIterable, Hashable, Sendable {
                 else {throw invalid}
             return scale
         }
+        let (table,trim)=try passiveCalibration(card,binding:binding)
+        guard let scale=StreamPreviewScale(passive:table,trim:trim,binding:binding,row:card.probe),
+              try Chassis.driverBinding(card.registryID)==binding else {throw invalid}
+        return scale
+    }
+
+
+    private func passiveCalibration(_ card:Endpoint,binding:UInt64) throws -> (CalibrationReport,TomicTrimReport) {
+        let invalid=StreamFrontPlan.invalid
+        guard card.port==port,card.serviceID==binding,binding>0,SD200Target.passiveReady(card.probe),
+              try Chassis.driverBinding(card.registryID)==binding else {throw invalid}
+        let id=Self.id(card)
         let conn=try connection(card)
         defer {IOServiceClose(conn)}
         guard try query(conn,card).consumed else {throw invalid}
         let table=try calibrationReport(conn,card,start:false)
         guard let profile=TomicProfile(table,card:name,registryID:id) else {throw invalid}
         let trim=try TomicTrimReport(profile:profile,meta:call(conn,card,PXIeTrimQuery,count:16))
-        guard let scale=StreamPreviewScale(passive:table,trim:trim,binding:binding,row:card.probe),
-              try Chassis.driverBinding(card.registryID)==binding else {throw invalid}
-        return scale
+        guard try Chassis.driverBinding(card.registryID)==binding else {throw invalid}
+        return (table,trim)
     }
+
 
     static func rolling(_ snapshot:Chassis,roles:[Self],plans:[StreamPreviewScale],memories:[RollingMemory],
                         durationUS:UInt64?,stop:StreamStop?,lease:FleetCoordinator.Lease?=nil) throws -> [RollingReceipt] {
@@ -3884,7 +3896,8 @@ extension TopazClient {
         }
         let scan=try Chassis.scan(),card=try target(scan,cold:false)
         let p=card.probe,epoch=p["RollingRound"] ?? 0
-        guard let preset=settings.io.frontPreset,TomicFrontPreset(snapshot:p)==preset,
+        let automatic=p["PassiveTriggerProtocol"]==1 && SD200Target.passiveReady(p)
+        guard settings.matchesFront(p),!automatic || (bus==nil && core==nil && calibration==nil),
               settings.io.bandwidth==20 || (p["LiveBandProtocol"]==1 &&
                 ((calibration==nil && settings.io.dcSlot==nil && settings.correction==nil) ||
                     (p["VolatileBandCalProtocol"]==1 && p["VolatileCalProtocol"]==1)))
@@ -3907,9 +3920,17 @@ extension TopazClient {
         guard (0..<Int(UInt32.max)).contains(ordinal),
               ordinal==0 ? prior==0 : (p["LiveRefReady"]==1 && p["LiveRefRestored"]==1 &&
                 p["LiveRefRetained"]==0 && p["LiveRefReference"] != nil) else {throw SD200Plan.changed}
-        let front=try captureFront(card,binding:module.serviceID)
+        let profile:TomicProfile
+        if automatic {
+            let (table,trim)=try passiveCalibration(card,binding:module.serviceID)
+            guard let resolved=StreamPreviewScale.passiveProfile(table,trim:trim,binding:module.serviceID,row:p)
+            else {throw StreamFrontPlan.invalid}
+            profile=resolved
+        } else {
+            profile=try captureFront(card,binding:module.serviceID).qualified()
+        }
         if let core {
-            guard core.setup.id==module,core.setup.digest==front.table.sha256,core.ordinal==ordinal+1,
+            guard core.setup.id==module,core.setup.digest==profile.sha256,core.ordinal==ordinal+1,
                   settings==ADCMap.request(module,core.step),calibration==nil,
                   p["ADCMapProtocol"]==PXIeADCMapVersion,(p["ADCMapInFlight"] ?? 0)==0,
                   p["PCICommand"]==0,(p["LiveRefInFlight"] ?? 0)==0,
@@ -3919,15 +3940,14 @@ extension TopazClient {
             else {throw ADCMap.invalid}
         }
         if let correction=settings.correction {
-            guard let hash=front.table.sha256,
-                  LiveRefAlignmentCache.load(module,source:settings.source,hash:hash,bandMHz:settings.io.bandMHz,
+            guard LiveRefAlignmentCache.load(module,source:settings.source,hash:profile.sha256,bandMHz:settings.io.bandMHz,
                                              steps:settings.steps)==correction
             else {throw LiveRefAlignment.invalid}
         }
         if let calibration {
-            guard calibration.first==settings,front.table.sha256 != nil else {throw LiveRefAlignment.invalid}
+            guard calibration.first==settings else {throw LiveRefAlignment.invalid}
         }
-        var decoder=try LiveRefDecoder(settings,front:front)
+        var decoder=try LiveRefDecoder(settings,profile:profile,binding:module.serviceID)
         let conn=try connection(card)
         defer {IOServiceClose(conn)}
         guard try query(conn,card).consumed else {throw SD200Plan.changed}
@@ -4011,10 +4031,11 @@ extension TopazClient {
             ordinal=frame.ordinal
             guard try receive(frame) else {break}
             if settings.io.clockInput != nil {break}
-            if let calibration,let hash=front.table.sha256 {
+            if let calibration {
+                let hash=profile.sha256
                 do {
                     guard let next=try calibration.next(frame,hash:hash) else {break}
-                    decoder=try LiveRefDecoder(next,front:front)
+                    decoder=try LiveRefDecoder(next,profile:profile,binding:module.serviceID)
                 } catch let cause as LiveRefAlignment.Rejected {
                     // Still demand a verified unmap and a valid binding.
                     rejected=calibration.rejection(ordinal-initialOrdinal,cause:cause)

@@ -171,6 +171,14 @@ struct Choice {
     bool dual=false,incomplete=false;
     unsigned holdoff=0;
     uint32_t io=0;
+    // Automatic Live may only listen. Never route outputs or internal test steps.
+    bool passiveInput() const {
+        if (!hold || !batch || test || traverse || incomplete || clockSource() ||
+            pxieLiveBusRole(io) || io==PXIeLivePilotRoute || pxieLiveStepPilot(io) ||
+            presetKey()!=PXIeRollingFront || !valid()) return false;
+        PXIeLiveIOPlan route{};
+        return !io || (pxieLiveIOSetting(io,key,&route) && !route.event && !route.clockOut && !route.dcSlot);
+    }
     bool permitsPairedReads(uint32_t mode) const {
         if (!batch || !quarter || traverse || incomplete) return false;
         const bool source=io>>16==0x53ac,listener=io>>16==0x53ca;
@@ -588,7 +596,7 @@ template<unsigned N> struct Series {
         passive::Transfer<PCI,Timer,Ref,N> capture(pci,bar,timer,online,result);
         capture.reference=input;
         capture.front=front;
-        capture.run(cal,prior,choice.key,backend);
+        capture.run(cal,prior,choice.key,backend,!prior && choice.passiveInput());
         if (capture.b.c.available() && capture.b.serial.command(0) &&
             result.tested()==choice.test && (hit() || result.status==passive::Status::expired)) stage=3;
     }

@@ -1,4 +1,6 @@
 {
+  "Frozen Live history · waiting for hardware capture": "Live 历史已冻结 · 等待硬件采集",
+  "Last hardware capture": "上次硬件采集",
   "Paired DMA · last release gap {0} µs": "双卡 DMA · 上次放行间隔 {0} µs",
   "Paired DMA · waiting for a complete pair": "双卡 DMA · 等待首对完整记录",
   "The driver waits until both readers have stopped. Release time is independent of sampling phase.": "两卡停止采集后才允许读回。放行间隔与采样相位无关。",
@@ -308,6 +310,10 @@
   "From the last completion poll to the next ARM, including readout. Trigger detection and pretrigger fill take additional time.": "从上次轮询确认结束到下次武装完成，含读回。触发检测和填充预触发缓冲另需时间。",
   "Export CSV…": "导出 CSV…",
   "Hardware trigger": "硬件触发",
+  "Trigger timeout · {0} of {1} records captured.": "触发超时 · 已采集 {0} / {1} 段。",
+  "The FPGA captures two records per arm. Readout leaves a gap between pairs.": "每次武装连收两段，组间读回数据时有采集间隙。",
+  "Switch to hardware trigger": "切换到硬件触发",
+  "Rolling Live will stop and its history will stay in RAM. Choose a source and arm the trigger next.": "切换时会停止滚动 Live，保留内存中的历史波形。随后可选择触发源并启动硬件触发。",
   "Comparator setting from the module calibration table.": "根据本卡校准表换算的触发设置。",
   "Measured at the hardware timestamp. The calibrated trip setting can differ.": "按硬件时间戳插值得到的输入电平，可能与表算触发值有差异。",
   "Waiting {0}%": "等待占比 {0}%",

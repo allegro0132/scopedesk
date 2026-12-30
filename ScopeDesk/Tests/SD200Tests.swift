@@ -4720,6 +4720,24 @@ import CryptoKit
             pfi["PassivePFIProtocol"]=1
             let capable=try SD200Target(status(pfi))
             precondition(capable.canDrivePFI("A") && capable.canDrivePFI("B") && !capable.canResumeBuffer)
+            let closedTrigger=pfi.merging([
+                "PassiveTriggerProtocol":1,"LiveRefOrdinal":3,"LiveRefVerifiedThrough":3,"LiveRefEpoch":0,
+                "LiveRefReady":1,"LiveRefRestored":1,"LiveRefRetained":0,"LiveRefFailure":0,"LiveRefTest":0,
+                "LiveRefHold":1,"LiveRefBatch":1,"LiveRefAbandoned":0,"LiveRefFrontReleased":1,
+                "LiveRefPinsReleased":1,"LiveBusRequest":0,"LiveClockKey":0]) {_,v in v}
+            let identity=FleetBinding(switchID:1,controller:2,port:2,registryID:10,serviceID:3,bdf:"7:0:0")
+            var settings=LiveRefSettings(id:identity,input:0,rising:true,steps:16,points:16384,hold:true,batch:true,quarter:2)
+            precondition(settings.matchesFront(closedTrigger) && !settings.matchesFront(pfi))
+            settings.io.clockOut=true
+            precondition(!settings.matchesFront(closedTrigger))
+            settings.io.clockOut=false
+            let returned=try SD200Target(status(closedTrigger,other:pfi))
+            precondition(returned.livePairAvailable && returned.canDrivePFI("A"))
+            for key in ["LiveRefInFlight","LiveRefFrontReleased","LiveRefFailure","LiveRefPinsReleased","LiveRefVerifiedThrough","LiveRefAbandoned"] {
+                var invalid=closedTrigger
+                invalid[key]=invalid[key]==0 ? 1:0
+                precondition(!SD200Target.passiveReady(invalid) && !settings.matchesFront(invalid))
+            }
             let mismatched=try SD200Target(status(passive,other:pfi))
             precondition(!mismatched.canDrivePFI("B"))
             let mixed=try SD200Target(status(passive,other:fleet(adjusted)))
