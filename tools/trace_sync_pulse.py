@@ -188,9 +188,13 @@ def measure(routes,lo,hi,phase,code,coarse,sync):
     start=100000
     ref=start+256
     raw=((ref+coarse)<<12)|(phase<<8)|code
-    payload=[(2<<61)|start,(3<<61)|ref,(7<<61)|(ref+sync),(5<<61)|raw,(4<<61)|322]
+    # STOP is a duration. Exercise the observed SYNC-relative model,
+    # including the v366 geometry: +195, -19 and 68. This synthetic
+    # injection checks decoding, not how a real device chooses STOP.
+    stop=ref+sync-start+68
+    payload=[(2<<61)|start,(3<<61)|ref,(7<<61)|(ref+sync),(5<<61)|raw,(4<<61)|stop]
     record=decode_record(payload,tdc=True,capacity=1)
-    assert record['ready'] and record['slots']==[0,ref+sync,raw,start,ref,322*32]
+    assert record['ready'] and record['slots']==[0,ref+sync,raw,start,ref,stop*32]
     ts=b.g(b.t+0x260)
     dest=b.alloc(96)
     for off,val,n in ((0x80,dest,8),(0x88,dest+48,8),(0xf0,1,1),(0x108,0,4)):
@@ -231,6 +235,10 @@ def main():
                 coarse=(-19,-1,0,1,2,31)[i]
                 sync=(-2,-1,0,1,2,31)[(i+phase)%6]
                 values.append(measure(routes,lo,hi,phase,code,coarse,sync))
+        for sync in (195,256):
+            for phase in (0,7,15):
+                for code in (lo,lo+23,hi):
+                    values.append(measure(routes,lo,hi,phase,code,-19,sync))
         assert measure(routes,lo,hi,3,lo+23,-19,1)==measure(routes,lo,hi,3,lo+23,100,1)
         out.append(dict(lower=lo,upper=hi,cases=len(values)+2,
                         minNumerator=min(values),maxNumerator=max(values)))

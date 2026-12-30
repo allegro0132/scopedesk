@@ -73,8 +73,8 @@ struct MeterBus:EventsBus {
         if (a==0x26810) {
             assert(cmd==6 && enabled && latched && v==48 && ++grants==1 && prepared==3 && !completed);
             const uint64_t raw=(100237ull<<12)|0x565;
-            const uint64_t words[]={2ull<<61|100000,3ull<<61|100256,7ull<<61|100257,
-                5ull<<61|raw,4ull<<61|322};
+            const uint64_t words[]={2ull<<61|100000,3ull<<61|100256,7ull<<61|100451,
+                5ull<<61|raw,4ull<<61|519};
             for (int j=0;j<5;++j) pxie::putLE64(data[0]+j*8,issue==10 && j==4 ? words[3]:words[j]);
             reg(0x26810)=8;reg(0x22a0)=40;
             return;
@@ -154,16 +154,28 @@ static void model() {
         const auto lo=cal.minCode,hi=cal.maxCode;
         for (unsigned phase=0;phase<phases;++phase)
             for (auto raw:{lo-1,lo,lo+1,hi-1,hi,hi+1})
-                for (int sync:{-2,-1,0,1,2,31}) {
-                    const uint64_t start=(1ull<<48)+7,ref=start+256;
+                for (int sync:{-256,-2,-1,0,1,2,31,195,256}) {
+                    const uint64_t start=(1ull<<48)+7,ref=start+1024;
                     const auto tag=(ref-19)*4096+phase*256+raw;
                     uint64_t words[]={2ull<<61|start,5ull<<61|tag,3ull<<61|ref,
-                                      7ull<<61|(ref+sync),4ull<<61|322};
+                                      7ull<<61|(ref+sync),4ull<<61|(ref+sync-start+68)};
                     cp::Reading m;
                     assert(m.parse(words,5,cal,start-1));
                     const int expected=(16*sync-int(phase))*int(hi-lo)+
                         int(raw<lo?0:raw>hi?hi-lo:raw-lo);
                     assert(m.units==expected && m.width==hi-lo);
+                    const auto savedStop=words[4];
+                    for (unsigned trail:{65u,66u,74u,75u}) {
+                        words[4]=4ull<<61|(ref+sync-start+trail);
+                        assert(cp::Reading{}.parse(words,5,cal,start-1)==(trail==66 || trail==74));
+                    }
+                    for (int extra:{-257,257}) {
+                        words[3]=7ull<<61|(ref+extra);
+                        words[4]=4ull<<61|(ref+extra-start+68);
+                        assert(!cp::Reading{}.parse(words,5,cal,start-1));
+                    }
+                    words[3]=7ull<<61|(ref+sync);
+                    words[4]=savedStop;
                     assert(!m.parse(words,5,cal,start-1) && !cp::Reading{}.parse(words,5,cal,start));
                     for (auto &v:words) {
                         const auto saved=v;
@@ -174,7 +186,7 @@ static void model() {
                     ++checks;
                 }
     }
-    assert(checks==1152);
+    assert(checks==1728);
 }
 static void admission() {
     using topaz::oscillator::live::Session;
@@ -233,10 +245,10 @@ int main() {
                    p.programmed && p.cleared && p.dividerWrites==0xfff && p.dividerAcks==0xfff &&
                    p.ackPolls==21 && p.dividerStatus==0x4764 && p.captureStatus==0xc03);
             reads=b.io;
-            assert(p.delta(5)==32749 && p.delta(4)==32834 && p.delta(7)==32769);
+            assert(p.delta(5)==32749 && p.delta(4)==33031 && p.delta(7)==32963);
         } else assert(p.delta(5)==65535);
-        if (ok) assert(p.reading.units==1106 && p.reading.width==98 && p.reading.ref==100256 &&
-                       p.reading.sync==100257 && b.grants==1 && b.pulses==1 && p.released);
+        if (ok) assert(p.reading.units==305298 && p.reading.width==98 && p.reading.ref==100256 &&
+                       p.reading.sync==100451 && b.grants==1 && b.pulses==1 && p.released);
         if (!valid && issue!=8 && issue!=10 && issue!=15) assert(!b.grants && !b.startedOnce);
         assert(!b.reg(cp::armInput) && b.connects==b.disarms && b.connects<=1);
         if (issue==11) assert(!b.connects && !b.entries);
@@ -272,6 +284,6 @@ int main() {
         assert(!p.run(b,{0,1,false,true,false},{73,171},250));
         assert(!b.cmd && b.prepared==3 && !b.completed && (p.bus.flags&retained));
     }
-    printf("Clock pulse: 1152 signed values, 128 session steps, %u missing reads and removals, hung engine retained\n",reads);
+    printf("Clock pulse: 1728 signed values, 128 session steps, %u missing reads and removals, hung engine retained\n",reads);
     puts("Clock pulse: one release, exact five-word timing, two consistent arm echoes, 20 injected faults and 21 stuck acknowledgements passed");
 }

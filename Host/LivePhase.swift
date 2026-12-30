@@ -266,9 +266,9 @@ struct SyncPulseReading:Sendable,Encodable {
         }
         start=t[2];reference=t[3];sync=t[7];fine=t[5];stop=t[4]
         guard start>max(q.reference,after),reference>start,sync>start,
-              reference-start<=3125000,abs(Int64(sync)-Int64(reference))<=128,
+              reference-start<=3125000,sync-start<=3125000,abs(Int64(sync)-Int64(reference))<=256,
               pxieTomicReferenceOK(fine,reference,1) != 0,
-              stop>=reference-start+66,stop<=reference-start+74 else {throw bad}
+              stop>=sync-start+66,stop<=sync-start+74 else {throw bad}
         index=n;rawCode=Int(fine&255);phase=Int(fine>>8&15);width=hi-lo
         clipped=rawCode<=lo || rawCode>=hi
         let whole=(Int(sync)-Int(reference))*16-phase
@@ -285,7 +285,12 @@ struct SyncPulseReading:Sendable,Encodable {
                     "CountProof":15,"ArmProof":0x7f,"ArmBefore":0,"ArmActive":armEcho,"ArmAfter":0,
                     "Divider":125,"DividerWrites":0xfff,"DividerAcks":0xfff,"Cleared":1,
                     "Failure":0,"Retained":0]
-        return fields.allSatisfy{p["SyncPulse"+$0.key]==$0.value}
+        let raw=Int(fine>>12)-Int(reference)
+        let lead=Int(sync)-Int(reference)
+        let trail=Int(stop)-Int(reference-start)
+        return fields.allSatisfy{p["SyncPulse"+$0.key]==$0.value} &&
+            p["SyncPulseCoarseDelta"]==32768+raw && p["SyncPulseSyncDelta"]==32768+lead &&
+            p["SyncPulseTrailDelta"]==32768+trail && p["SyncPulseCaptureStatus"]==0xc03
     }
 }
 

@@ -79,12 +79,12 @@ def reading(obj, r, bounds, index, previous):
     require(0<master<50000 and master<=elapsed<500000 and 3<=polls<=128 and 21<=checks<=2688, "budget")
     seen = v[14]>>32
     echo = (v[14]>>16)&255
-    require(echo in (0,2) and v[14]&MASK==0x05007fff|(echo<<16)
+    require(echo in (0,2) and v[14]&MASK==0x06007fff|(echo<<16)
             and seen&0x420==0x420 and not seen&~0x468, "incomplete")
     t = {w>>61:w&((1<<61)-1) for w in v[8:13]}
     require(set(t)=={2,3,4,5,7} and min(t.values())>0, "missing or repeated event")
-    require(t[2]>previous and 0<t[3]-t[2]<=3125000 and t[7]>t[2] and abs(t[7]-t[3])<=128, "event time")
-    coarse, trail = (t[5]>>12)-t[3], t[4]-t[3]+t[2]
+    require(t[2]>previous and 0<t[3]-t[2]<=3125000 and 0<t[7]-t[2]<=3125000 and abs(t[7]-t[3])<=256, "event time")
+    coarse, trail = (t[5]>>12)-t[3], t[4]-t[7]+t[2]
     require((coarse==-19 or 0<=coarse<128) and 66<=trail<=74, "counter bounds")
     phase, code, width = t[5]>>8&15, t[5]&255, hi-lo
     units = ((t[7]-t[3])*16-phase)*width+min(width,max(0,code-lo))

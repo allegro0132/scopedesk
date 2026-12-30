@@ -67,10 +67,14 @@ struct Reading {
             if (!v[tag]) return false;
             mask|=1u<<tag;
         }
+        // Pulse-mode stop length follows SYNC, not the earlier raw REF.
+        // P3 reported SYNC minus REF = 195 and a 68-tick trail. Keep
+        // both within the observation budget and reject skew beyond the
+        // bounded test window. Normal Live still requires coincident tags.
         if (mask!=0xbc || v[2]<=previous || v[3]<=v[2] || v[7]<=v[2] ||
-            v[3]-v[2]>3125000 || v[7]+128<v[3] || v[7]>v[3]+128 ||
-            !pxieTomicReferenceOK(v[5],v[3],1) || v[4]<v[3]-v[2]+66 ||
-            v[4]>v[3]-v[2]+74) return false;
+            v[3]-v[2]>3125000 || v[7]-v[2]>3125000 || v[7]+256<v[3] || v[7]>v[3]+256 ||
+            !pxieTomicReferenceOK(v[5],v[3],1) || v[4]<v[7]-v[2]+66 ||
+            v[4]>v[7]-v[2]+74) return false;
         start=v[2];ref=v[3];stop=v[4];tdc=v[5];sync=v[7];
         width=cal.maxCode-cal.minCode;
         const auto phase=uint32_t(tdc>>8)&15;

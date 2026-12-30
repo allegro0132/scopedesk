@@ -36,9 +36,9 @@ def fixture(role,step):
         units = (16*delta-5)*98+min(171,max(73,raw))-73
         words = [0x51600130,card["registryID"],pack(0x53430000|k,seq),ts,pack(n,code),
                  pack(73,171),pack(units,98),pack(12000,1300),2<<61|start,
-                 3<<61|ref,7<<61|(ref+delta),5<<61|fine,4<<61|322,
-                 pack(3,21),pack(0x05007fff|((role-1)<<17),0x420),900]
-        samples.append(dict(index=k,armEcho=(role-1)*2,start=start,reference=ref,sync=ref+delta,stop=322,
+                 3<<61|ref,7<<61|(ref+delta),5<<61|fine,4<<61|(324+delta),
+                 pack(3,21),pack(0x06007fff|((role-1)<<17),0x420),900]
+        samples.append(dict(index=k,armEcho=(role-1)*2,start=start,reference=ref,sync=ref+delta,stop=324+delta,
                             fine=fine,rawCode=raw,phase=5,units=units,width=98,
                             internalDelayPS=400*units/98,clipped=raw!=101,words=words,
                             checks=21,polls=3,elapsedUS=12000,masterUS=1300))
@@ -65,6 +65,18 @@ for stage in (1,2):
     assert all(s["count"]==64 and s["clipped"]==51 for s in result["sides"])
     assert not result["samplePhaseMeasured"] and not result["externalSignalMeasured"]
     assert all(s["signedOnly"]==32 and s["niUserMeanPS"] is None for s in result["sides"])
+    distance=deepcopy(a[1])
+    s=distance["samples"][0]
+    s.update(sync=s["reference"]+195,stop=519,units=(16*195-s["phase"])*98)
+    s["internalDelayPS"]=s["units"]*400/98
+    s["words"][6]=pack(s["units"],98)
+    s["words"][10]=7<<61|s["sync"]
+    s["words"][12]=4<<61|s["stop"]
+    assert audit(pair,[distance])["sides"][0]["count"]==5
+    for stop in (322,516,526):
+        s["words"][12]=4<<61|stop
+        s["stop"]=stop
+        reject(pair,[distance])
     reject(pair,[])
     reject(pair,[dict(a[1],samples=[])])
     reject(pair,[dict(a[1],role=True)])
