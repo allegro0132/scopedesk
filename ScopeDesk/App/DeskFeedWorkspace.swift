@@ -35,6 +35,18 @@ struct DeskFeedWorkspace:View {
         return false
     }
 
+    private var triggerMode:AnyView? {
+        #if PXIE_NATIVE_DESK && os(macOS)
+        if let owner=liveOwner,owner.liveRecording?.replay != true {
+            return AnyView(DeskTriggerModePicker(hardware:false) {
+                owner.triggerPlot=analysis.plot
+                owner.enterHardwareCanvas()
+            }.disabled(owner.sdStopping || owner.liveSaving || owner.continuous != nil))
+        }
+        #endif
+        return nil
+    }
+
     private var acquisition:some View {
         VStack(alignment:.leading,spacing:14) {
             controls
@@ -62,7 +74,18 @@ struct DeskFeedWorkspace:View {
                 HStack(spacing:0) {
                     workspace.signalWorkspace(receiving:receiving,hold:receiving ? $held:nil,analysisMenu:analysisMenu)
                     DeskDivider(vertical:true)
-                    DeskInspector(desk:analysis,language:language,feedControls:AnyView(acquisition),setupAction:setupOnce)
+                    DeskInspector(desk:analysis,language:language,feedControls:AnyView(acquisition),setupAction:setupOnce,
+                                  triggerMode:triggerMode)
+                        .onAppear {
+                            #if PXIE_NATIVE_DESK && os(macOS)
+                            if let owner=liveOwner,owner.showSoftwareTriggerOnReturn {
+                                owner.showSoftwareTriggerOnReturn=false
+                                if let plot=owner.triggerPlot,analysis.canSelectPlot(plot) {analysis.plot=plot}
+                                owner.triggerPlot=nil
+                                analysis.inspector=1
+                            }
+                            #endif
+                        }
                         .frame(width:322).background(DeskColor.panel)
                 }
             } else {

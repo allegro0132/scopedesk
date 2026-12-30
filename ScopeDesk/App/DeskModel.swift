@@ -2420,6 +2420,27 @@ final class DeskModel: ObservableObject {
     @Published var finiteCanvas=false
     #if PXIE_NATIVE_DESK && os(macOS)
     var triggerReceivers=[FleetBinding:DeskLiveReceiver]()
+    var showSoftwareTriggerOnReturn=false
+    // Reserve the same trailing space so changing acquisition modes does
+    // not reflow the plot tabs or shift the language and export menus.
+    var liveActionsWidth:CGFloat=0
+    var triggerPlot:DeskPlot?
+    func resumeLiveAfterTrigger(binding:DeskBinding?) {
+        hardwareCanvas=false
+        finiteCanvas=false
+        presentLive()
+        // Only this explicit return replaces the frozen rolling buffer.
+        // Manual restarts still use the unsaved-history confirmation.
+        guard let binding,devices.observation.binding==binding else {
+            liveError=SD200Plan.changed.scopeDescription
+            return
+        }
+        if !fleet.usingHardware && !showingFleet && !liveSaving &&
+            liveRecording?.replay != true {
+            startLive(replacing:true)
+        }
+    }
+
     func enterHardwareCanvas(finite:Bool=false) {
         guard !sdStopping,playback==nil,!readingTables,!fleet.usingHardware,
               !locked || liveActive != nil else {return}

@@ -1,4 +1,5 @@
 {
+  "Exit hardware trigger": "退出硬件触发",
   "Frozen Live history · waiting for hardware capture": "Live 历史已冻结 · 等待硬件采集",
   "Last hardware capture": "上次硬件采集",
   "Paired DMA · last release gap {0} µs": "双卡 DMA · 上次放行间隔 {0} µs",

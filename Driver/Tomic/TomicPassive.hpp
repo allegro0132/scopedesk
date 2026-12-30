@@ -82,8 +82,9 @@ constexpr uint32_t sealedStatus(unsigned mask) {
 }
 // The receiver can latch 14 during a slot transition (v360, arm 111).
 // k9947 releases that snapshot with 8. It is not a ready, progress,
-// completion or cancel sample. Only after a verified state-5 listener
-// ticket allow ONE short, master-off re-latch in the entire arm.
+// completion or cancel sample. Allow ONE short, master-off re-latch.
+// A backplane listener still requires its verified state-5 ticket.
+// A local single-record comparator may transition before the first poll.
 // Preserve the raw detour separately from the periodic status history.
 struct ListenerLatch {
     uint32_t after=0,elapsedUS=0;
@@ -104,9 +105,9 @@ struct ListenerLatch {
         elapsedUS=uint32_t(end-start);
         return true;
     }
-    bool valid(bool listener,uint64_t count) const {
+    bool valid(bool eligible,uint64_t count) const {
         if (!after) return !elapsedUS;
-        return listener && count && elapsedUS>=waitUS && elapsedUS<limitUS &&
+        return eligible && count && elapsedUS>=waitUS && elapsedUS<limitUS &&
             (after==3 || after==5 || after==6 || after==10);
     }
 };
@@ -166,6 +167,12 @@ template<unsigned slots> struct SlotOutcome {
         const auto &e=frontend.edge;
         return slots<=2 && heldReference && parked && longLive() && e.io.backplane() &&
             pxieLiveBusRole(e.io.code)==PXIeLiveBusListener && (e.control.seen&(1u<<5));
+    }
+    bool relatchEligible() const {
+        // No remote ticket exists for a local analog edge. Only the held
+        // single-slot Live path with no routing or internal stimulus qualifies.
+        return readyListener() || (slots==1 && heldReference && parked && longLive() &&
+            !frontend.edge.io.code && !traverse && !incompleteTest && !tested());
     }
     bool longLive() const {return liveDepth.supports(slots) && liveReference && wait.window==2;}
     bool fitsElapsed() const {
@@ -306,7 +313,7 @@ template<unsigned slots> struct SlotOutcome {
         PXIeTomicPreset cfg{};
         PXIeTomicPosition pos{};
         return pxieInputFromSweep(e.selection,e.profile.key(),PXIeStampAPI,&x,&pos,&cfg) &&
-            frontend.settingsMatch() && terminationOK() && latch.valid(readyListener(),r.records) &&
+            frontend.settingsMatch() && terminationOK() && latch.valid(relatchEligible(),r.records) &&
             latchProof==pxieTomicSweepProof(e.profile.key(),PXIeStampAPI,e.profile.acMask,e.profile.loadMask) &&
             serialProof() &&
             x.input==e.channel && x.rising==e.rising && frontend.choice.input==x.input &&
@@ -568,7 +575,7 @@ struct Transfer final: dma::EventBatch<slots> {
         bool extending=false;
         for (unsigned i=0;i<out.pollsAllowed();++i) {
             if (!latch()) return false;
-            if (r.state==14 && !out.latch.resolve(r.state,out.readyListener(),b.epoch,deadline,timer,latch))
+            if (r.state==14 && !out.latch.resolve(r.state,out.relatchEligible(),b.epoch,deadline,timer,latch))
                 return r.fail(Error::state);
             if (r.state!=3 && r.state!=5 && r.state!=6 && r.state!=10) return r.fail(Error::state);
             if (!r.polls++) r.first=r.state;
@@ -591,7 +598,7 @@ struct Transfer final: dma::EventBatch<slots> {
             if (tail) extending=true;
             if (r.state==10 || out.cancelled || out.busClosed || (elapsed>=deadline && !tail)) {
                 if (!c.counts(r.raw,r.records) || !c.get(0x201f8,r.status)) return false;
-                if (!out.latch.valid(out.readyListener(),r.records)) return r.fail(Error::count);
+                if (!out.latch.valid(out.relatchEligible(),r.records)) return r.fail(Error::count);
                 out.latchedStatus=r.status;
                 if ((r.status&0x100) || (out.load() && !record::inputMatches(r.status,out.load())) ||
                     b.serial.writes!=out.serialAtArm+out.serialWritesInArm()) return r.fail(Error::status);

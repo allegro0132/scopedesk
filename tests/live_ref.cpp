@@ -59,8 +59,14 @@ struct RefBus:Bus {
     unsigned longMode=0;
     uint64_t baselineRaw=0,waited=0;
     bool observedFill=false;
+    unsigned transitions=0;
     PXIeLiveRefControl stop{};
     void delayUS(unsigned us) {
+        if (transitions && us==5 && board.arm) {
+            assert(observedFill && cmd==2 && !grants && !masterStarts);
+            board.time=time+=us;
+            return;
+        }
         if (us<47 && board.arm && board.expectedPre<160000) {
             assert(!observedFill && us && us*625>=board.expectedPre*4 &&
                    (us-1)*625<board.expectedPre*4 && cmd==2 && !grants && !masterStarts);
@@ -158,6 +164,8 @@ struct RefBus:Bus {
             const auto at=longMode>=9 ? 450u:longMode>=6 ? 640u:450u;
             board.records=incoming && longMode!=7 && (pauses>at || (longMode==8 && pauses==at));
             *v=board.records ? 10:incoming && pauses>=at ? 6:pauses ? 5:3;
+            if (longMode==10 && !transitions && !pauses) {++transitions;*v=14;}
+            if (longMode==11 && transitions<2) {++transitions;*v=14;}
         }
         if (longMode && board.armed && !incoming && (a==0x2109c || a==0x210a0)) {
             const uint64_t cursor=waited*10000+(board.arm?0:64);
@@ -199,7 +207,9 @@ struct Sequence {
             new (storage.get()) T(args...);
         }
         ++turn;
-        storage->input=0x31000000u+turn*0x100000u;
+        // Keep the synthetic payload range disjoint from list and head
+        // addresses across long batches. Each mapping is released before reuse.
+        storage->input=0x31000000u+(turn%256)*0x100000u;
         storage->list=0x42000000u+turn*0x8000u;
         storage->head=0x59000000u-turn*0x4000u;
         return *storage;
@@ -295,6 +305,10 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
             assert(d.pauses==641 && !d.masterStarts && !d.grants);
             assert(!run->finish(book,456,*page,reply));
         }
+        if (longMode==11) {
+            assert(d.transitions==2 && !d.grants && !d.masterStarts && !run->result.latch.elapsedUS);
+            return;
+        }
         if (damage) return;
         const auto &e=run->result.frontend.edge;
         const auto &r=e.control;
@@ -321,6 +335,11 @@ static void test(const AnalogCal &cal,const analog::Sweep &s,lr::Journal &book,
             lr::fast::Segmented<1,true> shortPath{};
             assert(!shortPath.parseLive(run->result.timing.events,5,run->result.frontend.edge.bounds,2));
         }
+    }
+    assert(longMode!=11);
+    if (longMode==10) {
+        assert(d.transitions==1 && run->result.latch.after==3 && run->result.latch.elapsedUS>=5);
+        assert(!(run->result.frontend.edge.control.seen&(1u<<14)));
     }
     assert(run->hit()==hit && d.masterStarts==unsigned(hit));
     if (hit && !damage) orders(*run);
@@ -479,6 +498,20 @@ int main(int argc,char **argv) {
         q.test=true;
         q.hold=false;
         assert(!q.passiveInput());
+    }
+    {
+        lr::Journal journal{};
+        analog::sense::HeldFront front{};
+        Sequence batch;
+        for (unsigned arm=1;arm<=400;++arm)
+            test(cal,s,journal,4,0,true,true,false,0,nullptr,false,arm==380?10:9,
+                 &front,arm==400,1000,&batch,2,0,20,true);
+        assert(journal.ordinal==400 && !front.active);
+        analog::sense::HeldFront bad{};
+        lr::Journal rejected{};
+        test(cal,s,rejected,4,0,true,true,false,0,nullptr,false,11,&bad,true,1000,nullptr,2,0,20,true);
+        assert(!rejected.ordinal);
+        puts("Local REF: first poll 14 at arm 380 recovered, repeated 14 rejected before DMA");
     }
     lr::Choice choice{};
     lr::Journal book{};

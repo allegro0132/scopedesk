@@ -45,12 +45,13 @@ struct DeskNavigation: View {
     var hardware: (() -> Void)? = nil
     var live: (() -> Void)? = nil
     var buffer: (() -> Void)? = nil
+    var navigationLocked=false
 
     private func tab(_ name: String, _ icon: String, _ id: String, _ selected: Bool,
                      _ action: @escaping () -> Void) -> some View {
         Button(action: action) { Label(name, systemImage: icon) }
             .buttonStyle(Chip(color: DeskColor.accent, active: selected, inset: 8))
-            .fixedSize().accessibilityIdentifier("desk." + id)
+            .fixedSize().disabled(navigationLocked).accessibilityIdentifier("desk." + id)
             .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
@@ -82,9 +83,19 @@ struct DeskNavigation: View {
                 if let buffer { buffer() } else { leaveResult(); desk.openBuffer() }
             }.disabled(buffer == nil && desk.locked)
             #if PXIE_NATIVE_DESK
-            if !desk.hardwareCanvas && (desk.squareSource != nil || ((inLive || device) && desk.liveRecording?.replay != true &&
-                (inLive || !desk.devices.bufferMode))) {
-                DeskSquareOutput(desk:desk)
+            if desk.hardwareCanvas || desk.squareSource != nil || ((inLive || device) && desk.liveRecording?.replay != true &&
+                (inLive || !desk.devices.bufferMode)) {
+                if navigationLocked,let source=desk.squareSource {
+                    // Keep output shutdown accessible while a trigger holds the input.
+                    Menu {
+                        Button(L("Turn off card {0}",source)) {desk.stopSquare()}
+                            .accessibilityIdentifier("desk.trigger.squareOff")
+                    } label:{
+                        Label("PFI 1 · "+source,systemImage:"waveform.path").foregroundStyle(DeskColor.amber)
+                    }.menuStyle(.borderlessButton).fixedSize().padding(.horizontal,5)
+                } else {
+                    DeskSquareOutput(desk:desk).disabled(navigationLocked)
+                }
             }
             #endif
         }.padding(3).background(DeskColor.background, in: RoundedRectangle(cornerRadius: 8))
@@ -436,9 +447,6 @@ struct DeskLivePanel:View {
 
     private var actions:some View {
         HStack(spacing:10) {
-            #if PXIE_NATIVE_DESK && os(macOS)
-            DeskLiveReferenceButton(desk:desk)
-            #endif
             recordMenu
             Button {overview=true} label:{
                 Label(L("History"),systemImage:"waveform")
@@ -455,6 +463,13 @@ struct DeskLivePanel:View {
                 restartButton
             }
         }
+        #if PXIE_NATIVE_DESK && os(macOS)
+        .background(GeometryReader { geometry in
+            Color.clear
+                .onAppear {desk.liveActionsWidth=geometry.size.width}
+                .onChange(of:geometry.size.width) {desk.liveActionsWidth=$0}
+        })
+        #endif
     }
 
     private var feed:DeskFeed? {

@@ -7,6 +7,7 @@ struct DeskInspector: View {
     var feedControls:AnyView?=nil
     var setupAction: (() -> Void)? = nil
     var hardwareControls:AnyView?=nil
+    var triggerMode:AnyView?=nil
     @AppStorage(TriggerScale.Unit.key) private var triggerUnit = TriggerScale.Unit.millivolts
 
     var body: some View {
@@ -49,7 +50,10 @@ struct DeskInspector: View {
                             vertical
                         } else {sources}
                     case 1:
-                        if let hardwareControls {hardwareControls} else {triggers}
+                        if let hardwareControls {
+                            triggerMode
+                            hardwareControls
+                        } else {triggers}
                     case 2: DeskAnalysisControls(desk: desk)
                     default: sharing
                     }
@@ -410,7 +414,12 @@ struct DeskInspector: View {
 
     @ViewBuilder private var triggers: some View {
         Group {
-            DeskSection(L("Software trigger"), "bolt") {
+            VStack(alignment:.leading,spacing:12) {
+                if let triggerMode {triggerMode}
+                else {
+                    Label(L("Software trigger"),systemImage:"bolt")
+                        .font(.system(size:13,weight:.semibold)).foregroundStyle(DeskColor.ink)
+                }
                 Button {
                     if let setupAction { setupAction() }
                     else { Task { await desk.setupOnce() } }
