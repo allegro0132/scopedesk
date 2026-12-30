@@ -1,4 +1,6 @@
 {
+  "Leave {0} CH 1 and {1} CH 0 disconnected. Probe the same grounded 100 MHz signal on {0} CH 0 and {1} CH 1 with 10× probes. Internal steps on {0} CH 1 trigger both modules. CLK OUT and PFI outputs stay off.": "请保持 {0} CH 1 和 {1} CH 0 断开。用两支 10× 探头将 {0} CH 0 和 {1} CH 1 接到同一共地的 100 MHz 测试点。由 {0} CH 1 机内阶跃触发两卡。CLK OUT 与 PFI 均不输出。",
+  "No common reference met the detection threshold.": "两条参考通道未检测到有效的同点信号。",
   "Continue": "继续",
   "Shared clock calibration": "双卡时钟校准",
   "Both modules are at factory zero. No output is active.": "两卡已回到原厂相位零点，输出均已关闭。",

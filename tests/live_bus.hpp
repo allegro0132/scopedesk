@@ -46,17 +46,39 @@ struct JointRefBus:IOBus {
 };
 
 template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal,Reader read,std::ofstream &file) {
-    for (unsigned mode=0;mode<=12;++mode) {
+    for (unsigned mode=0;mode<=13;++mode) {
         const bool listener=mode==0 || mode==6 || mode==8 || mode==9;
-        const bool test=mode==7;
+        const bool step=mode==13;
+        const bool test=mode==7 || step;
         const bool pilot=mode==12;
-        const auto code=pilot ? uint32_t(PXIeLivePilotRoute):pxieLiveBusKey(listener?2:1,0,0,20);
+        const auto code=step ? pxieLiveStepPilotKey(20):pilot ? uint32_t(PXIeLivePilotRoute):pxieLiveBusKey(listener?2:1,0,0,20);
         const auto key=pxieInputSetpoint(1000,pilot?60:listener?0:16,listener||pilot?0:1,listener||pilot,PXIeStampAPI);
-        const auto token=PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,pilot?16:1,test),2);
+        const auto token=PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,pilot||step?16:1,test),2);
         lr::Choice choice{};
         lr::Journal book{};
         assert(book.select(token,test,choice,code));
         assert(!book.select(token,test,choice,code^0x100));
+        if (step) {
+            for (auto mhz:{20u,175u,300u}) {
+                auto route=pxieLiveStepPilotKey(mhz);
+                assert(pxieLiveStepPilot(route) && pxieLiveIOBand(route)==mhz && book.select(token,true,choice,route));
+                assert(!book.select(token,false,choice,route));
+                for (unsigned b=0;b<32;++b) {
+                    const auto changed=route^(1u<<b);
+                    if (pxieLiveStepPilot(changed)) {assert(b==14 || b==15);continue;}
+                    assert(!book.select(token,true,choice,changed));
+                }
+                assert(!book.select(PXIeLiveRefPosition(PXIeLiveRefBatch(1,key,16,0),2),false,choice,route));
+                assert(!book.select(PXIeLiveRefPair(token,0),true,choice,route));
+                for (unsigned channel=0;channel<2;++channel) for (unsigned up=0;up<2;++up)
+                    for (unsigned pre=1;pre<=3;++pre) for (unsigned n:{1u,4u,16u}) {
+                        auto bias=pxieInputSetpoint(1000,up?-16:16,channel,up,PXIeStampAPI);
+                        auto query=PXIeLiveRefPosition(PXIeLiveRefBatch(1,bias,n,1),pre);
+                        assert(book.select(query,true,choice,route)==(channel && !up && n==16 && pre==2));
+                    }
+            }
+            assert(!pxieLiveStepPilot(UINT32_MAX) && !pxieLiveStepPilot(0x53b5c000u));
+        }
         if (pilot) {
             for (unsigned channel:{0u,1u}) for (unsigned rising:{0u,1u}) for (int level:{59,60,61}) {
                 uint32_t candidate=pxieInputSetpoint(1000,level,channel,rising,PXIeStampAPI);
@@ -105,7 +127,11 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
             assert(d.board.reg(0x20e00)==PXIeClockControl && run->result.frontend.edge.clockActive==0x11db);
             assert(p->contents[3]%0x100000000ull==32768);
         }
-        if (file.is_open() && !pilot) {
+        if (step) {
+            assert(run->result.frontend.edge.clockActive==0x11df && run->result.testCursor);
+            assert((p->contents[3]&UINT32_MAX)==32768 && p->contents[21]==run->result.testCursor);
+        }
+        if (file.is_open() && !pilot && !step) {
             const uint64_t info[]={mode,run->result.armedAt,run->result.readyDelay,run->result.biasUS};
             file.write(reinterpret_cast<const char *>(info),sizeof info);
             file.write(reinterpret_cast<const char *>(&p->bus),sizeof p->bus);

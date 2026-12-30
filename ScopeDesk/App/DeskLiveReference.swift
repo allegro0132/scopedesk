@@ -263,7 +263,8 @@ struct DeskLiveReferenceButton:View {
                     switch mode {
                     case .prepare:pilotMessage=L("Both modules are at factory zero. No output is active.")
                     case .home:pilotMessage=L("Both phase settings returned to factory zero.")
-                    case .board,.external:pilotMessage=L("Verified with fresh pairs. Keep the same probes and input paths.")
+                    case .stepOpen:pilotMessage=L("No common reference met the detection threshold.")
+                    case .board,.external,.weak:pilotMessage=L("Verified with fresh pairs. Keep the same probes and input paths.")
                     case .blank:pilotMessage=L("Open-input check complete. CLK OUT is off.")
                     }
                 }
@@ -773,8 +774,13 @@ private struct LivePilotPanel:View {
                         action(.board,L("2. Measure with CLK OUT…"),"clockOut",
                             L("Connect both 10× probes to the same {0} CLK OUT point and ground. Connect the probes to {0} CH 0 and {1} CH 1. Never connect CLK OUT directly to CLK IN or a 50 Ω load. The output turns on during capture. Keep the probes still.",source,target))
                     }
-                    action(.external,L("2. Use a common 100 MHz signal…"),"external",
-                        L("Place {0} CH 0 and {1} CH 1 on the same grounded 100 MHz reference using 10× probes. The signal must cross 0 mV. No clock output will be enabled.",source,target))
+                    if row.supportsStepPilot && peer.supportsStepPilot {
+                        action(.weak,L("2. Use a common 100 MHz signal…"),"external",
+                            L("Leave {0} CH 1 and {1} CH 0 disconnected. Probe the same grounded 100 MHz signal on {0} CH 0 and {1} CH 1 with 10× probes. Internal steps on {0} CH 1 trigger both modules. CLK OUT and PFI outputs stay off.",source,target))
+                    } else {
+                        action(.external,L("2. Use a common 100 MHz signal…"),"external",
+                            L("Place {0} CH 0 and {1} CH 1 on the same grounded 100 MHz reference using 10× probes. The signal must cross 0 mV. No clock output will be enabled.",source,target))
+                    }
                     Text(L("Each step uses 4 pairs from CLK OUT or 128 from the external reference. Only the receiving clock is adjusted."))
                         .font(.caption).foregroundStyle(DeskColor.muted)
                 } else if !canHome && row.livePhaseStep != 0 {

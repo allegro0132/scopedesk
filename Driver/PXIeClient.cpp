@@ -1132,7 +1132,7 @@ static kern_return_t receiveLiveRef(PXIeClient_IVars *client,PXIeProbe *probe,ui
                           diagnostic ? 0:extra) ||
         (diagnostic && (point.token()!=extra || !point.accepts(request))) ||
         (request.clockSource() && s->livePhase.active()) ||
-        (request.io==PXIeLivePilotRoute && (!s->livePhase.active() || s->livePhase.role!=PXIeLiveBusSource ||
+        ((request.io==PXIeLivePilotRoute || pxieLiveStepPilot(request.io)) && (!s->livePhase.active() || s->livePhase.role!=PXIeLiveBusSource ||
             s->livePhase.pending || s->livePhase.step>=4 || s->livePhase.current==0)) ||
         (request.hold || request.batch)!=(client->refMemory!=nullptr) ||
         (request.hold || request.batch)!=(client->refStop!=nullptr))
@@ -3227,6 +3227,7 @@ kern_return_t PXIeClient::ExternalMethod(uint64_t selector, IOUserClientMethodAr
                 put(fields,"PXIeACBurstProtocol",r->ok() ? uint32_t(PXIeACBurstVersion):0u) &&
                 put(fields,"PXIeADCMapProtocol",r->ok() ? uint32_t(PXIeADCMapVersion):0u) &&
                 put(fields,"PXIePanelOutputProtocol",r->ok() ? uint32_t(PXIePanelVersion):0u) &&
+                put(fields,"PXIeLiveStepPilotProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveStepPilotProtocol):0u) &&
                 put(fields,"PXIeLivePilotProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLivePilotProtocol):0u) &&
                 put(fields,"PXIeLivePhaseProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLivePhaseVersion):0u) &&
                 put(fields,"PXIeLiveBusProtocol",r->ok() && PXIeSharedClock ? uint32_t(PXIeLiveBusProtocol):0u) &&

@@ -18,6 +18,7 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
     var pin:UInt32=0
     var clockOut=false
     var clockPilot=false
+    var stepPilot=false
     var clockInput:ClockCheck.Request?
     var dcSlot:UInt32?=nil
     // Missing on existing 20 MHz recordings. Never infer a wider filter
@@ -35,6 +36,11 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
     var wideSweep:Bool {bus==nil && bandMHz != nil && analogCorrection && dcSlot==nil && !drives && pin==0}
     var drives:Bool {event != .off || clockOut}
     var key:UInt32 {
+        if stepPilot {
+            guard bus == .source,!drives,!clockPilot,pin==0,dcSlot==nil,localComparator,
+                  Self.calibrationBand(bandMHz) else {return UInt32.max}
+            return pxieLiveStepPilotKey(bandMHz ?? 20)
+        }
         if clockPilot {
             guard bus == .source,clockOut,event == .off,pin==0,clockInput==nil,dcSlot==nil,
                   source == .local,reject == .off,bandMHz==nil else {return UInt32.max}
@@ -73,7 +79,7 @@ struct LiveRefIO: Equatable, Sendable, Encodable {
 }
 
 /// A single card's comparator, rearmed only after the previous STOP.
-/// Only an explicit disconnected diagnostic may step an offset DAC.
+/// Only a disconnected comparator input may receive a diagnostic step.
 struct LiveRefSettings: Equatable, Sendable {
     let id:FleetBinding
     let input:Int
@@ -113,6 +119,8 @@ struct LiveRefSettings: Equatable, Sendable {
     var programmedMV:Double {levelMV+Double(correction?.shift(steps) ?? 0)*2.5}
     var choice:SenseChoice? {
         guard io.key != UInt32.max,
+              !io.stepPilot || (input==1 && !rising && steps==16 && points==65536 && quarter==2 && !dual &&
+                  diagnostic && !hold && batch && hysteresis == .automatic && correction==nil),
               !io.clockPilot || (input==0 && rising && steps==60 && points==65536 && quarter==2 && !dual &&
                   !diagnostic && hold && batch && hysteresis == .automatic && correction==nil),
               io.bus==nil || (batch && quarter>0 && !traverse && !incompleteTest &&

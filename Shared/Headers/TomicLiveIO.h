@@ -78,8 +78,19 @@ static inline uint64_t pxieLivePhaseToken(uint32_t ordinal,uint32_t role,uint32_
 // existing TX or RX must still be rejected. Only a prepared phase run
 // can name this fixed 20 MHz, CH 0 rising, 150 mV source.
 enum { PXIeLivePilotRoute=0x53ad0100u, PXIeLivePilotProtocol=1 };
+// A weak common reference need not cross a comparator threshold.
+// The only permitted trigger is a CH 1 falling step on the open input.
+// CH 0 carries the reference. Bits 14 and 15 name its existing filter.
+enum { PXIeLiveStepPilotProtocol=1 };
+static inline uint32_t pxieLiveStepPilotKey(uint32_t mhz) {
+    const uint32_t preset=pxieTomicLivePreset(1000,mhz);
+    return preset ? 0x53b50000u|(preset&0xc000u):UINT32_MAX;
+}
+static inline int pxieLiveStepPilot(uint32_t code) {
+    return code!=UINT32_MAX && code==pxieLiveStepPilotKey(pxieLiveIOBand(code));
+}
 static inline uint32_t pxieLiveBusRole(uint32_t code) {
-    return code==PXIeLivePilotRoute || code>>16==0x53ac ? 1u:code>>16==0x53ca ? 2u:0u;
+    return code==PXIeLivePilotRoute || pxieLiveStepPilot(code) || code>>16==0x53ac ? 1u:code>>16==0x53ca ? 2u:0u;
 }
 static inline uint32_t pxieLiveBusKey(uint32_t role,uint32_t source,uint32_t filter,uint32_t mhz) {
     const uint32_t preset=pxieTomicLivePreset(1000,mhz);
@@ -120,11 +131,13 @@ static inline int pxieLiveIOSetting(uint64_t code, uint32_t key, PXIeLiveIOPlan 
     PXIeSenseChoice setting;
     const uint32_t width=pxieInputHysteresisPercent(key);
     const int pilot=code==PXIeLivePilotRoute;
-    if (!result || code>UINT32_MAX-1 || code!=(pilot ? (uint32_t)PXIeLivePilotRoute:bus ?
+    const int step=pxieLiveStepPilot((uint32_t)code);
+    if (!result || code>UINT32_MAX-1 || code!=(step ? (uint32_t)code:pilot ? (uint32_t)PXIeLivePilotRoute:bus ?
         pxieLiveBusKey(bus,source,filter,pxieLiveIOBand((uint32_t)code)):
         dc ? pxieLiveDCWithBand(dc,pxieLiveIOBand((uint32_t)code)):
         pxieLiveIOWithBand(pxieLiveIOKey(source,filter,pin,event,clk),pxieLiveIOBand((uint32_t)code))) ||
         !pxieInputLevel(key,1000,&setting) || setting.input>1 || setting.rising>1 ||
+        (step && (setting.rising || setting.input!=1 || setting.levelUV!=40000 || width)) ||
         (pilot && (!setting.rising || setting.input || setting.levelUV!=150000 || width)) ||
         (bus==2 && (!setting.rising || setting.input || setting.levelUV || width)) ||
         (source && setting.input) || (source>=2 && (setting.levelUV || width)) ||

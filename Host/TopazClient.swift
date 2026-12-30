@@ -3730,7 +3730,8 @@ extension TopazClient {
         else {throw SD200Plan.changed}
         if settings.io.needsIO2,p["LiveIOProtocol"] != 2 {throw SD200Plan.changed}
         if bus != nil,p["LiveBusProtocol"] != Int(PXIeLiveBusProtocol) {throw SD200Plan.changed}
-        if settings.io.clockPilot {
+        if settings.io.clockPilot || settings.io.stepPilot {
+            if settings.io.stepPilot && p["LiveStepPilotProtocol"] != PXIeLiveStepPilotProtocol {throw SD200Plan.changed}
             guard bus != nil,p["LivePilotProtocol"]==PXIeLivePilotProtocol,p["LivePhaseActive"]==1,
                   p["LivePhaseRole"]==1,(1...3).contains(p["LivePhaseStep"] ?? 0),
                   p["LivePhaseFailure"]==0,p["LivePhaseRestored"]==1 else {throw SD200Plan.changed}

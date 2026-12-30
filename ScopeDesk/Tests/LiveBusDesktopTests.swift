@@ -87,7 +87,8 @@ extension FleetDesktopTests {
             }
             precondition(s.choice==nil)
         }
-        func encode(_ s:LiveRefSettings,_ seq:Int,_ lead:Bool)throws->(LiveRefFrame,PXIeLiveBusStamp) {
+        func encode(_ s:LiveRefSettings,_ seq:Int,_ lead:Bool,_ period:Double=100000,
+                    quiet:Bool=false)throws->(LiveRefFrame,PXIeLiveBusStamp) {
             let (base,stamp)=try BusMock.make(s,seq,source:lead)
             // Fine floor borrows one 800 ps group. An interpolated trigger
             // origin would give an incorrect 100 ps sample displacement.
@@ -98,8 +99,8 @@ extension FleetDesktopTests {
             data.withUnsafeMutableBytes {(p:UnsafeMutableRawBufferPointer) in
                 for j in 0..<s.points {
                     let x=Double(j)*400+(lead ? 0:800+1342.25)
-                    let phase=x*(2*Double.pi/100000)+Double(seq)
-                    let y=Int16((127+160*cos(phase)+0.75*sin(Double(j)*0.83)).rounded())*64
+                    let phase=x*(2*Double.pi/period)+Double(seq)
+                    let y=quiet ? Int16(0):Int16((127+160*cos(phase)+0.75*sin(Double(j)*0.83)).rounded())*64
                     p.storeBytes(of:y.littleEndian,toByteOffset:8*(j/2)+2*(j%2)+(lead ? 0:4),as:Int16.self)
                 }
             }
@@ -121,7 +122,61 @@ extension FleetDesktopTests {
         }
         let measurement=try SharedClockPilot.Evidence(rows)
         precondition(abs(measurement.measurement.delayPS-1342.25)<6)
-        print("Live shared phase · signed group floor, raw A0 / B1, guarded 10 MHz output and role conflicts passed")
+        for band in [20,175,300] {
+            let weak=try LivePilot.plan(leader,peer,mode:.weak,band:band)
+            let key=pxieLiveStepPilotKey(UInt32(band))
+            precondition(weak.source.io.key==key && pxieLiveStepPilot(key)==1)
+            precondition(!weak.source.io.drives && !weak.listener.io.drives && weak.source.diagnostic)
+            precondition(weak.source.input==1 && weak.source.steps==16 && !weak.source.rising)
+            precondition(!weak.listener.diagnostic && !weak.listener.io.stepPilot)
+            requireFailure {try LiveBusPlan(weak.source,listener:peer)}
+            for m in 0..<8 {
+                var s=weak.source
+                switch m {
+                case 0:s=LiveRefSettings(id:leader,input:0,rising:false,steps:16,points:65536,
+                        diagnostic:true,batch:true,quarter:2,io:weak.source.io)
+                case 1:s.quarter=1
+                case 2:s.dual=true
+                case 3:s.io.clockOut=true
+                case 4:s.io.pin=1
+                case 5:s.io.clockPilot=true
+                case 6:s.hold=true;s.diagnostic=false
+                default:s.io.event = .reference
+                }
+                precondition(s.choice==nil)
+            }
+        }
+        let weak=try LivePilot.plan(leader,peer,mode:.weak,band:20)
+        for quiet in [false,true] {
+            let test=LivePilot.Batch(weak,mode:quiet ? .stepOpen:.weak)
+            var last:LiveBusFrame.Anchor?
+            for seq in 1...128 {
+                let a=try encode(weak.source,seq,true,10000,quiet:quiet)
+                let b=try encode(weak.listener,seq,false,10000,quiet:quiet)
+                let frame=try LiveBusFrame(plan:weak,source:a.0,listener:b.0,sent:a.1,received:b.1,after:seq==65 ? nil:last)
+                if seq==65,let prev=last {
+                    try frame.verifyBoundary(after:prev)
+                    let wrong=LiveBusFrame.Anchor(ordinal:prev.ordinal,peerOrdinal:prev.peerOrdinal,
+                        sequence:prev.sequence,txTick:prev.txTick,rxTick:prev.rxTick-1,txExit:prev.txExit,rxExit:prev.rxExit)
+                    requireFailure {try frame.verifyBoundary(after:wrong)}
+                    let duplicate=LivePilot.Batch(weak,mode:.weak)
+                    precondition(duplicate.receive(frame) != quiet)
+                    precondition(!duplicate.receive(frame) && duplicate.result.failure != nil)
+                }
+                let more=test.receive(frame)
+                if let failure=test.result.failure {throw failure}
+                precondition(more == !seq.isMultiple(of:64))
+                last=frame.anchor
+            }
+            let result=test.result
+            precondition(result.count==128 && test.batches==2 && result.weakInputs==(quiet ? 128:0))
+            if quiet {requireFailure {try result.evidence()}}
+            else {
+                let fit=try result.evidence()
+                precondition(abs(fit.measurement.delayPS-1342.25)<4)
+            }
+        }
+        print("Live shared phase · 256 paired open / 100 MHz records, two bounded transfers, signed group floor and 10 MHz output passed")
     }
     static func sharedConsole(_ leader:FleetBinding,centered:Bool=false) async throws ->DeskFleetConsole {
         let peer=FleetBinding(switchID:77,controller:78,port:10,registryID:457,serviceID:274,bdf:"36:0:0")
@@ -131,7 +186,7 @@ extension FleetDesktopTests {
             var d=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,detail:"",version:356)
             d.supportsLiveBus=true;d.liveRefAvailable=true;d.front=setup.io.frontPreset
             d.supportsInternalCal=true;d.supportsClockCheck = !centered
-            d.supportsLivePhase=true;d.supportsLivePilot=true
+            d.supportsLivePhase=true;d.supportsLivePilot=true;d.supportsStepPilot=true
             if centered {d.livePhaseRole=id==leader ? 1:2;d.livePhaseStep=1;d.livePhaseSessionUS=7780}
             return d
         }
@@ -144,7 +199,10 @@ extension FleetDesktopTests {
         precondition((rx.pilotPlan(panel,.board) != nil)==centered)
         precondition((rx.pilotPlan(panel,.home) != nil)==centered)
         if centered {
-            var other=cards[1];other.livePhaseSessionUS+=1
+            try LivePilot.validate(cards[0],cards[1],.weak)
+            var other=cards[1];other.supportsStepPilot=false
+            requireFailure {try LivePilot.validate(cards[0],other,.weak)}
+            other.livePhaseSessionUS+=1
             requireFailure {try LivePilot.validate(cards[0],other,.board)}
             requireFailure {try LivePilot.validate(cards[1],cards[0],.board)}
         }

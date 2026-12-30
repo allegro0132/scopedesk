@@ -132,10 +132,12 @@ enum LivePhaseRun {
         try tx.paired(with:rx)
         if action != .home {
             guard diagnostic==tx.diagnostic else {throw LivePhaseIntent.invalid}
-            if diagnostic {
-                guard action == .center || action == .pilot else {throw LivePhaseIntent.invalid}
+            let step=pxieLiveStepPilot(UInt32(tx.route)) != 0
+            if diagnostic && !step {
+                guard expected==nil,action == .center || action == .pilot else {throw LivePhaseIntent.invalid}
             } else {
-                guard let f=expected,f.hit,!f.partial,!f.cancelled,
+                guard step==diagnostic,let f=expected,f.hit,!f.partial,!f.cancelled,
+                      f.source.settings.io.stepPilot==step,Int(f.tx.code)==tx.route,
                       f.source.settings.id==a,f.listener.settings.id==b,tx.readyUS==f.rx.readyUS,
                       tx.ordinal==f.tx.ordinal,rx.ordinal==f.rx.ordinal,
                       tx.reference==f.source.reference,rx.reference==f.listener.reference else {

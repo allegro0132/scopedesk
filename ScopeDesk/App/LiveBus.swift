@@ -13,7 +13,12 @@ struct LiveBusPlan:Sendable,Equatable {
         let setup=LiveRefSettings(id:tx,input:0,rising:true,steps:60,points:65536,hold:true,batch:true,quarter:2)
         return try Self(setup,listener:rx,pilot:true)
     }
-    private init(_ setup:LiveRefSettings,listener id:FleetBinding,pilot:Bool)throws {
+    static func stepPilot(_ tx:FleetBinding,listener rx:FleetBinding,band:UInt32?)throws->Self {
+        let setup=LiveRefSettings(id:tx,input:1,rising:false,steps:16,points:65536,diagnostic:true,
+            batch:true,quarter:2,io:LiveRefIO(bandMHz:band))
+        return try Self(setup,listener:rx,pilot:false,step:true)
+    }
+    private init(_ setup:LiveRefSettings,listener id:FleetBinding,pilot:Bool,step:Bool=false)throws {
         let a=setup.id
         guard a.valid,id.valid,a.switchID==id.switchID,a.controller==id.controller,
               a.port != id.port,a.registryID != id.registryID,a.serviceID != id.serviceID,a.bdf != id.bdf,
@@ -23,6 +28,7 @@ struct LiveBusPlan:Sendable,Equatable {
         var lead=setup
         lead.io.bus = .source
         if pilot {lead.io.clockOut=true;lead.io.clockPilot=true}
+        if step {lead.io.stepPilot=true}
         let listen=LiveRefSettings(id:id,input:0,rising:true,steps:0,points:setup.points,
             hold:true,batch:true,quarter:setup.quarter,dual:setup.dual,holdoff:setup.holdoff,
             io:LiveRefIO(bus:.listener,bandMHz:setup.io.bandMHz))
@@ -79,6 +85,18 @@ struct LiveBusFrame:Sendable {
         let txExit,rxExit:UInt64
     }
     let anchor:Anchor
+    /// Across two finite driver calls the local sequence restarts. All
+    /// hardware identities, ordinals and reference continuity still apply.
+    func verifyBoundary(after prior:Anchor)throws {
+        guard prior.sequence>0,sequence==1,hit,!partial,!cancelled,
+              source.ordinal==prior.ordinal+1,listener.ordinal==prior.peerOrdinal+1,
+              let a=source.cycle,let b=listener.cycle,
+              prior.txExit<=a.beganUS,prior.rxExit<=b.beganUS,
+              source.header[14]==prior.txTick,listener.header[14]==prior.rxTick,
+              source.reference>prior.txTick,listener.reference>prior.rxTick else {throw LiveRefFrame.invalid}
+        let tx=source.reference-prior.txTick,rx=listener.reference-prior.rxTick
+        guard max(tx,rx)-min(tx,rx)<=1 else {throw LiveRefFrame.invalid}
+    }
     init(plan:LiveBusPlan,source a:LiveRefFrame,listener b:LiveRefFrame,
          sent:PXIeLiveBusStamp,received:PXIeLiveBusStamp,after prior:Anchor?)throws {
         let bad=LiveRefFrame.invalid

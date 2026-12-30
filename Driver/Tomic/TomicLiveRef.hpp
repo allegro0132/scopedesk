@@ -157,6 +157,7 @@ struct Choice {
         const auto role=pxieLiveBusRole(io);
         if (role && (!PXIeSharedClock || !batch || !quarter || incomplete || traverse ||
             (role==PXIeLiveBusListener && (test || !hold)))) return false;
+        if (pxieLiveStepPilot(io) && (!test || hold || dual || tiles!=16 || quarter!=2)) return false;
         if (io==PXIeLivePilotRoute && (test || !hold || dual || tiles!=16 || quarter!=2)) return false;
         if (clockSource()) {
             if (test || !hold || batch || dual || !quarter || incomplete || traverse ||

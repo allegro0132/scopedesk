@@ -9,8 +9,12 @@ enum LivePilot {
         case blank="clk-out-open-disconnected"
         case board="clk-out-common-10x"
         case external="external-common-100mhz"
+        case weak="external-common-100mhz-ch1-open"
+        case stepOpen="external-open-disconnected"
         case home
-        var measures:Bool {self == .board || self == .external}
+        var internalStep:Bool {self == .weak || self == .stepOpen}
+        var measures:Bool {self == .board || self == .external || self == .weak}
+        var externalTone:Bool {self == .external || internalStep}
         var output:Bool {self == .blank || self == .board}
     }
     struct Report:Sendable,Encodable {
@@ -31,9 +35,9 @@ enum LivePilot {
     /// Bound memory and any clock-output interval. Each callback sees an
     /// owned CPU copy, computes one short fit, and keeps only the latest
     /// frame plus compact statistics. Never drop, reorder or skip an arm.
-    private final class Batch:@unchecked Sendable {
+    final class Batch:@unchecked Sendable {
         struct Result {
-            var count=0
+            var count=0,weakInputs=0
             var last:LiveBusFrame?
             var failure:Error?
             var rows=[Pilot.Reading]()
@@ -47,7 +51,11 @@ enum LivePilot {
         private let setup:LiveBusPlan
         private let mode:Mode
         private var state=Result()
-        private var limit:Int {mode == .external ? 128:mode == .blank ? 1:4}
+        // One diagnostic driver call admits at most 64 steps. The second
+        // call requires a verified final STOP, contiguous raw REF stamps
+        // on both cards, and a fresh RX-first grant under the same locks.
+        var limit:Int {mode.internalStep ? 64:mode == .external ? 128:mode == .blank ? 1:4}
+        var batches:Int {mode.internalStep ? 2:1}
         init(_ plan:LiveBusPlan,mode:Mode) {setup=plan;self.mode=mode}
         func receive(_ frame:LiveBusFrame)->Bool {
             lock.withLock {
@@ -55,15 +63,23 @@ enum LivePilot {
                 state.count+=1
                 state.last=frame
                 guard frame.hit,!frame.cancelled,!frame.partial else {return false}
-                if mode.measures {
+                if mode.measures || mode.internalStep {
                     do {
-                        guard state.count==frame.sequence,previous.map({prior in
-                            prior.source.ordinal+1==frame.source.ordinal && prior.listener.ordinal+1==frame.listener.ordinal
-                        }) != false else {throw Pilot.Failure.shape}
-                        state.rows.append(try read(frame,plan:setup,mode:mode))
+                        guard state.count<=limit*batches,1+(state.count-1)%limit==frame.sequence,
+                              previous.map({prior in
+                                prior.source.ordinal+1==frame.source.ordinal && prior.listener.ordinal+1==frame.listener.ordinal
+                              }) != false else {throw Pilot.Failure.shape}
+                        if let prior=previous,frame.sequence==1 {
+                            try frame.verifyBoundary(after:prior.anchor)
+                        }
+                        let row=try read(frame,plan:setup,mode:mode)
+                        guard mode != .stepOpen else {throw Pilot.Failure.reference}
+                        state.rows.append(row)
+                    } catch Pilot.Failure.weak where mode == .stepOpen {
+                        state.weakInputs+=1
                     } catch {state.failure=error;return false}
                 }
-                return state.count<limit
+                return !state.count.isMultiple(of:limit)
             }
         }
         var result:Result {lock.withLock {state}}
@@ -72,6 +88,7 @@ enum LivePilot {
     static func plan(_ a:FleetBinding,_ b:FleetBinding,mode:Mode,band:Int)throws->LiveBusPlan {
         guard [20,175,300].contains(band),band==20 || !mode.output else {throw LivePhaseIntent.invalid}
         if mode.output {return try LiveBusPlan.clockPilot(a,listener:b)}
+        if mode.internalStep {return try LiveBusPlan.stepPilot(a,listener:b,band:band==20 ? nil:UInt32(band))}
         let prepare=mode == .prepare
         let s=LiveRefSettings(id:a,input:prepare ? 1:0,rising:!prepare,steps:prepare ? 16:0,
                 points:65536,diagnostic:prepare,hold:!prepare,batch:true,quarter:2,
@@ -82,7 +99,8 @@ enum LivePilot {
     /// The displayed time origin includes a TDC interpolation. Raw DMA
     /// index zero does not. Only its signed integral group enters this fit.
     static func read(_ p:LiveBusFrame,plan setup:LiveBusPlan,mode:Mode)throws->Pilot.Reading {
-        guard mode.measures else {throw Pilot.Failure.shape}
+        guard mode.measures || mode == .stepOpen,mode.internalStep==setup.source.io.stepPilot,
+              mode.output==setup.source.io.clockPilot else {throw Pilot.Failure.shape}
         let a=p.source,b=p.listener
         guard p.hit,!p.partial,!p.cancelled,p.sequence>0,a.settings==setup.source,b.settings==setup.listener,
               a.points==65536,b.points==65536,a.segment==0,b.segment==0,
@@ -116,7 +134,7 @@ enum LivePilot {
                 lanes.append(samples)
             }
         }
-        return try Pilot.read(lanes,origin:o,source:mode == .external ? .external:.clkOut,pooled:mode == .external)
+        return try Pilot.read(lanes,origin:o,source:mode.externalTone ? .external:.clkOut,pooled:mode.externalTone)
     }
 
     static func validate(_ tx:FleetDevice,_ rx:FleetDevice,_ mode:Mode)throws {
@@ -124,6 +142,7 @@ enum LivePilot {
               tx.referenceLocked,rx.referenceLocked,tx.liveRefAvailable,rx.liveRefAvailable,
               tx.state == .ready,rx.state == .ready,let preset=tx.front,
               !mode.output || preset.bandMHz==20,
+              !mode.internalStep || (tx.supportsStepPilot && rx.supportsStepPilot),
               tx.outputNotice==nil,rx.outputNotice==nil,tx.adcCheckNotice==nil,rx.adcCheckNotice==nil
         else {throw LivePhaseIntent.invalid}
         if mode == .prepare {
@@ -150,7 +169,7 @@ enum LivePilot {
         var controls=[[LivePhaseReceipt]](),rows=[Pilot.Evidence](),counts=[Int]()
         var fit:ClockDeskew.Correction?
         func apply(_ action:Phase,_ fs:Int?=nil,_ frame:LiveBusFrame?=nil)throws {
-            let response=try LivePhaseRun.apply(a,b,action:action,diagnostic:mode == .prepare,
+            let response=try LivePhaseRun.apply(a,b,action:action,diagnostic:mode == .prepare || mode.internalStep,
                 correctionFS:fs,expected:frame,generation:generation,reservation:gate)
             guard response.count==2,response[0].sessionUS==response[1].sessionUS,
                   action == .center || response[0].sessionUS==tx.livePhaseSessionUS else {
@@ -160,10 +179,15 @@ enum LivePilot {
         }
         func collect()throws->Batch.Result {
             let batch=Batch(setup,mode:mode)
-            try LiveBusRun.run(setup,stop:stop,generation:generation,reservation:gate) {batch.receive($0)}
-            let frames=batch.result
-            counts.append(frames.count)
-            return frames
+            for index in 1...batch.batches {
+                if stop.requested {break}
+                try LiveBusRun.run(setup,stop:stop,generation:generation,reservation:gate) {batch.receive($0)}
+                let frames=batch.result
+                if frames.failure != nil || frames.count != index*batch.limit {break}
+            }
+            let result=batch.result
+            counts.append(result.count)
+            return result
         }
         if mode == .home {try apply(.home)}
         else if mode == .prepare {
@@ -172,6 +196,11 @@ enum LivePilot {
                 throw LivePhaseIntent.invalid
             }
             try apply(.center)
+        } else if mode == .stepOpen {
+            let frames=try collect()
+            if let failure=frames.failure {throw failure}
+            guard !stop.requested,frames.count==128,frames.weakInputs==128,frames.rows.isEmpty,
+                  frames.last?.hit==true else {throw LivePhaseIntent.invalid}
         } else if mode == .blank {
             let frames=try collect()
             guard !stop.requested,frames.count==1,let f=frames.last,!f.hit,!f.cancelled,!f.partial,
