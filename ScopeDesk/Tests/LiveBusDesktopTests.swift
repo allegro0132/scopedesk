@@ -618,6 +618,31 @@ extension FleetDesktopTests {
         precondition(done.wait(timeout:.now()+4) == .success && link.failure==nil)
     }
     static func clockTickets()throws {
+        for token in ["hold-0s","hold-060s","hold-61s","hold-1m","", "hold-300s "] {
+            precondition(ClockDetector.Pause(argument:token)==nil)
+        }
+        for option in ClockDetector.Pause.allCases {
+            precondition(ClockDetector.Pause(argument:"hold-\(option.rawValue)s")==option)
+            let us=UInt64(option.rawValue)*1_000_000
+            let ticks=(us+400_000)*625/4
+            func check(_ gap:UInt64,_ a:UInt64,_ b:UInt64)throws->ClockDetector.Hold {
+                try .init(option,released:20,resumed:gap+20,tx:a,rx:b,
+                          shortest:us+340_000,longest:us+460_000)
+            }
+            let x=try check(us+200_000,ticks,ticks)
+            precondition(x.seconds==option.rawValue && x.idleUS==us+200_000 && x.referenceTicks==ticks)
+            requireFailure {try check(us-1,ticks,ticks)}
+            requireFailure {try check(us+5_000_001,ticks,ticks)}
+            requireFailure {try check(us,ticks+1,ticks)}
+            requireFailure {try check(us,.max,.max)}
+            let over=(us+3_000_000)*625/4
+            requireFailure {try check(us,over,over)}
+            let short=us*625/4-1
+            requireFailure {try check(us,short,short)}
+            let stopped=StreamStop()
+            stopped.request()
+            requireFailure {try option.wait(stop:stopped,progress:{_ in fatalError("unexpected hold")})}
+        }
         typealias P=ClockExchange.Page
         let p=P.allocate(capacity:12)
         p.initialize(repeating:PXIeBarrier(),count:12)

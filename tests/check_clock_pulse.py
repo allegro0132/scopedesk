@@ -345,9 +345,18 @@ print("Clock alignment: 99 pairs, 4 phase checkpoints, listener latches, sample 
 from check_live_bus import arm, session, traced
 
 
-def add_events(report,extra=()):
+def add_events(report,extra=(),hold=0):
     d=report["detector"]
     docs=d["triggers"]=[]
+    pause_us = hold*1_000_000
+    distance = (pause_us+500000)*625//4
+    split = len(d["packets"])*4+64
+    if hold:
+        d["hold"]=dict(seconds=hold,idleUS=pause_us+428600,referenceTicks=distance)
+    def wall(n):
+        return n*500000+(pause_us if n>split else 0)
+    def epoch(n):
+        return (1<<43)+10000000*n+(distance-10000000 if hold and n>split else 0)
     first=1
     last=[0,0]
     for count in [4]*len(d["packets"])+[64,64]+list(extra):
@@ -359,7 +368,7 @@ def add_events(report,extra=()):
             doc["arms"].append(row)
             n=first+i-1
             for j,name in enumerate(("source","listener")):
-                base=n*500000
+                base=wall(n)
                 route=row["ab"[j]]
                 route.update(ordinal=n)
                 if j:
@@ -368,10 +377,10 @@ def add_events(report,extra=()):
                     route.update(peerOrdinal=n,peerReadyUS=base+2100,enabledUS=base+3000,releasedUS=base+70100)
                 cycle=row[name+"Cycle"]
                 cycle.update(ordinal=n,firstOrdinal=first,leaseFirst=first,beganUS=base+(2200 if i==1 and not j else 0),
-                             leaseBeganUS=first*500000+(0 if j else 2200),armedUS=base+(2000 if j else 4000),
+                             leaseBeganUS=wall(first)+(0 if j else 2200),armedUS=base+(2000 if j else 4000),
                              observedUS=base+70000,capturedUS=base+71000,readUS=base+71200,
                              publishedUS=base+71400,diagnosticBiasUS=0 if j else 30000)
-                ref=(1<<43)+10000000*n+j*50018
+                ref=epoch(n)+j*50018
                 row[name+"REF"]=ref
                 h=[int(w,0) for w in row[name+"Header"]]
                 h[1]=doc[name]["registryID"]
@@ -390,7 +399,7 @@ def add_events(report,extra=()):
     start=docs[0]["arms"][-1]["b"]["readyUS"]
     for k,pair in enumerate(report["controls"]):
         for j,c in enumerate(pair):
-            ref=(1<<43)+10000000*c["ordinal"]+j*50018
+            ref=epoch(c["ordinal"])+j*50018
             c.update(sessionUS=start,reference=ref)
             c["words"][3]=ref
             if k==len(d["packets"]):
@@ -559,14 +568,15 @@ def rechecked(base):
             w[2]+=1<<32
             w[3]=c["reference"]
             w[4]=pack(c["ordinal"],c["code"])
-            distance=128*10000000
+            hold=summary.get("hold",{})
+            distance=127*10000000+hold.get("referenceTicks",10000000)
             for key,tag,idx in (("start",2,8),("reference",3,9),("sync",7,10)):
                 s[key]+=distance
                 w[idx]=tag<<61|s[key]
             s["fine"]+=distance<<12
             w[11]=5<<61|s["fine"]
             for k in ("opened","closed"):
-                h[k][j]=[v+128*500000 for v in h[k][j]]
+                h[k][j]=[v+128*500000+hold.get("seconds",0)*1_000_000 for v in h[k][j]]
     return result
 
 
@@ -597,6 +607,31 @@ for initial in (full,refined,bound):
             continue
         raise AssertionError(path)
 print("After 128 triggers: 33 fresh clock checks, both phase paths, 30 stale or corrupted packets rejected")
+
+
+for seconds, start in [(60,report),(300,refined),(900,report)]:
+    run=rechecked(add_events(deepcopy(start),hold=seconds))
+    actual=inspect(run)["hold"]
+    assert actual==run["detector"]["hold"] and actual["seconds"]==seconds
+    for name, value in [("referenceTicks",actual["referenceTicks"]+1),("seconds",1),
+                        ("seconds",float(seconds)),("seconds",300 if seconds==60 else 60),
+                        ("idleUS",actual["idleUS"]-1),("idleUS",True),("port",3)]:
+        bad=deepcopy(run)
+        bad["detector"]["hold"][name]=value
+        try:
+            inspect(bad)
+        except ValueError:
+            continue
+        raise AssertionError((name,value))
+    for h in (None,{},actual):
+        bad=rechecked(full)
+        bad["detector"]["hold"]=h
+        try:
+            inspect(bad)
+        except ValueError:
+            continue
+        raise AssertionError("unexpected hold on continuous test")
+print("Both cards held for 60, 300 or 900 s: host and hardware clocks, 30 altered claims rejected")
 
 
 # A preconditioned diagnostic may only cross the threshold *after*

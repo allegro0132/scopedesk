@@ -6,6 +6,62 @@ import Foundation
 enum ClockDetector {
     typealias Phase=LivePhaseIntent.Action
     typealias D=DetectorPhase
+    /// Both drivers return all DMA pages before the gap. Only the ordered
+    /// pair reservation and the volatile clock settings span this interval.
+    enum Pause:Int,Sendable,CaseIterable {
+        case minute=60, fiveMinutes=300, quarterHour=900
+        init?(argument:String) {
+            guard let p=Self.allCases.first(where:{"hold-\($0.rawValue)s"==argument}) else {return nil}
+            self=p
+        }
+        func wait(stop:StreamStop,progress:@Sendable (Int)->Void)throws {
+            let end=DispatchTime.now()+(.seconds(rawValue))
+            var last=0
+            while true {
+                if stop.requested {throw CancellationError()}
+                let now=DispatchTime.now()
+                if now>=end {return}
+                let elapsed=end.uptimeNanoseconds-now.uptimeNanoseconds
+                let seconds=Int((elapsed+999_999_999)/1_000_000_000)
+                if seconds != last {progress(-seconds);last=seconds}
+                Thread.sleep(forTimeInterval:min(0.10,Double(elapsed)/1e9))
+            }
+        }
+    }
+    struct Hold:Sendable,Encodable,Equatable {
+        let seconds:Int
+        let idleUS,referenceTicks:UInt64
+
+        /// Require a real gap on both clocks. Subtract the 61-bit counters
+        /// before scaling. Use the observation brackets, not a conversion
+        /// between the PCIe epoch and the Mac's monotonic epoch.
+        init(_ duration:Pause,released:UInt64,resumed:UInt64,tx:UInt64,rx:UInt64,
+             shortest:UInt64,longest:UInt64)throws {
+            let required=UInt64(duration.rawValue)*1_000_000
+            guard released>0,resumed>released,resumed-released>=required,
+                  resumed-released<=required+5_000_000,tx==rx,
+                  tx>=required*625/4,tx<=(required+6_000_000)*625/4,
+                  shortest>=resumed-released,longest>=shortest,longest<=required+6_000_000
+            else {throw D.Reject.drift}
+            let margin=4000+required/1000
+            guard tx*4+margin*625>=shortest*625,tx*4<=(longest+margin)*625 else {throw D.Reject.drift}
+            seconds=duration.rawValue;idleUS=resumed-released;referenceTicks=tx
+        }
+
+        init(_ duration:Pause,_ previous:LiveBusCLI.Arm,_ next:LiveBusCLI.Arm)throws {
+            guard previous.sequence==64,next.sequence==1,previous.hit,next.hit,
+                  let a=previous.sourceCycle,let b=previous.listenerCycle,
+                  let c=next.sourceCycle,let d=next.listenerCycle,
+                  a.ordinal+1==c.ordinal,b.ordinal+1==d.ordinal,
+                  let x=previous.sourceREF,let y=previous.listenerREF,
+                  let u=next.sourceREF,let v=next.listenerREF,
+                  x<u,y<v,max(a.publishedUS,b.publishedUS)<min(c.beganUS,d.beganUS)
+            else {throw D.Reject.drift}
+            try self.init(duration,released:max(a.publishedUS,b.publishedUS),resumed:min(c.beganUS,d.beganUS),
+                          tx:u-x,rx:v-y,shortest:min(c.armedUS,d.armedUS)-max(a.observedUS,b.observedUS),
+                          longest:max(c.observedUS,d.observedUS)-min(a.armedUS,b.armedUS))
+        }
+    }
     /// A TDC phase index is an integral ADC sample within a coarse tick.
     /// Compare only changes in the per-card counter difference, before
     /// multiplication, so neither the device epoch nor its sign can
@@ -85,6 +141,7 @@ enum ClockDetector {
     }
     struct Summary:Sendable,Encodable {
         var recheck:Recheck?
+        var hold:Hold?
         var packets=[ClockBridgeReport]()
         var rounds=[D.Round]()
         var continuity=[Continuity]()
@@ -147,7 +204,7 @@ enum ClockDetector {
         return try D.Round(channels[0],channels[1])
     }
     static func run(_ plan:LiveBusPlan,stop:StreamStop,generation:UUID,reservation lock:LiveBusReservation,
-                    progress:@escaping @Sendable(Int)->Void)throws->LivePilot.Report {
+                    pause:Pause?=nil,progress:@escaping @Sendable(Int)->Void)throws->LivePilot.Report {
         let a=plan.source.id,b=plan.listener.id
         let bad=LivePhaseIntent.invalid
         try lock.require([a,b])
@@ -159,9 +216,31 @@ enum ClockDetector {
                   controls.isEmpty || controls[0][0].sessionUS==c[0].sessionUS else {throw bad}
             controls.append(c)
         }
+        func released(_ last:LiveBusFrame)throws {
+            try lock.require([a,b])
+            guard generation==FleetNative.coordinator.generation,let current=controls.last,
+                  current.count==2,current[0].id==a,current[1].id==b else {throw SD200Plan.changed}
+            let scan=try Chassis.scan()
+            for (c,f) in zip(current,[last.source,last.listener]) {
+                let p=try scan.fleetEndpoint(c.id).probe
+                guard c.matches(p),c.ordinal+64==f.ordinal,p["LiveRefOrdinal"]==f.ordinal,
+                      p["LiveRefVerifiedThrough"]==f.ordinal,p["LiveRefInFlight"]==0,
+                      p["LiveRefReference"]==Int(exactly:f.reference),
+                      p["PCICommand"]==0,p["LiveRefRetained"]==0,p["LiveRefRestored"]==1,
+                      p["LiveRefFrontReleased"]==1,p["LiveRefPinsReleased"]==1
+                else {throw SD200Plan.changed}
+            }
+        }
         func step(_ count:Int)throws {
             let batch=LivePilot.Batch(plan,mode:.stability,recordTiming:true)
-            for _ in 0..<(count==128 ? 2:1) {
+            for k in 0..<(count==128 ? 2:1) {
+                if k==1,let pause {
+                    guard batch.result.count==64,let last=batch.result.last,last.hit else {throw bad}
+                    try released(last)
+                    try pause.wait(stop:stop,progress:progress)
+                    try released(last)
+                    progress(5)
+                }
                 if stop.requested {throw CancellationError()}
                 try LiveBusRun.run(plan,stop:stop,generation:generation,reservation:lock) { frame in
                     batch.receive(frame) && batch.result.count<count
@@ -182,6 +261,7 @@ enum ClockDetector {
             }
             counts.append(count)
             if count==128 {
+                if let pause {state.hold=try Hold(pause,frames.arms[63],frames.arms[64])}
                 guard let checked=try? LivePilot.Stability(frames.epochs,trial:false,initial:first,
                     settingPS:Int(setting(controls[controls.count-1][1]).rounded())) else {throw D.Reject.drift}
                 stability.append(checked)

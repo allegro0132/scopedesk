@@ -257,7 +257,8 @@ struct DeskLiveReferenceButton:View {
         return plan
     }
     func pilot(_ console:DeskFleetConsole,_ mode:LivePilot.Mode,expected:FleetBinding,
-               thenNormal requested:LiveBusPlan?=nil) {
+               thenNormal requested:LiveBusPlan?=nil,pause:ClockDetector.Pause?=nil) {
+        guard mode == .detector || pause==nil else {message=SD200Plan.changed.scopeDescription;return}
         if let requested {
             guard mode == .detector,requested==normalAfterAlignment(console),expected==requested.listener.id
             else {message=SD200Plan.changed.scopeDescription;return}
@@ -272,7 +273,7 @@ struct DeskLiveReferenceButton:View {
                 try await console.ownReference(module,stop:cancel,label:L("Shared clock calibration"),bus:plan)
                 if !cancel.requested {
                     let worker=Task.detached(priority:.userInitiated) { [self] in
-                        try LivePilot.run(module,expected,mode,stop:cancel,generation:generation) {stage in
+                        try LivePilot.run(module,expected,mode,stop:cancel,generation:generation,pause:pause) {stage in
                             Task { @MainActor in
                                 if self.stop === cancel {self.pilotStage=stage}
                             }
@@ -363,6 +364,7 @@ struct DeskLiveReferenceButton:View {
         if stopping {return L("Stopping…")}
         if let mode=pilotMode {
             if mode == .detector {
+                if (-900 ..< 0).contains(pilotStage) {return L("Phase hold · 64 of 128 triggers · {0} s left",-pilotStage)}
                 if pilotStage==6 {return L("Rechecking both clocks after 128 triggers…")}
                 if pilotStage==5 {return L("Verifying 128 shared triggers…")}
                 if pilotStage==4 {return L("Checking the fine adjustment…")}
@@ -871,15 +873,32 @@ private struct LivePilotPanel:View {
         let peer:FleetBinding?
         let title,details:String
         var normal:LiveBusPlan?=nil
+        var pause:ClockDetector.Pause?=nil
     }
+    @State private var pause:ClockDetector.Pause?
     @State private var request:Request?
+    private var holdNotice:String {
+        guard let pause else {return ""}
+        return "\n\n"+L("After 64 triggers, both modules stop acquiring for {0} s. Keep all cables disconnected until the remaining 64 triggers and the final clock check finish.",pause.rawValue)
+    }
+    private var holdChoice:some View {
+        Picker(L("Pause before trigger 65"),selection:$pause) {
+            Text(L("No extra wait")).tag(ClockDetector.Pause?.none)
+            ForEach(ClockDetector.Pause.allCases,id:\.rawValue) {duration in
+                Text(L("{0} min",duration.rawValue/60)).tag(Optional(duration))
+            }
+        }
+        .disabled(rx.pilotPlan(console,.detector)==nil)
+        .accessibilityIdentifier("desk.liveRef.phase.interval")
+    }
     private var peer:FleetDevice? {console.rows.first {$0.id==rx.listenerID}}
     private var canHome:Bool {rx.pilotPlan(console,.home) != nil}
     private var source:String {rx.id.label}
     private var target:String {rx.listenerID?.label ?? "—"}
     private func action(_ mode:LivePilot.Mode,_ label:String,_ name:String,_ detail:String)->some View {
         Button(label) {
-            request=Request(mode:mode,peer:rx.listenerID,title:label,details:detail)
+            request=Request(mode:mode,peer:rx.listenerID,title:label,details:detail+(mode == .detector ? holdNotice:""),
+                            pause:mode == .detector ? pause:nil)
         }
         .frame(maxWidth:.infinity,alignment:.leading)
         .disabled(rx.pilotPlan(console,mode)==nil)
@@ -898,7 +917,7 @@ private struct LivePilotPanel:View {
             }
             let warning=L("Disconnect every cable from {0} and {1} and reserve PXI_Trig0. Only the receiving clock will be adjusted. After 128 shared triggers and a fresh clock check, Normal starts with these settings. PFI and CLK OUT stay off.",source,target)
             request=Request(mode:.detector,peer:plan.listener.id,title:title,
-                            details:warning+"\n\n"+settings,normal:plan)
+                            details:warning+"\n\n"+settings+holdNotice,normal:plan,pause:pause)
         }
         .disabled(plan==nil)
         .accessibilityIdentifier("desk.liveRef.phase.alignNormal")
@@ -950,6 +969,11 @@ private struct LivePilotPanel:View {
                        String(format:"%+.2f",post.round.difference.phasePS))).font(.caption.monospacedDigit())
                 Text(L("Drift across 128 triggers · {0} ps",String(format:"%+.2f",post.driftPS)))
                     .font(.caption.monospacedDigit())
+                if let hold=d.hold {
+                    Text(L("Both stopped · {0} s · {1} REF ticks apart",
+                           String(format:"%.3f",Double(hold.idleUS)/1e6),String(hold.referenceTicks)))
+                        .font(.caption.monospacedDigit())
+                }
                 Text(L("Pilot response {0} ps · adjustment {1} ps",String(format:"%+.1f",fit.relativeChange.phasePS),
                        String(format:"%+.2f",Double(fit.commandFS)*0.001))).font(.caption.monospacedDigit())
                 if let fine=d.refinement {
@@ -972,6 +996,7 @@ private struct LivePilotPanel:View {
                     Text(L("First disconnect both modules. Reserve PXI_Trig0 for this pair."))
                         .font(.caption).foregroundStyle(DeskColor.amber)
                     if row.supportsClockDetector && peer.supportsClockDetector && row.front==peer.front {
+                        holdChoice
                         alignAndRun
                         action(.detector,L("Align internal clocks…"),"align",
                             L("Disconnect all external cables from {0} and {1}. Reserve PXI_Trig0. The driver measures a common clock pulse, adjusts only the receiving phase, then checks 128 shared triggers. The setting is volatile. BNC inputs are not calibrated.",source,target))
@@ -1032,7 +1057,7 @@ private struct LivePilotPanel:View {
         .alert(item:$request) {q in
             Alert(title:Text(verbatim:q.title),message:Text(verbatim:q.details),
                   primaryButton:.default(Text(L("Continue"))) {
-                    if let peer=q.peer {rx.pilot(console,q.mode,expected:peer,thenNormal:q.normal)}
+                    if let peer=q.peer {rx.pilot(console,q.mode,expected:peer,thenNormal:q.normal,pause:q.pause)}
                     else {rx.restoreLocalPhase(console)}
                   },secondaryButton:.cancel())
         }

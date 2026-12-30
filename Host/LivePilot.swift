@@ -70,6 +70,11 @@ enum LivePilot {
                   d.rounds.count==controls.count-1,d.packets.count==d.rounds.count,let sealed=d.recheck,
                   d.continuity.count==d.rounds.count,d.triggers.count==controls.count+1,stability.count==1,stability[0].constant,
                   stability[0].ticksFromFirst==[Int](repeating:0,count:128) else {return nil}
+            if let hold=d.hold {
+                guard let pause=ClockDetector.Pause(rawValue:hold.seconds),
+                      let x=d.triggers[d.triggers.count-2].arms.last,let y=d.triggers.last?.arms.first,
+                      try ClockDetector.Hold(pause,x,y)==hold else {return nil}
+            }
             let timing=try ClockDetector.Continuity(d.packets[d.packets.count-1])
             guard timing.firstTick==ref.firstTick,timing.fractionalPS==ref.fractionalPS,
                   let last=d.triggers.last?.arms.last,let tx=last.sourceREF,let rx=last.listenerREF,
@@ -269,7 +274,8 @@ enum LivePilot {
     }
 
     static func run(_ a:FleetBinding,_ b:FleetBinding,_ mode:Mode,stop:StreamStop,generation:UUID,
-                    progress:@escaping @Sendable(Int)->Void={_ in})throws->Report {
+                    pause:ClockDetector.Pause?=nil,progress:@escaping @Sendable(Int)->Void={_ in})throws->Report {
+        guard pause==nil || mode == .detector else {throw LivePhaseIntent.invalid}
         let ids=[a,b]
         try SD200Plan.checkedHost()
         let gate=try LiveBusReservation(ids)
@@ -280,7 +286,7 @@ enum LivePilot {
         try validate(tx,rx,mode)
         let setup=try plan(a,b,mode:mode,band:band)
         if mode == .detector {
-            return try ClockDetector.run(setup,stop:stop,generation:generation,reservation:gate,progress:progress)
+            return try ClockDetector.run(setup,stop:stop,generation:generation,reservation:gate,pause:pause,progress:progress)
         }
         var controls=[[LivePhaseReceipt]](),rows=[Pilot.Evidence](),counts=[Int]()
         var fit:ClockDeskew.Correction?
@@ -386,9 +392,11 @@ enum LivePilot {
                       includesProbesAndAnalogPaths:mode.measures)
     }
     static func cli(_ args:[String],stop:StreamStop)throws->Report {
-        guard args.count==8,let mode=Mode(rawValue:args[7]) else {throw LivePhaseIntent.invalid}
+        guard (8...9).contains(args.count),let mode=Mode(rawValue:args[7]) else {throw LivePhaseIntent.invalid}
+        let pause=args.count==9 ? ClockDetector.Pause(argument:args[8]):nil
+        guard args.count==8 || (mode == .detector && pause != nil) else {throw LivePhaseIntent.invalid}
         let a=try LiveRefCLI.pin(args),b=try LiveRefCLI.pin([args[0]]+Array(args[4...6]))
-        return try run(a,b,mode,stop:stop,generation:FleetNative.coordinator.generation)
+        return try run(a,b,mode,stop:stop,generation:FleetNative.coordinator.generation,pause:pause)
     }
 }
 #endif

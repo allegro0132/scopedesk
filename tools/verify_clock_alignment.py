@@ -125,6 +125,31 @@ def check_events(report, packet, alignment):
                 offsetRangePS=[min(delay),max(delay)] if delay else None,measuredAperture=False)
 
 
+def check_hold(summary):
+    """Verify the pause between arms 64 and 65 against both device counters."""
+    hold = summary["hold"]
+    require(type(hold) is dict and set(hold) == {"seconds", "idleUS", "referenceTicks"} and
+            all(type(n) is int for n in hold.values()) and hold["seconds"] in (60, 300, 900) and
+            summary.get("recheck") is not None, "invalid hold request")
+    before, after = summary["triggers"][-2:]
+    x, y = before["arms"][-1], after["arms"][0]
+    require(x["sequence"] == 64 and y["sequence"] == 1 and x["hit"] and y["hit"], "hold boundary")
+    a, b = x["sourceCycle"], x["listenerCycle"]
+    c, d = y["sourceCycle"], y["listenerCycle"]
+    idle = min(c["beganUS"], d["beganUS"])-max(a["publishedUS"], b["publishedUS"])
+    lower = min(c["armedUS"], d["armedUS"])-max(a["observedUS"], b["observedUS"])
+    upper = max(c["observedUS"], d["observedUS"])-min(a["armedUS"], b["armedUS"])
+    ticks = y["sourceREF"]-x["sourceREF"]
+    goal = hold["seconds"]*1_000_000
+    margin = 4000 + goal//1000
+    require(hold["idleUS"] == idle and goal <= idle <= goal+5_000_000 and
+            idle <= lower <= upper <= goal+6_000_000, "unproven idle time")
+    require(hold["referenceTicks"] == ticks == y["listenerREF"]-x["listenerREF"] and
+            goal*625 <= ticks*4 <= (goal+6_000_000)*625 and
+            (lower-margin)*625 <= ticks*4 <= (upper+margin)*625, "counter hold interval")
+    return dict(seconds=hold["seconds"], idleUS=idle, referenceTicks=ticks)
+
+
 def adjustment(previous,fit,checks,trim,after):
     """Recompute a non-wrapping feedback step from three measurements."""
     corrected = checks[2][0]
@@ -300,6 +325,9 @@ def inspect(report):
     detail.update(follow)
     if "triggers" in summary or "reference" in summary or "firstTick" in summary["continuity"][0]:
         detail["backplane"]=check_events(report,packets[-1],summary["reference"])
+    if "hold" in summary:
+        require("backplane" in detail, "unverified hold")
+        detail["hold"]=check_hold(summary)
     return dict(source=controls[0][0]["id"]["port"],listener=controls[0][1]["id"]["port"],
                 bandMHz=(20,175,300)[controls[0][0]["words"][15]>>14],
                 beforePS=origin,trialPS=proof["pilot"]["difference"]["phasePS"],
@@ -388,12 +416,16 @@ if __name__=="__main__":
                         help="require original event headers and an independently verified backplane origin")
     parser.add_argument("--require-recheck", action="store_true",
                         help="require 33 independently measured pulses after the last 128 pairs")
+    parser.add_argument("--require-hold",type=int,choices=(60,300,900),
+                        help="require a verified interval in seconds between pairs 64 and 65")
     parser.add_argument("--follow",type=Path,nargs="+",
                         help="audit uninterrupted live-bus receipt files in capture order after alignment")
     args=parser.parse_args()
     try:
         record=json.loads(args.receipt.read_bytes())
         result=follow(record,[json.loads(p.read_bytes()) for p in args.follow]) if args.follow else inspect(record)
+        if args.require_hold is not None:
+            require(result.get("hold",{}).get("seconds")==args.require_hold,"missing or different hold duration")
         if args.require_recheck:
             require("recheckPS" in result,"missing post-trigger recheck")
         if args.require_trigger_evidence:
