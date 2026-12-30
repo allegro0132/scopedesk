@@ -989,7 +989,7 @@ static kern_return_t adjustLivePhase(PXIeClient_IVars *client,PXIeProbe *probe,I
         return kIOReturnNotReady;
     if ((q.step()==3 || q.step()==4) && book.diagnosticBus &&
         !pxieLiveStepPilot(book.acceptedBus) &&
-        (book.acceptedBus!=pxieLiveBusKey(PXIeLiveBusSource,0,0,20) ||
+        (!pxieInternalClockRoute(PXIeLiveBusSource,book.acceptedBus) ||
          !s->syncPulse.witnessed(state))) return kIOReturnNotReady;
     const auto preset=s->analog->profile.key();
     if ((preset!=pxieTomicLivePreset(1000,20) && preset!=pxieTomicLivePreset(1000,175) &&
@@ -1053,10 +1053,12 @@ static kern_return_t measureSyncPulse(PXIeClient_IVars *client,PXIeProbe *probe,
     const auto &phase=s->livePhase;
     const auto &book=s->liveRef;
     PXIeTomicTDC bounds{};
-    if (!PXIeSharedClock || !journal.accepts(t,phase,book) || !s->calibration || !s->calibration->ok() ||
+    const auto preset=pxieLiveIOPreset(book.acceptedBus);
+    if (!preset || !s->analog || s->analog->profile.key()!=preset ||
+        !PXIeSharedClock || !journal.accepts(t,phase,book) || !s->calibration || !s->calibration->ok() ||
         !pxieTomicTDC(s->calibration->image,sizeof s->calibration->image,&bounds) ||
         bounds.minCode<60 || bounds.maxCode>200 ||
-        !idleCheckAllowed(client,s,t.role()!=0,pxieTomicLivePreset(1000,20)) ||
+        !idleCheckAllowed(client,s,t.role()!=0,preset) ||
         !s->recordings.canMap() || client->toneBurst) return kIOReturnNotReady;
 
     cp::Gate bridge{};

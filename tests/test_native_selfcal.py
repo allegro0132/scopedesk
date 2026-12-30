@@ -5,7 +5,7 @@ import json
 import math
 import unittest
 
-from tools.verify_native_selfcal import compute, decode, from_cache, lane_summary, verify
+from tools.verify_native_selfcal import compute, decode, from_cache, lane_summary, training, verify
 
 
 def example(band=20, full=True):
@@ -59,6 +59,29 @@ def sensor(ordinal, sequence, code=1):
 
 
 class NativeSelfCal(unittest.TestCase):
+    def test_training_limits(self):
+        for b in (20, 175, 300):
+            edge = example(b)["edges"][1]
+            for bias in (10.0, 22.5, 23.0):
+                rows = deepcopy(edge["points"][:9])
+                for row in rows:
+                    for key in ("evenMV", "oddMV", "beforeMV", "afterMV"):
+                        row[key] += bias-10
+                ok = bias <= 22.5
+                fit = dict(residualsMV=[bias]*9, levelMediansMV=[bias]*3, medianMV=bias,
+                           maximumDeviationMV=0., maximumLevelDeviationMV=0., withinBiasLimit=ok,
+                           withinSpreadLimit=True, withinLevelLimit=True, passed=ok)
+                doc = dict(module=edge["id"], points=rows, fit=fit, verifiedUnmap=True, savedCorrection=False)
+                check = training(doc)
+                self.assertEqual(check["fit"]["passed"], ok)
+                self.assertEqual(check["bandwidthMHz"], b)
+                self.assertRaises(ValueError, training, dict(doc, savedCorrection=True))
+                self.assertRaises(ValueError, training, dict(doc, fit=dict(fit, passed=not ok)))
+                self.assertRaises(ValueError, training, dict(doc, points=rows[::-1]))
+                self.assertRaises(ValueError, training, dict(doc, points=rows[:-1]))
+                rows[-1]["bandMHz"] = 175 if b != 175 else 300
+                self.assertRaises(ValueError, training, doc)
+
     def test_expected_and_cache(self):
         cache = {}
         for band in (20, 175, 300):

@@ -1,0 +1,279 @@
+{
+  "driver": 372,
+  "liveProtocol": 15,
+  "mode": "disconnected internal DC transitions",
+  "rangeVpp": 1,
+  "inputOhm": 1000000,
+  "bandMHz": 175,
+  "sampleRate": 2500000000,
+  "trainingLevelsMV": [
+    -40,
+    0,
+    40,
+    0,
+    40,
+    -40,
+    40,
+    -40,
+    0
+  ],
+  "limitsMV": {
+    "absoluteMedian": 22.5,
+    "maximumDeviation": 7,
+    "maximumLevelDeviation": 4
+  },
+  "fitOnly": true,
+  "applied": false,
+  "measurements": [
+    {
+      "port": 2,
+      "channel": 0,
+      "edge": "rising",
+      "levelMediansMV": [
+        0.6878,
+        -0.0155,
+        1.532
+      ],
+      "maximumDeviationMV": 1.182,
+      "maximumLevelDeviationMV": 1.0971,
+      "medianMV": 1.0816,
+      "passed": true,
+      "residualsMV": [
+        0.6878,
+        -0.0155,
+        1.0816,
+        -0.1004,
+        1.9088,
+        1.4229,
+        1.532,
+        0.021,
+        1.552
+      ],
+      "withinBiasLimit": true,
+      "withinLevelLimit": true,
+      "withinSpreadLimit": true
+    },
+    {
+      "port": 2,
+      "channel": 0,
+      "edge": "falling",
+      "levelMediansMV": [
+        11.3363,
+        17.5551,
+        -1.7543
+      ],
+      "maximumDeviationMV": 13.0197,
+      "maximumLevelDeviationMV": 12.2453,
+      "medianMV": 10.491,
+      "passed": false,
+      "residualsMV": [
+        11.3363,
+        10.491,
+        -0.4446,
+        19.1319,
+        -1.7543,
+        2.2699,
+        -2.5287,
+        18.684,
+        17.5551
+      ],
+      "withinBiasLimit": true,
+      "withinLevelLimit": false,
+      "withinSpreadLimit": false
+    },
+    {
+      "port": 2,
+      "channel": 1,
+      "edge": "rising",
+      "levelMediansMV": [
+        3.5624,
+        3.3452,
+        3.8447
+      ],
+      "maximumDeviationMV": 0.7352,
+      "maximumLevelDeviationMV": 0.2823,
+      "medianMV": 3.5624,
+      "passed": true,
+      "residualsMV": [
+        4.2028,
+        3.3452,
+        3.9274,
+        2.8272,
+        3.7039,
+        3.5624,
+        3.8447,
+        3.0154,
+        3.4193
+      ],
+      "withinBiasLimit": true,
+      "withinLevelLimit": true,
+      "withinSpreadLimit": true
+    },
+    {
+      "port": 2,
+      "channel": 1,
+      "edge": "falling",
+      "levelMediansMV": [
+        17.3624,
+        4.3305,
+        -10.2627
+      ],
+      "maximumDeviationMV": 16.7902,
+      "maximumLevelDeviationMV": 15.9929,
+      "medianMV": 1.3695,
+      "passed": false,
+      "residualsMV": [
+        18.1598,
+        -0.2085,
+        -11.2094,
+        4.3305,
+        -7.947,
+        1.3695,
+        -10.2627,
+        17.3624,
+        11.1057
+      ],
+      "withinBiasLimit": true,
+      "withinLevelLimit": false,
+      "withinSpreadLimit": false
+    },
+    {
+      "port": 3,
+      "channel": 0,
+      "edge": "rising",
+      "levelMediansMV": [
+        9.21,
+        9.2807,
+        10.0166
+      ],
+      "maximumDeviationMV": 1.1522,
+      "maximumLevelDeviationMV": 0.5203,
+      "medianMV": 9.4963,
+      "passed": true,
+      "residualsMV": [
+        8.5916,
+        9.7937,
+        10.0166,
+        8.3441,
+        10.1401,
+        9.21,
+        9.7846,
+        9.4963,
+        9.2807
+      ],
+      "withinBiasLimit": true,
+      "withinLevelLimit": true,
+      "withinSpreadLimit": true
+    },
+    {
+      "port": 3,
+      "channel": 0,
+      "edge": "falling",
+      "levelMediansMV": [
+        10.6874,
+        5.7589,
+        1.552
+      ],
+      "maximumDeviationMV": 8.3236,
+      "maximumLevelDeviationMV": 4.9285,
+      "medianMV": 5.7589,
+      "passed": false,
+      "residualsMV": [
+        14.0825,
+        10.5078,
+        1.2189,
+        1.225,
+        1.552,
+        7.2231,
+        1.7276,
+        10.6874,
+        5.7589
+      ],
+      "withinBiasLimit": true,
+      "withinLevelLimit": false,
+      "withinSpreadLimit": false
+    },
+    {
+      "port": 3,
+      "channel": 1,
+      "edge": "rising",
+      "levelMediansMV": [
+        -6.7975,
+        -6.6448,
+        -7.4697
+      ],
+      "maximumDeviationMV": 1.5016,
+      "maximumLevelDeviationMV": 0.7715,
+      "medianMV": -6.6981,
+      "passed": true,
+      "residualsMV": [
+        -6.7975,
+        -5.7579,
+        -6.4024,
+        -6.6448,
+        -8.1997,
+        -7.3588,
+        -7.4697,
+        -6.1688,
+        -6.6981
+      ],
+      "withinBiasLimit": true,
+      "withinLevelLimit": true,
+      "withinSpreadLimit": true
+    },
+    {
+      "port": 3,
+      "channel": 1,
+      "edge": "falling",
+      "levelMediansMV": [
+        -3.6844,
+        -15.6044,
+        -19.9479
+      ],
+      "maximumDeviationMV": 18.7377,
+      "maximumLevelDeviationMV": 10.4589,
+      "medianMV": -14.1433,
+      "passed": false,
+      "residualsMV": [
+        -7.1007,
+        -15.6044,
+        -12.2861,
+        -14.1433,
+        -19.9479,
+        -3.6844,
+        -20.1006,
+        4.5943,
+        -18.5671
+      ],
+      "withinBiasLimit": true,
+      "withinLevelLimit": false,
+      "withinSpreadLimit": false
+    }
+  ],
+  "separateDC": {
+    "port": 2,
+    "verifiedInSeries": 7,
+    "failedArm": 155,
+    "verifiedThrough": 154,
+    "source": 1,
+    "edge": "falling",
+    "levelMV": 40,
+    "otherChannelDCSlot": 5,
+    "seenStates": [
+      5,
+      10
+    ],
+    "triggerStepSent": false,
+    "transfers": 0,
+    "timestampBytes": 0,
+    "pciCommandAfter": 0,
+    "heldMappings": false,
+    "completeReleaseVerified": false,
+    "outcome": "fault"
+  },
+  "otherPort": {
+    "port": 3,
+    "verifiedThrough": 36,
+    "ready": true
+  }
+}

@@ -101,6 +101,12 @@ static inline uint32_t pxieLiveBusKey(uint32_t role,uint32_t source,uint32_t fil
     return (role==1 ? 0x53ac0000u:0x53ca0000u)|(preset&0xc000u)|source|(filter<<2);
 }
 
+// A paired TDC measurement preserves the already prepared 1 Vpp,
+// high impedance preset. Reject all pin, event and filter modifiers.
+static inline int pxieInternalClockRoute(uint32_t role,uint32_t key) {
+    return key!=UINT32_MAX && key==pxieLiveBusKey(role,0,0,pxieLiveIOBand(key));
+}
+
 // Disconnected diagnostic only. The opposite channel holds a known
 // internal bias while the selected comparator crosses its normal step.
 // 1..5 select -125, -62.5, 0, +62.5 and +125 mV at the ADC input.

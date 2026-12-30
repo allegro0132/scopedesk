@@ -207,6 +207,32 @@ enum LiveRefRun {
             return try client.temperature(lease:lease,first:&first)
         }
     }
+    /// Stop after the three-level fit, before a correction could be
+    /// selected, saved, or sent. Still require the normal release checks.
+    static func training(_ id:FleetBinding,source:LiveRefComparator,band:UInt32?,
+                         stop:StreamStop,generation:UUID)throws->[LiveRefAlignment.Point] {
+        guard source.valid,LiveRefIO.calibrationBand(band) else {throw LiveRefAlignment.invalid}
+        return try inspect(id,generation:generation) {client,lease in
+            guard !stop.requested,!lease.cancelled(id),
+                  let row=try Chassis.scan().fleetDevices().first(where:{$0.id==id}),
+                  row.supportsInternalCal,row.liveRefAvailable,row.livePhaseStep==0,
+                  row.front==LiveRefIO(bandMHz:band).frontPreset else {throw SD200Plan.changed}
+            let run=LiveRefCalibrationRun(id,source:source,bandMHz:band)
+            var points=[LiveRefAlignment.Point]()
+            var hash:String?
+            try client.liveReference(run.first,lease:lease,stop:stop,calibration:run) {f in
+                guard let digest=f.tableSHA256,digest.utf8.count==64,hash==nil || hash==digest,
+                      points.count<LiveRefAlignment.fit.count,
+                      f.settings==run.request(LiveRefAlignment.fit[points.count]) else {throw SD200Plan.changed}
+                hash=digest
+                points.append(try LiveRefAlignment.Point.measure(f))
+                return points.count<LiveRefAlignment.fit.count && !stop.requested
+            }
+            guard !stop.requested,!lease.cancelled(id),run.result==nil,points.count==LiveRefAlignment.fit.count,
+                  try Chassis.driverBinding(id.registryID)==id.serviceID else {throw LiveRefAlignment.invalid}
+            return points
+        }
+    }
     private static func inspect<T>(_ id:FleetBinding,generation:UUID,
                                     operation:(TopazClient,FleetCoordinator.Lease)throws->T)throws->T {
         try SD200Plan.checkedHost()
@@ -467,6 +493,24 @@ enum LiveRefCLI {
         let frontIO:LiveRefIO?
         let triggerSource:String
     }
+    struct TrainingReport:Encodable {
+        let module:FleetBinding
+        let points:[LiveRefAlignment.Point]
+        let fit:LiveRefAlignment.FitCheck
+        let verifiedUnmap=true
+        let savedCorrection=false
+    }
+    static func training(_ args:[String],stop:StreamStop)throws->TrainingReport {
+        guard (6...7).contains(args.count),args[0]=="live-ref-fit-disconnected",
+              ["0","1"].contains(args[4]),["rising","falling"].contains(args[5])
+        else {throw LiveRefAlignment.invalid}
+        let band=try calibrationBand(args,comparator:true)
+        let id=try pin(args)
+        let source=LiveRefComparator(input:args[4]=="1" ? 1:0,rising:args[5]=="rising")
+        let points=try LiveRefRun.training(id,source:source,band:band,stop:stop,
+                                          generation:FleetNative.coordinator.generation)
+        return TrainingReport(module:id,points:points,fit:try LiveRefAlignment.FitCheck(points))
+    }
     struct AlignmentReport:Encodable {
         let module:FleetBinding
         let correction:LiveRefCorrection
@@ -529,7 +573,8 @@ enum LiveRefCLI {
                               batch:bench || fast,traverse:span)
         var options=args.dropFirst(9)
         if let last=options.last,let band=["band175":175,"band300":300][last] {
-            guard fast || bench else {throw LiveRefFrame.invalid}
+            guard fast || bench || (span && args.count==10 && points==65536 && cycles==1)
+            else {throw LiveRefFrame.invalid}
             io.bandMHz=UInt32(band)
             options=options.dropLast()
         }

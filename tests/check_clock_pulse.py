@@ -510,3 +510,31 @@ for path,val in [
         continue
     raise AssertionError(path)
 print("Clock feedback: 132 pulse pairs, 144 triggers, 5 command proofs and damaged results passed")
+
+for band,mask in ((20,0),(175,0x4000),(300,0x8000)):
+    bound=deepcopy(refined)
+    for cs in bound["controls"]:
+        for c in cs:
+            c["words"][14]|=mask
+            c["words"][15]|=mask
+    for packet in bound["detector"]["packets"]:
+        for r in packet["reports"]:
+            for s in r["samples"]:
+                s["words"][14]+=1<<24
+    for doc in bound["detector"]["triggers"]:
+        doc["bandMHz"]=band
+        for row in doc["arms"]:
+            for j,side in enumerate(("source","listener")):
+                row["ab"[j]]["code"]|=mask
+                w=row[side+"Header"]
+                w[28]=hex(int(w[28],0)|(mask<<32))
+    assert inspect(bound)["bandMHz"]==band
+    for cs in bound["controls"]:
+        cs[1]["words"][15]^=0x4000
+        try:
+            inspect(bound)
+        except ValueError:
+            cs[1]["words"][15]^=0x4000
+            continue
+        raise AssertionError("allowed mismatched filters")
+print("Calibrated high-impedance clocks: paired 20 / 175 / 300 MHz receipts passed")

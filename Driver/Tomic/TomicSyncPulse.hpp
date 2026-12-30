@@ -71,7 +71,7 @@ struct Session {
             (o.role==PXIeLiveBusSource || o.role==PXIeLiveBusListener) &&
             j.diagnosticBus==(o.role==PXIeLiveBusSource) &&
             pxieLiveBusRole(j.acceptedBus)==o.role && j.busListener && j.busReadyUS &&
-            j.acceptedBus==pxieLiveBusKey(o.role,0,0,20);
+            pxieInternalClockRoute(o.role,j.acceptedBus) && (t.role() || pxieLiveIOBand(j.acceptedBus)==20);
     }
     uint64_t prior(uint64_t latest) const {return reference>latest ? reference:latest;}
     bool finish(Token t,uint64_t start,uint64_t next) {

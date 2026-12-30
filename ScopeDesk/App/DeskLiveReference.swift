@@ -710,7 +710,7 @@ private final class LiveBusCollector:@unchecked Sendable {
     }
     private static var pending:Request?
     static func prepare(_ args:[String])throws {
-        guard pending==nil,args.count==12,args.first=="desk-live-bus" else {throw LiveRefFrame.invalid}
+        guard pending==nil,(12...13).contains(args.count),args.first=="desk-live-bus" else {throw LiveRefFrame.invalid}
         try SD200Plan.checkedHost()
         let lead=try LiveRefCLI.pin(args)
         let peer=try LiveRefCLI.pin([args[0]]+Array(args[4...6]))
@@ -718,7 +718,7 @@ private final class LiveBusCollector:@unchecked Sendable {
     }
     static func request(_ args:[String],_ a:FleetBinding,_ b:FleetBinding)throws->Request {
         let plan=try plan(args,a,b)
-        return Request(plan:plan,align:args.last=="align-disconnected-normal")
+        return Request(plan:plan,align:args[11]=="align-disconnected-normal")
     }
     static func take()->Request? {
         defer {pending=nil}
@@ -729,9 +729,12 @@ private final class LiveBusCollector:@unchecked Sendable {
             Int(args[i])==id.port && args[i+1].hasPrefix("0x") &&
             UInt64(args[i+1].dropFirst(2),radix:16)==id.registryID && UInt64(args[i+2])==id.serviceID
         }
-        guard args.count==12,args.first=="desk-live-bus",["normal","align-disconnected-normal"].contains(args[11]),
+        guard (12...13).contains(args.count),args.first=="desk-live-bus",
+              args.count==12 || ["band175","band300"].contains(args[12]),
+              ["normal","align-disconnected-normal"].contains(args[11]),
               pinned(a,1),pinned(b,4),["0","1"].contains(args[7]) else {throw LiveRefFrame.invalid}
-        let cmd=["live-bus"]+Array(args[1...10])+["1","pre50"]
+        var cmd=["live-bus"]+Array(args[1...10])+["1","pre50"]
+        if args.count==13 {cmd.append(args[12])}
         let (bus,_)=try LiveBusCLI.parse(cmd,lead:a,peer:b)
         return bus
     }
@@ -740,7 +743,7 @@ private final class LiveBusCollector:@unchecked Sendable {
         guard console.availableForBus(plan),receiver.id==s.id,!receiver.running,
               receiver.history.attempts==0,!receiver.outputUncertain,!receiver.balanceUnconfirmed,
               !s.diagnostic,!s.io.drives,s.io.source == .local,s.hold,s.batch,
-              s.io.clockInput==nil,s.io.bandMHz==nil,s.quarter==2,!s.dual else {throw SD200Plan.changed}
+              s.io.clockInput==nil,s.io.bandMHz==receiver.io.bandMHz,s.quarter==2,!s.dual else {throw SD200Plan.changed}
         receiver.selectConnector(s.input)
         receiver.rising=s.rising
         receiver.steps=s.steps
@@ -932,7 +935,7 @@ private struct LivePilotPanel:View {
                 if row.livePhaseStep==0 && peer.livePhaseStep==0 {
                     Text(L("First disconnect both modules. Reserve PXI_Trig0 for this pair."))
                         .font(.caption).foregroundStyle(DeskColor.amber)
-                    if row.supportsClockDetector && peer.supportsClockDetector && row.front?.bandMHz==20 {
+                    if row.supportsClockDetector && peer.supportsClockDetector && row.front==peer.front {
                         action(.detector,L("Align internal clocks…"),"align",
                             L("Disconnect all external cables from {0} and {1}. Reserve PXI_Trig0. The driver measures a common clock pulse, adjusts only the receiving phase, then checks 128 shared triggers. The setting is volatile. BNC inputs are not calibrated.",source,target))
                         Text(L("Backplane only. Analog input and probe delays are not measured."))

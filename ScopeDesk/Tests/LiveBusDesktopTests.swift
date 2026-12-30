@@ -199,7 +199,12 @@ extension FleetDesktopTests {
             internalClock.source.input==1 && !internalClock.source.rising && internalClock.source.steps==16 &&
             !internalClock.source.io.drives && !internalClock.listener.io.drives &&
             internalClock.source.io.key==0x53ac0000 && internalClock.listener.io.key==0x53ca0000)
-        for band in [175,300] {requireFailure {try LivePilot.plan(leader,peer,mode:.detector,band:band)}}
+        for band in [175,300] {
+            let paired=try LivePilot.plan(leader,peer,mode:.detector,band:band)
+            precondition(paired.source.io.bandwidth==band && paired.listener.io.bandwidth==band)
+            precondition(!paired.source.io.drives && !paired.listener.io.drives && paired.source.diagnostic)
+        }
+        for bad in [0,100,500] {requireFailure {try LivePilot.plan(leader,peer,mode:.detector,band:bad)}}
         precondition(setup.source.io.key==PXIeLivePilotRoute && setup.source.io.clockOut)
         precondition(!setup.listener.io.drives && !passive.source.io.drives && !initial.source.io.drives)
         requireFailure {try LivePilot.plan(leader,peer,mode:.board,band:175)}
@@ -597,17 +602,17 @@ extension FleetDesktopTests {
         let v:[UInt64]=[UInt64(PXIeStampAPI),q.id.registryID,try q.token(1),q.reference,
                        pair(q.ordinal,q.code),pair(73,171),pair(305298,98),pair(12000,1300),
                        2<<61|start,3<<61|ref,7<<61|(ref+195),5<<61|delayed,4<<61|519,
-                       pair(3,21),pair(0x09027fff,0x420),q.sessionUS]
+                       pair(3,21),pair(0x0a027fff,0x420),q.sessionUS]
         func parse(_ x:[UInt64])throws->SyncPulseReading {
             try SyncPulseReading(x,intent:q,index:1,bounds:scale,after:q.reference)
         }
         let x=try parse(v)
         precondition(x.rawCode==101 && x.phase==5 && !x.clipped && x.reference==ref && x.units==305298)
         var noEcho=v
-        noEcho[14]=pair(0x09007fff,0x420)
+        noEcho[14]=pair(0x0a007fff,0x420)
         let silent=try parse(noEcho)
         precondition(x.armEcho==2 && silent.armEcho==0)
-        for proof in [0x7fff,0x09017fff,0x09037fff,0x09047fff,0x08027fff,0x06027fff,0x07027fff] {
+        for proof in [0x7fff,0x0a017fff,0x0a037fff,0x0a047fff,0x09027fff,0x08027fff,0x06027fff,0x07027fff] {
             var invalid=v;invalid[14]=pair(proof,0x420)
             requireFailure {try parse(invalid)}
         }
@@ -630,12 +635,22 @@ extension FleetDesktopTests {
         requireFailure {try SyncPulseReading(v,intent:q,index:2,bounds:scale,after:q.reference)}
         requireFailure {try SyncPulseReading(v,intent:q,index:1,bounds:scale,after:start)}
         requireFailure {try SyncPulseReading(v,intent:q,index:1,bounds:74...171,after:1)}
+        for band in [175,300] {
+            var banded=p
+            banded["LiveRefBand"]=band
+            requireFailure {try SyncPulseIntent(banded,id:id,source:source,paired:true)}
+            banded["LiveBusHit"]=Int(pxieLiveBusKey(source ? 1:2,0,0,UInt32(band)))
+            banded["LiveRefIO"]=banded["LiveBusHit"]
+            let choice=try SyncPulseIntent(banded,id:id,source:source,paired:true)
+            precondition(choice.role==q.role)
+            requireFailure {try SyncPulseIntent(banded,id:id,source:source)}
+        }
         let dual=try SyncPulseIntent(p,id:id,source:source,paired:true)
         for audible in [false,true] {
             var msg=v
             let echo=audible ? (source ? 2:8):0
             let route=(source ? (audible ? 0x50:0x10):0x20)|echo
-            msg[14]=pair(0x09007fff|(route<<16),0x420)
+            msg[14]=pair(0x0a007fff|(route<<16),0x420)
             msg[2]=try dual.token(1)
             let read=try SyncPulseReading(msg,intent:dual,index:1,bounds:scale,after:q.reference)
             precondition(read.armEcho==echo && read.txEcho==(source && audible ? 0x102:0))
@@ -803,7 +818,15 @@ extension FleetDesktopTests {
             requireFailure {try DeskBusStartup.plan(bad,leader,peer)}
         }
         requireFailure {try DeskBusStartup.plan(Array(cmd.dropLast()),leader,peer)}
-        requireFailure {try DeskBusStartup.plan(cmd+["clk-out"],leader,peer)}
+        for band in [175,300] {
+            let normal=try DeskBusStartup.request(cmd+["band"+String(band)],leader,peer)
+            let calibrated=try DeskBusStartup.request(Array(cmd.dropLast())+["align-disconnected-normal","band"+String(band)],leader,peer)
+            precondition(!normal.align && normal.plan.source.io.bandwidth==band && calibrated.align)
+            precondition(calibrated.plan==normal.plan && normal.plan.listener.io.bandwidth==band)
+        }
+        for invalid in ["clk-out","band500","band20","pair","trig",""] {
+            requireFailure {try DeskBusStartup.plan(cmd+[invalid],leader,peer)}
+        }
         requireFailure {try DeskBusStartup.plan(cmd,peer,leader)}
         let cards=[leader,peer].map {id -> FleetDevice in
             var d=FleetDevice(id:id,state:.ready,referenceLocked:true,canReset:true,detail:"",version:364)

@@ -67,8 +67,8 @@ enum FleetDesktopTests {
         p.merge(fields) {_,v in v}
         return F.card(port,entry:UInt64(300+port),service:service,bus:bus,fields:p)
     }
-    static func requireFailure<T>(_ action:()throws->T) {
-        do {_=try action();fatalError("Unexpected device eligibility")} catch {}
+    static func requireFailure<T>(file:StaticString=#fileID,line:UInt=#line,_ action:()throws->T) {
+        do {_=try action();fatalError("Unexpected device eligibility",file:file,line:line)} catch {}
     }
 
     static func awaitState(_ predicate:()->Bool) async throws {

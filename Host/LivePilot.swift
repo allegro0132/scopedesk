@@ -192,7 +192,7 @@ enum LivePilot {
     }
 
     static func plan(_ a:FleetBinding,_ b:FleetBinding,mode:Mode,band:Int)throws->LiveBusPlan {
-        guard [20,175,300].contains(band),band==20 || (!mode.output && mode != .detector) else {throw LivePhaseIntent.invalid}
+        guard [20,175,300].contains(band),band==20 || !mode.output else {throw LivePhaseIntent.invalid}
         if mode.output {return try LiveBusPlan.clockPilot(a,listener:b)}
         if mode.internalStep {return try LiveBusPlan.stepPilot(a,listener:b,band:band==20 ? nil:UInt32(band))}
         let prepare=mode == .prepare || mode == .stability || mode == .detector
@@ -252,7 +252,7 @@ enum LivePilot {
               tx.outputNotice==nil,rx.outputNotice==nil,tx.adcCheckNotice==nil,rx.adcCheckNotice==nil
         else {throw LivePhaseIntent.invalid}
         if mode == .detector {
-            guard tx.supportsClockDetector,rx.supportsClockDetector,preset.bandMHz==20 else {throw LivePhaseIntent.invalid}
+            guard tx.supportsClockDetector,rx.supportsClockDetector,[20,175,300].contains(preset.bandMHz) else {throw LivePhaseIntent.invalid}
         }
         if mode == .prepare || mode == .detector {
             guard tx.livePhaseStep==0,rx.livePhaseStep==0 else {throw LivePhaseIntent.invalid}

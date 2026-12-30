@@ -70,6 +70,7 @@ def check_events(report, packet, alignment):
         audit(doc)
         require(doc["input"]=="CH 1" and not doc["rising"] and doc["programmedMV"]==40 and
                 doc["points"]==4096 and doc["segments"]==1 and doc["diagnostic"] and
+                doc["bandMHz"]==(20,175,300)[report["controls"][0][0]["words"][15]>>14] and
                 all(doc[side]==report[side] for side in CYCLES), "different setup")
         for row in doc["arms"]:
             require(row["hit"] and not row["partial"] and not row["cancelled"], "incomplete digital pair")
@@ -182,6 +183,7 @@ def inspect(report):
             if k:
                 p=controls[k-1][i]
                 require(c["previous"]==p["code"] and c["sequence"]==p["sequence"]+1 and
+                        c["words"][15]==p["words"][15] and
                         c["ordinal"]==p["ordinal"]+(128 if k==n else 4) and
                         all(c[name]==p[name] for name in ("id","role","zero","stepAS","sessionUS","tableSHA256")),
                         "stale or switched controls")
@@ -194,7 +196,7 @@ def inspect(report):
         for side in range(2):
             d=data["phase"][side]
             row=rounds[k][("source","listener")[side]]
-            require(stamps[side][-1] in (8,9) and controls[k+1][side]["reference"]>stamps[side][3] and
+            require(stamps[side][-1] in (8,9,10) and controls[k+1][side]["reference"]>stamps[side][3] and
                     row["count"]==32, "missing detector sequence")
             if k:
                 require(stamps[side][:3]==checks[k-1][1][side][:3] and stamps[side][4:]==checks[k-1][1][side][4:]
@@ -250,7 +252,7 @@ def inspect(report):
         actual,motion=adjustment(actual,fit,checks,trim,controls[3][1])
         movements.append(motion)
         end=checks[-1][0]["difference"]
-    if checks[0][1][0][-1]==9:
+    if checks[0][1][0][-1]>=9:
         require("triggers" in summary and "reference" in summary, "missing event evidence")
         for i,motion in enumerate(movements):
             a,b=summary["continuity"][i:i+2]
@@ -264,6 +266,7 @@ def inspect(report):
     if "triggers" in summary or "reference" in summary or "firstTick" in summary["continuity"][0]:
         detail["backplane"]=check_events(report,packets[-1],summary["reference"])
     return dict(source=controls[0][0]["id"]["port"],listener=controls[0][1]["id"]["port"],
+                bandMHz=(20,175,300)[controls[0][0]["words"][15]>>14],
                 beforePS=origin,trialPS=proof["pilot"]["difference"]["phasePS"],
                 responsePS=proof["relativeChange"]["phasePS"],commandFS=command,
                 heldCode=controls[-1][1]["code"],finalPS=end["phasePS"],blocksPS=end["blocksPS"],

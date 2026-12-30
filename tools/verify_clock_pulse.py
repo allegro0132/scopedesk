@@ -35,6 +35,10 @@ def phase_pair(controls):
     require(all(type(r) is dict and "sessionUS" in r for r in controls),
             "missing phase session (legacy receipts cannot establish a common epoch)")
     identity(a["id"], b["id"])
+    require(all(type(r["words"]) is list and len(r["words"])==16 for r in (a,b)), "control words")
+    preset = a["words"][15]
+    require(preset in (1000,1000|0x4000,1000|0x8000) and b["words"][15]==preset, "mixed input filters")
+    band = preset&0xc000
     require(a["sessionUS"]==b["sessionUS"] and a["step"]==b["step"], "different phase sessions")
     for role, r in enumerate(controls, 1):
         step = r["step"]
@@ -71,7 +75,7 @@ def phase_pair(controls):
         command = pack(200000+fs,0x414c4700|(3 if step==6 else step))
         words = [0x51600130,r["id"]["registryID"],command,r["reference"],pack(zero,slope),
                  pack(prior,code),pack(reads,writes),pack(ready,2),r["elapsedUS"],0x100000001,
-                 0,0,ticket,pack(previous,r["sequence"]),0x53ac0000 if role==1 else 0x53ca0000,1000]
+                 0,0,ticket,pack(previous,r["sequence"]),(0x53ac0000 if role==1 else 0x53ca0000)|band,preset]
         require(r["words"]==words and all(uint(w) for w in r["words"]), "phase wire receipt")
 
 
@@ -87,7 +91,7 @@ def reading(obj, r, bounds, index, previous, paired=False):
     elapsed, master = v[7]&MASK, v[7]>>32
     echo,tx,protocol = (v[14]>>16)&15, obj.get("txEcho",0), (v[14]>>24)&255
     polls, checks = v[13]&MASK, v[13]>>32
-    if protocol in (8,9):
+    if protocol in (8,9,10):
         after,delay=polls>>16&15,polls>>20
         require(integer(obj.get("latchAfter"),after,after) and integer(obj.get("latchUS"),delay,delay)
                 and ((not after and not delay) or (role==2 and 5<=delay<1000 and after in (5,6,10)
@@ -95,8 +99,9 @@ def reading(obj, r, bounds, index, previous, paired=False):
         polls &= 65535
     require(0<master<50000 and master<=elapsed<500000 and 3<=polls<=128 and 21<=checks<=2688, "budget")
     seen = v[14]>>32
-    require((protocol in (7,8,9) and type(obj.get("txEcho")) is int and (not tx or (tx==0x102 and role==1))) or
+    require((protocol in (7,8,9,10) and type(obj.get("txEcho")) is int and (not tx or (tx==0x102 and role==1))) or
             (protocol==6 and not paired and "txEcho" not in obj), "ticket protocol")
+    require(r["words"][15]==1000 or (paired and protocol==10), "unexpected filter on pulse")
     proof=echo|(role<<4)|(64 if tx else 0)
     require(echo in (0,8 if role==2 else 2) and v[14]&MASK==(protocol<<24)|(proof<<16)|0x7fff
             and seen&0x420==0x420 and not seen&~0x468, "incomplete")
@@ -189,7 +194,7 @@ def audit(controls, reports):
                 echoes.add((s["armEcho"],s.get("txEcho"),(s["words"][14]>>24)&255))
         require(len(echoes)==1, "arm echo changed")
         arm,tx,version=echoes.pop()
-        require(r["step"]<3 or (version in (8,9) and (r["step"]!=6 or version==9) and len(values)==33), "unwitnessed correction")
+        require(r["step"]<3 or (version in (8,9,10) and (r["step"]!=6 or version>=9) and len(values)==33), "unwitnessed correction")
         result.append(dict(port=r["id"]["port"],role=r["role"],count=len(values),clipped=clips,armEcho=arm,txEcho=tx,protocol=version,
                            rawRange=[min(codes),max(codes)],meanPS=mean(values),
                            # tChuckDriverClient adds 100 ns to a zero-extended

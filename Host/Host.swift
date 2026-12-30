@@ -172,7 +172,7 @@ enum PXIeHost {
         help += "\nPXIeHost desk                         Open the bundled ScopeDesk with direct local driver access"
         help += "\nPXIeHost module-status                Inspect the published module inventory without opening a driver connection"
         help += "\nPXIeHost desk-trigger                 Open the Live hardware trigger window without arming a card"
-        help += "\nPXIeHost desk-live-bus <source port ID service> <listener port ID service> 0|1 rising|falling <mV> <points> normal|align-disconnected-normal    Start Normal for an idle 20 MHz pair. For alignment only, first disconnect all cables and reserve PXI_Trig0"
+        help += "\nPXIeHost desk-live-bus <source port ID service> <listener port ID service> 0|1 rising|falling <mV> <points> normal|align-disconnected-normal [band175|band300]    Start Normal for a ready pair with matching input filters. For alignment only, first disconnect all cables and reserve PXI_Trig0"
         help += "\nPXIeHost module-prepare-disconnected <port> <0xentryID> <serviceID> [band175|band300]    Prepare 1 Vpp DC, 1 MΩ with all cables removed. Defaults to 20 MHz."
         help += "\nPXIeHost module-reset <port> <0xentryID> <serviceID>    Release a single idle module"
         help += "\nPXIeHost module-output <port> <0xentryID> <serviceID> pfi1-1k|clk-out    Up to 4 s on one idle 5160. High-impedance loads only. Ctrl-C stops."
@@ -197,9 +197,10 @@ enum PXIeHost {
         help += "\nPXIeHost live-ref-fast <port> <0xentryID> <serviceID> 0|1|trig|pfi0|pfi1|pfi0-tdc rising|falling <mV|ttl> 4096|16384|65536 <1..1000 arms>    Ctrl-C requests STOP."
         help += "\nFront I/O requires pre25|pre50|pre75. Use ttl for a digital input. TRIG uses 25 mV steps. Append [reject-hf|reject-lf] [out0:EVENT|out1:EVENT] [clk-out] [band175|band300] last. Match the prepared bandwidth, including for disconnected benchmarks. Outputs are active during acquisition only."
         help += "\nEVENT is advance-ready, start-ready, started, done, end-record, arm-ready, reference-ready, acquisition-running, acquisition-active or reference-trigger. The last requires CH 0/1, TRIG or pfi0-tdc."
-        help += "\nPXIeHost live-ref-span-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-60..60 mV> 4096|16384|65536 1    Full internal offset transition with all cables disconnected."
+        help += "\nPXIeHost live-ref-span-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-60..60 mV> 4096|16384|65536 1 [band175|band300]    Full internal offset transition with all cables disconnected. Wide filters require 65536 points and default hysteresis."
         help += "\nPXIeHost module-self-calibrate-disconnected <port> <0xentryID> <serviceID> [band175|band300]    All cables removed. Verify four ADC lanes and four comparator directions, with calibration bound to this service only."
         help += "\nPXIeHost module-adc-calibrate-disconnected <port> <0xentryID> <serviceID> [band175|band300]    All cables removed. ADC-only check with five internal levels. No EEPROM writes."
+        help += "\nPXIeHost live-ref-fit-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling [band175|band300]    Nine disconnected steps. Report fit diagnostics without saving a correction."
         help += "\nPXIeHost live-ref-calibrate-disconnected <port> <0xentryID> <serviceID> [0|1 rising|falling] [band175|band300]    Verify one comparator with 54 disconnected transitions (default CH 1 falling). Passive requests within ±40 mV use the result on this binding."
         help += "\nPXIeHost live-ref-bench-disconnected <port> <0xentryID> <serviceID> 0|1 rising|falling <-40 rising or 40 falling> 4096|16384|65536 <1..64>    Repeated internal steps with all cables disconnected."
         help += "\nAppend pre25, pre50 or pre75 after the arm count to select a short FPGA record and REF position. Omit for the original long hardware depth."
@@ -343,6 +344,8 @@ enum PXIeHost {
             try emit(FleetInspection.Status(scan.chassis,other:scan.other))
         case ("module-prepare-disconnected",4...5),("module-reset",4):
             try emit(LiveRefCLI.prepare(args))
+        case ("live-ref-fit-disconnected",6...7):
+            try emit(interruptibleStream {try LiveRefCLI.training(args,stop:$0)})
         case ("live-ref-calibrate-disconnected",4...7):
             try emit(interruptibleStream {try LiveRefCLI.calibrate(args,stop:$0)})
         case ("group-buffer-test-disconnected",7):

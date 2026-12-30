@@ -63,7 +63,7 @@ struct LivePhaseIntent:Sendable {
                   p["SyncPulseRestored"]==1,p["SyncPulseFailure"]==0,p["SyncPulseRetained"]==0,
                   let previousOrdinal=p["LivePhaseOrdinal"],previousOrdinal>0,previousOrdinal<n,
                   n-previousOrdinal==(action == .refine ? 4:128),source==test,
-                  code==pxieLiveBusKey(UInt32(role),0,0,20) else {throw Self.invalid}
+                  pxieInternalClockRoute(UInt32(role),code) != 0 else {throw Self.invalid}
         }
         let fs=source ? 0:action == .pilot ? 100000:correctionFS ?? 0
         let token=pxieLivePhaseToken(count,UInt32(role),UInt32(step),Int32(fs))
@@ -238,9 +238,10 @@ struct SyncPulseIntent:Sendable {
               ((1...2).contains(q.previousStep) || (paired && (q.previousStep==3 || q.previousStep==6))),
               seq>0,p["LivePhaseOrdinal"]==q.ordinal,
               p["LivePhaseReference"]==Int(q.reference),p["LiveRefSlots"]==1,q.readyUS>0,
-              p["LiveRefBand"]==20,p["LiveRefTest"]==(source ? 1:0),
+              (paired || p["LiveRefBand"]==20),p["LiveRefTest"]==(source ? 1:0),
               p["LiveRefRecordOK"]==1,p["LiveRefSlotOK"]==1,p["LiveRefIO"]==q.route,
-              UInt32(q.route)==pxieLiveBusKey(UInt32(q.role),0,0,20),q.listener>0,
+              pxieInternalClockRoute(UInt32(q.role),UInt32(q.route)) != 0,
+              pxieLiveIOPreset(UInt32(q.route))==q.preset,q.listener>0,
               (p["SyncPulseFailure"] ?? 0)==0,(p["SyncPulseRetained"] ?? 0)==0,
               last>=0,last<=seq,(0...64).contains(index),
               last==0 ? index==0 : (index>0 && p["SyncPulseRestored"]==1 &&

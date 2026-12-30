@@ -24,6 +24,14 @@ extension FleetDesktopTests {
             precondition(row.supportsInternalACFront==(band==nil))
             if let band {
                 precondition(!row.supportsTemperature && !row.supportsLiveClock && !row.supportsADCBalance)
+                let sweep=["live-ref-span-disconnected","9","0x1c8","273","1","falling","40"]
+                let (step,n)=try LiveRefCLI.settings(sweep+["65536","1"]+suffix,id:id)
+                precondition(n==1 && step.choice != nil && step.diagnostic && step.traverse &&
+                             step.io.wideSweep && step.io.bandMHz==band && !step.io.drives)
+                for args in [["4096","1"],["65536","2"],["65536","1","pair"],["65536","1","pre50"],
+                             ["65536","1","clk-out"],["65536","1","reject-lf"],["65536","1","out0:ref"]] {
+                    requireFailure {try LiveRefCLI.settings(sweep+args+suffix,id:id)}
+                }
                 fields["VolatileBandCalProtocol"]=nil
                 let legacy=sample(fields)
                 precondition(!legacy.supportsInternalCal && legacy.liveRefAvailable)
@@ -59,6 +67,22 @@ extension FleetDesktopTests {
                         tableMV:t,beforeMV:y-14*sign,afterMV:y+14*sign,evenMV:y-0.1,oddMV:y+0.1,
                         peerMV:0,source:source,bandMHz:band))
                     ordinal+=1
+                }
+                let fit=Array(points.prefix(LiveRefAlignment.fit.count))
+                let report=try LiveRefAlignment.FitCheck(fit)
+                precondition(report.passed && abs(report.medianMV-2.1*sign)<1e-10)
+                requireFailure {try LiveRefAlignment.FitCheck(Array(fit.dropFirst()))}
+                requireFailure {try LiveRefAlignment.FitCheck([fit[0]]+fit.dropFirst().reversed())}
+                for change in [0,1,2] {
+                    let high=fit.enumerated().map {j,row in
+                        let amount=change==0 ? 23.0:change==1 ? (j==0 ? 7.0:0.0):(row.steps==0 ? 5.0:0.0)
+                        let new=row.tableMV+amount
+                        return LiveRefAlignment.Point(ordinal:row.ordinal,steps:row.steps,reference:row.reference,
+                            tableMV:row.tableMV,beforeMV:new-14*sign,afterMV:new+14*sign,evenMV:new,
+                            oddMV:new,peerMV:0,source:source,bandMHz:band)
+                    }
+                    let bad=try LiveRefAlignment.FitCheck(high)
+                    precondition(!bad.passed && ![bad.withinBiasLimit,bad.withinSpreadLimit,bad.withinLevelLimit][change])
                 }
                 edges.append(LiveRefAlignment(id:id,tableSHA256:hash,boot:boot,points:points,source:source))
             }

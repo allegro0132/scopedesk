@@ -327,13 +327,17 @@ static void paired() {
     printf("Paired TDC: %u trials, five tickets, one sender, zero receiver pulses and release before DMA passed\n",cases);
 }
 static void checkpoints() {
-    for (unsigned role:{1u,2u}) {
+    for (unsigned role:{1u,2u}) for (unsigned band:{20u,175u,300u}) {
         topaz::oscillator::live::Session o{};
         o.current=21223;o.role=role;o.sessionUS=101;
         topaz::analog::liveRef::Journal j{};
         j.pending=true;j.stopped={0,1,false,true,false};
-        j.acceptedBus=pxieLiveBusKey(role,0,0,20);
+        j.acceptedBus=pxieLiveBusKey(role,0,0,band);
         j.diagnosticBus=role==1;j.busListener=3;j.busReadyUS=888;
+        assert(pxieInternalClockRoute(role,j.acceptedBus));
+        for (unsigned bad:{UINT32_MAX,0u,0x53acc000u,0x53cac000u,j.acceptedBus|1u,
+                           j.acceptedBus|4u,j.acceptedBus|0x100u,pxieLiveBusKey(3-role,0,0,band)})
+            assert(!pxieInternalClockRoute(role,bad));
         cp::Session book{};
         for (unsigned step=1;step<=4;++step) {
             o.sequence=step+5;o.step=step==4?6:step;
@@ -364,7 +368,7 @@ static void checkpoints() {
         ++o.sessionUS;
         assert(!book.witnessed(o));
     }
-    puts("Clock qualification: zero, pilot, correction and refinement require same role, phase session and 33 receipts");
+    puts("Clock qualification: 20, 175 and 300 MHz, zero, pilot, correction and refinement require same role, phase session and 33 receipts");
 }
 int main() {
     checkpoints();

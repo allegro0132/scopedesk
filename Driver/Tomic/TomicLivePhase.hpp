@@ -46,7 +46,7 @@ struct Session {
         if (!active() || q.role()!=role || !current) return false;
         if (q.refine() || step==6) {
             if (book.stopped.fromPair || book.stopped.records!=1 || book.diagnosticBus!=q.source() ||
-                book.acceptedBus!=pxieLiveBusKey(role,0,0,20)) return false;
+                !pxieInternalClockRoute(role,book.acceptedBus)) return false;
             return q.refine() ? step==3 && book.ordinal-ordinal==4 :
                    q.step()==4 && book.ordinal-ordinal==128;
         }

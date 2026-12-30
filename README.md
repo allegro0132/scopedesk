@@ -18,7 +18,7 @@ Two compatible modules can read stopped Buffer records concurrently. With the la
 
 In **Hardware trigger**, **Interleaved ADC correction** checks gain, offset and timing skew separately on both inputs at the recording’s sample rate, including CLK IN. For a weak, steady clock, you can enable [Use two prior frames for weak clocks](docs/native-selfcal.md#live-弱时钟与历史帧) under **Display**. The current frame has to pass an independent check. This option is off by default and unavailable with CLK IN. CSV retains all raw samples.
 
-Use **Self-calibrate this module** only after warm-up with all cables disconnected. At 1 Vpp, DC, 1 MΩ, the [internal DC and comparator checks](docs/native-selfcal.md) apply only to the current driver binding and selected bandwidth. Both modules have passed at 20 MHz. The 175 and 300 MHz settings in v350 and later still await bench verification. Factory data stays unchanged.
+Use **Self-calibrate this module** only after warm-up with all cables disconnected. At 1 Vpp, DC, 1 MΩ, the [internal DC and comparator checks](docs/native-selfcal.md) apply only to the current driver binding and selected bandwidth. Both modules have passed at 20 MHz. At 175 MHz the disconnected [v372 test](docs/v372-wide-check.json) rejected all four falling-edge fits. The 300 MHz setting still needs verification. Factory data stays unchanged.
 
 On compatible two-card group builds, the two devices DMA into separate rolling RAM buffers concurrently. A [30 s run](docs/v327-parallel.json) delivered 553.7 MB/s combined with overlapping progress in 1,148 of 1,148 windows. That measures payload throughput, with circular replay checks and no waveform files.
 

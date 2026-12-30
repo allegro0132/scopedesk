@@ -121,36 +121,62 @@ def dc(rows, ch):
                 maximumCommonErrorMV=max(common), beforeMV=rms(raw), afterMV=rms(adjusted))
 
 
+def sample(row, step, source):
+    sign = 1 if source["rising"] else -1
+    same(row["source"], source, "step source")
+    same(row["steps"], step, "DAC command")
+    nums = [row[k] for k in ("evenMV", "oddMV", "beforeMV", "afterMV", "tableMV", "peerMV")]
+    require(all(map(number, nums)), "step readings")
+    even, odd, start, end, level, peer = nums
+    mean = (even+odd)/2
+    require(abs(level-step*2.5) < 1 and abs(mean-level) <= 30 and abs(even-odd) < 6 and
+            abs(peer) < 15 and max(abs(start), abs(end)) < 160 and
+            min((mean-start)*sign, (end-mean)*sign) > 4, "step shape")
+    return mean, mean-level
+
+
+def fit_check(rows, source):
+    require(len(rows) == len(FIT), "training length")
+    residuals = [sample(row, step, source)[1] for row, step in zip(rows, FIT)]
+    levels = [median(x for x, k in zip(residuals, FIT) if k == s) for s in sorted(set(FIT))]
+    bias = median(residuals)
+    shift = min(8, math.floor(abs(bias)/2.5+.5)) * (-1 if bias > 0 else 1)
+    spread = max(abs(bias-x) for x in residuals)
+    level = max(abs(bias-x) for x in levels)
+    valid = abs(bias) <= 22.5 and abs(bias+2.5*shift) <= 2.5 and spread < 7 and level <= 4
+    return dict(residualsMV=residuals, levelMediansMV=levels, medianMV=bias,
+                maximumDeviationMV=spread, maximumLevelDeviationMV=level, withinBiasLimit=abs(bias) <= 22.5,
+                withinSpreadLimit=spread < 7, withinLevelLimit=level <= 4, passed=valid), shift
+
+
+def training(report):
+    binding(report["module"])
+    rows = report["points"]
+    require(type(rows) is list and len(rows) == len(FIT), "training length")
+    require(report["verifiedUnmap"] is True and report["savedCorrection"] is False, "diagnostic only")
+    band = rows[0].get("bandMHz", 20)
+    check_order(rows, band)
+    source = rows[0]["source"]
+    require(set(source) == {"input", "rising"} and integer(source["input"], 0, 1)
+            and type(source["rising"]) is bool, "comparator")
+    fit, _ = fit_check(rows, source)
+    same(report["fit"], fit, "training")
+    return dict(port=report["module"]["port"], bandwidthMHz=band, frames=len(rows),
+                source=source, fit=fit, savedCorrection=False)
+
+
 def comparator(edge, source, band):
     same(edge["source"], source, "edge source")
     rows = edge["points"]
     require(len(rows) == 54, "comparator count")
-    sign = 1 if source["rising"] else -1
-
-    def sample(row, step):
-        same(row["source"], source, "step source")
-        same(row["steps"], step, "DAC command")
-        nums = [row[k] for k in ("evenMV", "oddMV", "beforeMV", "afterMV", "tableMV", "peerMV")]
-        require(all(map(number, nums)), "step readings")
-        even, odd, start, end, level, peer = nums
-        mean = (even+odd)/2
-        require(abs(level-step*2.5) < 1 and abs(mean-level) <= 30 and abs(even-odd) < 6 and
-                abs(peer) < 15 and max(abs(start), abs(end)) < 160 and
-                min((mean-start)*sign, (end-mean)*sign) > 4, "step shape")
-        return mean, mean-level
-
-    residuals = [sample(row, step)[1] for row, step in zip(rows, FIT)]
-    bias = median(residuals)
-    shift = min(8, math.floor(abs(bias)/2.5+.5)) * (-1 if bias > 0 else 1)
-    require(abs(bias) <= 22.5 and abs(bias+2.5*shift) <= 2.5 and
-            max(abs(bias-x) for x in residuals) < 7 and
-            all(abs(median(x for x, k in zip(residuals, FIT) if k == s)-bias) <= 4
-                for s in set(FIT)), "comparator fit")
+    fit, shift = fit_check(rows[:len(FIT)], source)
+    require(fit["passed"], "comparator fit")
+    bias = fit["medianMV"]
 
     def scan(n, shifts):
         errors, offsets = {t: [] for t in NODES}, {t: [] for t in NODES}
         for i, t in enumerate(SCAN):
-            center, residual = sample(rows[9+n*15+i], t+shifts[t])
+            center, residual = sample(rows[9+n*15+i], t+shifts[t], source)
             errors[t].append(center-2.5*t)
             offsets[t].append(residual)
         return errors, offsets
@@ -292,22 +318,26 @@ def from_cache(cache, report):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("report", type=Path, help="JSON from module-self-calibrate-disconnected or module-adc-calibrate-disconnected")
+    p.add_argument("report", type=Path, help="JSON from disconnected self-calibration, ADC calibration or nine-point edge training")
     src = p.add_mutually_exclusive_group(required=True)
+    src.add_argument("--training", action="store_true", help="verify the nine steps from live-ref-fit-disconnected")
     src.add_argument("--evidence", type=Path, help="single cached calibration entry in JSON")
     src.add_argument("--preferences", type=Path, help="local ScopeDesk host plist containing the matching entry")
     args = p.parse_args()
     try:
         with args.report.open("rb") as f:
             report = decode(f.read(131073))
-        if args.preferences:
+        if args.training:
+            summary = training(report)
+        elif args.preferences:
             require(args.preferences.stat().st_size <= 16 << 20, "preferences size")
             with args.preferences.open("rb") as f:
                 entry = from_cache(plistlib.load(f), report)
         else:
             with args.evidence.open("rb") as f:
                 entry = decode(f.read(131073))
-        summary = verify(entry, report)
+        if not args.training:
+            summary = verify(entry, report)
     except (ValueError, KeyError, TypeError, AttributeError, IndexError, ArithmeticError,
             RecursionError, OSError, plistlib.InvalidFileException) as exc:
         print("Calibration mismatch:", exc, file=sys.stderr)

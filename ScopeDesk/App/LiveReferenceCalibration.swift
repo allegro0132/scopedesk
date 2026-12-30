@@ -112,6 +112,28 @@ struct LiveRefAlignment:Codable,Equatable,Sendable {
         else {throw invalid}
         return (delta,bias)
     }
+    /// Diagnostics use the exact training observations, never the
+    /// verification set. This report cannot be applied as a correction.
+    struct FitCheck:Encodable {
+        let residualsMV,levelMediansMV:[Double]
+        let medianMV,maximumDeviationMV,maximumLevelDeviationMV:Double
+        let withinBiasLimit,withinSpreadLimit,withinLevelLimit,passed:Bool
+        init(_ rows:[Point])throws {
+            guard rows.count==fit.count,rows.map(\.steps)==fit,rows.allSatisfy(\.valid),
+                  let first=rows.first,rows.allSatisfy({$0.source==first.source && $0.bandMHz==first.bandMHz}),
+                  zip(rows,rows.dropFirst()).allSatisfy({$1.ordinal==$0.ordinal+1 && $1.reference>$0.reference})
+            else {throw invalid}
+            let offsets=rows.map(\.residual),center=median(offsets)
+            let groups=[-16,0,16].map {n in median(rows.filter{$0.steps==n}.map(\.residual))}
+            residualsMV=offsets;levelMediansMV=groups;medianMV=center
+            maximumDeviationMV=offsets.map {abs($0-center)}.max()!
+            maximumLevelDeviationMV=groups.map {abs($0-center)}.max()!
+            withinBiasLimit=abs(center)<=22.5
+            withinSpreadLimit=maximumDeviationMV<7
+            withinLevelLimit=maximumLevelDeviationMV<=4
+            passed=(try? LiveRefAlignment.fitOffset(rows)) != nil
+        }
+    }
     // Derive each pass from complete preceding passes. Recheck the
     // measured setpoint at every row when loading the saved summary.
     static func pass(_ rows:[Point],_ number:Int,_ shifts:[Int])throws->[[Double]] {
