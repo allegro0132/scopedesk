@@ -1,0 +1,141 @@
+"""NI-SCOPE 26.8 Topaz clock-pulse measurement on isolated synthetic buses.
+
+The TClk method order, PLL state, completed events and calibration bounds are
+test inputs. k803, k801, k800 and the NI record decoder run on virtual memory
+only. A slot-selection test cannot prove a physical route or its latency.
+"""
+import json
+import struct
+import sys
+
+from trace_capture import decode_record
+from trace_dma import k
+from trace_phase_clock import unchanged_path
+
+
+def writes(ops, registers=None):
+    return [(addr,value) for op,addr,value in ops if op=='W' and
+            (registers is None or addr in registers)]
+
+
+def model(lo, hi):
+    b, clock, cfg, shadow = unchanged_path(0)
+    t = b.alloc(0x80)
+    b.call(805,t,b.dsf,b.m+0xfc8,b.cross,b.timing,b.status)
+    for slot,number in ((0x10,10850),(0x30,10867),(0x38,10868),(0x40,10866),
+                        (0x48,803),(0x50,800),(0x58,801),(0x60,10851),(0x70,802),
+                        (0x88,10854),(0xc0,10856)):
+        assert b.g(b.g(t)+slot)==b.syms[k(number)]
+    assert b.g(t+0xc,4)==1
+    b.bus.update({0x20914:0,0x20910:0x80000000})
+    for addr,name in b.ext.items():
+        if 'tThreadUtility5yield' in name:
+            b.handlers[addr]=lambda:0
+    for off,val in ((4,1),(8,hi),(12,lo),(0x9c,4)):
+        b.p(b.tcfg+off,val,4)
+    b.defaults()
+    b.ops.clear()
+    b.bus.update({0x20104:0,0x20134:0,0x31004:0,0x20168:0,0x2016c:0,0x20170:0,
+                  0x20e24:156250,0x20918:0,0x2091c:0,0x201a0:1,0x201f8:0,
+                  0x2109c:16*1024,0x210a0:0,0x210a4:1,0x210a8:0})
+    b.p(cfg+0x84,21223,4)
+    b.p(shadow,21223,2)
+    b.p(clock+24+0x84,21223,4)
+    # The separate normal timestamp decoder supplies the parsed slot below.
+    b.hook(8844,lambda:0)
+    original=b.onwrite
+
+    def update(off,value):
+        original(off,value)
+        if off==0x20184 and value in (4,8):
+            b.bus[0x201a0]={4:1,8:5}[value]
+    b.onwrite=update
+    return b,t
+
+
+def controls():
+    b,t=model(73,171)
+    reset=[(0x20910,1),(0x20910,0x100)]
+    for number,args,expected in (
+        (10850,[40],reset[:1]+[(0x20900,8),(0x20904,8),(0x20908,0x607)]+reset[1:]),
+        (10867,[],[(0x20910,2)]),
+        (10856,[],reset),
+        (10854,[],[(0x20914,0x80)]),
+        (10868,[],[(0x20910,0x200)]),
+        (10866,[],reset[:1]+[(0x20900,0),(0x20904,0),(0x20908,0)]+reset[1:]+[(0x20910,0x200)])):
+        b.call(number,t,*args,b.status)
+        ops=b.section()
+        assert writes(ops)==expected and all(op=='W' or (op,a,x)==('R',0x20914,0)
+                                              for op,a,x in ops)
+
+
+def measure(lo,hi,phase,code,coarse,sync):
+    b,t=model(lo,hi)
+    out=[b.alloc(128) for _ in range(5)]
+    route=(0x20a58,0x20e00,0x20910,0x20914)
+    b.call(803,t,b.status)
+    arm=b.section()
+    assert writes(arm,route)==[(0x20a58,0x7000),(0x20e00,0x12df),
+                               (0x20a58,0x207048),(0x20914,2)]
+    assert writes(arm,(0x20290,0x20294,0x20298,0x2029c,0x202a0,0x202a4))==[
+        (0x20290,1),(0x20294,0),(0x20298,66),(0x2029c,0),(0x202a0,1),(0x202a4,0)]
+    assert (0x20184,0x20004) in writes(arm)
+    assert [(off,val) for op,off,val in arm if op=='R' and off==0x201a0][-2:]==[
+        (0x201a0,5),(0x201a0,5)]
+    b.handlers.pop(b.syms[k(8849)])
+    b.call(10856,t,b.status)
+    b.call(10854,t,b.status)
+    pulse=b.section()
+    assert pulse==[('W',0x20910,1),('R',0x20914,0),('W',0x20910,256),
+                   ('R',0x20914,0),('W',0x20914,128),('R',0x20914,0)]
+
+    start=100000
+    ref=start+256
+    raw=((ref+coarse)<<12)|(phase<<8)|code
+    payload=[(2<<61)|start,(3<<61)|ref,(7<<61)|(ref+sync),(5<<61)|raw,(4<<61)|322]
+    record=decode_record(payload,tdc=True,capacity=1)
+    assert record['ready'] and record['slots']==[0,ref+sync,raw,start,ref,322*32]
+    ts=b.g(b.t+0x260)
+    dest=b.alloc(96)
+    for off,val,n in ((0x80,dest,8),(0x88,dest+48,8),(0xf0,1,1),(0x108,0,4)):
+        b.p(ts+off,val,n)
+    for i,x in enumerate(record['slots']):
+        b.p(dest+8*i,x)
+    for i,x in enumerate(record['counters']):
+        b.p(ts+0xa0+8*i,x)
+    b.bus[0x201a0]=10
+    b.call(801,t,*out,b.status)
+    get=b.section()
+    numerator=struct.unpack('<i',bytes(b.u.mem_read(out[0],4)))[0]
+    result=[numerator]+[b.g(a,4) for a in out[1:]]
+    expected=(16*sync-phase)*(hi-lo)+min(hi,max(lo,code))-lo
+    assert result==[expected,hi-lo,code,0,0],(result,expected,lo,hi,phase,code,coarse,sync)
+    b.call(800,t,b.status)
+    release=b.section()
+    assert not writes(get,route)
+    assert writes(release,route)==[(0x20914,0x200),(0x20e00,0x10df),(0x20a58,0x4000)]
+    assert writes(release)[-1]==(0x20184,0x10004)
+    assert not any(0x20a00<=a<0x20a50 for a,_ in writes(arm+pulse+get+release))
+    return numerator
+
+
+def main():
+    controls()
+    out=[]
+    for lo,hi in ((73,171),(75,178)):
+        values=[]
+        for phase in range(16):
+            for i,code in enumerate((lo-1,lo,lo+1,hi-1,hi,hi+1)):
+                coarse=(-19,-1,0,1,2,31)[i]
+                sync=(-2,-1,0,1,2,31)[(i+phase)%6]
+                values.append(measure(lo,hi,phase,code,coarse,sync))
+        assert measure(lo,hi,3,lo+23,-19,1)==measure(lo,hi,3,lo+23,100,1)
+        out.append(dict(lower=lo,upper=hi,cases=len(values)+2,
+                        minNumerator=min(values),maxNumerator=max(values)))
+    print(json.dumps(dict(virtual=True,scope='26.8',tdc=out)))
+
+
+if __name__=='__main__':
+    if not __debug__ or len(sys.argv)!=2:
+        sys.exit('usage: python tools/trace_sync_pulse.py NI_DIRECTORY')
+    main()

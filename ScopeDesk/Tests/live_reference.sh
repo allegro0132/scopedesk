@@ -6,6 +6,9 @@ xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACK
     tests/live_ref.cpp -o "$out/live-ref/source"
 "$out/live-ref/source" "$out/live-ref/frames.bin"
 xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACKPLANE=1 \
+    tests/sync_pulse.cpp -o "$out/live-ref/pulse"
+"$out/live-ref/pulse"
+xcrun --sdk macosx clang++ -std=c++17 -Wall -Wextra -Werror -O1 -DPXIE_TEST_BACKPLANE=1 \
     tests/adc_tone.cpp -o "$out/live-ref/tone"
 "$out/live-ref/tone"
 "$out/live-ref/tone" --fixture > "$out/live-ref/tone.bin"

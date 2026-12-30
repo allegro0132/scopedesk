@@ -190,4 +190,131 @@ enum LivePhaseRun {
         return try apply(a,b,action:action,diagnostic:true,generation:FleetNative.coordinator.generation)
     }
 }
+/// An internal calibration pulse is meaningful only while both stopped
+/// modules still own the same diagnostic phase checkpoint. A pulse never
+/// satisfies a user trigger or replaces an ADC aperture measurement.
+struct SyncPulseIntent:Sendable {
+    let id:FleetBinding
+    let ordinal,role,step,sequence,code,cursor:Int
+    let reference,readyUS,sessionUS:UInt64
+    static var invalid:ScopeError {ScopeError("Internal clock check requires a stopped, disconnected, single-record phase pair")}
+    init(_ p:[String:Int],id:FleetBinding,source:Bool)throws {
+        let q=try LivePhaseIntent(p,id:id,source:source,action:.home)
+        let seq=q.sequence-1,last=p["SyncPulseSequence"] ?? 0,index=p["SyncPulseIndex"] ?? 0
+        guard p["SyncPulseProtocol"]==PXIeSyncPulseVersion,p["LivePhaseActive"]==1,
+              (1...2).contains(q.previousStep),seq>0,p["LivePhaseOrdinal"]==q.ordinal,
+              p["LivePhaseReference"]==Int(q.reference),p["LiveRefSlots"]==1,q.readyUS>0,
+              p["LiveRefBand"]==20,p["LiveRefTest"]==(source ? 1:0),
+              p["LiveRefRecordOK"]==1,p["LiveRefSlotOK"]==1,p["LiveRefIO"]==q.route,
+              pxieLiveBusRole(UInt32(q.route))==q.role,q.listener>0,
+              (p["SyncPulseFailure"] ?? 0)==0,(p["SyncPulseRetained"] ?? 0)==0,
+              last>=0,last<=seq,(0...64).contains(index),
+              last==0 ? index==0 : (index>0 && p["SyncPulseRestored"]==1),
+              last != seq || p["SyncPulseOrdinal"]==q.ordinal else {throw Self.invalid}
+        self.id=id;ordinal=q.ordinal;role=q.role;step=q.previousStep;sequence=seq
+        code=q.previous;reference=q.reference;sessionUS=q.sessionUS;readyUS=q.readyUS
+        cursor=last==seq ? index:0
+    }
+    func token(_ index:Int)throws->UInt64 {
+        guard (1...64).contains(index),index>cursor else {throw Self.invalid}
+        return UInt64(sequence)<<32 | UInt64(PXIeSyncPulseTag) | UInt64(index)
+    }
+    func matches(_ p:[String:Int],after index:Int)throws {
+        let v=try Self(p,id:id,source:role==1)
+        guard v.ordinal==ordinal,v.step==step,v.sequence==sequence,v.code==code,
+              v.reference==reference,v.readyUS==readyUS,v.sessionUS==sessionUS,v.cursor==index
+        else {throw Self.invalid}
+    }
+}
+
+struct SyncPulseReading:Sendable,Encodable {
+    let index,elapsedUS,masterUS,polls,checks:Int
+    let start,reference,sync,fine,stop:UInt64
+    let rawCode,phase,units,width:Int
+    let clipped:Bool
+    let internalDelayPS:Double
+    let words:[UInt64]
+
+    init(_ v:[UInt64],intent q:SyncPulseIntent,index n:Int,bounds:ClosedRange<Int>,after:UInt64)throws {
+        let bad=SyncPulseIntent.invalid,lo=bounds.lowerBound,hi=bounds.upperBound
+        let token=try q.token(n)
+        guard lo>=60,hi<=200,hi>lo,v.count==16,v[0]==UInt64(PXIeStampAPI),
+              v[1]==q.id.registryID,v[2]==token,v[3]==q.reference,
+              v[4]==UInt64(q.ordinal)|(UInt64(q.code)<<32),v[5]==UInt64(lo)|(UInt64(hi)<<32),
+              v[6]>>32==hi-lo,v[14]&0xffffffff==0x7fff,v[15]==q.sessionUS else {throw bad}
+        let seen=v[14]>>32
+        polls=Int(v[13]&0xffffffff);checks=Int(v[13]>>32)
+        elapsedUS=Int(v[7]&0xffffffff);masterUS=Int(v[7]>>32)
+        guard seen & ~0x468==0,seen&0x420==0x420,(3...128).contains(polls),
+              (9...1152).contains(checks),(1..<50000).contains(masterUS),elapsedUS>=masterUS,
+              elapsedUS<500000 else {throw bad}
+        var t=[UInt64](repeating:0,count:8)
+        for w in v[8...12] {
+            let tag=Int(w>>61),tick=w&((1<<61)-1)
+            guard [2,3,4,5,7].contains(tag),tick>0,t[tag]==0 else {throw bad}
+            t[tag]=tick
+        }
+        start=t[2];reference=t[3];sync=t[7];fine=t[5];stop=t[4]
+        guard start>max(q.reference,after),reference>start,sync>start,
+              reference-start<=3125000,abs(Int64(sync)-Int64(reference))<=128,
+              pxieTomicReferenceOK(fine,reference,1) != 0,
+              stop>=reference-start+66,stop<=reference-start+74 else {throw bad}
+        index=n;rawCode=Int(fine&255);phase=Int(fine>>8&15);width=hi-lo
+        clipped=rawCode<=lo || rawCode>=hi
+        let whole=(Int(sync)-Int(reference))*16-phase
+        units=whole*width+(min(hi,max(lo,rawCode))-lo)
+        guard Int32(truncatingIfNeeded:v[6])==units else {throw bad}
+        internalDelayPS=400*Double(units)/Double(width)
+        words=v
+    }
+    func matches(_ p:[String:Int],_ q:SyncPulseIntent)->Bool {
+        let fields=["Sequence":q.sequence,"Index":index,"Ordinal":q.ordinal,"Stage":9,
+                    "State":10,"Seen":Int(words[14]>>32),"FinalRX":0x3c076,"Issued":1,
+                    "Control":0,"Link":0,"Bytes":40,"Tags":0xbc,"Mask":0x7fff,"Polls":polls,
+                    "Ack":checks,"MasterUS":masterUS,"Elapsed":elapsedUS,"Restored":1,
+                    "Failure":0,"Retained":0]
+        return fields.allSatisfy{p["SyncPulse"+$0.key]==$0.value}
+    }
+}
+
+struct SyncPulseReport:Sendable,Encodable {
+    let id:FleetBinding
+    let tableSHA256:String
+    let phaseStep,phaseSequence,dacCode,role,lower,upper:Int
+    let samples:[SyncPulseReading]
+    let samplePhaseMeasured=false
+    let externalSignalMeasured=false
+    static func cli(_ args:[String])throws->Self {
+        guard args.count==9,["source","listener"].contains(args[7]),let count=Int(args[8]),
+              (1...64).contains(count) else {throw SyncPulseIntent.invalid}
+        let a=try LiveRefCLI.pin(args),b=try LiveRefCLI.pin([args[0]]+Array(args[4...6]))
+        let source=args[7]=="source",id=source ? a:b
+        try SD200Plan.checkedHost()
+        let owner=FleetNative.coordinator
+        let lease=try owner.begin(.sharedReference(a,b),inventory:Chassis.scan().fleetDevices(),generation:owner.generation)
+        var failures=[FleetBinding:String]()
+        defer {owner.finish(lease,failures:failures)}
+        let lock=try LiveBusReservation([a,b])
+        defer {withExtendedLifetime(lock) {}}
+        try lock.require([a,b])
+        let scan=try Chassis.scan(),left=try scan.fleetEndpoint(a).probe,right=try scan.fleetEndpoint(b).probe
+        let x=try LivePhaseIntent(left,id:a,source:true,action:.home)
+        let y=try LivePhaseIntent(right,id:b,source:false,action:.home)
+        try x.paired(with:y)
+        let tx=try SyncPulseIntent(left,id:a,source:true),rx=try SyncPulseIntent(right,id:b,source:false)
+        guard x.listener==rx.ordinal,y.listener==rx.ordinal,tx.readyUS==rx.readyUS,
+              tx.step==rx.step,tx.sessionUS==rx.sessionUS else {throw SyncPulseIntent.invalid}
+        let q=source ? tx:rx,peer=source ? rx:tx
+        let client=TopazClient(module:id)
+        let front=try client.captureFront(scan.fleetEndpoint(id),binding:id.serviceID)
+        do {
+            let report=try client.measureSyncPulse(q,peer:peer,count:count,front:front,lease:lease)
+            try SD200Plan.checkedHost()
+            return report
+        } catch {
+            if let reason=lease.failure(error,for:id) {failures[id]=reason}
+            throw error
+        }
+    }
+}
 #endif

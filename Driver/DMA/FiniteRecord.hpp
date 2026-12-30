@@ -504,7 +504,13 @@ struct Capture {
         r.emitted|=1u<<i;
         return put(inputs[input],0x4000);
     }
+    template<bool clockPulse=false>
     bool setup(bool edgeInput=false,Origin origin={},Holdoff holdoff={},unsigned window=0,LiveDepth liveDepth={}) {
+        if constexpr (clockPulse) {
+            static_assert(shared && restoreAnalog && !jointListener && slots==1 && rate==1);
+            if (!edgeInput || origin.code || window || holdoff.code || liveDepth.enabled() ||
+                !r.handoff.fromRef || r.handoff.fromPair || !r.rearmed) return r.fail(Error::context);
+        }
         if (!liveDepth.valid() || (liveDepth.enabled() && (!liveDepth.supports(slots) ||
             (slots==2 && window!=2) || !shared || !edgeInput ||
             !restoreAnalog || jointListener || origin.code || (holdoff.code && slots!=2) || window==1)))
@@ -536,8 +542,9 @@ struct Capture {
         }
         if (!put(0x20424,0) || !put(0x20420,0x30000000|rateWord())) return false;
         if (clockPair) r.clockSteps|=2;
-        const unsigned lead=liveDepth.enabled()?liveDepth.lead():(origin.code ? origin.lead():pre);
-        const unsigned trail=liveDepth.enabled()?liveDepth.trail():(origin.code ? origin.trail():post);
+        // The isolated k803 timing probe transfers no waveform.
+        const unsigned lead=clockPulse ? 1u:liveDepth.enabled()?liveDepth.lead():(origin.code ? origin.lead():pre);
+        const unsigned trail=clockPulse ? 66u:liveDepth.enabled()?liveDepth.trail():(origin.code ? origin.trail():post);
         if (!put(0x2042c,1) || !put(0x20290,lead) || !put(0x20294,0) ||
             !put(0x20298,trail) || !put(0x2029c,0) ||
             !put(0x201cc,holdoff.ticks()) || !put(0x201c8,0) || !put(0x201d0,thirdInterval)) return false;

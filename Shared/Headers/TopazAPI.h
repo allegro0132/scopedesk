@@ -482,6 +482,7 @@ enum {
     PXIeADCMapBytes = 32*8 + 4*(96+4)*4,
     PXIeADCToneBurst = 0x3ef17, PXIeADCTonePage = 0x3ef18,
     PXIeLivePhase = 0x3ef19, PXIeLivePhaseVersion = 1,
+    PXIeSyncPulse = 0x3ef1a, PXIeSyncPulseVersion = 1, PXIeSyncPulseTag = 0x53430000u,
     PXIeACBurstTag = 0x41435431u, PXIeACBurstVersion = 1,
     PXIeACBurstPages = 128, PXIeACBurstWords = 20, PXIeACPageWords = 7,
     PXIeADCTone = 0x3ef15, PXIeToneTag = 0x544f4e45u, PXIeToneVersion = 1,

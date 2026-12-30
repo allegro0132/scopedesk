@@ -465,6 +465,54 @@ extension FleetDesktopTests {
         }
         precondition(done.wait(timeout:.now()+4) == .success && link.failure==nil)
     }
+    static func pulseWords(_ fields:[String:Int],id:FleetBinding,source:Bool)throws {
+        var p=fields
+        p["SyncPulseProtocol"]=Int(PXIeSyncPulseVersion)
+        p["LiveRefTest"]=source ? 1:0
+        p["LiveRefSlots"]=1
+        let q=try SyncPulseIntent(p,id:id,source:source)
+        for field in ["PCICommand","SyncPulseProtocol","SyncPulseFailure","SyncPulseRetained","LiveRefTest",
+                      "LivePhaseOrdinal","LivePhaseReference","LiveRefSlots","LiveRefFailure","LiveRefInFlight","LiveRefIO"] {
+            var bad=p
+            bad[field,default:0]+=1
+            requireFailure {try SyncPulseIntent(bad,id:id,source:source)}
+        }
+        requireFailure {try SyncPulseIntent(p,id:id,source:!source)}
+        for n in [-1,0,65,Int.max] {requireFailure{try q.token(n)}}
+        func pair(_ a:Int,_ b:Int)->UInt64 {UInt64(UInt32(truncatingIfNeeded:a)) | (UInt64(b)<<32)}
+        let start=q.reference+1_000_000,ref=start+256
+        let scale=73...171
+        let delayed=(ref-19)<<12 | 0x565
+        let v:[UInt64]=[UInt64(PXIeStampAPI),q.id.registryID,try q.token(1),q.reference,
+                       pair(q.ordinal,q.code),pair(73,171),pair(1106,98),pair(12000,1300),
+                       2<<61|start,3<<61|ref,7<<61|(ref+1),5<<61|delayed,4<<61|322,
+                       pair(3,9),pair(0x7fff,0x420),q.sessionUS]
+        func parse(_ x:[UInt64])throws->SyncPulseReading {
+            try SyncPulseReading(x,intent:q,index:1,bounds:scale,after:q.reference)
+        }
+        let x=try parse(v)
+        precondition(x.rawCode==101 && x.phase==5 && !x.clipped && x.reference==ref && x.units==1106)
+        for k in v.indices {
+            var broken=v;broken[k]=0
+            requireFailure {try parse(broken)}
+        }
+        var signed=v
+        signed[10]=(7<<61)|(ref-1)
+        signed[6]=pair(-2030,98)
+        let negative=try parse(signed)
+        precondition(negative.internalDelayPS<0 && negative.units == -2030)
+        signed[10]=signed[9]
+        requireFailure {try parse(signed)}
+        requireFailure {try SyncPulseReading(v,intent:q,index:2,bounds:scale,after:q.reference)}
+        requireFailure {try SyncPulseReading(v,intent:q,index:1,bounds:scale,after:start)}
+        requireFailure {try SyncPulseReading(v,intent:q,index:1,bounds:74...171,after:1)}
+        p["SyncPulseSequence"]=q.sequence;p["SyncPulseIndex"]=1;p["SyncPulseOrdinal"]=q.ordinal
+        p["SyncPulseRestored"]=1
+        try q.matches(p,after:1)
+        requireFailure {try q.matches(p,after:0)}
+        let next=try SyncPulseIntent(p,id:id,source:source)
+        requireFailure {try next.token(1)}
+    }
     static func phaseBus(_ plan:LiveBusPlan)throws {
         typealias Intent=LivePhaseIntent
         typealias Action=Intent.Action
@@ -535,6 +583,7 @@ extension FleetDesktopTests {
                 let r=try reply(q)
                 for (key,value) in r.fields {d["LivePhase"+key]=value}
                 precondition(r.matches(d))
+                if action == .center || action == .pilot {try pulseWords(d,id:card.id,source:j==0)}
                 requireFailure {try q.validate(d)}
                 if action == .center {requireFailure {try Intent(d,id:card.id,source:j==0,action:.pilot)}}
                 if action == .home {precondition(r.code==scale.zero && r.writes==5)}

@@ -83,7 +83,7 @@ constexpr uint32_t sealedStatus(unsigned mask) {
 // The receiver can latch 14 during a slot transition (v360, arm 111).
 // k9947 releases that snapshot with 8. It is not a ready, progress,
 // completion or cancel sample. Only after a verified state-5 listener
-// ticket allow ONE short, master-off re-latch in the entire dual arm.
+// ticket allow ONE short, master-off re-latch in the entire arm.
 // Preserve the raw detour separately from the periodic status history.
 struct ListenerLatch {
     uint32_t after=0,elapsedUS=0;
@@ -161,9 +161,10 @@ template<unsigned slots> struct SlotOutcome {
     uint64_t armedAt=0;
     uint32_t readyDelay=0;
     ListenerLatch latch{};
+    bool inlineRelease=false;
     bool readyListener() const {
         const auto &e=frontend.edge;
-        return slots==2 && heldReference && parked && longLive() && e.io.backplane() &&
+        return slots<=2 && heldReference && parked && longLive() && e.io.backplane() &&
             pxieLiveBusRole(e.io.code)==PXIeLiveBusListener && (e.control.seen&(1u<<5));
     }
     bool longLive() const {return liveDepth.supports(slots) && liveReference && wait.window==2;}
@@ -619,6 +620,12 @@ struct Transfer final: dma::EventBatch<slots> {
                 const bool park=front && r.error==Error::none && b.e.stage==9 &&
                     ((controllerHeld && (r.flags&record::complete)) || out.expired);
                 b.e.returned=b.restore(park);
+                // On a rejected arm there may never be a held front to
+                // release later. Record the independent unwind result.
+                out.inlineRelease=front && !park && !front->active && b.e.returned &&
+                    b.serial.returned && !b.serial.uncertain && b.e.io.proof() &&
+                    idleReceiver(b.e.after) && b.e.clockAfter==b.e.io.baseClock &&
+                    (r.flags&record::idle) && (r.flags&record::healthy);
                 if (b.e.returned && park && !front->keep(b)) b.e.returned=false;
             }
             if (b.e.returned && out.load())

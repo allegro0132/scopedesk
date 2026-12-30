@@ -1,0 +1,258 @@
+#pragma once
+#include "../DMA/DMAEvents.hpp"
+#include "../DMA/FiniteRecord.hpp"
+#include "TomicLivePhase.hpp"
+
+// Fixed, disconnected Topaz clock-pulse metrology. No arbitrary selector,
+// text address, waveform window, output line, phase or caller DMA page.
+// Keep this off the normal Live path: ordinary REF requires tags 3 == 7.
+namespace topaz::clockPulse {
+namespace link=dma::link;
+using record::Error;
+constexpr uint32_t limit=64;
+constexpr uint32_t clockIdle=0x10df,clockTDC=0x12df,rx=0x20a58;
+static_assert(PXIeClockControl==clockIdle);
+
+struct Token {
+    uint64_t wire;
+    uint32_t sequence() const { return uint32_t(wire>>32); }
+    uint32_t index() const { return uint32_t(wire)&65535; }
+    bool valid() const {
+        return sequence() && index() && index()<=limit &&
+            uint32_t(wire)==(PXIeSyncPulseTag|index());
+    }
+};
+struct Session {
+    uint32_t sequence=0,index=0;
+    uint64_t pending=0,reference=0;
+    template<class Journal>
+    bool accepts(Token t,const oscillator::live::Session &o,const Journal &j) const {
+        return !pending && t.valid() && o.sequence==t.sequence() && o.sequence>=sequence &&
+            t.index()==(o.sequence==sequence ? index+1u:1u) && o.active() && o.step<=2 && !o.pending &&
+            o.current && o.current<65535 && o.ordinal && o.ordinal==j.ordinal &&
+            j.pending && j.stopped.fromRef && !j.stopped.fromPair && !j.stopped.raw &&
+            j.stopped.records==1 && j.stopped.matches(0,1) && !j.pairStamp && !j.pinPairStamp &&
+            o.reference && j.lastReference==o.reference && j.acceptedBus &&
+            (o.role==PXIeLiveBusSource || o.role==PXIeLiveBusListener) &&
+            j.diagnosticBus==(o.role==PXIeLiveBusSource) &&
+            pxieLiveBusRole(j.acceptedBus)==o.role && j.busListener && j.busReadyUS &&
+            pxieLiveIOPreset(j.acceptedBus)==pxieTomicLivePreset(1000,20);
+    }
+    uint64_t prior(uint64_t latest) const {return reference>latest ? reference:latest;}
+    bool finish(Token t,uint64_t start,uint64_t next) {
+        if (!pending || pending!=t.wire || !t.valid() || start<=reference || next<=start) return false;
+        sequence=t.sequence();index=t.index();reference=next;pending=0;
+        return true;
+    }
+};
+
+// k8844 -> k1215. SYNC is tag 7, REF is tag 3. k1215 does NOT
+// subtract the free-running coarse component of the raw TDC word.
+struct Reading {
+    uint64_t start=0,ref=0,sync=0,tdc=0,stop=0;
+    uint32_t width=0;
+    int32_t units=0;
+    bool parse(const uint64_t *words,unsigned count,PXIeTomicTDC cal,uint64_t previous) {
+        if (!words || count!=5 || width || !previous || cal.minCode<60 ||
+            cal.maxCode>200 || cal.minCode>=cal.maxCode) return false;
+        uint64_t v[8]{};
+        unsigned mask=0;
+        for (unsigned i=0;i<5;++i) {
+            const auto tag=words[i]>>61;
+            if (v[tag] || !(0xbc&(1u<<tag))) return false;
+            v[tag]=words[i]&((1ull<<61)-1);
+            if (!v[tag]) return false;
+            mask|=1u<<tag;
+        }
+        if (mask!=0xbc || v[2]<=previous || v[3]<=v[2] || v[7]<=v[2] ||
+            v[3]-v[2]>3125000 || v[7]+128<v[3] || v[7]>v[3]+128 ||
+            !pxieTomicReferenceOK(v[5],v[3],1) || v[4]<v[3]-v[2]+66 ||
+            v[4]>v[3]-v[2]+74) return false;
+        start=v[2];ref=v[3];stop=v[4];tdc=v[5];sync=v[7];
+        width=cal.maxCode-cal.minCode;
+        const auto phase=uint32_t(tdc>>8)&15;
+        const auto code=uint32_t(tdc)&255;
+        const auto clipped=code<cal.minCode ? cal.minCode:code>cal.maxCode ? cal.maxCode:code;
+        units=int32_t((int64_t(sync)-int64_t(ref))*16-int64_t(phase))*int32_t(width)+
+            int32_t(clipped-cal.minCode);
+        return true;
+    }
+};
+
+template<class PCI,class Timer>
+struct Probe final : dma::EventBatch<1> {
+    using Batch=dma::EventBatch<1>;
+    using Capture=record::Capture<PCI,Timer,true,true,record::Layout::shared,1000,true,1>;
+    record::Result r{};
+    Capture c;
+    PXIeTomicTDC cal{};
+    Reading reading{};
+    uint32_t stage=0,priorStatus=0,statusWord=0,ackPolls=0,activeRX=0,finalRX=0;
+    uint64_t previous=0;
+    bool entered=false,mux=false,clock=false,select=false,mode=false;
+    bool pulsed=false,released=false,clean=false;
+    Probe(PCI *pci,uint8_t bar,Timer &timer,uint32_t *online):c{pci,bar,timer,r,online} {
+        deferred=true;
+        liveHandoff=true;
+    }
+    bool ack() {
+        // k10865 waits only for bit 23. Do not replay a status word.
+        return c.waitFor(0x20914,0x800000,0,statusWord,ackPolls,Error::timeout);
+    }
+    bool check(uint32_t at,uint32_t expected) {
+        uint32_t v=0;
+        return c.get(at,v) && v==expected;
+    }
+    bool outputsOff() {
+        return check(0x20a10,0) && check(0x20a30,0) && check(0x20a34,0);
+    }
+    bool idle(uint32_t &value) {
+        return check(0x20e00,clockIdle) && outputsOff() && check(0x20b1c,0) &&
+            c.get(rx,value) && value==0x3c076 && check(0x20e08,0x80000440) && ack();
+    }
+    bool install() {
+        // k803 uses a fixed input and special timestamp geometry.
+        // Leave the two high-impedance analog paths and DACs alone.
+        if (!c.template setup<true>(true)) return false;
+        r.stage=record::Stage::arm;
+        if (!c.put(0x20e0c,0x20002c) || !c.put(rx,0)) return false;
+        mux=true;
+        if (!c.put(0x20b1c,15) || !c.put(rx,0x7000)) return false;
+        clock=true;
+        if (!c.put(0x20e00,clockTDC) || !check(0x20e00,clockTDC) ||
+            !c.put(rx,0x207048) || !c.put(0x20b1c,0x6000f) ||
+            !outputsOff() || !c.get(rx,activeRX) || !ack()) return false;
+        select=true;
+        if (!c.put(0x20914,2) || !ack()) return false;
+        mode=true;
+        return c.put(0x20184,0x20004) && c.stop(r.before,true) && outputsOff();
+    }
+    template<class IO> bool observe(IO &io) {
+        if (!io.command(2) || !io.backend.online() || !c.arm()) return false;
+        unsigned ready=0;
+        const auto start=c.timer.nowUS();
+        for (unsigned i=0;i<128 && c.timer.nowUS()-start<20000;++i) {
+            if (!io.command(2) || !c.put(0x20184,0x28) || !c.get(0x201a0,r.state) ||
+                (r.state!=10 && !c.put(0x20184,8))) return false;
+            if ((!pulsed && r.state!=3 && r.state!=5) ||
+                (pulsed && r.state!=5 && r.state!=6 && r.state!=10)) return r.fail(Error::state);
+            if (!r.polls++) r.first=r.state;
+            r.seen|=1u<<r.state;
+            if (r.state==10) {
+                if (!pulsed || !c.counts(r.raw,r.records) || r.records!=1 || r.raw ||
+                    !c.get(0x201f8,r.status) || r.status!=0xc03 ||
+                    c.timer.nowUS()-start>=20000) return r.fail(Error::count);
+                r.flags|=record::complete;
+                return true;
+            }
+            if (!pulsed && r.state==5 && ++ready==2) {
+                uint64_t raw=0,records=0;
+                if (preArmCredit || zeroCreditChecks!=3 || !c.counts(raw,records) ||
+                    records || raw<64 || raw%8 || raw>=PXIeCrossStride ||
+                    !outputsOff() || !check(0x20e00,clockTDC) || !io.command(2))
+                    return r.fail(Error::count);
+                // k10856 and k10854. Never adjust the divider or advance
+                // a tick. No software REF, front-panel or backplane drive.
+                stage=5;
+                if (!c.put(0x20910,1)) return false;
+                const bool ok=ack();
+                if (!c.put(0x20910,0x100) || !ok || !ack() ||
+                    !c.put(0x20914,0x80)) return false;
+                pulsed=true;
+                if (!ack()) return false;
+                stage=6;
+            } else if (!pulsed && ready && r.state!=5) return r.fail(Error::state);
+            c.timer.delayUS(50);
+        }
+        return r.fail(Error::timeout);
+    }
+    template<class IO> bool configure(IO &io) {
+        stage=1;
+        if (entered || !io.command(2) || !inspect(io) || !c.preflight() ||
+            r.oldEvent!=eventOld || r.oldControl!=timingOld || !idle(finalRX))
+            return r.fail(Error::unsafe);
+        priorStatus=statusWord;
+        entered=true;
+        stage=2;
+        if (!install()) return r.fail(Error::mode);
+        stage=3;
+        if (!io.command(2) || !prepareStream(io) || !queueEarly(io)) return false;
+        stage=4;
+        hostBeginUS=io.timer.nowUS();
+        if (!observe(io) || !c.pending || !confirmComplete(io) || statusAtCompletion!=0xc03 ||
+            !outputsOff() || !check(0x20e00,clockTDC) || !ack()) return r.fail(Error::status);
+        stage=7;
+        return true;
+    }
+    template<class IO> bool transfer(IO &io) {
+        if (stage!=7 || !pulsed || !controllerHeld || zeroCreditChecks!=4 ||
+            baselineChecks!=2 || preArmCredit || !c.pending || !(r.flags&record::complete) ||
+            !io.command(6) || !grant(io) || !collect(io)) return false;
+        hostEndUS=io.timer.nowUS();
+        stage=8;
+        return true;
+    }
+    template<class IO> bool restore(IO &io) {
+        if (!io.command(2) || !io.backend.online() || c.lost || bus.fault==link::Fault::disconnect)
+            return false;
+        if (entered) {
+            if (controllerHeld && !c.finishCapture()) r.fail(Error::cleanup);
+            c.cleanup([&](bool stopped) {
+                // The pulse enable and detector selection have independent
+                // releases. Continue cleanup after a failed verification.
+                bool ok=stopped;
+                if (select) ok=c.put(0x20914,0x200) && ack() && ok;
+                if (clock) ok=c.put(0x20e00,clockIdle) && ok;
+                if (mux) ok=c.put(0x20b1c,0) && ok;
+                if (mode && stopped) ok=c.put(0x20184,0x10004) && ok;
+                return ok;
+            });
+            released=!c.lost && io.command(2) && idle(finalRX);
+            if (!released) r.fail(Error::cleanup);
+        }
+        if (c.lost || !io.backend.online()) return false;
+        clean=Batch::restore(io);
+        return clean;
+    }
+    // A failed geometry check can report only bounded relative counters
+    // from a fully closed, tag-complete DMA. Never publish an address,
+    // raw timestamp, or data from a held or incomplete mapping.
+    uint32_t delta(unsigned tag) const {
+        if (stage<8 || !clean || !released || !Batch::ok() || changed!=5 || tags!=0xbc ||
+            r.flags!=record::success || !eventValue(3) || !eventValue(2) ||
+            eventValue(3)<=eventValue(2)) return 65535;
+        const auto d=tag==5 ? int64_t(eventValue(5)>>12)-int64_t(eventValue(3)):
+            tag==7 ? int64_t(eventValue(7))-int64_t(eventValue(3)):
+            int64_t(eventValue(4))-int64_t(eventValue(3)-eventValue(2));
+        return d>=-32768 && d<32767 ? uint32_t(d+32768):65535;
+    }
+    template<class Backend>
+    bool run(Backend &backend,const record::Handoff &h,PXIeTomicTDC bounds,uint64_t prior) {
+        if (!r.begin() || !begin() || !c.online || !prior || !h.fromRef || h.fromPair ||
+            !h.matches(0,1) || h.records!=1 || h.raw || bounds.minCode<60 ||
+            bounds.maxCode>200 || bounds.minCode>=bounds.maxCode) return false;
+        cal=bounds;
+        previous=prior;
+        r.handoff=h;
+        r.rearmed=true;
+        c.start=c.timer.nowUS();
+        link::Test test(c.pci,c.bar,c.timer,backend,bus,this);
+        test.run(true);
+        if (bus.flags&link::restored) r.flags|=record::restored;
+        r.finished=true;
+        r.elapsed=uint32_t(c.timer.nowUS()-c.start);
+        if (stage!=8 || !clean || !released || r.flags!=record::success ||
+            r.error!=Error::none || !r.template slotReady<1>() || r.finalState!=1 ||
+            !r.polls || r.polls>128 || !(r.seen&32) || !(r.seen&1024) || (r.seen&~0x468u) ||
+            !bus.masterUS || bus.masterUS>=link::limitUS || r.elapsed>=500000 ||
+            ackPolls<9 || ackPolls>9*record::maxPolls ||
+            r.routeTrace!=15 || r.sources!=4 || r.stoppedMask!=link::all || r.afterMask!=link::all ||
+            !c.available() || !Batch::ok() || !deferredBaseline(preArmCount) ||
+            !controllerHeld || preArmCredit || baselineChecks!=2 || zeroCreditChecks!=4 ||
+            tags!=0xbc || changed!=5 || observed!=40 || left!=8 ||
+            !reading.parse(events,changed,cal,previous)) return false;
+        stage=9;
+        return true;
+    }
+};
+} // namespace topaz::clockPulse

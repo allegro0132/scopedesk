@@ -1,0 +1,57 @@
+{
+  "version": 362,
+  "disconnected": true,
+  "source": 3,
+  "listener": 2,
+  "step": {
+    "input": 1,
+    "edge": "falling",
+    "levelMV": 40,
+    "points": 4096,
+    "slots": 1,
+    "pairs": 4,
+    "intervals": 3,
+    "nonzeroIntervals": 0,
+    "relatches": 0,
+    "rearmUS": {
+      "min": 15610,
+      "median": 16365,
+      "max": 16742
+    }
+  },
+  "phaseZero": [
+    {
+      "port": 3,
+      "code": 21152
+    },
+    {
+      "port": 2,
+      "code": 21223
+    }
+  ],
+  "internalPulse": {
+    "port": 3,
+    "dividerProgrammed": false,
+    "issued": 1,
+    "stage": 6,
+    "seenStates": [
+      5
+    ],
+    "polls": 128,
+    "elapsedUS": 21656,
+    "masterUS": 0,
+    "bytes": 0,
+    "result": "timeout",
+    "finalRX": "0x3c076",
+    "restored": true,
+    "retained": 0,
+    "retries": 0,
+    "activeRX": "0x47"
+  },
+  "pciCommandsAfter": [
+    0,
+    0
+  ],
+  "samplePhaseMeasured": false,
+  "internalTimingMeasured": false
+}

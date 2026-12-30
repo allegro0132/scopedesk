@@ -3,8 +3,14 @@
 // with DMA enabled, an unguarded source, or a late route change.
 struct JointRefBus:IOBus {
     unsigned role=0,transitions=0,tx=0,err=0,rxMoves=0;
-    unsigned waiting=0;
+    unsigned waiting=0,snapshots=0,shortReads=0;
     void delayUS(unsigned us) {
+        if (err>=21 && board.arm && snapshots && us==5) {
+            assert(cmd==2 && !grants && !masterStarts && ++shortReads==1);
+            time+=err==24 ? 1000:us;
+            board.time=time;
+            return;
+        }
         if (err>=14 && PXIeLiveBusPermit(&stop)==1 && us==50) {
             assert(!masterStarts && !grants && !tx && cmd==2 && !board.arm && !rxMoves);
             time+=us;
@@ -56,6 +62,11 @@ struct JointRefBus:IOBus {
             return;
         }
         IOBus::MemoryRead32(b,a,v);
+        if (err>=21 && a==0x201a0 && board.arm && *v==5) {
+            ++snapshots;
+            if (snapshots==(err==23 ? 1u:2u) || (err==22 && snapshots==3) ||
+                (err==25 && snapshots==5)) *v=14;
+        }
         if (err==11 && a==0x201a0 && time>=PXIeLiveBusPeerTime(&stop)+3705000)
             PXIeLiveBusClose(&stop,1);
         if (role==2 && board.arm && !board.records && incoming && (a==0x2109c || a==0x210a0)) {
@@ -180,14 +191,15 @@ static void stoppedReadTests() {
 template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal,Reader read,std::ofstream &file) {
     listenerLatchTests();
     stoppedReadTests();
-    for (unsigned mode=0;mode<=20;++mode) {
-        const bool listener=mode==0 || mode==6 || mode==8 || mode==9;
+    for (unsigned mode=0;mode<=25;++mode) {
+        const bool listener=mode==0 || mode==6 || mode==8 || mode==9 || mode>=21;
         const bool step=mode==13;
         const bool test=mode==7 || step;
         const bool pilot=mode==12;
         const auto code=step ? pxieLiveStepPilotKey(20):pilot ? uint32_t(PXIeLivePilotRoute):pxieLiveBusKey(listener?2:1,0,0,20);
         const auto key=pxieInputSetpoint(1000,pilot?60:listener?0:16,listener||pilot?0:1,listener||pilot,PXIeStampAPI);
-        const auto current=mode>=14 ? 2u:1u;
+        const bool overlaps=mode>=14 && mode<=20;
+        const auto current=overlaps ? 2u:1u;
         const auto token=PXIeLiveRefPosition(PXIeLiveRefBatch(current,key,pilot||step?16:1,test),2);
         lr::Choice choice{};
         lr::Journal book{};
@@ -234,7 +246,7 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
         auto &d=*bus;
         d.err=mode;
         if (!listener && mode!=4) PXIeLiveBusGrant(&d.stop,mode==5 ? 2:1,23,mode==10 ? d.time-500000:d.time);
-        if (mode>=14) {
+        if (overlaps) {
             PXIeLiveBusPrepare(&d.stop,2);
             PXIeLiveRefAcknowledge(&d.stop,1);
         }
@@ -246,10 +258,13 @@ template<class Reader> void busTests(const analog::Sweep &s,const AnalogCal &cal
         assert(run->start(book,0,choice));
         run->acquire(&d,7,d,&d.board.available,&cal,&s,d,&d.stop,&front,&page.bus);
         assert(!d.tx && !d.outputs && !d.pinValue && !d.cmd);
-        if (mode>=14) assert(d.waiting==7);
-        const bool rejected=mode>=15 || mode==1 || mode==2 || mode==4 || mode==5 || mode==6 || mode==9 || mode==10;
+        if (overlaps) assert(d.waiting==7);
+        if (mode>=21) assert(d.shortReads==unsigned(mode!=23));
+        if (mode==21) assert(run->result.latch.after==5 && run->result.latch.elapsedUS>=5);
+        const bool rejected=(mode>=15 && mode!=21) || mode==1 || mode==2 || mode==4 || mode==5 || mode==6 || mode==9 || mode==10;
         if (rejected) {
             assert(!run->check(book) && !d.masterStarts && !d.grants && !front.active);
+            if (mode>=22) assert(run->result.inlineRelease);
             assert(d.transitions==(mode==1 || mode==2 ? 3u:0u));
             continue;
         }

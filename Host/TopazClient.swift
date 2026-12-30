@@ -3489,6 +3489,41 @@ extension TopazClient {
         return ADCSurvey(screen:screen,burst:receipt)
     }
 
+    func measureSyncPulse(_ q:SyncPulseIntent,peer:SyncPulseIntent,count:Int,
+                          front:StreamFrontPlan,lease:FleetCoordinator.Lease)throws->SyncPulseReport {
+        guard let module,module==q.id,case .sharedReference(let tx,let rx)=lease.operation,
+              lease.devices==[tx,rx],module==(q.role==1 ? tx:rx),peer.id==(q.role==1 ? rx:tx),
+              q.role != peer.role,q.sessionUS==peer.sessionUS,q.readyUS==peer.readyUS,q.step==peer.step,
+              (1...64).contains(count),q.cursor<=64-count else {throw SD200Plan.changed}
+        let scan=try Chassis.scan(),card=try target(scan,cold:false)
+        try q.matches(card.probe,after:q.cursor)
+        try peer.matches(scan.fleetEndpoint(peer.id).probe,after:peer.cursor)
+        let frontProfile=try front.captureProfile(name,Self.id(card),binding:module.serviceID,row:card.probe)
+        guard let scale=frontProfile.clockPhase,let bounds=frontProfile.tdc,let hash=front.table.sha256,
+              hash.utf8.count==64,card.probe["LivePhaseZero"]==scale.zero,
+              card.probe["LivePhaseStepAS"]==scale.stepAS,
+              q.code==(try OscillatorReceipt.target(scale,current:scale.zero,fs:q.step==2 && q.role==2 ? 100000:0)),
+              try Chassis.driverBinding(module.registryID)==module.serviceID,
+              try Chassis.driverBinding(peer.id.registryID)==peer.id.serviceID else {throw SD200Plan.changed}
+        let conn=try connection(card)
+        defer {IOServiceClose(conn)}
+        guard try query(conn,card).consumed else {throw SD200Plan.changed}
+        try lease.beginTransfer(module)
+        var samples=[SyncPulseReading]()
+        for index in (q.cursor+1)...(q.cursor+count) {
+            guard !lease.cancelled(tx),!lease.cancelled(rx) else {throw SD200Plan.changed}
+            let words=try call(conn,card,PXIeSyncPulse,count:16,sequence:q.token(index))
+            let r=try SyncPulseReading(words,intent:q,index:index,bounds:bounds,
+                                       after:samples.last?.reference ?? q.reference)
+            let after=try Chassis.scan(),p=try after.fleetEndpoint(module).probe
+            try q.matches(p,after:index)
+            try peer.matches(after.fleetEndpoint(peer.id).probe,after:peer.cursor)
+            guard r.matches(p,q) else {throw SyncPulseIntent.invalid}
+            samples.append(r)
+        }
+        return SyncPulseReport(id:module,tableSHA256:hash,phaseStep:q.step,phaseSequence:q.sequence,
+            dacCode:q.code,role:q.role,lower:bounds.lowerBound,upper:bounds.upperBound,samples:samples)
+    }
     func applyLivePhase(_ q:LivePhaseIntent,front:StreamFrontPlan,
                         lease:FleetCoordinator.Lease)throws->LivePhaseReceipt {
         guard let module,module==q.id,!lease.cancelled(module) else {throw SD200Plan.changed}

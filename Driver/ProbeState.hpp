@@ -36,6 +36,7 @@
 #include "Tomic/TomicOscillator.hpp"
 #ifdef PXIE_FLEET
 #include "Tomic/TomicLivePhase.hpp"
+#include "Tomic/TomicSyncPulse.hpp"
 #endif
 #endif
 #include "DMA/DriverKitDMA.hpp"
@@ -114,6 +115,7 @@ struct PXIeProbe_IVars {
 #ifdef PXIE_FLEET
     topaz::analog::liveRef::Journal liveRef{};
     topaz::oscillator::live::Session livePhase{};
+    topaz::clockPulse::Session syncPulse{};
     uint32_t temperatureRound=0,panelRound=0,toneRound=0;
 #endif
     topaz::trigger::Evidence listen;

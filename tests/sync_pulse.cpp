@@ -1,0 +1,213 @@
+#include "events_bus.hpp"
+#include <memory>
+#include "../Driver/Tomic/TomicLiveRef.hpp"
+#include "../Driver/Tomic/TomicSyncPulse.hpp"
+
+namespace cp=topaz::clockPulse;
+struct MeterBus:EventsBus {
+    uint32_t available=1;
+    bool armed=false,completedRef=false,latched=false;
+    unsigned pulses=0,confirmed=0,selected=0,restores=0,issue=0,syncStep=0,ready=0;
+    MeterBus(){
+        time=1000000;
+        queuedWithoutCredit=true;
+        extent=topaz::dma::EventBatch<1>::extent;
+        expectedIdle=reg(0x24800)=0x402;
+        reg(0x2160)=0x1000c001;
+        reg(0x2260)=0x1000c002;
+        reg(0x20a58)=0x3c076;
+        reg(0x20168)=0x60202004;
+        reg(0x201f8)=0xc03;
+        reg(0x20e58)=1;
+        reg(0x210a4)=1;
+        reg(0x201a0)=1;
+    }
+    void delayUS(unsigned u) {
+        if (cmd==6) return EventsBus::delayUS(u);
+        assert(cmd==2 && (u==500 || u==50));
+        time+=u;
+    }
+    void ConfigurationWrite16(unsigned where,uint16_t value) {
+        if (value==6) {
+            assert(!grants && armed && latched && pulses==1 && confirmed==2 &&
+                   reg(0x20e00)==cp::clockTDC);
+        }
+        EventsBus::ConfigurationWrite16(where,value);
+    }
+    void MemoryRead32(unsigned b,unsigned a,uint32_t *v) {
+        EventsBus::MemoryRead32(b,a,v);
+        if (offline && io>=offline) available=0;
+        if (*v==UINT32_MAX) return;
+        if (a==0x201a0 && armed) {
+            if (!pulses) {++ready;*v=issue==2 ? 10:issue==3 ? 3:5;}
+            else if (issue==4) *v=5;
+            else {*v=10;completedRef=latched=true;}
+        }
+        if (a==0x2109c) *v=armed && !completedRef ? 102400:0;
+        if (a==0x210a4) {
+            if (armed && latched) ++confirmed;
+            *v=armed && !completedRef ? 0:1;
+            if (issue==5 && confirmed==2) *v=0;
+        }
+        if (a==0x20914 && (issue==1 || (issue==6 && pulses && !restores))) *v=0x800000;
+        if (a==0x20a30 && issue==7 && !selected) *v=0x152;
+        if (a==0x20e00 && issue==8 && restores) *v=cp::clockTDC;
+        if (a==0x22a0 && !startedOnce) *v=40;
+        if (a==0x20a58) *v=reg(0x20b1c)?0x46u:0x3c076u;
+        if (a==0x201f8 && issue==9 && pulses) *v|=0x100;
+    }
+    void MemoryWrite32(unsigned b,unsigned a,uint32_t v) {
+        if (a==0x26810) {
+            assert(cmd==6 && enabled && latched && v==48 && ++grants==1 && prepared==3 && !completed);
+            const uint64_t raw=(100237ull<<12)|0x565;
+            const uint64_t words[]={2ull<<61|100000,3ull<<61|100256,7ull<<61|100257,
+                5ull<<61|raw,4ull<<61|322};
+            for (int j=0;j<5;++j) pxie::putLE64(data[0]+j*8,issue==10 && j==4 ? words[3]:words[j]);
+            reg(0x26810)=8;reg(0x22a0)=40;
+            return;
+        }
+        if (a<0x20000 || a==0x26904 || a==0x26800 || a==0x26818)
+            return EventsBus::MemoryWrite32(b,a,v);
+        assert(b==7 && cmd==2);
+        ++writes;
+        switch (a) {
+        case 0x20914:
+            if (v==2) {assert(!selected && !armed && reg(cp::rx)==0x207048);++selected;}
+            else if (v==0x200) {assert(selected && !armed);++restores;}
+            else {
+                assert(v==0x80 && selected==1 && !restores && armed && !grants &&
+                       !pulses && ready==2 && syncStep==2);++pulses;
+            }
+            return;
+        case 0x20910:
+            assert(armed && ready==2 && !grants && !pulses && syncStep<2 && v==(syncStep?0x100u:1u));
+            ++syncStep;return;
+        case 0x20e00:assert(!armed && (v==cp::clockTDC || v==cp::clockIdle));break;
+        case 0x20e5c:assert(!armed && v==(0x810180u|PXIeADCMode));break;
+        case 0x20e54:assert(!armed && v==0x02021710);break;
+        case 0x20e0c:assert(v==0x200020 || v==0x20002c || v==0x20002e);break;
+        case 0x20290:assert(v==1);break;
+        case 0x20298:assert(v==66);break;
+        case 0x202a0:assert(v==1);break;
+        case 0x2102c:v=0;break;
+        case 0x20420:v&=~(1u<<27);break;
+        case 0x20184:
+            if (v==1) {assert(!armed && !pulses && selected && !reg(0x26810) && !startedOnce);armed=true;}
+            if (v==0x24) armed=false;
+            if (v==0x10004) assert(!armed && selected && restores);
+            break;
+        case 0x20a58:case 0x20a5c:case 0x20a54:case 0x20a50:
+        case 0x20b1c:case 0x2104c:case 0x20780:case 0x2024c:case 0x20424:
+        case 0x2042c:case 0x20294:case 0x2029c:case 0x201cc:case 0x201c8:
+        case 0x201d0:case 0x21088:case 0x21038:case 0x21014:case 0x21010:
+        case 0x31054:case 0x31000:case 0x21098:case 0x202a4:break;
+        default: fprintf(stderr,"Unexpected BAR write %x %x\n",a,v);assert(false);
+        }
+        reg(a)=v;
+    }
+};
+
+static void model() {
+    constexpr unsigned phases=16;
+    unsigned checks=0;
+    for (PXIeTomicTDC cal:{PXIeTomicTDC{73,171},PXIeTomicTDC{75,178}}) {
+        const auto lo=cal.minCode,hi=cal.maxCode;
+        for (unsigned phase=0;phase<phases;++phase)
+            for (auto raw:{lo-1,lo,lo+1,hi-1,hi,hi+1})
+                for (int sync:{-2,-1,0,1,2,31}) {
+                    const uint64_t start=(1ull<<48)+7,ref=start+256;
+                    const auto tag=(ref-19)*4096+phase*256+raw;
+                    uint64_t words[]={2ull<<61|start,5ull<<61|tag,3ull<<61|ref,
+                                      7ull<<61|(ref+sync),4ull<<61|322};
+                    cp::Reading m;
+                    assert(m.parse(words,5,cal,start-1));
+                    const int expected=(16*sync-int(phase))*int(hi-lo)+
+                        int(raw<lo?0:raw>hi?hi-lo:raw-lo);
+                    assert(m.units==expected && m.width==hi-lo);
+                    assert(!m.parse(words,5,cal,start-1) && !cp::Reading{}.parse(words,5,cal,start));
+                    for (auto &v:words) {
+                        const auto saved=v;
+                        v=0;
+                        assert(!cp::Reading{}.parse(words,5,cal,start-1));
+                        v=saved;
+                    }
+                    ++checks;
+                }
+    }
+    assert(checks==1152);
+}
+static void admission() {
+    using topaz::oscillator::live::Session;
+    for (unsigned role:{1u,2u}) {
+        Session osc{};
+        osc.sequence=2;osc.ordinal=3;osc.step=1;osc.current=21223;osc.role=role;osc.reference=900;
+        topaz::analog::liveRef::Journal j{};
+        j.lastReference=900;
+        j.ordinal=3;j.pending=true;j.stopped={0,1,false,true,false};
+        j.acceptedBus=pxieLiveBusKey(role,0,0,20);
+        j.diagnosticBus=role==1;j.busListener=3;j.busReadyUS=888;
+        cp::Session s{};
+        auto token=[](unsigned n){return cp::Token{(2ull<<32)|PXIeSyncPulseTag|n};};
+        for (unsigned n=1;n<=64;++n) {
+            auto t=token(n);
+            assert(s.accepts(t,osc,j) && !s.accepts(token(n-1),osc,j) && !s.accepts(token(n+1),osc,j));
+            auto k=j;k.stopped.fromPair=true;assert(!s.accepts(t,osc,k));
+            k=j;k.diagnosticBus=!k.diagnosticBus;assert(!s.accepts(t,osc,k));
+            k=j;k.lastReference--;assert(!s.accepts(t,osc,k));
+            k=j;k.ordinal++;assert(!s.accepts(t,osc,k));
+            k=j;k.acceptedBus=pxieLiveBusKey(role,0,0,175);assert(!s.accepts(t,osc,k));
+            auto alt=osc;alt.step=5;assert(!s.accepts(t,alt,j));
+            alt=osc;alt.role=3-role;assert(!s.accepts(t,alt,j));
+            alt=osc;alt.pending=1;assert(!s.accepts(t,alt,j));
+            alt=osc;alt.sequence++;assert(!s.accepts(t,alt,j));
+            s.pending=t.wire;
+            assert(!s.accepts(t,osc,j));
+            const auto prior=s.prior(900);
+            assert(!s.finish(token(n+1),prior+2,prior+4) && !s.finish(t,prior+2,prior+2));
+            assert(s.finish(t,prior+2,prior+4) && !s.finish(t,prior+2,prior+4));
+        }
+        assert(!s.accepts(token(65),osc,j));
+    }
+}
+int main() {
+    model();
+    admission();
+    unsigned reads=0;
+    for (unsigned issue=0;issue<=10;++issue) {
+        auto board=std::make_unique<MeterBus>();
+        auto &b=*board;
+        b.issue=issue;
+        cp::Probe<MeterBus,MeterBus> p(&b,7,b,&b.available);
+        const bool ok=p.run(b,{0,1,false,true,false},{73,171},250);
+        if (ok!=(issue==0)) fprintf(stderr,"mode %u stage %u err %u at %x last %x flags %x link %u at %x ready %u confirms %u status %x tags %x\n",
+            issue,p.stage,unsigned(p.r.error),p.r.errorAt,p.r.errorValue,p.r.flags,unsigned(p.bus.fault),
+            p.bus.errorAt,b.ready,b.confirmed,p.statusWord,p.tags);
+        assert(ok==(issue==0) && !b.cmd && !b.armed && b.selected==b.restores);
+        if (ok) {
+            reads=b.io;
+            assert(p.delta(5)==32749 && p.delta(4)==32834 && p.delta(7)==32769);
+        } else assert(p.delta(5)==65535);
+        if (ok) assert(p.reading.units==1106 && p.reading.width==98 && p.reading.ref==100256 &&
+                       p.reading.sync==100257 && b.grants==1 && b.pulses==1 && p.released);
+        if (issue && issue!=8 && issue!=10) assert(!b.grants && !b.startedOnce);
+        assert(b.reg(0x20e00)==cp::clockIdle && b.reg(0x20b1c)==0);
+    }
+    for (unsigned drop=0;drop<2;++drop) for (unsigned i=1;i<=reads;++i) {
+        auto board=std::make_unique<MeterBus>();
+        auto &b=*board;
+        if (drop) b.offline=i; else b.gone=i;
+        cp::Probe<MeterBus,MeterBus> p(&b,7,b,&b.available);
+        assert(!p.run(b,{0,1,false,true,false},{73,171},250));
+        assert(!b.cmd && (b.prepared==b.completed || (p.bus.flags&retained)));
+    }
+    {
+        auto board=std::make_unique<MeterBus>();
+        auto &b=*board;
+        b.hung=true;
+        cp::Probe<MeterBus,MeterBus> p(&b,7,b,&b.available);
+        assert(!p.run(b,{0,1,false,true,false},{73,171},250));
+        assert(!b.cmd && b.prepared==3 && !b.completed && (p.bus.flags&retained));
+    }
+    printf("Clock pulse: 1152 signed values, 128 session steps, %u missing reads and removals, hung engine retained\n",reads);
+    puts("Clock pulse: one release, exact five-word timing, 10 fault injections passed");
+}
